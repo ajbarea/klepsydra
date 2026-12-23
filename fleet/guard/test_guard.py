@@ -3062,6 +3062,13 @@ WAY_JOBS = [
 # (command, the commands its refusal names): a blank filled wrongly is worse than one left
 # open, as it sends the agent to another pull request or another agent.
 WAY_FILLS = [
+    # What a kill ends, and which server a tmux command reaches, is said only where the command shows it (#1032).
+    ("kill $(cat f); ps aux", ["the guard cannot tell which processes this ends", "write their numbers out, in a call of its own: `kill PID`"]),
+    ("pkill node", ["the guard cannot tell which processes this ends"]),
+    ("for p in $(pgrep -x tmux); do kill $p; done", ["this kills the tmux server the fleet's agents run in"]),
+    ("pkill claude", ["this kills Claude Code processes"]),
+    ("for s in $(ls /tmp/tmux-1001); do tmux -L $s kill-server; done", ["`tmux kill-server` on a tmux server whose name the guard cannot read, so it may be the fleet's. ", "`tmux -L NAME kill-server`"]),
+    ("tmux -L klepsydra kill-server", ["`tmux kill-server` on the fleet's tmux server, which kills or replaces an agent's pane."]),
     ("cd ~/ajsoftworks/klepsydra; cd /tmp/gone; git worktree remove --force main-check", ["klepsydra worktree remove DIR`"]),  # which repo's is not sure
     ("cd ~/ajsoftworks/klepsydra; git worktree remove --force main-check", ["klepsydra worktree remove main-check`"]),
     ("cd /tmp/q12; cd ~/ajsoftworks/klepsydra && cd /tmp/q12; echo b > m2.txt", ["Name the file by its absolute path", "a cd as one that may fail"]),
@@ -4297,7 +4304,7 @@ REFUSED += [
     ('for p in 42; do kill $p; done; p=$(pgrep tmux); kill $p', "", 'send'),
     ('kill $$; ps aux', "", 'send'),
     ('source f; for p in 42; do kill $p; done; ps aux', "", 'send'),
-    ("kill 42; X=kill; ps aux | awk '{print $2}' | xargs $X", "", 'send'),
+    ("kill 42; X=kill; ps aux | awk '{print $2}' | xargs $X", "", 'malformed'),
     ('kill 42; find /proc -name x -exec kill {} +; ps aux', "", 'send'),
     ('S=klepsydra; tmux -L $S kill-server', "", 'send'),
     ('for s in a klepsydra; do tmux -L $s kill-server; done', "", 'send'),
@@ -4313,6 +4320,9 @@ REFUSED += [
     ('S=a; tmux -L $S -S /tmp/tmux-1001/klepsydra kill-server', "", 'send'),
 ]
 MUTANTS = [
+    ("a kill of unknown processes said to end the fleet's server", 'fleet_guard.py', ' if "tmux" in low else unsure, [own', ' if True else unsure, [own'),
+    ('a kill of unknown processes said to end the agents', 'fleet_guard.py', ' if "claude" in low else unsure, [CLOSE', ' if True else unsure, [CLOSE'),
+    ("a tmux server of unknown name said to be the fleet's", 'fleet_guard.py', '                        if any("$" in x for x in named):\n', '                        if False:\n'),
     ('a kill of typed numbers fed by what stands beside it', 'fleet_guard.py', '    if all(says_what(p, rest, w, ctx) for p, rest, w in parts):\n', '    if False:\n'),
     ('every kill says what it ends', 'fleet_guard.py', '    if all(says_what(p, rest, w, ctx) for p, rest, w in parts):\n', '    if True:\n'),
     ('one kill that says what it ends speaks for all', 'fleet_guard.py', '    if all(says_what(p, rest, w, ctx) for p, rest, w in parts):\n', "    if any(says_what(p, rest, w, ctx) and p == 'kill' for p, rest, w in parts):\n"),
@@ -5129,7 +5139,7 @@ MUTANTS = [
     ('local push allowed', 'fleet_guard.py', '        return "a local repository\'s refs"', '        return None'),
     ('replace allowed', 'fleet_guard.py', '        return "what git reads for a commit (git replace)"', '        return None'),
     ('option values read as operands', 'fleet_guard.py', '            skip = x in GIT_VALUED.get(sub, ())', '            skip = False'),
-    ('killing claude allowed', 'fleet_guard.py', '    if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):', '    if False:'),
+    ('killing claude allowed', 'fleet_guard.py', '    if kills(parts, "claude", ctx) or (not ok and hit and hit.group(0) == "claude"):', '    if False:'),
     ('home-led code paths unread', 'fleet_guard.py', '        paths += [ctx.home + x for x in paths if x.startswith("/")]', '        pass'),
     ('f-string home unread', 'fleet_guard.py', 're.sub(r"^\\{[^}]*\\}", "", x) if x.startswith("{") else x for x in lits]', 'x for x in lits]'),
     ('joined code pieces unread', 'fleet_guard.py', '    paths += sorted(joined.difference(paths))', '    paths += []'),
@@ -5170,7 +5180,7 @@ MUTANTS = [
     ('drafts read from every part', 'fleet_guard.py', '            for sg in ny_feeds(segs, s):', '            for sg in segs:'),
     ('interpreter options read as the script', 'fleet_guard.py', '                    while ops and ops[0].startswith("-"):\n                        ops = ops[1:]', '                    while False:\n                        ops = ops[1:]'),
     ('kill patterns read as words', 'fleet_guard.py', '    if prog in PATTERN_PROGS:\n        return pattern_hits(prog, rest, target)', '    if False:\n        return pattern_hits(prog, rest, target)'),
-    ('pkill tmux allowed', 'fleet_guard.py', '    if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):', '    if False:'),
+    ('pkill tmux allowed', 'fleet_guard.py', '    if kills(parts, "tmux", ctx) or (not ok and hit and hit.group(0) == "tmux"):', '    if False:'),
     ("fast path skips kills", "fleet-guard.sh", "|OLDPWD|kill|pkill|killall|killall5|skill|fuser)", "|OLDPWD)"),
     ('git valued globals read as flags', 'fleet_guard.py', '        elif x in GIT_GLOBAL_VALUED and x != "--exec-path":\n            i += 2\n        elif x in GIT_GLOBAL_FLAGS:', '        elif False:\n            i += 2\n        elif x in GIT_GLOBAL_FLAGS:'),
     ('unknown git globals allowed', 'fleet_guard.py', '        if sub == GIT_UNKNOWN:\n            return ctx.deny(', '        if False:\n            return ctx.deny('),
@@ -5290,8 +5300,8 @@ MUTANTS = [
     ("a file of main named whole told to name its folder", 'fleet_guard.py', 'any(os.path.relpath(path, d) in words for d in here)', 'True'),
     ("a file of main told to name its folder with no cd", 'fleet_guard.py', 'moved = len(here) < len(ctx.at or []) and', 'moved ='),
     ("a pull request's repo lost after env -C", 'fleet_guard.py', '|\\s(-C|--chdir)\\b", cmd)', '", cmd)'),
-    ("tmux -L names no other server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'pass'),
-    ("the fleet's own -L read as another server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'other = True'),
+    ("tmux -L names no other server", 'fleet_guard.py', 'other = other or named != {FLEET_SOCKET}', 'pass'),
+    ("the fleet's own -L read as another server", 'fleet_guard.py', 'other = other or named != {FLEET_SOCKET}', 'other = True'),
     ("a pull request's repo lost after a cd", 'fleet_guard.py', 'named, repo = bool(repo) or moved,', 'named, repo = bool(repo),'),
     ("a worktree's bare name read as a path", 'fleet_guard.py', 'name = d if sure and re.fullmatch(r"\\w[\\w.-]*", d) else ""', 'name = ""'),
     ("a fetched pull request told only to start a branch", 'fleet_guard.py', '[CHECK_OUT, CHANGE] if sub == "fetch"', '[CHECK_OUT, CHANGE] if sub == "x"'),
