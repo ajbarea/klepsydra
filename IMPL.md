@@ -10,18 +10,13 @@
   3. Placeholders where the guard knows the value (the pane after -t, the pid, the folder, the rest of the tmux command after `tmux -L NAME`).
   4. A read-only `sed -n` is told to use the Edit tool: the way is the Read tool (the verdict itself changes in the sed step, not here).
   5. `git pull -q --ff-only` in the main checkout is told to make a worktree first; `git pull --ff-only origin main` is the way and comes last.
-- **Design (decided)**: `ctx.deny(kind, reason, *ways, path=None)`. A way = (job, text, command or None for a tool or a question), made by one small
-  function each (`close_agent(name)`, `message_agent(pane)`, `own_tmux(rest)`, `kill_own(pid)`, `start_worker()`, `script_file()`, `edit_tool()`, `read_tool()`,
-  `worktree(branch)`, `pull_main()`, `needs_you_line()`, `ask()`). The message is the reason, then the ways, so text and test share one source.
-  `details` carries the ways. No verdict changes. When the guard cannot tell whose thing it is, it gives both ways, each with its condition
-  ("your own test run: ...; an agent: ..."), the session's own first.
-- **Test (first, red)**: in run_cases, for every refused case: at least one way; each command way passes `decide` from the same folder; its program is real
-  (a `fleet X` is a branch of fleet/fleet's case, a script path exists in fleet/); no bare NAME, PANE or FILE where the refused command held the value;
-  its job is one the refused command asked for. The refused command's job is written in the test by hand for a few dozen rows (not derived by the
-  guard's own code, or the test agrees with itself). Mutants: a way for another job, a missing way, a command that is not real.
+- **Done**: a refusal's ways out are data (`way()`, `CHANGE`, `CLOSE`, `tmux_ways`, `pr_ways`; `ctx.deny(kind, reason, *ways, path=None)`), and `ways_out` in
+  test_guard.py runs each over every refused case, from its folder and from the main checkout; 41 rows of `WAY_JOBS` name the jobs by hand; 13 mutants.
+- **Checked**: 24,941 real calls, no verdict differs from main's (`replay.py`); of the 1,200 refused, every one names a way and the guard allows them all
+  (`ways_real.py`). All 2,306 cases pass. The mean reason grew from 381 to 425 characters.
 - The installed root guard is still the old one, so its log lines hold no call id: a mark made now keeps only the start of the command
   (b430daa68c96 is one). It ends with the root reinstall, one needs-you line at the job's end.
-**Next**: the failing test, then the ways, check by check; fresh Opus review until clean; `make pre-push`; PR.
+**Next**: fresh Opus review until clean; `make pre-push`; PR; merge; `fleet install`.
 **Then, in order (the brief has the details)**: #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface; the after figures.
 **Misreads met on 12-22, cases for the misparse and sed steps**: a python heredoc whose strings `utf-8`, a newline and `w` were joined into
 `klepsydra/utf-8/\n/w/utf-8` (12-23T04:37Z, cwd the main checkout; twin of the `content/\n/text` case); a quoted heredoc written with `cat` to a

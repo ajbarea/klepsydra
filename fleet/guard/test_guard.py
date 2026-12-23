@@ -2461,10 +2461,11 @@ def ways_out(g, home):
             if "PANE" in blanks and re.search(r"-t ?%\d+", cmd) or "N" in blanks and re.search(r"gh pr (view|checks) \d+", cmd):
                 fails.append(f"a blank the command fills: {what!r} -> {way!r}")
             typed = BLANK.sub(lambda m: BLANKS[m[0]], way)
-            if (typed, cwd) not in allowed:
-                allowed[typed, cwd] = real(typed) or (g.decide(bash_payload(typed, cwd, home), str(home)) or ("", ""))[1]
-            if allowed[typed, cwd]:
-                fails.append(f"a way that fails: {what!r} (cwd ~/{cwd}) -> {typed!r}: {allowed[typed, cwd][:120]}")
+            for at in (cwd, "ajsoftworks/klepsydra"):  # the main checkout refuses most, and any call may stand there
+                if (typed, at) not in allowed:
+                    allowed[typed, at] = real(typed) or (g.decide(bash_payload(typed, at, home), str(home)) or ("", ""))[1]
+                if allowed[typed, at]:
+                    fails.append(f"a way that fails: {what!r} (cwd ~/{at}) -> {typed!r}: {allowed[typed, at][:120]}")
         return tuple(w[0] for w in ways)
 
     for cmd, cwd, _ in REFUSED:
@@ -4152,6 +4153,7 @@ MUTANTS = [
     ("an installed copy with no way to install", 'fleet_guard.py', "[CHANGE, INSTALL, READ]", "[CHANGE, READ]"),
     ("a pull of main told only to make a worktree", 'fleet_guard.py', '[UPDATE_MAIN] if sub == "pull" or', "[UPDATE_MAIN] if"),
     ("checks waited on as an event first", 'fleet_guard.py', "return ways[::-1] if", "return ways if"),
+    ("a way that fails in the main checkout", 'fleet_guard.py', '"fleet headless NAME BRIEF-FILE"', '"claude -p PROMPT"'),
     ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),

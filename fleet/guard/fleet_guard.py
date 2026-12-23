@@ -263,7 +263,7 @@ NARROW = way("narrow", "Name the files or folders inside it that you mean, none 
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
-ONE_ANSWER = way("one-answer", "For one answer with no session", "claude -p 'PROMPT'", ", or fleet headless")
+ONE_ANSWER = way("one-answer", "For one answer with no session", "fleet headless NAME BRIEF-FILE", ", or claude -p outside the main checkout")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
 END_OWN = way("end-own", "To end a process you started, by its own number", "kill PID")
@@ -289,7 +289,7 @@ def tmux_ways(name, args, killing):
     (%3) is an agent's pane, so that way comes first."""
     pane = next((m[1] for w, v in zip(args, [*args[1:], ""]) if (m := re.fullmatch(r"-t(%\d+)", w + v if w == "-t" else w))), "")
     agent = [CLOSE] if killing else [message(pane or "PANE")] if name in TMUX_REFUSED else []
-    own = own_tmux(name or "")
+    own = own_tmux("" if name in (None, "source-file") else name)  # (a config file it reads may run anything: refused in the main checkout)
     return [*agent, own] if pane else [own, *agent]
 
 
