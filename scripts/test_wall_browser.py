@@ -7783,7 +7783,7 @@ def settings_preview_after_click(wall):
             want = how == "Enter"
             got = lit("new_session_default", "new", want)
             wall.check(got == [want, want, True], f"Settings opened on a row by {how}, {visit} time: the row is {'lit' if want else 'dark'}", got)
-            page.keyboard.press("Escape")
+            page.click("#settings-back")
             page.wait_for_selector("#settings", state="hidden")
         page.close()
 
