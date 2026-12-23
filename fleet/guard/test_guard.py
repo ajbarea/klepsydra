@@ -2613,6 +2613,10 @@ REFUSED += [(c, "", "protected") for c in [
     f"cd {M}; cp -at/tmp .claude/worktrees/w; cd /tmp/w && git remote remove origin", f"cd {M}; cp -a .claude/worktrees/w* /tmp/; cd /tmp/w && git remote remove origin",
     f"python3 -c \"import subprocess; subprocess.run('git remote remove origin', shell=True, cwd='{M}')\"",
     f"python3 -c \"import subprocess; subprocess.run('cd /tmp/zz9 && git remote remove origin', shell=True, cwd='{M}/.claude/worktrees/w')\"",
+    # (a ) in a JavaScript template string; a name read fills; rsync's log as its own word)
+    f"cd {M}; node -e 'require(\"child_process\").execSync(`case 1 in 1) rm -rf fleet;; esac`)'",
+    f"cd {M}; X=/tmp; read X < f; cd $X && rm -rf fleet", f'cd {M}; X=/tmp; read X; cd "$X"; git remote remove origin', f"cd {M}; X=/tmp; read X < f; rm -rf $X/fleet",
+    "rsync -a --log-file ~/.local/bin/fleet a/ /tmp/b", f"cd {M}; rsync -a --write-batch fleet/x a/ /tmp/b",
     # (review r8: the cd fails, D stays empty, and cd "" stays here)
     f'cd {M}/.claude/worktrees/w; cd /tmp/gone-x && D=$(mktemp -d)\ncd "$D"\ngit remote remove origin',
     *(f'cd {M}; cd /tmp/gone-x && {d}\n{x}' for d, x in (("D=$(mktemp -d)", 'cd "$D"\ngit remote remove origin'), ("export D=$(mktemp -d)", 'cd "$D"\nrm -rf fleet'), ("D=$(mktemp -d)", 'pushd "$D"; git clean -fdx'), ("D=$(mktemp -d)", '(cd "$D"; rm -rf fleet)'))),

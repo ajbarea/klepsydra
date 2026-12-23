@@ -16,7 +16,8 @@
   looser `cd` rules were used for git's shared config too. So git's shared config, refs, `-c` and environment are now judged by main's own `cd` rules
   (`walk(..., careful=True)`, `Seg.careful`), and `own_repos`, `holds_git`, `ctx.names` and `ctx.near` are gone. On 2,148 real git calls none is newly refused.
   r8: 1 Blocking (`cd GONE && D=$(mktemp -d)`, then `cd "$D"` on the next line: D may be empty, and `cd ""` stays), fixed (`_Scope.gone`, `skipped`). No Should-fix.
-- **Next**: one verify pass on the r8 fix; the pool checks (replay, new mutants, sed, paths, differential); the PR from `guard-dx/pr881.md`.
+  A last pass on the r8 fix was clean; it left #1014 (a plain value set after a failed cd), which main has too.
+- **Next**: PR #1015: CI green, comments re-read, squash-merge; then record the squash in the sed branch.
 - **Open on purpose**: the four above; `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`,
   `for` or `case` counts as unsure; a Python string of several lines naming the checkout's files; `false && cd /tmp || rm -rf fleet` (main lets it through too);
   `cp -a . X && git -C X remote remove origin` from a worktree, and the same from a folder outside klepsydra (main lets both through too).
