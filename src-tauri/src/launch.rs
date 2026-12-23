@@ -2516,6 +2516,14 @@ mod tests {
         let inside = format!("{proxy}\nstarting\nno such pane: %7\n");
         assert_eq!(told(1, "", &inside), ("no such pane: %7".into(), None));
         assert_eq!(told(1, "refused", proxy), ("refused".into(), None));
+        // A warning of several lines, WSL's own when its network fails, is no reason.
+        let network = format!("wsl: The specified service does not exist.\nError code: CreateInstance/CreateVm/ConfigureNetworking/HNS/0x80070424\n{advice}\nwsl: Failed to configure network (networkingMode Nat), falling back to networkingMode None.\n");
+        assert_eq!(told(1, "", &network), ("exited".into(), None));
+        assert_eq!(told(1, "refused", &network), ("refused".into(), None));
+        assert_eq!(
+            told(1, "", &format!("{network}no such pane")),
+            ("no such pane".into(), None)
+        );
     }
 
     #[test]

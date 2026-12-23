@@ -57,12 +57,12 @@ pub fn error_line(text: &str) -> String {
 
 /// The line of `text` that says what failed, and the code for it. The last
 /// line, or, when the call never got into Linux (`outside`, or a code says so),
-/// the first: advice may follow. Warnings are passed over.
+/// the first: advice may follow. Warnings are passed over; one can take several
+/// lines, and all come before a program's own, so none after the last is none.
 fn reason(text: &str, outside: bool) -> (String, Option<String>) {
-    let mut lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with(HOST_WARNING));
+    let warns = |l: &&str| l.starts_with(HOST_WARNING);
+    let mut all = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut lines = all.clone().filter(|l| !warns(l));
     let code = lines.clone().find_map(|l| {
         let (_, code) = l.rsplit_once(": ")?;
         code.starts_with(HOST_CODE).then(|| short(code))
@@ -70,7 +70,7 @@ fn reason(text: &str, outside: bool) -> (String, Option<String>) {
     let told = if outside || code.is_some() {
         lines.next()
     } else {
-        lines.next_back()
+        all.next_back().filter(|l| !warns(l))
     };
     (told.map(short).unwrap_or_default(), code)
 }

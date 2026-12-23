@@ -9,6 +9,8 @@
   all fixed. A line cut to fit is masked first; WSL's error is told by its code (`Wsl/...`, `MessageErrorCode` in microsoft/WSL), with or without advice.
 - Review r2 (fresh Opus, on bfa82ebf): 0 Blocking, 1 Should-fix, 4 nits, all fixed: WSL's warnings go to stderr and its errors to stdout, and
   with no distro it gives no code (its exit code, below 0, tells it instead).
+- Review r3 (fresh Opus, on the r2 fixes): clean, two nits. Fixed: a WSL warning of several lines was read as the reason. Left: `docs/fleet.md`
+  still names four fields for `fleet.log`, which the shell writer's PR brings up to the schema.
 - Next: the shell writer (`flog` in `fleet/lib.sh`, the hooks) on its own branch, after this one is up.
 - Open: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
 - Verify: `cargo test -p klepsydra-fleet`, `bash scripts/build-windows.sh --check`, `node --test src/log.test.js`.
