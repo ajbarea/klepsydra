@@ -1,12 +1,15 @@
 # IMPL: klepsydra main
 
 ## Branch feat/guard-sed-surface (#859, #902): a sed word bash builds is refused only when it may be an option
-- **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is refused only when the command holds a text that GNU sed takes as an
-  option (`OPTION`, `option_text`), a file named like one, or an alias. `sed -n "${a},${b}p"` passes when only numbers can stand there. `sed --sandbox`
-  (GNU sed 4.3) is the way named for any other built script. nsenter's options are read as util-linux reads them, so the sed behind them is seen.
+- **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is a file name when each value in it comes from a place that cannot give an
+  option (`Origin`, `word_origin`, `collect_sets`): text written in the command, a name it never sets, a program that prints names. `sed -i` also needs files the
+  path check sees (`settled`). Line numbers pass where every setting of the name is digits (`is_number`, `prints_digits`, `counts`). `sed --sandbox` (GNU sed 4.3)
+  is the way named for any other built script. nsenter's options are read as util-linux reads them.
 - **Decided**: `sed -i` is not refused as a whole (493 uses in a week); it is judged by the files it edits.
-- **Checked**: 3,783 option spellings against real sed, no harmful one missed; the week's refusals 1,133 to 718, most of the drop from built sed words.
-- **Next**: `chk859.sh` (replay, new mutants, sed, paths, differential); an independent Opus review until clean; the PR from `guard-dx/pr859.md`.
+- **Reviewed**: r1 (6 Blocking, 4 Should-fix). All came from looking for an option's text anywhere in the command, so that rule (`option_text`) is gone; the origin
+  of each value decides instead. All fixed, each with rows and mutants.
+- **Checked**: the week's calls: 1,096 refused before this step, 118 of them still for sed (107 built scripts, told of `--sandbox`; 8 file names read by `cat` or a script).
+- **Next**: a fresh review (r2) until clean; `chk859d.sh` in the pool (replay, sed, paths, differential); the PR from `guard-dx/pr859.md` (its claims need the new design).
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does

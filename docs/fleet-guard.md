@@ -66,15 +66,18 @@ and `env -S`. Other routes (`watch`, `strace`, a program held in a variable)
 are klepsydra#812. A script built from an expansion (`"s/x/$v/"`, `$(...)`)
 is one the guard cannot read, and is refused, with two exceptions. One is a script
 that holds only addresses, `p`, `d`, `q` and their like around values that are
-numbers (`"$((n-3)),$((n+9))p"`, `n=12; sed -n "${n}p"`). The other is `sed --sandbox`
+numbers wherever the command sets them (`"$((n-3)),$((n+9))p"`, `n=12; sed -n "${n}p"`,
+`"$(grep -n x f | cut -d: -f1),+20p"`). The other is `sed --sandbox`
 before the script (`-n`, `-E` and `-s` may come first): GNU sed (4.3 on) then refuses `e`, `r` and `w` itself
 before it reads a line, so the script needs no reading. `--sandbox` does not hold back
-`-i`, whose files are judged as before. Otherwise write the value into the script. A
+`-i`, whose files are judged as before, nor what the script adds to needs-you.md. Otherwise write the value into the script. A
 `$` inside quotes is text (`'$p'`, `':a;N;$!ba'`), as sed reads it. A word bash
-builds at run time (`"$f"`, `*.md`, `$(git ls-files)`) is a file name, unless the
-command holds a text sed would take as an option (`X=-i`, `set -- -ni`, `touch ./-i`,
-`echo --in-place`, or the start of one, `X=-`), or changes what a name means (`alias`,
-`PATH=`). Then, and for xargs's input always, it goes after a `--`:
+builds at run time (`"$f"`, `*.md`, `$(git ls-files)`) is a file name when each
+value in it comes from a place that cannot give an option: text written in the command, a name
+the command never sets, or a program that prints names, dates or counts (`ls`, `find`,
+`git ls-files`, `grep -l`, `dirname`, `mktemp`). A value from `read`, an array, `cat`, a script, `${X#..}`
+or a text like `-i` is none of these. An edit in place asks more: each file must be one the
+guard can name. Any other word, and xargs's input always, goes after a `--`:
 `sed -i 's/a/b/' -- "$f"`, `git ls-files | xargs sed -i 's/a/b/' --`. Where the guard cannot tell which program `xargs`
 or `find -exec` runs (a `"$X"` among its words), each `sed` word there is judged
 as one it runs. An input `parallel` or a piped `xargs` hands over is data only
