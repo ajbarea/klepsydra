@@ -4,11 +4,14 @@
 - Cause: Claude Code uses the first managed source with a policy key; settings the login's organization sends come before
   `/etc/claude-code/managed-settings.d`, so one server key switches the guard off in every session of that login.
 - `managed_file_skipped DIR` (lib.sh) reads the folder's `remote-settings.json`; an unreadable one counts as skipping.
-- `fleet accounts sync` takes any guard hook out of the copied settings, then adds the managed entry's own when the folder needs it
-  and the guard is installed. `fleet doctor` has a "fleet guard DIR" line per such folder.
-- Checks: test_fleet.sh's sync group (accounts shard) and the doctor's #988 rows; 10 of 10 hand mutants killed.
-**Next**: Opus review until clean, `make pre-push`, PR, merge; then `fleet accounts sync` and the live proof on the lab login
-(one harmless refused command in a running and in a new session). Then back to feat/guard-misfire-941.
+- `fleet accounts sync` takes the guard's hook out of the copied settings (never its neighbours in a group), then adds the managed
+  entry's own when the folder needs it and the guard is installed; settings it cannot add to leave the folder as it is, exit 1.
+- `guard_reach DIR` (lib.sh): managed, own, unread, stopped or none; `fleet doctor` reports each. The sync's path unit also watches
+  each second folder's `remote-settings.json`.
+- Checks: test_fleet.sh's sync group (accounts shard), the doctor's and the installer's #988 rows; every hand mutant killed.
+- Review r1 (fresh Opus, on 63f4e624): 1 Blocking (an organization that stops a folder's own hooks read as ok), 5 Should-fix, 2 nits; fixed.
+**Next**: review r2 until clean, `make pre-push`, PR, merge; then `fleet install`, `fleet accounts sync` and the live proof on the lab
+login (one harmless refused command in a running and in a new session). Then back to feat/guard-misfire-941.
 **Verify**: `make test-fleet FLEET_SHARD=accounts` and `FLEET_SHARD=doctor`.
 
 ## Branch fix/menu-focus-983 (#983): keys and clicks in a card's menu do what the menu shows

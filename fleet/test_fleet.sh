@@ -2268,18 +2268,16 @@ mkdir -p "$work/cfg-b"
 for d in cfg-a cfg-b; do
   cp -- "$work/$d/settings.json" "$work/$d-settings.keep" 2>/dev/null
   printf '{"channelsEnabled":true}\n' >"$work/$d/remote-settings.json"; printf '{}\n' >"$work/$d/settings.json"
-  check "#988: $d without the hook fails: no session there is guarded" "$(gdoc | cut -d: -f1)" "FAIL fleet guard $d"
-  jq '{hooks: {PreToolUse: .hooks.PreToolUse}}' "$root/fleet/guard/50-fleet-guard.json" >"$work/$d/settings.json"
-  check "#988: $d with it is ok" "$(gdoc | cut -d: -f1)" "ok   fleet guard $d"
-  jq '.hooks.PreToolUse[0].hooks[0].args[-1] = "/tmp/fleet-guard.sh"' "$work/$d/settings.json" >"$work/j" && cp "$work/j" "$work/$d/settings.json"
-  check "#988: $d with a hook that runs another script fails" "$(gdoc | cut -d: -f1)" "FAIL fleet guard $d"
-  jq '{disableAllHooks: true, hooks: {PreToolUse: .hooks.PreToolUse}}' "$root/fleet/guard/50-fleet-guard.json" >"$work/$d/settings.json"
-  check "#988: $d with its hooks switched off fails" "$(gdoc | cut -d: -f1)" "FAIL fleet guard $d"
-  jq '{hooks: {PreToolUse: .hooks.PreToolUse}}' "$root/fleet/guard/50-fleet-guard.json" >"$work/$d/settings.json"
-  for k in allowManagedHooksOnly disableAllHooks; do
-    printf '{"%s":true}\n' "$k" >"$work/$d/remote-settings.json"
-    check "#988: $d fails when the organization's $k stops the folder's own hooks" "$(gdoc | cut -d: -f1)" "FAIL fleet guard $d"
-  done
+done
+check "#988: a folder whose sessions nothing guards fails, naming what fixes it: the sync never writes the first" \
+  "$(gdoc | sed -E 's/: .*: (fleet accounts sync|add fleet\/guard).*/ \1/')" $'FAIL fleet guard cfg-a add fleet/guard\nFAIL fleet guard cfg-b fleet accounts sync'
+for d in cfg-a cfg-b; do jq '{hooks}' "$root/fleet/guard/50-fleet-guard.json" >"$work/$d/settings.json"; done
+printf '{"x' >"$work/cfg-b/remote-settings.json"
+check "#988: one whose own settings run it is ok, or a warning while the server's cannot be read" "$(gdoc | cut -d: -f1)" $'ok   fleet guard cfg-a\nwarn fleet guard cfg-b'
+printf '{"allowManagedHooksOnly":true}\n' >"$work/cfg-b/remote-settings.json"
+check "#988: one whose organization stops its own hooks fails" "$(gdoc | grep cfg-b | cut -d: -f1)" "FAIL fleet guard cfg-b"
+check "#988: with no guard installed there is no such line: the install line says so" "$(FLEET_GUARD_LIB=$work/no-guard gdoc)" ""
+for d in cfg-a cfg-b; do
   rm -f -- "$work/$d/remote-settings.json" "$work/$d/settings.json"
   [[ ! -e $work/$d-settings.keep ]] || mv -- "$work/$d-settings.keep" "$work/$d/settings.json"
 done
@@ -2721,6 +2719,9 @@ check "#884: install takes a trace and an agent's names out of a running server'
   "$(t show-environment -g 2>/dev/null | grep -cE '^(TRACEPARENT|FLEET_RUN_ID|KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)|KERYX_VOICE)=')" "0"
 check "#531: the CI watch unit carries the briefing folder, so its needs-you line lands there" \
   "$(grep -c "\"FLEET_BRIEFING=$FLEET_BRIEFING\"" "$inst/units/fleet-ci-watch.service")" "1"
+check "#988: what an organization sends a second folder is watched, beside the first folder's settings, and starts the sync" \
+  "$(sed -n "s|^PathChanged=||p; s|^Unit=|Unit |p" "$inst/units/fleet-accounts-sync.path" | tr '\n' ' ')" \
+  "$HOME/.claude/settings.json $HOME/.claude/plugins/installed_plugins.json $HOME/.claude/plugins/known_marketplaces.json $(for d in $FLEET_ACCOUNTS; do [[ $d == "$FLEET_DEFAULT_CONFIG" ]] || printf '%s ' "$d/remote-settings.json"; done)Unit fleet-accounts-sync.service "
 check "#326: a retired script's link is removed (agora.py, digest.py)" "$(for r in agora.py digest.py; do [[ -L $inst/state/$r ]] && echo "kept $r"; done)" ""
 printf 'mine\n' >"$inst/state/agora.py"
 FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \
@@ -6238,6 +6239,23 @@ cp "$gsrc/settings.json" "$work/gsrc-before"
 jq --argjson e "$gentry" '.hooks.PreToolUse += [$e]' "$work/gsrc-before" >"$gsrc/settings.json"; gsync "$gdst" >/dev/null
 check "#988: a guard hook in the first folder's settings is not copied beside the added one" "$(ghooks)" '["/usr/local/lib/fleet-guard/fleet-guard.sh"]'
 cp "$work/gsrc-before" "$gsrc/settings.json"
+rm -f -- "$gdst/remote-settings.json"; jq --argjson e "$gentry" '.hooks.PreToolUse += [$e]' "$work/gsrc-before" >"$gsrc/settings.json"; gsync "$gdst" >/dev/null
+check "#988: the guard's own entry in the source goes whole, with no empty group left" "$(jq -Sc .hooks.PreToolUse "$gdst/settings.json")" "$(jq -Sc .hooks.PreToolUse "$work/gsrc-before")"
+printf '{"channelsEnabled":true}\n' >"$gdst/remote-settings.json"
+jq --argjson e "$gentry" '.hooks.PreToolUse[0].hooks += $e.hooks' "$work/gsrc-before" >"$gsrc/settings.json"; gsync "$gdst" >/dev/null
+check "#988: a hook that shares its group with the guard's is kept" "$(ghooks) $(jq -c '[.hooks.PreToolUse[].hooks[].command]' "$gdst/settings.json")" '["/usr/local/lib/fleet-guard/fleet-guard.sh"] ["mine","/usr/bin/env"]'
+jq '.hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "bash /usr/local/lib/fleet-guard/fleet-guard.sh"}]}]' "$work/gsrc-before" >"$gsrc/settings.json"; gsync "$gdst" >/dev/null
+check "#988: a guard hook written as one command line is not run beside the added one" "$(ghooks) $(jq -c '[.hooks.PreToolUse[].hooks[].command]' "$gdst/settings.json")" '["/usr/local/lib/fleet-guard/fleet-guard.sh"] ["mine","/usr/bin/env"]'
+cp "$work/gsrc-before" "$gsrc/settings.json"; gsync "$gdst" >/dev/null; cp "$gdst/settings.json" "$work/gdst-before"
+for v in '' '{"hooks":[]}' '{"hooks":"x"}' '{"hooks":{"PreToolUse":"x"}}' '{"hooks"'; do
+  printf '%s\n' "$v" >"$gsrc/settings.json"
+  check "#988: settings the hook cannot be added to leave the folder as it is, and the sync and --check fail: $v" \
+    "$(gsync "$gdst" >/dev/null; echo $?) $(gsync --check "$gdst" >/dev/null; echo $?) $(cmp -s "$gdst/settings.json" "$work/gdst-before" && echo same)" "1 1 same"
+done
+printf '{"model":"m","hooks":{"PreToolUse":["x",{"hooks":null},{"hooks":[{"args":"y"},3]}]}}\n' >"$gsrc/settings.json"; rm -f -- "$gdst/remote-settings.json"; gsync "$gdst" >/dev/null
+check "#988: odd entries that are not the guard's are copied as they stand" "$(grest)" "true"
+printf '{"channelsEnabled":true}\n' >"$gdst/remote-settings.json"
+cp "$work/gsrc-before" "$gsrc/settings.json"
 printf '{"statusLine":{"command":"x"}}\n' >"$gsrc/settings.json"; gsync "$gdst" >/dev/null
 check "#988: settings with no hooks of their own get the guard's" "$(jq -c '[(del(.model) | keys), (.hooks | keys)]' "$gdst/settings.json") $(ghooks)" '[["hooks","statusLine"],["PreToolUse"]] ["/usr/local/lib/fleet-guard/fleet-guard.sh"]'
 cp "$work/gsrc-before" "$gsrc/settings.json"; gsync "$gdst" >/dev/null
@@ -6246,6 +6264,27 @@ gsync "$gdst" >/dev/null; printf '{}\n' >"$gdst/remote-settings.json"
 check "#988: once the server's key is gone the added hook is drift" "$(gsync --check "$gdst" | grep -c 'settings.json') $(ghooks)" '1 ["/usr/local/lib/fleet-guard/fleet-guard.sh"]'
 gsync "$gdst" >/dev/null
 check "#988: and the next sync removes it" "$(ghooks) $(grest)" "[] true"
+# How the guard reaches a folder's sessions, as doctor reports it: what the server sends, what the folder's own settings hold.
+greach() { # REMOTE OWN
+  rm -rf -- "${work:?}/gr"; mkdir -p "$work/gr"
+  [[ $1 == - ]] || printf '%s' "$1" >"$work/gr/remote-settings.json"
+  [[ $2 == - ]] || printf '%s\n' "$2" >"$work/gr/settings.json"
+  # shellcheck source=fleet/lib.sh
+  (. "$here/lib.sh"; guard_reach "$work/gr")
+}
+gown=$(jq -c '{hooks}' "$root/fleet/guard/50-fleet-guard.json") ge='{"channelsEnabled":true}'
+check "#988: no server settings: the managed entry" "$(greach - '{}') $(greach '{}' -)" "managed managed"
+check "#988: a server key and no hook of the folder's own" "$(greach "$ge" '{}') $(greach "$ge" -) $(greach "$ge" '{"hooks"') $(greach '{"x' '{}')" "none none none none"
+check "#988: a server key and the folder's own hook" "$(greach "$ge" "$gown")" "own"
+check "#988: the folder's hook running another script, or switched off, is none" \
+  "$(greach "$ge" "${gown/usr\/local/tmp}") $(greach "$ge" "$(jq -c '.disableAllHooks = true' <<<"$gown")")" "none none"
+for v in '{"allowManagedHooksOnly":true}' '{"allowManagedHooksOnly":"true"}' '{"disableAllHooks":true}' '{"strictPluginOnlyCustomization":true}' \
+  '{"strictPluginOnlyCustomization":["skills","hooks"]}' '{"strictPluginOnlyCustomization":"x"}'; do
+  check "#988: the organization stops the folder's own hooks: $v" "$(greach "$v" "$gown")" "stopped"
+done
+check "#988: the organization's stop is named with no hook of the folder's own too: a sync would not help" "$(greach '{"allowManagedHooksOnly":true}' '{}')" "stopped"
+check "#988: keys that say they do not" "$(greach '{"allowManagedHooksOnly":false,"strictPluginOnlyCustomization":["skills"]}' "$gown")" "own"
+check "#988: server settings nothing can read are not called ok" "$(greach '{"x' "$gown") $(greach '' "$gown") $(greach '[]' "$gown")" "unread unread unread"
 
 echo "recover after a hard shutdown (#154)"
 : >"$FLEET_LOG"; : >"$REGISTRY"

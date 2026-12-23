@@ -489,16 +489,17 @@ for dir in $FLEET_ACCOUNTS; do
       report FAIL "settings $dir" "$(grep -c . <<<"$drift") differences: fleet accounts sync"
     fi
   fi
-  # Where the login's organization sends settings, the guard runs only from the folder's own (#988).
-  if managed_file_skipped "$dir"; then
-    if ! jq -ne --slurpfile r "$dir/remote-settings.json" '$r[0] | type == "object" and .allowManagedHooksOnly != true and .disableAllHooks != true' >/dev/null 2>&1; then
-      report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and stop the folder's own hooks (or cannot be read), so no session there is guarded: only the organization's admin can merge the two (managedSourcesBehavior, docs/fleet-guard.md)"
-    elif jq -e --argjson e "$(guard_hook_entry || echo null)" '$e != null and .disableAllHooks != true and any(.hooks.PreToolUse[]?; . == $e)' "$dir/settings.json" >/dev/null 2>&1; then
-      report ok "fleet guard $dir" "its organization's settings replace the managed entry; the folder's own settings run the guard"
-    else
-      report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and the folder's own settings do not run the guard, so no session there is guarded: fleet accounts sync"
-    fi
-  fi
+  # Where the login's organization sends settings, the managed guard entry is skipped (#988).
+  # With no guard installed there is nothing to reach: guard_check says that.
+  guard_installed || continue
+  if [[ $dir == "$FLEET_DEFAULT_CONFIG" ]]; then guard_fix="add fleet/guard/50-fleet-guard.json's PreToolUse entry to its settings.json (the sync never writes this folder)"; else guard_fix="fleet accounts sync"; fi
+  case $(guard_reach "$dir") in
+    managed) ;;
+    own) report ok "fleet guard $dir" "its organization's settings replace the managed entry; the folder's own settings run the guard" ;;
+    unread) report warn "fleet guard $dir" "remote-settings.json cannot be read; the folder's own settings run the guard, unless its organization stops them" ;;
+    stopped) report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and stop the folder's own hooks, so no session there is guarded: only the organization's admin can merge the two (managedSourcesBehavior, docs/fleet-guard.md)" ;;
+    *) report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and the folder's own do not run the guard, so no session there is guarded: $guard_fix" ;;
+  esac
 done
 
 # Each role's preferred account: a live pane left on another while its own has room.

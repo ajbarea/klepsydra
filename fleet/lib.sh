@@ -1799,6 +1799,30 @@ managed_file_skipped() { # DIR
   rc=$?
   (( rc != 1 )) # 1 is jq's false; any other failure is a file it could not read
 }
+# Whether the guard's root install is on this machine: without its script a hook would refuse every call.
+guard_installed() { [[ -f ${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}/fleet-guard.sh ]]; }
+# How the guard reaches the sessions of config folder DIR (#988), one word:
+#   managed  the root-owned entry runs it
+#   own      that entry is skipped, and the folder's own settings run it
+#   unread   the same, but what the organization sends cannot be read, so it may stop them
+#   stopped  the organization's settings also stop a folder's own hooks (any value of these
+#            keys but false or a list without hooks: a value it cannot read may lock too)
+#   none     nothing runs it
+guard_reach() { # DIR
+  local r=$1/remote-settings.json sent entry
+  managed_file_skipped "$1" || { echo managed; return; }
+  sent=$(jq -e 'if type == "object" then
+      if [.allowManagedHooksOnly, .disableAllHooks] + [.strictPluginOnlyCustomization | if type == "array" then any(.[]; . == "hooks") else . end]
+        | any(. != null and . != false) then "stopped" else "own" end
+    else "unread" end' -r -- "$r" 2>/dev/null) || sent=unread
+  [[ $sent == stopped ]] && { echo stopped; return; }
+  if entry=$(guard_hook_entry) && jq -e --argjson e "$entry" \
+    '.disableAllHooks != true and any(.hooks.PreToolUse[]?; . == $e)' -- "$1/settings.json" >/dev/null 2>&1; then
+    echo "$sent"
+  else
+    echo none
+  fi
+}
 # The guard's hook as fleet/guard/50-fleet-guard.json registers it: the root-owned script.
 guard_hook_entry() { jq -ce '.hooks.PreToolUse[0] // empty' -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/guard/50-fleet-guard.json" 2>/dev/null; }
 

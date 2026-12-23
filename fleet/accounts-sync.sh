@@ -107,12 +107,22 @@ settings() {
   local src=$SRC/settings.json dst=$DST/settings.json own want tmp guard=null
   [[ -r $src ]] || return 0
   own=$(jq -c '{model} | with_entries(select(.value != null))' "$dst" 2>/dev/null) || own='{}'
-  if [[ -f ${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}/fleet-guard.sh ]] && managed_file_skipped "$DST"; then
+  if guard_installed && managed_file_skipped "$DST"; then
     guard=$(guard_hook_entry) || { err "no guard entry in $here/guard/50-fleet-guard.json; $dst is not written"; drift=1; return 0; }
   fi
-  want=$(jq -S --argjson own "${own:-{\}}" --argjson guard "$guard" '. + $own
-    | if .hooks.PreToolUse? then .hooks.PreToolUse |= map(select([.hooks[]?.args[]?] | index("/usr/local/lib/fleet-guard/fleet-guard.sh") | not)) else . end
-    | if $guard then .hooks.PreToolUse += [$guard] else . end' "$src") || return 0
+  # A guard hook the source holds is taken out by itself, never its neighbours in the same group.
+  want=$(jq -S --argjson own "${own:-{\}}" --argjson guard "$guard" '
+    def is_guard: type == "object" and ([.command, .args[]?] | any(type == "string" and contains("/usr/local/lib/fleet-guard/fleet-guard.sh")));
+    . + $own
+    | if (.hooks | type) == "object" and (.hooks.PreToolUse | type) == "array" then
+        .hooks.PreToolUse |= map(if type == "object" and (.hooks | type) == "array" and any(.hooks[]; is_guard)
+          then .hooks |= map(select(is_guard | not)) | select(.hooks != []) else . end)
+      else . end
+    | if $guard == null then . else .hooks.PreToolUse += [$guard] end' "$src" 2>/dev/null) && [[ -n $want ]] || {
+    err "$src is not settings the guard's hook can be added to, or does not parse; $dst is left as it is"
+    drift=1
+    return 0
+  }
   [[ $want == "$(jq -S . "$dst" 2>/dev/null)" ]] && return 0
   if (( check )); then differs "$dst is not ~/.claude's settings"; return 0; fi
   inside_src settings.json && return 0
