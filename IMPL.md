@@ -11,9 +11,28 @@
 - Before (7 days to 12-23, `fleet guard stats`): 593 refusals of 26,102 guarded calls, 2.3 per 100.
 - Review r1 (fresh Opus): 6 Should-fix (redaction slow and leaky, flag order, mistyped ids, a rate with no log, a log failure that
   changed the refusal), 7 nits; fixed, most by dropping the second copy of the call.
-**Next**: #988 merges first; then Opus review until clean, `make pre-push`, PR, merge, AJ's root reinstall (at the job's end), and the
-`friction-harvest` cron prompt reads this log. Then the test that every refusal's suggestion passes the guard.
-**Verify**: `python3 -I fleet/test_guard_log.py`; `make test-guard`.
+- Review r2 (fresh Opus, on 4a1867c5): not clean, 1 Should-fix, 4 nits. **OPEN, fix these first:**
+  1. Should-fix, guard_log.py `misfire`: a mark is redacted by trace.py's `scrub` alone, which misses shapes the guard's `SECRETS` knows
+     (`curl -u me:S`, `redis://:S@h`, `sk_live_`, `ASIA`, a PEM body). Run both (the guard's `redact` on short pieces only: its time grows
+     with the square of the length), and run `refusal_ids`' table of shapes through a mark in test_guard_log.py.
+  2. `call_of`: skip a transcript line with no `cwd` (`api-request-blob` lines repeat a call without one; 1 of 466 real refusals).
+  3. `shown()`: 4,100 leading blanks make `rsplit(None, 1)[0]` raise IndexError, so no line is logged.
+  4. fleet-guard.sh `record`: `tool_use_id` or `agent_id` keys inside `tool_input` can stand in for the real ones on the entry's own line.
+  5. Shapes still in the log line: `PRIVATE_KEY=S`, `Cookie: sid=S`, `sshpass -p S`, `mysql -pS`.
+**Next**: fix those, fresh Opus review until clean (r3), squash the wip commits' story into the PR body, `make pre-push`, PR (bug or enhancement,
+`engine:opus`, assignee), merge. Then the `friction-harvest` prompt in `~/.local/state/fleet-orchestrator/schedule.json` reads
+`fleet guard stats` and `fleet guard misfires`.
+**Then, in order (the brief has the details)**: #989 (each refusal's way out as data, and a test that it passes the guard and fits the job; about
+65 `ctx.deny` sites, a handful of repeated ways); #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface.
+**Misreads met on 12-22, cases for the misparse and sed steps**: a quoted heredoc written with `cat` to a scratch file whose text holds
+`here=$root/fleet` (read as a write to the main checkout); `umask 077` in the main checkout ("may change files"); `sed "s|$HOME|~|"` to stdout;
+`sed -n 226,229p $D/docs/x.md`; `bash -n fleet/install.sh` (read as an install); `sed -n 1,9p $C`. Slow: a 16.5 KB heredoc took 52.6 s to judge, and
+200 KB of `://` or `a=` takes 1.5 s.
+**Tools**: `~/.local/state/fleet-orchestrator/guard-dx/` holds `replay.py`, `extract.py`, `summ.py` (a week of real calls judged by a given guard;
+main's on 12-22: 1,200 of 24,941 refused, 561 live) and `mut941.py` (only this branch's mutants, 40 s).
+**At the job's end**: one line in needs-you.md for the root reinstall (command in docs/fleet-guard.md): until then the installed guard is the old one, so
+its log lines have no check or call id.
+**Verify**: `python3 -I fleet/test_guard_log.py`; `make test-guard` (last full run, before the redesign: 1077 of 1077 mutants killed).
 
 ## Branch fix/menu-focus-983 (#983): keys and clicks in a card's menu do what the menu shows
 - Cause 1: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu

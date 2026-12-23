@@ -83,7 +83,7 @@ else `/mnt/c/Users/ajbar/fleet-briefing` when it exists (WSL), else
 prompts name it, and `fleet install` writes it into the CI watch unit, so rerun
 the install after cloning the briefing on a new machine.
 `fleet-tmux-watch` checks the fleet's tmux server every minute. `fleet-keepalive` runs `fleet keepalive` every 10 minutes (at :02, :12 and so on). `fleet-schedule` runs `fleet schedule tick` each minute. `fleet-accounts-sync` runs `fleet accounts sync`
-hourly and whenever `~/.claude`'s settings or plugin lists change. `fleet-memfrag-log`
+hourly and whenever `~/.claude`'s settings or plugin lists change, or what an organization sends a second folder. `fleet-memfrag-log`
 logs WSL memory fragmentation every 30 minutes to `memfrag.log`. `fleet-doctor`
 is described above. `fleet/fresh-now.sh [PANE...]` gives each registered pane a
 fresh conversation in place (`/clear`, `/remote-control`, then its brief), or
