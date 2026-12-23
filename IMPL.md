@@ -18,8 +18,8 @@
   `X=-i; sed --sandbox "$X" s/a/b/ FILE` edits FILE. Fixed: before two more words, the script word under `--sandbox` is judged as an option too, and a script written
   out that is none is refused (`bash -c "sed --sandbox '$X' .."`).
   The pass on that fix found 1 Should-fix: `"$X"e` was read as `$Xe`, a name nothing sets, so an option got through. The word reader now writes `${X}e`
-  (`NAME_THEN_QUOTE`, `Lexer.name_end`); 4,472 real calls hold such a word and no verdict changed. Left: `source o; sed --sandbox "$X" S FILE`.
-- **Next**: one verify pass on that word-reader fix; the PR from `guard-dx/pr859.md`, after the misreads PR (#1015) merges.
+  (`NAME_THEN_QUOTE`, `Lexer.name_end`); 4,472 real calls hold such a word and no verdict changed. A pass on that: a heredoc's delimiter stays its text (fixed). Left: `source o; sed --sandbox "$X" S FILE`.
+- **Next**: sed, paths, differential and the push gate at the last commit; the PR from `guard-dx/pr859.md`, after the misreads PR (#1015) merges.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does

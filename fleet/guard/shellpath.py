@@ -116,7 +116,7 @@ ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a 
 # never two words side by side or a path's . or / after a name (dash runs (( )) as commands).
 ARITH_COMMAND = re.compile(r"(?:(?!\w\s+[\w$]|[\w}\])]\s*/\s*[A-Za-z_])(?:[\w\s+*/%<>=!&|^~?:;,()\[\]-]|\$\w+|\$\{\w+\}|\$[#?]|\$\([^()]*\)))*")
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
-NAME_THEN_QUOTE = re.compile(r"""([A-Za-z_]\w*)(?:\\\n)*["'$\\](?:\\\n|["'$\\])*[\w(]""")  # a $NAME a quote ends inside a word
+NAME_THEN_QUOTE = re.compile(r"""([A-Za-z_]\w*)(?:\\\n)*["'$\\](?:\\\n|["'$\\])*[\w(\[]""")  # a $NAME a quote ends inside a word
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
@@ -287,7 +287,7 @@ class Lexer:
             elif c == "$" and i + 1 < n and s[i + 1] == '"':
                 i = self.dquote(i + 2, st, here)
             elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
-                k = self.name_end(i)
+                k = self.name_end(i, st)
                 st["word"].append("${" + s[i + 1 : k] + "}" if k else c)  # $NAME, $1, $@: kept as written
                 st["has"] = st["var"] = st["split"] = True
                 st["dollars"] = st.get("dollars", 0) + 1
@@ -516,10 +516,10 @@ class Lexer:
         self.segs.extend(sub.segs)
         self.ok = self.ok and sub.ok
 
-    def name_end(self, i):
+    def name_end(self, i, st):
         """Where the name of the $NAME at I ends, when a quote or a \\ ends it with more of the word
-        behind it ("$X"e is ${X}e, not $Xe), else 0."""
-        m = NAME_THEN_QUOTE.match(self.s, i + 1)
+        behind it ("$X"e is ${X}e, not $Xe), else 0. A heredoc's delimiter is its text: $Xe."""
+        m = st["redir"] not in ("<<", "<<-") and NAME_THEN_QUOTE.match(self.s, i + 1)
         return m.end(1) if m else 0
 
     def dquote(self, i, st, here):
@@ -549,7 +549,7 @@ class Lexer:
                 k = 0
                 if c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                     st["var"], st["dollars"] = True, st.get("dollars", 0) + 1
-                    k = self.name_end(i)
+                    k = self.name_end(i, st)
                 st["word"].append("${" + s[i + 1 : k] + "}" if k else c)
                 i = k or i + 1
         if i >= n:

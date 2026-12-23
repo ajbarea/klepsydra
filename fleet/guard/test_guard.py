@@ -2607,6 +2607,7 @@ REFUSED += [(c, "", "protected") for c in [
     f"cd {M}; node -e 'require(\"child_process\").execSync(`case 1 in 1) rm -rf fleet;; esac`)'",
     f"cd {M}; X=/tmp; read X < f; cd $X && rm -rf fleet", f'cd {M}; X=/tmp; read X; cd "$X"; git remote remove origin', f"cd {M}; X=/tmp; read X < f; rm -rf $X/fleet",
     "rsync -a --log-file ~/.local/bin/fleet a/ /tmp/b", f"cd {M}; rsync -a --write-batch fleet/x a/ /tmp/b",
+    f'cd {M}; cat <<"$X"e\nbody\n$Xe\nrm README.md', f'cd {M}; cat <<-$X"e"\nbody\n$Xe\nrm README.md',
     f'D={M}/fle; echo x > "$D"et/fleet.sh', f"D={M}/fle; echo x > $D'et'/fleet.sh",
     # (review r8: the cd fails, D stays empty, and cd "" stays here)
     f'cd {M}/.claude/worktrees/w; cd /tmp/gone-x && D=$(mktemp -d)\ncd "$D"\ngit remote remove origin',
@@ -5499,7 +5500,8 @@ MUTANTS = [
     ('a sed whose word may be -i read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.inplace:'),
     ('--sandbox named for a script bash splits', 'fleet_guard.py', '    if split:\n        return way("sandbox"', '    if False:\n        return way("sandbox"'),
     ('a built sed that edits in place read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.built:'),
-    ('a quote after a name read as more of it', 'shellpath.py', 'm = NAME_THEN_QUOTE.match(self.s, i + 1)', 'm = None'),
+    ('a quote after a name read as more of it', 'shellpath.py', 'm = st["redir"] not in ("<<", "<<-") and NAME_THEN_QUOTE.match(self.s, i + 1)', 'm = None'),
+    ("a heredoc's delimiter read as a name and a letter", 'shellpath.py', 'm = st["redir"] not in ("<<", "<<-") and ', 'm = '),
     ("a script word --sandbox leaves as -i", 'fleet_guard.py', 'if got and len(got[3]) > 1 for i, _', 'if False for i, _'),
     ("a script before one file read as -i", 'fleet_guard.py', 'if got and len(got[3]) > 1 for i, _', 'if got for i, _'),
     ("an -e script read as -i", 'fleet_guard.py', ' for i, _ in got[0] if i not in got[2]}', ' for i, _ in got[0]}'),
