@@ -289,6 +289,13 @@ paths = ["**"]
 run = "python3 -I fleet/test_prune_shots.py"
 
 [[check]]
+id = "whatsnew"
+class = "tests"
+ci = ["ci.yml/test/What's new tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_whatsnew.py"
+
+[[check]]
 id = "ci-gate"
 class = "tests"
 ci = ["ci.yml/test/CI gate tests"]

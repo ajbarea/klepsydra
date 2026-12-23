@@ -1,0 +1,386 @@
+{
+  "repo": "ajbarea/klepsydra",
+  "at": 1798002798,
+  "held": {
+    "app": 1797997398,
+    "fleet": 1797997398
+  },
+  "first": false,
+  "mark": true,
+  "waiting": {
+    "app": 0,
+    "fleet": 0
+  },
+  "unknown": [],
+  "changes": [
+    {
+      "pr": 990,
+      "at": 1797997398,
+      "line": "Run the guard where an organization's settings replace the managed entry",
+      "face": "af_alloy",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 987,
+      "at": 1797990565,
+      "line": "Professions theme: the sprout face is the Gardener, not the Mentor",
+      "face": "af_heart",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 984,
+      "at": 1797988128,
+      "line": "A card's menu never sends Interrupt for End session",
+      "face": "bf_isabella",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 982,
+      "at": 1797980214,
+      "line": "The tests now wait until the slide has ended",
+      "face": "bf_isabella",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 981,
+      "at": 1797976418,
+      "line": "Pressing Show card on a \"Hephaestus finished.\" message now always ends on that card",
+      "face": "bf_isabella",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 980,
+      "at": 1797974587,
+      "line": "Opening klepsydra while it runs no longer starts a second copy",
+      "face": "bf_isabella",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 979,
+      "at": 1797971252,
+      "line": "Every palette now has a light version, and Streams is light on it",
+      "face": "bf_isabella",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 976,
+      "at": 1797967461,
+      "line": "Settings: still characters, resets, search by everyday words, and headings",
+      "face": "bf_isabella",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 966,
+      "at": 1797962830,
+      "line": "Settings now has a palette studio: pick a look, or turn a dial, and every window changes as you do",
+      "face": null,
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 964,
+      "at": 1797961921,
+      "line": "The tray's Troubleshooting menu now has three repairs of its own",
+      "face": null,
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 961,
+      "at": 1797947850,
+      "line": "Pin the orchestrator's card first, a full row in split view",
+      "face": "am_fenrir",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 959,
+      "at": 1797944738,
+      "line": "One Settings page with a live preview, and a short tray",
+      "face": "af_alloy",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 957,
+      "at": 1797937448,
+      "line": "Fleet install now takes the four agent names out of a running server's environment, as it already did the trace and run id",
+      "face": "af_bella",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 934,
+      "at": 1797937074,
+      "line": "Alert the orchestrator when the briefing sync keeps failing",
+      "face": "am_michael",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 948,
+      "at": 1797936155,
+      "line": "Make pre-push FULL=1 still runs everything",
+      "face": "af_nova",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 955,
+      "at": 1797929067,
+      "line": "Record the 12-17 identity decision and keep the retinue mockup",
+      "face": null,
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 954,
+      "at": 1797928381,
+      "line": "One line in fleet/brief-tail.md, so every worker brief carries the rule without anyone adding it",
+      "face": "bf_emma",
+      "deps": false,
+      "new": true
+    },
+    {
+      "pr": 942,
+      "at": 1797917070,
+      "line": "The fleet hook now gives each session one face when it starts, writes it in the session's record as face, and never changes it",
+      "face": "af_bella",
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 933,
+      "at": 1797878619,
+      "line": "Bump the cargo group across 1 directory with 5 updates",
+      "face": null,
+      "deps": true,
+      "new": false
+    },
+    {
+      "pr": 631,
+      "at": 1797877741,
+      "line": "Bump notify from 8.2.2 to 9.0.0 in /src-tauri",
+      "face": null,
+      "deps": true,
+      "new": false
+    },
+    {
+      "pr": 930,
+      "at": 1797852563,
+      "line": "The fleet guard refuses these loops, in Bash and in Monitor scripts, and names gh event listen instead",
+      "face": "bm_george",
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 925,
+      "at": 1797822261,
+      "line": "#784 landed",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 924,
+      "at": 1797816820,
+      "line": "Every API job on the Headless runs row, running ones live",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 895,
+      "at": 1797797187,
+      "line": "Warn in doctor on sessions stuck in done over 2 hours",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 917,
+      "at": 1797795210,
+      "line": "A refused or unread Copilot quota is no room",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 916,
+      "at": 1797777626,
+      "line": "#879 landed (PR #915), installed and checked live",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 915,
+      "at": 1797765773,
+      "line": "Agents and Today become an icon view switch; Needs you its own toggle",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 909,
+      "at": 1797711984,
+      "line": "Routing is unchanged: Hydrogen High stays the measured model until Helium High is scored against it",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 912,
+      "at": 1797711248,
+      "line": "Split the 28-minute suites job into three parallel jobs",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 905,
+      "at": 1797690796,
+      "line": "Accept the 2.1.352 Remote Control menu footer",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 904,
+      "at": 1797654521,
+      "line": "One home a mutant, and the case-table rows the race hid",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 903,
+      "at": 1797650815,
+      "line": "Official docs as a research source; sister sweeps are automatic",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 799,
+      "at": 1797620684,
+      "line": "Bump windows from 0.62.2 to 0.101.0 in /src-tauri",
+      "face": null,
+      "deps": true,
+      "new": false
+    },
+    {
+      "pr": 898,
+      "at": 1797607196,
+      "line": "Show the Today water clock",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 798,
+      "at": 1797606459,
+      "line": "Bump windows-sys from 0.61.2 to 0.101.0 in /src-tauri",
+      "face": null,
+      "deps": true,
+      "new": false
+    },
+    {
+      "pr": 855,
+      "at": 1797572396,
+      "line": "Stub process list and route /proc reads through KLEPSYDRA_PROC",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 885,
+      "at": 1797543863,
+      "line": "Athena's idle loop at parity with Heph; scripts/idle builds any character",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 888,
+      "at": 1797496058,
+      "line": "The blocked chip rides the footer; one text column; rows and lanes spaced by their own figures",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 876,
+      "at": 1797472009,
+      "line": "No empty band under a figure or a stretched card",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 872,
+      "at": 1797469975,
+      "line": "Trim comments to what helps run, debug or change the code",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 871,
+      "at": 1797460875,
+      "line": "Kill 'a body not from moves after it' on the case table alone",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 870,
+      "at": 1797447772,
+      "line": "A dead pane's viewer closes its own pane after Enter",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 868,
+      "at": 1797444037,
+      "line": "A wait stalled past its deadline looks once more before it gives up",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 864,
+      "at": 1797432250,
+      "line": "The doctor group sets up the second folder it reads (main red after #854)",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 854,
+      "at": 1797418000,
+      "line": "An expired login is reported as one, not as a usage limit",
+      "face": null,
+      "deps": false,
+      "new": false
+    },
+    {
+      "pr": 850,
+      "at": 1797380791,
+      "line": "Kill two mutants on the case table alone",
+      "face": null,
+      "deps": false,
+      "new": false
+    }
+  ],
+  "new": 17
+}

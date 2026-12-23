@@ -3,7 +3,8 @@
 // or with ?demo a sample fleet, its times moved up to now (serve the repo root
 // and open /src/wall.html?demo: the sample sits outside the bundled src/);
 // ?demo=8 shows its first eight sessions, ?demo&empty none and ?demo&ended the
-// ended ones, ?demo&wrapup adds a sample wrap-up request and answers, and
+// ended ones, ?demo&wrapup adds a sample wrap-up request and answers,
+// ?demo&whatsnew a sample of what changed, and
 // ?theme=<id> picks a character theme.
 // `onMessage` gets `{sessions, speaking}` snapshots and `{focus: id}` requests.
 // In a browser a snapshot's speaking line replays, a sentence at a time.
@@ -94,6 +95,20 @@ export function demoDayUrl(app, search) {
 export function demoWrapupUrl(app, search) {
   const q = new URLSearchParams(search);
   return !app && q.has("demo") && q.has("wrapup") ? "../scripts/fixtures/wrapup-demo.json" : null;
+}
+
+/** The browser's sample of what changed in klepsydra, only with ?demo&whatsnew and never inside the app. */
+export function demoWhatsNewUrl(app, search) {
+  const q = new URLSearchParams(search);
+  return !app && q.has("demo") && q.has("whatsnew") ? "../scripts/fixtures/whatsnew-demo.json" : null;
+}
+
+/** That sample, its times moved up to now; null without one. */
+export async function demoWhatsNew() {
+  const v = await sample(demoWhatsNewUrl(inTauri, location.search));
+  if (typeof v?.at !== "number") return v;
+  const { at, ...rest } = v;
+  return shifted(rest, Math.floor(Date.now() / 1000) - at);
 }
 
 /** `snapshot` with the wrap-up sample's request and each session's answer. */

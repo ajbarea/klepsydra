@@ -1,43 +1,82 @@
 # IMPL: klepsydra main
 
 ## Branch feat/guard-ways-989 (#989): every way out a refusal names is real, allowed and for the same job
-- Before it: #988 (PR #990) and #941 (PR #992) merged and installed; the `friction-harvest` prompt reads `fleet guard stats`, `misfires` and `log`.
-- **Baseline (12-22, `ways_base.py`, 1,770 refused cases of the guard's own table, about 65 `ctx.deny` sites)**: with the blanks filled in, 1 of
-  about 2,400 suggested commands is refused (`git worktree add ...` from inside the main checkout's fleet/). What is wrong instead:
-  1. 52 refusals (check_tmux) say `fleet launch`, which does not exist (fleet/fleet has no such command): the way is `launch.sh NAME BRIEF-FILE`.
-  2. Wrong job first: `fleet close NAME` or `fleet send PANE TEXT` lead 165 and 102 refusals, a session's own test server or process among them.
-     One text lists send, launch, close and `tmux -L` together, whatever tmux command was refused.
-  3. Placeholders where the guard knows the value (the pane after -t, the pid, the folder, the rest of the tmux command after `tmux -L NAME`).
-  4. A read-only `sed -n` is told to use the Edit tool: the way is the Read tool (the verdict itself changes in the sed step, not here).
-  5. `git pull -q --ff-only` in the main checkout is told to make a worktree first; `git pull --ff-only origin main` is the way and comes last.
-- **Done**: a refusal's ways out are data (`way()`, `CHANGE`, `CLOSE`, `tmux_ways`, `pr_ways`; `ctx.deny(kind, reason, *ways, path=None)`), and `ways_out` in
-  test_guard.py runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and `WAY_FILLS` what a blank is filled with; 23 mutants.
-- **Checked**: 24,941 real calls, no verdict differs from main's (`replay.py`); of the 1,200 refused, every one names a way and the guard allows them all
-  (`ways_real.py`). All 2,306 cases pass. The mean reason grew from 381 to 425 characters.
-- The installed root guard is still the old one, so its log lines hold no call id: a mark made now keeps only the start of the command
-  (b430daa68c96 is one). It ends with the root reinstall, one needs-you line at the job's end.
-- Reviews r1 to r9 (each a fresh Opus): no Blocking, no verdict changed, no exception in any round; every Should-fix is fixed with a row that failed
-  first and a mutant. r9 (on be1b1296) had three: `git worktree remove --force` told to make a worktree, a function named `t` told to use a tmux server,
-  a fleet file named beside a copy read as an install. Fixed in 988c85ea.
-**Next, in order**: (1) review r10 on 988c85ea is running. (2) Fix what it finds, rows first, until a round is clean. (3) `make pre-push`, push.
-  (4) Open the PR with `guard-dx/pr989.md` as its body: fill in the REVIEWS line and the numbers. (5) Merge once CI is green, pull the main checkout,
-  `fleet install`, update the guard-dx line in queue.md. (6) Merge this branch into feat/guard-heavy-940 (worktree guard-940: #940 and #953, code and
-  docs done, review not started), then that into fix/guard-misparse (worktree guard-misparse: step 4, fixes and rows written, checks running).
-  Left on purpose: a loop that polls two PRs names the first; `sed -n X f 2>err.log` is told to edit (the parser drops the fd); a malformed payload names no way.
-**#940, measured (a week of calls)**: bare whole-suite runs are few and clear: `pytest -n ...`, `pytest` with no path, `make test`; runs of one file are in the
-  hundreds and stay allowed. klepsydra's own targets (`$(HEAVY)` in its Makefile) and `make pre-push` take their slot themselves: leave them.
-**Then, in order (the brief has the details)**: #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface; the after figures.
+- **Slice**: a refusal's ways out are data (`way()`, `tmux_ways`, `pr_ways`, `remove_ways`; `ctx.deny(kind, reason, *ways, path=None)`). `ways_out` in
+  `fleet/guard/test_guard.py` runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and
+  `WAY_FILLS` what a blank is filled with. No verdict changes.
+- **Checked** on d1dcab69: 2,309 cases; 72 new mutants killed; 24,941 real calls judged as main judges them (`replay.py`), every refusal naming a way the
+  guard allows (`ways_real.py`); the mean reason 381 -> 421 characters; the same time per call (`paired_ms.py`).
+- **Reviewed**: 15 rounds, each a fresh Opus. No round found a changed verdict; each Should-fix got a failing row, then a fix and a mutant. r15 is clean.
+- **Next**: PR open; merge once CI is green, then `git pull --ff-only origin main` in the main checkout, `fleet install`, the guard-dx line in queue.md.
+- **Left for the misreads branch** (r15's nits): a bare worktree name after a cd that may fail is filled in; `TMUX= tmux ..` and `env -u TMUX tmux ..` are read
+  as the fleet's server; `cd "$R/k" && git remote remove ..` is not told to name the repository. **Left on purpose**: a loop that polls two PRs names the
+  first; `sed -n X f 2>err.log` is told to edit; a malformed payload names no way.
+- **The other branches of this job, stacked in this order**: `feat/guard-heavy-940` (#940, #953; worktree guard-940; in review r2; drop its `fleet heavy --help`
+  part when PR #1003 merges), `fix/guard-misparse` (#881 #843 #929 #765 #812 #847 #859; worktree guard-misparse; not reviewed yet), then the sed step.
+- The installed root guard is the old one, so its log lines hold no call id. The job ends with one needs-you line for the root reinstall.
+- **Rate before the job**: 593 refusals of 26,102 guarded calls in 7 days, 2.3 per 100 (`fleet guard stats`).
+- **Tools** in `~/.local/state/fleet-orchestrator/guard-dx/`: `ways.py` (#989's test alone, 2 s), `mutways.py`, `one_mutant.py WORD`, `anchors.py`, `replay.py`,
+  `ways_real.py`, `changed.py`, `paired_ms.py`; `week/` holds the week's calls and main's verdicts.
+**Verify**: `python3 -I fleet/guard/test_guard.py` (all cases), `make test-guard` (its mutants too).
 **Misreads met on 12-22, cases for the misparse and sed steps**: a python heredoc whose strings `utf-8`, a newline and `w` were joined into
 `klepsydra/utf-8/\n/w/utf-8` (12-23T04:37Z, cwd the main checkout; twin of the `content/\n/text` case); a quoted heredoc written with `cat` to a
 scratch file whose text holds `here=$root/fleet` (read as a write to the main checkout); `umask 077` in the main checkout ("may change files");
 `cd MAIN && grep ...` refused at 12-23T04:36Z (fleet guard log 68bfe36aeda3, not looked into); `sed "s|$HOME|~|"` to stdout; `sed -n 226,229p $D/docs/x.md`;
 `sed -n "$(grep -n ... | cut -d: -f1),+45p" FILE`; `bash -n fleet/install.sh` (read as an install); `sed -n 1,9p $C`. Slow: a 16.5 KB heredoc took 52.6 s to
 judge, a 3 MB command 54 s, and 200 KB of `://` or `a=` takes 1.5 s; the hook's limit is 15 s.
-**Tools**: `~/.local/state/fleet-orchestrator/guard-dx/` holds `ways.py` (only #989's test, 2 s), `mutways.py` (its mutants), `one_mutant.py WORD`, `anchors.py`
-(stale mutant anchors), `ways_real.py` and `ways_groups.py` (the ways on real refusals; the second prints samples to read), `week/` (the week's calls, main's guard and both
-verdicts, for the before and after; split the calls in four and replay them side by side: 30 s), and `ways_base.py` (this baseline, 5 s), `replay.py`, `extract.py`, `summ.py` (a week of real
-calls judged by a given guard; main's on 12-22: 1,200 of 24,941 refused, 561 live). Rate before the job: 593 refusals of 26,102 guarded calls in 7 days, 2.3 per 100.
-**Verify**: `python3 -I fleet/guard/test_guard.py` (all cases), `make test-guard` (its mutants too).
+
+## Branch feat/guard-misfire-941 (#941): every fleet guard refusal on record, and a way to mark a wrong one
+- The refusal's fleet.log line (`log_refusal`, and `record` in fleet-guard.sh) now has the id the refusal shows, the check's name,
+  the `agent_id` and the `tool_use_id`. The transcript holds the call whole, so the guard writes no copy of its own.
+- `fleet guard misfire [ID] [--suggestion | --right] 'WHY'`, `misfires` (judged again by the checkout's guard), `log`, `stats`:
+  `fleet/guard_log.py`. A mark keeps the call, secrets redacted, in `guard-misfires.jsonl`.
+- `shown()` cuts a text before it redacts it, since the patterns' time grows with the square of the length.
+- Marking never changes a verdict. No refusal is made or lifted by this branch.
+- Checks: `refusal_ids` in fleet/guard/test_guard.py with 24 mutants, `fleet/test_guard_log.py` (CI step "Guard log tests").
+- Before (7 days to 12-23, `fleet guard stats`): 593 refusals of 26,102 guarded calls, 2.3 per 100.
+- Review r1 (fresh Opus): 6 Should-fix (redaction slow and leaky, flag order, mistyped ids, a rate with no log, a log failure that
+  changed the refusal), 7 nits; fixed, most by dropping the second copy of the call.
+- Review r2 (fresh Opus, on 4a1867c5): 1 Should-fix (a mark kept secrets the log hides), 4 nits; all fixed. A mark is now redacted by the
+  guard's patterns, then trace.py's; both places are tested on one list of shapes (`secret_shapes()` in test_guard.py).
+- Review r3 (fresh Opus, on 33cb29e4): clean, 4 nits; three pattern nits fixed after it. The verify pass (on c3b87202) found
+  that fix leaked escaped single quotes and nested escaped ones: fixed, and compared with the older patterns on 37,000 generated quotings
+  (`diff_redact.py` in the tools folder). A last verify pass (on 6aabbd57) was clean. Known gaps it named, left as they are: a value in escaped
+  quotes on the line after its name (`(?=\\*["'])` would hide it), and a quote inside a secret at three quoting levels.
+**Next**: the PR is open; merge it once CI is green and its comments are read, then `fleet install` from main. Then the `friction-harvest` prompt in `~/.local/state/fleet-orchestrator/schedule.json` reads
+`fleet guard stats` and `fleet guard misfires`.
+**Then, in order (the brief has the details)**: #989 (each refusal's way out as data, and a test that it passes the guard and fits the job; about
+65 `ctx.deny` sites, a handful of repeated ways); #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface.
+**Misreads met on 12-22, cases for the misparse and sed steps**: a quoted heredoc written with `cat` to a scratch file whose text holds
+`here=$root/fleet` (read as a write to the main checkout); `umask 077` in the main checkout ("may change files"); `sed "s|$HOME|~|"` to stdout;
+`sed -n 226,229p $D/docs/x.md`; `bash -n fleet/install.sh` (read as an install); `sed -n 1,9p $C`. Slow: a 16.5 KB heredoc took 52.6 s to judge, and
+200 KB of `://` or `a=` takes 1.5 s.
+**Tools**: `~/.local/state/fleet-orchestrator/guard-dx/` holds `replay.py`, `extract.py`, `summ.py` (a week of real calls judged by a given guard;
+main's on 12-22: 1,200 of 24,941 refused, 561 live) and `mut941.py` (only this branch's mutants, 40 s).
+**At the job's end**: one line in needs-you.md for the root reinstall (command in docs/fleet-guard.md): until then the installed guard is the old one, so
+its log lines have no check or call id.
+**Verify**: `python3 -I fleet/test_guard_log.py`; `make test-guard` (last full run, before the redesign: 1077 of 1077 mutants killed).
+
+## Branch feat/whatsnew-950 (#950): "What's new" in the wall
+- Record: `fleet/whatsnew.py installed` (end of `fleet install`, never for a dry run or a failed one) writes `installed.json`; the app
+  carries its own commit, compiled in as `KLEPSYDRA_BUILT` by `scripts/built-stamp.sh`. A PR is in once every part it touches is at
+  or past it, so either part can be updated alone (docs/whats-new.md).
+- List: `whatsnew.json`, 30 days of merges, each PR's What line and maker's face, asked of GitHub once.
+- App: `fleet/src/whatsnew.rs` (the view, the follower), `src/whatsnew.rs` (commands; prefs `whatsnew_mark`, `whatsnew_seen`).
+- Wall: `src/fleet/whatsnew.{js,css}`: the mark (on narrow bars it ends the counts' line, so the bar keeps its height), the sheet (a
+  popover), the river. Settings: row `whatsnew_mark` with **Past updates**. Phone: `/whatsnew.json`, its look kept in the browser.
+- Water runs once and rests: guards.test.js allows no endless animation.
+- Shown only in the browser with demo data (`src/wall.html?demo&whatsnew`); the Windows app was compiled and tested with `--check`,
+  never built or installed.
+- Review r1 (fresh Opus, on 03303ff2): 4 Should-fix (the switch said a saved choice was refused; the list's folder on Debian; one number
+  that is no PR lost its batch of 40; an odd list broke the writer and cost the app its stamp), 8 Minor; fixed but one, below.
+- Review r2 (fresh Opus, on d6cc42d0): 1 Should-fix (the stamp stood between the stage's checks and `rsync --delete`), 4 Minor; fixed.
+- Review r3 (fresh Opus, on ba7cabad): clean, 2 Minor and 3 nits, all fixed after it.
+- Known: one part rolled back while the other moves on, with a look at each state, can leave a change to both unmarked.
+- The wall and phone suites fail the cases #935 lists, the same on main.
+**Next**: CI green, then the merge. That, `fleet install` and the app build are the orchestrator's; the
+first look after them lists the last 30 days.
+**Verify**: `python3 -I fleet/test_whatsnew.py`; `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib whatsnew` in src-tauri;
+`make test-fleet FLEET_SHARD=doctor`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`.
 
 ## Branch fix/river-truth-973 (#973, #974): the river's line, ask, lock and chip tell the truth
 - Line (#973): `hover()` set the line to `labelW + x`, but it sits inside `#wc-plot`, which starts after the names: off by 236 px (68 on
@@ -117,7 +156,7 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   6311e029), each checked live in the Windows app.
 - 🔄 this branch, one PR: the characters' switch (#824, that half only; the size half goes with #968), resets (#969),
   search by everyday words (#970), headings (#971).
-- 📋 the What's new switch: once #950 exists.
+- ✅ the What's new switch: on feat/whatsnew-950.
 
 **Code**
 - #824: `stillness()` in `fleet/idle.js` is the one signal (setting off, not known yet, or reduced motion);

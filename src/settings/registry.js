@@ -28,7 +28,7 @@ export const SECTIONS = [
   { id: "voices", title: "Voices", words: "audio sounds speech speak mute notifications alerts", why: "Which agents you hear, and what calls you back when one needs you." },
   { id: "sessions", title: "Sessions", words: "launch engine", why: "What the New button starts, and the folder an agent wakes up in." },
   { id: "files", title: "Files", words: "documents tasks", why: "The two lists your agents keep for you, as markdown you own." },
-  { id: "system", title: "System", words: "computer general", why: "When klepsydra runs, and where else you can see the wall." },
+  { id: "system", title: "System", words: "computer general", why: "When klepsydra runs, what changed in it, and where else you can see the wall." },
 ];
 
 /** The mode ids and labels of src-tauri/fleet/src/voices.rs VOICES, in its order. */
@@ -230,6 +230,16 @@ export const ROWS = [
       disabled: Boolean(a?.held),
       note: a?.held ? "Held as it is: KLEPSYDRA_NO_AUTOSTART is set." : "",
     }),
+    fallback: true,
+  },
+  {
+    id: "whatsnew_mark",
+    section: "system",
+    label: "What's new",
+    description: "A small mark on the wall when an install brought changes. Off, they wait here.",
+    words: "updates changelog release notes changes version",
+    control: { type: "toggle", button: "Past updates" },
+    bind: "whatsNew",
     fallback: true,
   },
   {
