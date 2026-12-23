@@ -2964,6 +2964,9 @@ def secret_shapes():
         r'''echo "{\"password\": \"SSSSSSSS\"}" ''', r'''echo {\"password\":\"SSSSSSSS horse battery\"} ''', "echo 'password: SSSSSSSS'", 'echo password = "SSSSSSSS"', "x --client-secret SSSSSSSS", "echo sk_live_" + "SSSSSSSS" * 3,
         "echo ASIA" + "S" * 16, "A_TOKEN=" + "x" * 3970 + " ghp_" + "S" * 36,  # the first shrinks, so the text shown reaches the cut in the second
         "curl -ume:SSSSSSSS h", "curl -H 'Coo" + "kie: sid=SSSSSSSS; b=SSSSSSSS' h", "sshpass -p SSSSSSSS ssh h", "sshpass -pSSSSSSSS ssh h",
+        # quotes inside quotes: an escaped one opens a part that holds its spaces too
+        r"bash -c $'x --password \'SSSSSSSS horse battery\' y'", r"echo DB_PASSWORD=\'SSSSSSSS horse battery\'",
+        r'''echo '{\"password\": \"SSSSSSSS horse\\\" battery\"}' ''', """echo '"password":\n  "SSSSSSSS horse battery"' """,
         "mysql -u root -pSSSSSSSS db", "PRIVATE_KEY=SSSSSSSS x", "AWS_SECRET_ACCESS_KEY=SSSSSSSS x", "echo eyJ" + "S" * 12 + ".eyJ" + "S" * 12 + ".SSSS",
     )  # fmt: skip
 
@@ -3008,7 +3011,8 @@ def refusal_ids(run, home, shown, redact):
         if redact(harmless) != harmless:  # a kept case is judged again: it must still read the same
             fails.append(f"a harmless text is redacted: {redact(harmless)!r}")
     # Text that makes a careless pattern crawl: a refusal past the hook's 15 s loses its reason.
-    for unit in ("auth", "secret_", "eyJ", "://", '"', "\\", "-----BEGIN PRIVATE KEY-----", "a=", "--token ", r'\"token\":\"abc\",\"k\":\"v\",'):
+    for unit in ("auth", "secret_", "eyJ", "://", '"', "\\", "-----BEGIN PRIVATE KEY-----", "a=", "--token ", r'\"token\":\"abc\",\"k\":\"v\",',
+                 "token=" + "\\" * 3 + '"', "token=\\'", "token='", 'token=\\"' + "\\" * 9):  # fmt: skip
         t = time.monotonic()
         shown(unit * (200_000 // len(unit)), 1000)
         redact(unit * (24_000 // len(unit)))  # a mark redacts the call whole
@@ -4032,9 +4036,11 @@ MUTANTS = [
     ("a secret cut in two where the text is cut", 'fleet_guard.py', '        text = " ".join(text[: 4 * n].rsplit(None, 1)[:1])\n', '        text = text[: 4 * n]\n'),
     ('a key block redacted by its header alone', 'fleet_guard.py', '(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\\s\\S]*)"\n', '"\n'),
     ("a quoted secret's first word redacted alone", 'fleet_guard.py', """|'[^']*'|\\\\.|\\S)+""", """|\\\\.|\\S)+"""),
-    ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""(?:"(?:[^"\\]|\\.)*"|\\""", r"""(?:\\"""),
-    ("an escaped quote read as an open one", 'fleet_guard.py', r"""|\\"[^"]*"|'""", """|'"""),
-    ("the next line redacted as a name's value", 'fleet_guard.py', '[:=][ \\t]*)"', '[:=]\\s*)"'),
+    ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""(?:"(?:[^"\\]|\\.)*"|{E""", "(?:{E"),
+    ("an escaped quote read as an open one", 'fleet_guard.py', "|{ESCAPED}|", "|"),
+    ("a quote inside an escaped part read as its end", 'fleet_guard.py', r"""(?:\\\\(?:\\.|[^"\\])|\\[^"\\])""", r"""(?:\\[^"\\])"""),
+    ("a value on the line after its name kept", 'fleet_guard.py', r"""(?:\s*(?=[\"'])|[ \t]*))""", r"[ \t]*)"),
+    ("the next line redacted as a name's value", 'fleet_guard.py', '|[ \\t]*))"', '|\\s*))"'),
     ("a date's format taken for curl's password", 'fleet_guard.py', r"(?!\+)[^\s:", r"[^\s:"),
     ("a secret glued to a quoted part kept", 'fleet_guard.py', """|\\S)+""", """|\\S+)"""),
     ("a URL's password kept", 'fleet_guard.py', '    r"(://[^/\\s:@]*:)[^/\\s@]+(?=@)",\n', ''),

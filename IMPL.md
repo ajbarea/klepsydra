@@ -7,13 +7,15 @@
   `fleet/guard_log.py`. A mark keeps the call, secrets redacted, in `guard-misfires.jsonl`.
 - `shown()` cuts a text before it redacts it, since the patterns' time grows with the square of the length.
 - Marking never changes a verdict. No refusal is made or lifted by this branch.
-- Checks: `refusal_ids` in fleet/guard/test_guard.py with 22 mutants, `fleet/test_guard_log.py` (CI step "Guard log tests").
+- Checks: `refusal_ids` in fleet/guard/test_guard.py with 24 mutants, `fleet/test_guard_log.py` (CI step "Guard log tests").
 - Before (7 days to 12-23, `fleet guard stats`): 593 refusals of 26,102 guarded calls, 2.3 per 100.
 - Review r1 (fresh Opus): 6 Should-fix (redaction slow and leaky, flag order, mistyped ids, a rate with no log, a log failure that
   changed the refusal), 7 nits; fixed, most by dropping the second copy of the call.
 - Review r2 (fresh Opus, on 4a1867c5): 1 Should-fix (a mark kept secrets the log hides), 4 nits; all fixed. A mark is now redacted by the
   guard's patterns, then trace.py's; both places are tested on one list of shapes (`secret_shapes()` in test_guard.py).
-- Review r3 (fresh Opus, on 33cb29e4): clean, 4 nits; three pattern nits fixed after it, with one verify pass.
+- Review r3 (fresh Opus, on 33cb29e4): clean, 4 nits; three pattern nits fixed after it. The verify pass (on c3b87202) found
+  that fix leaked escaped single quotes and nested escaped ones: fixed, and compared with the older patterns on 37,000 generated quotings
+  (`diff_redact.py` in the tools folder; 8 worse, all unbalanced).
 **Next**: `make pre-push`, PR (bug or enhancement,
 `engine:opus`, assignee), merge. Then the `friction-harvest` prompt in `~/.local/state/fleet-orchestrator/schedule.json` reads
 `fleet guard stats` and `fleet guard misfires`.

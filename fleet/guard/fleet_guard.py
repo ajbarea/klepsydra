@@ -4573,9 +4573,11 @@ def decide_detail(payload, ctx_home=None):
 
 # What a refusal's logged command never shows: credentials, as fleet/delegate.sh
 # withholds them, and any NAME=value, --flag value or bearer token of a secret.
-# A shell word: its quoted parts hold their spaces. An escaped quote opens no such part,
-# or a text full of them would be read to its end from each one.
-VALUE = r"""(?:"(?:[^"\\]|\\.)*"|\\"[^"]*"|'[^']*'|\\.|\S)+"""
+# A shell word: its quoted parts hold their spaces, a part in escaped quotes too (JSON in a
+# string), up to the quote that closes it: one escaped twice stands inside. No part is read
+# past 200 escapes, or a text full of them would be read to its end from each one.
+ESCAPED = r"""\\"[^"\\]*(?:(?:\\\\(?:\\.|[^"\\])|\\[^"\\])[^"\\]*){0,200}\\{0,2}"|\\'(?!')[^']*'"""
+VALUE = rf"""(?:"(?:[^"\\]|\\.)*"|{ESCAPED}|'[^']*'|\\.|\S)+"""
 # A name that holds a secret's word. Tried once per name, from its start: free to start
 # anywhere in it, the time grows with the cube of a long name's length.
 SECRET_NAME = r"(?=[\w-]*(?:token|secret|passw(?:or)?d|(?:api|private|access)[_-]?key|auth|credential))[\w-]+"
@@ -4590,7 +4592,7 @@ SECRETS = [  # patterns, compiled on the first refusal (an allowed call never ne
     ),
     # The word after a scheme goes before NAME: VALUE takes the scheme for the value.
     r"(?i)(\b(?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{12,}",
-    rf"(?i)(?<![\w-])({SECRET_NAME}[\"'\\]*[ \t]*[:=][ \t]*)" + VALUE,
+    rf"(?i)(?<![\w-])({SECRET_NAME}[\"'\\]*[ \t]*[:=](?:\s*(?=[\"'])|[ \t]*))" + VALUE,
     rf"(?i)(?<![\w-])(--{SECRET_NAME}\s+)" + VALUE,
     r"(://[^/\s:@]*:)[^/\s@]+(?=@)",
     r"(?i)(\bcookie:\s*)[^\"'\n]+",
