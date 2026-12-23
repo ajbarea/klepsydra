@@ -2505,7 +2505,7 @@ window.__TAURI__ = { core: {
 """
 ENDS = "window.__calls.filter(([c]) => c === 'end_session')"
 # The wall's read-only queries on load; any other recorded call is an action.
-READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engines_status", "new_session_prefs", "covered_subscribe"]
+READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engines_status", "new_session_prefs", "covered_subscribe", "signins_check"]
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 

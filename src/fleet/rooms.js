@@ -8,6 +8,7 @@ import { dueLabel, dueNow, isTodaySection, needsModel } from "./needs.js";
 import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren } from "./dom.js";
 import { startedNeeding } from "./model.js";
 import { createSidePanel } from "./sidepanel.js";
+import { mark } from "./chipview.js";
 
 export const LAYOUTS = ["B", "D", "E"];
 export const DEFAULT_LAYOUT = "B";
@@ -260,6 +261,7 @@ export function wireTips(segs, doc = document) {
  * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room and the toast.
  * `cards()` is the wall's last painted cards; `makeFace(card)` a portrait
  * element for a blocked row; `focusCard(id)` shows a card on the wall;
+ * `showAccount(id)` its row in Settings;
  * `invoke` the app's command call (null outside the app); `openLink(url)`
  * opens an https link; `canWrite` whether Done can write the file; `copy`
  * puts text on the clipboard; `onLayout(layout)` runs after each switch;
@@ -274,6 +276,7 @@ export function createRooms({
   cards = () => [],
   makeFace = () => null,
   focusCard = () => {},
+  showAccount = () => {},
   invoke = null,
   openLink = () => Promise.reject(new Error("Opening links needs the app")),
   copy = (text) => navigator.clipboard.writeText(text),
@@ -309,12 +312,13 @@ export function createRooms({
   let panel = null;
 
   const blocked = () => cards().filter((c) => isBlocked(c.status));
+  let logins = []; // the sign-ins that need you (signin.js loginsDue)
   const shownItems = () => needs.items.filter((i) => !hidden.has(i.key));
   const rows = () => [...room.querySelectorAll(".ny-row")];
 
-  /** Every number on screen, from the one model: open asks plus blocked sessions. */
+  /** Every number on screen, from the one model: open asks, blocked sessions and logins to renew. */
   function count() {
-    return shownItems().length + blocked().length;
+    return shownItems().length + blocked().length + logins.length;
   }
 
   function paintPills() {
@@ -447,11 +451,27 @@ export function createRooms({
     row.setAttribute("aria-label", `${c.name}, blocked: ${c.ask ?? ""}`);
   }
 
-  /** The groups: Blocked first, then the file's sections in order. */
+  function loginRow(row, l) {
+    row.replaceChildren();
+    row.className = "ny-row ny-login";
+    row.tabIndex = -1;
+    row.dataset.key = l.key;
+    const main = el(doc, "div", "ny-main");
+    main.append(el(doc, "h3", "ny-title", l.name), el(doc, "p", "ny-detail", l.detail));
+    const acts = el(doc, "div", "ny-acts");
+    acts.append(button(doc, "ny-account", "Sign in again", `Sign in again: ${l.name}, in Settings`));
+    const lead = el(doc, "div", "ny-lead");
+    lead.append(mark(l));
+    row.append(lead, main, acts);
+    row.setAttribute("aria-label", `${l.name}. ${l.detail}`);
+  }
+
+  /** The groups: Blocked first, then logins, then the file's sections in order. */
   function groups() {
     const out = [];
     const b = blocked();
     if (b.length) out.push({ key: "blocked", title: "Blocked on you", rows: b.map((c) => ({ kind: "blocked", key: `s:${c.id}`, c })) });
+    if (logins.length) out.push({ key: "logins", title: "Sign in again", rows: logins.map((l) => ({ kind: "login", key: l.key, l })) });
     for (const item of shownItems()) {
       const title = item.section ?? "Asks";
       let g = out.find((x) => x.key === `sec:${title}`);
@@ -476,7 +496,7 @@ export function createRooms({
     const today = now();
     const nowItems = shownItems().filter((i) => dueNow(i, today) || isTodaySection(i.section));
     const next = needs.next && !hidden.has(needs.next.key) ? needs.next : null;
-    const showNext = next && !blocked().length && !nowItems.length;
+    const showNext = next && !blocked().length && !logins.length && !nowItems.length;
     nextLine.hidden = !showNext;
     nextLine.replaceChildren();
     if (showNext) {
@@ -507,9 +527,11 @@ export function createRooms({
           (row, r) => {
             // Rebuilt only when what it shows changed: an open detail or focus survives a repaint.
             // An item's due chip reads from today, so a new day rebuilds it.
-            const sig = r.kind === "blocked" ? JSON.stringify([r.c.name, r.c.task, r.c.ask, r.c.jump, Boolean(invoke)]) : `${r.key}\u0000${day}\u0000${layout}`;
+            const sig = r.kind === "blocked" ? JSON.stringify([r.c.name, r.c.task, r.c.ask, r.c.jump, Boolean(invoke)]) : r.kind === "login" ? JSON.stringify(r.l) : `${r.key}\u0000${day}\u0000${layout}`;
             if (row.dataset.sig !== sig) {
-              (r.kind === "blocked" ? blockedRow : itemRow)(row, r.kind === "blocked" ? r.c : r.item);
+              if (r.kind === "blocked") blockedRow(row, r.c);
+              else if (r.kind === "login") loginRow(row, r.l);
+              else itemRow(row, r.item);
               row.dataset.sig = sig;
             }
             row.classList.toggle("is-focused", layout === "E" ? r.key === expandedKey : r.key === focusKey);
@@ -693,6 +715,7 @@ export function createRooms({
     else if (t.closest(".ny-copy")) copyText(t.closest(".ny-copy").dataset.url, t.closest(".ny-copy"));
     else if (t.closest(".ny-answer") && c) answer(c, t.closest(".ny-answer"));
     else if (t.closest(".ny-card") && c) jumpTo(c.id);
+    else if (t.closest(".ny-account")) showAccount(logins.find((l) => l.key === key)?.account);
     else if (row?.classList.contains("ny-row") && !t.closest("button, a")) {
       focusKey = key;
       if (layout === "E") expandedKey = item ? key : null;
@@ -795,7 +818,9 @@ export function createRooms({
     else if (act === "undo") undo();
     else if (act === "open") {
       const c = focusedCard();
+      const login = logins.find((l) => l.key === focusKey);
       if (c) answer(c);
+      else if (login) showAccount(login.account);
       else open(focusedItem());
     } else if (act === "done") markDone(focusedItem());
     else if (act === "copy") {
@@ -840,6 +865,12 @@ export function createRooms({
       needs = model;
       // A Done on its way stays hidden only while the file still holds the item.
       hidden = new Set([...hidden].filter((k) => needs.items.some((i) => i.key === k)));
+      paint();
+    },
+    /** The logins that need you now. */
+    updateLogins(list) {
+      if (JSON.stringify(list) === JSON.stringify(logins)) return;
+      logins = list;
       paint();
     },
     /** A new snapshot: its sessions, after the wall painted their cards. */

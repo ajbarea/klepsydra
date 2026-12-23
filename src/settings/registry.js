@@ -25,7 +25,7 @@ export const SECTIONS = [
   { id: "appearance", title: "Appearance", words: "display look view screen", why: "How the wall lays out your agents. Nothing here changes how they work." },
   { id: "characters", title: "Characters", words: "avatars portraits art cast", why: "The cast your agents wear, so you know each one at a glance." },
   { id: "meter", title: "Meter", words: "limits quota gauge", why: "Your usage limits, floating over whatever you are doing." },
-  { id: "accounts", title: "Accounts", words: "providers subscriptions plans", why: "Which accounts your meter shows. Your agents keep using a hidden one, and its limits still count." },
+  { id: "accounts", title: "Accounts", words: "providers subscriptions plans login sign in out", why: "Who your tools are signed in as, and which accounts your meter shows. Your agents keep using a hidden one, and its limits still count." },
   { id: "voices", title: "Voices", words: "audio sounds speech speak mute notifications alerts", why: "Which agents you hear, and what calls you back when one needs you." },
   { id: "sessions", title: "Sessions", words: "launch engine", why: "What the New button starts, and the folder an agent wakes up in." },
   { id: "files", title: "Files", words: "documents tasks", why: "The two lists your agents keep for you, as markdown you own." },
@@ -264,18 +264,20 @@ const SESSIONS = { claude: "Claude Code", agy: "Antigravity", copilot: "Copilot"
 
 /**
  * An account's row in Accounts. These rows come from the readings, not from
- * ROWS: `account` is { id, name, harness }, and the page binds each by its id.
+ * ROWS: `account` is { id, name, harness, meter }, and the page binds each by
+ * its id. One with `meter` false has no reading to show, only its sign-in,
+ * and `about` is what it is for where no tool's sessions are.
  */
-export const accountRow = ({ id, name, harness }) => ({
+export const accountRow = ({ id, name, harness, meter = true, about = null }) => ({
   id: `account-${id}`,
   section: "accounts",
   label: name,
-  description: `Used by your ${SESSIONS[harness] ?? harness} sessions.`,
-  words: "show on the meter hide account",
-  control: { type: "toggle", says: "Show on the meter" },
+  description: about ? about : harness === "github" ? "Used for your repos, pull requests and CI." : `Used by your ${SESSIONS[harness] ?? harness} sessions.`,
+  words: "account login sign in out",
   bind: `account-${id}`,
-  fallback: true,
-  stage: "meter",
+  ...(meter
+    ? { words: "show on the meter hide account login sign in out", control: { type: "toggle", says: "Show on the meter" }, fallback: true, stage: "meter" }
+    : { control: { type: "none" } }),
 });
 
 /**

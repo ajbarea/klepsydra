@@ -39,6 +39,7 @@ import { readMode, readStops, syncEntries } from "../gaugeview.js";
 import { createLog } from "../log.js";
 import { FIX_STEPS, buildEntries, buttonTitle, firstModel, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
 import { mountSettings, watchKeys } from "./settings.js";
+import { loginsDue, sessionsOn, withSignins } from "./signin.js";
 import { WORKERS } from "./stage.js";
 import { DEFAULT_PALETTE, hueOf, paletteFor, paletteId, paletteOf, subscribePalette, tokensOf, wear } from "./palette.js";
 
@@ -280,7 +281,7 @@ function paintNewSession() {
 async function readRows() {
   try {
     ns.rows = toRows(await window.__TAURI__.core.invoke("read_usage"), Date.now());
-    settingsController?.syncAccounts();
+    accountsChanged();
   } catch (err) {
     log.warnRepeat("read_usage", "read_usage failed, so + New session shows no room", err);
   }
@@ -611,6 +612,7 @@ const rooms = createRooms({
     return img;
   },
   focusCard: bringCard,
+  showAccount: (id) => openSettings(`account-${id}`),
   invoke: inTauri ? (command, args) => tauri(command, args) : null,
   // The desktop webview opens no new window: the app opens a link the Needs you file holds.
   openLink: (url) => {
@@ -2569,8 +2571,61 @@ if (inTauri)
     hiddenAccounts = Array.isArray(ids) ? ids : [];
     settingsController?.syncAccounts();
   }).catch((err) => log.warn("hidden_accounts_subscribe failed, so Settings may show an account's old switch", err));
-/** Every account the meter knows, shown or not, in its order: none before the first reading, as on the meter. */
-const accountList = () =>
+// Which tools are signed in (signin.rs), and each sign-in on its way. Never on the phone: it asks the app nothing.
+let signins = null;
+const SIGNINS_EVERY_MS = 3_600_000;
+const SIGNINS_FRESH_S = 60; // Settings opened again this soon asks no tool again
+const TERMINAL_MS = 900_000; // as long as a one-time code lives
+let atTerminal = null; // { key, was, until }: a sign-in went on in a terminal, which tells the app nothing: asked on the way back
+const signinRow = (key) => signins?.rows?.find((r) => r.key === key);
+const checkSignins = () => tauri("signins_check").catch((err) => log.warnRepeat("signins_check", "signins_check failed, so sign-ins may be old", err));
+/** The accounts, or who is signed in to them, changed: Settings and Needs you show it. */
+function accountsChanged() {
+  settingsController?.syncAccounts();
+  rooms.updateLogins(loginsDue(accountList(), Date.now()));
+}
+if (inTauri) {
+  follow("signins_subscribe", (state) => {
+    signins = state;
+    if (atTerminal) {
+      const now = signinRow(atTerminal.key);
+      if (now?.state === "in" && JSON.stringify(now) !== atTerminal.was) atTerminal = null; // it came through
+    }
+    accountsChanged();
+  }).catch((err) => log.warn("signins_subscribe failed, so Settings shows no sign-ins", err));
+  checkSignins();
+  setInterval(checkSignins, SIGNINS_EVERY_MS);
+  window.addEventListener("focus", () => {
+    if (atTerminal && Date.now() > atTerminal.until) atTerminal = null;
+    if (atTerminal) checkSignins();
+  });
+}
+const SIGNIN_CALLS = {
+  signin: (key) => tauri("signin_start", { key }),
+  cancel: (key) => tauri("signin_cancel", { key }),
+  open: (key) => tauri("signin_open", { key }),
+  keep: (key) => tauri("signin_keep", { key }),
+  name: (key) => tauri("signin_name", { key }),
+  signout: (key, who) => tauri("sign_out", { key, who }),
+};
+/** Do what button `id` on account `a`'s sign-in part says (`who`: the account a sign-out is about); resolves with the words to show. */
+async function signinAct(id, a, who) {
+  const { key } = a.signin.row;
+  if (id === "check") {
+    atTerminal = null;
+    return void (await checkSignins());
+  }
+  if (id === "terminal") {
+    if (a.signin.going) await tauri("signin_cancel", { key });
+    const said = await tauri("signin_terminal", { key });
+    atTerminal = { key, was: JSON.stringify(signinRow(key)), until: Date.now() + TERMINAL_MS };
+    return said;
+  }
+  return SIGNIN_CALLS[id](key, who);
+}
+/** Every account the meter knows, shown or not, in its order, then the sign-ins it has no reading of. */
+const accountList = () => withSignins(meterAccounts(), signins);
+const meterAccounts = () =>
   (ns.rows.length ? toChips(ns.rows) : []).map((c, at) => ({
     id: c.id, at, name: c.name, harness: c.harness, mark: c.mark, shown: !hiddenAccounts.includes(c.id), value: c.value, bars: c.pips.slice(0, 2).map((r) => r.pct ?? 0),
   }));
@@ -2586,7 +2641,13 @@ const settingsPage = () => (settingsController ??= mountSettings({
   container: settingsEl,
   invoke: tauri,
   inApp: inTauri,
-  accounts: { list: accountList, write: showAccount },
+  accounts: {
+    list: accountList,
+    write: showAccount,
+    act: signinAct,
+    check: () => void (inTauri && !(signins?.at && Date.now() / 1000 - signins.at < SIGNINS_FRESH_S) && checkSignins()),
+    using: (a) => sessionsOn(a, latest.cards, signins?.rows ?? []),
+  },
   bindings: {
     density: { view: () => ({ value: choice }), write: pickDensity },
     layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
@@ -2747,6 +2808,7 @@ function showView() {
     if (inTauri) readRows(); // the accounts as they are now
     afterLoad(() => settingsEl.querySelector("#settings-search-input").focus({ preventScroll: true }));
   } else {
+    settingsPage().left();
     // A card asked for from outside while Reset all still asks: the answer is no.
     for (const d of settingsEl.querySelectorAll("dialog[open]")) d.close("cancel");
     if (rooms.view === "day") showDay(true);

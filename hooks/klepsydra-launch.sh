@@ -2,6 +2,7 @@
 # klepsydra's launcher, run by the overlay as
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh models|engines
+#   wsl.exe -e bash -l .claude/klepsydra-launch.sh signins | signin|signin-name|signin-tab KEY | signout KEY WHO
 #   wsl.exe -e bash .claude/klepsydra-launch.sh jump|end|interrupt|wrapup SOCKET PANE PID START
 # `new` starts claude in DIR as a window of tmux session "fleet" (socket
 # "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL, locked
@@ -21,6 +22,7 @@ SOCKET_NAME=${KLEPSYDRA_TMUX_SOCKET:-klepsydra} # default is FLEET_SOCKET in lau
 SESSION=fleet
 TAB_TITLE="klepsydra sessions" # also FLEET_TAB in src-tauri/src/launch.rs
 CONF=${KLEPSYDRA_TMUX_CONF:-$HOME/.claude/klepsydra-tmux.conf}
+# --- the tools: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---
 CLAUDE=${KLEPSYDRA_CLAUDE:-claude}
 AGY=${KLEPSYDRA_AGY:-agy}
 COPILOT=${KLEPSYDRA_COPILOT:-copilot}
@@ -28,6 +30,7 @@ COPILOT=${KLEPSYDRA_COPILOT:-copilot}
 # CLAUDE_CONFIG_DIR unset (fleet/lib.sh FLEET_DEFAULT_CONFIG, FLEET_ACCOUNTS).
 DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
 ACCOUNT_RE='^[0-9A-Za-z][0-9A-Za-z-]{0,63}$'
+# --- end the tools ---
 # agy reads AGENTS.md or GEMINI.md, never CLAUDE.md: the short working
 # rules for a fleet helper reach it as an always-on rule. Not ~/.gemini/GEMINI.md,
 # which the Antigravity IDE and Gemini CLI also write.
@@ -385,6 +388,7 @@ engines() {
     '{claude: ([inputs | select(length > 0)] | unique), agy: $agy, copilot: $copilot}'
 }
 
+# --- config folders: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---
 # The config folders a Claude login may live in, one per line: FLEET_ACCOUNTS
 # when set (the fleet's own list), else the default folder and every ~/.claude-*.
 account_dirs() {
@@ -409,6 +413,7 @@ account_of() { # DIR
   [[ -e $1/.credentials.json ]] || return 1
   jq -er '.oauthAccount.accountUuid // empty' "$(config_json "$1")" 2>/dev/null
 }
+# --- end config folders ---
 
 # The config folder logged in to ACCOUNT, by its login, never by its name.
 folder_of() { # ACCOUNT
@@ -1035,6 +1040,34 @@ last_of() { # text: its last non-blank line, trimmed, tabs and CRs as spaces, at
   done
 }
 
+# Settings' Accounts rows: the tools' own logins, a script of their own.
+signin_ready() { # sets SIGNIN
+  SIGNIN=$(dirname -- "$(readlink -f -- "$0")")/klepsydra-signin.sh
+  [[ -r $SIGNIN ]] || fail "The sign-in script is not installed. Run: fleet install"
+}
+
+# KEY's login in a terminal tab, for a tool that asks for something there
+# (Claude Code may show a code to paste back): typed to the tool, never to klepsydra.
+signin_tab() { # KEY
+  local term
+  tab_preflight
+  bash -- "$SIGNIN" signin-known "$1" || exit 1
+  if is_wsl; then
+    "$WT" -w fleet new-tab --title "Sign in" wsl.exe -d "$WSL_DISTRO_NAME" -e bash -l "$SIGNIN" signin-here "$1" </dev/null >/dev/null 2>&1 ||
+      fail "Windows Terminal did not open a tab."
+  else
+    term=$(find_linux_terminal)
+    case ${term##*/} in
+      xfce4-terminal) set -- "$1" -x ;;
+      gnome-terminal) set -- "$1" -- ;;
+      kitty) ;;
+      *) set -- "$1" -e ;;
+    esac
+    "$term" "${@:2}" bash -l "$SIGNIN" signin-here "$1" </dev/null >/dev/null 2>&1 &
+  fi
+  echo "Finish signing in in the terminal tab."
+}
+
 case ${1:-} in
   # exit before bash reads past this case: an install may have replaced the file.
   serve) (( $# == 1 )) || fail "usage: klepsydra-launch.sh serve"; serve; exit ;;
@@ -1045,6 +1078,8 @@ case ${1:-} in
     else (( $# == 2 )) || fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]"; new "$2"; fi ;;
   models) (( $# == 1 )) || fail "usage: klepsydra-launch.sh models"; models ;;
   engines) (( $# == 1 )) || fail "usage: klepsydra-launch.sh engines"; engines ;;
+  signins | signin | signin-name | signout) signin_ready; exec bash -- "$SIGNIN" "$@" ;;
+  signin-tab) (( $# == 2 )) || fail "usage: klepsydra-launch.sh signin-tab KEY"; signin_ready; signin_tab "$2" ;;
   voices) (( $# == 1 )) || fail "usage: klepsydra-launch.sh voices"; voices ;;
   recover) (( $# == 1 )) || fail "usage: klepsydra-launch.sh recover"; recover ;;
   folder) (( $# == 2 )) || fail "usage: klepsydra-launch.sh folder DIR"; folder "$2" ;;
@@ -1054,5 +1089,5 @@ case ${1:-} in
   end) (( $# == 5 )) || fail "usage: klepsydra-launch.sh end SOCKET PANE PID START"; end_session "$2" "$3" "$4" "$5" ;;
   wrapup) (( $# == 5 )) || fail "usage: klepsydra-launch.sh wrapup SOCKET PANE PID START"; wrapup "$2" "$3" "$4" "$5" ;;
   interrupt) (( $# == 5 )) || fail "usage: klepsydra-launch.sh interrupt SOCKET PANE PID START"; interrupt "$2" "$3" "$4" "$5" ;;
-  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
+  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
 esac
