@@ -37,7 +37,7 @@ import { subscribeOpacity } from "../opacity.js";
 import { readMode, readStops, syncEntries } from "../gaugeview.js";
 import { createLog } from "../log.js";
 import { FIX_STEPS, buildEntries, buttonTitle, firstModel, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
-import { mountSettings } from "./settings.js";
+import { mountSettings, watchKeys } from "./settings.js";
 import { WORKERS } from "./stage.js";
 import { DEFAULT_PALETTE, hueOf, paletteFor, paletteId, paletteOf, subscribePalette, tokensOf, wear } from "./palette.js";
 
@@ -2512,6 +2512,7 @@ if (inTauri)
     settingsController?.sync("meter_shown");
   }).catch((err) => log.warn("meter_subscribe failed, so Settings may show the meter's old state", err));
 const inApp = (view) => () => (inTauri ? view() : { available: false });
+watchKeys();
 /** The page, built the first time it opens: a wall that never shows it loads no cast for it. */
 const settingsPage = () => (settingsController ??= mountSettings({
   container: settingsEl,
