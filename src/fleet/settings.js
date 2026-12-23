@@ -569,6 +569,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   };
   function askOut(a) {
     const dialog = $(".signout-dialog");
+    // One question at a time: a yes answers the one that is read.
+    if (dialog.open) throw "Another sign-out was being asked about. Try again.";
     const using = accounts.using(a);
     dialog.querySelector("h2").textContent = `Sign out of ${a.name}?`;
     dialog.querySelector(".signout-what").textContent = !using.length

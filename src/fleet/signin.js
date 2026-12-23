@@ -30,7 +30,7 @@ const ENDED = {
   twin: "This account is signed in to Claude Code twice, in two folders. Keep it, or sign in again with another one.",
   failed: "The sign-in did not finish.",
   timeout: "The sign-in waited too long for your browser and was given up.",
-  cancelled: "Cancelled. Nothing changed.",
+  cancelled: "The sign-in was cancelled.",
   missing: "It is not installed.",
 };
 
@@ -63,6 +63,7 @@ export function signinOf({ row: said, going = null, ended = null, failed = null 
   const out = { id: "signout", label: "Sign out" };
   const view = (tone, state, more, acts, extra = {}) => ({ tone, state, more, code: null, url: null, acts: acts.filter(Boolean), ...extra });
 
+  if (going?.finished) return view("wait", "Checking the sign-in", `Asking ${tool.to} who is signed in now.`, []);
   if (going) {
     const link = going.url ? [{ id: "open", label: "Open the page" }, { id: "copylink", label: "Copy link" }] : [];
     const more = going.cancelled ? "" : going.code ? "Type this code on GitHub's page:" : going.opened ? `Finish on ${tool.name}'s page. This row changes by itself.` : `Starting ${tool.to}'s own sign-in.`;
@@ -79,6 +80,7 @@ export function signinOf({ row: said, going = null, ended = null, failed = null 
     case "in": {
       const plan = PLANS[row.plan] ? ` · ${PLANS[row.plan]}` : "";
       if (row.via === "gh") return view("ok", "Signed in", "Through your GitHub sign-in, not one of its own.", [name]);
+      if (row.old) return view("ok", "Signed in", "This version of gh does not say who is signed in. Update it to see that, or to sign out here.", []);
       if (row.tool === "copilot") return view("ok", "Signed in", "To sign out, type /logout in a Copilot session.", [name]);
       if (row.ends && row.ends - nowMs / 1000 < SOON_DAYS * DAY_S)
         return view("soon", `Signed in${plan}`, `This login ends ${inDays(row.ends, nowMs)}, on ${dayOf(row.ends)}. Using it does not extend it.`, [{ ...again, main: true }, name, out]);
@@ -123,7 +125,7 @@ export const loginsDue = (list, nowMs) =>
 export function withSignins(chips, book) {
   if (!book) return chips;
   const left = book.rows?.length || !book.failed ? [...(book.rows ?? [])] : [{ key: "all", tool: "all", state: "unknown" }];
-  const part = (row) => ({ row, going: book.going?.[row.key] ?? null, ended: book.ended?.[row.key] ?? null, failed: book.failed ?? null });
+  const part = (row) => ({ row, going: book.going?.[row.key] ?? null, ended: book.ended?.[row.key] ?? null, failed: book.failed ?? null, at: book.at ?? null });
   const take = (test) => {
     const i = left.findIndex(test);
     return i < 0 ? null : part(left.splice(i, 1)[0]);
@@ -234,7 +236,12 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       paint();
       return "";
     }
-    return (await act(id, account)) ?? "";
+    const said = (await act(id, account)) ?? "";
+    if (id === "signout") {
+      forget(); // the row may stay signed in, as someone else
+      paint();
+    }
+    return said;
   };
   copyCode.addEventListener("click", () => press(copyCode, note, async () => {
     await copy(digits.textContent);
@@ -279,9 +286,11 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
     el,
     update(next) {
       const was = account?.signin.row;
+      const asked = account?.signin.at;
       account = next;
       const now = next.signin.row;
-      // Another account in the row never wears the first one's name.
+      // Another account in the row never wears the first one's name. Where no account is known, each check may have found another.
+      if (was && !now.account && next.signin.at !== asked) forget();
       if (was && (now.account !== was.account || now.state !== was.state || next.signin.going)) forget();
       const before = shown?.state;
       paint();

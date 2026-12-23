@@ -60,13 +60,15 @@ test("a sign-in on its way offers its page, a terminal and Cancel, and shows Git
   assert.match(open.more, /Claude's page/);
   const code = of({ key: "gh", tool: "gh", state: "out" }, { going: { url: "https://github.com/login/device", opened: true, code: "AB12-CD34" } });
   assert.equal(code.code, "AB12-CD34");
+  const asked = of(HOME, { going: { url: "https://claude.com/x", opened: true, code: null, finished: true } });
+  assert.deepEqual([asked.state, asked.acts], ["Checking the sign-in", []], "the tool is over: nothing is left to cancel");
   const over = of(HOME, { going: { url: "https://claude.com/x", opened: true, code: "AB12-CD34", cancelled: true } });
   assert.deepEqual([over.state, over.code, acts(over)], ["Cancelling", null, []]);
 });
 
 test("a sign-in that is over says how, and another account back asks which one", () => {
   const out = { ...HOME, state: "out" };
-  for (const [ended, says] of [["failed", /did not finish/], ["timeout", /too long/], ["cancelled", /Cancelled/]]) {
+  for (const [ended, says] of [["failed", /did not finish/], ["timeout", /too long/], ["cancelled", /was cancelled/]]) {
     const v = of(out, { ended });
     assert.match(v.more, says);
     assert.equal(v.state, "Not signed in", "the row still says how it stands");
@@ -133,6 +135,12 @@ test("a check that failed before any answer has a row to say why", () => {
   assert.deepEqual([list.at(-1).name, shown.state, shown.more, shown.acts.map((a) => a.id)], ["Sign-ins", "Could not check", "The sign-in script is not installed. Run: fleet install", ["check"]]);
   assert.equal(withSignins(CHIPS, { rows: [], failed: null }).length, CHIPS.length, "none before the first answer");
   assert.equal(withSignins(CHIPS, book({ failed: "x" })).some((a) => a.name === "Sign-ins"), false, "rows that are there say it themselves");
+});
+
+test("a gh that names nobody offers no name and no sign-out", () => {
+  const old = signinOf({ row: { key: "gh", tool: "gh", state: "in", old: true } }, NOW);
+  assert.deepEqual([old.state, old.acts], ["Signed in", []]);
+  assert.match(old.more, /Update it/);
 });
 
 test("a sign-out is about the account signed in when it was asked", async () => {

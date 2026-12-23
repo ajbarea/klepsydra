@@ -157,6 +157,9 @@ fn close(app: &AppHandle, run: u64) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(CANCEL_WAIT);
+        if held(&app.state::<Signins>().book).finished(run) {
+            return; // its tool ended just before the cancel: who came back is still to be said
+        }
         if let Some(r) = held(&app.state::<Signins>().runs).get_mut(&run) {
             log::warn!("signin: a cancelled one did not end by itself and was stopped");
             (r.stop)();

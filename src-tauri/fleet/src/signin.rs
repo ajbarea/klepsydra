@@ -91,6 +91,9 @@ fn row(v: &Value) -> Option<Value> {
     if v.get("via").and_then(Value::as_str) == Some("gh") {
         out.insert("via".into(), "gh".into());
     }
+    if v.get("old") == Some(&Value::Bool(true)) {
+        out.insert("old".into(), true.into());
+    }
     Some(Value::Object(out))
 }
 
@@ -150,6 +153,8 @@ struct Going {
     opened: bool,
     code: Option<String>,
     cancelled: bool,
+    /// The tool is over, and is being asked who came back: nothing is left to cancel.
+    finished: bool,
 }
 
 /// What the rows show: the last check, and each sign-in on its way or just over.
@@ -229,6 +234,10 @@ impl Book {
                 g.asked = true;
             }
             "url" if page_ok(tool, rest) && !g.asked => g.url = Some(rest.into()),
+            "ended" => {
+                g.finished = true;
+                return None;
+            }
             "code" if matches!(tool, "gh" | "copilot") && code_ok(rest) => {
                 g.code = Some(rest.into());
             }
@@ -263,9 +272,14 @@ impl Book {
 
     /// The user cancels `key`: its run, if there was one to cancel.
     pub fn cancel(&mut self, key: &str) -> Option<u64> {
-        let g = self.going.get_mut(key)?;
+        let g = self.going.get_mut(key).filter(|g| !g.finished)?;
         g.cancelled = true;
         Some(g.run)
+    }
+
+    /// Whether `run`'s tool is over and only its answer is awaited, which its launcher bounds.
+    pub fn finished(&self, run: u64) -> bool {
+        self.going.values().any(|g| g.run == run && g.finished)
     }
 
     /// Whether `run` is on its way and was cancelled.
@@ -297,7 +311,7 @@ impl Book {
             .map(|(k, g)| {
                 (
                     k.clone(),
-                    json!({"url": g.url, "opened": g.opened, "code": g.code, "cancelled": g.cancelled}),
+                    json!({"url": g.url, "opened": g.opened, "code": g.code, "cancelled": g.cancelled, "finished": g.finished}),
                 )
             })
             .collect();
@@ -349,7 +363,8 @@ mod tests {
             {"key":"gh","tool":"copilot","state":"in"},
             {"key":"agy","tool":"agy","state":"signed in"},
             {"key":"agy","tool":"agy","state":"unknown","plan":"<b>","ends":"soon","account":"../x","via":"x","folder":"a\nb"},
-            {"key":"gh","tool":"gh","state":"expired","ends":9999999999999},
+            {"key":"gh","tool":"gh","state":"expired","ends":9999999999999,"old":"yes"},
+            {"key":"gh","tool":"gh","state":"in","old":true},
             7]}"#
             .replace('\n', " ");
         let got = rows(&line).unwrap();
@@ -360,6 +375,7 @@ mod tests {
                 {"key": "copilot", "tool": "copilot", "state": "in", "via": "gh"},
                 {"key": "agy", "tool": "agy", "state": "unknown"},
                 {"key": "gh", "tool": "gh", "state": "expired"},
+                {"key": "gh", "tool": "gh", "state": "in", "old": true},
             ])
         );
     }
@@ -439,7 +455,7 @@ mod tests {
             assert_eq!(b.said("gh", run, lines[1]).as_deref(), Some(DEVICE_PAGE));
             assert_eq!(
                 b.view()["going"]["gh"],
-                json!({"url": DEVICE_PAGE, "opened": true, "code": "AB12-CD34", "cancelled": false})
+                json!({"url": DEVICE_PAGE, "opened": true, "code": "AB12-CD34", "cancelled": false, "finished": false})
             );
         }
         let mut b = Book::default();
@@ -521,6 +537,20 @@ mod tests {
             b.said("agy", run, said);
             assert_eq!(b.view()["ended"]["agy"], shown);
         }
+    }
+
+    #[test]
+    fn a_tool_that_is_over_has_nothing_to_cancel() {
+        let mut b = Book::default();
+        let run = b.begin(HOME).unwrap();
+        assert!(!b.finished(run));
+        assert_eq!(b.said(HOME, run, "ended\t"), None);
+        assert!(b.finished(run) && !b.finished(run + 1));
+        assert_eq!(b.view()["going"][HOME]["finished"], true);
+        assert_eq!(b.cancel(HOME), None);
+        assert!(!b.cancelled(run));
+        b.said(HOME, run, "done\tother");
+        assert_eq!(b.view()["ended"][HOME], "other");
     }
 
     #[test]

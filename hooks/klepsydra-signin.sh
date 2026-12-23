@@ -196,7 +196,7 @@ signin_gh_old() { # its help came, and has no --no-refresh
 }
 SIGNIN_GH_JQ='.hosts | objects | (."github.com" // []) | (map(select(.active)) + .)[0]'
 signin_row_gh() {
-  local said state rc
+  local said state rc more='{}'
   command -v "$GH" >/dev/null 2>&1 || { signin_row gh gh missing; return; }
   said=$(signin_gh auth status --no-refresh --json hosts 2>/dev/null); rc=$?
   state=$(jq -r --argjson now "$(date +%s)" "[$SIGNIN_GH_JQ]"' | if length == 0 then error("no status") else .[0] end
@@ -210,10 +210,11 @@ signin_row_gh() {
   # A gh from before --no-refresh renews nothing: its exit code, and its words
   # for no login. One that has the flag is never asked without it, whatever went wrong.
   if (( rc == 1 )) && [[ -z $said ]] && signin_gh_old; then
+    more='{"old": true}' # it names no account, so none can be shown or signed out by name
     if said=$(signin_gh auth status --hostname github.com 2>&1); then state=in
     elif [[ $said == *"not logged in"* ]]; then state=out; fi
   fi
-  signin_row gh gh "$state"
+  signin_row gh gh "$state" "$more"
 }
 
 # Copilot has no status command. GitHub's SDK asks its CLI over JSON-RPC
@@ -264,7 +265,10 @@ signin_row_now() { # the row of KEY, asked now
 # Every row as one line of JSON, all asked at once.
 signin_rows() {
   local work d i=0
+  trap signin_end EXIT
+  trap 'exit 143' TERM INT HUP
   work=$(mktemp -d) || fail "No temporary folder for the sign-in checks."
+  SIGNIN_WORK=$work
   while IFS= read -r d; do
     signin_row_claude "$d" >"$work/$(printf '%03d' "$i")" &
     i=$((i + 1))
@@ -274,7 +278,6 @@ signin_rows() {
   signin_row_copilot >"$work/902" &
   wait
   jq -sc '{v: 1, rows: .}' "$work"/*
-  rm -rf -- "${work:?}"
 }
 
 # Who KEY is signed in as, asked only when the page's own button is clicked.
@@ -343,12 +346,22 @@ signin_say() { # LINE
   fi
 }
 
-# End the login's processes: its own, and any it left behind.
-signin_stop() {
-  local _
-  if [[ -n ${TOOL_PID:-} ]] && kill -TERM -- "-$TOOL_PID" 2>/dev/null; then
-    for _ in {1..20}; do kill -0 -- "-$TOOL_PID" 2>/dev/null || break; sleep 0.1; done
-    kill -KILL -- "-$TOOL_PID" 2>/dev/null
+# End the login's processes: its own, and any it left behind. One just started
+# has no group of its own yet (setsid makes it), so it is ended by itself too,
+# unless it is over (GONE), when its number may be another's.
+signin_stop() { # [GONE]
+  local _ all
+  if [[ ${TOOL_PID:-} == next ]]; then # ended between its start and the line that names it
+    TOOL_PID=$!
+    [[ $TOOL_PID != "$WATCH_PID" ]] || TOOL_PID=""
+  fi
+  if [[ -n ${TOOL_PID:-} ]]; then
+    all=("-$TOOL_PID")
+    [[ -n ${1:-} ]] || all+=("$TOOL_PID")
+    if kill -TERM -- "${all[@]}" 2>/dev/null; then
+      for _ in {1..20}; do kill -0 -- "${all[@]}" 2>/dev/null || break; sleep 0.1; done
+      kill -KILL -- "${all[@]}" 2>/dev/null
+    fi
   fi
   TOOL_PID=""
 }
@@ -365,12 +378,13 @@ signin_end() {
 #   open URL    the tool asked for the browser: the app checks the address and opens it
 #   url URL     the tool printed an address
 #   code CODE   the one-time code to type on GitHub's page
+#   ended       the tool is over, and is asked who came back
 #   done WORD   in, other (another account came back), twin (an account another
 #               folder has), failed, cancelled, timeout or missing
 # with a tab after the first word. The app ends it by closing its input, so a
 # closed app leaves no sign-in waiting.
 signin_run() {
-  local before word="" line="" buf="" until out app rc=1 n
+  local before came word="" line="" buf="" until out app rc=1 n
   declare -g SAID_URL="" SAID_CODE="" TOOL_PID="" WATCH_PID="" SIGNIN_WORK=""
   signin_cmd
   command -v "${CMD[0]}" >/dev/null 2>&1 || { printf 'done\tmissing\n'; return; }
@@ -388,6 +402,7 @@ signin_run() {
   exec {out}<>"$SIGNIN_WORK/said" {app}<&0
   { cat >/dev/null; : >"$SIGNIN_WORK/cancel"; } <&"$app" 2>/dev/null {out}>&- &
   WATCH_PID=$!
+  TOOL_PID=next
   (
     export PATH="$SIGNIN_WORK/bin:$PATH" BROWSER="$SIGNIN_WORK/bin/xdg-open" GH_BROWSER="$SIGNIN_WORK/bin/xdg-open"
     signin_exec setsid "${CMD[@]}" </dev/null >"$SIGNIN_WORK/said" 2>&1 {out}>&- {app}<&-
@@ -400,14 +415,18 @@ signin_run() {
     if [[ -e $SIGNIN_WORK/cancel ]]; then word=cancelled
     elif ! kill -0 "$TOOL_PID" 2>/dev/null; then
       wait "$TOOL_PID"; rc=$?
-      signin_stop # before its last lines are read: a child still printing would never let them end
+      printf 'ended\t\n' # nothing is left to cancel: the rest is asking the tool who came back
+      signin_stop gone # before its last lines are read: a child still printing would never let them end
       while IFS= read -r -t 0.1 -u "$out" line; do signin_say "$buf$line"; buf=""; done
       word=ended
     elif (( SECONDS >= until )); then word=timeout; fi
   done
   exec {out}>&-
   signin_end
-  [[ $word != ended ]] || word=$(signin_result "$rc" "$before")
+  if [[ $word == ended ]]; then word=$(signin_result "$rc" "$before")
+  elif [[ $(signin_before) != "$before" ]]; then # the login landed first, and only the tool was ended
+    came=$(signin_came "$before"); word=${came:-$word}
+  fi
   printf 'done\t%s\n' "$word"
 }
 
@@ -416,15 +435,22 @@ signin_before() { [[ $TOOL != claude ]] || signin_account "$DIR"; }
 
 # What a finished login came to, by asking the tool, not by its exit code alone.
 signin_result() { # EXIT-CODE ACCOUNT-BEFORE
-  local now d
+  local came
   [[ $1 == 0 && $(signin_row_now | jq -r .state) == in ]] || { printf failed; return; }
-  [[ $TOOL == claude ]] || { printf in; return; }
+  came=$(signin_came "$2")
+  printf '%s' "${came:-in}"
+}
+
+# Whether the account in KEY's folder now is not the one it had, or is another
+# folder's too: other, twin or nothing.
+signin_came() { # ACCOUNT-BEFORE
+  local now d
+  [[ $TOOL == claude ]] || return 0
   now=$(signin_account "$DIR")
-  if [[ -n $2 && -n $now && $now != "$2" ]]; then printf other; return; fi
+  if [[ -n $1 && -n $now && $now != "$1" ]]; then printf other; return; fi
   while IFS= read -r d; do
     [[ $d != "$DIR" && -n $now && $(account_of "$d") == "$now" ]] && { printf twin; return; }
   done < <(signin_dirs)
-  printf in
 }
 
 # The login itself, in the terminal tab the launcher opened (signin_tab there),

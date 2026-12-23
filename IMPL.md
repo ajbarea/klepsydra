@@ -20,7 +20,12 @@
   row's next sign-in, a check asked for during another was dropped, a second GitHub account made a sign-out look failed, a login with no
   plan read "Could not check", the terminal never said another account came back, a first check that failed said nothing, a login past its
   end. Each has a test and a break. Left (nit): a status tool that exits and leaves a child holding its output delays the rows.
-**Next**: r2 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r2 (fresh Opus, on bc55e8b8): 1 Blocking, 4 Should-fix, 3 nits, all fixed. The Blocking: two sign-out questions shared one dialog,
+  so one yes could sign out two accounts; now a second is refused while one is open. Also: a login that landed before its cancel still says
+  who came back (`ended` tells the app nothing is left to cancel), a GitHub name does not stay for the account that follows, the launcher
+  suite's usage line (the gate leaves that suite to CI: run it by hand), four guards no test noticed, a login ended while it starts, the
+  folder of an ended check, and a `gh` too old to say who is signed in.
+**Next**: r3 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

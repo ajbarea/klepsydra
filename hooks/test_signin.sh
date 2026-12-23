@@ -81,6 +81,7 @@ case "$1 $2" in
   "auth login") . "$T/login" ;;
   "auth logout")
     [[ -e $T/logout.stuck ]] && exit 1
+    [[ -e $T/logout.slow ]] && sleep 2.5
     # The account named goes; another one there becomes the active one.
     jq -c --arg u "${*: -1}" '.hosts."github.com" |= (map(select(.login != $u)) | if length > 0 then .[0].active = true else . end)' "$T/gh.json" >"$T/gh.next" &&
       mv "$T/gh.next" "$T/gh.json" ;;
@@ -195,7 +196,7 @@ gh_case "the active account of two" '{"state":"error","error":"HTTP 401","active
 echo garbage >"$T/gh.json"; echo "gh: could not connect" >"$T/gh.old"; echo 1 >"$T/gh.rc"
 check "gh: an old one that cannot tell could not be checked" "$(state gh)" unknown
 echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >"$T/gh.old"; check "gh: an old one signed out" "$(state gh)" out
-echo 0 >"$T/gh.rc"; check "gh: an old one signed in" "$(state gh)" in
+echo 0 >"$T/gh.rc"; check "gh: an old one signed in, which names nobody" "$(row gh | jq -c '[.state, .old]')" '["in",true]'
 check "gh: an old one is not asked for its token either" "$(grep -c -- 'show-token\|auth token' "$T/calls")" 0
 rm -f "$T/gh.old" "$T/gh.rc"
 for how in slow broken; do # a refresh cut short can lose the login: a gh that has --no-refresh is never asked without it
@@ -219,12 +220,19 @@ for _ in {1..30}; do kill -0 "$(<"$T/copilot.pid")" 2>/dev/null || break; sleep 
 check "copilot: the server asked is ended with its answer, and not waited for" "$(kill -0 "$(<"$T/copilot.pid")" 2>/dev/null; echo $?) $((took < 10))" "1 1"
 check "copilot: not installed" "$(KLEPSYDRA_COPILOT=no-copilot state copilot)" missing
 echo "{\"isAuthenticated\":true,\"authType\":\"user\",\"login\":\"$LOGIN\",\"statusMessage\":\"$GHTOKEN\"}" >"$T/copilot"
+: >"$T/status.slow"
+bash "$launch" signins </dev/null >/dev/null 2>&1 & run=$!
+for _ in {1..50}; do [[ -n $(find "$TMPDIR" -mindepth 1 -maxdepth 1 -type d) ]] && break; sleep 0.1; done
+held=$(find "$TMPDIR" -mindepth 1 -maxdepth 1 -type d | wc -l)
+kill -TERM "$run" 2>/dev/null; wait "$run" 2>/dev/null; rm -f "$T/status.slow"
+check "a check that is ended leaves no folder" "$held $(find "$TMPDIR" -mindepth 1 | wc -l)" "1 0"
 check "no status names a person or holds a token" "$(grep -cE "$MAIL|$TOKEN|$GHTOKEN|$LOGIN|Quarry" "$T/said")" 0
 
 echo "== who"
 check "claude: the address, when asked" "$(L signin-name "$home_key")" "$MAIL"
 check "gh: the account name" "$(L signin-name gh)" "$LOGIN"
 check "copilot: the account name" "$(L signin-name copilot)" "$LOGIN"
+check "gh: a name is asked for without renewing the login" "$(: >"$T/calls"; L signin-name gh >/dev/null; grep '^gh auth status' "$T/calls" | grep -c -- '--no-refresh') $(grep -c '^gh' "$T/calls")" "1 1"
 check "agy does not say" "$(L signin-name agy 2>&1)" "Antigravity's CLI does not say which Google account it uses."
 # shellcheck disable=SC2016 # a key as an attacker would write it
 for bad in claude-000000000000 'claude-../../x' '$(id)' '' "agy x"; do
@@ -238,7 +246,7 @@ sign() { sleep 20 | L signin "$1" 2>"$T/err" | tee -a "$T/said"; }
 sign_quick() { # KEY: `sign`, without waiting for the held input
   local fifo=$T/hold.$RANDOM pid
   mkfifo "$fifo"; sleep 30 >"$fifo" & pid=$!
-  L signin "$1" 2>"$T/err" <"$fifo" | tee -a "$T/said"
+  L signin "$1" 2>"$T/err" <"$fifo" | tee -a "$T/said" "$T/all" | grep -v $'^ended\t$'
   kill "$pid" 2>/dev/null; rm -f -- "${fifo:?}"
 }
 cat >"$T/login" <<EOF
@@ -253,6 +261,9 @@ check "claude: the address it opens, the one it prints, then done" "$out" \
   $'open\t'"$AUTH"$'\nurl\thttps://claude.com/cai/oauth/authorize?code=true&manual=1\ndone\tin'
 check "claude: its own login command, with the address filled in and no terminal" "$(grep login "$T/calls") $(grep -c tty "$T/calls")" "claude [default] auth login --claudeai --email $MAIL env=0 0"
 check "nothing on stderr" "$(cat "$T/err")" ""
+check "it says when the tool is over, before who came back is known" "$(tail -2 "$T/all")" $'ended\t\ndone\tin'
+: >"$T/calls"; CLAUDE_CONFIG_DIR=/nowhere CLAUDE_CODE_OAUTH_TOKEN=x ANTHROPIC_API_KEY=y sign_quick "$home_key" >/dev/null
+check "claude: the shell's own folder and tokens do not reach a login" "$(grep 'auth login' "$T/calls")" "claude [default] auth login --claudeai --email $MAIL env=0"
 was=$MAIL
 for bad in '--console@quarry.example' '-x@y.example' 'ada @y.example' 'ada'; do # an address is never an option
   MAIL=$bad folder "$HOME/.claude" "$A"; : >"$T/calls"; echo : >"$T/login"; sign_quick "$home_key" >/dev/null
@@ -306,6 +317,19 @@ sleep 60 & echo $! >>"$T/pid"
 echo "https://claude.com/x"
 wait
 EOF
+# The login lands, the tool lingers, and the user cancels: who came back is said all the same.
+lands() { # ACCOUNT KEY
+  # shellcheck disable=SC2016
+  printf 'j="${CLAUDE_CONFIG_DIR:+$CLAUDE_CONFIG_DIR/.claude.json}"; printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" %q >"${j:-$HOME/.claude.json}"; sleep 60\n' "$1" >"$T/login"
+  (sleep 1.5) | L signin "$2" 2>&1 | tail -1
+}
+cp "$T/login" "$T/login.wait"
+check "cancelled after another account came" "$(lands "$C" "$home_key")" $'done\tother'
+folder "$HOME/.claude" "$A"; rm -f "$HOME/.claude-team/.claude.json"
+check "cancelled after another folder's account came" "$(lands "$A" "$team_key")" $'done\ttwin'
+folder "$HOME/.claude-team" "$B"
+check "cancelled with the same account there is a cancel" "$(lands "$B" "$team_key")" $'done\tcancelled'
+folder "$HOME/.claude-team" "$B"; cp "$T/login.wait" "$T/login"
 alive() { local p n=0; while read -r p; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done <"$T/pid"; echo "$n"; }
 start=$SECONDS
 out=$( (sleep 1.5) | L signin "$home_key" 2>&1)
@@ -338,6 +362,25 @@ bash "$launch" signin "$home_key" <"$T/hold" >"$T/killed" 2>&1 & run=$!
 for _ in {1..50}; do [[ -s $T/killed ]] && break; sleep 0.1; done
 kill -TERM "$run"; wait "$run" 2>/dev/null; kill "$hold" 2>/dev/null
 check "a launcher that is ended ends the login too" "$(alive)" 0
+cat >"$T/login" <<'EOF'
+echo $$ >>"$T/pids"
+exec sleep 47
+EOF
+: >"$T/pids"
+for i in {0..15}; do # ended at every moment of its start: none outlives it
+  bash "$here/klepsydra-signin.sh" signin agy < <(exec sleep 4) >/dev/null 2>&1 & run=$!
+  sleep "0.$(printf '%02d' $((4 + i)))"
+  kill -TERM "$run" 2>/dev/null; wait "$run" 2>/dev/null
+done
+sleep 0.3
+check "nor does one ended while it starts" "$(left=0; while read -r p; do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done <"$T/pids"; echo "$left")" 0
+# The same for certain: its group is a second late, so there is none to end.
+mkdir "$work/late"; printf '#!/usr/bin/env bash\necho $$ >>"$T/pids"\nsleep 1\nexec %q "$@"\n' "$(command -v setsid)" >"$work/late/setsid"; chmod +x "$work/late/setsid"
+: >"$T/pids"
+PATH="$work/late:$PATH" bash "$here/klepsydra-signin.sh" signin agy < <(exec sleep 4) >/dev/null 2>&1 & run=$!
+for _ in {1..50}; do [[ -s $T/pids ]] && break; sleep 0.1; done
+kill -TERM "$run"; wait "$run" 2>/dev/null; sleep 1.3
+check "nor one ended before it has a group of its own" "$(wc -l <"$T/pids") $(kill -0 "$(tail -1 "$T/pids")" 2>/dev/null; echo $?)" "1 1"
 check "no folder is left behind" "$(find "$TMPDIR" -mindepth 1 | wc -l)" 0
 check "no sign-in passed on a person or a token" "$(grep -cE "$MAIL|$TOKEN|$GHTOKEN|$LOGIN|Opening|successful" "$T/said")" 0
 
@@ -390,6 +433,9 @@ check "gh signs out of the account asked about, though another is in use now" "$
   "Signed out. Another GitHub account is still signed in. gh auth logout --hostname github.com --user $LOGIN"
 check "gh: the other one stays" "$(L signin-name gh)" grace-quarry
 check "gh: and then the last" "$(L signout gh grace-quarry) $(state gh)" "Signed out. out"
+check "gh: no call here could renew a login and be cut short" "$(grep '^gh auth status' "$T/calls" | grep -vc -- '--no-refresh') $(grep -c '^gh auth status' "$T/calls")" "0 4"
+two true false; touch "$T/logout.slow"
+check "gh: a slow sign-out is not cut short" "$(KLEPSYDRA_SIGNIN_ASK=1 L signout gh "$LOGIN" 2>&1)" "Signed out. Another GitHub account is still signed in."; rm -f "$T/logout.slow"
 two true false; touch "$T/gh.broken"
 check "gh: a sign-out nobody can confirm is not said to have happened" "$(L signout gh "$LOGIN" 2>&1)" "Its tool did not sign out."; rm -f "$T/gh.broken"
 check "copilot cannot from here" "$(L signout copilot - 2>&1)" "Copilot signs out only inside a session: type /logout there."
