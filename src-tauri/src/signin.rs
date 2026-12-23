@@ -244,8 +244,8 @@ mod tests {
 case "$1 $2" in
   "auth login")
     echo $$ >"$HOME/pid"
-    echo "First copy your one-time code: AB12-CD34"
-    echo "Open this URL to continue in your web browser: https://github.com/login/device"
+    echo "First copy your one-time code: AB12-CD34" >&2
+    echo "Open this URL to continue in your web browser: https://github.com/login/device" >&2
     echo "Logged in as ada-quarry with NEVERSHOWN" >&2
     WAIT ;;
   "auth status") echo '{"hosts":{"github.com":[{"state":"success","active":true,"tokenSource":"keyring"}]}}' ;;

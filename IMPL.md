@@ -28,7 +28,10 @@
 - Review r3 (fresh Opus, on dc57bae8): 0 Blocking, 1 Should-fix, 5 nits, all fixed: GitHub's sign-out names Copilot's sessions when Copilot
   could not be checked, "Check this account" only while it is signed in, a name asked for during a check is shown, no page opens after a
   cancel, the sign-in script's own names never come from the caller, an older launcher says "Run: fleet install".
-**Next**: r4 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r4 (fresh Opus, on b6835cbf): 0 Blocking, 1 Should-fix, 4 nits, all fixed: a login that finished but could not be checked ends
+  `unchecked`, and another account is said in every case; a sign-out nobody could confirm says so; `gh`'s code is read from stderr in the
+  tests as in life; Copilot's `--device-code` and the log's silence on a sign-in have guards.
+**Next**: r5 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

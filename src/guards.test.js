@@ -887,6 +887,17 @@ export function strayListeners(files) {
   return bad;
 }
 
+test("a sign-in's log quotes nothing a tool says: its one starter asks for that, and every sign-in goes through it (#972)", () => {
+  const rust = read(LAUNCHER);
+  const body = (name) => rust.match(new RegExp(`\\nfn ${name}\\(|\\npub fn ${name}\\(`)) && rust.split(new RegExp(`\\n(?:pub )?fn ${name}\\(`))[1].split("\n}\n")[0];
+  assert.match(body("signin_process"), /^[^\n]*\{\n    started\(cmd, false\)$/);
+  for (const name of ["signin_started", "signin_of"]) {
+    assert.match(body(name), /signin_process\(cmd\)/, name);
+    assert.doesNotMatch(body(name), /[^_]started\(/, name);
+  }
+  assert.match(body("signin_call"), /signin_word\(&said\)/, "what a verb answered reaches the log only as a word");
+});
+
 test("nothing under src-tauri listens except through the loopback-only bind", () => {
   const rust = filesUnder("src-tauri", [".rs"]).filter((f) => !f.startsWith("src-tauri/target/"));
   assert.ok(rust.includes("src-tauri/fleet/src/receiver.rs"), "the receiver is scanned");

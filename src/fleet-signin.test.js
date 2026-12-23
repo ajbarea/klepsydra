@@ -147,6 +147,13 @@ test("another account back is asked about only while it is signed in", () => {
   }
 });
 
+test("a sign-in that finished and could not be checked says both, until a check can", () => {
+  const now = signinOf({ row: { ...HOME, state: "unknown" }, ended: "unchecked" }, NOW);
+  assert.deepEqual([now.state, now.acts.map((a) => a.id)], ["Could not check", ["check"]]);
+  assert.match(now.more, /^The sign-in finished\. /);
+  for (const state of ["in", "out", "expired"]) assert.deepEqual(signinOf({ row: { ...HOME, state }, ended: "unchecked" }, NOW), signinOf({ row: { ...HOME, state } }, NOW), state);
+});
+
 test("a gh that names nobody offers no name and no sign-out", () => {
   const old = signinOf({ row: { key: "gh", tool: "gh", state: "in", old: true } }, NOW);
   assert.deepEqual([old.state, old.acts], ["Signed in", []]);

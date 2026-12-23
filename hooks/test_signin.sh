@@ -78,7 +78,7 @@ case "$1 $2" in
       cat "$T/gh.json"; exit 0
     fi
     cat "$T/gh.old" >&2; exit "$(cat "$T/gh.rc" 2>/dev/null || echo 0)" ;;
-  "auth login") . "$T/login" ;;
+  "auth login") . "$T/login" >&2 ;; # gh writes its code and its page there (internal/authflow/flow.go)
   "auth logout")
     [[ -e $T/logout.stuck ]] && exit 1
     [[ -e $T/logout.slow ]] && sleep 2.5
@@ -240,6 +240,8 @@ status .claude "{\"loggedIn\":true,\"authMethod\":\"api_key\",\"email\":\"$MAIL\
 check "claude: a key's address is not its account's" "$(L signin-name "$home_key" 2>&1)" "Its tool did not say who is signed in."
 status .claude '{"loggedIn":true,"authMethod":"claude.ai","email":"a\nb"}'
 check "claude: more than one line is no address" "$(L signin-name "$home_key" 2>&1)" "Its tool did not say who is signed in."
+status .claude "{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"email\":\"$(printf 'a%.0s' {1..255})\"}"
+check "claude: nor is a page of text" "$(L signin-name "$home_key" 2>&1)" "Its tool did not say who is signed in."
 status .claude "$(claude_in null)"
 check "agy does not say" "$(L signin-name agy 2>&1)" "Antigravity's CLI does not say which Google account it uses."
 # shellcheck disable=SC2016 # a key as an attacker would write it
@@ -296,6 +298,20 @@ echo 'exit 1' >"$T/login"; check "a login that failed" "$(sign_quick "$home_key"
 echo 'exit 0' >"$T/login"; status .claude '{"loggedIn":false}'
 check "a login that says it worked and did not" "$(sign_quick "$home_key")" $'done\tfailed'
 status .claude "$(claude_in null)"
+# It finished, and its tool cannot say who is signed in: that is not a sign-in that did not finish.
+status .claude "not a status"
+check "claude: a finished login that could not be checked says so" "$(sign_quick "$home_key")" $'done\tunchecked'
+check "and in the terminal too" "$(bash "$here/klepsydra-signin.sh" signin-here "$home_key" </dev/null 2>&1 | tail -1)" \
+  "The sign-in finished, but who is signed in could not be checked. You can close this tab. Press Enter."
+# shellcheck disable=SC2016
+printf 'printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" "$C" >"$HOME/.claude.json"\n' >"$T/login"
+check "claude: another account is said though the tool could not be asked" "$(sign_quick "$home_key")" $'done\tother'
+folder "$HOME/.claude" "$A"; echo 'exit 1' >>"$T/login"
+check "claude: or failed after it" "$(sign_quick "$home_key")" $'done\tother'
+folder "$HOME/.claude" "$A"; status .claude "$(claude_in null)"; echo 'exit 0' >"$T/login"
+echo 1 >"$T/agy.rc"; echo "Error: could not verify saved credentials: no route to host" >"$T/agy.said"
+check "agy: the same, with no network at the end" "$(sign_quick agy)" $'done\tunchecked'
+rm -f "$T/agy.rc" "$T/agy.said"
 check "a tool that is not installed" "$(KLEPSYDRA_AGY=no-agy sign_quick agy)" $'done\tmissing'
 
 cat >"$T/login" <<'EOF'
@@ -310,7 +326,9 @@ check "gh: asks nothing and keeps the protocol set" "$(grep 'auth login' "$T/cal
 echo ssh >"$T/gh.proto"; sign_quick gh >/dev/null
 check "gh: ssh stays ssh" "$(grep -c 'git-protocol ssh' "$T/calls")" 1
 printf 'printf "To authenticate, visit https://github.com/login/device and enter code WXYZ-7890"; sleep 1.2\n' >"$T/login"
+: >"$T/calls"
 check "copilot: a prompt with no line end is read too" "$(sign_quick copilot)" $'url\thttps://github.com/login/device\ncode\tWXYZ-7890\ndone\tin'
+check "copilot: asked for a code to type, never a page of its own" "$(grep '^copilot login' "$T/calls")" "copilot login --device-code"
 echo 'echo "code WXYZ-7890"' >"$T/login"
 check "a code from a tool that has none is not passed on" "$(sign_quick agy)" $'done\tin'
 # shellcheck disable=SC2016
@@ -383,8 +401,9 @@ done
 sleep 0.3
 check "nor does one ended while it starts" "$(left=0; while read -r p; do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done <"$T/pids"; echo "$left")" 0
 # The same for certain: its group is a second late, so there is none to end.
+mkdir "$work/late"
 # shellcheck disable=SC2016 # the fake expands these when it runs
-mkdir "$work/late"; printf '#!/usr/bin/env bash\necho $$ >>"$T/pids"\nsleep 1\nexec %q "$@"\n' "$(command -v setsid)" >"$work/late/setsid"; chmod +x "$work/late/setsid"
+printf '#!/usr/bin/env bash\necho $$ >>"$T/pids"\nsleep 1\nexec %q "$@"\n' "$(command -v setsid)" >"$work/late/setsid"; chmod +x "$work/late/setsid"
 : >"$T/pids"
 PATH="$work/late:$PATH" bash "$here/klepsydra-signin.sh" signin agy < <(exec sleep 4) >/dev/null 2>&1 & run=$!
 for _ in {1..50}; do [[ -s $T/pids ]] && break; sleep 0.1; done
@@ -431,7 +450,7 @@ check "a sign-out that did not happen says so" "$(L signout "$home_key" "$A" 2>&
 check "gh: nor one that did not" "$(L signout gh "$LOGIN" 2>&1)" "Its tool did not sign out."
 rm -f "$T/logout.stuck"
 touch "$T/logout.odd"
-check "a sign-out nobody can confirm is not said to have happened" "$(L signout "$home_key" "$A" 2>&1)" "Its tool did not sign out."; rm -f "$T/logout.odd"
+check "a sign-out nobody can confirm says that" "$(L signout "$home_key" "$A" 2>&1)" "Could not confirm the sign-out. Check again."; rm -f "$T/logout.odd"
 check "agy signs out" "$(L signout agy -)" "Signed out."
 two() { gh_json "{\"state\":\"success\",\"active\":$1,\"login\":\"$LOGIN\",\"tokenSource\":\"keyring\"},{\"state\":\"success\",\"active\":$2,\"login\":\"grace-quarry\",\"tokenSource\":\"keyring\"}"; }
 for bad in '' - '--user' 'a b' "\$(id)"; do
@@ -446,7 +465,7 @@ check "gh: no call here could renew a login and be cut short" "$(grep '^gh auth 
 two true false; touch "$T/logout.slow"
 check "gh: a slow sign-out is not cut short" "$(KLEPSYDRA_SIGNIN_ASK=1 L signout gh "$LOGIN" 2>&1)" "Signed out. Another GitHub account is still signed in."; rm -f "$T/logout.slow"
 two true false; touch "$T/gh.broken"
-check "gh: a sign-out nobody can confirm is not said to have happened" "$(L signout gh "$LOGIN" 2>&1)" "Its tool did not sign out."; rm -f "$T/gh.broken"
+check "gh: a sign-out nobody can confirm says that" "$(L signout gh "$LOGIN" 2>&1)" "Could not confirm the sign-out. Check again."; rm -f "$T/gh.broken"
 check "copilot cannot from here" "$(L signout copilot - 2>&1)" "Copilot signs out only inside a session: type /logout there."
 check "without its script the launcher says what to run" "$(cp "$launch" "$work/alone.sh"; bash "$work/alone.sh" signins 2>&1)" "The sign-in script is not installed. Run: fleet install"
 

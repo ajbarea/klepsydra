@@ -1451,6 +1451,11 @@ pub fn signin_started(app: &tauri::AppHandle, key: &str) -> Result<crate::helper
     let cmd = wsl_command(&args);
     #[cfg(not(windows))]
     let cmd = linux_command(&linux_argv(std::env::var("HOME").ok().as_deref(), &args)?);
+    signin_process(cmd)
+}
+
+/// A sign-in's launcher, started: what it says on stderr may name a person, so the log quotes none of it.
+fn signin_process(cmd: std::process::Command) -> Result<crate::helper::Started, String> {
     started(cmd, false)
 }
 
@@ -1460,7 +1465,7 @@ pub fn signin_of(home: &std::path::Path) -> crate::helper::Started {
     let launcher = concat!(env!("CARGO_MANIFEST_DIR"), "/../hooks/klepsydra-launch.sh");
     let mut cmd = linux_command(&[launcher, "signin", "gh"].map(String::from));
     cmd.env("HOME", home).env("KLEPSYDRA_GH", home.join("gh"));
-    started(cmd, false).unwrap()
+    signin_process(cmd).unwrap()
 }
 
 /// Which engines can start here, asked each time (an engine installed or

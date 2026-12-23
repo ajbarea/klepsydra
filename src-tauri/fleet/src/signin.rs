@@ -18,10 +18,11 @@ const MAX_AT: i64 = 100_000_000_000;
 /// How a row may stand. "unknown" is "could not be checked", never "out".
 const STATES: [&str; 6] = ["missing", "out", "in", "expired", "other", "unknown"];
 /// How a sign-in may end.
-const ENDS: [&str; 7] = [
+const ENDS: [&str; 8] = [
     "in",
     "other",
     "twin",
+    "unchecked",
     "failed",
     "cancelled",
     "timeout",

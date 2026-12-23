@@ -28,6 +28,7 @@ const PLANS = { pro: "Pro", max: "Max", team: "Team", enterprise: "Enterprise", 
 const ENDED = {
   other: "You signed in to a different account than before. Keep it, or sign in again with the first one.",
   twin: "This account is signed in to Claude Code twice, in two folders. Keep it, or sign in again with another one.",
+  unchecked: "The sign-in finished.",
   failed: "The sign-in did not finish.",
   timeout: "The sign-in waited too long for your browser and was given up.",
   cancelled: "The sign-in was cancelled.",
@@ -71,7 +72,8 @@ export function signinOf({ row: said, going = null, ended = null, failed = null 
   }
   const came = ended === "other" || ended === "twin";
   // Which account came back matters while it is signed in; after that the row says what became of it.
-  if (ended && ended !== "in" && ENDED[ended] && !(came && row.state !== "in")) {
+  const past = (came && row.state !== "in") || (ended === "unchecked" && row.state !== "unknown");
+  if (ended && ended !== "in" && ENDED[ended] && !past) {
     if (came) return view("soon", "Check this account", ENDED[ended], [{ id: "keep", label: "Keep it", main: true }, again, name]);
     const now = signinOf({ row, failed }, nowMs);
     const retry = row.state === "out" || row.state === "expired";

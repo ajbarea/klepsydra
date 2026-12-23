@@ -383,7 +383,8 @@ signin_end() {
 #   code CODE   the one-time code to type on GitHub's page
 #   ended       the tool is over, and is asked who came back
 #   done WORD   in, other (another account came back), twin (an account another
-#               folder has), failed, cancelled, timeout or missing
+#               folder has), unchecked (it finished, and the tool could not be
+#               asked), failed, cancelled, timeout or missing
 # with a tab after the first word. The app ends it by closing its input, so a
 # closed app leaves no sign-in waiting.
 signin_run() {
@@ -438,10 +439,15 @@ signin_before() { [[ $TOOL != claude ]] || signin_account "$DIR"; }
 
 # What a finished login came to, by asking the tool, not by its exit code alone.
 signin_result() { # EXIT-CODE ACCOUNT-BEFORE
-  local came
-  [[ $1 == 0 && $(signin_row_now | jq -r .state) == in ]] || { printf failed; return; }
-  came=$(signin_came "$2")
-  printf '%s' "${came:-in}"
+  local state=failed came=""
+  [[ $1 != 0 ]] || state=$(signin_row_now | jq -r .state)
+  # Another account in the folder is said even where the tool failed after it, or could not be asked.
+  if [[ $state == @(in|unknown) || $(signin_before) != "$2" ]]; then came=$(signin_came "$2"); fi
+  case ${came:-$state} in
+    in | other | twin) printf '%s' "${came:-in}" ;;
+    unknown) printf unchecked ;;
+    *) printf failed ;;
+  esac
 }
 
 # Whether the account in KEY's folder now is not the one it had, or is another
@@ -467,6 +473,7 @@ signin_here() {
     in) printf '\nSigned in.' ;;
     other) printf '\nYou signed in to a different account than before. To go back, sign in again with the first one.' ;;
     twin) printf '\nThis account is signed in to Claude Code twice, in two folders. To change that, sign in again with another one.' ;;
+    unchecked) printf '\nThe sign-in finished, but who is signed in could not be checked.' ;;
     *) printf '\nThe sign-in did not finish.' ;;
   esac
   printf ' You can close this tab. Press Enter.'
@@ -493,13 +500,17 @@ signin_out() { # WHO
       case $left in
         none) echo "Signed out." ;;
         another) echo "Signed out. Another GitHub account is still signed in." ;;
-        *) fail "Its tool did not sign out." ;;
+        still) fail "Its tool did not sign out." ;;
+        *) fail "Could not confirm the sign-out. Check again." ;;
       esac
       return ;;
     copilot) fail "Copilot signs out only inside a session: type /logout there." ;;
   esac
-  [[ $(signin_row_now | jq -r .state) == @(out|other) ]] || fail "Its tool did not sign out."
-  echo "Signed out."
+  case $(signin_row_now | jq -r .state) in
+    out | other) echo "Signed out." ;;
+    unknown) fail "Could not confirm the sign-out. Check again." ;;
+    *) fail "Its tool did not sign out." ;;
+  esac
 }
 
 signin_main "$@"
