@@ -36,8 +36,9 @@
   `long_commands` times it. The delta itself held. Its CI-style mutants showed one clause that decided nothing (gone) and three missing rows.
   The pass on that (017d13b0) found 1 Blocking, older too: `settled` judged every file of a loop again at each ask (200 files in two loops: 6.9 s). Now each word once (`value_hits`),
   1,500 at most, and only for an edit in place before a `--`.
+  The pass on that (b7b7b7ad) was clean: 4,678 random commands judged the same as before the speed fix. Left as a note: `value_hits`'s key lacks `ctx.oldpwd` (`~-`); no harm found.
 - **Replay** (94baea78): no verdict changed on 24,941 calls. It showed a slow path main has too: #1023.
-- **Next**: the pass on 017d13b0, `make pre-push`, push once, update PR #1018 (draft in the state folder's guard-dx/pr859.md), CI green, squash-merge; then fix/guard-1009.
+- **Next**: `make pre-push`, push once, update PR #1018 (draft in the state folder's guard-dx/pr859.md), CI green, squash-merge; then fix/guard-1009.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows

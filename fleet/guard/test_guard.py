@@ -3179,9 +3179,9 @@ def makefile_time(g, home):
         ("long", "L = " + "a;" * 2000 + "\ntest:\n" + "\t$(L) pytest a.py\n" * 150 + "\tpytest\n", None),
     ):
         (home / "ajsoftworks" / "suites" / f"{name}.mk").write_text(text)
-        t = time.monotonic()
+        t = time.process_time()  # not the clock: other suites may hold the processors
         got = g.decide(bash_payload(f"make -f {name}.mk test", SUITES, home), str(home))
-        if (spent := time.monotonic() - t) > 1.5 or (got and got[0]) != kind:
+        if (spent := time.process_time() - t) > 1.5 or (got and got[0]) != kind:
             fails.append(f"{name}.mk: {got and got[0]} after {spent:.1f} s")
     return fails
 
@@ -3190,7 +3190,7 @@ def long_commands(g, home):
     """A command that is long, or whose names each hold the one before twice, is judged in about its
     length's time (the hook has 15 s in all)."""
     fails = []
-    doubled = "X0=a; " + "; ".join(f"X{n}=$X{n - 1}$X{n - 1}" for n in range(1, 18)) + '; sed -n 1p -- "$X17"'
+    doubled = "X0=a; " + "; ".join(f"X{n}=$X{n - 1}$X{n - 1}" for n in range(1, 20)) + '; sed -i s/a/b/ "$X19"'
     line = '{"id": 1, "note": "let us see, it costs $5"}, ' * 1000
     loops, files = "for D in a b c d e f g h; do for F in x y z w; do ", " ".join(f'"$D/${{F}}{i}.md"' for i in range(140))
     fewer = " ".join(f'"$D/${{F}}{i}.md"' for i in range(60))
