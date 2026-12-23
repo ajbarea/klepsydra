@@ -255,10 +255,11 @@ trap '[[ -n ${build_log:-} && -f $build_log ]] && rm -f "$build_log"' EXIT
 # The commit of main this app will hold, for its What's new (#950): read before the copy, since
 # the stage has no .git and a pull during a build must not be claimed. It asks GitHub, so it
 # runs before the checks below, never between them and rsync, and waits as run_powershell does.
+# Under timeout, which passes a stop on to everything it started.
 built=""
 if [[ ${1:-} != --check ]]; then
   build_log=$(mktemp)
-  bash "$repo/scripts/built-stamp.sh" "$repo" >"$build_log" &
+  timeout -k 5s 180s bash "$repo/scripts/built-stamp.sh" "$repo" >"$build_log" &
   run_pid=$!
   wait "$run_pid" || true
   run_pid=""

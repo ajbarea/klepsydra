@@ -89,6 +89,14 @@ class Line(unittest.TestCase):
             ("Shows a < b and c > d now.", "Shows a < b and c > d now"),
             ("`List<String>` is <b>read</b>.", "List<String> is read"),
             ("Adds x (No. 5). Then.", "Adds x (No. 5)"),
+            ("Is it on? No. It waits.", "Is it on?"),
+            ("Says No. It waits.", "Says No"),
+            ("Reads one, i.e. The first. More.", "Reads one, i.e. The first"),
+            ("Follows it, cf. The docs. More.", "Follows it, cf. The docs"),
+            ("The gate reads `<!--` lines. More.", "The gate reads <!-- lines"),
+            ("Adds `<!-- budget -->` marks. More.", "Adds <!-- budget --> marks"),
+            ("Folds depth under `<details>`. More.", "Folds depth under <details>"),
+            ("<!-->Rows<!---> open. More.", "Rows open"),
             ("Fixes U.S. Dates. Then.", "Fixes U.S. Dates"),
         ):
             with self.subTest(said):
@@ -111,6 +119,7 @@ class Line(unittest.TestCase):
             "[" * 60_000,
             "<!--" * 15_000,
             "<!---->" * 9_000,
+            "`<" * 30_000,
             "# " + " #" * 30_000,
         ):
             start = time.monotonic()

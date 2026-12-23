@@ -220,13 +220,17 @@ LEANS = re.compile(
 )
 
 
-def uncommented(md: str) -> str:
-    """MD without its HTML comments; one left open hides the rest, as on GitHub."""
+def visible(body: str) -> str:
+    """BODY's short top as GitHub shows it: no HTML comment (one left open hides the
+    rest), and nothing from the first folded section on. What stands in backticks is text."""
+    held = "\x00"  # a "<" in backticks, until the cuts are made
+    md = re.sub(r"`[^`\n]*`", lambda m: m[0].replace("<", held), body)
+    md = re.sub(r"<!---?>", "", md)  # a whole comment, though empty
     kept, _, rest = md.partition("<!--")
     while rest:
         more, _, rest = rest.partition("-->")[2].partition("<!--")
         kept += more
-    return kept
+    return kept.partition("<details")[0].replace(held, "<")
 
 
 def prose(block: str) -> str:
@@ -241,7 +245,7 @@ def plain_line(title: str, body: str) -> str:
 
     Its What sentence; with none, a sentence of its opening that says how
     things are now; else its title, without the commit prefix."""
-    top = uncommented(body.replace("\r\n", "\n")).partition("<details")[0]
+    top = visible(body.replace("\r\n", "\n"))
     what, opening = "", []
     label = ""
     for block in re.split(r"\n\s*\n", top):

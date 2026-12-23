@@ -45,9 +45,10 @@ its log lines have no check or call id.
 - Review r1 (fresh Opus, on 03303ff2): 4 Should-fix (the switch said a saved choice was refused; the list's folder on Debian; one number
   that is no PR lost its batch of 40; an odd list broke the writer and cost the app its stamp), 8 Minor; fixed but one, below.
 - Review r2 (fresh Opus, on d6cc42d0): 1 Should-fix (the stamp stood between the stage's checks and `rsync --delete`), 4 Minor; fixed.
+- Review r3 (fresh Opus, on ba7cabad): clean, 2 Minor and 3 nits, all fixed after it.
 - Known: one part rolled back while the other moves on, with a look at each state, can leave a change to both unmarked.
 - The wall and phone suites fail the cases #935 lists, the same on main.
-**Next**: independent review until clean, `make pre-push`, PR. Merge, `fleet install` and the app build are the orchestrator's; the
+**Next**: CI green, then the merge. That, `fleet install` and the app build are the orchestrator's; the
 first look after them lists the last 30 days.
 **Verify**: `python3 -I fleet/test_whatsnew.py`; `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib whatsnew` in src-tauri;
 `make test-fleet FLEET_SHARD=doctor`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`.

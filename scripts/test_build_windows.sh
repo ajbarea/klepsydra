@@ -573,7 +573,7 @@ check "and the list is brought up to date" "$(jq -c '[.changes[].pr]' "$KLEPSYDR
 mkdir -p "$work/decoy2/src-tauri" && : >"$work/decoy2/keep-me"
 printf '#!/usr/bin/env bash\nrmdir "%s" 2>/dev/null\nln -s "%s" "%s"\nexit 1\n' \
   "$work/stage_root/klepsydra-build-test_swap" "$work/decoy2" "$work/stage_root/klepsydra-build-test_swap" >"$work/gh_swap"
-printf '#!/usr/bin/env bash\n: >"%s"\nexec sleep 20\n' "$work/gh_slow.ran" >"$work/gh_slow"
+printf '#!/usr/bin/env bash\necho "$$" >"%s"\n: >"%s"\nexec sleep 20\n' "$work/gh_slow.pid" "$work/gh_slow.ran" >"$work/gh_slow"
 chmod +x "$work/gh_swap" "$work/gh_slow"
 gitc remote add origin https://github.com/o/r
 gitc commit -q --allow-empty -m "feat: two (#2)" && gitc update-ref refs/remotes/origin/main HEAD
@@ -591,6 +591,8 @@ slow_from=$SECONDS
 kill -TERM "$slow_pid"
 wait "$slow_pid" || rc_slow=$?
 check "a TERM while the stamp is read exits 143 at once" "$rc_slow $(( SECONDS - slow_from < 5 ))" "143 1"
+for ((i = 0; i < 30; i++)); do kill -0 "$(cat "$work/gh_slow.pid")" 2>/dev/null || break; sleep 0.1; done
+check "and leaves nothing it started running" "$(kill -0 "$(cat "$work/gh_slow.pid")" 2>/dev/null && echo left)" ""
 stamped "$work/chk.log" --check >/dev/null
 check "a check carries none" "$(grep -c KLEPSYDRA_BUILT "$work/chk.log")" 0
 

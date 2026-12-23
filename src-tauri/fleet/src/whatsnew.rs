@@ -164,7 +164,6 @@ pub fn view(raw: &str, installed: Option<&str>, app: Option<i64>, seen: Parts) -
     Some(json!({
         "repo": repo(&v["repo"]),
         "held": held.json(),
-        "installed_at": fleet["installed_at"].as_i64(),
         "first": first,
         "new": new,
         "waiting": { "app": wait_app, "fleet": wait_fleet },
@@ -378,7 +377,7 @@ mod tests {
             json!({"pr": 6, "at": 60, "line": "Both", "face": "af_bella", "deps": false, "new": true})
         );
         assert!(v["changes"][1]["face"].is_null(), "no face the cast lacks");
-        assert_eq!(v["installed_at"], 99);
+        assert!(v.get("installed_at").is_none(), "nothing shows it");
         assert!(view("{", None, None, Parts::default()).is_none());
         assert!(view("{\"changes\": 3}", None, None, Parts::default()).is_none());
         // A row missing its number, time or line, and a number listed twice.
