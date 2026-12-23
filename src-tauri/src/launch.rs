@@ -729,10 +729,7 @@ fn stderr_note(line: &str, quote: bool) -> String {
 /// `cmd` started as a launcher that goes on answering (the Jump helper, a
 /// sign-in), its pipes handed over. `quote` puts what it says on stderr in the
 /// log; without it the log has only that it said something.
-pub(crate) fn started(
-    mut cmd: std::process::Command,
-    quote: bool,
-) -> Result<crate::helper::Started, String> {
+fn started(mut cmd: std::process::Command, quote: bool) -> Result<crate::helper::Started, String> {
     use std::io::BufRead;
     use std::process::Stdio;
     let mut child = cmd
@@ -1458,6 +1455,15 @@ pub fn signin_started(app: &tauri::AppHandle, key: &str) -> Result<crate::helper
     #[cfg(not(windows))]
     let cmd = linux_command(&linux_argv(std::env::var("HOME").ok().as_deref(), &args)?);
     started(cmd, false)
+}
+
+/// The launcher in this checkout signing GitHub in with the `gh` in `home`, started as the app does.
+#[cfg(all(test, unix))]
+pub fn signin_of(home: &std::path::Path) -> crate::helper::Started {
+    let launcher = concat!(env!("CARGO_MANIFEST_DIR"), "/../hooks/klepsydra-launch.sh");
+    let mut cmd = linux_command(&[launcher, "signin", "gh"].map(String::from));
+    cmd.env("HOME", home).env("KLEPSYDRA_GH", home.join("gh"));
+    started(cmd, false).unwrap()
 }
 
 /// Which engines can start here, asked each time (an engine installed or

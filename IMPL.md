@@ -1,5 +1,20 @@
 # IMPL: klepsydra main
 
+## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
+- `hooks/klepsydra-signin.sh`, sourced by the launcher: `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,
+  `done`; closing its input cancels it), `signin-name`, `signin-tab`, `signout`. It starts each tool's own login and reads no credentials file.
+- Rules and state: `src-tauri/fleet/src/signin.rs` (`page_ok` is the only list of pages that open; `Book` is what the rows draw).
+  `src-tauri/src/signin.rs` runs them; its processes start in `launch.rs`, whose log never quotes a tool on this path.
+- Page: `src/fleet/signin.js` (words per state, `withSignins` joins a login to its account by id), drawn by settings.js; `loginsDue` feeds Needs you.
+- Vendor rules that shaped it: Anthropic bars offering "Claude.ai login" in an app and handling its tokens, but a user may sign in to the
+  unmodified Claude Code; so the button says "Sign in to Claude Code". agy exits 1 both signed out and offline, so its words decide.
+  A killed `gh` refresh can lose the login, so status uses `--no-refresh`. Copilot has no status command: GitHub's SDK call `auth.getStatus`.
+- Checked live, status only (12-23): five logins in 1.3 s, each Claude row on its own meter account.
+- **Not checked live (needs AJ; no login may be started or ended without him)**: `claude auth login` with no terminal; agy's and Copilot's too
+  (with no keychain Copilot asks before it keeps its token, which nobody can answer there); the browser opening from the Windows app.
+**Next**: review until clean, PR, merge after #998. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+`cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
+
 ## Branch feat/meter-accounts-555 (#555): choose which accounts the meter shows
 - Kept: `prefs.json` `meter_hidden`, a list of account ids (`fleet/src/hidden.rs`), changed under one lock (`change_pref` in main.rs).
 - App: `src/accounts.rs` pushes the list to both windows (`hidden_accounts_subscribe`), saves a switch, and draws the right-click menu.

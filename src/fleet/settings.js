@@ -676,7 +676,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   $("#settings-back").addEventListener("click", () => onBack?.());
 
   function onKeyDown(e) {
-    if (container.hidden || e.defaultPrevented || $(".reset-dialog").open || document.querySelector(":popover-open")) return; // the question's keys are its own, and a sheet's over the page
+    if (container.hidden || e.defaultPrevented || $("dialog[open]") || document.querySelector(":popover-open")) return; // a question's keys are its own, and a sheet's over the page
     const at = e.target instanceof HTMLElement ? e.target : null;
     if (e.key === "/" && !at?.matches("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();

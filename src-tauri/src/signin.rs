@@ -235,8 +235,6 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
-    const LAUNCHER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../hooks/klepsydra-launch.sh");
-
     /// A `gh` that asks for a one-time code, says who it is on stderr, then does WAIT.
     const GH: &str = r#"#!/bin/bash
 case "$1 $2" in
@@ -251,7 +249,11 @@ esac
 "#;
 
     fn home(name: &str, wait: &str) -> PathBuf {
-        let name = format!("klepsydra-signin-{name}-{}", std::process::id());
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!("klepsydra-signin-{name}-{at}");
         let dir = std::env::temp_dir().join(name);
         std::fs::create_dir_all(dir.join(".claude")).unwrap();
         let gh = dir.join("gh");
@@ -260,19 +262,10 @@ esac
         dir
     }
 
-    /// The launcher in this checkout signing GitHub in, started as the app does.
-    fn start(home: &Path) -> crate::helper::Started {
-        let mut cmd = std::process::Command::new("bash");
-        cmd.args([LAUNCHER, "signin", "gh"])
-            .env("HOME", home)
-            .env("KLEPSYDRA_GH", home.join("gh"));
-        launch::started(cmd, false).unwrap()
-    }
-
     #[test]
     fn a_sign_in_runs_from_the_button_to_signed_in() {
         let dir = home("in", "sleep 1");
-        let mut run = start(&dir);
+        let mut run = launch::signin_of(&dir);
         let mut book = Book::default();
         let id = book.begin("gh").unwrap();
         let (mut opened, mut shown) = (Vec::new(), String::new());
@@ -296,7 +289,7 @@ esac
     #[test]
     fn closing_its_input_cancels_a_sign_in_and_leaves_no_tool_running() {
         let dir = home("cancel", "sleep 60");
-        let mut run = start(&dir);
+        let mut run = launch::signin_of(&dir);
         let mut book = Book::default();
         let id = book.begin("gh").unwrap();
         let mut out = BufReader::new(run.output);
