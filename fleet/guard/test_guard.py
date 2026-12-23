@@ -2730,7 +2730,7 @@ REFUSED += [(c, "", "protected") for c in [
     f'W=/tmp/t; f="$W/README.md"; [ -d /tmp/wt ] || W={M}; f="$W/README.md"; sed -i s/a/b/ "$f"', f'for f in /tmp/a {M}/README.md; do sed -i s/a/b/ "$f"; done; read f; sed -i s/a/b/ "$f"',
 ]]
 ALLOWED += [(c, "ajsoftworks/other") for c in [
-    '[ -d /tmp/none ] && P=/tmp/none/; sed -i s/a/b/ "${P}a.md"', 'cd /tmp && f=a.md && sed -i s/a/b/ "$f"', 'n=$(grep -c zz "$F"); sed -n "${n}p" f',
+    '[ -d /tmp/none ] && P=/tmp/none/; sed -i s/a/b/ "${P}a.md"', 'cd /tmp && f=a.md && sed -i s/a/b/ "$f"', 'n=$(grep -c zz "$F"); sed -n "${n}p" f', 'f=$(git ls-files | head -1); n=$(grep -n zz $f | cut -d: -f1); sed -n "${n},+9p" $f',
     'F=a.md; sed -i s/a/b/ "$F"; F=b.md; sed -i s/a/b/ "$F"', 'D=/tmp/t; f="$D/a.md"; sed -i s/a/b/ "$f"', 'for f in a.md b.md; do sed -i s/a/b/ "$f"; done; for f in c.md; do sed -i s/a/b/ $f; done',
     "sed 's/-e//' $HOME/notes.txt", "sed -n '/-final/p' $HOME/notes.txt", "trap 'X=1' EXIT; sed -n 1p $HOME/notes.txt", "bash -c 'F=a.md; sed -n 1p \"$F\"'", "ssh host 'F=a.md; sed -n 1p \"$F\"'",
     "bash -lc 'sed s/a/b/ \"$1\"' _ a.md", "find . -name '*.md' -exec bash -c 'sed -n 1p \"$1\"' _ {} \\;", 'export F=/tmp/a.md; sed -i s/a/b/ "$F"',
@@ -5412,7 +5412,8 @@ MUTANTS = [
     ("a name && may leave empty edited in place", 'fleet_guard.py', '        vals |= set(ctx.maybe.get(name, []))', '        pass'),
     ("a name a sourced file may set edited in place", 'fleet_guard.py', 'one_text(ctx, name) and not ctx.sourced:', 'one_text(ctx, name):'),
     ("a loop's name a sourced file may set edited in place", 'fleet_guard.py', 'elif ctx.sourced or None in texts or', 'elif None in texts or'),
-    ("a grep of two files counted as one number", 'fleet_guard.py', 'not (x.glob_words or x.split_words) and flag', 'not x.glob_words and flag'),
+    ("a grep of two files counted as one number", 'fleet_guard.py', 'not (x.glob_words or several(x)) and flag', 'not x.glob_words and flag'),
+    ("a grep of one unquoted name read as of several", 'fleet_guard.py', 'return any(re.search(r"\\s", t or "") for n in names for t in ctx.texts.get(n, ()))', 'return bool(x.split_words)'),
     ("a here-string sort prints read as names", 'fleet_guard.py', ' or s.herestrings or s.bodies)', ')'),
     ("a text added to a name read as all of it", 'fleet_guard.py', 'or "+=" in m[0] or', 'or'),
     ("a name set for one program read as the shell's", 'fleet_guard.py', ' or (ei < len(w) and p not in SETTERS))', ')'),
@@ -5470,7 +5471,7 @@ MUTANTS = [
     ("a sourced file's number believed", 'fleet_guard.py', '(ctx.any_set or ctx.sourced or', '(ctx.any_set or'),
     ('a name bash changes read as a number', 'fleet_guard.py', ' or CHANGING.fullmatch(name))', ')'),
     ('a quoted $w beside a number read as the number', 'fleet_guard.py', 'if sum(m.group() != SUBST for m in found) != dollars:', 'if False:'),
-    ('grep over several files read as line numbers', 'fleet_guard.py', 'not (x.glob_words or x.split_words) and flag', 'not x.split_words and flag'),
+    ('grep over several files read as line numbers', 'fleet_guard.py', 'not (x.glob_words or several(x)) and flag', 'not several(x) and flag'),
     ('any field cut read as line numbers', 'fleet_guard.py', 'sorted(last[1:]) == ["-d:", "-f1"] and', ''),
     ('a split script believed under --sandbox', 'fleet_guard.py', ' and not own & split:', ':'),
     ('a script unread under --sandbox passed to needs-you', 'fleet_guard.py', 'self.unread = self.unread or not progs or not progs[0].ok', 'pass'),

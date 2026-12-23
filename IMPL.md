@@ -11,7 +11,10 @@
   r2 (4 Blocking, 4 Should-fix): the option rule held; the gaps were in what an edit in place may name. A name set to more than one text (`ctx.texts`) now has each
   text checked, and a value bash would split or match as a pattern is refused (`settled`). `names_file` reads each name once.
 - **Checked**: the week's calls: 1,096 refused before this step, 118 of them still for sed (107 built scripts, told of `--sandbox`; 8 file names read by `cat` or a script).
-- **Next**: a fresh review (r3) until clean; `chk859d.sh` in the pool (replay, sed, paths, differential); the PR from `guard-dx/pr859.md`.
+  r3 (0 Blocking, 1 Should-fix): a name set only behind `&&` may hold nothing, so `settled` reads `ctx.maybe` too. Three nits fixed; one stays open: an option passed to
+  an exported function from a child shell.
+- **Week's calls**: 1,113 refused before this step, 657 after; none newly refused.
+- **Next**: one verify pass on the r3 fix; sed, paths and differential at the last commit; the PR from `guard-dx/pr859.md`, after the misreads PR merges.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does

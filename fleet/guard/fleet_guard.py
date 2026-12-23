@@ -2860,10 +2860,14 @@ def prints_digits(ctx, subs):
     if not subs or ctx.renames or any(x.sep != "|" for x in subs[1:]):
         return False
 
+    def several(x):  # (an unquoted name the command sets to a list of files)
+        names = (m[1] or m[2] for i in x.split_words for m in SED_VAR.finditer(x.words[i]))
+        return any(re.search(r"\s", t or "") for n in names for t in ctx.texts.get(n, ()))
+
     def grep(x, flag):
         ops = [y for y in x.words[1:] if not y.startswith("-") and not y.isdecimal()]
         short = "".join(y[1:] for y in x.words[1:] if re.fullmatch(r"-[A-Za-z]+\d*", y))
-        return x.words[:1] == ["grep"] and not (x.glob_words or x.split_words) and flag in short and len(ops) <= 2 and not set(short) & set("rRHoef") and not any(y.startswith("--") for y in x.words)
+        return x.words[:1] == ["grep"] and not (x.glob_words or several(x)) and flag in short and len(ops) <= 2 and not set(short) & set("rRHoef") and not any(y.startswith("--") for y in x.words)
 
     last = subs[-1].words
     if last[:1] == ["wc"]:
