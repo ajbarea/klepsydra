@@ -2886,11 +2886,11 @@ def wrapper_only(folder, home):
         assert d["permissionDecision"] == "deny" and d["hookEventName"] == "PreToolUse"
     except (ValueError, KeyError, AssertionError):
         fails.append(f"the deny is not the hook schema's JSON: {out.stdout!r}")
-    fails += refusal_log(run, home, load(folder).shown)
+    fails += refusal_log(run, home, load(folder).shown, load(folder).redact)
     return fails
 
 
-def refusal_log(run, home, shown):
+def refusal_log(run, home, shown, redact):
     """Each refusal is one fleet.guard.refused line in the fleet log (#775,
     #776): the rule, the command with its secrets redacted, the cwd assumed and
     the path resolved; an allowed call adds none, and a log that cannot be
@@ -2931,7 +2931,7 @@ def refusal_log(run, home, shown):
     run(bash_payload("ls -la", "ajsoftworks/klepsydra", home))
     if log.exists() and len(log.read_text().splitlines()) != n:
         fails.append("an allowed call wrote a refusal log line")
-    fails += refusal_ids(run, home, shown) + entry_runs_at_home()
+    fails += refusal_ids(run, home, shown, redact) + entry_runs_at_home()
     # A log folder that cannot be written: the same refusal, nothing else printed.
     lp = log.parent
     shutil.rmtree(lp, ignore_errors=True)
@@ -2961,14 +2961,14 @@ def secret_shapes():
         f"echo '{key}'", f"echo '{key[:41]}'", f"DB_PASSWORD='{q}' x", f'x --password "{q}"', 'TOKEN="abc"SSSSSSSS x', "git clone https://me:SSSSSSSS@h/x",
         "redis-cli -u redis://:SSSSSSSS@h", "curl -u me:SSSSSSSS h", "curl --user 'me:SSSSSSSS' h", "curl -H 'X-Api-Key: SSSSSSSS' h",
         "curl -H 'Author" + "ization: SSSSSSSS' h", "curl -H 'Author" + "ization: Bearer SSSSSSSSSSSSSSSS' h", """echo '{"password": "SSSSSSSS"}'""",
-        r'''echo "{\"password\": \"SSSSSSSS\"}" ''', "echo 'password: SSSSSSSS'", 'echo password = "SSSSSSSS"', "x --client-secret SSSSSSSS", "echo sk_live_" + "SSSSSSSS" * 3,
+        r'''echo "{\"password\": \"SSSSSSSS\"}" ''', r'''echo {\"password\":\"SSSSSSSS horse battery\"} ''', "echo 'password: SSSSSSSS'", 'echo password = "SSSSSSSS"', "x --client-secret SSSSSSSS", "echo sk_live_" + "SSSSSSSS" * 3,
         "echo ASIA" + "S" * 16, "A_TOKEN=" + "x" * 3970 + " ghp_" + "S" * 36,  # the first shrinks, so the text shown reaches the cut in the second
         "curl -ume:SSSSSSSS h", "curl -H 'Coo" + "kie: sid=SSSSSSSS; b=SSSSSSSS' h", "sshpass -p SSSSSSSS ssh h", "sshpass -pSSSSSSSS ssh h",
         "mysql -u root -pSSSSSSSS db", "PRIVATE_KEY=SSSSSSSS x", "AWS_SECRET_ACCESS_KEY=SSSSSSSS x", "echo eyJ" + "S" * 12 + ".eyJ" + "S" * 12 + ".SSSS",
     )  # fmt: skip
 
 
-def refusal_ids(run, home, shown):
+def refusal_ids(run, home, shown, redact):
     """A refusal's line leads back to its call (#941): the id the refusal shows,
     the check that refused, and the tool_use_id under which the session's
     transcript holds the call whole. The guard writes no second copy of it."""
@@ -3004,12 +3004,16 @@ def refusal_ids(run, home, shown):
         fails.append(f"refusal log: a secret in a path is not redacted: {text[:400]}")
     if "past" in shown("A_TOKEN=" + "x" * 5000 + " past", 1000):  # the bound that holds whatever a pattern costs
         fails.append("refusal log: more than four times the text shown is read")
+    for harmless in ("if not auth:\n    open('fleet/cap.sh', 'w')", "for token in tokens:\n    print(token)", "T=$(date -u +%H:%M); echo $T"):
+        if redact(harmless) != harmless:  # a kept case is judged again: it must still read the same
+            fails.append(f"a harmless text is redacted: {redact(harmless)!r}")
     # Text that makes a careless pattern crawl: a refusal past the hook's 15 s loses its reason.
-    for unit in ("auth", "secret_", "eyJ", "://", '"', "\\", "-----BEGIN PRIVATE KEY-----", "a=", "--token "):
+    for unit in ("auth", "secret_", "eyJ", "://", '"', "\\", "-----BEGIN PRIVATE KEY-----", "a=", "--token ", r'\"token\":\"abc\",\"k\":\"v\",'):
         t = time.monotonic()
         shown(unit * (200_000 // len(unit)), 1000)
+        redact(unit * (24_000 // len(unit)))  # a mark redacts the call whole
         if time.monotonic() - t > 1:
-            fails.append(f"refusal log: 200 KB of {unit!r} took {time.monotonic() - t:.1f} s to redact")
+            fails.append(f"refusal log: {unit!r} over and over took {time.monotonic() - t:.1f} s to redact")
             break
     if len(last("\n" * 4100 + "echo x > fleet/cap.sh")[0]) != 1:
         fails.append("a refused command after 4,100 blank lines is not on record")
@@ -4027,11 +4031,14 @@ MUTANTS = [
     ('a long text redacted whole, however slow', 'fleet_guard.py', '    if len(text) > 4 * n:\n', '    if False:\n'),
     ("a secret cut in two where the text is cut", 'fleet_guard.py', '        text = " ".join(text[: 4 * n].rsplit(None, 1)[:1])\n', '        text = text[: 4 * n]\n'),
     ('a key block redacted by its header alone', 'fleet_guard.py', '(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\\s\\S]*)"\n', '"\n'),
-    ("a quoted secret's first word redacted alone", 'fleet_guard.py', """|'[^']*'|\\S)+""", """|\\S)+"""),
-    ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""(?:"(?:[^"\\]|\\.)*"|'""", """(?:'"""),
+    ("a quoted secret's first word redacted alone", 'fleet_guard.py', """|'[^']*'|\\\\.|\\S)+""", """|\\\\.|\\S)+"""),
+    ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""(?:"(?:[^"\\]|\\.)*"|\\""", r"""(?:\\"""),
+    ("an escaped quote read as an open one", 'fleet_guard.py', r"""|\\"[^"]*"|'""", """|'"""),
+    ("the next line redacted as a name's value", 'fleet_guard.py', '[:=][ \\t]*)"', '[:=]\\s*)"'),
+    ("a date's format taken for curl's password", 'fleet_guard.py', r"(?!\+)[^\s:", r"[^\s:"),
     ("a secret glued to a quoted part kept", 'fleet_guard.py', """|\\S)+""", """|\\S+)"""),
     ("a URL's password kept", 'fleet_guard.py', '    r"(://[^/\\s:@]*:)[^/\\s@]+(?=@)",\n', ''),
-    ("curl's user and password kept", 'fleet_guard.py', """    r"(\\s(?:-u|--user)[ =]?[\\"']?[^\\s:\\"']+:)[^\\s\\"']+",\n""", ''),
+    ("curl's user and password kept", 'fleet_guard.py', """    r"(\\s(?:-u|--user)[ =]?[\\"']?(?!\\+)[^\\s:\\"']+:)[^\\s\\"']+",\n""", ''),
     ('a secret in a path logged', 'fleet_guard.py', '        "path": shown(detail["path"], 400),\n', '        "path": detail["path"][:400],\n'),
     ('a refusal lost to its log', 'fleet_guard.py', '        except Exception:  # whatever it is, the refusal stands\n', '        except ZeroDivisionError:\n'),
     ("a header's cookies kept", 'fleet_guard.py', """    r"(?i)(\\bcookie:\\s*)[^\\"'\\n]+",\n""", ''),
