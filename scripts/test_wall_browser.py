@@ -2448,6 +2448,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'needs_subscribe') { window.__needs = args.onMessage; return Promise.resolve(); }
     if (cmd === 'ci_subscribe') { window.__ci = args.onMessage; return Promise.resolve(); }
     if (cmd === 'health_subscribe') { window.__health = args.onMessage; return Promise.resolve(); }
+    if (cmd === 'whatsnew_subscribe') { window.__whatsnew = args.onMessage; return Promise.resolve(); }
     if (cmd === 'split_subscribe') { window.__split = args.onMessage; return Promise.resolve(); }
     if (cmd === 'meter_subscribe') { window.__meter = args.onMessage; setTimeout(() => args.onMessage.onmessage(window.__meterShown ?? true), 0); return Promise.resolve(); }
     if (cmd === 'theme_subscribe') {
@@ -7474,7 +7475,7 @@ def settings_view(wall):
             st = page.evaluate(SETTINGS_STATE)
             tag = f"{width} {scheme}"
             seen[(width, scheme)] = st
-            wall.check(st["open"] and len(st["rows"]) == 16 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 16 rows in 7 sections", st)
+            wall.check(st["open"] and len(st["rows"]) == 17 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 17 rows in 7 sections", st)
             wall.check(TRANSPARENT not in (st["knobOff"], st["fillOff"]), f"{tag}: an off toggle's knob and track are drawn", [st["knobOff"], st["fillOff"]])
             # Measured with the pointer still over it: wall.css's button:hover must not hide the new state.
             page.click("#row-compact .tog")
@@ -7505,7 +7506,7 @@ def settings_view(wall):
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
                 after = page.evaluate(SETTINGS_STATE)
-                wall.check(len(after["rows"]) == 16 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
+                wall.check(len(after["rows"]) == 17 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
                 page.focus("#row-new_session_default select")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
@@ -7602,7 +7603,7 @@ def settings_rows_show_answers(wall):
     page.wait_for_timeout(SETTLE_MS)
     st = page.evaluate(SETTINGS_STATE)
     wall.check(
-        "ping" not in st["rows"] and len(st["rows"]) == 15 and st["autostart"] == "Start at login",
+        "ping" not in st["rows"] and len(st["rows"]) == 16 and st["autostart"] == "Start at login",
         "off Windows: no Ping row, and autostart is 'Start at login'",
         st["rows"],
     )

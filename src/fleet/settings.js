@@ -102,7 +102,7 @@ const LAYOUT_ART = {
 
 /**
  * Mount the page into `container`. `bindings` holds the wall's state by
- * registry `bind` name, each { view(), write(value), flush?(), latest? } (flush
+ * registry `bind` name, each { view(), write(value), flush?(), latest?, press?(button) } (flush
  * saves a choice still waiting, and resolves false when the last save was refused)
  * (`latest`: write() lets its last call win, so each choice goes to it at once
  * instead of waiting for the one before), or for a slider { view(),
@@ -256,7 +256,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   }
   if (stage) for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) container.addEventListener(type, light);
 
-  const focusControl = (e) => e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])")?.focus();
+  // A row's own control: a button beside its switch is something else.
+  const focusControl = (e) => (e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])"))?.focus();
 
   /**
    * Row `e`'s last change was refused, in `text`; "" once it no longer is. The
@@ -553,7 +554,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   $("#settings-back").addEventListener("click", () => onBack?.());
 
   function onKeyDown(e) {
-    if (container.hidden || e.defaultPrevented || $(".reset-dialog").open) return; // the question's keys are its own
+    if (container.hidden || e.defaultPrevented || $(".reset-dialog").open || document.querySelector(":popover-open")) return; // the question's keys are its own, and a sheet's over the page
     const at = e.target instanceof HTMLElement ? e.target : null;
     if (e.key === "/" && !at?.matches("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
@@ -701,6 +702,11 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
         if (tog.getAttribute("aria-disabled") === "true" || tog.getAttribute("aria-busy") === "true") return;
         pick(tog.getAttribute("aria-checked") !== "true");
       });
+      if (row.control.button) {
+        const act = make("button", { type: "button", className: "btn-action", textContent: row.control.button });
+        act.addEventListener("click", () => bindings[row.bind].press(act));
+        e.ctrl.append(act);
+      }
       e.ctrl.append(tog);
       return {
         pick,
