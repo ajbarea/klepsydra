@@ -226,6 +226,7 @@ check "and --json carries the room, its source and the reading's time" \
 check "the gauge gets it as a Copilot reading: 100% used, its time and source" \
   "$(jq -c '[.account, .harness, .windows.ai_credits.used_percentage, .windows.ai_credits.resets_at, (.observed_at | todate), .source]' "$cr/fleet-accounts.json")" \
   '["copilot-primary","copilot",100,1798761600,"2026-12-20T06:17:08Z","copilot_internal"]'
+check "and it names no one: Settings shows an account name only while its button is held (#1028)" "$(jq -r .label "$cr/fleet-accounts.json") $(grep -c ajbarea "$cr/fleet-accounts.json")" "GitHub Copilot 0"
 echo room >"$REC/gh-internal"
 check "room left reads as the fallback says, whole percent" "$(acc | grep -o 'room [0-9]*% of [0-9]*')" "room 61% of 200"
 check "a documented allowance wins over the fallback" "$(FLEET_COPILOT_ALLOWANCE=300 acc --json | jq -c '.[] | select(.source == "copilot") | [.room_pct, .room_source]')" '[33,"allowance"]'
