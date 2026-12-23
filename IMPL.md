@@ -51,7 +51,10 @@
 - Review r9 (fresh Opus, on 3ac5603c): 0 Blocking, 1 Should-fix, 4 nits, all fixed: "signed in twice" also outlives a try that came to nothing
   (`Book::twins`), and moving on from it is no other account; a line that never ends keeps 4 KB; a caller's `CLAUDE` changes nothing.
 - To see in the live check: with the network off, Copilot must read "Could not check", never "Not signed in" (its own answer offline is unknown).
-**Next**: r10 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r10 (fresh Opus, on 7a0ee387): 0 Blocking, 1 Should-fix, 3 nits, all in r8/r9's account tracking: with three folders a second
+  shared account read "Signed in". `Book::first` and `twins` are gone: `Book::weigh` works out what a row says anew at each check, from the
+  account it had first and the accounts every folder has now.
+**Next**: r11 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

@@ -398,7 +398,7 @@ EOF
 out=$( (sleep 1) | L signin "$home_key" 2>&1)
 check "a login that ignores being asked to end is ended" "$(tail -1 <<<"$out") $(alive)" $'done\tcancelled 0'
 cat >"$T/login" <<'EOF'
-yes "still here" & # with no pause, which on a busy PC would look like the end
+(trap '' PIPE; while :; do echo "still here"; sleep 0.05; done 2>/dev/null) & # it outlives its pipe: only being ended ends it
 echo $! >"$T/pid"
 EOF
 start=$SECONDS; out=$(sign_quick "$home_key")

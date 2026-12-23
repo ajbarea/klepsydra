@@ -178,6 +178,15 @@ struct Going {
     how: Option<&'static str>,
 }
 
+/// What a row's account is held against after a sign-in.
+#[derive(Default)]
+struct Tried {
+    /// The one it had before the first try.
+    first: Option<String>,
+    /// The last one it had while another folder did too.
+    twin: Option<String>,
+}
+
 /// What the rows show: the last check, and each sign-in on its way or just over.
 #[derive(Default)]
 pub struct Book {
@@ -190,11 +199,8 @@ pub struct Book {
     failed: Option<String>,
     going: BTreeMap<String, Going>,
     ended: BTreeMap<String, &'static str>,
-    /// The account each row had when a sign-in began, until it is there again or
-    /// the one that came instead is kept: going back to it is no other account.
-    first: BTreeMap<String, String>,
-    /// The account a sign-in brought to a row while another folder had it too, until it is kept or gone.
-    twins: BTreeMap<String, String>,
+    /// The rows a sign-in was tried on, until its account is the first again or is kept.
+    tried: BTreeMap<String, Tried>,
     runs: u64,
 }
 
@@ -238,52 +244,47 @@ impl Book {
         false
     }
 
-    /// What a row a sign-in was tried on still has to say, however its last try
-    /// ended, until the new account is kept: that it is not the one the row had
-    /// first (nothing, once that is back), or that another folder has it too.
+    /// What each row a sign-in was tried on has to say of its account, worked out
+    /// anew at each check, however the last try ended.
     fn compare(&mut self) {
-        let mut keys: Vec<String> = self.first.keys().cloned().collect();
-        keys.extend(self.twins.keys().cloned());
-        keys.extend(self.ended.keys().cloned());
-        for key in keys {
-            if self.going.contains_key(&key) {
-                continue;
-            }
-            let Some(now) = self.account(&key).map(str::to_string) else {
-                continue;
-            };
-            let on = self.state(&key) == Some("in");
-            if self.ended.get(&key) == Some(&"twin") {
-                self.twins.insert(key.clone(), now.clone());
-                if self.first.get(&key) == Some(&now) {
-                    self.first.remove(&key); // moving on from it is what the row asks for
-                }
-            }
-            if let Some(twin) = self.twins.get(&key) {
-                if *twin == now && self.elsewhere(&key, &now) {
-                    if on {
-                        self.ended.insert(key, "twin");
-                    }
-                    continue;
-                }
-                self.twins.remove(&key);
-                if !self.first.contains_key(&key) {
-                    self.ended.remove(&key);
-                }
-            }
-            match self.first.get(&key) {
-                Some(first) if *first == now => {
-                    self.first.remove(&key);
-                    if self.ended.get(&key) == Some(&"other") {
-                        self.ended.remove(&key);
-                    }
-                }
-                Some(_) if on => {
-                    self.ended.insert(key, "other");
-                }
-                _ => {}
-            }
+        let mut tried = std::mem::take(&mut self.tried);
+        tried.retain(|key, t| self.weigh(key, t));
+        self.tried = tried;
+    }
+
+    /// Say of row `key` that another folder has its account too, or that it is
+    /// not the one the row had first. False once there is nothing left to watch.
+    fn weigh(&mut self, key: &str, t: &mut Tried) -> bool {
+        if self.going.contains_key(key) {
+            return true;
         }
+        let Some(now) = self.account(key).map(str::to_string) else {
+            return true;
+        };
+        let on = self.state(key) == Some("in");
+        let said = self.ended.get(key).copied();
+        let moved = t.first.as_ref() != Some(&now);
+        if self.elsewhere(key, &now) && (moved || said == Some("twin")) {
+            if !moved {
+                t.first = None; // moving on from it is what the row asks for
+            }
+            t.twin = Some(now);
+            if on {
+                self.ended.insert(key.into(), "twin");
+            }
+            return true;
+        }
+        if t.first.is_some() && moved {
+            if on {
+                self.ended.insert(key.into(), "other");
+            }
+            return true;
+        }
+        // The first is back, or it moved on from a twin, as it was asked to.
+        if said == Some("twin") || said == Some("other") && (t.twin.is_some() || !moved) {
+            self.ended.remove(key);
+        }
+        t.twin == Some(now)
     }
 
     /// Whether another folder than row `key`'s holds a login of `account`.
@@ -308,10 +309,15 @@ impl Book {
         if self.going.contains_key(key) {
             return Err("That sign-in is already waiting for your browser.".into());
         }
-        if let Some(now) = self.account(key).map(str::to_string) {
-            if !self.twins.contains_key(key) {
-                self.first.entry(key.into()).or_insert(now);
-            }
+        // Its own account, unless it has one to go back to or shares this one.
+        let first = self.account(key).map(str::to_string);
+        let own = !first.as_ref().is_some_and(|a| self.elsewhere(key, a));
+        let t = self.tried.entry(key.into()).or_insert(Tried {
+            first: first.clone(),
+            twin: None,
+        });
+        if t.first.is_none() && own {
+            *t = Tried { first, twin: None };
         }
         self.runs += 1;
         self.ended.remove(key);
@@ -433,8 +439,7 @@ impl Book {
 
     /// How `key`'s last sign-in went is read: the account that came back is kept.
     pub fn keep(&mut self, key: &str) {
-        self.first.remove(key);
-        self.twins.remove(key);
+        self.tried.remove(key);
         self.ended.remove(key);
     }
 
@@ -889,6 +894,100 @@ mod tests {
             b.checked(Ok(both()), 4);
             assert_eq!(b.view()["ended"], json!({}), "kept");
         }
+    }
+
+    #[test]
+    fn what_a_row_says_of_its_account_follows_every_folder() {
+        const THIRD: &str = "claude-999999999999";
+        let rows = |home: &str, team: (&str, &str), third: (&str, &str)| {
+            [(HOME, ("in", home)), (TEAM, team), (THIRD, third)]
+                .map(|(k, (s, a))| json!({"key": k, "tool": "claude", "state": s, "account": a}))
+                .to_vec()
+        };
+        let check = |b: &mut Book, r: Vec<Value>| {
+            b.check();
+            while b.checked(Ok(r.clone()), 1) {}
+            b.view()["ended"][THIRD].clone()
+        };
+        let tries = |b: &mut Book, said: &str, r: Vec<Value>| {
+            let run = b.begin(THIRD).unwrap();
+            b.said(THIRD, run, &format!("done\t{said}"));
+            check(b, r)
+        };
+        let (a, t) = (("in", "a1"), ("in", "t2"));
+        let mut b = Book::default();
+        b.check();
+        b.checked(
+            Ok(vec![
+                json!({"key": THIRD, "tool": "claude", "state": "out"}),
+            ]),
+            1,
+        );
+        assert_eq!(tries(&mut b, "twin", rows("a1", t, a)), "twin");
+        assert_eq!(
+            tries(&mut b, "other", rows("a1", t, t)),
+            "twin",
+            "the next one's too"
+        );
+        // A folder that cannot be checked still holds its login.
+        assert_eq!(check(&mut b, rows("a1", ("unknown", "t2"), t)), "twin");
+        // Said again once the row is signed in, not while it is not.
+        b.over();
+        b.ended.clear();
+        assert_eq!(check(&mut b, rows("a1", t, ("expired", "t2"))), Value::Null);
+        assert_eq!(check(&mut b, rows("a1", t, t)), "twin");
+        // Team goes to another account and comes back.
+        assert_eq!(check(&mut b, rows("a1", ("in", "n9"), t)), Value::Null);
+        assert_eq!(check(&mut b, rows("a1", t, t)), "twin");
+        // Signed out there while a try waits: how that ended is still said.
+        for how in ["cancelled", "failed", "timeout"] {
+            assert_eq!(tries(&mut b, how, rows("a1", ("out", "t2"), t)), how);
+        }
+        // It was the only one with t2 by then, so another is a change.
+        let out = ("out", "t2");
+        assert_eq!(tries(&mut b, "twin", rows("a1", t, t)), "twin");
+        assert_eq!(check(&mut b, rows("a1", out, t)), Value::Null);
+        assert_eq!(
+            tries(&mut b, "other", rows("a1", out, ("in", "n9"))),
+            "other"
+        );
+        b.keep(THIRD);
+        assert_eq!(tries(&mut b, "twin", rows("a1", t, t)), "twin");
+        b.keep(THIRD);
+        assert_eq!(tries(&mut b, "twin", rows("a1", t, t)), "twin");
+        assert_eq!(
+            tries(&mut b, "other", rows("a1", t, ("in", "n9"))),
+            Value::Null,
+            "moved on"
+        );
+        assert_eq!(
+            tries(&mut b, "other", rows("a1", t, ("in", "m8"))),
+            "other",
+            "from n9"
+        );
+        // Two folders that shared an account all along: only a sign-in there says so.
+        let mut b = Book::default();
+        check(&mut b, rows("a1", t, a));
+        assert_eq!(tries(&mut b, "cancelled", rows("a1", t, a)), "cancelled");
+        assert_eq!(tries(&mut b, "twin", rows("a1", t, a)), "twin");
+        b.keep(THIRD);
+        assert_eq!(check(&mut b, rows("a1", t, a)), Value::Null, "kept");
+        // Another account, and straight back: settled, and watched no more.
+        let mut b = Book::default();
+        let (n, m) = (("in", "n9"), ("in", "m8"));
+        check(&mut b, rows("a1", t, n));
+        assert_eq!(tries(&mut b, "other", rows("a1", t, m)), "other");
+        assert_eq!(tries(&mut b, "other", rows("a1", t, n)), Value::Null);
+        assert_eq!(
+            check(&mut b, rows("a1", t, m)),
+            Value::Null,
+            "changed elsewhere"
+        );
+        // The script knew of an account the last check did not.
+        let mut b = Book::default();
+        b.check();
+        b.checked(Ok(vec![]), 1);
+        assert_eq!(tries(&mut b, "other", rows("a1", t, ("in", "n9"))), "other");
     }
 
     #[test]
