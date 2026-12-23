@@ -1,16 +1,17 @@
 # IMPL: klepsydra main
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
-- **Done**: nested cases, `(( ))` as arithmetic, a cd whose failure stops its `&&` chain, a cd in the background; text that starts with no program's name is
-  no command (`names_a_program`); ssh to the lab's hosts (`REMOTE_HOSTS`); xargs into a short list of readers; `bash -n`; read-only PowerShell and docker;
-  `t` of the command's own; strings joined in Python only where the folder exists; `fleet heavy` seen through.
+- **Done**: nested cases, `(( ))` as arithmetic, a cd whose failure stops its `&&` chain, a cd in the background, a pipeline over at its line's end;
+  xargs into a short list of readers; `bash -n` beside programs that only read; read-only PowerShell and docker formats; `t` of the command's own;
+  strings joined in Python only where the folder exists; `fleet heavy` seen through; a process start's text up to the later of its two ends.
 - **Refused now, let through before**: `cd X && a & b`, braces in a copy's sources, rsync's log, temp and backup options, a line that goes on after its `||`,
   `(pat)` in a case, `read X` and `printf -v X` before `cd $X`.
-- **Reviewed**: r1 (11 Blocking), r2 (10) and r3 (11, 6 of them likely by accident) are fixed, each with a failing row first, then a mutant. Every one was a reading loosened too
-  far, so each loosened reading is now a short list of what is safe.
-- **Next**: a fresh round until clean; `mut881.py`, the replay and `changed.py`; docs/fleet-guard.md; the PR from `guard-dx/pr881.md`.
-- **Open on purpose**: `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`, `for` or `case`
-  counts as unsure; `false && cd /tmp || rm -rf fleet` (main lets it through too).
+- **Reviewed**: r1 (11 Blocking), r2 (10) and r3 (11) are fixed, each with a failing row first, then a mutant. Every one was a reading loosened too far. So each
+  rule was measured on the week's 1,271 refused calls (one turned off at a time), and those that freed almost nothing are gone: text for `ssh tigris` (0 calls),
+  prose typed into one's own tmux (2), Python with an `=` (7), `bash -n` beside programs that write or run (1). The pipeline end (50) and the hoped cd (41) stay.
+- **Next**: a fresh round until clean; `chk881b.sh` (replay, new mutants, sed, paths, differential); the PR from `guard-dx/pr881.md`.
+- **Open on purpose**: the four above; `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`,
+  `for` or `case` counts as unsure; `false && cd /tmp || rm -rf fleet` (main lets it through too).
 - **Then the sed step**: branch feat/guard-sed-surface, worktree guard-sed, stacked on this one.
 - **Tools** in `guard-dx/`: `mut881.py`, `changed.py` (real calls whose verdict differs, to read), `paired_ms.py` (two guards timed in turn).
 
