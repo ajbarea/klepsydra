@@ -583,13 +583,16 @@ def fold_word(segs, seg, idx):
 SHALLOW = ("--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--update-shallow", "--unshallow")
 
 
-def remove_ways(after):
-    """The ways to remove the worktree that git worktree's arguments AFTER name."""
+def remove_ways(after, ctx, bases, env):
+    """The ways to remove the worktree that git worktree's arguments AFTER, read in
+    BASES, name: with klepsydra's checkout and the worktree's whole path, since another
+    repository may hold a worktree of the same name."""
     d = next((x for x in after[1:] if not x.startswith("-")), "")
-    d = d if re.fullmatch(r"[\w./~-]+", d) else "DIR"
+    at = [tilde(x, ctx) for x in candidates(d, ctx, bases, env, False)] if d else []
+    d = at[0] if len(set(at)) == 1 and re.fullmatch(r"[~/][\w./-]+", at[0]) else "DIR"
     return [
-        way("remove-worktree", "Remove it without --force, which git allows once nothing in it is left to lose:", f"git worktree remove {d}"),
-        way("look-worktree", "If git says it holds files, see whose they are before you clear any:", f"git -C {d} status --short"),
+        way("remove-worktree", "Remove it without --force, which git allows once nothing in it is left to lose", f"git -C {MAIN} worktree remove {d}"),
+        way("look-worktree", "If git says it holds files, see whose they are before you clear any", f"git -C {d} status --short"),
     ]
 
 
@@ -3394,7 +3397,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
-                *(remove_ways(after) if sub == "worktree" else [UPDATE_MAIN, CHANGE] if updates_main(sub, after, ctx) else [CHANGE]),
+                *(remove_ways(after, ctx, bases, env) if sub == "worktree" else [UPDATE_MAIN, CHANGE] if updates_main(sub, after, ctx) else [CHANGE]),
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
         in_main_checkout(b, ctx) for b in bases
@@ -3717,11 +3720,10 @@ def deny_hit(ctx, hit, bases, env):  # returns True: a refusal was made
 
 def from_fleet(srcs, ctx, bases, env):
     """Whether a copy's sources SRCS name files of klepsydra's fleet/ or hooks/, in any
-    checkout of it (cp hooks/*.sh ~/.claude/): such a copy is an install."""
-    return any(
-        os.path.basename(os.path.dirname(p)) in ("fleet", "hooks") and (p.startswith(ctx.checkout + "/") or in_repo(os.path.dirname(p), ctx))
-        for w in srcs for p in candidates(w, ctx, bases, env)
-    )
+    checkout of it, or either folder whole (cp hooks/*.sh ~/.claude/, rsync fleet/ DIR):
+    such a copy is an install."""
+    froms = [os.path.normpath(p) for w in srcs for p in candidates(w, ctx, bases, env)]
+    return any({"fleet", "hooks"} & {os.path.basename(p), os.path.basename(os.path.dirname(p))} and in_repo(os.path.dirname(p), ctx) for p in froms)
 
 
 def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refusal was made

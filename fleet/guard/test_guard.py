@@ -2437,6 +2437,8 @@ WAY_JOBS = [
     ("cp fleet/*.sh ~/.local/state/fleet-orchestrator/", WT, ("change", "install", "read")),
     ("ln -sf ~/ajsoftworks/klepsydra/fleet/*.sh ~/.local/state/fleet-orchestrator/", "", ("change", "install", "read")),
     ("cp /tmp/x/*.sh ~/.claude/", "", ("narrow", "read")),
+    ("rsync -a fleet/ ~/.local/state/fleet-orchestrator/", WT, ("change", "install", "read")),
+    ("cp -r fleet/. ~/.local/state/fleet-orchestrator/", WT, ("change", "install", "read")),
     ("rm -rf ~/.local; cat hooks/klepsydra-fleet.sh", WT, ("narrow", "read")),  # (a file of hooks/ named beside it is no copy)
     ("bwrap --ro-bind / / --bind /tmp/r /tmp/r bash hooks/test_engine.sh", WT, ("narrow", "read")),
     ("cp /tmp/x/*.sh ~/.claude/; cat hooks/klepsydra-fleet.sh", WT, ("narrow", "read")),
@@ -2532,6 +2534,10 @@ WAY_JOBS = [
 # (command, the commands its refusal names): a blank filled wrongly is worse than one left
 # open, as it sends the agent to another pull request or another agent.
 WAY_FILLS = [
+    # The repository the refused command named, wherever it was typed: another may have a worktree of that name.
+    ("git -C ~/ajsoftworks/klepsydra worktree remove --force .claude/worktrees/w", ["`git -C ~/ajsoftworks/klepsydra worktree remove ~/ajsoftworks/klepsydra/.claude/worktrees/w`",
+                                                                                    "`git -C ~/ajsoftworks/klepsydra/.claude/worktrees/w status --short`", "lose: `"]),
+    ("git -C ~/ajsoftworks/klepsydra worktree remove -f $W", ["`git -C ~/ajsoftworks/klepsydra worktree remove DIR`", "`git -C DIR status --short`"]),
     ("until gh pr checks 5 | grep -q pass; do sleep 9; done", ["gh pr checks 5 --watch", "github.com/OWNER/REPO/pull/5 "]),
     ("until gh pr checks 5 -R o/techne | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R o/techne --watch", "github.com/o/techne/pull/5 "]),
     ("until gh pr checks --repo=o/techne 5 | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R o/techne --watch"]),
@@ -4315,7 +4321,10 @@ MUTANTS = [
     ("a kill read by what a search beside it names", 'fleet_guard.py', "    return own or fed", "    return own + fed"),
     ("a pattern for the fleet's files alone told to name others", 'fleet_guard.py', "and not all(protected_path(p, ctx) for p in wide)", "and wide"),
     ("a copy of the fleet's scripts told to name others", 'fleet_guard.py', "[CHANGE, INSTALL, READ] if from_fleet(", "None if from_fleet("),
-    ("a worktree's removal told to make one", 'fleet_guard.py', 'remove_ways(after) if sub == "worktree"', 'remove_ways(after) if sub == "x"'),
+    ("a worktree's removal told to make one", 'fleet_guard.py', 'if sub == "worktree" else [UPDATE_MAIN', 'if sub == "x" else [UPDATE_MAIN'),
+    ("a worktree's removal in whichever repository", 'fleet_guard.py', 'f"git -C {MAIN} worktree remove {d}"', 'f"git worktree remove {d}"'),
+    ("a worktree's removal with its name alone", 'fleet_guard.py', 'at = [tilde(x, ctx) for x in candidates(d, ctx, bases, env, False)] if d else []', 'at = ["~/" + d]'),
+    ("the whole fleet folder copied, told to name others", 'fleet_guard.py', '& {os.path.basename(p), os.path.basename(os.path.dirname(p))}', '& {os.path.basename(os.path.dirname(p))}'),
     ("a function named t told only to use a tmux server", 'fleet_guard.py', '*([RENAME_T] if words[j] == "t" and name is None else []),', ""),
     ("a session killed in code told first to close an agent", 'fleet_guard.py', "[CLOSE, own_tmux()] if any(re.match(", "[CLOSE, own_tmux()] if True or any(re.match("),
     ("a fleet file beside a copy read as its source", 'fleet_guard.py', "for w in srcs for p in candidates(w, ctx, bases, env)", "for w in ctx.all_words for p in candidates(w, ctx, bases, env)"),
