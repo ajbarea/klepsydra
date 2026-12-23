@@ -4622,7 +4622,7 @@ class Code:
                     group_fn[at[pending[1]]] = pending[0]  # f() ( .. )
                     pending = None
                 if top and not top.opened and not top.waits and len(at) > len(top.groups):
-                    top.names |= set(re.findall(r"[A-Za-z_]\w*", " ".join(words)))  # for ((i=0; ..))
+                    top.names |= set(re.findall(r"[A-Za-z_]\w*", " ".join([*words, *(t for _, t in s.ariths)])))  # for ((i=0; ..))
                     self.heads.add(id(s))
                 empty = [x.sep for x in lst[n + 1 : n + 3]] == ["(", ")"] and not lst[n + 1].words  # NAME ()
                 for k, w in enumerate(words[:i] if head is None else words[: head + 1]):

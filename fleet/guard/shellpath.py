@@ -108,6 +108,9 @@ ARITH_PLAIN = re.compile(r"[A-Za-z0-9_ \t+*/%<>=!~^&|?:,.()#-]*\]")  # a $[...] 
 COMPOUND_OPEN = {"{", "if", "while", "until", "for", "case", "select", "[[", "(("}  # what opens a compound command
 NEGATE_AFTER = {"if", "then", "elif", "else", "while", "until", "do", "time", "-p", "--", "{", "!"}  # !(cmd) after these negates a subshell
 ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a ~ bash expands in NAME=.. or NAME+=..
+# An (( )) command's text: names, numbers and $NAME, ${NAME} or $(..) between operators,
+# never two words side by side or a path's . or / after a name (dash runs (( )) as commands).
+ARITH_COMMAND = re.compile(r"(?:(?!\w\s+[\w$]|[\w}\])]\s*/\s*[A-Za-z_])(?:[\w\s+*/%<>=!&|^~?:;,()\[\]-]|\$\w+|\$\{\w+\}|\$[#?]|\$\([^()]*\)))*")
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
@@ -164,6 +167,7 @@ class Lexer:
         s, n = self.s, len(self.s)
         scope = next(_IDS)
         st = {"seg": Seg(parent, scope), "word": [], "has": False, "redir": None, "groups": []}
+        cases = []  # each case open here, outermost first: at a "pattern" or in a "body"
         self.segs.append(st["seg"])
         pending = []  # heredocs: [delim, strip_tabs, quoted, seg]
         st["depth"] = 0
@@ -187,9 +191,9 @@ class Lexer:
                             and not any(k < len(sg.words) - 1 for k in sg.quoted_words)
                             and not (sg.sep in ("|", "|&") and sg.words[:1] == ["time"])
                             and case_word_done(sg.words)):
-                        st["case"] = "pattern"  # case WORD in: patterns until a ) (do case ..: lead)
-                    if not st["quoted"] and w == "esac":
-                        st["case"] = None
+                        cases.append("pattern")  # case WORD in: patterns until a ) (do case ..: lead)
+                    if not st["quoted"] and w == "esac" and cases and command_position(sg.words):  # (echo esac ends none)
+                        cases.pop()
                     if st.get("subst"):
                         st["seg"].subst_words.add(len(st["seg"].words))
                     if st.get("glob"):
@@ -292,15 +296,15 @@ class Lexer:
                     continue  # the next word is a here-string: an ordinary word
                 st["redir"] = op
             elif c in ";|&":
-                op = s[i : i + 2] if s[i : i + 2] in ("&&", "||", ";;", "|&") else c
-                if op == "|" and st.get("case") == "pattern":
+                op = ";;&" if s.startswith(";;&", i) else s[i : i + 2] if s[i : i + 2] in ("&&", "||", ";;", "|&", ";&") else c
+                if op == "|" and cases[-1:] == ["pattern"]:
                     endword()  # a | between case patterns is no pipe
                     i += 1
                     continue
-                if op == ";;" and st.get("case"):
-                    st["case"] = "pattern"  # the next case pattern
                 prev = st["seg"]
-                endseg(op)
+                endseg(op if op not in (";&", ";;&") else ";;")
+                if op in (";;", ";&", ";;&") and cases:  # (after endseg: the word before it may be an inner esac)
+                    cases[-1] = "pattern"  # the next case pattern
                 if op in ("|", "|&", "&"):
                     prev.piped = True
                     st["seg"].piped = op != "&"
@@ -325,16 +329,30 @@ class Lexer:
                     st["word"][-1] = "*"
                     st["glob"] = True
                     i = j + 1
+            elif s.startswith("((", i) and not st["has"] and command_position(st["seg"].words + ["{"] * (st["seg"].words[-1:] == ["for"])) and self.arith_command(i) is not None:
+                # (( c > n )): bash's arithmetic, no redirect and no command; its substitutions run.
+                # It stands as a group holding true.
+                j = self.arith_command(i)
+                st["groups"].append(next(_IDS))
+                endseg("(")
+                self.expansions(s[i + 2 : j], here())
+                st["seg"].ariths.append((0, s[i + 2 : j]))
+                st["word"], st["has"] = ["true"], True
+                endword()
+                st["groups"].pop()
+                endseg(")")
+                st["seg"].after_group = True
+                i = j + 2
             elif c == "(":
                 st["depth"] += 1
                 st["groups"].append(next(_IDS))
                 endseg("(")
                 i += 1
-            elif c == ")" and st.get("case") == "pattern" and not (
+            elif c == ")" and cases[-1:] == ["pattern"] and not (
                 "".join(st["word"]) == "esac" and not st["quoted"] and not st["seg"].words
             ):  # (esac) after ;; or ( closes the case: the ) is the $(..)'s or ( )'s (bash 5.2: $(case q in (esac) x;; esac) runs no x)
                 st["seg"].pattern = True  # a case pattern, not a command
-                st["case"] = "body"
+                cases[-1] = "body"
                 endseg(")")
                 i += 1
             elif c == ")":
@@ -414,7 +432,14 @@ class Lexer:
             j += 1
         return None
 
-    def arith_end(self, i):
+    def arith_command(self, i):
+        """The index of the )) that ends the arithmetic command whose (( is at
+        I, or None where the text may be commands: a ( ( ) ) subshell, or for
+        dash, which has no (( )), anything but numbers, names, $ and operators."""
+        j = self.arith_end(i + 2, "&|;")
+        return j if j is not None and ARITH_COMMAND.fullmatch(self.s, i + 2, j) else None
+
+    def arith_end(self, i, allow=""):
         """Where the $(( )) opened before I closes (the index of its "))"), or
         None when the text is a $( ( ) ) subshell instead."""
         s, depth = self.s, 0
@@ -426,7 +451,7 @@ class Lexer:
                 if depth == 0:
                     return i if s.startswith("))", i) else None
                 depth -= 1
-            elif c in "'\"`;&|\n":
+            elif c in "'\"`;&|\n" and c not in allow:
                 return None  # quotes or a command separator: not arithmetic
             i += 1
         return None
@@ -808,7 +833,8 @@ def keep(segs):
                     s.dropped[s.groups[:k]] = seps
             out.append(s)
         else:
-            pend[(top, s.groups)] = pend.get((top, s.groups), ()) + (s.sep,)
+            # (a case pattern's ), before a newline or a ( ): the body after it may not run)
+            pend[(top, s.groups)] = pend.get((top, s.groups), ()) + ("case )" if s.sep == ")" and not s.after_group else s.sep,)
     return out
 
 
@@ -818,7 +844,7 @@ class _Scope:
     variables, OLDPWD and directory stack) and hands nothing back: its cd and
     its variables end at its close."""
 
-    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "chain_from", "chain_via", "chained", "chain", "body", "head")
+    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "chain_from", "chain_via", "chained", "chain", "body", "head", "hoped")
 
     def __init__(self, cur, env, unsure, filled, seen, moved=False):
         self.cur, self.env, self.unsure = list(cur), dict(env), set(unsure)
@@ -831,6 +857,7 @@ class _Scope:
         self.chain_from, self.chained = self.cur, False  # the folders before this && chain; a cd in it
         self.chain_via = []  # the folders a cd in the chain left: where the chain stops if a later cd fails
         self.chain = next(_IDS)  # this && chain: a folder made in it is sure only in it
+        self.hoped = False  # a cd to a folder that does not exist yet: the rest of the chain runs only if it did
         self.body = []  # the loop and brace bodies open here: "loop", "fn", "brace"
         self.head = ""  # the last command's first word: for/select before a { body
 
@@ -913,9 +940,13 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             if sc.chained:
                 sc.cur = res.cap(sc.chain_from + sc.chain_via + sc.cur)
             sc.chain_from, sc.chain_via, sc.chained, sc.chain = sc.cur, [], False, next(_IDS)
-        if any(x in ("||", "|", "|&", "&") for x in seps):
+            sc.hoped = False
+        if "&" in seps or sc.hoped and any(x in ("||", "|", "|&") for x in seps):  # its cd ran in the background, or may have failed
+            sc.cur, sc.hoped = res.cap(sc.chain_from + sc.chain_via + sc.cur), False
+        if any(x in ("||", "|", "|&", "&", "case )") for x in seps):
             sc.straight = False
 
+    nexts = {id(a): b.sep for a, b in zip(segs, segs[1:]) if not getattr(b, "dropped", None)}  # the operator after each
     for s in segs:
         # Operators of commands left out (lex): at each level, before its scope
         # forks a subshell or goes on.
@@ -924,7 +955,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
         sc = scope_of(s, s.groups)
         of_seg[id(s)] = sc
         w, pi = s.words, program_index(s.words)
-        ends(sc, (s.sep,) if s.sep in ("", ";", "\n", "(") else ())
+        ends(sc, (s.sep,))
         res.trail.append(list(sc.cur))
         # A case body follows a pattern's ); the redirect of a ( ) group stands
         # where the group does, as one command of its list.
@@ -951,6 +982,8 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             # from its definition on (a loop runs it again from its top: all of it)
             res.anywhere[id(s)] = 0 if "loop" in sc.body else len(res.trail) - 1
         cur = sc.cur
+        if s.piped and w[:1] and w[0] in ("}", "done", "fi", "esac"):
+            sc.cur = res.cap(sc.seen + cur)  # { cd X; .. } | Y: the whole list ran in a subshell
         res.where[id(s)] = res.shell[id(s)] = cur
         s.before_c = cur  # before a git -C: the caller applies -C itself
         assigns = [x for x in w if ASSIGN.match(x)] if pi >= len(w) or (pi < len(w) and base(w[pi]) in ("export", "declare", "local", "readonly", "typeset")) else []
@@ -1079,6 +1112,10 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 # ran: one that starts its line (after &&, an earlier step may fail).
                 sc.moved = sc.moved or s.sep in ("", ";", "\n", "(")
                 sc.moved_chain = sc.chain
+            elif sure and nexts.get(id(s)) == "&&" and all(t.startswith("/") and not re.search(r"[$*?\[`{]", t) for t in targets):
+                # A folder not there now: what && joins to this cd runs only when it is.
+                sc.chain_via, sc.cur = res.cap(sc.chain_via + cur), targets
+                sc.chained = sc.hoped = True
             else:
                 sc.cur = cur + targets
             sc.cur = res.cap(sc.cur)
