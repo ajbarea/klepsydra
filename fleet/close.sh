@@ -456,7 +456,7 @@ above_rows() { # SCREEN
 }
 # Whether RAW_ABOVE (above_raw's, escapes kept) shows Claude Code's command menu, its "❯ /exit" row first
 # (2.1.316 opens it on "/exit" with no space after it).
-menu_open() { plain <<<"$1" | grep -q '^  ❯ /exit\( \|$\)'; } # RAW_ABOVE
+menu_open() { grep -q '^  ❯ /exit\( \|$\)' < <(plain <<<"$1"); } # RAW_ABOVE
 # Erase our "/exit " from PANE's box once its text reads just /exit: six backspaces, then again for what
 # is left of /exit should more spaces have followed it (the box shows none), so no "/e" stays behind.
 back_out() { # PANE

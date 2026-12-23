@@ -39,7 +39,7 @@ M = [
     ("reserve: no cap", '  if (( !ok )) && [[ ${5:-0} != 1 ]]; then CAP_WHY=full; return 1; fi', "  :", "cap.sh"),
     ("reserve: --force ignored", '  if (( !ok )) && [[ ${5:-0} != 1 ]]; then', '  if (( !ok )); then', "cap.sh"),
     ("launch: no cap", '  if ! cap_reserve "$account" "$name" $$ "$replaces" "$forced"; then', "  if false; then", "launch.sh"),
-    ("taken: another's launch of one name ignored", "    cap_reservations | grep -qxF -- \"$d\"$'\\t'\"$1\" && ! cap_mine \"$pid\"; then", "    false; then", "cap.sh"),
+    ("taken: another's launch of one name ignored", "    grep -qxF -- \"$d\"$'\\t'\"$1\" < <(cap_reservations) && ! cap_mine \"$pid\"; then", "    false; then", "cap.sh"),
     ("taken: the reserving parent's own launch refused", "&& ! cap_mine \"$pid\"; then", "; then", "cap.sh"),
     ("rows: a launch with no row uncounted", '    session_alive "$sid" || continue\n    printf', '    continue\n    printf', "cap.sh"),
     ("check: the doctor counts the queue as running", "    elif [[ -n $name ]] && (( due <= now ))", "    elif (( due <= now ))", "cap.sh"),

@@ -46,9 +46,21 @@ graphql() {
 }
 
 # gh: `config get` names the user; `api PATH` serves the fixture for PATH as
-# $REC/gh-mode says (ok; empty: no AI credits this month; 404; hang; garbage).
+# $REC/gh-mode says (ok; empty: no AI credits this month; 404; hang; garbage;
+# stubborn: a hang no TERM ends; stopper: one that has $REC/stop-pid stopped).
+# A stand-in that hangs and is waited out, not cut off, says so in
+# $REC/outlived: the cases check that, never how long a loaded machine took.
+# shellcheck disable=SC2016 # the stand-ins expand it
+export HANG='hang() { sleep 30; echo "${0##*/}" >>"$REC/outlived"; }'
+outlived() { cat "$REC/outlived" 2>/dev/null || echo none; rm -f -- "$REC/outlived"; }
+# A timeout that notes what it was asked, for a limit no answer shows.
+mkdir -p "$work/noted"
+# shellcheck disable=SC2016 # the stand-in expands it
+printf '#!/usr/bin/env bash\necho "$*" >>"$REC/timeouts"\nexec %q "$@"\n' "$(command -v timeout)" >"$work/noted/timeout"
+chmod +x "$work/noted/timeout"
 cat >"$work/bin/gh" <<'EOF'
 #!/usr/bin/env bash
+eval "$HANG"
 echo "$*" >>"$REC/gh-calls"
 if [[ $1 == config ]]; then [[ -f $REC/gh-nouser ]] || echo ajbarea; exit 0; fi
 mode=$(cat "$REC/gh-mode" 2>/dev/null || echo ok)
@@ -64,15 +76,16 @@ if [[ $2 == /copilot_internal/user ]]; then
     # Fields missing, and the offset time GitHub sent once (live 12-19).
     sparse) jq '.quota_snapshots.premium_interactions |= (del(.credits_used) | .percent_remaining = 61.5 | .timestamp_utc = "2026-12-19T23:06:45.458-08:00") | del(.quota_reset_date_utc)' "$FX/github-copilot-internal-user-2026-12-20.json" ;;
     404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
-    hang) sleep 30 ;;
+    hang) hang ;;
   esac
   exit 0
 fi
 # The review queue's one GraphQL read (#618): $REC/graphql.json, else a failure.
 if [[ $2 == graphql ]]; then [[ $mode == ok && -f $REC/graphql.json ]] || { echo 'HTTP 502' >&2; exit 1; }; cat "$REC/graphql.json"; exit 0; fi
 case $mode in
-  hang) sleep 30 ;;
-  stubborn) trap '' TERM; sleep 8; exit 0 ;;
+  hang) hang ;;
+  stubborn) trap '' TERM; hang; exit 0 ;;
+  stopper) trap '' TERM; echo $$ >"$REC/gh-hung"; kill -TERM "$(cat "$REC/stop-pid")"; hang; exit 0 ;;
   404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
   403) echo 'gh: Resource not accessible by integration (HTTP 403) ghp_SECRETSECRET' >&2; exit 1 ;;
   garbage) echo '<html>'; exit 0 ;;
@@ -93,9 +106,10 @@ EOF
 # $REC/ant-admin exists; print-credentials hands a token.
 cat >"$work/bin/ant" <<'EOF'
 #!/usr/bin/env bash
+eval "$HANG"
 echo "$*" >>"$REC/ant-calls"
 if [[ " $* " == *" print-credentials "* ]]; then [[ -f $REC/ant-notoken ]] && exit 1; echo sk-ant-oat01-SECRETSECRET; exit 0; fi
-[[ -f $REC/ant-hang ]] && sleep 30
+[[ -f $REC/ant-hang ]] && hang
 if [[ -f $REC/ant-admin ]]; then sed 's/scope: *user:developer /&org:admin /' "$FX/ant-2.9.0-auth-status-ldqis.txt"
 else cat "$FX/ant-2.9.0-auth-status-ldqis.txt"; fi
 EOF
@@ -103,6 +117,7 @@ EOF
 # headers on stdin go to $REC/curl-stdin, the argv to $REC/curl-calls.
 cat >"$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
+eval "$HANG"
 echo "$*" >>"$REC/curl-calls"
 cat >>"$REC/curl-stdin"
 out=/dev/null url=
@@ -110,7 +125,7 @@ while (( $# )); do case $1 in -o) out=$2; shift 2 ;; --) url=$2; shift 2 ;; *) s
 path=${url#*://*/}; path=${path%%\?*}
 mode=$(cat "$REC/curl-mode-${path##*/}" 2>/dev/null || echo ok)
 case $mode in
-  hang) sleep 30 ;;
+  hang) hang ;;
   403) cat "$FX/anthropic-cost-report-403-no-admin.json" >"$out"; printf 403; exit 0 ;;
   refused) echo 'curl: (7) Failed to connect to api.anthropic.com port 443: Connection refused' >&2; printf 000; exit 7 ;;
   big) jq '.data |= [range(31) as $d | {starting_at: "2026-11-01T00:00:00Z", ending_at: "2026-11-02T00:00:00Z",
@@ -269,10 +284,8 @@ check "an old Copilot reading (the 12-01 probe) is no room line of its own" "$(g
 check "nor a record in --json" "$(acc --json | jq '[.[] | select(.account == "copilot-primary")] | length')" 0
 rm -f "$cr/probe.json"
 echo hang >"$REC/gh-internal"
-start=${EPOCHREALTIME/./}
 out=$(FLEET_ALLOWANCE_TIMEOUT=5 acc)
-took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
-check "a hung fallback is cut off in the billing API's share and the billing still reads" "$(( took <= 7000 )) $(grep -c 'copilot (ajbarea): 200 AI credits used.*allowance unknown' <<<"$out")" "1 1"
+check "a hung fallback is cut off in the billing API's share and the billing still reads" "$(outlived) $(grep -c 'copilot (ajbarea): 200 AI credits used.*allowance unknown' <<<"$out")" "none 1"
 rm -f "$REC/gh-internal"
 
 echo "fleet accounts: the API credit (#588)"
@@ -308,33 +321,39 @@ check "ant missing" "$(FLEET_ANT="$work/no-ant" acc | grep 'API credit')" "  API
 
 echo "fleet accounts: slow sources never hold back the rest (#588)"
 echo hang >"$REC/gh-mode"; echo hang >"$REC/curl-mode-cost_report"
-start=${EPOCHREALTIME/./}
 out=$(FLEET_ALLOWANCE_TIMEOUT=6 acc)
-took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
-check "two hung sources: done near the timeout (slack for a loaded runner)" "$(( took <= 8500 ))" 1
+check "two hung sources: neither is waited out" "$(outlived)" none
 check "the Claude and agy lines still print" "$(grep -c 'room' <<<"$out" | awk '{print ($1 >= 3)}')" 1
 check "the hung sources read unknown" "$(grep copilot <<<"$out") | $(grep 'API spend' <<<"$out")" \
   "  copilot: unknown: no answer from GitHub in time |   API spend (LDQIS): unknown: no answer for the cost report in 1 s"
 rm -f "$REC/curl-mode-cost_report" "$REC/gh-mode"; touch "$REC/ant-hang"
 # ant's own 2 s cut-off, with the 10 s deadline far from it: at 3 s the two
 # raced, and a loaded runner lost the 1 s between them.
-start=${EPOCHREALTIME/./}
-out=$(FLEET_ALLOWANCE_TIMEOUT=10 acc)
-took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
-check "a hung ant status is cut off at 2 s, not at the deadline, and says so" "$(( took < 8000 )) $(grep 'API credit' <<<"$out")" "1   API credit: unknown: ant auth status gave no answer in 2 s"
+rm -f "$REC/timeouts"
+out=$(PATH="$work/noted:$PATH" FLEET_ALLOWANCE_TIMEOUT=10 acc)
+check "a hung ant status is cut off at 2 s, not at the deadline, and says so" "$(outlived) $(grep 'API credit' <<<"$out")" "none   API credit: unknown: ant auth status gave no answer in 2 s"
+check "and 2 s is what it was given" "$(grep ' auth status$' "$REC/timeouts" | cut -d' ' -f1)" 2
 rm -f "$REC/ant-hang"
 echo stubborn >"$REC/gh-mode"
-start=${EPOCHREALTIME/./}
+# Beside a run with a 10 s deadline, so the load slows both: the 3 s one ends first,
+# though it starts 2 s later (were the two deadlines the same, it would end last).
+( FLEET_ALLOWANCE_TIMEOUT=10 acc >"$work/ten.out"; : >"$work/ten.over" ) & ten=$!
+sleep 2
 out=$(FLEET_ALLOWANCE_TIMEOUT=3 acc)
-took=$(( (${EPOCHREALTIME/./} - start) / 1000 ))  # ms
-check "a gh that outlives its own timeout is stopped at the deadline" "$(( took <= 5500 )) $(grep copilot <<<"$out")" "1   copilot: unknown: no reading within 3 s"
+order=first; [[ -e $work/ten.over ]] && order="not first"
+wait "$ten"
+check "a gh that outlives its own timeout is stopped at the deadline" "$(outlived) $(grep copilot <<<"$out")" "none   copilot: unknown: no reading within 3 s"
+check "and a shorter deadline ends sooner" "$order $(grep copilot "$work/ten.out")" "first   copilot: unknown: no reading within 10 s"
 check "and nothing of it is left running" "$(pgrep -f "$work/bin/gh api" | wc -l)" 0
-echo hang >"$REC/gh-mode"
-bash "$here/fleet" accounts >/dev/null 2>&1 & k=$!
-for (( i = 0; i < 100; i++ )); do pgrep -f "$work/bin/gh api" >/dev/null && break; sleep 0.05; done
-kill -TERM "$k"; wait "$k"; rc=$?
-check "a caller that stops it stops its readers too" "$rc $(pgrep -f "$work/bin/gh api" | wc -l)" "143 0"
-rm -f "$REC/gh-mode"
+# The hung gh sends the stop itself, so the run cannot have ended before it; and
+# with the user named, no answer has to come in time for that gh to start.
+echo stopper >"$REC/gh-mode"
+( echo "$BASHPID" >"$REC/stop-pid"; exec env FLEET_GITHUB_USER=ajbarea bash "$here/fleet" accounts >/dev/null 2>&1 ) & k=$!
+wait "$k"; rc=$?
+check "a caller that stops it stops its readers too" \
+  "$([[ -s $REC/gh-hung ]] && echo "stopped under a hung gh" || echo "no gh ever hung, so nothing was tested"): $rc $(pgrep -f "$work/bin/gh api" | wc -l)" "stopped under a hung gh: 143 0"
+for p in $(pgrep -f "$work/bin/gh api"); do kill -KILL "$p" 2>/dev/null; done # none, unless that failed
+rm -f "$REC/gh-mode" "$REC/stop-pid" "$REC/gh-hung"
 touch "$REC/ant-admin"; echo hang >"$REC/curl-mode-cost_report"
 check "a timeout past 10 s is held to 10, the cost report's share 5" "$(FLEET_ALLOWANCE_TIMEOUT=60 acc | grep -o 'no answer for the cost report in [0-9]* s')" "no answer for the cost report in 5 s"
 rm -f "$REC/curl-mode-cost_report"
