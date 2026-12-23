@@ -7765,6 +7765,12 @@ def settings_preview_after_click(wall):
     page.wait_for_timeout(300)
     shift = page.evaluate(state)
     wall.check(shift["held"] and not shift["door"] and shift["row"] == before["row"], "Shift pressed alone lights nothing", shift)
+    page.keyboard.press("ArrowRight")
+    on = lit("needs_layout", "needs", True)
+    # As a press on the window's scrollbar arrives: on <html>, the focus left where it was.
+    page.evaluate("() => document.documentElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
+    off = lit("needs_layout", "needs", False)
+    wall.check([on, off] == [[True, True, True], [False, False, True]], "a press outside the page's container puts out what a key lit", [on, off])
     page.close()
 
     # The page is built on its first opening, after the click or key that opened it.
@@ -7773,6 +7779,7 @@ def settings_preview_after_click(wall):
         for visit in ("first", "second"):
             page.click("#new-kind")
             page.wait_for_selector("#new-menu:popover-open")
+            page.wait_for_function("() => document.activeElement.closest('#new-menu')")  # it takes the focus just after it opens
             if how == "click":
                 page.click("#new-menu .eng-settings")
             else:

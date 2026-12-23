@@ -271,7 +271,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       stage.light(rows.get(el?.dataset.rowId)?.row.stage ?? null);
     });
   }
-  if (stage) for (const type of ["pointerover", "pointerleave", "focusin", "focusout", "keydown", "pointerdown"]) container.addEventListener(type, light, true);
+  if (stage) {
+    for (const type of ["pointerover", "pointerleave", "focusin", "focusout", "keydown"]) container.addEventListener(type, light, true);
+    document.addEventListener("pointerdown", light, true); // the window's scrollbar is outside the page's container
+  }
 
   // A row's own control: a button beside its switch is something else.
   const focusControl = (e) => (e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])"))?.focus();
@@ -617,7 +620,9 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("scroll", onMove);
       window.removeEventListener("resize", onMove);
+      document.removeEventListener("pointerdown", light, true);
       cancelAnimationFrame(marking);
+      cancelAnimationFrame(relight);
       container.replaceChildren();
     },
   };
