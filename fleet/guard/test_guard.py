@@ -946,6 +946,11 @@ REFUSED = [
     ("setsid -f sed e x.txt", "", "malformed"),
     ("X=-e; nsenter -t 1 -G follow sed -e p \"$X\" '1e id' f", "", "malformed"),  # a built option word past -G's value
     ("nsenter -W sed -n 1ep x", "", "malformed"),  # -W takes no separate value
+    # An option the guard's table does not hold (-Q), or one whose value is missing: the sed past it is still seen.
+    ("taskset 0x3 nsenter -Q follow -t 1 sed -n 1ep x", "", "malformed"),
+    ("nsenter -t 1 -Q follow nice -n 5 sed -n 1ep x", "", "malformed"),
+    ("nice -n sed -n 1ep x", "", "malformed"),
+    ("X=-e; nsenter -t 1 -Q follow sed -e p \"$X\" '1e id' f", "", "malformed"),
     ("taskset 0x3 nsenter -G follow -t 1 sed -n 1ep x", "", "malformed"),
     ("nsenter -t 1 -S follow -G follow sed -n 1ep x", "", "malformed"),
     ("nsenter -G follow -t 1 sed -n 1ep x", "", "malformed"),  # (#902)
@@ -954,6 +959,9 @@ REFUSED = [
     ("nsenter -t 1 -nS sed -n 1ep x", "", "malformed"),  # -n's own value is the S: sed is the program
     ("nsenter -t 1 -G follow rm -rf ~/ajsoftworks/klepsydra/fleet", "", "protected"),
     ("nsenter -t 1 -S 0 claude", "", "launch"),
+    # (a sed that may edit in place is a write, whatever else in it bash builds)
+    ('X=-i; sed -e "s/a/$b/" "$X" ~/ajsoftworks/klepsydra/fleet/fleet.sh', "", "protected"),
+    ('sed -i "$X" ~/ajsoftworks/klepsydra/fleet/fleet.sh', "", "protected"),
     ("nsenter -t 1 -G follow nice -n 5 sed -n 1ep x", "", "malformed"),  # a further wrapper past -G's value
     # An -e before --version is compiled; a
     # process substitution is a word where it stands; an option's value skips
@@ -1100,6 +1108,7 @@ REFUSED = [
     ("coproc { f@() { cd; cd ajsoftworks/klepsydra; }; }; f@; rm -rf src", "ajsoftworks/other", "protected"),
     ("if :; then function f@() { cd; cd ajsoftworks/klepsydra; }; fi; f@; rm -rf src", "ajsoftworks/other", "protected"),
     ("@(claude)", "ajsoftworks/other", "launch"),
+    ("shopt -s extglob; @(c)laude", "ajsoftworks/other", "launch"),  # no word of it is claude
     ("cl?ude -p hi", "ajsoftworks/other", "launch"),
     ("[c]laude", "ajsoftworks/other", "launch"),
     ("{claude,x}", "ajsoftworks/other", "launch"),
@@ -2084,7 +2093,7 @@ POLLS = [
     'for i in 1 2 3; do gh pr view 5 -q "$(echo $i)"; sleep 9; done',
     "for n in 1 2 3; do gh pr view 'b-$n'; sleep 9; done",
     # A variable named done or pr in (( )) closes and counts nothing.
-    'for i in 1 2 3; do gh pr view 5; (( done )) && break; sleep 9; done',
+    'for i in 1 2 3; do gh pr view 5; (( done )) && break; sleep 9; done', 'for i in 1 2 3; do gh pr view 5; (( done == "$n" )) && break; sleep 9; done',
     'while :; do (( pr )) && gh pr view $pr; sleep 9; done',
     # A timed read is a sleep, and a while read over endless input a poll.
     'while read -t 30 -r x; do gh pr view 5; done < <(tail -f log)',
@@ -2159,7 +2168,7 @@ NO_POLL = [
     'for i in 1 2 3; { sleep 1; }; gh pr checks 5',
     'while read -r l; do echo $l; sleep 1; done < <(gh pr view 5 --json files)',
     "for n in $(gh pr view 5 --json files -q '.files[].path'); do echo $n; sleep 1; done",
-    'case $x in a) echo a;; while) echo b;; esac; gh pr view 5',
+    'case $x in a) echo a;; while) echo b;; esac; gh pr view 5', 'for i in 1 2 3; do case $i in (esac-x) :;; esac; gh pr view 5; break; sleep 9; done',
     'while read -r f; do gh pr view 5 -q "$f"; done < list',
     'poll() { gh pr view 5; }; while :; do sleep 9; done; poll',
     'while :; do gh pr list; gh run view 5; sleep 3; done',
@@ -2606,6 +2615,16 @@ REFUSED += [(c, "", "protected") for c in [
     f"cd {M}; cp -at/tmp .claude/worktrees/w; cd /tmp/w && git remote remove origin", f"cd {M}; cp -a .claude/worktrees/w* /tmp/; cd /tmp/w && git remote remove origin",
     f"python3 -c \"import subprocess; subprocess.run('git remote remove origin', shell=True, cwd='{M}')\"",
     f"python3 -c \"import subprocess; subprocess.run('cd /tmp/zz9 && git remote remove origin', shell=True, cwd='{M}/.claude/worktrees/w')\"",
+    """cd /tmp && node -e "process.chdir('@HOME@/ajsoftworks'); require('fs').writeFileSync('klepsydra/notes.md','x')\"""",
+    # (a ) in a JavaScript template string; a name read fills; rsync's log as its own word)
+    f"cd {M}; node -e 'require(\"child_process\").execSync(`case 1 in 1) rm -rf fleet;; esac`)'",
+    f"cd {M}; X=/tmp; read X < f; cd $X && rm -rf fleet", f'cd {M}; X=/tmp; read X; cd "$X"; git remote remove origin', f"cd {M}; X=/tmp; read X < f; rm -rf $X/fleet",
+    "rsync -a --log-file ~/.local/bin/fleet a/ /tmp/b", f"cd {M}; rsync -a --write-batch fleet/x a/ /tmp/b",
+    f'cd {M}; cat <<"$X"e\nbody\n$Xe\nrm README.md', f'cd {M}; cat <<-$X"e"\nbody\n$Xe\nrm README.md',
+    f'D={M}/fle; echo x > "$D"et/fleet.sh', f"D={M}/fle; echo x > $D'et'/fleet.sh",
+    # (review r8: the cd fails, D stays empty, and cd "" stays here)
+    f'cd {M}/.claude/worktrees/w; cd /tmp/gone-x && D=$(mktemp -d)\ncd "$D"\ngit remote remove origin',
+    *(f'cd {M}; cd /tmp/gone-x && {d}\n{x}' for d, x in (("D=$(mktemp -d)", 'cd "$D"\ngit remote remove origin'), ("export D=$(mktemp -d)", 'cd "$D"\nrm -rf fleet'), ("D=$(mktemp -d)", 'pushd "$D"; git clean -fdx'), ("D=$(mktemp -d)", '(cd "$D"; rm -rf fleet)'))),
     # (into a folder that is there and empty; a copy the guard cannot see, kept by git init; a shell in the folder)
     f"cd {M}; git worktree add /var/tmp 2>&1 | tail -1; cd /var/tmp && git config core.hooksPath /dev/null", f"cd {M}; cp -av . /var/tmp/ | tail -1; cd /var/tmp && git remote remove origin",
     *(f"cd {M}; {x} && cd /tmp/zz9 && git init -q && git remote remove origin" for x in ('cp -a "$PWD" /tmp/zz9', 'cp -a "$(git rev-parse --show-toplevel)" /tmp/zz9', "bash -c 'cp -a . /tmp/zz9'")),
@@ -2645,7 +2664,9 @@ ALLOWED += [
     ("cd /tmp/zz9 && git remote remove origin", ""),
     ("cd /tmp/zz9 && GIT_CONFIG_GLOBAL=/dev/null git clone -q ~/ajsoftworks/klepsydra/.claude/worktrees/w repo && cd repo && git remote remove origin", "ajsoftworks/other"),
     ("T=$(mktemp -d); cd $T; git clone -q ~/ajsoftworks/klepsydra repo; cd repo; git remote remove origin", KM + "/.claude/worktrees/w"),
-    ("mkdir -p /tmp/zz9 && cd /tmp/zz9 && git init -q && git remote add origin /tmp/o.git", KM), ("ls . && mkdir -p /tmp/zz9 && cd /tmp/zz9 && rm -rf .git && git init -q && git remote add origin /tmp/o.git", KM + "/.claude/worktrees/w"),
+    # (nsenter's option takes a value or not, which decides the program: cat reads, rm would not)
+    ("nsenter --setuid rm cat fleet/fleet.sh", KM), ("nsenter --wdns cat rm fleet/fleet.sh", KM), ("nsenter -nS cat rm fleet/fleet.sh", KM),
+    ("mkdir -p /tmp/zz9 && cd /tmp/zz9 && git init -q && git remote add origin /tmp/o.git", KM), ('cd /tmp && D=$(mktemp -d); cd "$D"; rm -rf fleet; git init -q; git remote add origin x', KM), *((f'cd /tmp/gone-x && D=$(mktemp -d) && cd "$D" && {x}', KM) for x in ("rm -rf fleet", "git init -q && git remote add origin x")), ("ls . && mkdir -p /tmp/zz9 && cd /tmp/zz9 && rm -rf .git && git init -q && git remote add origin /tmp/o.git", KM + "/.claude/worktrees/w"),
     ("git -C .. worktree add /tmp/zz9 origin/main; git -C ~/ajsoftworks/other remote set-url origin x", KM + "/fleet"),
     ("cat > /tmp/a.sh <<'E'\ntmux kill-server\nE\nbash -n /tmp/a.sh && echo ok | head -1; grep -c x /tmp/a.sh", ""),
     ("ls | cat; X=/tmp/x && ls $X; rm -rf $X/fleet", KM),
@@ -2668,7 +2689,8 @@ ALLOWED += [(c, KM) for c in [
     'n=3; [ $n -ge 2 ] && X="a -ge b"; sed -n 1p $f', 'X=$(git log --format=%B); sed -n 1p $f', "for a in --frozen --watch; do echo $a; done; sed -n 1p $f",
     'sed -n "$((a-3)),$((a+9))p" x.md', 'n=12; sed -n "${n}p" x.md', 'n=12; sed -n "$n,$((n+5))p" x.md', 'for n in 1 2; do sed -n "${n}p" x.md; done',
     'sed --sandbox "s/^/$r#/" x.md', 'git log | sed --sandbox "s/^/$r: /"', 'sed -n --sandbox "/$pat/p" x.md', 'sed --sandbox -n -e "$s" x.md', "sed --sandbox -f x.sed x.md",
-    'git ls-files | sed --sandbox "s|^|$d/|" | head',
+    'git ls-files | sed --sandbox "s|^|$d/|" | head', 'X=$(cat o); sed --sandbox "$X" x.md', 'X=$(cat o); sed --sandbox -- "$X" x.md y.md', 'X=$(cat o); sed --sandbox -e "$X" x.md y.md',
+    'X=s/a/b/; sed --sandbox "$X" x.md y.md', 'f=/tmp/a; sed 1d "$f"b', 'f=/tmp/a; sed 1d "$f"\'.md\'', 'X=-i; sed 1d $X\\\ne',
 ]]  # fmt: skip
 REFUSED += [(c, "ajsoftworks/klepsydra", "protected") for c in [
     # 1009
@@ -2733,6 +2755,12 @@ REFUSED += [(c, WT, "malformed") for c in [
     'n=5; n=$(cat x); sed -n "${n}p" x.md', 'n=5; read -r n < x; sed -n "${n}p" x.md', 'f() { sed -n "${n}p" x.md; }; n=5; n=1e f', "n=5; env n='1e id;' bash -c 'sed \"${n}p\" x.md'", 'n=5; . ./e; sed "${n}p" x.md',
     'n=5; n[0]=1e; sed "${n}p" x.md', 'n=5; declare -n n=m; sed "${n}p" x.md', "REPLY=5; read <<< '1e id;'; sed \"${REPLY}p\" x.md", "BASH_REMATCH=5; [[ '1e id;' =~ .* ]]; sed \"${BASH_REMATCH}p\" x.md", 'sed -n "${n}p" x.md',
     'n=5; for n in 1 $X; do sed "${n}p" x.md; done', "w=5; sed \"${w}p;\"'$w x' x.md", 'n=$(grep -n x *.md | cut -d: -f1); sed -n "${n}p" x.md', 'sed -n "$(grep -n x x.md | cut -d: -f2)p" x.md', 'sed -n "$(cat n)p" x.md',
+    # ("$X"e is ${X}e, not $Xe: review of the --sandbox fix)
+    'X=-i; sed --sandbox "$X"e s/a/b/ README.md', 'X=-i; sed s/a/b/ "$X"e README.md', "X=-i; sed -e s/a/b/ $X'e' README.md", 'X=-i; sed -e s/a/b/ $X"e" README.md', "X=-i; sed -e s/a/b/ $X\\e README.md",
+    'X=-i; sed -e s/a/b/ "$X"$((1)) README.md', 'X=-i; sed -e s/a/b/ "$X"\\\n"e" README.md',
+    # (X may be the -i, and the next word the script)
+    'X=-i; sed --sandbox "$X" s/a/b/ README.md', 'X=$(cat o); sed --sandbox -n "$X" s/a/b/ README.md', "X=-i; bash -c \"sed --sandbox '$X' s/a/b/ README.md\"",
+    'X=-i; find . -name "*.md" | xargs sed --sandbox "$X" s/a/b/ --',
     "s='p -i'; sed --sandbox $s fleet/cap.sh", "s='p -i'; sed --sandbox -e $s fleet/cap.sh",
 ]]  # fmt: skip
 REFUSED += [(c, WT, "malformed") for c in OPTIONS_MADE]
@@ -2742,6 +2770,10 @@ REFUSED += [(c, "", "malformed") for c in [
     f'f=/tmp/x; while read -r l; do sed -i "3d" "$f"; [ "$l" = x ] && f={M}/README.md; done < q',
     f'FILES="{M}/README.md\n{M}/ROADMAP.md"; sed -i \'s/a/b/\' $FILES', 'F="/tmp/a\n/tmp/b"; sed -i s/a/b/ "$F"', f'G="*.md"; cd {M} && sed -i s/a/b/ $G', f'G="{M}/docs/*.md"; sed -i s/a/b/ $G',
     f'W={M}; [ -d /tmp/wt ] && W=/tmp/wt; f="$W/README.md"; sed -i s/a/b/ "$f"',
+    # (review r3: a name set behind && may hold nothing; a sourced file; a grep of two files; a here-string)
+    f'cd {M}; W=.claude/worktrees/x; [ -d "$W" ] && P=$W/; sed -i s/a/b/ "${{P}}README.md"', f'cd {M}; test -d /tmp/none && P=/tmp/none/; sed -i s/a/b/ "${{P}}README.md"', f'cd {M}; [ -d /tmp/none ] && export P=/tmp/none/; sed -i s/a/b/ "${{P}}README.md"',
+    'f=/tmp/x; . ./env.sh; sed -i s/a/b/ "$f"', 'for f in /tmp/x /tmp/y; do . ./env.sh; sed -i s/a/b/ "$f"; done',
+    'F="w1 e1"; n=$(grep -c zz $F); sed -n "${n}p" f', 'X=$(sort <<< "-i"); sed 1d "$X" f',
     'f=/tmp/x sed -i s/a/b/ "$f"', 'for f in *.md; do sed -i s/a/b/ "$f"; done',
     'f=/tmp/x; f+=.md; sed -i s/a/b/ "$f"',
     "bash -lc 'sed s/a/b/ \"$1\" x.md' _ -i", "bash -ec 'sed s/a/b/ \"$1\" x.md' _ -i", "cat opts | xargs bash -ec 'sed s/a/b/ \"$1\" x.md' _", "read 'X[0]'; sed s/a/b/ \"$X\" x.md",
@@ -2752,8 +2784,11 @@ REFUSED += [(c, "", "protected") for c in [
     f'W=/tmp/t; f="$W/README.md"; [ -d /tmp/wt ] || W={M}; f="$W/README.md"; sed -i s/a/b/ "$f"', f'for f in /tmp/a {M}/README.md; do sed -i s/a/b/ "$f"; done; read f; sed -i s/a/b/ "$f"',
 ]]
 ALLOWED += [(c, "ajsoftworks/other") for c in [
+    '[ -d /tmp/none ] && P=/tmp/none/; sed -i s/a/b/ "${P}a.md"', 'cd /tmp && f=a.md && sed -i s/a/b/ "$f"', 'n=$(grep -c zz "$F"); sed -n "${n}p" f', 'f=$(git ls-files | head -1); n=$(grep -n zz $f | cut -d: -f1); sed -n "${n},+9p" $f',
     'F=a.md; sed -i s/a/b/ "$F"; F=b.md; sed -i s/a/b/ "$F"', 'D=/tmp/t; f="$D/a.md"; sed -i s/a/b/ "$f"', 'for f in a.md b.md; do sed -i s/a/b/ "$f"; done; for f in c.md; do sed -i s/a/b/ $f; done',
     "sed 's/-e//' $HOME/notes.txt", "sed -n '/-final/p' $HOME/notes.txt", "trap 'X=1' EXIT; sed -n 1p $HOME/notes.txt", "bash -c 'F=a.md; sed -n 1p \"$F\"'", "ssh host 'F=a.md; sed -n 1p \"$F\"'",
+    # (words read from a file: only the word's own start, or that it is a here-string, says it is no option)
+    'read X; sed -n p <<< "$X"', 'read X; sed -n p a=~/"$X"', 'echo "$HOMEHOME"; read X; sed -n p ~/"$X"', "sed p $f0$((5)) f", 'read f; sed s/a/b/ $\\[1]"$f" x.md',
     "bash -lc 'sed s/a/b/ \"$1\"' _ a.md", "find . -name '*.md' -exec bash -c 'sed -n 1p \"$1\"' _ {} \\;", 'export F=/tmp/a.md; sed -i s/a/b/ "$F"',
 ]]
 REFUSED += [(c, KM, "malformed") for c in ['sed "s/^/$r: /" README.md', 'sed "s#^#$r#" fleet/cap.sh', "sed -n p $(cat list)"]]  # (it prints: no write to the main checkout)
@@ -3031,6 +3066,7 @@ WAY_FILLS = [
     ("time nice -n 5 pytest tests/test_*.py", ["`fleet heavy nice -n 5 pytest tests/test_*.py`"]),
     ('git log | sed "s/^/$r: /" | head', ['`sed --sandbox "s/^/$r: /"`']),
     ("sed 's/a/'$b'/' x.md", ["put --sandbox right after sed, which"]),
+    ('sed "s/^/$r-$((1 + 2)): /" x.md', ["a script that runs or writes anything."]),  # (the sum is not known here, so no command is named)
     ('X=1 pytest -o "a=$X" -n 8 ~/t', ['`X=1 fleet heavy pytest -o "a=$X" -n 8 ~/t`']),
     ('pytest -n 4 "$D"/tests/test_*.py', ["put `fleet heavy` before the command"]),
     ('pytest -q --junitxml="/tmp/${BR//\\//-}.xml"', ["put `fleet heavy` before the command"]),
@@ -4150,7 +4186,7 @@ MUTANTS = [
     ("a loop's pattern read as a value", 'shellpath.py', ' and all(re.fullmatch(r"[\\w./~@%+:,=-]+", v) for v in vals)}', '}'),
     ("two loops over one name", 'shellpath.py', 'set_by.count(n) == 1', 'True'),
     ("a loop's variable printf -v sets", 'shellpath.py', '[n for n, _ in loop_vars(s.words)] + read_names(s.words, program_index(s.words))', '[n for n, _ in loop_vars(s.words)]'),
-    ("a loop's value lost in a subshell", 'shellpath.py', 'self.physical, list(self.loops)', 'self.physical, []'),
+    ("a loop's value lost in a subshell", 'shellpath.py', 'dict(self.skipped), list(self.loops)', 'dict(self.skipped), []'),
     ("curl judged as a writer", 'fleet_guard.py', '    if p == "curl":\n        return curl_prints(rest)\n', ''),
     ("curl's -o to a file", 'fleet_guard.py', ' or (v != "/dev/null" and (m[1] == "o" or m[2] == "output"))', ''),
     ("curl's %output unread", 'fleet_guard.py', ' or "%output" in v', ''),
@@ -4204,7 +4240,7 @@ MUTANTS = [
     ('sed e and -f trusted', 'fleet_guard.py', '                if r.e or r.files or r.bad or r.unread:\n                    return ctx.deny(\n                        "needs-you",', '                if False:\n                    return ctx.deny(\n                        "needs-you",'),
     ('sed script words name needs-you', 'fleet_guard.py', '            if i in texts:\n                return False', '            if False:\n                return False'),
     ('arithmetic in quotes read as a substitution', 'shellpath.py', '            elif s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
-    ('sed: built words before -- trusted', 'fleet_guard.py', '            if not fixed and not name:\n                self.built = f"{w.replace(', '            if False:\n                self.built = f"{w.replace('),
+    ('sed: built words before -- trusted', 'fleet_guard.py', '            if not fixed and not name:\n', '            if False:\n'),
     ("sed: -f's value -- ends the options", 'fleet_guard.py', '        self.ended = dd = reads[0][5]', '        self.ended = dd = next((k for k in range(pi + 1, len(words)) if words[k] == "--"), len(words))'),
     ('arithmetic words unmarked', 'shellpath.py', '                    if st.get("arith"):\n', '                    if False:\n'),
     ("sed: xargs's appended input trusted", 'fleet_guard.py', '        from_input = dd == len(words)', '        from_input = False'),
@@ -4273,7 +4309,6 @@ MUTANTS = [
     ('$[...] read as text', 'shellpath.py', '            elif c == "$" and s.startswith("$[", i):\n                i = self.arith_bracket(i, st, here)', '            elif False:\n                i = self.arith_bracket(i, st, here)'),
     ('$[...] in quotes read as text', 'shellpath.py', '            elif s.startswith("$[", i):\n                i = self.arith_bracket(i, st, here)', '            elif False:\n                i = self.arith_bracket(i, st, here)'),
     ('an arithmetic word read as an fd', 'shellpath.py', '        fd = w.isdigit() and not st["quoted"] and not st.get("arith")', '        fd = w.isdigit() and not st["quoted"]'),
-    ('sed: SED_VAR misses $[', 'fleet_guard.py', '|\\$[0-9@*#?$!-]|\\$\\[")', '|\\$[0-9@*#?$!-]")'),
     ('xargs -I unread', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace'),
     ('xargs: a later -L keeps -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = val if c == "I" else None if (c == "n" and xargs_drops_replace(val)) else replace'),
     ('xargs: a later -n keeps -I', 'fleet_guard.py', '                replace = val if c == "I" else None if c == "L" or (c == "n" and xargs_drops_replace(val)) else replace', '                replace = val if c == "I" else None if c == "L" else replace'),
@@ -4870,7 +4905,7 @@ MUTANTS = [
     ("git commit allowed in the main checkout", "fleet_guard.py", '    "version", "help", "fetch", "branch", "remote", "worktree",', '    "version", "help", "fetch", "branch", "remote", "worktree", "commit",'),
     ("tmux -k kills beyond new-window trusted", "fleet_guard.py", '            killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))', '            killing = name == "new-window" and "-k" in args[k:]'),
     ("#() on another server not read", "fleet_guard.py", "                    analyze(inner, ctx, 1, None, None, real=True)\n            continue", "                    pass\n            continue"),
-    ('mktemp folders unknown', 'shellpath.py', '                if inner is not None and inner[:1] == ["mktemp"]:\n                    targets = [TEMP_DIR]', '                if False:\n                    targets = [TEMP_DIR]'),
+    ('mktemp folders unknown', 'shellpath.py', 'if inner is not None and inner[:1] == ["mktemp"]:', 'if False:'),
     ('the toplevel unknown', 'shellpath.py', '                    targets = [toplevel(b) for b in cur]', '                    targets = [UNKNOWN_DIR]'),
     ("node's package entry trusted", "fleet_guard.py", '|@anthropic-ai/claude-code/[^/]*\\.[cm]?js$"', '"'),
     ("a sanctioned command checked further", "fleet_guard.py", "    if sanctioned(p, rest, words, pi, ctx, bases, env):\n        return None", "    if False:\n        return None"),
@@ -5403,7 +5438,7 @@ MUTANTS = [
     ('sh in the command not seen', 'fleet_guard.py', 'ctx.posix = bool(re.search(', 'ctx.posix = False and bool(re.search('),
     ('a cd in the background moves the shell', 'shellpath.py', 'if "&" in seps or sc.hoped', 'if sc.hoped'),
     ('a cd that may have failed moves what || runs', 'shellpath.py', 'if "&" in seps or sc.hoped and any(x in ("||", "|", "|&") for x in seps):', 'if "&" in seps:'),
-    ('a cd to a missing folder never holds its && chain', 'shellpath.py', 'elif sure and not careful and nexts.get(id(s)) == "&&" and', 'elif False and'),
+    ('a cd to a missing folder never holds its && chain', 'shellpath.py', 'elif hoped and not careful:', 'elif False:'),
     ('fleet heavy hides the program it runs', 'shellpath.py', '            or (w == "heavy" and i > pi and base(words[i - 1]) == "fleet")\n', ''),
     ('PowerShell that reads refused', 'fleet_guard.py', 'free = free or (pi < len(words) and powershell_reads(', 'free = free or (False and powershell_reads('),
     ('a PowerShell redirect missed', 'fleet_guard.py', 're.search(r\'[>&{}()`"$@#\\x00-\\x08\\x0b-\\x1f\\x7f]|::|\\.exe\\b\', text)', 'False'),
@@ -5466,10 +5501,16 @@ MUTANTS = [
     ("a file named like an option not looked for", 'fleet_guard.py', ' or OPTION_FILE.search(cmd) is not None', ''),
     ("a file named like an option read as a changed IFS", 'fleet_guard.py', 'ctx.option_file = ctx.option_file or OPTION_FILE.search(cmd) is not None', 'ctx.any_set = ctx.any_set or OPTION_FILE.search(cmd) is not None'),
     ("a trap that sets a name read as a changed IFS", 'fleet_guard.py', 'ctx.option_file = ctx.option_file or (p == "trap"', 'ctx.any_set = ctx.any_set or (p == "trap"'),
-    ("a name set at two places edited by its last value", 'fleet_guard.py', 'return len(texts) == 1 and None not in texts and', 'return'),
+    ("a name set at two places edited by its last value", 'fleet_guard.py', 'return len(texts) == 1 and None not in texts and', 'return None not in texts and'),
     ("a name in a name's text set at two places unseen", 'fleet_guard.py', ' and all(one_text(ctx, m[1] or m[2] or "", (*seen, name)) for m in SED_VAR.finditer(next(iter(texts))))', ''),
-    ("an edit in place by a name set to two texts never read", 'fleet_guard.py', 'elif None in texts or not 0 < len(texts) <= 8', 'elif True or not 0 < len(texts) <= 8'),
+    ("an edit in place by a name set to two texts never read", 'fleet_guard.py', 'elif ctx.sourced or None in texts or', 'elif True or'),
     ("a text of a name in the main checkout edited in place", 'fleet_guard.py', '_, v=v: v, w), ctx, here, env) for v in vals):', '_, v=v: v, w), ctx, here, env) for v in ()):'),
+    ("a name && may leave empty edited in place", 'fleet_guard.py', '        vals |= set(ctx.maybe.get(name, []))', '        pass'),
+    ("a name a sourced file may set edited in place", 'fleet_guard.py', 'one_text(ctx, name) and not ctx.sourced:', 'one_text(ctx, name):'),
+    ("a loop's name a sourced file may set edited in place", 'fleet_guard.py', 'elif ctx.sourced or None in texts or', 'elif None in texts or'),
+    ("a grep of two files counted as one number", 'fleet_guard.py', 'not (x.glob_words or several(x)) and flag', 'not x.glob_words and flag'),
+    ("a grep of one unquoted name read as of several", 'fleet_guard.py', 'return any(re.search(r"\\s", t or "") for n in names for t in ctx.texts.get(n, ()))', 'return bool(x.split_words)'),
+    ("a here-string sort prints read as names", 'fleet_guard.py', ' or s.herestrings or s.bodies)', ')'),
     ("a text added to a name read as all of it", 'fleet_guard.py', 'or "+=" in m[0] or', 'or'),
     ("a name set for one program read as the shell's", 'fleet_guard.py', ' or (ei < len(w) and p not in SETTERS))', ')'),
     ("a loop's glob edited in place", 'fleet_guard.py', 'None if i in s.glob_words else w[i])', 'w[i])'),
@@ -5492,7 +5533,7 @@ MUTANTS = [
     ('a program found by a changed PATH believed', 'fleet_guard.py', 'ok and bool(subs) and not ctx.renames and all(', 'ok and bool(subs) and all('),
     ('a grep pattern that starts with - read as a filter', 'fleet_guard.py', '("-o", "--only-matching", "-e", "-f")', '("-o",)'),
     ('find -printf read as names', 'fleet_guard.py', 'not set(rest) & FIND_ACTIONS and "-printf" not in rest', 'True'),
-    ('a filter of a file read as names', 'fleet_guard.py', ' and not any("<" in op for op, _ in s.redirs)', ''),
+    ('a filter of a file read as names', 'fleet_guard.py', 'any("<" in op for op, _ in s.redirs) or s.herestrings', 'False or s.herestrings'),
     ("a date's format read as a date", 'fleet_guard.py', 'return not any(re.search(r"\\+-|\\s-", x) for x in rest)', 'return True'),
     ("printf's escapes read as text", 'fleet_guard.py', ' or "\\\\" in w[i].replace("\\\\n", "")', ''),
     ('an option echo prints unseen', 'fleet_guard.py', '            if not got.ok or', '            if'),
@@ -5500,7 +5541,6 @@ MUTANTS = [
     ('a file named -i made and listed unseen', 'fleet_guard.py', '            refs.add("*")  # (no name bash sets', '            pass  # (no name bash sets'),
     ('a file named -i made and printed unseen', 'fleet_guard.py', '        refs.add("*")  # (unknown where', '        pass  # (unknown where'),
     ("a folder's file named -i unseen", 'fleet_guard.py', 'not any(x.startswith("-") for x in os.listdir(b))', 'True'),
-    ('a sum joined to a name read as part of it', 'fleet_guard.py', '    if i in s.arith_words and re.search(r"\\$\\{?\\w*0", w):', '    if False:'),
     ('a home set to an option unseen', 'fleet_guard.py', '        refs |= {"HOME", "OLDPWD", "PWD"}', '        pass'),
     ('a word whose option is set elsewhere read as a name', 'fleet_guard.py', 'return all(names_file(ctx, o, seen) for n in new for o in ctx.sets.get(n, ()))', 'return True'),
     ('a name set unseen read as never set', 'fleet_guard.py', 'if not origin.ok or ((ctx.any_set or ctx.option_file) and origin.refs):', 'if not origin.ok:'),
@@ -5526,16 +5566,22 @@ MUTANTS = [
     ("a sourced file's number believed", 'fleet_guard.py', '(ctx.any_set or ctx.sourced or', '(ctx.any_set or'),
     ('a name bash changes read as a number', 'fleet_guard.py', ' or CHANGING.fullmatch(name))', ')'),
     ('a quoted $w beside a number read as the number', 'fleet_guard.py', 'if sum(m.group() != SUBST for m in found) != dollars:', 'if False:'),
-    ('grep over several files read as line numbers', 'fleet_guard.py', 'and not x.glob_words and flag', 'and flag'),
+    ('grep over several files read as line numbers', 'fleet_guard.py', 'not (x.glob_words or several(x)) and flag', 'not several(x) and flag'),
     ('any field cut read as line numbers', 'fleet_guard.py', 'sorted(last[1:]) == ["-d:", "-f1"] and', ''),
-    ('a split script believed under --sandbox', 'fleet_guard.py', ' and not own & split:', ':'),
-    ('a script unread under --sandbox passed to needs-you', 'fleet_guard.py', 'self.unread = self.unread or not progs or not progs[0].ok', 'pass'),
+    ('a split script believed under --sandbox', 'fleet_guard.py', 'not {i for i, _ in scripts + files} & split and', 'True and'),
+    ('a script unread under --sandbox passed to needs-you', 'fleet_guard.py', 'self.unread = self.unread or not progs', 'self.unread = self.unread'),
     ('what a sandboxed script adds to needs-you unseen', 'fleet_guard.py', '                self.added += [x for p in progs for x in p.added]\n                self.stdin, self.files', '                self.stdin, self.files'),
     ('a built sed that only prints refused as a write', 'fleet_guard.py', 'if got and got.expanded and not (got.built or got.inplace):', 'if False:'),
     ('a built word beside sed told as a write', 'fleet_guard.py', 'and not (got and got.built and not got.inplace) and', 'and'),
     ('a sed whose word may be -i read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.inplace:'),
     ('--sandbox named for a script bash splits', 'fleet_guard.py', '    if split:\n        return way("sandbox"', '    if False:\n        return way("sandbox"'),
     ('a built sed that edits in place read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.built:'),
+    ('a quote after a name read as more of it', 'shellpath.py', 'm = st["redir"] not in ("<<", "<<-") and NAME_THEN_QUOTE.match(self.s, i + 1)', 'm = None'),
+    ("a heredoc's delimiter read as a name and a letter", 'shellpath.py', 'm = st["redir"] not in ("<<", "<<-") and ', 'm = '),
+    ("a script word --sandbox leaves as -i", 'fleet_guard.py', 'if got and len(got[3]) > 1 for i, _', 'if False for i, _'),
+    ("a script before one file read as -i", 'fleet_guard.py', 'if got and len(got[3]) > 1 for i, _', 'if got for i, _'),
+    ("an -e script read as -i", 'fleet_guard.py', ' for i, _ in got[0] if i not in got[2]}', ' for i, _ in got[0]}'),
+    ("an outer shell's '$X' under --sandbox believed", 'fleet_guard.py', '& split and all(p.ok for p in progs):', '& split:'),
     ("--sandbox not known", 'fleet_guard.py', 'if words[k] == "--sandbox" and k not in var:', 'if False:'),
     ("a number in any script believed", 'fleet_guard.py', '[0-9,+~!\\s;{}pPdDqQ=nNgGhHxlz]|\\$(?!', '[^$]|\\$(?!'),
     ("--sandbox named where a word may be an option", 'fleet_guard.py', 'or not r.expanded or r.built else', 'or not r.expanded else'),
@@ -5553,8 +5599,13 @@ MUTANTS = [
     ("the careful walk only where the text says git", 'fleet_guard.py', '    shellpath.walk(segs, folders_of(start', '    "git" in cmd and shellpath.walk(segs, folders_of(start'),
     ("a nested shell's git judged by the looser walk", 'fleet_guard.py', 'folders_of(start + ctx.careful, ctx) if depth else start, ctx.home', 'start, ctx.home'),
     ("a folder code names left out for git's config", 'fleet_guard.py', 'folders_of(start + ctx.careful, ctx) if depth else start, ctx.home', 'ctx.careful if depth else start, ctx.home'),
-    ("a folder that is not there followed for git's config", 'shellpath.py', 'elif sure and not careful and nexts.get(', 'elif sure and nexts.get('),
+    ("a folder that is not there followed for git's config", 'shellpath.py', 'elif hoped and not careful:', 'elif hoped:'),
     ("a cd after a pipeline sure for git's config", 'shellpath.py', 'sc.bent or careful or any(', 'sc.bent or any('),
+    ("a name a failed cd leaves empty read as a temp folder", 'shellpath.py', 'targets = [*cur, TEMP_DIR] if skipped else [TEMP_DIR]', 'targets = [TEMP_DIR]'),
+    ("the same for git's config", 'shellpath.py', 'sc.gone = sc.chain if hoped else sc.gone', 'pass'),
+    ("the same lost in a subshell", 'shellpath.py', 'self.physical, dict(self.skipped)', 'self.physical, {}'),
+    ("a temp folder made and used in one chain doubted", 'shellpath.py', 'not in (None, sc.chain)', 'is not None'),
+    ("every temp folder set after && doubted", 'shellpath.py', 'sc.chain if sc.gone == sc.chain else None', 'sc.chain'),
     ("a new worktree's folder sure for git's config", 'shellpath.py', '*(() if careful else ("worktree",))', '"worktree"'),
     ('an empty case left open', 'shellpath.py', ' or sg.words[-1:] == ["in"] and case_word_done(sg.words[:-1])', ''),
     ("the hoped cd's first folder lost", 'shellpath.py', 'sc.chain_via, sc.cur = res.cap(sc.chain_via + cur), targets', 'sc.cur = targets'),

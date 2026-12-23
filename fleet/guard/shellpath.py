@@ -116,6 +116,7 @@ ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a 
 # never two words side by side or a path's . or / after a name (dash runs (( )) as commands).
 ARITH_COMMAND = re.compile(r"(?:(?!\w\s+[\w$]|[\w}\])]\s*/\s*[A-Za-z_])(?:[\w\s+*/%<>=!&|^~?:;,()\[\]-]|\$\w+|\$\{\w+\}|\$[#?]|\$\([^()]*\)))*")
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
+NAME_THEN_QUOTE = re.compile(r"""([A-Za-z_]\w*)(?:\\\n)*["'$\\](?:\\\n|["'$\\])*[\w(\[]""")  # a $NAME a quote ends inside a word
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
@@ -287,10 +288,11 @@ class Lexer:
             elif c == "$" and i + 1 < n and s[i + 1] == '"':
                 i = self.dquote(i + 2, st, here)
             elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
-                st["word"].append(c)  # $NAME, $1, $@: kept as written
+                k = self.name_end(i, st)
+                st["word"].append("${" + s[i + 1 : k] + "}" if k else c)  # $NAME, $1, $@: kept as written
                 st["has"] = st["var"] = st["split"] = True
                 st["dollars"] = st.get("dollars", 0) + 1
-                i += 1
+                i = k or i + 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 # bash puts a /dev/fd path where it stands, in the word around it.
                 i = self.parse(i + 2, ")", (st["seg"], -1))
@@ -515,6 +517,12 @@ class Lexer:
         self.segs.extend(sub.segs)
         self.ok = self.ok and sub.ok
 
+    def name_end(self, i, st):
+        """Where the name of the $NAME at I ends, when a quote or a \\ ends it with more of the word
+        behind it ("$X"e is ${X}e, not $Xe), else 0. A heredoc's delimiter is its text: $Xe."""
+        m = st["redir"] not in ("<<", "<<-") and NAME_THEN_QUOTE.match(self.s, i + 1)
+        return m.end(1) if m else 0
+
     def dquote(self, i, st, here):
         s, n = self.s, len(self.s)
         k0 = len(st["word"])
@@ -539,10 +547,12 @@ class Lexer:
                 st["word"].append(SUBST)
                 st["subst"] = True
             else:
+                k = 0
                 if c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                     st["var"], st["dollars"] = True, st.get("dollars", 0) + 1
-                st["word"].append(c)
-                i += 1
+                    k = self.name_end(i, st)
+                st["word"].append("${" + s[i + 1 : k] + "}" if k else c)
+                i = k or i + 1
         if i >= n:
             self.ok = False
         # The string's value, as a command reading it would get it.
@@ -875,7 +885,7 @@ class _Scope:
     variables, OLDPWD and directory stack) and hands nothing back: its cd and
     its variables end at its close."""
 
-    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "bent", "chain_from", "chain_via", "chained", "chain", "body", "head", "loops", "head_vars", "hoped", "after_line", "step_sure", "set_here")
+    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "bent", "chain_from", "chain_via", "chained", "chain", "body", "head", "loops", "head_vars", "hoped", "after_line", "step_sure", "set_here", "gone", "skipped")
 
     def __init__(self, cur, env, unsure, filled, seen, moved=False):
         self.cur, self.env, self.unsure = list(cur), dict(env), set(unsure)
@@ -893,6 +903,8 @@ class _Scope:
         self.step_sure = True  # each step of this && chain so far surely succeeds: a cd that moved, a NAME=value
         self.set_here = {}  # NAME -> what it held before this && chain set it
         self.hoped = False  # a cd to a folder that does not exist yet: the rest of the chain runs only if it did
+        self.gone = None  # the && chain with a cd to a folder that is not there now
+        self.skipped = {}  # NAME -> that chain, when it sets NAME after the cd: it may never run
         self.body = []  # the loop and brace bodies open here: "loop", "fn", "brace"
         self.head = ""  # the last command's first word: for/select before a { body
         self.head_vars = {}  # the last for's variable and values, for its do
@@ -900,7 +912,7 @@ class _Scope:
 
     def fork(self, cur=None):
         sc = _Scope(self.cur if cur is None else cur, self.env, self.unsure, dict(self.filled), self.seen, self.moved)
-        sc.physical, sc.loops = self.physical, list(self.loops)
+        sc.physical, sc.skipped, sc.loops = self.physical, dict(self.skipped), list(self.loops)
         return sc
 
 
@@ -1065,6 +1077,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None, care
                 idx = w.index(x)
                 inner = [sg for sg in segs if sg.parent is not None and sg.parent[0] is s and sg.parent[1] == idx]
                 sc.filled[name] = [wd for sg in inner for wd in sg.words]
+                sc.skipped[name] = sc.chain if sc.gone == sc.chain else None
                 if sc.filled[name][:1] == ["mktemp"]:
                     sc.env[name] = TEMP_DIR  # a new temp folder: no checkout's
                 sc.env.pop(name, None)
@@ -1150,7 +1163,8 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None, care
                 t = expand_home(arg, home, sc.env)
                 inner = subst_words(segs, s, w.index(arg)) if SUBST in arg else sc.filled.get((re.fullmatch(r"\$\{?(\w+)\}?", t) or [None, None])[1], None)
                 if inner is not None and inner[:1] == ["mktemp"]:
-                    targets = [TEMP_DIR]  # a new temp folder: no checkout's
+                    skipped = sc.skipped.get(t.strip("${}")) not in (None, sc.chain)
+                    targets = [*cur, TEMP_DIR] if skipped else [TEMP_DIR]  # a new temp folder: no checkout's (cd "" stays)
                 elif inner is not None and inner[:3] == ["git", "rev-parse", "--show-toplevel"]:
                     targets = [toplevel(b) for b in cur]
                 elif physical:  # cd -P: links resolved before .. (the kernel's reading)
@@ -1170,6 +1184,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None, care
                 targets.append(UNKNOWN_DIR)
             sure = sc.straight and not (arg not in (None, "-") and cdpath is True) and s.sep in ("", ";", "\n", "&&", "(") and not back
             mine = (id(sc), sc.chain)
+            hoped = sure and nexts.get(id(s)) == "&&" and all(t.startswith("/") and not re.search(r"[$*?\[`{]|^/(dev|proc)(/|$)", t) for t in targets)
             if stack_only:  # pushd -n: the stack changes, the folder does not
                 sc.seen = res.cap(sc.seen + targets)
             elif sure and "$" not in "".join(targets) and all(os.path.isdir(t) or made.get(t) == mine and s.sep == "&&" or t == TEMP_DIR for t in targets):
@@ -1181,12 +1196,14 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None, care
                 # ran: one that starts its line (after &&, an earlier step may fail).
                 sc.moved = sc.moved or s.sep in ("", ";", "\n", "(")
                 sc.moved_chain = sc.chain
-            elif sure and not careful and nexts.get(id(s)) == "&&" and all(t.startswith("/") and not re.search(r"[$*?\[`{]|^/(dev|proc)(/|$)", t) for t in targets):
+            elif hoped and not careful:
                 # A folder not there now: what && joins to this cd runs only when it is.
                 sc.chain_via, sc.cur = res.cap(sc.chain_via + cur), targets
                 sc.chained = sc.hoped = True
+                sc.gone = sc.chain
             else:
                 sc.cur = cur + targets
+                sc.gone = sc.chain if hoped else sc.gone
             sc.cur = res.cap(sc.cur)
             sc.seen = res.cap(sc.seen + sc.cur)
         elif p == "mkdir" or (p == "git" and git_sub(w[pi + 1 :]) in ("clone", *(() if careful else ("worktree",)))):

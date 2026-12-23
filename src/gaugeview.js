@@ -1,5 +1,6 @@
-// The gauge's rows as DOM, shared by the desktop gauge (main.js) and the
-// phone wall (fleet/wall.js), so both draw the same row the same way.
+// The phone wall's usage rows as DOM (fleet/wall.js), and the ramp's tokens,
+// which the desktop gauge (main.js) reads too; it draws chips instead
+// (fleet/chipview.js).
 import { entryText, rampColor, ringCap, ringStyle } from "./gauge.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";

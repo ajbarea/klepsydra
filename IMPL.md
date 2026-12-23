@@ -19,7 +19,15 @@
   r2 (4 Blocking, 4 Should-fix): the option rule held; the gaps were in what an edit in place may name. A name set to more than one text (`ctx.texts`) now has each
   text checked, and a value bash would split or match as a pattern is refused (`settled`). `names_file` reads each name once.
 - **Checked**: the week's calls: 1,096 refused before this step, 118 of them still for sed (107 built scripts, told of `--sandbox`; 8 file names read by `cat` or a script).
-- **Next**: a fresh review (r3) until clean; `chk859d.sh` in the pool (replay, sed, paths, differential); the PR from `guard-dx/pr859.md`.
+  r3 (0 Blocking, 1 Should-fix): a name set only behind `&&` may hold nothing, so `settled` reads `ctx.maybe` too. Three nits fixed; one stays open: an option passed to
+  an exported function from a child shell.
+- **Week's calls**: 1,113 refused before this step, 657 after; none newly refused.
+  A pass on the r3 fix was clean. The whole suite then let 5 broken copies through; each has a row now. Writing them showed one more hole, new in this branch:
+  `X=-i; sed --sandbox "$X" s/a/b/ FILE` edits FILE. Fixed: before two more words, the script word under `--sandbox` is judged as an option too, and a script written
+  out that is none is refused (`bash -c "sed --sandbox '$X' .."`).
+  The pass on that fix found 1 Should-fix: `"$X"e` was read as `$Xe`, a name nothing sets, so an option got through. The word reader now writes `${X}e`
+  (`NAME_THEN_QUOTE`, `Lexer.name_end`); 4,472 real calls hold such a word and no verdict changed. A pass on that: a heredoc's delimiter stays its text (fixed). Left: `source o; sed --sandbox "$X" S FILE`.
+- **Next**: sed, paths, differential and the push gate at the last commit; the PR from `guard-dx/pr859.md`, after the misreads PR (#1015) merges.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
@@ -37,7 +45,13 @@
   r7: 2 Blocking (a worktree added into an empty folder that is there; `git init` over a copy the guard cannot see), 3 Should-fix. r4 to r7 had one cause: the
   looser `cd` rules were used for git's shared config too. So git's shared config, refs, `-c` and environment are now judged by main's own `cd` rules
   (`walk(..., careful=True)`, `Seg.careful`), and `own_repos`, `holds_git`, `ctx.names` and `ctx.near` are gone. On 2,148 real git calls none is newly refused.
-- **Next**: a fresh round (r8) until clean; the pool checks (replay, new mutants, sed, paths, differential); the PR from `guard-dx/pr881.md`.
+  r8: 1 Blocking (`cd GONE && D=$(mktemp -d)`, then `cd "$D"` on the next line: D may be empty, and `cd ""` stays), fixed (`_Scope.gone`, `skipped`). No Should-fix.
+  A last pass on the r8 fix was clean; it left #1014 (a plain value set after a failed cd), which main has too.
+  CI on 02e2837d+433a9fec (PR #1015) let 6 of 1,335 mutants through. In five the guard was right and only a row was missing: a backtick no quote, a variable read fills,
+  rsync's log after a space, `(( done ))` closes the loop (`(( done == "$n" ))` still needs that check), code's chdir. Each has a row now. The sixth, `(a) in a case`, tests a
+  clause in `subshells` that only a pattern starting with esac reaches, `(esac-x)`: it has a row too. The guard's code is as reviewed at 433a9fec.
+- **Next**: PR #1015: the review posted as a comment, CI green, comments re-read, squash-merge; then
+  `git merge -s ours` of the squash into feat/guard-sed-surface (check the trees match first), and that branch's PR from `guard-dx/pr859.md`.
 - **Open on purpose**: the four above; `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`,
   `for` or `case` counts as unsure; a Python string of several lines naming the checkout's files; `false && cd /tmp || rm -rf fleet` (main lets it through too);
   `cp -a . X && git -C X remote remove origin` from a worktree, and the same from a folder outside klepsydra (main lets both through too).

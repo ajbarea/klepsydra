@@ -59,7 +59,7 @@ for lane in agy-print copilot-print; do
       copilot) ENG_ARGV=("$(eng_bin copilot)" -p "$ask" -s --allow-all-tools) ;;
     esac
   else
-    [[ $engine == agy ]] && { eng_settings draft "$d" "$work/$lane.json" || { echo "lock policy unreadable"; rc=1; continue; }; }
+    [[ $engine == agy ]] && { eng_settings draft "$d" "$work/$lane.json" || { err "$lane: lock policy unreadable"; rc=1; continue; }; }
     eng_argv "$engine" print "$(eng_model "$engine" draft)" draft "$work/$lane.json" "$ask" || { rc=1; continue; }
   fi
   (cd "$d" && timeout 240 "${ENG_ARGV[@]}" </dev/null >"$work/$lane.out" 2>&1)
@@ -77,7 +77,7 @@ for engine in agy copilot; do
       copilot) ENG_ARGV=("$(eng_bin copilot)" --allow-all-tools) ;;
     esac
   else
-    [[ $engine == agy ]] && { eng_settings draft "$d" "$work/$lane.json" || { echo "lock policy unreadable"; exit 1; }; }
+    [[ $engine == agy ]] && { eng_settings draft "$d" "$work/$lane.json" || { err "$lane: lock policy unreadable"; exit 1; }; }
     eng_argv "$engine" interactive "$(eng_model "$engine" draft)" draft "$work/$lane.json" ""
   fi
   printf -v cmd '%q ' "${ENG_ARGV[@]}"

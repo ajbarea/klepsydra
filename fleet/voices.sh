@@ -198,7 +198,7 @@ if [[ -n $failed ]]; then
   [[ $failed == "speak_only(keryx<0.12.0) " ]] && kind=old
   printf '%s %s %s %s\n' "$mode" "$(date +%s)" "$kind" "$bin" >"$FAILED"
   flog ERROR "voices: keryx could not be set to the saved mode" mode="$mode" failed="${failed% }" changed="${changed% }" keryx="$bin" timeout_s="$KERYX_WAIT_S"
-  echo "voices: $mode not fully applied (failed: ${failed% })"
+  err "voices: $mode not fully applied (failed: ${failed% })"
   exit 1
 fi
 record_applied "$mode"

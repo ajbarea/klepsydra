@@ -2479,7 +2479,7 @@ SETTER_BUILT = re.compile(
     r"(?<![\w./-])(?:(?:declare|typeset|local|export|readonly)\b[^;&|<>\n]*\s[\"']?[$`][^\s=]*="
     r"|(?:read|mapfile|readarray|unset)\b[^;&|<>\n]*\s[\"']?[$`]|printf\b[^;&|<>\n]*\s-\w*v\s*[\"']?[$`]|eval\b)"
 )
-SED_VAR = re.compile(re.escape(SUBST) + r"|\$\{([A-Za-z_]\w*)\}|\$\{[^}]*\}?|\$([A-Za-z_]\w*)|\$[0-9@*#?$!-]|\$\[")
+SED_VAR = re.compile(re.escape(SUBST) + r"|\$\{([A-Za-z_]\w*)\}|\$\{[^}]*\}?|\$([A-Za-z_]\w*)|\$[0-9@*#?$!-]")
 
 
 class SedProgram:
@@ -2871,7 +2871,7 @@ def prints_names(ctx, s, refs):
         refs.add("*")  # (unknown where the command makes a file named -i)
         return p != "seq" or digits(rest)
     if p in FILTERS:
-        return all(re.fullmatch(r"-[A-Za-z]*\d*|\d+", x) for x in rest) and not any("<" in op for op, _ in s.redirs)
+        return all(re.fullmatch(r"-[A-Za-z]*\d*|\d+", x) for x in rest) and not (any("<" in op for op, _ in s.redirs) or s.herestrings or s.bodies)
     if p == "find":
         return not set(rest) & FIND_ACTIONS and "-printf" not in rest
     if p == "git":
@@ -2904,10 +2904,14 @@ def prints_digits(ctx, subs):
     if not subs or ctx.renames or any(x.sep != "|" for x in subs[1:]):
         return False
 
+    def several(x):  # (an unquoted name the command sets to a list of files)
+        names = (m[1] or m[2] for i in x.split_words for m in SED_VAR.finditer(x.words[i]))
+        return any(re.search(r"\s", t or "") for n in names for t in ctx.texts.get(n, ()))
+
     def grep(x, flag):
         ops = [y for y in x.words[1:] if not y.startswith("-") and not y.isdecimal()]
         short = "".join(y[1:] for y in x.words[1:] if re.fullmatch(r"-[A-Za-z]+\d*", y))
-        return x.words[:1] == ["grep"] and not x.glob_words and flag in short and len(ops) <= 2 and not set(short) & set("rRHoef") and not any(y.startswith("--") for y in x.words)
+        return x.words[:1] == ["grep"] and not (x.glob_words or several(x)) and flag in short and len(ops) <= 2 and not set(short) & set("rRHoef") and not any(y.startswith("--") for y in x.words)
 
     last = subs[-1].words
     if last[:1] == ["wc"]:
@@ -2940,8 +2944,6 @@ def word_origin(ctx, s, i, w=None, here=()):
             refs.add("@" if n.isdecimal() else n)
         elif x not in ("$#", "$?", "$$", "$!"):
             ok = False
-    if i in s.arith_words and re.search(r"\$\{?\w*0", w):  # ($f$((5)) stands as $f0)
-        ok = False
     if i in s.tilde_words and w.startswith("~"):
         refs |= {"HOME", "OLDPWD", "PWD"}
     if i in s.glob_words and re.search(r"[*?\[{(]", w):
@@ -3056,12 +3058,14 @@ def settled(ctx, s, i, env, here):
     for m in SED_VAR.finditer(w):
         name = m[1] or m[2] or ""
         texts, now = ctx.texts.get(name, set()), expand_home(f"${name}", ctx, env)
-        if "$" not in now and one_text(ctx, name):
+        if "$" not in now and one_text(ctx, name) and not ctx.sourced:
             vals = {now}
-        elif None in texts or not 0 < len(texts) <= 8 or any("$" in x for x in texts):
+        elif ctx.sourced or None in texts or not 0 < len(texts) <= 8 or any("$" in x for x in texts):
             return False
         else:
             vals = {expand_home(x, ctx, env) for x in texts}
+        vals |= set(ctx.maybe.get(name, []))  # ([ -d x ] && X=..: what it held before, or nothing)
+        if len(vals) > 1:
             if any(protected_word(re.sub(r"\$\{?" + name + r"(?!\w)\}?", lambda _, v=v: v, w), ctx, here, env) for v in vals):
                 return False
         if any(re.search(r"\s|[*?\[]" if i in s.split_words else r"\n", v) for v in vals):
@@ -3142,6 +3146,8 @@ class SedRead:
         # and, unquoted, unless HOME is its one expansion and IFS is kept.
         self.ended = dd = reads[0][5]  # the -- that ends the options (never -f's value)
         own = {i for got in reads if got for i, _ in got[0] + got[1]}  # script and -f words: their own rules
+        if sandboxed(words, pi, var):  # ("$X" S FILE: with X=-i the script is S; before one word alone, no file is left to edit)
+            own -= {i for got in reads if got and len(got[3]) > 1 for i, _ in got[0] if i not in got[2]}
         for k in sorted((var | glob | tilde) & set(range(pi + 1, dd)) - own - skip):
             w = words[k]
             # Its literal head: the text before its first expansion (or glob
@@ -3168,7 +3174,8 @@ class SedRead:
             # (an edit in place is judged by its files: each must be one the path check sees)
             name = k in (settled if any(got and got[4] for got in reads) else named) and not ("IFS" in assigned and (k in split or "$*" in w))
             if not fixed and not name:
-                self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it (sed -i 's/a/b/' -- \"$f\")"
+                how = 'sed --sandbox -- "$script" FILE ..' if any(got and k in dict(got[0]) for got in reads) else "sed -i 's/a/b/' -- \"$f\""
+                self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it ({how})"
                 break
         self.reads_stdin = all(got is None for got in reads) or any(
             got is not None and (not got[3] or any(words[i] in STDIN_NAMES for i in got[3])) for got in reads
@@ -3196,9 +3203,11 @@ class SedRead:
                 self.bad, self.why = True, "a script word bash may expand as a glob"
             known = {i: counts(t, numbers, i in summed, seg.dollars.get(i, 0)) for i, t in scripts if i in var and t == words[i] and not ("IFS" in assigned and i in split)}
             texts, why = sed_values([(known.get(i) or t, (i in var and not known.get(i)) or (i in tilde and t == words[i])) for i, t in scripts])  # (~root/e.. is /root/e..)
-            if sandboxed(words, pi, var) and not own & split:  # (sed itself refuses e, r and w; split, a script word may hold a -i)
-                progs = [] if why or files else [sed_program("\n".join(texts))]
-                self.unread = self.unread or not progs or not progs[0].ok
+            progs = [] if why or files else [sed_program("\n".join(texts))]
+            # (sed itself refuses e, r and w. Split, a script word may hold a -i; a script written out that is none may be
+            # an outer shell's '$X'.)
+            if sandboxed(words, pi, var) and not {i for i, _ in scripts + files} & split and all(p.ok for p in progs):
+                self.unread = self.unread or not progs
                 self.added += [x for p in progs for x in p.added]
                 self.stdin, self.files, self.sandbox = False, [], True
                 continue
@@ -3210,8 +3219,6 @@ class SedRead:
                 # scripts: each one read alone. (Text an a, i or c in the
                 # file leaves open only hides commands, never adds one.)
                 progs = [sed_program(t) for t in texts]
-            else:
-                progs = [sed_program("\n".join(texts))]
             for p in progs:
                 self.w += [f for f in p.w if f not in self.w] if not p.ok else []
             parsed = None if any(not p.ok for p in progs) else progs
