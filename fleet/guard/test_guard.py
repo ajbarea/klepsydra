@@ -87,6 +87,9 @@ POOL_LOG = """1\t2\t100\t2812\t5\t9\t143\t-\tsuites: make pre-push
 """ + "6\t1\t0\t1000\t5\t9\t0\t-\t" + ("suites: bash " + "x" * 250)[:200] + "\n"  # (the log cuts a target there)
 
 
+TRACKS_MAIN = '[core]\n\tbare = false\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch "feat"]\n\tremote = origin\n\tmerge = refs/heads/feat\n'
+
+
 def make_home():
     """A home with the layout the guard protects: the main checkout's fleet/
     and hooks/, a worktree, the state folder's links, the fleet command, the
@@ -132,6 +135,8 @@ def make_home():
     (st / "heavy-runs.tsv").write_text(POOL_LOG)
     (home / "ajsoftworks" / "fleet-briefing" / "ny-link.md").symlink_to("needs-you.md")  # needs-you by another name
     (co / ".git").mkdir()  # a checkout and a worktree, as git rev-parse --show-toplevel finds them
+    (co / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (co / ".git" / "config").write_text(TRACKS_MAIN)
     (co / ".claude" / "worktrees" / "w" / ".git").write_text("gitdir: ../../../.git/worktrees/w\n")
     (co / ".git" / "worktrees" / "tmpwt").mkdir(parents=True)
     (co / ".git" / "worktrees" / "tmpwt" / "commondir").write_text("../..\n")
@@ -457,8 +462,10 @@ REFUSED = [
     (f"ruby -pi -e x {CO}/fleet/lib.sh", "", "protected"),
     (f"python3 -c \"import sys;open(sys.argv[1],'w')\" {CO}/fleet/lib.sh", "", "protected"),
     (f"bash -c 'echo x > \"$1\"' _ {CO}/fleet/lib.sh", "", "protected"),
-    ("for d in ~/ajsoftworks/*/; do (cd \"$d\" && git status -s && git pull --ff-only); done", "", "protected"),
-    ("git pull --ff-only", "ajsoftworks/klepsydra", "protected"),
+    ("for d in ~/ajsoftworks/*/; do (cd \"$d\" && git status -s && git pull); done", "", "protected"),
+    ("git pull", "ajsoftworks/klepsydra", "protected"),
+    ("git pull --ff-only origin", "ajsoftworks/klepsydra", "protected"),
+    ("git pull --ff-only --all", "ajsoftworks/klepsydra", "protected"),
     ("git pull --ff-only origin feat", "ajsoftworks/klepsydra", "protected"),
     ("git merge --ff-only origin/main", "ajsoftworks/klepsydra", "protected"),
     ("GIT_DIR=/tmp/x git pull --ff-only origin main", "ajsoftworks/klepsydra", "protected"),
@@ -2588,11 +2595,19 @@ REFUSED += [(c, "", "protected") for c in [
     f"tmux -L own send-keys -t x 'touc' 'h {M}/fleet/new.sh' Enter",
     f"tmux -L own send-keys -t x 'csplit -f {M}/fleet/new a 5' Enter", f"tmux -L own send-keys -t x 'Pack {M}/fleet/cap.sh' Enter",
     f"Pack() {{ touch $1; }}; export -f Pack; tmux -L own new-session -d; tmux -L own send-keys 'Pack {M}/fleet/new.sh' Enter",
+    # (review r4)
+    *(f"git -C {M} worktree add -q --detach /tmp/zz9 origin/main 2>&1 | tail -1; cd /tmp/zz9 && git {x}" for x in ("config core.hooksPath /dev/null", "remote remove origin", "branch -f main HEAD")),
+    f"cd {M} && git worktree add -b feat /tmp/zz9 origin/main && cd /tmp/zz9 && git remote remove origin", f"cd {M}; git worktree add /tmp/zz9; git -C /tmp/zz9/fleet remote remove origin",
+    f"cd {M}; case a in esac; rm README.md | (cat)", f"cd {M}; case a in b) ;; esac; rm README.md | (cat)",
+    f"cd {M}; python3 -c \"import os\nfor f in 'fleet/cap.sh\\nfleet/lib.sh\\n'.split(): os.remove(f)\"", f"python3 -c \"import subprocess as s; s.run(['xargs','rm'], input='{FC}\\n', text=True)\"",
+    f"ls | cat; X={M}; [ -d /nonex ] && cd /tmp && X=/tmp; rm -rf $X/fleet", f"cd {M} && cd /nonex && ls; rm -rf fleet",
     f"ls | cat; X={M}; cd /nonex && X=/tmp/x; rm -rf $X/fleet", f"ls | cat; X={M}; cd nonex && X=/tmp/x; rm -rf $X/fleet", f"ls | cat; X={M}; cd $Y && X=/tmp/x; echo a > $X/fleet/cap.sh", f"ls | cat; X={M}; cd /tmp/a* && X=/tmp/x; echo a > $X/fleet/cap.sh", f"ls | cat; X={M}; cd /tmp > /nonex/y && X=/tmp/x; echo a > $X/fleet/cap.sh", f"echo --output={M}/fleet/x | xargs git log",
     f"python3 - <<'E'\nimport os\nos.system(\'\'\'ls\nrm -rf {M}/fleet\'\'\')\nE", f"python3 - <<'E'\nimport os\nos.system(\'\'\'echo \"don't\"\nrm -rf {M}/fleet\'\'\')\nE",
 ]]
 REFUSED += [("ls | cat; cd /tmp; cd -; rm -rf fleet", KM, "protected")]
-REFUSED += [(f"echo '- {x}' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you") for x in ("Approve the merge: your call at 5 PM", "Merge 5 or 6: your call with Ben in the room", "Pick A or B, your call at 3 options left")]
+REFUSED += [(f"echo '- {x}' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you") for x in ("Approve the merge: your call at 5 PM", "Merge 5 or 6: your call with Ben in the room", "Pick A or B, your call at 3 options left",
+    "Ship A or B — your call with Ben", "Whether #12 lands is your call at 14:00", "Ship it (your call with Ben)",
+    "The merge is ready for your call", "Both are ready for your call with this one", "Ready for your call at the end")]
 ALLOWED += [
     ("python3 - <<'E'\nhead = 'a'\ntop = \"\"\"One thing.\"\"\" + '\\n\\n</details>\\n'\nopen('/tmp/x.md', 'w').write(head + top)\nE", KM),
     ("ls | cat; cd /tmp && X=/tmp/x; rm -rf $X/fleet", KM),
@@ -2601,6 +2616,7 @@ ALLOWED += [
     ("W=/tmp/wt; H=abc; for w in one two; do git -C $W/${w} rebase --onto $H def 2>&1 | tail -1; done", KM), ("for w in /tmp/a /tmp/b; do git -C \"$w\" checkout -q --detach x && echo $w; done", KM),
     ("for w in a b; do for v in c d; do git -C /tmp/$w/$v reset; done; done", KM), ("for w in a b; do (git -C /tmp/$w reset); echo \"$(git -C /tmp/$w commit -m x)\"; done", KM),
     ("for w in a b; do echo x; done; for v in c; do git -C /tmp/$v reset; done", KM), ("git merge-tree --write-tree HEAD origin/main", KM), ("for c in a b; do git merge-tree --write-tree origin/main $c | head -3; done", KM),
+    ("git pull --ff-only", KM), ("git -C ~/ajsoftworks/klepsydra pull -q --ff-only", ""), ("for d in ~/ajsoftworks/*/; do (cd \"$d\" && git status -s && git pull --ff-only); done", ""),
     ("curl -s https://example.com", KM), ("curl -sS -m 5 -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:8318/", KM), ("curl -sLI https://example.com/a | head -1", KM),
     ("curl --silent --max-time 5 -H 'Accept: x' https://example.com > /tmp/x", KM),
     ("cat > /tmp/a.sh <<'E'\ntmux kill-server\nE\nbash -n /tmp/a.sh && echo ok | head -1; grep -c x /tmp/a.sh", ""),
@@ -3023,6 +3039,23 @@ def ways_out(g, home):
     return fails
 
 
+def bare_pull(g, home):
+    """A bare git pull --ff-only passes only while the main checkout is on main and main follows origin's main."""
+    git, fails = home / "ajsoftworks" / "klepsydra" / ".git", []
+    for head, conf in (
+        ("ref: refs/heads/feat\n", TRACKS_MAIN), ("0123abc\n", TRACKS_MAIN), ("ref: refs/heads/main\n", TRACKS_MAIN.replace('"main"]\n\tremote = origin', '"main"]\n\tremote = fork')),
+        ("ref: refs/heads/main\n", TRACKS_MAIN.replace("heads/main", "heads/feat")), ("ref: refs/heads/main\n", TRACKS_MAIN.replace('[branch "main"]', '[branch "mainly"]')),
+        ("ref: refs/heads/main\n", TRACKS_MAIN + "[include]\n\tpath = x\n"), ("ref: refs/heads/main\n", TRACKS_MAIN + '[branch "main"]\n\tmerge = refs/heads/feat\n'), ("ref: refs/heads/main\n", None),
+    ):  # fmt: skip
+        (git / "HEAD").write_text(head)
+        (git / "config").write_text(conf) if conf else (git / "config").unlink()
+        if not g.decide(bash_payload("git pull --ff-only", "ajsoftworks/klepsydra", home), str(home)):
+            fails.append(f"a bare pull passes with HEAD {head!r} and config {conf!r}")
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    (git / "config").write_text(TRACKS_MAIN)
+    return fails
+
+
 def makefile_time(g, home):
     """A Makefile with a long run of spaces is read in linear time, and one that names itself
     over and over, or runs very long lines, is given up on."""
@@ -3114,6 +3147,7 @@ def run_cases(folder, home, wrapper=False, fails=None):
         fails += [f"a choice the fleet can settle not seen: {ln}" for ln in FLEET_CHOICES if not g.choice_ask(ln)]
         fails += ways_out(g, home)
         fails += makefile_time(g, home)
+        fails += bare_pull(g, home)
         fails += needs_you_sweeps(g)
         fails += install_doc()
         fails += wsl_sweep(g, home)
@@ -4011,6 +4045,10 @@ ALLOWED += [
 ]
 
 MUTANTS = [
+    ("a bare pull never read", 'fleet_guard.py', ' or tracks_main(ctx)) == ["origin", "main"]', ') == ["origin", "main"]'),
+    ("a bare pull on another branch", 'fleet_guard.py', 'on = head.strip() == "ref: refs/heads/main" and keys', 'on = keys'),
+    ("a bare pull from another branch", 'fleet_guard.py', ' and keys == [("merge", "refs/heads/main"), ("remote", "origin")]', ''),
+    ("a config file it includes unread", 'fleet_guard.py', 'if on and not re.search(r"^\\s*\\[include", conf, re.M | re.I)', 'if on'),
     ("a loop's values not read", 'fleet_guard.py', 'each_value(rest[i + 1], loops or {}, ctx)', '[rest[i + 1]]'),
     ("a loop's first value only", 'fleet_guard.py', 'for x in out for v in vals]\n    return out if', 'for x in out for v in vals[:1]]\n    return out if'),
     ("a loop's variable set in its body", 'fleet_guard.py', ', ctx.text)) != 1 or LOOP_OFF', ', ctx.text)) < 1 or LOOP_OFF'),
@@ -4482,7 +4520,7 @@ MUTANTS = [
     ('fast output subst unseen', 'fleet-guard.sh', '/dev/fd/|[<>]\\(|', '/dev/fd/|<\\(|'),
     ('q forms in every language', 'fleet_guard.py', '        quoting = ("perl" in langs and c == "q") or ("ruby" in langs and c == "%")', '        quoting = c in "q%"'),
     ('strict relative paths skipped', 'fleet_guard.py', '        if strict and not outright and not ("/" in lit or "." in lit.rsplit("/", 1)[-1]):', '        if strict and not outright:'),
-    ('perl open mode glued', 'fleet_guard.py', '    lits = [re.sub(r"^[+<>|]+\\s*", "", x) for x in strs', '    lits = [x for x in strs'),
+    ('perl open mode glued', 'fleet_guard.py', '    lits = [re.sub(r"^[+<>|]+\\s*", "", x) for y in strs', '    lits = [x for y in strs'),
     ('perl quoted signal unread', 'fleet_guard.py', 'kill_call = re.search(\n        r"""\\b(os\\.kill|killpg|process\\.kill|Process\\.kill|terminate|send_signal)\\b|\\bkill\\s*\\(|\\bkill\\s+(""|\'\'|', 'kill_call = re.search(\n        r"""\\b(os\\.kill|killpg|process\\.kill|Process\\.kill|terminate|send_signal)\\b|\\bkill\\s*\\(|\\bkill\\s+('),
     ('code parent kill unread', 'fleet_guard.py', '        re.search(r"\\b(getppid|ppid|getpgid|getpgrp|killpg)\\b|\\bparent\\s*\\(", text)', '        False'),
     ('spawn mention strings unread', 'fleet_guard.py', '    if SPAWN_MENTION.search(bare_code) and not spawn_args(text):', '    if False:'),
@@ -4782,7 +4820,6 @@ MUTANTS = [
     ('key=FILE drafts unread', 'fleet_guard.py', '                names = ops + [x.split("=", 1)[1] for x in ops if "=" in x]', '                names = list(ops)'),
     ('unreadable program output trusted', 'fleet_guard.py', '            if (writes_target or p in NY_COPIERS) and any(', '            if False and any('),
     ('fast path skips a .local cwd', 'fleet-guard.sh', '$cwd != *.local* &&', '$cwd != *.local/bin* &&'),
-    ('a bare pull allowed', 'fleet_guard.py', '            and [x for x in after if not x.startswith("-")] == ["origin", "main"]', '            and True'),
     ('global git options trusted on a pull', 'fleet_guard.py', '        plain = all(x == "-C" or (k > 0 and pre[k - 1] == "-C") for k, x in enumerate(pre))', '        plain = True'),
     ('shared git state judged by folder', 'fleet_guard.py', '        if (any(in_repo(b, ctx) for b in bases) and not private) or named_file:', '        if (any(in_main_checkout(b, ctx) for b in bases) and not private) or named_file:'),
     ('global git config trusted', 'fleet_guard.py', '        named_file = sub == "config" and (', '        named_file = False and ('),
@@ -5262,7 +5299,7 @@ MUTANTS = [
     ('the entry skips watch', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|for|select)([^A-Za-z0-9_-]|$)'\n  dots"),
     # The misreads of #881 and its like.
     ("an inner case's esac ends the outer", 'shellpath.py', '                        cases.pop()', '                        cases.clear()'),
-    ('echo esac ends a case', 'shellpath.py', 'and cases and command_position(sg.words):', 'and cases:'),
+    ('echo esac ends a case', 'shellpath.py', 'and cases and (command_position(sg.words) or', 'and cases and (True or'),
     (';& read as a ; and a &', 'shellpath.py', '"&&", "||", ";;", "|&", ";&")', '"&&", "||", ";;", "|&")'),
     ('a case pattern hides that its body may not run', 'shellpath.py', '"case )" if s.sep == ")" and not s.after_group else', ''),
     ('(( )) read as arithmetic in sh', 'fleet_guard.py', 'lx = Lexer(cmd, arith=not ctx.posix)', 'lx = Lexer(cmd)'),
@@ -5293,7 +5330,9 @@ MUTANTS = [
     ('command X read as command', 'fleet_guard.py', 'return kind_of(seg, prog_i + 1, ctx, here, env)  # (command grep', 'return "exec"  # (command grep'),
     ('the launcher refused from the main checkout', 'fleet_guard.py', 'if p == "launch.sh":  #', 'if p == "nolaunch.sh":  #'),
     ('fleet heavy --help refused', 'fleet_guard.py', 'or rest[1:2] in (["-h"], ["--help"])', ''),
-    ('your call follow-up read as a choice', 'fleet_guard.py', '|your call(?!\\s+(?:follow-?ups?\\b|with\\s+(?-i:[A-Z])|at\\s+\\d{1,2}(?::\\d|\\s*[ap]\\.?m)))', '|your call'),
+    ('your call follow-up read as a choice', 'fleet_guard.py', '(?<!\\bfor )your call(?!\\s+follow-?ups?\\b)', '(?<!\\bfor )your call'),
+    ('prepare for your call read as a choice', 'fleet_guard.py', '(?<!\\bfor )your call(?!', 'your call(?!'),
+    ('any call for your call let through', 'fleet_guard.py', '|for your call(?!\\s+(?:with\\s+(?-i:[A-Z])|at\\s+\\d{1,2}(?::\\d|\\s*[ap]\\.?m)))', ''),
     ('your call with this one let through', 'fleet_guard.py', 'with\\s+(?-i:[A-Z])', 'with\\b'),
     ('your call at the end let through', 'fleet_guard.py', 'at\\s+\\d{1,2}(?::\\d|\\s*[ap]\\.?m)))', 'at\\b))'),
     ("braces in a copy's sources unread", 'fleet_guard.py', 'for src in (y for x in srcs for y in braces(x)):', 'for src in srcs:'),
@@ -5370,10 +5409,13 @@ MUTANTS = [
     ('bash -n read as running a script', 'fleet_guard.py', 'runner = not reads and any(', 'runner = any('),
     ('a value that starts with tmux read as a sentence', 'fleet_guard.py', 'and not ctx.script and not ctx.value and', 'and not ctx.script and'),
     ('a word after a field read as data', 'fleet_guard.py', '(\\\\[nt]|[ .:,/-]|\\|?', '(\\\\[nt]|[\\w .:,/-]|\\|?'),
-    ('a line of text read as a path', 'fleet_guard.py', '|(?<!\\\\)\\\\n(?!\\w)", x)]', '", x)]'),
+    ("a worktree the command makes read as another repository", 'fleet_guard.py', 'if any(r == t or r.startswith(t + "/") for t in ctx.trees):', 'if False:'),
+    ('an empty case left open', 'shellpath.py', ' or sg.words[-1:] == ["in"] and case_word_done(sg.words[:-1])', ''),
+    ("the hoped cd's first folder lost", 'shellpath.py', 'sc.chain_via, sc.cur = res.cap(sc.chain_via + cur), targets', 'sc.cur = targets'),
+    ('a cd after a step that may fail a sure step', 'shellpath.py', 'so_far and not s.redirs', 'not s.redirs'),
+    ('a line of text read as a path', 'fleet_guard.py', 'for x in re.split(r"(?<!\\\\)\\\\n", y) if x]', 'for x in [y] if x]'),
     ('a quote in a comment opens a string', 'fleet_guard.py', 'elif text.startswith(("#", "//"), j) and', 'elif False and'),
     ('three quotes joined away', 'fleet_guard.py', '(?<!["\'])(["\'])\\s*(?:', '(["\'])\\s*(?:'),
-    ('your call after a colon let through', 'fleet_guard.py', '((?<=[:,;]\\s)your call|your call(', '(your call('),
     ('a value set behind a failed step sure', 'shellpath.py', 'sc.straight and (sc.step_sure or not sc.after_line) and', 'sc.straight and'),
     ('a value set in the background sure', 'shellpath.py', '        if "&" in seps:\n            undo(sc.set_here)\n', '        if "&" in seps:\n'),
     ('a value read stays unsure for good', 'shellpath.py', '(name not in sc.unsure or sc.step_sure)', 'name not in sc.unsure'),

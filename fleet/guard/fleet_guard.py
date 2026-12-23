@@ -393,6 +393,7 @@ class Ctx:
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
         self.text = ""  # the whole command
+        self.trees = set()  # the folders its git worktree add makes in the klepsydra repository
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.options = True  # it holds a text that may become a sed option (option_text)
@@ -740,6 +741,24 @@ def each_value(w, loops, ctx):
     return out if len(out) <= shellpath.MAX_DIRS else [w]
 
 
+def tracks_main(ctx):
+    """["origin", "main"] when the main checkout stands on main and main follows origin's main,
+    so that a bare git pull is git pull origin main; else None. (A command that would change
+    either file is refused on its own.)"""
+    try:
+        texts = []
+        for f in ("HEAD", "config"):
+            with open(os.path.join(ctx.checkout, ".git", f), encoding="utf-8") as fh:
+                texts.append(fh.read())
+    except (OSError, UnicodeDecodeError):
+        return None
+    head, conf = texts
+    kept = re.findall(r'^\s*\[branch "main"\]\s*$(.*?)(?=^\s*\[|\Z)', conf, re.M | re.S)
+    keys = sorted(re.findall(r"^\s*(remote|merge)\s*=\s*(\S+)\s*$", "\n".join(kept), re.M))
+    on = head.strip() == "ref: refs/heads/main" and keys == [("merge", "refs/heads/main"), ("remote", "origin")]
+    return ["origin", "main"] if on and not re.search(r"^\s*\[include", conf, re.M | re.I) else None
+
+
 def git_bases(rest, prefix, bases, ctx, env, loops=None):
     """The folders a git command acts on: each -C, applied in order, replaces
     the folder it stands in; --git-dir, --work-tree, GIT_DIR and GIT_WORK_TREE
@@ -957,6 +976,12 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     # later in the command: judged from every folder the command may stand in.
     for sid, folders in walked.anywhere.items():
         where[sid] = shell[sid] = folders_of(where.get(sid, []) + folders, ctx)
+    for s in segs:  # (a worktree shares the repository's config and refs: any operand may name it)
+        rest = s.words[program_index(s.words) :]
+        if rest and base(rest[0]) == "git" and git_sub(rest[1:]) == "worktree" and "add" in rest:
+            homes = [b for b in where.get(id(s), start) if in_repo(b, ctx)]
+            ops = [expand_home(x, ctx, walked.env_at.get(id(s), env)) for x in rest[1:] if not x.startswith("-")]
+            ctx.trees |= {realpath(d) for b in homes for d in (resolve_dir(b, x) for x in ops) if d != UNKNOWN_DIR}
     ctx.oldpwd = list(dict.fromkeys((ctx.oldpwd if depth else []) + walked.oldpwd))
     for k, v in walked.maybe.items():
         ctx.maybe[k] = list(dict.fromkeys(ctx.maybe.get(k, []) + v))[:16]
@@ -1619,7 +1644,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         # (a command is short: an edit script's long texts are what it writes)
         for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
             analyze(cmd, ctx, depth + 1, bases, env, real=True)
-    lits = [re.sub(r"^[+<>|]+\s*", "", x) for x in strs if x and not re.search(r"\s|(?<!\\)\\n(?!\w)", x)]  # ("..\n": a line, no path)
+    lits = [re.sub(r"^[+<>|]+\s*", "", x) for y in strs if not re.search(r"\s", y) for x in re.split(r"(?<!\\)\\n", y) if x]  # (each line of "a\nb\n")
     # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
     # any string naming a protected path, or a folder holding one, is its target.
     spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
@@ -3493,6 +3518,8 @@ def in_repo(path, ctx):
     r = realpath(path)
     if r == ctx.checkout or r.startswith(ctx.checkout + "/"):
         return True
+    if any(r == t or r.startswith(t + "/") for t in ctx.trees):  # a worktree this command makes
+        return True
     return common_dir(r) == realpath(os.path.join(ctx.checkout, ".git"))
 
 
@@ -3623,7 +3650,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             and plain
             and not git_env_changed(ctx, strict=True, own=mine)
             and "--ff-only" in after
-            and [x for x in after if not x.startswith("-")] == ["origin", "main"]
+            and ([x for x in after if not x.startswith("-")] or tracks_main(ctx)) == ["origin", "main"]
             and all(x in PULL_OPTS for x in after if x.startswith("-"))
         )
         pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
@@ -4086,7 +4113,7 @@ ADDRESSED = [
         r"\b(should|shall)\s+(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)\b",
         r"\b(do|would)\s+you\s+(want|like|prefer)\b",
         r"\bwant\s+(me|us|the fleet)\s+to\b",
-        r"\b((?<=[:,;]\s)your call|your call(?!\s+(?:follow-?ups?\b|with\s+(?-i:[A-Z])|at\s+\d{1,2}(?::\d|\s*[ap]\.?m)))|up to you|your choice|let me know)\b",
+        r"\b((?<!\bfor )your call(?!\s+follow-?ups?\b)|for your call(?!\s+(?:with\s+(?-i:[A-Z])|at\s+\d{1,2}(?::\d|\s*[ap]\.?m)))|up to you|your choice|let me know)\b",
         r"\b(decide|choose|pick)\s+(whether|between|which|one)\b",
         r"\b(can|could|may|mind if)\s+(i|we|the fleet)\b",
         r"\b(needs?|awaiting|waiting (on|for)|with|pending)\s+(your|aj'?s)\s+(ok|okay|approval|go-?ahead|sign-?off|call|decision|say-?so|nod)\b",

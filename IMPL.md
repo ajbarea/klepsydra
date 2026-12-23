@@ -3,6 +3,7 @@
 ## Branch fix/guard-1009 (#1009): git in a loop, git merge-tree and a curl that prints
 - **Slice**: stacked on feat/guard-sed-surface. `git -C` in a `for` loop is judged once per value (`each_value`), when every value is plain text and nothing
   else in the command mentions the name (`LOOP_OFF`: eval, source, declare and kin); `git merge-tree` is a read; `curl_prints` is a short list of options.
+  A bare `git pull --ff-only` in the main checkout passes while it stands on main and main follows origin's (`tracks_main`).
 - **Left refused**: `cd "$d"` in a loop, and a curl address with a variable in it.
 - **Next**: the week's calls, an independent review until clean, the PR.
 
@@ -24,6 +25,7 @@
 - **Reviewed**: r1 (11 Blocking), r2 (10) and r3 (11) are fixed, each with a failing row first, then a mutant. Every one was a reading loosened too far. So each
   rule was measured on the week's 1,271 refused calls (one turned off at a time), and those that freed almost nothing are gone: text for `ssh tigris` (0 calls),
   prose typed into one's own tmux (2), Python with an `=` (7), `bash -n` beside programs that write or run (1). The pipeline end (50) and the hoped cd (41) stay.
+  r4: 3 Blocking (a worktree the command makes counts as klepsydra's, an empty `case`, a path that ends in a newline) and 3 Should-fix, all fixed.
 - **Next**: a fresh round until clean; `chk881b.sh` (replay, new mutants, sed, paths, differential); the PR from `guard-dx/pr881.md`.
 - **Open on purpose**: the four above; `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`,
   `for` or `case` counts as unsure; `false && cd /tmp || rm -rf fleet` (main lets it through too).
