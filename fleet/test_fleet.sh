@@ -2146,8 +2146,8 @@ check "a choice in the needs-you list warns with its line number, and fails noth
   "warn needs-you list: a choice the fleet can settle: line 4 (\"keep or delete\"): settle it, or word it as the step only AJ can take ($FLEET_NEEDS_YOU)"$'\nrc=0'
 printf '\xff\n' >"$FLEET_NEEDS_YOU"
 check "a needs-you list that does not read says so" "$(ny_line)" "warn needs-you list: $FLEET_NEEDS_YOU could not be checked"$'\nrc=0'
-printf -- '- 🔴 **CI is red**: the image was removed or not yet published <!-- ci:me/x:1 -->\n' >"$FLEET_NEEDS_YOU"
-check "a line the fleet's own alert wrote is no choice" "$(ny_line)" $'ok   needs-you list: no line reads as a choice the fleet can settle\nrc=0'
+printf -- '- 🔴 **It is down**: keep or delete them? <!-- %s -->\n' ci:me/x:1 keepalive keepalive:agy login-expired:.claude-x orchestrator-rotation >"$FLEET_NEEDS_YOU"
+check "the lines the fleet's own alerts write are no choices" "$(ny_line)" $'ok   needs-you list: no line reads as a choice the fleet can settle\nrc=0'
 printf -- '- **Labels**: close the ticket after the club replies to the letter it got in the spring, OK?\n' >"$FLEET_NEEDS_YOU"
 check "a long choice is cut in the warning" "$(ny_line | grep -c 'spring')" "0"
 check "a long choice still warns" "$(ny_line | grep -c '^warn needs-you list: .*line 1 (.*…")')" "1"

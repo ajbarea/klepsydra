@@ -1,9 +1,9 @@
 # IMPL: klepsydra main
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not
-- **Slice**: `needs_you_check` in `fleet/doctor.sh` reads every line with the guard's `choice_ask` and warns with the line's number and the words that make it a
+- **Slice**: `needs_you_check` in `fleet/doctor.sh` reads every line but the fleet's own alerts with the guard's `choice_ask` and warns with the line's number and the words that make it a
   choice. `fleet/guard/test_guard.py` tests fixed, invented lines (`AJ_STEPS`, `FLEET_CHOICES`), so no pre-push depends on a file other sessions edit.
-- **Checked**: the real `fleet doctor` prints `ok needs-you list`; four cases in `fleet/test_fleet.sh` (no list, clean, a choice, unreadable).
+- **Checked**: the real `fleet doctor` prints `ok needs-you list`; seven cases in `fleet/test_fleet.sh`.
 - **Next**: review, merge once CI is green, `fleet install`.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`; the doctor shard of `make test-fleet` (CI runs it).
 

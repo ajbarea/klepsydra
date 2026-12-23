@@ -265,7 +265,7 @@ import fleet_guard
 with open(sys.argv[2], encoding="utf-8") as f:
     asks = [(n, fleet_guard.choice_ask(line)) for n, line in enumerate(f, 1)
             if not re.search("<!-- (ci:|keepalive|login-expired:|orchestrator-rotation)", line)]
-asks = [(n, " ".join(why.replace("\x1b", "").split())) for n, why in asks if why]
+asks = [(n, " ".join("".join(c if c.isprintable() else " " for c in why).split())) for n, why in asks if why]
 asks = [f"line {n} (\"{why if len(why) <= 40 else why[:40] + chr(8230)}\")" for n, why in asks]
 print(len(asks), ", ".join(asks[:5]) + (", ..." if len(asks) > 5 else ""), sep="\t")
 ' "$here/guard" "$f" 2>/dev/null)
