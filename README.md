@@ -1792,8 +1792,8 @@ leaves out.
 
 ## Tests
 
-Eight `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-cap`,
-`test-guard`, `test-heavy-lock`, `test-slice`, `shellcheck`) start tmux servers, run
+Nine `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-cap`,
+`test-guard`, `test-heavy-lock`, `test-slice`, `shellcheck`, `pre-push`) start tmux servers, run
 for long or lint the whole tree, so each takes a slot of the fleet's heavy pool (`/tmp/fleet-heavy.lock` and its siblings) itself:
 run them bare. Any other heavy command runs as `fleet heavy <command>`.
 `make test-headless` and `make test-accounts` start no tmux server and take no lock.
