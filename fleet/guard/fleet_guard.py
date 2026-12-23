@@ -400,6 +400,8 @@ class Ctx:
         self.prose = False  # the text being read is a message to an agent (is_prose)
         self.make_left = 40000  # steps left for reading Makefiles, about half a second
         self.at = None  # the folders the part being checked stands in
+        self.runs_text = False  # a shell, eval or source stands in the command
+        self.value = False  # the text being read is a variable's or an option's value
         self.details = []  # per refusal: {"rule", "cwd", "path", "check", "ways"}
 
     def forget(self, n, kinds):
@@ -550,7 +552,7 @@ def quiet_code(words, k):
         k > 1 and words[k - 1] == "-c" and re.fullmatch(r"python[0-9.]*", base(words[k - 2])) is not None
         and set(re.findall(r"\w+", " ".join(x[0] or x[1] for x in re.findall(r"\bfrom\s+([\w.]+)\s+import|\bimport\s+([\w., ]+)", words[k]))))
         <= {"json", "re", "sys", "math", "csv", "collections", "datetime", "itertools", "statistics", "textwrap", "pathlib", "string", "as"}
-        and not re.search(r"__|\\\n|modules|system|popen|spawn|exec|subprocess|pty|fork|eval|getattr|vars|globals|__dict__|ctypes|importlib|run|call", words[k], re.I)
+        and not re.search(r"write|dump\(|touch|rename|['\"][wax]b?\+?['\"]|__|\\\n|modules|system|popen|spawn|exec|subprocess|pty|fork|eval|getattr|vars|globals|__dict__|ctypes|importlib|run|call", words[k], re.I)
     )
 
 
@@ -578,18 +580,28 @@ def on_path(name, path):
 def is_data(text, home):
     """Whether TEXT, a word read as a command only in case something runs it, is data: a
     path that is there, spaces and all, or a format of fields ({{.ID}} {{.Size}})."""
-    if re.fullmatch(r"\{\{[\w. ]+\}\}([\w .:,\\-]|\|?\{\{[\w. ]+\}\})*", text):
+    if re.fullmatch(r"\{\{[\w. ]+\}\}(\\[nt]|[ .:,/-]|\|?\{\{[\w. ]+\}\})*", text):
         return True
     p = re.sub(r"^(~|\$HOME|\$\{HOME\})(?=/)", lambda m: home, text)
     return " " in p and p.startswith("/") and "\n" not in p and len(p) < 4096 and os.path.exists(p)
+
+
+def keys_typed(args):
+    """What tmux send-keys types, given the ARGS of its tmux: its words joined with nothing between."""
+    out, args = [], args[next(i for i, w in enumerate(args) if tmux_resolve(w) == "send-keys") + 1 :]
+    while args and args[0].startswith("-"):
+        args = args[2 if re.fullmatch(r"-\w*[tNc]", args[0]) else 1 :]
+    return "".join(x for x in args if x not in ("Enter", "C-m"))
 
 
 def is_prose(text, ctx, bases):
     """Whether TEXT, typed to a program in a tmux of one's own, is a message to an agent: no part
     of it, were it typed to a shell, starts with a word that could be a program."""
     lx = Lexer(text)
-    segs = lx.run()
-    return lx.ok and not any(s.redirs for s in segs) and all(re.fullmatch(r"[A-Za-z][A-Za-z',.:-]*", s.words[0]) and not names_a_program(s.words, 0, ctx, bases) for s in segs if s.words)
+    segs = [s for s in lx.run() if s.words or s.redirs]
+    # (do not commit it, if you can: past the shell's own words, what would run)
+    parts = [list(itertools.dropwhile(lambda w: w in shellpath.KEYWORDS, s.words)) for s in segs]
+    return lx.ok and not any(s.redirs for s in segs) and all(re.fullmatch(r"[A-Za-z][A-Za-z',.:-]*", w[0]) and not names_a_program(w, 0, ctx, bases) for w in parts if w)
 
 
 def names_a_program(words, pi, ctx, bases):
@@ -612,8 +624,8 @@ def ssh_remote(words, pi, ctx):
     """Whether the ssh at PI of WORDS only runs its command on another machine: one of
     REMOTE_HOSTS, and no option, before the host or after it, that may run or write
     something here (ProxyCommand, LocalCommand, -E LOG, -F FILE)."""
-    if words[effective_index(words, pi)] not in ("ssh", "/usr/bin/ssh") or ctx.renames or re.search(r"\bssh\s*\(\s*\)|\bfunction\s+ssh\b", ctx.text):
-        return False  # (a function or an alias of that name)
+    if words[effective_index(words, pi)] not in ("ssh", "/usr/bin/ssh") or ctx.renames or re.search(r"\bssh\s*\(\s*\)|\bfunction\s+ssh\b|\beval\b|\.ssh\b|/etc/(ssh|hosts)\b", ctx.text):
+        return False  # (a function or an alias of that name, a host the command itself names)
     i = effective_index(words, pi) + 1
     while i < len(words) and words[i].startswith("-"):
         w = words[i]
@@ -975,10 +987,12 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             segs.append(sg)
         runner = True
     else:
-        runner = any(
-            base(s.words[program_index(s.words)]) in RUNNERS and not parse_only(s.words, program_index(s.words))
-            for s in segs if program_index(s.words) < len(s.words)
-        )
+        progs = [(s.words, program_index(s.words)) for s in segs if program_index(s.words) < len(s.words)]
+        # (bash -n a.sh && ./a.sh: a script written here, checked and then run; so only beside programs that run no file)
+        writes = any(s.bodies or any(t != "/dev/null" for _, t in s.redirs) or base(w) in ("tee", "cp", "mv", "ln") for s in segs for w in s.words[:1] or [""])
+        checks = not writes or all(parse_only(w, i) or base(w[i]) in NO_EXEC | {"git", "fleet", "shellcheck", "set", "export", "exit"} for w, i in progs)
+        runner = any(base(w[i]) in RUNNERS and not (checks and parse_only(w, i)) for w, i in progs)
+        ctx.runs_text = ctx.runs_text or runner
     texty = {}
 
     def text_ok(seg):
@@ -1050,11 +1064,13 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         away = pi < len(words) and base(words[ei]) == "ssh" and ssh_remote(words, pi, ctx)
         for k, w in enumerate(words):
             # (fleet guard misfire ID "D=..; git -C $D": a report's text, whatever it starts with)
-            if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet")) or (not free and "=" in w and not quiet_code(words, k) and not (away and k > pi)):
+            if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet")) or (not free and "=" in w and (ctx.runs_text or not quiet_code(words, k)) and not (away and k > pi)):
                 val = w.split("=", 1)[1]
                 val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
                 if val.strip() and not is_data(val, ctx.home):
+                    value, ctx.value = ctx.value, True
                     analyze(val, ctx, depth + 1, here, env_s, real=False)
+                    ctx.value = value
                     ctx.at = here
         ctx.posix = posix
         if not free:
@@ -1098,7 +1114,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 for text in texts:
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     ctx.posix = posix or ((real_text or not free) and ep not in ("bash", "zsh", "eval"))  # (watch, at and tmux run sh)
-                    prose, ctx.prose = ctx.prose, not real_text and pi < len(words) and base(words[ei]) == "tmux" and {tmux_resolve(w) for w in words[ei + 1 :]} - {None} == {"send-keys"} and is_prose(text, ctx, here)
+                    prose, ctx.prose = ctx.prose, not real_text and pi < len(words) and {tmux_resolve(w) for w in words[ei + 1 :]} - {None} == {"send-keys"} and is_prose(text, ctx, here) and is_prose(keys_typed(words[ei + 1 :]), ctx, here)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
                     ctx.prose = prose
                     ctx.at = here
@@ -1553,6 +1569,8 @@ def spawn_args(text):
             elif quote:
                 if text.startswith(quote, j):
                     j, quote = j + len(quote) - 1, ""
+            elif text.startswith(("#", "//"), j) and text[j - 1].isspace() and "\n" in text[j:]:
+                j = text.index("\n", j)  # a comment: its quotes and parentheses are text
             elif c in "\"'`":
                 quote = c * 3 if c != "`" and text.startswith(c * 3, j) else c
                 j += len(quote) - 1
@@ -1580,7 +1598,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     if any(not q for q, _ in moves):
         bases.append(UNKNOWN_DIR)  # a chdir to a folder built at run time
     bases = list(dict.fromkeys(bases))
-    text = re.sub(r"""(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
+    text = re.sub(r"""(?<!["'])(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
     ctx.env_names |= code_env_names(text)
     # The needs-you writer's own functions are no route for an agent's code, and
     # code that names needs-you writes its strings there as lines.
@@ -1663,7 +1681,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         # (a command is short: an edit script's long texts are what it writes)
         for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
             analyze(cmd, ctx, depth + 1, bases, env, real=True)
-    lits = [re.sub(r"^[+<>|]+\s*", "", x) for x in strs if x and not re.search(r"\s", x)]
+    lits = [re.sub(r"^[+<>|]+\s*", "", x) for x in strs if x and not re.search(r"\s|(?<!\\)\\n(?!\w)", x)]  # ("..\n": a line, no path)
     # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
     # any string naming a protected path, or a folder holding one, is its target.
     spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
@@ -2321,7 +2339,7 @@ def check_tmux(seg, pi, ctx, real=True):
                 return
         for j, piece in enumerate(cmd_words):
             name = tmux_resolve(piece)
-            if name is None and not real and not ctx.script and re.fullmatch(r"[\w./:,-]+", piece):
+            if name is None and not real and not ctx.script and not ctx.value and re.fullmatch(r"[\w./:,-]+", piece):
                 continue  # (a sentence that starts with tmux: tmux has no such command)
             killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))
             if own_fleet and piece in seq and name not in TMUX_READ and not (name or "").startswith("kill") and not killing:
@@ -4031,7 +4049,7 @@ ADDRESSED = [
         r"\b(should|shall)\s+(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)\b",
         r"\b(do|would)\s+you\s+(want|like|prefer)\b",
         r"\bwant\s+(me|us|the fleet)\s+to\b",
-        r"\b(your call(?!\s+(?:follow-?ups?\b|with\s+(?-i:[A-Z])|at\s+\d))|up to you|your choice|let me know)\b",
+        r"\b((?<=[:,;]\s)your call|your call(?!\s+(?:follow-?ups?\b|with\s+(?-i:[A-Z])|at\s+\d{1,2}(?::\d|\s*[ap]\.?m)))|up to you|your choice|let me know)\b",
         r"\b(decide|choose|pick)\s+(whether|between|which|one)\b",
         r"\b(can|could|may|mind if)\s+(i|we|the fleet)\b",
         r"\b(needs?|awaiting|waiting (on|for)|with|pending)\s+(your|aj'?s)\s+(ok|okay|approval|go-?ahead|sign-?off|call|decision|say-?so|nod)\b",

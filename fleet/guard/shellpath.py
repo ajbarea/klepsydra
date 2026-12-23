@@ -712,11 +712,11 @@ def program_index(words):
 
 
 def read_names(words, pi):
-    """The variables read, mapfile, readarray, getopts or printf -v at PI of WORDS fills."""
+    """The variables read, mapfile, readarray, getopts or printf -v at PI of WORDS fills, or unset empties."""
     p = base(words[pi]) if pi < len(words) else ""
     if p == "printf":
         return [m[1] for m in [re.fullmatch(r"-v(\w+)", words[pi + 1])] if m] or words[pi + 2 : pi + 3] * (words[pi + 1] == "-v") if len(words) > pi + 1 else []
-    return [w for w in words[pi + 1 :] if re.fullmatch(r"[A-Za-z_]\w*", w)] if p in ("read", "mapfile", "readarray", "getopts") else []
+    return [w for w in words[pi + 1 :] if re.fullmatch(r"[A-Za-z_]\w*", w)] if p in ("read", "mapfile", "readarray", "getopts", "unset") else []
 
 
 def loop_vars(words):
@@ -866,7 +866,7 @@ class _Scope:
     variables, OLDPWD and directory stack) and hands nothing back: its cd and
     its variables end at its close."""
 
-    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "bent", "chain_from", "chain_via", "chained", "chain", "body", "head", "hoped")
+    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "bent", "chain_from", "chain_via", "chained", "chain", "body", "head", "hoped", "after_line", "step_sure", "set_here")
 
     def __init__(self, cur, env, unsure, filled, seen, moved=False):
         self.cur, self.env, self.unsure = list(cur), dict(env), set(unsure)
@@ -880,6 +880,9 @@ class _Scope:
         self.chain_from, self.chained = self.cur, False  # the folders before this && chain; a cd in it
         self.chain_via = []  # the folders a cd in the chain left: where the chain stops if a later cd fails
         self.chain = next(_IDS)  # this && chain: a folder made in it is sure only in it
+        self.after_line = False  # an earlier line held a pipeline or a ||
+        self.step_sure = True  # each step of this && chain so far surely succeeds: a cd that moved, a NAME=value
+        self.set_here = {}  # NAME -> what it held before this && chain set it
         self.hoped = False  # a cd to a folder that does not exist yet: the rest of the chain runs only if it did
         self.body = []  # the loop and brace bodies open here: "loop", "fn", "brace"
         self.head = ""  # the last command's first word: for/select before a { body
@@ -959,11 +962,21 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
         """The operators SEPS before a command in SC: one that ends the line
         ends the && chain (after a cd in it, either folder); one that forks or
         branches bends it."""
+        def undo(names):  # a value the chain may not have set, or set in the background only
+            for name in names:
+                old = sc.set_here[name]
+                res.maybe.setdefault(name, []).extend(x for x in (sc.env.pop(name, None), old) if x is not None)
+                sc.unsure.add(name)
+
+        if "&" in seps:
+            undo(sc.set_here)
+            sc.set_here = {}
         if any(x in ("", ";", "\n", "(") for x in seps):
             if sc.chained:
                 sc.cur = res.cap(sc.chain_from + sc.chain_via + sc.cur)
             sc.chain_from, sc.chain_via, sc.chained, sc.chain = sc.cur, [], False, next(_IDS)
-            sc.hoped, sc.straight = False, not sc.bent
+            sc.hoped, sc.after_line, sc.straight = False, sc.after_line or not sc.straight, not sc.bent
+            sc.step_sure, sc.set_here = True, {}
         if "&" in seps or sc.hoped and any(x in ("||", "|", "|&") for x in seps):  # its cd ran in the background, or may have failed
             sc.cur, sc.hoped = res.cap(sc.chain_from + sc.chain_via + sc.cur), False
         if any(x in ("||", "|", "|&", "&", "case )") for x in seps):
@@ -1016,7 +1029,10 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             if not m:
                 continue
             name = m.group(1)
-            if sc.straight and name not in sc.unsure and SUBST not in x and "+=" not in x[: m.end(1) + 2]:
+            # (behind a step that may fail, on a line after a pipeline, it is as unsure as the pipeline's own)
+            if sc.straight and (sc.step_sure or not sc.after_line) and (name not in sc.unsure or sc.step_sure) and SUBST not in x and "+=" not in x[: m.end(1) + 2]:
+                sc.set_here.setdefault(name, sc.env.get(name))
+                sc.unsure.discard(name)
                 if s.sep == "&&":  # an earlier step may fail and leave the old value: it is possible too
                     res.maybe.setdefault(name, []).append(sc.env.get(name, home if name == "HOME" else ""))
                 sc.env[name] = expand_home(m.group(2), home, sc.env)
@@ -1036,11 +1052,13 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                     res.maybe.setdefault(name, []).append(sc.env[name])
                 sc.env.pop(name, None)
                 sc.unsure.add(name)
-        for name in read_names(w, pi):  # (read X, printf -v X: a value the walk does not know)
+        # (read X, printf -v X, unset X, for X in ..: a value the walk does not know)
+        for name in [*read_names(w, pi), *(n for n, _ in loop_vars(w) if n in sc.env)]:
             if name in sc.env:
                 res.maybe.setdefault(name, []).append(sc.env.pop(name))
             sc.unsure.add(name)
         res.env_at[id(s)] = dict(sc.env)
+        so_far, sc.step_sure = sc.step_sure, sc.step_sure and pi >= len(w) and bool(assigns) and not any(SUBST in x for x in assigns)
         if pi >= len(w):
             continue
         p = base(w[pi])
@@ -1134,7 +1152,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             elif sure and "$" not in "".join(targets) and all(os.path.isdir(t) or made.get(t) == mine and s.sep == "&&" or t == TEMP_DIR for t in targets):
                 if s.sep == "&&":
                     sc.chain_via = res.cap(sc.chain_via + cur)
-                sc.cur = targets
+                sc.cur, sc.step_sure = targets, so_far and not s.redirs
                 sc.chained = sc.chained or s.sep == "&&"
                 # OLDPWD is surely this shell's own only after a cd that surely
                 # ran: one that starts its line (after &&, an earlier step may fail).
