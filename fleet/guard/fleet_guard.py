@@ -700,7 +700,8 @@ def remove_ways(after, ctx, bases, env):
     repository may hold a worktree of the same name."""
     d = next((x for x in after[1:] if not x.startswith("-")), "")
     at = [tilde(x, ctx) for x in candidates(d, ctx, bases, env, False)] if d else []
-    name = d if re.fullmatch(r"\w[\w.-]*", d) else ""  # (git finds a worktree by its last folder too)
+    sure = all(in_repo(b, ctx) and b != UNKNOWN_DIR for b in bases)
+    name = d if sure and re.fullmatch(r"\w[\w.-]*", d) else ""  # (git finds a worktree by its last folder too)
     d = at[0] if len(set(at)) == 1 and not name and re.fullmatch(r"[~/][\w./-]+", at[0]) else "DIR"
     return [
         way("remove-worktree", "Remove it without --force, which git allows once nothing in it is left to lose", f"git -C {MAIN} worktree remove {name or d}"),
@@ -2175,7 +2176,7 @@ def check_tmux(seg, pi, ctx, real=True):
         args = words[j + 1 :]
         fleet_server = base(words[j]) != "tmux"
         lib_t = own_fleet = words[j] == "t"
-        other = any(w.startswith("TMUX_TMPDIR=") for w in ctx.all_words)  # it names a server that is not the fleet's
+        other = any(re.match(r"TMUX(_TMPDIR=|=|$)", w) for w in ctx.all_words)  # set or unset, it names a server that is not the fleet's
         socket_named = control = conf = False
         k = 0
         while k < len(args) and args[k].startswith("-") and args[k] not in ("-", "--"):
@@ -3557,7 +3558,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
                     "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
-                    *([] if all(in_repo(b, ctx) for b in bases) else [FULL_REPO]),
+                    *([] if all(in_repo(b, ctx) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
@@ -3566,7 +3567,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
-                *([] if sub == "worktree" or all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),
+                *([] if all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),
                 *(remove_ways(after, ctx, bases, env) if sub == "worktree" else [CHECK_OUT, CHANGE] if sub == "fetch" and any("pull/" in x for x in after) else [UPDATE_MAIN, CHANGE] if updates_main(sub, after, ctx) else [CHANGE]),
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
