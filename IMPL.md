@@ -1,47 +1,18 @@
 # IMPL: klepsydra main
 
-## Branch feat/guard-sed-surface (#859, #902): a sed word bash builds is refused only when it may be an option
-- **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is a file name when each value in it comes from a place that cannot give an
-  option (`Origin`, `word_origin`, `collect_sets`): text written in the command, a name it never sets, a program that prints names. `sed -i` also needs files the
-  path check sees (`settled`). Line numbers pass where every setting of the name is digits (`is_number`, `prints_digits`, `counts`). `sed --sandbox` (GNU sed 4.3)
-  is the way named for any other built script. nsenter's options are read as util-linux reads them.
-- **Decided**: `sed -i` is not refused as a whole (493 uses in a week); it is judged by the files it edits.
-- **Reviewed**: r1 (6 Blocking, 4 Should-fix). All came from looking for an option's text anywhere in the command, so that rule (`option_text`) is gone; the origin
-  of each value decides instead. All fixed, each with rows and mutants.
-  r2 (4 Blocking, 4 Should-fix): the option rule held; the gaps were in what an edit in place may name. A name set to more than one text (`ctx.texts`) now has each
-  text checked, and a value bash would split or match as a pattern is refused (`settled`). `names_file` reads each name once.
-- **Checked**: the week's calls: 1,096 refused before this step, 118 of them still for sed (107 built scripts, told of `--sandbox`; 8 file names read by `cat` or a script).
-  r3 (0 Blocking, 1 Should-fix): a name set only behind `&&` may hold nothing, so `settled` reads `ctx.maybe` too. Three nits fixed; one stays open: an option passed to
-  an exported function from a child shell.
-- **Week's calls**: 1,113 refused before this step, 657 after; none newly refused.
-  A pass on the r3 fix was clean. The whole suite then let 5 broken copies through; each has a row now. Writing them showed one more hole, new in this branch:
-  `X=-i; sed --sandbox "$X" s/a/b/ FILE` edits FILE. Fixed: before two more words, the script word under `--sandbox` is judged as an option too, and a script written
-  out that is none is refused (`bash -c "sed --sandbox '$X' .."`).
-  The pass on that fix found 1 Should-fix: `"$X"e` was read as `$Xe`, a name nothing sets, so an option got through. The word reader now writes `${X}e`
-  (`NAME_THEN_QUOTE`, `Lexer.name_end`); 4,472 real calls hold such a word and no verdict changed. A pass on that: a heredoc's delimiter stays its text (fixed). Left: `source o; sed --sandbox "$X" S FILE`.
-- **CI on c3a4655d** (PR #1018): 13 of 1,427 mutants survived. Eleven lacked a row, since their one row had used `nsenter` misread, or a word that now passes. Two were
-  clauses (`$[` in `SED_VAR`; a sum joined to a name, now `${f}0` from the lexer), removed.
-  The pass on that (7fe14775) found 4 Blocking: `sed -i 1d '$[0]/'"$f"` (a quoted `$` hid the path; now any plain `$` beside a name in a file sed edits is refused, `holds_dollar`);
-  `IFS=0; sed p $((0))-i F` (a sum is split too); `"$fé"` (bash's names are ASCII); a `$` with its name on the next line (unreadable, `SPLIT_DOLLAR`). Each has rows and mutants.
-  The pass on those (714d31bd) found 4 Blocking and 4 Should-fix, all fixed: a name over two lines (`SPLIT_DOLLAR`, heredoc bodies too); IFS set by a sum or for a list, not only
-  beside the sed word (`ctx.ifs`; `IFS=, read` alone is let be); a `$` that is text is marked by the lexer (`Seg.plain_words`) in place of counting (`holds_dollar`, gone), so it is
-  seen in a value, a loop's list, a glob and after `--`; `$$` is one expansion. `'routes.$id.tsx'` passes: only a name the command sets, a `..`, or a variable or glob beside it is refused.
-  The pass on that (7d59d719) found 4 Blocking: `IFS=,` on the line before a `read` was taken for that read's own (`READ_IFS` now wants one command, read before quotes go);
-  a file list of unknown text counted as one file (`several`); `\\$$g` read as `$$` then `g` (a `$` of text beside a variable is not a known name); `((I$n=0))` (`BUILT_SUM`).
-  `../web/'$id.tsx'`, `\\$postId/*.tsx` and a `grep IFS` beside sed pass.
-  The pass on that (7a2c1df6) found 1 Blocking: `BUILT_SUM` took seconds on a long JSON line, past the hook's 15 s. It caught only commands dressed up to pass the guard, which the docs
-  leave out of scope, so it is gone; `$((1))-i` at a word's head is refused under any IFS instead. A sum is split at its digits alone (`SUM_DASH`). The lexer notes an expansion behind a `$` of text (`Seg.late_words`), so
-  `"$W/src/\$id.tsx"` passes. `/$HOME/.gitconfig` is read as `~/.gitconfig` (`normpath`; main missed it).
-  The pass on that (94baea78) found 1 Blocking, older than it: `one_text` read each name again on every path (18 names, each twice the one before: 4.6 s). It reads each once now;
-  `long_commands` times it. The delta itself held. Its CI-style mutants showed one clause that decided nothing (gone) and three missing rows.
-  The pass on that (017d13b0) found 1 Blocking, older too: `settled` judged every file of a loop again at each ask (200 files in two loops: 6.9 s). Now each word once (`value_hits`),
-  1,500 at most, and only for an edit in place before a `--`.
-  The pass on that (b7b7b7ad) was clean: 4,678 random commands judged the same as before the speed fix. Left as a note: `value_hits`'s key lacks `ctx.oldpwd` (`~-`); no harm found.
-- **Replay** (94baea78): no verdict changed on 24,941 calls. It showed a slow path main has too: #1023.
-- **CI on 699bc776**: 7 of 1,472 mutants survived, each for want of a row; rows added, the guard unchanged. Two of the clauses looked dead and were taken out for one pass:
-  the reader showed both decide something (`IFS=, read a; sed -i 1d ../../.gitconfig$IFS`; `for f in '1e*$'`), so they are back, with those commands as rows.
-- **Next**: the gate in the pool (`FLEET_CI_GATE_JOBS=2 fleet heavy make pre-push`), push, CI green, squash-merge; then fix/guard-1009.
-- **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
+## Branch feat/calm-streams-1016 (#1016): Today is the streams
+- **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served
+  wall and the phone), `menu.js` (menu keys, shared with a card's menu), the bar's Details and More in `wall.js`. The wall's one density (`wall_density`) sizes the
+  streams too, and reaches the phone in its snapshot (`phone.rs` `set_density`). On the phone: 44 px rows, the page's own scroll, a tap opens a sheet
+  (`fillDetail`). The water is capped at 30 frames a second (#700). `day.js`: a card newer than the day log speaks in the stream as in the pool.
+- **Left to #927**: the phone's pinned header, gauges and agent cards.
+- **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet phone`; `fleet heavy uv run -q --no-project --with playwright python -I
+  scripts/test_wall_browser.py` with the case names `calm_*`, `water_clock*`, `settings_over_today`, `palette_streams`, `palette_light`; `scripts/test_phone_browser.py`.
+- **Reviewed** (a fresh Opus each round): r1 to r3 fixed (r3: a card's new time with its state unchanged cut the stream); r4 found no fault in the
+  product's rules, one test that could not fail and four nits, all fixed; r5 is clean, its test nits fixed. Left: at 360 px **Fold runs** covers a few
+  letters of "API jobs not read".
+- **Fails on main too** (#935, and `never_scrolls_comfortable`, `grows`, `idle_loop` in `scripts/test_wall_browser.py`): not this branch's.
+- **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
 
 ## Branch fix/gate-flakes-1019 (#1019): a busy PC never fails a good branch (PR 1 of 2)
 - **Done**: no pipe into `grep -q` where pipefail can be on (launcher, lib.sh with `pane_listed`, cap.sh, close.sh, test_launch.sh); the wrap-up and

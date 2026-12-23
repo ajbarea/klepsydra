@@ -42,6 +42,16 @@
     </div>
     <span id="theme-note" role="status"></span>
     <div class="bar-right">
+      <!-- Today's own controls (clock.js seats them over the streams on the phone wall) and the menu that holds the tools there. -->
+      <div class="day-ctl" id="day-ctl" role="group" aria-label="Today" hidden>
+        <nav class="ranges" aria-label="Time range">
+          <button type="button" data-phone data-range="day" aria-pressed="true">Day</button>
+          <button type="button" data-phone data-range="rush" title="The longest queue for the heavy test lock">Rush</button>
+          <button type="button" data-phone data-range="recent">2 h</button>
+        </nav>
+        <button type="button" class="legend-toggle" id="wc-legend-toggle" data-phone aria-controls="wc-totals wc-still wc-legend" aria-expanded="false">Details</button>
+      </div>
+      <button type="button" id="more-open" class="more-open" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">More</button>
       <div class="tools">
         <button type="button" id="split" aria-pressed="false" title="The wall on the left half of this screen, the fleet terminal on the right" hidden>Split<span class="visually-hidden"> with terminal</span></button>
         <button type="button" id="ledger-open" aria-controls="ledger" aria-expanded="false">Ledger</button>
@@ -66,21 +76,10 @@
   <section id="water-clock" class="water-clock" aria-label="The fleet's day" tabindex="-1" hidden>
     <header class="top">
       <div class="needs pool" id="wc-needs"></div>
-      <div class="mid">
-        <h2 class="span-label" id="wc-span-label">The fleet's last 24 hours</h2>
-        <div class="losses" id="wc-losses"></div>
-        <div class="shipped" id="wc-shipped" aria-label="Shipped"></div>
-      </div>
-      <div class="side-ctl">
-        <nav class="ranges" aria-label="Time range">
-          <button type="button" data-phone data-range="day" aria-pressed="true">Whole day</button>
-          <button type="button" data-phone data-range="rush">Lock rush</button>
-          <button type="button" data-phone data-range="recent">Last 2 hours</button>
-        </nav>
-        <button type="button" class="legend-toggle" id="wc-legend-toggle" data-phone aria-controls="wc-legend" aria-expanded="true">Legend</button>
-        <p class="replay" id="wc-replay" role="status" hidden></p>
-      </div>
+      <p class="replay" id="wc-replay" role="status" hidden></p>
     </header>
+    <!-- One line on a first visit: the shapes are explained in Details, which starts shut. -->
+    <p class="newcomer" id="wc-newcomer" hidden>Each stream is one agent's day, flowing right into now. <button type="button" data-phone data-show="details">What the shapes mean</button> <button type="button" data-phone data-show="" aria-label="Dismiss this line">Got it</button></p>
     <div id="wc-stage" role="region" aria-label="Agents over the last 24 hours, one river each">
       <canvas id="wc-un" aria-hidden="true"></canvas>
       <canvas id="wc-gl" aria-hidden="true"></canvas>
@@ -94,7 +93,16 @@
       <p class="zoomhint" id="wc-zoomhint" role="status" hidden><kbd>Ctrl</kbd> + scroll to zoom</p>
     </div>
 
+    <p class="no-rivers" id="wc-no-rivers" hidden>No session ran in the last 24 hours. Each one gets a stream here as it starts.</p>
     <section class="detail" id="wc-detail" hidden aria-live="polite"></section>
+    <!-- Details: the day's totals, Gone still and the legend. -->
+    <section class="totals" id="wc-totals" aria-label="The day's totals">
+      <div class="mid">
+        <h2 class="span-label" id="wc-span-label">The fleet's last 24 hours</h2>
+        <div class="losses" id="wc-losses"></div>
+        <div class="shipped" id="wc-shipped" aria-label="Shipped"></div>
+      </div>
+    </section>
     <section class="still-list" id="wc-still" aria-label="Gone still" hidden></section>
 
     <div class="legend" id="wc-legend">
@@ -111,7 +119,8 @@
       <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><path d="M4 16V2" stroke="var(--mark)" stroke-width="1.4"/><path d="M4 2l9 3-9 3z" fill="var(--lg-gold, #c9a24a)"/></svg>PR opened</div>
       <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><path d="M8 3l5 6-5 6-5-6z" fill="var(--lg-gold, #c9a24a)" stroke="var(--lg-rim, #0e0c0a)"/></svg>PR merged</div>
       <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 4l10 10M13 4 3 14" stroke="var(--red)" stroke-width="2.4" stroke-linecap="round"/></svg>CI red</div>
-      <p class="how">Each agent is a river, flowing left to right into now. Drag or <kbd>A</kbd> <kbd>D</kbd> to pan, <kbd>Ctrl</kbd> + wheel, pinch or <kbd>W</kbd> <kbd>S</kbd> to zoom, click a river or its source to pin it, click the hours to replay that moment, <kbd>Esc</kbd> to unpin, <kbd>0</kbd> for the whole day.</p>
+      <p class="how is-touch">Each agent is a river, flowing left to right into now. Drag sideways to move through the day, pinch to zoom, tap a river for its details, and tap Day for the whole day.</p>
+      <p class="how is-keys">Each agent is a river, flowing left to right into now. Drag or <kbd>A</kbd> <kbd>D</kbd> to pan, <kbd>Ctrl</kbd> + wheel, pinch or <kbd>W</kbd> <kbd>S</kbd> to zoom, click a river or its source to pin it, click the hours to replay that moment, <kbd>Esc</kbd> to unpin, <kbd>0</kbd> for the whole day.</p>
     </div>
   </section>
   <section id="empty" class="empty" aria-labelledby="empty-title" hidden>
@@ -198,6 +207,20 @@
     <button type="button" role="menuitem" tabindex="-1" data-act="interrupt">Interrupt</button>
     <hr role="separator" />
     <button type="button" role="menuitem" tabindex="-1" data-act="end">End session…</button>
+  </div>
+
+  <!-- Today's More menu: the bar's own tools, pressed from here, and the card density, which sizes the streams too. -->
+  <div id="more-menu" class="session-menu more-menu" role="menu" aria-label="More" hidden>
+    <button type="button" role="menuitemcheckbox" tabindex="-1" data-for="split" aria-checked="false">Split with terminal</button>
+    <button type="button" role="menuitem" tabindex="-1" data-for="ledger-open">Ledger</button>
+    <button type="button" role="menuitem" tabindex="-1" data-for="wrapup-open">Wrap up…</button>
+    <hr role="separator" />
+    <div role="group" aria-labelledby="more-density">
+      <span class="more-head" id="more-density">Density</span>
+      <button type="button" role="menuitemradio" tabindex="-1" data-density="auto" aria-checked="true">Auto</button>
+      <button type="button" role="menuitemradio" tabindex="-1" data-density="comfortable" aria-checked="false">Comfortable</button>
+      <button type="button" role="menuitemradio" tabindex="-1" data-density="compact" aria-checked="false">Compact</button>
+    </div>
   </div>
 
   <dialog id="end-dialog" class="end-dialog" role="alertdialog" aria-labelledby="end-title" aria-describedby="end-text">

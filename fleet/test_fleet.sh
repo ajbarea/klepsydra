@@ -1816,7 +1816,7 @@ check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(gr
 check "the tail and the launcher name the same subagent limit" "$(sed -n 's/^Usage cap: up to \([0-9]*\) subagents.*/\1/p' "$here/brief-tail.md")" "$(grep -o 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=[0-9]*' "$here/launch.sh" | cut -d= -f2)"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
-check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-guard., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
+check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-guard., .make test-heavy-lock., .make test-slice., .make shellcheck. and .make pre-push. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
 check "#423: the tail's hand form is fleet heavy, its timeout inside the pool (no --foreground), and full suites go to CI" \
   "$(grep -c 'as .fleet heavy <command>..*.FLEET_HEAVY_TIMEOUT=1800 fleet heavy <command>.' "$here/brief-tail.md") $(grep -c -- '--foreground' "$here/brief-tail.md") $(grep -c 'Full suites run in CI on the pushed branch; locally, run only the targeted tests' "$here/brief-tail.md")" "1 0 1"
 # Every target whose recipe runs $(HEAVY): it takes the lock
@@ -1836,6 +1836,13 @@ for ht in $heavy_targets; do
     "$(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD= SHELLCHECK=sc | grep -cxF "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh ${heavy_runs[$ht]:-?}") $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=0 | grep -c 'fleet/heavy.sh') | $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=1 SHELLCHECK=sc) | $(grep -c "make $ht" "$here/brief-tail.md") $(grep -c "make $ht" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c -- "$in_ci" "$here/../.github/workflows/ci.yml")" \
     "1 1 | ${heavy_runs[$ht]:-?} | 1 1 1"
 done
+# Four gates at once put 24 processes in line for 6 cores (12-23): the fast tier takes one slot.
+gate_run() { make -s -n -C "$here/.." pre-push "$@" | sed 's/^ *//'; }
+check "make pre-push takes one heavy slot unless its caller holds one, and FULL=1 leaves the slots to its checks" \
+  "$(gate_run FLEET_HEAVY_HELD= FULL=) | $(gate_run FLEET_HEAVY_HELD=1 FULL=) | $(gate_run FLEET_HEAVY_HELD= FULL=0) | $(gate_run FLEET_HEAVY_HELD= FULL=1)" \
+  "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh python3 -I fleet/ci_gate.py run | python3 -I fleet/ci_gate.py run | FLEET_HEAVY_HELD=1 bash fleet/heavy.sh python3 -I fleet/ci_gate.py run | python3 -I fleet/ci_gate.py run --full"
+check "the tail, skill context, README and AGENTS.md say make pre-push takes its own slot, and the tail to run it in the background" \
+  "$(grep -c 'run .make pre-push. (bare).*in one heavy slot it takes itself, plus any wait in line, so run it in the background' "$here/brief-tail.md") $(grep -c 'make pre-push. take a slot of the fleet' "$here/../.claude/skill-context.md") $(grep -c '.shellcheck., .pre-push.) start tmux servers' "$here/../README.md") $(grep -c 'make pre-push. (the gate before a push): each takes a slot' "$here/../AGENTS.md")" "1 1 1 1"
 # make shellcheck runs its runner bare: the runner takes a slot per run itself, sized
 # by the mode it picks (#841), and the tail, skill context and CI still name it.
 check "#841: make shellcheck runs its runner bare, which takes its own slots, and the tail, skill context and CI name it" \

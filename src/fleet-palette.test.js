@@ -53,7 +53,7 @@ test("so does every light twin, and Paper, with the status colours a light page 
 test("on every light look Streams' words hold 4.5:1 and its marks 3:1, on the page and on a label's plate", () => {
   const dark = blockOf(read("src/fleet/clock.css"), "#water-clock");
   const light = blockOf(read("src/fleet/clock.css"), ':root[data-scheme="light"] #water-clock');
-  assert.match(read("src/fleet/clock.css"), /\.is-asking :is\(\.what, \.more-ask\) \{ color: light-dark\(var\(--text-dim\), var\(--text-faint\)\); \}/);
+  assert.match(read("src/fleet/clock.css"), /\.pool :is\(\.what, \.more-ask\) \{[^}]*color: light-dark\(var\(--text-dim\), var\(--text-faint\)\);/);
   for (const id of ["paper", ...LIGHT_EVERY]) {
     const page = { ...LIGHT_CSS, ...tokensOf(id) };
     const of = (name) => {

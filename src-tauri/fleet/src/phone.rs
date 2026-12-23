@@ -455,8 +455,8 @@ struct Shared {
 }
 
 /// The parts of the phone's snapshot: the fleet's phone view, the usage
-/// readings' once a usage source has been read, the character theme and the
-/// palette once the app has named one, the CI watch's view once `ci.json` was read,
+/// readings' once a usage source has been read, the character theme, the
+/// palette and the density once the app has named one, the CI watch's view once `ci.json` was read,
 /// the fleet's health once `fleet-health.json` was read, and how much is new once
 /// `whatsnew.json` was.
 #[derive(Default)]
@@ -465,6 +465,7 @@ struct Parts {
     usage: Option<Value>,
     theme: Option<&'static str>,
     palette: Option<Value>,
+    density: Option<String>,
     ci: Option<Value>,
     health: Option<Value>,
     whatsnew: Option<Value>,
@@ -495,6 +496,9 @@ impl Feed {
             // Null too, once named: a phone in a chosen palette must hear it was reset.
             if let Some(palette) = &parts.palette {
                 map.insert("palette".into(), palette.clone());
+            }
+            if let Some(density) = &parts.density {
+                map.insert("density".into(), Value::from(density.as_str()));
             }
             // Null too, once read: a phone that saw a view must hear it is gone.
             if let Some(ci) = &parts.ci {
@@ -846,6 +850,12 @@ impl Server {
     /// Have every phone wear the palette `id` names; null when none is chosen.
     pub fn set_palette(&self, id: Value) {
         self.feed.update(|p| p.palette = Some(id));
+    }
+
+    /// Have every phone's Today wear the wall's density `choice`: auto,
+    /// comfortable or compact. The phone has no Settings of its own.
+    pub fn set_density(&self, choice: &str) {
+        self.feed.update(|p| p.density = Some(choice.to_owned()));
     }
 
     /// Show every phone the CI watch's view (`ci::view`); null clears it.
@@ -2168,6 +2178,26 @@ mod tests {
         assert!(
             back.get("palette").is_some_and(Value::is_null),
             "a phone in Ocean hears that none is chosen now"
+        );
+    }
+
+    #[test]
+    fn the_density_rides_on_the_snapshot_and_a_new_choice_reaches_open_streams() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        p.server.publish(&snapshot(1));
+        let (_, _, body) = get(addr, "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.get("density").is_none(), "none named yet");
+        p.server.set_density("compact");
+        let (code, mut r) = open_events(addr);
+        assert_eq!(code, 200);
+        assert_eq!(data(&next_item(&mut r))["density"], "compact");
+        p.server.set_density("comfortable");
+        assert_eq!(
+            data(&next_item(&mut r))["density"],
+            "comfortable",
+            "a new choice is the next event, without a new fleet snapshot"
         );
     }
 

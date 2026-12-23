@@ -327,7 +327,7 @@ def view_switch(run, browser, port, needs):
         shut = s["needsExpanded"] == "false" if layout == "E" else s["needsPressed"] == "false"
         run.check(s["view"] == "agents" and shut and s["agents"] == "true", f"{tag}: a second click on Needs you shuts it", s)
         # The tooltip names the segment on hover and on keyboard focus; Escape hides it (WCAG 1.4.13).
-        away = lambda: page.mouse.move(900, 1000)  # noqa: E731
+        away = lambda: page.mouse.move(2, 2)  # noqa: E731, off the pills and off Today's streams, whose card takes the first Escape
         page.hover("#day-pill")
         page.wait_for_timeout(100)
         early = page.evaluate(SWITCH)["dayTip"]

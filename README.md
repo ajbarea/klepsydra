@@ -533,7 +533,7 @@ itself alone; the tray's puts keryx back to **Orchestrator only**.
 [Watch it for 16 seconds](assets/settings.mp4).
 
 <p align="center">
-  <img src="assets/settings.png" alt="The Settings page at 1920 px: rows for card density, the Needs you layout, the character set and the meter, and beside them a small desktop showing the DiceBear characters" width="800">
+  <img src="assets/settings.png" alt="The Settings page at 1920 px: rows for density, the Needs you layout, the character set and the meter, and beside them a small desktop showing the DiceBear characters" width="800">
 </p>
 
 Press `/` to search by name, description, choice or an everyday word (`audio` finds
@@ -866,9 +866,10 @@ it closes if any card stops being ready. Confirming starts each card's own
 and its note says so. The dialog counts ready sessions outside
 klepsydra's tmux, which you end yourself.
 
-### Card density
+### Density
 
-**Card density** in Settings is **Auto** (the default), **Comfortable** and **Compact**. Comfortable is the wall at the top of this page:
+**Density** in Settings is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
+[Today's streams](#today-the-water-clock). For the cards, Comfortable is the wall at the top of this page:
 the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
 content), four cards while no orchestrator runs, and eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
@@ -1521,7 +1522,8 @@ sessions and points to the app for the to-do file.
 When a session blocks or finishes while you are in Needs you, a toast names
 it, and **Enter** shows its card. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
-while you are typing or a dialog is open.
+while you are typing, a dialog is open, or Today's streams are showing now,
+where the amber pool rises with **Answer** instead.
 
 **Which files.** Pick other files under **Files** in Settings, or let a session own one: an orchestrator that
 keeps the queue runs
@@ -1557,7 +1559,7 @@ the queue file itself is refused, naming the two commands that fix it.
 ### Today: the water clock
 
 <p align="center">
-  <img src="assets/today.png" alt="Today at 1920 px: the fleet's last 24 hours as rivers flowing left to right into now, one per agent, with the orchestrator on top, the headless runs at the bottom and the heavy test lock as a sluice across the top. Amber pools mark where an agent asked you, flags mark PRs opened, and a column at the right says where each agent stands now. Above them, the waiting session's pool with a Show button and the day's totals; below, Gone still and the legend" width="900">
+  <img src="assets/today.png" alt="Today at 1920 px: the fleet's last 24 hours as rivers flowing left to right into now, one per agent, each with the agent's face at the left and its name above the water. The heavy test lock is a slim canal across the top, the orchestrator's river is under it and the headless runs are at the bottom. An amber pool over the rivers says who is asking you and for how long; small tags at the right edge mark an ask, an error or a long queue" width="900">
 </p>
 
 **Today** (the waves in the view switch, or **T**) shows the fleet's last 24 hours as a
@@ -1566,26 +1568,42 @@ heavy test lock as a sluice across the top. A river runs wider and faster
 with more turns, slows during a long tool call, lies still while idle, pools
 amber while it asks you something and dams while it queues for the lock (an
 ask stays one pool, whatever its background runs queue for meanwhile). The lock's
-row says how many of its slots are in use and how many runs wait, or "No run
+card (hover or focus its row) says how many of its slots are in use and how many runs wait, or "No run
 logged": it cannot see a plain `flock`, so it never says free. While an
 older `fleet/heavy.sh`, which logs a run only once it ends, wrote in the last 24
 hours (a worktree not yet rebased), it says "1 or more in use" or "Unknown".
 Commits, PRs opened and merged, and red CI runs sit on the rivers; headless
 and delegated runs share one river at the bottom, which unfolds into lanes.
 
-The pool at the top left is still water while nobody waits on you. When
-someone does, it turns amber with that agent's portrait, how long it has
-waited and an **Answer** button that opens its terminal (in the app; the
-phone shows its river). Beside it: time lost to the lock, to long tool calls
-and to waiting on you, and what shipped. **Gone still** lists the agents on
-the wall quiet for an hour or more.
+The streams take the window. Each one shows a face, a name above its water and, only when
+there is something to say, a small tag at the now edge: an ask, an API error, a queue over
+30 minutes, or a gap in the lock's record. Hover a stream or reach it with **Tab** for its card: the
+task, the state and for how long (**Esc** shuts it). A finished stream is thin, and the lock's canal rises only
+while runs queue; its card also draws the day's queue behind the streams.
+
+When someone asks, an amber pool appears over the streams with that agent's
+portrait, how long it has waited and an **Answer** button that opens its terminal
+(in the app; the phone shows its river). It goes when nobody waits.
+
+**Details** opens the rest under the streams, and stays as you left it: time lost to the lock, to long
+tool calls and to waiting on you, what shipped, **Gone still** (the agents on the wall
+quiet for an hour or more), the button that unfolds the headless runs, and what each shape means. **More** holds Split,
+Ledger, Wrap up… and the [density](#density). *Compact* is faces and names. *Comfortable* has taller
+streams, with the task beside each live name and its state and time at the now edge. *Auto* is comfortable while every
+stream fits that way, and compact once they would scroll; past that the streams scroll under the hours and the lock.
+The bar leaves out a count of none, the idle count and a chip that is all well while Today shows.
+
+On the [phone wall](#fleet-on-your-phone) the streams are the same, under the range and **Details**, in one page
+that scrolls. Every agent's row is at least 44 px tall, for a finger. On its side the phone shows an ask beside the range. Tap a stream for its sheet: the task, the state, how the
+day was spent and, tapped on the past, a button that replays that moment. The streams wear the
+[density](#density) saved in the app.
 
 **Ctrl** + wheel, a touchpad pinch or **W** / **S** zoom (a plain wheel
 scrolls the page), drag or **A** / **D** pan, a click pins a river,
 **0** shows the whole day. At whole-day zoom, spans shorter than a few minutes
 fold into 5-minute strata (an ask always shows). A click on the hours, or
 `?at=HH:MM` in a browser, replays the day as it stood then. With reduced
-motion the water is drawn still.
+motion the water is drawn still. Otherwise it flows at up to 30 frames a second.
 
 The day comes from the hook's day log (`history/` in the app data dir, see
 the hook's section under Install). Before a session's first logged change,
@@ -1792,8 +1810,8 @@ leaves out.
 
 ## Tests
 
-Eight `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-cap`,
-`test-guard`, `test-heavy-lock`, `test-slice`, `shellcheck`) start tmux servers, run
+Nine `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-cap`,
+`test-guard`, `test-heavy-lock`, `test-slice`, `shellcheck`, `pre-push`) start tmux servers, run
 for long or lint the whole tree, so each takes a slot of the fleet's heavy pool (`/tmp/fleet-heavy.lock` and its siblings) itself:
 run them bare. Any other heavy command runs as `fleet heavy <command>`.
 `make test-headless` and `make test-accounts` start no tmux server and take no lock.
