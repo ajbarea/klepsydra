@@ -29,7 +29,8 @@ def secret:
 def space: "[\\s\\x1c-\\x1f]"; # as Python counts one
 def gap: "\(space)*(?:\\\\+[nrt]\(space)*){0,8}";
 def ends: "(?=[ \\t]*(?:[,)\\]}>\\r\\n]|\\\\+[nr]|\\z)|[ \\t]+[\\w.-]+=[^\\s=,)\\]}>])";
-def named: "(?:(?<![\\w.-])([\\w.-]+)(\\\\*[\"'])?|([\"'])([\\w .-]+)\\\\*\\3)\(gap)([:=])\(gap)|[(\\[]\(gap)[bBuU]?(\\\\*[\"'])([\\w .-]+)\\6\(gap)(,)\(gap)";
+def wordy: "\\w\\p{N}"; # Python counts every number (\u00b2) as part of a word
+def named: "(?:(?<![\(wordy).-])([\(wordy).-]+)(\\\\*[\"'])?|([\"'])([\(wordy) .-]+)\\\\*\\3)\(gap)([:=])\(gap)|[(\\[]\(gap)[bBuU]?(\\\\*[\"'])([\(wordy) .-]+)\\6\(gap)(,)\(gap)";
 def unset: "None|null|[Tt]rue|[Ff]alse|(\\\\*[\"'])\\1";
 def shown($kind): test("^(?:\(unset)\(if $kind == "many" then "|-?[0-9]+(?:\\.[0-9]+)?" else "" end))\(ends)");
 def quoted: "^(?:[bBuUrR]{0,2}(?:(?:'(?:[^'\\\\]|\\\\[^\\\\]|\\\\{2,}(?![\\\\\"']))*(?:'|\\\\?\\z)|\"(?:[^\"\\\\]|\\\\[^\\\\]|\\\\{2,}(?![\\\\\"']))*(?:\"|\\\\?\\z))\(ends)|\\\\*[\"'][\\s\\S]*))";
@@ -40,9 +41,9 @@ def bare($mark):
   else "^[^,)\\]}(\\[{\\n]*\(rest)" end;
 def upto($re): (match($re) | .length) // 0;
 
-# $t from $at on, with what follows a secret-looking name masked. In a JSON text
+# $t from $at on, with what follows a secret-looking name masked. In a JSON text ($valid)
 # a name without quotes is part of a string: before a colon it may be prose, and
-# its value ends with that string.
+# its value ends with that string. $valid is null when jq cannot tell: then it goes to the end.
 def scrubbed($t; $at; $valid):
   $t[$at:] as $r
   | (first($r | match(named)) // null) as $m
@@ -60,7 +61,8 @@ def scrubbed($t; $at; $valid):
            ($v | if test(quoted) then upto(quoted) else upto(bare($mark // ",")) end) as $len
            | if $inside then
                ($v | upto("^(?:[^\"\\\\]|\\\\[\\s\\S])*")) as $string
-               | if $valid | not then $len
+               | if $valid == null then $v | length
+                 elif $valid | not then $len
                  elif $v[:$string] | shown($kind) then 0 else $string end
              else $len end
          end) as $len
@@ -73,10 +75,18 @@ def json_like:
   test("^\ufeff?[ \\t\\r\\n]*[{\\[]")
   and test("^\ufeff?[ \\t\\r\\n]*[{\\[]\(gap)(?:[bBuU]?\\\\*[\"']|[{\\[(\\]}]|-?[0-9]|(?:null|true|false|None|True|False)\\b)");
 
+# Whether the text is JSON as other parsers read it: they take half a surrogate pair (a cut
+# emoji) and refuse a byte order mark. Null when it nests deeper than jq goes.
+def valid:
+  if startswith("\ufeff") then false else
+    if test("\\\\u[dD][89a-fA-F]") then gsub("\\\\(?:\\\\|u[dD][89a-fA-F][0-9a-fA-F]{2})"; "x") else . end
+    | try (fromjson | true) catch (if test("depth") then null else false end)
+  end;
+
 # A text field: searched for secrets only when it starts as JSON does.
 def clean:
   if json_like then
-    length as $n | .[:4096] | (try (fromjson | true) catch false) as $valid
+    length as $n | .[:4096] | valid as $valid
     | scrubbed(.; 0; $valid) + (if $n > 4096 then "[cut, 4096 of \($n) characters]" else "" end)
   else cut(4096) end;
 
@@ -101,10 +111,16 @@ def hex($n): type == "string" and test("^(?!0+$)[0-9a-f]{\($n)}$");
 def core: IN("ts", "level", "target", "event", "message", "service", "version", "run_id", "trace_id", "span_id");
 def free($line): if core or (. as $n | $line | has($n)) then "field.\(.)" | free($line) else . end;
 
-# A JSON scalar in $v, or $v itself.
+# $v read as a JSON number, truth value or null; anything else, and a number JSON cannot hold, stays text.
 def scalar($v):
-  [try ($v | fromjson) catch $v] as $read
-  | if ($read | length) == 1 and ($read[0] | type | IN("object", "array") | not) and $read[0] == $read[0] then $read[0] else $v end;
+  if $v | test("^(?:null|true|false|-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\\z") | not then $v else
+    ($v | fromjson) as $n
+    # Whole numbers are compared as digits: a double cannot tell the last ones apart.
+    | (if $v | startswith("-") then "9223372036854775808" else "18446744073709551615" end) as $most
+    | if ($n | type) != "number" then $n
+      elif $v | test("[.eE]") then (if ($n | fabs) >= 1.7976931348623157e308 then $v else $n end)
+      elif $v | ltrimstr("-") | [length, .] > [($most | length), $most] then $v else $n end
+  end;
 
 # The event's own fields from NAME then VALUE, in turn, each value as it may be shown. The first of a name counts.
 def own($args):

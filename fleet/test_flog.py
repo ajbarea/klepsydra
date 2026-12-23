@@ -180,6 +180,7 @@ class Flog(unittest.TestCase):
             "tokens:=512",
             "ok:=true",
             "n=512",
+            "n=2",
             "x:=",
             "y:=soon",
             'z:={"a":1}',
@@ -226,6 +227,31 @@ class Flog(unittest.TestCase):
         )
         self.assertEqual(re.findall(r"[^\x20-\x7e]", self.said), ["\n"])
 
+    def test_a_secret_in_a_text_the_samples_do_not_cover(self) -> None:
+        """Bodies jq reads as other parsers do not, or as no JSON at all."""
+        deep = "[" * 300 + '"token=hun)ter2 x"' + "]" * 300
+        for body, want in (
+            (
+                r'{"said": "login password=hun)ter2 failed", "icon": "\ud83d"}',
+                r'{"said": "login password=[masked]", "icon": "\ud83d"}',
+            ),
+            (deep, "[" * 300 + '"token=[masked]'),
+            ('\ufeff{"a": "token=hun)ter2 x"}', '\ufeff{"a": "token=[masked])ter2 x"}'),
+            (r'["GET /\ncookie: hunter2; b"]', r'["GET /\ncookie: [masked]"]'),
+            (r'["GET /\\ncookie: hunter2; b"]', r'["GET /\\ncookie: [masked]"]'),
+            (
+                '{"a": "the token: is a word", "b": 1}',
+                '{"a": "the token: is a word", "b": 1}',
+            ),
+            ("{'password=hunter2, user=bob'}", "{'password=[masked], user=bob'}"),
+            ("['x password=hun ter2, more', 1]", "['x password=[masked]]"),
+            ('{"password²": "hunter2", "x": 1}', '{"password²": [masked], "x": 1}'),
+        ):
+            with self.subTest(body[:60]):
+                [got] = self.flog("INFO", "m", f"body={body}")
+                self.assertEqual(got["body"], want)
+                self.assertNotIn("hun", got["body"] + self.said)
+
     def test_a_long_line_keeps_the_schemas_keys_and_says_so(self) -> None:
         [got] = self.flog(
             "ERROR",
@@ -254,12 +280,44 @@ class Flog(unittest.TestCase):
         self.assertLessEqual(before, got["ts"])
         self.assertLessEqual(got["ts"], after)
 
+    def test_a_line_holds_no_other_line_end(self) -> None:
+        said = "a\u0085b\u2028c\u2029d\ne\rf"
+        [got] = self.flog("INFO", said, f"said={said}", "event=")
+        self.assertIsNone(got["event"], "an empty event is none")
+        self.assertEqual((got["message"], got["said"]), (said, said))
+        self.assertEqual(len((self.tmp / "log/fleet.log").read_text().splitlines()), 1)
+
+    def test_a_number_json_cannot_hold_stays_text(self) -> None:
+        own = {
+            "a": "1e999",
+            "b": "18446744073709551616",
+            "c": "-9223372036854775809",
+            "d": "Infinity",
+            "e": "007",
+        }
+        [got] = self.flog(
+            "INFO",
+            "m",
+            "ok:=-1.5e3",
+            "null:=null",
+            "lo:=-9223372036854775808",
+            "hi:=18446744073709551615",
+            *(f"{k}:={v}" for k, v in own.items()),
+        )
+        self.assertEqual(
+            {k: got[k] for k in (*own, "ok", "null", "lo", "hi")},
+            own | {"ok": -1500, "null": None, "lo": -(2**63), "hi": 2**64 - 1},
+        )
+
     def test_a_line_that_cannot_be_written_is_said(self) -> None:
         self.assertEqual(
-            self.flog("ERROR", "the disk is full", set_="FLEET_LIB_DIR=/no/such"), []
+            self.flog(
+                "ERROR", "the disk is full\n\x1b[31m", set_="FLEET_LIB_DIR=/no/such"
+            ),
+            [],
         )
         self.assertIn(
-            'ERROR a line is missing from the fleet log: jq could not write "the disk is full"',
+            r"ERROR a line is missing from the fleet log: jq could not write $'the disk is full\n\E[31m'",
             self.said,
         )
 
@@ -267,7 +325,7 @@ class Flog(unittest.TestCase):
         many = 'for w in 1 2 3; do (for i in 1 2 3 4 5; do flog INFO "$w.$i"; done) & done; wait'
         kept = self.flog("INFO", "last", set_=many, FLEET_LOG_MAX="1500")
         old = sorted((self.tmp / "log").glob("fleet_*.log"))
-        self.assertLessEqual(len(old), 4)
+        self.assertIn(len(old), (2, 3, 4))
         self.assertTrue(
             all(f.stat().st_size > 1500 for f in old), "renamed only when full"
         )
@@ -275,7 +333,8 @@ class Flog(unittest.TestCase):
         want = {f"{w}.{i}" for w in (1, 2, 3) for i in (1, 2, 3, 4, 5)} | {"last"}
         self.assertEqual(sorted(x["message"] for x in lines), sorted(want))
         self.assertEqual(lines[-1]["message"], "last")
-        self.assertTrue((self.tmp / "log/fleet.log").exists())
+        self.assertEqual(self.flog("INFO", "fills it", FLEET_LOG_MAX="1"), [])
+        self.assertTrue((self.tmp / "log/fleet.log").exists(), "an empty log, not none")
 
     def checkout(self) -> Path:
         """A small checkout with this lib.sh, its flog.jq and one commit."""
@@ -304,6 +363,32 @@ class Flog(unittest.TestCase):
             text=True,
             check=True,
         ).stdout.strip()
+
+    def test_a_script_that_stops_at_an_error_still_logs(self) -> None:
+        repo = self.checkout()
+        self.git(repo, "pack-refs", "--all")
+        for git in ("packed", "none"):
+            with self.subTest(git):
+                [got] = self.flog(
+                    "INFO",
+                    "m",
+                    set_="set -euo pipefail; IFS=,",
+                    lib=repo / "fleet/lib.sh",
+                )
+                self.assertEqual(got["message"], "m")
+            if (repo / ".git").exists():
+                (repo / ".git").rename(self.tmp / "gone")
+
+    def test_a_log_that_cannot_be_opened_is_not_the_callers_file(self) -> None:
+        (self.tmp / "held").mkdir()
+        self.flog(
+            "INFO",
+            "m",
+            set_='exec 8>"$FLEET_STATE/mine"',
+            FLEET_LOG=str(self.tmp / "held"),
+        )
+        self.assertEqual((self.tmp / "mine").read_text(), "")
+        self.assertIn("held", self.said)
 
     def test_the_version_names_the_commit_however_git_keeps_it(self) -> None:
         self.assertTrue(self.flog("INFO", "m")[0]["version"].startswith(CRATE))
