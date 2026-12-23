@@ -486,9 +486,7 @@ for dir in $FLEET_ACCOUNTS; do
     if drift=$(bash "$here/accounts-sync.sh" --check "$dir" 2>/dev/null); then
       report ok "settings $dir" "in step with $FLEET_DEFAULT_CONFIG"
     else
-      # With no difference listed, the sync itself failed: running it says why.
-      if [[ -n $drift ]]; then drift="$(grep -c . <<<"$drift") differences"; else drift="they could not be compared, and the sync says why"; fi
-      report FAIL "settings $dir" "$drift: fleet accounts sync"
+      report FAIL "settings $dir" "$(grep -c . <<<"$drift") differences: fleet accounts sync"
     fi
   fi
   # Where the login's organization sends settings, the managed guard entry is skipped (#988).

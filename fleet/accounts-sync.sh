@@ -99,6 +99,12 @@ copy() { # SRC-FILE NAME
   cp -- "$1" "$DST/$2.tmp.$$" && mv -f -- "$DST/$2.tmp.$$" "$DST/$2"
 }
 
+# The settings cannot be written: --check lists that as a difference, a sync says why.
+unusable() { # WHY
+  if (( check )); then differs "$DST/settings.json cannot be compared: $1"; else err "$1; $DST/settings.json is left as it is"; fi
+  drift=1
+}
+
 # settings.json: ~/.claude's, except the second folder's own model, which
 # Claude Code rewrites per account when it starts (opus to opus[1m]), and the
 # fleet guard's hook, held only while the managed entry is skipped there and the
@@ -108,11 +114,11 @@ settings() {
   [[ -r $src ]] || return 0
   own=$(jq -c '{model} | with_entries(select(.value != null))' "$dst" 2>/dev/null) || own='{}'
   if guard_installed && managed_file_skipped "$DST"; then
-    guard=$(guard_hook_entry) || { err "no guard entry in $here/guard/50-fleet-guard.json; $dst is not written"; drift=1; return 0; }
+    guard=$(guard_hook_entry) || { unusable "no guard entry in $here/guard/50-fleet-guard.json"; return 0; }
   fi
   # A guard hook the source holds is taken out by itself, never its neighbours in the same group.
   want=$(jq -S --argjson own "${own:-{\}}" --argjson guard "$guard" '
-    # Its script as an argument, or as the last word of a command line: not a hook that only names it.
+    # Its script as an argument, or as the last word of a single command: one among other commands is kept.
     def is_guard: type == "object" and (any(.args[]?; . == "/usr/local/lib/fleet-guard/fleet-guard.sh")
       or (.command | type == "string" and test("^([^;&|]* )?/usr/local/lib/fleet-guard/fleet-guard[.]sh *$")));
     . + $own
@@ -121,8 +127,7 @@ settings() {
           then .hooks |= map(select(is_guard | not)) | select(.hooks != []) else . end)
       else . end
     | if $guard == null then . else .hooks.PreToolUse += [$guard] end' "$src" 2>/dev/null) && [[ -n $want ]] || {
-    err "$src is not settings the guard's hook can be added to, or does not parse; $dst is left as it is"
-    drift=1
+    unusable "$src does not parse, or the guard's hook cannot be added to it"
     return 0
   }
   [[ $want == "$(jq -S . "$dst" 2>/dev/null)" ]] && return 0
