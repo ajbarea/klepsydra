@@ -2201,6 +2201,9 @@ SANCTIONED = [
     (f"make -C {CO} install-fleet", ""),
     ("gh pr merge 1 --squash", ""),
     ("fleet log 30", ""),
+    ("fleet guard misfire 0a1b2c3d4e5f 'claude is a word here; > fleet/cap.sh is text, and tmux kill-server too'", "ajsoftworks/klepsydra"),
+    ("fleet guard misfire --suggestion \"needs-you.md: merge #12 or close it?\"", ""),
+    ("fleet guard stats --days 7", "ajsoftworks/klepsydra"),
 ]
 
 FILES = [  # (tool, input, expected kind or None)
@@ -2928,6 +2931,7 @@ def refusal_log(run, home):
     run(bash_payload("ls -la", "ajsoftworks/klepsydra", home))
     if log.exists() and len(log.read_text().splitlines()) != n:
         fails.append("an allowed call wrote a refusal log line")
+    fails += refusal_records(run, home)
     # A log folder that cannot be written: the same refusal, nothing else printed.
     lp = log.parent
     shutil.rmtree(lp, ignore_errors=True)
@@ -2938,6 +2942,92 @@ def refusal_log(run, home):
             fails.append(f"an unwritable log changed the verdict: {out.stdout[:160]!r} {out.stderr[:160]!r}")
     finally:
         lp.unlink()
+    return fails
+
+
+def refusal_records(run, home):
+    """Each refusal's whole call, for a replay (#941): log/guard-refusals.jsonl
+    holds the full input with its secrets redacted, the cwd, the check that
+    refused and the reason, under the id the refusal shows and fleet.log's line
+    carries. Only its owner reads it, and it turns over at a size."""
+    fails = []
+    folder = home / ".local/state/fleet-orchestrator/log"
+    rec = folder / "guard-refusals.jsonl"
+
+    def last(cmd, tool="Bash", **more):
+        """The records one refused call adds, and the reason it was given."""
+        n = len(rec.read_text().splitlines()) if rec.exists() else 0
+        ti = {"command": cmd, "description": "d"} if tool == "Bash" else cmd
+        payload = {"tool_name": tool, "tool_input": ti, "cwd": str(home / "ajsoftworks/klepsydra"),
+                   "session_id": "sid-1", "tool_use_id": "toolu_1", "agent_id": "ag-1", **more}  # fmt: skip
+        out = run(json.dumps(payload)).stdout
+        rows = [json.loads(x) for x in rec.read_text().splitlines()[n:]] if rec.exists() else []
+        return rows, json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
+
+    # A long command is held whole, and reads the same when judged again.
+    cmd = "echo " + "word " * 1500 + "; echo x > fleet/cap.sh"
+    rows, why = last(cmd)
+    if len(rows) != 1:
+        return [f"refusal record: a refusal added {len(rows)} records"]
+    r = rows[0]
+    want = {"rule": "protected", "check": "check_protected", "tool": "Bash", "session_id": "sid-1", "agent_id": "ag-1",
+            "tool_use_id": "toolu_1", "cwd": str(home / "ajsoftworks/klepsydra"), "assumed": [str(home / "ajsoftworks/klepsydra")],
+            "path": str(home / "ajsoftworks/klepsydra/fleet/cap.sh"), "redacted": False, "cut": False}  # fmt: skip
+    bad = {k: r.get(k) for k, v in want.items() if r.get(k) != v}
+    if bad or r["input"] != {"command": cmd, "description": "d"} or r["reason"] not in why:
+        fails.append(f"refusal record: {bad or 'the call or its reason is not whole'}")
+    if f"fleet guard misfire {r['id']} " not in why:
+        fails.append(f"a refusal does not name its misfire command: {why[-200:]!r}")
+    if json.loads((folder / "fleet.log").read_text().splitlines()[-1])["run_id"] != r["id"]:
+        fails.append("the fleet log's line and the record have different ids")
+    if rec.stat().st_mode & 0o077:
+        fails.append(f"others can read the refusal records: {rec.stat().st_mode & 0o777:o}")
+    # Secrets: a whole key block, a quoted value's every word, a URL's password; a file's text too.
+    key = "-----BEGIN RSA " + "PRIVATE KEY-----\nTUlJb2dJ\n-----END RSA " + "PRIVATE KEY-----"
+    pw = "correct horse battery"
+    for shown, ti, tool in (
+        ("key block", f"echo '{key}' > fleet/cap.sh", "Bash"),
+        ("key block with no end", f"echo '{key[:50]}' > fleet/cap.sh", "Bash"),
+        ("quoted value", f"DB_PASSWORD='{pw}' x; echo x > fleet/cap.sh", "Bash"),
+        ("quoted flag value", f'x --password "{pw}"; echo x > fleet/cap.sh', "Bash"),
+        ("URL password", "git clone https://me:TUlJb2dJ@h/x; echo x > fleet/cap.sh", "Bash"),
+        ("Edit text", {"file_path": str(home / "ajsoftworks/klepsydra/fleet/cap.sh"), "old_string": "a", "new_string": key}, "Edit"),
+        ("MultiEdit text", {"file_path": str(home / "ajsoftworks/klepsydra/fleet/cap.sh"), "edits": [{"old_string": "a", "new_string": key}]}, "MultiEdit"),
+    ):  # fmt: skip
+        got = last(ti, tool)[0]
+        text = json.dumps(got)
+        if len(got) != 1 or not got[0]["redacted"] or "TUlJb2dJ" in text or "horse" in text or "battery" in text or "cap.sh" not in text:
+            fails.append(f"refusal record: {shown} not redacted: {text[:400]}")
+    # A call past the size held is cut, and says so.
+    big = last("echo x > fleet/cap.sh; echo " + "y" * 400_000)[0]
+    if len(big) != 1 or not big[0]["cut"] or not big[0]["input"]["command"].startswith("echo x > fleet/cap.sh") or len(json.dumps(big)) > 260_000:
+        fails.append("refusal record: a 400 KB call is not cut and marked")
+    # At its size the file turns over: the full one kept under its time, the oldest dropped.
+    for k in range(5):
+        old = folder / f"guard-refusals_2026010{k}T000000.jsonl"
+        old.write_text("{}\n")
+        os.utime(old, (1_000_000 + k, 1_000_000 + k))
+    with rec.open("a") as f:
+        f.write(json.dumps({"id": "full", "pad": "z" * 4_100_000}) + "\n")
+    first = last("echo x > fleet/cap.sh")[0]
+    kept = sorted(p.name for p in folder.glob("guard-refusals_*.jsonl"))
+    if rec.exists() and rec.stat().st_size > 1_000_000 or len(kept) != 3 or "guard-refusals_20260104T000000.jsonl" not in kept:
+        fails.append(f"refusal records do not turn over: {rec.exists() and rec.stat().st_size} bytes, {kept}")
+    if not any('"full"' in p.read_text()[:40000] or '"id": "full"' in p.read_text() for p in folder.glob("guard-refusals_*.jsonl")):
+        fails.append("the full refusal record file was lost")
+    rows = last("echo x > fleet/cap.sh")[0]
+    if len(rows) != 1:
+        fails.append(f"no record after the turnover: {first!r:.80} {rows!r:.80}")
+    # What the entry refuses by itself, without the check, is on record too.
+    n = len(rec.read_text().splitlines()) if rec.exists() else 0
+    why = json.loads(run('{"no": "tool", "session_id": "sid-2"}').stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    rows = [json.loads(x) for x in rec.read_text().splitlines()[n:]]
+    if len(rows) != 1 or (rows[0]["rule"], rows[0]["check"], rows[0]["session_id"]) != ("malformed", "entry", "sid-2"):
+        fails.append(f"the entry's own refusal is not on record: {rows}")
+    elif rows[0]["reason"] not in why or f"fleet guard misfire {rows[0]['id']} " not in why or not rows[0]["ts"].endswith("Z"):
+        fails.append(f"the entry's refusal and its record differ: {why!r} {rows[0]}")
+    elif json.loads((folder / "fleet.log").read_text().splitlines()[-1])["run_id"] != rows[0]["id"]:
+        fails.append("the entry's refusal is not in the fleet log")
     return fails
 
 
