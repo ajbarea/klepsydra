@@ -5,10 +5,11 @@
   that must be refused. `--write` builds `hooks/klepsydra-agent-card.md`; `hooks/klepsydra-agent-card.sh` prints it at SessionStart and SubagentStart; `fleet install` copies both and
   registers the hook (it replaces the hand-made stopgap's entry, `agent-card.sh`).
 - **Rows**: the kinds that are still 2% or more of the week's 646 refusals once #1018 and #1009 are in.
-- **Done**: card, hook, registration, `test_agent_card.py` (in `test_all.sh checks`), one row in `test_fleet.sh` (not run yet).
-- **Next**: `fleet guard stats` gains refusals per helper, share of helpers refused, repeats of a kind within one agent. The log names no helper (the installed guard is older than #941, and a
-  main session's `agent_id` is empty), so count from the transcripts: `projects/*/SESSION/subagents/*.jsonl`. Then ci-gate paths for `hooks/klepsydra-agent-card.*`, docs/fleet-guard.md, README's
-  hook list, review, gate, PR. Then #1010.
+- **Done**: card, hook, registration, `test_agent_card.py` (in `test_all.sh checks` and the quick gate), one row in `test_fleet.sh` (not run yet), docs. `fleet guard stats` counts refusals by any
+  guard per helper, the share refused and repeats, from the helpers' own transcripts (the log names none). Real data, two days to 12-23: 222 of 373 helpers refused, 1.43 each, 83 repeats.
+- **Next**: when #1018 and #1009 are merged, merge main; the fleet suite's install rows through the pool; an independent review; gate; PR. After the install, remove the hand-made
+  `agent-card.sh` and `.md` from the state folder. Then #1010.
+- **Found on the way**: a quoted heredoc for `cat`, then `python3 FILE; bash -n OTHER` in one call, is still refused as malformed (misfire bbd2f7ae3fb3).
 - **Verify**: `python3 -I fleet/guard/test_agent_card.py`, `python3 -I fleet/test_guard_log.py`.
 
 ## Branch fix/guard-1009 (#1009): git merge-tree, a curl that prints, a bare pull of main
