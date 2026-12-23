@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/fleet-log-lines-654 (techne#654 step 2, the shell half): the fleet log's lines follow the shared schema
+- `flog` in `fleet/lib.sh` starts one jq with `fleet/flog.jq`: the line, then the same as plain text for stderr. Time, version and folder check are bash's own
+  (`fleet_version` reads `.git` with no git). `flog.jq`'s patterns are techne's `applog.py`, one for one.
+- The schema and samples in `src-tauri/fleet/tests/fixtures/log/` are techne's own (`sync_logger.py`), the same files feat/shared-log-lines-1017 adds.
+- Readers changed: `fleet log`, `fleet close --why`, `fleet trace`. `tokens` is given with `:=`, or it would be masked.
+- Open in the app (#1031): page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
+- Open: most calls give no `event=`; the Python writers (`ci_gate.py`, `ci_watch.py`, `prune_shots.py`, `whatsnew.py`, the guard) write their own lines.
+- Verify: `python3 -I fleet/test_flog.py`, `bash fleet/test_forks_flog.sh`, `python3 -I fleet/test_trace.py`, `make test-fleet`.
+
 ## Branch feat/agent-card-1011 (#1011): agents are told the forms that pass before their first command
 - **Slice**: `fleet/guard/agent_card.py` holds the card as a table: what each line says (with the guard's own `way()` commands), examples that must pass, some that must be refused.
   `--write` builds `hooks/klepsydra-agent-card.md`; `hooks/klepsydra-agent-card.sh` prints it at SessionStart and SubagentStart; `fleet install` copies both and registers the hook
@@ -13,21 +22,6 @@
 - **Next**: gate (its first run found three lists that must name the new files, fixed); after #1029 (#1009) is merged, merge main, gate in the pool (`FLEET_CI_GATE_JOBS=2 fleet heavy make pre-push`), PR ("Part of #1011": the weekly
   report stays open). After the install, remove the hand-made `agent-card.sh` and `.md` from the state folder. Then #1010.
 - **Found on the way**: a quoted heredoc for `cat`, then `python3 FILE; bash -n OTHER` in one call, is still refused as malformed (misfire bbd2f7ae3fb3).
-
-## Branch feat/shared-log-lines-1017 (#1017, techne#654 step 2): the app's log lines follow the shared schema
-- `src-tauri/fleet/src/logfmt.rs` writes the line, `mask.rs` hides secrets (techne's `applog.py` is the reference; the schema and samples in
-  `fleet/tests/fixtures/log/` are techne's own, brought in by its `sync_logger.py`: never edit them here).
-- `last_run.rs` reads how the last run ended before this one writes; `logging.rs` writes `process.start`, `process.stop` (the doctor needs it last) and panics.
-- A call: `launch.rs` `Call` and `said.rs` `Failure`. Split: `split.rs` `went`, one line a change. Pages: `log.js` sends one JSON text, `fields`.
-- Review r1 (fresh Opus, on 8d627f14): 4 Blocking (one cause each: source tests in `src/*.test.js` the change had not updated), 5 Should-fix, 6 nits,
-  all fixed. A line cut to fit is masked first; WSL's error is told by its code (`Wsl/...`, `MessageErrorCode` in microsoft/WSL), with or without advice.
-- Review r2 (fresh Opus, on bfa82ebf): 0 Blocking, 1 Should-fix, 4 nits, all fixed: WSL's warnings go to stderr and its errors to stdout, and
-  with no distro it gives no code (its exit code, below 0, tells it instead).
-- Review r3 (fresh Opus, on the r2 fixes): clean, two nits. Fixed: a WSL warning of several lines was read as the reason. Left: `docs/fleet.md`
-  still names four fields for `fleet.log`, which the shell writer's PR brings up to the schema.
-- Next: the shell writer (`flog` in `fleet/lib.sh`, the hooks) on its own branch, after this one is up.
-- Open: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
-- Verify: `cargo test -p klepsydra-fleet`, `bash scripts/build-windows.sh --check`, `node --test src/log.test.js`.
 
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served

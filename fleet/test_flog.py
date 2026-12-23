@@ -1,0 +1,350 @@
+"""Tests for flog (lib.sh and flog.jq): each line against the log schema and samples our
+repos share (src-tauri/fleet/tests/fixtures/log/, techne's own files), its version, its
+plain copy on stderr, and what happens when no line can be written.
+Run: python3 -I fleet/test_flog.py"""
+
+import json
+import os
+import random
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SHARED = HERE.parent / "src-tauri/fleet/tests/fixtures/log"
+SCHEMA = json.loads((SHARED / "log_schema.json").read_text())
+SAMPLES = [
+    json.loads(x) for x in (SHARED / "log_samples.jsonl").read_text().splitlines()
+]
+TRACE = re.compile(r"00-((?!0{32})[0-9a-f]{32})-((?!0{16})[0-9a-f]{16})-[0-9a-f]{2}")
+CRATE = re.search(
+    r'^version = "(.+)"', (HERE.parent / "src-tauri/Cargo.toml").read_text(), re.M
+)[1]
+
+
+class Flog(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+
+    def flog(
+        self, *args: str, set_: str = "", lib: Path = HERE / "lib.sh", **env: str
+    ) -> list[dict]:
+        """The lines one flog call writes; what it says is in self.said."""
+        log = self.tmp / "log/fleet.log"
+        log.unlink(missing_ok=True)
+        gone = (
+            "TRACEPARENT",
+            "FLEET_RUN_ID",
+            "FLEET_TARGET",
+            "FLEET_LOG",
+            "CLAUDE_CODE_SESSION_ID",
+        )
+        e = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in gone and not k.startswith("GIT_")
+        }
+        e |= {"FLEET_STATE": str(self.tmp), "KLEPSYDRA_DIR": str(self.tmp / "k")} | env
+        p = subprocess.run(
+            ["bash", "-c", f'. "$1"; shift; {set_}\nflog "$@"', "x", str(lib), *args],
+            env=e,
+            capture_output=True,
+            text=True,
+            cwd=self.tmp,
+        )
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+        self.said = p.stderr
+        return (
+            [json.loads(x) for x in log.read_bytes().decode().split("\n")[:-1]]
+            if log.exists()
+            else []
+        )
+
+    def test_a_line_is_what_the_shared_samples_say(self) -> None:
+        ran = 0
+        for s in SAMPLES:
+            given, want = s["given"], s["line"]
+            own = {"event": given["event"]} if given["event"] is not None else {}
+            own |= given["fields"]
+            own |= {
+                f"exception.{k}": v
+                for k, v in (given.get("exception") or {}).items()
+                if v
+            }
+            if any(isinstance(v, (dict, list)) for v in own.values()):
+                continue  # a shell call has no lists
+            ran += 1
+            tp = TRACE.fullmatch(given["traceparent"] or "")
+            args = [
+                f"{k}={v}" if isinstance(v, str) else f"{k}:={json.dumps(v)}"
+                for k, v in own.items()
+            ]
+            with self.subTest(s["case"]):
+                [got] = self.flog(
+                    given["level"],
+                    given["message"],
+                    *args,
+                    set_='FLEET_VERSION=$V FLEET_RUN_ID=$R FLEET_TRACE_ID=$T FLEET_SPAN_ID=$S FLEET_PARENT_SPAN=""',
+                    V=given["version"],
+                    R=given["run_id"],
+                    T=tp[1] if tp else "",
+                    S=tp[2] if tp else "",
+                    FLEET_TARGET=given["target"],
+                )
+                self.assertRegex(got["ts"], SCHEMA["properties"]["ts"]["pattern"])
+                want |= {"ts": got["ts"], "service": "fleet"}
+                self.assertEqual(
+                    json.dumps(got),
+                    json.dumps({k: want[k] for k in got if k in want} | want),
+                )
+        self.assertGreater(ran, 30)
+
+    def test_a_name_is_secret_by_the_schemas_word_lists(self) -> None:
+        m = SCHEMA["x-masked"]
+
+        def kind(name: str) -> str:
+            w = [
+                x.lower()
+                for x in re.findall(
+                    r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+", name
+                )
+            ]
+            last, found = -1, ""
+            for i, x in enumerate(w):
+                two = f"{w[i - 1]} {x}" if i else ""
+                if (
+                    x in m["words"]
+                    or x.endswith(tuple(m["endings"]))
+                    or two in m["pairs"]
+                ):
+                    last, found = i, "one"
+                elif (
+                    x in m["plurals"]
+                    or x.endswith(tuple(e + "s" for e in m["endings"]))
+                    or two[:-1] in m["pairs"]
+                    and x[-1] == "s"
+                ):
+                    last, found = i, found or "many"
+            return "" if any(x in m["describing"] for x in w[last + 1 :]) else found
+
+        filt = (HERE / "flog.jq").read_text().split("# The patterns of applog.py")[0]
+        # Every word the filter names, and every word the schema does.
+        vocab = {w for w in re.findall(r"[a-z]{2,}", filt)} | {"pane", "2", "x", "s"}
+        vocab |= {
+            w
+            for k in ("words", "plurals", "endings", "pairs", "describing")
+            for x in m[k]
+            for w in x.split()
+        }
+        vocab = sorted(vocab | {w + "s" for w in vocab} | {"x" + w for w in vocab})
+        rnd = random.Random(1)
+        names = [
+            *vocab,
+            *(p.replace(" ", "_") + s for p in m["pairs"] for s in ("", "s")),
+            "XMLToken",
+            "apiKey",
+            "API_KEY",
+            "tokenCount",
+        ]
+        names += [
+            rnd.choice(("_", "-", ".")).join(rnd.choices(vocab, k=rnd.randint(2, 4)))
+            for _ in range(6000)
+        ]
+        out = subprocess.run(
+            [
+                "jq",
+                "-nc",
+                "--args",
+                filt + "[$ARGS.positional[] | secret]",
+                "--",
+                *names,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        got = dict(zip(names, json.loads(out), strict=True))
+        self.assertEqual({k: v for k, v in got.items() if v != kind(k)}, {})
+        self.assertEqual({"one", "many", ""}, set(got.values()))
+
+    def test_a_colon_gives_a_number_or_a_truth_value_and_anything_else_stays_text(
+        self,
+    ) -> None:
+        [got] = self.flog(
+            "INFO",
+            "m",
+            "tokens:=512",
+            "ok:=true",
+            "n=512",
+            "x:=",
+            "y:=soon",
+            'z:={"a":1}',
+            "w:=1 2",
+            "nan:=nan",
+            "-v=-1",
+            "bare",
+        )
+        own = {k: got[k] for k in list(got)[10:]}
+        self.assertEqual(
+            own,
+            {
+                "tokens": 512,
+                "ok": True,
+                "n": "512",
+                "x": "",
+                "y": "soon",
+                "z": '{"a":1}',
+                "w": "1 2",
+                "nan": "nan",
+                "-v": "-1",
+                "bare": "bare",
+            },
+        )
+        self.assertIs(own["ok"], True)
+
+    def test_a_secret_is_on_neither_copy_and_the_plain_one_stays_one_line(self) -> None:
+        [got] = self.flog(
+            "WARN",
+            "two\nlines",
+            "api_key=hunter2",
+            'body={"password": "hunter2"}',
+            "said=\x1b[31ma\tb\x9b\x7f\u2028c",
+            "tokens=hunter2",
+        )
+        self.assertEqual(
+            (got["api_key"], got["body"], got["tokens"]),
+            ("[masked]", '{"password": [masked]}', "[masked]"),
+        )
+        self.assertNotIn("hunter2", self.said)
+        self.assertRegex(
+            self.said,
+            r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d WARN two\\nlines api_key=\[masked\] ",
+        )
+        self.assertEqual(re.findall(r"[^\x20-\x7e]", self.said), ["\n"])
+
+    def test_a_long_line_keeps_the_schemas_keys_and_says_so(self) -> None:
+        [got] = self.flog(
+            "ERROR",
+            "m" * 5000,
+            "event=fleet.x",
+            "outcome=failure",
+            *(f"f{i}={'é' * 4000}" for i in range(20)),
+        )
+        self.assertTrue(got["message"].endswith("m[cut, 4096 of 5000 characters]"))
+        self.assertEqual(
+            (got["event"], got["outcome"], "f1" in got), ("fleet.x", "failure", False)
+        )
+        self.assertRegex(
+            got["log_error"],
+            r"^the line was \d+ bytes, over 131072; its own fields were left out$",
+        )
+
+    def test_the_time_is_now_in_utc(self) -> None:
+        before = subprocess.run(
+            ["date", "-u", "+%FT%T.%3NZ"], capture_output=True, text=True
+        ).stdout.strip()
+        [got] = self.flog("INFO", "m", TZ="America/New_York")
+        after = subprocess.run(
+            ["date", "-u", "+%FT%T.%3NZ"], capture_output=True, text=True
+        ).stdout.strip()
+        self.assertLessEqual(before, got["ts"])
+        self.assertLessEqual(got["ts"], after)
+
+    def test_a_line_that_cannot_be_written_is_said(self) -> None:
+        self.assertEqual(
+            self.flog("ERROR", "the disk is full", set_="FLEET_LIB_DIR=/no/such"), []
+        )
+        self.assertIn(
+            'ERROR a line is missing from the fleet log: jq could not write "the disk is full"',
+            self.said,
+        )
+
+    def test_writers_at_once_lose_no_line_and_a_full_log_is_renamed(self) -> None:
+        many = 'for w in 1 2 3; do (for i in 1 2 3 4 5; do flog INFO "$w.$i"; done) & done; wait'
+        kept = self.flog("INFO", "last", set_=many, FLEET_LOG_MAX="1500")
+        old = sorted((self.tmp / "log").glob("fleet_*.log"))
+        self.assertLessEqual(len(old), 4)
+        self.assertTrue(
+            all(f.stat().st_size > 1500 for f in old), "renamed only when full"
+        )
+        lines = [json.loads(x) for f in old for x in f.read_text().splitlines()] + kept
+        want = {f"{w}.{i}" for w in (1, 2, 3) for i in (1, 2, 3, 4, 5)} | {"last"}
+        self.assertEqual(sorted(x["message"] for x in lines), sorted(want))
+        self.assertEqual(lines[-1]["message"], "last")
+        self.assertTrue((self.tmp / "log/fleet.log").exists())
+
+    def checkout(self) -> Path:
+        """A small checkout with this lib.sh, its flog.jq and one commit."""
+        repo = self.tmp / "repo"
+        (repo / "src-tauri").mkdir(parents=True)
+        (repo / "fleet").mkdir()
+        (repo / "src-tauri/Cargo.toml").write_text(
+            '[package]\nname = "k"\nversion = "1.2.3"\n[dependencies]\nx = { version = "9" }\n'
+        )
+        for f in ("lib.sh", "flog.jq"):
+            (repo / "fleet" / f).write_bytes((HERE / f).read_bytes())
+        self.git(repo, "init", "-q", "-b", "main")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-qm", "one")
+        return repo
+
+    def git(self, repo: Path, *args: str) -> str:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
+            "GIT_CONFIG_GLOBAL": "/dev/null"
+        }
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", "-C", str(repo), *who, *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def test_the_version_names_the_commit_however_git_keeps_it(self) -> None:
+        self.assertTrue(self.flog("INFO", "m")[0]["version"].startswith(CRATE))
+        repo = self.checkout()
+
+        def version(where: Path) -> str:
+            return self.flog("INFO", "m", lib=where / "fleet/lib.sh")[0]["version"]
+
+        def commit(where: Path) -> str:
+            return "1.2.3+" + self.git(where, "rev-parse", "HEAD")[:12]
+
+        self.assertEqual(version(repo), commit(repo), "a loose ref")
+        self.git(repo, "worktree", "add", "-q", "-b", "a/b", str(self.tmp / "wt"))
+        self.git(self.tmp / "wt", "commit", "-q", "--allow-empty", "-m", "two")
+        self.assertNotEqual(commit(self.tmp / "wt"), commit(repo))
+        self.assertEqual(
+            version(self.tmp / "wt"), commit(self.tmp / "wt"), "a worktree"
+        )
+        self.git(repo, "pack-refs", "--all")
+        self.assertEqual(version(repo), commit(repo), "a packed ref")
+        self.assertEqual(
+            version(self.tmp / "wt"), commit(self.tmp / "wt"), "a worktree's packed ref"
+        )
+        self.git(repo, "checkout", "-q", "--detach")
+        self.assertEqual(version(repo), commit(repo), "no branch")
+        (repo / ".git").rename(self.tmp / "gone")
+        self.assertEqual(version(repo), "1.2.3", "no repository")
+        (repo / "src-tauri/Cargo.toml").unlink()
+        self.assertEqual(version(repo), "0", "nothing to read")
+
+    def test_a_script_that_changes_folder_still_finds_the_filter(self) -> None:
+        self.checkout()
+        for lib, cd in (("repo/fleet/lib.sh", "cd /"), ("lib.sh", "cd /")):
+            with self.subTest(lib):
+                if lib == "lib.sh":
+                    (self.tmp / "lib.sh").write_bytes((HERE / "lib.sh").read_bytes())
+                    (self.tmp / "flog.jq").write_bytes((HERE / "flog.jq").read_bytes())
+                self.assertEqual(
+                    self.flog("INFO", "m", set_=cd, lib=Path(lib))[0]["message"], "m"
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

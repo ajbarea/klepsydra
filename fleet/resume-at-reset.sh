@@ -717,7 +717,7 @@ done_move() { # PANE KIND RC NEW CTX
       ;;
     rotate) # a=his session b=tokens c=why
       if (( rc == 0 )); then
-        flog INFO "orchestrator rotated" event=fleet.orchestrator.rotate.moved pane="$p" new_pane="${new:-none}" from_session="$a" tokens="$b" why="$c"
+        flog INFO "orchestrator rotated" event=fleet.orchestrator.rotate.moved pane="$p" new_pane="${new:-none}" from_session="$a" tokens:="$b" why="$c"
         moved "$p" "$new"
         [[ $(cut -f1 "$ROTATE_F" 2>/dev/null) == "$a" ]] && rm -f -- "$ROTATE_F"
         rotate_ny_drop
@@ -732,7 +732,7 @@ done_move() { # PANE KIND RC NEW CTX
     context) # a=name b=tokens
       case $rc in
         0)
-          flog INFO "context budget: a fresh session took over" pane="$p" name="$a" new_pane="${new:-none}" tokens="$b"
+          flog INFO "context budget: a fresh session took over" pane="$p" name="$a" new_pane="${new:-none}" tokens:="$b"
           moved "$p" "$new"
           ;;
         *)
@@ -1080,7 +1080,7 @@ rotate_orch() { # PANE CFG
   fi
   case $RP_ACT in
     move)
-      flog INFO "orchestrator rotation starting" event=fleet.orchestrator.rotate.due pane="$p" session="$RP_SID" tokens="$RP_TOKS" why="$RP_WHY"
+      flog INFO "orchestrator rotation starting" event=fleet.orchestrator.rotate.due pane="$p" session="$RP_SID" tokens:="$RP_TOKS" why="$RP_WHY"
       spawn "$p" rotate "$RP_SID$US$RP_TOKS$US$RP_WHY" heph_move "$p" "$cfg" "was rotated: $RP_WHY" "" "$RP_STAMP"
       ;;
     ask)
@@ -1091,15 +1091,15 @@ rotate_orch() { # PANE CFG
       case $got in
         sent | queued | held | mixed) # held, mixed: in his box, sent with his next message
           asked[$p]=$NOW
-          flog INFO "orchestrator asked to hand over" event=fleet.orchestrator.rotate.asked pane="$p" session="$RP_SID" tokens="$RP_TOKS" budget="$FLEET_ORCH_CONTEXT_BUDGET" result="$got"
+          flog INFO "orchestrator asked to hand over" event=fleet.orchestrator.rotate.asked pane="$p" session="$RP_SID" tokens:="$RP_TOKS" budget="$FLEET_ORCH_CONTEXT_BUDGET" result="$got"
           ;;
-        *) flog WARN "orchestrator rotation ask not delivered; trying again next pass" event=fleet.orchestrator.rotate.held pane="$p" tokens="$RP_TOKS" result="$got" ;;
+        *) flog WARN "orchestrator rotation ask not delivered; trying again next pass" event=fleet.orchestrator.rotate.held pane="$p" tokens:="$RP_TOKS" result="$got" ;;
       esac
       ;;
     held)
       if (( NOW - ${held_said[$p]:-0} >= 3600 )); then
         held_said[$p]=$NOW
-        flog WARN "orchestrator rotation held" event=fleet.orchestrator.rotate.held pane="$p" session="$RP_SID" tokens="$RP_TOKS" why="$RP_WHY"
+        flog WARN "orchestrator rotation held" event=fleet.orchestrator.rotate.held pane="$p" session="$RP_SID" tokens:="$RP_TOKS" why="$RP_WHY"
       fi
       return 1
       ;;
@@ -1319,9 +1319,9 @@ one() { # PANE
       case $got in
         sent | queued | held) # held: in the box unsent; once sent, its turn is the checkpoint
           checkpointed[$p]="$cur_sid $cp_stamp"
-          flog WARN "context budget: asked the worker to write its resume state and stop" pane="$p" name="$inbox_name" tokens="$cur_toks" budget="$FLEET_CONTEXT_BUDGET" result="$got"
+          flog WARN "context budget: asked the worker to write its resume state and stop" pane="$p" name="$inbox_name" tokens:="$cur_toks" budget="$FLEET_CONTEXT_BUDGET" result="$got"
           ;;
-        *) flog WARN "context budget: the ask was not delivered; trying again next pass" pane="$p" name="$inbox_name" tokens="$cur_toks" result="$got" ;;
+        *) flog WARN "context budget: the ask was not delivered; trying again next pass" pane="$p" name="$inbox_name" tokens:="$cur_toks" result="$got" ;;
       esac
       return
     fi

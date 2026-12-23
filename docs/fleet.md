@@ -67,9 +67,15 @@ Use the lanes in this order:
 | `cap.conf` (worker cap) | `~/.local/state/fleet-orchestrator/cap.conf`, one setting a line, `#` starts a comment: `max FOLDER N` (the cap on one config folder, `~` allowed, 0 to 99), `max * N` (every folder no line names), `order NAME` (the next agent in priority order, highest first; agents no line names follow in `panes.tsv` order). Precedence: a folder's own line, then `max *`, then `FLEET_MAX_WORKERS`, then 2. A worker counts while its session runs on that folder (a row's, or one `launch.sh` started that no row names); the orchestrator and agy or Copilot sessions do not, nor a worker parked at a limit with nothing but the fleet able to wake it. |
 
 Every shell script logs each decision as one JSON line in `log/fleet.log` under the
-state folder (the CI watch writes `log/ci.log` and `fleet shots` writes `log/shots.log`), in the app log's shape (`ts`, `level`, `target`, `message`, then
-the event's own fields: pane, account, reason). The file rotates past 1 MiB
+state folder (the CI watch writes `log/ci.log` and `fleet shots` writes `log/shots.log`), in the app log's shape: `ts` (UTC), `level`, `target`, `event`, `message`, `service` (`fleet`), `version` (with the
+commit), `run_id`, `trace_id` and `span_id`, then the event's own fields: pane, account, reason. The file rotates past 1 MiB
 and keeps four old files. `jq 'select(.level == "ERROR")'` lists failures.
+
+`flog LEVEL MESSAGE KEY=VALUE...` in `fleet/lib.sh` writes the line, through the filter `fleet/flog.jq`. `event=` names it
+(null without), and `KEY:=VALUE` gives a number or a true/false (`tokens:=512`). A value under a secret-looking name reads
+`[masked]`, in the log and on stderr; so does one inside a value that starts as JSON does. A count written as text under
+such a name (`tokens=512`) is masked too, so give it with `:=`. The rules are the log schema our repos share, and
+`fleet/test_flog.py` checks each line against its samples (`src-tauri/fleet/tests/fixtures/log/`).
 
 More timers run beside the resume service. `fleet-sync-briefing` commits and
 pushes the private fleet-briefing repo every 5 minutes after a gitleaks scan, and

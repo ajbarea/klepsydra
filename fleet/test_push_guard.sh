@@ -303,7 +303,7 @@ rm -f "$REC/review-feat"
 
 echo "a guard that is gone refuses (#596)"
 mkdir -p "$work/copy"
-cp "$PG" "$here/lib.sh" "$work/copy/"
+cp "$PG" "$here/lib.sh" "$here/flog.jq" "$work/copy/"
 bash "$work/copy/push-guard.sh" install "$wt" >/dev/null 2>&1
 rm -f "$work/copy/push-guard.sh"
 check "the hook refuses and says to install again" "$(push z origin feat) $(has "$(o)" 'run fleet push-guard install again')" "1 yes"
