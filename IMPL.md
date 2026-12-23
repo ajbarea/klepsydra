@@ -12,7 +12,8 @@
   is judged as `> FILE` (`time_files`). The test home's config now has the real one's shape.
   r3 (d1a56660): 1 Blocking (`time -o FILE git ..` and `bash -c`: the first fix covered only programs that read), 1 regression (`bash -c 'source F && curl'`). Both fixed.
 - **Replay** (d1a56660): 657 refused before, 646 after, none new (5 merge-tree, 3 curl, 3 bare pulls).
-- **Next**: the mutants, the week's calls again, a clean pass, the PR once #1018 is merged.
+  The pass on that (be06ff2e) was clean, and the week's calls came out the same. Left as a note: `bash -c $'source F\ncurl ..'` is not seen (the `$` stays on the word).
+- **Next**: the mutants on be06ff2e; when #1018 is merged, merge main, gate in the pool (`FLEET_CI_GATE_JOBS=2 fleet heavy make pre-push`), open the PR (draft in the state folder's guard-dx/pr1009.md).
 
 ## Branch feat/guard-sed-surface (#859, #902): a sed word bash builds is refused only when it may be an option
 - **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is a file name when each value in it comes from a place that cannot give an
