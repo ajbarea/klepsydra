@@ -2497,7 +2497,7 @@ READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engine
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
-def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html"):
+def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html", touch=False):
     """The demo wall as the app would feed it, with invokes recorded; `keep`
     picks which demo sessions the snapshot carries, `theme` the saved theme."""
     import time
@@ -2509,7 +2509,7 @@ def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", l
         snapshot["sessions"] = [s for s in snapshot["sessions"] if keep(s)]
         snapshot["speaking"] = None
     page = wall.browser.new_page(
-        viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale, color_scheme=scheme
+        viewport={"width": width, "height": height}, reduced_motion=motion, device_scale_factor=scale, color_scheme=scheme, has_touch=touch
     )
     if scheme == "light":
         page.add_init_script("window.__savedPalette ??= 'paper';")
@@ -3264,6 +3264,227 @@ def deliberate_end_sends_once(wall):
     page.close()
 
 
+# A dialog's close event comes a task after it has shut, later on a busy machine: held here until __tellClosed().
+LATE_CLOSE = """window.__held = [];
+  addEventListener('close', (e) => { if (e.isTrusted) { e.stopImmediatePropagation(); __held.push(e.target); } }, true);
+  window.__tellClosed = () => { for (const d of __held.splice(0)) d.dispatchEvent(new Event('close')); };"""
+
+
+def menu_keeps_its_focus(wall):
+    """#983: a card's menu opened by key, mouse or touch right after a dialog shut: that dialog's late close event
+    leaves the focus in the menu, so Down and Enter open End session's question and never send Interrupt. With no menu
+    open the event still hands the focus back. A portrait or an End question opened again since is not the one that closed."""
+    page = open_app(wall, 1000, 900, init=LATE_CLOSE, touch=True, motion="reduce")
+    card = page.locator(WORKING_CARD).first
+    key = card.evaluate("c => c.dataset.key")
+    card.scroll_into_view_if_needed()
+    menu = menu_of(card)
+    asked = "document.getElementById('end-dialog').open"
+    focus = "[document.activeElement.dataset.act ?? (document.activeElement.className || document.activeElement.id), document.activeElement.closest('.card')?.dataset.key ?? null]"
+
+    def shuts():
+        """Escape shuts the dialog on top; its close event is held."""
+        page.keyboard.press("Escape")
+        page.wait_for_function("window.__held.length === 1")
+
+    def question():
+        open_menu(page, card)
+        page.get_by_role("menuitem", name="End session…").click()
+        page.wait_for_function(asked)
+
+    def portrait():
+        card.locator(".look").click()
+        page.wait_for_function("document.getElementById('portrait').open")
+
+    def ledger():
+        page.click("#ledger-open")
+        page.wait_for_function("document.querySelector('#ledger').matches(':modal')")
+
+    def by_key():
+        menu.focus()
+        page.keyboard.press("Enter")
+
+    for shut, opened in (("the End question", question), ("the portrait", portrait), ("the Ledger", ledger)):
+        for how, press in (("a key", by_key), ("the mouse", menu.click), ("touch", menu.tap)):
+            opened()
+            shuts()
+            press()
+            page.wait_for_selector("#session-menu:not([hidden])")
+            page.evaluate("window.__tellClosed()")
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(50)
+            got = {"asked": page.evaluate(asked), "interrupts": len(calls(page, "interrupt_session"))}
+            wall.check(got == {"asked": True, "interrupts": 0}, f"after {shut}, a menu opened by {how}: Down and Enter ask to end the session", got)
+            if got["asked"]:
+                shuts()
+            page.evaluate("() => { window.__tellClosed(); window.__calls.length = 0; }")
+            page.keyboard.press("Escape")
+    # Nothing opened since: the focus goes back where it was.
+    for shut, opened, want in (("the End question", question, ["menu", key]), ("the portrait", portrait, ["look", key]), ("the Ledger", ledger, ["ledger-open", None])):
+        opened()
+        shuts()
+        page.evaluate("() => { document.activeElement.blur(); window.__tellClosed(); }")
+        got = page.evaluate(focus)
+        wall.check(got == want, f"{shut} shut and the focus lost: it goes back to what opened it", got)
+    # Moved on by keyboard, to another card's menu button: it stays there.
+    other = page.locator(WORKING_CARD).nth(1)
+    there = ["menu", other.evaluate("c => c.dataset.key")]
+    for shut, opened in (("the End question", question), ("the portrait", portrait), ("the Ledger", ledger)):
+        opened()
+        shuts()
+        menu_of(other).focus()
+        page.evaluate("window.__tellClosed()")
+        got = page.evaluate(focus)
+        wall.check(got == there, f"{shut} shut and another card's menu button focused since: the focus stays there", got)
+    # The portrait opened again before its first close is told of: it still knows whose it is.
+    portrait()
+    shuts()
+    portrait()
+    page.evaluate("window.__tellClosed()")
+    shuts()
+    page.evaluate("() => { document.activeElement.blur(); window.__tellClosed(); }")
+    got = page.evaluate(focus)
+    wall.check(got == ["look", key], "the portrait shut, opened again, shut and the focus lost: it goes back to its card", got)
+    # Asked again before the first close is told of: the question open now still works.
+    question()
+    shuts()
+    question()
+    page.evaluate("window.__tellClosed()")
+    name = card.evaluate("c => c.querySelector('.name').textContent.trim()")
+    confirm_end(page, name)
+    page.wait_for_function("window.__held.length === 1")
+    page.evaluate("window.__tellClosed()")
+    got = [card.locator(".undo").is_visible(), page.evaluate(focus)]
+    wall.check(got == [True, ["undo", key]], "a question asked again before the first one's close is told of still ends its session, the focus on Undo", got)
+    page.keyboard.press("Enter")
+    # Confirmed, and another card's menu opened before the close is told of: the end begins, the focus stays in the menu.
+    question()
+    confirm_end(page, name)
+    page.wait_for_function("window.__held.length === 1")
+    menu_of(other).focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#session-menu:not([hidden])")
+    page.evaluate("window.__tellClosed()")
+    got = [card.locator(".undo").is_visible(), page.evaluate(focus)[0]]
+    wall.check(got == [True, "interrupt"], "an end confirmed and another card's menu opened since: the end begins, the focus stays in the menu", got)
+    page.keyboard.press("Escape")
+    page.click("#wrapup-open")
+    page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
+    page.click(".end-confirm")
+    page.wait_for_function("window.__held.length === 1")
+    menu_of(other).focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#session-menu:not([hidden])")
+    page.evaluate("window.__tellClosed()")
+    got = [len(calls(page, "start_wrapup")), page.evaluate(focus)[0]]
+    wall.check(got == [1, "interrupt"], "Wrap up confirmed and a card's menu opened since: it is asked, the focus stays in the menu", got)
+    page.close()
+
+
+def menu_keeps_its_items(wall):
+    """#983: a card that starts or stops working while its menu is open changes no item's place: End session stays where
+    it was for keys, mouse and touch, and an Interrupt that no longer applies stays in place, off, and sends nothing."""
+    page = open_app(wall, 1000, 900, touch=True, motion="reduce")
+    card = page.locator(WORKING_CARD).first
+    key = card.evaluate("c => c.dataset.key")
+    card = page.locator(f'.card[data-key="{key}"]')
+    card.scroll_into_view_if_needed()
+    asked = "document.getElementById('end-dialog').open"
+    items = """[...document.querySelectorAll('#session-menu [role="menuitem"]')].filter((i) => !i.hidden).map((i) => [i.dataset.act, i.getAttribute('aria-disabled')])"""
+
+    def reads(status):
+        snap = json.loads(json.dumps(page.snapshot))
+        next(s for s in snap["sessions"] if s["session_id"] == key).update(status=status, reason=None)
+        send(page, snap)
+
+    def by_key(_):
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+
+    for how, press in (("Down and Enter", by_key), ("a click", lambda at: page.mouse.click(*at)), ("a tap", lambda at: page.touchscreen.tap(*at))):
+        reads("done")
+        open_menu(page, card)
+        box = page.get_by_role("menuitem", name="End session…").bounding_box()
+        reads("working")
+        shown = page.evaluate(items)
+        press((box["x"] + box["width"] / 2, box["y"] + box["height"] / 2))
+        page.wait_for_timeout(50)
+        got = {"items": shown, "asked": page.evaluate(asked), "interrupts": len(calls(page, "interrupt_session"))}
+        wall.check(got == {"items": [["end", None]], "asked": True, "interrupts": 0}, f"a card that starts working under its open menu: {how} still asks to end the session", got)
+        page.keyboard.press("Escape")
+        page.keyboard.press("Escape")
+        page.evaluate("window.__calls.length = 0")
+        page.wait_for_function(f"!{asked}")
+    # The menu's own button takes the focus while the menu is open (a right click, or a press dragged off it): Down goes
+    # into the menu as it stands, and does not open it afresh.
+    at = menu_of(card).bounding_box()
+    x, y = at["x"] + at["width"] / 2, at["y"] + at["height"] / 2
+
+    def right_click():
+        page.mouse.click(x, y, button="right")
+
+    def drag_off():
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 200, y)
+        page.mouse.up()
+
+    for how, move in (("a right click", right_click), ("a press dragged off", drag_off)):
+        reads("done")
+        open_menu(page, card)
+        move()
+        on = page.evaluate("document.activeElement.className")
+        reads("working")
+        by_key(None)
+        page.wait_for_timeout(50)
+        got = [on, page.evaluate(asked), len(calls(page, "interrupt_session"))]
+        wall.check(got == ["menu", True, 0], f"{how} on the open menu's button, then the card starts working: Down and Enter ask to end the session", got)
+        page.keyboard.press("Escape")
+        page.keyboard.press("Escape")
+        page.evaluate("window.__calls.length = 0")
+        page.wait_for_function(f"!{asked}")
+    # It stops working: Interrupt stays, off, with the focus; Enter and a click send nothing; Down reaches End session.
+    open_menu(page, card)
+    reads("done")
+    shown = page.evaluate(items)
+    page.keyboard.press("Enter")
+    page.locator("#session-menu [data-act=interrupt]").click(force=True)
+    held = [page.evaluate("document.activeElement.dataset.act ?? null"), len(calls(page, "interrupt_session"))]
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    got = [shown, held, page.evaluate(asked)]
+    wall.check(got == [[["interrupt", "true"], ["end", None]], ["interrupt", 0], True], "a card that stops working under its open menu: Interrupt stays in place, off, and End session is one down", got)
+    page.keyboard.press("Escape")
+    page.wait_for_function(f"!{asked}")
+    # The next opening shows what applies then.
+    seen = []
+    for status in ("done", "working"):
+        reads(status)
+        open_menu(page, card)
+        seen.append(page.evaluate(items))
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#session-menu", state="hidden")
+    wall.check(seen == [[["end", None]], [["interrupt", None], ["end", None]]], "opened again, the menu holds what applies now", seen)
+
+    def hold_enter():
+        """Enter held down: the first press, then the keyboard's own repeats."""
+        for _ in range(12):
+            page.keyboard.down("Enter")
+            page.wait_for_timeout(35)
+        page.keyboard.up("Enter")
+
+    menu_of(card).focus()
+    hold_enter()
+    got = [page.locator("#session-menu").is_visible(), len(calls(page, "interrupt_session"))]
+    wall.check(got == [True, 0], "Enter held on the menu's button opens the menu and presses nothing in it", got)
+    page.keyboard.press("ArrowDown")
+    hold_enter()
+    got = [page.locator("#session-menu").is_visible(), len(calls(page, "interrupt_session")), page.evaluate(ENDS)]
+    wall.check(got == [False, 0, []], "Enter held on End session… never reaches Interrupt and ends nothing", got)
+    page.close()
+
+
 def menu_off_until_the_call_answers(wall):
     """The card's menu stays disabled from the undo window's end until end_session answers."""
     page = open_app(wall)
@@ -3733,6 +3954,16 @@ def wrapup_dialogs_close_on_change(wall):
     wall.check(stale == [True, "Worked since it answered; once idle, ask again: /klepsydra-wrapup", False], "a ready session prompted again says to ask again, closes End all ready and withdraws Safe to restart", stale)
     page.wait_for_timeout(5600)
     wall.check(not page.evaluate(ENDS), "none of it sent end_session", page.evaluate(ENDS))
+    page.close()
+    # Its button goes away with it: the focus goes to a card, where Enter does nothing, not to Wrap up….
+    page = open_app(wall, motion="reduce")
+    snap = with_wrapup(calm(page.snapshot), all_ready())
+    feed(page, snap)
+    page.click("#end-ready")
+    page.wait_for_function("document.getElementById('end-dialog').open")
+    feed(page, arrived(snap))
+    got = [page.evaluate(closed), page.evaluate("document.activeElement.classList.contains('card')")]
+    wall.check(got == [True, True], "End all ready closed by itself leaves the focus on a card", got)
     page.close()
 
 
@@ -8556,6 +8787,8 @@ def main() -> int:
             deliberate_end_sends_once,
             double_click_never_confirms,
             end_sits_away,
+            menu_keeps_its_focus,
+            menu_keeps_its_items,
             menu_off_until_the_call_answers,
             undo_sends_nothing,
             stray_enter_on_undo_undoes,

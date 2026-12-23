@@ -3,6 +3,7 @@
 // a tab, docked, or full). Every figure is set as text; the only markup is
 // built here from constants.
 import { accentLight, drawerCharacters } from "./model.js";
+import { usable } from "./dom.js";
 import { createSidePanel } from "./sidepanel.js";
 import {
   activeTime, cacheShare, costLine, costText, fullNumber, modelName, plural, sumTotals, todaySessions, tokensByCharacter,
@@ -30,10 +31,6 @@ function figures(pairs) {
   }
   return dl;
 }
-
-/** Whether `node` can take focus back: still in the page and drawn. */
-const usable = (node) =>
-  Boolean(node?.isConnected) && (node.checkVisibility ? node.checkVisibility() : !node.closest("[hidden]"));
 
 /** A section: an h3 that names its content, and the body. */
 function section(id, title) {

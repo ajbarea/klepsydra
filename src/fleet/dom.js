@@ -85,6 +85,15 @@ export function announcer(live) {
 
 /** Open overlays that page-wide keys yield to (the rooms' and Today's). */
 export const OVERLAYS = "dialog[open]:modal, :popover-open, [role='menu']:not([hidden]), .settings-view:not([hidden])";
+/** Whether `node` can take or keep the focus: in the page and drawn. */
+export const usable = (node) =>
+  Boolean(node?.isConnected) && (node.checkVisibility ? node.checkVisibility() : !node.closest("[hidden]"));
+
+/**
+ * Whether nothing in sight has the focus. A dialog's close event comes a task after it has shut, and by then the
+ * reader may be in a menu or on another card: its handler hands the focus back only when this is true.
+ */
+export const focusLost = () => document.activeElement === document.body || !usable(document.activeElement);
 
 /** A newer toast past this many drops the oldest. */
 export const MAX_TOASTS = 3;
