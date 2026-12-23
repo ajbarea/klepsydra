@@ -153,8 +153,9 @@ class Lexer:
     """Splits a command into Segs wherever bash could start a command. ok is
     False when the text ends inside a quote, substitution or heredoc."""
 
-    def __init__(self, s):
+    def __init__(self, s, arith=True):
         self.s, self.segs, self.ok = s, [], True
+        self.compound = arith  # the shell has (( )) (bash, zsh): in sh and dash it is two subshells
         self.extglob = False  # an extglob pattern (@(..), !(..), +(..)) the guard cannot read
 
     def run(self):
@@ -329,7 +330,7 @@ class Lexer:
                     st["word"][-1] = "*"
                     st["glob"] = True
                     i = j + 1
-            elif s.startswith("((", i) and not st["has"] and command_position(st["seg"].words + ["{"] * (st["seg"].words[-1:] == ["for"])) and self.arith_command(i) is not None:
+            elif self.compound and s.startswith("((", i) and not st["has"] and command_position(st["seg"].words + ["{"] * (st["seg"].words[-1:] == ["for"])) and self.arith_command(i) is not None:
                 # (( c > n )): bash's arithmetic, no redirect and no command; its substitutions run.
                 # It stands as a group holding true.
                 j = self.arith_command(i)
@@ -434,8 +435,8 @@ class Lexer:
 
     def arith_command(self, i):
         """The index of the )) that ends the arithmetic command whose (( is at
-        I, or None where the text may be commands: a ( ( ) ) subshell, or for
-        dash, which has no (( )), anything but numbers, names, $ and operators."""
+        I, or None where the text may be commands, a ( ( ) ) subshell: anything
+        but numbers, names, $ and operators."""
         j = self.arith_end(i + 2, "&|;")
         return j if j is not None and ARITH_COMMAND.fullmatch(self.s, i + 2, j) else None
 
@@ -781,6 +782,8 @@ def effective_index(words, pi):
             or (w == "run" and i > pi and (last == "uv" or base(words[i - 1]) in ("tool", "poetry", "pipenv", "pdm", "hatch", "rye")))  # (uv -q run X)
             or (base(w) in ("poetry", "pipenv", "pdm", "hatch", "rye") and words[i + 1 : i + 2] == ["run"])  # (poetry run X; poetry install stays poetry)
             or (w == "tool" and last == "uv" and words[i + 1 : i + 2] == ["run"])  # (uv tool run X)
+            or (base(w) == "fleet" and words[i + 1 : i + 2] == ["heavy"] and not "".join(words[i + 2 : i + 3]).startswith("-"))  # (fleet heavy X)
+            or (w == "heavy" and i > pi and base(words[i - 1]) == "fleet")
         ):
             i += 1
         else:

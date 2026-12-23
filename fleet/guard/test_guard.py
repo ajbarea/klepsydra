@@ -2506,15 +2506,15 @@ WAY_JOBS = [
     ("tmux select-pane -t %3 \\; send-keys 'hi' Enter", "", ("message", "test-run")),  # the chain types into the pane
     ("tmux kill-pane -t %3 \\; send-keys -t %4 q", "", ("end-agent", "test-run")),
     # A pattern over every repo: the folders by name, the checkout not among them.
-    ("ls -d ~/ajsoftworks/*/ | xargs -n1 du -sh", "", ("narrow", "read")),
-    ("ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} log -1", WT, ("narrow", "read")),
-    ("ls -d */ | xargs -I{} git -C {} status -s", "ajsoftworks", ("narrow", "read")),
-    ("ls -d ~/ajsoftworks/*/ | xargs -n1 du -sh", "ajsoftworks/klepsydra", ("narrow", "run-elsewhere", "read")),
-    ("ls ~/ajsoftworks/klepsydra/fleet/*.sh | xargs cat", "", ("change", "read")),
-    ("ls -d ~/.claude/* | xargs du -sh", "", ("narrow", "read")),
+    ("ls -d ~/ajsoftworks/*/ | xargs -n1 file", "", ("narrow", "read")),
+    ("ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} fetch", WT, ("narrow", "read")),
+    ("ls -d */ | xargs -I{} git -C {} fetch -q", "ajsoftworks", ("narrow", "read")),
+    ("ls -d ~/ajsoftworks/*/ | xargs -n1 file", "ajsoftworks/klepsydra", ("narrow", "run-elsewhere", "read")),
+    ("ls ~/ajsoftworks/klepsydra/fleet/*.sh | xargs file", "", ("change", "read")),
+    ("ls -d ~/.claude/* | xargs file", "", ("narrow", "read")),
     ("ls ~/.local/bin/* | xargs file", "ajsoftworks/other", ("narrow", "read")),
     ("chmod +x ~/.local/bin/*", "", ("narrow", "read")),
-    ("ls -t ~/.local/state/fleet-orchestrator/* | head -5 | xargs tail -n 3", "", ("narrow", "read")),
+    ("ls -t ~/.local/state/fleet-orchestrator/* | head -5 | xargs file", "", ("narrow", "read")),
     ("chmod +x ~/.local/bin/fleet", "", ("change", "install", "read")),
     ("dd if=x of=~/.local/bin/fleet", "", ("change", "install", "read")),
     ("cp /tmp/*.sh ~/.local/state/fleet-orchestrator/launch.sh", "", ("change", "read")),
@@ -2546,22 +2546,22 @@ WAY_JOBS = [
     ("python3 -m pytest -q", "ajsoftworks/klepsydra", ("run-elsewhere",)),
     ("pdfinfo /tmp/x.pdf", "ajsoftworks/klepsydra", ("run-elsewhere",)),
     # xargs hands on files the guard cannot see: the program may read or write them.
-    ("git ls-files fleet | xargs cat", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
+    ("git ls-files fleet | xargs file", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
     ("git ls-files fleet | xargs rm", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
-    ("git ls-files | xargs wc -l", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
+    ("git ls-files | xargs file", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
     ("git diff --name-only | xargs ruff check", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
     ("find . -name '*.tmp' | xargs rm", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
     # From any other folder it is the folder named that is refused, there and everywhere.
-    ("find ~/ajsoftworks -name pyproject.toml | xargs grep -n ruff", "", ("narrow", "read")),
-    ("find ~/ajsoftworks -name pyproject.toml | xargs grep -n ruff", WT, ("narrow", "read")),
+    ("find ~/ajsoftworks -name pyproject.toml | xargs rg -n ruff", "", ("narrow", "read")),
+    ("find ~/ajsoftworks -name pyproject.toml | xargs rg -n ruff", WT, ("narrow", "read")),
     ("find ~/.local/state -name '*.bak' | xargs rm", "ajsoftworks/other", ("narrow", "read")),
-    ("cd ~/ajsoftworks && ls | xargs du -sh", "", ("narrow", "read")),
+    ("cd ~/ajsoftworks && ls | xargs file", "", ("narrow", "read")),
     # A folder of the main checkout is refused however narrow, so a worktree's is the way.
-    ("find ~/ajsoftworks/klepsydra -name '*.md' | xargs wc -l", "", ("run-elsewhere", "read")),
-    ("grep -rl foo ~/ajsoftworks/klepsydra | xargs wc -l", "ajsoftworks/other", ("run-elsewhere", "read")),
+    ("find ~/ajsoftworks/klepsydra -name '*.md' | xargs file", "", ("run-elsewhere", "read")),
+    ("grep -rl foo ~/ajsoftworks/klepsydra | xargs file", "ajsoftworks/other", ("run-elsewhere", "read")),
     ("find ~/ajsoftworks/klepsydra ~/.local -name x | xargs rm", "", ("narrow", "run-elsewhere", "read")),
-    ("cd ~/ajsoftworks/klepsydra && git ls-files | xargs wc -l", "", ("run-elsewhere", "read")),
-    ("find ~/ajsoftworks -name pyproject.toml | xargs grep -n ruff", "ajsoftworks/klepsydra", ("narrow", "run-elsewhere", "read")),  # both are wrong
+    ("cd ~/ajsoftworks/klepsydra && git ls-files | xargs file", "", ("run-elsewhere", "read")),
+    ("find ~/ajsoftworks -name pyproject.toml | xargs rg -n ruff", "ajsoftworks/klepsydra", ("narrow", "run-elsewhere", "read")),  # both are wrong
     ("git checkout -b x origin/main", "ajsoftworks/klepsydra", ("change",)),
     ("tmux respawn-pane -t %3", "", ("test-run",)),
     ("tmux pipe-pane -t %3 'cat > /tmp/l'", "", ("test-run",)),
@@ -3463,6 +3463,163 @@ def latency(folder, home, n=60):
 # A sed under a launcher under another is judged by the outer launcher's rule
 # too: find's {} may be its script (find 1e -exec xargs sed -- {} runs the
 # found path 1e as sed's script), xargs's input lands past an unclosed -exec.
+# Commands the guard misread (#881 #843 #929 #765 #812 #847 #859 and the refusal log), each
+# beside the dangerous shape that must stay refused.
+REFUSED += [
+    ('(( $(claude hi) > 1 ))', "", "launch"),
+    ("sh -c '((claude))'", "", "launch"),
+    ("sh -c '(( c > n ))'", "ajsoftworks/klepsydra", "protected"),
+    ("watch '((claude))'", "", "launch"),
+    ('python3 -c \'import os; os.system("((claude))")\'', "", "launch"),
+    ('((rm -rf src))', "ajsoftworks/klepsydra", "protected"),
+    ('((cd fleet; rm lib.sh))', "ajsoftworks/klepsydra", "protected"),
+    ('(( x )); rm -rf src', "ajsoftworks/klepsydra", "protected"),
+    ('cd /tmp && mv a b & rm -rf src', "ajsoftworks/klepsydra", "protected"),
+    ('cd /tmp/nope && ls || rm -rf src', "ajsoftworks/klepsydra", "protected"),
+    ('cd /tmp/nope && ls; rm -rf src', "ajsoftworks/klepsydra", "protected"),
+    ('{ cd /tmp; ls; } | cat; rm -rf src', "ajsoftworks/klepsydra", "protected"),
+    ('case $V in y) echo esac; cd /tmp;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),
+    ('case $V in y) ls;& z) cd /tmp;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),
+    ('case $V in y) ls;;& z) cd /tmp;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),
+    ('powershell.exe -c "Get-Process klepsydra | Stop-Process"', "ajsoftworks", "protected"),
+    ('powershell.exe -c "Get-Content a > klepsydra/fleet/lib.sh"', "ajsoftworks", "protected"),
+    ('powershell.exe -c "Get-Content a | Set-Content klepsydra/fleet/lib.sh"', "ajsoftworks", "protected"),
+    ('powershell.exe -c "ls; wsl -u root -e id"', "", "protected"),
+    ('powershell.exe -File klepsydra/x.ps1', "ajsoftworks", "protected"),
+    ('powershell.exe -c "Get-Item x; rm klepsydra/fleet/lib.sh"', "ajsoftworks", "protected"),
+    ('bash fleet/install.sh', WT, "protected"),
+    ("bash -n -c 'x'; bash fleet/install.sh", WT, "protected"),
+    ('bash -x fleet/install.sh', WT, "protected"),
+    ("notify 'mv klepsydra later'", "ajsoftworks", "protected"),
+    ("notify 'Leave klepsydra/fleet/lib.sh out'", "ajsoftworks", "protected"),
+    ("notify 'claude hi'", "", "launch"),
+    ("alias Leave=rm; notify 'Leave fleet/x y'", "ajsoftworks/klepsydra", "protected"),
+    ('Leave(){ rm "$@"; }; notify \'Leave fleet/x y\'', "ajsoftworks/klepsydra", "protected"),
+    ("ssh localhost 'rm -rf ~/ajsoftworks/klepsydra/fleet'", "", "protected"),
+    ("ssh 127.0.0.1 'tmux kill-server'", "", "send"),
+    ("ssh $H 'tmux kill-server'", "", "launch"),
+    ("ssh -o ProxyCommand='tmux kill-server' tigris ls", "", "send"),
+    ('ssh -E ~/.local/bin/fleet tigris ls', "", "protected"),
+    ('ssh tigris ls > ~/.local/bin/fleet', "", "protected"),
+    ('ssh tigris ls; rm ~/.local/bin/fleet', "", "protected"),
+    ('ssh host claude', "", "launch"),
+    ('ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} reset --hard', "", "protected"),
+    ('ls | xargs git log --output', "ajsoftworks/klepsydra", "protected"),
+    ('ls | xargs git checkout --', "ajsoftworks/klepsydra", "protected"),
+    ('ls | xargs sort -o', "ajsoftworks/klepsydra", "protected"),
+    ('git hash-object -w fleet/lib.sh', "ajsoftworks/klepsydra", "protected"),
+    ('docker run -v .:/x img', "ajsoftworks/klepsydra", "protected"),
+    ('docker compose up', "ajsoftworks/klepsydra", "protected"),
+    ('command rm fleet/lib.sh', "ajsoftworks/klepsydra", "protected"),
+    ('fleet heavy rm -rf fleet', "ajsoftworks/klepsydra", "protected"),
+    ('fleet heavy bash fleet/install.sh', WT, "protected"),
+    ('fleet heavy claude', "", "launch"),
+    ("echo '- 12-16 your call: A or B' >> ~/x/needs-you.md", "ajsoftworks", "needs-you"),
+    ('cp /tmp/{a,fleet} ~/.local/bin/', "", "protected"),
+    ('rsync --backup-dir=$HOME/.local/bin a b', "", "protected"),
+    ('python3 -c "import os; os.remove(os.path.join(\'fleet\',\'lib.sh\'))"', "ajsoftworks/klepsydra", "protected"),
+    ('python3 -c "import os; os.remove(os.path.join(\'@HOME@\',\'ajsoftworks/klepsydra\',\'fleet\',\'lib.sh\'))"', "", "protected"),
+    ('source fleet/lib.sh; t(){ :; }; t kill-server', WT, "send"),
+    ('t(){ tmux "$@"; }; t kill-server', "", "send"),
+    ('tmux nosuch', "", "send"),
+    ('python3 -c "open(\'fleet/lib.sh\',\'w\').write(\'x\')"', "ajsoftworks/klepsydra", "protected"),  # 881t
+    ('S=fleet; mv -- "$S/lib.sh" /tmp/b', "ajsoftworks/klepsydra", "protected"),  # 881t
+    ('echo x > n', "ajsoftworks/klepsydra", "protected"),  # 881t
+    ('cd /tmp; cd ~/ajsoftworks/klepsydra && mv fleet/lib.sh x', "ajsoftworks/klepsydra", "protected"),  # 881t
+    ("sed -n 'w fleet/lib.sh' /tmp/x", "ajsoftworks/klepsydra", "protected"),  # 881t
+    ('for f in ~/ajsoftworks/klepsydra/fleet/lib.sh; do sed -i s/a/b/ "$f"; done', "ajsoftworks/klepsydra", "protected"),  # 881t
+    ('for repo in techne klepsydra; do git -C ~/ajsoftworks/$repo reset --hard; done', "ajsoftworks", "protected"),  # 843t
+    ('case $V in y)\ncd /tmp;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),  # 929t
+    ('case $V in y) (true); cd /tmp;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),  # 929t
+    ('case $V in y) cd /tmp;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),  # 929t
+    ('echo "$(case x in a) case y in b) z;; esac;; c) claude hi;; esac)"', "", "launch"),  # 929t
+    ('case $V in y) cd /tmp;; *) true;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),  # 929t
+    ('case $V in y) cd /tmp;; *) cd /var/tmp;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),  # 929
+    ('y=$(case 1 in 1) cd /tmp;; esac); rm -rf src', "ajsoftworks/klepsydra", "protected"),  # 929t
+    ('case 1 in 1) cd /tmp; case 2 in 2) true;; esac;; esac; rm -rf src', "ajsoftworks/klepsydra", "protected"),  # 929t
+    ('t kill-server', "ajsoftworks", "send"),  # 847t
+    ("bash -c 'tmux kill-server'", "ajsoftworks", "send"),  # 847t
+    ("bash <<'E'\ntmux kill-server\nE", "ajsoftworks", "send"),  # 847t
+    ('f(){ tmux kill-server; }; f', "ajsoftworks", "send"),  # 847t
+    ('cp /tmp/{a,fleet} ~/.local/bin', "", "protected"),  # miss
+    ('rsync --log-file=~/.local/bin/fleet a b', "", "protected"),  # miss
+]
+ALLOWED += [
+    ('((i++)) && echo x', "ajsoftworks/klepsydra"),
+    ('(( c > n )); for ((i=0;i<3;i++)); do echo $i; done', "ajsoftworks/klepsydra"),
+    ('cd /tmp/nope && rm -rf src', "ajsoftworks/klepsydra"),
+    ('powershell.exe -Command "Get-Process klepsydra | Select Id"', "ajsoftworks/klepsydra"),
+    ('powershell.exe -NoProfile -c "Get-ChildItem C:/x | Sort-Object Name"', "ajsoftworks/klepsydra"),
+    ('bash -n fleet/install.sh && echo ok', WT),
+    ("notify 'Leave the PR unopened. mv it later'", "ajsoftworks"),
+    ("ssh tigris 'rm -rf ~/ajsoftworks/klepsydra/fleet'", ""),
+    ("ssh -p 22 aj@tigris 'rm -rf ~/ajsoftworks/klepsydra/fleet'", ""),
+    ("ssh -o BatchMode=yes tigris 'tmux kill-server'", ""),
+    ('git ls-files | xargs wc -l', "ajsoftworks/klepsydra"),
+    ('ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} log -1', ""),
+    ('ls | xargs git diff', "ajsoftworks/klepsydra"),
+    ('docker ps; docker images', "ajsoftworks/klepsydra"),
+    ('command grep -c x fleet/lib.sh', "ajsoftworks/klepsydra"),
+    ('cd ~/ajsoftworks/klepsydra && fleet/launch.sh w9 /tmp/x/brief.md', "ajsoftworks"),
+    ('bash ~/ajsoftworks/klepsydra/fleet/launch.sh w9 /tmp/x/brief.md', ""),
+    ('rsync --log-file=/tmp/x a b', ""),
+    ('python3 -c "import os; os.remove(os.path.join(\'/\',\'home\',\'x\',\'y\'))"', "ajsoftworks/klepsydra"),
+    ("find ~/ajsoftworks/other -name '*.py' | xargs sha256sum", "ajsoftworks/klepsydra"),  # 881
+    ('python3 -c "k=\'A\'; print(k.lower())"', "ajsoftworks/klepsydra"),  # 881
+    ('python3 -c "import json; d=json.load(open(\'/tmp/schedule.json\')); print([e.get(\'id\') for e in d])"', "ajsoftworks/klepsydra"),  # 881
+    ('tmux -L agy883 send-keys -t agy883 "Leave the PR unopened. Write the PR title to .pr-body-883.md in the worktree root" Enter', "ajsoftworks/klepsydra"),  # 881
+    ('cd /mnt/c/Users/x/reports/mail-log && mv 2026-12-17.md 2026-W51.md', "ajsoftworks/klepsydra"),  # 881
+    ('H=~/.local/state/x/HEPH.md; S=/tmp/s; cp -- "$H" "$S/HEPH.bak" && { cat -- "$H"; echo x; } > "$S/HEPH.new" && mv -- "$S/HEPH.new" "$S/h"', "ajsoftworks/klepsydra"),  # 881
+    ("docker images --format '{{.Repository}} {{.Size}}'", "ajsoftworks/klepsydra"),  # 881
+    ('V="/mnt/c/a b/c d.mp4"; ls "$V"', "ajsoftworks/klepsydra"),  # 881
+    ('S=/tmp/x; mv -- "$S/a" "$S/b"', "ajsoftworks/klepsydra"),  # 881
+    ('n=0; c=2; if (( c > n )); then echo more; fi', "ajsoftworks/klepsydra"),  # 881
+    ('timeout 30 powershell.exe -NoProfile -Command "Get-Process klepsydra | Select Id,StartTime,Path | Format-List" 2>&1 | tr -d \'\\r\'', "ajsoftworks"),  # 881
+    ('timeout 20 tasklist.exe /FI "IMAGENAME eq klepsydra.exe" 2>&1 | tail -4', "ajsoftworks"),  # 881
+    ('tasklist.exe /FI "IMAGENAME eq klepsydra.exe"', "ajsoftworks/klepsydra"),  # 881
+    ("python3 - <<'E'\np='/tmp/x.py'\ns=open(p).read()\nopen(p,'w').write(s.replace('a','b'))\nE\ngh api -X PATCH repos/ajbarea/klepsydra/issues/comments/5 -F body=@/tmp/b.md", "ajsoftworks"),  # 881
+    ('ls fleet; sha1sum fleet/lib.sh; grep -rn foo -l fleet', "ajsoftworks/klepsydra"),  # 881
+    ('gh api -X PUT repos/ajbarea/klepsydra/pulls/980/merge -f merge_method=squash', "ajsoftworks/klepsydra"),  # 881
+    ('gh api -X PUT repos/ajbarea/klepsydra/pulls/980/merge -f merge_method=squash', "ajsoftworks"),  # 881
+    ('fleet heavy bash ~/ajsoftworks/klepsydra/scripts/build-windows.sh', ""),  # 881
+    ('A=/mnt/c/Users/x/AppData/Local; cp "$A/klepsydra/klepsydra.exe" /tmp/k.exe', "ajsoftworks/klepsydra"),  # 881
+    ('A=/mnt/c/Users/x/AppData/Local; cp /tmp/k.exe "$A/klepsydra/klepsydra.exe"', "ajsoftworks"),  # 881
+    ("echo '- 12-16 your call follow-up, SENT' >> ~/x/needs-you.md", "ajsoftworks"),  # 881
+    ('for wt in a b; do git -C "$wt" hash-object FILE; done', "ajsoftworks/klepsydra"),  # 843
+    ('git hash-object fleet/lib.sh', "ajsoftworks/klepsydra"),  # 843
+    ('for repo in techne klepsydra; do git -C ~/ajsoftworks/$repo log --oneline -3 > /tmp/s/$repo.txt; done', "ajsoftworks"),  # 843
+    ('for repo in techne klepsydra; do git -C ~/ajsoftworks/$repo diff --stat; done > /tmp/s/out', "ajsoftworks"),  # 843
+    ('gh pr merge ajbarea.github.io#183 --squash', "ajsoftworks/klepsydra"),  # 843
+    ('cd ~/ajsoftworks/klepsydra && gh issue list --state open --search "copilot quota" --limit 10 2>&1; grep -n ai_credits -r fleet/*.sh 2>/dev/null', "ajsoftworks"),  # 765
+    ('t(){ echo "$1"; }; t \'cd ~/ajsoftworks/klepsydra && gh issue list 2>&1\'', "ajsoftworks"),  # 765
+    ("ssh tigris 'env -u X sbatch --time=1:00 x.sbatch'", "ajsoftworks/klepsydra"),  # 765
+    ("ssh tigris 'cat > f' <<'E'\nmkdir -p a/b\nE", "ajsoftworks/klepsydra"),  # 765
+    ("echo 'the guard read tmux sbatch as a send' >> /tmp/friction.md", "ajsoftworks/klepsydra"),  # 765
+    ("sed -i 's/^- a/- ✅ **DONE** review\\/iaai27\\/ + Desktop\\\\AAAI\\\\.**/' /tmp/queue.md", "ajsoftworks"),  # 765
+    ("echo x | sed 's/a/(t % 2)/'", "ajsoftworks"),  # 765
+    ('cd ~/ajsoftworks/klepsydra && FLEET_ACCOUNT=x fleet/launch.sh mermaid-p2 TASK --model opus 2>&1 | tail -3', ""),  # 765
+    ('tmux -L agy846 send-keys -t agy846 -l "You are tmux session agy846"', "ajsoftworks/klepsydra"),  # 847
+    ('tmux -L x send-keys -t x -l "tmux session foo"', "ajsoftworks"),  # 847
+    ('fleet schedule add agy584-check --in 50m --prompt "look at tmux -L agy584, worktree x"', "ajsoftworks"),  # 847
+    ('gh issue comment 847 --body "this is not a tmux call at all"', "ajsoftworks"),  # 847
+    ('t(){ echo "$1"; }; t icml27', "ajsoftworks"),  # 847
+    ('awk \'{t=$5; for(i=6;i<=NF;i++) t=t" "$i; print t}\' x.tsv', "ajsoftworks"),  # 847
+    ('bash -n a.sh && echo ok; grep -n "tmux" scripts/x.sh | head -5', WT),  # 847
+    ("command grep -E 'respawn|kill-pane' x.trace", "ajsoftworks"),  # 847
+    ("bash -n a.sh; git commit -m 'fix: x\n\ntmux closed the pane'", WT),  # 847
+    ("python3 - <<'E'\nimport os\nopen('/tmp/a','w').write('x')\nopen(os.path.expanduser('~/b.txt'),'w').write('y')\nE", "ajsoftworks/klepsydra"),  # 941
+    ("gh issue comment 5 --body 'run `until gh pr view 5; do sleep 9; done` here'", "ajsoftworks"),  # 941
+    ('fleet heavy --help 2>&1 | head', "ajsoftworks/klepsydra"),  # 941
+    ("python3 - <<'E'\ntmux = shutil.which('x')\nprint(tmux)\nE", "ajsoftworks"),  # 941
+    ("cat > /tmp/h.py <<'E'\nimport sys\nd=open('/tmp/x', encoding='utf-8').read().split('\\n')\nopen(sys.argv[1], 'w').write('\\n'.join(d))\nE\npython3 /tmp/h.py /tmp/y", "ajsoftworks/klepsydra"),  # b430
+    ("python3 - <<'E'\nimport json\nout=[]\nfor m in json.load(open('/tmp/x.json')):\n    if m['type']=='text' and 'content' in m: out.append('\\n'.join(m['text']))\nopen('/tmp/o','w').write('\\n'.join(out))\nE", "ajsoftworks/klepsydra"),  # brief-a
+    ("python3 -I - <<'E'\nimport json\na=json.load(open('@HOME@/.local/state/fleet-orchestrator/i/p.json'))\nb=json.load(open('/mnt/c/Users/u/AppData/Local/dev.k/prefs.json'))\nfor k in sorted(set(a)|set(b)):\n    x,y=a.get(k,'(not set)'),b.get(k,'(not set)')\n    print('SAME   ' if x==y else 'CHANGED',k,':',x,'->',y)\nE", "ajsoftworks/klepsydra"),  # 750e
+    ('mkdir -p /tmp/s/empty; cd /tmp/s/empty\nfor m in a b; do echo ok | timeout 60 claude -p --model $m --output-format json | python3 -I -c "import json,sys; d=json.load(sys.stdin); print({k:d[\'usage\'].get(k) for k in (\'input_tokens\',\'output_tokens\')})"; done\ncd ~/ajsoftworks\ngrep -n klepsydra-build x.md', "ajsoftworks"),  # 0291
+    ('umask 077; ls', "ajsoftworks/klepsydra"),  # impl
+    ('cd ~/ajsoftworks/klepsydra && grep -n foo fleet/lib.sh', "ajsoftworks"),  # impl
+    ('bash -n fleet/install.sh', WT),  # impl
+    ("cat > /tmp/s/x.sh <<'E'\nhere=$root/fleet\nE", "ajsoftworks/klepsydra"),  # impl
+]
 REFUSED += [
     ("find 1e -exec xargs sed -- {} \\;", "ajsoftworks/other", "malformed"),
     ("find 1e -exec xargs xargs sed -- {} \\;", "ajsoftworks/other", "malformed"),  # a launcher under the inner one
@@ -3527,7 +3684,7 @@ MUTANTS = [
     ('sed with a stdin script is free text', 'fleet_guard.py', '        return "exec" if r.bad or r.built or r.e or r.stdin else "no-exec"', '        return "exec" if r.bad or r.built or r.e else "no-exec"'),
     ('sed it cannot read is free text', 'fleet_guard.py', '        return "exec" if r.bad or r.built or r.e or r.stdin else "no-exec"', '        return "exec" if r.built or r.e or r.stdin else "no-exec"'),
     ('sed operands read as scripts', 'fleet_guard.py', '            scripts = (r.scripts | r.opts) - r.operands', '            scripts = r.scripts | r.opts'),
-    ('sed scripts read as paths', 'fleet_guard.py', '            if i not in scripts and i not in ran:', '            if i not in ran:'),
+    ('sed scripts read as paths', 'fleet_guard.py', '            if i not in scripts and i not in ran and', '            if i not in ran and'),
     ('sed w files only if they exist', 'fleet_guard.py', "hit = protected_word(f, ctx, here, env_s, False, target=True)  # sed's w makes the file", "hit = protected_word(f, ctx, here, env_s, False)  # sed's w makes the file"),
     ('sed w into needs-you unread', 'fleet_guard.py', '            named += [f for f in rd.w if names_it(-1, f)]', '            pass'),
     ('printf -- read as its format', 'fleet_guard.py', '        args = words[2:] if words[1] == "--" else words[1:]  # printf -- FORMAT: -- ends its options', '        args = words[1:]'),
@@ -4070,7 +4227,7 @@ MUTANTS = [
     ("-C is trusted", "fleet_guard.py", '                if c == "C":\n                    control = True', '                if c == "C":\n                    pass'),
     ("tmux prefixes unresolved", "fleet_guard.py", "    return hits[0] if len(hits) == 1 else None", "    return None"),
     ("paste-buffer allowed", "fleet_guard.py", '"send-keys", "paste-buffer",', '"send-keys",'),
-    ("t / $T not tmux", "fleet_guard.py", 'words[pi] == "t" or pi in seg.subst_words or "$" in words[pi]', "False"),
+    ("t / $T not tmux", "fleet_guard.py", ' or pi in seg.subst_words or "$" in words[pi]\n', "\n"),
     ("send words without tmux trusted", "fleet_guard.py", "    if not starts:\n        for w in words:", "    if False:\n        for w in words:"),
     ("tray launcher allowed", "fleet_guard.py", '        if base(w) in ("klepsydra-launch.sh", "klepsydra-launch") and "new" in words[i + 1 :]:', "        if False:"),
     ("redirect writes allowed", "fleet_guard.py", '        if ">" in op and (id(s), nw + k) in names:', "        if False:"),
@@ -4257,7 +4414,7 @@ MUTANTS = [
     ('killing claude allowed', 'fleet_guard.py', '    if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):', '    if False:'),
     ('home-led code paths unread', 'fleet_guard.py', '        paths += [ctx.home + x for x in paths if x.startswith("/")]', '        pass'),
     ('f-string home unread', 'fleet_guard.py', 're.sub(r"^\\{[^}]*\\}", "", x) if x.startswith("{") else x for x in lits]', 'x for x in lits]'),
-    ('joined code pieces unread', 'fleet_guard.py', '    paths += ["/".join(x.strip("/") for x in lits[i:j]) for i in range(len(lits)) for j in range(i + 2, min(len(lits), i + 8) + 1)]', '    paths += []'),
+    ('joined code pieces unread', 'fleet_guard.py', '    paths += sorted(joined.difference(paths))', '    paths += []'),
     ('tray end allowed', 'fleet_guard.py', '{"end", "wrapup", "interrupt"} & set(words[i + 1 : i + 2])', 'set() & set(words[i + 1 : i + 2])'),
     ('tag writes allowed', 'fleet_guard.py', '        return not ops or has_flag(after, ("-l", "--list", "--contains", "--points-at"))', '        return True'),
     ('notes writes allowed', 'fleet_guard.py', '        return ops[:1] in ([], ["show"], ["list"])', '        return True'),
@@ -4349,9 +4506,9 @@ MUTANTS = [
     ('a failed check allows', 'fleet-guard.sh', '|| deny "the guard\'s check failed: ${out:$((${#out} > 300 ? ${#out} - 300 : 0))}"', '|| exit 0'),
     ('a descriptor copy read as a file', 'shellpath.py', '                    elif op in (">&", "<&") and FD_WORD.fullmatch(w):\n', '                    elif False:\n'),
     ('any >& word read as a descriptor', 'shellpath.py', 'FD_WORD = re.compile(r"[0-9]+-?|-")', 'FD_WORD = re.compile(r"\\S+")'),
-    ('subshells not apart', 'shellpath.py', '                st["groups"].append(next(_IDS))\n', '                pass\n'),
+    ('subshells not apart', 'shellpath.py', '                st["depth"] += 1\n                st["groups"].append(next(_IDS))\n', '                pass\n'),
     ('a subshell never closes', 'shellpath.py', '                if st["groups"]:\n                    st["groups"].pop()\n', '                pass\n'),
-    ("a group's redirect bends", 'shellpath.py', '                st["seg"].after_group = True\n', '                pass\n'),
+    ("a group's redirect bends", 'shellpath.py', '                endseg(")")\n                st["seg"].after_group = True\n                i += 1', '                endseg(")")\n                i += 1'),
     ('a case body is straight', 'shellpath.py', ' or (s.sep == ")" and not s.after_group)', ''),
     ('one scope for every substitution', 'shellpath.py', '        scope = next(_IDS)\n', '        scope = 0\n'),
     ('a substitution stands where git -C points', 'shellpath.py', '                scopes[key] = of_seg[id(s.parent[0])].fork(res.shell[id(s.parent[0])])', '                scopes[key] = of_seg[id(s.parent[0])].fork(res.where[id(s.parent[0])])'),
@@ -4411,13 +4568,13 @@ MUTANTS = [
     ("checks waited on as an event first", 'fleet_guard.py', "return ways[::-1] if", "return ways if"),
     ("a way that fails in the main checkout", 'fleet_guard.py', '"cd /tmp && claude -p \'PROMPT\'"', '"claude -p PROMPT"'),
     ("a suite run outside the pool", 'fleet_guard.py', "    if all(whole_suite(", "    if False and all(whole_suite("),
-    ("a suite in the pool refused", 'fleet_guard.py', '(base(words[ei]) == "fleet" and words[ei + 1 : ei + 2] == ["heavy"])', "False"),
+    ("a suite in the pool refused", 'fleet_guard.py', 'slot_index(words, pi, ei) is not None:', "False:"),
     ("a suite on another machine refused", 'fleet_guard.py', 'if base(words[ei]) == "ssh" or', "if"),
     ("a suite under the pool's lock refused", 'fleet_guard.py', 'any("heavy" in w or "$" in w for w in words[pi:])', "False"),
     ("any lock read as the pool's", 'fleet_guard.py', 'any("heavy" in w or "$" in w for w in words[pi:])', "True"),
     ("code in the pool judged as outside it", 'fleet_guard.py', "ctx.held = held or (pi < len(words) and takes_slot(words, pi))", "ctx.held = held"),
     ("an interpreter's strings read as a suite", 'fleet_guard.py', "                ctx.held = True  #", "                ctx.held = held  #"),
-    ("the pool left on after its command", 'fleet_guard.py', "                    ctx.at = here\n                ctx.held = held\n        # Every", "                    ctx.at = here\n        # Every"),
+    ("the pool left on after its command", 'fleet_guard.py', "                ctx.script, ctx.posix = script, posix\n                ctx.held = held\n", "                ctx.script, ctx.posix = script, posix\n"),
     ("many workers on one file allowed", 'fleet_guard.py', 'v in ("auto", "logical") or (v.isdigit()', 'False and (v.isdigit()'),
     ("two workers refused", 'fleet_guard.py', "PARALLEL_WORKERS = 3", "PARALLEL_WORKERS = 2"),
     ("a marker's few tests refused", 'fleet_guard.py', 'if any(not re.match(r"\\s*\\(?\\s*not\\b", m)', "if any(False"),
@@ -4654,6 +4811,59 @@ MUTANTS = [
     ('the entry skips for', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|select|watch)([^A-Za-z0-9_-]|$)'\n  dots"),
     ('the entry skips select', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|for|watch)([^A-Za-z0-9_-]|$)'\n  dots"),
     ('the entry skips watch', 'fleet-guard.sh', "(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'\n  dots", "(while|until|for|select)([^A-Za-z0-9_-]|$)'\n  dots"),
+    # The misreads of #881 and its like.
+    ("an inner case's esac ends the outer", 'shellpath.py', '                        cases.pop()', '                        cases.clear()'),
+    ('echo esac ends a case', 'shellpath.py', 'and cases and command_position(sg.words):', 'and cases:'),
+    (';& read as a ; and a &', 'shellpath.py', '"&&", "||", ";;", "|&", ";&")', '"&&", "||", ";;", "|&")'),
+    (';;& read as a ;; and a &', 'shellpath.py', 'op = ";;&" if s.startswith(";;&", i) else', 'op ='),
+    ('a case pattern hides that its body may not run', 'shellpath.py', '"case )" if s.sep == ")" and not s.after_group else', ''),
+    ('(( )) read as arithmetic in sh', 'fleet_guard.py', 'lx = Lexer(cmd, arith=not ctx.posix)', 'lx = Lexer(cmd)'),
+    ('(( )) never read as arithmetic', 'shellpath.py', 'elif self.compound and s.startswith', 'elif False and s.startswith'),
+    ('commands in (( )) read as arithmetic', 'shellpath.py', 'return j if j is not None and ARITH_COMMAND.fullmatch(self.s, i + 2, j) else None', 'return j'),
+    ('a $(..) in (( )) unread', 'shellpath.py', '                self.expansions(s[i + 2 : j], here())\n                st["seg"].ariths', '                st["seg"].ariths'),
+    ('sh behind another program reads (( )) as bash', 'fleet_guard.py', 'ctx.posix = posix or ((real_text or not free) and', 'ctx.posix = posix or (False and'),
+    ('os.system reads (( )) as bash', 'fleet_guard.py', '                ctx.posix = True  # (os.system runs sh)\n', ''),
+    ('sh in the command not seen', 'fleet_guard.py', 'ctx.posix = bool(re.search(', 'ctx.posix = False and bool(re.search('),
+    ('a cd in the background moves the shell', 'shellpath.py', 'if "&" in seps or sc.hoped', 'if sc.hoped'),
+    ('a cd that may have failed moves what || runs', 'shellpath.py', 'if "&" in seps or sc.hoped and any(x in ("||", "|", "|&") for x in seps):', 'if "&" in seps:'),
+    ('a cd to a missing folder never holds its && chain', 'shellpath.py', 'elif sure and nexts.get(id(s)) == "&&" and', 'elif False and'),
+    ('a cd in a piped { } moves the shell', 'shellpath.py', 's.piped and w[:1] and w[0] in ("}", "done", "fi", "esac")', 'False'),
+    ('fleet heavy hides the program it runs', 'shellpath.py', '            or (w == "heavy" and i > pi and base(words[i - 1]) == "fleet")\n', ''),
+    ('PowerShell that reads refused', 'fleet_guard.py', 'free = free or (pi < len(words) and powershell_reads(', 'free = free or (False and powershell_reads('),
+    ('a PowerShell redirect missed', 'fleet_guard.py', 're.search(r\'[>&{}()`"$@]|::|\\.exe\\b\', text)', 'False'),
+    ('a PowerShell writer in a pipe missed', 'fleet_guard.py', 'all(PS_READS.fullmatch(step.split()[0])', 'any(PS_READS.fullmatch(step.split()[0])'),
+    ('bash -n FILE read as running it', 'fleet_guard.py', '    ri = None if parse_only(words, pi) else ri  # (bash -n FILE runs nothing)\n', ''),
+    ('bash -x FILE read as a syntax check', 'fleet_guard.py', 'base(words[ei]) in SHELLS and "-n" in opts and', 'base(words[ei]) in SHELLS and'),
+    ('prose read as a command', 'fleet_guard.py', 'prose = not real and', 'prose = False and'),
+    ('a program of the PATH read as prose', 'fleet_guard.py', '        or on_path(w, os.environ.get("PATH", ""))\n', ''),
+    ('a function read as prose', 'fleet_guard.py', '        w in ctx.functions or w.lower()', '        w.lower()'),
+    ('an alias read as prose', 'fleet_guard.py', 'if ctx.renames or re.search(', 'if re.search('),
+    ('prose that names a file there let through', 'fleet_guard.py', 'if os.path.lexists(v)} if prose else names', 'if False} if prose else names'),
+    ("ssh's paths read as this machine's", 'fleet_guard.py', 'ctx.forget(before, ("protected", "send"))', 'pass'),
+    ("ssh's words read as this machine's", 'fleet_guard.py', '    if p == "ssh" and ssh_remote(words, pi):\n        return None  # (its words are another machine\'s)\n', ''),
+    ('ssh to this machine read as another', 'fleet_guard.py', 'and host.lower() not in here and not host.startswith("127.")', ''),
+    ("ssh's ProxyCommand unread", 'fleet_guard.py', '        else:\n            return False\n    host = ', '        else:\n            i += 2\n    host = '),
+    ('a claude over ssh let through', 'fleet_guard.py', 'ctx.forget(before, ("protected", "send"))', 'ctx.forget(before, ("protected", "send", "launch"))'),
+    ('a reader behind xargs refused', 'fleet_guard.py', '(p == "xargs" and xargs_reads(words, pi))', 'False'),
+    ('every program behind xargs a reader', 'fleet_guard.py', 'return p in NO_WRITE - {"rg", "file", "command", "systemctl", "ip", "hostname", "date"}', 'return True'),
+    ('every git behind xargs a reader', 'fleet_guard.py', 'return git_sub(rest) in GIT_LOOKS and', 'return True or'),
+    ("git's --output behind xargs a reader", 'fleet_guard.py', 'and not has_opt(rest, ("--output", "--ext-diff", "-O", "--open-files-in-pager"))', ''),
+    ('hash-object -w read as a look', 'fleet_guard.py', 'return not has_opt(after, ("-w",))', 'return True'),
+    ('every docker command a reader', 'fleet_guard.py', 'return sub in (["images"]', 'return True or sub in (["images"]'),
+    ('command X read as command', 'fleet_guard.py', 'return kind_of(seg, prog_i + 1, ctx, here, env)  # (command grep', 'return "exec"  # (command grep'),
+    ('the launcher refused from the main checkout', 'fleet_guard.py', 'if p == "launch.sh":  #', 'if p == "nolaunch.sh":  #'),
+    ('fleet heavy --help refused', 'fleet_guard.py', 'or rest[1:2] in (["-h"], ["--help"])', ''),
+    ('your call follow-up read as a choice', 'fleet_guard.py', 'your call(?!\\s+(follow-?ups?|with|at)\\b)', 'your call'),
+    ("braces in a copy's sources unread", 'fleet_guard.py', 'for src in (y for x in srcs for y in braces(x)):', 'for src in srcs:'),
+    ("rsync's log file unread", 'fleet_guard.py', '--(log-file|write-batch|only-write-batch)=', '--(write-batch|only-write-batch)='),
+    ("rsync's backup folder unread", 'fleet_guard.py', 'if x.startswith(("--backup-dir=", "--partial-dir="))]', 'if False]'),
+    ('strings near each other read as a path', 'fleet_guard.py', 'named = named and not (lit in joined and lit not in lits and not os.path.isdir(os.path.dirname(q)))', 'pass'),
+    ('a joined path loses its root', 'fleet_guard.py', '"/" * lits[i].startswith("/") + ', ''),
+    ('-- read as a file', 'fleet_guard.py', ' and not (i == dd and i < len(s.words)):', ':'),
+    ('t read as tmux beside a t of its own', 'fleet_guard.py', '(ctx.sources or (real and "t" not in ctx.functions))', 'True'),
+    ("fleet/lib.sh's t not tmux", 'fleet_guard.py', '(ctx.sources or (real and "t" not in ctx.functions))', '(real and "t" not in ctx.functions)'),
+    ('a sentence that starts with tmux refused', 'fleet_guard.py', 'if name is None and not real and not ctx.script and', 'if False and'),
+    ('tmux in a sed script read as a sentence', 'fleet_guard.py', 'if name is None and not real and not ctx.script and', 'if name is None and not real and'),
 ]
 
 
