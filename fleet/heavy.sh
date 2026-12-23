@@ -40,6 +40,10 @@
 # plus shmem over its process group and descendants, sampled every
 # FLEET_HEAVY_SAMPLE_S), samples taken, exit code, what it waited for, and its
 # target (repo: command, its arguments quoted). Readings come from files: no process is started to take one.
+# Before it waits, a run says how long its target usually takes and the longest it took
+# (the last 20 on record, less those the pool's own limit ended: 124, 137), when that is a
+# minute or more. The fleet guard reads the same runs to refuse a timeout around this
+# script that would end sooner (fleet_guard.py's short_timeout, #953).
 #
 # Kept from the single lock: it refuses to wait on a slot one of its own
 # callers holds (an outer flock on the same file would wait forever). The slot
@@ -90,7 +94,12 @@ case ${FLEET_HEAVY_TRY:-} in
   1) try=1 ;;
   *) echo "heavy.sh: FLEET_HEAVY_TRY must be 1 or 0, not '$FLEET_HEAVY_TRY'" >&2; exit 2 ;;
 esac
-[[ ${FLEET_HEAVY_PROBE:-} == 1 ]] || (( $# )) || { echo "usage: fleet/heavy.sh COMMAND [ARGS...]" >&2; exit 2; }
+usage="usage: fleet heavy COMMAND [ARGS...]: runs it in the heavy pool (FLEET_HEAVY_TIMEOUT=SECONDS limits the run, 3600 unset; fleet doctor shows who holds the pool)"
+case ${1:-} in
+  -h | --help) echo "$usage"; exit 0 ;;
+  -*) echo "heavy.sh: no option $1. $usage" >&2; exit 2 ;; # (else it would queue as a command)
+esac
+[[ ${FLEET_HEAVY_PROBE:-} == 1 ]] || (( $# )) || { echo "$usage" >&2; exit 2; }
 t0=$EPOCHREALTIME
 
 # The wall's history: a "queued" line when a run must wait, a "took" line when
@@ -273,12 +282,17 @@ key=${key:0:200}
 # five; any other run (failed, stopped, too short to sample twice) may raise the
 # estimate while it is among the target's last five runs, never lower it.
 est=0 lines=0
-peaks=() recent=()
+peaks=() recent=() took=()
 for f in "$runlog.1" "$runlog"; do # the rotated half first, so the newest five win
   [[ -r $f ]] || continue
-  while IFS=$'\t' read -r _ _ _ _ pk smp rc _ k; do
+  while IFS=$'\t' read -r _ _ _ ran pk smp rc _ k; do
     [[ $f == "$runlog" ]] && lines=$((lines + 1))
-    [[ $k == "$key" && $pk =~ ^[0-9]+$ ]] || continue
+    [[ $k == "$key" ]] || continue
+    if [[ $ran =~ ^[0-9]+$ && $rc != 124 && $rc != 137 ]]; then
+      took+=("$ran")
+      (( ${#took[@]} > 20 )) && took=("${took[@]:1}")
+    fi
+    [[ $pk =~ ^[0-9]+$ ]] || continue
     if [[ $rc == 0 && $smp =~ ^[0-9]+$ ]] && (( smp >= 2 )); then
       peaks+=("$pk"); recent+=(0)
       (( ${#peaks[@]} > 5 )) && peaks=("${peaks[@]:1}")
@@ -292,6 +306,20 @@ for c in "${peaks[@]}"; do (( c > est )) && est=$c; done
 (( ${#peaks[@]} )) || est=$default_mib
 for c in "${recent[@]}"; do (( c > est )) && est=$c; done
 (( est < floor )) && est=$floor
+span() { if (( $1 < 120 )); then REPLY="$1 s"; else REPLY="$(( ($1 + 30) / 60 )) min"; fi; } # SECONDS
+if (( ${#took[@]} && ! try )); then
+  sorted=()
+  for c in "${took[@]}"; do # an insertion sort: twenty at most, and no process
+    for (( k = ${#sorted[@]}; k > 0 && sorted[k - 1] > c; k-- )); do sorted[k]=${sorted[k - 1]}; done
+    sorted[k]=$c
+  done
+  if (( sorted[-1] >= 60 )); then
+    span "${sorted[${#sorted[@]} / 2]}"; c=$REPLY
+    span "${sorted[-1]}"
+    # "running ", as every progress line: techne's quality/run.py tells them from errors by it.
+    echo "heavy.sh: running this usually takes $c, at longest $REPLY (runs on record: ${#took[@]}), after any wait for a slot" >&2
+  fi
+fi
 
 # --- the pool's files ---
 

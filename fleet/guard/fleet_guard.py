@@ -901,7 +901,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         if real:  # a command that runs, not a word read as one to over-approximate
             check_stdin_shell(s, pi, ctx, segs, env_s)
             if lx.ok:
-                check_heavy(s, pi, ctx, here, env_s)
+                check_heavy(s, pi, ctx, here, env_s, shell.get(id(s), here))
     if depth == 0:
         ctx.at = None
         check_pr_polls(cmd, ctx)
@@ -4845,7 +4845,7 @@ def whole_make(rest, folder, ctx, env, depth):
         i += width
     if any("$" in w for w in targets + files):
         return False
-    for d in dirs:
+    for d in dirs if depth else ():  # (the walk has moved the command itself: FOLDER is where its -C points)
         folder = resolve_dir(folder, expand_home(d, ctx, env))
     if "$" in folder or folder.startswith(UNKNOWN_DIR):
         return False
@@ -5033,17 +5033,17 @@ def short_timeout(s, pi, folder, ctx):
     )  # fmt: skip
 
 
-def check_heavy(s, pi, ctx, here, env):
-    """The command at PI of S against the heavy pool's two rules. Kept, and refused after
+def check_heavy(s, pi, ctx, here, env, opened):
+    """The command at PI of S, run in HERE from a shell in OPENED, against the heavy pool's
+    two rules. Kept, and refused after
     every other check, so a command refused for more than one cause names the other first."""
     if ctx.held or ctx.heavy or s.pattern or pi >= len(s.words) or not here:
         return
     if not re.search(r"pytest|py\.test|cargo|playwright|make|fleet", " ".join(s.words)):
         return
     if takes_slot(s.words, pi):
-        for folder in here[:1] if len(here) == 1 else ():
-            if got := short_timeout(s, pi, folder, ctx):
-                ctx.heavy = (here, *got)
+        if len(opened) == 1 and (got := short_timeout(s, pi, opened[0], ctx)):
+            ctx.heavy = (opened, *got)
         return
     if all(whole_suite(s.words, pi, folder, ctx, env) for folder in here):
         cmd = in_pool(s, pi)

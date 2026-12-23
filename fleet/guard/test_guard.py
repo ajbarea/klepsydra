@@ -60,6 +60,13 @@ loop: loop2
 loop2: loop
 \t$(MAKE) loop
 short: ; pytest -q
+all: test
+sub:
+\t$(MAKE) -C web shots
+own:
+\tnice fleet heavy bash -c 'pytest -q'
+pooled:
+\tflock -o /tmp/fleet-heavy.lock uv run pytest
 pre-push:
 \tuv run python scripts/gate.py
 """
@@ -68,6 +75,7 @@ pre-push:
 POOL_LOG = """1\t2\t100\t2812\t5\t9\t143\t-\tsuites: make pre-push
 2\t2\t0\t3600\t5\t9\t124\t-\tsuites: make pre-push
 3\t2\t300\t600\t5\t9\t0\t-\tsuites: make pre-push
+5\t1\t0\t1000\t5\t9\t0\t-\tsuites: bash big.sh
 4\t1\t0\t30\t5\t9\t0\t-\tsuites: uv run pytest -k a\\ or\\ b
 """
 
@@ -104,6 +112,8 @@ def make_home():
     (home / "ajsoftworks" / "other").mkdir()
     (home / "ajsoftworks" / "suites" / ".git").mkdir(parents=True)  # a repo with test suites (#940)
     (home / "ajsoftworks" / "suites" / "Makefile").write_text(SUITES_MAKEFILE)
+    (home / "ajsoftworks" / "suites" / "web").mkdir()
+    (home / "ajsoftworks" / "suites" / "web" / "Makefile").write_text("shots:\n\tnpx playwright test\n")
     (home / "ajsoftworks" / "suites" / "GNUmakefile.big").write_text("test:\n\tpytest\n" + "#" * (1 << 18))
     os.mkfifo(home / "ajsoftworks" / "suites" / "pipe.mk")  # reading it would hang the guard
     (st / "heavy-runs.tsv").write_text(POOL_LOG)
@@ -2418,7 +2428,7 @@ SUITES = "ajsoftworks/suites"
 WHOLE = [
     "pytest", "pytest -q", "uv run pytest -q 2>&1 | tail -3", ".venv/bin/pytest tests/", "python3 -m pytest -q", "pytest .", "pytest web/tests",
     "uv run --with pytest python -m pytest tests/ -q -ra", "timeout 600 uv run pytest -q", "FOO='a b' pytest -q", "py.test -x",
-    "cd /tmp; cd ~/ajsoftworks/suites && make test", "make test", "make ci", "make lint unit", "make one", "make note", "make some", "make short",
+    "cd /tmp; cd ~/ajsoftworks/suites && make test", "make test", "make ci", "make all", "make sub", "make lint unit", "make one", "make note", "make some", "make short",
     "make -C ~/ajsoftworks/suites test", "make -C ../suites test", "make -f Makefile test", "make -j 4 test", "gmake test", "make -k test PORT=1",
     "pytest -n auto tests/test_x.py", "pytest -n4 tests/test_x.py", "pytest --numprocesses=6 -k foo", 'pytest -m "not slow"', "pytest tests/test_*.py",
     "pytest tests/test_x.py tests", "pytest -q --tb short", 'pytest -W "ignore::x" -q', "pytest --ignore tests/test_x.py", "pytest -q --deselect tests/a.py::b",
@@ -2426,7 +2436,7 @@ WHOLE = [
     "nice -n 5 pytest -q", "flock /tmp/mine.lock pytest -q", "coverage run -m pytest", "eval 'pytest -q'",
     "cargo test", "cargo +nightly test", "cargo test -q -p klepsydra-fleet --lib", "cargo nextest run", "cargo test -- --nocapture --test-threads=1",
     "npx playwright test", "npx -y playwright@1.63 test --workers=1 --reporter list", "pnpm exec playwright test",
-    "timeout 2900 fleet heavy make pre-push", 'timeout -k 5 20 fleet heavy uv run pytest -k "a or b"', "timeout 45m fleet heavy make pre-push",
+    "timeout 2900 fleet heavy make pre-push", 'timeout -k 5 20 fleet heavy uv run pytest -k "a or b"', "timeout 45m fleet heavy make pre-push", "timeout 60 fleet heavy bash big.sh",
 ]  # fmt: skip
 REFUSED += [(c, SUITES, "heavy") for c in WHOLE]
 REFUSED += [("pytest -q; rm -rf ~/ajsoftworks/klepsydra/fleet", SUITES, "protected")]  # the graver cause is the one it names
@@ -2436,7 +2446,7 @@ ALLOWED += [(c, SUITES) for c in [
     "fleet heavy pytest -q", "FLEET_HEAVY_TIMEOUT=60 fleet heavy make test", "flock -o /tmp/fleet-heavy.lock pytest -q", 'flock "$LOCK" pytest -q',
     "flock -o /tmp/fleet-heavy.lock -c 'pytest -q'", "fleet heavy bash -c 'pytest -q'", "bash ~/x/heavy.sh pytest", "nice bash ~/x/heavy.sh make test",
     "ssh tigris 'cd x && pytest -n 8'", "ssh tigris pytest -n 8",
-    "make lint", "make", "make help", "make slow", "make pre-push", "make -n test", "make -sn test", "make some ARGS=tests/test_x.py", "make nosuch",
+    "make lint", "make", "make help", "make slow", "make own", "make pooled", "make pre-push", "make -n test", "make -sn test", "make some ARGS=tests/test_x.py", "make nosuch",
     "make test UV='fleet heavy uv run'", "make -C /nosuch test", "make $T", "make loop", "make -f GNUmakefile.big test", "make -f pipe.mk test",
     "cargo test palette", "cargo test --lib history", "cargo test --no-run", "cargo build", "cargo test -- one", "cargo test --test it", "cargo nextest list",
     "npx playwright test a.spec.js", "npx playwright test -g x", "npx playwright install chromium", "npm test", "node --test src/*.test.js",
@@ -2446,6 +2456,7 @@ ALLOWED += [(c, SUITES) for c in [
     "timeout 3200 fleet heavy make pre-push", "timeout 20 fleet heavy make other", 'timeout 5 fleet heavy uv run pytest $T', "timeout $N fleet heavy make pre-push",
     "FLEET_HEAVY_TIMEOUT=9 fleet heavy make pre-push", "timeout 1h fleet heavy make pre-push",
 ]]  # fmt: skip
+REFUSED += [(c, "", "heavy") for c in ("make -C ajsoftworks/suites test", "make -C ajsoftworks/suites sub")]  # (its folder's Makefile, not the cwd's)
 ALLOWED += [("timeout 2900 fleet heavy make pre-push", "ajsoftworks/other")]  # no run of it here is on record
 
 
@@ -4386,11 +4397,12 @@ MUTANTS = [
     ("a make variable given on the line ignored", 'fleet_guard.py', "        self.vars.update(given)\n", ""),
     ("a Makefile's call not read", 'fleet_guard.py', 'elif inner.startswith("call "):', "elif False:"),
     ("a recipe that takes its own slot refused", 'fleet_guard.py', "and not takes_slot(s.words, pi) and whole_suite", "and whole_suite"),
-    ("make -C read in the wrong folder", 'fleet_guard.py', "        folder = resolve_dir(folder, expand_home(d, ctx, env))\n", "        pass\n"),
+    ("make -C read in the wrong folder", 'fleet_guard.py', "    for d in dirs if depth else ():", "    for d in dirs:"),
+    ("a recipe's make -C read in the wrong folder", 'fleet_guard.py', "    for d in dirs if depth else ():", "    for d in ():"),
     ("a dry make refused", 'fleet_guard.py', "        if MAKE_DRY.fullmatch(w):\n", "        if False:\n"),
     ("a pipe read as a Makefile", 'fleet_guard.py', "if os.path.isfile(path) and os.path.getsize(path) <= MAKEFILE_MAX:", "if os.path.exists(path) and not path.endswith('.mk') or path.endswith('.mk') and 1 / 0:"),
     ("a Makefile of any size read", 'fleet_guard.py', "os.path.getsize(path) <= MAKEFILE_MAX", "True"),
-    ("a suite named before a graver cause", 'fleet_guard.py', "                ctx.heavy = (here, *got)\n        return\n    if all(", "                ctx.heavy = (here, *got)\n        return\n    ctx.findings = [] if ctx.findings else ctx.findings\n    if all("),
+    ("a suite named before a graver cause", 'fleet_guard.py', "            ctx.heavy = (opened, *got)\n        return\n    if all(", "            ctx.heavy = (opened, *got)\n        return\n    ctx.findings = [] if ctx.findings else ctx.findings\n    if all("),
     ("a short timeout around the pool allowed", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if True:\n"),
     ("the wait for a slot not counted", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if limit >= longest:\n"),
     ("a run the pool ended counted as the longest", 'fleet_guard.py', 'and x[6] not in ("124", "137")', ""),
