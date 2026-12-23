@@ -115,7 +115,7 @@ a.wn-line[href]:hover, .wn-meta a:hover { text-decoration: underline; text-under
   .wn-arrive .wn-run .wn-row { animation: wn-rise 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) calc(160ms + var(--i) * 70ms) backwards; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #whatsnew, #whatsnew * { animation: none; transition: none; }
+  .wn-river .flow, .wn-arrive .wn-river, .wn-arrive .wn-run .wn-row { animation: none; }
 }
 @keyframes wn-flow { to { stroke-dashoffset: -396; } }
 @keyframes wn-run { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
