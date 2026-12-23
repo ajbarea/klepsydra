@@ -268,6 +268,7 @@ ELSEWHERE = way(
     "run-elsewhere", "Run it in a worktree, or from any other folder when it needs no file of this one",
     f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main",
 )  # fmt: skip
+RENAME_T = way("rename", "`t` is read as fleet/lib.sh's own tmux command: give a function of yours another name, or write the text to a file with the Write tool.")
 AS_WELL = way("run-elsewhere", "Do that in a worktree or another folder as well, since this one is the main checkout", ELSEWHERE[2])
 CHECK_OUT = way("check-out", "Check a PR out in a worktree", f"git -C {MAIN} worktree add .claude/worktrees/NAME origin/BRANCH", ", or run gh pr checkout inside one")
 READ = way("read", "To read, use the Read tool, cat, grep, head or git diff.")
@@ -301,10 +302,11 @@ def own_tmux(command=""):
     return way("test-run", "For a test run of your own, use a tmux server of your own", f"tmux -L NAME {command}".rstrip())
 
 
-def tmux_ways(name, piece, args, killing):
+def tmux_ways(name, piece, args, killing, other=False):
     """The ways out of a tmux command that reached the fleet's server: NAME (PIECE as
     written in ARGS) on a server of the session's own, and what it does to an agent done
-    the fleet's way. A pane id (%3) is an agent's pane, so that way comes first."""
+    the fleet's way. A pane id (%3) is an agent's pane, so that way comes first; on a
+    server the command names itself (OTHER), %3 is no agent's."""
     at, pane, own = args.index(piece) if piece in args else 0, "", ""
     sends = name not in ("load-buffer", "set-buffer")  # (a buffer's text goes where the first paste-buffer after it says)
     for w in args[at:]:  # this command's own target, up to the ; that ends it
@@ -321,6 +323,7 @@ def tmux_ways(name, piece, args, killing):
     later = [tmux_resolve(b) or "" for a, b in zip(args[at:], args[at + 1 :]) if a.endswith(";")]  # (select-pane -t %3 ; send-keys hi)
     killing = killing or any(x.startswith(("kill-", "respawn-")) for x in later)
     typing = name in types or any(x in types for x in later)
+    pane = "" if other else pane
     agent = [CLOSE] if killing else [message(pane or "PANE")] if typing else []
     if typing and not killing and {"/exit", "/quit"} & set(args):
         agent.insert(0, CLOSE)
@@ -328,9 +331,11 @@ def tmux_ways(name, piece, args, killing):
     return [*agent, mine] if pane else [mine, *agent]
 
 
-def pr_ways(words, k):
+def pr_ways(words, k, moved=False):
     """The ways to wait on the pull request that the gh pr command at word K reads. A
-    number or a repo it does not spell out stays a blank: a wrong one names another PR."""
+    number or a repo it does not spell out stays a blank: a wrong one names another PR.
+    MOVED: the command changes the folder or GH_REPO first, so the call's own folder may
+    be another repository's."""
     names, repo = gh_names(words, k), ""
     ref = names[2] if len(names) > 2 else ""
     for i, w in enumerate(words):
@@ -340,7 +345,7 @@ def pr_ways(words, k):
             repo = words[i + 1] if i + 1 < len(words) else ""
     if m := re.match(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)(?![\w-])", ref):
         repo, ref = m[1], m[2]
-    named, repo = bool(repo), repo if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else "OWNER/REPO"
+    named, repo = bool(repo) or moved, repo if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else "OWNER/REPO"
     n = ref if ref.isdigit() else "N"
     ways = [
         way("wait-pr", "Wait for the event, in the background",
@@ -686,16 +691,33 @@ def fold_word(segs, seg, idx):
 SHALLOW = ("--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--update-shallow", "--unshallow")
 
 
+def remove_ways(after, ctx, bases, env):
+    """The ways to remove the worktree that git worktree's arguments AFTER, read in
+    BASES, name: with klepsydra's checkout and the worktree's whole path, since another
+    repository may hold a worktree of the same name."""
+    d = next((x for x in after[1:] if not x.startswith("-")), "")
+    at = [tilde(x, ctx) for x in candidates(d, ctx, bases, env, False)] if d else []
+    name = d if re.fullmatch(r"\w[\w.-]*", d) else ""  # (git finds a worktree by its last folder too)
+    d = at[0] if len(set(at)) == 1 and not name and re.fullmatch(r"[~/][\w./-]+", at[0]) else "DIR"
+    return [
+        way("remove-worktree", "Remove it without --force, which git allows once nothing in it is left to lose", f"git -C {MAIN} worktree remove {name or d}"),
+        way("look-worktree", "If git says it holds files, see whose they are before you clear any", f"git -C {d} status --short"),
+    ]
+
+
 def updates_main(sub, after, ctx):
     """Whether git SUB with arguments AFTER is a step of bringing main up to date."""
     ops = [x for x in after if not x.startswith("-")]
     if sub == "fetch":
         return any(re.search(r":(refs/heads/)?main$", x) for x in ops)
-    if sub in ("checkout", "switch") and ops == ["main"] and "--" not in after:
+    if sub in ("checkout", "switch") and ops in (["main"], ["origin/main"]) and "--" not in after:
         return True
+    if sub in ("checkout", "switch", "branch", "update-ref") and ops[1:] in (["origin/main"], ["FETCH_HEAD"]):  # (checkout -B main origin/main)
+        return "main" in ops[:1] + [os.path.basename(x) for x in ops[:1]]
     if sub in ("merge", "rebase", "reset") and any(re.fullmatch(r"origin/main|FETCH_HEAD|(main)?@\{u(pstream)?\}", x) for x in ops):
         return True
-    return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") and "pull" in ctx.all_words)
+    pulls = any(w == "pull" and "git" in ctx.all_words[max(0, k - 2) : k] for k, w in enumerate(ctx.all_words))  # (git -C DIR pull)
+    return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") or (sub == "checkout" and ops in (["."], ["HEAD", "."]))) and pulls
 
 
 def main_git_ok(sub, after):
@@ -1553,7 +1575,9 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             (fleet_own and named - TMUX_READ)
             or (any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (own_server(socks) and "-S" not in lits))
         ):
-            ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server.", own_tmux(), message())
+            kills = any(x.startswith(("kill-", "respawn-")) for x in named)
+            what = "closes or replaces a pane" if kills else "types into a pane"
+            ctx.deny("send", f"this code runs a tmux command that {what} on the fleet's tmux server.", *([own_tmux(), message()] if not kills else [CLOSE, own_tmux()] if any(re.match(r"%\d", x) for x in lits) else [own_tmux(), CLOSE]))
     for args in spawn_args(text):
         # A string outside a list is a whole command (os.system, shell=True); and
         # every string of the call in order is one argv: run(["git", "pull"]),
@@ -2147,7 +2171,8 @@ def check_tmux(seg, pi, ctx, real=True):
     for j in starts:
         args = words[j + 1 :]
         fleet_server = base(words[j]) != "tmux"
-        own_fleet = words[j] == "t"
+        lib_t = own_fleet = words[j] == "t"
+        other = any(w.startswith("TMUX_TMPDIR=") for w in ctx.all_words)  # it names a server that is not the fleet's
         socket_named = control = conf = False
         k = 0
         while k < len(args) and args[k].startswith("-") and args[k] not in ("-", "--"):
@@ -2162,11 +2187,13 @@ def check_tmux(seg, pi, ctx, real=True):
                         v = args[k] if k < len(args) else ""
                     if c == "L":
                         socket_named = True
+                        other = other or v != FLEET_SOCKET
                         if not own_server([v]):
                             fleet_server = own_fleet = True
                     elif c in "Sf":
                         fleet_server = True  # a socket path or config file: not one the guard can read
                         own_fleet = own_fleet or c == "S"
+                        other = other or c == "S"
                         conf = conf or c == "f"
                     break
                 if c == "C":
@@ -2237,12 +2264,13 @@ def check_tmux(seg, pi, ctx, real=True):
                     f"this runs `tmux {name or piece}` on the fleet's tmux server (a bare tmux in an agent's pane "
                     "reaches it), where a session only reads (capture-pane, list-panes, display-message, show-options) "
                     "or opens a window of its own.",
-                    *tmux_ways(name, piece, args[k:], False),
+                    *([RENAME_T] if lib_t and name is None else []),
+                    *tmux_ways(name, piece, args[k:], False, other),
                 )
                 return
             if name in TMUX_REFUSED or killing:
                 what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
-                ctx.deny("send", f"this runs `tmux {name}` on the fleet's tmux server, which {what}.", *tmux_ways(name, piece, args[k:], what.startswith("kills")))
+                ctx.deny("send", f"this runs `tmux {name}` on the fleet's tmux server, which {what}.", *tmux_ways(name, piece, args[k:], what.startswith("kills"), other))
                 return
     if not starts:
         for w in words:
@@ -3534,8 +3562,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
-                *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
-                CHANGE,
+                *(remove_ways(after, ctx, bases, env) if sub == "worktree" else [CHECK_OUT, CHANGE] if sub == "fetch" and any("pull/" in x for x in after) else [UPDATE_MAIN, CHANGE] if updates_main(sub, after, ctx) else [CHANGE]),
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
         in_main_checkout(b, ctx) for b in bases
@@ -3685,7 +3712,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         if contents:
             for d in candidates(dest, ctx, bases, env):
                 if holds_protected(d, ctx) or in_main_checkout(d, ctx):
-                    return deny_protected(ctx, d, holder=True)
+                    return deny_protected(ctx, d, holder=True, ways=[CHANGE, INSTALL, READ] if from_fleet(srcs, ctx, bases, env) else None)
         for d in candidates(dest, ctx, bases, env):
             if os.path.isdir(d) or dest.endswith("/"):
                 for src in (y for x in srcs for y in braces(x)):
@@ -3861,13 +3888,20 @@ def deny_hit(ctx, hit, bases, env):  # returns True: a refusal was made
     """A refusal of HIT, a protected file or the checkout itself, named by a word of the
     command or found by a pattern over a wider folder (ls -d ~/ajsoftworks/*/ | xargs du,
     chmod +x ~/.local/bin/*): there the others it finds may be named."""
-    def found(globs, words):
-        return any(hit in candidates(w, ctx, bases, env, globs) for w in words)
-
+    named = any(hit in candidates(w, ctx, bases, env, False) for w in ctx.all_words)
+    wide = [p for c in (candidates(w, ctx, bases, env) for w in ctx.all_words) if hit in c for p in c if not re.search(r"[*?\[]", p)]
     ways = None
-    if not hit.startswith(ctx.checkout + "/") and not found(False, ctx.all_words) and found(True, ctx.all_words):
+    if not hit.startswith(ctx.checkout + "/") and not named and not all(protected_path(p, ctx) for p in wide):
         ways = [NAME_EACH, *([AS_WELL] if any(in_main_checkout(b, ctx) for b in bases) else []), READ]
     return deny_protected(ctx, hit, ways=ways)
+
+
+def from_fleet(srcs, ctx, bases, env):
+    """Whether a copy's sources SRCS name files of klepsydra's fleet/ or hooks/, in any
+    checkout of it, or either folder whole (cp hooks/*.sh ~/.claude/, rsync fleet/ DIR):
+    such a copy is an install."""
+    froms = [os.path.normpath(p) for w in srcs for p in candidates(w, ctx, bases, env)]
+    return any({"fleet", "hooks"} & {os.path.basename(p), os.path.basename(os.path.dirname(p))} and in_repo(os.path.dirname(p), ctx) for p in froms)
 
 
 def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refusal was made
@@ -4456,6 +4490,8 @@ def check_kills(cmd, ctx):
     # A pattern may match both (pkill claude: the tmux server's command line names claude), or
     # neither by name (pkill node): the ways follow the one the command names.
     low = re.sub(r"\[(.)\]", r"\1", " ".join(killed_by(parts)).lower()) if ok else cmd.lower()  # (grep '[c]laude' keeps itself out)
+    if "#{pane_pid}" in cmd and not any(p in ("pkill", "killall") for p, _, _ in parts):
+        low = "claude"  # (a pane's process is its agent)
     found = []
     if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
         found.append(("this kills the tmux server the fleet's agents run in.", [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
@@ -4829,7 +4865,7 @@ def check_pr_polls(cmd, ctx):
         x.settle(code)
     polled = next(((s.words, k) for s, k, fed in code.reads for x in code.around[id(s)] if x.polls(s, k, fed)), None)
     if polled:
-        ctx.deny("poll", POLL, *pr_ways(*polled))
+        ctx.deny("poll", POLL, *pr_ways(*polled, moved=bool(re.search(r"\b(cd|pushd|popd|GH_REPO)\b", cmd))))
 
 
 # --- a whole test suite outside the heavy pool (#940), a timeout around the pool (#953) ---
