@@ -409,6 +409,17 @@ PATH="$work/late:$PATH" bash "$here/klepsydra-signin.sh" signin agy < <(exec sle
 for _ in {1..50}; do [[ -s $T/pids ]] && break; sleep 0.1; done
 kill -TERM "$run"; wait "$run" 2>/dev/null; sleep 1.3
 check "nor one ended before it has a group of its own" "$(wc -l <"$T/pids") $(kill -0 "$(tail -1 "$T/pids")" 2>/dev/null; echo $?)" "1 1"
+# Ended while its folder is made: the name comes a second late, and the folder goes all the same.
+# shellcheck disable=SC2016 # the fake expands these when it runs
+printf '#!/usr/bin/env bash\nd=$(%q "$@") && echo "$d" >"$T/made" && sleep 1 && echo "$d"\n' "$(command -v mktemp)" >"$work/late/mktemp"; chmod +x "$work/late/mktemp"
+for verb in "signin agy" signins; do
+  rm -f "$T/made"
+  # shellcheck disable=SC2086 # the verb and its key
+  PATH="$work/late:$PATH" bash "$here/klepsydra-signin.sh" $verb < <(exec sleep 4) >/dev/null 2>&1 & run=$!
+  for _ in {1..50}; do [[ -s $T/made ]] && break; sleep 0.1; done
+  kill -TERM "$run"; wait "$run" 2>/dev/null; rc=$?; sleep 1.2
+  check "$verb: ended as its folder is made, it leaves none" "$rc $(find "$TMPDIR" -mindepth 1 | wc -l)" "143 0"
+done
 check "no folder is left behind" "$(find "$TMPDIR" -mindepth 1 | wc -l)" 0
 check "no sign-in passed on a person or a token" "$(grep -cE "$MAIL|$TOKEN|$GHTOKEN|$LOGIN|Opening|successful" "$T/said")" 0
 

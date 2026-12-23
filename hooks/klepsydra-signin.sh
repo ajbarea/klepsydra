@@ -268,10 +268,8 @@ signin_row_now() { # the row of KEY, asked now
 # Every row as one line of JSON, all asked at once.
 signin_rows() {
   local work d i=0
-  trap signin_end EXIT
-  trap 'exit 143' TERM INT HUP
-  work=$(mktemp -d) || fail "No temporary folder for the sign-in checks."
-  SIGNIN_WORK=$work
+  signin_folder
+  work=$SIGNIN_WORK
   while IFS= read -r d; do
     signin_row_claude "$d" >"$work/$(printf '%03d' "$i")" &
     i=$((i + 1))
@@ -349,6 +347,17 @@ signin_say() { # LINE
   fi
 }
 
+# A folder of its own, SIGNIN_WORK, that goes when this ends. A signal that comes
+# while it is made waits until its name is known, or nobody would remove it.
+signin_folder() {
+  local stop=""
+  trap signin_end EXIT
+  trap 'stop=1' TERM INT HUP
+  SIGNIN_WORK=$(mktemp -d) || { SIGNIN_WORK=""; fail "No temporary folder for the sign-in."; }
+  trap 'exit 143' TERM INT HUP
+  [[ -z $stop ]] || exit 143
+}
+
 # End the login's processes: its own, and any it left behind. One just started
 # has no group of its own yet (setsid makes it), so it is ended by itself too,
 # unless it is over (GONE), when its number may be another's.
@@ -393,9 +402,7 @@ signin_run() {
   signin_cmd
   command -v "${CMD[0]}" >/dev/null 2>&1 || { printf 'done\tmissing\n'; return; }
   before=$(signin_before)
-  SIGNIN_WORK=$(mktemp -d) || fail "No temporary folder for the sign-in."
-  trap signin_end EXIT
-  trap 'exit 143' TERM INT HUP
+  signin_folder
   if ! mkfifo -m 600 -- "$SIGNIN_WORK/said" || ! mkdir -- "$SIGNIN_WORK/bin"; then fail "No pipe for the sign-in."; fi
   # The tool's browser: it hands the address to the app, which knows the PC's
   # own browser (inside WSL there may be another, or none).
