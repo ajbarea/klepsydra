@@ -337,6 +337,22 @@ check "estimate over exit 0, 1, 124, 143 x one sample or three: only clean runs 
 check "estimate: a failed run's raise ages out after five newer runs" "$(est_after '900 3 1' '300 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0')" "300"
 check "estimate: the window holds five clean runs" "$(est_after '800 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0' '300 3 0')" "300"
 
+# How long the target usually takes (#953), said before it waits.
+mkdir -p "$work/spot" # in no repo, so its target is "spot: true"
+says_after() { # "SECONDS RC"...: what it says after a log of those runs of `true`
+  local r
+  for r; do printf '1\t1\t0\t%s\t5\t3\t%s\t-\tspot: true\n' "${r% *}" "${r#* }"; done >"$work/says.tsv"
+  (cd "$work/spot" && FLEET_HEAVY_LOG="$work/says.tsv" hv true 2>&1 >/dev/null | grep usually)
+}
+usual="heavy.sh: running this usually takes"
+slot="after any wait for a slot"
+check "time: the median and the longest" "$(says_after '600 0' '2812 143' '300 1')" "$usual 10 min, at longest 47 min (runs on record: 3), $slot"
+check "time: a run the pool's own limit ended says nothing" "$(says_after '3600 124' '70 0' '3600 137')" "$usual 70 s, at longest 70 s (runs on record: 1), $slot"
+check "time: a run time with a leading zero is a decimal number" "$(says_after '080 0')" "$usual 80 s, at longest 80 s (runs on record: 1), $slot"
+check "time: a longest run under a minute, or none on record, is not said" "$(says_after '59 0')$(says_after)" ""
+newer=(); for r in {1..20}; do newer+=("90 0"); done
+check "time: only the last 20 runs count" "$(says_after '900 0' "${newer[@]}")" "$usual 90 s, at longest 90 s (runs on record: 20), $slot"
+
 # A caller's floor (#841): FLEET_HEAVY_MIN_MIB raises the estimate, never lowers a learned higher one.
 check "floor: a target never seen is estimated at the floor, not the default" "$(FLEET_HEAVY_MIN_MIB=2000 est_after)" "2000"
 check "floor: it raises a learned lower peak" "$(FLEET_HEAVY_MIN_MIB=2000 est_after '500 3 0')" "2000"

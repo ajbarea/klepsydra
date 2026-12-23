@@ -25,6 +25,7 @@ they cannot change the root-owned files, except as root through WSL
 | protected | a write to the main checkout (anything outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`), or a destructive command on a folder holding them; a fleet install from anywhere but the main checkout; in the main checkout, any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main`; git's own config files, and git changes to what every worktree shares | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
 | needs-you | a line added to `needs-you.md` (by any writer, link or option such as `of=`) that offers AJ a choice the fleet can settle; an Edit is judged by the whole lines it leaves; `needs-you add` with `--alert` or a mark the guard cannot read | settle it: search, decide, do the reversible step, record it in queue.md |
 | poll | a loop, in Bash or a Monitor script, that waits on a pull request by running `gh pr view` or `gh pr checks` again and again: one empty or failed read can end it as if the PR had merged (#919) | `gh event listen --resource PR_URL --event com.github.pull_request.state.changed.v1 --timeout 30m`, or `gh pr checks N --watch`, then one read |
+| heavy | a whole test suite outside the [heavy pool](heavy.md): `pytest`, `cargo test` or `playwright test` that names no test, a make target that runs one, or `pytest` with 3 or more workers (#940); and `timeout N fleet heavy COMMAND` shorter than that command's longest run and usual wait (#953). A command it cannot be sure of passes | `fleet heavy COMMAND`, or the one test file you need; `FLEET_HEAVY_TIMEOUT=SECONDS fleet heavy COMMAND`, which counts only the run |
 | malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`); sed's `e` command or `s///e` flag, a sed script from stdin, built from an expansion or one sed would refuse, and a word bash builds before a `--` | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE`; a sed edit goes through the Edit tool, or its built words after `--` |
 
 A needs-you line passes when its step (its first verb) is one only AJ can take:
@@ -32,7 +33,9 @@ sign, pay, log in, submit graded work, send to a person. "Reply:", "Send:" or
 "Email:" alone before a colon is a label, and the step follows it. A fleet step
 named anywhere in the line ("then drop the old branches?") ends the pass. The
 fleet's writer (`ci_watch.py needs-you add`) runs the same check on the same
-LINE, so both routes refuse the same lines.
+LINE, so both routes refuse the same lines. Neither sees a line
+that a script file or another machine wrote: `fleet doctor` reads the whole list with
+the same check, except the fleet's own alert lines, and warns (#1005).
 
 Each refusal says what is wrong, then the ways out, the likeliest first, and ends "Do not
 rephrase the command to get past this check". A way is a command, a harness tool or a

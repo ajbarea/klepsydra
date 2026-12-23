@@ -12,7 +12,7 @@
 - The browser suite's first full runs found three faults, all fixed: Escape in the sign-out question left Settings, a row whose folder changed
   account kept the shown address, "Copied" outlived its sign-in. The phone suite's five failures are #935's.
 - Checked live, status only (12-23): five logins in 1.3 s, each Claude row on its own meter account.
-- **Not checked live (needs AJ; no login may be started or ended without him)**: `claude auth login` with no terminal; agy's and Copilot's too
+- **Not checked live (no real login was started or ended)**: `claude auth login` with no terminal; agy's and Copilot's too
   (with no keychain Copilot asks before it keeps its token, which nobody can answer there); the browser opening from the Windows app.
 - Review r1 (fresh Opus, on 8f9a927a): 2 Blocking, 7 Should-fix, 4 nits. The two: a slow `gh` status fell back to one that renews and was
   cut short, which can lose the login (now only for a gh whose help has no `--no-refresh`); a sign-out took whichever account was there
@@ -22,6 +22,22 @@
   end. Each has a test and a break. Left (nit): a status tool that exits and leaves a child holding its output delays the rows.
 **Next**: r2 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
+
+## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not
+- **Slice**: `needs_you_check` in `fleet/doctor.sh` reads every line but the fleet's own alerts with the guard's `choice_ask` and warns with the line's number and the words that make it a
+  choice. `fleet/guard/test_guard.py` tests fixed, invented lines (`AJ_STEPS`, `FLEET_CHOICES`), so no pre-push depends on a file other sessions edit.
+- **Checked**: the real `fleet doctor` prints `ok needs-you list`; seven cases in `fleet/test_fleet.sh`.
+- **Next**: review, merge once CI is green, `fleet install`.
+- **Verify**: `python3 -I fleet/guard/test_guard.py`; the doctor shard of `make test-fleet` (CI runs it).
+
+## Branch feat/guard-heavy-940 (#940, #953): a whole test suite runs in the heavy pool
+- **Slice**: `check_heavy` in `fleet/guard/fleet_guard.py` refuses a whole suite, or a run with 3 or more workers, outside `fleet heavy`, and names the pool
+  command to run; it reads a make target's recipe (`Makefile`, on a budget of steps). `short_timeout` refuses `timeout N fleet heavy CMD` when N is below the
+  longest logged run plus the usual wait. `fleet/heavy.sh` prints the usual and longest time.
+- **Checked** on 0ac53bfb: 2,480 cases, the differential tests, the pool's own suite, a week of real calls (70 newly refused, all whole suites or 3+ workers).
+- **Reviewed**: 3 rounds, each a fresh Opus; r3 is clean. Its four nits (quoting in the suggested command) are fixed on fix/guard-misparse.
+- **Next**: merge once CI is green, then `git pull --ff-only origin main` in the main checkout, `fleet install`, the guard-dx line in queue.md.
+- **Known limit**: a suite run through a script of one's own (`sb.sh python -m pytest -n 8`) is not seen: scripts are not read.
 
 ## Branch feat/meter-accounts-555 (#555): choose which accounts the meter shows
 - Kept: `prefs.json` `meter_hidden`, a list of account ids (`fleet/src/hidden.rs`), changed under one lock (`change_pref` in main.rs).

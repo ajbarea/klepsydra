@@ -124,6 +124,7 @@ class Seg:
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
         self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
         self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
+        self.dollars = {}  # word index -> how many of its $ bash expands (the others are quoted text)
         self.arith_words = set()  # indexes of words holding a $((...)): its digits stand as 0
         self.ariths = []  # (word index, text) of each $((...))
         self.tilde_words = set()  # indexes of words with an unquoted ~ bash expands (at the start, in NAME=..)
@@ -196,6 +197,7 @@ class Lexer:
                         st["seg"].glob_words.add(len(st["seg"].words))
                     if st.get("var") or st.get("subst"):
                         st["seg"].var_words.add(len(st["seg"].words))
+                        st["seg"].dollars[len(st["seg"].words)] = st.get("dollars", 0)
                     if st.get("split"):
                         st["seg"].split_words.add(len(st["seg"].words))
                     if st.get("arith"):
@@ -207,6 +209,7 @@ class Lexer:
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
             st["var"] = st["split"] = st["arith"] = st["tilde"] = False
+            st["dollars"] = 0
 
         def endseg(op):
             endword()
@@ -272,6 +275,7 @@ class Lexer:
             elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                 st["word"].append(c)  # $NAME, $1, $@: kept as written
                 st["has"] = st["var"] = st["split"] = True
+                st["dollars"] = st.get("dollars", 0) + 1
                 i += 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 # bash puts a /dev/fd path where it stands, in the word around it.
@@ -498,7 +502,8 @@ class Lexer:
                 st["word"].append(SUBST)
                 st["subst"] = True
             else:
-                st["var"] = st.get("var") or (c == "$" and i + 1 < n and bool(VAR_START.match(s[i + 1])))
+                if c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
+                    st["var"], st["dollars"] = True, st.get("dollars", 0) + 1
                 st["word"].append(c)
                 i += 1
         if i >= n:
@@ -526,6 +531,7 @@ class Lexer:
         inner = s[i : j - 1] if not depth else s[i:]
         st["word"].append("${" + inner + "}")
         st["has"] = st["var"] = True
+        st["dollars"] = st.get("dollars", 0) + 1
         self.expansions(inner, here())
         # A default value can be text that becomes a word: read it as a command too.
         m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)
