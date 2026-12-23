@@ -1,5 +1,6 @@
 """Tests for `fleet guard` (#941): a refusal marked wrong, the marked ones judged
-again, and the rates, on the records the real guard writes.
+again, and the rates, on the log lines the real guard writes and a transcript of the
+calls it refused.
 Run: python3 -I fleet/test_guard_log.py"""
 
 import datetime as dt
@@ -12,6 +13,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+S1, S2 = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 
 
 class GuardLog(unittest.TestCase):
@@ -23,21 +25,31 @@ class GuardLog(unittest.TestCase):
         (self.repo / "fleet").mkdir(parents=True)
         (self.repo / "fleet/cap.sh").write_text("x\n")
         self.state = self.home / ".local/state/fleet-orchestrator"
-        self.records = self.state / "log/guard-refusals.jsonl"
+        self.log = self.state / "log/fleet.log"
+        self.n = 0
         self.projects = self.home / ".claude/projects/p"
         self.projects.mkdir(parents=True)
 
-    def refuse(self, cmd="echo x > fleet/cap.sh", sid="s1", cwd=None):
-        """CMD through the guard's own entry, which must refuse it. Its record."""
-        payload = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(cwd or self.repo), "session_id": sid}
+    def refuse(self, cmd="echo x > fleet/cap.sh", sid=S1, agent="", tool="Bash", kept=True):
+        """CMD (a command, or another tool's input) through the guard's own entry, which must
+        refuse it; the session's transcript holds the call, unless not KEPT. Its log line."""
+        self.n += 1
+        call = {"id": f"toolu_{self.n}", "name": tool, "input": {"command": cmd} if tool == "Bash" else cmd}
+        payload = {"tool_name": tool, "tool_input": call["input"], "cwd": str(self.repo), "session_id": sid, "tool_use_id": call["id"], "agent_id": agent}
         out = subprocess.run(
             ["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(HERE / "guard/fleet-guard.sh"), "--home", str(self.home)],
             input=json.dumps(payload), capture_output=True, text=True, timeout=30,
         )  # fmt: skip
         self.assertIn('"deny"', out.stdout)
-        return json.loads(self.records.read_text().splitlines()[-1])
+        if kept:
+            f = self.projects / (f"{sid}/subagents/agent-{agent}.jsonl" if agent else f"{sid}.jsonl")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.999Z")
+            with f.open("a") as h:
+                h.write(json.dumps({"timestamp": now, "cwd": str(self.repo), "message": {"content": [{"type": "tool_use", **call}]}}) + "\n")
+        return json.loads(self.log.read_text().splitlines()[-1])
 
-    def run_cli(self, *args, sid="s1", ok=True):
+    def run_cli(self, *args, sid=S1, ok=True):
         env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
         if sid:
             env["CLAUDE_CODE_SESSION_ID"] = sid
@@ -51,75 +63,114 @@ class GuardLog(unittest.TestCase):
 
     def calls(self, *rows):
         """A transcript of (when, tool, id) tool calls."""
-        with (self.projects / "s1.jsonl").open("a") as f:
+        with (self.projects / "calls.jsonl").open("a") as f:
             for when, tool, k in rows:
                 block = {"type": "tool_use", "id": k, "name": tool, "input": {}}
                 f.write(json.dumps({"timestamp": when, "message": {"content": [block]}}) + "\n")
 
     def test_misfire_marks_the_refusal_named(self):
-        first, _ = self.refuse(), self.refuse("rm fleet/cap.sh")
-        said = self.run_cli("misfire", first["id"], "it", "writes a scratch file")
+        long = "echo x > fleet/cap.sh; echo " + "word " * 5000 + "end"
+        first, _ = self.refuse(long), self.refuse("rm fleet/cap.sh")
+        said = self.run_cli("misfire", first["run_id"], "it writes", "a scratch file")
         self.assertIn("echo x > fleet/cap.sh", said)
         (m,) = self.marks()
-        self.assertEqual((m["id"], m["mark"], m["why"]), (first["id"], "wrong", "it writes a scratch file"))
-        self.assertEqual(m["refusal"], first)  # whole: it outlives the log's turnover
+        self.assertEqual((m["id"], m["mark"], m["why"]), (first["run_id"], "wrong", "it writes a scratch file"))
+        self.assertEqual(m["refusal"], first)  # it outlives the log's turnover
+        self.assertEqual(m["call"], {"tool": "Bash", "input": {"command": long}, "cwd": str(self.repo)})  # whole
+        self.assertFalse(m["redacted"])
         self.assertEqual((self.state / "guard-misfires.jsonl").stat().st_mode & 0o077, 0)
+
+    def test_a_subagents_call_is_found(self):
+        r = self.refuse(agent="a1b2")
+        self.run_cli("misfire", r["run_id"], "it was a test")
+        self.assertEqual(self.marks()[0]["call"]["input"], {"command": "echo x > fleet/cap.sh"})
+
+    def test_the_flag_goes_before_or_after_the_id(self):
+        r = self.refuse()
+        for args in (("--suggestion", r["run_id"], "no such pane"), (r["run_id"], "--suggestion", "no such pane"), (r["run_id"], "no such pane", "--suggestion")):
+            self.run_cli("misfire", *args)
+            self.assertEqual((self.marks()[-1]["id"], self.marks()[-1]["mark"], self.marks()[-1]["why"]), (r["run_id"], "suggestion", "no such pane"))
+        self.run_cli("misfire", "--right", "--suggestion", r["run_id"], ok=False)
+
+    def test_a_mistyped_id_marks_nothing(self):
+        r = self.refuse()
+        for bad in (r["run_id"][:-1], r["run_id"].upper() + "0", "../../x", "0123456789ab"):
+            self.assertIn(bad, self.run_cli("misfire", bad, "why it was wrong", ok=False))
+        self.assertEqual(self.marks(), [])
+
+    def test_a_marks_secrets_are_redacted(self):
+        pw = "hunter" + "2zz"
+        r = self.refuse(f"curl -H 'X-Api-Key: {pw}' h; echo x > fleet/cap.sh")
+        self.run_cli("misfire", r["run_id"], f"it only sent password={pw} to a test server")
+        self.assertNotIn(pw, (self.state / "guard-misfires.jsonl").read_text())
+        self.assertTrue(self.marks()[0]["redacted"])
+        self.assertNotIn("<redacted>", self.marks()[0]["call"]["input"]["command"])  # two redirects, to a shell
 
     def test_without_an_id_it_is_this_sessions_last(self):
         mine = self.refuse()
-        self.refuse("rm fleet/cap.sh", sid="s2")
+        self.refuse("rm fleet/cap.sh", sid=S2)
         self.run_cli("misfire", "--suggestion", "the worktree was no use")
-        self.assertEqual([(m["id"], m["mark"]) for m in self.marks()], [(mine["id"], "suggestion")])
+        self.assertEqual([(m["id"], m["mark"]) for m in self.marks()], [(mine["run_id"], "suggestion")])
 
     def test_outside_a_session_it_needs_an_id(self):
         r = self.refuse()
-        self.assertIn(r["id"], self.run_cli("misfire", "why", sid=None, ok=False))
+        self.assertIn(r["run_id"], self.run_cli("misfire", "it was text", sid=None, ok=False))
         self.assertEqual(self.marks(), [])
 
     def test_nothing_to_mark(self):
-        self.assertIn("no refusal", self.run_cli("misfire", "why", ok=False))
+        self.assertIn("no refusal", self.run_cli("misfire", "it was text", ok=False))
         self.refuse()
-        self.assertIn("0123456789ab", self.run_cli("misfire", "0123456789ab", "why", ok=False))
-        self.assertIn("no refusal", self.run_cli("misfire", "why", sid="other", ok=False))
+        self.assertIn("no refusal", self.run_cli("misfire", "it was text", sid=S2, ok=False))
         self.assertEqual(self.marks(), [])
 
     def test_unknown_options_are_refused_not_taken_as_the_why(self):
         self.refuse()
-        self.run_cli("misfire", "--sugestion", "x", ok=False)
+        self.run_cli("misfire", "--sugestion", "it was text", ok=False)
         self.run_cli("nonsense", ok=False)
         self.assertEqual(self.marks(), [])
 
     def test_a_refusal_in_a_full_file_is_still_found(self):
         r = self.refuse()
-        self.records.rename(self.records.with_name("guard-refusals_20260101T000000.1.jsonl"))
-        self.run_cli("misfire", r["id"], "old one")
-        self.assertEqual([m["id"] for m in self.marks()], [r["id"]])
+        self.log.rename(self.log.with_name("fleet_20260101T000000.1Z.log"))
+        self.run_cli("misfire", r["run_id"], "old one")
+        self.assertEqual([m["id"] for m in self.marks()], [r["run_id"]])
 
     def test_the_last_mark_counts(self):
         r = self.refuse()
-        self.run_cli("misfire", r["id"], "first thought")
-        self.run_cli("misfire", "--right", r["id"], "it was right after all")
+        self.run_cli("misfire", r["run_id"], "first thought")
+        self.run_cli("misfire", "--right", r["run_id"], "it was right after all")
         self.assertEqual(self.run_cli("misfires").strip(), "no refusal is marked wrong")
 
     def test_misfires_are_judged_again(self):
         still = self.refuse()
         fixed = self.refuse("rm fleet/cap.sh")
-        self.run_cli("misfire", still["id"], "a")
-        self.run_cli("misfire", "--suggestion", fixed["id"], "b")
+        self.run_cli("misfire", still["run_id"], "a")
+        self.run_cli("misfire", "--suggestion", fixed["run_id"], "b")
         f = self.state / "guard-misfires.jsonl"
         f.write_text(f.read_text().replace("rm fleet/cap.sh", "cat fleet/cap.sh"))  # as if the guard now lets it through
         rows = {r["id"]: r for r in map(json.loads, self.run_cli("misfires", "--json").splitlines())}
-        self.assertEqual({k: r["now"] for k, r in rows.items()}, {still["id"]: "protected", fixed["id"]: None})
+        self.assertEqual({k: r["now"] for k, r in rows.items()}, {still["run_id"]: "protected", fixed["run_id"]: None})
         text = self.run_cli("misfires")
         self.assertIn("still refused", text)
         self.assertIn("passes now", text)
         self.assertIn("('echo x > fleet/cap.sh', 'ajsoftworks/klepsydra')", text)  # a row for the case table
-        self.assertEqual(len(self.records.read_text().splitlines()), 2)  # judging again logs no refusal
+        self.assertEqual(self.log.read_text().count("fleet.guard.refused"), 2)  # judging again logs no refusal
 
-    def test_a_cut_call_is_not_judged_again(self):
-        r = self.refuse("echo x > fleet/cap.sh; echo " + "y" * 300_000)
-        self.run_cli("misfire", r["id"], "long")
-        self.assertIn("cut", self.run_cli("misfires"))
+    def test_a_call_no_transcript_holds_is_marked_but_not_judged(self):
+        r = self.refuse(kept=False)
+        self.run_cli("misfire", r["run_id"], "it was a test")
+        self.assertIsNone(self.marks()[0]["call"])
+        out = self.run_cli("misfires")
+        self.assertIn("no transcript", out)
+        self.assertIn("echo x > fleet/cap.sh", out)
+
+    def test_odd_records_do_not_stop_the_lists(self):
+        r = self.refuse("echo x > fleet/cap.sh; echo '\x1b[2J'")
+        self.run_cli("misfire", r["run_id"], "it was a test")
+        with (self.state / "guard-misfires.jsonl").open("a") as f:
+            f.write('{"id": "0123456789ab", "mark": "wrong"}\n{"id": "0123456789ac", "mark": "wrong", "refusal": 3, "call": {"tool": 1}}\n')
+        for args in (("misfires",), ("log",)):
+            self.assertNotIn("\x1b", self.run_cli(*args))
 
     def test_log_lists_the_last_ones_newest_last(self):
         for k in range(4):
@@ -133,13 +184,14 @@ class GuardLog(unittest.TestCase):
     def test_stats(self):
         now = dt.datetime.now(dt.timezone.utc)
         at = lambda **ago: (now - dt.timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
-        a, b, _ = self.refuse(), self.refuse(), self.refuse(sid="s2")
-        self.refuse(sid="")  # a test's own payload: no session, no agent refused
-        self.run_cli("misfire", a["id"], "x")
-        self.run_cli("misfire", "--suggestion", b["id"], "x")
-        old = {**a, "id": "ffffffffffff", "ts": at(days=6)}
-        self.records.write_text(json.dumps(old) + "\n" + self.records.read_text())
-        rows = [(at(hours=1), "Bash", f"t{k}") for k in range(46)] + [(at(hours=1), "Write", "w1"), (at(hours=1), "Read", "r1")]
+        a, b, _ = self.refuse(), self.refuse(), self.refuse(sid=S2)
+        self.refuse(sid="s")  # a test's own payload: no session, no agent refused
+        self.run_cli("misfire", a["run_id"], "it was text")
+        self.run_cli("misfire", "--suggestion", b["run_id"], "no such pane")
+        lines = [{"ts": at(days=20), "message": "the log goes back past the window"}, {**a, "run_id": "f" * 12, "ts": at(days=6)}, {**a, "run_id": "e" * 12, "ts": at(days=8)}]
+        self.log.write_text("".join(json.dumps(x) + "\n" for x in lines) + self.log.read_text())
+        # 4 refused calls are in the transcripts already
+        rows = [(at(hours=1), "Bash", f"t{k}") for k in range(42)] + [(at(hours=1), "Write", "w1"), (at(hours=1), "Read", "r1")]
         self.calls(*rows, rows[0], (at(days=9), "Bash", "old"), (at(days=5), "Edit", "e"), (at(days=5), "Monitor", "m"), (at(days=5), "Bash", "z"))
         d = json.loads(self.run_cli("stats", "--days", "7", "--json"))
         self.assertEqual((d["calls"], d["refusals"]), (50, 4))  # a call copied into two transcripts counts once; Read is not guarded
@@ -150,20 +202,26 @@ class GuardLog(unittest.TestCase):
         self.assertIn("8.0 per 100", text)
         self.assertIn("at least 50%", text)
 
-    def test_stats_counts_no_day_before_the_records_begin(self):
-        self.refuse()
+    def test_stats_counts_no_day_before_the_log_begins(self):
         self.calls(((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "Bash", "t1"))
+        self.refuse(kept=False)
         d = json.loads(self.run_cli("stats", "--json"))
-        self.assertEqual((d["calls"], d["per_100_calls"]), (0, None))  # the call was made before any record
+        self.assertEqual((d["calls"], d["per_100_calls"]), (0, None))  # the call was made before the log
         self.assertGreater(d["since"], (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%S"))
         self.assertIn("no rate", self.run_cli("stats"))
 
+    def test_stats_has_no_rate_without_a_log(self):
+        self.calls((dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "Bash", "t1"))
+        self.assertIn("no fleet log", self.run_cli("stats", ok=False))
+        for bad in ("nan", "inf", "0", "-1", "x"):
+            self.assertNotIn("Traceback", self.run_cli("stats", "--days", bad, ok=False))
+
     def test_a_torn_line_is_skipped(self):
         r = self.refuse()
-        with self.records.open("a") as f:
-            f.write('{"id": "torn\n[1]\n')
-        self.run_cli("misfire", "why")
-        self.assertEqual([m["id"] for m in self.marks()], [r["id"]])
+        with self.log.open("a") as f:
+            f.write('{"event": "fleet.guard.refused", "run_id": "torn\n["fleet.guard.refused"]\n{"event": "fleet.guard.refused"}\n')
+        self.run_cli("misfire", "it was text")
+        self.assertEqual([m["id"] for m in self.marks()], [r["run_id"]])
 
 
 if __name__ == "__main__":

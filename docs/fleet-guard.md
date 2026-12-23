@@ -76,14 +76,13 @@ name the files, or use `$((...))`.
 A write in a folder known only at run time
 is refused with the absolute path to use. Each refusal names the cwd it assumed
 and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`.
-The whole call goes to `log/guard-refusals.jsonl` under the id the refusal shows (#941):
-the tool's input with its secrets redacted, the check that refused, the cwd and the
-reason. Only its owner can read it, and it turns over at 4 MB, three full files kept.
+The line holds the id the refusal shows, the check that refused and the call's
+`tool_use_id`, under which the session's transcript has the call whole (#941).
 `fleet guard misfire ID 'why'` marks a refusal wrong (`--suggestion`: right, but the
-way it named fails; `--right` takes a mark back) and keeps the case for a test;
-`fleet guard misfires` judges the marked ones again with this checkout's guard, `log`
-lists the last refusals, `stats` gives refusals per 100 guarded calls. Marking changes
-no verdict: the call stays refused.
+way it named fails; `--right` takes a mark back) and keeps the call, secrets redacted,
+as a case for the guard's tests. `fleet guard misfires` judges the marked ones again with
+this checkout's guard, `log` lists the last refusals, and `stats` gives refusals per 100
+guarded calls. Marking changes no verdict: the call stays refused.
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
 reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its

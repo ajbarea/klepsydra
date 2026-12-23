@@ -32,8 +32,7 @@ fleet/guard/test_differential.py checks this against bash running generated
 commands, through this check and through fleet-guard.sh. Paths resolve where
 bash would (shellpath.py, #776); test_paths.py checks each write against the
 file bash wrote. Every refusal names the cwd it assumed and the path it
-resolved, and is logged as fleet.guard.refused in the fleet log, with the whole
-call beside it in guard-refusals.jsonl (record_refusal).
+resolved, and is logged as fleet.guard.refused in the fleet log.
 Out of reach of a text check, and so out of scope: a word spliced together
 at run time from output the command does not hold (a file's text, a command's
 output, a $@; echo, printf and : output is folded in), a variable filled outside the
@@ -4574,20 +4573,25 @@ def decide_detail(payload, ctx_home=None):
 
 # What a refusal's logged command never shows: credentials, as fleet/delegate.sh
 # withholds them, and any NAME=value, --flag value or bearer token of a secret.
-VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)"""  # a quoted value holds its spaces
+VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S)+"""  # a shell word: its quoted parts hold their spaces
+# A name that holds a secret's word. Tried once per name, from its start: free to start
+# anywhere in it, the time grows with the cube of a long name's length.
+SECRET_NAME = r"(?=[\w-]*(?:token|secret|passw(?:or)?d|api[_-]?key|auth|credential))[\w-]+"
 SECRETS = [  # patterns, compiled on the first refusal (an allowed call never needs them)
     (
-        r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
-        r"xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|"
+        r"A[KS]IA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
+        r"xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|[rs]k_live_[A-Za-z0-9]{16,}|"
         r"GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*|"
         r"sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}|"
         # a key block whole: to its END line, or all that follows when it has none
         r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\s\S]*)"
     ),
-    r"(?i)(\b\w*(?:token|secret|passw(?:or)?d|api_?key|auth|credential)\w*=)" + VALUE,
-    r"(?i)(--(?:token|password|passwd|secret|api-key|auth)[= ])" + VALUE,
-    r"(://[^/\s:@]+:)[^/\s@]+(?=@)",
+    # The word after a scheme goes before NAME: VALUE takes the scheme for the value.
     r"(?i)(\b(?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{12,}",
+    rf"(?i)(?<![\w-])({SECRET_NAME}[\"'\\]*\s*[:=]\s*)" + VALUE,
+    rf"(?i)(?<![\w-])(--{SECRET_NAME}\s+)" + VALUE,
+    r"(://[^/\s:@]*:)[^/\s@]+(?=@)",
+    r"(\s(?:-u|--user)[ =]?[\"']?[^\s:\"']+:)[^\s\"']+",
 ]
 
 
@@ -4597,100 +4601,47 @@ def redact(text):
     return text
 
 
-INPUT_MAX = 200_000  # characters of a refused call's input a record holds
-RECORDS_MAX = 4_000_000  # bytes, then the records turn over
-RECORDS_KEEP = 3  # full files kept beside the current one: about two months of refusals
-
-
-def record_input(ti):
-    """TI (a tool's input) for a record: its secrets redacted and INPUT_MAX
-    characters of its text at most. (the input, redacted, cut)"""
-    left, redacted, cut = INPUT_MAX, False, False
-
-    def clean(x):
-        nonlocal left, redacted, cut
-        if isinstance(x, str):
-            t = redact(x)
-            redacted = redacted or t != x
-            if len(t) > left:
-                t, cut = t[:left], True
-            left -= len(t)
-            return t
-        if isinstance(x, dict):
-            return {str(k)[:200]: clean(v) for k, v in x.items()}
-        return [clean(v) for v in x] if isinstance(x, list) else x
-
-    return clean(ti), redacted, cut
-
-
-def record_refusal(folder, rid, ts, data, kind, reason, detail):
-    """The refused call whole, one JSON line in guard-refusals.jsonl under the
-    id the refusal shows (#941), so it can be judged again: `fleet guard misfire
-    ID` marks one that was wrong. Readable by its owner alone. The tool_use_id
-    finds the unredacted call in the session's transcript."""
-    data = data if isinstance(data, dict) else {}
-    given, redacted, cut = record_input(data.get("tool_input"))
-    text = {k: str(data.get(k) or "")[:200] for k in ("session_id", "agent_id", "tool_use_id")}
-    line = json.dumps({
-        "id": rid, "ts": ts, **text, "rule": kind, "check": detail["check"], "tool": str(data.get("tool_name", ""))[:40],
-        "input": given, "cwd": str(data.get("cwd") or "")[:4096], "assumed": detail["cwd"][:64], "path": detail["path"][:4096],
-        "reason": redact(reason)[:8000], "redacted": redacted, "cut": cut,
-    })  # fmt: skip
-    path = os.path.join(folder, "guard-refusals.jsonl")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        # One write to a file opened to append lands whole, whatever its size.
-        os.write(fd, (line + "\n").encode("utf-8", "replace"))
-        if os.fstat(fd).st_size > RECORDS_MAX:
-            turn_over(fd, path)
-    finally:
-        os.close(fd)
-
-
-def turn_over(fd, path):
-    """Rename the full records file, open as FD, to its time and drop the oldest
-    past RECORDS_KEEP. Of two calls that find it full, the second sees another
-    file under the name, or the lock held, and leaves it."""
-    import fcntl  # only here: an allowed call never loads it
-
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    if os.stat(path).st_ino != os.fstat(fd).st_ino:
-        return
-    stem = path[: -len(".jsonl")]
-    os.rename(path, f"{stem}_{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}.{os.getpid()}.jsonl")
-    for old in sorted(glob.glob(glob.escape(stem) + "_*.jsonl"), key=os.path.getmtime)[:-RECORDS_KEEP]:
-        os.unlink(old)
+def shown(text, n):
+    """The first N characters of TEXT with its secrets redacted. Only a few times
+    N are read, since the patterns' time grows with the square of the length and a
+    hook that times out loses its reason; a word the cut falls in is left out, as a
+    secret cut in two has no shape to know it by."""
+    if len(text) > 4 * n:
+        text = text[: 4 * n].rsplit(None, 1)[0]
+    return redact(text)[:n]
 
 
 def log_refusal(home, data, kind, reason, detail, rid):
-    """The refusal's record (record_refusal), then one fleet.guard.refused line in the fleet log, with lib.sh flog's fields
-    (ts, level, target, message, run_id), the rule, the command with secrets
-    redacted, the cwd assumed and the path resolved (#775, #776). Never fails
-    the verdict: a log it cannot write is skipped."""
-    folder = os.path.join(home, ".local", "state", "fleet-orchestrator", "log")
-    ts = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z"
-    try:
-        os.makedirs(folder, exist_ok=True)
-        record_refusal(folder, rid, ts, data, kind, reason, detail)
-    except (OSError, ValueError):
-        pass
-    ti = data.get("tool_input") if isinstance(data, dict) else None
+    """One fleet.guard.refused line in the fleet log, with lib.sh flog's fields
+    (ts, level, target, message, run_id), the rule, the check that refused, the
+    command with secrets redacted, the cwd assumed and the path resolved (#775,
+    #776). RID is the id the refusal shows; the session's transcript holds the
+    whole call under the tool_use_id, where `fleet guard misfire` reads it (#941)."""
+    data = data if isinstance(data, dict) else {}
+    ti = data.get("tool_input")
     ti = ti if isinstance(ti, dict) else {}
     cmd = ti.get("command") if isinstance(ti.get("command"), str) else ti.get("file_path") or ti.get("notebook_path") or ""
+
+    def field(k):
+        return data[k][:80] if isinstance(data.get(k), str) else ""
+
     line = {
-        "ts": ts,
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z",
         "level": "WARN",
         "target": "fleet::guard",
         "message": f"guard refused a call ({kind})",
         "run_id": rid,
         "event": "fleet.guard.refused",
         "rule": kind,
-        "tool": str(data.get("tool_name", ""))[:40] if isinstance(data, dict) else "",
-        "command": redact(str(cmd))[:1000],
-        "cwd": " ".join(detail["cwd"])[:600],
-        "path": detail["path"][:400],
-        "reason": redact(reason)[:600],
-        "session_id": str(data.get("session_id", ""))[:80] if isinstance(data, dict) else "",
+        "check": detail["check"],
+        "tool": field("tool_name")[:40],
+        "command": shown(str(cmd), 1000),
+        "cwd": shown(" ".join(detail["cwd"]), 600),
+        "path": shown(detail["path"], 400),
+        "reason": shown(reason, 600),
+        "session_id": field("session_id"),
+        "agent_id": field("agent_id"),
+        "tool_use_id": field("tool_use_id"),
     }
     text = json.dumps(line)
     while len(text) > 3900:  # escapes grow a field: halve the longest until one line is under 4 KB
@@ -4699,14 +4650,13 @@ def log_refusal(home, data, kind, reason, detail, rid):
             break
         line[k] = line[k][: len(line[k]) // 2]
         text = json.dumps(line)
-    try:
-        fd = os.open(os.path.join(folder, "fleet.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-        try:  # one write under PIPE_BUF: whole beside lib.sh's appends
-            os.write(fd, (text + "\n").encode())  # one whole JSON line
-        finally:
-            os.close(fd)
-    except (OSError, ValueError):
-        pass
+    folder = os.path.join(home, ".local", "state", "fleet-orchestrator", "log")
+    os.makedirs(folder, exist_ok=True)
+    fd = os.open(os.path.join(folder, "fleet.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:  # one write under PIPE_BUF: whole beside lib.sh's appends
+        os.write(fd, (text + "\n").encode())  # one whole JSON line
+    finally:
+        os.close(fd)
 
 
 def main(argv):
@@ -4722,7 +4672,10 @@ def main(argv):
         except ValueError:
             data = {}
         rid = os.urandom(6).hex()
-        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)
+        try:
+            log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)
+        except Exception:  # whatever it is, the refusal stands
+            pass
         print(
             json.dumps(
                 {

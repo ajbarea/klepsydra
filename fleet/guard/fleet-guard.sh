@@ -13,23 +13,21 @@
 here=${BASH_SOURCE[0]%/*}
 [[ $here == "${BASH_SOURCE[0]}" ]] && here=.
 args=("$@")
-# A refusal made here, on record as fleet_guard.py's own are (#941): a guard that
-# crashes leaves a trace. No command: its secrets are redacted only in the check;
-# the tool_use_id finds it in the session's transcript. Never fails the verdict.
+# A refusal made here gets the fleet log line fleet_guard.py's own have (#941), so a guard
+# that crashes leaves a trace. No command: its secrets are redacted only in the check, and
+# the session's transcript holds it under the tool_use_id. Never fails the verdict.
 record() { # ID REASON (JSON text)
   local home=~ log ts k ids="" # (~: the user's own, from the password file, as the hook runs with no HOME)
   [[ ${args[0]:-} == --home && -n ${args[1]:-} ]] && home=${args[1]}
   log=$home/.local/state/fleet-orchestrator/log
   TZ=UTC printf -v ts '%(%Y-%m-%dT%H:%M:%S)T.000Z' -1
   for k in session_id agent_id tool_use_id; do
-    [[ ${payload:-} =~ \"$k\":[[:space:]]*\"([A-Za-z0-9_-]{1,200})\" ]] && ids+="\"$k\": \"${BASH_REMATCH[1]}\", "
+    [[ ${payload:-} =~ \"$k\":[[:space:]]*\"([A-Za-z0-9_-]{1,80})\" ]] && ids+=", \"$k\": \"${BASH_REMATCH[1]}\""
   done
   {
     [[ -d $log ]] || mkdir -p -- "$log"
-    (umask 077; printf '{"id": "%s", "ts": "%s", %s"rule": "malformed", "check": "entry", "tool": "%s", "input": null, "cwd": "", "assumed": [], "path": "", "reason": "%s", "redacted": false, "cut": false}\n' \
-      "$1" "$ts" "$ids" "${tool:-}" "$2" >>"$log/guard-refusals.jsonl")
-    printf '{"ts": "%s", "level": "WARN", "target": "fleet::guard", "message": "guard refused a call (malformed)", "run_id": "%s", "event": "fleet.guard.refused", "rule": "malformed", "tool": "%s", "reason": "%s"}\n' \
-      "$ts" "$1" "${tool:-}" "$2" >>"$log/fleet.log"
+    printf '{"ts": "%s", "level": "WARN", "target": "fleet::guard", "message": "guard refused a call (malformed)", "run_id": "%s", "event": "fleet.guard.refused", "rule": "malformed", "check": "entry", "tool": "%s", "reason": "%s"%s}\n' \
+      "$ts" "$1" "${tool:-}" "$2" "$ids" >>"$log/fleet.log"
   } 2>/dev/null
 }
 deny() { # REASON: a deny the hook output schema accepts, built without jq
