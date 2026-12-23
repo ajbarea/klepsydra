@@ -393,6 +393,7 @@ class Ctx:
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
+        self.once = {}  # what tracks_main and curl_prints found in the whole command
         self.text = ""  # the whole command as bash joins it: no quote, backslash or line continuation
         self.values = {}  # value_hits's answers
         self.ifs = False  # it may set IFS for more than one read: any value may be split anywhere
@@ -704,20 +705,28 @@ def tracks_main(ctx):
     """["origin", "main"] when the main checkout stands on main and main follows origin's main, so
     that a bare git pull is git pull origin main; else None. (A command that would change either
     file is refused on its own, but for a push, whose -u names another branch to follow.)"""
+    if "main" not in ctx.once:
+        ctx.once["main"] = follows_main(ctx)
+    return ctx.once["main"]
+
+
+def follows_main(ctx):
+    """tracks_main's answer, read from the command and the checkout's files."""
     if re.search(r"\bpush\b", ctx.text):
         return None
     try:
-        texts = []
-        for f in ("HEAD", "config"):
-            with open(os.path.join(ctx.checkout, ".git", f), encoding="utf-8") as fh:
-                texts.append(fh.read())
+        texts, git = [], os.path.join(ctx.checkout, ".git")
+        for f in ("HEAD", "config", "config.worktree"):  # (the last is read too where extensions.worktreeConfig is on)
+            if f != "config.worktree" or os.path.lexists(os.path.join(git, f)):
+                with open(os.path.join(git, f), encoding="utf-8") as fh:
+                    texts.append(fh.read())
     except (OSError, UnicodeDecodeError):
         return None
-    head, conf = texts
+    head, conf = texts[0], "\n".join(texts[1:])
     # One section for main, its header alone on its line; no other file that may hold one.
     kept = re.findall(r'^\s*\[branch "main"\][ \t]*$(.*?)(?=^\s*\[|\Z)', conf, re.M | re.S)
-    named = re.findall(r"^\s*\[\s*branch\b[^\]\n]*\bmain\b[^\]\n]*\]", conf, re.M | re.I)
-    if head.strip() != "ref: refs/heads/main" or len(kept) != 1 or len(named) != 1 or re.search(r"^\s*\[include|worktreeconfig", conf, re.M | re.I):
+    named = re.findall(r"^\s*\[\s*branch\b[\s.\"]*main[\s\"]*\]", conf, re.M | re.I)
+    if head.strip() != "ref: refs/heads/main" or len(kept) != 1 or len(named) != 1 or re.search(r"^\s*\[include", conf, re.M | re.I):
         return None
     keys = sorted((k.lower(), v) for k, v in re.findall(r"^\s*(remote|merge)\s*=\s*(.*?)\s*$", kept[0], re.M | re.I))
     return ["origin", "main"] if keys == [("merge", "refs/heads/main"), ("remote", "origin")] else None
@@ -3980,7 +3989,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             "can put code no PR merged in place of the installed copies.",
             INSTALL,
         )
-    if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)):
+    timed = any(base(w) == "time" for w in words[:pi]) and any(re.match(r"-\w*o|--o", w) for w in words[:pi])  # (time -o FILE writes, whatever it runs)
+    if not timed and (no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx))):
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -4203,21 +4213,24 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
 
 
 # What names a config file curl reads its options from (trace = FILE), or the file it logs keys to.
-CURL_FILES = re.compile(r"curlrc|CURL_HOME|XDG_CONFIG_HOME|SSLKEYLOGFILE|(^|[\s;&|({])(eval|source|\.)\s")
+CURL_FILES = re.compile(
+    r"curlrc|(?<!\w)\.curl|CURL_HOME|XDG_CONFIG_HOME|SSLKEYLOGFILE"
+    r"|(?:^|[\n;&|({!]|\b(?:if|while|until|then|do|else|time|command|builtin)\s)\s*(?:eval|source|\.)\s"
+)
 
 
 def curl_prints(rest, ctx):
     """Whether curl with arguments REST only prints: web addresses, and options of a short list
     that write no file (-o, -O, -D, -c, --trace and -w %output{FILE} do), with no config file of
     the user's there or made by the command."""
-    if CURL_FILES.search(ctx.text) or "HOME" in ctx.env_names | ctx.touched:
-        return False
-    if any(os.path.lexists(os.path.join(ctx.home, f)) for f in (".curlrc", ".config/curlrc")):
+    if "curl" not in ctx.once:
+        ctx.once["curl"] = CURL_FILES.search(ctx.text) is None and not any(os.path.lexists(os.path.join(ctx.home, f)) for f in (".curlrc", ".config/curlrc"))
+    if not ctx.once["curl"] or "curl" in ctx.functions or "HOME" in ctx.env_names or "HOME" in ctx.touched:
         return False
     i, urls = 0, 0
     while i < len(rest):
         x = rest[i]
-        m = re.fullmatch(r"-[sSfLIkg46]*([mowHAX]?)|--(?:silent|show-error|fail|location|head|insecure|compressed|(max-time|connect-timeout|retry|header|user-agent|request|write-out|output))", x)
+        m = re.fullmatch(r"-[sSfLIkgivN46]*([mowHAXd]?)|--(?:silent|show-error|fail|location|head|insecure|compressed|(max-time|connect-timeout|retry|header|user-agent|request|write-out|output))", x)
         if "$" in x or SUBST in x or not (m or re.match(r"https?://[\w.]", x)):
             return False
         if m and (m[1] or m[2]):  # its value is the next word

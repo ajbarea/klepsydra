@@ -7,7 +7,10 @@
   pull 3, a default's text 1, a file `cat` writes 1. Loops, the default and `cat` are dropped: they gave most of the holes and free almost nothing. merge-tree, curl and the
   pull stay, narrowed as r1 asked.
 - **Left refused**: `git -C "$d"` and `cd "$d"` in a loop; a curl address with a variable in it.
-- **Next**: the mutants after the merge, the week's calls, an independent review until clean, the PR.
+- **Reviewed**: r2 (bdeb4d75): 2 Blocking (the text searched once per curl: 50 kB took 16 s; `time -o FILE curl`), 1 Should-fix (the bare pull never passed on the real checkout:
+  `worktreeConfig` is on there, and branches named like `docs/impl-main-1202` counted as main). All fixed; `ctx.once` keeps both answers, `config.worktree` is read, `time -o` no longer
+  counts as a read before any program. The test home's config now has the real one's shape.
+- **Next**: the mutants, the week's calls (the bare pulls must pass now), a clean pass, the PR once #1018 is merged.
 
 ## Branch feat/guard-sed-surface (#859, #902): a sed word bash builds is refused only when it may be an option
 - **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is a file name when each value in it comes from a place that cannot give an

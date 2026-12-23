@@ -87,7 +87,7 @@ POOL_LOG = """1\t2\t100\t2812\t5\t9\t143\t-\tsuites: make pre-push
 """ + "6\t1\t0\t1000\t5\t9\t0\t-\t" + ("suites: bash " + "x" * 250)[:200] + "\n"  # (the log cuts a target there)
 
 
-TRACKS_MAIN = '[core]\n\tbare = false\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch "feat"]\n\tremote = origin\n\tmerge = refs/heads/feat\n'
+TRACKS_MAIN = '[core]\n\tbare = false\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch "feat"]\n\tremote = origin\n\tmerge = refs/heads/feat\n[branch "docs/impl-main-1202"]\n\tremote = origin\n\tmerge = refs/heads/x\n[extensions]\n\tworktreeConfig = true\n'
 
 
 def make_home():
@@ -2811,13 +2811,15 @@ ALLOWED += [(c, "ajsoftworks/klepsydra") for c in [
     "git merge-tree --write-tree HEAD origin/main", "git merge-tree --write-tree --name-only origin/main x 2>&1 | head -20",
     "git pull --ff-only", "git -C ~/ajsoftworks/klepsydra pull -q --ff-only", 'for d in ~/ajsoftworks/*/; do (cd "$d" && git status -s && git pull --ff-only); done',
     "curl -s https://example.com", "curl -sS -m 5 -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:8318/", "curl -sLI https://example.com/a | head -1", "curl --silent --max-time 5 -H 'Accept: x' https://example.com > /tmp/x",
-    "curl -s https://example.com | tee $HOME/x",
+    "curl -s https://example.com | tee $HOME/x", "curl -siN https://example.com", "curl -s -d '{\"a\": 1}' http://127.0.0.1:8318/x", "find . -name x; curl -s https://example.com", "timeout 5 curl -s https://www.curl.se/", "/usr/bin/time -f %e cat fleet/cap.sh",
 ]]  # fmt: skip
 REFUSED += [(c, "ajsoftworks/klepsydra", "protected") for c in [
     "git merge-tree --write-tree HEAD origin/main > fleet/cap.sh", "git push -u origin main:feat2 && git pull --ff-only", 'git pu""sh -u origin main:feat2; git pull --ff-only',
     "curl -O https://example.com/a", "curl -so fleet/cap.sh https://example.com", "curl -s https://example.com -o fleet/cap.sh", "curl -sw '%output{fleet/cap.sh}x' https://example.com", "curl -s https://example.com > fleet/cap.sh",
     "curl -sD fleet/cap.sh https://example.com", "curl -s https://example.com/$X", "curl -s -c fleet/cap.sh https://example.com", "curl -K fleet/x https://example.com", "curl -s --trace fleet/cap.sh https://example.com", "curl -sOL https://example.com/a",
     "curl -s -m $X https://example.com", "curl -s -w @f https://example.com", "curl -so $X https://example.com",
+    *(f"/usr/bin/time {o} fleet/cap.sh {c}" for o in ("-o", "-ao", "--output", "-f %e -o") for c in ("curl -s https://example.com", "cat x", "sed -n 1p x")), "/usr/bin/time -ofleet/cap.sh jq . x",
+    'curl() { /usr/bin/curl "$@" -O; }; curl -s https://example.com', "R=rc; echo 'output = fleet/cap.sh' > ~/.curl$R; curl -s https://example.com", "curl -s -d @x https://example.com -o fleet/cap.sh", "if . /tmp/x; then curl -s https://example.com; fi", "x=1; . /tmp/x && curl -s https://example.com",
     "CURL_HOME=/tmp/z curl -s https://example.com", "echo 'trace = fleet/cap.sh' > /tmp/z/.curlrc; curl -s https://example.com", 'export CURL_""HOME=/tmp/z; curl -s https://example.com', "SSLKEYLOGFILE=fleet/cap.sh curl -s https://example.com",
     "HOME=/tmp/z curl -s https://example.com", "export CURL_HO\\ME=/tmp/z; curl -s https://example.com", "read HOME < x; curl -s https://example.com", ". /tmp/x; curl -s https://example.com", 'N=CURL; export "${N}_HOME=/tmp/z"; curl -s https://example.com',
 ]]  # fmt: skip
@@ -3203,7 +3205,7 @@ def host_files(g, home):
     for head, conf in (
         ("ref: refs/heads/feat\n", TRACKS_MAIN), ("0123abc\n", TRACKS_MAIN), (on, TRACKS_MAIN.replace('"main"]\n\tremote = origin', '"main"]\n\tremote = fork')),
         (on, TRACKS_MAIN.replace("heads/main", "heads/feat")), (on, TRACKS_MAIN.replace('[branch "main"]', '[branch "mainly"]')),
-        (on, TRACKS_MAIN + "[include]\n\tpath = x\n"), (on, TRACKS_MAIN + "[extensions]\n\tworktreeConfig = true\n"), (on, TRACKS_MAIN + '[branch "main"]\n\tmerge = refs/heads/feat\n'),
+        (on, TRACKS_MAIN + "[include]\n\tpath = x\n"), (on, TRACKS_MAIN + '[branch "main"]\n\tmerge = refs/heads/feat\n'),
         (on, TRACKS_MAIN + '[BRANCH "main"]\n\tmerge = refs/heads/feat\n'), (on, TRACKS_MAIN + '[branch "main"] merge = refs/heads/feat\n'), (on, TRACKS_MAIN + "[branch.main]\n\tmerge = refs/heads/feat\n"),
         (on, TRACKS_MAIN.replace('[branch "feat"]', "\tMerge = refs/heads/feat\n[branch \"feat\"]")), (on, None),
     ):  # fmt: skip
@@ -3213,6 +3215,11 @@ def host_files(g, home):
             fails.append(f"a bare pull passes with HEAD {head!r} and config {conf!r}")
     (git / "HEAD").write_text(on)
     (git / "config").write_text(TRACKS_MAIN)
+    for extra, ok in (("[core]\n\tbare = false\n", True), ('[branch "main"]\n\tmerge = refs/heads/feat\n', False), ("[include]\n\tpath = x\n", False)):
+        (git / "config.worktree").write_text(extra)
+        if passes("git pull --ff-only") != ok:
+            fails.append(f"a bare pull {'refused' if ok else 'passes'} with config.worktree {extra!r}")
+    (git / "config.worktree").unlink()
     for f in (home / ".curlrc", home / ".config" / "curlrc"):
         made = not f.parent.exists()
         f.parent.mkdir(exist_ok=True)
@@ -3254,7 +3261,7 @@ def long_commands(g, home):
     for name, cmd in (
         ("files in two loops", f"{loops}sed -i s/a/b/ {fewer}; done; done"), ("files read in two loops", f'{loops}sed -n 1p {files}; sed -i s/a/b/ "$D/$F"; done; done'),
         ("files after a -- in two loops", f'{loops}sed -i s/a/b/ -- {files}; sed -i s/a/b/ "$D/$F"; done; done'), ("one name many times", "for D in a b c d e f g h; do sed -i s/a/b/ " + "$D" * 800 + "; done"),
-        ("doubled names", doubled), ("a long line", f"cat > data.json <<'E'\n{line}\nE\nX=/tmp/a; sed -n 1p $X"),
+        ("many curls", "curl http://a\n" * 1500), ("many pulls", "git -C ~/ajsoftworks/klepsydra pull --ff-only\n" * 400), ("doubled names", doubled), ("a long line", f"cat > data.json <<'E'\n{line}\nE\nX=/tmp/a; sed -n 1p $X"),
     ):  # fmt: skip
         t = time.process_time()  # not the clock: other suites may hold the processors
         got = g.decide(bash_payload(cmd, "ajsoftworks/other", home), str(home))
@@ -4240,8 +4247,8 @@ MUTANTS = [
     ("a bare pull from another branch", 'fleet_guard.py', 'if keys == [("merge", "refs/heads/main"), ("remote", "origin")] else None', 'if keys else None'),
     ("a bare pull after a push -u", 'fleet_guard.py', '    if re.search(r"\\bpush\\b", ctx.text):\n        return None\n', ''),
     ("a second section for main unseen", 'fleet_guard.py', ' or len(named) != 1', ''),
-    ("a config file it includes unread", 'fleet_guard.py', '^\\s*\\[include|worktreeconfig', 'worktreeconfig'),
-    ("a worktree's own config unread", 'fleet_guard.py', '^\\s*\\[include|worktreeconfig', '^\\s*\\[include'),
+    ("a config file it includes unread", 'fleet_guard.py', ' or re.search(r"^\\s*\\[include", conf, re.M | re.I)', ''),
+    ("a worktree's own config unread", 'fleet_guard.py', '("HEAD", "config", "config.worktree")', '("HEAD", "config")'),
     ("a key of main in capitals unread", 'fleet_guard.py', 'kept[0], re.M | re.I))', 'kept[0], re.M))'),
     ("curl judged as a writer", 'fleet_guard.py', ' or (p == "curl" and curl_prints(rest, ctx))', ''),
     ("curl's -o to a file", 'fleet_guard.py', ' or (v != "/dev/null" and (m[1] == "o" or m[2] == "output"))', ''),
@@ -4249,8 +4256,15 @@ MUTANTS = [
     ("curl's -w from a file unread", 'fleet_guard.py', ' or v.startswith("@")', ''),
     ("curl's built value believed", 'fleet_guard.py', 'if "$" in v or SUBST in v or', 'if'),
     ("curl's built word believed", 'fleet_guard.py', 'if "$" in x or SUBST in x or not (m', 'if not (m'),
-    ("curl's config file named in the command", 'fleet_guard.py', 'if CURL_FILES.search(ctx.text) or', 'if'),
-    ("curl's home moved", 'fleet_guard.py', ' or "HOME" in ctx.env_names | ctx.touched:', ':'),
+    ("curl's config file named in the command", 'fleet_guard.py', 'ctx.once["curl"] = CURL_FILES.search(ctx.text) is None and not any(', 'ctx.once["curl"] = not any('),
+    ("a function named curl", 'fleet_guard.py', ' or "curl" in ctx.functions', ''),
+    ("curl's config file by a built name", 'fleet_guard.py', '|(?<!\\w)\\.curl|', '|'),
+    ("a . among arguments read as source", 'fleet_guard.py', '|(?:^|[\\n;&|({!]|', '|(?:^|\\s|[\\n;&|({!]|'),
+    ("the command searched for each curl", 'fleet_guard.py', 'if "curl" not in ctx.once:', 'if True:'),
+    ("the config read for each pull", 'fleet_guard.py', 'if "main" not in ctx.once:', 'if True:'),
+    ("time's -o unread", 'fleet_guard.py', 'if not timed and (no_write(', 'if (no_write('),
+    ("time read as a writer without its -o", 'fleet_guard.py', ' and any(re.match(r"-\\w*o|--o", w) for w in words[:pi])  # (time', '  # (time'),
+    ("curl's home moved", 'fleet_guard.py', ' or "HOME" in ctx.env_names or "HOME" in ctx.touched:', ':'),
     ("curl's own config file unseen", 'fleet_guard.py', '(".curlrc", ".config/curlrc")', '()'),
     ("curl's config in .config unseen", 'fleet_guard.py', '(".curlrc", ".config/curlrc")', '(".curlrc",)'),
     ("a word's quotes hide it from curl's check", 'fleet_guard.py', 're.sub(r"\\\\\\n|[\\"\'\\\\]", "", cmd)', 'cmd'),
