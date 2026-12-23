@@ -90,12 +90,24 @@ the log the wall says "No run logged", never that the lock is free.
 
 ## What it prints
 
-On stderr: `heavy.sh: waiting for LOCK: REASON` when it must wait, then
+On stderr: `heavy.sh: running this usually takes 14 min, at longest 47 min (runs
+on record: 13), after any wait for a slot` before anything else, when its longest
+run was a minute or more (the last 20 on record; one the pool's own limit ended
+is left out, as its length is not known); `heavy.sh: waiting for LOCK: REASON`
+when it must wait, then
 `heavy.sh: still waiting: REASON` when the reason changes; `heavy.sh: running
 in slot K of N after W s` after any wait in line; `heavy.sh: running alone in
 slot K of N after W s: ...` whenever it runs exclusive, waited or not;
 `heavy.sh: not run (FLEET_HEAVY_TRY=1): REASON` when a try is refused (exit 75).
 Other `heavy.sh:` lines are refusals or errors (exit 2). techne's `quality/run.py` reads these lines.
+
+## A timeout around it
+
+`timeout N fleet heavy COMMAND` counts the wait for a slot too, so it can end a
+run just before it finishes. The [fleet guard](fleet-guard.md) refuses one
+shorter than the command's longest run plus its usual wait, and names
+`FLEET_HEAVY_TIMEOUT=SECONDS fleet heavy COMMAND`, which counts only the run
+(#953). It also refuses a whole test suite run outside the pool (#940).
 
 ## What it keeps from the single lock
 
