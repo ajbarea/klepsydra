@@ -32,6 +32,6 @@ jobs:
         run: uvx zizmor@1.33.1 .github/workflows/
         env:
           GH_TOKEN: ${{ github.token }} # for the checks that ask GitHub, such as known-vulnerable actions
-      # Syntax, expressions, and shellcheck over every `run:` block.
+      # Syntax, expressions, and shellcheck (the version `make shellcheck` pins) over every `run:` block.
       - name: actionlint
-        run: uvx --from actionlint-py==1.7.12.25 actionlint
+        run: uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1 actionlint
