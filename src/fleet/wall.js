@@ -5,7 +5,7 @@ import { ORCHESTRATOR_FACES } from "./cast.js";
 import { NOTE_MS, OVERLAYS, announcer, createToast, focusLost, press, say, setOff, setWaiting, syncChildren, usable } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
 import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
-import { demoDayUrl, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
+import { demoDayUrl, demoWhatsNew, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
 import { DEFAULT_THEME, THEME_LABELS, THEME_SAVE_MS, THEME_WAIT_MS, keeperOf, loadTheme, loadedTheme, themeFile, themeId } from "./theme.js";
 import { createDrawer } from "./drawer.js";
 import { createQueueFile, followNeeds } from "./queuepanel.js";
@@ -26,6 +26,7 @@ import { follow } from "../ipc.js";
 import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
+import { createWhatsNew, later } from "./whatsnew.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
@@ -36,7 +37,7 @@ import { subscribeOpacity } from "../opacity.js";
 import { readMode, readStops, syncEntries } from "../gaugeview.js";
 import { createLog } from "../log.js";
 import { FIX_STEPS, buildEntries, buttonTitle, firstModel, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
-import { mountSettings } from "./settings.js";
+import { mountSettings, watchKeys } from "./settings.js";
 import { WORKERS } from "./stage.js";
 import { DEFAULT_PALETTE, hueOf, paletteFor, paletteId, paletteOf, subscribePalette, tokensOf, wear } from "./palette.js";
 
@@ -1492,9 +1493,61 @@ function showHealth(view) {
 }
 if (inTauri) follow("health_subscribe", showHealth).catch(() => {});
 
+// What's new (whatsnew.js): the bar's mark and its sheet. The app's view comes
+// through whatsnew_subscribe; the phone's snapshot says how much is new, and
+// /whatsnew.json holds the list. The phone writes nothing back: that it was
+// looked at there stays in its own storage, and hides only its own mark.
+const WHATSNEW_SEEN = "klepsydra.whatsnew.seen";
+const whatsNewPast = document.getElementById("whatsnew-past");
+let whatsNewLook = null; // this page's own look, where no app keeps it
+if (served) {
+  try {
+    whatsNewLook = JSON.parse(localStorage.getItem(WHATSNEW_SEEN));
+  } catch {} // no storage, or not ours: the mark shows
+}
+const whatsNew = createWhatsNew({
+  button: document.getElementById("whatsnew-open"),
+  sheet: document.getElementById("whatsnew"),
+  person: (face, id) => identity({ session_id: id, face }, cast),
+  host: () => identity(roleHolder(sessions) ?? { session_id: "host", face: ORCHESTRATOR_FACES[0] }, cast),
+  stand: (slot, who) => stageLoop(slot, who),
+  phone: served,
+  open: inTauri ? (pr) => tauri("whatsnew_open", { pr }) : null,
+  read: served ? () => fetch("/whatsnew.json", { cache: "no-store" }).then((res) => (res.ok ? res.json() : null)) : null,
+  seen: () => whatsNewLook,
+  home: () => (served ? whatsNewPast : document.getElementById("settings-open")),
+  looked: (held) => {
+    if (inTauri) {
+      tauri("whatsnew_seen", { held }).catch((err) => log.warn("the look at What's new was not kept", err));
+      return;
+    }
+    whatsNewLook = later(whatsNewLook, held);
+    if (!served) return;
+    try {
+      localStorage.setItem(WHATSNEW_SEEN, JSON.stringify(whatsNewLook));
+    } catch {} // no storage: the mark shows again after a reload
+  },
+});
+// Whether the mark is wanted, as the app keeps it: known before any list is, and the moment a choice is saved.
+let whatsNewMark = null; // null until the app has said
+const setWhatsNewMark = async (on) => {
+  await tauri("set_whatsnew_mark", { on });
+  whatsNewMark = on;
+};
+const showWhatsNew = (view) => {
+  whatsNew.take(view);
+  if (typeof view?.mark === "boolean") whatsNewMark = view.mark;
+  whatsNewPast.hidden = !view;
+  settingsController?.sync("whatsnew_mark");
+};
+whatsNewPast.addEventListener("click", () => whatsNew.open(whatsNewPast));
+if (inTauri) follow("whatsnew_subscribe", showWhatsNew).catch((err) => log.warn("whatsnew_subscribe failed, so no What's new shows", err));
+else if (!served) demoWhatsNew().then((v) => v && showWhatsNew(v));
+
 function take(message) {
   if (served && "ci" in (message ?? {})) showCi(message.ci);
   if (served && "health" in (message ?? {})) showHealth(message.health);
+  if (served && "whatsnew" in (message ?? {})) showWhatsNew(message.whatsnew);
   if (Array.isArray(message?.sessions)) {
     const fresh = message.sessions;
     const got = arrivals(seenIds, fresh);
@@ -1628,6 +1681,14 @@ let openedAt = 0;
 const armed = (e) => endConfirm.getAttribute("aria-disabled") !== "true" && e.timeStamp - openedAt >= ARM_MS;
 const cardEl = (id) => [...wall.children].find((c) => c.dataset.key === id) ?? null;
 const menuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter((i) => !i.hidden);
+// The What's new mark's switch, known before any list is.
+if (inTauri)
+  tauri("get_whatsnew_mark")
+    .then((on) => {
+      whatsNewMark ??= on !== false; // a click or a list that came first is newer
+      settingsController?.sync("whatsnew_mark");
+    })
+    .catch((err) => log.warn("get_whatsnew_mark failed; the switch shows its default", err));
 
 // An open menu keeps the items it opened with, each in its place, so a key or click aimed at one never lands on
 // another: an Interrupt that no longer applies is off, and one that newly applies waits for the next opening.
@@ -2253,6 +2314,7 @@ function put(next, theme, paint) {
   const was = worn;
   worn = next;
   cast = theme;
+  whatsNew.dress();
   document.documentElement.dataset.theme = next;
   themeShown = next;
   settingsController?.sync("character_theme");
@@ -2450,6 +2512,7 @@ if (inTauri)
     settingsController?.sync("meter_shown");
   }).catch((err) => log.warn("meter_subscribe failed, so Settings may show the meter's old state", err));
 const inApp = (view) => () => (inTauri ? view() : { available: false });
+watchKeys();
 /** The page, built the first time it opens: a wall that never shows it loads no cast for it. */
 const settingsPage = () => (settingsController ??= mountSettings({
   container: settingsEl,
@@ -2494,6 +2557,11 @@ const settingsPage = () => (settingsController ??= mountSettings({
     opacity: {
       view: inApp(() => ({})),
       wire: (row) => wireOpacityPick({ ...row, invoke: tauri, subscribe: (fn) => subscribeOpacity(fn, { inTauri, follow }), log }),
+    },
+    whatsNew: {
+      view: inApp(() => ({ value: whatsNewMark ?? true })),
+      write: setWhatsNewMark,
+      press: (from) => whatsNew.open(from),
     },
     newSession: { view: inApp(nsView), write: (id) => setDefault(id || null) },
   },

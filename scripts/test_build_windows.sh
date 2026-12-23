@@ -7,6 +7,8 @@ work=$(mktemp -d)
 # No case may reach the real stage or real Windows, even one that forgets its
 # own settings: every run of the build script defaults to these.
 export KLEPSYDRA_STAGE_ROOT="$work/stage_root" PATH="$work/bin:$PATH"
+# Nor the host's What's new, which a build brings up to date, nor GitHub for it.
+export KLEPSYDRA_DIR="$work/data" FLEET_STATE="$work/state" FLEET_GH=false
 # Git here reads no user or system config (a global worktree.useRelativePaths would
 # change what a copied .git file names).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -18,6 +20,7 @@ if [[ "$*" =~ Stop-Process ]]; then
   echo "$*" >> "${PWSH_LOG:-/dev/null}"
   exit 0
 fi
+[[ -n "${PWSH_ALL:-}" ]] && echo "$*" >>"$PWSH_ALL"
 if [[ -n "${PWSH_EXIT:-}" ]]; then
   exit "$PWSH_EXIT"
 fi
@@ -545,6 +548,53 @@ out_split=$(
 # Its fake build makes no klepsydra.exe, so it ends at that check, not at a limit.
 check "the --check limit leaves the release build alone" \
   "$rc_split $(grep -c 'hung after' <<<"$out_split") $(grep -c 'did not produce klepsydra.exe' <<<"$out_split")" "1 0 1"
+
+# The build carries the commit of main it holds (#950); --check compiles nothing that ships.
+built_in() { grep -o "KLEPSYDRA_BUILT = '[^']*'" "$1"; }
+stamp_repo=$work/stamp_repo
+mkdir -p "$stamp_repo"/{scripts,fleet,src-tauri}
+cp "$here"/{build-windows,built-stamp}.sh "$stamp_repo/scripts/"
+cp "$here/../fleet/whatsnew.py" "$stamp_repo/fleet/"
+: >"$stamp_repo/src-tauri/Cargo.toml"
+stamped() { # LOG [ARG]
+  PWSH_ALL=$1 KLEPSYDRA_STAGE=klepsydra-build-test_stamp timeout -k 2s 20s bash "$stamp_repo/scripts/build-windows.sh" "${@:2}" 2>&1
+}
+out_nogit=$(GIT_CEILING_DIRECTORIES=$work stamped "$work/nogit.log")
+check "a build that cannot say what it holds carries no stamp and says so" \
+  "$(built_in "$work/nogit.log") $(grep -c 'cannot say which commit' <<<"$out_nogit")" "KLEPSYDRA_BUILT = '' 1"
+gitc() { git -C "$stamp_repo" -c user.name=t -c user.email=t@example.invalid "$@"; }
+gitc init -q -b main && gitc add -A && gitc commit -qm "feat: one (#1)" && gitc update-ref refs/remotes/origin/main HEAD
+held=$(gitc log -1 --format='%H %ct')
+gitc commit -q --allow-empty -m "work in progress"
+stamped "$work/git.log" >/dev/null
+check "a branch's build carries the commit it left main at" "$(built_in "$work/git.log")" "KLEPSYDRA_BUILT = '$held'"
+check "and the list is brought up to date" "$(jq -c '[.changes[].pr]' "$KLEPSYDRA_DIR/whatsnew.json")" "[1]"
+# What GitHub takes its time over leaves no gap between the stage's checks and rsync, and a TERM still stops at once.
+mkdir -p "$work/decoy2/src-tauri" && : >"$work/decoy2/keep-me"
+printf '#!/usr/bin/env bash\nrmdir "%s" 2>/dev/null\nln -s "%s" "%s"\nexit 1\n' \
+  "$work/stage_root/klepsydra-build-test_swap" "$work/decoy2" "$work/stage_root/klepsydra-build-test_swap" >"$work/gh_swap"
+printf '#!/usr/bin/env bash\necho "$$" >"%s"\n: >"%s"\nexec sleep 20\n' "$work/gh_slow.pid" "$work/gh_slow.ran" >"$work/gh_slow"
+chmod +x "$work/gh_swap" "$work/gh_slow"
+gitc remote add origin https://github.com/o/r
+gitc commit -q --allow-empty -m "feat: two (#2)" && gitc update-ref refs/remotes/origin/main HEAD
+rc_swap=0
+FLEET_GH=$work/gh_swap KLEPSYDRA_STAGE=klepsydra-build-test_swap timeout -k 2s 20s \
+  bash "$stamp_repo/scripts/build-windows.sh" >/dev/null 2>&1 || rc_swap=$?
+check "a stage turned into a link while the stamp is read is refused before rsync" \
+  "$rc_swap $(readlink "$work/stage_root/klepsydra-build-test_swap") $(entries "$work/decoy2")" "2 $work/decoy2 keep-me src-tauri "
+rc_slow=0
+FLEET_GH=$work/gh_slow KLEPSYDRA_STAGE=klepsydra-build-test_slow \
+  bash "$stamp_repo/scripts/build-windows.sh" >/dev/null 2>&1 &
+slow_pid=$!
+for ((i = 0; i < 100; i++)); do [[ -e $work/gh_slow.ran ]] && break; sleep 0.1; done
+slow_from=$SECONDS
+kill -TERM "$slow_pid"
+wait "$slow_pid" || rc_slow=$?
+check "a TERM while the stamp is read exits 143 at once" "$rc_slow $(( SECONDS - slow_from < 5 ))" "143 1"
+for ((i = 0; i < 30; i++)); do kill -0 "$(cat "$work/gh_slow.pid")" 2>/dev/null || break; sleep 0.1; done
+check "and leaves nothing it started running" "$(kill -0 "$(cat "$work/gh_slow.pid")" 2>/dev/null && echo left)" ""
+stamped "$work/chk.log" --check >/dev/null
+check "a check carries none" "$(grep -c KLEPSYDRA_BUILT "$work/chk.log")" 0
 
 # A TERM to the script alone (not its process group) stops it at once.
 pwsh_term_log="$work/pwsh_term.log"

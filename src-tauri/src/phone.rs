@@ -134,6 +134,9 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
             app.state::<crate::fleet::DayFeed>()
                 .0
                 .with_latest(|v| server.set_day(v));
+            app.state::<crate::whatsnew::WhatsNew>()
+                .hub
+                .with_latest(|v| server.set_whatsnew(v));
             log::info!("phone: wall serving on {ADDR}");
             *slot = Some(server);
             Ok(())
@@ -177,6 +180,15 @@ pub fn set_day(app: &AppHandle, view: &serde_json::Value) {
     if let Ok(slot) = app.state::<Phone>().0.lock() {
         if let Some(server) = slot.as_ref() {
             server.set_day(view);
+        }
+    }
+}
+
+/// Serve a running server's phones what's new.
+pub fn set_whatsnew(app: &AppHandle, view: &serde_json::Value) {
+    if let Ok(slot) = app.state::<Phone>().0.lock() {
+        if let Some(server) = slot.as_ref() {
+            server.set_whatsnew(view);
         }
     }
 }

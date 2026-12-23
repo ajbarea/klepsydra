@@ -252,6 +252,21 @@ trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 trap '[[ -n ${build_log:-} && -f $build_log ]] && rm -f "$build_log"' EXIT
 
+# The commit of main this app will hold, for its What's new (#950): read before the copy, since
+# the stage has no .git and a pull during a build must not be claimed. It asks GitHub, so it
+# runs before the checks below, never between them and rsync, and waits as run_powershell does.
+# Under timeout, which passes a stop on to everything it started.
+built=""
+if [[ ${1:-} != --check ]]; then
+  build_log=$(mktemp)
+  timeout -k 5s 180s bash "$repo/scripts/built-stamp.sh" "$repo" >"$build_log" &
+  run_pid=$!
+  wait "$run_pid" || true
+  run_pid=""
+  built=$(<"$build_log")
+  rm -f "$build_log"
+fi
+
 mkdir -p "$stage"
 # Every check again where rsync uses the stage: nothing may have changed it since.
 check_stage "$stage_name" "$stage" "$repo" || exit 2
@@ -292,7 +307,7 @@ rm -f "$build_log"
 
 echo "==> cargo tauri build"
 build_log=$(mktemp)
-run_powershell -NoProfile -Command "$tools; cd '$stage_win'; npx --yes tauri build" >"$build_log" 2>&1 || {
+run_powershell -NoProfile -Command "$tools; \$env:KLEPSYDRA_BUILT = '$built'; cd '$stage_win'; npx --yes tauri build" >"$build_log" 2>&1 || {
   rc=$?
   tail -60 "$build_log"
   rm -f "$build_log"

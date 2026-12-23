@@ -20,6 +20,7 @@ mod split;
 mod theme;
 mod tray;
 mod voices;
+mod whatsnew;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -909,6 +910,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(fleet::HealthFeed::default())
         .manage(fleet::CoveredFeed::default())
         .manage(fleet::DayFeed::default())
+        .manage(whatsnew::WhatsNew::default())
         .manage(Moved::default())
         .manage(Sized::default())
         .manage(Requested::default())
@@ -997,6 +999,11 @@ fn main() {
             fleet::health_subscribe,
             fleet::covered_subscribe,
             fleet::day_subscribe,
+            whatsnew::whatsnew_subscribe,
+            whatsnew::whatsnew_seen,
+            whatsnew::whatsnew_open,
+            whatsnew::get_whatsnew_mark,
+            whatsnew::set_whatsnew_mark,
             fleet::open_wall,
             launch::open_folder,
             launch::open_github,
@@ -1116,6 +1123,7 @@ fn main() {
             fleet::start_ci(app.handle(), klepsydra_dir(app.handle()));
             fleet::start_health(app.handle(), klepsydra_dir(app.handle()));
             fleet::start_day(app.handle(), klepsydra_dir(app.handle()));
+            whatsnew::start(app.handle(), klepsydra_dir(app.handle()));
             Ok(())
         })
         .build(tauri::generate_context!())

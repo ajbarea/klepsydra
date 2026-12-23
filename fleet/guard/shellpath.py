@@ -127,6 +127,7 @@ class Seg:
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
         self.var_words = set()  # indexes of words holding a $NAME, ${...} or $(...) bash expands
         self.split_words = set()  # indexes of words with an unquoted expansion (bash splits its value)
+        self.dollars = {}  # word index -> how many of its $ bash expands (the others are quoted text)
         self.arith_words = set()  # indexes of words holding a $((...)): its digits stand as 0
         self.ariths = []  # (word index, text) of each $((...))
         self.tilde_words = set()  # indexes of words with an unquoted ~ bash expands (at the start, in NAME=..)
@@ -201,6 +202,7 @@ class Lexer:
                         st["seg"].glob_words.add(len(st["seg"].words))
                     if st.get("var") or st.get("subst"):
                         st["seg"].var_words.add(len(st["seg"].words))
+                        st["seg"].dollars[len(st["seg"].words)] = st.get("dollars", 0)
                     if st.get("split"):
                         st["seg"].split_words.add(len(st["seg"].words))
                     if st.get("arith"):
@@ -212,6 +214,7 @@ class Lexer:
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
             st["var"] = st["split"] = st["arith"] = st["tilde"] = False
+            st["dollars"] = 0
 
         def endseg(op):
             endword()
@@ -277,6 +280,7 @@ class Lexer:
             elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                 st["word"].append(c)  # $NAME, $1, $@: kept as written
                 st["has"] = st["var"] = st["split"] = True
+                st["dollars"] = st.get("dollars", 0) + 1
                 i += 1
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 # bash puts a /dev/fd path where it stands, in the word around it.
@@ -524,7 +528,8 @@ class Lexer:
                 st["word"].append(SUBST)
                 st["subst"] = True
             else:
-                st["var"] = st.get("var") or (c == "$" and i + 1 < n and bool(VAR_START.match(s[i + 1])))
+                if c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
+                    st["var"], st["dollars"] = True, st.get("dollars", 0) + 1
                 st["word"].append(c)
                 i += 1
         if i >= n:
@@ -552,6 +557,7 @@ class Lexer:
         inner = s[i : j - 1] if not depth else s[i:]
         st["word"].append("${" + inner + "}")
         st["has"] = st["var"] = True
+        st["dollars"] = st.get("dollars", 0) + 1
         self.expansions(inner, here())
         # A default value can be text that becomes a word: read it as a command too.
         m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)
@@ -847,7 +853,7 @@ class _Scope:
     variables, OLDPWD and directory stack) and hands nothing back: its cd and
     its variables end at its close."""
 
-    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "chain_from", "chain_via", "chained", "chain", "body", "head", "hoped")
+    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "bent", "chain_from", "chain_via", "chained", "chain", "body", "head", "hoped")
 
     def __init__(self, cur, env, unsure, filled, seen, moved=False):
         self.cur, self.env, self.unsure = list(cur), dict(env), set(unsure)
@@ -856,7 +862,8 @@ class _Scope:
         self.moved = moved  # a cd surely ran here: OLDPWD is one of seen (a failed cd sets none)
         self.moved_chain = None  # the && chain of a sure cd: a cd - later in it ran after that cd
         self.physical = False  # set -P / set -o physical: every cd resolves links
-        self.straight = True  # no if, loop, ||, pipeline or function yet: a cd surely moves what follows
+        self.straight = True  # no if, loop or function yet, and no pipeline or || in this line: a cd surely moves what follows
+        self.bent = False  # one of those before it: never straight again (a pipeline or a || ends with its line)
         self.chain_from, self.chained = self.cur, False  # the folders before this && chain; a cd in it
         self.chain_via = []  # the folders a cd in the chain left: where the chain stops if a later cd fails
         self.chain = next(_IDS)  # this && chain: a folder made in it is sure only in it
@@ -907,8 +914,8 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
     newline, or an && chain), a cd to a folder that exists moves what
     follows, and NAME=value sets NAME; a folder the command makes counts only
     in the && chain that made it (mkdir X && cd X: a failed mkdir stops the
-    chain). After the first bend (an if, loop, function, ||, pipeline or
-    background) nothing is sure: a cd adds its target to the folders
+    chain). In a line with a pipeline or a ||, and after the first bend (an if,
+    loop, function or background), nothing is sure: a cd adds its target to the folders
     possible, and a variable set there is unknown from then on. A relative cd
     in a loop or a function body may run any number of times: the folder is
     unknown. A ( ) subshell or a $(...) starts straight from where its shell
@@ -943,11 +950,11 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             if sc.chained:
                 sc.cur = res.cap(sc.chain_from + sc.chain_via + sc.cur)
             sc.chain_from, sc.chain_via, sc.chained, sc.chain = sc.cur, [], False, next(_IDS)
-            sc.hoped = False
+            sc.hoped, sc.straight = False, not sc.bent
         if "&" in seps or sc.hoped and any(x in ("||", "|", "|&") for x in seps):  # its cd ran in the background, or may have failed
             sc.cur, sc.hoped = res.cap(sc.chain_from + sc.chain_via + sc.cur), False
         if any(x in ("||", "|", "|&", "&", "case )") for x in seps):
-            sc.straight = False
+            sc.straight, sc.bent = False, sc.bent or any(x in ("&", "case )") for x in seps)
 
     nexts = {id(a): b.sep for a, b in zip(segs, segs[1:]) if not getattr(b, "dropped", None)}  # the operator after each
     for s in segs:
@@ -965,6 +972,9 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
         bent = s.piped or s.sep in ("||", "|", "&") or (s.sep == ")" and not s.after_group)
         bent = bent or (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))
         sc.straight = sc.straight and not bent
+        # A pipeline's parts run in subshells and what follows || may not run: both are over at the next ; or newline.
+        one_line = s.sep not in ("&", ")") and (s.sep in ("|", "|&", "||") or nexts.get(id(s)) in ("|", "|&")) and not (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))
+        sc.bent = sc.bent or bool(bent and not one_line)
         # Loop and function bodies by their leading keywords: do ... done,
         # NAME() { ... } (the { just after the empty ( )), { ... }.
         head = lead(w)[1]

@@ -37,6 +37,8 @@ export KLEPSYDRA_DIR="$work/klepsydra" FLEET_TICK=0.1 FLEET_START_WAIT=4 FLEET_T
 export FLEET_QUEUE_MD="$work/queue.md"
 # Nor the host's briefing folder, so a brief renders the same on WSL and Debian.
 export FLEET_BRIEFING="$work/briefing" FLEET_NEEDS_YOU="$work/briefing/needs-you.md"
+# Nor GitHub: an install reads the merged pull requests for the wall (#950).
+export FLEET_GH=false
 unset NEEDS_YOU
 mkdir -p "$FLEET_STATE/log" "$KLEPSYDRA_DIR/accounts/a" "$KLEPSYDRA_DIR/accounts/b"
 # Two config folders, logged out until a case logs one in (accounts a and b).
@@ -165,6 +167,16 @@ pane() { # NAME STATE-JSON
 state() { printf '%s' "$2" >"$work/$1.json"; sleep 0.4; } # NAME STATE-JSON
 events() { cat "$work/$1.log"; }
 settle() { sleep 0.6; }
+# Wait until tmux has collected the end of a pane's process: its status or signal
+# is set. pane_dead alone says only that the terminal closed: tmux before 3.6 can
+# miss the exit then, until a SIGCHLD makes it look again (#867).
+pane_ended() { # PANE [SOCKET]
+  local s=${2:-$FLEET_SOCK} by=$((SECONDS + 30)) srv
+  srv=$(tmux -L "$s" display -p '#{pid}')
+  until [[ -n $(tmux -L "$s" display -p -t "$1" '#{pane_dead_status}#{pane_dead_signal}' 2>/dev/null) ]] || ((SECONDS >= by)); do
+    kill -s CHLD "$srv" 2>/dev/null; sleep 0.1
+  done
+}
 # A delivery can report sent before the fake starts the turn it submitted; wait for that
 # turn, so a state written next is not overwritten by it.
 turn_started() { # NAME
@@ -1713,12 +1725,12 @@ printf '#!/bin/sh\nprintf "%%s" "$FLEET_BRIEFING"\n' >"$work/pybin/python3"; chm
 check "#531: fleet shots hands prune_shots.py the folder lib.sh resolves" \
   "$(env -u FLEET_BRIEFING HOME="$work/rh1" FLEET_WSL_BRIEFING="$work/rw0" PATH="$work/pybin:$PATH" bash "$here/fleet" shots)" "$work/rh1/fleet-briefing"
 check "--check passes a current brief" "$(bash "$here/brief.sh" --check "$out" 2>/dev/null; echo $?)" "0"
-sed 's/^Usage cap: run at most two/Usage cap: run at most three/' "$out" >"$FLEET_STATE/task-old.src"
+sed 's/^Usage cap: .*/Usage cap: an old wording./' "$out" >"$FLEET_STATE/task-old.src"
 check "--check names a brief whose shared rules drifted" "$(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" "$out" 2>/dev/null)" "stale: task-old.src"
 printf 'Last item (AJ 10-28): ship the thing.\n' >>"$FLEET_STATE/task-old.src"
 bash "$here/brief.sh" --refresh "$FLEET_STATE/task-old.src" >/dev/null 2>&1
 check "--refresh brings the rules up to date, keeping the body and a line added after them" \
-  "$(head -2 "$FLEET_STATE/task-old.src" | tr '\n' '|')$(grep -c '^Usage cap: run at most two' "$FLEET_STATE/task-old.src") $(grep -c 'at most three' "$FLEET_STATE/task-old.src") $(grep -c '^Last item (AJ 10-28): ship the thing.$' "$FLEET_STATE/task-old.src") $(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" >/dev/null 2>&1; echo $?)" \
+  "$(head -2 "$FLEET_STATE/task-old.src" | tr '\n' '|')$(grep -cxF "$(grep '^Usage cap: ' "$here/brief-tail.md")" "$FLEET_STATE/task-old.src") $(grep -c 'an old wording' "$FLEET_STATE/task-old.src") $(grep -c '^Last item (AJ 10-28): ship the thing.$' "$FLEET_STATE/task-old.src") $(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" >/dev/null 2>&1; echo $?)" \
   "Do X.|Then Y.|1 0 1 0"
 # A rule without a colon, or under a label the tail has since renamed, is
 # still an old rule. A throwaway repo holds an old tail and the current one, so
@@ -1801,6 +1813,7 @@ check "the tail makes sister sweeps automatic for every agent (AJ 12-18)" "$(gre
 check "the tail and the headless rules close the Playwright browser after its last action (#379)" \
   "$(grep -c '^Browser (AJ 11-14, #379): after the last browser action of a task, call the Playwright MCP.s .browser_close. in the same turn' "$here/brief-tail.md") $(grep -c '^4. Browser: after the last browser action' "$here/headless-rules.md")" "1 1"
 check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(grep -c '^Asks for AJ stay private' "$here/brief-tail.md")" "1"
+check "the tail and the launcher name the same subagent limit" "$(sed -n 's/^Usage cap: up to \([0-9]*\) subagents.*/\1/p' "$here/brief-tail.md")" "$(grep -o 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=[0-9]*' "$here/launch.sh" | cut -d= -f2)"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
 check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-guard., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
@@ -2819,6 +2832,18 @@ check "#292 review 4 / #533 / #661: an install on WSL passes WSL_DISTRO_NAME to 
   "$(grep -c '^Environment=.*"WSL_DISTRO_NAME=Test"' "$iw/u/fleet-doctor.service" "$iw/u/fleet-tmux-watch.service" "$iw/u/fleet-resume-at-reset.service" "$iw/u/fleet-keepalive.service" "$iw/u/fleet-schedule.service" | cut -d: -f2 | paste -sd' ')" "1 1 1 1 1"
 FLEET_STATE="$inst/s2" FLEET_UNITS="$inst/u2" FLEET_BIN="$inst/b2" FLEET_HOOK_DIR="$inst/c2" bash "$here/install.sh" --dry-run --force >"$work/dry" 2>/dev/null
 check "a dry run says what it would do and changes nothing" "$(grep -c '^would' "$work/dry" | sed 's/^[1-9][0-9]*$/some/') $(find "$inst" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" "some bin claude state units "
+# What an install puts in place is recorded for the wall's What's new (#950); a dry run and
+# a failed install are not. In folders of their own: the dry-run case above lists what $inst holds.
+wn=$work/inst-whatsnew
+mkdir -p "$wn"; : >"$wn/no-folder"
+wninst() { KLEPSYDRA_DIR="$wn/$1" FLEET_STATE="$wn/s" FLEET_UNITS="$wn/u" FLEET_BIN="$wn/b" FLEET_HOOK_DIR="$2" FLEET_LOG="$wn/log" \
+  bash "$here/install.sh" --force --no-cutover "${@:3}" >/dev/null 2>&1; echo "rc=$?"; }
+wntip=$(git -C "$here" rev-parse -q --verify 'origin/main^{commit}' || echo HEAD)
+check "#950: an install records the commit of main it put in place, and when" \
+  "$(wninst app "$wn/c") $(jq -r '.fleet | "\(.commit) \(.installed_at - now | fabs < 300) \(.previous)"' "$wn/app/installed.json")" \
+  "rc=0 $(git -C "$here" merge-base HEAD "$wntip") true null"
+check "#950: a dry run records nothing" "$(wninst dry "$wn/c" --dry-run) $(find "$wn/dry" 2>/dev/null | wc -l)" "rc=0 0"
+check "#950: nor does an install that failed" "$(wninst bad "$wn/no-folder") $(find "$wn/bad" -name installed.json 2>/dev/null | wc -l)" "rc=1 0"
 # The fleet's slice and the workers' inside it, sized from MemTotal (the
 # fixture's 9948 MiB) less the 1536 MiB margin, and that less the orchestrator's
 # peak for the workers; MemoryMax only.
@@ -5795,7 +5820,7 @@ vorch=$(pane vorch "$rot_idle"); settle
 printf '%s\n' "$vorch" >"$FLEET_STATE/orchestrator.pane"
 vd=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
 t select-window -t "$vd"
-for _ in $(seq 50); do [[ $(t display -p -t "$vd" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+pane_ended "$vd"
 : >"$FLEET_LOG"
 KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
   bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd" 2>/dev/null
@@ -5806,7 +5831,7 @@ check "#775: its death is logged with the status and who watched it" \
 # A dead pane no one watches, not a former orchestrator: started again on its saved screen, as before.
 t select-window -t "$vorch"
 vd2=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 3')
-for _ in $(seq 50); do [[ $(t display -p -t "$vd2" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+pane_ended "$vd2"
 KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
   bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd2" 2>/dev/null
 check "#773: one no one watched is kept on its saved screen (tmux 3.4), the view untouched" \
@@ -5815,7 +5840,7 @@ t kill-window -t "$vd2" 2>/dev/null
 # A former orchestrator's dead pane (orchestrator.previous) is closed though no one watched it.
 vd3=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
 printf '%s\t%s\n' "$vd3" aaaaaaaa-0000-4000-8000-0000000007f7 >"$FLEET_STATE/orchestrator.previous"
-for _ in $(seq 50); do [[ $(t display -p -t "$vd3" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+pane_ended "$vd3"
 KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
   bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd3" 2>/dev/null
 check "#773: a former orchestrator's dead pane is closed though no one watched it, the view untouched" \
@@ -5826,7 +5851,7 @@ t kill-window -t "$vd3" 2>/dev/null
 vd4=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 1; exit 143')
 printf '%s\t%s\n' "$vd4" aaaaaaaa-0000-4000-8000-0000000007f8 >"$FLEET_STATE/orchestrator.previous"
 t select-window -t "$vd4"
-for _ in $(seq 50); do [[ $(t display -p -t "$vd4" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+pane_ended "$vd4"
 FLEET_SOCK=not-the-fleet KLEPSYDRA_FLEET_LIB="$here/lib.sh" KLEPSYDRA_DEAD_DIR="$work/dead773" \
   bash "$here/../hooks/klepsydra-pane-died.sh" "$(t display -p '#{socket_path}')" "$vd4" 2>/dev/null
 check "#773 review 3: on a server not the fleet's, a watched dead pane stays with its viewer" \
@@ -5917,6 +5942,46 @@ check "#558: the idle time carried over a restart of the watch counts (no fresh 
   "$(IDLE_S=50 WATCH_TICK=0.1 WATCH_SINCE_FILE=$work/wsince timeout 5 bash "$here/watch-panes.sh" "$wl_s" 2>/dev/null | cut -d' ' -f1)" "IDLE"
 check "#558: and without it the same pane waits its full idle time" \
   "$(IDLE_S=50 WATCH_TICK=0.1 timeout 3 bash "$here/watch-panes.sh" "$wl_s" 2>/dev/null | cut -d' ' -f1)" ""
+# tmux 3.4 misses an exit only now and then, so a stand-in server misses two for
+# certain, as tmux does: its child ends while SIGCHLD is discarded.
+cat >"$work/server867.py" <<'EOF'
+import os, signal, time
+def collect(*_):
+    global left
+    try:
+        if os.waitpid(-1, os.WNOHANG)[0]:
+            left = False
+    except ChildProcessError:
+        pass
+for n in (1, 2):
+    left = True
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    if (pid := os.fork()) == 0:
+        os._exit(3)
+    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+    signal.signal(signal.SIGCHLD, collect)
+    print("missed", n, flush=True)
+    while left:
+        time.sleep(0.05)
+    print("collected", n, flush=True)
+EOF
+mkdir -p "$work/bin867"
+cat >"$work/bin867/tmux" <<EOF
+#!/usr/bin/env bash
+[[ \${!#} == '#{pid}' ]] && exec cat "$work/server867.pid"
+exec "$(command -v tmux)" "\$@"
+EOF
+chmod +x "$work/bin867/tmux"
+timeout 60 python3 -I "$work/server867.py" >"$work/server867.out" & sv867=$!
+until_in "$work/server867.out" "missed 1" 20
+pgrep -P "$sv867" >"$work/server867.pid"
+sleep 1
+left867=$(grep -c collected "$work/server867.out")
+PATH="$work/bin867:$PATH" IDLE_S=600 WATCH_TICK=0.2 timeout 30 bash "$here/watch-panes.sh" "$wl_s" >/dev/null 2>&1 & wj867=$!
+until_in "$work/server867.out" "collected 2" 20
+check "#867: each pass has the tmux server collect an exit it missed" \
+  "$left867 $(paste -sd ' ' "$work/server867.out")" "0 missed 1 collected 1 missed 2 collected 2"
+kill "$wj867" "$sv867" 2>/dev/null; wait "$wj867" "$sv867" 2>/dev/null
 t kill-window -t "$wl_s"
 t kill-window -t "$wl_o"; t kill-window -t "$wl_o2"; t kill-window -t "$wl_w"
 rm -f -- "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/watch-reported" "$FLEET_STATE/watch-pending" "$FLEET_STATE/ci/alerts.jsonl" "$FLEET_STATE/ci/alerts.seen"; : >"$REGISTRY"
@@ -8424,7 +8489,7 @@ cp "$here/../hooks/klepsydra-tmux.conf" "$here/../hooks/klepsydra-pane-died.sh" 
 tmux -L "$cs" -f /dev/null new-session -d -s fleet "sleep 600"
 tmux -L "$cs" set -g remain-on-exit failed
 dp=$(tmux -L "$cs" new-window -d -P -F '#{pane_id}' -t fleet: "sh -c 'exit 3'")
-for _ in $(seq 30); do [[ $(tmux -L "$cs" display -p -t "$dp" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+pane_ended "$dp" "$cs"
 check "a doctor run before: the server has no pane-died hook: a warning" \
   "$(FLEET_SOCK=$cs bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn *pane-died hook: not set')" "1"
 FLEET_SOCK=$cs KLEPSYDRA_DEAD_DIR="$work/dead290" bash "$here/tmux-conf.sh" "$cdir" 2>/dev/null; rc=$?
@@ -8519,7 +8584,7 @@ echo "a pane open with its agent dead (#288)"
 # A crash: tmux keeps the pane (the fleet's remain-on-exit failed) once its process aborts.
 dp=$(t new-window -d -P -F '#{pane_id}' -t fleet: "sh -c 'sleep 0.5; kill -ABRT \$\$'")
 t set -p -t "$dp" remain-on-exit failed
-sleep 1.5
+pane_ended "$dp"
 check "#288: a crashed pane is open and dead, with its signal" "$(pane_dead_why "$dp")" "its process ended on signal 6"
 IDLE_S=0 WATCH_TICK=0.1 timeout 20 bash "$here/watch-panes.sh" "$dp" >"$work/wdead.out" 2>/dev/null
 check "#288: the watcher wakes on it at once (03:07 on 11-03 woke nobody)" "$(cat "$work/wdead.out")" "DEAD $dp (its process ended on signal 6)"
