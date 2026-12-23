@@ -277,7 +277,7 @@ for u in https://github.com/o/r https://github.com/o/r.git https://github.com/o/
     "$(cd "$wt" && printf 'refs/heads/f 1 refs/heads/f 0\n' | FLEET_GH=/bin/false bash "$PG" hook nosuch "$u" >/dev/null 2>&1; echo $?)" "1"
 done
 check "  a path off GitHub is let through" \
-  "$(cd "$wt" && printf 'refs/heads/f 1 refs/heads/f 0\n' | FLEET_GH=/bin/false bash "$PG" hook nosuch /srv/git/r.git >/dev/null 2>&1; echo $?)" "0"
+  "$(cd "$wt" && FLEET_GH=/bin/false bash "$PG" hook nosuch /srv/git/r.git <<<'refs/heads/f 1 refs/heads/f 0' >/dev/null 2>&1; echo $?)" "0" # it leaves its input unread
 
 echo "a bare repo with worktrees is left alone (#596 review r2)"
 git init -q --bare "$work/b.git"

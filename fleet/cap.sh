@@ -340,7 +340,7 @@ cap_taken() { # NAME [PANE]
   done
   f=$(cap_res_file "$1")
   if IFS=$'\t' read -r d pid start since nm 2>/dev/null <"$f" && [[ $nm == "$1" ]] &&
-    cap_reservations | grep -qxF -- "$d"$'\t'"$1" && ! cap_mine "$pid"; then
+    grep -qxF -- "$d"$'\t'"$1" < <(cap_reservations) && ! cap_mine "$pid"; then
     CAP_WHY=starting CAP_WHERE=$pid
     return 0
   fi
