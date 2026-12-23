@@ -27,7 +27,11 @@
   out that is none is refused (`bash -c "sed --sandbox '$X' .."`).
   The pass on that fix found 1 Should-fix: `"$X"e` was read as `$Xe`, a name nothing sets, so an option got through. The word reader now writes `${X}e`
   (`NAME_THEN_QUOTE`, `Lexer.name_end`); 4,472 real calls hold such a word and no verdict changed. A pass on that: a heredoc's delimiter stays its text (fixed). Left: `source o; sed --sandbox "$X" S FILE`.
-- **Next**: sed, paths, differential and the push gate at the last commit; the PR from `guard-dx/pr859.md`, after the misreads PR (#1015) merges.
+- **CI on c3a4655d** (PR #1018): 13 of 1,427 mutants survived. Eleven lacked a row, since their one row had used `nsenter` misread, or a word that now passes. Two were
+  clauses (`$[` in `SED_VAR`; a sum joined to a name, now `${f}0` from the lexer), removed.
+  The pass on that (7fe14775) found 4 Blocking: `sed -i 1d '$[0]/'"$f"` (a quoted `$` hid the path; now any plain `$` beside a name in a file sed edits is refused, `holds_dollar`);
+  `IFS=0; sed p $((0))-i F` (a sum is split too); `"$fé"` (bash's names are ASCII); a `$` with its name on the next line (unreadable, `SPLIT_DOLLAR`). Each has rows and mutants.
+- **Next**: a pass on those fixes, the checks tier, the week's replay, push, CI green, squash-merge; then fix/guard-1009 (r1: 4 Blocking, being fixed).
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does

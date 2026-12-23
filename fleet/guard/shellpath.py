@@ -116,7 +116,10 @@ ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a 
 # never two words side by side or a path's . or / after a name (dash runs (( )) as commands).
 ARITH_COMMAND = re.compile(r"(?:(?!\w\s+[\w$]|[\w}\])]\s*/\s*[A-Za-z_])(?:[\w\s+*/%<>=!&|^~?:;,()\[\]-]|\$\w+|\$\{\w+\}|\$[#?]|\$\([^()]*\)))*")
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
-NAME_THEN_QUOTE = re.compile(r"""([A-Za-z_]\w*)(?:\\\n)*["'$\\](?:\\\n|["'$\\])*[\w(\[]""")  # a $NAME a quote ends inside a word
+# A $NAME that a quote, or a letter outside ASCII, ends inside a word.
+NAME_THEN_QUOTE = re.compile(r"""([A-Za-z_][A-Za-z0-9_]*)(?:(?=[^\W\x00-\x7f])|(?:\\\n)*["'$\\](?:\\\n|["'$\\])*[\w(\[])""")
+# A $ and what it expands on the next line: bash joins them before it reads either.
+SPLIT_DOLLAR = re.compile(r"\$(?:\\\n)+[\w({\[@*#?!$'\"-]")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
@@ -270,12 +273,17 @@ class Lexer:
                 i = self.backtick(i + 1, here())
                 st["word"].append(SUBST)
                 st["has"] = st["subst"] = st["split"] = True
+            elif c == "$" and SPLIT_DOLLAR.match(s, i):
+                self.ok = False
+                st["word"].append(c)
+                st["has"] = True
+                i += 1
             elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
                 i = self.arith(i, st, here)
-                st["has"] = True
+                st["has"] = st["split"] = True  # (IFS=0 splits $((10)))
             elif c == "$" and s.startswith("$[", i):
                 i = self.arith_bracket(i, st, here)
-                st["has"] = True
+                st["has"] = st["split"] = True
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
@@ -518,8 +526,9 @@ class Lexer:
         self.ok = self.ok and sub.ok
 
     def name_end(self, i, st):
-        """Where the name of the $NAME at I ends, when a quote or a \\ ends it with more of the word
-        behind it ("$X"e is ${X}e, not $Xe), else 0. A heredoc's delimiter is its text: $Xe."""
+        """Where the name of the $NAME at I ends, when a quote, a \\ or a letter bash takes in no name
+        ends it with more of the word behind it ("$X"e is ${X}e, not $Xe), else 0. A heredoc's
+        delimiter is its text: $Xe."""
         m = st["redir"] not in ("<<", "<<-") and NAME_THEN_QUOTE.match(self.s, i + 1)
         return m.end(1) if m else 0
 
@@ -532,6 +541,10 @@ class Lexer:
                 if s[i + 1] != "\n":
                     st["word"].append(s[i + 1] if s[i + 1] in '$`"\\' else s[i : i + 2])
                 i += 2
+            elif SPLIT_DOLLAR.match(s, i):
+                self.ok = False
+                st["word"].append(c)
+                i += 1
             elif s.startswith("$((", i) and self.arith_end(i + 3) is not None:
                 i = self.arith(i, st, here)  # in quotes too
             elif s.startswith("$[", i):

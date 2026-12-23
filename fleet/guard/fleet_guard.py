@@ -3172,7 +3172,10 @@ class SedRead:
             if k in split and ("IFS" in assigned or any(n != "HOME" for n in names) or (names and not at_home)):
                 fixed = False  # bash splits it: any piece may start with -
             # (an edit in place is judged by its files: each must be one the path check sees)
-            name = k in (settled if any(got and got[4] for got in reads) else named) and not ("IFS" in assigned and (k in split or "$*" in w))
+            edits = any(got and got[4] for got in reads)
+            name = k in (settled if edits else named) and not ("IFS" in assigned and (k in split or "$*" in w))
+            if edits and seg is not None and holds_dollar(w, seg.dollars.get(k)):
+                fixed = name = False  # ('a$b/'"$f": the path check takes the quoted $ for a name)
             if not fixed and not name:
                 how = 'sed --sandbox -- "$script" FILE ..' if any(got and k in dict(got[0]) for got in reads) else "sed -i 's/a/b/' -- \"$f\""
                 self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it ({how})"
@@ -3253,6 +3256,11 @@ def link_chain(path, hops=40):
         else:
             return out
     return out
+
+
+def holds_dollar(w, dollars):
+    """Whether word W, DOLLARS of whose $ bash expands (None: not known), holds another, plain $."""
+    return dollars is not None and (sum(m.group() != SUBST for m in SED_VAR.finditer(w)) != dollars or "$" in SED_VAR.sub("", w))
 
 
 def sandboxed(words, pi, var):
