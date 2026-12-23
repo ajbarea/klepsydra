@@ -481,6 +481,9 @@ edges it sits nearest: parked over the taskbar, it grows upward. Either way it
 stays wholly on its monitor. Scrolling relies on Windows' "Scroll inactive
 windows when I hover over them", which is on by default.
 
+Settings has sliders for both, for when you would rather not aim at the handle:
+see [Size and position](#size-and-position).
+
 Dragging is handled in the backend rather than by `data-tauri-drag-region`,
 which needs a focused window -- this one is deliberately unfocused and
 click-through, so webview drag events never arrive. The pointer watcher reads
@@ -526,8 +529,9 @@ Hephaestus, Athena and three workers, answers each choice as you make it. A dot
 marks a setting you changed from its default, and **Reset** puts the default back.
 A section with changes has a reset of its own (**Reset Voices**), and the page ends
 with **Reset all settings…**, which first lists each change, from what to what. Both
-then offer **Undo**. Neither moves a window or restarts anything: the tray's **Reset
-app settings and restart** also clears the window places. None of them touches the
+then offer **Undo**. Either puts a meter that was moved or resized back at its home and
+100%; neither moves the wall or restarts anything: the tray's **Reset app settings and
+restart** also clears the window places. None of them touches the
 queue or Needs you files. The page's resets leave a list of speakers set in keryx
 itself alone; the tray's puts keryx back to **Orchestrator only**.
 [Watch it for 16 seconds](assets/settings.mp4).
@@ -603,6 +607,25 @@ Each layout keeps its own size from the handle, since compact is sized to the
 taskbar and the stack to the desk. Compact opens at 100%, where four chips stand
 42px tall, and it fits inside a 48px taskbar up to 110%. The choice is remembered, and switching keeps the gauge on the
 screen edges it sits nearest, so a gauge on the taskbar stays there.
+
+### Size and position
+
+Under **Meter** in Settings, three sliders size and move the real meter as you
+drag them:
+
+| Slider | What it does |
+|---|---|
+| Size | the same steps as a scroll on the handle, 75% to 236%; each layout keeps its own |
+| Left and right | 0% is flush with the left edge of the screen, 100% with the right |
+| Up and down | 0% is flush with the top, 100% with the bottom |
+
+The two position sliders run along the edges of a small drawing of the screen the
+meter is on, with the meter in it. The ends are flush at any size, and the meter
+never leaves the screen; drag it by its handle to take it to another one. Move or
+scroll the meter itself and the sliders follow. The arrow keys move it one pixel, or
+one size, at a time; Page Up and Page Down go a tenth of the way, or three sizes.
+**Reset** puts the size back to 100% and the meter back at its home. With the meter
+hidden the sliders are off, and say so.
 
 ### Background opacity
 
@@ -1853,6 +1876,7 @@ uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py
 uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py # What's new in both (local only)
 uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py # which accounts the meter shows (local only)
 uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py  # signing in from Settings (local only)
+uv run -q --no-project --with playwright python -I scripts/test_meter_sliders_browser.py # Settings' size and position sliders (local only)
 ```
 
 The app crate needs WebKitGTK headers to compile on Linux. Without them, only the

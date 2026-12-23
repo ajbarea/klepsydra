@@ -142,6 +142,10 @@ files belong to: the JS guards scan hooks and scripts too.
 - `uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`:
   signing in from Settings' Accounts rows (#972), each state as the app sends it: words, buttons and what each asks for,
   GitHub's code, a name only on a click, the question before a sign-out, Needs you, search. Local only.
+- `uv run -q --no-project --with playwright python -I scripts/test_meter_sliders_browser.py`:
+  Settings' sliders for the meter's size and place (#1030) against a made-up app that holds one: a drag, a flood of changes,
+  keys, the app's word while a slider is held, a hidden meter, Reset and Undo, 1920 and 390 wide in both schemes, and
+  the meter's own page wearing a size. Local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`:
   Needs you and Agents (#386) in layouts B, D and E at 1920 and 390, fed as
   the app feeds them: one count everywhere, the blocked rows first, Answer's

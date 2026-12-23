@@ -1,0 +1,300 @@
+// Settings' sliders for the meter's size and place (fleet/meterhand.js, #1030).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { PAGE_LEVELS, PAGE_SHARE, createLane, createMeterHand, keyed, placeWords, travel } from "./fleet/meterhand.js";
+import { ROWS } from "./settings/registry.js";
+import { ZOOM_MAX_LEVEL, ZOOM_MIN_LEVEL, clampLevel, scaleAt } from "./zoom.js";
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const row = (id) => ROWS.find((r) => r.id === id);
+
+test("the size slider has the wheel's own levels, in words, and 100% is its default", () => {
+  const { min, max, step, words } = row("meter_size").control;
+  assert.deepEqual([min, max, step], [ZOOM_MIN_LEVEL, ZOOM_MAX_LEVEL, 1]);
+  const seen = [];
+  for (let level = min; level <= max; level += step) {
+    assert.equal(clampLevel(level), level, "each is a level the wheel can reach");
+    assert.equal(words(level), `${Math.round(scaleAt(level) * 100)}%`);
+    seen.push(words(level));
+  }
+  assert.deepEqual([seen[0], words(row("meter_size").fallback), seen.at(-1)], ["75%", "100%", "236%"]);
+});
+
+test("a key moves a slider the way it points; Page keys go further; the ends hold", () => {
+  const across = { step: 0.01, page: PAGE_SHARE, min: 0, max: 1 };
+  const down = { ...across, down: true };
+  const at = (key, v, steps) => Math.round(keyed(key, v, steps) * 1000) / 1000;
+  assert.deepEqual(["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].map((k) => at(k, 0.5, across)), [0.51, 0.49, 0.51, 0.49, 0.6, 0.4, 0, 1]);
+  assert.deepEqual(["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "PageDown", "PageUp", "Home", "End"].map((k) => at(k, 0.5, down)), [0.51, 0.49, 0.51, 0.49, 0.6, 0.4, 0, 1]);
+  assert.deepEqual([at("ArrowUp", 0, down), at("ArrowDown", 1, down), at("PageUp", 0.95, across)], [0, 1, 1]);
+  const size = { step: 1, page: PAGE_LEVELS, min: ZOOM_MIN_LEVEL, max: ZOOM_MAX_LEVEL };
+  assert.deepEqual([keyed("PageUp", 0, size), keyed("PageDown", -1, size), keyed("ArrowRight", 9, size)], [3, -3, 9]);
+  for (const other of ["Tab", "Enter", "a", " ", "Escape"]) assert.equal(keyed(other, 0.5, across), null, other);
+});
+
+test("a place reads as a person would say it, and only an edge is an edge", () => {
+  assert.deepEqual(travel({ screen: [1920, 1080], size: [420, 58] }), [1500, 1022]);
+  assert.deepEqual(travel({ screen: [1920, 1080], size: [2000, 1080] }), [0, 0]);
+  assert.equal(placeWords("x", 0, 1500), "At the left edge");
+  assert.equal(placeWords("x", 1, 1500), "At the right edge");
+  assert.equal(placeWords("y", 0, 1000), "At the top edge");
+  assert.equal(placeWords("y", 1, 1000), "At the bottom edge");
+  assert.equal(placeWords("x", 0.5, 1500), "50% from the left, 750 pixels");
+  assert.equal(placeWords("y", 1 / 1000, 1000), "1% from the top, 1 pixel");
+  assert.equal(placeWords("y", 0.999, 1000), "99% from the top, 999 pixels");
+});
+
+test("a place is said in a reset's question, a missing way left out", () => {
+  const { words } = row("meter_spot").control;
+  assert.deepEqual([words("home"), words("0.142,1,-1920,0"), words(",0.5,0,0"), words(",,0,0")], ["its home", "14% across, 100% down", "50% down", "where it is"]);
+});
+
+test("a lane sends one ask at a time, the newest of each key, at most one a frame", async () => {
+  const frames = [];
+  const sent = [];
+  let rests = 0;
+  const lane = createLane({
+    frame: () => new Promise((r) => frames.push(r)),
+    send: (ask) => new Promise((r) => sent.push({ ask, done: r })),
+    rest: () => rests++,
+  });
+  const draw = async () => {
+    for (const f of frames.splice(0)) f();
+    await tick();
+  };
+  const first = lane.ask({ x: 1 });
+  lane.ask({ x: 2 });
+  lane.ask({ y: 5 });
+  assert.equal(sent.length, 0, "nothing before the frame");
+  await draw();
+  assert.deepEqual(sent.map((s) => s.ask), [{ x: 2, y: 5 }]);
+  for (let x = 3; x <= 50; x++) lane.ask({ x });
+  await draw();
+  assert.equal(sent.length, 1, "none while one is on its way");
+  sent[0].done();
+  await tick();
+  assert.equal(sent.length, 1, "nor in the frame its answer came in");
+  await draw();
+  assert.deepEqual(sent[1].ask, { x: 50 });
+  assert.equal(rests, 0);
+  sent[1].done();
+  await first;
+  assert.deepEqual([rests, lane.idle()], [1, null]);
+  lane.ask({ x: 9 });
+  lane.drop();
+  await draw();
+  assert.deepEqual([sent.length, lane.idle(), rests], [2, null, 2], "one dropped is never sent");
+  lane.ask({ x: 10 });
+  await draw();
+  assert.deepEqual(sent[2].ask, { x: 10 }, "and the next one is");
+});
+
+/** Something that takes listeners, and `fire`s them. */
+const target = (more = {}) => {
+  const on = {};
+  return {
+    ...more,
+    addEventListener(type, fn) {
+      on[type] ??= new Set();
+      on[type].add(fn);
+    },
+    removeEventListener: (type, fn) => on[type]?.delete(fn),
+    fire(type, e = {}) {
+      for (const fn of [...(on[type] ?? [])]) fn({ preventDefault() {}, ...e });
+    },
+  };
+};
+const slider = () => target({ value: "", attrs: {}, disabled: false, setAttribute(k, v) { this.attrs[k] = v; } });
+
+/** The page's sliders beside a fake app that holds the meter. */
+function setup({ refuse = null, deaf = false, on = true } = {}) {
+  const meter = { level: 0, layout: "full", size: [420, 80], screen: [1920, 1080], on: [-1920, 0], x: 0.5, y: 0.5, home: false };
+  let n = 0;
+  let shows = on;
+  let tell;
+  const calls = [];
+  const notes = { size: "", spot: "" };
+  const shown = {};
+  const app = (change = {}) => ({ ...Object.assign(meter, change), size: [...meter.size], n: ++n });
+  const push = (change) => tell(app(change));
+  const invoke = async (cmd, args) => {
+    calls.push([cmd, args]);
+    await tick();
+    if (cmd === "get_layout") return meter.layout === "compact";
+    if (cmd === "meter_spot") return app();
+    if (refuse) throw refuse;
+    if (cmd === "set_meter_level") {
+      if (!deaf) setTimeout(push, 1, { level: args.level });
+      return undefined;
+    }
+    if (cmd === "reset_meter_spot") return app({ x: 0.9, y: 1, home: true });
+    return app({ x: args.x ?? meter.x, y: args.y ?? meter.y, home: false });
+  };
+  const win = target();
+  const input = slider();
+  const [x, y] = [slider(), slider()];
+  const value = {};
+  const box = { style: { setProperty(k, v) { this[k] = v; } }, ownerDocument: { createElement: () => ({}) } };
+  const says = { replaceChildren(...parts) { this.text = parts.map((p) => p.textContent); } };
+  const hand = createMeterHand({
+    invoke,
+    subscribe: (fn) => { tell = fn; },
+    meterOn: () => shows,
+    log: { error() {}, warnRepeat() {} },
+    win,
+    frame: () => tick(),
+    wait: 40,
+  });
+  const pickSize = hand.size.wire({ input, value, words: String, note: (t) => { notes.size = t; }, shown: (v) => { shown.size = v; } });
+  const pickSpot = hand.spot.wire({ box, x, y, says, note: (t) => { notes.spot = t; }, shown: (v) => { shown.spot = v; } });
+  return {
+    hand, meter, calls, notes, shown, input, value, x, y, box, says, win, push, tell: (s) => tell(s), pickSize, pickSpot,
+    sent: (cmd) => calls.filter(([c]) => c === cmd).map(([, a]) => a),
+    show(v) {
+      shows = v;
+      hand.look();
+    },
+    drag(el, v) {
+      el.value = String(v);
+      el.fire("input");
+    },
+  };
+}
+
+test("while a slider is held the hand wins, and let go it shows what the app told", async () => {
+  const s = setup();
+  s.push();
+  assert.deepEqual([s.x.value, s.y.value, s.input.value], ["50", "50", "0"]);
+  s.x.fire("pointerdown");
+  s.push({ x: 0.1, y: 0.2 }); // someone else moved it
+  assert.deepEqual([s.x.value, s.y.value], ["50", "20"], "only the one held stands still");
+  s.drag(s.x, 80);
+  await tick(20);
+  s.push({ x: 0.3 });
+  assert.equal(s.x.value, "80", "still held, though its ask was answered");
+  s.win.fire("pointerup");
+  assert.equal(s.x.value, "30", "let go");
+  s.push({ x: 0.4 });
+  assert.equal(s.x.value, "40", "and it follows again");
+});
+
+test("an older word that comes late changes nothing", () => {
+  const s = setup();
+  s.push();
+  s.tell({ ...s.meter, n: 9, x: 0.7 });
+  s.tell({ ...s.meter, n: 8, x: 0.2 });
+  s.tell("ok");
+  s.tell(null);
+  assert.equal(s.x.value, "70");
+});
+
+test("both sliders' asks go in one call, and an axis not touched is not sent", async () => {
+  const s = setup();
+  s.push();
+  s.drag(s.x, 25);
+  s.drag(s.y, 75);
+  await tick(20);
+  s.drag(s.y, 100);
+  await tick(20);
+  assert.deepEqual(s.sent("move_meter"), [{ x: 0.25, y: 0.75, on: null }, { x: null, y: 1, on: null }]);
+  assert.deepEqual([s.y.attrs["aria-valuetext"], s.says.text], ["At the bottom edge", ["25% across, 375 px", "100% down, 1000 px"]]);
+});
+
+test("a size goes to the meter with its layout, and one for a layout since left is dropped", async () => {
+  const s = setup();
+  s.push();
+  s.input.fire("pointerdown");
+  s.drag(s.input, 4);
+  await tick(20);
+  assert.deepEqual([s.sent("set_meter_level"), s.input.value, s.value.textContent], [[{ level: 4, layout: "full" }], "4", "4"]);
+  s.drag(s.input, 6);
+  s.push({ layout: "compact", level: -1 });
+  await tick(20);
+  assert.equal(s.sent("set_meter_level").length, 1, "never sent to the other layout");
+  assert.equal(s.input.value, "-1", "whose own size shows");
+});
+
+test("a refusal, or a meter that never answers, says so and puts the slider back", async () => {
+  const s = setup({ refuse: "the meter has no window." });
+  s.push();
+  s.drag(s.x, 90);
+  s.drag(s.input, 5);
+  await tick(20);
+  assert.deepEqual([s.x.value, s.input.value], ["50", "0"]);
+  assert.deepEqual(s.notes, { spot: "Not moved: the meter has no window.", size: "Not changed: the meter has no window." });
+  const quiet = setup({ deaf: true });
+  quiet.push();
+  quiet.drag(quiet.input, 5);
+  await tick(80);
+  assert.deepEqual([quiet.input.value, quiet.notes.size], ["0", "Not changed: the meter did not answer."]);
+});
+
+test("hidden, or not told of yet, the rows are off and say why; shown again they work", async () => {
+  const s = setup();
+  assert.deepEqual([s.hand.size.view().disabled, s.hand.size.view().note], [true, "The meter is still starting."]);
+  s.push();
+  assert.deepEqual([s.hand.size.view(), s.hand.spot.view()], [{ value: 0, disabled: false, note: "" }, { value: "0.5,0.5,-1920,0", disabled: false, note: "" }]);
+  s.x.fire("pointerdown");
+  s.drag(s.x, 90);
+  s.show(false);
+  await tick(20);
+  assert.deepEqual(s.sent("move_meter"), [], "a place still waiting is not sent to a hidden meter");
+  assert.deepEqual([s.x.disabled, s.x.value, s.hand.spot.view().disabled], [true, "50", true]);
+  assert.match(s.hand.spot.view().note, /hidden/);
+  s.show(true);
+  assert.deepEqual([s.x.disabled, s.hand.spot.view().note], [false, ""]);
+});
+
+test("a meter as wide as its screen moves only up and down", () => {
+  const s = setup();
+  s.push({ size: [1920, 80], x: null });
+  assert.deepEqual([s.x.disabled, s.y.disabled], [true, false]);
+  assert.match(s.hand.spot.view().note, /only up and down/);
+  s.x.fire("keydown", { key: "ArrowRight" });
+  assert.deepEqual(s.calls, []);
+});
+
+test("an arrow key moves one pixel, with a modifier none", async () => {
+  const s = setup();
+  s.push();
+  s.x.fire("keydown", { key: "ArrowRight" });
+  s.y.fire("keydown", { key: "ArrowDown", ctrlKey: true });
+  await tick(20);
+  const [ask, ...more] = s.sent("move_meter");
+  assert.deepEqual([Math.round(ask.x * 1500), ask.y, more], [751, null, []]);
+});
+
+test("a reset sends the meter home and an Undo brings back the very place", async () => {
+  const s = setup();
+  s.push({ x: 0.123456, y: null });
+  const before = s.shown.spot;
+  s.drag(s.x, 30); // still waiting as the reset is asked for: the reset is newer
+  await s.pickSpot("home");
+  assert.deepEqual([s.shown.spot, s.sent("reset_meter_spot").length, s.sent("move_meter").length], ["home", 1, 0]);
+  await s.pickSpot(before);
+  assert.deepEqual(s.sent("move_meter"), [{ x: 0.123456, y: null, on: [-1920, 0] }], "on the screen it was on");
+  s.push({ level: 7 });
+  await s.pickSize(0);
+  assert.deepEqual([s.shown.size, s.meter.level], [0, 0]);
+});
+
+test("a row waits until the meter wears the layout last chosen", async () => {
+  const s = setup();
+  s.push();
+  await s.hand.size.idle();
+  s.meter.layout = "compact"; // saved, and the gauge not switched yet
+  let there = false;
+  const waits = s.hand.size.idle().then(() => { there = true; });
+  await tick(10);
+  assert.equal(there, false);
+  s.push({ layout: "compact" });
+  await waits;
+  assert.ok(there);
+});
+
+test("the phone wall gets none of it: only the app's page makes the hand", () => {
+  const wall = readFileSync(new URL("./fleet/wall.js", import.meta.url), "utf8");
+  assert.equal(wall.match(/handOnMeter\(\)/g).length, 1);
+  assert.match(wall, /const meterRow = \(part\) => \(inTauri \? handOnMeter\(\)\[part\] : /);
+});

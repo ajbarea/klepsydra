@@ -19,6 +19,7 @@ mod ping;
 mod said;
 mod signin;
 mod split;
+mod spot;
 mod theme;
 mod tray;
 mod voices;
@@ -61,6 +62,11 @@ struct Sized(AtomicBool);
 struct Requested(Mutex<Option<(Rect, Instant)>>);
 
 const SETTLE: Duration = Duration::from_millis(500);
+
+/// Where the window sat before its last resizes, and what the last one made of
+/// it (`geometry::resize_base`), so sizing up and back down ends where it began.
+#[derive(Default)]
+struct Resized(Mutex<Option<(Rect, Rect)>>);
 
 /// Where the statusLine hook publishes: Tauri's app-local-data dir, not the
 /// install dir, which a per-machine install puts under Program Files where the
@@ -423,7 +429,9 @@ fn move_resize(window: &tauri::WebviewWindow, r: Rect) -> Result<(), String> {
 /// under the pointer, read now rather than when the wheel event fired, stays
 /// under it, so the grip does too. Otherwise the window grows away from the
 /// screen edges it sits nearest. Either way it is kept wholly on its monitor.
+/// `level` and `layout` are the zoom it wears, for the settings page's sliders.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn set_size(
     window: tauri::WebviewWindow,
     width: f64,
@@ -431,7 +439,12 @@ fn set_size(
     pin: bool,
     grip: Option<[f64; 4]>,
     strip: Option<[f64; 4]>,
+    level: Option<i64>,
+    layout: Option<String>,
 ) -> Result<(), String> {
+    if let (Some(level), Some(layout)) = (level, layout) {
+        window.state::<spot::Spots>().wear(level, layout);
+    }
     if let (Some(g), Ok(mut slot)) = (grip, window.state::<Grip>().0.lock()) {
         *slot = Some(g);
     }
@@ -464,6 +477,7 @@ fn set_size(
     } else {
         None
     };
+    let mut base = None; // what an unpinned resize grew from
     let mut to = match (first, last, cursor, monitor) {
         (true, Some(last), _, Some(m)) => geometry::grow_from_edges(last, w, h, m),
         (true, ..) => Rect { w, h, ..from },
@@ -474,13 +488,23 @@ fn set_size(
             let zoomed = geometry::grow_from_point(from, w, h, px, py, ratio);
             monitor.map_or(zoomed, |m| geometry::keep_docked(from, zoomed, m))
         }
-        (false, _, None, Some(m)) => geometry::grow_from_edges(from, w, h, m),
+        (false, _, None, Some(m)) => {
+            let last = window.state::<Resized>().0.lock().ok().and_then(|r| *r);
+            let grown = geometry::resize_base(from, last);
+            base = Some(grown);
+            geometry::grow_from_edges(grown, w, h, m)
+        }
         (false, _, None, None) => Rect { w, h, ..from },
     };
     if let Some(m) = monitor {
         to = geometry::clamp_into(to, m);
     }
-    place(&window, from, to)
+    place(&window, from, to)?;
+    if let Ok(mut r) = window.state::<Resized>().0.lock() {
+        *r = base.map(|b| (b, to));
+    }
+    spot::tell(window.app_handle());
+    Ok(())
 }
 
 #[tauri::command]
@@ -567,6 +591,8 @@ fn set_home(window: &tauri::WebviewWindow) {
         "monitor": { "name": d.name, "bounds": rect_json(d.bounds), "scale": d.scale },
     });
     write_pref(window.app_handle(), "home", home);
+    window.state::<spot::Spots>().home_moved();
+    spot::tell(window.app_handle());
 }
 
 fn saved_home(app: &tauri::AppHandle) -> Option<Home> {
@@ -592,30 +618,34 @@ fn remember(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
     }
 }
 
-/// Put the gauge back where the tray's "Set the meter's home here" saved it, adjusted to the monitors
-/// attached now. With no home, the default spot: over the primary monitor's
-/// taskbar, 220px in from the right. Either way, wholly on screen.
-///
-/// The spot is worked out for the size the gauge will have at the destination
-/// monitor's scale. The move itself keeps the current size: Windows rescales
+/// Where the gauge at `from` goes home to: where the tray's "Set the meter's
+/// home here" saved it, adjusted to the monitors attached now. With no home, the
+/// default spot: over the primary monitor's taskbar, 220px in from the right.
+/// Either way, wholly on screen, at the size the gauge will have at the
+/// destination monitor's scale.
+fn home_for(window: &tauri::WebviewWindow, from: Rect) -> Result<Rect, String> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let (w, h) = (from.w as f64 / scale, from.h as f64 / scale);
+    let home = window
+        .state::<spot::Spots>()
+        .home(|| saved_home(window.app_handle()))
+        .and_then(|home| geometry::home_rect(&home, w, h, &displays(window)));
+    if let Some(to) = home {
+        return Ok(to);
+    }
+    let primary = window
+        .primary_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or("no primary monitor")?;
+    Ok(geometry::default_rect(&display_of(&primary), w, h))
+}
+
+/// Put the gauge back home. The move keeps the current size: Windows rescales
 /// the window as it lands on a monitor with a different scale, and sizing it
 /// ahead of that would scale it twice.
 fn reset_position(window: tauri::WebviewWindow) -> Result<(), String> {
     let from = current(&window).ok_or("window placement unavailable")?;
-    let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let (w, h) = (from.w as f64 / scale, from.h as f64 / scale);
-    let home = saved_home(window.app_handle())
-        .and_then(|home| geometry::home_rect(&home, w, h, &displays(&window)));
-    let to = match home {
-        Some(to) => to,
-        None => {
-            let primary = window
-                .primary_monitor()
-                .map_err(|e| e.to_string())?
-                .ok_or("no primary monitor")?;
-            geometry::default_rect(&display_of(&primary), w, h)
-        }
-    };
+    let to = home_for(&window, from)?;
     place(
         &window,
         from,
@@ -837,6 +867,8 @@ fn watch_grip(app: tauri::AppHandle) {
         // When to save the position after a resize or reset moved the window:
         // once the moves settle, not on every wheel notch.
         let mut save_at: Option<Instant> = None;
+        // The rect the settings page was last told of; none while a drag runs.
+        let mut told: Option<(f64, f64, f64, f64)> = None;
         loop {
             std::thread::sleep(Duration::from_millis(16));
             ticks = ticks.wrapping_add(1);
@@ -862,6 +894,11 @@ fn watch_grip(app: tauri::AppHandle) {
             }
             if geo.is_none() || moved || (drag_offset.is_none() && ticks.is_multiple_of(30)) {
                 geo = placed(&window);
+                let at = geo.map(|g| (g.x, g.y, g.w, g.h));
+                if drag_offset.is_none() && at.is_some() && at != told {
+                    told = at;
+                    spot::tell_soon(&app);
+                }
             }
             if drag_offset.is_none() && save_at.is_some_and(|t| Instant::now() >= t) {
                 save_at = None;
@@ -899,12 +936,19 @@ fn watch_grip(app: tauri::AppHandle) {
             was_pressed = cursor.pressed;
 
             if let Some((ox, oy)) = drag_offset {
+                let was = (g.x, g.y);
                 (g.x, g.y) = ((cursor.x - ox).round(), (cursor.y - oy).round());
                 let _ = window.set_position(PhysicalPosition::new(g.x as i32, g.y as i32));
+                if was != (g.x, g.y) {
+                    told = None; // told again once it rests, should this one come before the move
+                    spot::tell_soon(&app);
+                }
                 continue; // hold interactivity and skip the re-assert mid-drag
             }
 
-            if inside != interactive {
+            // A press that began elsewhere keeps the mouse where it is: Settings'
+            // sliders may bring the gauge under the pointer that moves them.
+            if inside != interactive && !(inside && cursor.pressed) {
                 interactive = inside;
                 let _ = window.set_ignore_cursor_events(!inside);
             }
@@ -936,6 +980,8 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(Moved::default())
         .manage(Sized::default())
         .manage(Requested::default())
+        .manage(Resized::default())
+        .manage(spot::Spots::default())
         .manage(Layouts::default())
         .manage(accounts::Hidden::default())
         .manage(signin::Signins::default())
@@ -1068,6 +1114,12 @@ fn main() {
             set_layout_mode,
             meter::meter_subscribe,
             meter::set_meter_shown,
+            spot::meter_spot_subscribe,
+            spot::meter_spot,
+            spot::move_meter,
+            spot::reset_meter_spot,
+            spot::meter_level_subscribe,
+            spot::set_meter_level,
             accounts::hidden_accounts_subscribe,
             accounts::set_account_shown,
             accounts::account_menu,

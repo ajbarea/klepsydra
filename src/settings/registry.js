@@ -16,9 +16,12 @@
 // changed and offers a way back. `stage` names the part of the live preview
 // (fleet/stage.js) the row changes, lit while the row is in use. `works`
 // marks a setting that changes how the app works, not how it looks: Reset all
-// names those apart.
+// names those apart. `after` names the rows that move this one: a reset of
+// several gives it its value once they have theirs, and an Undo before them.
 
 import { DARK, LIGHTS } from "../fleet/palette.js";
+import { STEP as OPACITY_STEP } from "../opacity.js";
+import { ZOOM_MAX_LEVEL, ZOOM_MIN_LEVEL, scaleAt } from "../zoom.js";
 
 /** `why`: one line under the heading, what the section does for you or the agents. `words`: what else you might call it; each finds the whole section. */
 export const SECTIONS = [
@@ -48,6 +51,13 @@ export const NEEDS_LAYOUTS = [
 
 /** Palettes as the picker's cards; `words` tells a light twin from its dark one where no card does. */
 const offer = (palettes) => palettes.map((p) => ({ value: p.id, label: p.name, ...(p.light && p.hue !== undefined && { words: `Light ${p.name.toLowerCase()}` }) }));
+
+/** A place (fleet/meterhand.js) as a reset's question and its button say it. */
+function spotWords(value) {
+  if (value === "home") return "its home";
+  const said = String(value).split(",").slice(0, 2).map((share, i) => share !== "" && `${Math.round(share * 100)}% ${["across", "down"][i]}`);
+  return said.filter(Boolean).join(", ") || "where it is";
+}
 
 export const ROWS = [
   {
@@ -137,9 +147,33 @@ export const ROWS = [
     section: "meter",
     label: "Background",
     description: "At 0% only the text floats over your desktop.",
-    control: { type: "range" },
+    control: { type: "range", min: 0, max: 100, step: OPACITY_STEP },
     bind: "opacity",
     fallback: 85,
+    stage: "meter",
+  },
+  {
+    id: "meter_size",
+    section: "meter",
+    label: "Size",
+    description: "The meter grows and shrinks as you slide, just as when you scroll on its handle. Each layout keeps its own.",
+    words: "scale zoom bigger smaller larger resize",
+    control: { type: "range", min: ZOOM_MIN_LEVEL, max: ZOOM_MAX_LEVEL, step: 1, words: (level) => `${Math.round(scaleAt(level) * 100)}%` },
+    bind: "meterSize",
+    fallback: 0,
+    after: ["meter_shown", "compact"],
+    stage: "meter",
+  },
+  {
+    id: "meter_spot",
+    section: "meter",
+    label: "Position",
+    description: "Slide along an edge and the meter moves with you, on the screen it is on.",
+    words: "move place location left right up down corner",
+    control: { type: "spot", words: spotWords },
+    bind: "meterSpot",
+    fallback: "home",
+    after: ["meter_shown", "compact", "meter_size"],
     stage: "meter",
   },
   {

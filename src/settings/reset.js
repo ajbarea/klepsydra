@@ -1,6 +1,8 @@
 // Resetting many settings at once (a section, the whole page) and taking that
 // back. Each row goes by its own way of saving, all at the same time, so one
-// refused save says so on its own row and holds up no other.
+// refused save says so on its own row and holds up no other. Only a row that
+// others move (`after`, registry.js) takes its turn: after them in a reset,
+// before them in an Undo.
 //
 // An entry is a row on the page: { row, shown (its view now), note (the element
 // with its words), pick(value), idle?() (resolves once no change of its own is
@@ -49,6 +51,23 @@ async function put(e, want, ms) {
 }
 
 /**
+ * Run `jobs` ({ e, go }) all at once, but one whose row names others in `after`
+ * once theirs are done; `back` for the other way round.
+ */
+function inTurn(jobs, back = false) {
+  const going = new Map();
+  const follows = (a, b) => a.e.row.after?.includes(b.e.row.id);
+  const start = (job) => {
+    if (!going.has(job)) {
+      const before = jobs.filter((o) => (back ? follows(o, job) : follows(job, o)));
+      going.set(job, before.length ? Promise.all(before.map(start)).then(job.go) : job.go());
+    }
+    return going.get(job);
+  };
+  return Promise.all(jobs.map(start));
+}
+
+/**
  * Put `entries` back to their defaults. Resolves with two lists of parts:
  * `undo` has the rows that moved, `refused` those whose default was not saved.
  * Some of these show the default all the same, since the wall wears a choice
@@ -56,7 +75,17 @@ async function put(e, want, ms) {
  */
 export async function resetEntries(entries, ms = SETTLE_MS) {
   await settled(entries, ms);
-  const all = await Promise.all(due(entries).map((e) => put(e, e.row.fallback, ms)));
+  const now = due(entries);
+  // A row the others move may need its reset only once they have theirs, or no longer.
+  const moved = (e) => e.row.after?.some((id) => now.some((d) => d.row.id === id));
+  const go = async (e) => {
+    if (moved(e)) {
+      await settled([e], ms);
+      if (!due([e]).length) return null;
+    }
+    return put(e, e.row.fallback, ms);
+  };
+  const all = (await inTurn(entries.filter((e) => now.includes(e) || moved(e)).map((e) => ({ e, go: () => go(e) })))).filter(Boolean);
   return { undo: all.filter((p) => p.left !== p.before), refused: all.filter((p) => !p.saved || resettable(p.e)) };
 }
 
@@ -78,6 +107,6 @@ export const explained = (parts) => parts.every(({ e, says }) => says !== "" && 
 /** Bring back what a reset took: `undo` from a reset, `lost` from an earlier try. Resolves with what was not brought back. */
 export async function undoReset(undo, lost = [], ms = SETTLE_MS) {
   const back = [...standing(undo).map((p) => [p.e, p.before]), ...told(lost).map((p) => [p.e, p.want])];
-  const all = await Promise.all(back.map(([e, was]) => put(e, was, ms)));
+  const all = await inTurn(back.map(([e, was]) => ({ e, go: () => put(e, was, ms) })), true);
   return all.filter((p) => !p.saved || (p.before !== p.want && p.left === p.before));
 }

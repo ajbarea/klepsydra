@@ -157,3 +157,39 @@ test("a hue of your own is named, not numbered", () => {
   assert.match(valueWords(palette, "hue:200"), /^Your own \(\w.*\)$/);
   assert.equal(valueWords(palette, "plum"), "Plum");
 });
+
+test("a row that others move is reset after them and brought back before them", async () => {
+  const order = [];
+  const at = (id, value) => {
+    const e = entry(ROWS.find((r) => r.id === id), value);
+    const pick = e.pick;
+    e.pick = async (v) => {
+      order.push(`${id}>`);
+      await new Promise((r) => setTimeout(r, 5));
+      await pick(v);
+      order.push(`${id}.`);
+    };
+    return e;
+  };
+  // Last to first, so the order on the page is not what sorts them.
+  const all = [at("meter_spot", "0.1,1"), at("meter_size", 3), at("compact", true), at("gauge_opacity", 40)];
+  const { undo } = await resetEntries(all);
+  const turn = (id) => [order.indexOf(`${id}>`), order.indexOf(`${id}.`)];
+  assert.ok(turn("gauge_opacity")[0] < turn("compact")[1], "the others still go at once");
+  assert.ok(turn("compact")[1] < turn("meter_size")[0] && turn("meter_size")[1] < turn("meter_spot")[0], order.join(" "));
+  order.length = 0;
+  await undoReset(undo);
+  assert.ok(turn("meter_spot")[1] < turn("meter_size")[0] && turn("meter_size")[1] < turn("compact")[0], order.join(" "));
+  assert.deepEqual(all.map((e) => e.shown.value), ["0.1,1", 3, true, 40]);
+});
+
+test("a row the others move is reset by what it holds after them", async () => {
+  // Each layout keeps its own size: leaving Compact shows another one.
+  const [compact, size] = [entry(ROWS.find((r) => r.id === "compact"), true), entry(ROWS.find((r) => r.id === "meter_size"), 0)];
+  size.idle = async () => compact.shown.value || (size.shown = { value: 4 });
+  assert.deepEqual((await resetEntries([compact, size])).undo.map((p) => [p.e, p.before]), [[compact, true], [size, 4]]);
+  assert.equal(size.shown.value, 0);
+  const [c2, s2] = [entry(compact.row, true), entry(size.row, 3)];
+  s2.idle = async () => c2.shown.value || (s2.shown = { value: 0 });
+  assert.deepEqual((await resetEntries([c2, s2])).undo.map((p) => p.e), [c2], "nothing left to reset there");
+});
