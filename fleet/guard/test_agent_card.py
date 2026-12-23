@@ -61,14 +61,17 @@ def main() -> int:
             for cmd, cwd, rule in row["refuse"]:
                 if (got := judge(cmd, cwd)) != rule:
                     fails.append(f"the card warns of a command the guard does not refuse as {rule} (got {got}): {cmd!r} in ~/{cwd}")
-            # A command the line spells out is a promise, so the guard judges it as written; one it
-            # names to warn of stands in a refused example.
-            for said in (x for x in re.findall(r"`([^`]+)`", row["say"]) if " " in x):
+            # A command the line spells out is a promise, so the guard judges it as written, in each
+            # folder the line's examples run in; one it names to warn of stands in a refused example.
+            folders = sorted({agent_card.OTHER, *(cwd for _, cwd in row["pass"])})
+            for said in re.findall(r"`([^`]+)`", row["say"]):
                 if said in row.get("never", ()):
                     if not any(said in cmd for cmd, *_ in row["refuse"]):
                         fails.append(f"the card warns of a command no refused example holds: {said!r}")
-                elif got := judge(said, agent_card.OTHER):
-                    fails.append(f"the card spells out a command the guard refuses ({got}): {said!r}")
+                    continue
+                for cwd in folders:
+                    if got := judge(said, cwd):
+                        fails.append(f"the card spells out a command the guard refuses ({got}): {said!r} in ~/{cwd}")
             if not row["refuse"]:
                 fails.append(f"a row with no refused example: {row['say'][:60]}")
         if got := judge(agent_card.MISFIRE, agent_card.OTHER):

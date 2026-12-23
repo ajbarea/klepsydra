@@ -6,10 +6,11 @@
   (it replaces the hand-made stopgap's entry, `agent-card.sh`). `fleet guard stats` counts refusals by any guard per helper and per session, from their transcripts.
 - **Rows**: the kinds that were still 2% or more of a week's 646 refusals with #1018 and #1009 in.
 - **Baseline**, two days to 12-23: 222 of 446 helpers refused, 1.19 each, 83 repeats; 44 of 47 sessions, 7.43 each, 154 repeats.
-- **Checked**: `test_agent_card.py` (four broken copies caught), `test_guard_log.py`, the fleet suite's doctor shard (269 passed, the install row among them).
+- **Checked**: `test_agent_card.py` (six broken copies caught), `test_guard_log.py`, the fleet suite's doctor shard (269 passed, the install row among them).
 - **Reviewed**: r1 (7b72b508): 0 Blocking, 5 Should-fix, 4 nits. r2 (84a7dc54): 0 Blocking, 1 Should-fix (a loop's variable), 3 nits. All fixed but the weekly report and one nit
   (a refusal copied by a resumed session may go to the copy's file, 1 of 1,310 in a week).
-- **Next**: a verify pass on the r2 fix; after #1029 (#1009) is merged, merge main, gate in the pool (`FLEET_CI_GATE_JOBS=2 fleet heavy make pre-push`), PR ("Part of #1011": the weekly
+  The pass on 54331e01 was clean, 4 nits; three fixed (the test judges one-word commands and each folder of a line's examples), the phylax lines stay untested here, as the docs say.
+- **Next**: after #1029 (#1009) is merged, merge main, gate in the pool (`FLEET_CI_GATE_JOBS=2 fleet heavy make pre-push`), PR ("Part of #1011": the weekly
   report stays open). After the install, remove the hand-made `agent-card.sh` and `.md` from the state folder. Then #1010.
 - **Found on the way**: a quoted heredoc for `cat`, then `python3 FILE; bash -n OTHER` in one call, is still refused as malformed (misfire bbd2f7ae3fb3).
 

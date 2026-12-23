@@ -31,8 +31,8 @@ def load_guard():
 
 def table(g) -> list[dict]:
     """The card's rows: what a line says, commands it promises pass, and one of the kind that is
-    refused, each with its folder; the refused one with its rule. "never": the commands a line names
-    only to warn of them; every other one it names is a promise."""
+    refused, each with its folder; the refused one with its rule. "never": what a line names only
+    to warn of it; every other thing it spells out is a promise."""
     return [
         {
             "say": f"Read lines: the Read tool, or `{g.READ_LINES[2]}` with the numbers written in. For a script that must hold a variable, `sed --sandbox \"s/^/$r: /\"`.",
@@ -40,9 +40,10 @@ def table(g) -> list[dict]:
             "refuse": [('git log | sed "s/^/$r: /"', OTHER, "malformed")],
         },
         {
-            "say": f"The main checkout `{g.MAIN}` only follows main: read there, never write. Work in a worktree: `{g.CHANGE[2]}`. Update it with `{g.UPDATE_MAIN[2]}`.",
+            "say": f"The main checkout `{g.MAIN}` only follows main: read there, never write or run tests. Work in a worktree: `{g.CHANGE[2]}`. Update it with `{g.UPDATE_MAIN[2]}`.",
+            "never": [g.MAIN],  # (to write in)
             "pass": [(g.CHANGE[2], OTHER), (g.UPDATE_MAIN[2], OTHER), (f"cat {g.MAIN}/fleet/cap.sh", OTHER), ("git log --oneline -3", MAIN_DIR)],
-            "refuse": [(f"echo x > {g.MAIN}/fleet/cap.sh", OTHER, "protected"), ("git checkout -b x", MAIN_DIR, "protected")],
+            "refuse": [(f"echo x > {g.MAIN}/fleet/cap.sh", OTHER, "protected"), ("git checkout -b x", MAIN_DIR, "protected"), ("fleet heavy make test", MAIN_DIR, "protected")],
         },
         {
             "say": "Name folders and programs in full: `git -C /full/path status`, `python3 /full/path/x.py`. A write is refused when its folder is known only at run time, and so is a program held in a variable the command does not set. A loop's variable counts as unknown for both.",
@@ -78,6 +79,7 @@ def table(g) -> list[dict]:
         },
         {
             "say": "Do not start `claude` from a command: ask the orchestrator for a worker.",
+            "never": ["claude"],
             "pass": [],
             "refuse": [("claude 'fix the bug'", OTHER, "launch")],
         },
