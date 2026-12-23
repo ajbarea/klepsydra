@@ -73,6 +73,15 @@ printf 'MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n' >"$work/mi-legacy"
 export FLEET_HEAVY_MEMINFO="$work/mi-legacy" FLEET_HEAVY_CGROUP=/none
 hl="$work/heavy-sh.lock"; : >"$hl"
 hv() { FLEET_HEAVY_LOCK=$hl "$root/fleet/heavy.sh" "$@"; }
+# The pool is full while these run, so a word taken for a command waits in line.
+flock "$hl" sleep 60 & full=$!
+until ! flock -n "$hl" true; do sleep 0.05; done
+for word in --help -h --status -x; do
+  got=$(FLEET_HEAVY_LOCK=$hl timeout 5 "$root/fleet/heavy.sh" "$word" 2>&1; echo "exit $?")
+  want="exit 2"; [[ $word == --help || $word == -h ]] && want="exit 0"
+  check "an option ($word) is answered at once, never run in the pool" "$(grep -c '^usage: fleet heavy COMMAND' <<<"$got") ${got##*$'\n'}" "1 $want"
+done
+pkill -P "$full"; wait "$full" 2>/dev/null
 gone() { # pattern: wait up to 5 s for no process with that exact command line
   for _ in $(seq 50); do pgrep -fx "$1" >/dev/null || { echo gone; return; }; sleep 0.1; done
   echo running; pkill -fx "$1" 2>/dev/null
