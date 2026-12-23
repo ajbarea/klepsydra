@@ -2534,6 +2534,10 @@ ALLOWED += [(c, KM) for c in [
 # (refused before: no text in them can make the word an option)
 ALLOWED += [
     ("show() { sed -n 1,5p \"$1\"; }; show README.md", WT),
+    ("X=-i; sed -n p x.md <<< \"$y\"", WT),
+    ("X=-i; sed -n 1p $HOME/x.md", WT),
+    ("X=-i; sed -n p A=~/x.md", WT),
+    ("X=-i; sed -n p $((0-1)) x.md", WT),
     ("a=1; b=5; sed -n \"${a},${b}p\" f", ""),
     ("sed 1d \"$X\" ~/.gitconfig", ""),
     ("sed -n p $(cat f)", ""),
@@ -2553,6 +2557,7 @@ ALLOWED += [
     ("n=9; sed -n $((n-2)),$((n+2))p f", ""),
     ("sed -n p $((0-1)) f", ""),
 ]
+REFUSED += [("X=-i; watch 'sed -e \"/tmux kill-server/p\" \"$O\" f'", "", "send")]
 REFUSED += [(c, WT, "malformed") for c in [
     "touch ./-e; shopt -s extglob; sed p @(-e) '1e touch X' f", "touch ./-i; sed -n p !(z)", "touch -- -i; sed -n p *", "read -raHOME <<< -i/x; sed -n p ~/f",
     "read -r X <<< '-i x'; sed -n p $X", "X=a; X=-i; sed -n p \"$X\" f",
@@ -3907,7 +3912,7 @@ MUTANTS = [
     ('sed glob script words trusted', 'fleet_guard.py', '            if any(i in glob and re.search(r"[*?[]", t) for i, t in scripts):', '            if False:'),
     ('sed: /dev spelled another way trusted', 'fleet_guard.py', 'any(re.search(r"(^|/)(dev|proc)/", y) for y in paths if y != "/dev/null")', 'any(re.match(r"/dev/(stdin|fd/)|/proc/[^/]+/fd/", y) for y in paths[:1] if y != "/dev/null")'),
     ('sed: -f read from the cwd unresolved', 'fleet_guard.py', 'paths = [x] + [os.path.join(b, x) for b in here if b != UNKNOWN_DIR]', 'paths = [x]'),
-    ('sed: unreadable values trusted', 'fleet_guard.py', '            if why:\n                self.bad, self.why = True, why\n                continue', '            if False:\n                self.bad, self.why = True, why\n                continue'),
+    ('sed: unreadable values trusted', 'fleet_guard.py', '            if why:\n                self.bad, self.why, self.expanded = True, why, True\n                continue', '            if False:\n                self.bad, self.why = True, why\n                continue'),
     ('sed: an expanded script read', 'fleet_guard.py', '    if any(v for _, v in words):\n', '    if False:\n'),
     ("xargs's program misplaced", 'fleet_guard.py', '            if hits[0] in req and not eq:\n                i += 1', '            if False:\n                i += 1'),
     ("find's {} script trusted", 'fleet_guard.py', 'xargs_program(words, ei) if prog == "xargs" else (None, "{}")', 'xargs_program(words, ei) if prog == "xargs" else (None, None)'),
@@ -3944,7 +3949,6 @@ MUTANTS = [
     ('sed: w files of a refused script unmade', 'fleet_guard.py', '                self.w += [f for f in p.w if f not in self.w] if not p.ok else []', '                pass'),
     ('sed_program: a refusal keeps no w files', 'fleet_guard.py', '        refused.ok, refused.w = False, list(prog.w)', '        refused.ok, refused.w = False, []'),
     ('sed: a glob byte read as text', 'fleet_guard.py', '                marks += [g.start() for g in re.finditer(r"[*?[]", w)][:1]', '                pass'),
-    ('sed: arithmetic digits read as text', 'fleet_guard.py', '                marks += [g.start() for g in re.finditer(r"[0-9$]", w)][:1]', '                pass'),
     ('sed: an expansion read as text', 'fleet_guard.py', '            marks = [m.start() for m in SED_VAR.finditer(w)]', '            marks = []'),
     ('sed: a head of - trusted', 'fleet_guard.py', '            fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)', '            fixed = bool(head) or (at_home and not head)'),
     ('sed: an empty head trusted', 'fleet_guard.py', '            fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)', '            fixed = not head.startswith("-")'),

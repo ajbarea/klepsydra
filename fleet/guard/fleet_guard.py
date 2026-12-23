@@ -2956,15 +2956,13 @@ class SedRead:
         for k in sorted((var | glob | tilde) & set(range(pi + 1, dd)) - own - skip):
             w = words[k]
             # Its literal head: the text before its first expansion (or glob
-            # byte, or digit of a $((...)), which stands as 0). Fixed when that
+            # byte; a $((...)) is digits, and sed refuses -5). Fixed when that
             # is text and not a -, or when it starts with a $HOME the command
             # never sets (the real home starts with /). Unquoted, bash splits
             # it: fixed only when HOME is its one expansion and IFS is kept.
             marks = [m.start() for m in SED_VAR.finditer(w)]
             if k in glob:
                 marks += [g.start() for g in re.finditer(r"[*?[]", w)][:1]
-            if k in seg.arith_words:
-                marks += [g.start() for g in re.finditer(r"[0-9$]", w)][:1]
             if k in tilde and not w.startswith("~"):
                 marks += [w.index("~")]  # NAME=~..: its head is NAME=
             elif k in tilde:
