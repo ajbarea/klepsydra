@@ -1096,6 +1096,7 @@ dr_escape() { # TEXT -> single-line TSV-safe string
 _dr_rewrite() { # stdin: AWK program
   local tmp prog
   [[ -e $DONE_REPORTS ]] || return 0
+  [[ -f $DONE_REPORTS && ! -L $DONE_REPORTS && -r $DONE_REPORTS ]] || return 1
   prog=$(cat)
   tmp=$(mktemp "$DONE_REPORTS.XXXXXX") || return 1
   if awk -F'\t' -v OFS='\t' "$prog" "$DONE_REPORTS" >"$tmp"; then
@@ -1184,6 +1185,50 @@ dr_drop() { # NAME: forget its reports
     BEGIN { n = ENVIRON["DR_NAME"] }
     $2 "" != n ""
 AWK
+}
+# Drop only delivered rows for NAME (keeps undelivered rows intact for fleet inbox).
+dr_drop_sent() { # NAME
+  DR_NAME=$1 _dr_rewrite <<'AWK'
+    BEGIN { n = ENVIRON["DR_NAME"] }
+    !($2 "" == n "" && ($4 == "sent" || $4 == "queued" || $4 == "delivered" || $4 == "acked"))
+AWK
+}
+# Succeeds when NAME has at least one matching row in done-reports.tsv (mode 0: delivered, 1: undelivered).
+dr_has_status() { # NAME [UNDELIV:0|1]
+  local n=$1 u=${2:-0}
+  [[ -r $DONE_REPORTS ]] || return 1
+  awk -F'\t' -v n="$n" -v u="$u" '
+    $2 "" == n "" {
+      d = ($4 == "sent" || $4 == "queued" || $4 == "delivered" || $4 == "acked")
+      if ((u && !d) || (!u && d)) { f = 1; exit }
+    }
+    END { exit !f }
+  ' "$DONE_REPORTS" 2>/dev/null
+}
+# Drop stale delivered rows matching AT<TAB>NAME<TAB>PANE lines in KEYS (under with_registry).
+dr_prune_rows() { # KEYS
+  local keys=${1:-} count_file count
+  [[ -n $keys && -f $DONE_REPORTS && ! -L $DONE_REPORTS ]] || { echo 0; return 0; }
+  count_file=$(mktemp "$DONE_REPORTS.cnt.XXXXXX") || return 1
+  if ! DR_KEYS=$keys DR_CF=$count_file _dr_rewrite <<'AWK'; then
+    BEGIN {
+      n = split(ENVIRON["DR_KEYS"], ks, "\n")
+      for (i = 1; i <= n; i++) if (ks[i] != "") drop[ks[i]] = 1
+      cf = ENVIRON["DR_CF"]; c = 0
+    }
+    (($1 "\t" $2 "\t" $3) in drop) && ($4 == "sent" || $4 == "queued" || $4 == "delivered" || $4 == "acked") {
+      c++
+      next
+    }
+    { print }
+    END { print c > cf; close(cf) }
+AWK
+    rm -f -- "${count_file:?}"
+    return 1
+  fi
+  count=$(cat "$count_file" 2>/dev/null)
+  rm -f -- "${count_file:?}"
+  echo "${count:-0}"
 }
 dr_ack() { # TARGET [--all or NAME] [NOW]
   local target=$1 now=${2:-$(date +%s)} count_file count
@@ -1362,11 +1407,20 @@ SHELLS=" sh bash dash zsh fish ksh "
 # its command line names, if any): Claude Code there whose session is OWN, none,
 # or no other registered or finished agent's (its launch id after a /clear moved
 # its record to a new one).
+# Whether SID belongs to any registered or finished agent other than OWN.
+# Optional KNOWN_SIDS holds newline-separated column 4 values when preloaded.
+sid_known_other() { # SID OWN [KNOWN_SIDS]
+  [[ -n ${1:-} && ${1:-} != "${2:-}" ]] || return 1
+  if (( $# >= 3 )); then
+    grep -qxF -- "$1" <<<"$3"
+  else
+    local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+    cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$1"
+  fi
+}
 pane_runs_own() { # PANE OWN
-  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
   RUN_SID=$(pane_claude "$1") || { RUN_SID=""; return 1; }
-  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0
-  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"
+  ! sid_known_other "$RUN_SID" "$2"
 }
 # Whether the orchestrator still runs though his session file is gone (the wall's
 # Clear drops a silent card's file; /mnt/c can go unreadable): his recorded pane
@@ -1535,6 +1589,272 @@ pane_runs() { # PANE SESSION-ID
 
 # Whether tmux socket path SOCK is the fleet's own server.
 fleet_socket() { [[ -n $1 && ${1##*/} == "$FLEET_SOCK" ]]; } # SOCK
+
+# Succeeds when kernel process inspection (FLEET_PROC and boot_id) is readable.
+# A synthetic FLEET_PROC or FLEET_BOOT_ID path that does not exist yet is treated
+# cleanly (no host processes present); an existing unreadable path fails closed.
+proc_readable() {
+  local proc=${FLEET_PROC:-/proc} bootf=${FLEET_BOOT_ID:-${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}}
+  if [[ $proc == /proc ]]; then
+    [[ -d /proc && -r /proc && -x /proc && -r /proc/self && -r $bootf ]]
+    return
+  fi
+  if [[ -e $proc ]] && { [[ ! -d $proc || ! -r $proc || ! -x $proc ]]; }; then
+    return 1
+  fi
+  [[ -e $bootf && ! -r $bootf ]] && return 1
+  return 0
+}
+
+# Fails only when proc inspection is unreadable or PID's proc directory/stat exists and cannot be read.
+proc_pid_readable() { # PID
+  local proc=${FLEET_PROC:-/proc} p=${1:-}
+  proc_readable || return 1
+  [[ -n $p && -e $proc/$p ]] || return 0
+  [[ -r $proc/$p && -x $proc/$p && ( ! -e $proc/$p/stat || -r $proc/$p/stat ) ]]
+}
+
+# When PANE's process started, in the tmux server's epoch seconds (monotonic ticks from server
+# start, immune to forward WSL wall-clock jumps; falls back to ps only when synthetic
+# FLEET_PROC omits tmux/pane stat). Returns 2 when /proc is unreadable, 1 when pane info fails.
+pane_born() { # PANE [SRV_START SRV_PID PANE_PID]
+  local pane=$1 srv_start=${2:-} spid=${3:-} ppid=${4:-} proc=${FLEET_PROC:-/proc}
+  proc_readable || return 2
+  if [[ ! $ppid =~ ^[0-9]+$ || ! $srv_start =~ ^[0-9]+$ || ! $spid =~ ^[0-9]+$ ]]; then
+    IFS=$'\t' read -r ppid srv_start spid < <(t display-message -p -t "$pane" $'#{pane_pid}\t#{start_time}\t#{pid}' 2>/dev/null) || return 1
+  fi
+  [[ $ppid =~ ^[0-9]+$ ]] || return 1
+  proc_pid_readable "$ppid" || return 2
+  if [[ $srv_start =~ ^[0-9]+$ && $spid =~ ^[0-9]+$ ]]; then
+    local sstart pstart clk
+    if sstart=$(proc_start "$spid") && pstart=$(proc_start "$ppid"); then
+      clk=$(getconf CLK_TCK 2>/dev/null || echo 100)
+      [[ $clk =~ ^[1-9][0-9]*$ ]] || clk=100
+      printf '%s' "$(( srv_start + (pstart - sstart) / clk ))"
+      return 0
+    fi
+  fi
+  local et
+  et=$(ps -o etimes= -p "$ppid" 2>/dev/null) && et=${et//[[:space:]]/} && [[ $et =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$(( $(date +%s) - et ))"
+}
+
+# Human-readable label for session SID from panes.tsv, finished.tsv, or its session file.
+session_label() { # SID
+  local sid=$1 fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} n="" f
+  n=$(awk -F'\t' -v s="$sid" '$4 == s && $2 != "" { n = $2 } END { print n }' "$REGISTRY" "$fin" 2>/dev/null)
+  if [[ -z $n ]]; then
+    f=$KLEPSYDRA_DIR/fleet/$sid.json
+    [[ -f $f && ! -L $f ]] && n=$(jq -r '.name // empty | strings' "$f" 2>/dev/null)
+  fi
+  if [[ -n $n ]]; then printf '%s (session %s)' "$n" "${sid:0:8}"
+  else printf 'session %s' "${sid:0:8}"; fi
+}
+
+# Inspect SID's fleet session file against PANE and /proc.
+# Prints one of: alive | stale | missing | unknown
+session_status() { # PANE SID [PBORN] [PDEAD] [PPID] [SRV_START] [SRV_PID]
+  local pane=$1 sid=$2 born=${3:-} pdead=${4:-} ppid=${5:-} srv_start=${6:-} spid=${7:-}
+  local f=$KLEPSYDRA_DIR/fleet/$2.json
+  local bootf=${FLEET_BOOT_ID:-${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}}
+  [[ $sid =~ $UUID_RE ]] || { echo missing; return 0; }
+  if [[ -L $f ]]; then echo unknown; return 0; fi
+  if [[ ! -e $f ]]; then echo missing; return 0; fi
+  if [[ ! -f $f || ! -r $f ]]; then echo unknown; return 0; fi
+  local ended fpane sock pid start boot w now_boot=""
+  IFS=$'\t' read -r ended fpane sock pid start boot w < <(
+    jq -r '[
+      (if .ended == null then "0" else "1" end),
+      ((.tmux | objects | .pane | strings | select(length > 0)) // "-"),
+      ((.tmux | objects | .socket | strings | select(length > 0)) // "-"),
+      (((.claude | objects | .pid | numbers) // 0) | floor),
+      (((.claude | objects | .start | numbers) // 0) | floor),
+      ((.host | objects | .boot | strings | select(length > 0)) // "-"),
+      ((([.written_at, .started_at] | map(numbers) | max) // 0) | floor)
+    ] | @tsv' "$f" 2>/dev/null
+  ) || { echo unknown; return 0; }
+  [[ $ended == 1 ]] && { echo stale; return 0; }
+  [[ $fpane == "$pane" ]] || { echo stale; return 0; }
+  [[ $sock == - || $sock == */"$FLEET_SOCK" ]] || { echo stale; return 0; }
+  [[ $boot == - ]] && boot=""
+  if [[ -n $boot || $pid -gt 0 ]]; then
+    proc_readable || { echo unknown; return 0; }
+    if [[ -r $bootf ]]; then
+      { read -r now_boot <"$bootf"; } 2>/dev/null || { echo unknown; return 0; }
+      [[ -n $now_boot ]] || { echo unknown; return 0; }
+    fi
+    [[ -n $boot && ( -z $now_boot || $boot == "$now_boot" ) ]] || { echo stale; return 0; }
+    if (( pid > 0 )); then
+      proc_pid_readable "$pid" || { echo unknown; return 0; }
+      proc_is "$pid" "$start" || { echo stale; return 0; }
+      if [[ -n $now_boot ]]; then
+        # Monotonic (boot, pid, start) verified alive without wall-clock comparison.
+        echo alive
+        return 0
+      fi
+    fi
+    [[ -z $now_boot ]] && { echo stale; return 0; }
+  fi
+  if [[ -z $born ]]; then
+    local brc=0
+    born=$(pane_born "$pane" "$srv_start" "$spid" "$ppid") || brc=$?
+    (( brc == 2 )) && { echo unknown; return 0; }
+  fi
+  if [[ $born =~ ^[0-9]+$ ]]; then
+    (( w <= 0 )) && w=$(stat -c %Y -- "$f" 2>/dev/null || echo 0)
+    [[ $w =~ ^[0-9]+$ ]] && (( w + 2 < born )) && { echo stale; return 0; }
+  fi
+  echo alive
+}
+
+# First live fleet session ID naming PANE other than IGNORE_SID (reads fleet_sessions_tsv cache).
+# Returns 0 if a live session found, 1 if none, 2 if state could not be determined (unknown).
+pane_other_session() { # PANE [IGNORE_SID] [PBORN]
+  local f p sock ended id ignore=${2:-} pborn=${3:-} unknown=0 st
+  while IFS=$'\t' read -r f p sock ended _; do
+    [[ $p == "$1" && $ended == 0 ]] || continue
+    [[ $sock == - || $sock == */"$FLEET_SOCK" ]] || continue
+    id=${f%.json}
+    [[ $id == "$ignore" ]] && continue
+    st=$(session_status "$1" "$id" "$pborn")
+    case $st in
+      alive) printf '%s' "$id"; return 0 ;;
+      unknown) unknown=1 ;;
+    esac
+  done < <(fleet_sessions_tsv)
+  (( unknown )) && return 2
+  return 1
+}
+
+# Whether session SID's fleet file is dead or older than PANE's process.
+# Unknown/unreadable /proc or session file never counts as stale.
+session_file_stale() { # PANE SID
+  local st
+  st=$(session_status "$1" "$2")
+  [[ $st == stale || $st == missing ]]
+}
+
+# Check whether a panes.tsv row (REG_NAME, REG_SID) on PANE belongs to another live holder
+# rather than a dead leftover row for candidate (CAND_NAME, CAND_SID).
+# Prints: none | unknown | held:<label>
+reg_pane_holder() { # PANE REG_NAME REG_SID CAND_NAME CAND_SID [PBORN] [RUN_SID] [CAND_ST]
+  local pane=$1 rname=$2 rsid=$3 cname=$4 csids=$5 pborn=${6:-} rsid_proc=${7:-} cst=${8:-}
+  [[ -n $rname ]] || { echo none; return 0; }
+  if [[ $rname == "$cname" ]] && [[ -z $rsid || $rsid == "$csids" ]]; then
+    echo none
+    return 0
+  fi
+  local rst="missing"
+  [[ $rsid =~ $UUID_RE ]] && rst=$(session_status "$pane" "$rsid" "$pborn")
+  case $rst in
+    alive)
+      printf 'held:%s' "$rname${rsid:+ (session ${rsid:0:8})}"
+      return 0 ;;
+    unknown)
+      echo unknown
+      return 0 ;;
+    stale)
+      echo none
+      return 0 ;;
+  esac
+  if [[ -n $rsid && -n $rsid_proc && $rsid_proc == "$rsid" ]]; then
+    printf 'held:%s' "$rname (session ${rsid:0:8})"
+    return 0
+  fi
+  if [[ $csids =~ $UUID_RE ]]; then
+    [[ -n $cst ]] || cst=$(session_status "$pane" "$csids" "$pborn")
+    [[ $cst == unknown ]] && { echo unknown; return 0; }
+    if { [[ $cst == alive ]] && session_alive "$csids"; } || [[ -n $rsid_proc && $rsid_proc == "$csids" ]]; then
+      echo none
+      return 0
+    fi
+  fi
+  printf 'held:%s' "$rname${rsid:+ (session ${rsid:0:8})}"
+}
+
+# Classify whether finished agent RNAME still holds open pane RPANE for a done-reports.tsv
+# row dated AT. Sets DR_VERDICT to one of: held | stale | unknown.
+# Optional pre-parsed context arguments avoid per-row tmux/awk/file work in doctor.sh.
+DR_VERDICT=""
+done_report_verdict() { # AT RNAME RPANE SRV_START ORCH PANES_NOW [FSID KNOWN_SIDS REG_PANE_LINE REG_OTHER_NAME PDEAD PPID SRV_PID PBORN RUN_SID RUN_RC]
+  local at=$1 rname=$2 rpane=$3 srv_start=$4 orch=$5 panes_now=$6
+  local fsid=${7:-} known_sids=${8:-} reg_pane_line=${9:-} reg_other_name=${10:-}
+  local pdead=${11:-} ppid=${12:-} spid=${13:-} pborn=${14:-} run_sid=${15:-} run_rc=${16:-}
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  DR_VERDICT=stale
+  [[ -n $rname && $rpane =~ ^%[0-9]+$ ]] || return 0
+  if (( $# >= 7 )); then
+    [[ -n $panes_now ]] || return 0 # pre-validated by dr_live[$rpane] when cached; empty PANES_NOW means gone
+  else
+    grep -qx -- "$rpane" <<<"$panes_now" || return 0
+  fi
+  [[ $rpane != "$orch" ]] || return 0
+  [[ $srv_start =~ ^[0-9]+$ ]] && (( at < srv_start )) && return 0
+  if [[ -e $fin && ! -r $fin ]] || [[ -e $REGISTRY && ! -r $REGISTRY ]]; then
+    DR_VERDICT=unknown; return 0
+  fi
+  if (( $# < 7 )); then
+    local fpane="" lp_name="" lp_sid=""
+    IFS=$'\t' read -r fpane fsid < <(awk -F'\t' -v n="$rname" '$2 "" == n "" { p = $1; s = $4 } END { if (p != "") printf "%s\t%s\n", p, s }' "$fin" 2>/dev/null)
+    [[ $fpane == "$rpane" && $fsid =~ $UUID_RE ]] || return 0
+    IFS=$'\t' read -r lp_name lp_sid < <(awk -F'\t' -v p="$rpane" '$1 == p { n = $2; s = $4 } END { if (n != "") printf "%s\t%s\n", n, s }' "$fin" 2>/dev/null)
+    [[ $lp_name == "$rname" && $lp_sid == "$fsid" ]] || return 0
+    known_sids=$(cut -f4 "$REGISTRY" "$fin" 2>/dev/null)
+    if [[ -f $REGISTRY ]]; then
+      reg_other_name=$(awk -F'\t' -v n="$rname" -v p="$rpane" -v s="$fsid" '$2 "" == n "" && ($1 != p || $4 != s) { print $1; exit }' "$REGISTRY" 2>/dev/null)
+      reg_pane_line=$(awk -F'\t' -v p="$rpane" '$1 == p { printf "%s\t%s\n", $2, $4; exit }' "$REGISTRY" 2>/dev/null)
+    fi
+    IFS=$'\t' read -r pdead ppid spid < <(t display-message -p -t "$rpane" $'#{pane_dead}\t#{pane_pid}\t#{pid}' 2>/dev/null) || { DR_VERDICT=unknown; return 0; }
+  fi
+  [[ $pdead != 1 ]] || return 0
+  [[ -z $reg_other_name ]] || return 0
+  [[ $fsid =~ $UUID_RE ]] || return 0
+  if [[ -z $run_rc ]]; then
+    pane_claude_info "$rpane" "$pdead" "$ppid"
+    run_rc=$?
+    run_sid=$CLAUDE_SID
+  fi
+  (( run_rc == 2 )) && { DR_VERDICT=unknown; return 0; }
+  if (( run_rc == 0 )) && [[ -n $run_sid ]] && sid_known_other "$run_sid" "$fsid" "$known_sids"; then
+    return 0
+  fi
+  if [[ -z $pborn ]]; then
+    local brc=0
+    pborn=$(pane_born "$rpane" "$srv_start" "$spid" "$ppid") || brc=$?
+    (( brc == 2 )) && { DR_VERDICT=unknown; return 0; }
+  fi
+  local sst
+  sst=$(session_status "$rpane" "$fsid" "$pborn" "$pdead" "$ppid" "$srv_start" "$spid")
+  [[ $sst == unknown ]] && { DR_VERDICT=unknown; return 0; }
+  if [[ -n $reg_pane_line ]]; then
+    local r_nm r_sd rh
+    IFS=$'\t' read -r r_nm r_sd <<<"$reg_pane_line"
+    rh=$(reg_pane_holder "$rpane" "$r_nm" "$r_sd" "$rname" "$fsid" "$pborn" "$run_sid" "$sst")
+    case $rh in
+      unknown) DR_VERDICT=unknown; return 0 ;;
+      held:*) return 0 ;;
+    esac
+  fi
+  if [[ $sst == stale ]]; then
+    # Dead/ended session file unless the exact session id was resumed in this pane.
+    (( run_rc == 0 )) && [[ $run_sid == "$fsid" ]] || return 0
+  elif [[ $sst == missing ]]; then
+    # Missing session file: still held while the pane's live Claude process belongs to this agent.
+    (( run_rc == 0 )) && { [[ $run_sid == "$fsid" || -z $run_sid ]] || ! sid_known_other "$run_sid" "$fsid" "$known_sids"; } || return 0
+  fi
+  local orc=0
+  pane_other_session "$rpane" "$fsid" "$pborn" >/dev/null || orc=$?
+  (( orc == 0 )) && return 0
+  (( orc == 2 )) && { DR_VERDICT=unknown; return 0; }
+  DR_VERDICT=held
+}
+
+# Whether finished agent RNAME still holds open pane RPANE for a done-reports.tsv
+# row dated AT, against tmux server SRV_START, orchestrator pane ORCH, and live panes PANES_NOW.
+done_report_holds_pane() { # AT RNAME RPANE SRV_START ORCH PANES_NOW
+  done_report_verdict "$@"
+  [[ $DR_VERDICT == held ]]
+}
 
 # The pane session SID runs in, from its fleet file, only when that is on the
 # fleet's own server: a pane id from another tmux server names nothing here.
@@ -3350,22 +3670,43 @@ state_line() { # now sid old new
 # `--session-id ID` or `--resume ID` pair (or `=ID`), or nothing (a hand start). Only those
 # processes count: a tmux server keeps the command line of the first session it
 # started, and a grep can name an id too. Fails when no Claude Code runs there.
-pane_claude() { # PANE
-  local info pid a claude_argv=() pc_kids=()
-  info=$(t display-message -p -t "$1" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
-  [[ $info == "$1 0 "* ]] || return 1
-  pid=${info##* }
-  [[ $pid =~ ^[0-9]+$ ]] || return 1
-  { mapfile -d '' -t claude_argv <"${FLEET_PROC:-/proc}/$pid/cmdline"; } 2>/dev/null || return 1
+# Sets CLAUDE_SID to argv session ID (if any) and returns:
+#   0 = live claude process running in PANE
+#   1 = pane exists and runs a non-claude process (or is dead/missing)
+#   2 = /proc unreadable for pane's process (unknown)
+CLAUDE_SID=""
+pane_claude_info() { # PANE [PANE_DEAD PANE_PID]
+  local p=$1 pdead=${2:-} pid=${3:-} proc=${FLEET_PROC:-/proc} a claude_argv=() pc_kids=()
+  CLAUDE_SID=""
+  if [[ -z $pdead || ! $pid =~ ^[0-9]+$ ]]; then
+    local info
+    info=$(t display-message -p -t "$p" '#{pane_id} #{pane_dead} #{pane_pid}' 2>/dev/null) || return 1
+    [[ $info == "$p 0 "* ]] || return 1
+    pid=${info##* }
+    [[ $pid =~ ^[0-9]+$ ]] || return 1
+  else
+    [[ $pdead == 0 ]] || return 1
+  fi
+  proc_readable || return 2
+  [[ -e $proc/$pid ]] && { [[ -r $proc/$pid && -x $proc/$pid ]] || return 2; }
+  [[ -e $proc/$pid/cmdline && ! -r $proc/$pid/cmdline ]] && return 2
+  { mapfile -d '' -t claude_argv <"$proc/$pid/cmdline"; } 2>/dev/null || return 1
   a=${claude_argv[0]-} a=${a##*/} a=${a#-}
   if [[ $SHELLS == *" $a "* ]]; then
-    { read -r -a pc_kids <"${FLEET_PROC:-/proc}/$pid/task/$pid/children"; } 2>/dev/null
+    [[ -e $proc/$pid/task/$pid/children && ! -r $proc/$pid/task/$pid/children ]] && return 2
+    { read -r -a pc_kids <"$proc/$pid/task/$pid/children"; } 2>/dev/null
     (( ${#pc_kids[@]} == 1 )) && [[ ${pc_kids[0]} =~ ^[0-9]+$ ]] || return 1
-    { mapfile -d '' -t claude_argv <"${FLEET_PROC:-/proc}/${pc_kids[0]}/cmdline"; } 2>/dev/null || return 1
+    [[ -e $proc/${pc_kids[0]}/cmdline && ! -r $proc/${pc_kids[0]}/cmdline ]] && return 2
+    { mapfile -d '' -t claude_argv <"$proc/${pc_kids[0]}/cmdline"; } 2>/dev/null || return 1
   fi
   [[ ${claude_argv[0]-} == claude || ${claude_argv[0]-} == */claude ]] || return 1
   argv_session --session-id --resume
-  printf '%s' "$ARGV_SESSION"
+  CLAUDE_SID=$ARGV_SESSION
+  return 0
+}
+pane_claude() { # PANE
+  pane_claude_info "$1" || return 1
+  printf '%s' "$CLAUDE_SID"
 }
 
 # --- claude argv: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---

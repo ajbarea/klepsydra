@@ -624,25 +624,170 @@ paused=$(awk -F'\t' '$1 != "" && $1 !~ /^#/ { printf "%s, ", $1 }' "${FLEET_PAUS
 [[ -n $paused ]] && report ok "paused agents" "${paused%, }: fleet unpause NAME brings one back" paused="${paused%, }"
 # Reports `fleet done` could not deliver, and finished panes left open and
 # unread (done-reports.tsv; `fleet close NAME` clears a row).
-undelivered="" unread="" panes_now=$(fleet_panes)
-# shellcheck disable=SC2034 # _ absorbs the optional 5th column (the report text)
-while IFS=$'\t' read -r at rname rpane rresult _; do
-  [[ $at =~ ^[0-9]+$ ]] || continue
-  if [[ $rresult == pending ]] && (( now - at <= 300 )); then
-    : # its send is still running
-  elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
-    undelivered+="$rname ($rresult), "
-  elif (( now - at > ${FLEET_UNREAD_S:-1800} )) && grep -qx -- "$rpane" <<<"$panes_now"; then
-    unread+="$rname ($rpane, $(( (now - at) / 60 )) min), "
+# Reports `fleet done` sent: time, name, pane, send result (pending while the
+# send runs, then sent, queued, delivered, acked or why not), and optional
+# escaped report text in column 5; `fleet close NAME` clears a row, and stale
+# delivered rows past FLEET_DONE_REPORT_RETAIN_S (24 h) whose agent no longer
+# holds the pane are pruned here.
+done_reports_check() {
+  local dnow=${FLEET_NOW:-$now} unread_s=${FLEET_UNREAD_S:-1800} retain_s=${FLEET_DONE_REPORT_RETAIN_S:-86400}
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  [[ $dnow =~ ^[0-9]{1,15}$ ]] || dnow=$now
+  dnow=$((10#$dnow))
+  [[ $unread_s =~ ^[0-9]{1,12}$ ]] || unread_s=1800
+  unread_s=$((10#$unread_s))
+  [[ $retain_s =~ ^[0-9]{1,12}$ ]] || retain_s=86400
+  retain_s=$((10#$retain_s))
+  if [[ -e $DONE_REPORTS || -L $DONE_REPORTS ]] && { [[ -L $DONE_REPORTS || ! -f $DONE_REPORTS || ! -r $DONE_REPORTS ]] || ! cat -- "$DONE_REPORTS" >/dev/null 2>&1; }; then
+    report warn "done reports" "cannot read $(tilde "$DONE_REPORTS")" file="$DONE_REPORTS"
+    return 0
   fi
-done < <(cat "$DONE_REPORTS" 2>/dev/null)
-if [[ -n $undelivered ]]; then
-  report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read" undelivered="${undelivered%, }"
-elif [[ -n $unread ]]; then
-  report warn "done reports" "finished and left open, report unread for over $(( ${FLEET_UNREAD_S:-1800} / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }"
-else
-  report ok "done reports" "no finished agent's report waits, undelivered or unread"
-fi
+  if [[ ! -s $DONE_REPORTS ]]; then
+    report ok "done reports" "no finished agent's report waits, undelivered or unread"
+    return 0
+  fi
+  local panes_raw="" panes_ok=1
+  if panes_raw=$(t list-panes -s -t "$FLEET_SESSION" -F $'#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{start_time}\t#{pid}' 2>/dev/null) && [[ -n $panes_raw ]]; then
+    panes_ok=0
+  fi
+  local undelivered="" unread="" stale_keys="" at rname rpane rresult _
+  local total_rows=0 unknown_kept=0
+  if (( panes_ok != 0 )) || { [[ -e $fin && ! -r $fin ]] || [[ -e $REGISTRY && ! -r $REGISTRY ]]; }; then
+    local why="cannot read fleet tmux panes"
+    (( panes_ok == 0 )) && why="cannot read panes or finished records"
+    while IFS=$'\t' read -r at rname rpane rresult _; do
+      [[ $at =~ ^[0-9]{1,12}$ ]] || continue
+      total_rows=$((total_rows + 1))
+      if [[ $rresult == pending ]] && (( 10#$dnow - 10#$at <= 300 )); then
+        :
+      elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
+        undelivered+="$rname ($rresult), "
+      fi
+    done <"$DONE_REPORTS"
+    if [[ -n $undelivered ]]; then
+      report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read; $why; kept $total_rows report(s)" undelivered="${undelivered%, }" kept="$total_rows"
+    else
+      report warn "done reports" "$why; kept $total_rows report(s)" kept="$total_rows"
+    fi
+    return 0
+  fi
+  local srv_start="" srv_pid="" _pid _pdead _ppid _st _spid
+  declare -A dr_live=() dr_dead=() dr_ppid=()
+  while IFS=$'\t' read -r _pid _pdead _ppid _st _spid; do
+    [[ $_pid =~ ^%[0-9]+$ ]] || continue
+    dr_live[$_pid]=1
+    dr_dead[$_pid]=$_pdead
+    dr_ppid[$_pid]=$_ppid
+    [[ -z $srv_start && $_st =~ ^[0-9]+$ ]] && srv_start=$_st
+    [[ -z $srv_pid && $_spid =~ ^[0-9]+$ ]] && srv_pid=$_spid
+  done <<<"$panes_raw"
+  local known_sids="" _c1 _c2 _c3 _c4 _rest
+  declare -A dr_reg_pane=() dr_reg_name_row=() dr_fin_by_name=() dr_fin_by_pane=()
+  if [[ -r $REGISTRY ]]; then
+    while IFS=$'\t' read -r _c1 _c2 _c3 _c4 _rest; do
+      [[ -n ${_c1:-} ]] || continue
+      [[ -z ${dr_reg_pane[$_c1]+x} ]] && dr_reg_pane[$_c1]="$_c2"$'\t'"$_c4"
+      if [[ -n ${_c2:-} ]]; then
+        if [[ -z ${dr_reg_name_row[$_c2]+x} ]]; then
+          dr_reg_name_row[$_c2]="$_c1"$'\t'"$_c4"
+        else
+          dr_reg_name_row[$_c2]="*"
+        fi
+      fi
+      [[ -n ${_c4:-} ]] && known_sids+="$_c4"$'\n'
+    done <"$REGISTRY"
+  fi
+  if [[ -r $fin ]]; then
+    while IFS=$'\t' read -r _c1 _c2 _c3 _c4 _rest; do
+      [[ -n ${_c1:-} ]] || continue
+      [[ -n ${_c2:-} ]] && dr_fin_by_name[$_c2]="$_c1"$'\t'"$_c4"
+      dr_fin_by_pane[$_c1]="$_c2"$'\t'"$_c4"
+      [[ -n ${_c4:-} ]] && known_sids+="$_c4"$'\n'
+    done <"$fin"
+  fi
+  declare -A dr_verdict_cache=() dr_pcl_rc=() dr_pcl_sid=() dr_pborn=() dr_pborn_rc=()
+  local key verdict fpane fsid lp_name lp_sid reg_other pborn brc rp_line
+  # shellcheck disable=SC2034 # _ absorbs the optional 5th column (the report text)
+  while IFS=$'\t' read -r at rname rpane rresult _; do
+    [[ $at =~ ^[0-9]{1,12}$ ]] || continue
+    at=$((10#$at))
+    if [[ $rresult == pending ]] && (( dnow - at <= 300 )); then
+      : # its send is still running
+    elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
+      undelivered+="$rname ($rresult), "
+    else
+      if [[ -z ${dr_live[$rpane]+x} ]] || { [[ $srv_start =~ ^[0-9]+$ ]] && (( at < srv_start )); }; then
+        verdict=stale
+      else
+        key="$rname"$'\t'"$rpane"
+        if [[ -n ${dr_verdict_cache[$key]+x} ]]; then
+          verdict=${dr_verdict_cache[$key]}
+        else
+          fpane="" fsid="" lp_name="" lp_sid=""
+          [[ -n ${dr_fin_by_name[$rname]+x} ]] && IFS=$'\t' read -r fpane fsid <<<"${dr_fin_by_name[$rname]}"
+          [[ -n ${dr_fin_by_pane[$rpane]+x} ]] && IFS=$'\t' read -r lp_name lp_sid <<<"${dr_fin_by_pane[$rpane]}"
+          reg_other=""
+          if [[ -n ${dr_reg_name_row[$rname]+x} ]]; then
+            if [[ ${dr_reg_name_row[$rname]} == "*" || ${dr_reg_name_row[$rname]} != "$rpane"$'\t'"$fsid" ]]; then
+              reg_other=1
+            fi
+          fi
+          if [[ $fpane != "$rpane" || $lp_name != "$rname" || $lp_sid != "$fsid" ]] || ! [[ $fsid =~ $UUID_RE ]]; then
+            DR_VERDICT=stale
+          else
+            if [[ -z ${dr_pcl_rc[$rpane]+x} ]]; then
+              pane_claude_info "$rpane" "${dr_dead[$rpane]}" "${dr_ppid[$rpane]}"
+              dr_pcl_rc[$rpane]=$?
+              dr_pcl_sid[$rpane]=$CLAUDE_SID
+            fi
+            if [[ -z ${dr_pborn_rc[$rpane]+x} ]]; then
+              brc=0
+              pborn=$(pane_born "$rpane" "$srv_start" "$srv_pid" "${dr_ppid[$rpane]}") || brc=$?
+              dr_pborn_rc[$rpane]=$brc
+              dr_pborn[$rpane]=${pborn:-}
+            fi
+            rp_line=${dr_reg_pane[$rpane]:-}
+            done_report_verdict "$at" "$rname" "$rpane" "$srv_start" "$orch" "live" \
+              "$fsid" "$known_sids" "$rp_line" "$reg_other" "${dr_dead[$rpane]}" "${dr_ppid[$rpane]}" \
+              "$srv_pid" "${dr_pborn[$rpane]}" "${dr_pcl_sid[$rpane]}" "${dr_pcl_rc[$rpane]}"
+          fi
+          verdict=$DR_VERDICT
+          dr_verdict_cache[$key]=$verdict
+        fi
+      fi
+      case $verdict in
+        held)
+          if (( dnow - at > unread_s )); then
+            unread+="$rname ($rpane, $(( (dnow - at) / 60 )) min), "
+          fi ;;
+        stale)
+          if (( retain_s > 0 && dnow - at > retain_s )); then
+            stale_keys+="$at"$'\t'"$rname"$'\t'"$rpane"$'\n'
+          fi ;;
+        unknown)
+          unknown_kept=$((unknown_kept + 1)) ;;
+      esac
+    fi
+  done < <(cat "$DONE_REPORTS" 2>/dev/null)
+  if [[ -n $stale_keys ]]; then
+    local pruned
+    if pruned=$(with_registry dr_prune_rows "$stale_keys") && [[ $pruned =~ ^[1-9][0-9]*$ ]]; then
+      flog INFO "doctor: pruned stale done-reports rows" count="$pruned" retain_s="$retain_s"
+    fi
+  fi
+  local unk_note=""
+  (( unknown_kept > 0 )) && unk_note="; cannot inspect /proc or session file; kept $unknown_kept report(s)"
+  if [[ -n $undelivered ]]; then
+    report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read$unk_note" undelivered="${undelivered%, }"
+  elif [[ -n $unread ]]; then
+    report warn "done reports" "finished and left open, report unread for over $(( unread_s / 60 )) min: ${unread%, }: fleet close NAME$unk_note" unread="${unread%, }"
+  elif (( unknown_kept > 0 )); then
+    report warn "done reports" "cannot inspect /proc or session file; kept $unknown_kept report(s)" kept="$unknown_kept"
+  else
+    report ok "done reports" "no finished agent's report waits, undelivered or unread"
+  fi
+}
+done_reports_check
 # Open sessions stuck in "done" (no ended record) past FLEET_DONE_STALE_S (7200 s):
 # the orchestrator reads their report and closes them (#883).
 done_sessions_check() {

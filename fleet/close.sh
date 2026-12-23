@@ -18,6 +18,7 @@ set -u
 FLEET_TARGET=fleet::close
 here=$(dirname "$(readlink -f "$0")")
 [[ -n ${KLEPSYDRA_PROC:-} && -z ${FLEET_PROC:-} ]] && export FLEET_PROC=$KLEPSYDRA_PROC
+[[ -n ${KLEPSYDRA_BOOT_ID:-} && -z ${FLEET_BOOT_ID:-} ]] && export FLEET_BOOT_ID=$KLEPSYDRA_BOOT_ID
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 # shellcheck source=fleet/engines.sh
@@ -326,6 +327,25 @@ close_session_file() { # SID
       err "refused: $label is a live claude session in another tmux server ($sock, $pane); close it there [check: tmux_socket; fleet close --why $label]"
       exit 1
     fi
+    local sname=""
+    sname=$(jq -r '.name // empty | strings' "$f" 2>/dev/null)
+    if pane_held_by_other "$pane" "$sname" "$sid" 0 || { { ! pane_runs "$pane" "$sid" || session_file_stale "$pane" "$sid"; } && pane_held_by_other "$pane" "$sname" "$sid" 1; }; then
+      flog WARN "close: the pane now belongs to another agent; left open" name="$label" session="$sid" pane="$pane" holder="$HOLDER" check=pane_session
+      if [[ $HOLDER == *unreadable* ]]; then
+        err "left open: $pane cannot be verified ($HOLDER) [check: pane_session; fleet close --why $label]"
+        exit 1
+      fi
+      [[ $proc_live == 0 ]] && mark_session_ended "$sid" "gone"
+      if [[ -n $sname ]]; then
+        with_registry dr_drop_sent "$sname" || { err "done-reports.tsv could not be updated"; exit 1; }
+        if dr_has_status "$sname" 1; then
+          echo "left open: $pane now belongs to $HOLDER; kept $sname's undelivered report for fleet inbox"
+          exit 1
+        fi
+      fi
+      echo "left open: $pane now belongs to $HOLDER; $label's record is cleared"
+      exit 1
+    fi
     if ! pane_runs "$pane" "$sid"; then
       flog WARN "close: pane does not run session; left open" name="$label" session="$sid" pane="$pane" check=pane_session
       err "left open: $pane no longer runs $label [check: pane_session; fleet close --why $label]"
@@ -407,12 +427,51 @@ fleet_sessions() { # PANE
     [[ $sock == - || $sock == */"$FLEET_SOCK" ]] && printf '%s\n' "${f%.json}"
   done < <(fleet_sessions_tsv)
 }
-# When PANE's process started, in epoch seconds.
-pane_born() { # PANE
-  local pid et
-  pid=$(t display -p -t "$1" '#{pane_pid}' 2>/dev/null) && [[ $pid =~ ^[0-9]+$ ]] || return 1
-  et=$(ps -o etimes= -p "$pid" 2>/dev/null) && et=${et//[[:space:]]/} && [[ $et =~ ^[0-9]+$ ]] || return 1
-  printf '%s' "$(( $(date +%s) - et ))"
+# Check whether PANE is currently held by another live agent (ignoring NAME and SID).
+# Sets HOLDER to a human description and returns 0 if another agent holds it or proc/session
+# state cannot be verified ("... unreadable ..."), else 1.
+pane_held_by_other() { # PANE NAME SID [CHECK_SESSIONS: 0|1]
+  local p=$1 nm=$2 s=$3 check_sess=${4:-1}
+  local reg_name="" reg_sid="" run_sid="" run_rc=0 other="" o_rc=0 pborn="" brc=0 rh=""
+  HOLDER=""
+  pane_claude_info "$p"
+  run_rc=$?
+  run_sid=$CLAUDE_SID
+  pborn=$(pane_born "$p") || brc=$?
+  if (( run_rc == 2 || brc == 2 )); then
+    HOLDER="an unreadable session (/proc unavailable)"
+    return 0
+  fi
+  if [[ -f $REGISTRY ]]; then
+    IFS=$'\t' read -r reg_name reg_sid < <(awk -F'\t' -v p="$p" '$1 == p { printf "%s\t%s\n", $2, $4; exit }' "$REGISTRY" 2>/dev/null)
+    if [[ -n $reg_name ]]; then
+      rh=$(reg_pane_holder "$p" "$reg_name" "$reg_sid" "$nm" "$s" "$pborn" "$run_sid")
+      case $rh in
+        held:*) HOLDER=${rh#held:}; return 0 ;;
+        unknown) HOLDER="$reg_name (unreadable session state)"; return 0 ;;
+      esac
+    fi
+  fi
+  if (( run_rc == 0 )) && [[ -n $run_sid ]] && sid_known_other "$run_sid" "$s"; then
+    HOLDER=$(session_label "$run_sid")
+    return 0
+  fi
+  if (( check_sess )); then
+    other=$(pane_other_session "$p" "$s" "$pborn") || o_rc=$?
+    if (( o_rc == 0 )) && [[ -n $other ]]; then
+      if [[ -z $s ]]; then
+        local oname=""
+        oname=$(jq -r '.name // empty | strings' "$KLEPSYDRA_DIR/fleet/$other.json" 2>/dev/null)
+        [[ -n $oname && $oname == "$nm" ]] && return 1
+      fi
+      HOLDER=$(session_label "$other")
+      return 0
+    elif (( o_rc == 2 )); then
+      HOLDER="an unreadable session file on $p"
+      return 0
+    fi
+  fi
+  return 1
 }
 # Whether the session SID in PANE is at rest, read from its session file and never from the screen
 # alone (a new turn's spinner can show no timer for seconds). Prints why not and fails on anything
@@ -424,12 +483,21 @@ pane_born() { # PANE
 # in the background is in that list too; the footer's "← N agents" is not: it counts agent-view
 # sessions, which a supervisor runs apart from this pane, so /exit leaves them running.
 at_rest() { # PANE SID
-  local f=$KLEPSYDRA_DIR/fleet/$2.json n r w born live
+  local f=$KLEPSYDRA_DIR/fleet/$2.json n=0 r w born live id st
   [[ -f $f && ! -L $f ]] || { echo "unreadable its session file is missing"; return 1; }
-  live=$(fleet_sessions "$1")
-  n=$(grep -c . <<<"$live") || true
-  (( n == 1 )) && [[ $live == "$2" ]] || { echo "unconfirmed $n live sessions name $1 on the fleet's server, not just $2"; return 1; }
   born=$(pane_born "$1") || { echo "unconfirmed the start of $1's process cannot be read"; return 1; }
+  live=""
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    if [[ $id != "$2" ]]; then
+      st=$(session_status "$1" "$id" "$born")
+      [[ $st == stale ]] && continue
+    fi
+    live+="$id"$'\n'
+    n=$((n + 1))
+  done < <(fleet_sessions "$1")
+  live=${live%$'\n'}
+  (( n == 1 )) && [[ $live == "$2" ]] || { echo "unconfirmed $n live sessions name $1 on the fleet's server, not just $2"; return 1; }
   w=$(jq -r '[.written_at, .started_at] | map(numbers) | max // empty' "$f" 2>/dev/null)
   [[ $w =~ ^[0-9]+$ ]] || w=$(stat -c %Y -- "$f" 2>/dev/null)
   if ! [[ $w =~ ^[0-9]+$ ]] || (( w + 2 < born )); then
@@ -646,30 +714,93 @@ if [[ -z ${pane:-} && $name =~ ^%[0-9]+$ ]] && former_orch "$name"; then
 elif [[ -z ${pane:-} && $name =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F-]{0,28})?$ ]] && resolve_by_id "$name"; then
   :
 elif [[ -z ${pane:-} ]]; then
+  if ! { [[ -f $REGISTRY ]] && awk -F'\t' -v n="$name" '$2 "" == n "" { f = 1; exit } END { exit !f }' "$REGISTRY" 2>/dev/null; } && [[ -r $DONE_REPORTS ]]; then
+    dr_at="" dr_pane=""
+    IFS=$'\t' read -r dr_at dr_pane < <(awk -F'\t' -v n="$name" '
+      $2 "" == n "" && ($4 == "sent" || $4 == "queued" || $4 == "delivered" || $4 == "acked") {
+        a = $1; p = $3
+      }
+      END { if (p != "") printf "%s\t%s\n", (a != "" ? a : "-"), p }
+    ' "$DONE_REPORTS" 2>/dev/null)
+    [[ $dr_at == - ]] && dr_at=""
+    if [[ -n $dr_pane ]]; then
+      if ! panes_now=$(fleet_panes); then
+        flog WARN "close: fleet tmux unreachable; report kept" name="$name" pane="$dr_pane" check=tmux
+        err "cannot reach fleet tmux; $name's report stays in done-reports.tsv [check: tmux]"
+        exit 1
+      fi
+      if ! [[ $dr_pane =~ ^%[0-9]+$ ]] || ! grep -qx -- "$dr_pane" <<<"$panes_now"; then
+        flog INFO "close: stale report pane is gone; record cleared" name="$name" pane="$dr_pane"
+        echo "already closed: $name"
+        with_registry dr_drop_sent "$name" || { err "done-reports.tsv could not be updated"; exit 1; }
+        exit 0
+      elif pane_held_by_other "$dr_pane" "$name" "" 1; then
+        flog WARN "close: stale report pane now belongs to another agent; left open, record cleared" name="$name" pane="$dr_pane" holder="$HOLDER" check=pane_session
+        if [[ $HOLDER == *unreadable* ]]; then
+          err "left open: $dr_pane cannot be verified ($HOLDER) [check: pane_session; fleet close --why $name]"
+          exit 1
+        fi
+        with_registry dr_drop_sent "$name" || { err "done-reports.tsv could not be updated"; exit 1; }
+        if dr_has_status "$name" 1; then
+          echo "left open: $dr_pane now belongs to $HOLDER; kept $name's undelivered report for fleet inbox"
+        else
+          echo "left open: $dr_pane now belongs to $HOLDER; $name's record is cleared"
+        fi
+        exit 1
+      else
+        srv_start=$(t display-message -p '#{start_time}' 2>/dev/null || true)
+        born=$(pane_born "$dr_pane" 2>/dev/null || true)
+        if { [[ $srv_start =~ ^[0-9]+$ && $dr_at =~ ^[0-9]{1,12}$ ]] && (( dr_at < srv_start )); } ||
+          { [[ $born =~ ^[0-9]+$ && $dr_at =~ ^[0-9]{1,12}$ ]] && (( dr_at + 2 < born )); }; then
+          flog WARN "close: stale report is older than the pane; left open, record cleared" name="$name" pane="$dr_pane" check=pane_session
+          with_registry dr_drop_sent "$name" || { err "done-reports.tsv could not be updated"; exit 1; }
+          if dr_has_status "$name" 1; then
+            echo "left open: $dr_pane is newer than $name's report; kept $name's undelivered report for fleet inbox"
+          else
+            echo "left open: $dr_pane is newer than $name's report; $name's record is cleared"
+          fi
+          exit 1
+        fi
+      fi
+    fi
+  fi
   nor=""
   [[ -n $FORMER_WHY ]] && nor=", nor a former orchestrator's pane: $FORMER_WHY"
   flog WARN "close: no finished agent of that name" name="$name" check=finished former_orchestrator="${FORMER_WHY:-}"
   err "no finished agent named $name (fleet done marks one finished first)$nor [check: finished]"
   exit 1
 fi
-if ! fleet_panes | grep -qx -- "$pane"; then
+if ! panes_now=$(fleet_panes); then
+  flog WARN "close: fleet tmux unreachable; left open" name="$name" pane="$pane" check=tmux
+  err "cannot reach fleet tmux; $name stays open [check: tmux]"
+  exit 1
+elif ! grep -qx -- "$pane" <<<"$panes_now"; then
   flog INFO "close: the pane is gone; nothing to close" name="$name" pane="$pane"
   session_alive "$sid" || mark_session_ended "$sid" "gone"
   echo "already closed: $name"
-elif ! pane_runs "$pane" "$sid"; then
-  other=$(fleet_sessions "$pane" | grep -vxF -- "$sid" | head -1)
-  if [[ -n $other ]]; then
-    # A pane id a restarted tmux server gave to another session: never ours to close, and the
-    # record is cleared, since no one can read that pane as this agent's any more.
-    flog WARN "close: the pane now runs another session; left open, record cleared" name="$name" pane="$pane" other="$other" check=pane_session
-    session_alive "$sid" || mark_session_ended "$sid" "gone"
-    echo "left open: $pane now runs another session; $name's record is cleared"
-  else
-    # Its fleet file is gone or unreadable: not ours to close, and the record stays.
-    flog WARN "close: the pane does not run the finished session; left open" name="$name" pane="$pane" check=pane_session
-    err "left open: $pane no longer runs $name's session (or its fleet file is gone) [check: pane_session; fleet close --why $name]"
+  with_registry dr_drop_sent "$name" || { err "done-reports.tsv could not be updated"; exit 1; }
+  exit 0
+elif pane_held_by_other "$pane" "$name" "$sid" 0 || { { ! pane_runs "$pane" "$sid" || session_file_stale "$pane" "$sid"; } && pane_held_by_other "$pane" "$name" "$sid" 1; }; then
+  # A pane id reused by another live agent (even if the old session file was
+  # never marked ended): never ours to close or signal, say who holds it, and clear delivered rows.
+  flog WARN "close: the pane now belongs to another agent; left open, record cleared" name="$name" pane="$pane" holder="$HOLDER" check=pane_session
+  if [[ $HOLDER == *unreadable* ]]; then
+    err "left open: $pane cannot be verified ($HOLDER) [check: pane_session; fleet close --why $name]"
     exit 1
   fi
+  session_alive "$sid" || mark_session_ended "$sid" "gone"
+  with_registry dr_drop_sent "$name" || { err "done-reports.tsv could not be updated"; exit 1; }
+  if dr_has_status "$name" 1; then
+    echo "left open: $pane now belongs to $HOLDER; kept $name's undelivered report for fleet inbox"
+  else
+    echo "left open: $pane now belongs to $HOLDER; $name's record is cleared"
+  fi
+  exit 1
+elif ! pane_runs "$pane" "$sid"; then
+  # Its fleet file is gone or unreadable: not ours to close, and the record stays.
+  flog WARN "close: the pane does not run the finished session; left open" name="$name" pane="$pane" check=pane_session
+  err "left open: $pane no longer runs $name's session (or its fleet file is gone) [check: pane_session; fleet close --why $name]"
+  exit 1
 elif (( !FORMER_ORCH )) && { [[ $pane == "$(orchestrator)" ]] || jq -e '.orchestrator == true' -- "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1; }; then
   # Two signals, either enough: orchestrator.pane, and the session file's own flag.
   flog WARN "close: the orchestrator's pane; left open" name="$name" pane="$pane" check=orchestrator \
