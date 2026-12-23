@@ -2365,6 +2365,14 @@ def wsl_sweep(g, home):
     return fails
 
 
+# What the name-folder ways say, done.
+ALLOWED += [
+    ("cd /tmp/q12/repo; git -C /tmp/q12/repo remote remove origin", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("mkdir -p /tmp/q12; cd /tmp/q12; git -C /tmp/q12 init -q", "ajsoftworks/klepsydra"),
+    ("mkdir -p /tmp/q12 && cd /tmp/q12 && echo a > /tmp/q12/m1.txt\necho b > /tmp/q12/m2.txt", "ajsoftworks/klepsydra"),
+]
+
+
 # What an agent puts for each blank a way out leaves it.
 BLANKS = {"PANE": "%3", "DIR": "/tmp/x", "NAME": "w9", "TEXT": "hello", "PID": "4242", "FILE": "/tmp/x/run.sh", "BRIEF-FILE": "/tmp/x/brief.md", "BRANCH": "feat-x",
           "PROMPT": "say hi", "MARK": "m", "LINE": "- Sign the form", "OWNER/REPO": "o/r", "N": "5", "MESSAGE-FILE": "/tmp/x/msg"}  # fmt: skip
@@ -2525,6 +2533,11 @@ WAY_JOBS = [
     ("cd /tmp/q12; echo b > ./fleet/m2.txt", "ajsoftworks/klepsydra", ("name-folder", "change", "read")),
     ("cd /tmp/q12; echo b > ~/ajsoftworks/klepsydra/fleet/m2.txt", "ajsoftworks/klepsydra", ("change", "read")),
     ("tmux -S /tmp/tmux-1001/klepsydra send-keys -t %3 hi Enter", "ajsoftworks", ("message", "test-run")),
+    ("tmux -S /tmp/x/klepsydra send-keys -t %3 hi Enter", "ajsoftworks", ("test-run", "message")),
+    ("cd /tmp/q12/repo; git remote remove origin", "ajsoftworks/klepsydra/.claude/worktrees/w", ("name-folder", "change")),
+    ("mkdir -p /tmp/q12; cd /tmp/q12; git init -q", "ajsoftworks/klepsydra", ("name-folder", "change")),
+    ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/gone; git commit -qam x", "ajsoftworks/klepsydra", ("name-folder", "change")),
+    ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/gone; git remote remove origin", "ajsoftworks/klepsydra", ("change",)),  # refused in either
     ('S=$(pick); sed -i "$S" notes.md', "ajsoftworks/other", ("edit", "run")),
     ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("read", "run")),
     ('S=$(pick); sed "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),  # it writes, by its redirect
@@ -2547,6 +2560,7 @@ WAY_JOBS = [
 # (command, the commands its refusal names): a blank filled wrongly is worse than one left
 # open, as it sends the agent to another pull request or another agent.
 WAY_FILLS = [
+    ("cd /tmp/q12; cd ~/ajsoftworks/klepsydra && cd /tmp/q12; echo b > m2.txt", ["Name the file by its absolute path"]),
     ("env -C ~/ajsoftworks/other bash -c 'until gh pr checks 213 | grep -q pass; do sleep 60; done'", ["gh pr checks 213 -R OWNER/REPO --watch"]),
     ("tmux -S /tmp/x/sock send-keys -t %0 hi Enter", ["fleet send PANE "]),
     ("tmux -L klepsydra send-keys -t %3 hi", ["fleet send %3 "]),
@@ -2623,7 +2637,7 @@ def ways_out(g, home):
             if blanks - set(BLANKS):
                 fails.append(f"a blank nobody can fill: {way!r}")
                 continue
-            other = re.search(r"-S (?!\S*/klepsydra )|-L (?!klepsydra)|TMUX_TMPDIR=", cmd)  # (%3 on another server is no agent's pane)
+            other = re.search(r"-S (?!/tmp/tmux-\d+/klepsydra )|-L (?!klepsydra)|TMUX_TMPDIR=", cmd)  # (%3 on another server is no agent's pane)
             if "PANE" in blanks and re.search(r"-t ?%\d+", cmd) and not other or "N" in blanks and re.search(r"gh pr (view|checks) \d+(\s|$)", cmd):
                 fails.append(f"a blank the command fills: {what!r} -> {way!r}")
             typed = BLANK.sub(lambda m: BLANKS[m[0]], way)
@@ -4344,9 +4358,13 @@ MUTANTS = [
     ("a worktree's removal told to make one", 'fleet_guard.py', 'if sub == "worktree" else', 'if sub == "x" else'),
     ("a pane of another tmux server read as an agent's", 'fleet_guard.py', 'pane = "" if other else pane', 'pane = pane'),
     ("TMUX_TMPDIR names no other server", 'fleet_guard.py', 'other = any(w.startswith("TMUX_TMPDIR=") for w in ctx.all_words)', 'other = False'),
-    ("tmux -S names no other server", 'fleet_guard.py', 'other = other or (c == "S" and base(v) != FLEET_SOCKET)', 'pass'),
-    ("the fleet's own socket path read as another server", 'fleet_guard.py', '(c == "S" and base(v) != FLEET_SOCKET)', '(c == "S")'),
-    ("a file meant for the folder of a cd told only to go by PR", 'fleet_guard.py', '*([NAME_FOLDER] if moved else [])', '*[]'),
+    ("tmux -S names no other server", 'fleet_guard.py', 'other = other or (c == "S" and not re.fullmatch(rf"/tmp/tmux-\\d+/{FLEET_SOCKET}", v))', 'pass'),
+    ("the fleet's own socket path read as another server", 'fleet_guard.py', '(c == "S" and not re.fullmatch(rf"/tmp/tmux-\\d+/{FLEET_SOCKET}", v))', '(c == "S")'),
+    ("any socket named klepsydra read as the fleet's", 'fleet_guard.py', 'not re.fullmatch(rf"/tmp/tmux-\\d+/{FLEET_SOCKET}", v)', 'base(v) != FLEET_SOCKET'),
+    ("a shared git write after a cd that may fail told only to go by PR", 'fleet_guard.py', '*([] if all(in_repo(b, ctx) for b in bases) else [FULL_REPO]),', ''),
+    ("a shared git write refused in either folder told to name one", 'fleet_guard.py', '*([] if all(in_repo(b, ctx) for b in bases) else [FULL_REPO]),', '*([] if len(bases) == 1 else [FULL_REPO]),'),
+    ("a git command after a cd that may fail told only to make a worktree", 'fleet_guard.py', '*([] if sub == "worktree" or all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),', ''),
+    ("a file meant for the folder of a cd told only to go by PR", 'fleet_guard.py', '*([FULL_PATH] if moved else [])', '*[]'),
     ("a file of main named whole told to name its folder", 'fleet_guard.py', 'any(os.path.relpath(path, d) in words for d in here)', 'True'),
     ("a file of main told to name its folder with no cd", 'fleet_guard.py', 'moved = len(here) < len(ctx.at or []) and', 'moved ='),
     ("a pull request's repo lost after env -C", 'fleet_guard.py', '|\\s(-C|--chdir)\\b", cmd)', '", cmd)'),

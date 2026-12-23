@@ -271,6 +271,8 @@ SPLIT = way("run", "Split it into simpler commands, one per call.")
 NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
 NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
+FULL_PATH = way("name-folder", "Name the file by its absolute path: where the cd before it fails, it lands here.")
+FULL_REPO = way("name-folder", "Name the repository in the git command itself, git -C DIR with its absolute path: where the cd before it fails, git runs here.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
 ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
@@ -2051,7 +2053,7 @@ def check_tmux(seg, pi, ctx):
                     elif c in "Sf":
                         fleet_server = True  # a socket path or config file: not one the guard can read
                         own_fleet = own_fleet or c == "S"
-                        other = other or (c == "S" and base(v) != FLEET_SOCKET)
+                        other = other or (c == "S" and not re.fullmatch(rf"/tmp/tmux-\d+/{FLEET_SOCKET}", v))
                         conf = conf or c == "f"
                     break
                 if c == "C":
@@ -3397,6 +3399,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
                     "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
+                    *([] if all(in_repo(b, ctx) for b in bases) else [FULL_REPO]),
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
@@ -3405,6 +3408,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
+                *([] if sub == "worktree" or all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),
                 *(remove_ways(after, ctx, bases, env) if sub == "worktree" else [CHECK_OUT, CHANGE] if sub == "fetch" and any("pull/" in x for x in after) else [UPDATE_MAIN, CHANGE] if updates_main(sub, after, ctx) else [CHANGE]),
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
@@ -3755,7 +3759,7 @@ def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refus
         here = [d for d in ctx.at or [] if in_main_checkout(d, ctx)]
         words = {os.path.normpath(w) for w in ctx.all_words}
         moved = len(here) < len(ctx.at or []) and any(os.path.relpath(path, d) in words for d in here)
-        ways = [*([NAME_FOLDER] if moved else []), CHANGE, READ]
+        ways = [*([FULL_PATH] if moved else []), CHANGE, READ]
     else:
         ways = [CHANGE, INSTALL, READ]
     ctx.deny(
