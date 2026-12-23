@@ -1,7 +1,7 @@
 # IMPL: klepsydra main
 
 ## Branch fix/gate-flakes-1019 (#1019): a busy PC never fails a good branch (PR 1 of 2)
-- **Done**: no pipe into `grep -q` where pipefail can be on (launcher, lib.sh with `pane_listed`, cap.sh, test_launch.sh); the wrap-up and
+- **Done**: no pipe into `grep -q` where pipefail can be on (launcher, lib.sh with `pane_listed`, cap.sh, close.sh, test_launch.sh); the wrap-up and
   push-guard suites hand a hook that may not read its input a here-string; the four clock checks in `fleet/test_accounts.sh` ask whether a hung
   stand-in was waited out, and the "stop" check has the hung gh send the stop; the hung-tmux check in `hooks/test_fleet.sh` holds the hang until
   the second session is written; `ci_gate.py` starts every check with SIGPIPE ignored, as GitHub's runner does.
@@ -9,6 +9,9 @@
 - **Next (PR 2, once this has merged)**: shellcheck 0.12 for SC2337 (techne#655 shows how), then #913, #134, #667, #674, #471 where the cause is known.
 - **Verify**: `bash fleet/test_accounts.sh`, `bash hooks/test_fleet.sh`, `bash hooks/test_wrapup.sh`, `bash fleet/test_push_guard.sh`,
   `python3 -I fleet/test_ci_gate.py`, `make test-launch`, `make test-forks`.
+- Review r1 (fresh Opus, on 7b401fff): 1 Blocking, 2 Should-fix, 4 nits, all fixed. The Blocking: the hung-tmux case could start on the case
+  before's log lines, before any hook hung; now the stand-in writes `tmux.held`. Also: ant's 2 s and the 3 s deadline are proved again (a noted
+  `timeout`, a 10 s run beside), and two `fleet done | head -1` cases read the pipe's exit code.
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
 - `hooks/klepsydra-signin.sh`, a script of its own that the launcher starts (it sources nothing, #517): `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,

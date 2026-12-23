@@ -52,7 +52,11 @@ graphql() {
 # $REC/outlived: the cases check that, never how long a loaded machine took.
 # shellcheck disable=SC2016 # the stand-ins expand it
 export HANG='hang() { sleep 30; echo "${0##*/}" >>"$REC/outlived"; }'
-outlived() { cat "$REC/outlived" 2>/dev/null || echo none; }
+outlived() { cat "$REC/outlived" 2>/dev/null || echo none; rm -f -- "$REC/outlived"; }
+# A timeout that notes what it was asked, for a limit no answer shows.
+mkdir -p "$work/noted"
+printf '#!/usr/bin/env bash\necho "$*" >>"$REC/timeouts"\nexec %q "$@"\n' "$(command -v timeout)" >"$work/noted/timeout"
+chmod +x "$work/noted/timeout"
 cat >"$work/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 eval "$HANG"
@@ -324,22 +328,28 @@ check "the hung sources read unknown" "$(grep copilot <<<"$out") | $(grep 'API s
 rm -f "$REC/curl-mode-cost_report" "$REC/gh-mode"; touch "$REC/ant-hang"
 # ant's own 2 s cut-off, with the 10 s deadline far from it: at 3 s the two
 # raced, and a loaded runner lost the 1 s between them.
-out=$(FLEET_ALLOWANCE_TIMEOUT=10 acc)
+rm -f "$REC/timeouts"
+out=$(PATH="$work/noted:$PATH" FLEET_ALLOWANCE_TIMEOUT=10 acc)
 check "a hung ant status is cut off at 2 s, not at the deadline, and says so" "$(outlived) $(grep 'API credit' <<<"$out")" "none   API credit: unknown: ant auth status gave no answer in 2 s"
+check "and 2 s is what it was given" "$(grep ' auth status$' "$REC/timeouts" | cut -d' ' -f1)" 2
 rm -f "$REC/ant-hang"
 echo stubborn >"$REC/gh-mode"
+# Beside a run with a 10 s deadline, so the load slows both: the 3 s one ends first.
+( FLEET_ALLOWANCE_TIMEOUT=10 acc >"$work/ten.out"; : >"$work/ten.over" ) & ten=$!
 out=$(FLEET_ALLOWANCE_TIMEOUT=3 acc)
+order=first; [[ -e $work/ten.over ]] && order="not first"
+wait "$ten"
 check "a gh that outlives its own timeout is stopped at the deadline" "$(outlived) $(grep copilot <<<"$out")" "none   copilot: unknown: no reading within 3 s"
+check "and a shorter deadline ends sooner" "$order $(grep copilot "$work/ten.out")" "first   copilot: unknown: no reading within 10 s"
 check "and nothing of it is left running" "$(pgrep -f "$work/bin/gh api" | wc -l)" 0
 # The hung gh sends the stop itself, so the run cannot have ended before it; and
 # with the user named, no answer has to come in time for that gh to start.
 echo stopper >"$REC/gh-mode"
 ( echo "$BASHPID" >"$REC/stop-pid"; exec env FLEET_GITHUB_USER=ajbarea bash "$here/fleet" accounts >/dev/null 2>&1 ) & k=$!
 wait "$k"; rc=$?
-hung=$(cat "$REC/gh-hung" 2>/dev/null)
 check "a caller that stops it stops its readers too" \
-  "$([[ -n $hung ]] && echo "stopped under a hung gh" || echo "no gh ever hung, so nothing was tested"): $rc $(pgrep -f "$work/bin/gh api" | wc -l)" "stopped under a hung gh: 143 0"
-[[ -z $hung ]] || kill -KILL "$hung" 2>/dev/null
+  "$([[ -s $REC/gh-hung ]] && echo "stopped under a hung gh" || echo "no gh ever hung, so nothing was tested"): $rc $(pgrep -f "$work/bin/gh api" | wc -l)" "stopped under a hung gh: 143 0"
+for p in $(pgrep -f "$work/bin/gh api"); do kill -KILL "$p" 2>/dev/null; done # none, unless that failed
 rm -f "$REC/gh-mode" "$REC/stop-pid" "$REC/gh-hung"
 touch "$REC/ant-admin"; echo hang >"$REC/curl-mode-cost_report"
 check "a timeout past 10 s is held to 10, the cost report's share 5" "$(FLEET_ALLOWANCE_TIMEOUT=60 acc | grep -o 'no answer for the cost report in [0-9]* s')" "no answer for the cost report in 5 s"
