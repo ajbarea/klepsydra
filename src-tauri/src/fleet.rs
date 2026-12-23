@@ -356,6 +356,7 @@ async fn choose_list(app: AppHandle, list: queue::List) -> Result<FleetFiles, St
                 .file_name()
                 .map_or_else(Default::default, |n| n.to_string_lossy());
             log::error!(
+                event = "klepsydra.list_file.not_saved";
                 "the list file choice {name} was not saved to {}: {e}",
                 list.keeper()
             );
@@ -448,8 +449,10 @@ fn log_problem(p: &Problem) {
         format!("fleet/{}", p.file)
     };
     match session_of(&p.file) {
-        Some(id) => log::warn!(session_id = id; "skipped {at}: {}", p.what),
-        None => log::warn!("skipped {at}: {}", p.what),
+        Some(id) => {
+            log::warn!(event = "klepsydra.session_file.skipped", session_id = id; "skipped {at}: {}", p.what)
+        }
+        None => log::warn!(event = "klepsydra.session_file.skipped"; "skipped {at}: {}", p.what),
     }
 }
 
@@ -469,7 +472,7 @@ const RETRY: Duration = Duration::from_secs(30);
 fn start_ledger(dir: &Path) -> Shared {
     let (ledger, problems) = Ledger::open_local(dir.join("ledger"), unix_now());
     for p in &problems {
-        log::error!("ledger: {p}");
+        log::error!(event = "klepsydra.ledger.problem"; "ledger: {p}");
     }
     let ledger: Shared = std::sync::Arc::new(std::sync::Mutex::new(ledger));
     let shared = ledger.clone();
@@ -483,6 +486,7 @@ fn start_ledger(dir: &Path) -> Shared {
             if let Some(e) = &error {
                 if !logged {
                     log::warn!(
+                        event = "klepsydra.otel.receiver_failed";
                         "otel: no receiver on {}, so no token counts until it binds; retrying every {} s: {e}",
                         receiver::ADDR,
                         RETRY.as_secs()
@@ -490,7 +494,7 @@ fn start_ledger(dir: &Path) -> Shared {
                     logged = true;
                 }
             } else {
-                log::info!("otel: receiver listening on {}", receiver::ADDR);
+                log::info!(event = "klepsydra.otel.receiver_listening"; "otel: receiver listening on {}", receiver::ADDR);
             }
             let mut l = klepsydra_fleet::ledger::lock(&shared);
             l.set_receiver(Receiver {
@@ -502,6 +506,7 @@ fn start_ledger(dir: &Path) -> Shared {
                 // Whatever the receiver missed while it was down is a gap.
                 if let Err(e) = l.note_listening(unix_now()) {
                     log::error!(
+                        event = "klepsydra.ledger.gap_not_saved";
                         "ledger: the gap while the receiver was down was not saved in ledger/: {e}"
                     );
                 }
@@ -743,6 +748,7 @@ pub fn show_page(window: &tauri::WebviewWindow, shown: bool) {
         let done = if shown { page.show() } else { page.hide() };
         if let Err(e) = done {
             log::warn!(
+                event = "klepsydra.page.show_failed", window = window.label(), shown = shown;
                 "the {}'s page could not be {}: {e}",
                 window.label(),
                 if shown { "shown" } else { "hidden" }
@@ -964,18 +970,21 @@ fn log_needs(
 ) {
     match (path, err) {
         (Some(p), None) => log::info!(
+            event = "klepsydra.needs.changed",
             title = title,
             file = p.display().to_string(),
             line = line;
             "needs: {verb}"
         ),
         (Some(p), Some(why)) => log::warn!(
+            event = "klepsydra.needs.refused",
             title = title,
             file = p.display().to_string(),
             line = line;
             "needs: {negated}: {why}"
         ),
         (None, Some(why)) => log::warn!(
+            event = "klepsydra.needs.refused",
             title = title,
             line = line;
             "needs: {negated}: {why}"
@@ -1229,46 +1238,6 @@ mod tests {
         assert_eq!(panel_width_of(Some(&bad), "ledger"), None);
     }
 
-    mod log_capture {
-        use std::sync::{Mutex, Once};
-
-        use klepsydra_fleet::logfmt;
-
-        static LINES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
-
-        struct Keep;
-        impl log::Log for Keep {
-            fn enabled(&self, _: &log::Metadata) -> bool {
-                true
-            }
-            fn log(&self, r: &log::Record) {
-                if let Ok(v) = serde_json::from_str(&logfmt::json_line(r.args(), r)) {
-                    LINES.lock().unwrap_or_else(|e| e.into_inner()).push(v);
-                }
-            }
-            fn flush(&self) {}
-        }
-
-        pub fn start() {
-            static ONCE: Once = Once::new();
-            ONCE.call_once(|| {
-                log::set_logger(&Keep).expect("no other logger in the tests");
-                log::set_max_level(log::LevelFilter::Trace);
-            });
-        }
-
-        pub fn matching_file(path: &std::path::Path) -> Vec<serde_json::Value> {
-            let want = path.display().to_string();
-            LINES
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .filter(|v| v["file"].as_str() == Some(want.as_str()))
-                .cloned()
-                .collect()
-        }
-    }
-
     struct TempDir(PathBuf);
     impl TempDir {
         fn new(tag: &str) -> Self {
@@ -1305,7 +1274,8 @@ mod tests {
 
     #[test]
     fn needs_done_and_undo_log_success_and_refusal_without_item_body() {
-        log_capture::start();
+        use crate::logging::captured;
+        captured::start();
         let dir = TempDir::new("needs-log");
         let path = dir.0.join("needs-you.md");
         let secret_body = "SECRET-PRIVATE-BODY-NEVER-LOG-THIS";
@@ -1333,30 +1303,30 @@ mod tests {
         };
         let undo_err = undo_done_and_log(&path, &bad_undo).unwrap_err();
 
-        let entries = log_capture::matching_file(&path);
+        let entries = captured::with("file", &path.display().to_string());
         assert_eq!(entries.len(), 4, "{entries:?}");
 
         assert_eq!(entries[0]["level"], "INFO");
         assert_eq!(entries[0]["message"], "needs: done");
         assert_eq!(entries[0]["title"], "Keeper face");
-        assert_eq!(entries[0]["line"], "4");
+        assert_eq!(entries[0]["line"], 4);
 
         assert_eq!(entries[1]["level"], "WARN");
         assert_eq!(entries[1]["message"], format!("needs: not done: {err}"));
         assert_eq!(entries[1]["title"], "Keeper face");
-        assert_eq!(entries[1]["line"], "4");
+        assert_eq!(entries[1]["line"], 4);
 
         assert_eq!(entries[2]["level"], "INFO");
         assert_eq!(entries[2]["message"], "needs: undone");
         assert_eq!(entries[2]["title"], "Keeper face");
-        assert_eq!(entries[2]["line"], "4");
+        assert_eq!(entries[2]["line"], 4);
 
         assert_eq!(entries[3]["level"], "WARN");
         assert_eq!(
             entries[3]["message"],
             format!("needs: not undone: {undo_err}")
         );
-        assert_eq!(entries[3]["line"], "0");
+        assert_eq!(entries[3]["line"], 0);
 
         for entry in &entries {
             let serialized = entry.to_string();

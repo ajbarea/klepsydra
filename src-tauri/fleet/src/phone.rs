@@ -923,7 +923,7 @@ async fn accept(std_listener: std::net::TcpListener, limits: Limits, shared: Arc
         Ok(l) => l,
         Err(e) => {
             let at = shared.bound;
-            log::error!("phone: wall server on {at} stopped; turn Phone wall off and on in Settings to start it again: {e}");
+            log::error!(event = "klepsydra.phone.stopped"; "phone: wall server on {at} stopped; turn Phone wall off and on in Settings to start it again: {e}");
             return;
         }
     };
@@ -940,7 +940,7 @@ async fn accept(std_listener: std::net::TcpListener, limits: Limits, shared: Arc
             }
             Err(e) => {
                 if pause.is_zero() {
-                    log::warn!("phone: accept on {} failed; retrying: {e}", shared.bound);
+                    log::warn!(event = "klepsydra.phone.accept_failed"; "phone: accept on {} failed; retrying: {e}", shared.bound);
                 }
                 pause = backoff(pause);
                 tokio::time::sleep(pause).await;

@@ -71,7 +71,12 @@ export function createLog(where, env = {}) {
   function send(level, message, fields) {
     const invoke = win()?.__TAURI__?.core?.invoke;
     if (typeof invoke !== "function") return;
-    const keyValues = fields ? Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)])) : undefined;
+    // The plugin's command takes text values only, so the fields go as one JSON text, which the
+    // log's writer (logfmt.rs) unpacks with their types. `event` among them names the line's event.
+    // JSON would make null of NaN and Infinity.
+    const plain = (v) => (v === null || typeof v === "boolean" || Number.isFinite(v) ? v : typeof v === "number" ? String(v) : describe(v));
+    const typed = (f) => JSON.stringify(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, plain(v)])));
+    const keyValues = fields ? { fields: typed(fields) } : undefined;
     const args = { level: LEVELS[level], message: message.slice(0, MAX_CHARS), location: where, keyValues };
     try {
       // A log that cannot be written must not disturb the page, nor log again.
@@ -86,13 +91,8 @@ export function createLog(where, env = {}) {
     // throwing getter, a prototype-less object) drops the line, not the caller.
     try {
       const shown = `klepsydra: ${err === undefined ? text : `${text}: ${describe(err)}`}`;
-      if (level === "debug") {
-        out().debug(shown);
-      } else if (level === "warn") {
-        out().warn(shown, ...(err === undefined ? [] : [err]));
-      } else {
-        out().error(shown, ...(err === undefined ? [] : [err]));
-      }
+      const more = [err, fields].filter((v) => v !== undefined);
+      out()[level](shown, ...more);
       send(level, err === undefined ? text : `${text}: ${detail(err)}`, fields);
     } catch {
       // as above

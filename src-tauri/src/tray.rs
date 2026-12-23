@@ -146,7 +146,7 @@ pub fn refresh(app: &AppHandle) {
         }
         match menu(&handle, now).and_then(|m| tray.set_menu(Some(m))) {
             Ok(()) => *made = Some(now),
-            Err(e) => log::error!("tray: the menu could not be built again: {e}"),
+            Err(e) => log::error!(event = "klepsydra.tray.menu_failed"; "tray: the menu could not be built again: {e}"),
         }
     });
 }
@@ -207,7 +207,7 @@ fn act(app: &AppHandle, what: Action) {
         Action::ResetPosition => {
             if let Some(w) = app.get_webview_window("main") {
                 if let Err(e) = crate::reset_position(w.clone()) {
-                    log::error!("tray: the meter was not moved: {e}");
+                    log::error!(event = "klepsydra.tray.meter_move_failed"; "tray: the meter was not moved: {e}");
                 }
                 crate::raise_above_taskbar(&w);
             }
@@ -222,7 +222,7 @@ fn act(app: &AppHandle, what: Action) {
             let app = app.clone();
             drop(tauri::async_runtime::spawn_blocking(move || {
                 if let Err(e) = crate::logging::open_folder(&app) {
-                    log::error!("tray: the logs folder did not open: {e}");
+                    log::error!(event = "klepsydra.tray.logs_open_failed"; "tray: the logs folder did not open: {e}");
                 }
             }));
         }
@@ -240,7 +240,7 @@ pub fn open(app: &AppHandle, page: Page) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = crate::fleet::open_page(app, page).await {
-            log::error!(page:? = page; "tray: the wall did not open: {e}");
+            log::error!(event = "klepsydra.tray.wall_open_failed", page:? = page; "tray: the wall did not open: {e}");
         }
     });
 }
@@ -249,8 +249,12 @@ pub fn open(app: &AppHandle, page: Page) {
 fn reload(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         match window.reload() {
-            Ok(()) => log::info!(window = label.as_str(); "tray: reloaded"),
-            Err(e) => log::error!(window = label.as_str(); "tray: not reloaded: {e}"),
+            Ok(()) => {
+                log::info!(event = "klepsydra.tray.reloaded", window = label.as_str(); "tray: reloaded")
+            }
+            Err(e) => {
+                log::error!(event = "klepsydra.tray.reload_failed", window = label.as_str(); "tray: not reloaded: {e}")
+            }
         }
     }
 }

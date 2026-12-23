@@ -130,7 +130,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
     match pick(id) {
         Some(Pick::Hide(account)) => {
             if let Err(e) = set_account_shown(app.clone(), account.into(), false) {
-                log::error!("meter: the account was not hidden: {e}");
+                log::error!(event = "klepsydra.meter.account_hide_failed"; "meter: the account was not hidden: {e}");
             }
         }
         Some(Pick::Choose) => crate::tray::open(app, crate::fleet::Page::Accounts),

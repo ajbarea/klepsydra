@@ -158,6 +158,7 @@ fn change_pref_at(
     let _one = PREFS_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut prefs) = read_prefs_at(path) else {
         log::error!(
+            event = "klepsydra.prefs.not_saved", key = key;
             "{key} not saved: {PREFS_FILE} is not a readable JSON object, and is left as it is"
         );
         return false;
@@ -165,7 +166,7 @@ fn change_pref_at(
     let value = to(prefs.get(key));
     prefs.insert(key.into(), value);
     if let Err(e) = save_prefs_at(path, prefs) {
-        log::error!("{key} not saved to {PREFS_FILE}: {e}");
+        log::error!(event = "klepsydra.prefs.not_saved", key = key; "{key} not saved to {PREFS_FILE}: {e}");
         return false;
     }
     true
@@ -285,7 +286,7 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Autostart {
         let mgr = app.autolaunch();
         let done = if enabled { mgr.enable() } else { mgr.disable() };
         if let Err(e) = done {
-            log::error!(enabled = enabled; "autostart: the login entry did not change: {e}");
+            log::error!(event = "klepsydra.autostart.failed", enabled = enabled; "autostart: the login entry did not change: {e}");
         }
     }
     autostart_now(&app)
@@ -974,12 +975,12 @@ fn one_copy(builder: tauri::Builder<tauri::Wry>, test_copy: bool) -> tauri::Buil
         return builder;
     }
     builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        log::info!("started again while running: this copy's wall comes forward");
+        log::info!(event = "klepsydra.app.started_again"; "started again while running: this copy's wall comes forward");
         let app = app.clone();
         // Not here: the wall may be made now, which deadlocks on the main thread on Windows.
         tauri::async_runtime::spawn(async move {
             if let Err(e) = fleet::come_forward(app).await {
-                log::warn!("the wall did not come forward: {e}");
+                log::warn!(event = "klepsydra.wall.focus_failed"; "the wall did not come forward: {e}");
             }
         });
     }))
@@ -1170,9 +1171,8 @@ fn main() {
             // Before Tauri hides every window on its way out.
             if let tauri::RunEvent::Exit = event {
                 // Logged, so the doctor's "phone wall: no answer" reads as a quit, not a mystery.
-                log::info!("klepsydra quitting: the phone wall and the gauge stop with it");
-                log::logger().flush();
                 split::quitting();
+                logging::stop();
             }
         });
 }

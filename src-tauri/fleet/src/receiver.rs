@@ -115,6 +115,7 @@ fn ingest(signal: Signal, body: &[u8], ledger: &Shared, bound: SocketAddr) -> St
         Ok(v) => v,
         Err(e) => {
             log::warn!(
+                event = "klepsydra.otel.body_dropped", bytes = body.len();
                 "otel: dropped a {signal:?} body of {} bytes on {bound} that is not OTLP/HTTP JSON: {e}",
                 body.len()
             );
@@ -129,6 +130,7 @@ fn ingest(signal: Signal, body: &[u8], ledger: &Shared, bound: SocketAddr) -> St
     };
     if tally.no_session > 0 || tally.future > 0 {
         log::warn!(
+            event = "klepsydra.otel.points_dropped", no_session = tally.no_session, future = tally.future;
             "otel: dropped {} {signal:?} points with no session.id, {} dated ahead of now",
             tally.no_session,
             tally.future
@@ -137,7 +139,7 @@ fn ingest(signal: Signal, body: &[u8], ledger: &Shared, bound: SocketAddr) -> St
     // A seeded baseline is saved too, or a restart counts its total again.
     if tally.counted > 0 || tally.seeded > 0 {
         if let Err(e) = l.save() {
-            log::error!("otel: ledger not saved to disk: {e}");
+            log::error!(event = "klepsydra.ledger.not_saved"; "otel: ledger not saved to disk: {e}");
         }
     }
     StatusCode::OK
@@ -292,7 +294,7 @@ pub fn spawn_with(
                 let listener = match tokio::net::TcpListener::from_std(std_listener) {
                     Ok(l) => l,
                     Err(e) => {
-                        log::error!("otel: receiver on {bound} stopped; token counts stop until klepsydra restarts: {e}");
+                        log::error!(event = "klepsydra.otel.receiver_stopped"; "otel: receiver on {bound} stopped; token counts stop until klepsydra restarts: {e}");
                         return;
                     }
                 };
@@ -309,7 +311,7 @@ pub fn spawn_with(
                         }
                         Err(e) => {
                             if pause.is_zero() {
-                                log::warn!("otel: accept on {bound} failed; retrying: {e}");
+                                log::warn!(event = "klepsydra.otel.accept_failed"; "otel: accept on {bound} failed; retrying: {e}");
                             }
                             pause = backoff(pause);
                             tokio::time::sleep(pause).await;

@@ -23,7 +23,7 @@ const POLL: Duration = Duration::from_secs(5);
 
 /// The commit of main this app was built from, and its time, as the build
 /// scripts stamp it (scripts/build-windows.sh, scripts/build-linux.sh).
-const BUILT: Option<&str> = option_env!("KLEPSYDRA_BUILT");
+pub const BUILT: Option<&str> = option_env!("KLEPSYDRA_BUILT");
 
 /// Who follows what's new, and what it is worked out from, managed as app state.
 #[derive(Default)]
@@ -61,7 +61,7 @@ pub fn start(app: &AppHandle, dir: Option<PathBuf>) {
         return;
     };
     let built = whatsnew::built(BUILT);
-    log::info!(built = BUILT.unwrap_or("unstamped"); "what's new: this app's commit of main");
+    log::info!(event = "klepsydra.whatsnew.started", built = BUILT.unwrap_or("unstamped"); "what's new: this app's commit of main");
     let prefs = crate::read_prefs(app);
     let seen = prefs
         .as_ref()
