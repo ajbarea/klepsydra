@@ -253,7 +253,7 @@ def way(job, lead, cmd="", after=""):
 CHANGE = way("change", "To change files, work in a worktree and land the change by PR", f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main")
 UPDATE_MAIN = way("update-main", "To bring main into the main checkout", f"git -C {MAIN} pull --ff-only origin main")
 INSTALL = way("install", "To install what main holds, once your change is merged", f"cd {MAIN} && git pull --ff-only origin main && fleet install")
-CHECK_OUT = way("check-out", "Check a PR out in a worktree", f"git -C {MAIN} worktree add .claude/worktrees/NAME origin/BRANCH")
+CHECK_OUT = way("check-out", "Check a PR out in a worktree", f"git -C {MAIN} worktree add .claude/worktrees/NAME origin/BRANCH", ", or run gh pr checkout inside one")
 READ = way("read", "To read, use the Read tool, cat, grep, head or git diff.")
 READ_LINES = way("read", "To read lines, use the Read tool, or write the line numbers into the script", "sed -n 1,40p FILE")
 EDIT = way("edit", "To change a file, use the Edit tool.")
@@ -263,7 +263,7 @@ NARROW = way("narrow", "Name the files or folders inside it that you mean, none 
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
-ONE_ANSWER = way("one-answer", "For one answer with no session", "fleet headless NAME BRIEF-FILE", ", or claude -p outside the main checkout")
+ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
 END_OWN = way("end-own", "To end a process you started, by its own number", "kill PID")
@@ -283,28 +283,44 @@ def own_tmux(command=""):
     return way("test-run", "For a test run of your own, use a tmux server of your own", f"tmux -L NAME {command}".rstrip())
 
 
-def tmux_ways(name, args, killing):
-    """The ways out of a tmux command that reached the fleet's server: NAME on a server
-    of the session's own, and what it does to an agent done the fleet's way. A pane id
-    (%3) is an agent's pane, so that way comes first."""
-    pane = next((m[1] for w, v in zip(args, [*args[1:], ""]) if (m := re.fullmatch(r"-t(%\d+)", w + v if w == "-t" else w))), "")
+def tmux_ways(name, piece, args, killing):
+    """The ways out of a tmux command that reached the fleet's server: NAME (PIECE as
+    written in ARGS) on a server of the session's own, and what it does to an agent done
+    the fleet's way. A pane id (%3) is an agent's pane, so that way comes first."""
+    at, pane, own = args.index(piece) if piece in args else 0, "", ""
+    for w in args[at:]:  # this command's own target, up to the ; that ends it
+        if m := re.fullmatch(r"-t(%\d+)", own + w):
+            pane = m[1]
+        if w.endswith(";"):
+            break
+        own = w if w == "-t" else ""
     agent = [CLOSE] if killing else [message(pane or "PANE")] if name in TMUX_REFUSED else []
-    own = own_tmux("" if name in (None, "source-file") else name)  # (a config file it reads may run anything: refused in the main checkout)
-    return [*agent, own] if pane else [own, *agent]
+    mine = own_tmux("" if name in (None, "source-file") else name)  # (a config file it reads may run anything: refused in the main checkout)
+    return [*agent, mine] if pane else [mine, *agent]
 
 
-def pr_ways(cmd):
-    """The ways to wait on a pull request, with the one CMD reads where it names it."""
-    n, repo = re.search(r"\bgh pr (?:view|checks) (\d+)", cmd), re.search(r"(?:-R|--repo)[ =]([\w.-]+/[\w.-]+)", cmd)
-    n, repo = n[1] if n else "N", repo[1] if repo else "OWNER/REPO"
+def pr_ways(words, k):
+    """The ways to wait on the pull request that the gh pr command at word K reads. A
+    number or a repo it does not spell out stays a blank: a wrong one names another PR."""
+    names, repo = gh_names(words, k), ""
+    ref = names[2] if len(names) > 2 else ""
+    for i, w in enumerate(words):
+        if m := re.match(r"-R=?|--repo=|GH_REPO=", w):
+            repo = w[m.end() :] or (words[i + 1] if i + 1 < len(words) else "")
+        elif w == "--repo":
+            repo = words[i + 1] if i + 1 < len(words) else ""
+    if m := re.match(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)(?![\w-])", ref):
+        repo, ref = m[1], m[2]
+    named, repo = bool(repo), repo if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else "OWNER/REPO"
+    n = ref if ref.isdigit() else "N"
     ways = [
         way("wait-pr", "Wait for the event, in the background",
             f"gh event listen --resource https://github.com/{repo}/pull/{n} --event com.github.pull_request.state.changed.v1 --timeout 30m",
             " (it exits 8 when the time runs out). Read the PR once when it prints that it is listening, since earlier changes are not "
             "reported, and once when it ends; `gh event listen --help` lists the other events"),
-        way("wait-checks", "For checks", f"gh pr checks {n} --watch", ", then one read"),
+        way("wait-checks", "For checks", f"gh pr checks {n} " + (f"-R {repo} " if named else "") + "--watch", ", then one read"),
     ]  # fmt: skip
-    return ways[::-1] if re.search(r"\bgh pr checks\b", cmd) else ways
+    return ways[::-1] if names[1:2] == ["checks"] else ways
 
 
 class Ctx:
@@ -934,7 +950,10 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
     if not why and moved and (prog or any(i in s.var_words for i in r.operands)):
         why = f"renames its files to backups named after {'its input' if prog else 'a word bash builds'} (-i with * or /), a path the guard cannot judge"
     if why:
-        ctx.deny("malformed", f"this sed script {why}.", EDIT if r.inplace else READ_LINES, SCRIPT)
+        writes = r.inplace or any(">" in op and t != "/dev/null" for op, t in s.redirs)
+        own = s.words[next((i for i, w in enumerate(s.words) if base(w) == "sed"), 0) :]
+        reads = has_opt(own, ("-n", "--quiet", "--silent")) and not writes
+        ctx.deny("malformed", f"this sed script {why}.", READ_LINES if reads else EDIT, SCRIPT)
 
 
 def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
@@ -2042,12 +2061,12 @@ def check_tmux(seg, pi, ctx):
                     f"this runs `tmux {name or piece}` on the fleet's tmux server (a bare tmux in an agent's pane "
                     "reaches it), where a session only reads (capture-pane, list-panes, display-message, show-options) "
                     "or opens a window of its own.",
-                    *tmux_ways(name, args, False),
+                    *tmux_ways(name, piece, args[k:], False),
                 )
                 return
             if name in TMUX_REFUSED or killing:
                 what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
-                ctx.deny("send", f"this runs `tmux {name}` on the fleet's tmux server, which {what}.", *tmux_ways(name, args, what.startswith("kills")))
+                ctx.deny("send", f"this runs `tmux {name}` on the fleet's tmux server, which {what}.", *tmux_ways(name, piece, args[k:], what.startswith("kills")))
                 return
     if not starts:
         for w in words:
@@ -2056,7 +2075,7 @@ def check_tmux(seg, pi, ctx):
                     "send",
                     f"`{w}` is a tmux command that types into a pane or runs commands, and the guard cannot see which "
                     "tmux server this reaches.",
-                    *tmux_ways(tmux_resolve(w), words, w.startswith(("kill", "respawn"))),
+                    *tmux_ways(tmux_resolve(w), w, words, w.startswith(("kill", "respawn"))),
                 )
                 return
 
@@ -3638,11 +3657,12 @@ def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
             "hooksPath there redirects or runs it).",
             way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
+    inside = path == ctx.checkout or path.startswith(ctx.checkout + "/")
     ctx.deny(
         "protected",
         f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
         "checkout only follows main.",
-        *([NARROW] if holder else [CHANGE, READ] if path.startswith(ctx.checkout + "/") else [CHANGE, INSTALL, READ]),
+        *([NARROW] if holder and not inside else [CHANGE] if holder else [CHANGE, READ] if inside else [CHANGE, INSTALL, READ]),
         path=path if path.startswith("/") else None,
     )
     return True
@@ -4558,8 +4578,9 @@ def check_pr_polls(cmd, ctx):
             x.segs.append(s)
     for x in loops:
         x.settle(code)
-    if any(x.polls(s, k, fed) for s, k, fed in code.reads for x in code.around[id(s)]):
-        ctx.deny("poll", POLL, *pr_ways(cmd))
+    polled = next(((s.words, k) for s, k, fed in code.reads for x in code.around[id(s)] if x.polls(s, k, fed)), None)
+    if polled:
+        ctx.deny("poll", POLL, *pr_ways(*polled))
 
 
 def decide(payload, ctx_home=None):

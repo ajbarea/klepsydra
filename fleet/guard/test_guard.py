@@ -2399,13 +2399,20 @@ WAY_JOBS = [
     ("ruff format .", "ajsoftworks/klepsydra", ("change",)),
     ("echo x > fleet/cap.sh", "ajsoftworks/klepsydra", ("change", "read")),
     ("echo x > ~/.local/state/fleet-orchestrator/launch.sh", "", ("change", "install", "read")),
-    ("rm -rf ~/ajsoftworks/klepsydra", "", ("narrow",)),
+    ("rm -rf ~/ajsoftworks/klepsydra", "", ("change",)),  # every file in it is refused, so a narrower one is no way
+    ("tar xf /tmp/a.tgz", "ajsoftworks/klepsydra", ("change",)),
+    ("find . -name '*.pyc' -delete", "ajsoftworks/klepsydra", ("change",)),
+    ("rm -rf ~/.local", "", ("narrow",)),
     ("bash fleet/install.sh", WT, ("install",)),
     ("fleet install --force", WT, ("install",)),
     ("cd $(dirname x) && echo x > f", "", ("name-folder",)),
     ("cd - && npm install", "ajsoftworks/other", ("name-folder",)),
     ('S=$(pick); sed -i "$S" notes.md', "ajsoftworks/other", ("edit", "run")),
     ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("read", "run")),
+    ('S=$(pick); sed "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),  # it writes, by its redirect
+    ('S=$(pick); sed -n "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),
+    ('S=$(pick); sed -n "$S" notes.md 2>/dev/null', "ajsoftworks/other", ("read", "run")),
+    ('S=$(pick); nice -n 5 sed "$S" notes.md', "ajsoftworks/other", ("edit", "run")),
     ("curl x | bash", "ajsoftworks/other", ("run",)),
     ("${C:-claude} --resume x", "", ("name-program",)),
     ("echo '- Merge #12 or close it?' >> " + NY, "", ("settle", "tell-aj")),
@@ -2413,6 +2420,25 @@ WAY_JOBS = [
     ("while :; do gh pr view 5; sleep 9; done", "", ("wait-pr", "wait-checks")),
     ("until gh pr checks 5 | grep -q pass; do sleep 9; done", "", ("wait-checks", "wait-pr")),
     ("wsl -u root id", "", ("root",)),
+]
+
+
+# (command, the commands its refusal names): a blank filled wrongly is worse than one left
+# open, as it sends the agent to another pull request or another agent.
+WAY_FILLS = [
+    ("until gh pr checks 5 | grep -q pass; do sleep 9; done", ["gh pr checks 5 --watch", "github.com/OWNER/REPO/pull/5 "]),
+    ("until gh pr checks 5 -R o/techne | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R o/techne --watch", "github.com/o/techne/pull/5 "]),
+    ("until gh pr checks --repo=o/techne 5 | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R o/techne --watch"]),
+    ("gh pr view 5 --json title; while ! gh pr checks 6; do sleep 9; done", ["gh pr checks 6 --watch", "/pull/6 "]),
+    ("cp -R docs/site /tmp/x; until gh pr view 7 | grep -q MERGED; do sleep 9; done", ["github.com/OWNER/REPO/pull/7 "]),
+    ("until gh pr view 989-fix | grep -q MERGED; do sleep 9; done", ["gh pr checks N --watch"]),
+    ("until gh pr view | grep -q MERGED; do sleep 9; done", ["gh pr checks N --watch"]),
+    ("until gh pr view https://github.com/o/r/pull/8 | grep -q MERGED; do sleep 9; done", ["gh pr checks 8 -R o/r --watch", "github.com/o/r/pull/8 "]),
+    ("R=$(pick); until gh pr checks 5 -R $R | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R OWNER/REPO --watch"]),
+    ("tmux send-keys -t %3 hi", ["fleet send %3 "]),
+    ("tmux send-keys -t%3 hi", ["fleet send %3 "]),
+    ("tmux capture-pane -t %5 \\; send-keys -t %3 hi", ["fleet send %3 "]),
+    ("tmux send-keys -t smoke hi \\; capture-pane -t %5", ["fleet send PANE "]),
 ]
 
 
@@ -2458,7 +2484,7 @@ def ways_out(g, home):
             if blanks - set(BLANKS):
                 fails.append(f"a blank nobody can fill: {way!r}")
                 continue
-            if "PANE" in blanks and re.search(r"-t ?%\d+", cmd) or "N" in blanks and re.search(r"gh pr (view|checks) \d+", cmd):
+            if "PANE" in blanks and re.search(r"-t ?%\d+", cmd) or "N" in blanks and re.search(r"gh pr (view|checks) \d+(\s|$)", cmd):
                 fails.append(f"a blank the command fills: {what!r} -> {way!r}")
             typed = BLANK.sub(lambda m: BLANKS[m[0]], way)
             for at in (cwd, "ajsoftworks/klepsydra"):  # the main checkout refuses most, and any call may stand there
@@ -2477,6 +2503,10 @@ def ways_out(g, home):
         got = judge(cmd, bash_payload(cmd, cwd, home), cwd, cmd)
         if got != want:
             fails.append(f"ways for another job: {cmd!r} (cwd ~/{cwd}) -> {got}, want {want}")
+    for cmd, want in WAY_FILLS:
+        judge(cmd, bash_payload(cmd, "", home), "", "")
+        got = g.decide(bash_payload(cmd, "", home), str(home)) or ("", "")
+        fails += [f"a blank filled wrongly: {cmd!r} names no {x!r}: {got[1][-420:]}" for x in want if x not in got[1]]
     return fails
 
 
@@ -4143,17 +4173,21 @@ MUTANTS = [
     ('an absolute redirect read as relative', 'fleet_guard.py', '    return bool(x) and not x.startswith(("/", "$", "~")) and SUBST not in x\n', '    return bool(x)\n'),
     ('a refusal names no path', 'fleet_guard.py', '        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name, "ways": ways})\n', '        self.details.append({"rule": kind, "cwd": at, "path": "", "check": f.f_code.co_name, "ways": ways})\n'),
     ("a refusal that keeps its ways to itself", 'fleet_guard.py', "[reason, *(w[1] for w in ways)]", "[reason]"),
-    ("an agent's way first for a session's own server", 'fleet_guard.py', "[*agent, own] if pane else [own, *agent]", "[*agent, own]"),
+    ("an agent's way first for a session's own server", 'fleet_guard.py', "[*agent, mine] if pane else [mine, *agent]", "[*agent, mine]"),
     ("a pane left blank", 'fleet_guard.py', 'message(pane or "PANE")', "message()"),
-    ("a pull request left blank", 'fleet_guard.py', 'n[1] if n else "N"', '"N"'),
+    ("a pull request left blank", 'fleet_guard.py', 'ref if ref.isdigit() else "N"', '"N"'),
+    ("the repo dropped from the checks to watch", 'fleet_guard.py', 'f"-R {repo} " if named else ""', '""'),
+    ("the pane of another tmux command", 'fleet_guard.py', "    for w in args[at:]:", "    for w in args:"),
+    ("a sed that writes by a redirect told to read", 'fleet_guard.py', " and not writes", ""),
+    ("a folder of the main checkout only narrowed", 'fleet_guard.py', "holder and not inside", "holder"),
     ("a way whose command does not exist", 'fleet_guard.py', '"fleet close NAME"', '"fleet end NAME"'),
     ("a way the guard refuses", 'fleet_guard.py', '"git -C {MAIN} pull --ff-only origin main"', '"git -C {MAIN} pull"'),
-    ("a sed that reads told to edit", 'fleet_guard.py', "EDIT if r.inplace else READ_LINES", "EDIT"),
-    ("a sed that edits told to read", 'fleet_guard.py', "EDIT if r.inplace else READ_LINES", "READ_LINES"),
+    ("a sed that reads told to edit", 'fleet_guard.py', "READ_LINES if reads else EDIT", "EDIT"),
+    ("a sed that edits told to read", 'fleet_guard.py', "READ_LINES if reads else EDIT", "READ_LINES"),
     ("an installed copy with no way to install", 'fleet_guard.py', "[CHANGE, INSTALL, READ]", "[CHANGE, READ]"),
     ("a pull of main told only to make a worktree", 'fleet_guard.py', '[UPDATE_MAIN] if sub == "pull" or', "[UPDATE_MAIN] if"),
     ("checks waited on as an event first", 'fleet_guard.py', "return ways[::-1] if", "return ways if"),
-    ("a way that fails in the main checkout", 'fleet_guard.py', '"fleet headless NAME BRIEF-FILE"', '"claude -p PROMPT"'),
+    ("a way that fails in the main checkout", 'fleet_guard.py', '"cd /tmp && claude -p \'PROMPT\'"', '"claude -p PROMPT"'),
     ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),

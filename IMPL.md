@@ -11,12 +11,16 @@
   4. A read-only `sed -n` is told to use the Edit tool: the way is the Read tool (the verdict itself changes in the sed step, not here).
   5. `git pull -q --ff-only` in the main checkout is told to make a worktree first; `git pull --ff-only origin main` is the way and comes last.
 - **Done**: a refusal's ways out are data (`way()`, `CHANGE`, `CLOSE`, `tmux_ways`, `pr_ways`; `ctx.deny(kind, reason, *ways, path=None)`), and `ways_out` in
-  test_guard.py runs each over every refused case, from its folder and from the main checkout; 41 rows of `WAY_JOBS` name the jobs by hand; 13 mutants.
+  test_guard.py runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and `WAY_FILLS` what a blank is filled with; 17 mutants.
 - **Checked**: 24,941 real calls, no verdict differs from main's (`replay.py`); of the 1,200 refused, every one names a way and the guard allows them all
   (`ways_real.py`). All 2,306 cases pass. The mean reason grew from 381 to 425 characters.
 - The installed root guard is still the old one, so its log lines hold no call id: a mark made now keeps only the start of the command
   (b430daa68c96 is one). It ends with the root reinstall, one needs-you line at the job's end.
-**Next**: fresh Opus review until clean; `make pre-push`; PR; merge; `fleet install`.
+- Review r1 (fresh Opus, on f2531168): 3 Should-fix (a PR filled in wrongly or without its repo; a folder of the main checkout told only to narrow; a
+  sed that writes by a redirect told how to read), 4 nits; all fixed, each with a row that failed first.
+**Next**: review r2 until clean; `make pre-push`; PR (text in the PR step's scratch, or from this file); merge; `fleet install`.
+**#940, measured (a week of calls)**: bare whole-suite runs are few and clear: `pytest -n ...`, `pytest` with no path, `make test`; runs of one file are in the
+  hundreds and stay allowed. klepsydra's own targets (`$(HEAVY)` in its Makefile) and `make pre-push` take their slot themselves: leave them.
 **Then, in order (the brief has the details)**: #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface; the after figures.
 **Misreads met on 12-22, cases for the misparse and sed steps**: a python heredoc whose strings `utf-8`, a newline and `w` were joined into
 `klepsydra/utf-8/\n/w/utf-8` (12-23T04:37Z, cwd the main checkout; twin of the `content/\n/text` case); a quoted heredoc written with `cat` to a
