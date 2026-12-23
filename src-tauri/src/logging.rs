@@ -390,8 +390,8 @@ mod tests {
         );
     }
 
-    /// The doctor tells a wall that was quit from one that is broken by the
-    /// log's last line.
+    /// The doctor tells a wall that was quit from one that is broken by this
+    /// line; fleet-split.test.js holds its script to the same words.
     #[test]
     fn the_last_line_is_the_one_the_doctor_looks_for() {
         captured::start();
@@ -399,11 +399,9 @@ mod tests {
         let lines = captured::with("event", logfmt::STOP);
         let v = lines.last().unwrap();
         assert!(v["duration_ms"].is_number(), "{v}");
-        let doctor = include_str!("../../fleet/doctor.sh");
-        assert!(doctor.contains(&format!("select(.target == {}", v["target"])));
-        let after = doctor.split_once(".message | startswith(\"").unwrap().1;
-        let words = after.split_once('"').unwrap().0;
-        assert!(v["message"].as_str().unwrap().starts_with(words), "{v}");
+        assert_eq!(v["target"], "klepsydra");
+        let said = v["message"].as_str().unwrap();
+        assert!(said.starts_with("klepsydra quitting"), "{v}");
     }
 
     /// The app's own logger on the plugin's own file: JSON lines at the level
