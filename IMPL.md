@@ -16,18 +16,13 @@
   (`ways_real.py`). All 2,306 cases pass. The mean reason grew from 381 to 425 characters.
 - The installed root guard is still the old one, so its log lines hold no call id: a mark made now keeps only the start of the command
   (b430daa68c96 is one). It ends with the root reinstall, one needs-you line at the job's end.
-- Review r1 (fresh Opus, on f2531168): 3 Should-fix (a PR filled in wrongly or without its repo; a folder of the main checkout told only to narrow; a
-  sed that writes by a redirect told how to read), 4 nits; all fixed, each with a row that failed first.
-- Review r2 (fresh Opus, on 6097513c): 2 Should-fix (a program that only reads told how to change files; a read through xargs told to leave the
-  fleet's files alone), nits; fixed, each with a row that failed first.
-- Review r3 (fresh Opus, on 5c66b760): 3 Should-fix (files xargs hands on told only how to change files, or only how to read; the text of a long
-  message, `load-buffer`, with no `fleet send`); fixed. Then I read the week's 1,200 real refusals by group (`ways_groups.py`) and fixed three more: a sed
-  filter told to edit (about 260 of them), git's environment, `git merge-tree`.
-**Next, in order**: (1) review r4 on 8bb5d706 (only IMPL.md changed since) was started just before a move to another account: its findings are in
-  `guard-dx/r4.md` (folder under Tools) if it ended in time; if that file is missing, run a fresh Opus review of `git diff origin/main...HEAD`. (2) Fix what it
-  found, rows first, until a round is clean. (3) `python3 -I fleet/guard/test_guard.py`, `make pre-push`, push. (4) Open the PR with `guard-dx/pr989.md` as its
-  body: fill in the REVIEWS line and measure the reason lengths again (425 is from before r1's fixes). (5) Merge once CI is green, pull the main checkout,
-  `fleet install`, update the guard-dx line in queue.md.
+- Reviews r1 to r9 (each a fresh Opus): no Blocking, no verdict changed, no exception in any round; every Should-fix is fixed with a row that failed
+  first and a mutant. r9 (on be1b1296) had three: `git worktree remove --force` told to make a worktree, a function named `t` told to use a tmux server,
+  a fleet file named beside a copy read as an install. Fixed in 988c85ea.
+**Next, in order**: (1) review r10 on 988c85ea is running. (2) Fix what it finds, rows first, until a round is clean. (3) `make pre-push`, push.
+  (4) Open the PR with `guard-dx/pr989.md` as its body: fill in the REVIEWS line and the numbers. (5) Merge once CI is green, pull the main checkout,
+  `fleet install`, update the guard-dx line in queue.md. (6) Merge this branch into feat/guard-heavy-940 (worktree guard-940: #940 and #953, code and
+  docs done, review not started), then that into fix/guard-misparse (worktree guard-misparse: step 4, fixes and rows written, checks running).
   Left on purpose: a loop that polls two PRs names the first; `sed -n X f 2>err.log` is told to edit (the parser drops the fd); a malformed payload names no way.
 **#940, measured (a week of calls)**: bare whole-suite runs are few and clear: `pytest -n ...`, `pytest` with no path, `make test`; runs of one file are in the
   hundreds and stay allowed. klepsydra's own targets (`$(HEAVY)` in its Makefile) and `make pre-push` take their slot themselves: leave them.
