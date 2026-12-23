@@ -507,7 +507,7 @@ export KLEPSYDRA_END_WAIT=3
 fake() { # [env...]: a fleet window running the fake; prints its pane id
   local p _
   p=$(t new-window -d -P -F '#{pane_id}' -t =fleet: "env $* $work/bin/fake-claude $work/fake.log")
-  for _ in $(seq 50); do t capture-pane -p -t "$p" | grep -q '^history' && break; sleep 0.1; done
+  for _ in $(seq 50); do grep -q '^history' < <(t capture-pane -p -t "$p") && break; sleep 0.1; done
   echo "$p"
 }
 send() { bash "$launch" "$1" "$socket" "$2" "$(pane_pid "$2")" "$(pstart "$(pane_pid "$2")")"; } # verb pane
@@ -705,7 +705,7 @@ for verb in end interrupt wrapup; do
   check "$verb, missing start: exit 1" "$rc" "1"
 done
 tmux -L "$sock2" -f /dev/null new-session -d -s hand "$work/bin/fake-claude $work/fake.log"
-for _ in $(seq 50); do tmux -L "$sock2" capture-pane -p | grep -q '^history' && break; sleep 0.1; done
+for _ in $(seq 50); do grep -q '^history' < <(tmux -L "$sock2" capture-pane -p) && break; sleep 0.1; done
 socket2=$(tmux -L "$sock2" display -p '#{socket_path}')
 pane2=$(tmux -L "$sock2" display -p '#{pane_id}')
 p2=$(tmux -L "$sock2" display -p '#{pane_pid}')
@@ -995,8 +995,10 @@ cat >"$lbin/.xprop" <<'EOF'
 #!/usr/bin/env bash
 # xprop -id WID WM_STATE: 4242 is in state XPROP_STATE (Normal by default,
 # none for a window manager that sets no WM_STATE); any other window has none.
+# More than a pipe holds follows the state, so a reader that leaves at the
+# state always cuts this off, which must not count as no state (#1019).
 if [[ $2 == 4242 && ${XPROP_STATE:-Normal} != none ]]; then
-  printf 'WM_STATE(WM_STATE):\n\t\twindow state: %s\n\t\ticon window: 0x0\n' "${XPROP_STATE:-Normal}"
+  printf 'WM_STATE(WM_STATE):\n\t\twindow state: %s\n\t\ticon window: 0x0\n%200000s\n' "${XPROP_STATE:-Normal}" "" 2>/dev/null
 else
   printf 'WM_STATE:  not found.\n'
 fi
@@ -1208,7 +1210,7 @@ marked() { # PANE [END]: wait until the hook has marked PANE, with text ending i
 }
 pane_off() { # PANE [KEY]: wait until PANE is off the list, pressing KEY in it each time
   local by=$((SECONDS + 30))
-  while ti list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$1" && ((SECONDS < by)); do
+  while grep -qx -- "$1" < <(ti list-panes -a -F '#{pane_id}' 2>/dev/null) && ((SECONDS < by)); do
     [[ -z ${2:-} ]] || ti send-keys -t "$1" "$2" 2>/dev/null
     nudge
   done

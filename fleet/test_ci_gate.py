@@ -953,6 +953,18 @@ class Gate(unittest.TestCase):
         self.gate("run")
         self.assertEqual((self.tmp / "home/bash_env.out").read_text().strip(), "[]")
 
+    def test_checks_run_with_sigpipe_ignored_as_githubs_runner_starts_them(self):
+        # kill -PIPE ends a shell that has the signal at its default, before its echo.
+        self.write("pipe.sh", 'kill -PIPE $$\necho ignored > "$HOME/pipe.out"\n')
+        self.write("ci-gate.toml", MANIFEST.replace('run = "bash check.sh"', 'run = "bash pipe.sh"'))
+        self.commit()
+        out = self.tmp / "home/pipe.out"
+        for jobs in ("1", "4"):  # output as it comes, and kept for the end: two ways to start a check
+            self.env["FLEET_CI_GATE_JOBS"] = jobs
+            self.gate("run", "--no-cache")
+            self.assertEqual(out.read_text(), "ignored\n")
+            out.unlink()
+
     def test_a_mangled_gate_line_is_reported_not_raised(self):
         hook = self.repo / ".git/hooks/pre-push"
         for line in ("gate=   ", "gate='unclosed"):
@@ -1736,6 +1748,7 @@ MUTANTS = [
     ("hooksPath", "if hp and not hp.rstrip", "if False and hp and not hp.rstrip"),
     ("doctor gone gate", "    if not gate or not Path(gate).is_file():", "    if not gate:"),
     ("doctor whole file", "    if text != hook_text(gate):", "    if False:"),
+    ("SIGPIPE at its default", "trap '' PIPE; exec", "exec"),
     ("env strip", 'if k not in ("BASH_ENV", "ENV", *MAKE_ENV)}', "if k not in MAKE_ENV}"),
     ("changed list", 'changed_file.write_text("".join(f + "\\n" for f in changed)',
      'changed_file.write_text("".join(f + "\\n" for f in changed if (top / f).exists())'),

@@ -695,7 +695,8 @@ managed_window() { # pid
   if command -v xprop >/dev/null 2>&1; then
     while read -r wid; do
       [[ $wid =~ ^[0-9]+$ ]] || continue
-      if xprop -id "$wid" WM_STATE 2>/dev/null | grep -Eq 'window state: (Normal|Iconic)'; then
+      # Not piped: grep -q leaves at the match, and under pipefail an xprop still writing would fail it.
+      if grep -Eq 'window state: (Normal|Iconic)' < <(xprop -id "$wid" WM_STATE 2>/dev/null); then
         printf '%s' "$wid"
         return 0
       fi
