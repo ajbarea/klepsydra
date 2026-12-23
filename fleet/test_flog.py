@@ -321,6 +321,19 @@ class Flog(unittest.TestCase):
             self.said,
         )
 
+    def test_a_line_waits_for_the_lock(self) -> None:
+        held = (
+            'mkdir -p "$FLEET_STATE/log"; exec 7>>"$FLEET_STATE/log/.lock"; flock 7; flog INFO waits & '
+            'sleep 1; ls "$FLEET_STATE/log" >"$FLEET_STATE/seen"; flock -u 7; wait'
+        )
+        lines = self.flog("INFO", "m", set_=held)
+        self.assertEqual(
+            (self.tmp / "seen").read_text(),
+            "",
+            "nothing written while another holds the lock",
+        )
+        self.assertEqual([x["message"] for x in lines], ["waits", "m"])
+
     def test_writers_at_once_lose_no_line_and_a_full_log_is_renamed(self) -> None:
         many = 'for w in 1 2 3; do (for i in 1 2 3 4 5; do flog INFO "$w.$i"; done) & done; wait'
         kept = self.flog("INFO", "last", set_=many, FLEET_LOG_MAX="1500")
@@ -333,7 +346,9 @@ class Flog(unittest.TestCase):
         want = {f"{w}.{i}" for w in (1, 2, 3) for i in (1, 2, 3, 4, 5)} | {"last"}
         self.assertEqual(sorted(x["message"] for x in lines), sorted(want))
         self.assertEqual(lines[-1]["message"], "last")
-        self.assertEqual(self.flog("INFO", "fills it", FLEET_LOG_MAX="1"), [])
+        self.assertEqual(
+            self.flog("INFO", "fills it", set_="IFS=,", FLEET_LOG_MAX="1"), []
+        )
         self.assertTrue((self.tmp / "log/fleet.log").exists(), "an empty log, not none")
 
     def checkout(self) -> Path:
