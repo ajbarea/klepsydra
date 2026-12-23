@@ -107,9 +107,10 @@ while :; do
     exit 0
   fi
   # tmux before 3.6 discards SIGCHLD while its utempter helper runs, as a pane's
-  # terminal closes, so it can miss that the process ended: the pane stays dead
-  # and its pane-died hook never runs (#867). A SIGCHLD makes the server collect
-  # every ended child, as tmux 3.6 sends itself; with none it does nothing.
+  # terminal closes, so it can miss that the process ended: the pane stays dead,
+  # its pane-died hook not run, until another child of the server exits (#867). A
+  # SIGCHLD makes the server collect every ended child, as tmux 3.6 sends itself;
+  # with none it does nothing.
   srv=$(t display-message -p '#{pid}' 2>/dev/null)
   [[ $srv =~ ^[1-9][0-9]*$ ]] && kill -s CHLD "$srv" 2>/dev/null
   panes_info=$(t list-panes -s -t "$FLEET_SESSION" -F "#{pane_id}"$'\t'"$PANE_DEAD_FMT" 2>/dev/null)
