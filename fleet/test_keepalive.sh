@@ -11,11 +11,12 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 KA=${KEEPALIVE_SH:-$here/keepalive.sh}
 
-if [[ ${1:-} == --mutate ]]; then
-  # Each guard in keepalive.sh replaced in turn: the suite must fail on every one.
-  exec python3 -I -u - "$here" "$0" <<'PY'
+# Each guard in keepalive.sh replaced in turn: the suite must fail on every one.
+# "texts" only prints each guard whose text the code no longer holds once.
+mutants() { # run|texts
+  python3 -I -u - "$here" "$0" "$1" <<'PY'
 import os, shutil, subprocess, sys, tempfile
-here, test = sys.argv[1:]
+here, test, todo = sys.argv[1:]
 M = [
     ("nudge: open work is never enough", "if (( n == 0 )); then", "if true; then"),
     ("nudge: an idle worker counts as running", '"$WORKER_AT_WORK_JQ" "$KLEPSYDRA_DIR/fleet/$sid.json"', '"true" "$KLEPSYDRA_DIR/fleet/$sid.json"'),
@@ -23,8 +24,8 @@ M = [
     ("worker: an errored session counts (lib)", "(.state | IN(\"error\", \"new\") | not) and ('\"$TURN_DONE_JQ\"' | not)", "('\"$TURN_DONE_JQ\"' | not)", "lib.sh"),
     ("worker: a stale one counts (lib)", "  and ('\"$FILE_AT_JQ\"' | fresh)'", "'", "lib.sh"),
     ("recover: a live orchestrator with no session file recovered", "if [[ $ORCH == dead ]] && orch_runs; then", "if false; then"),
-    ("runs: any process in the pane counts", '  [[ ${pc_argv[0]-} == claude || ${pc_argv[0]-} == */claude ]] || return 1\n', "", "lib.sh"),
-    ("runs: --resume ignored", '($prev == --session-id || $prev == --resume)', '($prev == --session-id)', "lib.sh"),
+    ("runs: any process in the pane counts", '  [[ ${claude_argv[0]-} == claude || ${claude_argv[0]-} == */claude ]] || return 1\n', "", "lib.sh"),
+    ("runs: --resume ignored", "  argv_session --session-id --resume\n", "  argv_session --session-id\n", "lib.sh"),
     ("runs: a pane from an earlier server counts", "(( at >= se )) || return 1", "true", "lib.sh"),
     ("runs: another agent's session counts", '  ! grep -qxF -- "$RUN_SID" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2")', "  true", "lib.sh"),
     ("runs: a cleared worker's launch id refused", '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  ! grep', '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  return 1\n  ! grep', "lib.sh"),
@@ -68,7 +69,7 @@ M = [
     ("#444: a move during the pass unseen", '!= "$OREC" ]]; then', '== x ]]; then'),
     ("#444: a mark for any session holds (lib)", '[[ -n $sid && $sid == "$osid" && $at', '[[ -n $sid && $at', "lib.sh"),
     ("#444 hold lifetime: a mark merely due, or given up, holds (lib)", '  [[ $hold == hold ]] || return 1\n', "", "lib.sh"),
-    ("#444: a mark of any age holds (lib)", '(( d >= -60 && d < ROTATE_HOLD_S ))', '(( d < 999999999 ))', "lib.sh"),
+    ("#444: a mark of any age holds (lib)", '(( d >= -60 && d + 10#$held < ROTATE_HOLD_S ))', '(( d < 999999999 ))', "lib.sh"),
     ("no orchestrator: a fleet-less machine is acted on", 'if [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi', ":"),
     ("lock: two passes at once", 'if [[ ${KEEPALIVE_LOCKED:-} != "$FLEET_STATE" ]]; then', "if false; then"),
     ("postponed: his turn seen after the nudge ignored", '  (( $(num nudges) > 0 )) && postpone "a turn or a subagent of his"\n', ""),
@@ -158,6 +159,8 @@ M = [m if len(m) == 4 else (*m, "keepalive.sh") for m in M]
 bad = [(name, f, src[f].count(a)) for name, a, _, f in M if src[f].count(a) != 1]
 for name, f, n in bad:
     print(f"  BAD       {name}: its text is in {f} {n} times")
+if todo == "texts":
+    sys.exit()
 if bad:
     sys.exit("mutant texts out of date: fix them before any mutant runs")
 
@@ -197,7 +200,8 @@ with ThreadPoolExecutor(max_workers=int(os.environ.get("KEEPALIVE_MUTATE_JOBS", 
 print(f"mutants: {killed} killed, {survived} survived")
 sys.exit(1 if survived else 0)
 PY
-fi
+}
+if [[ ${1:-} == --mutate ]]; then mutants run; exit; fi
 
 work=$(mktemp -d)
 trap 'rm -rf -- "${work:?}"' EXIT
@@ -1042,6 +1046,10 @@ fresh; exec 7>"$FLEET_STATE/.keepalive.lock"; flock -n 7
 ka $T0 >/dev/null
 check "a pass while another holds the lock does nothing" "$(sent) $(state last_run)" "0 "
 exec 7>&-
+
+# Not inside a mutant, whose text is changed on purpose: every one would read as killed.
+[[ -n ${KEEPALIVE_SH:-} ]] ||
+  check "every mutant's text is in the code, once (--mutate)" "$(mutants texts)" ""
 
 echo
 echo "$pass passed, $fail failed"

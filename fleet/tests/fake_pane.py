@@ -6,7 +6,9 @@ two rules with its dim placeholder, the status lines, the limit banners and
 the Remote Control menu. It takes keys as a terminal would and appends what
 happened to a log, one event per line (SUBMIT <text>, INTERRUPTED, RC ...).
 
-A test steers it through a JSON state file, re-read on every tick:
+A test steers it through a JSON state file, re-read on every tick. Once a new
+state file (a new inode: written beside it, then moved over it) is on tmux's
+screen, its inode number is written to STATE.drawn, so a test can wait for it.
   above      transcript lines above the input box
   below      status lines below it
   busy       a turn is running (the spinner shows)
@@ -87,6 +89,7 @@ Run: python3 -I fake_pane.py STATE LOG [claude args...]
 
 import json
 import os
+import re
 import select
 import signal
 import subprocess
@@ -192,6 +195,8 @@ class Pane:
         self.rc_name = None
         self.first_prompt = None
         self.typed = [(0.0, "")]  # (when, the box's text from then on), for echo_delay
+        self.seen = None  # the state file last read (its inode), and the last one drawn
+        self.drawn = None
 
     def args(self, argv):
         """Claude Code's arguments: the session id, Remote Control's name, the prompt."""
@@ -244,6 +249,7 @@ class Pane:
         try:
             with open(self.state_path, encoding="utf-8") as f:
                 state = json.load(f)
+                self.seen = os.fstat(f.fileno()).st_ino
         except (OSError, ValueError):
             return
         changed = False
@@ -253,14 +259,18 @@ class Pane:
         if state.pop("clear", False):
             self.input = ""
             changed = True
-        if changed:
-            with open(self.state_path, "w", encoding="utf-8") as f:
-                json.dump(state, f)
         self.state = state
+        if changed:
+            self.save()
         if state.get("menu") == "limit":
             self.menu = "limit"
 
     def save(self):
+        try:  # a state the test put there since the last read is not written over
+            if os.stat(self.state_path).st_ino != self.seen:
+                return
+        except OSError:
+            pass
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(self.state, f)
 
@@ -574,6 +584,32 @@ class Pane:
         sys.stdout.write("\x1b[H\x1b[2J" + "\r\n".join(lines))
         sys.stdout.flush()
 
+    def confirm(self, fd):
+        """Say that a new state file is on the screen: tmux answers a cursor report only
+        once it has read all that was drawn before it. Returns any keys read meanwhile."""
+        if self.seen == self.drawn:
+            return b""
+        self.drawn = self.seen
+        sys.stdout.write("\x1b[6n")
+        sys.stdout.flush()
+        keys, end = b"", time.time() + 10
+        while time.time() < end:
+            if not select.select([fd], [], [], 0.5)[0]:
+                continue
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            keys += data
+            answer = re.search(rb"\x1b\[\d+;\d+R", keys)
+            if answer:
+                with open(self.state_path + ".drawn", "w", encoding="utf-8") as f:
+                    f.write(f"{self.drawn}\n")
+                return keys[: answer.start()] + keys[answer.end() :]
+        return keys
+
 
 def main():
     pane = Pane(sys.argv[1], sys.argv[2])
@@ -594,6 +630,12 @@ def main():
             pane.load()
             pane.tick()
             pane.draw()
+            early = pane.confirm(fd)
+            if early:
+                pane.key(early)
+                if pane.input != pane.typed[-1][1]:
+                    pane.typed.append((time.time(), pane.input))
+                pane.draw()
             ready, _, _ = select.select([fd], [], [], 0.05)
             if ready:
                 try:

@@ -159,7 +159,7 @@ mirror() {
   last=$(cat "$gd/fleet-drive-mirror.head" 2>/dev/null)
   [[ "$head $DRIVE" == "$last" ]] && return 0
   command -v "$RCLONE" >/dev/null 2>&1 || { flog WARN "briefing mirror: rclone not installed" remote="$DRIVE"; return 0; }
-  "$RCLONE" listremotes 2>/dev/null | grep -qxF "${DRIVE%%:*}:" || { flog WARN "briefing mirror: no such rclone remote; run rclone config create" remote="$DRIVE"; return 0; }
+  grep -qxF "${DRIVE%%:*}:" < <("$RCLONE" listremotes 2>/dev/null) || { flog WARN "briefing mirror: no such rclone remote; run rclone config create" remote="$DRIVE"; return 0; }
   # A clone behind origin (another host pushed, or an edit on GitHub) would roll the folder
   # back to its older commit: only the commit origin holds goes.
   local up

@@ -7,7 +7,18 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 launch="$here/klepsydra-launch.sh"
 work=$(mktemp -d)
-trap 'rm -rf -- "${work:?}"' EXIT
+# Every process this suite started that still runs, however it was detached: each has this
+# run's own T. A suite cut short, or a launcher broken on purpose, leaves its logins to this.
+started() { env -u T grep -lsxzF -- "T=$work/t" /proc/[0-9]*/environ | cut -d/ -f3; }
+end_started() {
+  local _ p
+  for _ in {1..5}; do
+    mapfile -t p < <(started)
+    (( ${#p[@]} )) || return 0
+    kill -KILL "${p[@]}" 2>/dev/null
+  done
+}
+trap 'end_started; rm -rf -- "${work:?}"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # Nothing of the caller's logins or folders reaches a case.
 for v in $(compgen -e); do
@@ -295,7 +306,7 @@ check "a tool that calls xdg-open reaches the same place" "$(sign_quick "$home_k
 printf 'printf "\\036open https://claude.com/cut"; sleep 1.2; echo /short\n' >"$T/login"
 check "an address that comes in two halves is opened whole, once" "$(sign_quick "$home_key" | grep open)" $'open\thttps://claude.com/cut/short'
 cat >"$T/login" <<'EOF'
-(trap 'echo /not-sent; exit' TERM; printf '\036open https://claude.com/cut'; while :; do sleep 0.05; done) &
+(trap 'echo /not-sent; exit' TERM; printf '\036open https://claude.com/cut'; for _ in {1..1200}; do sleep 0.05; done) &
 sleep 1.3
 EOF
 check "nor is one put together from half a line and what an ended child prints" "$(sign_quick "$home_key")" $'done\tin'
@@ -404,12 +415,12 @@ cat >"$T/login" <<'EOF'
 trap '' TERM
 echo $$ >"$T/pid"
 echo "https://claude.com/x"
-while :; do sleep 0.2; done
+for _ in {1..300}; do sleep 0.2; done # a minute at most, should this suite be killed outright
 EOF
 out=$( (sleep 1) | L signin "$home_key" 2>&1)
 check "a login that ignores being asked to end is ended" "$(tail -1 <<<"$out") $(alive)" $'done\tcancelled 0'
 cat >"$T/login" <<'EOF'
-(trap '' PIPE; while :; do echo "still here"; sleep 0.05; done 2>/dev/null) & # it outlives its pipe: only being ended ends it
+(trap '' PIPE; for _ in {1..1200}; do echo "still here"; sleep 0.05; done 2>/dev/null) & # it outlives its pipe: only being ended ends it
 echo $! >"$T/pid"
 EOF
 start=$SECONDS; out=$(sign_quick "$home_key")
@@ -564,6 +575,9 @@ check "copilot: one that is over at once could not be checked, and nothing is sa
   "$(trap '' PIPE; KLEPSYDRA_COPILOT="$work/bin/copilot-gone" L signins 2>&1 | jq -c '.rows[] | select(.tool == "copilot") | .state')" '"unknown"'
 check "copilot cannot from here" "$(L signout copilot - 2>&1)" "Copilot signs out only inside a session: type /logout there."
 check "without its script the launcher says what to run" "$(cp "$launch" "$work/alone.sh"; bash "$work/alone.sh" signins 2>&1)" "The sign-in script is not installed. Run: fleet install"
+
+check "no login this suite started is still running" \
+  "$(for p in $(started); do tr '\0' ' ' <"/proc/$p/cmdline"; echo; done 2>/dev/null | grep -cE "$work/bin/.* login")" 0
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
