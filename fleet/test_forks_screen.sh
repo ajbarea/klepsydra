@@ -339,12 +339,11 @@ big=""
 for ((i = 0; i < 80; i++)); do
   big+=$(printf '\e[3%sm%s\e[0m%*s%s' $((i % 7)) "line $i ⠋ (12m 3s)" 200 "" "$(printf 'w %.0s' {1..40})")$'\n'
 done
-unset SCR_RAW
-t0=$EPOCHREALTIME
-screen_progress "$big"
-t1=$EPOCHREALTIME
-ms=$(( (${t1/./} - ${t0/./}) / 1000 ))
-check "progress: a full-size screen (${#big} bytes) cleans in under 500 ms (took ${ms} ms)" "$((ms < 500))" 1
+# Processor time, not the clock: at a load of 40 the clock read 2286 ms for 50 ms of work (#1019).
+. "$root/scripts/cpu-ms.sh"
+clean_big() { unset SCR_RAW; screen_progress "$big"; }
+cpu_least 3 clean_big
+check "progress: a full-size screen (${#big} bytes) cleans in under 500 ms of processor time (took ${REPLY} ms)" "$((REPLY < 500))" 1
 
 # Fork budget: every helper on one capture, one process (strace).
 STRACE=${STRACE:-strace}
@@ -378,13 +377,21 @@ case "\$*" in
   *capture-pane*%2*) cat "$work/pane-done" ;;
 esac
 STUB
-  chmod +x "$work/stub/tmux"
-  PATH=$work/stub:$PATH FLEET_STATE=$work/wstate KLEPSYDRA_DIR=$work/wk WATCH_TICK=0.2 IDLE_S=99999 \
+  # Its sleep ends the loop at the fifth, so four whole ticks are counted however slow
+  # the machine is (#1019). It starts no process of its own.
+  cat >"$work/stub/sleep" <<STUB
+#!/bin/sh
+echo >>"$work/sleeps"
+n=0; while read -r _; do n=\$((n + 1)); done <"$work/sleeps"
+[ \$n -lt 5 ] || kill \$PPID
+STUB
+  chmod +x "$work/stub/tmux" "$work/stub/sleep"
+  PATH=$work/stub:$PATH FLEET_STATE=$work/wstate KLEPSYDRA_DIR=$work/wk IDLE_S=99999 \
     "$STRACE" -f -qq -e trace=clone,clone3,fork,vfork,execve -e signal=none -o "$work/wtrace" \
-    timeout 6 bash "$root/fleet/watch-panes.sh" %1 %2 >/dev/null 2>&1 </dev/null
+    timeout 120 bash "$root/fleet/watch-panes.sh" %1 %2 >/dev/null 2>&1 </dev/null
   ticks=$(awk '/ (clone|clone3|fork|vfork)\(/ && !/resumed/ { n++ } / execve\("[^"]*\/sleep"/ { if (seen) print n; seen = 1; n = 0 }' "$work/wtrace")
   most=$(sort -n <<<"$ticks" | tail -1)
-  check "the watch loop ran ticks to count" "$(($(grep -c . <<<"$ticks") >= 2))" 1
+  check "the watch loop ran four ticks to count" "$(grep -c . <<<"$ticks")" 4
   # Counted with the stub's own processes: 23 on every tick here. A change that
   # lowers it lowers WATCH_TICK_BUDGET.
   check "one watch tick, 2 panes: at most ${WATCH_TICK_BUDGET:-23} processes (most was ${most:-none})" \

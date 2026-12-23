@@ -55,6 +55,7 @@ export HANG='hang() { sleep 30; echo "${0##*/}" >>"$REC/outlived"; }'
 outlived() { cat "$REC/outlived" 2>/dev/null || echo none; rm -f -- "$REC/outlived"; }
 # A timeout that notes what it was asked, for a limit no answer shows.
 mkdir -p "$work/noted"
+# shellcheck disable=SC2016 # the stand-in expands it
 printf '#!/usr/bin/env bash\necho "$*" >>"$REC/timeouts"\nexec %q "$@"\n' "$(command -v timeout)" >"$work/noted/timeout"
 chmod +x "$work/noted/timeout"
 cat >"$work/bin/gh" <<'EOF'
@@ -334,8 +335,10 @@ check "a hung ant status is cut off at 2 s, not at the deadline, and says so" "$
 check "and 2 s is what it was given" "$(grep ' auth status$' "$REC/timeouts" | cut -d' ' -f1)" 2
 rm -f "$REC/ant-hang"
 echo stubborn >"$REC/gh-mode"
-# Beside a run with a 10 s deadline, so the load slows both: the 3 s one ends first.
+# Beside a run with a 10 s deadline, so the load slows both: the 3 s one ends first,
+# though it starts 2 s later (were the two deadlines the same, it would end last).
 ( FLEET_ALLOWANCE_TIMEOUT=10 acc >"$work/ten.out"; : >"$work/ten.over" ) & ten=$!
+sleep 2
 out=$(FLEET_ALLOWANCE_TIMEOUT=3 acc)
 order=first; [[ -e $work/ten.over ]] && order="not first"
 wait "$ten"

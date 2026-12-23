@@ -15,8 +15,8 @@ stub="$work/stubbin"
 mkdir -p "$stub"
 # $work/tmux.mode: "fail" exits 1; "hang" sleeps past the hook's timeout, and
 # writes tmux.outlived if it was waited out; "hold" hangs, whatever the hook's
-# timeout, from writing tmux.held until tmux.release is there (or a minute),
-# then writes tmux.over; else it succeeds.
+# timeout, from writing tmux.held until that timeout has come (tmux.termed)
+# and tmux.release is there, or a minute, then writes tmux.over; else it succeeds.
 # shellcheck disable=SC2016 # the stub script expands its own variables
 # capture-pane prints $work/screen, or, while $work/screens lists any, the next
 # of them in turn (the last one stays): each line is a screen file and,
@@ -30,8 +30,8 @@ echo "\$*" >>"$work/tmux.log"
 case \$(cat "$work/tmux.mode" 2>/dev/null) in
   fail) exit 1;;
   hang) sleep 30; echo >"$work/tmux.outlived"; exit;;
-  hold) trap '' TERM; echo >"$work/tmux.held"; i=0
-    while [ ! -e "$work/tmux.release" ] && [ \$i -lt 600 ]; do sleep 0.1; i=\$((i + 1)); done
+  hold) trap 'echo >"$work/tmux.termed"' TERM; echo >"$work/tmux.held"; i=0
+    while { [ ! -e "$work/tmux.release" ] || [ ! -e "$work/tmux.termed" ]; } && [ \$i -lt 600 ]; do sleep 0.1; i=\$((i + 1)); done
     echo >"$work/tmux.over";;
 esac
 case "\$*" in *capture-pane*)
@@ -2056,13 +2056,15 @@ fire session-start.json ".session_id = \"$C6\"" >/dev/null
 [[ -e $work/tmux.over ]] && stuck="first let go before the second ended"
 check "a hung tmux does not hold the lock: another session is written while it hangs" \
   "$stuck: $(jq -r .session_id "$dir/fleet/$C6.json" 2>/dev/null)" "first in tmux: $C6"
-# The first hook's next tmux call hangs too, and only the hook's own timeout ends that one.
+# The first hook's next tmux call hangs too, and only the hook's own timeout ends that
+# one; the first call's timeout came as well, though the stand-in sat it out.
 echo hang >"$work/tmux.mode"; : >"$work/tmux.release"
 wait "$hung"; rc=$?
-check "a hung tmux is cut off, not waited out" "$(wc -l <"$tlog") $([[ -e $work/tmux.outlived ]] && echo "waited out" || echo "cut off")" "2 cut off"
+check "a hung tmux is cut off, not waited out, at each call" \
+  "$(wc -l <"$tlog") $([[ -e $work/tmux.termed ]] && echo "cut off" || echo "never stopped"), $([[ -e $work/tmux.outlived ]] && echo "waited out" || echo "cut off")" "2 cut off, cut off"
 check "a hung tmux: the hook still exits 0" "$rc" "0"
 check "a hung tmux: its own file is written" "$(jq -r .session_id "$dir/fleet/$C5.json")" "$C5"
-rm -f "$work/tmux.mode" "$work/tmux.held" "$work/tmux.release" "$work/tmux.over" "$work/tmux.outlived"
+rm -f "$work/tmux.mode" "$work/tmux.held" "$work/tmux.termed" "$work/tmux.release" "$work/tmux.over" "$work/tmux.outlived"
 
 # The hook's ink is contrast.js's, for every character and for two colours
 # either side of the black/white switch (relative luminance about 0.179).
