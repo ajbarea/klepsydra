@@ -26,7 +26,7 @@ they cannot change the root-owned files, except as root through WSL
 | needs-you | a line added to `needs-you.md` (by any writer, link or option such as `of=`) that offers AJ a choice the fleet can settle; an Edit is judged by the whole lines it leaves; `needs-you add` with `--alert` or a mark the guard cannot read | settle it: search, decide, do the reversible step, record it in queue.md |
 | poll | a loop, in Bash or a Monitor script, that waits on a pull request by running `gh pr view` or `gh pr checks` again and again: one empty or failed read can end it as if the PR had merged (#919) | `gh event listen --resource PR_URL --event com.github.pull_request.state.changed.v1 --timeout 30m`, or `gh pr checks N --watch`, then one read |
 | heavy | a whole test suite outside the [heavy pool](heavy.md): `pytest`, `cargo test` or `playwright test` that names no test, a make target that runs one, or `pytest` with 3 or more workers (#940); and `timeout N fleet heavy COMMAND` shorter than that command's longest run and usual wait (#953). A command it cannot be sure of passes | `fleet heavy COMMAND`, or the one test file you need; `FLEET_HEAVY_TIMEOUT=SECONDS fleet heavy COMMAND`, which counts only the run |
-| malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`); sed's `e` command or `s///e` flag, a sed script from stdin, built from an expansion or one sed would refuse, and a word bash builds before a `--` | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE`; a sed edit goes through the Edit tool, or its built words after `--` |
+| malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`); sed's `e` command or `s///e` flag, a sed script from stdin, built from an expansion or one sed would refuse, and a word bash builds that may be a sed option | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE`; a sed that only prints runs as `sed --sandbox ..`; an edit goes through the Edit tool, or its built words after `--` |
 
 A needs-you line passes when its step (its first verb) is one only AJ can take:
 sign, pay, log in, submit graded work, send to a person. "Reply:", "Send:" or
@@ -62,11 +62,18 @@ and `parallel`, in a shell's `-c` code (`bash -lc`, `sh -c` under `find`), in
 `eval`, in a here-string fed to a shell, and in `flock -c`, `script -c`, `su -c`
 and `env -S`. Other routes (`watch`, `strace`, a program held in a variable)
 are klepsydra#812. A script built from an expansion (`"s/x/$v/"`, `$(...)`)
-is one the guard cannot read, and is refused: write the value into the script. A
+is one the guard cannot read, and is refused, with two exceptions. One is a script
+that holds only addresses, `p`, `d`, `q` and their like around values that are
+numbers (`"$((n-3)),$((n+9))p"`, `n=12; sed -n "${n}p"`). The other is `sed --sandbox`
+as the first word after sed: GNU sed (4.3 on) then refuses `e`, `r` and `w` itself
+before it reads a line, so the script needs no reading. `--sandbox` does not hold back
+`-i`, whose files are judged as before. Otherwise write the value into the script. A
 `$` inside quotes is text (`'$p'`, `':a;N;$!ba'`), as sed reads it. A word bash
-builds at run time (`"$f"`, `*.md`, `$(git ls-files)`) or xargs's input may be a
-sed option, so it goes after a `--`: `sed -i 's/a/b/' -- "$f"`,
-`git ls-files | xargs sed -i 's/a/b/' --`. Where the guard cannot tell which program `xargs`
+builds at run time (`"$f"`, `*.md`, `$(git ls-files)`) is a file name, unless the
+command holds a text sed would take as an option (`X=-i`, `set -- -ni`, `touch ./-i`,
+`echo --in-place`, or the start of one, `X=-`), or changes what a name means (`alias`,
+`PATH=`). Then, and for xargs's input always, it goes after a `--`:
+`sed -i 's/a/b/' -- "$f"`, `git ls-files | xargs sed -i 's/a/b/' --`. Where the guard cannot tell which program `xargs`
 or `find -exec` runs (a `"$X"` among its words), each `sed` word there is judged
 as one it runs. An input `parallel` or a piped `xargs` hands over is data only
 when the program it goes to runs no word it is given (`parallel echo ::: ..`,
