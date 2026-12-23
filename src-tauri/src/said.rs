@@ -55,25 +55,19 @@ pub fn error_line(text: &str) -> String {
     short(&last_line(text))
 }
 
-/// In the advice that ends a failure on the way into Linux, which says nothing of it.
-const SEARCH_ISSUES: &str = "consider searching for existing issues";
-
 /// The line of `text` that says what failed, and the code for it: the last
-/// line, or, when the call never got into Linux, the first that is no warning.
-/// There the code follows it, and the advice in newer versions.
+/// line, or, when a code says the call never got into Linux, the first that is
+/// no warning, since advice may follow.
 fn reason(text: &str) -> (String, Option<String>) {
-    let coded = |l: &str| {
+    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let code = lines().find_map(|l| {
         let (_, code) = l.rsplit_once(": ")?;
         code.starts_with(HOST_CODE).then(|| short(code))
-    };
-    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let last = last_line(text);
-    let code = lines().find_map(coded);
-    if code.is_none() && !last.contains(SEARCH_ISSUES) {
-        return (short(&last), None);
-    }
-    let first = lines().find(|l| !l.starts_with(HOST_WARNING) && coded(l).is_none());
-    (short(first.unwrap_or(&last)), code)
+    });
+    let first = lines()
+        .find(|l| !l.starts_with(HOST_WARNING))
+        .filter(|_| code.is_some());
+    (first.map_or_else(|| error_line(text), short), code)
 }
 
 /// A call that ended with exit code `code` (None: by a signal), `stdout` and

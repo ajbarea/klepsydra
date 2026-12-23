@@ -2504,8 +2504,6 @@ mod tests {
             let f = card_line(Some(1), "", text, || unreachable!()).unwrap_err();
             (f.card, f.error_code)
         };
-        // Advice alone is still all there is.
-        assert_eq!(told(advice), (advice.into(), None));
         // Once inside Linux the last line has the reason.
         assert_eq!(
             told(&format!("{proxy}\nstarting\nno such pane: %7\n")),
