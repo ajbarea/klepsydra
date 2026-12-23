@@ -2366,7 +2366,7 @@ def wsl_sweep(g, home):
 
 
 # What an agent puts for each blank a way out leaves it.
-BLANKS = {"PANE": "%3", "NAME": "w9", "TEXT": "hello", "PID": "4242", "FILE": "/tmp/x/run.sh", "BRIEF-FILE": "/tmp/x/brief.md", "BRANCH": "feat-x",
+BLANKS = {"PANE": "%3", "DIR": "/tmp/x", "NAME": "w9", "TEXT": "hello", "PID": "4242", "FILE": "/tmp/x/run.sh", "BRIEF-FILE": "/tmp/x/brief.md", "BRANCH": "feat-x",
           "PROMPT": "say hi", "MARK": "m", "LINE": "- Sign the form", "OWNER/REPO": "o/r", "N": "5", "MESSAGE-FILE": "/tmp/x/msg"}  # fmt: skip
 BLANK = re.compile(r"(?<![\w-])(?:OWNER/REPO|[A-Z]+-FILE|[A-Z]+)\b")
 
@@ -2408,6 +2408,11 @@ WAY_JOBS = [
     ("tmux list-panes -t %3 -F '#{pane_pid}' | xargs kill", "", ("end-agent", "end-own")),
     ("python3 -c \"import subprocess; subprocess.run(['tmux','kill-pane','-t','%3'])\"", "", ("end-agent", "test-run")),
     ("python3 -c \"import subprocess; subprocess.run(['tmux','send-keys','-t','%3','x'])\"", "", ("test-run", "message")),
+    ("python3 -c \"import subprocess; subprocess.run(['tmux','kill-session','-t','smoke'])\"", "", ("test-run", "end-agent")),
+    ("tmux list-panes -a -F '#{pane_pid} #{pane_id}'; pkill node", "", ("end-own", "end-agent")),
+    # t is read as fleet/lib.sh's tmux: an agent's own t wants another name.
+    ("t kill-server", "", ("test-run", "end-agent")),
+    ("t first", "", ("rename", "test-run")),
     ("grep -rn claude src; pkill node", "", ("end-own", "end-agent")),
     ("tmux select-pane -t %3 \\; kill-pane", "", ("end-agent", "test-run")),
     ("tmux select-layout tiled \\; kill-pane -t %4", "", ("test-run", "end-agent")),
@@ -2432,6 +2437,9 @@ WAY_JOBS = [
     ("cp fleet/*.sh ~/.local/state/fleet-orchestrator/", WT, ("change", "install", "read")),
     ("ln -sf ~/ajsoftworks/klepsydra/fleet/*.sh ~/.local/state/fleet-orchestrator/", "", ("change", "install", "read")),
     ("cp /tmp/x/*.sh ~/.claude/", "", ("narrow", "read")),
+    ("rm -rf ~/.local; cat hooks/klepsydra-fleet.sh", WT, ("narrow", "read")),  # (a file of hooks/ named beside it is no copy)
+    ("bwrap --ro-bind / / --bind /tmp/r /tmp/r bash hooks/test_engine.sh", WT, ("narrow", "read")),
+    ("cp /tmp/x/*.sh ~/.claude/; cat hooks/klepsydra-fleet.sh", WT, ("narrow", "read")),
     ("dd if=x of=~/.local/bin/fleet", "", ("change", "install", "read")),
     ("cp /tmp/*.sh ~/.local/state/fleet-orchestrator/launch.sh", "", ("change", "read")),
     ("touch ~/ajsoftworks/klepsydra", "", ("change", "read")),
@@ -2453,6 +2461,11 @@ WAY_JOBS = [
         "git switch -C main origin/main", "git fetch origin && git branch -f main origin/main", "git update-ref refs/heads/main origin/main")),
     ("git branch -f main origin/main", WT, ("update-main", "change")),
     ("git reset --hard HEAD~1; git log | grep pull", "ajsoftworks/klepsydra", ("change",)),
+    ("git checkout HEAD -- . && git pull", "ajsoftworks/klepsydra", ("update-main", "change")),
+    ("git checkout -f origin/main", "ajsoftworks/klepsydra", ("update-main", "change")),
+    ("git worktree remove --force .claude/worktrees/w", "ajsoftworks/klepsydra", ("remove-worktree", "look-worktree")),
+    ("git -C ~/ajsoftworks/klepsydra worktree remove -f /tmp/x", "", ("remove-worktree", "look-worktree")),
+    ("git worktree remove --force $W", "ajsoftworks/klepsydra", ("remove-worktree", "look-worktree")),
     ("git checkout -B x origin/main", "ajsoftworks/klepsydra", ("change",)),
     ("cd ~/ajsoftworks/klepsydra && git checkout main && git pull && fleet install", WT, ("update-main", "change")),
     ("git fetch origin main:main", WT, ("update-main", "change")),
@@ -4301,8 +4314,12 @@ MUTANTS = [
     ("a fetch into main told only to make a worktree", 'fleet_guard.py', 'if sub == "fetch":\n        return any(', 'if sub == "fetch":\n        return False and any('),
     ("a kill read by what a search beside it names", 'fleet_guard.py', "    return own or fed", "    return own + fed"),
     ("a pattern for the fleet's files alone told to name others", 'fleet_guard.py', "and not all(protected_path(p, ctx) for p in wide)", "and wide"),
-    ("a copy of the fleet's scripts told to name others", 'fleet_guard.py', "    if holder and from_fleet(ctx):", "    if False:"),
-    ("a pane's pid read as a test run's", 'fleet_guard.py', 'if "#{pane_pid}" in cmd:', "if False:"),
+    ("a copy of the fleet's scripts told to name others", 'fleet_guard.py', "[CHANGE, INSTALL, READ] if from_fleet(", "None if from_fleet("),
+    ("a worktree's removal told to make one", 'fleet_guard.py', 'remove_ways(after) if sub == "worktree"', 'remove_ways(after) if sub == "x"'),
+    ("a function named t told only to use a tmux server", 'fleet_guard.py', '*([RENAME_T] if words[j] == "t" and name is None else []),', ""),
+    ("a session killed in code told first to close an agent", 'fleet_guard.py', "[CLOSE, own_tmux()] if any(re.match(", "[CLOSE, own_tmux()] if True or any(re.match("),
+    ("a fleet file beside a copy read as its source", 'fleet_guard.py', "for w in srcs for p in candidates(w, ctx, bases, env)", "for w in ctx.all_words for p in candidates(w, ctx, bases, env)"),
+    ("a pane's pid read as a test run's", 'fleet_guard.py', 'if "#{pane_pid}" in cmd and', "if False and"),
     ("a pane killed in code told to send a message", 'fleet_guard.py', 'any(x.startswith(("kill-", "respawn-")) for x in named)', "False"),
     ("a branch moved onto origin/main told only to make a worktree", 'fleet_guard.py', '"main" in ops[:1] + [os.path.basename(x) for x in ops[:1]]', "False"),
     ("a chain that kills later not seen", 'fleet_guard.py', "killing = killing or any(", "killing = killing or False and any("),

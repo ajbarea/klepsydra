@@ -259,6 +259,7 @@ ELSEWHERE = way(
     "run-elsewhere", "Run it in a worktree, or from any other folder when it needs no file of this one",
     f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main",
 )  # fmt: skip
+RENAME_T = way("rename", "`t` is read as fleet/lib.sh's own tmux command: give a function of yours another name, or write the text to a file with the Write tool.")
 AS_WELL = way("run-elsewhere", "Do that in a worktree or another folder as well, since this one is the main checkout", ELSEWHERE[2])
 CHECK_OUT = way("check-out", "Check a PR out in a worktree", f"git -C {MAIN} worktree add .claude/worktrees/NAME origin/BRANCH", ", or run gh pr checkout inside one")
 READ = way("read", "To read, use the Read tool, cat, grep, head or git diff.")
@@ -582,19 +583,29 @@ def fold_word(segs, seg, idx):
 SHALLOW = ("--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--update-shallow", "--unshallow")
 
 
+def remove_ways(after):
+    """The ways to remove the worktree that git worktree's arguments AFTER name."""
+    d = next((x for x in after[1:] if not x.startswith("-")), "")
+    d = d if re.fullmatch(r"[\w./~-]+", d) else "DIR"
+    return [
+        way("remove-worktree", "Remove it without --force, which git allows once nothing in it is left to lose:", f"git worktree remove {d}"),
+        way("look-worktree", "If git says it holds files, see whose they are before you clear any:", f"git -C {d} status --short"),
+    ]
+
+
 def updates_main(sub, after, ctx):
     """Whether git SUB with arguments AFTER is a step of bringing main up to date."""
     ops = [x for x in after if not x.startswith("-")]
     if sub == "fetch":
         return any(re.search(r":(refs/heads/)?main$", x) for x in ops)
-    if sub in ("checkout", "switch") and ops == ["main"] and "--" not in after:
+    if sub in ("checkout", "switch") and ops in (["main"], ["origin/main"]) and "--" not in after:
         return True
     if sub in ("checkout", "switch", "branch", "update-ref") and ops[1:] in (["origin/main"], ["FETCH_HEAD"]):  # (checkout -B main origin/main)
         return "main" in ops[:1] + [os.path.basename(x) for x in ops[:1]]
     if sub in ("merge", "rebase", "reset") and any(re.fullmatch(r"origin/main|FETCH_HEAD|(main)?@\{u(pstream)?\}", x) for x in ops):
         return True
     pulls = any(w == "pull" and "git" in ctx.all_words[max(0, k - 2) : k] for k, w in enumerate(ctx.all_words))  # (git -C DIR pull)
-    return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") or (sub == "checkout" and ops == ["."])) and pulls
+    return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") or (sub == "checkout" and ops in (["."], ["HEAD", "."]))) and pulls
 
 
 def main_git_ok(sub, after):
@@ -1425,7 +1436,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         ):
             kills = any(x.startswith(("kill-", "respawn-")) for x in named)
             what = "closes or replaces a pane" if kills else "types into a pane"
-            ctx.deny("send", f"this code runs a tmux command that {what} on the fleet's tmux server.", *([CLOSE, own_tmux()] if kills else [own_tmux(), message()]))
+            ctx.deny("send", f"this code runs a tmux command that {what} on the fleet's tmux server.", *([own_tmux(), message()] if not kills else [CLOSE, own_tmux()] if any(re.match(r"%\d", x) for x in lits) else [own_tmux(), CLOSE]))
     for args in spawn_args(text):
         # A string outside a list is a whole command (os.system, shell=True); and
         # every string of the call in order is one argv: run(["git", "pull"]),
@@ -2098,6 +2109,7 @@ def check_tmux(seg, pi, ctx):
                     f"this runs `tmux {name or piece}` on the fleet's tmux server (a bare tmux in an agent's pane "
                     "reaches it), where a session only reads (capture-pane, list-panes, display-message, show-options) "
                     "or opens a window of its own.",
+                    *([RENAME_T] if words[j] == "t" and name is None else []),
                     *tmux_ways(name, piece, args[k:], False),
                 )
                 return
@@ -3382,8 +3394,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
-                *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
-                CHANGE,
+                *(remove_ways(after) if sub == "worktree" else [UPDATE_MAIN, CHANGE] if updates_main(sub, after, ctx) else [CHANGE]),
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
         in_main_checkout(b, ctx) for b in bases
@@ -3530,7 +3541,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         if contents:
             for d in candidates(dest, ctx, bases, env):
                 if holds_protected(d, ctx) or in_main_checkout(d, ctx):
-                    return deny_protected(ctx, d, holder=True)
+                    return deny_protected(ctx, d, holder=True, ways=[CHANGE, INSTALL, READ] if from_fleet(srcs, ctx, bases, env) else None)
         for d in candidates(dest, ctx, bases, env):
             if os.path.isdir(d) or dest.endswith("/"):
                 for src in srcs:
@@ -3704,13 +3715,12 @@ def deny_hit(ctx, hit, bases, env):  # returns True: a refusal was made
     return deny_protected(ctx, hit, ways=ways)
 
 
-def from_fleet(ctx):
-    """Whether the command names files of a fleet/ or hooks/ folder of klepsydra's (cp
-    hooks/*.sh ~/.claude/): a copy of them is an install."""
+def from_fleet(srcs, ctx, bases, env):
+    """Whether a copy's sources SRCS name files of klepsydra's fleet/ or hooks/, in any
+    checkout of it (cp hooks/*.sh ~/.claude/): such a copy is an install."""
     return any(
-        x == "klepsydra" or x.startswith("klepsydra/")
-        for w in ctx.all_words for b in [ctx.cwd, *ctx.seen] for p in [os.path.dirname(os.path.join(b, expand_home(w, ctx)))]
-        if os.path.basename(p) in ("fleet", "hooks") for x in [os.path.relpath(p, os.path.dirname(ctx.checkout))]
+        os.path.basename(os.path.dirname(p)) in ("fleet", "hooks") and (p.startswith(ctx.checkout + "/") or in_repo(os.path.dirname(p), ctx))
+        for w in srcs for p in candidates(w, ctx, bases, env)
     )
 
 
@@ -3725,9 +3735,7 @@ def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refus
             "hooksPath there redirects or runs it).",
             way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
-    if holder and from_fleet(ctx):
-        ways = [CHANGE, INSTALL, READ]
-    elif ways:  # (the caller knows how the command names it)
+    if ways:  # (the caller knows how the command names it)
         pass
     elif holder:
         ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
@@ -4302,7 +4310,7 @@ def check_kills(cmd, ctx):
     # A pattern may match both (pkill claude: the tmux server's command line names claude), or
     # neither by name (pkill node): the ways follow the one the command names.
     low = re.sub(r"\[(.)\]", r"\1", " ".join(killed_by(parts)).lower()) if ok else cmd.lower()  # (grep '[c]laude' keeps itself out)
-    if "#{pane_pid}" in cmd:
+    if "#{pane_pid}" in cmd and not any(p in ("pkill", "killall") for p, _, _ in parts):
         low = "claude"  # (a pane's process is its agent)
     found = []
     if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
