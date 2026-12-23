@@ -8,8 +8,10 @@
 - **Decided**: `sed -i` is not refused as a whole (493 uses in a week); it is judged by the files it edits.
 - **Reviewed**: r1 (6 Blocking, 4 Should-fix). All came from looking for an option's text anywhere in the command, so that rule (`option_text`) is gone; the origin
   of each value decides instead. All fixed, each with rows and mutants.
+  r2 (4 Blocking, 4 Should-fix): the option rule held; the gaps were in what an edit in place may name. A name set to more than one text (`ctx.texts`) now has each
+  text checked, and a value bash would split or match as a pattern is refused (`settled`). `names_file` reads each name once.
 - **Checked**: the week's calls: 1,096 refused before this step, 118 of them still for sed (107 built scripts, told of `--sandbox`; 8 file names read by `cat` or a script).
-- **Next**: a fresh review (r2) until clean; `chk859d.sh` in the pool (replay, sed, paths, differential); the PR from `guard-dx/pr859.md` (its claims need the new design).
+- **Next**: a fresh review (r3) until clean; `chk859d.sh` in the pool (replay, sed, paths, differential); the PR from `guard-dx/pr859.md`.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does

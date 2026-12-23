@@ -2707,6 +2707,26 @@ REFUSED += [(c, WT, "malformed") for c in [
     "s='p -i'; sed --sandbox $s fleet/cap.sh", "s='p -i'; sed --sandbox -e $s fleet/cap.sh",
 ]]  # fmt: skip
 REFUSED += [(c, WT, "malformed") for c in OPTIONS_MADE]
+# (review r2 of the sed step: an edit in place by a name set at more than one place, or whose value bash splits or matches; unclosed quotes)
+REFUSED += [(c, "", "malformed") for c in [
+    f'D={M}; [ -d /tmp/wt ] && D=/tmp/wt; sed -i s/a/b/ "$D/README.md"', f"D=/tmp/t; fix() {{ sed -i 's/a/b/' \"$D/README.md\"; }}; fix; D={M}; fix",
+    f'f=/tmp/x; while read -r l; do sed -i "3d" "$f"; [ "$l" = x ] && f={M}/README.md; done < q',
+    f'FILES="{M}/README.md\n{M}/ROADMAP.md"; sed -i \'s/a/b/\' $FILES', 'F="/tmp/a\n/tmp/b"; sed -i s/a/b/ "$F"', f'G="*.md"; cd {M} && sed -i s/a/b/ $G', f'G="{M}/docs/*.md"; sed -i s/a/b/ $G',
+    f'W={M}; [ -d /tmp/wt ] && W=/tmp/wt; f="$W/README.md"; sed -i s/a/b/ "$f"',
+    'f=/tmp/x sed -i s/a/b/ "$f"', 'for f in *.md; do sed -i s/a/b/ "$f"; done',
+    'f=/tmp/x; f+=.md; sed -i s/a/b/ "$f"',
+    "bash -lc 'sed s/a/b/ \"$1\" x.md' _ -i", "bash -ec 'sed s/a/b/ \"$1\" x.md' _ -i", "cat opts | xargs bash -ec 'sed s/a/b/ \"$1\" x.md' _", "read 'X[0]'; sed s/a/b/ \"$X\" x.md",
+    "sed -n \"$(grep -n x f | cut -d: -f1),+12p' f", 'sed" $_  -n 5,18p IMPL.md',
+    "; ".join(f'A{k}="$A{k + 1} $A{k + 2}"' for k in range(40)) + '; A40=-i; sed s/a/b/ $A0 x.md',
+]]
+REFUSED += [(c, "", "protected") for c in [
+    f'W=/tmp/t; f="$W/README.md"; [ -d /tmp/wt ] || W={M}; f="$W/README.md"; sed -i s/a/b/ "$f"', f'for f in /tmp/a {M}/README.md; do sed -i s/a/b/ "$f"; done; read f; sed -i s/a/b/ "$f"',
+]]
+ALLOWED += [(c, "ajsoftworks/other") for c in [
+    'F=a.md; sed -i s/a/b/ "$F"; F=b.md; sed -i s/a/b/ "$F"', 'D=/tmp/t; f="$D/a.md"; sed -i s/a/b/ "$f"', 'for f in a.md b.md; do sed -i s/a/b/ "$f"; done; for f in c.md; do sed -i s/a/b/ $f; done',
+    "sed 's/-e//' $HOME/notes.txt", "sed -n '/-final/p' $HOME/notes.txt", "trap 'X=1' EXIT; sed -n 1p $HOME/notes.txt", "bash -c 'F=a.md; sed -n 1p \"$F\"'", "ssh host 'F=a.md; sed -n 1p \"$F\"'",
+    "bash -lc 'sed s/a/b/ \"$1\"' _ a.md", "find . -name '*.md' -exec bash -c 'sed -n 1p \"$1\"' _ {} \\;", 'export F=/tmp/a.md; sed -i s/a/b/ "$F"',
+]]
 REFUSED += [(c, KM, "malformed") for c in ['sed "s/^/$r: /" README.md', 'sed "s#^#$r#" fleet/cap.sh', "sed -n p $(cat list)"]]  # (it prints: no write to the main checkout)
 REFUSED += [(c, "ajsoftworks/fleet-briefing", "needs-you") for c in [
     "sed --sandbox -i '$a - Merge #12 or close it?' needs-you.md", "sed --sandbox -i -f /tmp/x.sed needs-you.md", 'sed --sandbox -i "$s" needs-you.md', "echo x | sed --sandbox 's/x/- Merge #12 or close it?/' >> needs-you.md",
@@ -5032,7 +5052,7 @@ MUTANTS = [
     ("an interpreter's strings read as a suite", 'fleet_guard.py', "                ctx.held = True  #", "                ctx.held = held  #"),
     ("the pool left on after its command", 'fleet_guard.py', "                ctx.script, ctx.posix = script, posix\n                ctx.held = held\n", "                ctx.script, ctx.posix = script, posix\n"),
     ("many workers on one file allowed", 'fleet_guard.py', 'v in ("auto", "logical") or (v.isdecimal()', 'False and (v.isdecimal()'),
-    ("a $ in quotes beside a variable expanded", 'fleet_guard.py', ' or (i in s.var_words and w.count("$") != s.dollars[i])', ''),
+    ("a $ in quotes beside a variable expanded", 'fleet_guard.py', ' or (i in s.var_words and w.count("$") != s.dollars.get(i))', ''),
     ("a variable in double quotes not counted", 'shellpath.py', 'st["var"], st["dollars"] = True, st.get("dollars", 0) + 1', 'st["var"] = True'),
     ("a variable in braces not counted", 'shellpath.py', '        st["has"] = st["var"] = True\n        st["dollars"] = st.get("dollars", 0) + 1\n', '        st["has"] = st["var"] = True\n'),
     ("a Makefile that names itself read to the end", 'fleet_guard.py', '        self.spend(1 + len(text) // 256)\n', ''),
@@ -5375,6 +5395,21 @@ MUTANTS = [
     ("exec given to the pool", 'fleet_guard.py', 'in ("exec", "command", "builtin"):  # (a builtin', 'in ():  # (a builtin'),
     ("a text that starts with NAME= read as an assignment", 'fleet_guard.py', 'if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet"))', 'if (ASSIGN.match(w))'),
     ("a file named like an option not looked for", 'fleet_guard.py', ' or OPTION_FILE.search(cmd) is not None', ''),
+    ("a file named like an option read as a changed IFS", 'fleet_guard.py', 'ctx.option_file = ctx.option_file or OPTION_FILE.search(cmd) is not None', 'ctx.any_set = ctx.any_set or OPTION_FILE.search(cmd) is not None'),
+    ("a trap that sets a name read as a changed IFS", 'fleet_guard.py', 'ctx.option_file = ctx.option_file or (p == "trap"', 'ctx.any_set = ctx.any_set or (p == "trap"'),
+    ("a name set at two places edited by its last value", 'fleet_guard.py', 'return len(texts) == 1 and None not in texts and', 'return'),
+    ("a name in a name's text set at two places unseen", 'fleet_guard.py', ' and all(one_text(ctx, m[1] or m[2] or "", (*seen, name)) for m in SED_VAR.finditer(next(iter(texts))))', ''),
+    ("an edit in place by a name set to two texts never read", 'fleet_guard.py', 'elif None in texts or not 0 < len(texts) <= 8', 'elif True or not 0 < len(texts) <= 8'),
+    ("a text of a name in the main checkout edited in place", 'fleet_guard.py', '_, v=v: v, w), ctx, here, env) for v in vals):', '_, v=v: v, w), ctx, here, env) for v in ()):'),
+    ("a text added to a name read as all of it", 'fleet_guard.py', 'or "+=" in m[0] or', 'or'),
+    ("a name set for one program read as the shell's", 'fleet_guard.py', ' or (ei < len(w) and p not in SETTERS))', ')'),
+    ("a loop's glob edited in place", 'fleet_guard.py', 'None if i in s.glob_words else w[i])', 'w[i])'),
+    ("find's -exec read as a shell's -c", 'fleet_guard.py', '"-[A-Za-z]*c[A-Za-z]*" if base(w[j]).endswith("sh") else "-c"', '"-[A-Za-z]*c[A-Za-z]*"'),
+    ("a value bash splits edited in place", 'fleet_guard.py', 'r"\\s|[*?\\[]" if i in s.split_words else r"\\n"', 'r"\\n"'),
+    ("a value of two lines edited in place", 'fleet_guard.py', 'if i in s.split_words else r"\\n"', 'if i in s.split_words else r"\\0"'),
+    ("a shell's code read as a name's value", 'fleet_guard.py', 'if i > ei and (p in SHELLS or p == "ssh"):', 'if False:'),
+    ("the positionals of bash -lc unread", 'fleet_guard.py', '"-[A-Za-z]*c[A-Za-z]*" if base(w[j]).endswith("sh") else "-c"', '"-c"'),
+    ("read 'X[0]' sets no X", 'shellpath.py', '(\\[.*\\])?", w) for w in got)', '", w) for w in got)'),
     ("set -e read as an option for sed", 'fleet_guard.py', 'elif p == "set":', 'elif False:'),
     ("the start of an option unseen", 'fleet_guard.py', '|-(?:-|[nErsuzbl\\d]*)(?=', '|-(?:-)(?='),
     ("a lone -- some text joins unseen", 'fleet_guard.py', '|-(?:-|[nErsuzbl\\d]*)(?=', '|-(?:[nErsuzbl\\d]*)(?='),
@@ -5398,8 +5433,8 @@ MUTANTS = [
     ("a folder's file named -i unseen", 'fleet_guard.py', 'not any(x.startswith("-") for x in os.listdir(b))', 'True'),
     ('a sum joined to a name read as part of it', 'fleet_guard.py', '    if i in s.arith_words and re.search(r"\\$\\{?\\w*0", w):', '    if False:'),
     ('a home set to an option unseen', 'fleet_guard.py', '        refs |= {"HOME", "OLDPWD", "PWD"}', '        pass'),
-    ('a word whose option is set elsewhere read as a name', 'fleet_guard.py', 'return all(n in seen or all(names_file(ctx, o, (*seen, n)) for o in ctx.sets.get(n, ())) for n in origin.refs)', 'return True'),
-    ('a name set unseen read as never set', 'fleet_guard.py', 'if not origin.ok or (ctx.any_set and origin.refs):', 'if not origin.ok:'),
+    ('a word whose option is set elsewhere read as a name', 'fleet_guard.py', 'return all(names_file(ctx, o, seen) for n in new for o in ctx.sets.get(n, ()))', 'return True'),
+    ('a name set unseen read as never set', 'fleet_guard.py', 'if not origin.ok or ((ctx.any_set or ctx.option_file) and origin.refs):', 'if not origin.ok:'),
     ('a value set in a quoted text unseen', 'fleet_guard.py', '            ctx.sets.setdefault(m[1], [UNREAD])', '            pass'),
     ('an array read as its name', 'fleet_guard.py', 'UNREAD if array or set(flags)', 'UNREAD if set(flags)'),
     ('declare -l read as a plain value', 'fleet_guard.py', 'UNREAD if array or set(flags) & set("luc") else', 'UNREAD if array else'),
@@ -5407,8 +5442,8 @@ MUTANTS = [
     ('what read fills unseen', 'fleet_guard.py', '(["REPLY"] if p == "read" else []):\n                put(name, UNREAD)', '(["REPLY"] if p == "read" else []):\n                pass'),
     ("read's REPLY unseen", 'fleet_guard.py', 'or (["REPLY"] if p == "read" else [])', 'or []'),
     ("read -ra's name unseen", 'fleet_guard.py', '                put(m[1], UNREAD)\n        if p', '                pass\n        if p'),
-    ("a loop's option unseen", 'fleet_guard.py', '                put(name, word_origin(ctx, s, i, None, here))\n            if vals', '                pass\n            if vals'),
-    ('a loop over the positionals unseen', 'fleet_guard.py', 'put(name, Origin(True, False, False, frozenset("@")))', 'pass'),
+    ("a loop's option unseen", 'fleet_guard.py', '                put(name, word_origin(ctx, s, i, None, here), None if i in s.glob_words else w[i])\n            if vals', '                pass\n            if vals'),
+    ('a loop over the positionals unseen', 'fleet_guard.py', 'put(name, Origin(True, False, frozenset("@")))', 'pass'),
     ("a function's option unseen", 'fleet_guard.py', '            args = range(ei + 1, len(w))\n        elif', '            pass\n        elif'),
     ('set - read as an option of set', 'fleet_guard.py', ' or w[k : k + 1] == ["-"] or not', ' or not'),
     ('the words of bash -c unseen', 'fleet_guard.py', '                args = args[1:]\n', '                args = []\n'),
@@ -5417,7 +5452,7 @@ MUTANTS = [
     ('a nameref unseen', 'fleet_guard.py', '(p in ("declare", "typeset", "local") and "n" in flags) or ', ''),
     ('a name bash builds and sets unseen', 'fleet_guard.py', ' or (setter and SETTER_BUILT.search(" ".join(w)))', ''),
     ('an edit in place by a name its files are not known for', 'fleet_guard.py', 'k in (settled if any(got and got[4] for got in reads) else named)', 'k in named'),
-    ('a loop over more files than are read edited in place', 'fleet_guard.py', 'or not len(sets) <= len(vals) <= 8', 'or False'),
+    ('a loop over more files than are read edited in place', 'fleet_guard.py', 'not 0 < len(texts) <= 8 or', 'False or'),
     ('text of a variable read as a number', 'fleet_guard.py', 'all(o.number for o in ctx.sets[name])', 'True'),
     ("a sourced file's number believed", 'fleet_guard.py', '(ctx.any_set or ctx.sourced or', '(ctx.any_set or'),
     ('a name bash changes read as a number', 'fleet_guard.py', ' or CHANGING.fullmatch(name))', ')'),

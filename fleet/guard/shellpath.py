@@ -720,8 +720,10 @@ def read_names(words, pi):
     """The variables read, mapfile, readarray, getopts or printf -v at PI of WORDS fills, or unset empties."""
     p = base(words[pi]) if pi < len(words) else ""
     if p == "printf":
-        return [m[1] for m in [re.fullmatch(r"-v(\w+)", words[pi + 1])] if m] or words[pi + 2 : pi + 3] * (words[pi + 1] == "-v") if len(words) > pi + 1 else []
-    return [w for w in words[pi + 1 :] if re.fullmatch(r"[A-Za-z_]\w*", w)] if p in ("read", "mapfile", "readarray", "getopts", "unset") else []
+        got = [words[pi + 1][2:]] if words[pi + 1 : pi + 2] != ["-v"] and "".join(words[pi + 1 : pi + 2]).startswith("-v") else words[pi + 2 : pi + 3] * (words[pi + 1 : pi + 2] == ["-v"])
+    else:
+        got = words[pi + 1 :] if p in ("read", "mapfile", "readarray", "getopts", "unset") else []
+    return [m[1] for m in (re.fullmatch(r"([A-Za-z_]\w*)(\[.*\])?", w) for w in got) if m]  # (X[0] sets X)
 
 
 def loop_vars(words):

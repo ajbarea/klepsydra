@@ -397,7 +397,9 @@ class Ctx:
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.sets = {}  # NAME ("@": the positionals) -> an Origin per place the command sets it (collect_sets)
-        self.any_set = False  # something may set a name unseen (eval, declare -n, read "$n", a file named -i)
+        self.texts = {}  # NAME -> the texts, as written, the command sets it to (None: one not read)
+        self.any_set = False  # something may set a name unseen (eval, declare -n, read "$n")
+        self.option_file = False  # a file named -i, or a trap that sets a name
         self.sourced = False  # a sourced file or a trap may set one: no name surely holds a number
         self.make_left = 40000  # steps left for reading Makefiles, about half a second
         self.at = None  # the folders the part being checked stands in
@@ -944,7 +946,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         for m in OPTION_SET.finditer(cmd):  # (one in a quoted text too, which is read later)
             ctx.sets.setdefault(m[1], [UNREAD])
     collect_sets(ctx, segs, where, real and not lx.ok, real)
-    ctx.any_set = ctx.any_set or OPTION_FILE.search(cmd) is not None
+    ctx.option_file = ctx.option_file or OPTION_FILE.search(cmd) is not None
     for rule, why in walked.notes:
         ctx.deny(rule, why, NAME_FOLDER)
     # A function body or a trap runs when it is called or fires, after any move
@@ -2806,9 +2808,9 @@ SED_OPTION = re.compile(r"(?:^|\s)(?:" + OPTION + r"|--[ief]|-(?:-|[nErsuzbl\d]*
 OPTION_SET = re.compile(r"(?<![\w$])([A-Za-z_]\w*)\+?=[\\\"']*(?:" + OPTION + ")")  # (X=-i, X=\"-i\")
 CHANGING = re.compile(r"BASH\w*|PWD|OLDPWD|REPLY|OPTARG|_")  # names bash itself sets to some text
 # What a word's value may be: ok (no text of it starts an option), number (digits alone),
-# literal (as written), refs (the names its value holds, judged by their own Origins).
-Origin = collections.namedtuple("Origin", "ok number literal refs")
-UNREAD = Origin(False, False, False, frozenset())
+# refs (the names its value holds, judged by their own Origins).
+Origin = collections.namedtuple("Origin", "ok number refs")
+UNREAD = Origin(False, False, frozenset())
 # Programs that print names, dates or counts, whatever their arguments: no line starts with a -.
 NAMERS = {"ls", "mktemp", "pwd", "dirname", "basename", "realpath", "readlink", "which", "uname", "hostname", "whoami", "nproc", "wc", "seq", "true", "cd", "test", "["}
 FILTERS = {"sort", "uniq", "head", "tail"}  # a line of theirs is a line of their input
@@ -2907,9 +2909,8 @@ def word_origin(ctx, s, i, w=None, here=()):
                 ok = ok and bool(here) and all(b != UNKNOWN_DIR and not any(x.startswith("-") for x in os.listdir(b)) for b in here)
             except OSError:
                 ok = False
-    plain = SED_VAR.search(w) is None
     number = (w.isdecimal() and w.isascii()) or re.fullmatch(r"\{[0-9]+\.\.[0-9]+\}", w) is not None or (w == SUBST and prints_digits(ctx, subs))
-    return Origin(ok, number, plain and i not in s.glob_words, frozenset(refs))
+    return Origin(ok, number, frozenset(refs))
 
 
 def collect_sets(ctx, segs, where, unread, real):
@@ -2922,10 +2923,11 @@ def collect_sets(ctx, segs, where, unread, real):
             subs.setdefault(sg.parent[1], []).append(sg)
     ctx.any_set = ctx.any_set or unread
 
-    def put(name, origin):
+    def put(name, origin, text=None):
         got = ctx.sets.setdefault(name, [])
         if origin not in got:
             got.append(origin)
+        ctx.texts.setdefault(name, set()).add(text)
 
     functions = ctx.functions | defined_functions(segs)
     for n, s in enumerate(segs):
@@ -2938,13 +2940,16 @@ def collect_sets(ctx, segs, where, unread, real):
             ctx.any_set = True
         if real and p in ("source", ".", "trap"):
             ctx.sourced = True
-            ctx.any_set = ctx.any_set or (p == "trap" and any("=" in x for x in w))
+            ctx.option_file = ctx.option_file or (p == "trap" and any("=" in x for x in w))
         for i, x in enumerate(w):
+            if i > ei and (p in SHELLS or p == "ssh"):
+                break  # (its code is read as a command of its own)
             m = re.match(r"([A-Za-z_]\w*)(\[[^\]]*\])?\+?=", x)
             if m and not (m[1] == "IFS" and i < ei and p == "read"):  # (IFS= read: for that read alone)
                 array = m[2] or (m.end() == len(x) and i == len(w) - 1 and n + 1 < len(segs) and segs[n + 1].sep == "(")
                 sums = p == "let" and i > ei  # (let n=a-1: a number)
-                put(m[1], Origin(True, True, False, frozenset()) if sums else UNREAD if array or set(flags) & set("luc") else word_origin(ctx, s, i, x[m.end() :], here))
+                plain = not (sums or array or set(flags) & set("luc") or "+=" in m[0] or (ei < len(w) and p not in SETTERS))  # (X=a sed "$X": bash reads $X first)
+                put(m[1], Origin(True, True, frozenset()) if sums else UNREAD if array or set(flags) & set("luc") else word_origin(ctx, s, i, x[m.end() :], here), x[m.end() :] if plain else None)
             for name in re.findall(r"\$\{(\w+)(?:\[[^\]]*\])?:?=", x):
                 put(name, UNREAD)
         if set(flags) & set("luc"):
@@ -2952,9 +2957,9 @@ def collect_sets(ctx, segs, where, unread, real):
                 put(x, UNREAD)
         for name, vals in loop_vars(w):
             for i in range(len(w) - len(vals), len(w)) if vals else ():
-                put(name, word_origin(ctx, s, i, None, here))
+                put(name, word_origin(ctx, s, i, None, here), None if i in s.glob_words else w[i])
             if vals is None:
-                put(name, Origin(True, False, False, frozenset("@")))
+                put(name, Origin(True, False, frozenset("@")))
         for x in w[ei + 1 :] if p == "read" else ():
             if m := re.fullmatch(r"-[a-z]*a(\w+)", x):  # (read -raNAME)
                 put(m[1], UNREAD)
@@ -2968,8 +2973,9 @@ def collect_sets(ctx, segs, where, unread, real):
             k = w.index("--") + 1 if "--" in w else ei + 1
             args = range(k + (w[k : k + 1] == ["-"]), len(w)) if "--" in w or w[k : k + 1] == ["-"] or not "".join(w[k : k + 1]).startswith(("-", "+")) else []
         for j in range(ei, len(w)):
-            if base(w[j]) in SHELLS and "-c" in w[j:]:
-                args = range(w.index("-c", j) + 1, len(w))
+            c = next((k for k in range(j + 1, len(w)) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*" if base(w[j]).endswith("sh") else "-c", w[k])), None) if base(w[j]) in SHELLS else None
+            if c is not None:
+                args = range(c + 1, len(w))
                 if {"xargs", "parallel"} & {base(x) for x in w[:j]}:
                     put("@", UNREAD)
                 args = args[1:]
@@ -2978,21 +2984,43 @@ def collect_sets(ctx, segs, where, unread, real):
             put("@", word_origin(ctx, s, i, None, here))
 
 
-def names_file(ctx, origin, seen=()):
+def names_file(ctx, origin, seen=None):
     """Whether a word of ORIGIN holds no option: neither its text nor a value of a name in it, at
-    any place the command sets one. (A name it never sets comes from outside: a file's, or empty.)"""
-    if not origin.ok or (ctx.any_set and origin.refs):
+    any place the command sets one. (A name it never sets comes from outside: a file's, or empty.)
+    SEEN: the names already read, for the whole answer (one that may be an option ends it)."""
+    if not origin.ok or ((ctx.any_set or ctx.option_file) and origin.refs):
         return False
-    return all(n in seen or all(names_file(ctx, o, (*seen, n)) for o in ctx.sets.get(n, ())) for n in origin.refs)
+    seen = set() if seen is None else seen
+    new = origin.refs - seen
+    seen |= new
+    return all(names_file(ctx, o, seen) for n in new for o in ctx.sets.get(n, ()))
 
 
-def settled(ctx, w, env):
-    """Whether the path check sees every value of word W: the walk knows its names here, or each
-    is set to a few texts written out (ctx.maybe, whose first 8 it reads)."""
-    for m in SED_VAR.finditer(expand_home(w, ctx, env)):
+def one_text(ctx, name, seen=()):
+    """Whether the command sets NAME to one text wherever it does, and so each name in that text."""
+    texts = ctx.texts.get(name, set())
+    if name in seen or not texts:
+        return name not in seen
+    return len(texts) == 1 and None not in texts and all(one_text(ctx, m[1] or m[2] or "", (*seen, name)) for m in SED_VAR.finditer(next(iter(texts))))
+
+
+def settled(ctx, s, i, env, here):
+    """Whether the path check sees every file word I of segment S may name: each name in it holds
+    one text the walk knows, or a few written out, none of them (or of the pieces and matches
+    bash makes of an unquoted one) a file the check would miss."""
+    w = s.words[i]
+    for m in SED_VAR.finditer(w):
         name = m[1] or m[2] or ""
-        sets, vals = ctx.sets.get(name, []), ctx.maybe.get(name, [])
-        if not sets or not all(o.literal for o in sets) or not len(sets) <= len(vals) <= 8:
+        texts, now = ctx.texts.get(name, set()), expand_home(f"${name}", ctx, env)
+        if "$" not in now and one_text(ctx, name):
+            vals = {now}
+        elif None in texts or not 0 < len(texts) <= 8 or any("$" in x for x in texts):
+            return False
+        else:
+            vals = {expand_home(x, ctx, env) for x in texts}
+            if any(protected_word(re.sub(r"\$\{?" + name + r"(?!\w)\}?", lambda _, v=v: v, w), ctx, here, env) for v in vals):
+                return False
+        if any(re.search(r"\s|[*?\[]" if i in s.split_words else r"\n", v) for v in vals):
             return False
     return True
 
@@ -3012,7 +3040,7 @@ def sed_read(ctx, s, k, env, here, end=None):
     key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here), assigned)
     built = (s.var_words | s.glob_words | s.tilde_words) & set(range(k + 1, len(s.words[:end])))
     named = frozenset(i for i in built if names_file(ctx, word_origin(ctx, s, i, None, here)))
-    held = frozenset(i for i in named if settled(ctx, s.words[i], env))
+    held = frozenset(i for i in named if settled(ctx, s, i, env, here))
     numbers = frozenset(n for n in ctx.sets if is_number(ctx, n))
     summed = frozenset(i for i in built if prints_digits(ctx, getattr(s, "subs", {}).get(i, [])))
     key = (*key, named, held, numbers, summed)
@@ -5458,7 +5486,7 @@ def outer_timeout(words, pi):
 def typed(s, i):
     """Word I of S as the agent may type it again, or None: a $(...) in it is not known here."""
     w = s.words[i]
-    if SUBST in w or i in s.subst_words or i in s.arith_words or (i in s.var_words and w.count("$") != s.dollars[i]):
+    if SUBST in w or i in s.subst_words or i in s.arith_words or (i in s.var_words and w.count("$") != s.dollars.get(i)):
         return None  # (a $ in single quotes beside one that is expanded: "$HOME"'$x')
     if "/dev/fd/" in w or (i in s.var_words and re.search(r"\$\{[^}]*[\\\"'`{]|\$\$", w)):
         return None  # (a <(...) as bash names it, a ${..} whose own quotes the words no longer show)
