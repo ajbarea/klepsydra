@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/guard-heavy-940 (#940, #953): a whole test suite runs in the heavy pool
+- **Slice**: `check_heavy` in `fleet/guard/fleet_guard.py` refuses a whole suite, or a run with 3 or more workers, outside `fleet heavy`, and names the pool
+  command to run; it reads a make target's recipe (`Makefile`, on a budget of steps). `short_timeout` refuses `timeout N fleet heavy CMD` when N is below the
+  longest logged run plus the usual wait. `fleet/heavy.sh` prints the usual and longest time.
+- **Checked** on 0ac53bfb: 2,480 cases, the differential tests, the pool's own suite, a week of real calls (70 newly refused, all whole suites or 3+ workers).
+- **Reviewed**: 3 rounds, each a fresh Opus; r3 is clean. Its four nits (quoting in the suggested command) are fixed on fix/guard-misparse.
+- **Next**: merge once CI is green, then `git pull --ff-only origin main` in the main checkout, `fleet install`, the guard-dx line in queue.md.
+- **Known limit**: a suite run through a script of one's own (`sb.sh python -m pytest -n 8`) is not seen: scripts are not read.
+
 ## Branch feat/guard-ways-989 (#989): every way out a refusal names is real, allowed and for the same job
 - **Slice**: a refusal's ways out are data (`way()`, `tmux_ways`, `pr_ways`, `remove_ways`; `ctx.deny(kind, reason, *ways, path=None)`). `ways_out` in
   `fleet/guard/test_guard.py` runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and
