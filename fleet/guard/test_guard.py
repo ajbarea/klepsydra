@@ -2894,10 +2894,8 @@ def run_cases(folder, home, wrapper=False, fails=None):
     if not wrapper:
         if g.decide(json.dumps({"tool_name": "Read", "tool_input": {"file_path": "/x"}}), str(home)) is not None:
             fails.append("a Read call is refused")
-        lines = [ln for ln in REAL_NEEDS_YOU.read_text().splitlines()] if REAL_NEEDS_YOU.exists() else []
-        flagged = [ln for ln in lines if g.choice_ask(ln)]
-        if flagged:
-            fails.append(f"lines of AJ's current needs-you.md read as choices: {flagged[:3]}")
+        fails += [f"a step only AJ can take read as a choice ({g.choice_ask(ln)!r}): {ln}" for ln in AJ_STEPS if g.choice_ask(ln)]
+        fails += [f"a choice the fleet can settle not seen: {ln}" for ln in FLEET_CHOICES if not g.choice_ask(ln)]
         fails += ways_out(g, home)
         fails += makefile_time(g, home)
         fails += needs_you_sweeps(g)
@@ -3267,7 +3265,30 @@ ALLOWED += [
 FAST = [("ls -la", ""), ("uv run ruff check src", WT), ("echo hi >> notes.md", WT), ("npm test", "ajsoftworks/other"),
         ("cat fleet/cap.sh", WT)]  # fmt: skip
 
-REAL_NEEDS_YOU = Path.home() / "ajsoftworks" / "fleet-briefing" / "needs-you.md"
+# needs-you.md in the shapes it is written in. The live list is `fleet doctor`'s to check:
+# a suite that read it would pass or fail with whatever another session wrote there last.
+AJ_STEPS = [
+    "<!-- budget: 900 words, 2 pages -->",
+    "# Needs you",
+    "Soonest first. Checked by the fleet Mon 03-02, 9:00 AM. 🤝 = together in the shared browser.",
+    "## Coming up",
+    "",
+    "- 📋 **Before May 4: read the club's yearly form, then submit it.** Final and ready to file; the text is [here](https://example.org/a?b=1).",
+    "- 📋 **Plan the lake trip** (Jun 8-12; plan to drive the whole way yourself). ✅ Cabin held until Apr 9.",
+    "- 📋 **Tue 03-10, 11:30 AM, room 7: your piano recital** (4 min + 1 min of questions; you're third).",
+    '- 📋 **Read the garden notes, "What to plant in May"** (2 pages), then try the first exercise.',
+    "- 📋 **Sam**: reply to the thread about Friday's room.",
+    "- 🤝 **Sign in to the library site** in the shared browser; its session ended on 03-01.",
+    "- 📋 **Run one line in PowerShell** to reinstall the guard: `wsl -u root bash install.sh`. Nothing else waits on it.",
+    "- 📋 Book the train: Tuesday or Wednesday?",
+    "- 📋 **Pay the club fee** by Apr 5 (the card on file).",
+]
+FLEET_CHOICES = [
+    "- 📋 **Before anyone else gets the repo: OK a tidy-up of its tags?** Only you can open it today. **My pick: yes.**",
+    "- 📋 **Old labels**: keep or delete them?",
+    "- 📋 Should we use the blue icon or the green one?",
+    "- 📋 **Branch feat/x**: merge it now, yes?",
+]
 
 
 def wrapper_only(folder, home):
