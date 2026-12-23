@@ -382,7 +382,7 @@ done
 # run from WSL now and then fails once at start, so a miss is tried again.
 # A stalled probe (timeout or interop failure) is a warning, never a failure.
 phone_body=""
-# When the app's log ends on its quit line (src-tauri/src/main.rs) and no
+# When the app's log ends on its quit line (src-tauri/src/logging.rs) and no
 # klepsydra.exe runs, the wall is down because AJ quit it, not broken: prints
 # that time, local. A tasklist that cannot answer leaves it a failure.
 TASKLIST=${FLEET_TASKLIST:-tasklist.exe}

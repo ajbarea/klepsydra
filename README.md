@@ -983,7 +983,8 @@ A click waits up to 45 seconds for WSL. Past that the note says "WSL did not
 answer within 45 seconds. The session may still be starting; check the
 terminal before clicking again." A Jump waits 15 seconds, past the 10 seconds a
 failing WSL interop call takes to report, then says "WSL did not answer within
-15 seconds. The window may still come forward; if it does not, try again." A
+15 seconds. The window may still come forward; if it does not, try again." On
+Linux both say "The launcher" in place of "WSL". A
 slow Jump holds only its own card: other cards' Jumps and **+ New session**
 still run. A Jump that has to open the terminal tab waits up to 10 seconds for
 another click opening one, then says so. Each `wsl.exe` call adds a line to

@@ -19,6 +19,10 @@ use crate::said::Failure;
 /// The only program klepsydra starts on Windows.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const WSL_EXE: &str = r"C:\Windows\System32\wsl.exe";
+/// Before each warning it prints on its own, whatever comes of the call.
+pub const HOST_WARNING: &str = "wsl: ";
+/// What the code of each failure of its own starts with.
+pub const HOST_CODE: &str = "Wsl/";
 /// The shell used on Linux to run scripts.
 #[cfg_attr(windows, allow(dead_code))]
 pub const LINUX_EXE: &str = "/bin/bash";
@@ -2469,26 +2473,44 @@ mod tests {
         assert_eq!(v["target"], "klepsydra::launch");
     }
 
+    /// The text is WSL's own: `MessageErrorCode` in microsoft/WSL's strings, whose
+    /// older versions gave no advice, and which it translates.
     #[test]
-    fn a_wsl_failure_is_told_by_its_first_line_and_not_by_its_advice() {
-        let advice = "If this error was unexpected, please consider searching for existing issues at https://github.com/microsoft/WSL/issues";
-        let wsl = format!(
-            "\r\nThe operation timed out because a response was not received from the virtual machine or container.\r\nError code: Wsl/Service/CreateInstance/HCS_E_CONNECTION_TIMEOUT\r\n{advice}\r\n"
-        );
-        for (out, err) in [("", wsl.as_str()), (&wsl, "")] {
-            assert_eq!(
-                card_line(Some(-1), out, err, || unreachable!()),
-                Err(Failure {
-                    card: "The operation timed out because a response was not received from the virtual machine or container.".into(),
-                    exit_code: Some(-1),
-                    error_code: Some("Wsl/Service/CreateInstance/HCS_E_CONNECTION_TIMEOUT".into()),
-                    late: false,
-                })
-            );
+    fn a_wsl_failure_is_told_by_what_it_says_first_and_by_its_code() {
+        let advice = "If this error was unexpected, please consider searching for existing issues or filing a new issue at https://github.com/microsoft/WSL/issues";
+        let said = "There is no distribution with the supplied name.";
+        let code = "Wsl/Service/WSL_E_DISTRO_NOT_FOUND";
+        let proxy = "wsl: A localhost proxy configuration was detected but not mirrored into WSL.";
+        for text in [
+            format!("{said}\r\nError code: {code}\r\n{advice}\r\n"),
+            format!("\r\n{said}\r\nError code: {code}\r\n"),
+            format!("{said}\r\nFehlercode: {code}\r\n"),
+            format!("{proxy}\r\n{said}\r\nError code: {code}\r\n{advice}"),
+        ] {
+            for (out, err) in [("", text.as_str()), (&text, "")] {
+                assert_eq!(
+                    card_line(Some(-1), out, err, || unreachable!()),
+                    Err(Failure {
+                        card: said.into(),
+                        exit_code: Some(-1),
+                        error_code: Some(code.into()),
+                        late: false,
+                    }),
+                    "{text}"
+                );
+            }
         }
-        // Advice with nothing before it is still all there is.
-        let alone = card_line(Some(1), "", advice, || unreachable!());
-        assert_eq!(alone.unwrap_err().card, advice);
+        let told = |text: &str| {
+            let f = card_line(Some(1), "", text, || unreachable!()).unwrap_err();
+            (f.card, f.error_code)
+        };
+        // Advice alone is still all there is.
+        assert_eq!(told(advice), (advice.into(), None));
+        // Once inside Linux the last line has the reason.
+        assert_eq!(
+            told(&format!("{proxy}\nstarting\nno such pane: %7\n")),
+            ("no such pane: %7".into(), None)
+        );
     }
 
     #[test]

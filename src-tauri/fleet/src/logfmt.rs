@@ -557,8 +557,18 @@ impl Field<'_> {
             Field::Json(_) => None,
         };
         match (plain, short) {
-            (Some(s), _) if name == STACK => return stack(out, s, short.unwrap_or(MAX_STACK)),
-            (Some(s), Some(limit)) => return text(out, s, limit),
+            (Some(s), _) if name == STACK && !mask::json_like(s) => {
+                return stack(out, s, short.unwrap_or(MAX_STACK));
+            }
+            (_, Some(limit)) => {
+                // Cut only once masked: what is cut can no longer be told for a secret.
+                let mut whole = String::new();
+                self.put(&mut whole, name, None);
+                return match serde_json::from_str::<String>(&whole) {
+                    Ok(s) => text(out, &s, limit),
+                    Err(_) => out.push_str(&whole),
+                };
+            }
             _ => {}
         }
         let secret = secret_name(name);
@@ -1188,6 +1198,28 @@ mod tests {
     }
 
     #[test]
+    fn a_line_cut_to_fit_still_hides_its_secrets() {
+        let wide = "\u{2028}".repeat(5000);
+        let body = format!(r#"{{"password":"hunter2","n":1}}{wide}"#);
+        let deep = "\u{2028}".repeat(20_000);
+        for name in ["exception.message", "exception.type"] {
+            let kv = [
+                (name, Kv::from(body.as_str())),
+                (STACK, Kv::from(deep.as_str())),
+            ];
+            let line = raw(&kv, &wide);
+            let v: Value = serde_json::from_str(&line).unwrap();
+            let said = v["log_error"].as_str().unwrap();
+            assert!(said.ends_with("cut to 1000 characters"), "{said}");
+            let shown = v[name].as_str().unwrap();
+            assert!(shown.contains(r#""password":[masked]"#), "{name}: {shown}");
+            assert!(!line.contains("hunter2"), "{name}");
+        }
+        let line = raw(&[(STACK, Kv::from(body.as_str()))], "m");
+        assert!(!line.contains("hunter2"), "a stack that is a JSON body");
+    }
+
+    #[test]
     fn each_start_has_a_run_id_of_its_own_that_no_reader_takes_for_a_number() {
         let ids: Vec<String> = (0..50).map(|_| new_run_id()).collect();
         for id in &ids {
@@ -1218,7 +1250,24 @@ mod tests {
         assert_eq!(ms(std::time::Duration::ZERO), 0.0);
     }
 
-    /// The key-values and the message of every `log` macro call in `text`.
+    /// Where the bracket opened before `rest` closes, passing over string literals.
+    fn closed(rest: &str) -> usize {
+        let (mut depth, mut quoted, mut escaped) = (0, false, false);
+        for (at, c) in rest.char_indices() {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' if quoted => escaped = true,
+                '"' => quoted = !quoted,
+                '(' if !quoted => depth += 1,
+                ')' if !quoted && depth == 0 => return at,
+                ')' if !quoted => depth -= 1,
+                _ => {}
+            }
+        }
+        rest.len()
+    }
+
+    /// The arguments of every `log` macro call in `text`.
     fn log_calls(text: &str) -> Vec<&str> {
         let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
         let mut found = Vec::new();
@@ -1227,9 +1276,7 @@ mod tests {
                 break;
             };
             if ["error", "warn", "info", "debug", "trace", "log"].contains(&name) {
-                // Its message, a literal, ends the key-values.
-                let end = rest.find("; ").or(rest.find(";\n")).unwrap_or(rest.len());
-                found.push(rest[..end].split(");").next().unwrap());
+                found.push(&rest[..closed(rest)]);
             }
         }
         found
@@ -1244,6 +1291,20 @@ mod tests {
                 && p.bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         };
+        let named = |call: &str| {
+            call.split_once("event = ").is_some_and(|(_, event)| {
+                // early.rs says what start.rs noted, names and all.
+                event.starts_with("*event")
+                    || event.strip_prefix("\"klepsydra.").is_some_and(|name| {
+                        let name = name.split('"').next().unwrap();
+                        name.contains('.') && name.split('.').all(part)
+                    })
+            })
+        };
+        let planted = r#"log::info!("a) {}", f(1)); log::warn!(event = "klepsydra.a.b"; "c");
+            log::warn!(event = "Bad.Name"; "d");"#;
+        let told: Vec<bool> = log_calls(planted).into_iter().map(named).collect();
+        assert_eq!(told, [false, true, false]);
         let (mut calls, mut unnamed) = (0, Vec::new());
         for dir in [here, app] {
             for file in std::fs::read_dir(dir).unwrap() {
@@ -1254,15 +1315,7 @@ mod tests {
                 let text = std::fs::read_to_string(&path).unwrap();
                 for call in log_calls(&text) {
                     calls += 1;
-                    let named = call.split_once("event = ").is_some_and(|(_, event)| {
-                        // early.rs says what start.rs noted, names and all.
-                        event.starts_with("*event")
-                            || event.strip_prefix("\"klepsydra.").is_some_and(|name| {
-                                let name = name.split('"').next().unwrap();
-                                name.contains('.') && name.split('.').all(part)
-                            })
-                    });
-                    if !named {
+                    if !named(call) {
                         unnamed.push(format!("{}: {call}", path.display()));
                     }
                 }

@@ -121,10 +121,11 @@ pub fn start(app: &tauri::AppHandle) {
         log::set_max_level(level);
     }
     let path = dir.map(|d| d.join(format!("{FILE_NAME}.log")));
+    let written = path.as_deref().filter(|_| file_error.is_none());
     say_started(
         &version,
         level,
-        path.as_deref(),
+        written,
         crate::klepsydra_dir(app).as_deref(),
         last,
     );
@@ -135,7 +136,8 @@ pub fn start(app: &tauri::AppHandle) {
         );
     }
     if let Some(e) = file_error {
-        log::warn!(event = "klepsydra.log.no_file"; "no log file, so lines go to stderr only: {e}");
+        let path = path.unwrap_or_default();
+        log::warn!(event = "klepsydra.log.no_file"; "no log file at {}, so lines go to stderr only: {e}", path.display());
     }
     if let Some(e) = bad_level {
         log::warn!(event = "klepsydra.log.bad_level"; "{e}");
@@ -179,7 +181,7 @@ fn say_started(
                 Ended::Closed => ("closed", "the last run closed normally"),
                 Ended::NotClosed => (
                     "not_closed",
-                    "the last run did not close: it crashed, was killed or went down with the PC",
+                    "the last run did not close: it crashed, was killed, went down with the PC or is still running",
                 ),
             }
         }

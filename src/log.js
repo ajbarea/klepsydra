@@ -73,7 +73,8 @@ export function createLog(where, env = {}) {
     if (typeof invoke !== "function") return;
     // The plugin's command takes text values only, so the fields go as one JSON text, which the
     // log's writer (logfmt.rs) unpacks with their types. `event` among them names the line's event.
-    const plain = (v) => (v === null || ["number", "boolean", "string"].includes(typeof v) ? v : describe(v));
+    // JSON would make null of NaN and Infinity.
+    const plain = (v) => (v === null || typeof v === "boolean" || Number.isFinite(v) ? v : typeof v === "number" ? String(v) : describe(v));
     const typed = (f) => JSON.stringify(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, plain(v)])));
     const keyValues = fields ? { fields: typed(fields) } : undefined;
     const args = { level: LEVELS[level], message: message.slice(0, MAX_CHARS), location: where, keyValues };
@@ -90,13 +91,8 @@ export function createLog(where, env = {}) {
     // throwing getter, a prototype-less object) drops the line, not the caller.
     try {
       const shown = `klepsydra: ${err === undefined ? text : `${text}: ${describe(err)}`}`;
-      if (level === "debug") {
-        out().debug(shown);
-      } else if (level === "warn") {
-        out().warn(shown, ...(err === undefined ? [] : [err]));
-      } else {
-        out().error(shown, ...(err === undefined ? [] : [err]));
-      }
+      const more = [err, fields].filter((v) => v !== undefined);
+      out()[level](shown, ...more);
       send(level, err === undefined ? text : `${text}: ${detail(err)}`, fields);
     } catch {
       // as above

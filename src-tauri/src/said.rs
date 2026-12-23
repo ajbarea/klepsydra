@@ -2,6 +2,8 @@
 //! the same whichever way the call went, a process of its own or the launcher
 //! helper.
 
+use crate::launch::{HOST_CODE, HOST_WARNING};
+
 /// Why a call failed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Failure {
@@ -55,20 +57,23 @@ pub fn error_line(text: &str) -> String {
 
 /// In the advice that ends a failure on the way into Linux, which says nothing of it.
 const SEARCH_ISSUES: &str = "consider searching for existing issues";
-/// Before the code such a failure is named with.
-const ERROR_CODE: &str = "Error code:";
 
-/// The line of `text` that says what failed, and the code for it: the last line,
-/// or the first when that last is only advice.
+/// The line of `text` that says what failed, and the code for it: the last
+/// line, or, when the call never got into Linux, the first that is no warning.
+/// There the code follows it, and the advice in newer versions.
 fn reason(text: &str) -> (String, Option<String>) {
+    let coded = |l: &str| {
+        let (_, code) = l.rsplit_once(": ")?;
+        code.starts_with(HOST_CODE).then(|| short(code))
+    };
+    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
     let last = last_line(text);
-    if !last.contains(SEARCH_ISSUES) {
+    let code = lines().find_map(coded);
+    if code.is_none() && !last.contains(SEARCH_ISSUES) {
         return (short(&last), None);
     }
-    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let first = lines().next().unwrap_or(&last);
-    let code = lines().find_map(|l| l.strip_prefix(ERROR_CODE));
-    (short(first), code.map(|c| short(c.trim())))
+    let first = lines().find(|l| !l.starts_with(HOST_WARNING) && coded(l).is_none());
+    (short(first.unwrap_or(&last)), code)
 }
 
 /// A call that ended with exit code `code` (None: by a signal), `stdout` and
