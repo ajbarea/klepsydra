@@ -1275,9 +1275,12 @@ mod tests {
         rest.len()
     }
 
-    /// The arguments of every `log` macro call in `text`.
+    /// The arguments of every `log` macro call in `text`, up to its tests. A checkout on
+    /// Windows may end its lines in CRLF.
     fn log_calls(text: &str) -> Vec<&str> {
-        let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let tests = ["#[cfg(test)]\nmod tests", "#[cfg(test)]\r\nmod tests"];
+        let end = tests.iter().filter_map(|t| text.find(t)).min();
+        let code = &text[..end.unwrap_or(text.len())];
         let mut found = Vec::new();
         for (at, _) in code.match_indices("log::") {
             let Some((name, rest)) = code[at + 5..].split_once("!(") else {
@@ -1313,6 +1316,19 @@ mod tests {
             log::warn!(event = "Bad.Name"; "d");"#;
         let told: Vec<bool> = log_calls(planted).into_iter().map(named).collect();
         assert_eq!(told, [false, true, false]);
+        for eol in ["\n", "\r\n"] {
+            let file = [
+                "log::info!(1);",
+                "#[cfg(test)]",
+                "mod tests {",
+                "log::info!(2);",
+            ];
+            assert_eq!(
+                log_calls(&file.join(eol)),
+                ["1"],
+                "a file's tests are left out"
+            );
+        }
         let (mut calls, mut unnamed) = (0, Vec::new());
         for dir in [here, app] {
             for file in std::fs::read_dir(dir).unwrap() {
