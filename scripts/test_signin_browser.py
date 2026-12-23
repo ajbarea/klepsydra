@@ -3,8 +3,8 @@ wall suite's stubbed runtime: no tool runs and nobody is signed in or out.
 
 Each state as the app sends it (signin.rs `view`): what the row says, the
 buttons it offers and what each asks the app for. "Could not check" is never
-said as signed out, an expired login never as a limit, a name is shown only on
-a click, nothing of it reaches the console, and the phone wall has none of it.
+said as signed out, an expired login never as a limit, a name is shown only while
+its button is held, nothing of it reaches the console, and the phone wall has none of it.
 
     uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py [CASE...]
 
@@ -221,6 +221,33 @@ def named(page, account):
     page.wait_for_function(f"!['', 'Asking\u2026'].includes(document.querySelector('#row-account-{account} .si-who').textContent)")
 
 
+def a_finger_that_lifts_hides_the_name(wall):
+    """Also where the row was redrawn or moved under it, and where it drifted."""
+    now = int(time.time())
+    for what in ("still", "drifts", "its login ends", "its row moves"):
+        page = opened(wall, width=960, touch=True)
+        button = page.locator(f"#row-account-{HOME} .si-act", has_text="Show email").first
+        button.scroll_into_view_if_needed()
+        at = button.bounding_box()
+        x, y = at["x"] + at["width"] / 2, at["y"] + at["height"] / 2
+        cdp = page.context.new_cdp_session(page)
+        touch = lambda kind, *points: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": px, "y": py} for px, py in points]})  # noqa: B023, E731
+        touch("touchStart", (x, y))
+        named(page, HOME)
+        if what == "drifts":
+            for step in (15, 30, 45):
+                touch("touchMove", (x, y - step))
+            wall.check(row(page, HOME)["who"] == MAIL, "a finger that drifts keeps the name", row(page, HOME))
+        elif what == "its login ends":
+            tell(page, book(rows(home={"ends": now - 5})))
+        elif what == "its row moves":
+            page.evaluate(f"() => {{ const r = document.getElementById('row-account-{HOME}'); r.parentElement.append(r); }}")
+        touch("touchEnd")
+        page.wait_for_timeout(100)
+        wall.check(MAIL not in page.evaluate("document.documentElement.outerHTML"), f"touch, {what}: lifted, the name is gone", None)
+        page.close()
+
+
 def a_held_button_stays_put(wall):
     """Showing a name moves nothing under the pointer, in a wide window and the narrowest."""
     where = "([id, words]) => { const r = [...document.querySelectorAll(`#row-account-${id} .si-act`)].find((b) => b.textContent === words).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }"
@@ -276,6 +303,14 @@ def names_only_while_held(wall):
         page.evaluate(event)
         wall.check(gone(), f"{what} hides it", None)
         page.mouse.up()
+    held(page, HOME, "Show email")
+    page.mouse.down(button="right")
+    page.mouse.up()
+    wall.check(gone(), "let go with the other mouse button still down, it is hidden", None)
+    page.mouse.up(button="right")
+    page.keyboard.press("Escape")
+    if not page.locator("#settings").is_visible():
+        page.click("#settings-open")
     button.click(button="right")
     page.keyboard.press("Escape")
     if not page.locator("#settings").is_visible():
@@ -310,6 +345,11 @@ def names_only_while_held(wall):
     wall.check(row(page, HOME)["who"] == "Asking\u2026", "while the tool is asked, the row says so", row(page, HOME))
     page.mouse.up()
     wall.check(row(page, HOME)["who"] is None and "Keep holding" in row(page, HOME)["note"], "let go too soon, it says how to see it", row(page, HOME))
+    asked = len(calls(page, "signin_name"))
+    for _ in range(3):
+        held(page, HOME, "Show email", wait=False)
+        page.mouse.up()
+    wall.check(len(calls(page, "signin_name")) == asked, "pressed again while the tool is still asked, it is not asked twice", calls(page, "signin_name"))
     page.evaluate("window.__late()")
     page.wait_for_timeout(100)
     wall.check(gone(), "and the late answer is thrown away", None)
@@ -516,6 +556,7 @@ CASES = (
     a_github_sign_in,
     a_claude_sign_in,
     names_only_while_held,
+    a_finger_that_lifts_hides_the_name,
     a_held_button_stays_put,
     signing_out_asks_first,
     needs_you_and_search,

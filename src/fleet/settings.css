@@ -119,7 +119,7 @@
 .settings-view .si-act { min-height: 30px; padding: 5px 12px; font: 600 12.5px/1.3 var(--font); }
 .settings-view .si-act.main { border-color: var(--text-dim); background: var(--button-hover); }
 .settings-view .si-act[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
-.si-act[title] { user-select: none; } /* held, its words are not selected */
+.si-act[title] { user-select: none; touch-action: none; } /* held, its words are not selected and a finger that drifts scrolls nothing */
 .si-note { color: var(--text-dim); overflow-wrap: anywhere; }
 .signout-dialog #signout-text { display: grid; gap: var(--space-4); font-size: 13.5px; color: var(--text-dim); }
 .signout-list[hidden] { display: none; }
