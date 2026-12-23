@@ -122,6 +122,7 @@
 /* Whose account it is: its engine's mark, or its organisation's letters. */
 .set-page .mark { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; }
 .set-page .mark svg { width: 18px; height: 18px; fill: currentColor; }
+.set-page .mark:empty { display: none; } /* the Sign-ins row is no one tool's */
 .set-page .mono { padding: 0.2em 0.3em; border: 1.5px solid currentColor; border-radius: 4px; font: 750 12px/1 var(--font); letter-spacing: 0.02em; }
 .st-chip .mark { min-width: 14px; height: 14px; }
 .st-chip .mark svg { width: 14px; height: 14px; }

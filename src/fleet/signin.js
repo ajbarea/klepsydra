@@ -19,6 +19,8 @@ const TOOLS = {
   agy: { name: "Google", to: "Antigravity", harness: "agy", who: null },
   gh: { name: "GitHub", to: "GitHub", harness: null, who: "account name" },
   copilot: { name: "GitHub Copilot", to: "GitHub Copilot", harness: "copilot", who: "account name" },
+  // The one row left when the check itself failed: which logins there are is not known.
+  all: { name: "Sign-ins", to: "The launcher", harness: null, who: null },
 };
 const PLANS = { pro: "Pro", max: "Max", team: "Team", enterprise: "Enterprise", free: "Free" };
 
@@ -35,6 +37,9 @@ const ENDED = {
 const DAY = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" });
 const dayOf = (at) => DAY.format(new Date(at * 1000));
 
+/** `row`'s state at `nowMs`: a login the last check found, whose end has come since, is over. */
+const stateNow = (row, nowMs) => (row.state === "in" && row.ends && row.ends <= nowMs / 1000 ? "expired" : row.state);
+
 /** "in 3 days", "tomorrow", "today": whole days on the clock from `nowMs` to `at` (s). */
 function inDays(at, nowMs) {
   const day = (ms) => new Date(ms).setHours(0, 0, 0, 0);
@@ -49,7 +54,8 @@ function inDays(at, nowMs) {
  * sign-in on its way, `ended` how its last one went, `failed` why the last
  * check did.
  */
-export function signinOf({ row, going = null, ended = null, failed = null }, nowMs) {
+export function signinOf({ row: said, going = null, ended = null, failed = null }, nowMs) {
+  const row = { ...said, state: stateNow(said, nowMs) };
   const tool = TOOLS[row.tool];
   const again = { id: "signin", label: "Sign in again" };
   const first = { id: "signin", label: `Sign in to ${tool.to}`, main: true };
@@ -98,7 +104,7 @@ export function signinOf({ row, going = null, ended = null, failed = null }, now
 export const loginsDue = (list, nowMs) =>
   list
     .filter((a) => a.signin && !a.signin.going)
-    .map((a) => ({ a, row: a.signin.row }))
+    .map((a) => ({ a, row: { ...a.signin.row, state: stateNow(a.signin.row, nowMs) } }))
     .filter(({ row }) => row.state === "expired" || (row.state === "in" && row.ends && row.ends - nowMs / 1000 < SOON_DAYS * DAY_S))
     .map(({ a, row }) => ({
       key: `login:${row.key}`,
@@ -112,10 +118,11 @@ export const loginsDue = (list, nowMs) =>
  * The accounts Settings lists: `chips` (the meter's, wall.js accountList), each
  * with the sign-in row that is its own, then a row for every sign-in the meter
  * has no reading of. `book` is signin.rs's state, null before the app sent it.
+ * A check that failed with no row to say it on gets one of its own.
  */
 export function withSignins(chips, book) {
   if (!book) return chips;
-  const left = [...(book.rows ?? [])];
+  const left = book.rows?.length || !book.failed ? [...(book.rows ?? [])] : [{ key: "all", tool: "all", state: "unknown" }];
   const part = (row) => ({ row, going: book.going?.[row.key] ?? null, ended: book.ended?.[row.key] ?? null, failed: book.failed ?? null });
   const take = (test) => {
     const i = left.findIndex(test);
@@ -127,17 +134,26 @@ export function withSignins(chips, book) {
   });
   const rest = left
     .filter((r) => TOOLS[r.tool])
-    .map((r, i) => ({
+    .map((r, i) => ({ r, i, harness: r.tool === "all" ? null : (TOOLS[r.tool].harness ?? "github") }))
+    .map(({ r, i, harness }) => ({
       id: `signin-${r.key}`,
       at: chips.length + i,
+      about: r.tool === "all" ? "Whether Claude Code, Antigravity, GitHub and Copilot are signed in." : null,
       name: r.tool === "claude" && r.folder ? `Claude · ${r.folder}` : TOOLS[r.tool].name,
-      harness: TOOLS[r.tool].harness ?? "github",
-      mark: { icon: TOOLS[r.tool].harness ?? "github" },
+      harness,
+      mark: { icon: harness },
       meter: false,
       signin: part(r),
     }));
   return [...own, ...rest];
 }
+
+/**
+ * The account a sign-out of row `row` is about, "-" where none is known. It is
+ * read before the question, and only that one is signed out: another may have
+ * come in its place by the yes. `name()` asks GitHub's tool who is signed in.
+ */
+export const signedInAs = async (row, name) => (row.tool === "gh" ? name() : (row.account ?? "-"));
 
 /**
  * The names of the running sessions (`cards`) that work through account `a`'s

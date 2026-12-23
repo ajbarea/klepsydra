@@ -7,7 +7,7 @@ import { createLog } from "../log.js";
 import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
-import { createSignin } from "./signin.js";
+import { createSignin, signedInAs } from "./signin.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
 import { createStage } from "./stage.js";
 
@@ -561,7 +561,12 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   let answer = null; // answers the question last asked
 
   /** Do what a sign-in button says; a sign-out asks first, naming the sessions it would stop. */
-  const signinAct = async (id, a) => (id !== "signout" || (await askOut(a)) ? accounts.act(id, a) : "");
+  const signinAct = async (id, a) => {
+    if (id !== "signout") return accounts.act(id, a);
+    const who = await signedInAs(a.signin.row, () => accounts.act("name", a));
+    if (container.hidden) return ""; // the page was left meanwhile
+    return (await askOut(a)) ? accounts.act(id, a, who) : "";
+  };
   function askOut(a) {
     const dialog = $(".signout-dialog");
     const using = accounts.using(a);

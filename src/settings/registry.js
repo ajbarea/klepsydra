@@ -265,13 +265,14 @@ const SESSIONS = { claude: "Claude Code", agy: "Antigravity", copilot: "Copilot"
 /**
  * An account's row in Accounts. These rows come from the readings, not from
  * ROWS: `account` is { id, name, harness, meter }, and the page binds each by
- * its id. One with `meter` false has no reading to show, only its sign-in.
+ * its id. One with `meter` false has no reading to show, only its sign-in,
+ * and `about` is what it is for where no tool's sessions are.
  */
-export const accountRow = ({ id, name, harness, meter = true }) => ({
+export const accountRow = ({ id, name, harness, meter = true, about = null }) => ({
   id: `account-${id}`,
   section: "accounts",
   label: name,
-  description: harness === "github" ? "Used for your repos, pull requests and CI." : `Used by your ${SESSIONS[harness] ?? harness} sessions.`,
+  description: about ? about : harness === "github" ? "Used for your repos, pull requests and CI." : `Used by your ${SESSIONS[harness] ?? harness} sessions.`,
   words: "account login sign in out",
   bind: `account-${id}`,
   ...(meter

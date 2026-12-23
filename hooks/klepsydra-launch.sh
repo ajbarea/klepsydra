@@ -2,7 +2,7 @@
 # klepsydra's launcher, run by the overlay as
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh models|engines
-#   wsl.exe -e bash -l .claude/klepsydra-launch.sh signins | signin|signin-name|signin-tab|signout KEY
+#   wsl.exe -e bash -l .claude/klepsydra-launch.sh signins | signin|signin-name|signin-tab KEY | signout KEY WHO
 #   wsl.exe -e bash .claude/klepsydra-launch.sh jump|end|interrupt|wrapup SOCKET PANE PID START
 # `new` starts claude in DIR as a window of tmux session "fleet" (socket
 # "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL, locked
@@ -1089,5 +1089,5 @@ case ${1:-} in
   end) (( $# == 5 )) || fail "usage: klepsydra-launch.sh end SOCKET PANE PID START"; end_session "$2" "$3" "$4" "$5" ;;
   wrapup) (( $# == 5 )) || fail "usage: klepsydra-launch.sh wrapup SOCKET PANE PID START"; wrapup "$2" "$3" "$4" "$5" ;;
   interrupt) (( $# == 5 )) || fail "usage: klepsydra-launch.sh interrupt SOCKET PANE PID START"; interrupt "$2" "$3" "$4" "$5" ;;
-  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab|signout KEY | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
+  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
 esac

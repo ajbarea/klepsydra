@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SOON_DAYS, loginsDue, sessionsOn, signinOf, withSignins } from "./fleet/signin.js";
+import { SOON_DAYS, loginsDue, sessionsOn, signedInAs, signinOf, withSignins } from "./fleet/signin.js";
 
 const NOW = new Date(2026, 11, 23, 12, 0).getTime();
 const days = (n) => NOW / 1000 + n * 86_400;
@@ -117,6 +117,30 @@ test("only an expired login, or one that ends soon, needs you", () => {
   for (const state of ["out", "unknown", "missing", "other"]) assert.deepEqual(due({ ...HOME, state, ends: days(3) }), [], state);
   assert.deepEqual(due({ ...HOME, ends: days(30) }), []);
   assert.deepEqual(loginsDue([{ id: "x", name: "N", signin: { row: { ...HOME, state: "expired" }, going: {} } }], NOW), [], "one being renewed asks no more");
+});
+
+test("a login whose end came since the last check is expired, not ending today", () => {
+  const old = { ...HOME, state: "in", ends: days(-3) };
+  assert.equal(signinOf({ row: old }, NOW).state, "Login expired");
+  assert.match(loginsDue([{ id: "x", name: "N", signin: { row: old, going: null } }], NOW)[0].detail, /expired/);
+  assert.equal(signinOf({ row: { ...old, state: "unknown" } }, NOW).state, "Could not check");
+});
+
+test("a check that failed before any answer has a row to say why", () => {
+  const list = withSignins(CHIPS, { rows: [], going: {}, ended: {}, failed: "The sign-in script is not installed. Run: fleet install" });
+  assert.equal(list.length, CHIPS.length + 1);
+  const shown = signinOf(list.at(-1).signin, NOW);
+  assert.deepEqual([list.at(-1).name, shown.state, shown.more, shown.acts.map((a) => a.id)], ["Sign-ins", "Could not check", "The sign-in script is not installed. Run: fleet install", ["check"]]);
+  assert.equal(withSignins(CHIPS, { rows: [], failed: null }).length, CHIPS.length, "none before the first answer");
+  assert.equal(withSignins(CHIPS, book({ failed: "x" })).some((a) => a.name === "Sign-ins"), false, "rows that are there say it themselves");
+});
+
+test("a sign-out is about the account signed in when it was asked", async () => {
+  const none = () => assert.fail("only GitHub's tool is asked");
+  assert.equal(await signedInAs({ tool: "claude", account: "a1" }, none), "a1");
+  assert.equal(await signedInAs({ tool: "claude" }, none), "-");
+  assert.equal(await signedInAs({ tool: "agy" }, none), "-");
+  assert.equal(await signedInAs({ tool: "gh" }, async () => "ada-quarry"), "ada-quarry");
 });
 
 test("a sign-out names the sessions it would stop, and no others", () => {

@@ -266,7 +266,27 @@ def signing_out_asks_first(wall):
     shot(page, "sign-out")
     page.click(".signout-dialog .end-confirm")
     page.wait_for_function("window.__calls.some(([c]) => c === 'sign_out')")
-    wall.check(calls(page, "sign_out") == [["sign_out", {"key": K_HOME}]], "a yes signs out that account alone", calls(page, "sign_out"))
+    wall.check(calls(page, "sign_out") == [["sign_out", {"key": K_HOME, "who": HOME}]], "a yes signs out that account alone", calls(page, "sign_out"))
+    # The folder changes account while the question is open: the yes is still about the first.
+    page.evaluate("() => { window.__calls.length = 0; }")
+    press(page, TEAM, "Sign out")
+    page.wait_for_selector(".signout-dialog[open]")
+    tell(page, book(rows(team={"account": "someone-else"})))
+    page.click(".signout-dialog .end-confirm")
+    page.wait_for_function("window.__calls.some(([c]) => c === 'sign_out')")
+    wall.check(calls(page, "sign_out") == [["sign_out", {"key": K_TEAM, "who": TEAM}]], "another account come meanwhile is not the one signed out", calls(page, "sign_out"))
+    tell(page, book())
+    page.evaluate(f"() => {{ window.__calls.length = 0; window.__answers.signin_name = () => {json.dumps(LOGIN)}; }}")
+    press(page, GITHUB, "Sign out")
+    page.wait_for_selector(".signout-dialog[open]")
+    wall.check(LOGIN not in page.evaluate("document.body.innerText"), "GitHub's account is known to the question and not shown", None)
+    page.click(".signout-dialog .end-confirm")
+    page.wait_for_function("window.__calls.some(([c]) => c === 'sign_out')")
+    wall.check(calls(page, "sign_out") == [["sign_out", {"key": "gh", "who": LOGIN}]], "GitHub's is the one signed in when it was asked", calls(page, "sign_out"))
+    page.evaluate("() => { window.__calls.length = 0; window.__answers.signin_name = () => { throw 'Its tool did not say who is signed in.'; }; }")
+    press(page, GITHUB, "Sign out")
+    page.wait_for_function(f"document.querySelector('#row-account-{GITHUB} .si-note').textContent.includes('did not say')")
+    wall.check(not page.locator(".signout-dialog[open]").count() and not calls(page, "sign_out"), "with nobody named, nothing is asked or signed out", None)
     page.close()
 
 
@@ -311,6 +331,42 @@ def checks_are_asked_for(wall):
     page.click("#settings-open")
     page.wait_for_function("window.__calls.filter(([c]) => c === 'signins_check').length === 3")
     wall.check(True, "Settings opened on an old answer asks again", None)
+    page.close()
+
+    # A login in a terminal tells the app nothing: coming back asks, until it came through.
+    page = opened(wall, book(rows(agy={"state": "out"}, team={"state": "expired"})))
+    asked = "window.__calls.filter(([c]) => c === 'signins_check').length"
+    press(page, AGY, "Sign in to")
+    tell(page, book(rows(agy={"state": "out"}), going={"agy": {"url": None, "opened": False, "code": None, "cancelled": False}}))
+    press(page, AGY, "Use a terminal instead")
+    page.wait_for_function("window.__calls.some(([c]) => c === 'signin_terminal')")
+    page.wait_for_timeout(60)
+    before = page.evaluate(asked)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    tell(page, book(rows(agy={"state": "out"})))
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    back = page.evaluate(asked) - before
+    tell(page, book())
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    wall.check([back, page.evaluate(asked) - before] == [2, 2], "each return from a terminal asks, until the login came through", [back, page.evaluate(asked) - before])
+    page.close()
+
+    why = "The sign-in script is not installed. Run: fleet install"
+    page = open_settings(wall, 1920, 1000, init=init(book([], at=None, failed=why)))
+    page.wait_for_selector("#row-account-signin-all .signin")
+    page.wait_for_timeout(wall_suite.SETTLE_MS)
+    m = row(page, "signin-all")
+    wall.check((m["state"], m["more"], m["acts"], m["shown"]) == ("Could not check", why, ["Check again"], True), "a first check that failed says why on a row of its own", m)
+    left = page.evaluate("""() => ['.settings-row-label', '.settings-row-desc'].map((q) => {
+      const text = document.createRange();
+      text.selectNodeContents(document.querySelector(`#row-account-signin-all ${q}`));
+      return Math.round(text.getBoundingClientRect().left);
+    })""")
+    wall.check(left[0] == left[1], "with no icon, its name starts where its words do", left)
+    shot(page, "check-failed", "signin-all")
+    tell(page, book())
+    page.wait_for_selector("#row-account-signin-all", state="hidden")
+    wall.check(row(page, AGY)["state"] == "Signed in", "which goes with the first answer", None)
     page.close()
 
 

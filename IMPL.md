@@ -2,7 +2,7 @@
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
 - `hooks/klepsydra-signin.sh`, a script of its own that the launcher starts (it sources nothing, #517): `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,
-  `done`; closing its input cancels it), `signin-name`, `signin-tab`, `signout`. It starts each tool's own login and reads no credentials file.
+  `done`; closing its input cancels it), `signin-name`, `signin-tab`, `signout KEY WHO`. It starts each tool's own login and reads no credentials file.
 - Rules and state: `src-tauri/fleet/src/signin.rs` (`page_ok` is the only list of pages that open; `Book` is what the rows draw).
   `src-tauri/src/signin.rs` runs them; its processes start in `launch.rs`, whose log never quotes a tool on this path.
 - Page: `src/fleet/signin.js` (words per state, `withSignins` joins a login to its account by id), drawn by settings.js; `loginsDue` feeds Needs you.
@@ -14,7 +14,13 @@
 - Checked live, status only (12-23): five logins in 1.3 s, each Claude row on its own meter account.
 - **Not checked live (needs AJ; no login may be started or ended without him)**: `claude auth login` with no terminal; agy's and Copilot's too
   (with no keychain Copilot asks before it keeps its token, which nobody can answer there); the browser opening from the Windows app.
-**Next**: review until clean, PR, merge after #998. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r1 (fresh Opus, on 8f9a927a): 2 Blocking, 7 Should-fix, 4 nits. The two: a slow `gh` status fell back to one that renews and was
+  cut short, which can lose the login (now only for a gh whose help has no `--no-refresh`); a sign-out took whichever account was there
+  by then (now the page sends the account it asked about, and the script refuses another). Also fixed: an old launcher's end stopped the
+  row's next sign-in, a check asked for during another was dropped, a second GitHub account made a sign-out look failed, a login with no
+  plan read "Could not check", the terminal never said another account came back, a first check that failed said nothing, a login past its
+  end. Each has a test and a break. Left (nit): a status tool that exits and leaves a child holding its output delays the rows.
+**Next**: r2 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/meter-accounts-555 (#555): choose which accounts the meter shows

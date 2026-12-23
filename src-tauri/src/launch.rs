@@ -1408,10 +1408,11 @@ fn list_args(prefs: Option<&Prefs>, what: &str) -> Vec<String> {
     a
 }
 
-/// wsl.exe's arguments for the launcher's sign-in verb `verb`, on row `key`.
-fn signin_args(prefs: Option<&Prefs>, verb: &str, key: Option<&str>) -> Vec<String> {
+/// wsl.exe's arguments for the launcher's sign-in verb `verb`: `on` is the row's
+/// key, and the account to sign out.
+fn signin_args(prefs: Option<&Prefs>, verb: &str, on: &[&str]) -> Vec<String> {
     let mut args = list_args(prefs, verb);
-    args.extend(key.map(String::from));
+    args.extend(on.iter().map(|s| s.to_string()));
     args
 }
 
@@ -1426,14 +1427,10 @@ fn signin_word(r: &Result<String, String>) -> Result<(), String> {
 }
 
 /// One sign-in verb run to its end: its last line. The log names the verb and
-/// the tool; what was said goes only to the caller.
-pub fn signin_call(
-    app: &tauri::AppHandle,
-    verb: &str,
-    key: Option<&str>,
-) -> Result<String, String> {
-    let args = signin_args(crate::read_prefs(app).as_ref(), verb, key);
-    let tool = key.and_then(klepsydra_fleet::signin::tool_of);
+/// the tool; what was said, and the account in `on`, go only to the caller.
+pub fn signin_call(app: &tauri::AppHandle, verb: &str, on: &[&str]) -> Result<String, String> {
+    let args = signin_args(crate::read_prefs(app).as_ref(), verb, on);
+    let tool = on.first().and_then(|k| klepsydra_fleet::signin::tool_of(k));
     let name = [Some(verb), tool]
         .into_iter()
         .flatten()
@@ -1449,7 +1446,7 @@ pub fn signin_call(
 
 /// Row `key`'s login, started: it says a line at a time, and ends when its input closes.
 pub fn signin_started(app: &tauri::AppHandle, key: &str) -> Result<crate::helper::Started, String> {
-    let args = signin_args(crate::read_prefs(app).as_ref(), "signin", Some(key));
+    let args = signin_args(crate::read_prefs(app).as_ref(), "signin", &[key]);
     #[cfg(windows)]
     let cmd = wsl_command(&args);
     #[cfg(not(windows))]

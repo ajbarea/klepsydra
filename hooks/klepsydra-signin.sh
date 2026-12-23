@@ -65,22 +65,23 @@ account_of() { # DIR
 }
 # --- end config folders ---
 
-signin_main() { # VERB [KEY]
+signin_main() { # VERB [KEY [WHO]]
   command -v jq >/dev/null 2>&1 || fail "jq is not installed in this distro."
   if [[ $1 == signins ]]; then
     (( $# == 1 )) || fail "usage: klepsydra-launch.sh signins"
     signin_rows
     return
   fi
-  (( $# == 2 )) || fail "usage: klepsydra-launch.sh $1 KEY"
+  if [[ $1 == signout ]]; then (( $# == 3 )) || fail "usage: klepsydra-launch.sh signout KEY WHO"
+  else (( $# == 2 )) || fail "usage: klepsydra-launch.sh $1 KEY"; fi
   signin_for "$2"
   case $1 in
     signin) signin_run ;;
     signin-name) signin_name ;;
     signin-known) ;; # signin_for has refused any other
     signin-here) signin_here ;;
-    signout) signin_out ;;
-    *) fail "usage: klepsydra-launch.sh signins | signin|signin-name|signout KEY" ;;
+    signout) signin_out "$3" ;;
+    *) fail "usage: klepsydra-launch.sh signins | signin|signin-name KEY | signout KEY WHO" ;;
   esac
 }
 
@@ -170,7 +171,7 @@ signin_row_claude() { # DIR
          elif $own then "in" else "out" end)}
       + $row
       + (if $ends then {ends: $ends} else {} end)
-      + (if $own and (.subscriptionType | strings | test("^[a-z_]{1,24}$")) then {plan: .subscriptionType} else {} end)
+      + (if $own and (.subscriptionType // "" | tostring | test("^[a-z_]{1,24}$")) then {plan: .subscriptionType} else {} end)
   ' <<<"$said" 2>/dev/null | grep . || signin_row "${base[@]}" unknown "$row"
 }
 
@@ -188,11 +189,16 @@ signin_row_agy() {
 # --no-refresh: a refresh cut short can lose the login (gh's own warning), and
 # this one is cut at SIGNIN_ASK. A login gh would renew by itself counts as signed in.
 signin_gh() { (cd -- "$HOME" && exec timeout -k 2 "$SIGNIN_ASK" "$GH" "$@" </dev/null); }
+signin_gh_old() { # its help came, and has no --no-refresh
+  local help
+  help=$(signin_gh auth status --help 2>&1)
+  [[ $help == *--hostname* && $help != *--no-refresh* ]]
+}
 SIGNIN_GH_JQ='.hosts | objects | (."github.com" // []) | (map(select(.active)) + .)[0]'
 signin_row_gh() {
-  local said state
+  local said state rc
   command -v "$GH" >/dev/null 2>&1 || { signin_row gh gh missing; return; }
-  said=$(signin_gh auth status --no-refresh --json hosts 2>/dev/null)
+  said=$(signin_gh auth status --no-refresh --json hosts 2>/dev/null); rc=$?
   state=$(jq -r --argjson now "$(date +%s)" "[$SIGNIN_GH_JQ]"' | if length == 0 then error("no status") else .[0] end
     | def at: strings | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0;
       if . == null then "out"
@@ -200,12 +206,13 @@ signin_row_gh() {
       elif .state == "refresh_expired" then "expired"
       elif .state == "error" and (.error // "" | test("HTTP 401")) then
         (if .refreshable == true and ((.refreshTokenExpiresAt | at) // 0) > $now then "in" else "expired" end)
-      else "unknown" end' <<<"$said" 2>/dev/null | grep .) || {
-    # A gh from before --json: its exit code, and its words for no login.
+      else "unknown" end' <<<"$said" 2>/dev/null | grep .) || state=unknown
+  # A gh from before --no-refresh renews nothing: its exit code, and its words
+  # for no login. One that has the flag is never asked without it, whatever went wrong.
+  if (( rc == 1 )) && [[ -z $said ]] && signin_gh_old; then
     if said=$(signin_gh auth status --hostname github.com 2>&1); then state=in
-    elif [[ $said == *"not logged in"* ]]; then state=out
-    else state=unknown; fi
-  }
+    elif [[ $said == *"not logged in"* ]]; then state=out; fi
+  fi
   signin_row gh gh "$state"
 }
 
@@ -228,7 +235,10 @@ signin_copilot_said() {
     done
     (( n > 0 )) || break
     IFS= read -r -N "$n" -t "$SIGNIN_ASK" -u "$out" body 2>/dev/null || break
-    jq -ce 'select(.id == 1) | .result | objects | select(.isAuthenticated | type == "boolean")' <<<"$body" 2>/dev/null && break
+    jq -e '.id == 1' <<<"$body" >/dev/null 2>&1 || continue
+    # Its answer, whatever it is: an error is no status, and nothing more comes.
+    jq -c '.result | objects | select(.isAuthenticated | type == "boolean")' <<<"$body" 2>/dev/null
+    break
   done
   [[ -z ${CP_PID:-} ]] || kill "$CP_PID" 2>/dev/null
 }
@@ -333,16 +343,22 @@ signin_say() { # LINE
   fi
 }
 
-# End the sign-in's processes and remove its folder.
-signin_end() {
+# End the login's processes: its own, and any it left behind.
+signin_stop() {
   local _
   if [[ -n ${TOOL_PID:-} ]] && kill -TERM -- "-$TOOL_PID" 2>/dev/null; then
     for _ in {1..20}; do kill -0 -- "-$TOOL_PID" 2>/dev/null || break; sleep 0.1; done
     kill -KILL -- "-$TOOL_PID" 2>/dev/null
   fi
+  TOOL_PID=""
+}
+
+# End the sign-in's processes and remove its folder.
+signin_end() {
+  signin_stop
   [[ -z ${WATCH_PID:-} ]] || kill "$WATCH_PID" 2>/dev/null
   [[ -z ${SIGNIN_WORK:-} ]] || rm -rf -- "${SIGNIN_WORK:?}"
-  TOOL_PID="" WATCH_PID="" SIGNIN_WORK=""
+  WATCH_PID="" SIGNIN_WORK=""
 }
 
 # Sign KEY in, saying one line at a time:
@@ -358,8 +374,7 @@ signin_run() {
   declare -g SAID_URL="" SAID_CODE="" TOOL_PID="" WATCH_PID="" SIGNIN_WORK=""
   signin_cmd
   command -v "${CMD[0]}" >/dev/null 2>&1 || { printf 'done\tmissing\n'; return; }
-  before=""
-  [[ $TOOL != claude ]] || before=$(signin_account "$DIR")
+  before=$(signin_before)
   SIGNIN_WORK=$(mktemp -d) || fail "No temporary folder for the sign-in."
   trap signin_end EXIT
   trap 'exit 143' TERM INT HUP
@@ -384,9 +399,9 @@ signin_run() {
     elif [[ -n $line ]]; then buf+=$line; signin_say "$buf"; fi # a prompt ends in no newline
     if [[ -e $SIGNIN_WORK/cancel ]]; then word=cancelled
     elif ! kill -0 "$TOOL_PID" 2>/dev/null; then
-      while IFS= read -r -t 0.1 -u "$out" line; do signin_say "$buf$line"; buf=""; done
       wait "$TOOL_PID"; rc=$?
-      TOOL_PID=""
+      signin_stop # before its last lines are read: a child still printing would never let them end
+      while IFS= read -r -t 0.1 -u "$out" line; do signin_say "$buf$line"; buf=""; done
       word=ended
     elif (( SECONDS >= until )); then word=timeout; fi
   done
@@ -395,6 +410,9 @@ signin_run() {
   [[ $word != ended ]] || word=$(signin_result "$rc" "$before")
   printf 'done\t%s\n' "$word"
 }
+
+# The account KEY's folder had before a login; empty for a tool that names none.
+signin_before() { [[ $TOOL != claude ]] || signin_account "$DIR"; }
 
 # What a finished login came to, by asking the tool, not by its exit code alone.
 signin_result() { # EXIT-CODE ACCOUNT-BEFORE
@@ -412,22 +430,43 @@ signin_result() { # EXIT-CODE ACCOUNT-BEFORE
 # The login itself, in the terminal tab the launcher opened (signin_tab there),
 # for a tool that asks for something: typed to the tool, never to klepsydra.
 signin_here() {
+  local before
   signin_cmd
+  before=$(signin_before)
   (signin_exec "${CMD[@]}")
-  printf '\nYou can close this tab. Press Enter.'
+  case $(signin_result "$?" "$before") in
+    in) printf '\nSigned in.' ;;
+    other) printf '\nYou signed in to a different account than before. To go back, sign in again with the first one.' ;;
+    twin) printf '\nThis account is signed in to Claude Code twice, in two folders. To change that, sign in again with another one.' ;;
+    *) printf '\nThe sign-in did not finish.' ;;
+  esac
+  printf ' You can close this tab. Press Enter.'
   IFS= read -r _
 }
 
-# Sign KEY out with the tool's own command; the page has asked first.
-signin_out() {
-  local who
+# Sign KEY out with the tool's own command. WHO is the account the page asked
+# about (a Claude account's id, a GitHub login, or - where none is known), and no
+# other is signed out: another may have come in its place since. agy names none.
+signin_out() { # WHO
+  local who=$1 left
   case $TOOL in
-    claude) signin_claude "$DIR" auth logout >/dev/null ;;
+    claude)
+      [[ $(signin_account "$DIR") == "${who#-}" ]] || fail "Another account is signed in there now. Nothing was signed out."
+      signin_claude "$DIR" auth logout >/dev/null ;;
     agy) (cd -- "$HOME" && timeout -k 2 "$SIGNIN_ASK" "$AGY" logout </dev/null >/dev/null 2>&1) ;;
     gh)
-      who=$(signin_name) || return 1
+      [[ $who =~ ^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$ ]] || fail "That is not a GitHub account name."
       # No time limit: gh may renew the login first, and cutting that short can lose it.
-      (cd -- "$HOME" && exec "$GH" auth logout --hostname github.com --user "$who" </dev/null >/dev/null 2>&1) ;;
+      (cd -- "$HOME" && exec "$GH" auth logout --hostname github.com --user "$who" </dev/null >/dev/null 2>&1)
+      # gh may hold a second account, which stays: only this one has to be gone.
+      left=$(signin_gh auth status --no-refresh --json hosts 2>/dev/null | jq -r --arg who "$who" '
+        .hosts | objects | [."github.com" // [] | .[].login] | if index($who) then "still" elif length > 0 then "another" else "none" end' 2>/dev/null)
+      case $left in
+        none) echo "Signed out." ;;
+        another) echo "Signed out. Another GitHub account is still signed in." ;;
+        *) fail "Its tool did not sign out." ;;
+      esac
+      return ;;
     copilot) fail "Copilot signs out only inside a session: type /logout there." ;;
   esac
   [[ $(signin_row_now | jq -r .state) == @(out|other) ]] || fail "Its tool did not sign out."

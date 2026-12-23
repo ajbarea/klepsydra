@@ -23,7 +23,6 @@ const CANCEL_WAIT: Duration = Duration::from_secs(10);
 
 /// The launcher of one sign-in on its way.
 struct Run {
-    run: u64,
     /// Its open input: closing it is how a sign-in is cancelled.
     input: Option<Box<dyn Write + Send>>,
     stop: Box<dyn FnMut() + Send>,
@@ -34,7 +33,8 @@ struct Run {
 pub struct Signins {
     hub: Hub<crate::fleet::Webview>,
     book: Mutex<Book>,
-    runs: Mutex<HashMap<String, Run>>,
+    /// By run and not by row: a row's next sign-in may start before its last one's launcher has ended.
+    runs: Mutex<HashMap<u64, Run>>,
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -80,15 +80,16 @@ pub async fn signins_check(app: AppHandle) {
     if asked.await.is_err() {
         // The check panicked: the rows must not say "Checking" for good.
         change(&app, |b| {
-            b.checked(Err("The check stopped.".into()), now());
+            while b.checked(Err("The check stopped.".into()), now()) {}
         });
     }
 }
 
 fn check(app: &AppHandle) {
-    if change(app, Book::check) {
-        let answer = launch::signin_call(app, "signins", None).and_then(|l| signin::rows(&l));
-        change(app, |b| b.checked(answer, now()));
+    let mut ask = change(app, Book::check);
+    while ask {
+        let answer = launch::signin_call(app, "signins", &[]).and_then(|l| signin::rows(&l));
+        ask = change(app, |b| b.checked(answer, now()));
     }
 }
 
@@ -102,14 +103,13 @@ pub async fn signin_start(app: AppHandle, key: String) -> Result<(), String> {
     let went = tauri::async_runtime::spawn_blocking(move || {
         let started = launch::signin_started(&of, &id)?;
         let going = Run {
-            run,
             input: Some(started.input),
             stop: started.stop,
         };
-        held(&of.state::<Signins>().runs).insert(id.clone(), going);
+        held(&of.state::<Signins>().runs).insert(run, going);
         // A cancel that came while it started found nothing to close.
-        if held(&of.state::<Signins>().book).cancelled(&id) {
-            close(&of, &id);
+        if held(&of.state::<Signins>().book).cancelled(run) {
+            close(&of, run);
         }
         std::thread::spawn(move || follow(&of, tool, &id, run, started.output));
         Ok(())
@@ -135,7 +135,7 @@ fn follow(app: &AppHandle, tool: &str, key: &str, run: u64, output: Box<dyn std:
         }
     }
     change(app, |b| b.end(key, run, "failed")); // no word of its own came
-    let over = held(&app.state::<Signins>().runs).remove(key);
+    let over = held(&app.state::<Signins>().runs).remove(&run);
     if let Some(mut over) = over {
         (over.stop)(); // it has ended: this reaps it
     }
@@ -147,23 +147,17 @@ fn follow(app: &AppHandle, tool: &str, key: &str, run: u64, output: Box<dyn std:
     check(app);
 }
 
-/// Close the input of `key`'s sign-in, so its launcher ends the tool; one still
+/// Close the input of sign-in `run`, so its launcher ends the tool; one still
 /// there after `CANCEL_WAIT` is stopped.
-fn close(app: &AppHandle, key: &str) {
-    let run = match held(&app.state::<Signins>().runs).get_mut(key) {
-        Some(r) => {
-            r.input = None;
-            r.run
-        }
+fn close(app: &AppHandle, run: u64) {
+    match held(&app.state::<Signins>().runs).get_mut(&run) {
+        Some(r) => r.input = None,
         None => return,
-    };
-    let (app, key) = (app.clone(), key.to_string());
+    }
+    let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(CANCEL_WAIT);
-        if let Some(r) = held(&app.state::<Signins>().runs)
-            .get_mut(&key)
-            .filter(|r| r.run == run)
-        {
+        if let Some(r) = held(&app.state::<Signins>().runs).get_mut(&run) {
             log::warn!("signin: a cancelled one did not end by itself and was stopped");
             (r.stop)();
         }
@@ -174,8 +168,8 @@ fn close(app: &AppHandle, key: &str) {
 #[tauri::command]
 pub fn signin_cancel(app: AppHandle, key: String) -> Result<(), String> {
     known(&key)?;
-    if change(&app, |b| b.cancel(&key)) {
-        close(&app, &key);
+    if let Some(run) = change(&app, |b| b.cancel(&key)) {
+        close(&app, run);
     }
     Ok(())
 }
@@ -201,29 +195,36 @@ pub async fn signin_open(app: AppHandle, key: String) -> Result<(), String> {
         .map_err(|e| format!("The page did not open: {e}"))?
 }
 
-async fn call(app: AppHandle, verb: &'static str, key: String) -> Result<String, String> {
-    known(&key)?;
-    tauri::async_runtime::spawn_blocking(move || launch::signin_call(&app, verb, Some(&key)))
-        .await
-        .map_err(|e| format!("The launcher did not run: {e}"))?
+async fn call(app: AppHandle, verb: &'static str, on: Vec<String>) -> Result<String, String> {
+    known(on.first().map_or("", String::as_str))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let on: Vec<&str> = on.iter().map(String::as_str).collect();
+        launch::signin_call(&app, verb, &on)
+    })
+    .await
+    .map_err(|e| format!("The launcher did not run: {e}"))?
 }
 
 /// The same login in a terminal tab, for a tool that asks for something there.
 #[tauri::command]
 pub async fn signin_terminal(app: AppHandle, key: String) -> Result<String, String> {
-    call(app, "signin-tab", key).await
+    call(app, "signin-tab", vec![key]).await
 }
 
 /// Who row `key` is signed in as, on its button's click: handed to the page and kept nowhere.
 #[tauri::command]
 pub async fn signin_name(app: AppHandle, key: String) -> Result<String, String> {
-    call(app, "signin-name", key).await
+    call(app, "signin-name", vec![key]).await
 }
 
-/// Sign row `key` out with its tool's own command; the page has asked first.
+/// Sign `who` out of row `key` with its tool's own command: the account the page
+/// asked about, and no other. It is kept nowhere.
 #[tauri::command]
-pub async fn sign_out(app: AppHandle, key: String) -> Result<String, String> {
-    let said = call(app.clone(), "signout", key).await;
+pub async fn sign_out(app: AppHandle, key: String, who: String) -> Result<String, String> {
+    if !signin::who_ok(known(&key)?, &who) {
+        return Err("That is not an account klepsydra can sign out.".into());
+    }
+    let said = call(app.clone(), "signout", vec![key, who]).await;
     let _ = tauri::async_runtime::spawn_blocking(move || check(&app)).await;
     said
 }

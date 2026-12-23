@@ -41,6 +41,22 @@ pub fn tool_of(key: &str) -> Option<&'static str> {
     TOOLS.into_iter().find(|t| *t == key && *t != "claude")
 }
 
+/// Whether `who` may name the account to sign out of `tool`'s row, as the page
+/// asked about it: a Claude account's id, a GitHub login, or "-" for none known.
+pub fn who_ok(tool: &str, who: &str) -> bool {
+    match tool {
+        "gh" => {
+            who.len() <= 64
+                && who.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && who
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        }
+        "claude" => who == "-" || account_name(who),
+        _ => who == "-",
+    }
+}
+
 fn word(v: Option<&Value>, max: usize) -> Option<&str> {
     v.and_then(Value::as_str)
         .filter(|s| !s.is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control))
@@ -142,6 +158,9 @@ pub struct Book {
     rows: Vec<Value>,
     at: Option<i64>,
     checking: bool,
+    /// A check was asked for while one was on its way, whose answer may be older
+    /// than what it was asked about.
+    again: bool,
     failed: Option<String>,
     going: BTreeMap<String, Going>,
     ended: BTreeMap<String, &'static str>,
@@ -149,14 +168,19 @@ pub struct Book {
 }
 
 impl Book {
-    /// A check begins; false when one is already on its way.
+    /// A check begins; false when one is already on its way, which then asks once more.
     pub fn check(&mut self) -> bool {
+        self.again = self.checking;
         !std::mem::replace(&mut self.checking, true)
     }
 
     /// A check's answer at `now`. One that failed keeps the rows, each as "could
-    /// not be checked": what they said before may no longer hold.
-    pub fn checked(&mut self, answer: Result<Vec<Value>, String>, now: i64) {
+    /// not be checked": what they said before may no longer hold. True when another
+    /// check was asked for meanwhile: this answer is dropped, and the tools are to be asked again.
+    pub fn checked(&mut self, answer: Result<Vec<Value>, String>, now: i64) -> bool {
+        if std::mem::take(&mut self.again) {
+            return true;
+        }
         self.checking = false;
         match answer {
             Ok(rows) => {
@@ -171,6 +195,7 @@ impl Book {
                 self.failed = Some(why);
             }
         }
+        false
     }
 
     /// Row `key` starts to sign in: its run's number, or why not.
@@ -236,17 +261,16 @@ impl Book {
         }
     }
 
-    /// The user cancels `key`: whether there was one to cancel.
-    pub fn cancel(&mut self, key: &str) -> bool {
-        self.going
-            .get_mut(key)
-            .map(|g| g.cancelled = true)
-            .is_some()
+    /// The user cancels `key`: its run, if there was one to cancel.
+    pub fn cancel(&mut self, key: &str) -> Option<u64> {
+        let g = self.going.get_mut(key)?;
+        g.cancelled = true;
+        Some(g.run)
     }
 
-    /// Whether `key`'s sign-in on its way was cancelled.
-    pub fn cancelled(&self, key: &str) -> bool {
-        self.going.get(key).is_some_and(|g| g.cancelled)
+    /// Whether `run` is on its way and was cancelled.
+    pub fn cancelled(&self, run: u64) -> bool {
+        self.going.values().any(|g| g.run == run && g.cancelled)
     }
 
     /// The page of the sign-in on its way for `key`, to open again.
@@ -489,20 +513,67 @@ mod tests {
             ("done\tin", "in"),
         ] {
             let mut b = Book::default();
-            assert!(!b.cancel("agy"));
+            assert_eq!(b.cancel("agy"), None);
             let run = b.begin("agy").unwrap();
-            assert!(!b.cancelled("agy"));
-            assert!(b.cancel("agy") && b.cancelled("agy"));
+            assert!(!b.cancelled(run));
+            assert_eq!(b.cancel("agy"), Some(run));
+            assert!(b.cancelled(run) && !b.cancelled(run + 1));
             b.said("agy", run, said);
             assert_eq!(b.view()["ended"]["agy"], shown);
         }
     }
 
     #[test]
+    fn a_check_asked_for_during_another_is_asked_after_it() {
+        let state = |s: &str| {
+            rows(&format!(
+                r#"{{"v":1,"rows":[{{"key":"agy","tool":"agy","state":"{s}"}}]}}"#
+            ))
+        };
+        let mut b = Book::default();
+        assert!(b.check());
+        assert!(!b.check() && !b.check(), "a sign-out ends, and asks");
+        assert!(b.checked(state("in"), 1), "asked before it: old");
+        assert_eq!(b.view()["rows"], json!([]), "and not shown");
+        assert_eq!(b.view()["checking"], true);
+        assert!(!b.checked(state("out"), 2), "once more is enough");
+        assert_eq!(b.view()["rows"][0]["state"], "out");
+        assert_eq!(b.view()["checking"], false);
+        assert!(b.check() && !b.checked(state("in"), 3), "and it is over");
+    }
+
+    #[test]
+    fn only_an_account_reaches_a_sign_out() {
+        for (tool, who) in [
+            ("claude", "aaaa1111-0000-0000-0000-000000000001"),
+            ("claude", "-"),
+            ("gh", "ada-quarry"),
+            ("gh", "ada_quarry"),
+            ("agy", "-"),
+        ] {
+            assert!(who_ok(tool, who), "{tool} {who:?}");
+        }
+        for (tool, who) in [
+            ("claude", ""),
+            ("claude", "ada@quarry.example"),
+            ("claude", "--all"),
+            ("gh", ""),
+            ("gh", "-"),
+            ("gh", "--user"),
+            ("gh", "a b"),
+            ("gh", "$(id)"),
+            ("agy", ""),
+            ("agy", "ada"),
+        ] {
+            assert!(!who_ok(tool, who), "{tool} {who:?}");
+        }
+        assert!(!who_ok("gh", &"a".repeat(65)));
+    }
+
+    #[test]
     fn a_check_that_failed_says_could_not_check_never_signed_out() {
         let mut b = Book::default();
         assert!(b.check());
-        assert!(!b.check(), "one at a time");
         b.checked(
             rows(r#"{"v":1,"rows":[{"key":"agy","tool":"agy","state":"in"}]}"#),
             5,

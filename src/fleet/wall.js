@@ -2527,7 +2527,9 @@ if (inTauri)
 let signins = null;
 const SIGNINS_EVERY_MS = 3_600_000;
 const SIGNINS_FRESH_S = 60; // Settings opened again this soon asks no tool again
-let atTerminal = false; // a sign-in went on in a terminal, which tells the app nothing: asked on the way back
+const TERMINAL_MS = 900_000; // as long as a one-time code lives
+let atTerminal = null; // { key, was, until }: a sign-in went on in a terminal, which tells the app nothing: asked on the way back
+const signinRow = (key) => signins?.rows?.find((r) => r.key === key);
 const checkSignins = () => tauri("signins_check").catch((err) => log.warnRepeat("signins_check", "signins_check failed, so sign-ins may be old", err));
 /** The accounts, or who is signed in to them, changed: Settings and Needs you show it. */
 function accountsChanged() {
@@ -2537,11 +2539,16 @@ function accountsChanged() {
 if (inTauri) {
   follow("signins_subscribe", (state) => {
     signins = state;
+    if (atTerminal) {
+      const now = signinRow(atTerminal.key);
+      if (now?.state === "in" && JSON.stringify(now) !== atTerminal.was) atTerminal = null; // it came through
+    }
     accountsChanged();
   }).catch((err) => log.warn("signins_subscribe failed, so Settings shows no sign-ins", err));
   checkSignins();
   setInterval(checkSignins, SIGNINS_EVERY_MS);
   window.addEventListener("focus", () => {
+    if (atTerminal && Date.now() > atTerminal.until) atTerminal = null;
     if (atTerminal) checkSignins();
   });
 }
@@ -2551,22 +2558,22 @@ const SIGNIN_CALLS = {
   open: (key) => tauri("signin_open", { key }),
   keep: (key) => tauri("signin_keep", { key }),
   name: (key) => tauri("signin_name", { key }),
-  signout: (key) => tauri("sign_out", { key }),
+  signout: (key, who) => tauri("sign_out", { key, who }),
 };
-/** Do what button `id` on account `a`'s sign-in part says; resolves with the words to show. */
-async function signinAct(id, a) {
+/** Do what button `id` on account `a`'s sign-in part says (`who`: the account a sign-out is about); resolves with the words to show. */
+async function signinAct(id, a, who) {
   const { key } = a.signin.row;
   if (id === "check") {
-    atTerminal = false;
+    atTerminal = null;
     return void (await checkSignins());
   }
   if (id === "terminal") {
     if (a.signin.going) await tauri("signin_cancel", { key });
     const said = await tauri("signin_terminal", { key });
-    atTerminal = true;
+    atTerminal = { key, was: JSON.stringify(signinRow(key)), until: Date.now() + TERMINAL_MS };
     return said;
   }
-  return SIGNIN_CALLS[id](key);
+  return SIGNIN_CALLS[id](key, who);
 }
 /** Every account the meter knows, shown or not, in its order, then the sign-ins it has no reading of. */
 const accountList = () => withSignins(meterAccounts(), signins);
