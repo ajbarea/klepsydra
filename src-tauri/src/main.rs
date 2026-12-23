@@ -17,6 +17,7 @@ mod phone;
 #[cfg(windows)]
 mod ping;
 mod said;
+mod signin;
 mod split;
 mod theme;
 mod tray;
@@ -936,6 +937,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(Requested::default())
         .manage(Layouts::default())
         .manage(accounts::Hidden::default())
+        .manage(signin::Signins::default())
         .manage(launch::InFlight::default())
         .manage(launch::AgyModels::default())
         .manage(launch::PaneFlight::default())
@@ -1069,6 +1071,15 @@ fn main() {
             accounts::set_account_shown,
             accounts::account_menu,
             accounts::choose_accounts,
+            signin::signins_subscribe,
+            signin::signins_check,
+            signin::signin_start,
+            signin::signin_cancel,
+            signin::signin_keep,
+            signin::signin_open,
+            signin::signin_terminal,
+            signin::signin_name,
+            signin::sign_out,
             launch::get_launch_folder,
             launch::set_launch_folder,
             fleet::get_fleet_files,

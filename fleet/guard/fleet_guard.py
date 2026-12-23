@@ -394,6 +394,7 @@ class Ctx:
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
         self.text = ""  # the whole command as bash joins it: no quote, backslash or line continuation
+        self.values = {}  # value_hits's answers
         self.ifs = False  # it may set IFS for more than one read: any value may be split anywhere
         self.careful = []  # the folders the command being read may stand in by the walk's careful reading
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
@@ -3042,12 +3043,29 @@ def names_file(ctx, origin, seen=None):
     return all(names_file(ctx, o, seen) for n in new for o in ctx.sets.get(n, ()))
 
 
-def one_text(ctx, name, seen=()):
-    """Whether the command sets NAME to one text wherever it does, and so each name in that text."""
-    texts = ctx.texts.get(name, set())
-    if name in seen or not texts:
-        return name not in seen
-    return len(texts) == 1 and None not in texts and all(one_text(ctx, m[1] or m[2] or "", (*seen, name)) for m in SED_VAR.finditer(next(iter(texts))))
+def one_text(ctx, name, seen=None):
+    """Whether the command sets NAME to one text wherever it does, and so each name in that text.
+    SEEN: the answer for each name already read (False while it is: a name set from itself), so
+    each is read once."""
+    seen = {} if seen is None else seen
+    if name in seen:
+        return seen[name]
+    texts, seen[name] = ctx.texts.get(name, set()), False
+    seen[name] = not texts or (len(texts) == 1 and None not in texts and all(one_text(ctx, m[1] or m[2] or "", seen) for m in SED_VAR.finditer(next(iter(texts)))))
+    return seen[name]
+
+
+MAX_VALUES = 1500  # how many words value_hits judges in one command, about a second's work
+
+
+def value_hits(ctx, w, here, env):
+    """Whether W, a word of a sed -i with one value of a name written in, is a file the path check
+    guards: each judged once, and past MAX_VALUES taken for one."""
+    known = [(n, (env or {}).get(n), *map(tuple, (ctx.maybe.get(n, ()), ctx.filled.get(n, ())))) for n in ["HOME", *re.findall(r"\$\{?(\w+)", w)]]
+    key = (w, tuple(here), tuple(known))
+    if key not in ctx.values:
+        ctx.values[key] = len(ctx.values) >= MAX_VALUES or bool(protected_word(w, ctx, here, env))
+    return ctx.values[key]
 
 
 def settled(ctx, s, i, env, here):
@@ -3055,8 +3073,7 @@ def settled(ctx, s, i, env, here):
     one text the walk knows, or a few written out, none of them (or of the pieces and matches
     bash makes of an unquoted one) a file the check would miss."""
     w = s.words[i]
-    for m in SED_VAR.finditer(w):
-        name = m[1] or m[2] or ""
+    for name in dict.fromkeys(m[1] or m[2] or "" for m in SED_VAR.finditer(w)):
         texts, now = ctx.texts.get(name, set()), expand_home(f"${name}", ctx, env)
         if "$" not in now and one_text(ctx, name) and not ctx.sourced:
             vals = {now}
@@ -3066,7 +3083,7 @@ def settled(ctx, s, i, env, here):
             vals = {expand_home(x, ctx, env) for x in texts}
         vals |= set(ctx.maybe.get(name, []))  # ([ -d x ] && X=..: what it held before, or nothing)
         if len(vals) > 1:
-            if any(protected_word(re.sub(r"\$\{?" + name + r"(?!\w)\}?", lambda _, v=v: v, w), ctx, here, env) for v in vals):
+            if any(value_hits(ctx, re.sub(r"\$\{?" + name + r"(?!\w)\}?", lambda _, v=v: v, w), here, env) for v in vals):
                 return False
         if any(re.search(r"\s|[*?\[]" if i in s.split_words else r"\n", v) for v in vals):
             return False
@@ -3088,7 +3105,10 @@ def sed_read(ctx, s, k, env, here, end=None):
     key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here), assigned)
     built = (s.var_words | s.glob_words | s.tilde_words) & set(range(k + 1, len(s.words[:end])))
     named = frozenset(i for i in built if names_file(ctx, word_origin(ctx, s, i, None, here)))
-    held = frozenset(i for i in named if settled(ctx, s, i, env, here))
+    args = s.words[k + 1 : end]
+    ends = k + 1 + (len(args) - 1 - args[::-1].index("--") if "--" in args else len(args))  # (only a word before a -- may be an option)
+    asks = any(x.startswith("-") and "i" in x for x in args)  # (only an edit in place asks)
+    held = frozenset(i for i in named if asks and i < ends and settled(ctx, s, i, env, here))
     numbers = frozenset(n for n in ctx.sets if is_number(ctx, n))
     summed = frozenset(i for i in built if prints_digits(ctx, getattr(s, "subs", {}).get(i, [])))
     key = (*key, named, held, numbers, summed)
@@ -3153,7 +3173,7 @@ class SedRead:
             # ('a$b/'"$f", after a -- too: the path check gives that $b the variable's value; a name
             # it has no value for stays the text it is, as in 'routes.$id.tsx', but behind it a .. is not followed)
             tail = "" if k in seg.late_words else text_tail(words[k], seg.dollars.get(k, 0))
-            if not tail or ".." in tail or {a or b for a, b in SED_VAR.findall(tail)} & (assigned | {"HOME", "PWD"}):
+            if not tail or re.search(r"(?<!\.)\.\.(?!\.)", tail) or {a or b for a, b in SED_VAR.findall(tail)} & (assigned | {"HOME", "PWD"}):
                 self.built = f"{words[k].replace(SUBST, '$(...)')} holds a $ that is text, so the guard cannot follow the path"
         for k in sorted((var | glob | tilde) & set(range(pi + 1, dd)) - own - skip):
             w = words[k]
@@ -3177,7 +3197,7 @@ class SedRead:
             at_home = "HOME" not in assigned and re.match(r"\$(HOME(?!\w)|\{HOME\})", w) is not None  # ($HOMEX: touched marks HOME too)
             fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)
             lead = k in split and k in seg.arith_words and w.startswith("0-")  # ($((1))-i: an option where IFS is that digit, however it was set)
-            if lead or k in split and (k in seg.plain_words or ("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):
+            if lead or k in split and (("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):
                 fixed = False  # bash splits it: any piece may start with -
             # (an edit in place is judged by its files: each must be one the path check sees)
             name = k in (settled if edits else named) and not lead and not ("IFS" in assigned and (k in split or "$*" in w))

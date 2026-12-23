@@ -91,6 +91,8 @@ body:not([data-layout="E"]) .needs-full { display: none; }
 .ny-blocked { border-color: color-mix(in oklab, var(--tone-needs) 55%, var(--card-line)); }
 .ny-blocked.is-focused::before { background: var(--tone-needs); }
 .ny-lead { display: flex; align-items: center; min-height: 24px; }
+.ny-login .mark { display: inline-grid; place-items: center; min-width: 20px; height: 20px; }
+.ny-login .mark svg { width: 20px; height: 20px; fill: currentColor; }
 .ny-face { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tone-needs); }
 .ny-main { min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .ny-title { font: 650 15.5px/1.35 var(--display); color: var(--text); overflow-wrap: anywhere; }

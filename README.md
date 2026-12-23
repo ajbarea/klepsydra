@@ -557,7 +557,7 @@ portrait, at once and with no restart. It is on to begin with; when the system a
 for reduced motion they stand still either way, and the row says so. Phones follow
 their own reduced motion setting. Kept in `prefs.json` (`"character_motion"`).
 
-**Accounts** has a row for each account the meter knows, each with one switch, **Show on
+**Accounts** shows who your tools are signed in as and what your meter shows. Each account the meter knows has one switch, **Show on
 the meter**. A hidden account's part and its portraits leave, the rest close up in the same
 order, and the window shrinks from its free end; a new account starts shown. Right-click a
 part of the meter for **Hide** and its name. With every account hidden the meter is one word,
@@ -571,6 +571,18 @@ the same accounts out. Kept in `prefs.json` (`"meter_hidden"`, a list of account
 <p align="center">
   <img src="assets/meter-accounts.png" alt="The compact meter five times: as it was, with both Claude accounts named, with one account hidden, with two hidden, and with all hidden, when only the word Accounts is left" width="800">
 </p>
+
+The same rows sign your tools in: Claude Code (one row per config folder), Antigravity, GitHub and GitHub Copilot.
+**Sign in** starts the tool's own login and opens the company's own page in your browser; the row changes by itself when
+it is done. GitHub's one-time code shows large, with **Copy code**. **Use a terminal instead** runs the same login in a
+terminal tab, for a login that asks for something there. **Sign out** asks first and names the running sessions it would stop;
+Copilot signs out only with `/logout` in a session. A login that expired, or ends within 10 days, is also in **Needs you**.
+A tool that did not answer says **Could not check**, never signed out. Emails and account names stay hidden until you
+click **Show**, and none of this reaches the phone wall.
+
+klepsydra never sees a password or token: the browser and the tool do the login between them, and the
+app asks each tool for its own status (`claude auth status`, `agy login --status`, `gh auth status`, Copilot's `auth.getStatus`).
+Its log says which tool, how it ended and how long it took. The rules are in `hooks/klepsydra-signin.sh` and `src-tauri/fleet/src/signin.rs`.
 
 **Show the meter** hides this gauge entirely; so do the tray and **M** on the wall,
 which also bring it back. While it is hidden it reads no usage, and the tray icon
@@ -1803,6 +1815,7 @@ make shellcheck                          # CI's shell lint, with -x
 make test-engine                         # agy and Copilot hook events mapped onto the fleet hook
 bash hooks/test_wrapup.sh                # wrap-up Stop hook and its reporter
 bash hooks/test_browser.sh               # Playwright MCP browser closer, against a fake /proc
+bash hooks/test_signin.sh                # signing in from Settings, against fake claude, agy, gh and copilot
 bash scripts/test_measure_memory.sh      # the release memory check
 bash scripts/test_build_windows.sh       # the Windows build's stage-name check
 python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
@@ -1821,6 +1834,7 @@ uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py 
 uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py   # the phone wall server in Chromium (local only)
 uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py # What's new in both (local only)
 uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py # which accounts the meter shows (local only)
+uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py  # signing in from Settings (local only)
 ```
 
 The app crate needs WebKitGTK headers to compile on Linux. Without them, only the
