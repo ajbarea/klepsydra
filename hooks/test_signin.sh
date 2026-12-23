@@ -284,12 +284,21 @@ check "no sign-in passed on a person or a token" "$(grep -cE "$MAIL|$TOKEN|$GHTO
 
 echo "== a terminal, and signing out"
 check "the login in a tab of its own" "$(L signin-tab "$team_key"; cat "$T/wt")" \
-  "Finish signing in in the terminal tab."$'\n'"-w fleet new-tab --title Sign in wsl.exe -d Test -e bash -l $launch signin-here $team_key"
-: >"$T/calls"; echo : >"$T/login"; L signin-here "$team_key" </dev/null >/dev/null
+  "Finish signing in in the terminal tab."$'\n'"-w fleet new-tab --title Sign in wsl.exe -d Test -e bash -l $here/klepsydra-signin.sh signin-here $team_key"
+: >"$T/calls"; echo : >"$T/login"; bash "$here/klepsydra-signin.sh" signin-here "$team_key" </dev/null >/dev/null
+check "a folder klepsydra does not know opens no tab" "$(: >"$T/wt"; L signin-tab claude-000000000000 2>&1; cat "$T/wt")" "That Claude Code folder is gone."
 check "it runs the same command there" "$(cat "$T/calls")" "claude [$HOME/.claude-team] auth login --claudeai --email $MAIL env=0"
 : >"$T/calls"
 check "claude signs out of the one folder" "$(L signout "$team_key") $(grep logout "$T/calls")" "Signed out. claude [$HOME/.claude-team] auth logout env=0"
 check "and the other stays signed in" "$(state "$home_key")" in
+cat >"$work/bin/xterm" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$T/xterm"
+EOF
+chmod +x "$work/bin/xterm"; mkdir -p "$work/proc/sys/kernel"; echo 6.8.0-generic >"$work/proc/sys/kernel/osrelease"
+(unset WSL_DISTRO_NAME; KLEPSYDRA_PROC="$work/proc" KLEPSYDRA_TERMINAL="$work/bin/xterm" bash "$launch" signin-tab gh >/dev/null 2>&1)
+for _ in {1..50}; do [[ -s $T/xterm ]] && break; sleep 0.1; done
+check "on a Linux desktop, in its own terminal" "$(cat "$T/xterm" 2>&1)" "-e bash -l $here/klepsydra-signin.sh signin-here gh"
 touch "$T/logout.stuck"
 check "a sign-out that did not happen says so" "$(L signout "$home_key" 2>&1)" "Its tool did not sign out."
 check "agy signs out" "$(L signout agy)" "Signed out."

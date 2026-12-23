@@ -1,7 +1,7 @@
 # IMPL: klepsydra main
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
-- `hooks/klepsydra-signin.sh`, sourced by the launcher: `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,
+- `hooks/klepsydra-signin.sh`, a script of its own that the launcher starts (it sources nothing, #517): `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,
   `done`; closing its input cancels it), `signin-name`, `signin-tab`, `signout`. It starts each tool's own login and reads no credentials file.
 - Rules and state: `src-tauri/fleet/src/signin.rs` (`page_ok` is the only list of pages that open; `Book` is what the rows draw).
   `src-tauri/src/signin.rs` runs them; its processes start in `launch.rs`, whose log never quotes a tool on this path.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Sign-in for Settings' Accounts rows (#972). klepsydra-launch.sh loads this file
-# for its verbs signins, signin, signin-name, signin-tab, signin-here and signout.
+# Sign-in for Settings' Accounts rows (#972). klepsydra-launch.sh runs this script
+# for its verbs signins, signin, signin-name, signin-here and signout, and asks it
+# whether a key is known before it opens a tab.
 #
 # Each verb runs the tool's own command: `claude auth ...`, `agy login`,
 # `gh auth ...`, `copilot login`. The sign-in itself happens on the company's
@@ -14,8 +15,18 @@
 # credentials is not), .../authentication, .../cli-reference; antigravity.google/docs/cli/reference;
 # cli.github.com/manual/gh_auth_status and gh_auth_login; `copilot login --help`;
 # docs.github.com/en/copilot/how-tos/copilot-sdk/troubleshooting/compatibility (getAuthStatus).
-# shellcheck disable=SC2154 # CLAUDE, AGY, COPILOT, WT, DEFAULT_CONFIG and ACCOUNT_RE are klepsydra-launch.sh's
 
+set -uo pipefail
+
+# --- the tools: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---
+CLAUDE=${KLEPSYDRA_CLAUDE:-claude}
+AGY=${KLEPSYDRA_AGY:-agy}
+COPILOT=${KLEPSYDRA_COPILOT:-copilot}
+# Claude Code keeps one login per config folder; the default one runs with
+# CLAUDE_CONFIG_DIR unset (fleet/lib.sh FLEET_DEFAULT_CONFIG, FLEET_ACCOUNTS).
+DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
+ACCOUNT_RE='^[0-9A-Za-z][0-9A-Za-z-]{0,63}$'
+# --- end the tools ---
 GH=${KLEPSYDRA_GH:-gh}
 # Seconds one tool may take to say whether it is signed in. agy gives up on a
 # dead network by itself after about 16.
@@ -25,8 +36,37 @@ SIGNIN_ASK=${KLEPSYDRA_SIGNIN_ASK:-25}
 SIGNIN_FOR=${KLEPSYDRA_SIGNIN_FOR:-900}
 SIGNIN_KEY_RE='^(agy|gh|copilot|claude-[0-9a-f]{12})$'
 
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+# --- config folders: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---
+# The config folders a Claude login may live in, one per line: FLEET_ACCOUNTS
+# when set (the fleet's own list), else the default folder and every ~/.claude-*.
+account_dirs() {
+  local d
+  if [[ -n ${FLEET_ACCOUNTS:-} ]]; then
+    # shellcheck disable=SC2086 # one folder per word, as fleet/lib.sh reads it
+    printf '%s\n' $FLEET_ACCOUNTS
+    return
+  fi
+  printf '%s\n' "$DEFAULT_CONFIG"
+  for d in "$HOME"/.claude-*/; do [[ -d $d && ! -L ${d%/} ]] && printf '%s\n' "${d%/}"; done
+}
+
+# A config folder's global config file (fleet/lib.sh config_json).
+config_json() { # DIR
+  if [[ ${1%/} == "${DEFAULT_CONFIG%/}" ]]; then printf '%s' "${FLEET_DEFAULT_JSON:-$HOME/.claude.json}"; else printf '%s' "$1/.claude.json"; fi
+}
+
+# The account logged in at config folder DIR (fleet/lib.sh account_of). The
+# login itself (.credentials.json) is only checked for, never read.
+account_of() { # DIR
+  [[ -e $1/.credentials.json ]] || return 1
+  jq -er '.oauthAccount.accountUuid // empty' "$(config_json "$1")" 2>/dev/null
+}
+# --- end config folders ---
+
 signin_main() { # VERB [KEY]
-  need jq "jq is not installed in this distro."
+  command -v jq >/dev/null 2>&1 || fail "jq is not installed in this distro."
   if [[ $1 == signins ]]; then
     (( $# == 1 )) || fail "usage: klepsydra-launch.sh signins"
     signin_rows
@@ -37,9 +77,10 @@ signin_main() { # VERB [KEY]
   case $1 in
     signin) signin_run ;;
     signin-name) signin_name ;;
-    signin-tab) signin_tab ;;
+    signin-known) ;; # signin_for has refused any other
     signin-here) signin_here ;;
     signout) signin_out ;;
+    *) fail "usage: klepsydra-launch.sh signins | signin|signin-name|signout KEY" ;;
   esac
 }
 
@@ -368,27 +409,8 @@ signin_result() { # EXIT-CODE ACCOUNT-BEFORE
   printf in
 }
 
-# The same login in a terminal tab, for a tool that asks for something there
-# (Claude Code may show a code to paste back): typed to the tool, never to klepsydra.
-signin_tab() {
-  local self term
-  signin_cmd
-  self=$(readlink -f -- "$0") || fail "The launcher cannot find itself."
-  if is_wsl; then
-    "$WT" -w fleet new-tab --title "Sign in" wsl.exe -d "$WSL_DISTRO_NAME" -e bash -l "$self" signin-here "$KEY" </dev/null >/dev/null 2>&1 ||
-      fail "Windows Terminal did not open a tab."
-  else
-    term=$(find_linux_terminal) || fail "$(no_terminal)"
-    case ${term##*/} in
-      xfce4-terminal) set -- -x ;;
-      gnome-terminal) set -- -- ;;
-      kitty) set -- ;;
-      *) set -- -e ;;
-    esac
-    "$term" "$@" bash -l "$self" signin-here "$KEY" </dev/null >/dev/null 2>&1 &
-  fi
-  echo "Finish signing in in the terminal tab."
-}
+# The login itself, in the terminal tab the launcher opened (signin_tab there),
+# for a tool that asks for something: typed to the tool, never to klepsydra.
 signin_here() {
   signin_cmd
   (signin_exec "${CMD[@]}")
@@ -411,3 +433,5 @@ signin_out() {
   [[ $(signin_row_now | jq -r .state) == @(out|other) ]] || fail "Its tool did not sign out."
   echo "Signed out."
 }
+
+signin_main "$@"
