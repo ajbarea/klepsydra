@@ -392,6 +392,7 @@ class Ctx:
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
+        self.text = ""  # the whole command
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.options = True  # it holds a text that may become a sed option (option_text)
@@ -613,7 +614,7 @@ MAIN_GIT_OK = {
     "version", "help", "fetch", "branch", "remote", "worktree", "reflog", "range-diff", "ls-tree",
     "show-ref", "show-branch", "whatchanged", "count-objects", "diff-tree", "diff-index", "diff-files",
     "cherry", "verify-commit", "check-attr", "archive", "format-patch", "var", "check-ref-format",
-    "bundle",
+    "bundle", "merge-tree",
 }  # fmt: skip
 def subst_output(words):
     """What a substitution prints when its own words say so (:, true, echo,
@@ -692,6 +693,10 @@ def updates_main(sub, after, ctx):
     return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") or (sub == "checkout" and ops in (["."], ["HEAD", "."]))) and pulls
 
 
+# What can set a loop's variable without naming it, or split its value: then its values are unknown.
+LOOP_OFF = re.compile(r"\b(eval|source|declare|typeset|local|trap|alias|IFS)\b|(^|[\s;&|({])\.\s")
+
+
 def main_git_ok(sub, after):
     """Whether git SUB with arguments AFTER leaves the main checkout following
     main: reads, a fetch that moves no local branch, branches without a new
@@ -721,11 +726,26 @@ def main_git_ok(sub, after):
     return sub in MAIN_GIT_OK
 
 
-def git_bases(rest, prefix, bases, ctx, env):
+def each_value(w, loops, ctx):
+    """W once per value its loop variables take (LOOPS: name -> values), or W alone
+    when something else in the command may set one."""
+    out = [w]
+    for name, vals in loops.items():
+        var = re.compile(r"\$\{" + name + r"\}|\$" + name + r"(?!\w)")
+        if var.search(w):
+            # (every other mention, d=, read d, ${d:=x}, and any text run as a command)
+            if len(re.findall(r"(?<![\w$-])(?<!\$\{)" + name + r"\b|\$\{" + name + r"[^}]", ctx.text)) != 1 or LOOP_OFF.search(ctx.text):
+                return [w]
+            out = [var.sub(lambda m, v=v: v, x) for x in out for v in vals]
+    return out if len(out) <= shellpath.MAX_DIRS else [w]
+
+
+def git_bases(rest, prefix, bases, ctx, env, loops=None):
     """The folders a git command acts on: each -C, applied in order, replaces
     the folder it stands in; --git-dir, --work-tree, GIT_DIR and GIT_WORK_TREE
-    add theirs. A folder named by an expansion the command does not fix ($d
-    from a loop, xargs's {}) is unknown, and counts as the main checkout."""
+    add theirs. LOOPS: the values of the for loops it stands in (each_value). A
+    folder named by any other expansion the command does not fix ($d from read,
+    xargs's {}) is unknown, and counts as the main checkout."""
     cur, extra, i = list(bases), [], 0
     end = git_split(rest)
     if end is None:
@@ -733,8 +753,8 @@ def git_bases(rest, prefix, bases, ctx, env):
     while i < end:
         x = rest[i]
         if x == "-C" and i + 1 < len(rest):
-            v = expand_home(rest[i + 1], ctx, env)
-            cur = [resolve_dir(b, v) for b in cur]  # an unknown one stays UNKNOWN_DIR
+            vs = [expand_home(x, ctx, env) for x in each_value(rest[i + 1], loops or {}, ctx)]
+            cur = list(dict.fromkeys(resolve_dir(b, v) for b in cur for v in vs))  # an unknown one stays UNKNOWN_DIR
             i += 2
         elif x in GIT_GLOBAL_VALUED and x != "--exec-path":
             i += 2
@@ -948,6 +968,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
         ctx.touched = touched(cmd)
+        ctx.text = cmd
         ctx.options = option_text(ctx, segs) or OPTION_FILE.search(cmd) is not None
         ctx.counted = {n for sg in segs for n, _ in loop_vars(sg.words)}
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
@@ -3589,7 +3610,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             )
         gi = git_split(rest)
         after = rest[gi + 1 :]
-        bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
+        bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env, getattr(s, "loop_values", None))
         # Only main reaches the main checkout: `git pull --ff-only origin main`,
         # named in full (an upstream or a bare pull reads config a worktree can
         # change), with no -c, --git-dir or GIT_* setting; git stash list and
@@ -3907,12 +3928,33 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
     return (p in RUNNERS or CODE.match(p)) and any(x in ("-c", "-e", "--eval", "-") for x in rest)
 
 
+def curl_prints(rest):
+    """Whether curl with arguments REST only prints: web addresses, and options of a short
+    list that write no file (-o, -O, -D, -c, --trace and -w %output{FILE} do)."""
+    i, urls = 0, 0
+    while i < len(rest):
+        x = rest[i]
+        m = re.fullmatch(r"-[sSfLIkg46]*([mowHAX]?)|--(?:silent|show-error|fail|location|head|insecure|compressed|(max-time|connect-timeout|retry|header|user-agent|request|write-out|output))", x)
+        if "$" in x or SUBST in x or not (m or re.match(r"https?://[\w.]", x)):
+            return False
+        if m and (m[1] or m[2]):  # its value is the next word
+            i += 1
+            v = rest[i] if i < len(rest) else "$"
+            if "$" in v or SUBST in v or "%output" in v or v.startswith("@") or (v != "/dev/null" and (m[1] == "o" or m[2] == "output")):
+                return False
+        urls += not m
+        i += 1
+    return urls > 0
+
+
 def no_write(p, rest, sed=None):
     if p in NO_WRITE or rest in (["--version"], ["-V"], ["--help"], ["-h"], ["version"]):
         return True
     operands = [x for x in rest if not x.startswith("-")]
     if p == "sort":
         return not has_opt(rest, ("-o", "--output"))
+    if p == "curl":
+        return curl_prints(rest)
     if p in ("less", "more"):
         return not has_opt(rest, ("-o", "-O", "--log-file", "--LOG-FILE"))
     if p == "tree":

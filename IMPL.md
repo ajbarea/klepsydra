@@ -1,5 +1,11 @@
 # IMPL: klepsydra main
 
+## Branch fix/guard-1009 (#1009): git in a loop, git merge-tree and a curl that prints
+- **Slice**: stacked on feat/guard-sed-surface. `git -C` in a `for` loop is judged once per value (`each_value`), when every value is plain text and nothing
+  else in the command mentions the name (`LOOP_OFF`: eval, source, declare and kin); `git merge-tree` is a read; `curl_prints` is a short list of options.
+- **Left refused**: `cd "$d"` in a loop, and a curl address with a variable in it.
+- **Next**: the week's calls, an independent review until clean, the PR.
+
 ## Branch feat/guard-sed-surface (#859, #902): a sed word bash builds is refused only when it may be an option
 - **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is refused only when the command holds a text that GNU sed takes as an
   option (`OPTION`, `option_text`), a file named like one, or an alias. `sed -n "${a},${b}p"` passes when only numbers can stand there. `sed --sandbox`
