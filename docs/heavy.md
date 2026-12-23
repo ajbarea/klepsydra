@@ -77,7 +77,16 @@ sampled every `FLEET_HEAVY_SAMPLE_S` seconds; a daemon that detaches (a tmux
 server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`
 (the older `.1` is dropped), decided under a lock on the log; the estimate reads both. The wall reads the same runs from JSON lines in
 `$KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl` (#656): `queued` when a run must wait,
-`ran` when it ends, `left` when a waiter is stopped in line.
+`took` when it has its slot, `ran` when it ends, `left` when a waiter is stopped
+in line. `took` names the slots it keeps, the pool's size as it saw it and
+`until`, when its time limit ends it, so the wall counts a run in progress and
+lets go of one that was killed without a `ran` (#974), at that time or when the
+next run takes its slot. A limit that is no whole number of seconds, or 0, gives
+no `until`: such a run counts until its `ran` or the slot's next taker. A
+`queued` line with `"next":"took"` and a `ran` with `slots` come from a script
+that writes `took`; while the last 24 hours hold one without, the wall does not
+claim to know every run. A bare flock writes nothing, so with no run in
+the log the wall says "No run logged", never that the lock is free.
 
 ## What it prints
 

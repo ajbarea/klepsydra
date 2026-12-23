@@ -93,9 +93,9 @@ esac
 [[ ${FLEET_HEAVY_PROBE:-} == 1 ]] || (( $# )) || { echo "usage: fleet/heavy.sh COMMAND [ARGS...]" >&2; exit 2; }
 t0=$EPOCHREALTIME
 
-# The wall's history: a "queued" line when a run must wait and
-# a "ran" line when it ends, in KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl (the UTC
-# day), appended under that folder's .lock. Skipped where there is no history
+# The wall's history: a "queued" line when a run must wait, a "took" line when
+# it has its slot (so the wall knows a run in progress, #974) and a "ran" line
+# when it ends, in KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl (the UTC day), appended under that folder's .lock. Skipped where there is no history
 # folder (TIGRIS, CI), and for a day the hook has marked full.
 # --- klepsydra dir: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-browser.sh and statusline/klepsydra-statusline.sh ---
 # The overlay's app-local-data dir, named for the bundle identifier in
@@ -548,7 +548,7 @@ if (( ! mine )); then
   # Its ticket is written before the door goes, so no later arrival finds the line empty.
   beat
   open_door
-  hist "${t0%[!0-9]*}" "\"e\":\"queued\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\""
+  hist "${t0%[!0-9]*}" "\"e\":\"queued\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"next\":\"took\""
   while :; do
     beat
     first_in_line
@@ -590,9 +590,11 @@ secs() { REPLY=$(( (10#${2//[!0-9]/} - 10#${1//[!0-9]/} + 500000) / 1000000 )); 
 secs "$t0" "$t1"; waited_s=$REPLY
 # Admitted: keep this slot (every slot taken, when exclusive). The door, the
 # other slots and the nap go; kept holds the descriptors COMMAND must not inherit.
-kept=()
+kept=() keeps=""
 for k in "${!sfd[@]}"; do
-  if (( k == mine )) || { (( exclusive )) && [[ -n ${have[$k]-} ]]; } || (( fence && k == 1 )); then kept+=("${sfd[$k]}"); else drop_slot "$k"; fi
+  if (( k == mine )) || { (( exclusive )) && [[ -n ${have[$k]-} ]]; } || (( fence && k == 1 )); then
+    kept+=("${sfd[$k]}") keeps+="${keeps:+,}$k"
+  else drop_slot "$k"; fi
 done
 # Its tickets, written before the door goes, so no run admitted next reads them
 # half written. The sampler rewrites run.N in place (1<>) at this same width.
@@ -684,6 +686,17 @@ if [[ -n $peakf ]]; then
   ) 2>/dev/null &
   sampler=$!
 fi
+# Written beside COMMAND, holding no slot, so a busy history lock delays neither
+# it nor a signal to it. "until" is when the time limit ends the run: past it, a
+# run with no "ran" line was killed.
+until=""
+[[ $limit =~ ^[0-9]{1,9}$ && $grace =~ ^[0-9]{1,9}$ ]] && (( 10#$limit )) && until=",\"until\":$(( ${t1%[!0-9]*} + 10#$limit + 10#$grace ))"
+(
+  for x in "${kept[@]}"; do exec {x}>&-; done
+  trap - INT TERM HUP
+  hist "${t1%[!0-9]*}" "\"e\":\"took\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"slots\":[$keeps],\"of\":$n$until"
+) &
+teller=$!
 rc=0
 while :; do
   wait "$job"; rc=$?
@@ -691,6 +704,9 @@ while :; do
 done
 t2=$EPOCHREALTIME
 [[ -n $sampler ]] && { kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; }
+# Long gone as a rule, and its pid may be another process by now: only while it runs.
+[[ $'\n'$(jobs -pr)$'\n' == *$'\n'"$teller"$'\n'* ]] && kill "$teller" 2>/dev/null
+wait "$teller" 2>/dev/null
 peak="" nsamp=0
 # Appended, never rewritten: a kill between samples cannot leave it empty.
 if [[ -n $peakf ]]; then
@@ -711,7 +727,7 @@ fi
 
 jstr "${waited_for:-}"; wf=$REPLY
 jstr "$key"
-hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"hold\":${t1%[!0-9]*},\"slot\":$mine,\"peak_mib\":${peak:-null},\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
+hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"hold\":${t1%[!0-9]*},\"slot\":$mine,\"slots\":[$keeps],\"peak_mib\":${peak:-null},\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
 # One line per run, appended under a flock on the log. Past 2000 lines the log
 # moves to LOG.1 (the older LOG.1 is dropped), decided under that lock from the
 # file as it is then, and only while the file locked is still the log: a run

@@ -23,7 +23,7 @@ Beside each chip sit the portraits of the sessions running on that account,
 one per Claude Code or Antigravity session. Click one to open the fleet wall: a card per session with its
 status, where it works and its last exchange, and buttons to jump to its
 terminal or end it. From the wall you can open the
-[ledger](#the-ledger) of tokens and blocked calls, work your to-do list in
+[ledger](#the-ledger) of tokens and refused calls, work your to-do list in
 [Needs you](#needs-you-and-agents), [wrap up](#wrapping-up) every session before a
 restart, [split](#split-mode) the screen with the fleet terminal (Windows),
 and follow the wall [from your phone](#fleet-on-your-phone).
@@ -1379,14 +1379,14 @@ separately.
 On the wall, each card with something to count has a receipt line, such as
 `+312 −40 lines · 2 commits · 1 PR · 1.2M tokens (86% cached)`, which is
 hidden while everything is zero; a compact card shows its three most telling
-parts. A chip such as "3 blocked" counts the tool calls a hook or a
+parts. A chip such as "3 refused" counts the tool calls a hook or a
 permission rule turned down in that session, and opens the drawer for it. The
 **Ledger** button in the header opens the drawer for every session: today's
 totals, tokens per character (one row a character, by each session's face,
 which the day file keeps so its tokens stay with it after its card is gone;
 sessions with no character are one "Other sessions" row, whose tooltip counts
 them), tokens by skill, plugin and MCP server, the
-tokens by model, the list of blocked tool calls (each named by the same
+tokens by model, the list of refused tool calls (each named by the same
 character), API errors and refusals, and
 one dim line with the cost as Claude Code's local list-price estimate. Every chart has a table beside it. Claude
 Code redacts third-party plugin and skill names, and MCP servers you
@@ -1533,7 +1533,12 @@ the queue file itself is refused, naming the two commands that fix it.
 water clock: one river per agent, flowing left to right into now, with the
 heavy test lock as a sluice across the top. A river runs wider and faster
 with more turns, slows during a long tool call, lies still while idle, pools
-amber while it asks you something and dams while it queues for the lock.
+amber while it asks you something and dams while it queues for the lock (an
+ask stays one pool, whatever its background runs queue for meanwhile). The lock's
+row says how many of its slots are in use and how many runs wait, or "No run
+logged": it cannot see a plain `flock`, so it never says free. While an
+older `fleet/heavy.sh`, which logs a run only once it ends, wrote in the last 24
+hours (a worktree not yet rebased), it says "1 or more in use" or "Unknown".
 Commits, PRs opened and merged, and red CI runs sit on the rivers; headless
 and delegated runs share one river at the bottom, which unfolds into lanes.
 

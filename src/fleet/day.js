@@ -16,13 +16,14 @@ const LOUD = ["waiting_you", "error"];
 
 /**
  * Paint `state` over [a, b) of the segments `segs` (sorted, end to end),
- * splitting what it covers; a span that is ended is left alone.
+ * splitting what it covers; a span that is ended is left alone, and so is an
+ * ask: whatever runs behind it, the agent waits on you until you answer (#974).
  */
 export function paint(segs, a, b, state, note = "") {
   if (!(b > a)) return segs;
   const out = [];
   for (const s of segs) {
-    if (s.end <= a || s.start >= b || s.state === "ended") {
+    if (s.end <= a || s.start >= b || s.state === "ended" || s.state === "waiting_you") {
       out.push(s);
       continue;
     }
@@ -31,6 +32,22 @@ export function paint(segs, a, b, state, note = "") {
     if (s.end > b) out.push({ ...s, start: b });
   }
   return merge(out);
+}
+
+/**
+ * `segs` with an approved permission prompt ended where its tool began. The
+ * hook may log the turn as working again only as that tool ends, so a tool that
+ * began inside the ask and ended with it is what the ask was for, and its time
+ * since is the tool's (duration_ms leaves the prompt out). Both may start in one
+ * second, as when the window opens on a tool approved before it. A background
+ * run ends when it likes, and "tool" may be the question itself.
+ */
+function approve(segs, from, to, note) {
+  if (note === "tool") return segs;
+  return segs.flatMap((s) =>
+    s.state === "waiting_you" && s.start <= from && from < s.end && Math.abs(to - s.end) <= 1
+      ? [...(s.start < from ? [{ ...s, end: from }] : []), { ...s, start: from, state: "working" }]
+      : [s]);
 }
 
 /** Adjacent segments of one state and note as one. */
@@ -129,9 +146,10 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
   const agents = [];
   const pending = [];
   const runsOf = new Map();
-  for (const [sid, wait, hold, to, slot] of day?.lock?.runs ?? []) {
-    if (!runsOf.has(sid)) runsOf.set(sid, []);
-    runsOf.get(sid).push({ wait, hold, end: to, slot });
+  const taken = lockRuns(day?.lock, end);
+  for (const r of taken) {
+    if (!runsOf.has(r.sid)) runsOf.set(r.sid, []);
+    runsOf.get(r.sid).push(r);
   }
   const queuedOf = new Map((day?.lock?.queued ?? []).map(([sid, t]) => [sid, t]));
   for (const id of ids) {
@@ -157,7 +175,7 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       ? { state: FROM_HOOK[lanes.states.at(-1)[1]] ?? "idle", since: Math.max(lanes.states.at(-1)[0], start) }
       : at !== null && s ? { state: FROM_CARD[s.status] ?? "idle", since: at } : null;
     if (!segs.length && !nowState) continue;
-    for (const [from, to, note] of lanes?.tools ?? []) segs = paint(segs, from, Math.min(to, end), "tool_wait", note);
+    for (const [from, to, note] of lanes?.tools ?? []) segs = paint(approve(segs, from, to, note), from, Math.min(to, end), "tool_wait", note);
     const waited = lockWaits(segs, id, runsOf, queuedOf, end);
     segs = waited.segs;
     const events = waited.events;
@@ -265,12 +283,12 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     else loose.push(ev);
   }
   for (const a of agents) a.events.sort((x, y) => x.at - y.at);
-  const lock = { holds: [], waits: [] };
-  for (const [sid, wait, hold, to] of day?.lock?.runs ?? []) {
-    lock.holds.push({ start: hold, end: to, agent_id: sid, target: "" });
-    if (hold > wait) lock.waits.push({ start: wait, end: hold, agent_id: sid });
+  const lock = { holds: [], waits: [], known: day?.lock?.live === true, size: day?.lock?.size ?? null };
+  for (const r of taken) {
+    lock.holds.push({ start: r.hold, end: r.end, agent_id: r.sid, target: "", slots: r.slots, open: r.open });
+    if (r.hold > r.wait) lock.waits.push({ start: r.wait, end: r.hold, agent_id: r.sid, open: false });
   }
-  for (const [sid, t] of day?.lock?.queued ?? []) lock.waits.push({ start: t, end: end, agent_id: sid });
+  for (const [sid, t] of day?.lock?.queued ?? []) lock.waits.push({ start: t, end, agent_id: sid, open: true });
   return {
     window: { start, end, tz: tz ?? null, generated_at: end },
     agents,
@@ -285,6 +303,37 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       "a session shows its card's state until its first logged change",
     ],
   };
+}
+
+/** The day log's lock runs: each that ended, then each still holding its slots (`open`, up to `end`). */
+function lockRuns(lock, end) {
+  return [
+    ...(lock?.runs ?? []).map(([sid, wait, hold, to, slots]) => ({ sid, wait, hold, end: to, slots, open: false })),
+    ...(lock?.held ?? []).map(([sid, wait, hold, slots]) => ({ sid, wait, hold, end, slots, open: true })),
+  ];
+}
+
+/**
+ * The heavy lock at `t`: who holds a slot, how many slots that takes, of how
+ * many (null when no run has said), and how many runs wait. `known` is false
+ * while some writer of the log tells of a run only once it ends.
+ */
+export function lockAt(lock, t) {
+  const covers = (x) => x.start <= t && (t < x.end || (x.open && t === x.end));
+  const holding = lock.holds.filter(covers);
+  const slots = new Set(holding.flatMap((h) => h.slots));
+  return { known: lock.known, holding, used: slots.size, size: Math.max(lock.size ?? 0, ...slots) || null, queued: lock.waits.filter(covers).length };
+}
+
+/** `lockAt`'s answer in the wall's words: never "free" nor "0 in use", which the log cannot say (a bare flock writes nothing). */
+export function lockWords({ known, used, size, queued }) {
+  if (!known) {
+    return {
+      word: used ? `${used} or more in use` : "Unknown",
+      detail: queued ? `${queued} queued or running` : "a run shows once it ends",
+    };
+  }
+  return { word: used ? `${used} of ${size} in use` : "No run logged", detail: queued ? `${queued} queued` : "nobody queued" };
 }
 
 /** Shipped totals over [t0, t1]: commits, PRs opened and merged, red CI runs. */
@@ -403,8 +452,9 @@ export function at(fd, t) {
       .filter((a) => a.segments.length),
     pending: [],
     lock: {
-      holds: fd.lock.holds.filter((h) => h.start < t).map((h) => ({ ...h, end: Math.min(h.end, t) })),
-      waits: fd.lock.waits.filter((w) => w.start < t).map((w) => ({ ...w, end: Math.min(w.end, t) })),
+      ...fd.lock,
+      holds: fd.lock.holds.filter((h) => h.start < t).map((h) => ({ ...h, end: Math.min(h.end, t), open: h.open || h.end > t })),
+      waits: fd.lock.waits.filter((w) => w.start < t).map((w) => ({ ...w, end: Math.min(w.end, t), open: w.open || w.end > t })),
     },
     loose: (fd.loose ?? []).filter((e) => e.at <= t),
   };
@@ -442,7 +492,7 @@ export function shiftDay(day, by) {
     start: day.start + by,
     end: day.end + by,
     sessions,
-    lock: { runs: at(day.lock?.runs, 1, 2, 3), queued: at(day.lock?.queued, 1) },
+    lock: { ...day.lock, runs: at(day.lock?.runs, 1, 2, 3), queued: at(day.lock?.queued, 1), held: at(day.lock?.held, 1, 2) },
     branch_ships: at(day.branch_ships, 0),
     // Absent stays absent: a day with no job list reads as unknown, never as none.
     ...(Array.isArray(day.headless)

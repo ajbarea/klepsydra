@@ -1,5 +1,27 @@
 # IMPL: klepsydra main
 
+## Branch fix/river-truth-973 (#973, #974): the river's line, ask, lock and chip tell the truth
+- Line (#973): `hover()` set the line to `labelW + x`, but it sits inside `#wc-plot`, which starts after the names: off by 236 px (68 on
+  a phone). Now `x`. Browser case `water_clock_line_under_mouse` (1920, 1280, 954, 390).
+- Ask: `lockWaits` painted a background run's queue over the ask and cut it; the label read the first piece. `paint()` (day.js) now
+  leaves an ask whole, so its label, the count of asks and the time waited on AJ agree. An ask older than the window reads "over".
+- Lock: heavy.sh wrote `ran` only at a run's end, so a run that started at once was unseen and one that had queued still read as queued.
+  It now writes `took` (slots, pool size, `until`) once the run has its slot; history.rs gives `lock.held`, `size`, `live`; `lockAt` and
+  `lockWords` (day.js) word it. While an older heavy.sh wrote in the last 24 h (68 worktrees still carry one), it reads "N or more in
+  use" or "Unknown", never "Free".
+- Chip and drawer: "refused", not "blocked", the header's word for a session waiting on AJ.
+- Recorded data: `src-tauri/fleet/tests/fixtures/history/` (12-21 ask, 12-22 lock; ids renumbered, commands left out).
+- After merge: `fleet install` (heavy.sh) and an app build, both the orchestrator's. Until the first run after it, the lock reads "Unknown".
+- Review r1 (fresh Opus, on 6ea38bd5): 3 Should-fix (one new `took` hid older writers; a run's other slots were lost at its end; an
+  approved prompt read as one long ask), 5 Minor, all fixed.
+- Review r2 (fresh Opus, on 3fd012d9): 1 Should-fix (a prompt approved within the second, or before the window, read as one long ask),
+  3 Minor (a `ran` now frees a killed run's slot; a gone pid is not signalled; "No run logged", not "0 of 2 in use"); fixed.
+- Phone suite: 5 failures, the same 5 on main (#935).
+- Review r3 (fresh Opus, on e5480dc3): clean.
+**Next**: CI green, merge, then `fleet install` and the app build (all the orchestrator's).
+**Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib history` in src-tauri; `make test-heavy-lock`;
+`fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock_line_under_mouse water_clock_labels`.
+
 ## Branch fix/guard-remote-settings-988 (#988): the guard runs where an organization's settings replace the managed entry
 - Cause: Claude Code uses the first managed source with a policy key; settings the login's organization sends come before
   `/etc/claude-code/managed-settings.d`, so one server key switches the guard off in every session of that login.
