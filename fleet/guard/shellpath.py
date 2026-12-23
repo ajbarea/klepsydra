@@ -148,7 +148,6 @@ class Seg:
         self.before_c = None  # the folders before a git -C
         self.careful = None  # the same, by the careful walk
         self.pattern = False  # a case pattern
-        self.default = False  # the text of a ${X:-..}: a word of its parent, which runs only where that word does
         self.piped = False  # in a pipeline or backgrounded: a subshell too
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
         self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
@@ -599,7 +598,6 @@ class Lexer:
             sub = Lexer(m.group(1))
             sub.run()
             for seg in sub.segs:
-                seg.default = seg.parent is None
                 seg.parent = seg.parent or here()
             self.segs.extend(sub.segs)
         return j
@@ -898,7 +896,7 @@ class _Scope:
     variables, OLDPWD and directory stack) and hands nothing back: its cd and
     its variables end at its close."""
 
-    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "bent", "chain_from", "chain_via", "chained", "chain", "body", "head", "loops", "head_vars", "hoped", "after_line", "step_sure", "set_here", "gone", "skipped")
+    __slots__ = ("cur", "env", "unsure", "filled", "seen", "moved", "moved_chain", "physical", "straight", "bent", "chain_from", "chain_via", "chained", "chain", "body", "head", "hoped", "after_line", "step_sure", "set_here", "gone", "skipped")
 
     def __init__(self, cur, env, unsure, filled, seen, moved=False):
         self.cur, self.env, self.unsure = list(cur), dict(env), set(unsure)
@@ -920,12 +918,10 @@ class _Scope:
         self.skipped = {}  # NAME -> that chain, when it sets NAME after the cd: it may never run
         self.body = []  # the loop and brace bodies open here: "loop", "fn", "brace"
         self.head = ""  # the last command's first word: for/select before a { body
-        self.head_vars = {}  # the last for's variable and values, for its do
-        self.loops = []  # per open body: {a for loop's variable: its values}, known only while that loop is open
 
     def fork(self, cur=None):
         sc = _Scope(self.cur if cur is None else cur, self.env, self.unsure, dict(self.filled), self.seen, self.moved)
-        sc.physical, sc.skipped, sc.loops = self.physical, dict(self.skipped), list(self.loops)
+        sc.physical, sc.skipped = self.physical, dict(self.skipped)
         return sc
 
 
@@ -1022,7 +1018,6 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None, care
             sc.straight, sc.bent = False, sc.bent or careful or any(x in ("&", "case )") for x in seps)
 
     nexts = {id(a): b.sep for a, b in zip(segs, segs[1:]) if not getattr(b, "dropped", None)}  # the operator after each
-    set_by = [x for s in segs for x in [n for n, _ in loop_vars(s.words)] + read_names(s.words, program_index(s.words))]
     for s in segs:
         # Operators of commands left out (lex): at each level, before its scope
         # forks a subshell or goes on.
@@ -1045,10 +1040,6 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None, care
         # NAME() { ... } (the { just after the empty ( )), { ... }.
         head = lead(w)[1]
         for k, x in enumerate(w[: pi if head is None else head]):
-            if x in ("do", "{"):
-                sc.loops.append(sc.head_vars if x == "do" else {})
-            elif x in ("done", "}") and sc.loops:
-                sc.loops.pop()
             if x == "do":
                 sc.body.append("loop")
             elif x == "{":
@@ -1061,10 +1052,6 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None, care
             if vals and not any(SUBST in v or re.search(r"[$*?\[{`]", v) for v in vals):
                 res.maybe.setdefault(name, []).extend(expand_home(v, home, sc.env) for v in vals)
         sc.head = w[head] if head is not None else w[0] if w else ""
-        if head is not None and w[head] == "for":
-            # (the words as they stand: one with an expansion, a pattern or a space may be another word, or several)
-            sc.head_vars = {n: [expand_home(v, home) for v in vals] for n, vals in loop_vars(w) if vals and set_by.count(n) == 1 and all(re.fullmatch(r"[\w./~@%+:,=-]+", v) for v in vals)}
-        s.loop_values = {n: v for d in sc.loops for n, v in d.items()}
         if "fn" in sc.body or (pi < len(w) and base(w[pi]) == "trap"):
             # from its definition on (a loop runs it again from its top: all of it)
             res.anywhere[id(s)] = 0 if "loop" in sc.body else len(res.trail) - 1
