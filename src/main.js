@@ -1,6 +1,6 @@
 import { toRows, formatPct, rampColor, WAITING } from "./gauge.js";
 import { readMode, readStops } from "./gaugeview.js";
-import { dockKey, primaryChip, toChips } from "./fleet/chips.js";
+import { dockKey, primaryChip, shownChips, toChips } from "./fleet/chips.js";
 import { dockSlots, syncChips } from "./fleet/chipview.js";
 import { follow } from "./ipc.js";
 import { createSampler } from "./meter.js";
@@ -44,6 +44,7 @@ const stripEl = document.getElementById("strip");
 const chipsEl = document.getElementById("chips");
 const emptyEl = document.getElementById("empty");
 emptyEl.textContent = WAITING;
+const stubEl = document.getElementById("stub");
 const grip = document.getElementById("grip");
 const zoomEl = document.getElementById("zoom");
 
@@ -60,7 +61,9 @@ let fleetSessions = [];
 let fleetSpeaking = null; // keryx's line, from the same snapshot
 let drawStrip = null;
 let fleetFresh = false; // a snapshot the strip has not drawn yet
+let allChips = []; // every account's chip, the hidden ones too
 let chips = []; // the chips last drawn, which the portraits dock beside
+let hidden = []; // the ids of the accounts hidden in Settings or by a right-click
 let layout = null; // "compact" or "full" once known
 let layoutSeq = 0; // the latest layout change; an older one still loading gives way
 let started = false; // the first draw waits for the layout
@@ -114,11 +117,11 @@ const rectOf = (el) => {
 const gripRect = () => rectOf(grip);
 /**
  * The part of the gauge that takes the mouse besides the grip: the chips
- * (their hover detail and docked portraits) and the loose portraits beside
- * them, as one rectangle; null when neither shows.
+ * (their hover detail and docked portraits), the loose portraits beside
+ * them and the stub, as one rectangle; null when none shows.
  */
 function stripRect() {
-  const parts = [chipsEl, stripEl].filter((e) => !e.hidden && e.childElementCount > 0).map((e) => e.getBoundingClientRect());
+  const parts = [chipsEl, stripEl, stubEl].filter((e) => !e.hidden && (e === stubEl || e.childElementCount > 0)).map((e) => e.getBoundingClientRect());
   if (parts.length === 0) return null;
   const left = Math.min(...parts.map((r) => r.left));
   const top = Math.min(...parts.map((r) => r.top));
@@ -216,15 +219,27 @@ function syncGrip() {
   });
 }
 
+/** Every account is hidden: only the stub shows. */
+const allHidden = () => allChips.length > 0 && chips.length === 0;
+
+/** Whether a portrait leaves with its account's part; with every part gone, the resting keeper too. */
+function facesHidden(item) {
+  if (allHidden()) return true;
+  const key = dockKey(item, allChips);
+  return key !== null && !chips.some((c) => c.key === key);
+}
+
 function render(pin = false) {
   if (started && !meterOn) return;
   const now = Date.now();
   const rows = toRows(lastPayload, now);
   // With no reading at all the panel waits; the Copilot placeholder alone is not a reading.
-  chips = rows.length ? toChips(rows, now) : [];
+  allChips = rows.length ? toChips(rows, now) : [];
+  chips = shownChips(allChips, hidden);
 
-  emptyEl.hidden = chips.length > 0;
-  panel.dataset.state = chips.length === 0 ? "waiting" : "live";
+  emptyEl.hidden = allChips.length > 0;
+  stubEl.hidden = !allHidden();
+  panel.dataset.state = allChips.length === 0 ? "waiting" : "live";
 
   syncChips(chipsEl, chips, {
     now,
@@ -304,6 +319,19 @@ grip.addEventListener("wheel", (e) => {
   zoomSave = setTimeout(saveZoomNow, ZOOM_SAVE_MS);
 }, { passive: false });
 
+// A right-click on an account's part offers to hide it; the app draws the menu,
+// since this window is only as big as the meter.
+chipsEl.addEventListener("contextmenu", (e) => {
+  const key = e.target.closest(".chip")?.dataset.key;
+  const chip = chips.find((c) => c.key === key);
+  if (!chip) return;
+  e.preventDefault();
+  if (inTauri) window.__TAURI__.core.invoke("account_menu", { account: chip.id, name: chip.name }).catch((err) => log.error("account_menu did not open", err));
+});
+stubEl.addEventListener("click", () => {
+  if (inTauri) window.__TAURI__.core.invoke("choose_accounts").catch((err) => log.error("choose_accounts did not open Settings", err));
+});
+
 async function poll() {
   const payload = await readUsage();
   if (!sampler.shown) return; // hidden while it was read
@@ -362,7 +390,7 @@ async function startFleet() {
         inTauri && window.__TAURI__.core.invoke("open_wall", { focus: id ?? "" }).catch((err) => log.error(`open_wall for ${id ? `session ${id}` : "the keeper"} failed`, err, { session_id: id ?? null })),
       cast: () => theme,
       // Each portrait docks beside its account's chip; the clicks reach them there.
-      dock: { slots: () => dockSlots(chipsEl), of: (item) => dockKey(item, chips) },
+      dock: { slots: () => dockSlots(chipsEl), of: (item) => dockKey(item, chips), hides: facesHidden },
       root: panel,
     });
     subscribe(receiveFleet);
@@ -415,6 +443,13 @@ if (inTauri)
     lastTray = ""; // hiding put the plain icon in the tray: the next reading draws its level again
     if (started) sampler.set(meterOn);
   }).catch((err) => log.warn("meter_subscribe failed, so the gauge runs whether or not it shows", err));
+
+if (inTauri)
+  follow("hidden_accounts_subscribe", (ids) => {
+    hidden = Array.isArray(ids) ? ids : [];
+    if (started) render();
+  }).catch((err) => log.warn("hidden_accounts_subscribe failed, so the gauge shows every account", err));
+else hidden = (new URLSearchParams(location.search).get("hide") ?? "").split(",");
 
 await followLayout();
 // No word from the app in time: draw the full layout; a late word still applies.

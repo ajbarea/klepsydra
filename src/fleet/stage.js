@@ -7,6 +7,7 @@
 
 import { ORCHESTRATOR_FACES } from "./cast.js";
 import { bothTones, identity } from "./model.js";
+import { mark } from "./chipview.js";
 import { showFace } from "./face.js";
 import { hueOf } from "./palette.js";
 
@@ -37,6 +38,7 @@ export const START = {
   ping: false,
   phone: false,
   engine: "",
+  chips: {}, // each account's part of the meter, by its row's id; none known: two made-up ones
 };
 
 /** Row id -> how its view changes the preview's state. A view with no value yet changes nothing. */
@@ -57,6 +59,10 @@ export function stageState(state, id, view) {
   if (id === "new_session_default") {
     const picked = view.options?.find((o) => o.value === (view.value ?? ""));
     return picked ? { ...state, engine: view.value ? picked.label : (view.starts ?? "") } : state;
+  }
+  if ("chip" in view) {
+    const { [id]: _, ...rest } = state.chips;
+    return { ...state, chips: view.chip ? { ...state.chips, [id]: { ...view.chip, shown: Boolean(view.value) } } : rest };
   }
   const read = READS[id];
   // A mode no choice matches is a real answer (null: nobody can be told); other rows wait for a value.
@@ -113,10 +119,48 @@ export function createStage({ root, cast, loop = () => false }) {
     root.dataset.compact = state.compact ? "on" : "off";
     root.dataset.ping = state.ping ? "on" : "off";
     root.dataset.phone = state.phone ? "on" : "off";
+    paintMeter();
     root.style.setProperty("--st-panel", `${state.opacity}%`);
     root.dataset.halo = state.opacity < 65 ? "on" : "off";
     $(".st-engine").textContent = state.engine ? ` ${state.engine}` : "";
     for (const el of root.querySelectorAll("[data-voice]")) el.classList.toggle("speaks", speaks(state.voices, el.dataset.voice));
+  }
+
+  /** The meter's parts as the accounts are now: one switched off leaves, and the rest close up. */
+  function paintMeter() {
+    const known = Object.entries(state.chips).sort(([, a], [, b]) => a.at - b.at);
+    const meter = $(".st-meter");
+    if (!known.length && !meter.querySelector("[data-account]")) return;
+    if (!meter.querySelector("[data-account], .st-stub")) meter.replaceChildren(Object.assign(doc.createElement("span"), { className: "st-stub", textContent: "Accounts" }));
+    const drawn = new Map([...meter.querySelectorAll("[data-account]")].map((el) => [el.dataset.account, el]));
+    known.forEach(([id, chip], i) => {
+      const el = drawn.get(id) ?? doc.createElement("span");
+      drawn.delete(id);
+      if (!el.isConnected) {
+        el.className = "st-chip";
+        el.dataset.account = id;
+        const bars = doc.createElement("span");
+        bars.className = "st-bars";
+        el.append(mark(chip), bars, Object.assign(doc.createElement("span"), { className: "st-pct" }));
+      }
+      const look = JSON.stringify(chip.mark);
+      if (el.dataset.look !== look) {
+        el.dataset.look = look;
+        $(".mark", el).replaceWith(mark(chip));
+      }
+      // After the stub, in the meter's order; moved only when out of place, so nothing comes in twice.
+      if (meter.children[i + 1] !== el) meter.insertBefore(el, meter.children[i + 1] ?? null);
+      $(".st-pct", el).textContent = chip.value;
+      $(".st-bars", el).replaceChildren(...chip.bars.map((pct) => {
+        const bar = doc.createElement("i");
+        bar.classList.toggle("high", pct >= 60);
+        bar.style.setProperty("--fill", String(Math.min(1, pct / 100)));
+        return bar;
+      }));
+      el.classList.toggle("off", !chip.shown);
+    });
+    for (const gone of drawn.values()) gone.remove();
+    $(".st-stub", meter).classList.toggle("off", !known.length || known.some(([, chip]) => chip.shown));
   }
 
   /** Today's rivers run in again from the left, in the palette now worn. */
