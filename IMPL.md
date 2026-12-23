@@ -1,12 +1,13 @@
 # IMPL: klepsydra main
 
-## Branch fix/guard-1009 (#1009): git in a loop, git merge-tree and a curl that prints
-- **Slice**: stacked on feat/guard-sed-surface. `git -C` in a `for` loop is judged once per value (`each_value`), when every value is plain text and nothing
-  else in the command mentions the name (`LOOP_OFF`: eval, source, declare and kin); `git merge-tree` is a read; `curl_prints` is a short list of options.
-  A bare `git pull --ff-only` in the main checkout passes while it stands on main and main follows origin's (`tracks_main`).
-  From this job's own misfires (12-23): the text of a `${X:-..}` is no program of its own, and a file `cat` writes sets nothing in git's environment.
-- **Left refused**: `cd "$d"` in a loop, and a curl address with a variable in it.
-- **Next**: the week's calls, an independent review until clean, the PR.
+## Branch fix/guard-1009 (#1009): git merge-tree, a curl that prints, a bare pull of main
+- **Slice**: stacked on feat/guard-sed-surface. `git merge-tree` is a read; `curl_prints` is a short list of options with no config file of curl's about; a bare
+  `git pull --ff-only` in the main checkout passes while it stands on main, main follows origin's (`tracks_main`) and the command pushes nothing.
+- **Decided**: r1 found 4 Blocking, most in the loop values. Each loosening was then measured on the week's 657 refusals: loops freed 4, merge-tree 4, curl 3, the bare
+  pull 3, a default's text 1, a file `cat` writes 1. Loops, the default and `cat` are dropped: they gave most of the holes and free almost nothing. merge-tree, curl and the
+  pull stay, narrowed as r1 asked.
+- **Left refused**: `git -C "$d"` and `cd "$d"` in a loop; a curl address with a variable in it.
+- **Next**: the mutants after the merge, the week's calls, an independent review until clean, the PR.
 
 ## Branch feat/guard-sed-surface (#859, #902): a sed word bash builds is refused only when it may be an option
 - **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is a file name when each value in it comes from a place that cannot give an
@@ -31,6 +32,9 @@
   clauses (`$[` in `SED_VAR`; a sum joined to a name, now `${f}0` from the lexer), removed.
   The pass on that (7fe14775) found 4 Blocking: `sed -i 1d '$[0]/'"$f"` (a quoted `$` hid the path; now any plain `$` beside a name in a file sed edits is refused, `holds_dollar`);
   `IFS=0; sed p $((0))-i F` (a sum is split too); `"$fé"` (bash's names are ASCII); a `$` with its name on the next line (unreadable, `SPLIT_DOLLAR`). Each has rows and mutants.
+  The pass on those (714d31bd) found 4 Blocking and 4 Should-fix, all fixed: a name over two lines (`SPLIT_DOLLAR`, heredoc bodies too); IFS set by a sum or for a list, not only
+  beside the sed word (`ctx.ifs`; `IFS=, read` alone is let be); a `$` that is text is marked by the lexer (`Seg.plain_words`) in place of counting (`holds_dollar`, gone), so it is
+  seen in a value, a loop's list, a glob and after `--`; `$$` is one expansion. `'routes.$id.tsx'` passes: only a name the command sets, a `..`, or a variable or glob beside it is refused.
 - **Next**: a pass on those fixes, the checks tier, the week's replay, push, CI green, squash-merge; then fix/guard-1009 (r1: 4 Blocking, being fixed).
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 

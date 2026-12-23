@@ -118,8 +118,8 @@ ARITH_COMMAND = re.compile(r"(?:(?!\w\s+[\w$]|[\w}\])]\s*/\s*[A-Za-z_])(?:[\w\s+
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
 # A $NAME that a quote, or a letter outside ASCII, ends inside a word.
 NAME_THEN_QUOTE = re.compile(r"""([A-Za-z_][A-Za-z0-9_]*)(?:(?=[^\W\x00-\x7f])|(?:\\\n)*["'$\\](?:\\\n|["'$\\])*[\w(\[])""")
-# A $ and what it expands on the next line: bash joins them before it reads either.
-SPLIT_DOLLAR = re.compile(r"\$(?:\\\n)+[\w({\[@*#?!$'\"-]")
+# A $ and what it expands, or a name, over two lines: bash joins them before it reads either.
+SPLIT_DOLLAR = re.compile(r"\$(?:\\\n)+[\w({\[@*#?!$'\"-]|\$[A-Za-z_][A-Za-z0-9_]*(?:\\\n)+\w")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
@@ -151,6 +151,7 @@ class Seg:
         self.piped = False  # in a pipeline or backgrounded: a subshell too
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
         self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
+        self.plain_words = set()  # indexes of words holding a $ that is text ('a$b', \$, a lone $)
         self.redirected = False  # a redirect, heredoc included, seen in it
 
     @property
@@ -220,9 +221,11 @@ class Lexer:
                         st["seg"].tilde_words.add(len(st["seg"].words))
                     if st["quoted"]:
                         st["seg"].quoted_words.add(len(st["seg"].words))
+                    if st.get("plain"):
+                        st["seg"].plain_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
-            st["var"] = st["split"] = st["arith"] = st["tilde"] = False
+            st["var"] = st["split"] = st["arith"] = st["tilde"] = st["plain"] = False
             st["dollars"] = 0
 
         def endseg(op):
@@ -256,6 +259,7 @@ class Lexer:
                 else:
                     st["word"].append(s[i + 1] if i + 1 < n else "")
                     st["has"] = st["quoted"] = True
+                    st["plain"] = st.get("plain") or st["word"][-1] == "$"
                     i += 2
             elif c == "'":
                 j = s.find("'", i + 1)
@@ -265,6 +269,7 @@ class Lexer:
                 st["word"].append(s[i + 1 : j])
                 st["seg"].strings.append(s[i + 1 : j])
                 st["has"] = st["quoted"] = True
+                st["plain"] = st.get("plain") or "$" in st["word"][-1]
                 i = j + 1
             elif c == '"':
                 i = self.dquote(i + 1, st, here)
@@ -296,10 +301,10 @@ class Lexer:
                 i = self.dquote(i + 2, st, here)
             elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                 k = self.name_end(i, st)
-                st["word"].append("${" + s[i + 1 : k] + "}" if k else c)  # $NAME, $1, $@: kept as written
+                st["word"].append("${" + s[i + 1 : k] + "}" if k else s[i : i + 1 + (s[i + 1] == "$")])  # $NAME, $1, $@: kept as written
                 st["has"] = st["var"] = st["split"] = True
                 st["dollars"] = st.get("dollars", 0) + 1
-                i = k or i + 1
+                i = k or i + 1 + (s[i + 1] == "$")  # ($$_y: the $$, then _y)
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 # bash puts a /dev/fd path where it stands, in the word around it.
                 i = self.parse(i + 2, ")", (st["seg"], -1))
@@ -398,6 +403,7 @@ class Lexer:
                 st["word"].append(c)
                 st["has"] = True
                 st["glob"] = st.get("glob") or c in "*?[{"
+                st["plain"] = st.get("plain") or c == "$"
                 i += 1
         endword()
         if close is not None or st["redir"] is not None:
@@ -515,6 +521,9 @@ class Lexer:
             c = text[k]
             if c == "\\":
                 k += 2
+            elif c == "$" and re.match(r"(?:\\\n)+\(", text[k + 1 : k + 99]):
+                sub.ok = False
+                k += 1
             elif c == "$" and k + 1 < m and text[k + 1] == "(":
                 k = sub.parse(k + 2, ")", where)
             elif c == "`":
@@ -539,6 +548,7 @@ class Lexer:
             if c == "\\" and i + 1 < n:
                 if s[i + 1] != "\n":
                     st["word"].append(s[i + 1] if s[i + 1] in '$`"\\' else s[i : i + 2])
+                    st["plain"] = st.get("plain") or s[i + 1] == "$"
                 i += 2
             elif SPLIT_DOLLAR.match(s, i):
                 self.ok = False
@@ -559,12 +569,14 @@ class Lexer:
                 st["word"].append(SUBST)
                 st["subst"] = True
             else:
-                k = 0
+                k = own = 0
                 if c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                     st["var"], st["dollars"] = True, st.get("dollars", 0) + 1
-                    k = self.name_end(i, st)
-                st["word"].append("${" + s[i + 1 : k] + "}" if k else c)
-                i = k or i + 1
+                    k, own = self.name_end(i, st), s[i + 1] == "$"
+                elif c == "$":
+                    st["plain"] = True
+                st["word"].append("${" + s[i + 1 : k] + "}" if k else s[i : i + 1 + own])
+                i = k or i + 1 + own
         if i >= n:
             self.ok = False
         # The string's value, as a command reading it would get it.
@@ -614,6 +626,7 @@ class Lexer:
         if text is None:
             text, self.ok = raw, False
         st["word"].append(text)
+        st["plain"] = st.get("plain") or "$" in text
         st["seg"].strings.append(text)
         st["has"] = st["quoted"] = True
         return j + 1
