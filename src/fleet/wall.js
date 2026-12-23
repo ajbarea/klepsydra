@@ -530,10 +530,14 @@ function wornFace(face, id) {
   const w = identity({ session_id: id, face }, cast);
   return { name: w.name, face: w.face, accent: w.accent };
 }
-/** Redraw the clock while it shows: at once when forced, else at most every CLOCK_EVERY_MS. */
+/** Redraw the clock while it shows: at once when forced or when who is asking changed, else at most every CLOCK_EVERY_MS. */
 const CLOCK_EVERY_MS = 5000;
+let clockAsks = ""; // the sessions asking when it was last drawn
 function drawClock(force = false) {
-  if (!clock.shown || (!force && Date.now() - clockDrawn < CLOCK_EVERY_MS)) return;
+  if (!clock.shown) return;
+  const asks = sessions.flatMap((s) => (s.status === "needs_you" ? [s.session_id] : [])).join();
+  if (!force && asks === clockAsks && Date.now() - clockDrawn < CLOCK_EVERY_MS) return;
+  clockAsks = asks;
   clockDrawn = Date.now();
   const nowS = Math.floor(clockDrawn / 1000);
   const fd = fleetDay(dayView, sessions, latest.cards, nowS, null, wornFace);
@@ -635,6 +639,8 @@ const rooms = createRooms({
   },
   savePanelWidth: savePanelWidth("needs"),
   onPanelResized: () => showDensity(),
+  // A replay shows the asks of its own moment, not the new one.
+  poolShows: () => document.body.classList.contains("streams-calm") && replay == null,
   onLayout: () => {
     render();
     showDensity();
@@ -1195,7 +1201,8 @@ function render(snapshot) {
   };
   const was = [...wall.children].map((el) => el.dataset.key).filter((k) => !k.startsWith("lane:"));
   const next = lanes(visibleCards(), wallLayout()).filter((x) => !x.lane).map((c) => c.id);
-  if (shouldSlide(was, next, snapshot) && canSlide()) {
+  // Over Today the cards are out of sight, and a slide of the whole page would shut its open card and hide its glide.
+  if (shouldSlide(was, next, snapshot) && canSlide() && !clock.shown) {
     const done = document.startViewTransition(() => sync()).updateCallbackDone.finally(() => {
       if (drawing === done) drawing = null;
     });
@@ -1793,9 +1800,11 @@ addEventListener("blur", closeMenus);
 const moreMenu = document.getElementById("more-menu");
 function closeMore(refocus) {
   if (moreMenu.hidden) return;
+  const held = moreMenu.contains(document.activeElement);
   moreMenu.hidden = true;
   moreButton.setAttribute("aria-expanded", "false");
-  if (refocus && usable(moreButton)) moreButton.focus({ preventScroll: true });
+  // Narrowed to the phone's layout, the button is gone: the view takes the keyboard.
+  if (refocus || held) [moreButton, clockRoot].find(usable)?.focus({ preventScroll: true });
 }
 function openMore(last = false) {
   for (const item of moreMenu.querySelectorAll("[data-for]")) {

@@ -1510,7 +1510,8 @@ sessions and points to the app for the to-do file.
 When a session blocks or finishes while you are in Needs you, a toast names
 it, and **Enter** shows its card. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
-while you are typing or a dialog is open.
+while you are typing, a dialog is open, or Today's streams are showing, where
+the amber pool rises with **Answer** instead.
 
 **Which files.** Pick other files under **Files** in Settings, or let a session own one: an orchestrator that
 keeps the queue runs

@@ -171,7 +171,8 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     }
     // Where it is now: its latest logged state (or the card's), so an ask
     // logged in this very second counts though its span has no length yet.
-    const nowState = lanes?.states?.length
+    // The app reads the log every few seconds: a card that changed since says it first.
+    const nowState = lanes?.states?.length && !(s && at !== null && at > lanes.states.at(-1)[0])
       ? { state: FROM_HOOK[lanes.states.at(-1)[1]] ?? "idle", since: Math.max(lanes.states.at(-1)[0], start) }
       : at !== null && s ? { state: FROM_CARD[s.status] ?? "idle", since: at } : null;
     if (!segs.length && !nowState) continue;

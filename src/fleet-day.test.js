@@ -274,6 +274,19 @@ test("?at= names a clock time in the fleet's zone or epoch seconds, inside the w
   }
 });
 
+test("a snapshot newer than the day log says who asks, and who was answered", () => {
+  const { day, sessions, cards } = sample();
+  const has = (n, id) => n.some((x) => x.id === id);
+  const now = (id, status, at) => sessions.map((s) => (s.session_id === id ? { ...s, status, status_at: at } : s));
+  assert.ok(has(needsYou(fleetDay(day, sessions, cards, NOW, TZ), NOW), A));
+  const logged = day.sessions[A].states.at(-1)[0];
+  assert.ok(!has(needsYou(fleetDay(day, now(A, "working", logged + 60), cards, NOW, TZ), NOW), A), "answered, the log not read again yet");
+  assert.ok(has(needsYou(fleetDay(day, now(A, "working", logged - 60), cards, NOW, TZ), NOW), A), "an older snapshot does not undo the log");
+  assert.ok(!has(needsYou(fleetDay(day, sessions, cards, NOW, TZ), NOW), B));
+  const ask = needsYou(fleetDay(day, now(B, "needs_you", NOW - 2), cards, NOW, TZ), NOW).find((x) => x.id === B);
+  assert.equal(ask?.wait, 2, "an ask two seconds old, before the log is read again");
+});
+
 test("the day at a moment cuts every span there and drops what came after", () => {
   const { day, sessions, cards } = sample();
   const fd = fleetDay(day, sessions, cards, NOW, TZ);

@@ -243,7 +243,7 @@
 @media (max-width: 1100px) {
 #water-clock .top { grid-template-columns: 1fr auto; }
 }
-@media (max-width: 700px) {
+@media (width < 700px) {
 #water-clock .top { padding: 10px 14px 8px; gap: 8px 12px; grid-template-columns: 1fr; }
 #water-clock .brand { gap: 10px; }
 #water-clock h1 { font-size: 20px; }
@@ -341,7 +341,7 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
   #water-clock .top { grid-template-columns: auto 1fr; }
   #water-clock .side-ctl { grid-column: 1 / -1; justify-items: start; }
 }
-@media (max-width: 700px) {
+@media (width < 700px) {
   #water-clock .top { grid-template-columns: 1fr; }
   #water-clock .pool { grid-template-columns: 76px minmax(0, 1fr); min-height: 0; border-radius: 48px 14px 14px 48px; }
   #water-clock .pool .water { width: 76px; height: 76px; }
@@ -438,10 +438,10 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
 #water-clock.is-calm .src.is-gate .glyph svg { width: 22px; height: 22px; }
 #water-clock.is-calm .src .txt {
   position: absolute; left: calc(100% + 6px); top: 1px;
-  display: flex; align-items: baseline; gap: 8px; max-width: min(54vw, 640px);
+  display: flex; align-items: baseline; gap: 8px; max-width: min(var(--room, 54vw), 640px);
   pointer-events: none; white-space: nowrap; line-height: 14px;
 }
-#water-clock.is-calm .src .nm { font: 600 11.5px/14px var(--font); letter-spacing: .01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; flex: none; max-width: min(32vw, 380px); }
+#water-clock.is-calm .src .nm { font: 600 11.5px/14px var(--font); letter-spacing: .01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; flex: none; max-width: min(calc(var(--room, 54vw) * .6), 380px); }
 #water-clock.is-calm .src.is-orch .nm { letter-spacing: .01em; }
 #water-clock.is-calm .src:is(.is-gate, [data-key="h"]) .nm { font-weight: 500; color: var(--text-dim); }
 #water-clock.is-calm .src .sub { display: block; font-size: 11.5px; line-height: 14px; color: var(--text-dim); max-width: none; min-width: 0; flex: 0 1 auto; }
@@ -511,6 +511,9 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: cal
 }
 .streams-calm .bar :is(.day-ctl button, .more-open):hover { background: var(--button-hover); color: var(--text); }
 .streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
+@media (forced-colors: active) {
+  .streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+}
 .day-ctl .wide { display: none; }
 /* Beside the terminal the new-session button keeps its engine's logo and account; its name stays for a screen reader. */
 @media (width < 1080px) {

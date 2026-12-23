@@ -397,6 +397,7 @@ function frameIn() {
     // Back in reverse, so each one's next sibling is home before it.
     else for (const seat of [...SEATS].reverse()) seat.home.insertBefore(seat.node, seat.before);
     if (held !== document.activeElement) held?.focus?.({ preventScroll: true });
+    shutCard(); // the other layout's rows would never shut it
   }
   // Fit the window on the desktop; the phone keeps its page scroll.
   root.classList.toggle("is-fit", !S.phone);
@@ -404,6 +405,9 @@ function frameIn() {
   document.body.classList.toggle("streams-calm", calm && !root.hidden);
   if (controls) controls.hidden = !calm || root.hidden;
   showLegend();
+  // A control the new layout does not have hands the keyboard to the view.
+  const at = document.activeElement;
+  if (!root.hidden && at !== document.body && at?.closest(".bar, #water-clock") && !at.checkVisibility()) root.focus({ preventScroll: true });
   return W;
 }
 /** The calm rows' height as Auto judges it: the window under the bar, whatever is open or asking in it now. */
@@ -534,8 +538,11 @@ function glideStep(ts) {
     m.row.h = m.h0 + (m.h1 - m.h0) * e;
   }
   for (const put of seats) put();
+  followCard();
   S.dirtyOv = true;
-  if (k === 1) glide = null;
+  if (k < 1) return;
+  glide = null;
+  if (S.hover) hover(S.hover.x, S.hover.y); // another stream may have come to rest under a still pointer
 }
 /** The top and height of `row`'s water: all of it, but for a calm row's name strip. */
 const waterY = (row) => row.y + (row.strip || 0);
@@ -580,6 +587,7 @@ scroller.addEventListener("scroll", () => {
   S.scroll = scroller.scrollTop;
   S.dirtyOv = true;
   if (S.hover) hover(S.hover.x, S.hover.y);
+  else followCard();
   kick();
 }, { passive: true });
 
@@ -688,7 +696,7 @@ function fillSide() {
           // In Details; while the runs are shown, at the row too, so they can be folded with it shut.
           if (S.expanded || legendOpen) (legendOpen ? $("#wc-totals") : band).append(more);
           sideEls.push(more);
-          if (!legendOpen) seats.push(() => { more.style.top = `${row.y - L.pinH}px`; });
+          if (!legendOpen) seat(() => { more.style.top = `${row.y - L.pinH}px`; });
         } else {
           // Just under the label; at 44 px on touch, held inside the row.
           const y0 = row.y - L.pinH;
@@ -709,6 +717,8 @@ function fillSide() {
         s.querySelector(".sub").hidden = !s.querySelector(".sub").textContent || row.kind === "headless";
         wireCard(s, row);
         tagFor(row);
+        // Its words end before its tag, however little of the window the streams have.
+        t.style.setProperty("--room", `${L.plotW - 14 - (row.tagW || 8)}px`);
         // What the row's marks keep clear of: its name on the left, its tag on the right.
         row.nameW = t.offsetLeft + t.offsetWidth - L.labelW + 6;
       } else if (!S.phone) mouthFor(row);
@@ -719,14 +729,14 @@ function fillSide() {
     }
   }
 }
+/** Run `put`, which sets a part on its row, now and at each step of a glide. */
+function seat(put) { put(); seats.push(put); }
 // A pinned row's label sits on the stage; a band row's in the band, which scrolls.
 function place(e, row) {
-  const put = () => {
+  seat(() => {
     e.style.top = (row.pin ? row.y : row.y - L.pinH) + "px"; e.style.height = row.h + "px";
     e.style.setProperty("--rh", row.h + "px");
-  };
-  put();
-  seats.push(put);
+  });
   if (e.classList.contains("src")) e.style.width = L.labelW + "px";
   // Calm, the pinned rows come first for the keyboard too, as they stand: the lock, the orchestrator, then the band.
   if (!row.pin) band.append(e);
@@ -735,7 +745,9 @@ function place(e, row) {
 }
 /** The quiet words beside a calm row's name: the orchestrator's role, and with room for it what a live session is on. */
 function calmTask(r) {
-  const task = S.density === "comfortable" && LIVE.has(stateNow(r)) ? (r.orch ? r.members.find((m) => m.id === r.current)?.title : r.title) : null;
+  const shown = (x) => (x.orch ? x.holder : x.name);
+  const twin = S.rivers.some((x) => x !== r && shown(x) === shown(r)); // two streams of one name need their work to tell them apart
+  const task = twin || (S.density === "comfortable" && LIVE.has(stateNow(r))) ? (r.orch ? r.members.find((m) => m.id === r.current)?.title : r.title) : null;
   return [r.orch ? "orchestrator" : null, task].filter(Boolean).join(", ");
 }
 /** A calm row in words, for a reader who cannot see the water: who, on what, in what state and for how long. */
@@ -1914,16 +1926,17 @@ function sample(ts, work) {
   if (probe.gaps.length < PROBE_FRAMES) return;
   const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
   const r1 = (v) => Math.round(v * 10) / 10;
+  const due = S.calm ? FLOW_MS : 1000 / 60; // the calm water's own pace, else a 60 Hz screen's
   const out = {
     frames: probe.gaps.length,
     gl: Boolean(gl),
     p50: r1(q(probe.gaps, 0.5)), p95: r1(q(probe.gaps, 0.95)), p99: r1(q(probe.gaps, 0.99)), max: r1(Math.max(...probe.gaps)),
-    over: probe.gaps.filter((g) => g > 1000 / 60 * 1.5).length,
+    over: probe.gaps.filter((g) => g > due * 1.5).length,
     work50: r1(q(probe.work, 0.5)), work95: r1(q(probe.work, 0.95)), workMax: r1(Math.max(...probe.work)),
   };
   probe = null;
   root.dataset.frames = JSON.stringify(out);
-  if (out.p95 > 20 || out.work95 > 8) log.warn("clock: frames over budget", out);
+  if (out.p95 > due * 1.2 || out.work95 > 8) log.warn("clock: frames over budget", out);
   else log.debug("clock: frames", out);
 }
 
@@ -1990,7 +2003,7 @@ function rowAt(y) {
 }
 function segAt(segs, t) { for (const s of segs) if (t >= s.start && t < s.end) return s; return null; }
 function hover(x, y) {
-  if (x == null) { shutCard(); cross.hidden = true; return; }
+  if (x == null) { leaveCard(); cross.hidden = true; return; }
   const t = tOf(x);
   cross.hidden = false; cross.style.left = x + "px"; // inside the plot, as x is; the tooltip is outside it
   cross.querySelector("span").textContent = hm(t);
@@ -2010,22 +2023,49 @@ function hover(x, y) {
 // focus where they are, the pointer can move onto it (it touches its row and
 // stands still while the pointer is near), and it stays until either leaves.
 let card = null; // { key, x, by } while one is open; x is where it was hung, in the plot
-let shutKey = null; // the row whose card Escape shut: it stays shut until the pointer or focus is elsewhere
+let shutKey = null; // the row whose card Escape shut under the pointer: it stays shut until the pointer is elsewhere
+let shutFocus = null; // the same for the row the keyboard is on: until the focus moves
 const CARD_REACH = 130; // px along the row before the card follows
 const LABEL_X = -12; // hung from the faces, a card starts under the name
 function openCard(row, t, x, by) {
   if (row?.key !== shutKey) shutKey = null;
   // From its face, a pinned stream opens none: all of it and more stands under the rows.
-  if (!row?.key || shutKey || (by !== "pointer" && S.pinned === row.key) || !tell(row, t)) { tip.hidden = true; hang(null); return; }
+  const none = !row?.key || (!shutKey && !tell(row, t));
+  if (none && by === "pointer") { leaveCard(); return; }
+  if (none || shutKey || (by !== "pointer" && S.pinned === row.key)) { tip.hidden = true; hang(null); return; }
   if (card?.key !== row.key || Math.abs(x - card.x) > CARD_REACH) hang({ key: row.key, x, by });
-  tip.hidden = false;
-  const tw = tip.offsetWidth, th = tip.offsetHeight, top = vy(row);
+  placeCard(row);
+}
+/** The open card under `row` where it stands now, or over it at the foot; out of sight while the row has scrolled away. */
+function placeCard(row) {
+  const top = vy(row);
+  tip.hidden = !row.pin && (top + row.h <= L.pinH || top >= L.VH);
+  if (tip.hidden) return;
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
   let lx = L.labelW + card.x + 18; if (lx + tw > L.W - 8) lx = L.labelW + card.x - tw - 18;
   const under = top + row.h;
   tip.style.left = Math.max(4, lx) + "px";
   tip.style.top = (under + th <= L.VH ? under : Math.max(0, top - th)) + "px";
 }
+/** The open card goes with its row as the row glides or scrolls. */
+function followCard() {
+  const row = card && L.rows.find((r) => r.key === card.key);
+  if (row) placeCard(row);
+}
 function shutCard() { tip.hidden = true; hang(null); shutKey = null; }
+/** The key of the row whose face the keyboard is on, else null. */
+function focusedRow() {
+  const a = document.activeElement?.closest("#water-clock .src");
+  return a?.matches(":focus-visible") ? a.dataset.focus?.slice("src:".length) ?? null : null;
+}
+/** The pointer has left: back to the card of the stream the keyboard is on, else none. */
+function leaveCard() {
+  const key = S.calm ? focusedRow() : null;
+  const row = key && key !== shutFocus && L.rows.find((r) => r.key === key);
+  shutKey = null;
+  if (row) openCard(row, S.win.end, LABEL_X, "focus");
+  else shutCard();
+}
 /** Make `next` the open card, or none; the lock's brings its flood with it. */
 function hang(next) {
   const flood = (c) => S.calm && c?.key === "g";
@@ -2043,19 +2083,19 @@ function refreshCard() {
 /** Open `row`'s card from its face, `s`. */
 function wireCard(s, row) {
   s.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") openCard(row, S.win.end, LABEL_X, "label"); });
-  s.addEventListener("pointerleave", (e) => { if (!tip.contains(e.relatedTarget) && !plot.contains(e.relatedTarget)) shutCard(); });
-  s.addEventListener("focus", () => { if (!rebuilding && s.matches(":focus-visible")) { shutKey = null; openCard(row, S.win.end, LABEL_X, "focus"); } });
-  s.addEventListener("blur", () => { if (!rebuilding && card?.by === "focus") shutCard(); });
+  s.addEventListener("pointerleave", (e) => { if (!tip.contains(e.relatedTarget) && !plot.contains(e.relatedTarget)) leaveCard(); });
+  s.addEventListener("focus", () => { if (!rebuilding && s.matches(":focus-visible")) { shutKey = shutFocus = null; openCard(row, S.win.end, LABEL_X, "focus"); } });
+  s.addEventListener("blur", () => { if (rebuilding) return; shutFocus = null; if (card?.by === "focus") shutCard(); });
 }
 // A face rebuilt or moved from under the pointer never says it was left.
 document.addEventListener("pointermove", (e) => {
-  if (card?.by === "label" && !e.target.closest?.("#water-clock .src, #wc-tip, #wc-plot")) shutCard();
+  if (card?.by === "label" && !e.target.closest?.("#water-clock .src, #wc-tip, #wc-plot")) leaveCard();
 }, { passive: true });
 tip.addEventListener("pointerleave", (e) => {
   if (!S.calm || plot.contains(e.relatedTarget)) return;
   S.hover = null;
   cross.hidden = true;
-  shutCard();
+  leaveCard();
 });
 
 /** Fill the card with what `row` was at `t`, and in the calm view what it is now; false for a row with nothing to say. */
@@ -2291,7 +2331,7 @@ document.addEventListener("keydown", (e) => {
   if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typing(e) || document.querySelector(OVERLAYS)) return;
   const k = e.key.toLowerCase();
   if ("wasd".includes(k) && k.length === 1) { held.add(k); kick(); e.preventDefault(); }
-  else if (k === "escape" && card) { shutKey = card.key; hang(null); tip.hidden = true; e.preventDefault(); }
+  else if (k === "escape" && card) { shutKey = card.key; shutFocus = focusedRow(); hang(null); tip.hidden = true; e.preventDefault(); }
   else if (k === "escape" && S.pinned) { pin(null); e.preventDefault(); }
   else if (k === "0" || k === "home") { range("day"); e.preventDefault(); }
 }, true);
