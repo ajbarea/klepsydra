@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { apply, createTurns, readRow, valueWords, viewOf } from "./fleet/settings.js";
 import { START, WORKERS, speaks, stageState } from "./fleet/stage.js";
-import { NEEDS_LAYOUTS, ROWS, SECTIONS, VOICE_MODES, changed, filterRows } from "./settings/registry.js";
+import { NEEDS_LAYOUTS, ROWS, SECTIONS, VOICE_MODES, accountRow, changed, filterRows } from "./settings/registry.js";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const row = (id) => ROWS.find((r) => r.id === id);
@@ -37,7 +37,8 @@ test("every row has a known section, a unique id, words, and either its own comm
       assert.equal(typeof r.read, "function", `${r.id}: read`);
     }
   }
-  for (const s of SECTIONS) assert.ok(ROWS.some((r) => r.section === s.id), `section ${s.id} has rows`);
+  // Accounts' rows come from the readings (accountRow).
+  for (const s of SECTIONS) assert.equal(ROWS.some((r) => r.section === s.id), s.id !== "accounts", `section ${s.id} has rows`);
   for (const s of SECTIONS) assert.match(s.why, /\b(you|your|agents?)\b.*\.$/i, `${s.id} says what it does for you or the agents`);
 });
 
@@ -445,10 +446,19 @@ test("a reset clears every key the app saves, and only those", () => {
   // The two whose key is worked out from an argument.
   const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: ["ledger_width", "needs_width"] };
   const saved = files.flatMap((f) =>
-    [...code[f].matchAll(/(?<!fn )\bwrite_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
+    [...code[f].matchAll(/(?<!fn )\b(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
   );
-  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\bwrite_pref\(/g)].length + 2, "every write_pref call was read");
+  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(/g)].length + 2, "every write_pref and change_pref call was read");
   assert.deepEqual([...new Set(cleared)].sort(), [...new Set(saved)].sort());
+});
+
+test("a hidden account's save that was refused changes nothing anywhere (#555)", () => {
+  const rust = read("src-tauri/src/accounts.rs");
+  const body = rust.match(/pub fn set_account_shown\([\s\S]*?\n\}/)[0];
+  // An unreadable prefs.json reads as nobody hidden, so what it holds is sent only once it took the change.
+  assert.match(body, /if !crate::change_pref\([^{]*\{\s*return Err\([\s\S]*?\n {4}\}\s*publish\(&app\);\s*Ok\(\(\)\)/);
+  assert.equal(body.match(/publish\(/g).length, 1);
+  assert.match(read("src-tauri/src/phone.rs"), /hidden::mark\(&mut readings, &crate::accounts::now\(&of\)\)/, "the phone hides what the windows were last told");
 });
 
 test("a row's default marks it changed only while its value differs", () => {
@@ -530,12 +540,40 @@ test("the Voices row offers keryx's modes as the app names them", () => {
 
 test("the tray opens the settings page by its hash, which the wall reads at start and on change", () => {
   const fleet = read("src-tauri/src/fleet.rs");
-  assert.match(fleet, /let page = if settings == Some\(true\) \{\s*"wall\.html#settings"\s*\} else \{\s*"wall\.html"\s*\};/, "a wall made now loads the page");
+  assert.match(fleet, /Page::Settings => "wall\.html#settings",\s*Page::Accounts => "wall\.html#settings\/accounts",/, "a wall made now loads the page");
   assert.match(fleet, /"location\.hash = '#settings'"/, "a wall already open is sent the hash");
-  assert.match(fleet, /"if \(location\.hash === '#settings'\) location\.hash = ''"/, "and Open wall or a card click takes it back to the cards");
+  assert.match(fleet, /"location\.hash = '#settings\/accounts'"/, "and the section's, from the meter");
+  assert.match(fleet, /"if \(location\.hash\.startsWith\('#settings'\)\) location\.hash = ''"/, "and Open wall or a card click takes it back to the cards");
   assert.doesNotMatch(fleet, /emit\("open-settings"/, "no event a wall still loading would miss");
   const wall = read("src/fleet/wall.js");
   assert.match(wall, /addEventListener\("hashchange", showView\);[\s\S]*\nshowView\(\);\n$/);
+});
+
+test("an account's row is found by what people call it, is changed only when hidden, and says what its switch does", () => {
+  const rows = [
+    accountRow({ id: "p", name: "Claude · Personal", harness: "claude" }),
+    accountRow({ id: "g", name: "Google AI Pro", harness: "agy" }),
+    accountRow({ id: "c", name: "GitHub Copilot", harness: "copilot" }),
+  ];
+  const all = [...ROWS, ...rows];
+  assert.deepEqual(filterRows(all, "account").filter((r) => r.section === "accounts").length, 3);
+  assert.deepEqual(filterRows(all, "antigravity").map((r) => r.id).filter((id) => id.startsWith("account-")), ["account-g"]);
+  for (const r of rows) {
+    assert.equal(changed(r, true), false, "shown is how an account starts");
+    assert.equal(changed(r, false), true);
+    assert.equal(r.control.says, "Show on the meter");
+    assert.ok(SECTIONS.some((s) => s.id === r.section));
+  }
+  assert.equal(new Set(all.map((r) => r.id)).size, all.length);
+});
+
+test("the preview's meter holds a part per account, leaves out one switched off, and drops one that is gone", () => {
+  const chip = { name: "Google AI Pro", mark: { icon: "agy" }, value: "18%", bars: [18] };
+  const on = stageState(START, "account-g", { value: true, chip });
+  assert.equal(on.chips["account-g"].shown, true);
+  assert.equal(stageState(on, "account-g", { value: false, chip }).chips["account-g"].shown, false);
+  assert.deepEqual(stageState(on, "account-g", { chip: null }).chips, {});
+  assert.deepEqual(START.chips, {}, "the start is never written to");
 });
 
 test("viewOf passes a row's answer through its view, or as the value", () => {

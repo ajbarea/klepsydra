@@ -186,7 +186,7 @@ html, body {
 /* ── Chips: text first, like NVIDIA's HUD. Neutral ink and
    bold tabular values; colour is status only, on the pips. ── */
 #chips { display: flex; align-items: center; }
-#chips:empty { display: none; }
+#chips[data-layout]:empty, #chips:empty { display: none; } /* over the full layout's grid, whose empty columns keep their gaps */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -226,6 +226,8 @@ html, body {
   border-radius: calc(4px * var(--scale));
   border: calc(1.5px * var(--scale)) solid currentColor;
 }
+/* Two Claude accounts side by side: which one each is. */
+.who { font-size: calc(var(--size-sub) * var(--scale)); font-weight: 600; white-space: nowrap; }
 .val {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -348,6 +350,21 @@ html, body {
 #zoom.on { opacity: 1; transition: none; }
 
 #empty[hidden] { display: none; }
+/* Every account hidden: one word, which opens Settings. */
+#stub {
+  align-self: start;
+  padding: calc(3px * var(--scale)) calc(6px * var(--scale));
+  font: 600 calc(var(--size-sub) * var(--scale)) / 1.4 var(--font);
+  color: var(--text);
+  text-shadow: inherit;
+  background: none;
+  border: 0;
+  border-radius: calc(4px * var(--scale));
+  cursor: pointer;
+}
+#stub[hidden] { display: none; }
+#stub:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+#stub:focus-visible { outline: calc(2px * var(--scale)) solid var(--text); }
 
 /* The window takes this size. */
 #frame {

@@ -738,4 +738,24 @@ mod tests {
             assert_eq!((seen_r.y, seen_r.bottom()), (work.y, work.bottom()));
         }
     }
+
+    #[test]
+    fn a_meter_made_shorter_keeps_the_edge_it_sits_against() {
+        let right = Rect {
+            x: SCREEN.x + SCREEN.w - 600,
+            y: SCREEN.y + SCREEN.h - 48,
+            w: 600,
+            h: 48,
+        };
+        let left = Rect {
+            x: SCREEN.x,
+            ..right
+        };
+        for w in [430, 260, 80] {
+            let r = grow_from_edges(right, w, 48, SCREEN);
+            assert_eq!((r.w, r.x + r.w, r.y), (w, right.x + right.w, right.y));
+            let l = grow_from_edges(left, w, 48, SCREEN);
+            assert_eq!((l.w, l.x, l.y), (w, left.x, left.y));
+        }
+    }
 }

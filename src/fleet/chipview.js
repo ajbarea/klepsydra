@@ -34,7 +34,8 @@ function pip(row, lead, opts, big = lead) {
   return p;
 }
 
-function mark(chip) {
+/** An account's mark (chips.js markOf): its engine's logo, or its organisation's monogram. */
+export function mark(chip) {
   const m = el("span", "mark");
   m.setAttribute("aria-hidden", "true");
   if (chip.mark.mono) m.append(el("span", "mono", chip.mark.mono));
@@ -53,7 +54,7 @@ function make(chip) {
 }
 
 function linearBody(chip, opts) {
-  const body = [mark(chip), el("b", "val", chip.value), el("span", "when", chip.when)];
+  const body = [mark(chip), ...(chip.who ? [el("span", "who", chip.who)] : []), el("b", "val", chip.value), el("span", "when", chip.when)];
   if (chip.pips.length) {
     const pips = el("span", "pips");
     pips.setAttribute("aria-hidden", "true");
@@ -99,7 +100,7 @@ const looks = new WeakMap(); // each chip element's last drawn look
 function paint(c, chip, opts) {
   // Redrawn only when what it shows changed: the strip redraws every few seconds.
   const look = [opts.layout, opts.mode, opts.stops.low, opts.stops.mid, opts.stops.high, opts.stops.midAt, opts.stops.highAt,
-    chip.value, chip.when, chip.age, chip.ageText, chip.route?.window, chip.stale, chip.detail.join("\n"),
+    chip.value, chip.when, chip.age, chip.ageText, chip.who, chip.route?.window, chip.stale, chip.detail.join("\n"),
     chip.pips.map((r) => `${r.window}:${r.state}:${r.pct}:${rowAge(r, opts.now) > STALE_AFTER_MS}`).join(",")].join("|");
   if (looks.get(c) === look) return;
   looks.set(c, look);

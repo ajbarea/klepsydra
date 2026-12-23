@@ -104,7 +104,15 @@ fn main() {
         )
     };
     let usage: Option<Usage> = dir.map(|dir| {
-        let read: Usage = Arc::new(move || klepsydra_fleet::usage::read([&dir]));
+        let read: Usage = Arc::new(move || {
+            let mut readings = klepsydra_fleet::usage::read([&dir]);
+            let saved = klepsydra_fleet::prefs::read_at(&dir.join("prefs.json"));
+            klepsydra_fleet::hidden::mark(
+                &mut readings,
+                &klepsydra_fleet::hidden::of(saved.as_ref()),
+            );
+            readings
+        });
         read
     });
     let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);

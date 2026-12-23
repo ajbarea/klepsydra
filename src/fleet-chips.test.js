@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ROUTE_ORDER, routeLane, toRows } from "./gauge.js";
-import { AGE_TEXT_AFTER_MS, STALE_AFTER_MS, ageText, cellWhen, chipName, clockAt, dockKey, hiddenRows, leadOf, markOf, primaryChip, toChips } from "./fleet/chips.js";
+import { AGE_TEXT_AFTER_MS, STALE_AFTER_MS, ageText, cellWhen, chipName, clockAt, dockKey, hiddenRows, leadOf, markOf, primaryChip, shownChips, toChips } from "./fleet/chips.js";
 
 const NOW = Date.UTC(2026, 10, 18, 18, 23); // Wed 18 Nov, 1:23 PM EST
 const S = NOW / 1000;
@@ -155,6 +155,90 @@ test("faces dock by account, then by engine, else nowhere", () => {
   assert.equal(dockKey({ engine: "claude", account: { id: "gone" } }, c), null);
   assert.equal(dockKey({}, c), null);
   assert.equal(dockKey(null, c), null);
+});
+
+test("hiding any one account, any several, or all closes the rest up in order (#555)", () => {
+  const all = chips(LIVE);
+  const names = all.map((c) => c.id);
+  for (let mask = 0; mask < 2 ** all.length; mask++) {
+    const hidden = names.filter((_, i) => mask & (1 << i));
+    assert.deepEqual(shownChips(all, hidden).map((c) => c.id), names.filter((id) => !hidden.includes(id)), `hidden: ${hidden}`);
+  }
+  assert.deepEqual(shownChips(all, ["gone", ""]).length, all.length, "an id no account has hides nothing");
+});
+
+test("a hidden account is still read: the route stays its own, never moved to an account that shows (#555)", () => {
+  const all = chips(LIVE);
+  const pick = all.find((c) => c.route);
+  assert.equal(pick.id, "agy-primary");
+  assert.ok(shownChips(all, [pick.id]).every((c) => !c.route), "no other chip takes the mark");
+  assert.equal(all.find((c) => c.id === pick.id).route, pick.route, "and what was read is not written to");
+});
+
+test("Copilot hidden before its first reading stays hidden after it (#555)", () => {
+  const waiting = chips(LIVE).find((c) => c.placeholder);
+  const read = chips([...LIVE, reading("copilot-primary", "GitHub Copilot", { ai_credits: win(5, 999) }, { harness: "copilot" })]).find((c) => c.harness === "copilot");
+  assert.equal(waiting.id, "copilot-primary");
+  assert.equal(read.id, waiting.id);
+});
+
+test("two Claude accounts side by side are both named; one alone needs no name (#555)", () => {
+  const all = chips(LIVE);
+  const who = (list) => list.filter((c) => c.harness === "claude").map((c) => [c.who, c.mark]);
+  assert.deepEqual(who(shownChips(all)), [["Personal", { icon: "claude" }], ["RIT", { icon: "claude" }]]);
+  const others = (list) => list.filter((c) => c.harness !== "claude");
+  assert.deepEqual(others(shownChips(all)), others(all), "the others stay as they are, mark and all");
+  assert.deepEqual(who(shownChips(all, ["96130a18-106b"])), [[undefined, { icon: "claude" }]]);
+  assert.deepEqual(who(shownChips(all, ["6f5fe38b-9f23"])), [[undefined, { mono: "RIT" }]]);
+  const two = (a, b) => who(shownChips(chips([reading("a", a, { five_hour: win(1, 99) }), reading("b", b, { five_hour: win(2, 99) })]))).map(([w]) => w);
+  assert.deepEqual(two("Acme Labs", "Acme Studio"), ["Acme Labs", "Acme Studio"], "one first word for two: each whole name");
+  assert.deepEqual(two("", "Team"), ["Claude", "Team"]);
+});
+
+test("two accounts under one name are numbered by their ids, the same whichever is hidden or read last (#555)", () => {
+  const two = (late) => chips(["b", "a"].map((id) => reading(id, "Personal", { five_hour: win(5, 99) }, id === late ? { written_at: S - 1, observed_at: S - 1 } : {})));
+  for (const late of ["a", "b"]) {
+    const all = two(late).filter((c) => !c.placeholder);
+    assert.deepEqual(all.map((c) => [c.id, c.name]), [["a", "Claude · Personal 1"], ["b", "Claude · Personal 2"]]);
+    assert.deepEqual(shownChips(all).map((c) => c.who), ["Personal 1", "Personal 2"]);
+    assert.equal(shownChips(all, ["a"])[0].name, "Claude · Personal 2", "its number stays its own");
+    assert.deepEqual(all[0].mark, { icon: "claude" });
+  }
+  assert.deepEqual(chips(LIVE).map((c) => c.name).filter((n) => / \d$/.test(n)), [], "no number where names differ");
+  const none = chips(["a", "b"].map((id) => reading(id, "", { five_hour: win(5, 99) }))).filter((c) => !c.placeholder);
+  assert.deepEqual(none.map((c) => c.name), ["Claude 1", "Claude 2"]);
+});
+
+test("a number stays its account's own: when its twin is hidden, and beside a name that ends in one (#555)", () => {
+  const all = (...labels) => chips(labels.map((l, i) => reading(`id${i}`, l, { five_hour: win(5, 99) }))).filter((c) => !c.placeholder);
+  assert.deepEqual(shownChips(all("Personal", "Personal", "Acme"), ["id0"]).map((c) => c.who).sort(), ["Acme", "Personal 2"]);
+  const names = all("Personal", "Personal", "Personal 1").map((c) => c.name).sort();
+  assert.deepEqual(names, ["Claude · Personal 1", "Claude · Personal 2", "Claude · Personal 3"]);
+});
+
+test("no account's name on the meter changes as another is hidden (#555)", () => {
+  for (const labels of [["Quarry-Works-Engineering-Team", "Quarry-Works-Marketing-Team", "Quarry-Works-Fundraising-Team"], ["Acme", "Acme Engineering Lab", "RIT"], ["Personal", "Personal", "RIT"]]) {
+    const all = chips(labels.map((l, i) => reading(`id-${i}`, l, { five_hour: win(5, 99) }))).filter((c) => !c.placeholder);
+    const names = new Map(shownChips(all).map((c) => [c.id, c.who]));
+    for (const { id } of all) for (const c of shownChips(all, [id])) assert.equal(c.who, names.get(c.id), `${id} hidden`);
+  }
+});
+
+test("a long organisation's name is cut in the middle, and two that differ at the end still do (#555)", () => {
+  const who = (...labels) => shownChips(chips(labels.map((l, i) => reading(`id${i}`, l, { five_hour: win(5, 99) })))).filter((c) => c.who).map((c) => c.who).sort();
+  const long = "Acme Research Laboratory for Distributed Systems";
+  const [n, s] = who(`${long} North`, `${long} South`);
+  assert.ok([...n].length <= 18 && [...s].length <= 18 && n !== s, `${n} | ${s}`);
+  assert.ok([...who("x".repeat(150), "Personal").at(-1)].length <= 18);
+  assert.ok(chips([reading("a", long, { five_hour: win(5, 99) })]).some((c) => c.name.endsWith(long)), "its hover has it whole");
+  // Names that differ only in the middle would be cut to the same letters.
+  assert.deepEqual(who("Quarry Works Engineering Team", "Quarry Works Marketing Team"), ["Engineering Team", "Marketing Team"]);
+  assert.deepEqual(who("Quarry Works Engineering Team", "Quarry Works Marketing Team", "Quarry Works"), ["Engineering Team", "Marketing Team", "Quarry Works"]);
+  assert.deepEqual(who("Quarry Works Big Team", "Quarry Works Big Team Big Team"), ["Team", "Team Big Team"], "a name keeps its last word");
+  assert.deepEqual(who("Quarry-Works-East-Team", "Quarry-Works-West-Team"), ["Quarry-Wo…ast-Team", "Quarry-Wo…est-Team"]);
+  assert.deepEqual(who("Quarry-Works-Engineering-Team", "Quarry-Works-Marketing-Team"), ["Quarry-Wo…ing-Team 1", "Quarry-Wo…ing-Team 2"]);
+  assert.deepEqual(who("Quarry Works Engineering Team", "Quarry Works Marketing Team", "Engineering Team", "Engineering Team 1"),
+    ["Engineering Team 1", "Engineering Team 2", "Engineering Team 3", "Marketing Team"], "a number another name has is passed over");
 });
 
 test("every chip carries a spoken line naming each shown window", () => {
