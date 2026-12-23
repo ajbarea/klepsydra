@@ -216,7 +216,9 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
     const chip = {
       key: account,
       account,
+      id: account,
       harness,
+      label: String(first.accountLabel ?? "").trim(),
       name: chipName(harness, first.accountLabel),
       mark: markOf(harness, first.accountLabel),
       windows,
@@ -248,7 +250,8 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
     if (chips.some((c) => c.harness === harness)) continue;
     const name = chipName(harness, null);
     chips.push({
-      key: `${harness}:placeholder`, account: null, harness, name, mark: markOf(harness, null),
+      // The account its first reading will name (fleet accounts), so one hidden before it stays hidden.
+      key: `${harness}:placeholder`, account: null, id: `${harness}-primary`, harness, label: "", name, mark: markOf(harness, null),
       windows: [], pips: [], hidden: [], lead: null, out: false, value: "–", when: "no reading yet",
       route: null, ageMs: Number.NaN, stale: false, unknown: false, age: null, ageText: null, observedAt: Number.NaN, placeholder: true,
       detail: [name, "No reading yet"], spoken: `${name}: no reading yet`,
@@ -258,6 +261,27 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
   // Route order by the chip's first lane; a placeholder ranks by its engine's.
   const rank = (c) => Math.min(...(c.windows.length ? c.windows : [{ harness: c.harness }]).map(laneRank));
   return chips.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || String(a.key).localeCompare(String(b.key)));
+}
+
+/**
+ * The chips the meter shows: `chips` less the accounts whose id is in
+ * `hidden`, in the same order. The route was worked out before, on every
+ * account, so hiding one never moves it to another chip. Two Claude chips
+ * side by side each wear the Claude mark and a name (`who`): the
+ * organisation's first word, or its whole name when two start alike.
+ */
+export function shownChips(chips, hidden = []) {
+  const off = new Set(hidden);
+  const shown = chips.filter((c) => !off.has(c.id));
+  const claude = shown.filter((c) => c.harness === "claude");
+  if (claude.length < 2) return shown;
+  const first = (c) => c.label.split(/[\s\-_·/.]+/).find(Boolean) ?? "Claude";
+  const firsts = claude.map(first);
+  return shown.map((c) => {
+    if (c.harness !== "claude") return c;
+    const word = first(c);
+    return { ...c, mark: { icon: HARNESS_ICON.claude }, who: firsts.filter((w) => w === word).length > 1 ? c.label || word : word };
+  });
 }
 
 /**

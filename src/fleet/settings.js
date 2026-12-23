@@ -4,8 +4,9 @@
 // refused change reads as it is.
 
 import { createLog } from "../log.js";
-import { filterRows, ROWS, SECTIONS } from "../settings/registry.js";
+import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
+import { mark as accountMark } from "./chipview.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
 import { createStage } from "./stage.js";
 
@@ -107,14 +108,18 @@ const LAYOUT_ART = {
  * (`latest`: write() lets its last call win, so each choice goes to it at once
  * instead of waiting for the one before), or for a slider { view(),
  * wire({ input, value, note, shown }) }, which returns the function that
- * picks a value. Outside the app (`inApp` false) a row the app reads is
+ * picks a value. `accounts` { list(), write(id, on) } gives Accounts its rows,
+ * one per account of the meter: { id, name, harness, mark, shown, value, bars }.
+ * Outside the app (`inApp` false) a row the app reads is
  * hidden; in it, only an `optional` row is. `preview` is stage.js createStage's `cast`
- * and `loop`. Returns { refresh, sync(rowId), dress(), reveal(rowId),
- * destroy }: refresh reads every row (on each open, and when the window
+ * and `loop`. Returns { refresh, sync(rowId), syncAccounts(), dress(),
+ * reveal(rowId), goTo(sectionId), destroy }: refresh reads every row (on each open, and when the window
  * comes back to the front), sync re-reads one bound row after its state
  * changed on the wall.
  */
-export function mountSettings({ container, invoke, inApp = true, bindings = {}, preview = null, onBack }) {
+export function mountSettings({ container, invoke, inApp = true, bindings: given = {}, accounts = null, preview = null, onBack }) {
+  const bindings = { ...given }; // an account's row adds its own
+  const all = [...ROWS]; // the page's rows, the accounts' among them
   const rows = new Map(); // row id -> { row, el, label, note, reset, ctrl, turns, shown, show(view), pick(value) }
   const labels = new Map(); // row id -> the label shown now
   const unavailable = new Set(); // rows whose read failed: hidden
@@ -183,6 +188,9 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   });
   /** Bring section `id` to the top, its tab marked. */
   function goTo(id) {
+    // Its rows may still be on their way (Accounts, on a wall just made): gone to once they are here.
+    awaited = sections.get(id).hidden ? id : null;
+    if (awaited) return;
     sections.get(id).scrollIntoView({ block: "start" });
     clicked = { id, y: scrollY };
     markReading();
@@ -193,6 +201,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   // brings to the line; so a tab just clicked stays marked until the page moves.
   // Worked out whole each time, so there is always one and only one.
   const READ_AT = 90;
+  let awaited = null; // the section to go to once it has rows
   let clicked = null; // { id, y }: the section gone to last, and where that put the page
   function markReading() {
     if (container.hidden) return;
@@ -217,7 +226,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   window.addEventListener("scroll", onMove, { passive: true });
   window.addEventListener("resize", onMove);
 
-  for (const row of ROWS) {
+  function addRow(row) {
     const el = make("div", { className: `settings-row type-${row.control.type}`, id: `row-${row.id}` });
     el.dataset.rowId = row.id;
     const label = make("span", { className: "settings-row-label", id: `label-${row.id}`, textContent: row.label });
@@ -239,6 +248,48 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     });
     $(`.settings-rows[data-section="${row.section}"]`).append(el);
     rows.set(row.id, e);
+    return e;
+  }
+  for (const row of ROWS) addRow(row);
+
+  let listed = ""; // the accounts on the page, in order
+  /** Show each account as the wall now knows it: a row for a new one, none for one gone. */
+  function syncAccounts() {
+    const list = accounts?.list() ?? [];
+    const ids = list.map((a) => `account-${a.id}`);
+    if (ids.join() !== listed) {
+      listed = ids.join();
+      for (const row of all.filter((r) => r.section === "accounts" && !ids.includes(r.id))) {
+        rows.get(row.id).el.remove();
+        rows.delete(row.id);
+        labels.delete(row.id);
+        delete bindings[row.id];
+        stage?.show(row.id, { chip: null });
+      }
+      const kept = new Map(list.map((a) => [`account-${a.id}`, a]));
+      const listedRows = ids.map((id) => rows.get(id)?.row ?? accountRow(kept.get(id)));
+      // Each section's rows in the page's order: a search ranks equals by it.
+      all.splice(0, all.length, ...SECTIONS.flatMap((s) => (s.id === "accounts" ? listedRows : ROWS.filter((r) => r.section === s.id))));
+      for (const row of listedRows) {
+        if (rows.has(row.id)) continue;
+        const a = kept.get(row.id);
+        bindings[row.id] = {
+          view() {
+            const now = accounts.list().find((x) => x.id === a.id);
+            return now ? { value: now.shown, label: now.name, chip: now } : {};
+          },
+          write: (on) => accounts.write(a.id, on),
+        };
+        const icon = accountMark(a);
+        icon.classList.add("account-mark");
+        addRow(row).label.before(icon);
+      }
+      const box = $('.settings-rows[data-section="accounts"]');
+      // Moved only when out of order: a row moved loses the focus inside it.
+      ids.forEach((id, i) => box.children[i] === rows.get(id).el || box.insertBefore(rows.get(id).el, box.children[i] ?? null));
+    }
+    for (const id of ids) sync(id);
+    applySearch(); // with no account, no section
   }
 
   // The resets of many settings: one in each section's heading, and one for the page at its end.
@@ -468,7 +519,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       return asked.get(key);
     };
     await Promise.all(
-      ROWS.map((r) => {
+      all.map((r) => {
         // The wall holds a bound row's value: shown in the frame the page opens, never an empty group first.
         if (bindings[r.bind]) return sync(r.id);
         const counts = rows.get(r.id).turns.read();
@@ -499,12 +550,12 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     if (!id) return;
     clearSearch();
     goTo(id);
-    ROWS.map((r) => rows.get(r.id)).filter((r) => r.row.section === id && !r.el.hidden).slice(0, 1).forEach(focusControl);
+    all.map((r) => rows.get(r.id)).filter((r) => r.row.section === id && !r.el.hidden).slice(0, 1).forEach(focusControl);
   });
 
   function applySearch() {
     const query = search.value;
-    const found = filterRows(ROWS, query, labels);
+    const found = filterRows(all, query, labels);
     const matches = new Set(found.map((r) => r.id));
     const active = Boolean(query.trim());
     for (const b of bulk) b.paint();
@@ -513,23 +564,25 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     let total = 0;
     for (const [id, sec] of sections) {
       let count = 0;
-      for (const r of ROWS.filter((x) => x.section === id)) {
+      for (const r of all.filter((x) => x.section === id)) {
         const on = matches.has(r.id) && !unavailable.has(r.id);
         rows.get(r.id).el.hidden = !on;
         if (on) count++;
       }
       sec.hidden = count === 0;
       nav.get(id).hidden = count === 0;
+      browse.querySelector(`[data-section="${id}"]`).hidden = !all.some((r) => r.section === id && !unavailable.has(r.id));
       total += count;
     }
     // The best match's section first; with no search, back in the page's own order.
-    const order = [...new Set([...found.map((r) => r.section), ...sections.keys()])].map((id) => sections.get(id));
+    const order = [...new Set([...(active ? found.map((r) => r.section) : []), ...sections.keys()])].map((id) => sections.get(id));
     const now = [...$(".settings-sections").querySelectorAll(".settings-section")];
     // Moved only when the order changes: a section moved loses the focus inside it.
     if (order.some((sec, i) => sec !== now[i])) {
       $(".settings-foot").before(...order);
       $(".settings-nav").append(...order.map((sec) => nav.get(sec.id.slice("sec-".length))));
     }
+    if (awaited && !sections.get(awaited).hidden) goTo(awaited);
     onMove(); // the tab marked may be one the search hid, or the reverse
     empty.hidden = total > 0 || !active;
     browse.hidden = empty.hidden;
@@ -577,10 +630,19 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     refresh() {
       for (const b of bulk) b.forget();
       clicked = null;
+      awaited = null;
       markReading();
+      syncAccounts();
       return refresh();
     },
     sync,
+    syncAccounts,
+    /** Bring section `id` to the top, now or once it has rows. */
+    goTo(id) {
+      if (!sections.has(id)) return;
+      clearSearch();
+      goTo(id);
+    },
     /** The cast changed: put it on the preview. */
     dress: () => stage?.dress(),
     /** Bring row `id` into view, its control focused. */
@@ -693,6 +755,13 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     if (type === "toggle") {
       const tog = labelled(make("button", { type: "button", className: "tog" }, make("i")));
       tog.setAttribute("role", "switch");
+      if (row.control.says) {
+        // The words beside the switch come first in its name, then whose switch it is.
+        const says = make("span", { className: "tog-says", id: `says-${row.id}`, textContent: row.control.says });
+        says.addEventListener("click", () => tog.click());
+        tog.setAttribute("aria-labelledby", `says-${row.id} label-${row.id}`);
+        e.ctrl.append(says);
+      }
       tog.setAttribute("aria-checked", "false");
       const pick = async (want) => {
         const view = await run(want, tog);

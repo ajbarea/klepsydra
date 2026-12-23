@@ -31,7 +31,7 @@ import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
 import { WAITING, toRows, usageRows } from "../gauge.js";
-import { hiddenRows } from "./chips.js";
+import { hiddenRows, toChips } from "./chips.js";
 import { wireOpacityPick } from "./opacitypick.js";
 import { subscribeOpacity } from "../opacity.js";
 import { readMode, readStops, syncEntries } from "../gaugeview.js";
@@ -279,6 +279,7 @@ function paintNewSession() {
 async function readRows() {
   try {
     ns.rows = toRows(await window.__TAURI__.core.invoke("read_usage"), Date.now());
+    settingsController?.syncAccounts();
   } catch (err) {
     log.warnRepeat("read_usage", "read_usage failed, so + New session shows no room", err);
   }
@@ -1038,11 +1039,13 @@ function paintRing(el, c) {
 // for a snapshot that carries readings (the phone server's).
 function paintLimits(now) {
   const all = usageRows(latestSnapshot, now);
-  limits.hidden = all === null;
+  // An account hidden from the meter is hidden here too; with all of them hidden, so is the block.
+  const kept = all?.filter((r) => !r.hidden);
+  limits.hidden = all === null || (all.length > 0 && kept.length === 0);
   if (all === null) return;
   // A spent week hides its account's session row, as on the gauge strip.
-  const hidden = hiddenRows(all);
-  const rows = all.filter((r) => !hidden.has(r));
+  const hidden = hiddenRows(kept);
+  const rows = kept.filter((r) => !hidden.has(r));
   limitWait.hidden = rows.length > 0;
   limitWait.textContent = WAITING;
   syncEntries(limitRows, rows, { compact: true, stops: readStops(), mode: readMode() }, true);
@@ -2511,12 +2514,30 @@ if (inTauri)
     meterShown = Boolean(on);
     settingsController?.sync("meter_shown");
   }).catch((err) => log.warn("meter_subscribe failed, so Settings may show the meter's old state", err));
+// The accounts the meter hides (ids): changed on the settings page or by a right-click on the meter.
+let hiddenAccounts = [];
+if (inTauri)
+  follow("hidden_accounts_subscribe", (ids) => {
+    hiddenAccounts = Array.isArray(ids) ? ids : [];
+    settingsController?.syncAccounts();
+  }).catch((err) => log.warn("hidden_accounts_subscribe failed, so Settings may show an account's old switch", err));
+/** Every account the meter knows, shown or not, in its order: none before the first reading, as on the meter. */
+const accountList = () =>
+  (ns.rows.length ? toChips(ns.rows) : []).map((c) => ({
+    id: c.id, name: c.name, harness: c.harness, mark: c.mark, shown: !hiddenAccounts.includes(c.id), value: c.value, bars: c.pips.slice(0, 2).map((r) => r.pct ?? 0),
+  }));
+const showAccount = async (account, on) => {
+  await tauri("set_account_shown", { account, on });
+  // The app's own word may come after this answer: the row shows what was saved either way.
+  hiddenAccounts = [...hiddenAccounts.filter((id) => id !== account), ...(on ? [] : [account])];
+};
 const inApp = (view) => () => (inTauri ? view() : { available: false });
 /** The page, built the first time it opens: a wall that never shows it loads no cast for it. */
 const settingsPage = () => (settingsController ??= mountSettings({
   container: settingsEl,
   invoke: tauri,
   inApp: inTauri,
+  accounts: { list: accountList, write: showAccount },
   bindings: {
     density: { view: () => ({ value: choice }), write: pickDensity },
     layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
@@ -2617,10 +2638,13 @@ if (inTauri) {
   tauri("get_character_motion").then(known, () => known(true));
 }
 
+/** Whether the hash names the settings page: #settings, or #settings/accounts for a section of it. */
+const atSettings = () => /^#settings(\/|$)/.test(location.hash);
+
 /** Open the settings page, on row `row` when one is named. */
 function openSettings(row = null) {
   if (served) return;
-  if (location.hash !== "#settings") history.pushState(null, "", "#settings");
+  if (!atSettings()) history.pushState(null, "", "#settings");
   showView();
   if (row) settingsPage().reveal(row);
 }
@@ -2632,14 +2656,28 @@ function openSettings(row = null) {
  */
 function leaveSettings() {
   if (settingsEl.hidden) return;
-  if (location.hash === "#settings") history.replaceState(null, "", location.pathname + location.search);
+  if (atSettings()) history.replaceState(null, "", location.pathname + location.search);
   showView();
 }
 
 let wallScroll = 0; // where the cards were scrolled to, to come back to
-/** Show the page the hash names: the settings page for #settings, else the wall. */
+/**
+ * Run `act` once the page has loaded: a wall made at #settings is moved to the
+ * fragment by the browser after this script, which takes the scroll and focus.
+ */
+const afterLoad = (act) => (document.readyState === "complete" ? act() : addEventListener("load", () => setTimeout(act), { once: true }));
+
+/** Show the page the hash names: the settings page for #settings, at the section it names, else the wall. */
 function showView() {
-  const settings = location.hash === "#settings" && !served;
+  const settings = atSettings() && !served;
+  const section = settings && location.hash.split("/")[1];
+  if (section) {
+    // Read once, so the same link works again.
+    history.replaceState(null, "", "#settings");
+    showView();
+    afterLoad(() => settingsPage().goTo(section));
+    return;
+  }
   if (settings === !settingsEl.hidden) return;
   if (settings) {
     wallScroll = scrollY;
@@ -2657,11 +2695,8 @@ function showView() {
     scrollTo(0, 0);
     settingsPage().dress();
     settingsPage().refresh();
-    // A wall loaded at #settings: the browser's own move to the fragment, after this
-    // script, takes the focus to the page's start, so the search takes it after load.
-    const search = () => settingsEl.querySelector("#settings-search-input").focus({ preventScroll: true });
-    if (document.readyState === "complete") search();
-    else addEventListener("load", () => setTimeout(search), { once: true });
+    if (inTauri) readRows(); // the accounts as they are now
+    afterLoad(() => settingsEl.querySelector("#settings-search-input").focus({ preventScroll: true }));
   } else {
     // A card asked for from outside while Reset all still asks: the answer is no.
     for (const d of settingsEl.querySelectorAll("dialog[open]")) d.close("cancel");

@@ -15,7 +15,7 @@ pub const MAX_ACCOUNTS: usize = 32;
 pub const MAX_SESSIONS: usize = 512;
 
 /// An account folder's name as the hook makes it (its `owned` check).
-fn account_name(name: &str) -> bool {
+pub fn account_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -186,7 +186,8 @@ pub const WINDOWS: [&str; 8] = [
 /// reconciles them): each cut to its label, its times and each of `WINDOWS`'
 /// percent and reset time, numbers only. The account id becomes `a1`, `a2`,
 /// ... in the ids' sorted order, which groups the readings as the id does and
-/// says nothing of it; the session id and API time stay home.
+/// says nothing of it; the session id and API time stay home. A reading marked
+/// `hidden` (hidden.rs `mark`) keeps the mark, and no other word for it passes.
 pub fn phone_view(readings: &[Value]) -> Value {
     let usable: Vec<(&Object, &Object)> = readings
         .iter()
@@ -210,6 +211,9 @@ pub fn phone_view(readings: &[Value]) -> Value {
             }
             if let Some(harness) = harness_of(r) {
                 o.insert("harness".into(), Value::from(harness));
+            }
+            if r.get("hidden") == Some(&Value::Bool(true)) {
+                o.insert("hidden".into(), Value::Bool(true));
             }
             for k in STAMPS {
                 if let Some(t) = r.get(k).filter(|v| v.is_number()) {

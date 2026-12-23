@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ROUTE_ORDER, routeLane, toRows } from "./gauge.js";
-import { AGE_TEXT_AFTER_MS, STALE_AFTER_MS, ageText, cellWhen, chipName, clockAt, dockKey, hiddenRows, leadOf, markOf, primaryChip, toChips } from "./fleet/chips.js";
+import { AGE_TEXT_AFTER_MS, STALE_AFTER_MS, ageText, cellWhen, chipName, clockAt, dockKey, hiddenRows, leadOf, markOf, primaryChip, shownChips, toChips } from "./fleet/chips.js";
 
 const NOW = Date.UTC(2026, 10, 18, 18, 23); // Wed 18 Nov, 1:23 PM EST
 const S = NOW / 1000;
@@ -155,6 +155,43 @@ test("faces dock by account, then by engine, else nowhere", () => {
   assert.equal(dockKey({ engine: "claude", account: { id: "gone" } }, c), null);
   assert.equal(dockKey({}, c), null);
   assert.equal(dockKey(null, c), null);
+});
+
+test("hiding any one account, any several, or all closes the rest up in order (#555)", () => {
+  const all = chips(LIVE);
+  const names = all.map((c) => c.id);
+  for (let mask = 0; mask < 2 ** all.length; mask++) {
+    const hidden = names.filter((_, i) => mask & (1 << i));
+    assert.deepEqual(shownChips(all, hidden).map((c) => c.id), names.filter((id) => !hidden.includes(id)), `hidden: ${hidden}`);
+  }
+  assert.deepEqual(shownChips(all, ["gone", ""]).length, all.length, "an id no account has hides nothing");
+});
+
+test("a hidden account is still read: the route stays its own, never moved to an account that shows (#555)", () => {
+  const all = chips(LIVE);
+  const pick = all.find((c) => c.route);
+  assert.equal(pick.id, "agy-primary");
+  assert.ok(shownChips(all, [pick.id]).every((c) => !c.route), "no other chip takes the mark");
+  assert.equal(all.find((c) => c.id === pick.id).route, pick.route, "and what was read is not written to");
+});
+
+test("Copilot hidden before its first reading stays hidden after it (#555)", () => {
+  const waiting = chips(LIVE).find((c) => c.placeholder);
+  const read = chips([...LIVE, reading("copilot-primary", "GitHub Copilot", { ai_credits: win(5, 999) }, { harness: "copilot" })]).find((c) => c.harness === "copilot");
+  assert.equal(waiting.id, "copilot-primary");
+  assert.equal(read.id, waiting.id);
+});
+
+test("two Claude accounts side by side are both named; one alone needs no name (#555)", () => {
+  const all = chips(LIVE);
+  const who = (list) => list.filter((c) => c.harness === "claude").map((c) => [c.who, c.mark]);
+  assert.deepEqual(who(shownChips(all)), [["Personal", { icon: "claude" }], ["RIT", { icon: "claude" }]]);
+  assert.ok(shownChips(all).filter((c) => c.harness !== "claude").every((c) => c.who === undefined));
+  assert.deepEqual(who(shownChips(all, ["96130a18-106b"])), [[undefined, { icon: "claude" }]]);
+  assert.deepEqual(who(shownChips(all, ["6f5fe38b-9f23"])), [[undefined, { mono: "RIT" }]]);
+  const two = (a, b) => who(shownChips(chips([reading("a", a, { five_hour: win(1, 99) }), reading("b", b, { five_hour: win(2, 99) })]))).map(([w]) => w);
+  assert.deepEqual(two("Acme Labs", "Acme Studio"), ["Acme Labs", "Acme Studio"], "one first word for two: each whole name");
+  assert.deepEqual(two("", "Team"), ["Claude", "Team"]);
 });
 
 test("every chip carries a spoken line naming each shown window", () => {
