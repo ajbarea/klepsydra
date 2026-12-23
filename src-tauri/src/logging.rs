@@ -159,7 +159,6 @@ fn say_started(
     let (file, data) = (shown(file), shown(data));
     let unread;
     let mut kv: Vec<(&str, Kv)> = vec![
-        ("pid", std::process::id().into()),
         ("platform", std::env::consts::OS.into()),
         ("log_level", level.as_str().into()),
         ("log_file", file.as_str().into()),

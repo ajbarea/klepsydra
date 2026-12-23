@@ -414,7 +414,7 @@ test("the app gives a start its facts before any window, and does what it settle
     "let at = start::At { dir: crate::klepsydra_dir(app), own: crate::own_dir(), config: app.path().app_config_dir().ok(), places: tauri_plugin_window_state::DEFAULT_FILENAME, old: crate::legacy_dir(app), second: crate::second_copy(), webview2: cfg!(windows), keys: &APP_KEYS, };",
     "start::begin(&at, var, |pid| ended(pid, BROWSER_WAIT_MS)); for (name, value) in &start.env { set_or_remove(name, value.as_deref()); } app.manage(start);",
     "Some(v) => std::env::set_var(name, v), None => std::env::remove_var(name),",
-    'for (level, text) in &start.says { log::log!(*level, "{text}"); } if start.tell_voices { crate::launch::apply_voices(); }',
+    'for (level, event, text) in &start.says { log::log!(*level, event = *event; "{text}"); } if start.tell_voices { crate::launch::apply_voices(); }',
     "app.try_state::<Start>().and_then(|s| s.gpu)",
     "if crate::write_pref(app, start::GPU_KEY, Value::Bool(on)) {",
     "Ok(()) => std::env::set_var(start::BROWSER_ENV, pid.to_string()),");

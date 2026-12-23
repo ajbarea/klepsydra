@@ -1738,7 +1738,8 @@ unit, and `fleet cutover` starts it. It logs one JSON line per decision to
 <!-- budget: 340 words -->
 The Rust shell and the pages (the gauge and the wall) write to one file,
 `logs/klepsydra.log` in the app data dir: on Windows
-`%LOCALAPPDATA%\dev.ajsoftworks.klepsydra\logs`, and under `KLEPSYDRA_DIR` when
+`%LOCALAPPDATA%\dev.ajsoftworks.klepsydra\logs`, on Linux
+`~/.local/share/dev.ajsoftworks.klepsydra/logs`, and under `KLEPSYDRA_DIR` when
 that is set. Each line is one JSON object in the
 [log schema the fleet's repos share](src-tauri/fleet/tests/fixtures/log/log_schema.json):
 when, how bad, which module (`webview::<file>` for a page), `event` (a name that

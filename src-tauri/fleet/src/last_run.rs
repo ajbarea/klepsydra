@@ -128,9 +128,8 @@ mod tests {
 
     impl Dir {
         fn new(tag: &str) -> Self {
-            let name = format!("klepsydra-last-run-{tag}-{}", std::process::id());
-            let dir = std::env::temp_dir().join(name);
-            let _ = std::fs::remove_dir_all(&dir);
+            let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("klepsydra-last-run-{tag}-{nanos}"));
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }

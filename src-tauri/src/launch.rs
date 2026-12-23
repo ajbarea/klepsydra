@@ -1612,7 +1612,7 @@ pub async fn agy_models(app: tauri::AppHandle) -> Result<Vec<AgyModel>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::said::{error_line, last_line};
+    use crate::said::{card_line, error_line, last_line};
 
     #[test]
     fn a_default_prefs_json_refused_is_an_error_the_wall_shows() {
@@ -2467,6 +2467,28 @@ mod tests {
             "{v}"
         );
         assert_eq!(v["target"], "klepsydra::launch");
+    }
+
+    #[test]
+    fn a_wsl_failure_is_told_by_its_first_line_and_not_by_its_advice() {
+        let advice = "If this error was unexpected, please consider searching for existing issues at https://github.com/microsoft/WSL/issues";
+        let wsl = format!(
+            "\r\nThe operation timed out because a response was not received from the virtual machine or container.\r\nError code: Wsl/Service/CreateInstance/HCS_E_CONNECTION_TIMEOUT\r\n{advice}\r\n"
+        );
+        for (out, err) in [("", wsl.as_str()), (&wsl, "")] {
+            assert_eq!(
+                card_line(Some(-1), out, err, || unreachable!()),
+                Err(Failure {
+                    card: "The operation timed out because a response was not received from the virtual machine or container.".into(),
+                    exit_code: Some(-1),
+                    error_code: Some("Wsl/Service/CreateInstance/HCS_E_CONNECTION_TIMEOUT".into()),
+                    late: false,
+                })
+            );
+        }
+        // Advice with nothing before it is still all there is.
+        let alone = card_line(Some(1), "", advice, || unreachable!());
+        assert_eq!(alone.unwrap_err().card, advice);
     }
 
     #[test]

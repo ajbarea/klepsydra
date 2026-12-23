@@ -52,7 +52,7 @@ fn bench(n: u32, out: &mut impl Write) -> std::io::Result<()> {
             .map(|_| {
                 let began = Instant::now();
                 for i in 0..n {
-                    let line = json_line(&format_args!("wsl jump: ok in {i} s"), &record);
+                    let line = json_line(&format_args!("a jump: ok in {i} s"), &record);
                     std::hint::black_box(line);
                 }
                 began.elapsed().as_nanos() as f64 / f64::from(n)

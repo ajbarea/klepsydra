@@ -9,7 +9,7 @@ pub struct Failure {
     pub card: String,
     /// The process's exit code, when it ended with one.
     pub exit_code: Option<i32>,
-    /// The code WSL names its own failure with (`Wsl/Service/0x8007274c`).
+    /// The code the failure was named with, when it was.
     pub error_code: Option<String>,
     /// Nothing answered in time, so the call may still land.
     pub late: bool,
@@ -53,23 +53,19 @@ pub fn error_line(text: &str) -> String {
     short(&last_line(text))
 }
 
-/// The line wsl.exe ends a failure of its own with, which says nothing of it.
+/// In the advice that ends a failure on the way into Linux, which says nothing of it.
 const SEARCH_ISSUES: &str = "consider searching for existing issues";
-/// Before the code wsl.exe names its failure with.
+/// Before the code such a failure is named with.
 const ERROR_CODE: &str = "Error code:";
 
-/// The line of `text` that says what failed, and WSL's code for it: the last
-/// line, or the first when that last is only WSL's advice.
+/// The line of `text` that says what failed, and the code for it: the last line,
+/// or the first when that last is only advice.
 fn reason(text: &str) -> (String, Option<String>) {
     let last = last_line(text);
     if !last.contains(SEARCH_ISSUES) {
         return (short(&last), None);
     }
-    let lines = || {
-        text.lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.contains(SEARCH_ISSUES))
-    };
+    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = lines().next().unwrap_or(&last);
     let code = lines().find_map(|l| l.strip_prefix(ERROR_CODE));
     (short(first), code.map(|c| short(c.trim())))
@@ -127,26 +123,5 @@ mod tests {
             (killed.card.as_str(), killed.exit_code),
             ("by a signal", None)
         );
-    }
-
-    #[test]
-    fn a_wsl_failure_is_told_by_its_first_line_and_not_by_its_advice() {
-        let advice = "If this error was unexpected, please consider searching for existing issues at https://github.com/microsoft/WSL/issues";
-        let wsl = format!(
-            "\r\nThe operation timed out because a response was not received from the virtual machine or container.\r\nError code: Wsl/Service/CreateInstance/HCS_E_CONNECTION_TIMEOUT\r\n{advice}\r\n"
-        );
-        for (out, err) in [("", wsl.as_str()), (&wsl, "")] {
-            assert_eq!(
-                failed(-1, out, err),
-                Failure {
-                    card: "The operation timed out because a response was not received from the virtual machine or container.".into(),
-                    exit_code: Some(-1),
-                    error_code: Some("Wsl/Service/CreateInstance/HCS_E_CONNECTION_TIMEOUT".into()),
-                    late: false,
-                }
-            );
-        }
-        // Advice with nothing before it is still all there is.
-        assert_eq!(failed(1, "", advice).card, advice);
     }
 }

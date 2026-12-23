@@ -102,9 +102,9 @@ pub struct Program {
 /// Twelve hex digits, the first a letter, so no reader takes it for a number.
 /// The standard library seeds each `RandomState` from the system.
 fn new_run_id() -> String {
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u32(std::process::id());
-    let bits = h.finish();
+    let bits = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
     let first = char::from(b'a' + (bits >> 60) as u8 % 6);
     format!("{first}{:011x}", bits & 0xFFF_FFFF_FFFF)
 }
