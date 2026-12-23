@@ -30,7 +30,7 @@ belong here.
   Windows code is checked with `bash scripts/build-windows.sh --check`. The
   fleet crate tests anywhere.
 - runner: a small Makefile: `make test-fleet`, `make test-launch`,
-  `make test-delegate`, `make test-cap`, `make test-guard`, `make test-heavy-lock`, `make test-slice` and `make shellcheck` take a slot of the fleet's
+  `make test-delegate`, `make test-cap`, `make test-guard`, `make test-heavy-lock`, `make test-slice`, `make shellcheck` and `make pre-push` take a slot of the fleet's
   heavy pool themselves (run them bare; any other heavy command: `fleet heavy <command>`),
   `make install-fleet`. No
   `logs/dev-<ts>-*.log` archive convention, so the audit's log-reconciliation phase is N/A.

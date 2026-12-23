@@ -142,16 +142,16 @@ test("on the phone only the intended data-phone actions show", () => {
   const cls = (b) => b.match(/class="([^"]+)"/)?.[1];
   const shared = (c) => phone.filter((b) => cls(b) === c).length > 1;
   const label = (b) => {
-    const m = b.match(/data-range="([^"]+)"/) ?? b.match(/data-view="([^"]+)"/);
-    if (m) return `${b.includes("data-range") ? "range" : "tab"}:${m[1]}`;
+    const m = b.match(/data-(range|view|show)="([^"]*)"/);
+    if (m) return `${{ range: "range", view: "tab", show: "newcomer" }[m[1]]}:${m[2]}`;
     // A class two phone buttons share names neither: those go by id.
     const c = cls(b);
     return c && !shared(c) ? c : b.match(/id="([^"]+)"/)[1];
   };
   assert.deepEqual(
     phone.map(label).sort(),
-    ["backlog-open", "ci-open", "close", "health-open", "legend-toggle", "look", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "whatsnew-open", "whatsnew-past"].concat(["agents-pill", "day-pill"]).sort(),
-    "only the portrait, close, reply, full-text, CI, backlog, fleet-health, what's-new and view controls (the header's view switch, Today's ranges and legend, the phone's tabs) act on the phone",
+    ["backlog-open", "ci-open", "close", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "whatsnew-open", "whatsnew-past"].concat(["agents-pill", "day-pill"]).sort(),
+    "only the portrait, close, reply, full-text, CI, backlog, fleet-health, what's-new and view controls (the header's view switch, Today's ranges, Details and first-visit line, the phone's tabs) act on the phone",
   );
   // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
   // Agents wall: its pill and tab stay off the phone.
@@ -166,7 +166,7 @@ test("on the phone only the intended data-phone actions show", () => {
   // (a source check: an alias or Object.assign on dataset would get past it).
   const args = (re) => [...clock.matchAll(re)].map((m) => (m[1] ?? "").trim());
   assert.deepEqual(args(/\bel\(\s*["'`]button["'`]\s*(?:,\s*([^,)]*))?/g), ["cls", '"answer"'], "only Answer (and viewButton itself) is a plain button");
-  assert.deepEqual(args(/\bviewButton\(\s*([^,)]*)/g), ['"src"', '"more"', '"answer is-quiet"', "null", '"x"']);
+  assert.deepEqual(args(/\bviewButton\(\s*([^,)]*)/g), ['"src is-gate"', '"src"', '"more"', '"answer is-quiet"', "null", '"x"', '"then-replay"']);
   assert.equal([...clock.matchAll(/dataset\.phone\b|["'`]data-phone["'`]|\[["'`]phone["'`]\]|createElement\(/g)].length, 2, "the mark is set in viewButton alone; buttons are made by el alone");
   assert.doesNotMatch(clock, /<button/, "no button in a template, where the allow-list could not see it");
   // clock.js makes room for Today's 44 px controls under the very query wall.css draws them under.

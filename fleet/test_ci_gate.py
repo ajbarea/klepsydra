@@ -1353,7 +1353,8 @@ class Harness(unittest.TestCase):
 
     def test_the_fast_tier_takes_no_heavy_slot(self):
         """A check that waits for a slot of the heavy pool holds a push for hours behind other
-        agents' runs, so each one is left to CI or has a cheaper command (#906)."""
+        agents' runs, so each one is left to CI or has a cheaper command (#906). The run as a
+        whole waits once, for the slot make pre-push takes (#1025)."""
         checks = self.manifest()["check"]
         for c in checks:
             cmd = c.get("fast", c["run"])

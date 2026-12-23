@@ -128,6 +128,7 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
         Ok(server) => {
             server.set_theme(crate::theme::saved(app));
             server.set_palette(crate::palette::saved(app));
+            server.set_density(crate::fleet::saved_density(app));
             app.state::<crate::fleet::Fleet>()
                 .with_latest(|v| server.publish(v));
             app.state::<crate::fleet::CiFeed>()
@@ -212,6 +213,15 @@ pub fn set_palette(app: &AppHandle, id: serde_json::Value) {
     if let Ok(slot) = app.state::<Phone>().0.lock() {
         if let Some(server) = slot.as_ref() {
             server.set_palette(id);
+        }
+    }
+}
+
+/// Have a running server's phones wear the wall's density `choice` in Today.
+pub fn set_density(app: &AppHandle, choice: &str) {
+    if let Ok(slot) = app.state::<Phone>().0.lock() {
+        if let Some(server) = slot.as_ref() {
+            server.set_density(choice);
         }
     }
 }

@@ -77,6 +77,7 @@ test("the backlog line shows 24-hour changes and keeps per-repo counts", () => {
     repos: [{ repo: "klepsydra", issues: 5, prs: 2 }],
   });
   assert.equal(v.label, "Open: 8 issues (−2) · 4 PRs (+1) · 3 queue (?) · 1 yours (0)");
+  assert.equal(v.tone, "ok");
   assert.equal(v.title, "Changes compare complete samples 24h 1m apart.");
   assert.deepEqual(v.rows, [{ repo: "klepsydra", issues: 5, prs: 2 }]);
   assert.equal(v.hidden, false);
@@ -101,6 +102,7 @@ test("a stale backlog says its age and withholds trends", () => {
     { stale: true, ageMinutes: 17 },
   );
   assert.equal(v.label, "Open (stale 17m): 8 issues (?) · 4 PRs (?) · 3 queue (?) · 1 yours (?)");
+  assert.equal(v.tone, "stale", "Today's quiet bar shows it again");
   assert.equal(
     v.title,
     "The CI watch last reported 17m ago; backlog totals may be outdated, and trend changes are withheld.",
@@ -128,6 +130,7 @@ test("a missing briefing count withholds trends but keeps repo totals", () => {
     repos: [{ repo: "klepsydra", issues: 5, prs: 2 }],
   });
   assert.equal(v.label, "Open: 8 issues (?) · 4 PRs (?) · ? queue (?) · 1 yours (?)");
+  assert.equal(v.tone, "warn");
   assert.equal(v.title, "The queue or to-do file could not be read; all 24-hour changes are withheld.");
 });
 
