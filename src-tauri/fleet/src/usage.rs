@@ -491,6 +491,16 @@ mod tests {
             }])
         );
         assert_eq!(phone_view(&[]), json!([]));
+
+        let marked = |word: Value| {
+            let mut r = reading(PERSONAL, "Personal", "s1", 57);
+            r["hidden"] = word;
+            phone_view(&[r])[0].get("hidden").cloned()
+        };
+        assert_eq!(marked(json!(true)), Some(json!(true)));
+        for other in [json!(false), json!("true"), json!({"a": 1}), json!(null)] {
+            assert_eq!(marked(other.clone()), None, "{other}");
+        }
     }
 
     fn sessions(values: &[Value]) -> Vec<String> {

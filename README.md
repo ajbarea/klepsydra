@@ -555,6 +555,20 @@ portrait, at once and with no restart. It is on to begin with; when the system a
 for reduced motion they stand still either way, and the row says so. Phones follow
 their own reduced motion setting. Kept in `prefs.json` (`"character_motion"`).
 
+**Accounts** has a row for each account the meter knows, each with one switch, **Show on
+the meter**. A hidden account's part and its portraits leave, the rest close up in the same
+order, and the window shrinks from its free end; a new account starts shown. Right-click a
+part of the meter for **Hide** and its name. With every account hidden the meter is one word,
+**Accounts**, which opens this section. When two Claude accounts show, each wears its name.
+Hiding is for the eye only: the fleet's routing, its limit alerts and the launcher still read
+a hidden account, so when the route's next pick is hidden, no other part takes its mark. The phone wall leaves
+the same accounts out. Kept in `prefs.json` (`"meter_hidden"`, a list of account ids).
+[Watch it](assets/meter-accounts.mp4).
+
+<p align="center">
+  <img src="assets/meter-accounts.png" alt="The compact meter five times: as it was, with both Claude accounts named, with one account hidden, with two hidden, and with all hidden, when only the word Accounts is left" width="800">
+</p>
+
 **Show the meter** hides this gauge entirely; so do the tray and **M** on the wall,
 which also bring it back. While it is hidden it reads no usage, and the tray icon
 goes back to the plain one.
@@ -1796,6 +1810,7 @@ bash scripts/visual-check.sh             # screenshots every state, the strip an
 uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py    # the wall in Chromium (local only)
 uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py   # the phone wall server in Chromium (local only)
 uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py # What's new in both (local only)
+uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py # which accounts the meter shows (local only)
 ```
 
 The app crate needs WebKitGTK headers to compile on Linux, so in WSL only the

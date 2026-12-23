@@ -575,7 +575,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       total += count;
     }
     // The best match's section first; with no search, back in the page's own order.
-    const order = [...new Set([...(active ? found.map((r) => r.section) : []), ...sections.keys()])].map((id) => sections.get(id));
+    const order = [...new Set([...found.map((r) => r.section), ...sections.keys()])].map((id) => sections.get(id));
     const now = [...$(".settings-sections").querySelectorAll(".settings-section")];
     // Moved only when the order changes: a section moved loses the focus inside it.
     if (order.some((sec, i) => sec !== now[i])) {

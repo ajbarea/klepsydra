@@ -113,7 +113,7 @@ def gauge(wall, layout="compact", hidden=(), palette=None, sessions=None, scale=
     page.add_init_script(stub)
     watch(page)
     page.goto(f"http://127.0.0.1:{wall.port}/src/index.html")
-    page.wait_for_function("document.querySelector('.face') || !document.getElementById('stub').hidden")
+    page.wait_for_function("document.querySelector('.face') || document.getElementById('stub')?.hidden === false")
     page.wait_for_timeout(wall_suite.SETTLE_MS)
     return page
 
@@ -201,7 +201,7 @@ def all_hidden_leaves_one_word(wall):
         full = hide(page, [])
         m = hide(page, ORDER)
         wall.check(m["ids"] == [] and m["stub"] == "Accounts" and m["faces"] == [], f"{layout}: all hidden leaves the word Accounts alone", m)
-        wall.check(0 < m["size"]["width"] < full["size"]["width"] and m["small"] >= 12, f"{layout}: in a small window, in words you can read", [m["size"], m["small"]])
+        wall.check(0 < m["size"]["width"] <= 120 < full["size"]["width"] and m["small"] >= 12, f"{layout}: in a small window, in words you can read", [m["size"], m["small"]])
         r = page.locator("#stub").bounding_box()
         s = page.evaluate("window.__calls.filter(([c]) => c === 'set_size' || c === 'set_grip').at(-1)[1].strip")
         wall.check(bool(s) and s[0] <= r["x"] and s[0] + s[2] >= r["x"] + r["width"], f"{layout}: the window takes the mouse over it", [s, r])
@@ -238,6 +238,7 @@ ROWS = """() => ({
   nav: [...document.querySelectorAll('.nav-item')].filter((n) => !n.hidden).map((n) => n.textContent.trim()),
   stage: [...document.querySelectorAll('.st-meter [data-account]')].filter((c) => !c.classList.contains('off')).map((c) => c.dataset.account.replace('account-', '')),
   stub: Boolean(document.querySelector('.st-stub:not(.off)')),
+  clear: document.querySelector('.st-meter').getBoundingClientRect().top >= document.querySelector('.st-desk').getBoundingClientRect().top,
   wide: document.documentElement.scrollWidth > innerWidth,
   hash: location.hash,
 })"""
@@ -281,6 +282,7 @@ def settings_lists_each_account(wall):
             wall.check([r["id"] for r in m["rows"]] == [f"account-{a}" for a in ORDER], f"{tag}: a row per account, in the meter's order", m)
             wall.check(all(r["on"] == "true" and r["says"] == "Show on the meter" and r["mark"] for r in m["rows"]) and not m["wide"], f"{tag}: each on, marked, and says what its switch does", m)
             name = page.evaluate("(s) => { const t = document.querySelector(s); return t.getAttribute('aria-labelledby').split(' ').map((i) => document.getElementById(i).textContent).join(' '); }", tog(AGY))
+            wall.check(m["clear"], f"{tag}: the preview's meter of four stays clear of the rivers above it", m["clear"])
             wall.check(m["nav"][2:5] == ["Meter", "Accounts", "Voices"], f"{tag}: Accounts sits after Meter", m["nav"])
             wall.check(name.startswith("Show on the meter") and "Google AI Pro" in name, f"{tag}: the switch is named with its account", name)
             page.click(tog(TEAM))
@@ -348,6 +350,15 @@ def settings_found_and_linked(wall):
     seen = page.locator(f"#row-account-{AGY}").bounding_box()
     h = page.evaluate("location.hash")
     wall.check(0 <= seen["y"] < 500 and h == "#settings", "the meter's link opens Settings at Accounts, before its rows have come", [seen, h])
+    # A slow read: the rows come well after the page has loaded.
+    late = "window.__answers.read_usage = () => new Promise((r) => setTimeout(() => r(window.__usage), 1500));"
+    slow = wall_suite.open_app(wall, 1920, 700, init=wall_suite.SETTINGS_ANSWERS + settings_init() + late, path="src/wall.html#settings/accounts")
+    none_yet = slow.evaluate(ROWS)["rows"]
+    slow.wait_for_selector(f"#row-account-{AGY}")
+    slow.wait_for_timeout(400)
+    at = slow.locator(f"#row-account-{AGY}").bounding_box()["y"]
+    wall.check(none_yet == [] and 0 <= at < 500, "and once they come, when they come late", [none_yet, at])
+    slow.close()
     page.evaluate("scrollTo(0, 0)")
     page.wait_for_timeout(200)
     page.evaluate("location.hash = '#settings/accounts'")

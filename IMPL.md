@@ -1,5 +1,19 @@
 # IMPL: klepsydra main
 
+## Branch feat/meter-accounts-555 (#555): choose which accounts the meter shows
+- Kept: `prefs.json` `meter_hidden`, a list of account ids (`fleet/src/hidden.rs`), changed under one lock (`change_pref` in main.rs).
+- App: `src/accounts.rs` pushes the list to both windows (`hidden_accounts_subscribe`), saves a switch, and draws the right-click menu.
+- Pages: the route is worked out on every account, then `shownChips` (chips.js) drops the hidden ones and names two Claude chips.
+  A portrait leaves with its account (`hides` in strip.js). All hidden: `#stub`, which opens `#settings/accounts`.
+- Settings: rows made from the readings (`accountRow`, `syncAccounts`), so the change dot, Reset, Undo and search need nothing of their own.
+- Phone: the server marks a hidden account's readings (`hidden: true`), and wall.js leaves them out after the route.
+- Shown only in a browser with made-up accounts. **Not seen in the Windows app**: the right-click menu over the unfocused,
+  always-on-top gauge (it stops raising itself while the menu is open) needs a real build, which goes through the orchestrator.
+- `new_session_menu` fails two checks on main too, beside the cases #935 lists.
+**Next**: independent review until clean, then the merge; then #972 (sign-in and status on the same rows) on its own branch.
+**Verify**: `node --test src/*.test.js`; `cargo test --workspace` in src-tauri (it builds in WSL now that webkit2gtk-4.1 is installed);
+`fleet heavy uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py`.
+
 ## Branch feat/guard-misfire-941 (#941): every fleet guard refusal on record, and a way to mark a wrong one
 - The refusal's fleet.log line (`log_refusal`, and `record` in fleet-guard.sh) now has the id the refusal shows, the check's name,
   the `agent_id` and the `tool_use_id`. The transcript holds the call whole, so the guard writes no copy of its own.

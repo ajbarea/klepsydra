@@ -186,7 +186,7 @@ html, body {
 /* ── Chips: text first, like NVIDIA's HUD. Neutral ink and
    bold tabular values; colour is status only, on the pips. ── */
 #chips { display: flex; align-items: center; }
-#chips:empty { display: none; }
+#chips[data-layout]:empty, #chips:empty { display: none; } /* over the full layout's grid, whose empty columns keep their gaps */
 .chip {
   display: inline-flex;
   align-items: center;

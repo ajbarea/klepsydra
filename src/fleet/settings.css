@@ -301,6 +301,7 @@
 .st-meter .off { display: none; opacity: 0; transform: translateY(8px); }
 @starting-style { .st-chip, .st-stub { opacity: 0; transform: translateY(8px); } }
 .st-stub { font-weight: 600; }
+.st-desk:has([data-account]) { height: auto; min-height: 116px; padding-top: 12px; }
 .st-meter:has([data-account]) { gap: 4px 12px; padding: 6px 10px; font-size: 12px; line-height: 1.2; }
 .st-phone { order: -1; display: grid; align-content: start; gap: 3px; width: 34px; height: 64px; margin-right: auto; padding: 8px 4px; border-radius: 8px; background: var(--wall-bg); border: 2px solid var(--button-line); transition: opacity 260ms, transform 420ms var(--ease); }
 .st-phone i { height: 11px; border-radius: 3px; background: var(--button-line); }
