@@ -3870,7 +3870,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
                     "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
-                    *([] if all(in_repo(b, ctx, named) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),
+                    *([] if all(shares_config(b, ctx) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
