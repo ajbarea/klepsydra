@@ -23,6 +23,9 @@
   clauses (`$[` in `SED_VAR`; a sum joined to a name, now `${f}0` from the lexer), removed.
   The pass on that (7fe14775) found 4 Blocking: `sed -i 1d '$[0]/'"$f"` (a quoted `$` hid the path; now any plain `$` beside a name in a file sed edits is refused, `holds_dollar`);
   `IFS=0; sed p $((0))-i F` (a sum is split too); `"$fé"` (bash's names are ASCII); a `$` with its name on the next line (unreadable, `SPLIT_DOLLAR`). Each has rows and mutants.
+  The pass on those (714d31bd) found 4 Blocking and 4 Should-fix, all fixed: a name over two lines (`SPLIT_DOLLAR`, heredoc bodies too); IFS set by a sum or for a list, not only
+  beside the sed word (`ctx.ifs`; `IFS=, read` alone is let be); a `$` that is text is marked by the lexer (`Seg.plain_words`) in place of counting (`holds_dollar`, gone), so it is
+  seen in a value, a loop's list, a glob and after `--`; `$$` is one expansion. `'routes.$id.tsx'` passes: only a name the command sets, a `..`, or a variable or glob beside it is refused.
 - **Next**: a pass on those fixes, the checks tier, the week's replay, push, CI green, squash-merge; then fix/guard-1009 (r1: 4 Blocking, being fixed).
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
