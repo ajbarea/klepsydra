@@ -38,7 +38,9 @@
   1,500 at most, and only for an edit in place before a `--`.
   The pass on that (b7b7b7ad) was clean: 4,678 random commands judged the same as before the speed fix. Left as a note: `value_hits`'s key lacks `ctx.oldpwd` (`~-`); no harm found.
 - **Replay** (94baea78): no verdict changed on 24,941 calls. It showed a slow path main has too: #1023.
-- **Next**: `make pre-push`, push once, update PR #1018 (draft in the state folder's guard-dx/pr859.md), CI green, squash-merge; then fix/guard-1009.
+- **CI on 699bc776**: 7 of 1,472 mutants survived, each for want of a row; rows added, the guard unchanged. Two of the clauses looked dead and were taken out for one pass:
+  the reader showed both decide something (`IFS=, read a; sed -i 1d ../../.gitconfig$IFS`; `for f in '1e*$'`), so they are back, with those commands as rows.
+- **Next**: the gate in the pool (`FLEET_CI_GATE_JOBS=2 fleet heavy make pre-push`), push, CI green, squash-merge; then fix/guard-1009.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
