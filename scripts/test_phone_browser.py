@@ -265,14 +265,16 @@ STREAMS = """() => {
   const head = getComputedStyle(bar).position === 'sticky' ? r(bar).height : 0, foot = shown(tabs) ? r(tabs).top : innerHeight;
   const rows = [...clock.querySelectorAll('.src[data-key^="r:"]')].filter(shown), plot = r(document.getElementById('wc-plot'));
   const words = [...clock.querySelectorAll('.src .nm, .src .sub:not([hidden]), .edge')].filter(shown);
+  const v = window.__clockView, L = window.__clockLayout, line = plot.left + Math.min(L.plotW, L.xs() + 86400 / (v.t1 - v.t0) * L.plotW);
   return {
     density: clock.dataset.density,
     streams: rows.filter((e) => r(e).top >= head - .5 && r(e).bottom <= foot + .5).length,
     rows: rows.map((e) => Math.round(r(e).height)),
     scrollers: [...clock.querySelectorAll('*'), clock].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).map((e) => e.id || e.className),
     left: Math.round(Math.min(...rows.map((e) => r(e.querySelector('.face')).left))), now: Math.round(plot.right),
-    past: words.filter((e) => r(e).right > plot.right + .5).map((e) => e.textContent),
+    line: Math.round(line), past: words.filter((e) => r(e).left < line - .5 && r(e).right > line + .5).map((e) => e.textContent),
     small: [...clock.querySelectorAll('button')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.className || b.textContent),
+    over: rows.concat(...clock.querySelectorAll('.src.is-gate')).filter((e) => [...clock.querySelectorAll('.edge')].some((t) => Math.abs(r(t).top - r(e.querySelector('.txt')).top) < 8 && r(e.querySelector('.txt')).right > r(t).left && r(e.querySelector('.txt')).left < r(t).right)).map((e) => e.textContent),
     side: document.scrollingElement.scrollWidth - document.documentElement.clientWidth,
   };
 }"""
@@ -292,7 +294,14 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
                  "failing": {"job": "test", "step": "pytest"}, "triage": {"state": "done", "cause": "a test fails", "location": "tests/test_a.py:3"}}],
         "backlog": {"issues": 388, "prs": 15, "queue": 65, "yours": 19, "unread": 0, "complete": True, "changes": {"issues": 44, "prs": -4, "queue": 14, "yours": 4, "window_s": 86460}, "repos": []},
     }))
-    calm = lambda f: [s.update(status="working", reason=None) for s in f["sessions"] if s["status"] == "needs_you"]  # noqa: E731
+
+    def calm(f):
+        for s in f["sessions"]:
+            if s["status"] == "needs_you":
+                s.update(status="working", reason=None)
+            if s["status"] == "ended":
+                s["status_at"] = f["at"] - 4 * 3600  # long enough to be gone still
+
     for way, (width, height), inset, least in (
         ("upright", (390, 844), {"top": 47, "bottom": 34, "left": 0, "right": 0}, 5),
         ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, 3),
@@ -341,12 +350,11 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
         page.locator("#wc-legend-toggle").tap()
         page.wait_for_timeout(400)
         more = page.evaluate("""() => { const c = document.getElementById('water-clock'), g = document.getElementById('wc-legend');
-          return { help: [...g.querySelectorAll('.how')].filter((e) => e.checkVisibility()).map((e) => e.innerText), keys: [...c.querySelectorAll('kbd')].filter((e) => e.checkVisibility()).length, still: document.getElementById('wc-still').checkVisibility(), totals: document.getElementById('wc-losses').checkVisibility() }; }""")
+          return { help: [...g.querySelectorAll('.how')].filter((e) => e.checkVisibility()).map((e) => e.innerText), keys: [...c.querySelectorAll('kbd')].filter((e) => e.checkVisibility()).length, still: document.getElementById('wc-still').checkVisibility(), ended: [...c.querySelectorAll('.src[data-key^="r:"]')].filter((e) => /ended/i.test(e.getAttribute('aria-label'))).length, totals: document.getElementById('wc-losses').checkVisibility() }; }""")
         run.check(len(more["help"]) == 1 and "tap" in more["help"][0] and "pinch" in more["help"][0] and more["keys"] == 0, f"{way}: the help is touch help and names no key", more)
-        run.check(not more["still"] and more["totals"], f"{way}: Details has the day's totals, and no second list of ended agents", more)
+        run.check(not more["still"] and more["ended"] > 0 and more["totals"], f"{way}: Details has the day's totals, and no second list of ended agents", more)
         page.locator("#wc-legend-toggle").tap()
 
-        # Dragged past now, a tag stays on the near side of the now line; an ask comes over the stream as it changes.
         def ask(f):
             calm(f)
             f["sessions"][1].update(status="needs_you", status_at=f["at"] - 2, reason="approve the merge")  # the server moves them up to now
@@ -354,13 +362,21 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
         up = wait_until(page, "document.querySelector('#wc-needs.is-asking')?.checkVisibility() && document.querySelector('#water-clock .edge.is-needs')?.checkVisibility()", 10)
         said = page.evaluate("[...document.querySelectorAll('#wc-needs button')].filter((b) => b.checkVisibility()).map((b) => b.textContent)")
         run.check(up and said == ["Show"], f"{way}: an ask shows by itself in the pool and on its stream, with Show and no Answer", [up, said])
+        page.evaluate("window.scrollTo(0, 0)")
+        page.wait_for_timeout(300)
+        s = page.evaluate(STREAMS)
+        run.check(s["streams"] >= least, f"{way}: and still at least {least} whole streams", s)
+        # The last two hours, dragged on past now: every word stays on its side of the now line.
+        page.locator('#water-clock [data-range="recent"]').tap()
+        page.wait_for_timeout(300)
         page.evaluate("""() => { const p = document.getElementById('wc-plot'), r = p.getBoundingClientRect(), at = (x) => ({ pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, button: 0, buttons: 1, clientX: x, clientY: r.top + 130 });
           p.dispatchEvent(new PointerEvent('pointerdown', at(r.left + 200)));
           for (let x = 190; x > 60; x -= 10) p.dispatchEvent(new PointerEvent('pointermove', at(r.left + x)));
           p.dispatchEvent(new PointerEvent('pointerup', { ...at(r.left + 60), buttons: 0 })); }""")
         page.wait_for_timeout(300)
         s = page.evaluate(STREAMS)
-        run.check(s["past"] == [] and s["side"] <= 0, f"{way}: no word crosses the edge, panned or not", s)
+        run.check(s["line"] < s["now"] - 40 and s["past"] == s["over"] == [] and s["side"] <= 0, f"{way}: dragged past now, no word crosses the now line, no tag its row's name", s)
+        page.screenshot(path=str(shot.with_name(f"{shot.stem}-past-{width}{shot.suffix}")))
         ctx.close()
     if kept is None:
         prefs.unlink()

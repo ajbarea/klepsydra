@@ -126,7 +126,7 @@ test("#974: an ask is one wait, whatever its background runs queue for meanwhile
   };
   const [asked, answered] = [1_797_888_102, 1_797_895_839]; // 16:21:42 and 18:30:39
   assert.ok(day.lock.runs.filter(([, wait, hold]) => hold > wait && wait > asked && hold < answered).length >= 5, "runs queued inside the ask");
-  const fd = fleetDay(day, [], [], end, TZ);
+  const fd = fleetDay(day, [], [], end + 60, TZ);
   const asks = fd.agents[0].segments.filter((s) => s.state === "waiting_you");
   assert.deepEqual(span(asks), [[asked, answered, "waiting_you"]], "2 h 9 m, in one piece");
   assert.ok(fd.lock.waits.some((w) => w.start > asked && w.end < answered), "the lock's own row still shows those waits");
@@ -292,15 +292,38 @@ test("a snapshot newer than the day log says who asks, and who was answered", ()
   assert.deepEqual(answered.slice(-2).map((s) => [s.state, s.end]), [["waiting_you", logged + 60], ["working", NOW]], "the ask ends where the answer came");
   assert.ok(answered.every((s, i) => !i || s.start === answered[i - 1].end), "end to end");
   assert.deepEqual(stream(A, "silent", logged + 60), stream(A, "needs_you", logged), "a card gone silent is no news");
+  // The page's clock behind the PC's: the ask stays once the log holds it too.
+  const ahead = { ...day, sessions: { ...day.sessions, [A]: { ...day.sessions[A], states: [...day.sessions[A].states.slice(0, -1), [logged, "working"], [NOW + 30, "needs_you"]] } } };
+  for (const snapshot of [now(A, "needs_you", NOW + 30), now(A, "needs_you", logged)]) {
+    const fd = fleetDay(ahead, snapshot, cards, NOW, TZ);
+    assert.ok(has(needsYou(fd, NOW), A));
+    const segs = fd.agents.find((a) => a.id === A).segments;
+    assert.equal(segs.at(-1).state, "waiting_you");
+    assert.ok(segs.every((s, i) => s.end > s.start && s.end <= NOW && (!i || s.start === segs[i - 1].end)), "end to end, none past now");
+  }
   // One second holds the log's last line and a new ask: the ask wins, an answer does not.
   const worked = { ...day, sessions: { ...day.sessions, [A]: { ...day.sessions[A], states: [...day.sessions[A].states.slice(0, -1), [logged, "working"]] } } };
   assert.ok(has(needsYou(fleetDay(worked, now(A, "needs_you", logged), cards, NOW, TZ), NOW), A));
   for (const at of [NOW, NOW + 30]) {
     const fd = fleetDay(worked, now(A, "needs_you", at), cards, NOW, TZ);
     assert.ok(has(needsYou(fd, NOW), A), "an ask of this very second, or from a clock ahead of the page's");
-    assert.equal(fd.agents.find((a) => a.id === A).segments.at(-1).state, "waiting_you");
+    const seg = fd.agents.find((a) => a.id === A).segments.at(-1);
+    assert.deepEqual([seg.state, NOW - seg.start], ["waiting_you", needsYou(fd, NOW).find((x) => x.id === A).wait], "the stream and the pool count alike");
   }
   assert.ok(has(needsYou(fleetDay(day, now(A, "working", logged), cards, NOW, TZ), NOW), A));
+});
+
+test("a card whose time moved on with its state unchanged cuts nothing: the queue and the ask keep their whole wait", () => {
+  const states = [[NOW - 9000, "working"]];
+  const day = (last) => ({ v: 1, start: NOW - 86400, end: NOW, sessions: { [A]: { states: [...states, ...last], tools: [], ships: [] } }, lock: { runs: [], queued: [[A, NOW - 2700]] }, branch_ships: [] });
+  const of = (d, s) => fleetDay(d, [{ session_id: A, name: "x", tmux: { pane: "%2" }, ...s }], [], NOW, TZ);
+  // The turn ended with its run still queued behind it: "working" again, a later time, no new log line.
+  const queued = of(day([]), { status: "working", reason: "background", status_at: NOW - 600 }).agents[0].segments.at(-1);
+  assert.deepEqual([queued.state, queued.end - queued.start], ["lock_wait", 2700]);
+  // An ask that asks for something else now.
+  const asked = of(day([[NOW - 3000, "needs_you"]]), { status: "needs_you", status_at: NOW - 600 });
+  assert.equal(needsYou(asked, NOW)[0].wait, 3000);
+  assert.equal(asked.agents[0].segments.filter((s) => s.state === "waiting_you").length, 1);
 });
 
 test("the day at a moment cuts every span there and drops what came after", () => {
@@ -433,7 +456,7 @@ test("an ask counts from its own second: a span cut at now still says who waits"
     const day = { v: 1, start: NOW - 86400, end: NOW, sessions: { [A]: { states: [[t - 600, "working"], [t, "needs_you"]], tools: [], ships: [] } }, lock: { runs: [], queued: [] }, branch_ships: [] };
     const fd = fleetDay(day, [], [], NOW, TZ);
     assert.equal(needsYou(fd, NOW).length, 1, `asked ${lag} s before the draw`);
-    assert.equal(needsYou(fd, NOW)[0].since, t);
+    assert.equal(needsYou(fd, NOW)[0].since, Math.min(t, NOW - 1), "a second at the least, as its stream shows");
   }
   // From the card alone, in its own second too.
   const fd = fleetDay(null, [{ session_id: B, name: "x", status: "needs_you", status_at: NOW, tmux: { pane: "%2" } }], [], NOW, TZ);

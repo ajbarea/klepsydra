@@ -185,6 +185,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 }
 #water-clock .edge svg { width: 12px; height: 12px; flex: none; }
 #water-clock .edge .d { font-weight: 500; color: var(--text-dim); }
+#water-clock .edge.is-short .d { display: none; }
 #water-clock .edge.is-quiet { font-weight: 500; color: var(--text-dim); }
 #water-clock .edge.is-error .w { color: var(--text-error); }
 #water-clock .edge.is-needs { padding: 0 7px 0 3px; border-radius: 8px; background: var(--badge-needs, #e69f00); color: #000; text-shadow: none; }
@@ -355,6 +356,14 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 .served #water-clock .day-ctl button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
 .served #water-clock .newcomer { padding: var(--space-3) var(--space-5); }
 .served #water-clock :is(.totals, .legend) { margin-inline: var(--space-5); }
+/* A phone on its side has width to spare and no height: the pool, or a replay's line, beside the range, whose buttons hold still. */
+@media (min-width: 641px) {
+  .served #water-clock:not([hidden]) { display: grid; grid-template-columns: 340px minmax(0, 1fr); align-items: center; }
+  .served #water-clock > * { grid-column: 1 / -1; min-width: 0; }
+  .served #water-clock > .day-ctl { grid-area: 1 / 1; }
+  .served #water-clock.is-speaking > .top { grid-area: 1 / 2; justify-self: start; max-width: 100%; padding-block: 0; }
+  .served #water-clock .pool { padding-block: 0; }
+}
 /* The sheet: what a pointer's card says, and how the stream's day was spent. */
 .served #water-clock .detail {
   position: fixed; z-index: 4; inset: auto 0 0; margin: 0 auto; max-width: 720px;

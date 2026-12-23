@@ -1582,7 +1582,7 @@ stream fits that way, and compact once they would scroll; past that the streams 
 The bar leaves out a count of none, the idle count and a chip that is all well while Today shows.
 
 On the [phone wall](#fleet-on-your-phone) the streams are the same, under the range and **Details**, in one page
-that scrolls. Every row is at least 44 px tall, for a finger. Tap a stream for its sheet: the task, the state, how the
+that scrolls. Every agent's row is at least 44 px tall, for a finger. On its side the phone shows an ask beside the range. Tap a stream for its sheet: the task, the state, how the
 day was spent and, tapped on the past, a button that replays that moment. The streams wear the
 [density](#density) saved in the app.
 

@@ -359,6 +359,7 @@ const stage = $("#wc-stage"), plot = $("#wc-plot"), glc = $("#wc-gl"), ovc = $("
 // it scrolls on its own, under the pinned axis and lock row; its labels scroll natively.
 const scroller = $("#wc-scroll"), band = $("#wc-band");
 let L = {};
+const NAME_W = 110; // px a row's name keeps from its own tag
 const LEAST_BAND = 80; // px of streams that show under the pinned rows, however low the window
 /** Where `row` is drawn now: band rows move with the band's scroll. */
 function vy(row) { return row.pin ? row.y : row.y - S.scroll; }
@@ -396,7 +397,7 @@ function frameIn() {
 }
 /** The rows' height as Auto judges it: the window under the bar, whatever is open or asking in it now. */
 function calmRoom() {
-  if (served) return roomFor() + $(".top").offsetHeight;
+  if (served) return roomFor() + controls.getBoundingClientRect().top - root.getBoundingClientRect().top; // a pool over them pushed them down
   const top = root.getBoundingClientRect().top + scrollY;
   return roomFor() + (stage.getBoundingClientRect().top + scrollY - top) + (root.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom);
 }
@@ -470,6 +471,7 @@ function layout(trimmed = false, trim = 0) {
   if (perf) window.__clockAskTags = new Map();
   if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, strip, density: S.density, rows: rows.map((r) => ({ kind: r.kind, key: r.key, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
   buildSide();
+  if (served) roomUnder(); // a phone turned with its sheet open has another sheet
   S.dirtyTex = S.dirtyOv = true;
 }
 
@@ -622,6 +624,7 @@ function fillSide() {
       s.setAttribute("aria-label", `Heavy test lock: ${word}, ${detail}`);
       s.dataset.focus = "src:g";
       wireCard(s, row);
+      row.words = t;
       // The water shows the queue; only a gap in the record speaks.
       if (!S.gate.known) tag(row, { word, tone: "unknown" }, detail);
     } else if (row.kind === "river" || row.kind === "headless") {
@@ -666,10 +669,8 @@ function fillSide() {
       place(s, row);
       wireCard(s, row);
       tagFor(row);
-      // Its words end before its tag, however little of the window the streams have.
-      t.style.setProperty("--room", `${L.plotW - 14 - (row.tagW || 8)}px`);
-      // What the row's marks keep clear of: its name on the left, its tag on the right.
-      row.nameW = t.offsetLeft + t.offsetWidth - L.labelW + 6;
+      row.words = t;
+      fitWords(row);
     } else if (row.kind === "lane" && row.ref.first) {
       const s = el("div", "src is-lane", { api: `API jobs (${row.ref.count})`, agy: `agy runs (${row.ref.count})`, copilot: `Copilot runs (${row.ref.count})` }[row.ref.fam]);
       place(s, row);
@@ -717,16 +718,33 @@ function tag(row, t, detail) {
   if (icon) e.insertAdjacentHTML("afterbegin", icon);
   e.append(el("span", "w", t.word), el("span", "d", detail));
   place(e, row);
-  row.tagW = e.offsetWidth + 14;
+  row.tagW = row.tagFull = e.offsetWidth + 14;
   row.tag = e;
+}
+/** `row`'s tag where the view stands now: its word alone where the whole of it would reach the row's name. */
+function seatTag(row) {
+  const short = nowEdge() - row.tagFull < NAME_W;
+  if (row.tag.classList.toggle("is-short", short) !== (row.tagW !== row.tagFull)) row.tagW = short ? row.tag.offsetWidth + 14 : row.tagFull;
+  row.tag.style.right = `${8 + tagInset(row)}px`;
 }
 /** How far in from the plot's edge `row`'s tag stands: left of the now line while the view goes on past it, unless the tag fits after it. */
 function tagInset(row) {
   const after = L.plotW - xOf(S.win.end);
   return after > 1 && after < L.plotW && after < row.tagW ? after : 0;
 }
+/** Where the row's own words end: at the now line, or the plot's edge while now is out of view. */
+const nowEdge = () => clamp(xOf(S.win.end), 0, L.plotW);
 /** The room `row`'s tag takes at the right of its strip. */
 const tagSpan = (row) => (row.tagW ? row.tagW + tagInset(row) : 0);
+/** `row`'s words end before its tag and before the now line, however little of the window the streams have. */
+function fitWords(row) {
+  const room = Math.round(Math.min(nowEdge(), L.plotW - (tagSpan(row) || 8)) - 14);
+  if (room === row.room) return;
+  row.room = room;
+  row.words.style.setProperty("--room", `${room}px`);
+  // What the row's marks keep clear of: its name on the left, its tag on the right.
+  row.nameW = row.words.offsetLeft + row.words.offsetWidth - L.labelW + 6;
+}
 /** What a row says at the now edge, if anything (calm.js). */
 function tagFor(row) {
   const roomy = S.density === "comfortable";
@@ -1334,7 +1352,10 @@ function tzOffset(t) {
 }
 function drawOverlay() {
   const ctx = ov, W = L.plotW;
-  for (const row of L.rows) if (row.tag) row.tag.style.right = `${8 + tagInset(row)}px`;
+  for (const row of L.rows) {
+    if (row.tag) seatTag(row);
+    if (row.words) fitWords(row);
+  }
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   ctx.clearRect(0, 0, W, L.VH);
   const { t0, t1 } = S.view, span = t1 - t0;
@@ -1357,6 +1378,11 @@ function drawOverlay() {
   const off = tzOffset(t0);
   let tk = Math.ceil((t0 + off) / step) * step - off;
   ctx.font = `500 12px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  // The now label, over the line and inside the plot: the hours keep clear of it.
+  const nx = xOf(S.win.end), nowShows = nx >= -2 && nx <= W + 2, nowLabel = "now " + hm(S.win.end);
+  ctx.font = `600 12px ${FONT}`;
+  const nowW = ctx.measureText(nowLabel).width + 14, nowX = clamp(nx - nowW / 2, 2, W - nowW - 2);
+  ctx.font = `500 12px ${FONT}`;
   let lastDay = null;
   for (; tk <= t1; tk += step) {
     const x = Math.round(xOf(tk)) + .5;
@@ -1366,7 +1392,8 @@ function drawOverlay() {
     ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.fillStyle = midnight ? inks.gold : inks.quiet;
     const lbl = midnight ? fmtDay.format(new Date(tk * 1000)) : hm(tk);
-    if (x > 24 && x < W - 100) ctx.fillText(lbl, x, 21); // clear of the now label, which ends at the edge
+    const half = ctx.measureText(lbl).width / 2 + 4;
+    if (x > 24 && x + half < W && !(nowShows && x + half > nowX && x - half < nowX + nowW)) ctx.fillText(lbl, x, 21);
     lastDay = midnight ? tk : lastDay;
   }
   ctx.strokeStyle = inks.line; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
@@ -1387,18 +1414,14 @@ function drawOverlay() {
   }
   ctx.restore();
   // now line
-  const nx = xOf(S.win.end);
-  if (nx >= -2 && nx <= W + 2) {
+  if (nowShows) {
     const x = Math.min(W - 1, Math.round(nx)) + .5;
     ctx.strokeStyle = inks.gold; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.lineWidth = 1;
-    const label = "now " + hm(S.win.end);
     ctx.font = `600 12px ${FONT}`;
-    const tw = ctx.measureText(label).width + 14;
-    const lx = clamp(x - tw / 2, 2, W - tw - 2);
-    ctx.fillStyle = inks.gold; roundRect(ctx, lx, 5, tw, 21, 4); ctx.fill();
-    ctx.fillStyle = inks.onGold; ctx.textAlign = "left"; ctx.fillText(label, lx + 7, 20);
+    ctx.fillStyle = inks.gold; roundRect(ctx, nowX, 5, nowW, 21, 4); ctx.fill();
+    ctx.fillStyle = inks.onGold; ctx.textAlign = "left"; ctx.fillText(nowLabel, nowX + 7, 20);
   }
   drawFlood();
   S.dirtyOv = false;
@@ -1449,7 +1472,7 @@ function loaded(src) {
 function drawHolders(ctx, row, drawn) {
   const r = row.ref, W = L.plotW, top = row.y;
   if (!r.holders) return;
-  const { tagLimit = W, tags = [] } = drawn ?? {};
+  const { tagLimit = nowEdge(), tags = [] } = drawn ?? {};
   // The row's own name (its holder now) starts the strip, so that name is not drawn again on its stretch.
   const from = row.nameW + 4, plate = 15, line = top + L.base, y0 = line - 11;
   const clear = (a, b) => b <= tagLimit && a >= from && !tags.some(([x0, x1]) => a < x1 + 6 && b > x0 - 6);
@@ -1575,7 +1598,7 @@ function drawRiver(ctx, row, r) {
   }
   const minGap = (S.view.t1 - S.view.t0) > 6 * 3600 ? 8 : 4;
   drawShip(ctx, r.ship, cy, Math.max(4, hwAt(row.key, xOf(r.ship[0]?.at ?? 0)) * H2), minGap, lidOf(row), row.y + row.h);
-  const tagLimit = W - tagSpan(row);
+  const tagLimit = Math.min(nowEdge(), W - tagSpan(row));
   const textY = row.y + L.base; // in the row's strip, on its name's own line
   // asks: tag each pool that waited on AJ
   ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = "left";
@@ -2089,7 +2112,8 @@ function setView(t0, t1, keepRange) {
   let span = clamp(t1 - t0, 120, full * 1.12);
   const c = (t0 + t1) / 2;
   t0 = c - span / 2; t1 = c + span / 2;
-  const lo = W0 - full * .06, hi = W1 + full * .06;
+  // Past now at most to where the names end: the now line never runs through one.
+  const lo = W0 - full * .06, hi = W1 + Math.min(full * .06, span * .3);
   if (t0 < lo) { t0 = lo; t1 = lo + span; }
   if (t1 > hi) { t1 = hi; t0 = hi - span; }
   S.view = { t0, t1 };
