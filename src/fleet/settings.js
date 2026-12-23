@@ -245,12 +245,13 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   for (const s of SECTIONS) bulk.push(bulkReset($(`#sec-${s.id} .settings-head`), `Reset ${s.title}`, s.title, () => entriesOf(s.id)));
   bulk.push(bulkReset($(".settings-foot"), "Reset all settings…", "All settings", () => entriesOf(null), askAll));
 
-  // The preview lights what the row in use changes: the one under the pointer, else the one with the focus.
+  // The preview lights what the row in use changes: the one under the pointer, else
+  // the one a keyboard's focus is in. A click leaves its focus on the option, and that must not hold the effect (#997).
   let relight = 0;
   function light() {
     cancelAnimationFrame(relight); // the frame after: a focusout still finds the focus where it was
     relight = requestAnimationFrame(() => {
-      const el = container.querySelector(".settings-row:hover") ?? container.querySelector(".settings-row:focus-within");
+      const el = container.querySelector(".settings-row:hover") ?? container.querySelector(".settings-row:has(:focus-visible)");
       stage.light(rows.get(el?.dataset.rowId)?.row.stage ?? null);
     });
   }

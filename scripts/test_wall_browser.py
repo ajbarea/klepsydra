@@ -7690,6 +7690,47 @@ def settings_bound_controls(wall):
     page.close()
 
 
+def settings_preview_after_click(wall):
+    """The preview plays the row under the pointer again right after a click
+    (#997): the click leaves the focus on the option, and that focus must not
+    hold the effect once the pointer goes. The focus of a keyboard still
+    lights its row, with no pointer on any."""
+    page = open_settings(wall)
+    state = """() => ({ door: document.querySelector('.set-stage .st-needs').classList.contains('lit'),
+      row: getComputedStyle(document.querySelector('#row-needs_layout')).backgroundColor,
+      held: document.querySelector('#row-needs_layout').contains(document.activeElement) })"""
+
+    def seen(lit):
+        """The state once door and fill (which fades) both read `lit`, or as it is after 3 s."""
+        try:
+            page.wait_for_function(f"(lit) => {{ const s = ({state})(); return s.door === lit && (s.row !== '{TRANSPARENT}') === lit && !document.querySelector('#row-needs_layout').getAnimations().length; }}", arg=lit, timeout=3000)
+        except PlaywrightTimeout:
+            pass
+        return page.evaluate(state)
+
+    def away():
+        page.hover("#sec-characters h2, #sec-characters .settings-head")
+
+    page.locator("#row-needs_layout").scroll_into_view_if_needed()
+    away()
+    before = seen(False)
+    page.click("#row-needs_layout [data-value=E]")
+    clicked = seen(True)
+    away()
+    left = seen(False)
+    wall.check(not before["door"] and clicked["door"] and clicked["held"], "a click on Amber Door opens it in the preview and keeps the focus", [before, clicked])
+    wall.check(left["held"] and not left["door"] and left["row"] == before["row"], "the pointer leaves after the click: the door shuts and the row's fill goes, the focus still there", [before, left])
+    page.hover("#row-needs_layout [data-value=B]")
+    again = seen(True)
+    away()
+    gone = seen(False)
+    wall.check(again["door"] and not gone["door"], "the next hover opens it again with no click elsewhere", [again, gone])
+    page.keyboard.press("ArrowLeft")
+    keys = seen(True)
+    wall.check(keys["held"] and keys["door"] and keys["row"] != before["row"], "an arrow key lights the row the focus is in, with the pointer elsewhere", keys)
+    page.close()
+
+
 def settings_by_hash(wall):
     """The tray's Settings... opens the page on a wall made then (it loads
     wall.html#settings) and on one already open (the app sets the hash);
@@ -8944,6 +8985,7 @@ def main() -> int:
             settings_view,
             settings_rows_show_answers,
             settings_bound_controls,
+            settings_preview_after_click,
             settings_by_hash,
             settings_late_read,
             settings_text_and_reset,
