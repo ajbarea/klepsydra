@@ -482,7 +482,7 @@ def partial_mark(wall):
 
 
 def chip_name(wall):
-    """The chip's accessible name says what was blocked; its short text is hidden from readers."""
+    """The chip's accessible name says what was refused; its short text is hidden from readers."""
     page = wall.open(1920, 1000, 16)
     chip = page.get_by_role("button", name="3 refused: tool calls a hook or config rule turned down")
     one = page.get_by_role("button", name="1 refused: tool call a hook or config rule turned down")
@@ -6527,7 +6527,7 @@ def water_clock_labels(wall):
     log = [json.loads(line) for line in (fixtures / "ask-2026-12-21.jsonl").read_text().splitlines()]
     by, asker = base["end"] - 1_797_960_840, "demo-13-af_nicole"
     states = [[r["t"] + by, r["s"]] for r in log if r["k"] == "state"]
-    asks = [[asker, r["wait"] + by, r["hold"] + by, r["t"] + by, r["slot"]] for r in log if r.get("e") == "ran"]
+    asks = [[asker, r["wait"] + by, r["hold"] + by, r["t"] + by, [r["slot"]]] for r in log if r.get("e") == "ran"]
     for name, want in (("took", ["2 of 2 in use", "1 queued", True]), ("ends_only", ["Unknown", "2 queued or running", True])):
         v = views[name]
         day = {**base, "lock": {

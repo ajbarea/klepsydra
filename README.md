@@ -23,7 +23,7 @@ Beside each chip sit the portraits of the sessions running on that account,
 one per Claude Code or Antigravity session. Click one to open the fleet wall: a card per session with its
 status, where it works and its last exchange, and buttons to jump to its
 terminal or end it. From the wall you can open the
-[ledger](#the-ledger) of tokens and blocked calls, work your to-do list in
+[ledger](#the-ledger) of tokens and refused calls, work your to-do list in
 [Needs you](#needs-you-and-agents), [wrap up](#wrapping-up) every session before a
 restart, [split](#split-mode) the screen with the fleet terminal (Windows),
 and follow the wall [from your phone](#fleet-on-your-phone).
@@ -1535,8 +1535,9 @@ heavy test lock as a sluice across the top. A river runs wider and faster
 with more turns, slows during a long tool call, lies still while idle, pools
 amber while it asks you something and dams while it queues for the lock (an
 ask stays one pool, whatever its background runs queue for meanwhile). The lock's
-row says how many of its slots are in use and how many runs wait, or "Unknown"
-while the log tells only of runs that ended.
+row says how many of its slots are in use and how many runs wait. While an
+older `fleet/heavy.sh`, which logs a run only once it ends, wrote in the last 24
+hours (a worktree not yet rebased), it says "1 or more in use" or "Unknown".
 Commits, PRs opened and merged, and red CI runs sit on the rivers; headless
 and delegated runs share one river at the bottom, which unfolds into lanes.
 

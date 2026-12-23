@@ -73,6 +73,8 @@ enum Rec {
         t: i64,
         id: String,
         sid: String,
+        /// Its writer adds a took line when the run has its slot; an older one does not.
+        tells: bool,
     },
     Ran {
         t: i64,
@@ -80,7 +82,10 @@ enum Rec {
         sid: String,
         wait: i64,
         hold: i64,
-        slot: u64,
+        /// Every slot it kept.
+        slots: Vec<u64>,
+        /// Written by a heavy.sh that writes took lines too.
+        tells: bool,
     },
     /// A run that has its slots and has not ended yet (heavy.sh's "took").
     Took {
@@ -95,10 +100,7 @@ enum Rec {
         until: Option<i64>,
     },
     /// A queued run that left the line without running (heavy.sh's "left").
-    Left {
-        t: i64,
-        id: String,
-    },
+    Left { t: i64, id: String },
     /// Who a session is (crate::who): the latest line for it wins.
     Who {
         t: i64,
@@ -178,6 +180,20 @@ fn known(set: &[&'static str], v: &Value) -> Option<&'static str> {
     set.iter().copied().find(|k| *k == s)
 }
 
+fn slot_no(v: &Value) -> Option<u64> {
+    v.as_u64().filter(|k| (1..=MAX_SLOTS as u64).contains(k))
+}
+
+/// The slots a line names, in order; None unless it names some, each a slot.
+fn slot_list(v: &Value) -> Option<Vec<u64>> {
+    let a = v
+        .as_array()
+        .filter(|a| (1..=MAX_SLOTS).contains(&a.len()))?;
+    let mut slots: Vec<u64> = a.iter().map(slot_no).collect::<Option<_>>()?;
+    slots.sort_unstable();
+    Some(slots)
+}
+
 /// A line as a record, or None for anything this reader does not take: a
 /// malformed line, an unknown kind or version, a session id that is not a
 /// UUID (heavy.sh writes "" for agy and Copilot runs, kept as "").
@@ -242,38 +258,31 @@ fn parse(line: &[u8]) -> Option<Rec> {
                     t,
                     id: id.into(),
                     sid: sid.into(),
+                    tells: v["next"] == "took",
                 }),
                 "ran" => {
                     let wait = v["wait"].as_i64().filter(|w| *w > 0 && *w <= t)?;
                     let hold = v["hold"].as_i64().filter(|h| *h >= wait && *h <= t)?;
+                    let slots = slot_list(&v["slots"]);
                     Some(Rec::Ran {
                         t,
                         id: id.into(),
                         sid: sid.into(),
                         wait,
                         hold,
-                        slot: v["slot"].as_u64().unwrap_or(1),
+                        tells: slots.is_some(),
+                        slots: slots.unwrap_or_else(|| vec![slot_no(&v["slot"]).unwrap_or(1)]),
                     })
                 }
-                "took" => {
-                    let slot =
-                        |s: &Value| s.as_u64().filter(|k| (1..=MAX_SLOTS as u64).contains(k));
-                    let slots: Vec<u64> = v["slots"]
-                        .as_array()
-                        .filter(|a| (1..=MAX_SLOTS).contains(&a.len()))?
-                        .iter()
-                        .map(slot)
-                        .collect::<Option<_>>()?;
-                    Some(Rec::Took {
-                        t,
-                        id: id.into(),
-                        sid: sid.into(),
-                        wait: v["wait"].as_i64().filter(|w| *w > 0 && *w <= t)?,
-                        slots,
-                        of: slot(&v["of"])?,
-                        until: v["until"].as_i64(),
-                    })
-                }
+                "took" => Some(Rec::Took {
+                    t,
+                    id: id.into(),
+                    sid: sid.into(),
+                    wait: v["wait"].as_i64().filter(|w| *w > 0 && *w <= t)?,
+                    slots: slot_list(&v["slots"])?,
+                    of: slot_no(&v["of"])?,
+                    until: v["until"].as_i64(),
+                }),
                 _ => None,
             }
         }
@@ -574,6 +583,8 @@ pub struct Follower {
     files: HashMap<String, Read>,
     view: Option<Value>,
     built_at: i64,
+    /// The first time limit of a run ahead of `built_at`.
+    held_until: Option<i64>,
 }
 
 impl Follower {
@@ -598,11 +609,13 @@ impl Follower {
         for name in &names {
             dirty |= self.read(&folder.join(name), name);
         }
-        if !dirty && self.view.is_some() && now - self.built_at < REBUILD_S {
+        let expired = self.held_until.is_some_and(|u| now > u);
+        if !dirty && !expired && self.view.is_some() && now - self.built_at < REBUILD_S {
             return None;
         }
         self.built_at = now;
         let view = self.build(now);
+        self.held_until = self.next_limit(now);
         if self.view.as_ref() == Some(&view) {
             return None;
         }
@@ -646,6 +659,19 @@ impl Follower {
         }
         entry.pos = start + last as u64 + 1;
         changed
+    }
+
+    /// When the first time limit still ahead of `now` passes: a run it ends
+    /// without a line of its own leaves the view then.
+    fn next_limit(&self, now: i64) -> Option<i64> {
+        self.files
+            .values()
+            .flat_map(|r| r.recs.iter())
+            .filter_map(|r| match r {
+                Rec::Took { until, .. } => until.filter(|u| *u >= now),
+                _ => None,
+            })
+            .min()
     }
 
     fn build(&self, now: i64) -> Value {
@@ -786,7 +812,8 @@ impl Follower {
                     sid,
                     wait,
                     hold,
-                    slot,
+                    slots,
+                    ..
                 } => {
                     ran.insert(id);
                     held.retain(|h| !matches!(h, Rec::Took { id: i, .. } if i == id));
@@ -796,7 +823,7 @@ impl Follower {
                             (*wait).max(start),
                             (*hold).max(start),
                             t,
-                            slot
+                            slots
                         ]));
                     }
                 }
@@ -840,14 +867,14 @@ impl Follower {
                 _ => None,
             })
             .collect();
-        // Whether the log tells of a run in progress: an older heavy.sh wrote
-        // of a run only at its end, so its silence says nothing.
-        let live = size.is_some()
-            || !all
-                .iter()
-                .any(|r| matches!(r, Rec::Ran { .. } | Rec::Queued { .. } | Rec::Left { .. }));
+        // Whether the log tells of every run in progress. An older heavy.sh, as
+        // a worktree not yet rebased still runs, writes of a run only at its
+        // end: while the window holds a line of one, silence says nothing.
+        let live = !all.iter().any(|r| {
+            matches!(r, Rec::Ran { t, tells: false, .. } | Rec::Queued { t, tells: false, .. } if *t >= start)
+        });
         for r in &all {
-            if let Rec::Queued { t, id, sid } = r {
+            if let Rec::Queued { t, id, sid, .. } = r {
                 if !ran.contains(id.as_str()) && *t >= now - QUEUED_MAX_S && *t <= now {
                     queued.push(json!([sid, t]));
                 }
@@ -1115,7 +1142,7 @@ mod tests {
         );
         assert_eq!(
             v["lock"]["runs"],
-            json!([[A, NOW - 590, NOW - 500, NOW - 300, 2]])
+            json!([[A, NOW - 590, NOW - 500, NOW - 300, [2]]])
         );
         assert_eq!(v["lock"]["queued"], json!([["", NOW - 60]]));
         // A queued run that leaves without running is not queued any more.
@@ -1134,8 +1161,14 @@ mod tests {
         let (d, h) = folder();
         let mut lines: Vec<(i64, String)> = Vec::new();
         for l in LOG.lines() {
-            let v: Value = serde_json::from_str(l).unwrap();
-            lines.push((v["t"].as_i64().unwrap(), l.into()));
+            let mut v: Value = serde_json::from_str(l).unwrap();
+            if took && v["e"] == "queued" {
+                v["next"] = json!("took");
+            }
+            if took && v["e"] == "ran" {
+                v["slots"] = json!([v["slot"]]);
+            }
+            lines.push((v["t"].as_i64().unwrap(), v.to_string()));
             if took && v["e"] == "ran" {
                 let hold = v["hold"].as_i64().unwrap();
                 lines.push((hold, json!({ "v": 1, "t": hold, "k": "lock", "e": "took", "id": v["id"], "sid": v["sid"],
@@ -1204,6 +1237,61 @@ mod tests {
         assert_eq!(lock, golden["ends_only"]);
     }
 
+    /// A worktree not yet rebased still runs an older heavy.sh beside the new one.
+    #[test]
+    fn one_older_writer_in_the_window_and_the_lock_is_not_known() {
+        let line = |t: i64, e: &str, id: &str, rest: &str| {
+            format!("{{\"v\":1,\"t\":{t},\"k\":\"lock\",\"e\":\"{e}\",\"id\":\"{id}\",\"sid\":\"\"{rest}}}\n")
+        };
+        let new = [
+            line(NOW - 5000, "queued", "1.1", ",\"next\":\"took\""),
+            line(
+                NOW - 4990,
+                "took",
+                "1.1",
+                &format!(",\"wait\":{},\"slots\":[2,1],\"of\":2", NOW - 5000),
+            ),
+            line(
+                NOW - 4900,
+                "ran",
+                "1.1",
+                &format!(
+                    ",\"wait\":{},\"hold\":{},\"slot\":2,\"slots\":[2,1]",
+                    NOW - 5000,
+                    NOW - 4990
+                ),
+            ),
+        ]
+        .concat();
+        let lock = |more: &str| {
+            let (d, h) = folder();
+            append(&h.join("2026-12-01.jsonl"), &format!("{new}{more}"));
+            Follower::default().step(d.path(), NOW).unwrap()["lock"].clone()
+        };
+        let quiet = lock("");
+        assert_eq!((&quiet["live"], &quiet["held"]), (&json!(true), &json!([])));
+        assert_eq!(
+            quiet["runs"],
+            json!([["", NOW - 5000, NOW - 4990, NOW - 4900, [1, 2]]]),
+            "every slot it kept"
+        );
+        let ran = |t: i64| {
+            line(
+                t,
+                "ran",
+                "2.1",
+                &format!(",\"wait\":{0},\"hold\":{0},\"slot\":1", t - 60),
+            )
+        };
+        assert_eq!(lock(&line(NOW - 700, "queued", "2.1", ""))["live"], false);
+        assert_eq!(lock(&ran(NOW - 700))["live"], false);
+        assert_eq!(
+            lock(&ran(NOW - WINDOW_S - 1))["live"],
+            true,
+            "an older writer's last line is a day old"
+        );
+    }
+
     #[test]
     fn a_run_that_died_without_a_word_gives_its_slot_back() {
         let took = |t: i64, id: &str, slots: &str, until: &str| {
@@ -1232,6 +1320,22 @@ mod tests {
         for bad in ["[]", "[0]", "[65]", "\"1\"", "[1,\"x\"]"] {
             assert_eq!(held(&[took(NOW - 100, "1.1", bad, "")]), 0, "{bad}");
         }
+        // It leaves when its limit passes, though no line is written then.
+        let (d, h) = folder();
+        append(
+            &h.join("2026-12-01.jsonl"),
+            &took(NOW - 100, "1.1", "[2,1]", &until(NOW + 20)),
+        );
+        let mut f = Follower::default();
+        assert_eq!(
+            f.step(d.path(), NOW).unwrap()["lock"]["held"],
+            json!([["", NOW - 100, NOW - 100, [1, 2]]])
+        );
+        assert_eq!(f.step(d.path(), NOW + 20), None);
+        assert_eq!(
+            f.step(d.path(), NOW + 21).unwrap()["lock"]["held"],
+            json!([])
+        );
         // A quiet log is known to be quiet; the size stays the last run's.
         let (d, h) = folder();
         append(

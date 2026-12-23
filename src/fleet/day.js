@@ -34,6 +34,21 @@ export function paint(segs, a, b, state, note = "") {
   return merge(out);
 }
 
+/**
+ * `segs` with an approved permission prompt ended where its tool began. The
+ * hook may log the turn as working again only as that tool ends, so a tool that
+ * began inside the ask and ended with it is what the ask was for, and its time
+ * since is the tool's (duration_ms leaves the prompt out). A background run
+ * ends when it likes, and "tool" may be the question itself.
+ */
+function approve(segs, from, to, note) {
+  if (note === "tool") return segs;
+  return segs.flatMap((s) =>
+    s.state === "waiting_you" && s.start < from && from < s.end && Math.abs(to - s.end) <= 1
+      ? [{ ...s, end: from }, { ...s, start: from, state: "working" }]
+      : [s]);
+}
+
 /** Adjacent segments of one state and note as one. */
 export function merge(segs) {
   const out = [];
@@ -159,7 +174,7 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       ? { state: FROM_HOOK[lanes.states.at(-1)[1]] ?? "idle", since: Math.max(lanes.states.at(-1)[0], start) }
       : at !== null && s ? { state: FROM_CARD[s.status] ?? "idle", since: at } : null;
     if (!segs.length && !nowState) continue;
-    for (const [from, to, note] of lanes?.tools ?? []) segs = paint(segs, from, Math.min(to, end), "tool_wait", note);
+    for (const [from, to, note] of lanes?.tools ?? []) segs = paint(approve(segs, from, to, note), from, Math.min(to, end), "tool_wait", note);
     const waited = lockWaits(segs, id, runsOf, queuedOf, end);
     segs = waited.segs;
     const events = waited.events;
@@ -292,7 +307,7 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
 /** The day log's lock runs: each that ended, then each still holding its slots (`open`, up to `end`). */
 function lockRuns(lock, end) {
   return [
-    ...(lock?.runs ?? []).map(([sid, wait, hold, to, slot]) => ({ sid, wait, hold, end: to, slots: [slot ?? 1], open: false })),
+    ...(lock?.runs ?? []).map(([sid, wait, hold, to, slots]) => ({ sid, wait, hold, end: to, slots, open: false })),
     ...(lock?.held ?? []).map(([sid, wait, hold, slots]) => ({ sid, wait, hold, end, slots, open: true })),
   ];
 }
@@ -300,7 +315,7 @@ function lockRuns(lock, end) {
 /**
  * The heavy lock at `t`: who holds a slot, how many slots that takes, of how
  * many (null when no run has said), and how many runs wait. `known` is false
- * when the log's writer tells of a run only once it ends.
+ * while some writer of the log tells of a run only once it ends.
  */
 export function lockAt(lock, t) {
   const covers = (x) => x.start <= t && (t < x.end || (x.open && t === x.end));

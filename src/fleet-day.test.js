@@ -27,7 +27,7 @@ function sample() {
         ships: [[NOW - 2000, "commit", "0123456789ab", "klepsydra"]],
       },
     },
-    lock: { runs: [[A, NOW - 3400, NOW - 3200, NOW - 3100, 1]], queued: [[B, NOW - 300]] },
+    lock: { runs: [[A, NOW - 3400, NOW - 3200, NOW - 3100, [1]]], queued: [[B, NOW - 300]] },
     branch_ships: [
       [NOW - 1990, "pr_open", "klepsydra", "feat/x", 42],
       [NOW - 900, "ci_red", "klepsydra", "feat/x", 42],
@@ -122,7 +122,7 @@ test("#974: an ask is one wait, whatever its background runs queue for meanwhile
   const day = {
     v: 1, start: end - 86400, end, branch_ships: [],
     sessions: { [sid]: { states: log.filter((r) => r.k === "state").map((r) => [r.t, r.s]), tools: [[1_797_890_000, 1_797_890_400, "make"]], ships: [] } },
-    lock: { runs: log.filter((r) => r.e === "ran").map((r) => [r.sid, r.wait, r.hold, r.t, r.slot]), queued: [], held: [], size: 2, live: true },
+    lock: { runs: log.filter((r) => r.e === "ran").map((r) => [r.sid, r.wait, r.hold, r.t, [r.slot]]), queued: [], held: [], size: 2, live: true },
   };
   const [asked, answered] = [1_797_888_102, 1_797_895_839]; // 16:21:42 and 18:30:39
   assert.ok(day.lock.runs.filter(([, wait, hold]) => hold > wait && wait > asked && hold < answered).length >= 5, "runs queued inside the ask");
@@ -144,6 +144,26 @@ test("#974: the lock says what the log knows of it (recorded 12-22, 12:34)", () 
   // Ten minutes before, a run held slot 3 of a pool now sized 2.
   const back = lockAt(read(views.took), 1_797_960_500);
   assert.deepEqual(lockWords(back), { word: "3 of 3 in use", detail: "2 queued" });
+});
+
+test("an approved prompt is an ask only until its tool began, though the turn reads working only at the tool's end", () => {
+  const T = NOW - 5000;
+  const segs = (tools, runs = []) => span(fleetDay({
+    v: 1, start: NOW - 86400, end: NOW, branch_ships: [],
+    sessions: { [A]: { states: [[T - 100, "working"], [T, "needs_you"], [T + 1860, "working"], [T + 2000, "ended"]], tools, ships: [] } },
+    lock: { runs, queued: [] },
+  }, [], [], NOW, TZ).agents[0].segments).slice(1, -2).map(([a, b, s]) => [a - T, b - T, s]);
+  assert.deepEqual(segs([[T + 60, T + 1860, "make"]]), [[0, 60, "waiting_you"], [60, 1860, "tool_wait"]]);
+  assert.deepEqual(segs([[T + 60, T + 1860, "fleet"]], [[A, T + 60, T + 600, T + 1859, [1]]]), [[0, 60, "waiting_you"], [60, 600, "lock_wait"], [600, 1860, "tool_wait"]]);
+  // A background run's tool ends when it likes; the question's own is the ask.
+  const whole = [[0, 1860, "waiting_you"]];
+  assert.deepEqual(segs([[T + 60, T + 1700, "make"]]), whole);
+  assert.deepEqual(segs([[T + 1, T + 1860, "tool"]]), whole);
+});
+
+test("a run that kept every slot still counts them all once it ended", () => {
+  const fd = fleetDay({ v: 1, start: NOW - 86400, end: NOW, sessions: {}, branch_ships: [], lock: { runs: [["", NOW - 500, NOW - 400, NOW - 100, [1, 2]]], queued: [], held: [], size: 2, live: true } }, [], [], NOW, TZ);
+  assert.equal(lockWords(lockAt(at(fd, NOW - 200).lock, NOW - 200)).word, "2 of 2 in use");
 });
 
 test("#974: the lock's words, in each state", () => {
@@ -400,7 +420,7 @@ test("the sample day moves up to now with every time in it, as the sample fleet 
   assert.deepEqual(s.sessions[A].states.map((x) => x[0]), day.sessions[A].states.map((x) => x[0] + by));
   assert.deepEqual(s.sessions[A].tools.at(-1), [NOW - 300 + by, NOW - 200 + by, "make"]);
   assert.deepEqual(s.sessions[A].ships, day.sessions[A].ships.map(([t, ...rest]) => [t + by, ...rest]), "ship times move, sha and repo stay");
-  assert.deepEqual(s.lock.runs[0], [A, NOW - 3400 + by, NOW - 3200 + by, NOW - 3100 + by, 1]);
+  assert.deepEqual(s.lock.runs[0], [A, NOW - 3400 + by, NOW - 3200 + by, NOW - 3100 + by, [1]]);
   assert.deepEqual(s.lock.queued[0], [B, NOW - 300 + by]);
   assert.deepEqual(s.branch_ships.map((x) => x[0]), day.branch_ships.map((x) => x[0] + by));
   // The model from the moved day equals the model from the original, moved.
@@ -468,7 +488,7 @@ const job = (name, sid, start, end, state, result, usd) => ({
   name, sid, start, end, state, result, usd_micros: usd, repo: "klepsydra", branch: `headless-${name}`, model: "claude-opus-5-5",
 });
 const day1220 = (extra = {}) => ({
-  v: 1, start: AT_1028 - 86400, end: AT_1028, sessions: {}, lock: { runs: [[R895, 1_797_772_814, 1_797_772_873, 1_797_772_966, 2]], queued: [] }, branch_ships: [],
+  v: 1, start: AT_1028 - 86400, end: AT_1028, sessions: {}, lock: { runs: [[R895, 1_797_772_814, 1_797_772_873, 1_797_772_966, [2]]], queued: [] }, branch_ships: [],
   headless: [
     job("review-agy-895", R895, 1_797_768_085, 1_797_773_342, "ended", "success", 6_288_403),
     job("finish-895", F895, 1_797_775_357, 1_797_777_880, "ended", "success", 3_199_698),

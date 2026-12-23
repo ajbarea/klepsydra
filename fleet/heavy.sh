@@ -548,7 +548,7 @@ if (( ! mine )); then
   # Its ticket is written before the door goes, so no later arrival finds the line empty.
   beat
   open_door
-  hist "${t0%[!0-9]*}" "\"e\":\"queued\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\""
+  hist "${t0%[!0-9]*}" "\"e\":\"queued\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"next\":\"took\""
   while :; do
     beat
     first_in_line
@@ -686,11 +686,17 @@ if [[ -n $peakf ]]; then
   ) 2>/dev/null &
   sampler=$!
 fi
-# Written once COMMAND runs, so the wall's log never delays it. "until" is when
-# the time limit ends the run: past it, a run with no "ran" line was killed.
+# Written beside COMMAND, holding no slot, so a busy history lock delays neither
+# it nor a signal to it. "until" is when the time limit ends the run: past it, a
+# run with no "ran" line was killed.
 until=""
-[[ $limit =~ ^[1-9][0-9]{0,8}$ && $grace =~ ^[0-9]{1,9}$ ]] && until=",\"until\":$(( ${t1%[!0-9]*} + limit + 10#$grace ))"
-hist "${t1%[!0-9]*}" "\"e\":\"took\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"slots\":[$keeps],\"of\":$n$until"
+[[ $limit =~ ^[0-9]{1,9}$ && $grace =~ ^[0-9]{1,9}$ ]] && (( 10#$limit )) && until=",\"until\":$(( ${t1%[!0-9]*} + 10#$limit + 10#$grace ))"
+(
+  for x in "${kept[@]}"; do exec {x}>&-; done
+  trap - INT TERM HUP
+  hist "${t1%[!0-9]*}" "\"e\":\"took\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"slots\":[$keeps],\"of\":$n$until"
+) &
+teller=$!
 rc=0
 while :; do
   wait "$job"; rc=$?
@@ -698,6 +704,7 @@ while :; do
 done
 t2=$EPOCHREALTIME
 [[ -n $sampler ]] && { kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; }
+kill "$teller" 2>/dev/null; wait "$teller" 2>/dev/null
 peak="" nsamp=0
 # Appended, never rewritten: a kill between samples cannot leave it empty.
 if [[ -n $peakf ]]; then
@@ -718,7 +725,7 @@ fi
 
 jstr "${waited_for:-}"; wf=$REPLY
 jstr "$key"
-hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"hold\":${t1%[!0-9]*},\"slot\":$mine,\"peak_mib\":${peak:-null},\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
+hist "${t2%[!0-9]*}" "\"e\":\"ran\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"hold\":${t1%[!0-9]*},\"slot\":$mine,\"slots\":[$keeps],\"peak_mib\":${peak:-null},\"rc\":$rc,\"waited_for\":\"$wf\",\"target\":\"$REPLY\""
 # One line per run, appended under a flock on the log. Past 2000 lines the log
 # moves to LOG.1 (the older LOG.1 is dropped), decided under that lock from the
 # file as it is then, and only while the file locked is still the log: a run

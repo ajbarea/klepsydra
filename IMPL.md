@@ -1,5 +1,23 @@
 # IMPL: klepsydra main
 
+## Branch fix/river-truth-973 (#973, #974): the river's line, ask, lock and chip tell the truth
+- Line (#973): `hover()` set the line to `labelW + x`, but it sits inside `#wc-plot`, which starts after the names: off by 236 px (68 on
+  a phone). Now `x`. Browser case `water_clock_line_under_mouse` (1920, 1280, 954, 390).
+- Ask: `lockWaits` painted a background run's queue over the ask and cut it; the label read the first piece. `paint()` (day.js) now
+  leaves an ask whole, so its label, the count of asks and the time waited on AJ agree. An ask older than the window reads "over".
+- Lock: heavy.sh wrote `ran` only at a run's end, so a run that started at once was unseen and one that had queued still read as queued.
+  It now writes `took` (slots, pool size, `until`) once the run has its slot; history.rs gives `lock.held`, `size`, `live`; `lockAt` and
+  `lockWords` (day.js) word it. While an older heavy.sh wrote in the last 24 h (68 worktrees still carry one), it reads "N or more in
+  use" or "Unknown", never "Free".
+- Chip and drawer: "refused", not "blocked", the header's word for a session waiting on AJ.
+- Recorded data: `src-tauri/fleet/tests/fixtures/history/` (12-21 ask, 12-22 lock; ids renumbered, commands left out).
+- After merge: `fleet install` (heavy.sh) and an app build, both the orchestrator's. Until the first run after it, the lock reads "Unknown".
+- Review r1 (fresh Opus, on 6ea38bd5): 3 Should-fix (one new `took` hid older writers; a run's other slots were lost at its end; an
+  approved prompt read as one long ask), 5 Minor, all fixed.
+**Next**: review until clean, `make pre-push`, PR.
+**Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib history` in src-tauri; `make test-heavy-lock`;
+`fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock_line_under_mouse water_clock_labels`.
+
 ## Branch fix/menu-focus-983 (#983): keys and clicks in a card's menu do what the menu shows
 - Cause 1: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu
   button, though the menu had been opened again by then; Down landed on Interrupt, one short of End session, and Enter sent it.

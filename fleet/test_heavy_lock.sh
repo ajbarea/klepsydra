@@ -727,7 +727,7 @@ mi 16384 2000
 hold2 "$work/h1.up" &
 h1=$!
 up "$work/h1.up"
-CLAUDE_CODE_SESSION_ID=0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d pv bash -c 'echo "a \"quoted\" \\ target"' >/dev/null 2>&1
+CLAUDE_CODE_SESSION_ID=0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d pv bash -c 'echo "a \"quoted\" \\ target"; sleep 1' >/dev/null 2>&1
 wait "$h1"
 mi 16384 12000
 hf=$(find "$work/kd/history" -name '*.jsonl')
@@ -738,8 +738,9 @@ check "the waiter wrote queued, took, then ran, with one id and its session" \
   "queued true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d took true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d ran true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d "
 check "took says since when, its slots, the pool's size and when the limit ends it, as ran does after" \
   "$(jq -rs 'map(select(.sid != "")) | (.[] | select(.e == "took")) as $t | (.[] | select(.e == "ran")) as $r
-    | "\($t.id == $r.id) \($t.t == $r.hold) \($t.wait == $r.wait) \($t.slots | index($r.slot) != null) \($t.of >= ($t.slots | max)) \($t.until - $t.t)"' "$hf")" \
-  "true true true true true 3630"
+    | "\($t.id == $r.id) \($t.t == $r.hold) \($t.wait == $r.wait) \($t.slots | index($r.slot) != null) \($t.of >= ($t.slots | max)) \($t.until - $t.t) \($t.slots == $r.slots)"' "$hf")" \
+  "true true true true true 3630 true"
+check "a queued line says a took line will follow" "$(jq -r 'select(.e == "queued") | .next' "$hf" | sort -u)" "took"
 tk=$(awk -F'\t' '$9 ~ /quoted/ { k = $9 } END { print k }' "$plog")
 check "ran carries wait <= hold <= t, its slot, peak, rc, what it waited for and the target (the log's, through JSON)" \
   "$(jq -r --arg tk "$tk" 'select(.e == "ran" and .sid != "") | "\(.k) \(.wait <= .hold and .hold <= .t) \(.slot > 0) \(.peak_mib == null or .peak_mib >= 0) \(.rc) \(.waited_for) \(.target == $tk and ($tk | test("quoted")))"' "$hf")" \

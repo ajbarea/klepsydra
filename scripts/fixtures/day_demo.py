@@ -63,13 +63,13 @@ def main():
         wait = START + 13 * 3600 + k * 120
         hold = max(wait, free)
         end = hold + rng.randint(240, 600)
-        runs.append([sid, wait, hold, end, 1])
+        runs.append([sid, wait, hold, end, [1]])
         free = end
     # A background run that queued during one ask, as on 2026-12-21 (#974): the ask is still one wait.
     asker = "demo-16-af_kore"
     states = sessions[asker]["states"]
     asked = next(a[0] for a, b in zip(states, states[1:]) if a[1] == "needs_you" and b[0] - a[0] >= 2400)
-    runs.append([asker, asked + 540, asked + 630, asked + 800, 1])
+    runs.append([asker, asked + 540, asked + 630, asked + 800, [1]])
     runs.sort(key=lambda r: r[1])
     # Sessions only the day log names (#678): gone from the snapshot, each keeps
     # who it was. Athena held the orchestrator's pane overnight and handed over
