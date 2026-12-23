@@ -194,7 +194,7 @@ class Lexer:
                             and not (sg.sep in ("|", "|&") and sg.words[:1] == ["time"])
                             and case_word_done(sg.words)):
                         cases.append("pattern")  # case WORD in: patterns until a ) (do case ..: lead)
-                    if not st["quoted"] and w == "esac" and cases and command_position(sg.words):  # (echo esac ends none)
+                    if not st["quoted"] and w == "esac" and cases and (command_position(sg.words) or sg.words[-1:] == ["in"] and case_word_done(sg.words[:-1])):  # (echo esac ends none)
                         cases.pop()
                     if st.get("subst"):
                         st["seg"].subst_words.add(len(st["seg"].words))
