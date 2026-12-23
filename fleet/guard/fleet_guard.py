@@ -3989,8 +3989,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             "can put code no PR merged in place of the installed copies.",
             INSTALL,
         )
-    timed = any(base(w) == "time" for w in words[:pi]) and any(re.match(r"-\w*o|--o", w) for w in words[:pi])  # (time -o FILE writes, whatever it runs)
-    if not timed and (no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx))):
+    if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)):
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -4214,8 +4213,9 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
 
 # What names a config file curl reads its options from (trace = FILE), or the file it logs keys to.
 CURL_FILES = re.compile(
-    r"curlrc|(?<!\w)\.curl|CURL_HOME|XDG_CONFIG_HOME|SSLKEYLOGFILE"
-    r"|(?:^|[\n;&|({!]|\b(?:if|while|until|then|do|else|time|command|builtin)\s)\s*(?:eval|source|\.)\s"
+    r"curlrc|(?<!\w)\.curl|CURL_HOME|XDG_CONFIG_HOME|SSLKEYLOGFILE|BASH_ENV|(?:^|[\s;&|({!`])(?:eval|source)\s"
+    # a . where a command may start: `find . -name x` names a folder with it
+    r"|(?:^|[\n;&|({!)`]|(?:\b(?:if|while|until|then|do|else|time|command|builtin)|\b(?:ba|da|z|k)?sh\s[^\n;|&]{0,60}?-\w*c|\w=\S{0,200}|[<>][ \t]?\S{1,200})\s)[ \t]*\.\s"
 )
 
 

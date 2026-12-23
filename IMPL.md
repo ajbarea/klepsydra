@@ -8,9 +8,11 @@
   pull stay, narrowed as r1 asked.
 - **Left refused**: `git -C "$d"` and `cd "$d"` in a loop; a curl address with a variable in it.
 - **Reviewed**: r2 (bdeb4d75): 2 Blocking (the text searched once per curl: 50 kB took 16 s; `time -o FILE curl`), 1 Should-fix (the bare pull never passed on the real checkout:
-  `worktreeConfig` is on there, and branches named like `docs/impl-main-1202` counted as main). All fixed; `ctx.once` keeps both answers, `config.worktree` is read, `time -o` no longer
-  counts as a read before any program. The test home's config now has the real one's shape.
-- **Next**: the mutants, the week's calls (the bare pulls must pass now), a clean pass, the PR once #1018 is merged.
+  `worktreeConfig` is on there, and branches named like `docs/impl-main-1202` counted as main). All fixed; `ctx.once` keeps both answers, `config.worktree` is read, `time -o FILE`
+  is judged as `> FILE` (`time_files`). The test home's config now has the real one's shape.
+  r3 (d1a56660): 1 Blocking (`time -o FILE git ..` and `bash -c`: the first fix covered only programs that read), 1 regression (`bash -c 'source F && curl'`). Both fixed.
+- **Replay** (d1a56660): 657 refused before, 646 after, none new (5 merge-tree, 3 curl, 3 bare pulls).
+- **Next**: the mutants, the week's calls again, a clean pass, the PR once #1018 is merged.
 
 ## Branch feat/guard-sed-surface (#859, #902): a sed word bash builds is refused only when it may be an option
 - **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is a file name when each value in it comes from a place that cannot give an
