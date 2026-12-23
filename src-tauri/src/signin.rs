@@ -88,7 +88,7 @@ pub async fn signins_check(app: AppHandle) {
 fn check(app: &AppHandle) {
     let mut ask = change(app, Book::check);
     while ask {
-        let answer = launch::signin_call(app, "signins", &[]).and_then(|l| signin::rows(&l));
+        let answer = signin::answered(launch::signin_call(app, "signins", &[]));
         ask = change(app, |b| b.checked(answer, now()));
     }
 }

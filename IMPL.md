@@ -25,7 +25,10 @@
   who came back (`ended` tells the app nothing is left to cancel), a GitHub name does not stay for the account that follows, the launcher
   suite's usage line (the gate leaves that suite to CI: run it by hand), four guards no test noticed, a login ended while it starts, the
   folder of an ended check, and a `gh` too old to say who is signed in.
-**Next**: r3 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r3 (fresh Opus, on dc57bae8): 0 Blocking, 1 Should-fix, 5 nits, all fixed: GitHub's sign-out names Copilot's sessions when Copilot
+  could not be checked, "Check this account" only while it is signed in, a name asked for during a check is shown, no page opens after a
+  cancel, the sign-in script's own names never come from the caller, an older launcher says "Run: fleet install".
+**Next**: r4 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

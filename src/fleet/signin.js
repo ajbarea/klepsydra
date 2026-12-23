@@ -69,8 +69,10 @@ export function signinOf({ row: said, going = null, ended = null, failed = null 
     const more = going.cancelled ? "" : going.code ? "Type this code on GitHub's page:" : going.opened ? `Finish on ${tool.name}'s page. This row changes by itself.` : `Starting ${tool.to}'s own sign-in.`;
     return view("wait", going.cancelled ? "Cancelling" : "Waiting for your browser", more, going.cancelled ? [] : [...link, { id: "terminal", label: "Use a terminal instead" }, { id: "cancel", label: "Cancel" }], { code: going.cancelled ? null : (going.code ?? null), url: going.url ?? null });
   }
-  if (ended && ended !== "in" && ENDED[ended]) {
-    if (ended === "other" || ended === "twin") return view("soon", "Check this account", ENDED[ended], [{ id: "keep", label: "Keep it", main: true }, again, name]);
+  const came = ended === "other" || ended === "twin";
+  // Which account came back matters while it is signed in; after that the row says what became of it.
+  if (ended && ended !== "in" && ENDED[ended] && !(came && row.state !== "in")) {
+    if (came) return view("soon", "Check this account", ENDED[ended], [{ id: "keep", label: "Keep it", main: true }, again, name]);
     const now = signinOf({ row, failed }, nowMs);
     const retry = row.state === "out" || row.state === "expired";
     const terminal = ended === "failed" && retry && { id: "terminal", label: "Use a terminal instead" };
@@ -164,7 +166,8 @@ export const signedInAs = async (row, name) => (row.tool === "gh" ? name() : (ro
  */
 export function sessionsOn(a, cards, rows = []) {
   const { row } = a.signin;
-  const borrowed = row.tool === "gh" && rows.some((r) => r.tool === "copilot" && r.via === "gh");
+  // Copilot that could not be checked may be borrowing it: said once too often rather than not at all.
+  const borrowed = row.tool === "gh" && rows.some((r) => r.tool === "copilot" && (r.via === "gh" || r.state === "unknown"));
   const engine = borrowed ? "copilot" : TOOLS[row.tool].harness;
   return cards
     .filter((c) => c.status !== "ended" && (c.engine ?? "claude") === engine && (row.tool !== "claude" || !c.accountId || c.accountId === row.account))
@@ -210,8 +213,10 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
   let shown = null;
   let named = false; // a name is shown
   let asks = 0; // an answer that comes after its row changed or was left is not shown
-  const forget = () => {
+  let dropped = ""; // why an answer on its way is not shown
+  const forget = (why = "") => {
     asks++;
+    dropped = why;
     named = false;
     who.textContent = "";
     who.hidden = true;
@@ -229,7 +234,7 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       }
       const ask = ++asks;
       const text = await act("name", account);
-      if (ask !== asks) return "";
+      if (ask !== asks) return dropped;
       named = true;
       who.textContent = text;
       who.hidden = false;
@@ -289,9 +294,10 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       const asked = account?.signin.at;
       account = next;
       const now = next.signin.row;
-      // Another account in the row never wears the first one's name. Where no account is known, each check may have found another.
-      if (was && !now.account && next.signin.at !== asked) forget();
-      if (was && (now.account !== was.account || now.state !== was.state || next.signin.going)) forget();
+      // Another account in the row never wears the first one's name. Where no account is known, each check may
+      // have found another: a name shown goes, and one just being asked for is as new as the check.
+      if (was && named && !now.account && next.signin.at !== asked) forget();
+      if (was && (now.account !== was.account || now.state !== was.state || next.signin.going)) forget(now.account !== was.account ? "The account changed. Try again." : "");
       const before = shown?.state;
       paint();
       // "Code copied." is over once the row says something else.

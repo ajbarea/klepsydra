@@ -97,6 +97,17 @@ fn row(v: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+/// The rows in `answer`, the launcher's to `signins`. One from before this app knows no such verb.
+pub fn answered(answer: Result<String, String>) -> Result<Vec<Value>, String> {
+    match answer {
+        Ok(line) => rows(&line),
+        Err(why) if why.starts_with("usage: klepsydra-launch.sh") => {
+            Err("The launcher is older than this app. Run: fleet install".into())
+        }
+        Err(why) => Err(why),
+    }
+}
+
 /// The rows in the launcher's answer to `signins`. The error quotes none of it.
 pub fn rows(line: &str) -> Result<Vec<Value>, String> {
     serde_json::from_str::<Value>(line)
@@ -248,7 +259,7 @@ impl Book {
             }
             _ => return None,
         }
-        if g.opened || !(g.asked || g.code.is_some()) {
+        if g.opened || g.cancelled || !(g.asked || g.code.is_some()) {
             return None;
         }
         let url = g.url.clone()?;
@@ -537,6 +548,28 @@ mod tests {
             b.said("agy", run, said);
             assert_eq!(b.view()["ended"]["agy"], shown);
         }
+    }
+
+    #[test]
+    fn no_page_opens_once_it_is_cancelled() {
+        let mut b = Book::default();
+        let run = b.begin(HOME).unwrap();
+        b.cancel(HOME);
+        assert_eq!(b.said(HOME, run, &format!("open\t{AUTH}")), None);
+        b.said(HOME, run, "done\tcancelled");
+        assert_eq!(b.view()["ended"][HOME], "cancelled");
+    }
+
+    #[test]
+    fn a_launcher_from_before_this_app_says_what_to_run() {
+        let old = "usage: klepsydra-launch.sh new DIR [agy MODEL] | models";
+        let why = answered(Err(old.into())).unwrap_err();
+        assert!(
+            why.contains("fleet install") && !why.contains("usage"),
+            "{why}"
+        );
+        assert_eq!(answered(Err("No answer".into())), Err("No answer".into()));
+        assert_eq!(answered(Ok(r#"{"v":1,"rows":[]}"#.into())), Ok(vec![]));
     }
 
     #[test]

@@ -36,6 +36,9 @@ SIGNIN_ASK=${KLEPSYDRA_SIGNIN_ASK:-25}
 SIGNIN_FOR=${KLEPSYDRA_SIGNIN_FOR:-900}
 SIGNIN_KEY_RE='^(agy|gh|copilot|claude-[0-9a-f]{12})$'
 
+# What signin_end ends and removes: never a value from the caller's own variables.
+TOOL_PID="" WATCH_PID="" SIGNIN_WORK=""
+
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 # --- config folders: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---

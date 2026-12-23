@@ -226,6 +226,9 @@ for _ in {1..50}; do [[ -n $(find "$TMPDIR" -mindepth 1 -maxdepth 1 -type d) ]] 
 held=$(find "$TMPDIR" -mindepth 1 -maxdepth 1 -type d | wc -l)
 kill -TERM "$run" 2>/dev/null; wait "$run" 2>/dev/null; rm -f "$T/status.slow"
 check "a check that is ended leaves no folder" "$held $(find "$TMPDIR" -mindepth 1 | wc -l)" "1 0"
+mkdir "$work/callers"
+SIGNIN_WORK="$work/callers" TMPDIR="$work/no-such" L signins >/dev/null 2>&1
+check "a check that cannot start removes nothing of the caller's" "$([[ -d $work/callers ]] && echo kept)" kept
 check "no status names a person or holds a token" "$(grep -cE "$MAIL|$TOKEN|$GHTOKEN|$LOGIN|Quarry" "$T/said")" 0
 
 echo "== who"
@@ -233,6 +236,11 @@ check "claude: the address, when asked" "$(L signin-name "$home_key")" "$MAIL"
 check "gh: the account name" "$(L signin-name gh)" "$LOGIN"
 check "copilot: the account name" "$(L signin-name copilot)" "$LOGIN"
 check "gh: a name is asked for without renewing the login" "$(: >"$T/calls"; L signin-name gh >/dev/null; grep '^gh auth status' "$T/calls" | grep -c -- '--no-refresh') $(grep -c '^gh' "$T/calls")" "1 1"
+status .claude "{\"loggedIn\":true,\"authMethod\":\"api_key\",\"email\":\"$MAIL\"}"
+check "claude: a key's address is not its account's" "$(L signin-name "$home_key" 2>&1)" "Its tool did not say who is signed in."
+status .claude '{"loggedIn":true,"authMethod":"claude.ai","email":"a\nb"}'
+check "claude: more than one line is no address" "$(L signin-name "$home_key" 2>&1)" "Its tool did not say who is signed in."
+status .claude "$(claude_in null)"
 check "agy does not say" "$(L signin-name agy 2>&1)" "Antigravity's CLI does not say which Google account it uses."
 # shellcheck disable=SC2016 # a key as an attacker would write it
 for bad in claude-000000000000 'claude-../../x' '$(id)' '' "agy x"; do
@@ -375,6 +383,7 @@ done
 sleep 0.3
 check "nor does one ended while it starts" "$(left=0; while read -r p; do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done <"$T/pids"; echo "$left")" 0
 # The same for certain: its group is a second late, so there is none to end.
+# shellcheck disable=SC2016 # the fake expands these when it runs
 mkdir "$work/late"; printf '#!/usr/bin/env bash\necho $$ >>"$T/pids"\nsleep 1\nexec %q "$@"\n' "$(command -v setsid)" >"$work/late/setsid"; chmod +x "$work/late/setsid"
 : >"$T/pids"
 PATH="$work/late:$PATH" bash "$here/klepsydra-signin.sh" signin agy < <(exec sleep 4) >/dev/null 2>&1 & run=$!

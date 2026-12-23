@@ -137,6 +137,16 @@ test("a check that failed before any answer has a row to say why", () => {
   assert.equal(withSignins(CHIPS, book({ failed: "x" })).some((a) => a.name === "Sign-ins"), false, "rows that are there say it themselves");
 });
 
+test("another account back is asked about only while it is signed in", () => {
+  for (const ended of ["other", "twin"]) {
+    assert.equal(signinOf({ row: { ...HOME, state: "in" }, ended }, NOW).state, "Check this account");
+    for (const state of ["expired", "out", "unknown"]) {
+      const plain = signinOf({ row: { ...HOME, state } }, NOW);
+      assert.deepEqual(signinOf({ row: { ...HOME, state }, ended }, NOW), plain, `${ended} ${state}`);
+    }
+  }
+});
+
 test("a gh that names nobody offers no name and no sign-out", () => {
   const old = signinOf({ row: { key: "gh", tool: "gh", state: "in", old: true } }, NOW);
   assert.deepEqual([old.state, old.acts], ["Signed in", []]);
@@ -166,4 +176,6 @@ test("a sign-out names the sessions it would stop, and no others", () => {
   assert.deepEqual(on(ROWS[2]), ["Shinji"]);
   assert.deepEqual(on(ROWS[3]), ["Toji"], "Copilot borrows GitHub's sign-in");
   assert.deepEqual(on(ROWS[3], []), []);
+  assert.deepEqual(on(ROWS[3], [{ key: "copilot", tool: "copilot", state: "unknown" }]), ["Toji"], "one that could not be checked may borrow it");
+  assert.deepEqual(on(ROWS[3], [{ key: "copilot", tool: "copilot", state: "in" }]), [], "one with its own sign-in does not");
 });
