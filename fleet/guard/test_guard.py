@@ -2809,12 +2809,13 @@ def ways_out(g, home):
 
 def makefile_time(g, home):
     """A Makefile with a long run of spaces is read in linear time, and one that names itself
-    over and over is given up on."""
+    over and over, or runs very long lines, is given up on."""
     fails = []
     for name, text, kind in (
         ("spaces", "X = a" + " " * 60000 + "b\n" + "y" + " " * 60000 + "z\ntest:\n\tpytest\n", "heavy"),
         ("itself", "A = $(A) $(A) $(A) $(A) $(A) $(A)\ntest:\n\techo $(A)\n\tpytest\n", None),
         ("again", "test all:\n" + "\t$(MAKE) -f again.mk all\n" * 20, None),
+        ("long", "L = " + "a;" * 2000 + "\ntest:\n" + "\t$(L) pytest a.py\n" * 150 + "\tpytest\n", None),
     ):
         (home / "ajsoftworks" / "suites" / f"{name}.mk").write_text(text)
         t = time.monotonic()
@@ -4573,7 +4574,7 @@ MUTANTS = [
     ("a variable in double quotes not counted", 'shellpath.py', 'st["var"], st["dollars"] = True, st.get("dollars", 0) + 1', 'st["var"] = True'),
     ("a variable in braces not counted", 'shellpath.py', '        st["has"] = st["var"] = True\n        st["dollars"] = st.get("dollars", 0) + 1\n', '        st["has"] = st["var"] = True\n'),
     ("a Makefile that names itself read to the end", 'fleet_guard.py', '        self.spend(1 + len(text) // 256)\n', ''),
-    ("a make that calls itself read to the end", 'fleet_guard.py', '    ctx.spend(20 + len(text) // 8)\n', ''),
+    ("a make that calls itself read to the end", 'fleet_guard.py', '    ctx.spend(20 + len(text) // 8 + 4 * len(segs))\n', ''),
     ("a look for a program read as its run", 'fleet_guard.py', 're.match(r"-p?[vV]", x)', 'False'),
     ("options in PYTEST_ADDOPTS not seen", 'fleet_guard.py', 'any(w.startswith("PYTEST_ADDOPTS=") for w in ctx.all_words) or', ''),
     ("a folder's letters read as make's dry run", 'fleet_guard.py', '-(?:(?![CfIoWEO])[A-Za-z])*[nqtvh]', '-[A-Za-z]*[nqtvh]'),

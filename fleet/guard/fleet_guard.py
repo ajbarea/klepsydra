@@ -4975,8 +4975,9 @@ def suite_in(text, folder, ctx, env, depth):
     """Whether the shell TEXT, run in FOLDER, runs a whole suite outside the pool."""
     if depth > 4 or not re.search(r"pytest|py\.test|cargo|playwright|make", text):
         return False
-    ctx.spend(20 + len(text) // 8)
-    for s in Lexer(text).run():
+    segs = Lexer(text).run()
+    ctx.spend(20 + len(text) // 8 + 4 * len(segs))
+    for s in segs:
         pi = program_index(s.words)
         if pi < len(s.words) and not takes_slot(s.words, pi) and whole_suite(s.words, pi, folder, ctx, env, depth):
             return True
