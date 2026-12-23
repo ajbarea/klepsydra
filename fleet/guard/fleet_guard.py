@@ -280,8 +280,11 @@ SPLIT = way("run", "Split it into simpler commands, one per call.")
 NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
 NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
+FULL_PATH = way("name-folder", "Name the file by its absolute path: the guard takes a cd as one that may fail, which leaves the file here.")
+FULL_REPO = way("name-folder", "Name the repository in the git command itself, git -C DIR with its absolute path: the guard takes a cd as one that may fail, which leaves git here.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
+READ_SETTING = way("read", "claude has no config command now, so its words would be a prompt: to read a setting, use the Read tool on its settings file.")
 ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
@@ -1059,7 +1062,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         if real:  # a command that runs, not a word read as one to over-approximate
             check_stdin_shell(s, pi, ctx, segs, env_s)
             if lx.ok:
-                check_heavy(s, pi, ctx, here, env_s, shell.get(id(s), here))
+                check_heavy(s, pi, ctx, here, env_s, shell.get(id(s), here), None if depth else segs)
     if depth == 0:
         ctx.at = None
         check_pr_polls(cmd, ctx)
@@ -2036,7 +2039,7 @@ def check_claude(words, ctx, env=None):
             continue
         if headless(rest):
             continue
-        ctx.deny("launch", "this starts an interactive Claude Code session from a tool call (`claude` without -p).", WORKER, ONE_ANSWER, TEXT)
+        ctx.deny("launch", "this starts an interactive Claude Code session from a tool call (`claude` without -p).", *([READ_SETTING] if rest[:1] == ["config"] else []), WORKER, ONE_ANSWER, TEXT)
         return
 
 
@@ -2193,7 +2196,7 @@ def check_tmux(seg, pi, ctx, real=True):
                     elif c in "Sf":
                         fleet_server = True  # a socket path or config file: not one the guard can read
                         own_fleet = own_fleet or c == "S"
-                        other = other or c == "S"
+                        other = other or (c == "S" and not re.fullmatch(rf"/tmp/tmux-\d+/{FLEET_SOCKET}", v))
                         conf = conf or c == "f"
                     break
                 if c == "C":
@@ -3554,6 +3557,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
                     "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
+                    *([] if all(in_repo(b, ctx) for b in bases) else [FULL_REPO]),
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
@@ -3562,6 +3566,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
+                *([] if sub == "worktree" or all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),
                 *(remove_ways(after, ctx, bases, env) if sub == "worktree" else [CHECK_OUT, CHANGE] if sub == "fetch" and any("pull/" in x for x in after) else [UPDATE_MAIN, CHANGE] if updates_main(sub, after, ctx) else [CHANGE]),
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
@@ -3919,8 +3924,15 @@ def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refus
         pass
     elif holder:
         ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
+    elif path == ctx.checkout or path.startswith(ctx.checkout + "/"):
+        # Named from the folder the command stands in, which may be another one (a cd that
+        # may fail, then echo x > out.txt): the file is likely meant for that one.
+        here = [d for d in ctx.at or [] if in_main_checkout(d, ctx)]
+        words = {os.path.normpath(w) for w in ctx.all_words}
+        moved = len(here) < len(ctx.at or []) and any(os.path.relpath(path, d) in words for d in here)
+        ways = [*([FULL_PATH] if moved else []), CHANGE, READ]
     else:
-        ways = [CHANGE, READ] if path == ctx.checkout or path.startswith(ctx.checkout + "/") else [CHANGE, INSTALL, READ]
+        ways = [CHANGE, INSTALL, READ]
     ctx.deny(
         "protected",
         f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
@@ -4865,7 +4877,7 @@ def check_pr_polls(cmd, ctx):
         x.settle(code)
     polled = next(((s.words, k) for s, k, fed in code.reads for x in code.around[id(s)] if x.polls(s, k, fed)), None)
     if polled:
-        ctx.deny("poll", POLL, *pr_ways(*polled, moved=bool(re.search(r"\b(cd|pushd|popd|GH_REPO)\b", cmd))))
+        ctx.deny("poll", POLL, *pr_ways(*polled, moved=bool(re.search(r"\b(cd|pushd|popd|GH_REPO)\b|\s(-C|--chdir)\b", cmd))))
 
 
 # --- a whole test suite outside the heavy pool (#940), a timeout around the pool (#953) ---
@@ -4873,7 +4885,7 @@ def check_pr_polls(cmd, ctx):
 # may name one file, so the run passes.
 PYTEST_VALUED = {
     "-k", "-m", "-n", "-o", "-c", "-p", "-W", "-r", "--maxfail", "--durations", "--durations-min", "--ignore", "--ignore-glob", "--deselect",
-    "--junitxml", "--junit-xml", "--junit-prefix", "--basetemp", "--rootdir", "--confcutdir", "--cov-config", "--tb", "--timeout", "--timeout-method",
+    "--cov", "--cov-report", "--junitxml", "--junit-xml", "--junit-prefix", "--basetemp", "--rootdir", "--confcutdir", "--cov-config", "--tb", "--timeout", "--timeout-method",
     "--dist", "--maxprocesses", "--numprocesses", "--log-level", "--log-cli-level", "--log-file", "--import-mode", "--color", "--capture",
     "--show-capture", "--override-ini", "--config-file", "--verbosity", "--max-worker-restart", "--cache-clear-older", "--pythonwarnings",
 }  # fmt: skip
@@ -4897,14 +4909,15 @@ PARALLEL_WORKERS = 3  # pytest -n of this or more is a heavy run whatever it nam
 MAKEFILE_MAX = 1 << 18  # bytes; a larger Makefile is not read
 
 
-def operands_of(rest, valued):
-    """REST's words that are no option and no option's value."""
+def operands_of(rest, valued, guess=False):
+    """REST's words that are no option and no option's value; with GUESS, a long option
+    not listed in VALUED takes the word after it too."""
     out, i = [], 0
     while i < len(rest):
         if rest[i] == "--":
             return out + rest[i + 1 :]
         if rest[i].startswith("-") and rest[i] != "-":
-            i += 2 if rest[i] in valued else 1
+            i += 2 if rest[i] in valued or (guess and re.fullmatch(r"--[\w-]+", rest[i])) else 1
         else:
             out.append(rest[i])
             i += 1
@@ -4925,25 +4938,32 @@ def option_values(rest, *names):
 
 def names_all_tests(path):
     """Whether PATH, given to pytest, is a repo's whole test folder: tests, ., web/tests/,
-    tests/test_*.py; not a file, a test or a folder inside one."""
+    tests/test_*.py, or its unit tests (tests/unit: most of the sisters' tests); not a file,
+    a test or another folder inside one."""
     parts = [x for x in path.split("/") if x not in ("", ".")]
     if parts and re.fullmatch(r"(test_)?\*(_test)?\.py", parts[-1]):
         parts.pop()
-    if not parts or re.search(r"\.py$|::", parts[-1]):
+    if not parts or re.search(r"\.\w+$|::", parts[-1]):
         return not parts
+    if parts[-1] == "unit" and len(parts) > 1:
+        parts.pop()
+        return parts[-1] in ("tests", "test")
     return parts[-1] in ("tests", "test", "..") or len(parts) == 1
 
 
 def whole_pytest(rest):
-    for v in option_values(rest, "-n", "--numprocesses"):
-        if v in ("auto", "logical") or (v.isdigit() and int(v) >= PARALLEL_WORKERS):
-            return not PYTEST_FEW.intersection(rest)
-    if any("$" in w or w.startswith("@") for w in rest) or PYTEST_FEW.intersection(rest) or option_values(rest, "-k"):
+    joined = [re.fullmatch(r"-([qvsxl]+)([kmn].*)", w) for w in rest]  # -xk foo is -x -k foo
+    rest = [x for w, m in zip(rest, joined) for x in ([f"-{m[1]}", f"-{m[2]}"] if m else [w])]
+    if PYTEST_FEW.intersection(rest):
         return False
-    if any(not re.match(r"\s*\(?\s*not\b", m) for m in option_values(rest, "-m")):
+    if any(v in ("auto", "logical") or (v.isdecimal() and (len(v) > 9 or int(v) >= PARALLEL_WORKERS)) for v in option_values(rest, "-n", "--numprocesses")):
+        return True
+    if option_values(rest, "-k") or any("$" in m or not re.match(r"\s*\(?\s*not\b", m) for m in option_values(rest, "-m")):
         return False  # (-m browser picks some; -m "not slow" leaves out a few)
-    ops = operands_of(rest, PYTEST_VALUED)
-    return not ops or any(names_all_tests(x) for x in ops)
+    reads = [operands_of(rest, PYTEST_VALUED, guess) for guess in (False, True)]  # an option of a plugin may take a value: sure both ways
+    if any("$" in w or w.startswith("@") for ops in reads for w in ops) or any("$" in w.split("=")[0] for w in rest if w.startswith("-")):
+        return False
+    return all(not ops or any(names_all_tests(x) for x in ops) for ops in reads)
 
 
 def whole_cargo(rest):
@@ -4961,8 +4981,8 @@ def whole_playwright(rest):
 class Makefile:
     """A Makefile's variables and rules, as far as finding a target's commands needs."""
 
-    def __init__(self, text, given):
-        self.vars, self.rules, self.first, now = {"MAKE": "make"}, {}, None, []
+    def __init__(self, text, given, environ):
+        self.vars, self.rules, self.first, now = {"MAKE": "make", **environ}, {}, None, []
         for line in re.sub(r"\\\n[ \t]*", " ", text).split("\n"):
             if line.startswith("\t"):
                 for t in now:
@@ -4970,7 +4990,7 @@ class Makefile:
                 continue
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
-            now = []
+            now, line = [], re.sub(r"\s{2,}", " ", line)  # (a long run of spaces is slow to match)
             if m := re.match(r"\s*(?:export\s+|override\s+)*([\w.-]+)\s*([?+!]|::?:?)?=\s*(.*)", line):
                 name, how, value = m[1], m[2], re.sub(r"\s+#.*", "", m[3])
                 if how == "+":
@@ -4988,8 +5008,8 @@ class Makefile:
         self.vars.update(given)
 
     def expand(self, text, depth=0, args=None):
-        """TEXT with its variables and $(call ..) put in. Another function is read as
-        its words, so a command it chooses is still seen; an unset name is empty."""
+        """TEXT with its variables, $(call ..) and both branches of an $(if ..) put in; an
+        unset name is empty. What only make knows ($<, $(wildcard ..)) is $_, a word not known."""
         out, i = [], 0
         while i < len(text) and len(out) < 4096:
             j = text.find("$", i)
@@ -5015,8 +5035,18 @@ class Makefile:
                 elif inner.startswith("call "):
                     name, *given = [self.expand(x, depth + 1, args) for x in self.split(inner[5:])]
                     out.append(self.expand(self.vars.get(name.strip(), ""), depth + 1, {str(n): x for n, x in enumerate(given, 1)}))
+                elif re.fullmatch(r"shell (.*\s)?nproc(\s+2>\s*\S+)?\s*", inner):
+                    out.append("auto")  # as pytest -n counts it
+                elif inner.startswith("strip "):
+                    out.append(self.expand(inner[6:], depth + 1, args).strip())
+                elif inner.startswith("or "):
+                    out.append(next((x for x in (self.expand(y, depth + 1, args) for y in self.split(inner[3:])) if x.strip()), ""))
                 elif inner.startswith("if "):  # either branch may be the one taken
                     out += [" " + self.expand(x, depth + 1, args) for x in self.split(inner[3:])[1:]]
+                elif not inner.startswith(("info ", "warning ", "eval ")):  # (these leave nothing)
+                    out.append("$_")
+            else:
+                out.append(self.vars.get(c, "$_"))
         out.append(text[i:])
         return "".join(out)[: 1 << 14]
 
@@ -5045,8 +5075,8 @@ class Makefile:
                 yield self.expand(line).lstrip("@-+ ")
 
 
-def whole_make(rest, folder, ctx, env, depth):
-    """Whether make run with REST in FOLDER runs a whole suite: the Makefile's recipes
+def whole_make(rest, folder, ctx, env, depth, environ):
+    """Whether make run with REST in FOLDER, ENVIRON set for it, runs a whole suite: the Makefile's recipes
     for its targets, read as the commands they are."""
     given = dict(w.split("=", 1) for w in rest if ASSIGN.match(w) and "+=" not in w)
     dirs, files, targets, i = [], [], [], 0
@@ -5081,7 +5111,7 @@ def whole_make(rest, folder, ctx, env, depth):
                     break
         except (OSError, ValueError):
             return False
-    mk = Makefile(text, given)
+    mk = Makefile(text, given, environ)
     return any(suite_in(line, folder, ctx, env, depth + 1) for line in mk.commands(targets or [mk.first]))
 
 
@@ -5111,29 +5141,40 @@ def takes_slot(words, pi):
     return any(base(w) == "flock" for w in words[pi : ei + 1]) and any("heavy" in w or "$" in w for w in words[pi:])
 
 
+def module_run(rest):
+    """(the module, its arguments) of a python run with REST, or ("", [])."""
+    k = 0
+    while k < len(rest) and rest[k].startswith("-") and rest[k] != "-m":
+        k += 2 if rest[k] in ("-W", "-X") else 1
+    return (rest[k + 1], rest[k + 2 :]) if rest[k : k + 1] == ["-m"] and k + 1 < len(rest) else ("", [])
+
+
 def whole_suite(words, pi, folder, ctx, env, depth=0):
     """Whether the command at PI of WORDS, run in FOLDER, runs a repo's whole test suite."""
     ei = effective_index(words, pi)
     prog, rest = base(words[ei]), words[ei + 1 :]
-    if prog == "coverage" and rest[:1] == ["run"] or re.fullmatch(r"python[0-9.]*", prog):
-        k = next((k for k, w in enumerate(rest) if w == "-m" or not (w.startswith("-") or (k == 0 and w == "run"))), None)
-        if k is None or rest[k : k + 2] != ["-m", "pytest"]:
+    if re.fullmatch(r"python[0-9.]*", prog):
+        prog, rest = module_run(rest)
+    if prog == "coverage" and rest[:1] == ["run"]:
+        prog, rest = module_run(rest[1:])
+        if prog != "pytest":
             return False
-        prog, rest = "pytest", rest[k + 2 :]
     if prog in ("pytest", "py.test"):
         return whole_pytest(rest)
     if prog == "cargo":
         return whole_cargo(rest)
     if prog in ("npx", "bunx", "pnpx", "pnpm", "yarn", "npm", "playwright"):
-        k = ei if prog == "playwright" else next((k for k in range(ei + 1, len(words)) if not words[k].startswith("-") and words[k] not in ("exec", "x", "dlx")), ei)
-        return re.fullmatch(r"playwright(@.*)?", base(words[k])) is not None and whole_playwright(words[k + 1 :])
-    return prog in ("make", "gmake") and whole_make(rest, folder, ctx, env, depth)
+        k = ei
+        while prog != "playwright" and k < len(words) and (k == ei or words[k].startswith("-") or words[k] in ("exec", "x", "dlx")):
+            k += 2 if words[k] in ("-p", "--package") else 1
+        return k < len(words) and re.fullmatch(r"playwright(@.*)?", base(words[k])) is not None and whole_playwright(words[k + 1 :])
+    return prog in ("make", "gmake") and whole_make(rest, folder, ctx, env, depth, dict(w.split("=", 1) for w in words[:ei] if ASSIGN.match(w)))
 
 
 def seconds(w):
-    """timeout's DURATION W in seconds, or None."""
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", w)
-    return float(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]] if m else None
+    """timeout's DURATION W in seconds, or None: not read, or no limit (0, or past any run)."""
+    m = re.fullmatch(r"(\d{1,9}(?:\.\d+)?)([smhd]?)", w)
+    return float(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]] or None if m else None
 
 
 def outer_timeout(words, pi):
@@ -5153,26 +5194,39 @@ def typed(s, i):
         return None
     if i in s.glob_words or i in s.split_words or i in s.tilde_words:
         return w if re.fullmatch(r"[\w./~$*?\[\]{},:=@%+-]+", w) else None
+    name, value = w.split("=", 1) if ASSIGN.match(w) and i < program_index(s.words) else ("", w)
     if i in s.var_words:
-        return '"' + re.sub(r'(["\\`])', r"\\\1", w) + '"'
-    if ASSIGN.match(w) and i < program_index(s.words):
-        name, value = w.split("=", 1)
-        return f"{name}={shlex.quote(value) if value else ''}"
-    return shlex.quote(w)
+        value = '"' + re.sub(r'(["\\`])', r"\\\1", value) + '"'
+    elif value or not name:
+        value = shlex.quote(value)
+    return f"{name}={value}" if name else value
 
 
-def in_pool(s, pi, limit=None):
+def in_pool(s, pi):
     """The command at PI of S as it runs in the pool, or "" when it holds what the guard
     cannot write again: its variables, FLEET_HEAVY_TIMEOUT for a timeout around it (which
-    would count the wait too), then fleet heavy."""
-    k, given = outer_timeout(s.words, pi)
-    limit = limit or given
+    would count the wait too; one the guard cannot read stays, inside), then fleet heavy."""
+    k, limit = outer_timeout(s.words, pi)
+    k = k if limit else pi
     words = [typed(s, i) for i in range(len(s.words)) if i >= k or (i < pi and ASSIGN.match(s.words[i]))]
     if None in words or len(words) > 60:
         return ""
     at = sum(1 for i in range(pi) if ASSIGN.match(s.words[i]))
-    cmd = " ".join([*words[:at], *([f"FLEET_HEAVY_TIMEOUT={int(limit)}"] if limit and limit >= 1 else []), "fleet heavy", *words[at:]])
+    cmd = " ".join([*words[:at], *([f"FLEET_HEAVY_TIMEOUT={int(limit) or 1}"] if limit else []), "fleet heavy", *words[at:]])
     return cmd if len(cmd) <= 400 and "`" not in cmd and "\n" not in cmd else ""
+
+
+def placed(lead, cmd, s, segs, opened, ctx):
+    """The way that names CMD, S's own command in the pool: with the cd it needs where that
+    is all the parts of the command before it do, or said to go where S stands in the
+    command (SEGS its parts, or None in a nested one; OPENED the folders its shell may be in)."""
+    before = list(itertools.takewhile(lambda x: x is not s, segs or []))
+    if segs is None or len(opened) != 1 or "/:" in opened[0] or any(base("".join(x.words[:1])) != "cd" for x in before):
+        return way("heavy", lead + ", in its place in your command", cmd)
+    if opened[0] != ctx.cwd:
+        d = tilde(opened[0], ctx)
+        cmd = f"cd {'~/' + shlex.quote(d[2:]) if d.startswith('~/') else d if d == '~' else shlex.quote(d)} && {cmd}"
+    return way("heavy", lead, cmd)
 
 
 FEWER = way("fewer-tests", "Or name the test files your change reaches: a few, with at most 2 workers, need no slot.")
@@ -5201,7 +5255,8 @@ def heavy_key(words, folder):
             repo = base(line.split("/.git/worktrees/")[0]) if "/.git/worktrees/" in line else base(d)
         d = os.path.dirname(d)
     quoted = [bash_q(w) for w in words]
-    return None if None in quoted else f"{repo or base(folder)}: {' '.join(quoted)}"[:200]
+    key = "" if None in quoted else f"{repo or base(folder)}: {' '.join(quoted)}"
+    return key if len(key) < 200 else ""  # (the log cuts a target there: another's runs may stand under it)
 
 
 def heavy_runs(key, state):
@@ -5214,7 +5269,7 @@ def heavy_runs(key, state):
                 for line in f:
                     if line.endswith(f"\t{key}\n"):
                         x = line.split("\t")
-                        if len(x) == 9 and x[2].isdigit() and x[3].isdigit() and x[6] not in ("124", "137"):
+                        if len(x) == 9 and re.fullmatch(r"\d{1,9} \d{1,9}", f"{x[2]} {x[3]}") and x[6] not in ("124", "137"):
                             out.append((int(x[2]), int(x[3])))
         except OSError:
             continue
@@ -5225,7 +5280,7 @@ def minutes(s):
     return f"{round(s)} s" if s < 120 else f"{round(s / 60)} min"
 
 
-def short_timeout(s, pi, folder, ctx):
+def short_timeout(s, pi, folder, ctx, segs):
     """A timeout around fleet heavy that ends before the command would, by the pool's log:
     (reason, ways), or None. A command with no run on record has any."""
     words = s.words
@@ -5254,27 +5309,27 @@ def short_timeout(s, pi, folder, ctx):
     return (
         f"`timeout {words[k - 1]}` may stop this before it ends: it has run up to {minutes(longest)} here and usually waits {minutes(wait)} "
         "for its slot first, which a timeout around fleet heavy counts too.",
-        [way("heavy", "Let the pool hold the limit: it counts only the run", cmd) if cmd and len(cmd) <= 400
+        [placed("Let the pool hold the limit: it counts only the run", cmd, s, segs, [folder], ctx) if cmd and len(cmd) <= 400
          else way("heavy", f"Let the pool hold the limit, which counts only the run: put FLEET_HEAVY_TIMEOUT={asks} before fleet heavy, and no timeout.")],
     )  # fmt: skip
 
 
-def check_heavy(s, pi, ctx, here, env, opened):
+def check_heavy(s, pi, ctx, here, env, opened, segs):
     """The command at PI of S, run in HERE from a shell in OPENED, against the heavy pool's
-    two rules. Kept, and refused after
-    every other check, so a command refused for more than one cause names the other first."""
+    two rules (SEGS: placed's). Kept, and refused after every other check, so a command
+    refused for more than one cause names the other first."""
     if ctx.held or ctx.heavy or s.pattern or pi >= len(s.words) or not here:
         return
     if not re.search(r"pytest|py\.test|cargo|playwright|make|fleet", " ".join(s.words)):
         return
     if takes_slot(s.words, pi):
-        if len(opened) == 1 and (got := short_timeout(s, pi, opened[0], ctx)):
+        if len(opened) == 1 and (got := short_timeout(s, pi, opened[0], ctx, segs)):
             ctx.heavy = (opened, *got)
         return
     if all(whole_suite(s.words, pi, folder, ctx, env) for folder in here):
         cmd = in_pool(s, pi)
-        run = way("heavy", "Run it in the pool, which waits for a slot and for the memory it needs", cmd) if cmd else way(
-            "heavy", "Run it in the pool, which waits for a slot and for the memory it needs: put `fleet heavy` before the command.")
+        lead = "Run it in the pool, which waits for a slot and for the memory it needs"
+        run = placed(lead, cmd, s, segs, opened, ctx) if cmd else way("heavy", lead + ": put `fleet heavy` before the command.")
         ctx.heavy = (here, "this runs a whole test suite outside the fleet's heavy pool, beside every other agent's work; "
                      "such runs have taken the PC's memory (#940).", [run, FEWER])  # fmt: skip
 

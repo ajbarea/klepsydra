@@ -339,6 +339,7 @@ usual="heavy.sh: running this usually takes"
 slot="after any wait for a slot"
 check "time: the median and the longest" "$(says_after '600 0' '2812 143' '300 1')" "$usual 10 min, at longest 47 min (runs on record: 3), $slot"
 check "time: a run the pool's own limit ended says nothing" "$(says_after '3600 124' '70 0' '3600 137')" "$usual 70 s, at longest 70 s (runs on record: 1), $slot"
+check "time: a run time with a leading zero is a decimal number" "$(says_after '080 0')" "$usual 80 s, at longest 80 s (runs on record: 1), $slot"
 check "time: a longest run under a minute, or none on record, is not said" "$(says_after '59 0')$(says_after)" ""
 newer=(); for r in {1..20}; do newer+=("90 0"); done
 check "time: only the last 20 runs count" "$(says_after '900 0' "${newer[@]}")" "$usual 90 s, at longest 90 s (runs on record: 20), $slot"

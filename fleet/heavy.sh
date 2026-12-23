@@ -289,7 +289,7 @@ for f in "$runlog.1" "$runlog"; do # the rotated half first, so the newest five 
     [[ $f == "$runlog" ]] && lines=$((lines + 1))
     [[ $k == "$key" ]] || continue
     if [[ $ran =~ ^[0-9]+$ && $rc != 124 && $rc != 137 ]]; then
-      took+=("$ran")
+      took+=("$((10#$ran))")
       (( ${#took[@]} > 20 )) && took=("${took[@]:1}")
     fi
     [[ $pk =~ ^[0-9]+$ ]] || continue
