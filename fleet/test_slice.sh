@@ -285,6 +285,13 @@ EOF
     check "stand-in $i outlived its child, which the cap killed (SIGKILL: -9)" "$(sed 's/^ready .*/ready/' "$work/standin$i.log" 2>/dev/null | paste -sd' ')" "ready child -9"
   done
   check "WSL's MemAvailable stayed above the margin (lowest ${low} MiB)" "$(( low > live_margin ))" "1"
+  # Which process the kernel ended, what every process held then and what asked for the
+  # memory: a stand-in ended instead of its child (#471) is not explained by this log.
+  if (( fail > fail_before )); then
+    echo "  the kernel's own account:"
+    { dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null; } |
+      grep -E 'invoked oom-killer|memory: usage|swap: usage|oom-kill:|oom_reaper|Killed process|\] \[ *[0-9]+\]|total_vm' | tail -60 | sed 's/^/    /'
+  fi
 
   # Clean slice units and files for this iteration.
   for s in "$sub" "$top"; do systemctl --user stop "$s" 2>/dev/null || :; done

@@ -759,11 +759,15 @@ lockf=$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)/klepsydr
 mkdir -p -- "${lockf%/*}" && chmod 700 -- "${lockf%/*}"
 exec {hold}>>"$lockf"
 flock "$hold"
-# Its flock says when the service reaches the lock, and waits there as long as this test
-# holds it (#667: past 5 s on a slow runner the service gave up, as it should).
+# Its flock says when the service reaches this lock (the day log has one it waits on the
+# same way), and waits there as long as this test holds it (#667: past 5 s on a slow
+# runner the service gave up, as it should).
 mkdir -p "$work/lockbin"
-printf '#!/bin/sh\n[ "$1 $2" = "-w 5" ] || exec %q "$@"\necho >%q; shift 2; exec %q -w 120 "$@"\n' \
-  "$(command -v flock)" "$work/at-lock" "$(command -v flock)" >"$work/lockbin/flock"
+cat >"$work/lockbin/flock" <<EOF
+#!/bin/sh
+[ "\$1 \$2 \$(readlink "/proc/\$\$/fd/\$3")" = "-w 5 $lockf" ] || exec $(command -v flock) "\$@"
+echo >"$work/at-lock"; shift 2; exec $(command -v flock) -w 120 "\$@"
+EOF
 chmod +x "$work/lockbin/flock"
 PATH="$work/lockbin:$PATH" aresume "$((noon + 280))" &
 rpid=$!
