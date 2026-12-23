@@ -255,17 +255,23 @@ class GuardLog(unittest.TestCase):
         self.helper("c", None)
         self.helper("a", sed.format("$x"), root=".claude-rit")  # a copy of a's first call
         self.helper("old", loop, start="2000-01-01T00:00:00.000Z")
-        d = json.loads(self.run_cli("stats", "--json"))["helpers"]
-        self.assertEqual({k: d[k] for k in ("helpers", "refused", "refusals", "per_helper", "repeats")}, {"helpers": 3, "refused": 2, "refusals": 4, "per_helper": 1.33, "repeats": 1})
-        self.assertEqual(d["share_refused"], 0.667)
-        self.assertEqual([(k["helpers"], k["repeats"]) for k in d["kinds"]], [(2, 1), (1, 0)])
+        f = self.home / f".claude/projects/p/{S1}/subagents/agent-reader.jsonl"  # it made no guarded call
+        f.write_text(json.dumps({"timestamp": "2099-01-01T00:00:00.000Z", "message": {"content": [{"type": "tool_use", "id": "toolu_r", "name": "Read", "input": {}}]}}) + "\n" + json.dumps({"timestamp": "2099-01-01T00:00:00.000Z", "message": None}) + "\n")
+        got = json.loads(self.run_cli("stats", "--json"))
+        d = got["helpers"]
+        self.assertEqual({k: d[k] for k in ("agents", "refused", "refusals", "per_agent", "repeats")}, {"agents": 4, "refused": 2, "refusals": 4, "per_agent": 1.0, "repeats": 1})
+        self.assertEqual(d["share_refused"], 0.5)
+        self.assertEqual([(k["agents"], k["repeats"]) for k in d["kinds"]], [(2, 1), (1, 0)])
         self.assertIn("fleet-guard (malformed): this sed script", d["kinds"][0]["kind"])
-        self.assertIn("2 of 3 refused at least once; 4 refusals, 1.33 a helper, 1 of them a kind it had met", self.run_cli("stats"))
+        self.assertEqual((got["sessions"]["agents"], got["sessions"]["refusals"]), (1, 0))  # (its transcript here holds no result)
+        text = self.run_cli("stats")
+        self.assertIn("helpers, by any guard: 2 of 4 refused at least once; 4 refusals, 1.0 each, 1 of them a kind it had met", text)
+        self.assertIn("sessions, by any guard: 0 of 1", text)
 
     def test_stats_with_no_helper(self):
         self.refuse()
         d = json.loads(self.run_cli("stats", "--json"))["helpers"]
-        self.assertEqual((d["helpers"], d["share_refused"], d["per_helper"]), (0, None, None))
+        self.assertEqual((d["agents"], d["share_refused"], d["per_agent"]), (0, None, None))
         self.assertNotIn("helpers", self.run_cli("stats"))
 
     def test_stats_counts_no_day_before_the_log_begins(self):

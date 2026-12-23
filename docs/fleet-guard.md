@@ -148,8 +148,8 @@ The commands on it are the guard's own ways out, and `test_agent_card.py` judges
 the guard. So a rule cannot change while the card still says the old thing. The rules of the phylax
 plugin are quoted, not tested here.
 
-`fleet guard stats` says whether it helps: refusals per helper, the share of helpers refused, and how
-often one meets a kind again. A kind many helpers meet once belongs on the card. A kind one helper
+`fleet guard stats` says whether it helps, for helpers and for sessions: refusals each, the share
+refused, and how often one meets a kind again. A kind many helpers meet once belongs on the card. A kind one helper
 meets again and again has an unclear message or a wrong rule.
 
 ## Speed

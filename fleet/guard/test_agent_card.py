@@ -61,6 +61,11 @@ def main() -> int:
             for cmd, cwd, rule in row["refuse"]:
                 if (got := judge(cmd, cwd)) != rule:
                     fails.append(f"the card warns of a command the guard does not refuse as {rule} (got {got}): {cmd!r} in ~/{cwd}")
+            # A command the line spells out is one of its examples, or starts one: none can drift unjudged.
+            shown = [cmd for cmd, *_ in row["pass"] + row["refuse"]]
+            for said in (x for x in re.findall(r"`([^`]+)`", row["say"]) if " " in x):
+                if not any(cmd.startswith(said) or said in cmd for cmd in shown):
+                    fails.append(f"a command on the card is judged by no example: {said!r}")
             if not row["refuse"]:
                 fails.append(f"a row with no refused example: {row['say'][:60]}")
     finally:

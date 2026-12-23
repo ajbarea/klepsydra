@@ -44,8 +44,11 @@ def table(g) -> list[dict]:
             "refuse": [(f"echo x > {g.MAIN}/fleet/cap.sh", OTHER, "protected"), ("git checkout -b x", MAIN_DIR, "protected")],
         },
         {
-            "say": "Name folders and programs in full: `git -C /full/path ...`, `python3 /full/path/x.py`. A folder from `$(...)` or a program held in a variable cannot be checked, so it is refused.",
-            "pass": [("git -C ~/ajsoftworks/klepsydra/.claude/worktrees/w status -sb", OTHER), ("python3 -I /tmp/x.py", OTHER)],
+            "say": "Name folders and programs in full: `git -C /full/path status`, `python3 /full/path/x.py`. A write is refused when its folder is known only at run time, and so is a program held in a variable the command does not set.",
+            "pass": [
+                ("git -C /full/path status", OTHER), ("python3 /full/path/x.py", OTHER), ("git -C ~/ajsoftworks/klepsydra/.claude/worktrees/w status -sb", OTHER),
+                ("P=python3; $P /tmp/x.py", OTHER), ('git -C "$(cat where)" status', OTHER),
+            ],
             "refuse": [('cd "$(cat where)" && echo x > a.md', OTHER, "protected"), ('"$TOOL" --version', OTHER, "launch")],
         },
         {
@@ -54,18 +57,18 @@ def table(g) -> list[dict]:
             "refuse": [("GIT_CONFIG_GLOBAL=/dev/null git fetch", MAIN_DIR, "protected")],
         },
         {
-            "say": "A whole test suite, or tests on more than 2 workers, goes through the heavy pool: `fleet heavy COMMAND`. A few named test files need no slot.",
-            "pass": [("fleet heavy uv run pytest", OTHER), ("uv run pytest tests/test_a.py", OTHER)],
+            "say": "A whole test suite, or tests on more than 2 workers, goes through the heavy pool: `fleet heavy make test`. A few named test files need no slot.",
+            "pass": [("fleet heavy make test", OTHER), ("fleet heavy uv run pytest", OTHER), ("uv run pytest tests/test_a.py", OTHER)],
             "refuse": [("uv run pytest", OTHER, "heavy")],
         },
         {
             "say": "Wait for CI with `gh pr checks N --repo OWNER/REPO --watch` in the background, never with a loop around `gh pr view` or `gh pr checks`.",
-            "pass": [("gh pr checks 7 --repo o/r --watch", OTHER)],
-            "refuse": [("until gh pr checks 7; do sleep 30; done", OTHER, "poll")],
+            "pass": [("gh pr checks N --repo OWNER/REPO --watch", OTHER)],
+            "refuse": [("until gh pr checks 7; do sleep 30; done", OTHER, "poll"), ("while sleep 60; do gh pr view 7 --json state; done", OTHER, "poll")],
         },
         {
             "say": "Tell another session something with `fleet send PANE 'TEXT'`, never tmux send-keys. For a test, use a tmux server of your own: `tmux -L NAME`.",
-            "pass": [("fleet send %3 'TEXT'", OTHER), ("tmux -L mine new-session -d -s a", OTHER)],
+            "pass": [("fleet send PANE 'TEXT'", OTHER), ("fleet send %3 'TEXT'", OTHER), ("tmux -L NAME new-session -d -s a", OTHER)],
             "refuse": [("tmux send-keys -t %3 hello Enter", OTHER, "send")],
         },
         {

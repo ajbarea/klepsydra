@@ -6,9 +6,11 @@
   registers the hook (it replaces the hand-made stopgap's entry, `agent-card.sh`).
 - **Rows**: the kinds that are still 2% or more of the week's 646 refusals once #1018 and #1009 are in.
 - **Done**: card, hook, registration, `test_agent_card.py` (in `test_all.sh checks` and the quick gate), one row in `test_fleet.sh` (not run yet), docs. `fleet guard stats` counts refusals by any
-  guard per helper, the share refused and repeats, from the helpers' own transcripts (the log names none). Real data, two days to 12-23: 222 of 373 helpers refused, 1.43 each, 83 repeats.
+  guard per helper, the share refused and repeats, from the helpers' own transcripts (the log names none). Real data, two days to 12-23: 222 of 446 helpers refused, 1.19 each, 83 repeats; 44 of 47 sessions, 7.43 each, 154 repeats.
 - **Next**: when #1018 and #1009 are merged, merge main; the fleet suite's install rows through the pool; an independent review; gate; PR. After the install, remove the hand-made
   `agent-card.sh` and `.md` from the state folder. Then #1010.
+- **Reviewed**: r1 (7b72b508): 0 Blocking, 5 Should-fix (a false line on the card; the rate's base; sessions left out; the weekly report; README's list), 4 nits. All fixed but the weekly report:
+  it stays open on #1011, which closes only after a week of numbers (the PR says "Part of").
 - **Found on the way**: a quoted heredoc for `cat`, then `python3 FILE; bash -n OTHER` in one call, is still refused as malformed (misfire bbd2f7ae3fb3).
 - **Verify**: `python3 -I fleet/guard/test_agent_card.py`, `python3 -I fleet/test_guard_log.py`.
 
