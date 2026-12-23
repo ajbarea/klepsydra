@@ -2827,7 +2827,7 @@ def prints_names(ctx, s, refs):
         refs.add("*")  # (unknown where the command makes a file named -i)
         return p != "seq" or digits(rest)
     if p in FILTERS:
-        return all(re.fullmatch(r"-[A-Za-z]*\d*|\d+", x) for x in rest) and not any("<" in op for op, _ in s.redirs)
+        return all(re.fullmatch(r"-[A-Za-z]*\d*|\d+", x) for x in rest) and not (any("<" in op for op, _ in s.redirs) or s.herestrings or s.bodies)
     if p == "find":
         return not set(rest) & FIND_ACTIONS and "-printf" not in rest
     if p == "git":
@@ -2863,7 +2863,7 @@ def prints_digits(ctx, subs):
     def grep(x, flag):
         ops = [y for y in x.words[1:] if not y.startswith("-") and not y.isdecimal()]
         short = "".join(y[1:] for y in x.words[1:] if re.fullmatch(r"-[A-Za-z]+\d*", y))
-        return x.words[:1] == ["grep"] and not x.glob_words and flag in short and len(ops) <= 2 and not set(short) & set("rRHoef") and not any(y.startswith("--") for y in x.words)
+        return x.words[:1] == ["grep"] and not (x.glob_words or x.split_words) and flag in short and len(ops) <= 2 and not set(short) & set("rRHoef") and not any(y.startswith("--") for y in x.words)
 
     last = subs[-1].words
     if last[:1] == ["wc"]:
@@ -3012,12 +3012,14 @@ def settled(ctx, s, i, env, here):
     for m in SED_VAR.finditer(w):
         name = m[1] or m[2] or ""
         texts, now = ctx.texts.get(name, set()), expand_home(f"${name}", ctx, env)
-        if "$" not in now and one_text(ctx, name):
+        if "$" not in now and one_text(ctx, name) and not ctx.sourced:
             vals = {now}
-        elif None in texts or not 0 < len(texts) <= 8 or any("$" in x for x in texts):
+        elif ctx.sourced or None in texts or not 0 < len(texts) <= 8 or any("$" in x for x in texts):
             return False
         else:
             vals = {expand_home(x, ctx, env) for x in texts}
+        vals |= set(ctx.maybe.get(name, []))  # ([ -d x ] && X=..: what it held before, or nothing)
+        if len(vals) > 1:
             if any(protected_word(re.sub(r"\$\{?" + name + r"(?!\w)\}?", lambda _, v=v: v, w), ctx, here, env) for v in vals):
                 return False
         if any(re.search(r"\s|[*?\[]" if i in s.split_words else r"\n", v) for v in vals):
