@@ -2470,7 +2470,7 @@ ALLOWED += [(c, SUITES) for c in [
     "python3 - <<'E'\nimport subprocess\nsubprocess.run([PY, '-m', 'pytest', '-q'], cwd=w)\nE", "python3 -c \"import os; os.system('pytest -q')\"",
     "timeout 3200 fleet heavy make pre-push", "timeout 20 fleet heavy make other", 'timeout 5 fleet heavy uv run pytest $T', "timeout $N fleet heavy make pre-push",
     "pytest -n \u00b2 tests/test_x.py", "pytest -xk foo", "pytest -qkfoo", "pytest --cov-report term-missing tests/test_x.py", "pytest --cov src tests/test_x.py",
-    "pytest --new-option x tests/test_x.py", "pytest --showlocals tests/test_x.py", "pytest README.md", 'pytest -m "$M"', "pytest $N", "make auto", "make wild", "PYTEST_WORKERS=1 make one", "command -v pytest", "command -V make test", "pytest docs", "PYTEST_ADDOPTS='-k foo' pytest", "cargo test --doc", "FILE=tests/test_a.py make file",
+    "pytest --new-option x tests/test_x.py", "pytest --plug tests tests/test_x.py", "pytest tests $ARGS", "pytest tests/notes.txt", "pytest --showlocals tests/test_x.py", "pytest README.md", 'pytest -m "$M"', "pytest $N", "make auto", "make wild", "PYTEST_WORKERS=1 make one", "command -v pytest", "command -V make test", "pytest docs", "PYTEST_ADDOPTS='-k foo' pytest", "cargo test --doc", "FILE=tests/test_a.py make file",
     "timeout 0 fleet heavy make pre-push", "timeout " + "9" * 400 + " fleet heavy make pre-push", "timeout 5 fleet heavy bash " + "x" * 250 + " quick",
     "npx -p playwright tsc", "python3 -m playwright test",
     "FLEET_HEAVY_TIMEOUT=9 fleet heavy make pre-push", "timeout 1h fleet heavy make pre-push",
@@ -2911,12 +2911,13 @@ def ways_out(g, home):
 
 def makefile_time(g, home):
     """A Makefile with a long run of spaces is read in linear time, and one that names itself
-    over and over is given up on."""
+    over and over, or runs very long lines, is given up on."""
     fails = []
     for name, text, kind in (
         ("spaces", "X = a" + " " * 60000 + "b\n" + "y" + " " * 60000 + "z\ntest:\n\tpytest\n", "heavy"),
         ("itself", "A = $(A) $(A) $(A) $(A) $(A) $(A)\ntest:\n\techo $(A)\n\tpytest\n", None),
         ("again", "test all:\n" + "\t$(MAKE) -f again.mk all\n" * 20, None),
+        ("long", "L = " + "a;" * 2000 + "\ntest:\n" + "\t$(L) pytest a.py\n" * 150 + "\tpytest\n", None),
     ):
         (home / "ajsoftworks" / "suites" / f"{name}.mk").write_text(text)
         t = time.monotonic()
@@ -4847,13 +4848,12 @@ MUTANTS = [
     ("a variable in double quotes not counted", 'shellpath.py', 'st["var"], st["dollars"] = True, st.get("dollars", 0) + 1', 'st["var"] = True'),
     ("a variable in braces not counted", 'shellpath.py', '        st["has"] = st["var"] = True\n        st["dollars"] = st.get("dollars", 0) + 1\n', '        st["has"] = st["var"] = True\n'),
     ("a Makefile that names itself read to the end", 'fleet_guard.py', '        self.spend(1 + len(text) // 256)\n', ''),
-    ("a make that calls itself read to the end", 'fleet_guard.py', '    ctx.spend(20 + len(text) // 8)\n', ''),
+    ("a make that calls itself read to the end", 'fleet_guard.py', '    ctx.spend(20 + len(text) // 8 + 4 * len(segs))\n', ''),
     ("a look for a program read as its run", 'fleet_guard.py', 're.match(r"-p?[vV]", x)', 'False'),
     ("options in PYTEST_ADDOPTS not seen", 'fleet_guard.py', 'any(w.startswith("PYTEST_ADDOPTS=") for w in ctx.all_words) or', ''),
     ("a folder's letters read as make's dry run", 'fleet_guard.py', '-(?:(?![CfIoWEO])[A-Za-z])*[nqtvh]', '-[A-Za-z]*[nqtvh]'),
     ("a digit that is no number crashes", 'fleet_guard.py', '(v.isdecimal() and', '(v.isdigit() and'),
     ("a repo's unit tests allowed", 'fleet_guard.py', 'if parts[-1] == "unit" and len(parts) > 1:', 'if False:'),
-    ("a file that is no test read as a folder", 'fleet_guard.py', 'r"\\.\\w+$|::", parts[-1]', 'r"\\.py$|::", parts[-1]'),
     ("a filter joined to a flag not seen", 'fleet_guard.py', 'for x in ([f"-{m[1]}", f"-{m[2]}"] if m else [w])', 'for x in [w]'),
     ("a plugin's option read as a flag only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (False,)]'),
     ("a plugin's option read with a value only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (True,)]'),

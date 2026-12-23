@@ -162,6 +162,10 @@ files belong to: the JS guards scan hooks and scripts too.
   What's new (#950) in the app's wall and on the real phone server: the mark only for what is new and
   at no cost to the bar's height, the sheet's lines, links, keys and focus, the Settings row, motion,
   contrast in both schemes, and a phone that writes nothing. Local only.
+- `uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py`:
+  which accounts the meter shows (#555): every set of hidden accounts in Compact and Full, the word left
+  when all are, portraits, the right-click, the Settings rows with Reset and Undo, the link from the meter,
+  and the phone's usage block from the real server. Local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`:
   Needs you and Agents (#386) in layouts B, D and E at 1920 and 390, fed as
   the app feeds them: one count everywhere, the blocked rows first, Answer's

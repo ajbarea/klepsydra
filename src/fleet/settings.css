@@ -92,6 +92,14 @@
 @keyframes set-found { 0%, 60% { background: var(--button-bg); } }
 .settings-row-info { display: grid; gap: 2px; flex: 1 1 220px; min-width: 0; }
 .settings-row-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+/* Whose account it is: its engine's mark, or its organisation's letters. */
+.set-page .mark { display: inline-grid; place-items: center; flex: none; min-width: 18px; height: 18px; }
+.set-page .mark svg { width: 18px; height: 18px; fill: currentColor; }
+.set-page .mono { padding: 0.2em 0.3em; border: 1.5px solid currentColor; border-radius: 4px; font: 750 12px/1 var(--font); letter-spacing: 0.02em; }
+.st-chip .mark { min-width: 14px; height: 14px; }
+.st-chip .mark svg { width: 14px; height: 14px; }
+.st-chip .mono { padding: 0 3px; border-width: 1px; }
+.tog-says { text-align: right; font-size: 13px; color: var(--text-dim); cursor: pointer; }
 .settings-row-label { font: 600 15px/1.35 var(--font); }
 .settings-row-desc, .settings-row-note { font-size: 13px; line-height: 1.4; color: var(--text-dim); max-width: 58ch; overflow-wrap: anywhere; }
 .settings-row-note { color: var(--text); }
@@ -191,7 +199,8 @@
   /* A desktop behind the meter, light and dark patches both, so a thinner background shows for what it is. */
   background: linear-gradient(115deg, #35495a 0%, #6d7f86 45%, #c9b697 78%, #8d6a4f 100%);
 }
-.st-wall { position: relative; margin: 14px 14px 0; padding: 10px 12px 12px; border-radius: 10px; overflow: hidden; background: var(--wall-bg); box-shadow: 0 10px 30px rgb(0 0 0 / 0.35); }
+/* Its own layer: without one, Chromium goes on painting the sliding panel over the meter when the wall gets narrower. */
+.st-wall { will-change: transform; position: relative; margin: 14px 14px 0; padding: 10px 12px 12px; border-radius: 10px; overflow: hidden; background: var(--wall-bg); box-shadow: 0 10px 30px rgb(0 0 0 / 0.35); }
 .st-bar { display: flex; justify-content: space-between; gap: 8px; }
 .st-pill, .st-new { padding: 4px 9px; border-radius: 999px; background: var(--button-bg); white-space: nowrap; }
 .st-pill { background: var(--fill-needs); color: var(--needs-ink); }
@@ -288,6 +297,21 @@
 .set-stage[data-compact="on"] .st-bars { width: 26px; }
 .set-stage[data-compact="on"] .st-bars i + i { display: none; }
 .st-pct { font-variant-numeric: tabular-nums; }
+/* An account switched off leaves its place; one switched on comes up into it. */
+.st-chip, .st-stub { transition: opacity 200ms, transform 260ms var(--ease), display 200ms allow-discrete; }
+.st-meter .off { display: none; opacity: 0; transform: translateY(8px); }
+@starting-style { .st-chip, .st-stub { opacity: 0; transform: translateY(8px); } }
+.st-stub { font-weight: 600; }
+.st-desk:has([data-account]) { height: auto; min-height: 116px; padding-top: 12px; }
+.st-meter:has([data-account]) { grid-template-columns: repeat(3, max-content); gap: 4px 8px; padding: 6px 10px; font-size: 12px; line-height: 1.2; }
+/* A grid in both layouts: the display itself is animated, so a change of it would show the old one a while. */
+.st-chip[data-account]:not(.off) { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.st-chip[data-account] .mark { justify-self: center; }
+.st-chip[data-account] .st-pct { text-align: right; }
+.st-stub { grid-column: 1 / -1; }
+.set-stage[data-compact="on"] .st-meter:has([data-account]) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
+.set-stage[data-compact="on"] .st-chip[data-account]:not(.off) { grid-template-columns: repeat(3, max-content); gap: 5px; }
+.set-stage[data-compact="on"] .st-chip[data-account] .st-bars { width: 12px; }
 .st-phone { order: -1; display: grid; align-content: start; gap: 3px; width: 34px; height: 64px; margin-right: auto; padding: 8px 4px; border-radius: 8px; background: var(--wall-bg); border: 2px solid var(--button-line); transition: opacity 260ms, transform 420ms var(--ease); }
 .st-phone i { height: 11px; border-radius: 3px; background: var(--button-line); }
 .st-phone i:nth-child(2) { background: var(--fill-needs); }
@@ -318,6 +342,7 @@
   .st-needs { inset-block-start: 0; }
   .set-stage[data-layout="E"] .st-needs { padding-top: 11px; }
   .st-ping { top: 8px; }
+  .st-chip[data-account] .st-bars { width: 32px; } /* the marks clear the cast beside them */
 }
 @media (max-width: 859px) and (min-height: 620px) {
   .set-stage { position: sticky; top: 46px; z-index: 2; } /* tucked under the section bar */
@@ -341,4 +366,8 @@
   .art-cast img { width: 34px; height: 34px; }
   .path-box { flex: 1 1 auto; max-width: none; }
   .st-desk { max-width: 46%; }
+}
+/* No room beside the cast for the bars: each account's mark and number stay. */
+@media (max-width: 360px) {
+  .st-meter .st-chip[data-account] .st-bars { display: none; }
 }

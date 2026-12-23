@@ -4,8 +4,9 @@
 // refused change reads as it is.
 
 import { createLog } from "../log.js";
-import { filterRows, ROWS, SECTIONS } from "../settings/registry.js";
+import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
+import { mark as accountMark } from "./chipview.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
 import { createStage } from "./stage.js";
 
@@ -122,14 +123,18 @@ export function watchKeys(root = document.documentElement) {
  * (`latest`: write() lets its last call win, so each choice goes to it at once
  * instead of waiting for the one before), or for a slider { view(),
  * wire({ input, value, note, shown }) }, which returns the function that
- * picks a value. Outside the app (`inApp` false) a row the app reads is
+ * picks a value. `accounts` { list(), write(id, on) } gives Accounts its rows,
+ * one per account of the meter: { id, name, harness, mark, shown, value, bars }.
+ * Outside the app (`inApp` false) a row the app reads is
  * hidden; in it, only an `optional` row is. `preview` is stage.js createStage's `cast`
- * and `loop`. Returns { refresh, sync(rowId), dress(), reveal(rowId),
- * destroy }: refresh reads every row (on each open, and when the window
+ * and `loop`. Returns { refresh, sync(rowId), syncAccounts(), dress(),
+ * reveal(rowId), goTo(sectionId), destroy }: refresh reads every row (on each open, and when the window
  * comes back to the front), sync re-reads one bound row after its state
  * changed on the wall.
  */
-export function mountSettings({ container, invoke, inApp = true, bindings = {}, preview = null, onBack }) {
+export function mountSettings({ container, invoke, inApp = true, bindings: given = {}, accounts = null, preview = null, onBack }) {
+  const bindings = { ...given }; // an account's row adds its own
+  const all = [...ROWS]; // the page's rows, the accounts' among them
   const rows = new Map(); // row id -> { row, el, label, note, reset, ctrl, turns, shown, show(view), pick(value) }
   const labels = new Map(); // row id -> the label shown now
   const unavailable = new Set(); // rows whose read failed: hidden
@@ -198,6 +203,9 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   });
   /** Bring section `id` to the top, its tab marked. */
   function goTo(id) {
+    // Its rows may still be on their way (Accounts, on a wall just made): gone to once they are here.
+    awaited = sections.get(id).hidden ? id : null;
+    if (awaited) return;
     sections.get(id).scrollIntoView({ block: "start" });
     clicked = { id, y: scrollY };
     markReading();
@@ -208,6 +216,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   // brings to the line; so a tab just clicked stays marked until the page moves.
   // Worked out whole each time, so there is always one and only one.
   const READ_AT = 90;
+  let awaited = null; // the section to go to once it has rows
   let clicked = null; // { id, y }: the section gone to last, and where that put the page
   function markReading() {
     if (container.hidden) return;
@@ -231,8 +240,12 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   };
   window.addEventListener("scroll", onMove, { passive: true });
   window.addEventListener("resize", onMove);
+  // Someone who has moved on is not brought back by rows that come late.
+  const MOVED_ON = ["wheel", "touchmove", "pointerdown", "keydown"];
+  const onMovedOn = () => (awaited = null);
+  for (const type of MOVED_ON) window.addEventListener(type, onMovedOn, { passive: true });
 
-  for (const row of ROWS) {
+  function addRow(row) {
     const el = make("div", { className: `settings-row type-${row.control.type}`, id: `row-${row.id}` });
     el.dataset.rowId = row.id;
     const label = make("span", { className: "settings-row-label", id: `label-${row.id}`, textContent: row.label });
@@ -254,6 +267,62 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     });
     $(`.settings-rows[data-section="${row.section}"]`).append(el);
     rows.set(row.id, e);
+    return e;
+  }
+  for (const row of ROWS) addRow(row);
+
+  let listed = ""; // the accounts on the page, in order
+  /**
+   * What account `a`'s row reads and writes. An account that is gone keeps its
+   * row, not shown: a save or an Undo on its way to it still lands.
+   */
+  function accountBinding(a) {
+    let last = a.shown;
+    return {
+      view() {
+        const now = accounts.list().find((x) => x.id === a.id);
+        if (!now) return { value: last, available: false, chip: null };
+        last = now.shown;
+        return { value: now.shown, available: true, label: now.name, chip: now };
+      },
+      async write(on) {
+        await accounts.write(a.id, on);
+        last = on;
+      },
+    };
+  }
+
+  /** Show each account as the wall now knows it: a row for a new one, none for one gone. */
+  function syncAccounts() {
+    const list = accounts?.list() ?? [];
+    const ids = list.map((a) => `account-${a.id}`);
+    if (ids.join() !== listed) {
+      listed = ids.join();
+      for (const a of list) {
+        const row = accountRow(a);
+        if (rows.has(row.id)) continue;
+        bindings[row.id] = accountBinding(a);
+        addRow(row);
+      }
+      const gone = all.filter((r) => r.section === "accounts" && !ids.includes(r.id));
+      const here = [...ids.map((id) => rows.get(id).row), ...gone];
+      // Each section's rows in the page's order: a search ranks equals by it.
+      all.splice(0, all.length, ...SECTIONS.flatMap((s) => (s.id === "accounts" ? here : ROWS.filter((r) => r.section === s.id))));
+      const box = $('.settings-rows[data-section="accounts"]');
+      // Moved only when out of order: a row moved loses the focus inside it.
+      here.forEach(({ id }, i) => box.children[i] === rows.get(id).el || box.insertBefore(rows.get(id).el, box.children[i] ?? null));
+    }
+    for (const a of list) {
+      const e = rows.get(`account-${a.id}`);
+      const look = JSON.stringify(a.mark);
+      if (e.look === look) continue;
+      e.look = look; // new, or its organisation's name changed
+      e.icon?.remove();
+      e.icon = accountMark(a);
+      e.label.before(e.icon);
+    }
+    for (const r of all) if (r.section === "accounts") sync(r.id);
+    applySearch(); // with no account, no section
   }
 
   // The resets of many settings: one in each section's heading, and one for the page at its end.
@@ -313,12 +382,15 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     applySearch();
   }
 
+  /** What row `e` is called away from its own line, where the words beside its switch are not seen. */
+  const titleOf = (e) => e.label.textContent + (e.row.control.says ? `, ${e.row.control.says.toLowerCase()}:` : "");
+
   /** Mark row `e` as changed or not from the value it shows, and let the preview answer. */
   function shown(e) {
     const off = resettable(e);
     e.mark.hidden = !off;
     e.reset.hidden = !off;
-    if (off) e.reset.setAttribute("aria-label", `Reset ${e.label.textContent} to ${wordsFor(e, e.row.fallback)}`);
+    if (off) e.reset.setAttribute("aria-label", `Reset ${titleOf(e).replace(/:$/, "")} to ${wordsFor(e, e.row.fallback)}`);
     stage?.show(e.row.id, e.shown);
     for (const b of bulk) b.paint();
   }
@@ -443,7 +515,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       const arrow = make("span", { textContent: " → " });
       arrow.setAttribute("aria-hidden", "true");
       const words = (v) => wordsFor(e, v);
-      return make("li", {}, make("b", { textContent: e.label.textContent }), " ", make("span", { className: "reset-from-to" }, words(e.picking?.() ?? e.shown.value), arrow, to, words(e.row.fallback)));
+      return make("li", {}, make("b", { textContent: titleOf(e) }), " ", make("span", { className: "reset-from-to" }, words(e.picking?.() ?? e.shown.value), arrow, to, words(e.row.fallback)));
     };
     const [looks, works] = dialog.querySelectorAll("ul");
     looks.replaceChildren(...asked.filter((e) => !e.row.works).map(item));
@@ -488,7 +560,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       return asked.get(key);
     };
     await Promise.all(
-      ROWS.map((r) => {
+      all.map((r) => {
         // The wall holds a bound row's value: shown in the frame the page opens, never an empty group first.
         if (bindings[r.bind]) return sync(r.id);
         const counts = rows.get(r.id).turns.read();
@@ -519,12 +591,12 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     if (!id) return;
     clearSearch();
     goTo(id);
-    ROWS.map((r) => rows.get(r.id)).filter((r) => r.row.section === id && !r.el.hidden).slice(0, 1).forEach(focusControl);
+    all.map((r) => rows.get(r.id)).filter((r) => r.row.section === id && !r.el.hidden).slice(0, 1).forEach(focusControl);
   });
 
   function applySearch() {
     const query = search.value;
-    const found = filterRows(ROWS, query, labels);
+    const found = filterRows(all, query, labels);
     const matches = new Set(found.map((r) => r.id));
     const active = Boolean(query.trim());
     for (const b of bulk) b.paint();
@@ -533,13 +605,14 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     let total = 0;
     for (const [id, sec] of sections) {
       let count = 0;
-      for (const r of ROWS.filter((x) => x.section === id)) {
+      for (const r of all.filter((x) => x.section === id)) {
         const on = matches.has(r.id) && !unavailable.has(r.id);
         rows.get(r.id).el.hidden = !on;
         if (on) count++;
       }
       sec.hidden = count === 0;
       nav.get(id).hidden = count === 0;
+      browse.querySelector(`[data-section="${id}"]`).hidden = !all.some((r) => r.section === id && !unavailable.has(r.id));
       total += count;
     }
     // The best match's section first; with no search, back in the page's own order.
@@ -550,6 +623,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       $(".settings-foot").before(...order);
       $(".settings-nav").append(...order.map((sec) => nav.get(sec.id.slice("sec-".length))));
     }
+    if (awaited && !sections.get(awaited).hidden) goTo(awaited);
     onMove(); // the tab marked may be one the search hid, or the reverse
     empty.hidden = total > 0 || !active;
     browse.hidden = empty.hidden;
@@ -597,10 +671,19 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     refresh() {
       for (const b of bulk) b.forget();
       clicked = null;
+      awaited = null;
       markReading();
+      syncAccounts();
       return refresh();
     },
     sync,
+    syncAccounts,
+    /** Bring section `id` to the top, now or once it has rows. */
+    goTo(id) {
+      if (!sections.has(id)) return;
+      clearSearch();
+      goTo(id);
+    },
     /** The cast changed: put it on the preview. */
     dress: () => stage?.dress(),
     /** Bring row `id` into view, its control focused. */
@@ -620,6 +703,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("scroll", onMove);
       window.removeEventListener("resize", onMove);
+      for (const type of MOVED_ON) window.removeEventListener(type, onMovedOn);
       document.removeEventListener("pointerdown", light, true);
       cancelAnimationFrame(marking);
       cancelAnimationFrame(relight);
@@ -715,6 +799,13 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
     if (type === "toggle") {
       const tog = labelled(make("button", { type: "button", className: "tog" }, make("i")));
       tog.setAttribute("role", "switch");
+      if (row.control.says) {
+        // The words beside the switch come first in its name, then whose switch it is.
+        const says = make("span", { className: "tog-says", id: `says-${row.id}`, textContent: row.control.says });
+        says.addEventListener("click", () => tog.click());
+        tog.setAttribute("aria-labelledby", `says-${row.id} label-${row.id}`);
+        e.ctrl.append(says);
+      }
       tog.setAttribute("aria-checked", "false");
       const pick = async (want) => {
         const view = await run(want, tog);
