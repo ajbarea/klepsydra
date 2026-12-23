@@ -393,6 +393,7 @@ class Ctx:
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
+        self.values = {}  # value_hits's answers
         self.ifs = False  # it may set IFS for more than one read: any value may be split anywhere
         self.careful = []  # the folders the command being read may stand in by the walk's careful reading
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
@@ -3029,13 +3030,25 @@ def one_text(ctx, name, seen=None):
     return seen[name]
 
 
+MAX_VALUES = 1500  # how many words value_hits judges in one command, about a second's work
+
+
+def value_hits(ctx, w, here, env):
+    """Whether W, a word of a sed -i with one value of a name written in, is a file the path check
+    guards: each judged once, and past MAX_VALUES taken for one."""
+    known = [(n, (env or {}).get(n), *map(tuple, (ctx.maybe.get(n, ()), ctx.filled.get(n, ())))) for n in ["HOME", *re.findall(r"\$\{?(\w+)", w)]]
+    key = (w, tuple(here), tuple(known))
+    if key not in ctx.values:
+        ctx.values[key] = len(ctx.values) >= MAX_VALUES or bool(protected_word(w, ctx, here, env))
+    return ctx.values[key]
+
+
 def settled(ctx, s, i, env, here):
     """Whether the path check sees every file word I of segment S may name: each name in it holds
     one text the walk knows, or a few written out, none of them (or of the pieces and matches
     bash makes of an unquoted one) a file the check would miss."""
     w = s.words[i]
-    for m in SED_VAR.finditer(w):
-        name = m[1] or m[2] or ""
+    for name in dict.fromkeys(m[1] or m[2] or "" for m in SED_VAR.finditer(w)):
         texts, now = ctx.texts.get(name, set()), expand_home(f"${name}", ctx, env)
         if "$" not in now and one_text(ctx, name) and not ctx.sourced:
             vals = {now}
@@ -3045,7 +3058,7 @@ def settled(ctx, s, i, env, here):
             vals = {expand_home(x, ctx, env) for x in texts}
         vals |= set(ctx.maybe.get(name, []))  # ([ -d x ] && X=..: what it held before, or nothing)
         if len(vals) > 1:
-            if any(protected_word(re.sub(r"\$\{?" + name + r"(?!\w)\}?", lambda _, v=v: v, w), ctx, here, env) for v in vals):
+            if any(value_hits(ctx, re.sub(r"\$\{?" + name + r"(?!\w)\}?", lambda _, v=v: v, w), here, env) for v in vals):
                 return False
         if any(re.search(r"\s|[*?\[]" if i in s.split_words else r"\n", v) for v in vals):
             return False
@@ -3067,7 +3080,10 @@ def sed_read(ctx, s, k, env, here, end=None):
     key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here), assigned)
     built = (s.var_words | s.glob_words | s.tilde_words) & set(range(k + 1, len(s.words[:end])))
     named = frozenset(i for i in built if names_file(ctx, word_origin(ctx, s, i, None, here)))
-    held = frozenset(i for i in named if settled(ctx, s, i, env, here))
+    args = s.words[k + 1 : end]
+    ends = k + 1 + (len(args) - 1 - args[::-1].index("--") if "--" in args else len(args))  # (only a word before a -- may be an option)
+    asks = any(x.startswith("-") and "i" in x for x in args)  # (only an edit in place asks)
+    held = frozenset(i for i in named if asks and i < ends and settled(ctx, s, i, env, here))
     numbers = frozenset(n for n in ctx.sets if is_number(ctx, n))
     summed = frozenset(i for i in built if prints_digits(ctx, getattr(s, "subs", {}).get(i, [])))
     key = (*key, named, held, numbers, summed)
@@ -3132,7 +3148,7 @@ class SedRead:
             # ('a$b/'"$f", after a -- too: the path check gives that $b the variable's value; a name
             # it has no value for stays the text it is, as in 'routes.$id.tsx', but behind it a .. is not followed)
             tail = "" if k in seg.late_words else text_tail(words[k], seg.dollars.get(k, 0))
-            if not tail or re.search(r"(?:^|/)\.\.(?:/|$)", tail) or {a or b for a, b in SED_VAR.findall(tail)} & (assigned | {"HOME", "PWD"}):
+            if not tail or re.search(r"(?<!\.)\.\.(?!\.)", tail) or {a or b for a, b in SED_VAR.findall(tail)} & (assigned | {"HOME", "PWD"}):
                 self.built = f"{words[k].replace(SUBST, '$(...)')} holds a $ that is text, so the guard cannot follow the path"
         for k in sorted((var | glob | tilde) & set(range(pi + 1, dd)) - own - skip):
             w = words[k]

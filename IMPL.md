@@ -34,6 +34,8 @@
   `"$W/src/\$id.tsx"` passes. `/$HOME/.gitconfig` is read as `~/.gitconfig` (`normpath`; main missed it).
   The pass on that (94baea78) found 1 Blocking, older than it: `one_text` read each name again on every path (18 names, each twice the one before: 4.6 s). It reads each once now;
   `long_commands` times it. The delta itself held. Its CI-style mutants showed one clause that decided nothing (gone) and three missing rows.
+  The pass on that (017d13b0) found 1 Blocking, older too: `settled` judged every file of a loop again at each ask (200 files in two loops: 6.9 s). Now each word once (`value_hits`),
+  1,500 at most, and only for an edit in place before a `--`.
 - **Replay** (94baea78): no verdict changed on 24,941 calls. It showed a slow path main has too: #1023.
 - **Next**: the pass on 017d13b0, `make pre-push`, push once, update PR #1018 (draft in the state folder's guard-dx/pr859.md), CI green, squash-merge; then fix/guard-1009.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
