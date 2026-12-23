@@ -2091,7 +2091,7 @@ POLLS = [
     'for i in 1 2 3; do gh pr view 5 -q "$(echo $i)"; sleep 9; done',
     "for n in 1 2 3; do gh pr view 'b-$n'; sleep 9; done",
     # A variable named done or pr in (( )) closes and counts nothing.
-    'for i in 1 2 3; do gh pr view 5; (( done )) && break; sleep 9; done',
+    'for i in 1 2 3; do gh pr view 5; (( done )) && break; sleep 9; done', 'for i in 1 2 3; do gh pr view 5; (( done == "$n" )) && break; sleep 9; done',
     'while :; do (( pr )) && gh pr view $pr; sleep 9; done',
     # A timed read is a sleep, and a while read over endless input a poll.
     'while read -t 30 -r x; do gh pr view 5; done < <(tail -f log)',
@@ -2613,6 +2613,7 @@ REFUSED += [(c, "", "protected") for c in [
     f"cd {M}; cp -at/tmp .claude/worktrees/w; cd /tmp/w && git remote remove origin", f"cd {M}; cp -a .claude/worktrees/w* /tmp/; cd /tmp/w && git remote remove origin",
     f"python3 -c \"import subprocess; subprocess.run('git remote remove origin', shell=True, cwd='{M}')\"",
     f"python3 -c \"import subprocess; subprocess.run('cd /tmp/zz9 && git remote remove origin', shell=True, cwd='{M}/.claude/worktrees/w')\"",
+    """cd /tmp && node -e "process.chdir('@HOME@/ajsoftworks'); require('fs').writeFileSync('klepsydra/notes.md','x')\"""",
     # (a ) in a JavaScript template string; a name read fills; rsync's log as its own word)
     f"cd {M}; node -e 'require(\"child_process\").execSync(`case 1 in 1) rm -rf fleet;; esac`)'",
     f"cd {M}; X=/tmp; read X < f; cd $X && rm -rf fleet", f'cd {M}; X=/tmp; read X; cd "$X"; git remote remove origin', f"cd {M}; X=/tmp; read X < f; rm -rf $X/fleet",
@@ -5202,8 +5203,7 @@ MUTANTS = [
     ('echo gh pr view a read', 'fleet_guard.py', '                if k > ei and not runs:', '                if False:'),
     ('gh behind xargs missed', 'fleet_guard.py', '                if k > ei and not runs:', '                if k > ei:'),
     ('watch no loop', 'fleet_guard.py', '                elif base(words[k]) == "watch":', '                elif False:'),
-    ('(a) in a case opens a subshell', 'fleet_guard.py', '        if s.sep == "(" and not (s.pattern and shellpath.lead(s.words)[1] is None):', '        if s.sep == "(":'),
-    ('a ( ) that opens on a case read as its pattern', 'fleet_guard.py', '        if s.sep == "(" and not (s.pattern and shellpath.lead(s.words)[1] is None):', '        if s.sep == "(" and not s.pattern:'),
+    ("a ( ) that opens on a case read as its pattern", 'fleet_guard.py', '        if s.sep == "(":\n            stack += (n,)', '        if s.sep == "(" and not s.pattern:\n            stack += (n,)'),
     ("a case pattern's ) closes a subshell", 'fleet_guard.py', '        elif s.sep == ")" and not before.pattern:', '        elif s.sep == ")":'),
     ('the entry skips a loop over gh', 'fleet-guard.sh', '    ! ( $cmd == *gh*pr* && $cmd =~ $polls ) &&\n', ''),
     ('the entry skips while', 'fleet-guard.sh', "polls='(^|[^A-Za-z0-9_-])(while|", "polls='(^|[^A-Za-z0-9_-])("),
