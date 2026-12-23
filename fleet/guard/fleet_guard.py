@@ -268,7 +268,7 @@ SCRIPT = way("run", "Write the commands to a file outside the main checkout with
 DIRECT = way("run", "Run the commands directly, or write them to a file outside the main checkout with the Write tool and run that", "bash FILE")
 SPLIT = way("run", "Split it into simpler commands, one per call.")
 NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
-NAME_EACH = way("narrow", "Name the folders you mean in place of the pattern, the main checkout not among them.")
+NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
@@ -309,8 +309,12 @@ def tmux_ways(name, piece, args, killing):
             sends = None
         own = w if re.fullmatch(r"-[A-Za-z]*t", w) else ""
     types = ("load-buffer", "set-buffer", "paste-buffer", "send-keys")
-    typing = name in types or any(tmux_resolve(b) in types for a, b in zip(args[at:], args[at + 1 :]) if a.endswith(";"))  # (select-pane -t %3 ; send-keys hi)
+    later = [tmux_resolve(b) or "" for a, b in zip(args[at:], args[at + 1 :]) if a.endswith(";")]  # (select-pane -t %3 ; send-keys hi)
+    killing = killing or any(x.startswith(("kill-", "respawn-")) for x in later)
+    typing = name in types or any(x in types for x in later)
     agent = [CLOSE] if killing else [message(pane or "PANE")] if typing else []
+    if typing and not killing and {"/exit", "/quit"} & set(args):
+        agent.insert(0, CLOSE)
     mine = own_tmux("" if name in (None, *TMUX_FILES) else name)  # (refused in the main checkout)
     return [*agent, mine] if pane else [mine, *agent]
 
@@ -576,6 +580,18 @@ def fold_word(segs, seg, idx):
 
 
 SHALLOW = ("--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--update-shallow", "--unshallow")
+
+
+def updates_main(sub, after, ctx):
+    """Whether git SUB with arguments AFTER is a step of bringing main up to date."""
+    ops = [x for x in after if not x.startswith("-")]
+    if sub == "fetch":
+        return any(re.search(r":(refs/heads/)?main$", x) for x in ops)
+    if sub in ("checkout", "switch") and ops == ["main"] and "--" not in after:
+        return True
+    if sub in ("merge", "rebase", "reset") and any(re.fullmatch(r"origin/main|FETCH_HEAD|(main)?@\{u(pstream)?\}", x) for x in ops):
+        return True
+    return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") and "pull" in ctx.all_words)
 
 
 def main_git_ok(sub, after):
@@ -3353,6 +3369,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
                     "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
+                    *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
         if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
@@ -3360,7 +3377,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
-                *([UPDATE_MAIN] if sub == "pull" or sub in ("merge", "rebase", "reset") and {"origin/main", "FETCH_HEAD"} & set(after) else []),
+                *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                 CHANGE,
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
@@ -3541,7 +3558,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         arch |= {i for i in range(pi + 1, nw) if words[i].startswith("--file=")}
         own = {i: x for i, x in own.items() if i in arch}
     if own:
-        return deny_protected(ctx, next(iter(own.values())))
+        return deny_hit(ctx, next(iter(own.values())), bases, env)
     # A program that may write what it reads or computes, in a command that names
     # a protected path elsewhere (find fleet | xargs rm; ls fleet | while read f;
     # do sed -i x "$f"; done).
@@ -3562,11 +3579,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         "$" in expand_home(w, ctx, env) and not re.search(r"[\s;|&<>'\"]", w) for w in rest
     )
     if names and computed:
-        hit = next(iter(names.values()))
-        if hit == ctx.checkout and not any(hit in candidates(w, ctx, bases, env, False) for w in ctx.all_words):
-            # A pattern over every repo (ls -d ~/ajsoftworks/*/ | xargs du) found it.
-            return deny_protected(ctx, hit, ways=[NAME_EACH, *([AS_WELL] if any(in_main_checkout(b, ctx) for b in bases) else []), READ])
-        return deny_protected(ctx, hit)
+        return deny_hit(ctx, next(iter(names.values())), bases, env)
     # In the main checkout, files a writer gets from xargs or a substitution may
     # be any of its own (git ls-files | xargs sed -i; sed -i ... $(grep -rl x .)).
     if computed and real and any(in_main_checkout(b, ctx) for b in bases):
@@ -3674,6 +3687,19 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
     return True
 
 
+def deny_hit(ctx, hit, bases, env):  # returns True: a refusal was made
+    """A refusal of HIT, a protected file or the checkout itself, named by a word of the
+    command or found by a pattern over a wider folder (ls -d ~/ajsoftworks/*/ | xargs du,
+    chmod +x ~/.local/bin/*): there the others it finds may be named."""
+    def found(globs, words):
+        return any(hit in candidates(w, ctx, bases, env, globs) for w in words)
+
+    ways = None
+    if not hit.startswith(ctx.checkout + "/") and not found(False, ctx.all_words) and found(True, ctx.all_words):
+        ways = [NAME_EACH, *([AS_WELL] if any(in_main_checkout(b, ctx) for b in bases) else []), READ]
+    return deny_protected(ctx, hit, ways=ways)
+
+
 def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refusal was made
     if path == UNKNOWN_DIR or path.startswith(UNKNOWN_DIR + "/"):
         return deny_unknown(ctx, path[len(UNKNOWN_DIR) + 1 :] or None, None)
@@ -3685,7 +3711,7 @@ def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refus
             "hooksPath there redirects or runs it).",
             way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
-    if ways:  # (files a program gets at run time, which the guard cannot see)
+    if ways:  # (the caller knows how the command names it)
         pass
     elif holder:
         ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
@@ -4229,16 +4255,18 @@ def kills(parts, target):
     return lists_all(parts) or any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)
 
 
-def killed_words(parts):
-    """The words that say what the command's kills are for: a kill's own, and those of the
-    programs that may feed it, less their paths (a scratch folder's name holds claude)."""
-    words = []
+def killed_by(parts):
+    """The words that say what the command's kills are for: pkill's and killall's own, else
+    those of the programs that may feed a kill. Of a path only its last name counts (a
+    scratch folder's holds claude), but a script (awk '/claude/{..}') counts whole."""
+    own, fed = [], []
     for p, rest, _ in parts:
-        if p in ("kill", "pkill", "killall"):
-            words += rest
+        words = [w if re.search(r"[{}]", w) or p == "sed" else base(w) for w in rest if not w.startswith("-")]
+        if p in ("pkill", "killall"):
+            own += words
         elif p in FEEDERS - {"tmux", "t"}:
-            words += [w for w in rest if "/" not in w]
-    return re.sub(r"\[(.)\]", r"\1", " ".join(words).lower())  # (grep '[c]laude' keeps itself out)
+            fed += words
+    return own or fed
 
 
 def check_kills(cmd, ctx):
@@ -4257,7 +4285,7 @@ def check_kills(cmd, ctx):
         )
     # A pattern may match both (pkill claude: the tmux server's command line names claude), or
     # neither by name (pkill node): the ways follow the one the command names.
-    low = killed_words(parts) if ok else cmd.lower()
+    low = re.sub(r"\[(.)\]", r"\1", " ".join(killed_by(parts)).lower()) if ok else cmd.lower()  # (grep '[c]laude' keeps itself out)
     found = []
     if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
         found.append(("this kills the tmux server the fleet's agents run in.", [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
