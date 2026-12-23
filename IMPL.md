@@ -4,16 +4,20 @@
 - **Slice**: stacked on feat/guard-sed-surface. `git -C` in a `for` loop is judged once per value (`each_value`), when every value is plain text and nothing
   else in the command mentions the name (`LOOP_OFF`: eval, source, declare and kin); `git merge-tree` is a read; `curl_prints` is a short list of options.
   A bare `git pull --ff-only` in the main checkout passes while it stands on main and main follows origin's (`tracks_main`).
+  From this job's own misfires (12-23): the text of a `${X:-..}` is no program of its own, and a file `cat` writes sets nothing in git's environment.
 - **Left refused**: `cd "$d"` in a loop, and a curl address with a variable in it.
 - **Next**: the week's calls, an independent review until clean, the PR.
 
 ## Branch feat/guard-sed-surface (#859, #902): a sed word bash builds is refused only when it may be an option
-- **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is refused only when the command holds a text that GNU sed takes as an
-  option (`OPTION`, `option_text`), a file named like one, or an alias. `sed -n "${a},${b}p"` passes when only numbers can stand there. `sed --sandbox`
-  (GNU sed 4.3) is the way named for any other built script. nsenter's options are read as util-linux reads them, so the sed behind them is seen.
+- **Slice**: stacked on fix/guard-misparse. A built word (`"$f"`, `$S/x.py`) beside sed is a file name when each value in it comes from a place that cannot give an
+  option (`Origin`, `word_origin`, `collect_sets`): text written in the command, a name it never sets, a program that prints names. `sed -i` also needs files the
+  path check sees (`settled`). Line numbers pass where every setting of the name is digits (`is_number`, `prints_digits`, `counts`). `sed --sandbox` (GNU sed 4.3)
+  is the way named for any other built script. nsenter's options are read as util-linux reads them.
 - **Decided**: `sed -i` is not refused as a whole (493 uses in a week); it is judged by the files it edits.
-- **Checked**: 3,783 option spellings against real sed, no harmful one missed; the week's refusals 1,133 to 718, most of the drop from built sed words.
-- **Next**: `chk859.sh` (replay, new mutants, sed, paths, differential); an independent Opus review until clean; the PR from `guard-dx/pr859.md`.
+- **Reviewed**: r1 (6 Blocking, 4 Should-fix). All came from looking for an option's text anywhere in the command, so that rule (`option_text`) is gone; the origin
+  of each value decides instead. All fixed, each with rows and mutants.
+- **Checked**: the week's calls: 1,096 refused before this step, 118 of them still for sed (107 built scripts, told of `--sandbox`; 8 file names read by `cat` or a script).
+- **Next**: a fresh review (r2) until clean; `chk859d.sh` in the pool (replay, sed, paths, differential); the PR from `guard-dx/pr859.md` (its claims need the new design).
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
@@ -26,9 +30,12 @@
   rule was measured on the week's 1,271 refused calls (one turned off at a time), and those that freed almost nothing are gone: text for `ssh tigris` (0 calls),
   prose typed into one's own tmux (2), Python with an `=` (7), `bash -n` beside programs that write or run (1). The pipeline end (50) and the hoped cd (41) stay.
   r4: 3 Blocking (a worktree the command makes counts as klepsydra's, an empty `case`, a path that ends in a newline) and 3 Should-fix, all fixed.
-- **Next**: a fresh round until clean; `chk881b.sh` (replay, new mutants, sed, paths, differential); the PR from `guard-dx/pr881.md`.
+  r5: 2 Blocking (a worktree added behind a wrapper or moved, and a copy of one, share the main checkout's config) and 2 Should-fix, all fixed.
+  r6: 2 Blocking (tar, `ln -s`, copytree and more make such a folder too; a slow `cp` of many files) and 1 Should-fix. The list of copying programs is gone:
+  a folder that does not exist yet counts as klepsydra's (`in_repo`) unless the command makes it a repository of its own (`own_repos`: clone, init).
+- **Next**: a fresh round (r7) until clean; `chk881b.sh` (replay, new mutants, sed, paths, differential); the PR from `guard-dx/pr881.md`.
 - **Open on purpose**: the four above; `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`,
-  `for` or `case` counts as unsure; `false && cd /tmp || rm -rf fleet` (main lets it through too).
+  `for` or `case` counts as unsure; a Python string of several lines naming the checkout's files; `false && cd /tmp || rm -rf fleet` (main lets it through too).
 - **Then the sed step**: branch feat/guard-sed-surface, worktree guard-sed, stacked on this one.
 - **Tools** in `guard-dx/`: `mut881.py`, `changed.py` (real calls whose verdict differs, to read), `paired_ms.py` (two guards timed in turn).
 

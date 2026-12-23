@@ -143,6 +143,7 @@ class Seg:
         self.sep = ""  # the operator before it: "", ";", "\n", "&&", "||", "|", "&", "(", ")"
         self.before_c = None  # the folders before a git -C
         self.pattern = False  # a case pattern
+        self.default = False  # the text of a ${X:-..}: a word of its parent, which runs only where that word does
         self.piped = False  # in a pipeline or backgrounded: a subshell too
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
         self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
@@ -574,6 +575,7 @@ class Lexer:
             sub = Lexer(m.group(1))
             sub.run()
             for seg in sub.segs:
+                seg.default = seg.parent is None
                 seg.parent = seg.parent or here()
             self.segs.extend(sub.segs)
         return j
