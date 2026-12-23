@@ -237,6 +237,76 @@ def is_print(w):
     return w in ("-p", "--print") or w.startswith("--print=")
 
 
+# --- the ways out a refusal names (#989) ---
+# (job, text, command): the job it does, what the refusal says, and the command in it or "".
+# A word in capitals is a blank the agent fills. test_guard.py's ways_out runs every
+# command through the guard, looks that it exists, and compares the jobs with those the
+# refused command may have been meant for. The likeliest job comes first.
+MAIN = "~/ajsoftworks/klepsydra"
+STATE = "~/.local/state/fleet-orchestrator"
+
+
+def way(job, lead, cmd="", after=""):
+    return (job, f"{lead}: `{cmd}`{after}." if cmd else lead, cmd)
+
+
+CHANGE = way("change", "To change files, work in a worktree and land the change by PR", f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main")
+UPDATE_MAIN = way("update-main", "To bring main into the main checkout", f"git -C {MAIN} pull --ff-only origin main")
+INSTALL = way("install", "To install what main holds, once your change is merged", f"cd {MAIN} && git pull --ff-only origin main && fleet install")
+CHECK_OUT = way("check-out", "Check a PR out in a worktree", f"git -C {MAIN} worktree add .claude/worktrees/NAME origin/BRANCH")
+READ = way("read", "To read, use the Read tool, cat, grep, head or git diff.")
+READ_LINES = way("read", "To read lines, use the Read tool, or write the line numbers into the script", "sed -n 1,40p FILE")
+EDIT = way("edit", "To change a file, use the Edit tool.")
+SCRIPT = way("run", "Run the commands directly, or write them to a file with the Write tool and run that", "bash FILE")
+SPLIT = way("run", "Split it into simpler commands, one per call.")
+NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
+NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
+NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
+WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
+ONE_ANSWER = way("one-answer", "For one answer with no session", "claude -p 'PROMPT'", ", or fleet headless")
+TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
+CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
+END_OWN = way("end-own", "To end a process you started, by its own number", "kill PID")
+SETTLE = way("settle", "A choice the fleet can settle, settle: search, decide on the evidence, do the reversible step, and record it in queue.md.")
+TELL_AJ = way(
+    "tell-aj", "A step only AJ can do (sign, pay, log in, submit graded work, send to a person) is one line that says which of those it is",
+    f"python3 -I {STATE}/ci_watch.py needs-you add MARK 'LINE'", ", or the Edit tool on needs-you.md",
+)  # fmt: skip
+RETRY = way("retry", "Call the tool again with the file's absolute path and its text.")
+
+
+def message(pane="PANE"):
+    return way("message", "To tell an agent something", f"fleet send {pane} 'TEXT'", " (it checks the input box and submits)")
+
+
+def own_tmux(command=""):
+    return way("test-run", "For a test run of your own, use a tmux server of your own", f"tmux -L NAME {command}".rstrip())
+
+
+def tmux_ways(name, args, killing):
+    """The ways out of a tmux command that reached the fleet's server: NAME on a server
+    of the session's own, and what it does to an agent done the fleet's way. A pane id
+    (%3) is an agent's pane, so that way comes first."""
+    pane = next((m[1] for w, v in zip(args, [*args[1:], ""]) if (m := re.fullmatch(r"-t(%\d+)", w + v if w == "-t" else w))), "")
+    agent = [CLOSE] if killing else [message(pane or "PANE")] if name in TMUX_REFUSED else []
+    own = own_tmux(name or "")
+    return [*agent, own] if pane else [own, *agent]
+
+
+def pr_ways(cmd):
+    """The ways to wait on a pull request, with the one CMD reads where it names it."""
+    n, repo = re.search(r"\bgh pr (?:view|checks) (\d+)", cmd), re.search(r"(?:-R|--repo)[ =]([\w.-]+/[\w.-]+)", cmd)
+    n, repo = n[1] if n else "N", repo[1] if repo else "OWNER/REPO"
+    ways = [
+        way("wait-pr", "Wait for the event, in the background",
+            f"gh event listen --resource https://github.com/{repo}/pull/{n} --event com.github.pull_request.state.changed.v1 --timeout 30m",
+            " (it exits 8 when the time runs out). Read the PR once when it prints that it is listening, since earlier changes are not "
+            "reported, and once when it ends; `gh event listen --help` lists the other events"),
+        way("wait-checks", "For checks", f"gh pr checks {n} --watch", ", then one read"),
+    ]  # fmt: skip
+    return ways[::-1] if re.search(r"\bgh pr checks\b", cmd) else ways
+
+
 class Ctx:
     def __init__(self, home, cwd):
         self.home = home
@@ -256,21 +326,21 @@ class Ctx:
         self.filled = {}  # NAME -> the words of the $(...) that filled it
         self.functions = set()  # functions the command defines
         self.at = None  # the folders the part being checked stands in
-        self.details = []  # per refusal: {"rule", "cwd", "path", "check"}
+        self.details = []  # per refusal: {"rule", "cwd", "path", "check", "ways"}
 
-    def deny(self, kind, reason, path=None):
-        """A refusal. Its reason ends with the folders the guard read the part
-        as standing in and, when a path decided it, that path in full (#776)."""
+    def deny(self, kind, reason, *ways, path=None):
+        """A refusal: what is wrong, then the WAYS out. It ends with the folders the
+        guard read the part as standing in and, when a path decided it, that path in full (#776)."""
         at = list(self.at or [self.cwd])
         shown = [folder_name(d) for d in at]
         note = f"cwd assumed: {shown[0] if len(shown) == 1 else 'one of ' + ', '.join(shown)}"
         if path:
             note += f"; path resolved: {folder_name(path)}"
-        self.findings.append((kind, f"{reason} ({note})"))
+        self.findings.append((kind, f"{' '.join([reason, *(w[1] for w in ways)])} ({note})"))
         f = sys._getframe(1)  # the check that refused: past the deny_* helpers and comprehensions
         while f.f_back and f.f_code.co_name.startswith(("deny_", "<")):
             f = f.f_back
-        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name})
+        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name, "ways": ways})
 
 
 def folder_name(p):
@@ -554,7 +624,7 @@ def folders_of(folders, ctx):
     short: a folder dropped from the list would go unchecked."""
     out = list(dict.fromkeys(folders))
     if len(out) > MAX_DIRS:
-        ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check. Split it up.")
+        ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check.", SPLIT)
     return out[:MAX_DIRS]
 
 
@@ -611,7 +681,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     start = list(start or [ctx.cwd])
     env = dict(env or {})
     if real and rdepth > 6:
-        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read. Split it up.")
+        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read.", SPLIT, SCRIPT)
         return
     if depth > 12:
         scan_flat(cmd, ctx)  # a word read as a command only to over-approximate
@@ -628,14 +698,15 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.deny(  # bash < <(base64 -d x): the lexer reads < <(..) as no plain redirect
             "malformed",
             "this has a shell or interpreter run commands it reads from a pipe or a process substitution, text the "
-            "guard cannot read. Write "
-            "the commands to a file in a worktree and run bash FILE, or run them directly.",
+            "guard cannot read.",
+            SCRIPT,
         )
     if lx.extglob and real:  # (quoted text read only to over-approximate is no pattern bash expands)
         ctx.deny(
             "malformed",
             "this has an extglob pattern (@(..), !(..), +(..)) holding a quote, a substitution or a newline, which "
-            "the guard does not read. Name the files, or list them with find or a plain glob.",
+            "the guard does not read.",
+            way("name-files", "Name the files, or list them with find or a plain glob."),
         )
         return
     if not lx.ok and re.search(r"\$'|\\\n|\$\{|\$\[|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
@@ -644,8 +715,9 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.deny(
             "malformed",
             "this command cannot be split into commands (an open quote, a case inside $(...), a $[...] holding more "
-            "than plain arithmetic), and it holds a $'...', ${...}, $[, escape or line continuation that could spell any word. Split it into simpler commands "
-            "or write it to a script file in a worktree.",
+            "than plain arithmetic), and it holds a $'...', ${...}, $[, escape or line continuation that could spell any word.",
+            SPLIT,
+            SCRIPT,
         )
         return
     if not lx.ok:
@@ -707,7 +779,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     walked = shellpath.walk(segs, start, ctx.home, env, ctx.filled, hook=git_where, git_sub=git_sub)
     where, shell, env, seen = walked.where, walked.shell, walked.env, walked.seen
     for rule, why in walked.notes:
-        ctx.deny(rule, why)
+        ctx.deny(rule, why, NAME_FOLDER)
     # A function body or a trap runs when it is called or fires, after any move
     # later in the command: judged from every folder the command may stand in.
     for sid, folders in walked.anywhere.items():
@@ -716,7 +788,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     for k, v in walked.maybe.items():
         ctx.maybe[k] = list(dict.fromkeys(ctx.maybe.get(k, []) + v))[:16]
     if walked.too_many:
-        ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check. Split it up.")
+        ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check.", SPLIT)
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
     if depth == 0:  # the command's own shell: a quoted value or a child shell defines none here
         ctx.functions |= defined_functions(lx.segs)
@@ -862,11 +934,7 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
     if not why and moved and (prog or any(i in s.var_words for i in r.operands)):
         why = f"renames its files to backups named after {'its input' if prog else 'a word bash builds'} (-i with * or /), a path the guard cannot judge"
     if why:
-        ctx.deny(
-            "malformed",
-            f"this sed script {why}. Make the edit with the Edit tool, or write the commands to a file in a "
-            "worktree and run bash FILE.",
-        )
+        ctx.deny("malformed", f"this sed script {why}.", EDIT if r.inplace else READ_LINES, SCRIPT)
 
 
 def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
@@ -884,7 +952,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
     subs = launched_segs(s, pi, ei)
     ctx.launched = (getattr(ctx, "launched", 0) if nested else 0) + len(subs)  # (one budget down a nest: find -exec find ..)
     if len(subs) > 16 or ctx.launched > 32:
-        ctx.deny("malformed", "this nests more launchers than the guard reads (find -exec, xargs, env -S). Write the commands to a file in a worktree and run bash FILE.")
+        ctx.deny("malformed", "this nests more launchers than the guard reads (find -exec, xargs, env -S).", SCRIPT)
         return
     for sub, k in subs:
         check_stdin_shell(sub, k, ctx, segs, env, nested=True)
@@ -895,11 +963,12 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         or parallel_env_set(ctx, segs)
     ):  # fmt: skip
         ctx.deny(
-            "malformed",
-            "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens, --plus, a -J profile, or "
-            "options set in PARALLEL or PARALLEL_HOME), code the guard cannot read. "
-            "Use {}, {.} or {/}, or write the commands to a file in a worktree and run bash FILE.",
-        )
+                "malformed",
+                "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens, --plus, a -J profile, or "
+                "options set in PARALLEL or PARALLEL_HOME), code the guard cannot read.",
+                way("run", "Use only {}, {.} or {/} as the replacement string."),
+                SCRIPT,
+            )
         return
     if prog == "parallel":
         # Each word may be code unless parallel hands its inputs over as data.
@@ -907,10 +976,11 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         if any(re.search(r"(^|[\s;&|(=`/])sed($|[\s;&|)`])", re.sub(r"[\"'\\]", "", w)) for w in words[ei + 1 : end if data else len(words)]):
             # parallel runs its command string with its input as words: refused.
             ctx.deny(
-                "malformed",
-                "this has parallel run sed with words from its input (:::, {}), text the guard cannot read. Make the "
-                "edit with the Edit tool, or write the commands to a file in a worktree and run bash FILE.",
-            )
+                    "malformed",
+                    "this has parallel run sed with words from its input (:::, {}), text the guard cannot read.",
+                    EDIT,
+                    SCRIPT,
+                )
             return
     # (input text the guard cannot read: a pipe, or a here-string bash builds)
     # (xargs unquotes its input by its own rules: a literal here-string or heredoc is not read as it reads it)
@@ -918,11 +988,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
     argv = [w for j, w in enumerate(words) if j <= ei or j not in s.herestrings]  # (a here-string feeds stdin, no argument)
     if unread_input and ((prog == "parallel" and not data) or (prog == "xargs" and xargs_runs_input(argv, ei))):
         # printf .. | parallel eval, | xargs nice: the pipe's text is code
-        ctx.deny(
-            "malformed",
-            f"this has {prog} run commands it reads from a pipe, text the guard cannot read. Write the commands "
-            "to a file in a worktree and run bash FILE, or run them directly.",
-        )
+        ctx.deny("malformed", f"this has {prog} run commands it reads from a pipe, text the guard cannot read.", SCRIPT)
         return
     if prog in ("xargs", "find"):
         # The sed xargs or find -exec runs (behind a wrapper too), judged as
@@ -979,10 +1045,10 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         s.sep in ("|", "|&") or any(op == "<<<" for op, _ in s.redirs) or s.herestring >= 0 or prog in ("make", "gmake")
     ):
         ctx.deny(
-            "malformed",
-            f"this has {prog} run commands it reads from stdin (ed's !, a makefile's recipes), text the guard cannot "
-            "read. Write the commands to a file in a worktree and run bash FILE.",
-        )
+                    "malformed",
+                    f"this has {prog} run commands it reads from stdin (ed's !, a makefile's recipes), text the guard cannot read.",
+                    SCRIPT,
+                )
         return
     if CODE.match(prog) and s.sep in ("|", "|&"):
         # An interpreter reading its code from the pipe (cat <<EOF | python3,
@@ -990,10 +1056,10 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         rest = words[ei + 1 :]
         if not any(x in ("-c", "-e", "-E", "-r", "-m", "--eval", "-p", "--print", "-n") or not x.startswith("-") for x in rest if x != "-"):
             ctx.deny(
-                "malformed",
-                f"this has {base(words[ei])} run code it reads from a pipe, text the guard cannot read. Pass the code "
-                "with -c or a heredoc (python3 - <<'EOF'), or write it to a file in a worktree and run that.",
-            )
+                    "malformed",
+                    f"this has {base(words[ei])} run code it reads from a pipe, text the guard cannot read.",
+                    way("run", "Pass the code with -c or a heredoc (python3 - <<'EOF'), or write it to a file with the Write tool and run that."),
+                )
         return
     if (base(words[ei]) not in ("bash", "sh", "dash", "zsh", "ksh", "rbash", "source", ".") and not shellish(words[ei])) or any(
         x == "-c" or re.fullmatch(r"-[a-zA-Z]*[cn][a-zA-Z]*", x) for x in words[ei + 1 :]
@@ -1013,8 +1079,8 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         ctx.deny(
             "malformed",
             "this has a shell run commands it reads from a pipe, a here-string built at run time, /dev/stdin or a "
-            "process substitution, text the guard cannot read. Write the commands to a file in a worktree and run "
-            "bash FILE, or run them directly.",
+            "process substitution, text the guard cannot read.",
+            SCRIPT,
         )
 
 
@@ -1031,7 +1097,7 @@ def scan_flat(text, ctx):
     check_claude(words, ctx)
     socks = [words[i + 1] for i, w in enumerate(words[:-1]) if w == "-L"] + [w[2:] for w in words if w.startswith("-L") and len(w) > 2]
     if any(base(w) == "tmux" for w in words) and any(w in TMUX_SEND_WORDS for w in words) and (not own_server(socks) or "-S" in words):
-        ctx.deny("send", "this holds `tmux` and a command that types into a pane, nested too deeply to read which server it reaches. Send to an agent with: fleet send PANE TEXT.")
+        ctx.deny("send", "this holds `tmux` and a command that types into a pane, nested too deeply to read which server it reaches.", own_tmux(), message())
 
 
 
@@ -1251,16 +1317,12 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     if (CI_IMPORT.search(bare_code) or CI_LOAD.search(text)) and (
         not code_reads_only(bare_code) or re.search(r"\.\w+\s*=(?!=)", bare_code)
     ):
-        return ctx.deny(
-            "needs-you",
-            "this code calls the fleet's needs-you writer (ci_watch, add_line) itself, past its choice check. Add a "
-            "line with `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`, or edit needs-you.md with the Edit tool.",
-        )
+        return ctx.deny("needs-you", "this code calls the fleet's needs-you writer (ci_watch, add_line) itself, past its choice check.", TELL_AJ)
     # (a string that is a needs-you.md path, not an edit script's text that names one)
     if any(re.fullmatch(r"\S*needs-you\.md", x) for x in strs) and code_writes(text):
         why = needs_you_refusal([ln for x in strs for ln in re.split(r"\\n|\n", x)])
         if why:
-            return ctx.deny("needs-you", why)
+            return ctx.deny("needs-you", why, SETTLE, TELL_AJ)
     # A kill in code (os.kill, process.kill, perl kill) aimed by a list of
     # processes or by name: the fleet's agents may be in it.
     kill_call = re.search(
@@ -1271,8 +1333,9 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     ):
         ctx.deny(
             "send",
-            "this code kills processes found by name or from the process list, the fleet's agents among them. Close "
-            "an agent with: fleet close NAME; kill a process of your own by its pid.",
+            "this code kills processes found by name or from the process list, the fleet's agents among them.",
+            END_OWN,
+            CLOSE,
         )
     # As kill 0 and kill $PPID in bash: a kill call in code that names the parent
     # or a process group anywhere (p = os.getppid(); os.kill(p, 9); psutil's
@@ -1288,11 +1351,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         re.search(r"\b(getppid|ppid|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
         or any(re.fullmatch(r"-\s*[\w$].*|0|\$\$", a) or a.lstrip("$") in low for a in kill_args[1:] + kill_args[:1] if a)
     ):
-        ctx.deny(
-            "send",
-            "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude. Close an "
-            "agent with: fleet close NAME; kill a process of your own by its pid.",
-        )
+        ctx.deny("send", "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude.", END_OWN, CLOSE)
     # perl, ruby and php backticks run their text as a shell command (in python
     # and node they are text: a markdown span, a template literal).
     for inner in re.findall(r"`([^`\n]+)`", text) if langs & {"perl", "ruby", "php"} else []:
@@ -1310,7 +1369,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             (fleet_own and named - TMUX_READ)
             or (any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (own_server(socks) and "-S" not in lits))
         ):
-            ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.")
+            ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server.", own_tmux(), message())
     for args in spawn_args(text):
         # A string outside a list is a whole command (os.system, shell=True); and
         # every string of the call in order is one argv: run(["git", "pull"]),
@@ -1603,10 +1662,10 @@ def check_named_program(words, pi, ctx, env):
         # read where the function is called.
         if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled and not re.fullmatch(r"[0-9@*]", r)]:
             return ctx.deny(
-                "launch",
-                f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard "
-                "cannot see what runs. Name the program, or set the variable in the same command before it.",
-            )
+            "launch",
+            f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard cannot see what runs.",
+            NAME_PROGRAM,
+        )
 
 
 GUARDED_PROGRAMS = ("claude", "claude.exe", "tmux", "sed")  # what a pattern program may not stand for
@@ -1742,7 +1801,8 @@ def check_pattern_program(seg, pi, ctx):
             return ctx.deny(
                 kind,
                 f"this runs a program named by a pattern ({words[i][:60]}) that may name {' or '.join(n for n in names if n != 'claude.exe')}, "
-                "so the guard cannot see what runs. Name the program.",
+                "so the guard cannot see what runs.",
+            NAME_PROGRAM,
             )
 
 
@@ -1764,14 +1824,7 @@ def check_claude(words, ctx, env=None):
             continue
         if headless(rest):
             continue
-        ctx.deny(
-            "launch",
-            "this starts an interactive Claude Code session from a tool call (`claude` without -p). "
-            "Workers start through the fleet's launcher, which holds the worker cap: "
-            "bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF-FILE. A headless job is `claude -p` "
-            "or `fleet headless`. If the word is only text (a commit message, a PR body, a heredoc), "
-            "write the text to a file and pass the file (git commit -F FILE, gh ... --body-file FILE).",
-        )
+        ctx.deny("launch", "this starts an interactive Claude Code session from a tool call (`claude` without -p).", WORKER, ONE_ANSWER, TEXT)
         return
 
 
@@ -1780,16 +1833,13 @@ def check_tray(words, ctx):
         if base(w) in ("klepsydra-launch.sh", "klepsydra-launch") and {"end", "wrapup", "interrupt"} & set(words[i + 1 : i + 2]):
             ctx.deny(
                 "tray",
-                "`klepsydra-launch.sh end|wrapup|interrupt` is the tray's own button and types into a fleet pane past "
-                "fleet close's checks. Use: fleet close NAME, or fleet send PANE TEXT.",
+                "`klepsydra-launch.sh end|wrapup|interrupt` is the tray's own button and types into a fleet pane past fleet close's checks.",
+                CLOSE,
+                message(),
             )
             return
         if base(w) in ("klepsydra-launch.sh", "klepsydra-launch") and "new" in words[i + 1 :]:
-            ctx.deny(
-                "tray",
-                "`klepsydra-launch.sh new` is the tray's own launcher and starts a session past the worker cap. "
-                "Start a worker with: bash ~/.local/state/fleet-orchestrator/launch.sh NAME BRIEF-FILE.",
-            )
+            ctx.deny("tray", "`klepsydra-launch.sh new` is the tray's own launcher and starts a session past the worker cap.", WORKER)
             return
 
 
@@ -1881,7 +1931,8 @@ def check_wsl(words, ctx):
         ctx.deny(
             "protected",
             "`wsl -u/--user/--system` (or a root default user) runs a command as another user, root included, "
-            "past the guard's root-owned files. Work as yourself in a worktree; a step that needs root is AJ's to run.",
+            "past the guard's root-owned files.",
+            way("root", "Do the rest as yourself in a worktree; a step that needs root is AJ's to run: tell the orchestrator."),
         )
 
 
@@ -1937,8 +1988,9 @@ def check_tmux(seg, pi, ctx):
         if own_fleet and conf:
             ctx.deny(
                 "send",
-                "`tmux -f FILE` on the fleet's tmux server would start it (when it is down) with a config the guard "
-                "cannot read, whose run-shell and hooks then run in every agent's server. Use tmux -L NAME -f FILE.",
+                "`tmux -f` on the fleet's tmux server would start it (when it is down) with a config the guard "
+                "cannot read, whose run-shell and hooks then run in every agent's server.",
+                own_tmux("-f FILE"),
             )
             return
         if not fleet_server:
@@ -1950,8 +2002,9 @@ def check_tmux(seg, pi, ctx):
         if control:
             ctx.deny(
                 "send",
-                "`tmux -C` reads tmux commands from its input on the fleet's tmux server, where it can type into any "
-                "pane. Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.",
+                "`tmux -C` reads tmux commands from its input on the fleet's tmux server, where it can type into any pane.",
+                own_tmux("-C"),
+                message(),
             )
             return
         # The command words: the first after the global options and each after a ;.
@@ -1976,8 +2029,8 @@ def check_tmux(seg, pi, ctx):
             if "#(" in w or ("#{" in w and re.search(r"[ET][;:]", w)):
                 ctx.deny(
                     "send",
-                    "this gives the fleet's tmux server a format that runs a shell command (#(...), or an E or T "
-                    "modifier). Send to an agent with: fleet send PANE TEXT; for a smoke test use tmux -L NAME.",
+                    "this gives the fleet's tmux server a format that runs a shell command (#(...), or an E or T modifier).",
+                    own_tmux(),
                 )
                 return
         for j, piece in enumerate(cmd_words):
@@ -1988,18 +2041,13 @@ def check_tmux(seg, pi, ctx):
                     "send",
                     f"this runs `tmux {name or piece}` on the fleet's tmux server (a bare tmux in an agent's pane "
                     "reaches it), where a session only reads (capture-pane, list-panes, display-message, show-options) "
-                    "or opens a window of its own. Send to an agent with: fleet send PANE "
-                    "TEXT; launch with: fleet launch; close with: fleet close NAME. For a smoke test use tmux -L NAME.",
+                    "or opens a window of its own.",
+                    *tmux_ways(name, args, False),
                 )
                 return
             if name in TMUX_REFUSED or killing:
                 what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
-                ctx.deny(
-                    "send",
-                    f"this runs `tmux {name}` on the fleet's tmux server, which {what}. Send a message to an agent with: "
-                    "fleet send PANE TEXT (it checks the input box and submits); close a finished agent with: fleet close "
-                    "NAME. To drive a CLI for a smoke test, use a tmux server of your own: tmux -L NAME ....",
-                )
+                ctx.deny("send", f"this runs `tmux {name}` on the fleet's tmux server, which {what}.", *tmux_ways(name, args, what.startswith("kills")))
                 return
     if not starts:
         for w in words:
@@ -2007,8 +2055,8 @@ def check_tmux(seg, pi, ctx):
                 ctx.deny(
                     "send",
                     f"`{w}` is a tmux command that types into a pane or runs commands, and the guard cannot see which "
-                    "tmux server this reaches. Send to an agent with: fleet send PANE TEXT; for a smoke test call "
-                    "tmux -L NAME directly.",
+                    "tmux server this reaches.",
+                    *tmux_ways(tmux_resolve(w), words, w.startswith(("kill", "respawn"))),
                 )
                 return
 
@@ -3216,7 +3264,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             return ctx.deny(
                 "malformed",
                 "this git command has a global option before its subcommand that the guard does not know, which "
-                "may hide a -C or the subcommand. Write the option with = (--opt=value) or leave it out.",
+                "may hide a -C or the subcommand.",
+                way("git-option", "Write the option with = (--opt=value) or leave it out."),
             )
         gi = git_split(rest)
         after = rest[gi + 1 :]
@@ -3243,6 +3292,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 f"`git {sub}` runs here with git's environment changed (GIT_DIR, GIT_CONFIG*, HOME, "
                 "XDG_CONFIG_HOME and the like), which can point the klepsydra repository's git at other config, "
                 "refs or hooks. Run git without them.",
+                CHANGE,
             )
         ckeys = [pre[k + 1].split("=", 1)[0] for k, x in enumerate(pre[:-1]) if x in ("-c", "--config-env")]
         ckeys += [x.split("=", 2)[1] for x in pre if x.startswith("--config-env=")]
@@ -3250,8 +3300,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             return ctx.deny(
                 "protected",
                 f"`git -c` here sets {', '.join(k for k in ckeys if C_DANGER.search(k))} for this command, which can "
-                "write the refs or run the hooks every worktree shares (a remote's fetch refspec, a hooksPath). "
-                "Leave them unset; work on a branch in a worktree.",
+                "write the refs or run the hooks every worktree shares (a remote's fetch refspec, a hooksPath). Leave them unset.",
+                CHANGE,
             )
         named_file = sub == "config" and (
             has_opt(after, ("--global", "--system"))
@@ -3267,16 +3317,16 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 return ctx.deny(
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
-                    "`git pull --ff-only origin main` and `fleet install` trust. Leave main, origin and the shared "
-                    "config as they are; work on a branch in a worktree.",
+                    "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
+                    CHANGE,
                 )
         if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
             return ctx.deny(
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
-                "hooks/ the fleet runs. The main checkout only follows main: work in a worktree "
-                "(git worktree add .claude/worktrees/NAME -b BRANCH origin/main) and land the change by PR; "
-                "`git pull --ff-only origin main` in the main checkout then brings it in.",
+                "hooks/ the fleet runs. The main checkout only follows main.",
+                *([UPDATE_MAIN] if sub == "pull" or any(w in ("origin/main", "FETCH_HEAD") for w in after) else []),
+                CHANGE,
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
         in_main_checkout(b, ctx) for b in bases
@@ -3284,14 +3334,14 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         return ctx.deny(
             "protected",
             f"`gh {' '.join(rest[:2])}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ "
-            "and hooks/ the fleet runs. Check a PR out in a worktree: git worktree add .claude/worktrees/NAME "
-            "origin/BRANCH, or gh pr checkout run inside one.",
+            "and hooks/ the fleet runs.",
+            CHECK_OUT if "pr" in rest else UPDATE_MAIN,
         )
     if (p == "install.sh" or (p == "fleet" and rest[:1] == ["install"]) or (run_file_index(words, pi) is not None and base(words[run_file_index(words, pi)]) == "install.sh")) and "--force" in rest:
         return ctx.deny(
             "protected",
-            "`install --force` installs the fleet from a worktree, putting code no PR merged in place of the "
-            "installed copies. Merge the change, `git pull --ff-only origin main` in the main checkout, then `fleet install` there.",
+            "`install --force` installs the fleet from a worktree, putting code no PR merged in place of the installed copies.",
+            INSTALL,
         )
     ri = run_file_index(words, pi)
     si = ri if ri is not None else pi if "/" in words[pi] or p == "install.sh" else None
@@ -3312,8 +3362,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         return ctx.deny(
             "protected",
             "this runs a fleet install outside the main checkout (a worktree's install.sh or make install-*), which "
-            "can put code no PR merged in place of the installed copies. Merge the change, `git pull --ff-only origin "
-            "main` in the main checkout, then `fleet install` there.",
+            "can put code no PR merged in place of the installed copies.",
+            INSTALL,
         )
     if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None):
         return None
@@ -3370,8 +3420,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         if any(in_main_checkout(b, ctx) for b in bases):
             return ctx.deny(
                 "protected",
-                f"`{p}` may change files, and this runs it in the main checkout ({tilde(ctx.checkout, ctx)}), which only "
-                "follows main: run it in a worktree (git worktree add .claude/worktrees/NAME -b BRANCH origin/main).",
+                f"`{p}` may change files, and this runs it in the main checkout ({tilde(ctx.checkout, ctx)}), which only follows main.",
+                CHANGE,
             )
         for w in rest:
             if not w.startswith("-") and "\n" not in w:
@@ -3476,8 +3526,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
     if computed and real and any(in_main_checkout(b, ctx) for b in bases):
         return ctx.deny(
             "protected",
-            f"`{p}` writes files it gets at run time, in the main checkout ({tilde(ctx.checkout, ctx)}), which only "
-            "follows main: run it in a worktree.",
+            f"`{p}` writes files it gets at run time, in the main checkout ({tilde(ctx.checkout, ctx)}), which only follows main.",
+            CHANGE,
         )
     return None
 
@@ -3570,8 +3620,8 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
     ctx.deny(
         "protected",
         f"{what} in a folder this command reaches only at run time (a cd to $(...), to a variable set outside this "
-        "command, or in a loop), so the guard cannot know whether it is the main checkout. Name the folder: cd to it "
-        f"by its absolute path, or write the file by its absolute path.{hint}",
+        "command, or in a loop), so the guard cannot know whether it is the main checkout.",
+        (NAME_FOLDER[0], NAME_FOLDER[1] + hint, ""),
         path=UNKNOWN_DIR + ("/" + target if target else ""),
     )
     return True
@@ -3585,15 +3635,15 @@ def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
         return ctx.deny(
             "protected",
             f"this writes git's own config ({tilde(path, ctx)}), which every pull of main reads (an insteadOf or "
-            "hooksPath there redirects or runs it). Set a repository's own user or branch keys with git config in "
-            "a worktree.",
+            "hooksPath there redirects or runs it).",
+            way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
     ctx.deny(
         "protected",
+        f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
+        "checkout only follows main.",
+        *([NARROW] if holder else [CHANGE, READ] if path.startswith(ctx.checkout + "/") else [CHANGE, INSTALL, READ]),
         path=path if path.startswith("/") else None,
-        reason=f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
-        "checkout only follows main: change it in a worktree and land the change by PR; `git pull --ff-only origin "
-        "main` in the main checkout and `fleet install` put it in place. Reading with cat, grep, head, sed -n or git diff is fine.",
     )
     return True
 
@@ -3702,9 +3752,7 @@ def needs_you_refusal(lines):
         if why:
             return (
                 f'this adds a choice to AJ\'s needs-you list ("{ln.strip()[:120]}": "{why}"). needs-you holds only '
-                "steps that need AJ himself: sign, pay, log in, submit graded work, send to a person. A choice the "
-                "fleet can settle, settle: search, decide on the evidence, do the reversible step, and record it in "
-                "queue.md. If the step does need AJ, say which of those it is in the line."
+                "steps that need AJ himself."
             )
     return None
 
@@ -3722,10 +3770,10 @@ def is_needs_you(p):
 def check_file(tool, ti, ctx):
     path = ti.get("file_path") if tool != "NotebookEdit" else ti.get("notebook_path")
     if not isinstance(path, str) or not path:
-        return ctx.deny("malformed", f"the {tool} call names no file path.")
+        return ctx.deny("malformed", f"the {tool} call names no file path.", RETRY)
     if not path.startswith("/"):
         if ctx.cwd == UNKNOWN_DIR:
-            return ctx.deny("malformed", f"the {tool} call names a relative path ({path}) and no folder it is relative to.")
+            return ctx.deny("malformed", f"the {tool} call names a relative path ({path}) and no folder it is relative to.", RETRY)
         path = os.path.join(ctx.cwd, path)
     path = os.path.normpath(path)
     if protected_path(path, ctx):
@@ -3745,7 +3793,7 @@ def check_file(tool, ti, ctx):
     elif tool == "MultiEdit":
         edits = ti.get("edits")
         if not isinstance(edits, list):
-            return ctx.deny("malformed", "the MultiEdit call has no list of edits.")
+            return ctx.deny("malformed", "the MultiEdit call has no list of edits.", RETRY)
         pairs = [(e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None) for e in edits]
     else:
         pairs = [("", ti.get("new_source"))]
@@ -3764,10 +3812,10 @@ def check_file(tool, ti, ctx):
             pairs.append((before, after))
     for old, new in pairs:
         if not isinstance(old, str) or not isinstance(new, str):
-            return ctx.deny("malformed", f"the {tool} call's text is not a string.")
+            return ctx.deny("malformed", f"the {tool} call's text is not a string.", RETRY)
         why = needs_you_refusal(added_lines(old, new))
         if why:
-            return ctx.deny("needs-you", why)
+            return ctx.deny("needs-you", why, SETTLE, TELL_AJ)
     return None
 
 
@@ -3825,19 +3873,18 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
     # glob or xargs' input, and code may pass it or gate=False itself.
     why_alert = (
         "`needs-you add --alert` is keepalive's route for its own alerts, which skips the choice check, and the "
-        "word after `add` must be a plain mark. Add a line as `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`, or edit needs-you.md with "
-        "the Edit tool."
+        "word after `add` must be a plain mark."
     )
     # Code (python3 -c, a shell's -c) may pass --alert or gate=False itself; a
     # commit message or a grep that only names them is text.
     code = re.search(r"(^|[\s;&|(/])((python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php)(\s+-\w+)*\s+(-[ce]|-r|--eval|-)(\s|$)|(bash|sh|dash|zsh)\s+(-\w+\s+)*-\w*c\b|eval\b)", cmd)
     if code and re.search(r"needs-you|ci_watch|add_line", cmd) and re.search(r"--alert|\bgate\s*=\s*False", cmd):
-        return ctx.deny("needs-you", why_alert)
+        return ctx.deny("needs-you", why_alert, TELL_AJ)
     for s in segs:
         w = s.words
         k = next((i + 1 for i in range(len(w) - 1) if w[i] == "needs-you" and w[i + 1] == "add"), None)
         if k is not None and (k + 1 >= len(w) or k + 1 in s.subst_words or k + 1 in s.glob_words or re.search(r"[$`*?\[{]|^-", w[k + 1])):
-            return ctx.deny("needs-you", why_alert)
+            return ctx.deny("needs-you", why_alert, TELL_AJ)
     for s in segs:
         pi = program_index(s.words)
         here = where.get(id(s), [ctx.cwd])
@@ -3867,17 +3914,13 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
             ends = {k: find_exec_end(s.words, k) if pg == "find" else len(s.words) for k in ks}
             reads = [(k, sed_read(ctx, s, k, env, here, ends[k])) for k in ends]
             if any((named and not no_write("sed", s.words[k + 1 : ends[k]], fr)) or any(names_it(-1, f) for f in fr.w) for k, fr in reads):
-                return ctx.deny(
-                    "needs-you",
-                    f"this has a sed {pg} runs write needs-you.md, lines the guard cannot judge. Write the line with the "
-                    "Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
-                )
+                return ctx.deny("needs-you", f"this has a sed {pg} runs write needs-you.md, lines the guard cannot judge.", TELL_AJ)
             # Its files may come from find's or xargs's input (needs-you.md
             # among them): a choice its in-place edit adds is judged anyway.
             for _, fr in reads:
                 why = fr.inplace and needs_you_refusal(fr.added + [ln for x in fr.added for ln in re.split(r"\\n|\n", x)])
                 if why:
-                    return ctx.deny("needs-you", why)
+                    return ctx.deny("needs-you", why, SETTLE, TELL_AJ)
             # Its files are any find or xargs reaches (needs-you.md among them,
             # through links too): a -f script or an r file edits them with lines
             # the guard cannot judge, as it refuses for sed itself.
@@ -3885,16 +3928,13 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 return ctx.deny(
                     "needs-you",
                     f"this has a sed {pg} runs edit the files it finds with a -f script or an r file, lines the guard "
-                    "cannot judge (needs-you.md may be one). Put the edit in the script inline, or use the Edit tool.",
+                    "cannot judge (needs-you.md may be one).",
+                    way("edit", "Put the edit in the script inline, or use the Edit tool."),
                 )
         if pg == "sed":  # the files sed's w commands write, and -i's backups
             named += [f for f in rd.w if names_it(-1, f)]
             if any(names_it(i, b, exact=True) for i, b in sed_backups(rd, s.words)):  # (needs-you.md.bak is not it)
-                return ctx.deny(
-                    "needs-you",
-                    "this has sed -i rename a file onto needs-you.md as its backup, lines the guard does not judge. "
-                    "Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
-                )
+                return ctx.deny("needs-you", "this has sed -i rename a file onto needs-you.md as its backup, lines the guard does not judge.", TELL_AJ)
         writes_target = any(names_it(len(s.words) + k, t) for k, (op, t) in enumerate(s.redirs) if ">" in op)
         p = base(s.words[pi]) if pi < len(s.words) else ""
         writes = not ((pi == si or no_write(p, s.words[pi + 1 :])) and no_write(pg, s.words[si + 1 :], rd))  # a wrapper (time -o) and its program
@@ -3911,8 +3951,8 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 if r.e or r.files or r.bad:
                     return ctx.deny(
                         "needs-you",
-                        "sed's e command, -f script or a script the guard cannot read adds lines to needs-you.md the "
-                        "guard cannot read. Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
+                        "sed's e command, -f script or a script the guard cannot read adds lines to needs-you.md the guard cannot read.",
+                        TELL_AJ,
                     )
                 for f in r.r:
                     # (stdin, /dev or /proc: never read, the guard's own stdin among them)
@@ -3924,14 +3964,15 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                         return ctx.deny(
                             "needs-you",
                             f"sed reads {f} into needs-you.md, a file the guard cannot read now (stdin, or one this "
-                            "command writes first). Write the line with the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
+                            "command writes first).",
+                            TELL_AJ,
                         )
                     for c in found:
                         with open(c, encoding="utf-8", errors="replace") as fh:
                             added += fh.read().splitlines()
                 why = needs_you_refusal(added)
                 if why:
-                    return ctx.deny("needs-you", why)
+                    return ctx.deny("needs-you", why, SETTLE, TELL_AJ)
             # A draft the command copies in (cat, cp, mv, install, sort -o, a <
             # redirect): the lines of every text file it names, programs apart.
             for sg in ny_feeds(segs, s):
@@ -3950,18 +3991,14 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                             with open(c, encoding="utf-8", errors="replace") as fh:
                                 why = needs_you_refusal(fh.read().splitlines())
                             if why:
-                                return ctx.deny("needs-you", why)
+                                return ctx.deny("needs-you", why, SETTLE, TELL_AJ)
             # Text from a program the guard cannot read (git show, curl) has no
             # words to check: only text programs may feed a written needs-you.
             feeds = ny_feeds(segs, s)
             if (writes_target or p in NY_COPIERS) and any(
                 program_index(sg.words) < len(sg.words) and base(sg.words[program_index(sg.words)]) not in NY_TEXT for sg in feeds
             ):
-                return ctx.deny(
-                    "needs-you",
-                    "this writes needs-you.md from a program whose output the guard cannot read. Write the line "
-                    "with echo, printf, the Edit tool or `python3 -I ~/.local/state/fleet-orchestrator/ci_watch.py needs-you add MARK LINE`.",
-                )
+                return ctx.deny("needs-you", "this writes needs-you.md from a program whose output the guard cannot read.", TELL_AJ)
             # sed's own words (a wrapped sed's too) were judged above as what it
             # adds (a /pattern/d adds none).
             # Each argument is also a line of its own (echo -e X, printf '%s\n' X), and
@@ -3975,7 +4012,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
             )
             why = needs_you_refusal(re.split(r"\n|\\n", text))
             if why:
-                return ctx.deny("needs-you", why)
+                return ctx.deny("needs-you", why, SETTLE, TELL_AJ)
     return None
 
 
@@ -4149,16 +4186,14 @@ def check_kills(cmd, ctx):
         ctx.deny(
             "send",
             "this kills every process of a user, group or session (every process with pid -1, your own group with "
-            "0, your own claude with $PPID), the fleet's agents among them. Kill your own process by its pid, or close an agent with: fleet close NAME.",
+            "0, your own claude with $PPID), the fleet's agents among them.",
+            END_OWN,
+            CLOSE,
         )
     if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
-        ctx.deny("send", "this kills the tmux server the fleet's agents run in. Close one agent with: fleet close NAME.")
+        ctx.deny("send", "this kills the tmux server the fleet's agents run in.", own_tmux("kill-server"), CLOSE)
     if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):
-        ctx.deny(
-            "send",
-            "this kills Claude Code processes, the fleet's agents, past fleet close's checks. Close a finished "
-            "agent with: fleet close NAME; kill a process of your own by its pid.",
-        )
+        ctx.deny("send", "this kills Claude Code processes, the fleet's agents, past fleet close's checks.", CLOSE, END_OWN)
 
 
 # Waiting on a pull request by asking again and again (#919): one empty or
@@ -4171,11 +4206,8 @@ LIST_READERS = {"read", "mapfile", "readarray"}  # builtins that fill the variab
 LAUNCHERS = {"xargs", "parallel"}  # programs that give the command they run words from their input
 POLL = (
     "this loop waits on a pull request by running `gh pr view` or `gh pr checks` again and again, and one empty or "
-    "failed read ends it as if the PR had changed. Wait for the event instead, in the background: `gh event listen "
-    "--resource https://github.com/OWNER/REPO/pull/N --event com.github.pull_request.state.changed.v1 --timeout 30m` "
-    "(it exits 8 when the time runs out), read the PR once when it prints that it is listening (earlier changes are "
-    "not reported) and once when it ends (`gh event listen --help` lists the other events). For checks: `gh pr checks N --watch`, then one read. A read that fails says "
-    "nothing about the PR: to try it again, run it again in your next call."
+    "failed read ends it as if the PR had changed. A read that fails says nothing about the PR: to try it again, "
+    "run it again in your next call."
 )
 
 
@@ -4527,7 +4559,7 @@ def check_pr_polls(cmd, ctx):
     for x in loops:
         x.settle(code)
     if any(x.polls(s, k, fed) for s, k, fed in code.reads for x in code.around[id(s)]):
-        ctx.deny("poll", POLL)
+        ctx.deny("poll", POLL, *pr_ways(cmd))
 
 
 def decide(payload, ctx_home=None):
@@ -4539,9 +4571,9 @@ def decide(payload, ctx_home=None):
 def decide_detail(payload, ctx_home=None):
     """(kind, reason, detail) of the first refusal for PAYLOAD, or None. DETAIL:
     {"rule", "cwd" (the folders assumed), "path" (the one resolved, or ""),
-    "check" (the function that refused)}."""
-    def bad(why):  # a payload the guard cannot read: no folder, no path
-        return ("malformed", why, {"rule": "malformed", "cwd": [], "path": "", "check": "decide_detail"})
+    "check" (the function that refused), "ways" (the ways out it names)}."""
+    def bad(why, *ways):  # a payload the guard cannot read: no folder, no path
+        return ("malformed", " ".join([why, *(w[1] for w in ways)]), {"rule": "malformed", "cwd": [], "path": "", "check": "decide_detail", "ways": ways})
 
     try:
         data = json.loads(payload)
@@ -4563,7 +4595,7 @@ def decide_detail(payload, ctx_home=None):
         try:
             analyze(cmd, ctx)
         except RecursionError:
-            return bad("the command nests substitutions too deeply to read.")
+            return bad("the command nests substitutions too deeply to read.", SPLIT, SCRIPT)
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         check_file(tool, ti, ctx)
     else:

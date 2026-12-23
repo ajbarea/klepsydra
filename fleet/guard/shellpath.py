@@ -1021,7 +1021,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 res.notes.append((
                     "protected",
                     f"`{' '.join([p] + rest[:1])}` returns to a folder an earlier call left, which the guard cannot "
-                    "see. cd to the folder by its absolute path.",
+                    "see.",
                 ))
             if back:
                 # OLDPWD or the stack: any folder this shell was in, a value the

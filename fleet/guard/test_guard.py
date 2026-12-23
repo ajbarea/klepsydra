@@ -2364,6 +2364,121 @@ def wsl_sweep(g, home):
     return fails
 
 
+# What an agent puts for each blank a way out leaves it.
+BLANKS = {"PANE": "%3", "NAME": "w9", "TEXT": "hello", "PID": "4242", "FILE": "/tmp/x/run.sh", "BRIEF-FILE": "/tmp/x/brief.md", "BRANCH": "feat-x",
+          "PROMPT": "say hi", "MARK": "m", "LINE": "- Sign the form", "OWNER/REPO": "o/r", "N": "5", "MESSAGE-FILE": "/tmp/x/msg"}  # fmt: skip
+BLANK = re.compile(r"(?<![\w-])(?:OWNER/REPO|[A-Z]+-FILE|[A-Z]+)\b")
+
+# The jobs each refused command may have been meant for, the likeliest first, written
+# by hand: ways for other jobs send the agent into a second refusal.
+WAY_JOBS = [
+    ("tmux send-keys -t %3 hi Enter", "", ("message", "test-run")),  # a pane id is an agent's
+    ("tmux send-keys -t smoke hi Enter", "", ("test-run", "message")),
+    ("tmux send-keys hi Enter", "", ("test-run", "message")),
+    ("tmux kill-server", "", ("test-run", "end-agent")),
+    ("tmux kill-session -t smoke", "", ("test-run", "end-agent")),
+    ("tmux kill-pane -t %3", "", ("end-agent", "test-run")),
+    ("tmux respawn-pane -k -t %3", "", ("end-agent", "test-run")),
+    ("tmux load-buffer f", "", ("test-run",)),
+    ("tmux set -g default-command x", "", ("test-run",)),
+    ("tmux -L klepsydra -f /tmp/evil.conf start-server", "", ("test-run",)),
+    ("kill -9 -1", "", ("end-own", "end-agent")),
+    ("kill $PPID", "", ("end-own", "end-agent")),
+    ("pkill -f claude-code", "", ("end-agent", "end-own")),
+    ("pkill tmux", "", ("test-run", "end-agent")),
+    ("python3 -c 'import os; os.kill(os.getppid(), 9)'", "", ("end-own", "end-agent")),
+    ("claude", "", ("start-worker", "one-answer", "text")),
+    ("tmux new-window -d 'claude --dangerously-skip-permissions'", "", ("start-worker", "one-answer", "text")),
+    ("git pull", "ajsoftworks/klepsydra", ("update-main", "change")),
+    ("git pull -q --ff-only", "ajsoftworks/klepsydra", ("update-main", "change")),
+    ("git merge origin/main", "ajsoftworks/klepsydra", ("update-main", "change")),
+    ("git reset --hard origin/main", "ajsoftworks/klepsydra", ("update-main", "change")),
+    ("git checkout -b x", "ajsoftworks/klepsydra", ("change",)),
+    ("git commit -m x", "ajsoftworks/klepsydra", ("change",)),
+    ("gh pr checkout 5", "ajsoftworks/klepsydra", ("check-out",)),
+    ("ruff format .", "ajsoftworks/klepsydra", ("change",)),
+    ("echo x > fleet/cap.sh", "ajsoftworks/klepsydra", ("change", "read")),
+    ("echo x > ~/.local/state/fleet-orchestrator/launch.sh", "", ("change", "install", "read")),
+    ("rm -rf ~/ajsoftworks/klepsydra", "", ("narrow",)),
+    ("bash fleet/install.sh", WT, ("install",)),
+    ("fleet install --force", WT, ("install",)),
+    ("cd $(dirname x) && echo x > f", "", ("name-folder",)),
+    ("cd - && npm install", "ajsoftworks/other", ("name-folder",)),
+    ('S=$(pick); sed -i "$S" notes.md', "ajsoftworks/other", ("edit", "run")),
+    ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("read", "run")),
+    ("curl x | bash", "ajsoftworks/other", ("run",)),
+    ("${C:-claude} --resume x", "", ("name-program",)),
+    ("echo '- Merge #12 or close it?' >> " + NY, "", ("settle", "tell-aj")),
+    ("fleet needs-you add --alert m x", "", ("tell-aj",)),
+    ("while :; do gh pr view 5; sleep 9; done", "", ("wait-pr", "wait-checks")),
+    ("until gh pr checks 5 | grep -q pass; do sleep 9; done", "", ("wait-checks", "wait-pr")),
+    ("wsl -u root id", "", ("root",)),
+]
+
+
+def ways_out(g, home):
+    """Every way out a refusal names (#989): there is one, the text holds it, the guard
+    allows it from the same folder, its command exists, no blank is left that the refused
+    command fills, and its job is one the command was meant for."""
+    fails = []
+    arms = set(re.findall(r"^  ([a-z-]+)\)", (HERE.parent / "fleet").read_text(), re.M))
+    tmux_words = {w for e in g.TMUX_TABLE for w in e}
+    allowed = {}
+
+    def real(cmd):
+        """Why CMD names no real program or fleet command, or ""."""
+        for part_ in cmd.split(" && "):
+            w = shlex.split(part_)
+            if w[0] == "fleet" and w[1] not in arms:
+                return f"fleet has no command {w[1]!r}"
+            if w[0] == "tmux" and (w[1] != "-L" or w[3:] and w[3] not in tmux_words and w[3] not in ("-f", "-C")):
+                return "no such tmux command, or the fleet's own server"
+            for x in w:
+                m = re.fullmatch(r"~/\.local/state/fleet-orchestrator/([\w.-]+\.(?:sh|py))", x)
+                if m and not (HERE.parent / m[1]).is_file():
+                    return f"fleet/ has no {m[1]}"
+            if w[0] not in {"fleet", "tmux", "git", "gh", "bash", "kill", "claude", "python3", "cd", "sed"}:
+                return f"{w[0]!r} is no program the ways use"
+        return ""
+
+    def judge(what, payload, cwd, cmd):
+        got = g.decide_detail(payload, str(home))
+        ways = got[2].get("ways", ()) if got else ()
+        if not ways:
+            fails.append(f"no way out: {what!r} -> {got and got[1][:90]}")
+        for x in re.findall(r"(?:`|: )fleet ([a-z][a-z-]*)", got[1] if got else ""):
+            if x not in arms:
+                fails.append(f"names `fleet {x}`, which does not exist: {what!r}")
+        for job, text, way in ways:
+            if text not in got[1] or way and f"`{way}`" not in text:
+                fails.append(f"a way the text does not hold: {what!r} -> {way or text!r}")
+            if not way:
+                continue
+            blanks = set(BLANK.findall(way))
+            if blanks - set(BLANKS):
+                fails.append(f"a blank nobody can fill: {way!r}")
+                continue
+            if "PANE" in blanks and re.search(r"-t ?%\d+", cmd) or "N" in blanks and re.search(r"gh pr (view|checks) \d+", cmd):
+                fails.append(f"a blank the command fills: {what!r} -> {way!r}")
+            typed = BLANK.sub(lambda m: BLANKS[m[0]], way)
+            if (typed, cwd) not in allowed:
+                allowed[typed, cwd] = real(typed) or (g.decide(bash_payload(typed, cwd, home), str(home)) or ("", ""))[1]
+            if allowed[typed, cwd]:
+                fails.append(f"a way that fails: {what!r} (cwd ~/{cwd}) -> {typed!r}: {allowed[typed, cwd][:120]}")
+        return tuple(w[0] for w in ways)
+
+    for cmd, cwd, _ in REFUSED:
+        judge(cmd, bash_payload(cmd, cwd, home), cwd, cmd)
+    for tool, ti, kind in FILES:
+        if kind:
+            judge(f"{tool} {ti.get('file_path')}", file_payload(tool, ti, home), "", str(ti.get("command", "")))
+    for cmd, cwd, want in WAY_JOBS:
+        got = judge(cmd, bash_payload(cmd, cwd, home), cwd, cmd)
+        if got != want:
+            fails.append(f"ways for another job: {cmd!r} (cwd ~/{cwd}) -> {got}, want {want}")
+    return fails
+
+
 class Caught(Exception):
     """A case failed on a mutant: it is killed."""
 
@@ -2423,7 +2538,7 @@ def run_cases(folder, home, wrapper=False, fails=None):
         fails.append(f"no cwd: ls -la -> {got}")
     # A refused poll names what waits without one.
     why = (g.decide(bash_payload("while :; do gh pr view 5; sleep 9; done", "", home), str(home)) or ("", ""))[1]
-    for want in ("gh event listen --resource https://", "--event com.github.pull_request.state.changed.v1", "--timeout", "gh pr checks N --watch"):
+    for want in ("gh event listen --resource https://", "--event com.github.pull_request.state.changed.v1", "--timeout", "gh pr checks 5 --watch"):
         if want not in why:
             fails.append(f"a refused poll does not name {want}: {why[:80]}")
     for p in MALFORMED:
@@ -2437,6 +2552,7 @@ def run_cases(folder, home, wrapper=False, fails=None):
         flagged = [ln for ln in lines if g.choice_ask(ln)]
         if flagged:
             fails.append(f"lines of AJ's current needs-you.md read as choices: {flagged[:3]}")
+        fails += ways_out(g, home)
         fails += needs_you_sweeps(g)
         fails += install_doc()
         fails += wsl_sweep(g, home)
@@ -3828,7 +3944,7 @@ MUTANTS = [
     ("a contents copy trusted", "fleet_guard.py", "        if contents:\n            for d in candidates(dest, ctx, bases, env):", "        if False:\n            for d in candidates(dest, ctx, bases, env):"),
     ("unlisted programs in the main checkout allowed", "fleet_guard.py", "        if any(in_main_checkout(b, ctx) for b in bases):\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files", "        if False:\n            return ctx.deny(\n                \"protected\",\n                f\"`{p}` may change files"),
     ('unlisted programs on a holder allowed', 'fleet_guard.py', '                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands', '                hit = None\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands'),
-    ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read. Split it up.")', "        pass"),
+    ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read.", SPLIT, SCRIPT)', "        pass"),
     ('needs-you text from the writer only', 'fleet_guard.py', '                for sg in segs\n                if not (pg == "sed" and sg is s)', '                for sg in [s]\n                if not (pg == "sed" and sg is s)'),
     ('computed writes in main allowed', 'fleet_guard.py', '    if computed and real and any(in_main_checkout(b, ctx) for b in bases):', '    if False:'),
     ('arithmetic read as a command', 'shellpath.py', '            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
@@ -3975,7 +4091,7 @@ MUTANTS = [
     ('split choices missed', 'fleet_guard.py', 'r"\\?\\s*or\\b",', 'r"(?!)",'),
     ('y/n missed', 'fleet_guard.py', 'r"\\(y/n\\)|\\[y/n\\]|\\by/n\\b",', 'r"(?!)",'),
     ('sed r unreadable trusted', 'fleet_guard.py', '                    if not found:\n                        return ctx.deny(', '                    if False:\n                        return ctx.deny('),
-    ('sed skips the feed checks', 'fleet_guard.py', '                    return ctx.deny("needs-you", why)\n            # A draft the command copies in', '                    return ctx.deny("needs-you", why)\n                continue\n            # A draft the command copies in'),
+    ('sed skips the feed checks', 'fleet_guard.py', '                    return ctx.deny("needs-you", why, SETTLE, TELL_AJ)\n            # A draft the command copies in', '                    return ctx.deny("needs-you", why, SETTLE, TELL_AJ)\n                continue\n            # A draft the command copies in'),
     ('a function skips the named paths', 'fleet_guard.py', '            return deny_protected(ctx, own[0])\n        for x in [x for x in rest', '            pass\n        for x in [x for x in rest'),
     ('kills judged at the top only', 'fleet_guard.py', '    check_kills(cmd, ctx)  # at every level', '    check_kills(cmd, ctx) if depth == 0 else None  # at every level'),
     ('broad kills allowed', 'fleet_guard.py', '    if kills_broad(parts):', '    if False:'),
@@ -4024,8 +4140,20 @@ MUTANTS = [
     ('a redirect from a run-time folder allowed', 'fleet_guard.py', '        if ">" in op and real and UNKNOWN_DIR in (opened or bases) and relative_target(t, ctx, env):\n', '        if False:\n'),
     ("code's path from a run-time folder allowed", 'fleet_guard.py', '        if not outright and ("/" in lit or "." in lit.rsplit("/", 1)[-1]) and any(q.startswith(UNKNOWN_DIR + "/") for q in qs):\n', '        if False:\n'),
     ('an absolute redirect read as relative', 'fleet_guard.py', '    return bool(x) and not x.startswith(("/", "$", "~")) and SUBST not in x\n', '    return bool(x)\n'),
-    ('a refusal names no path', 'fleet_guard.py', '        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name})\n', '        self.details.append({"rule": kind, "cwd": at, "path": "", "check": f.f_code.co_name})\n'),
-    ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{reason} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
+    ('a refusal names no path', 'fleet_guard.py', '        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name, "ways": ways})\n', '        self.details.append({"rule": kind, "cwd": at, "path": "", "check": f.f_code.co_name, "ways": ways})\n'),
+    ("a refusal that keeps its ways to itself", 'fleet_guard.py', "[reason, *(w[1] for w in ways)]", "[reason]"),
+    ("an agent's way first for a session's own server", 'fleet_guard.py', "[*agent, own] if pane else [own, *agent]", "[*agent, own]"),
+    ("a pane left blank", 'fleet_guard.py', 'message(pane or "PANE")', "message()"),
+    ("a pull request left blank", 'fleet_guard.py', 'n[1] if n else "N"', '"N"'),
+    ("a way whose command does not exist", 'fleet_guard.py', '"fleet close NAME"', '"fleet end NAME"'),
+    ("a way the guard refuses", 'fleet_guard.py', '"git -C {MAIN} pull --ff-only origin main"', '"git -C {MAIN} pull"'),
+    ("a sed that reads told to edit", 'fleet_guard.py', "EDIT if r.inplace else READ_LINES", "EDIT"),
+    ("a sed that edits told to read", 'fleet_guard.py', "EDIT if r.inplace else READ_LINES", "READ_LINES"),
+    ("an installed copy with no way to install", 'fleet_guard.py', "[CHANGE, INSTALL, READ]", "[CHANGE, READ]"),
+    ("a pull of main told only to make a worktree", 'fleet_guard.py', '[UPDATE_MAIN] if sub == "pull" or', "[UPDATE_MAIN] if"),
+    ("checks waited on as an event first", 'fleet_guard.py', "return ways[::-1] if", "return ways if"),
+    ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
+    ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
     ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
     ("a refusal's line without its call's id", 'fleet_guard.py', '        "tool_use_id": field("tool_use_id"),\n', ''),
@@ -4087,7 +4215,7 @@ MUTANTS = [
     ('a .. climbs out of a run-time folder', 'fleet_guard.py', '                out.append(UNKNOWN_DIR + "/" + x)  # no .. climbs out of a folder the guard cannot know\n                continue\n', '                pass\n'),
     ('the fast path skips cd -L -', 'fleet-guard.sh', "(cd|pushd)([[:space:]]+-[A-Za-z@]+)*[[:space:]]+-([^A-Za-z0-9_]|$)'", "cd[[:space:]]+-([^A-Za-z0-9_]|$)'"),
     ('cd - before any cd trusted', 'shellpath.py', '            if back and sc.seen == list(start):\n', '            if False:\n'),
-    ("the walk's refusals dropped", 'fleet_guard.py', '    for rule, why in walked.notes:\n        ctx.deny(rule, why)\n', ''),
+    ("the walk's refusals dropped", 'fleet_guard.py', '    for rule, why in walked.notes:\n        ctx.deny(rule, why, NAME_FOLDER)\n', ''),
     ("a cd - in a sure cd's chain unknown", 'shellpath.py', '            known = sc.moved or (sc.moved_chain == sc.chain and sc.straight)\n', '            known = sc.moved\n'),
     ('an absolute cd after a run-time folder unknown', 'shellpath.py', '        return os.path.normpath(target)  # an absolute folder: the base does not matter\n', '        pass\n'),
     ('OLDPWD the command sets ignored', 'shellpath.py', '                if "OLDPWD" in sc.env:\n                    targets.append(literal_dir(sc.env["OLDPWD"]))\n', ''),
