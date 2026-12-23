@@ -128,12 +128,12 @@ export function createStage({ root, cast, loop = () => false }) {
 
   /** The meter's parts as the accounts are now: one switched off leaves, and the rest close up. */
   function paintMeter() {
-    const known = Object.entries(state.chips);
-    if (!known.length) return;
+    const known = Object.entries(state.chips).sort(([, a], [, b]) => a.at - b.at);
     const meter = $(".st-meter");
+    if (!known.length && !meter.querySelector("[data-account]")) return;
     if (!meter.querySelector("[data-account], .st-stub")) meter.replaceChildren(Object.assign(doc.createElement("span"), { className: "st-stub", textContent: "Accounts" }));
     const drawn = new Map([...meter.querySelectorAll("[data-account]")].map((el) => [el.dataset.account, el]));
-    for (const [id, chip] of known) {
+    known.forEach(([id, chip], i) => {
       const el = drawn.get(id) ?? doc.createElement("span");
       drawn.delete(id);
       if (!el.isConnected) {
@@ -142,8 +142,14 @@ export function createStage({ root, cast, loop = () => false }) {
         const bars = doc.createElement("span");
         bars.className = "st-bars";
         el.append(mark(chip), bars, Object.assign(doc.createElement("span"), { className: "st-pct" }));
-        meter.append(el);
       }
+      const look = JSON.stringify(chip.mark);
+      if (el.dataset.look !== look) {
+        el.dataset.look = look;
+        $(".mark", el).replaceWith(mark(chip));
+      }
+      // After the stub, in the meter's order; moved only when out of place, so nothing comes in twice.
+      if (meter.children[i + 1] !== el) meter.insertBefore(el, meter.children[i + 1] ?? null);
       $(".st-pct", el).textContent = chip.value;
       $(".st-bars", el).replaceChildren(...chip.bars.map((pct) => {
         const bar = doc.createElement("i");
@@ -152,9 +158,9 @@ export function createStage({ root, cast, loop = () => false }) {
         return bar;
       }));
       el.classList.toggle("off", !chip.shown);
-    }
+    });
     for (const gone of drawn.values()) gone.remove();
-    $(".st-stub", meter).classList.toggle("off", known.some(([, chip]) => chip.shown));
+    $(".st-stub", meter).classList.toggle("off", !known.length || known.some(([, chip]) => chip.shown));
   }
 
   /** Today's rivers run in again from the left, in the palette now worn. */

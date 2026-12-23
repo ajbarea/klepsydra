@@ -2523,8 +2523,8 @@ if (inTauri)
   }).catch((err) => log.warn("hidden_accounts_subscribe failed, so Settings may show an account's old switch", err));
 /** Every account the meter knows, shown or not, in its order: none before the first reading, as on the meter. */
 const accountList = () =>
-  (ns.rows.length ? toChips(ns.rows) : []).map((c) => ({
-    id: c.id, name: c.name, harness: c.harness, mark: c.mark, shown: !hiddenAccounts.includes(c.id), value: c.value, bars: c.pips.slice(0, 2).map((r) => r.pct ?? 0),
+  (ns.rows.length ? toChips(ns.rows) : []).map((c, at) => ({
+    id: c.id, at, name: c.name, harness: c.harness, mark: c.mark, shown: !hiddenAccounts.includes(c.id), value: c.value, bars: c.pips.slice(0, 2).map((r) => r.pct ?? 0),
   }));
 const showAccount = async (account, on) => {
   await tauri("set_account_shown", { account, on });

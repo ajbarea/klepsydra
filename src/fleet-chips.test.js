@@ -194,6 +194,29 @@ test("two Claude accounts side by side are both named; one alone needs no name (
   assert.deepEqual(two("", "Team"), ["Claude", "Team"]);
 });
 
+test("two accounts under one name are numbered by their ids, the same whichever is hidden or read last (#555)", () => {
+  const two = (late) => chips(["b", "a"].map((id) => reading(id, "Personal", { five_hour: win(5, 99) }, id === late ? { written_at: S - 1, observed_at: S - 1 } : {})));
+  for (const late of ["a", "b"]) {
+    const all = two(late).filter((c) => !c.placeholder);
+    assert.deepEqual(all.map((c) => [c.id, c.name]), [["a", "Claude · Personal 1"], ["b", "Claude · Personal 2"]]);
+    assert.deepEqual(shownChips(all).map((c) => c.who), ["Personal 1", "Personal 2"]);
+    assert.equal(shownChips(all, ["a"])[0].name, "Claude · Personal 2", "its number stays its own");
+    assert.deepEqual(all[0].mark, { icon: "claude" });
+  }
+  assert.deepEqual(chips(LIVE).map((c) => c.name).filter((n) => / \d$/.test(n)), [], "no number where names differ");
+  const none = chips(["a", "b"].map((id) => reading(id, "", { five_hour: win(5, 99) }))).filter((c) => !c.placeholder);
+  assert.deepEqual(none.map((c) => c.name), ["Claude 1", "Claude 2"]);
+});
+
+test("a long organisation's name is cut in the middle, and two that differ at the end still do (#555)", () => {
+  const who = (...labels) => shownChips(chips(labels.map((l, i) => reading(`id${i}`, l, { five_hour: win(5, 99) })))).filter((c) => c.who).map((c) => c.who).sort();
+  const long = "Acme Research Laboratory for Distributed Systems";
+  const [n, s] = who(`${long} North`, `${long} South`);
+  assert.ok([...n].length <= 18 && [...s].length <= 18 && n !== s, `${n} | ${s}`);
+  assert.ok([...who("x".repeat(150), "Personal").at(-1)].length <= 18);
+  assert.ok(chips([reading("a", long, { five_hour: win(5, 99) })]).some((c) => c.name.endsWith(long)), "its hover has it whole");
+});
+
 test("every chip carries a spoken line naming each shown window", () => {
   for (const c of chips(LIVE)) {
     assert.ok(c.spoken.startsWith(c.name));

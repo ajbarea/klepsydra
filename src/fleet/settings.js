@@ -225,6 +225,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   };
   window.addEventListener("scroll", onMove, { passive: true });
   window.addEventListener("resize", onMove);
+  // Someone who has moved on is not brought back by rows that come late.
+  const MOVED_ON = ["wheel", "touchmove", "pointerdown", "keydown"];
+  const onMovedOn = () => (awaited = null);
+  for (const type of MOVED_ON) window.addEventListener(type, onMovedOn, { passive: true });
 
   function addRow(row) {
     const el = make("div", { className: `settings-row type-${row.control.type}`, id: `row-${row.id}` });
@@ -253,42 +257,56 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   for (const row of ROWS) addRow(row);
 
   let listed = ""; // the accounts on the page, in order
+  /**
+   * What account `a`'s row reads and writes. An account that is gone keeps its
+   * row, not shown: a save or an Undo on its way to it still lands.
+   */
+  function accountBinding(a) {
+    let last = a.shown;
+    return {
+      view() {
+        const now = accounts.list().find((x) => x.id === a.id);
+        if (!now) return { value: last, available: false, chip: null };
+        last = now.shown;
+        return { value: now.shown, available: true, label: now.name, chip: now };
+      },
+      async write(on) {
+        await accounts.write(a.id, on);
+        last = on;
+      },
+    };
+  }
+
   /** Show each account as the wall now knows it: a row for a new one, none for one gone. */
   function syncAccounts() {
     const list = accounts?.list() ?? [];
     const ids = list.map((a) => `account-${a.id}`);
     if (ids.join() !== listed) {
       listed = ids.join();
-      for (const row of all.filter((r) => r.section === "accounts" && !ids.includes(r.id))) {
-        rows.get(row.id).el.remove();
-        rows.delete(row.id);
-        labels.delete(row.id);
-        delete bindings[row.id];
-        stage?.show(row.id, { chip: null });
-      }
-      const kept = new Map(list.map((a) => [`account-${a.id}`, a]));
-      const listedRows = ids.map((id) => rows.get(id)?.row ?? accountRow(kept.get(id)));
-      // Each section's rows in the page's order: a search ranks equals by it.
-      all.splice(0, all.length, ...SECTIONS.flatMap((s) => (s.id === "accounts" ? listedRows : ROWS.filter((r) => r.section === s.id))));
-      for (const row of listedRows) {
+      for (const a of list) {
+        const row = accountRow(a);
         if (rows.has(row.id)) continue;
-        const a = kept.get(row.id);
-        bindings[row.id] = {
-          view() {
-            const now = accounts.list().find((x) => x.id === a.id);
-            return now ? { value: now.shown, label: now.name, chip: now } : {};
-          },
-          write: (on) => accounts.write(a.id, on),
-        };
-        const icon = accountMark(a);
-        icon.classList.add("account-mark");
-        addRow(row).label.before(icon);
+        bindings[row.id] = accountBinding(a);
+        addRow(row);
       }
+      const gone = all.filter((r) => r.section === "accounts" && !ids.includes(r.id));
+      const here = [...ids.map((id) => rows.get(id).row), ...gone];
+      // Each section's rows in the page's order: a search ranks equals by it.
+      all.splice(0, all.length, ...SECTIONS.flatMap((s) => (s.id === "accounts" ? here : ROWS.filter((r) => r.section === s.id))));
       const box = $('.settings-rows[data-section="accounts"]');
       // Moved only when out of order: a row moved loses the focus inside it.
-      ids.forEach((id, i) => box.children[i] === rows.get(id).el || box.insertBefore(rows.get(id).el, box.children[i] ?? null));
+      here.forEach(({ id }, i) => box.children[i] === rows.get(id).el || box.insertBefore(rows.get(id).el, box.children[i] ?? null));
     }
-    for (const id of ids) sync(id);
+    for (const a of list) {
+      const e = rows.get(`account-${a.id}`);
+      const look = JSON.stringify(a.mark);
+      if (e.look === look) continue;
+      e.look = look; // new, or its organisation's name changed
+      e.icon?.remove();
+      e.icon = accountMark(a);
+      e.label.before(e.icon);
+    }
+    for (const r of all) if (r.section === "accounts") sync(r.id);
     applySearch(); // with no account, no section
   }
 
@@ -344,12 +362,15 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     applySearch();
   }
 
+  /** What row `e` is called away from its own line, where the words beside its switch are not seen. */
+  const titleOf = (e) => e.label.textContent + (e.row.control.says ? `, ${e.row.control.says.toLowerCase()}:` : "");
+
   /** Mark row `e` as changed or not from the value it shows, and let the preview answer. */
   function shown(e) {
     const off = resettable(e);
     e.mark.hidden = !off;
     e.reset.hidden = !off;
-    if (off) e.reset.setAttribute("aria-label", `Reset ${e.label.textContent} to ${wordsFor(e, e.row.fallback)}`);
+    if (off) e.reset.setAttribute("aria-label", `Reset ${titleOf(e).replace(/:$/, "")} to ${wordsFor(e, e.row.fallback)}`);
     stage?.show(e.row.id, e.shown);
     for (const b of bulk) b.paint();
   }
@@ -474,7 +495,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       const arrow = make("span", { textContent: " → " });
       arrow.setAttribute("aria-hidden", "true");
       const words = (v) => wordsFor(e, v);
-      return make("li", {}, make("b", { textContent: e.label.textContent }), " ", make("span", { className: "reset-from-to" }, words(e.picking?.() ?? e.shown.value), arrow, to, words(e.row.fallback)));
+      return make("li", {}, make("b", { textContent: titleOf(e) }), " ", make("span", { className: "reset-from-to" }, words(e.picking?.() ?? e.shown.value), arrow, to, words(e.row.fallback)));
     };
     const [looks, works] = dialog.querySelectorAll("ul");
     looks.replaceChildren(...asked.filter((e) => !e.row.works).map(item));
@@ -662,6 +683,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("scroll", onMove);
       window.removeEventListener("resize", onMove);
+      for (const type of MOVED_ON) window.removeEventListener(type, onMovedOn);
       cancelAnimationFrame(marking);
       container.replaceChildren();
     },

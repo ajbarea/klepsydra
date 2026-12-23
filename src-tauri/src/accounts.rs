@@ -17,12 +17,22 @@ use tauri::{AppHandle, Manager};
 #[derive(Default)]
 pub struct Hidden(Hub<crate::fleet::Webview>);
 
-/// The ids hidden now.
-pub fn saved(app: &AppHandle) -> Vec<String> {
+/// The ids prefs.json holds; none when it cannot be read.
+fn saved(app: &AppHandle) -> Vec<String> {
     hidden::of(crate::read_prefs(app).as_ref())
 }
 
-/// Send the list now saved to every window. Run at start and after each save.
+/// The ids hidden now: the list last sent to the windows, so the phone wall
+/// hides what the meter does while prefs.json cannot be read.
+pub fn now(app: &AppHandle) -> Vec<String> {
+    app.state::<Hidden>()
+        .0
+        .with_latest(|list| hidden::ids(Some(list)))
+        .unwrap_or_else(|| saved(app))
+}
+
+/// Send the list now saved to every window. Run at start and after a save that
+/// was kept: after one that was not, prefs.json may not be readable at all.
 pub fn publish(app: &AppHandle) {
     app.state::<Hidden>().0.publish(Value::from(saved(app)));
 }
@@ -39,20 +49,20 @@ pub fn hidden_accounts_subscribe(
         .subscribe(window.label(), crate::fleet::Webview(on_message));
 }
 
-/// Show `account` on the meter or hide it, and apply what prefs.json then
-/// holds everywhere; an error when it did not take the change.
+/// Show `account` on the meter or hide it, and apply that everywhere; an error,
+/// with nothing changed, when prefs.json did not take it.
 #[tauri::command]
 pub fn set_account_shown(app: AppHandle, account: String, on: bool) -> Result<(), String> {
     if !account_name(&account) {
         return Err("that is no account the meter knows.".into());
     }
-    let kept = crate::change_pref(&app, hidden::KEY, |now| hidden::with(now, &account, on));
-    publish(&app);
-    if kept {
-        Ok(())
-    } else {
-        Err("prefs.json could not be saved, so the meter shows the accounts it did.".into())
+    if !crate::change_pref(&app, hidden::KEY, |now| hidden::with(now, &account, on)) {
+        return Err(
+            "prefs.json could not be saved, so the meter shows the accounts it did.".into(),
+        );
     }
+    publish(&app);
+    Ok(())
 }
 
 /// The menu's ids. A hidden account's id follows the first.

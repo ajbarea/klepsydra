@@ -446,10 +446,19 @@ test("a reset clears every key the app saves, and only those", () => {
   // The two whose key is worked out from an argument.
   const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: ["ledger_width", "needs_width"] };
   const saved = files.flatMap((f) =>
-    [...code[f].matchAll(/(?<!fn )\bwrite_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
+    [...code[f].matchAll(/(?<!fn )\b(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
   );
-  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\bwrite_pref\(/g)].length + 2, "every write_pref call was read");
+  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(/g)].length + 2, "every write_pref and change_pref call was read");
   assert.deepEqual([...new Set(cleared)].sort(), [...new Set(saved)].sort());
+});
+
+test("a hidden account's save that was refused changes nothing anywhere (#555)", () => {
+  const rust = read("src-tauri/src/accounts.rs");
+  const body = rust.match(/pub fn set_account_shown\([\s\S]*?\n\}/)[0];
+  // An unreadable prefs.json reads as nobody hidden, so what it holds is sent only once it took the change.
+  assert.match(body, /if !crate::change_pref\([^{]*\{\s*return Err\([\s\S]*?\n {4}\}\s*publish\(&app\);\s*Ok\(\(\)\)/);
+  assert.equal(body.match(/publish\(/g).length, 1);
+  assert.match(read("src-tauri/src/phone.rs"), /hidden::mark\(&mut readings, &crate::accounts::now\(&of\)\)/, "the phone hides what the windows were last told");
 });
 
 test("a row's default marks it changed only while its value differs", () => {

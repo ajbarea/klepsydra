@@ -559,7 +559,8 @@ their own reduced motion setting. Kept in `prefs.json` (`"character_motion"`).
 the meter**. A hidden account's part and its portraits leave, the rest close up in the same
 order, and the window shrinks from its free end; a new account starts shown. Right-click a
 part of the meter for **Hide** and its name. With every account hidden the meter is one word,
-**Accounts**, which opens this section. When two Claude accounts show, each wears its name.
+**Accounts**, which opens this section. When two Claude accounts show, each wears its name; two
+under one name, as two personal ones are, are numbered.
 Hiding is for the eye only: the fleet's routing, its limit alerts and the launcher still read
 a hidden account, so when the route's next pick is hidden, no other part takes its mark. The phone wall leaves
 the same accounts out. Kept in `prefs.json` (`"meter_hidden"`, a list of account ids).
@@ -1623,7 +1624,8 @@ reset. An account's rows go only after 30 days without a reading.
 
 Rows are ordered by when each account last published, so the account you are
 signed into now leads and the one you switched away from sits under it. The
-tray icon follows the same order, and so tracks the account you are on.
+tray icon follows the same order, and so tracks the account you are on, among those the meter shows; with all of
+them hidden it is the plain grey bar.
 
 ## Restyling
 

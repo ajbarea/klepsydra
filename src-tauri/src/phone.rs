@@ -121,7 +121,7 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
     let of = app.clone();
     let usage: Usage = Arc::new(move || {
         let mut readings = klepsydra_fleet::usage::read(&dirs);
-        klepsydra_fleet::hidden::mark(&mut readings, &crate::accounts::saved(&of));
+        klepsydra_fleet::hidden::mark(&mut readings, &crate::accounts::now(&of));
         readings
     });
     match Server::spawn(ADDR, assets, clips, Some(usage)) {

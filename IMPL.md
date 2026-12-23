@@ -10,6 +10,10 @@
 - Shown only in a browser with made-up accounts. **Not seen in the Windows app**: the right-click menu over the unfocused,
   always-on-top gauge (it stops raising itself while the menu is open) needs a real build, which goes through the orchestrator.
 - `new_session_menu` fails two checks on main too, beside the cases #935 lists.
+- Review r1 (fresh Opus, on d3ec617f): 1 Blocking (the tray's reset kept the hidden list, and its test could not see it), 5 Should-fix, 6 nits.
+  All fixed but two nits, left as they are: focus after the native menu, and the switch that races a right-click on the same account.
+- Fixing the preview showed two more faults: marks on top of their bars, and the little wall painted over the meter at 390 px though every
+  box was right. `preview_painted_over` compares pixels for the second. Waits in the tests follow the end of the motion, not a time.
 **Next**: independent review until clean, then the merge; then #972 (sign-in and status on the same rows) on its own branch.
 **Verify**: `node --test src/*.test.js`; `cargo test --workspace` in src-tauri (it builds in WSL now that webkit2gtk-4.1 is installed);
 `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py`.

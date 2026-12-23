@@ -335,6 +335,131 @@ def settings_reset_undo_and_live(wall):
     page.close()
 
 
+def an_account_leaves_while_in_use(wall):
+    """Its reading goes while its switch is saving, or between a Reset and its
+    Undo: nothing breaks, the save lands, and it is as it was left once it is back."""
+    page = accounts_open(wall)
+    page.evaluate("""() => { const save = window.__answers.set_account_shown;
+      window.__answers.set_account_shown = (a) => new Promise((r) => setTimeout(() => r(save(a)), 400)); }""")
+    gone = "(a) => { window.__all ??= window.__usage; window.__usage = window.__all.filter((r) => r.account !== a); }"
+    reread = "() => document.getElementById('new-kind').click()"  # the menu reads the usage again as it opens
+    page.click(tog(TEAM))
+    page.evaluate(gone, TEAM)
+    page.evaluate(reread)
+    page.wait_for_function("window.__off.length === 1")
+    page.wait_for_timeout(300)
+    m = page.evaluate(ROWS)
+    wall.check([r["id"] for r in m["rows"]] == [f"account-{a}" for a in ORDER[:3]] and m["stage"] == ORDER[:3], "an account gone while it saves leaves the page and the preview", m)
+    page.evaluate("window.__usage = window.__all")
+    page.evaluate(reread)
+    page.wait_for_selector(f"#row-account-{TEAM}:not([hidden])")
+    page.wait_for_timeout(300)
+    m = page.evaluate(ROWS)
+    wall.check([r["on"] for r in m["rows"]] == ["true", "true", "true", "false"] and m["stage"] == ORDER[:3], "back again, it is hidden as it was saved", m)
+    page.click(tog(AGY))
+    page.wait_for_function("window.__off.length === 2")
+    page.wait_for_timeout(300)
+    page.click("#sec-accounts .bulk-reset")
+    page.wait_for_function("window.__off.length === 0")
+    page.wait_for_timeout(500)
+    page.evaluate(gone, AGY)
+    page.evaluate(reread)
+    page.wait_for_timeout(300)
+    page.click("#sec-accounts .bulk-undo")
+    page.wait_for_function("window.__off.length === 2", timeout=5000)
+    page.wait_for_timeout(500)
+    said = page.locator("#sec-accounts .settings-head").inner_text()
+    wall.check(sorted(page.evaluate("window.__off")) == sorted([AGY, TEAM]) and "not brought back" not in said, "Undo hides again an account whose row has gone, and says no more", said)
+    page.close()
+
+
+def names_that_match_or_run_long(wall):
+    """Two personal accounts are numbered on the meter and in Settings alike; long names keep the window small."""
+    twins = [{**r, "label": "Personal"} if r["account"] == TEAM else r for r in usage()]
+    page = open_settings(wall, 1920, 1000, init=settings_init() + f"window.__usage = {json.dumps(twins)};")
+    page.wait_for_selector(f"#row-account-{AGY}")
+    labels = [r["label"] for r in page.evaluate(ROWS)["rows"]][2:]
+    wall.check(sorted(labels) == ["Claude · Personal 1", "Claude · Personal 2"], "two personal accounts have two names in Settings", labels)
+    page.evaluate("window.__usage = window.__usage.map((r) => (r.label === 'Personal' ? { ...r, label: 'Quarry Works ' + r.account.slice(-2) } : r))")
+    page.evaluate("() => document.getElementById('new-kind').click()")
+    page.wait_for_timeout(400)
+    marks = page.evaluate("[...document.querySelectorAll('#settings .settings-rows[data-section=accounts] .mono, .st-meter .mono')].map((m) => m.textContent)")
+    wall.check(len(marks) == 4, "an account whose organisation is renamed wears its new letters, in its row and the preview", marks)
+    page.close()
+
+    page = gauge(wall)
+    long = [{**r, "label": f"Acme {'Research Laboratory ' * 6}{r['account'][-2:]}"} if r["account"] in (HOME, TEAM) else r for r in usage()]
+    before = hide(page, [])["size"]["width"]
+    page.close()
+    keep = usage
+    globals()["usage"] = lambda: long
+    try:
+        page = gauge(wall)
+    finally:
+        globals()["usage"] = keep
+    m = hide(page, [])
+    names = [w for w in m["who"] if w]
+    wall.check(len(set(names)) == 2 and m["size"]["width"] < before + 260, "two long names stay apart in a window little wider", [names, before, m["size"]["width"]])
+    page.close()
+
+
+PREVIEW = """() => {
+  const r = (s) => document.querySelector(s).getBoundingClientRect();
+  const meter = r('.st-meter'), cast = r('.st-wall'), desk = r('.set-stage');
+  const box = (e) => e.getBoundingClientRect();
+  const chips = [...document.querySelectorAll('.st-meter [data-account]')].filter((e) => e.checkVisibility());
+  const apart = chips.every((c) => { const k = [...c.children].map(box); return k[0].left >= meter.left && k.at(-1).right <= meter.right && k.every((b, i) => !i || b.left >= k[i - 1].right); });
+  const text = [...document.querySelectorAll('.st-meter *, .settings-rows[data-section=accounts] *')].filter((e) => e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+  return { drawn: chips.length, apart, clear: meter.left >= cast.right || meter.top >= cast.bottom, inside: meter.left >= desk.left && meter.right <= desk.right && meter.bottom <= desk.bottom,
+    small: Math.min(...text.map((e) => parseFloat(getComputedStyle(e).fontSize))), box: [meter.left, meter.right, cast.right, desk.right].map(Math.round) };
+}"""
+
+
+def preview_still(page, drawn):
+    """Once `drawn` accounts are switched on in the preview and it has stopped moving, however slowly the PC draws."""
+    page.wait_for_function(
+        """(n) => { const m = document.querySelector('.st-meter');
+          return m.querySelectorAll('[data-account]:not(.off)').length === n && !m.getAnimations({ subtree: true }).length; }""",
+        arg=drawn,
+    )
+    page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+
+
+def preview_painted_over(page):
+    """Whether the little wall is painted over the meter: the meter's pixels change once the wall is not drawn.
+    Boxes cannot tell: Chromium can go on painting the wall's sliding panel with the clip of a wider wall."""
+    meter = page.locator(".st-meter").bounding_box()
+    page.evaluate("document.querySelector('.st-wall').style.boxShadow = 'none'")  # it falls under the see-through meter
+    with_wall = page.screenshot(clip=meter)
+    page.evaluate("document.querySelector('.st-wall').style.visibility = 'hidden'")
+    without = page.screenshot(clip=meter)
+    page.evaluate("document.querySelector('.st-wall').style.cssText = ''")
+    return with_wall != without
+
+
+def preview_fits(wall):
+    """The preview's meter of four accounts beside the cast, in both layouts and three widths, in text of 12px or more."""
+    for width, height in ((1920, 1000), (700, 900), (390, 844)):
+        for compact in (False, True):
+            page = accounts_open(wall, width, height)
+            if compact:
+                page.click("#row-compact .tog")
+                page.wait_for_function("document.querySelector('.set-stage').dataset.compact === 'on'")
+            preview_still(page, 4)
+            m = page.evaluate(PREVIEW)
+            wall.check(m["drawn"] == 4 and m["apart"] and m["clear"] and m["inside"] and m["small"] >= 12, f"{width}{' compact' if compact else ''}: the preview's meter covers nothing and can be read", m)
+            page.click(tog(AGY))
+            preview_still(page, 3)
+            m = page.evaluate(PREVIEW)
+            wall.check(m["drawn"] == 3 and m["apart"] and m["clear"], f"{width}{' compact' if compact else ''}: an account switched off is not drawn there", m)
+            page.click(tog(AGY))
+            preview_still(page, 4)
+            wall.check(not preview_painted_over(page), f"{width}{' compact' if compact else ''}: the cast is not painted over the meter", m)
+            if width == 390:
+                shot(page, f"preview-390{'-compact' if compact else ''}")
+            page.close()
+
+
 def settings_found_and_linked(wall):
     page = accounts_open(wall)
     for word in ("account", "google", "show on"):
@@ -359,6 +484,19 @@ def settings_found_and_linked(wall):
     at = slow.locator(f"#row-account-{AGY}").bounding_box()["y"]
     wall.check(none_yet == [] and 0 <= at < 500, "and once they come, when they come late", [none_yet, at])
     slow.close()
+    held = "window.__answers.read_usage = () => new Promise((r) => { const t = setInterval(() => window.__go && (clearInterval(t), r(window.__usage)), 20); });"
+    moved = wall_suite.open_app(wall, 1920, 700, init=wall_suite.SETTINGS_ANSWERS + settings_init() + held, path="src/wall.html#settings/accounts")
+    moved.mouse.move(700, 400)
+    moved.mouse.wheel(0, 2600)
+    moved.wait_for_function("() => { const was = window.__y; window.__y = scrollY; return scrollY > 500 && was === scrollY; }", polling=300)
+    went = moved.evaluate("scrollY")
+    none_yet = moved.evaluate(ROWS)["rows"]
+    moved.evaluate("window.__go = true")
+    moved.wait_for_selector(f"#row-account-{AGY}")
+    moved.wait_for_timeout(400)
+    y = moved.locator(f"#row-account-{AGY}").bounding_box()["y"]
+    wall.check(none_yet == [] and went > 0 and not 0 <= y < 500, "someone who scrolled on is not brought back", [none_yet, went, y])
+    moved.close()
     page.evaluate("scrollTo(0, 0)")
     page.wait_for_timeout(200)
     page.evaluate("location.hash = '#settings/accounts'")
@@ -414,6 +552,9 @@ CASES = (
     right_click_offers_to_hide,
     settings_lists_each_account,
     settings_reset_undo_and_live,
+    an_account_leaves_while_in_use,
+    names_that_match_or_run_long,
+    preview_fits,
     settings_found_and_linked,
     phone_leaves_them_out,
 )

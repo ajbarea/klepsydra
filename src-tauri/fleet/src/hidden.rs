@@ -16,7 +16,8 @@ pub fn of(prefs: Option<&Map<String, Value>>) -> Vec<String> {
     ids(prefs.and_then(|p| p.get(KEY)))
 }
 
-fn ids(list: Option<&Value>) -> Vec<String> {
+/// The ids in `list`, as [`with`] saves it.
+pub fn ids(list: Option<&Value>) -> Vec<String> {
     let mut out: Vec<String> = list
         .and_then(Value::as_array)
         .into_iter()
