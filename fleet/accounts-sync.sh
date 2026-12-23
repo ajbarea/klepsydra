@@ -6,7 +6,9 @@
 # folders stay logged in at once; this script never reads or writes a login.
 #   settings.json      ~/.claude's: hooks, statusLine, env and OTel, plugins and
 #                      their config, autoMemoryDirectory; only its model is
-#                      the second folder's own. A link would be read as
+#                      the second folder's own, and the fleet guard's hook is
+#                      added where its login's organization sends settings that
+#                      replace the managed entry (#988). A link would be read as
 #                      project settings when run from $HOME.
 #   plugins/*.json     copies of the installed and known lists, which point at
 #                      ~/.claude's plugin cache, so both run the same plugins;
@@ -98,12 +100,19 @@ copy() { # SRC-FILE NAME
 }
 
 # settings.json: ~/.claude's, except the second folder's own model, which
-# Claude Code rewrites per account when it starts (opus to opus[1m]).
+# Claude Code rewrites per account when it starts (opus to opus[1m]), and the
+# fleet guard's hook, held only while the managed entry is skipped there and the
+# guard is installed (a hook whose script is missing refuses every call).
 settings() {
-  local src=$SRC/settings.json dst=$DST/settings.json own want tmp
+  local src=$SRC/settings.json dst=$DST/settings.json own want tmp guard=null
   [[ -r $src ]] || return 0
   own=$(jq -c '{model} | with_entries(select(.value != null))' "$dst" 2>/dev/null) || own='{}'
-  want=$(jq -S --argjson own "${own:-{\}}" '. + $own' "$src") || return 0
+  if [[ -f ${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}/fleet-guard.sh ]] && managed_file_skipped "$DST"; then
+    guard=$(guard_hook_entry) || { err "no guard entry in $here/guard/50-fleet-guard.json; $dst is not written"; drift=1; return 0; }
+  fi
+  want=$(jq -S --argjson own "${own:-{\}}" --argjson guard "$guard" '. + $own
+    | if .hooks.PreToolUse? then .hooks.PreToolUse |= map(select([.hooks[]?.args[]?] | index("/usr/local/lib/fleet-guard/fleet-guard.sh") | not)) else . end
+    | if $guard then .hooks.PreToolUse += [$guard] else . end' "$src") || return 0
   [[ $want == "$(jq -S . "$dst" 2>/dev/null)" ]] && return 0
   if (( check )); then differs "$dst is not ~/.claude's settings"; return 0; fi
   inside_src settings.json && return 0

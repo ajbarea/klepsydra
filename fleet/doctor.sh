@@ -489,6 +489,16 @@ for dir in $FLEET_ACCOUNTS; do
       report FAIL "settings $dir" "$(grep -c . <<<"$drift") differences: fleet accounts sync"
     fi
   fi
+  # Where the login's organization sends settings, the guard runs only from the folder's own (#988).
+  if managed_file_skipped "$dir"; then
+    if ! jq -ne --slurpfile r "$dir/remote-settings.json" '$r[0] | type == "object" and .allowManagedHooksOnly != true and .disableAllHooks != true' >/dev/null 2>&1; then
+      report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and stop the folder's own hooks (or cannot be read), so no session there is guarded: only the organization's admin can merge the two (managedSourcesBehavior, docs/fleet-guard.md)"
+    elif jq -e --argjson e "$(guard_hook_entry || echo null)" '$e != null and .disableAllHooks != true and any(.hooks.PreToolUse[]?; . == $e)' "$dir/settings.json" >/dev/null 2>&1; then
+      report ok "fleet guard $dir" "its organization's settings replace the managed entry; the folder's own settings run the guard"
+    else
+      report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and the folder's own settings do not run the guard, so no session there is guarded: fleet accounts sync"
+    fi
+  fi
 done
 
 # Each role's preferred account: a live pane left on another while its own has room.

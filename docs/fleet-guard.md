@@ -136,7 +136,18 @@ The managed entry runs the guard as `env -i PATH=/usr/bin:/bin /bin/bash
 session sets (`BASH_ENV`, `PATH`) reaches it, with `onFailure: "block"`: a
 guard that crashes or times out refuses the call.
 
-To remove it: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/rm -r /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json`.
+### A login whose organization sends settings (#988)
+
+Claude Code uses the first managed source that sets a policy key, and settings an
+organization sends come before the local file
+([precedence](https://code.claude.com/docs/en/managed-settings.md#precedence-within-the-managed-tier)).
+One key from the server is enough to skip this entry. `fleet accounts sync` (hourly, and on a
+settings change) then puts the same hook in that folder's own `settings.json`, and takes it out when the key
+goes. `fleet doctor` fails while such a folder does not run it. This is weaker: a session can
+edit its own settings. Only the organization's admin can close that, with
+`managedSourcesBehavior: "merge"` in the settings it sends; in the local file that key is not read.
+
+To remove it: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/rm -r /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json`, then `fleet accounts sync`.
 
 ## Why allowManagedHooksOnly stays off
 

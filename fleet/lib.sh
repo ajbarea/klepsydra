@@ -1783,6 +1783,25 @@ fleet_slice_unit() { # DESCRIPTION MAX
   printf '[Unit]\nDescription=%s\n\n[Slice]\nMemoryAccounting=yes\nMemoryMax=%sM\n' "$1" "$2"
 }
 
+# Whether a session of config folder DIR skips the local managed settings, the fleet guard's
+# entry with them (#988). Claude Code uses only the first managed source that sets a policy
+# key (any key but the two that say how sources combine, set to null or not at all counting
+# as unset), and the settings the login's organization sends, cached in remote-settings.json,
+# come before the local file, unless they say to merge
+# (code.claude.com/docs/en/managed-settings.md#precedence-within-the-managed-tier).
+# A cache that cannot be read counts as skipping it: the guard run twice beats no guard.
+managed_file_skipped() { # DIR
+  local f=$1/remote-settings.json rc
+  [[ -e $f || -L $f ]] || return 1
+  jq -e 'if type == "object" then .managedSourcesBehavior != "merge"
+      and (to_entries | any(.value != null and (.key | IN("managedSourcesBehavior", "wslInheritsWindowsSettings") | not)))
+    else true end' -- "$f" >/dev/null 2>&1
+  rc=$?
+  (( rc != 1 )) # 1 is jq's false; any other failure is a file it could not read
+}
+# The guard's hook as fleet/guard/50-fleet-guard.json registers it: the root-owned script.
+guard_hook_entry() { jq -ce '.hooks.PreToolUse[0] // empty' -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/guard/50-fleet-guard.json" 2>/dev/null; }
+
 # The global config file of config folder DIR.
 config_json() { # DIR
   if [[ $1 == "$FLEET_DEFAULT_CONFIG" ]]; then printf '%s' "${FLEET_DEFAULT_JSON:-$HOME/.claude.json}"; else printf '%s' "$1/.claude.json"; fi

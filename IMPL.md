@@ -1,5 +1,16 @@
 # IMPL: klepsydra main
 
+## Branch fix/guard-remote-settings-988 (#988): the guard runs where an organization's settings replace the managed entry
+- Cause: Claude Code uses the first managed source with a policy key; settings the login's organization sends come before
+  `/etc/claude-code/managed-settings.d`, so one server key switches the guard off in every session of that login.
+- `managed_file_skipped DIR` (lib.sh) reads the folder's `remote-settings.json`; an unreadable one counts as skipping.
+- `fleet accounts sync` takes any guard hook out of the copied settings, then adds the managed entry's own when the folder needs it
+  and the guard is installed. `fleet doctor` has a "fleet guard DIR" line per such folder.
+- Checks: test_fleet.sh's sync group (accounts shard) and the doctor's #988 rows; 10 of 10 hand mutants killed.
+**Next**: Opus review until clean, `make pre-push`, PR, merge; then `fleet accounts sync` and the live proof on the lab login
+(one harmless refused command in a running and in a new session). Then back to feat/guard-misfire-941.
+**Verify**: `make test-fleet FLEET_SHARD=accounts` and `FLEET_SHARD=doctor`.
+
 ## Branch fix/menu-focus-983 (#983): keys and clicks in a card's menu do what the menu shows
 - Cause 1: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu
   button, though the menu had been opened again by then; Down landed on Interrupt, one short of End session, and Enter sent it.
