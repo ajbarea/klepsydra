@@ -15,7 +15,7 @@ export const PINS = { "@dicebear/core": "9.4.3", "@dicebear/lorelei": "9.4.3", "
 export const GLYPHS = {
   counsellor: "heart", foreman: "hammer", engineer: "wrench", reviewer: "eye", archivist: "archive",
   guide: "compass", inspector: "clipboard-check", editor: "pen-line", architect: "drafting-compass",
-  researcher: "search", timekeeper: "clock", guard: "shield", messenger: "send", mentor: "sprout",
+  researcher: "search", timekeeper: "clock", guard: "shield", messenger: "send", gardener: "sprout",
   librarian: "book-open", strategist: "map",
 };
 

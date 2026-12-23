@@ -683,6 +683,18 @@
     "source": "Lucide (https://lucide.dev) \"hammer\" from lucide-static@1.55.0, on a #FF8D70 disc, 512 px",
     "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
   },
+  "professions/gardener-192.webp": {
+    "source": "Lucide (https://lucide.dev) \"sprout\" from lucide-static@1.55.0, on a #E692F4 disc, 192 px",
+    "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
+  },
+  "professions/gardener-96.webp": {
+    "source": "Lucide (https://lucide.dev) \"sprout\" from lucide-static@1.55.0, on a #E692F4 disc, 96 px",
+    "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
+  },
+  "professions/gardener-full.webp": {
+    "source": "Lucide (https://lucide.dev) \"sprout\" from lucide-static@1.55.0, on a #E692F4 disc, 512 px",
+    "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
+  },
   "professions/guard-192.webp": {
     "source": "Lucide (https://lucide.dev) \"shield\" from lucide-static@1.55.0, on a #BDD5FF disc, 192 px",
     "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
@@ -729,18 +741,6 @@
   },
   "professions/librarian-full.webp": {
     "source": "Lucide (https://lucide.dev) \"book-open\" from lucide-static@1.55.0, on a #FFB1F4 disc, 512 px",
-    "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
-  },
-  "professions/mentor-192.webp": {
-    "source": "Lucide (https://lucide.dev) \"sprout\" from lucide-static@1.55.0, on a #E692F4 disc, 192 px",
-    "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
-  },
-  "professions/mentor-96.webp": {
-    "source": "Lucide (https://lucide.dev) \"sprout\" from lucide-static@1.55.0, on a #E692F4 disc, 96 px",
-    "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
-  },
-  "professions/mentor-full.webp": {
-    "source": "Lucide (https://lucide.dev) \"sprout\" from lucide-static@1.55.0, on a #E692F4 disc, 512 px",
     "license": "ISC (Lucide LICENSE, Copyright (c) Lucide Icons and Contributors)"
   },
   "professions/messenger-192.webp": {
