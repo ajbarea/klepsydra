@@ -2413,6 +2413,14 @@ WAY_JOBS = [
     # t is read as fleet/lib.sh's tmux: an agent's own t wants another name.
     ("t kill-server", "", ("test-run", "end-agent")),
     ("t first", "", ("rename", "test-run")),
+    ("X=1 t first", "", ("rename", "test-run")),
+    # A pane id is an agent's only on the fleet's own server.
+    ("tmux -S /tmp/x/sock send-keys -t %0 hi Enter", "ajsoftworks", ("test-run", "message")),
+    ("tmux -L $S send-keys -t %0 q Enter", "ajsoftworks", ("test-run", "message")),
+    ("TMUX_TMPDIR=/tmp/x tmux send-keys -t %0 hi", "ajsoftworks", ("test-run", "message")),
+    ("export TMUX_TMPDIR=/tmp/x; tmux kill-pane -t %0", "ajsoftworks", ("test-run", "end-agent")),
+    ("tmux -L klepsydra send-keys -t %3 hi", "ajsoftworks", ("message", "test-run")),
+    ("git fetch -q origin pull/934/head:refs/remotes/origin/pr-934", "ajsoftworks/klepsydra", ("check-out", "change")),
     ("grep -rn claude src; pkill node", "", ("end-own", "end-agent")),
     ("tmux select-pane -t %3 \\; kill-pane", "", ("end-agent", "test-run")),
     ("tmux select-layout tiled \\; kill-pane -t %4", "", ("test-run", "end-agent")),
@@ -2534,6 +2542,11 @@ WAY_JOBS = [
 # (command, the commands its refusal names): a blank filled wrongly is worse than one left
 # open, as it sends the agent to another pull request or another agent.
 WAY_FILLS = [
+    ("tmux -S /tmp/x/sock send-keys -t %0 hi Enter", ["fleet send PANE "]),
+    ("tmux -L klepsydra send-keys -t %3 hi", ["fleet send %3 "]),
+    ("cd ~/ajsoftworks/other && until gh pr checks 213 | grep -q pass; do sleep 60; done", ["gh pr checks 213 -R OWNER/REPO --watch"]),
+    ("GH_REPO=o/talks; export GH_REPO; until gh pr checks 213 | grep -q pass; do sleep 60; done", ["gh pr checks 213 -R OWNER/REPO --watch"]),
+    ("git -C ~/ajsoftworks/klepsydra worktree remove --force guard-dx", ["`git -C ~/ajsoftworks/klepsydra worktree remove guard-dx`", "`git -C DIR status --short`"]),
     # The repository the refused command named, wherever it was typed: another may have a worktree of that name.
     ("git -C ~/ajsoftworks/klepsydra worktree remove --force .claude/worktrees/w", ["`git -C ~/ajsoftworks/klepsydra worktree remove ~/ajsoftworks/klepsydra/.claude/worktrees/w`",
                                                                                     "`git -C ~/ajsoftworks/klepsydra/.claude/worktrees/w status --short`", "lose: `"]),
@@ -2604,7 +2617,8 @@ def ways_out(g, home):
             if blanks - set(BLANKS):
                 fails.append(f"a blank nobody can fill: {way!r}")
                 continue
-            if "PANE" in blanks and re.search(r"-t ?%\d+", cmd) or "N" in blanks and re.search(r"gh pr (view|checks) \d+(\s|$)", cmd):
+            other = re.search(r"-S |-L (?!klepsydra)|TMUX_TMPDIR=", cmd)  # (%3 on another server is no agent's pane)
+            if "PANE" in blanks and re.search(r"-t ?%\d+", cmd) and not other or "N" in blanks and re.search(r"gh pr (view|checks) \d+(\s|$)", cmd):
                 fails.append(f"a blank the command fills: {what!r} -> {way!r}")
             typed = BLANK.sub(lambda m: BLANKS[m[0]], way)
             for at in (cwd, "ajsoftworks/klepsydra"):  # the main checkout refuses most, and any call may stand there
@@ -3975,8 +3989,8 @@ MUTANTS = [
     ('tmux fleet allow-list off', 'fleet_guard.py', '            if own_fleet and piece in seq and name not in TMUX_READ', '            if False and piece in seq and name not in TMUX_READ'),
     ('tmux -L not the fleet', 'fleet_guard.py', '                            fleet_server = own_fleet = True', '                            fleet_server = True'),
     ('tmux -S not the fleet', 'fleet_guard.py', '                        own_fleet = own_fleet or c == "S"', '                        own_fleet = own_fleet'),
-    ('tmux t not the fleet', 'fleet_guard.py', '        own_fleet = words[j] == "t"', '        own_fleet = False'),
-    ('tmux every server the fleet', 'fleet_guard.py', '        own_fleet = words[j] == "t"', '        own_fleet = True'),
+    ('tmux t not the fleet', 'fleet_guard.py', '        lib_t = own_fleet = words[j] == "t"', '        lib_t = own_fleet = False'),
+    ('tmux every server the fleet', 'fleet_guard.py', '        lib_t = own_fleet = words[j] == "t"', '        lib_t = own_fleet = True'),
     ('tmux reads refused', 'fleet_guard.py', '"display-message", "capture-pane", "has-session",', '"display-message", "has-session",'),
     ('tmux code allow-list off', 'fleet_guard.py', '            (fleet_own and named - TMUX_READ)', '            (False)'),
     ('fast link walk off', 'fleet-guard.sh', '        [[ -L $p ]] && { link=1; break; }', '        [[ -L $p && -z $p ]] && { link=1; break; }'),
@@ -4321,11 +4335,19 @@ MUTANTS = [
     ("a kill read by what a search beside it names", 'fleet_guard.py', "    return own or fed", "    return own + fed"),
     ("a pattern for the fleet's files alone told to name others", 'fleet_guard.py', "and not all(protected_path(p, ctx) for p in wide)", "and wide"),
     ("a copy of the fleet's scripts told to name others", 'fleet_guard.py', "[CHANGE, INSTALL, READ] if from_fleet(", "None if from_fleet("),
-    ("a worktree's removal told to make one", 'fleet_guard.py', 'if sub == "worktree" else [UPDATE_MAIN', 'if sub == "x" else [UPDATE_MAIN'),
-    ("a worktree's removal in whichever repository", 'fleet_guard.py', 'f"git -C {MAIN} worktree remove {d}"', 'f"git worktree remove {d}"'),
+    ("a worktree's removal told to make one", 'fleet_guard.py', 'if sub == "worktree" else', 'if sub == "x" else'),
+    ("a pane of another tmux server read as an agent's", 'fleet_guard.py', 'pane = "" if other else pane', 'pane = pane'),
+    ("TMUX_TMPDIR names no other server", 'fleet_guard.py', 'other = any(w.startswith("TMUX_TMPDIR=") for w in ctx.all_words)', 'other = False'),
+    ("tmux -S names no other server", 'fleet_guard.py', 'other = other or c == "S"', 'pass'),
+    ("tmux -L names no other server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'pass'),
+    ("the fleet's own -L read as another server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'other = True'),
+    ("a pull request's repo lost after a cd", 'fleet_guard.py', 'named, repo = bool(repo) or moved,', 'named, repo = bool(repo),'),
+    ("a worktree's bare name read as a path", 'fleet_guard.py', 'name = d if re.fullmatch(r"\\w[\\w.-]*", d) else ""', 'name = ""'),
+    ("a fetched pull request told only to start a branch", 'fleet_guard.py', '[CHECK_OUT, CHANGE] if sub == "fetch"', '[CHECK_OUT, CHANGE] if sub == "x"'),
+    ("a worktree's removal in whichever repository", 'fleet_guard.py', 'f"git -C {MAIN} worktree remove {name or d}"', 'f"git worktree remove {name or d}"'),
     ("a worktree's removal with its name alone", 'fleet_guard.py', 'at = [tilde(x, ctx) for x in candidates(d, ctx, bases, env, False)] if d else []', 'at = ["~/" + d]'),
     ("the whole fleet folder copied, told to name others", 'fleet_guard.py', '& {os.path.basename(p), os.path.basename(os.path.dirname(p))}', '& {os.path.basename(os.path.dirname(p))}'),
-    ("a function named t told only to use a tmux server", 'fleet_guard.py', '*([RENAME_T] if words[j] == "t" and name is None else []),', ""),
+    ("a function named t told only to use a tmux server", 'fleet_guard.py', '*([RENAME_T] if lib_t and name is None else []),', ""),
     ("a session killed in code told first to close an agent", 'fleet_guard.py', "[CLOSE, own_tmux()] if any(re.match(", "[CLOSE, own_tmux()] if True or any(re.match("),
     ("a fleet file beside a copy read as its source", 'fleet_guard.py', "for w in srcs for p in candidates(w, ctx, bases, env)", "for w in ctx.all_words for p in candidates(w, ctx, bases, env)"),
     ("a pane's pid read as a test run's", 'fleet_guard.py', 'if "#{pane_pid}" in cmd and', "if False and"),
