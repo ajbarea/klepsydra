@@ -164,7 +164,9 @@ EXEC_OPTS = {
 }
 # Builtins that evaluate an array subscript in a word (and run a $(...) there).
 SUBSCRIPT_EVAL = {"test", "[", "[[", "printf", "read", "declare", "local", "export", "readonly", "unset", "let", "typeset", "wait", "shift", "return", "exit"}
-# Of those, the ones that write no file either.
+# Builtins whose NAME=VALUE words are assignments.
+SETTERS = {"declare", "local", "export", "readonly", "typeset"}
+# Of NO_EXEC, the ones that write no file either.
 NO_WRITE = {
     "grep", "egrep", "fgrep", "rg", "ag", "pgrep", "ps", "pidof", "cat", "tac", "head", "tail",
     "wc", "jq", "ls", "stat", "file", "du", "df", "echo", "printf",
@@ -1047,7 +1049,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         posix, ctx.posix = ctx.posix, True  # (git, a pager and an editor's variable run sh)
         away = pi < len(words) and base(words[ei]) == "ssh" and ssh_remote(words, pi, ctx)
         for k, w in enumerate(words):
-            if ASSIGN.match(w) or (not free and "=" in w and not quiet_code(words, k) and not (away and k > pi)):
+            if (ASSIGN.match(w) and (k < pi or not free or base(words[pi]) in SETTERS)) or (not free and "=" in w and not quiet_code(words, k) and not (away and k > pi)):
                 val = w.split("=", 1)[1]
                 val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
                 if val.strip() and not is_data(val, ctx.home):

@@ -2497,7 +2497,7 @@ REFUSED += [(c, "", "send") for c in [
     f"ssh ip6-loopback '{KS}'", f"ssh() {{ bash -c \"$2\"; }}; ssh tigris '{KS}'", f"git -c 'credential.https://github.com.helper=!{KS}' fetch", f"git -c 'diff.a b.textconv={KS}' diff",
 ]]  # fmt: skip
 REFUSED += [(c, "", "launch") for c in [
-    "git -c alias.x='!((claude))' x", "PAGER='((claude))' git log", "GIT_EDITOR='((claude)); :' git commit", "X='((claude))'; 'sh' -c \"$X\"",
+    "git -c alias.x='!((claude))' x", "PAGER='((claude))' git log", "export PAGER='claude x'; git log", "declare -x GIT_EDITOR='claude x'; git commit", "GIT_EDITOR='((claude)); :' git commit", "X='((claude))'; 'sh' -c \"$X\"",
     "git -c 'credential.https://github.com.helper=!claude' fetch", "git -c 'mergetool.m/x.cmd=claude' mergetool", "python3 -c \"C='claude'; import os; os.system(C)\"",
 ]]  # fmt: skip
 REFUSED += [(c, "ajsoftworks/klepsydra", "protected") for c in [
@@ -2516,10 +2516,13 @@ REFUSED += [(c, "ajsoftworks/klepsydra", "protected") for c in [
     "cd /tmp | cat; rm -rf fleet", "ls | cd /tmp; rm -rf fleet", "true || cd /tmp; rm -rf fleet", "true || D=/tmp/x; git -C $D checkout -q b", "true || ls && cd /tmp; rm -rf fleet",
     "true || { ls; cd /tmp; }; rm -rf fleet", "ls | { true; cd /tmp; }; rm -rf fleet", "if false; then ls | cat; cd /tmp; fi; rm -rf fleet",
     "for i in 1; do ls | cat; [ -z x ] && continue; cd /tmp; done; rm -rf fleet", "f() { ls | cat; cd /tmp; }; rm -rf fleet", "ls | cat & cd /tmp & rm -rf fleet",
+    "X='rm -rf fleet' ls; eval \"$X\"", "export X='rm -rf fleet'; eval \"$X\"", "declare X='rm -rf fleet'; eval \"$X\"", "echo 'X=1; rm -rf fleet' | sh",
     f"rsync --log-file {FC} a b", "rsync -a --backup-dir ~/ajsoftworks/klepsydra/fleet a/ /tmp/b/",
 ]]  # fmt: skip
 ALLOWED += [
     ("rsync -a -P ~/ajsoftworks/ tigris:bk/", ""),
+    ("fleet guard misfire 0a1b2c3d4e5f \"D=/tmp/..; git -C \\$D checkout x: the guard forgot D\"", "ajsoftworks/klepsydra"),
+    ("echo 'X=1; rm -rf fleet'", "ajsoftworks/klepsydra"),
     # A pipeline is over at its ; or newline: what follows runs in the shell, surely.
     ("git status --short | head -3\nD=~/ajsoftworks/other; git -C \"$D\" checkout -q b", "ajsoftworks/klepsydra"),
     ("ls | wc -l; D=/tmp/x; rm -rf \"$D/fleet\"", "ajsoftworks/klepsydra"),
@@ -5148,6 +5151,8 @@ MUTANTS = [
     ("a brace's own quotes suggested again", 'fleet_guard.py', 'if "/dev/fd/" in w or (i in s.var_words', 'if "/dev/fd/" in w or (False and i in s.var_words'),
     ("a <(...) suggested as its descriptor", 'fleet_guard.py', 'if "/dev/fd/" in w or', 'if'),
     ("exec given to the pool", 'fleet_guard.py', 'in ("exec", "command", "builtin"):  # (a builtin', 'in ():  # (a builtin'),
+    ("a text that starts with NAME= read as an assignment", 'fleet_guard.py', '(ASSIGN.match(w) and (k < pi or not free or base(words[pi]) in SETTERS))', 'ASSIGN.match(w)'),
+    ("export's value unread", 'fleet_guard.py', '(k < pi or not free or base(words[pi]) in SETTERS)', '(k < pi or not free)'),
     ("a pipeline never over", 'shellpath.py', 'sc.hoped, sc.straight = False, not sc.bent', 'sc.hoped = False'),
     ("a || never over", 'shellpath.py', '(s.sep in ("|", "|&", "||") or nexts', '(s.sep in ("|", "|&") or nexts'),
     ("an if or a loop over at a line's end", 'shellpath.py', 'sc.bent = sc.bent or bool(bent and not one_line)', 'pass'),
