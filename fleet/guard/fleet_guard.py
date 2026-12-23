@@ -1030,7 +1030,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
         ctx.touched = touched(cmd)
         ctx.text = cmd
-        ctx.options = option_text(ctx, segs) or re.search(r"(?:/|\s--\s+['\"]?)-\w", cmd) is not None  # (touch ./-i: a file so named)
+        ctx.options = option_text(ctx, segs) or OPTION_FILE.search(cmd) is not None
         ctx.counted = {n for sg in segs for n, _ in loop_vars(sg.words)}
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
@@ -2865,9 +2865,12 @@ def touched(cmd):
     return frozenset(out | ({"HOME", "IFS"} if SETTER_BUILT.search(cmd) else set()))
 
 
-# A text that is, or may become, a sed option that reads a script or edits in place (-i,
-# -ni, -es/a/b/e, --in-place, a lone - some other text is joined to).
-SED_OPTION = re.compile(r"(?<![\w./-])-(?:[A-Za-z]*[ief]|-[ief]|(?![\w-]))")
+# A text that is, or may become, a sed option that reads a script or edits in place: -i, -ni,
+# -es/a/b/e, --in-place, or the start of one that more text may be joined to (-n, --, a lone -
+# at its end or before an expansion). sed takes no other letter, and a long option by any prefix.
+OPTION = r"-[nErsuzbl\d]*[ief]|--(?:i(?:n(?:-[a-z]*)?)?|e(?:x[a-z]*)?|f(?:i[a-z]*)?)(?![\w-])|-(?:-|[nErsuzbl\d]*)(?=\s*$|[^\w\s-])"
+SED_OPTION = re.compile(r"(?<![\w./-])(?:" + OPTION + ")")
+OPTION_FILE = re.compile(r"(?:/|\s--\s+['\"]?)(?:" + OPTION + ")")  # (touch ./-i: a file so named)
 
 
 def option_text(ctx, segs):
@@ -2887,8 +2890,10 @@ def option_text(ctx, segs):
             texts += list(itertools.dropwhile(lambda x: re.fullmatch(r"-[neE]+", x) and p == "echo", rest))
         elif p == "set":
             texts += list(itertools.dropwhile(lambda x: re.fullmatch(r"[-+][A-Za-z]+", x) and "o" not in x or x == "pipefail" or re.fullmatch(r"-[a-z]*o", x), rest))
-        elif not p or w[pi][0] == "-" or p in SETTERS | SHELLS | RUNNERS | {"eval", "read", "mapfile", "readarray"} | ctx.functions or w[0] in shellpath.KEYWORDS or w[0].endswith("()"):
-            texts += w
+        elif not p or w[pi][0] == "-" or p in ctx.functions:
+            texts += w  # (no program: a loop's list, NAME=VALUE alone)
+        elif p in SETTERS - {"read", "mapfile", "readarray", "getopts"} | SHELLS | RUNNERS:
+            texts += itertools.dropwhile(lambda x: re.fullmatch(r"-\w+", x), rest)  # (its own options go nowhere)
         elif id(s) in printing and p != "sed":
             texts += [x for x in rest if re.search(r"[\s='\"]", x)]
         if any(SED_OPTION.search(x) for x in texts):
