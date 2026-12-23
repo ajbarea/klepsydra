@@ -292,7 +292,9 @@ rm -f "$build_log"
 
 echo "==> cargo tauri build"
 build_log=$(mktemp)
-run_powershell -NoProfile -Command "$tools; cd '$stage_win'; npx --yes tauri build" >"$build_log" 2>&1 || {
+# The stage has no .git: the commit of main this app holds is read here, for its What's new (#950).
+built=$(bash "$repo/scripts/built-stamp.sh" "$repo")
+run_powershell -NoProfile -Command "$tools; \$env:KLEPSYDRA_BUILT = '$built'; cd '$stage_win'; npx --yes tauri build" >"$build_log" 2>&1 || {
   rc=$?
   tail -60 "$build_log"
   rm -f "$build_log"

@@ -7,6 +7,8 @@ work=$(mktemp -d)
 # No case may reach the real stage or real Windows, even one that forgets its
 # own settings: every run of the build script defaults to these.
 export KLEPSYDRA_STAGE_ROOT="$work/stage_root" PATH="$work/bin:$PATH"
+# Nor the host's What's new, which a build brings up to date, nor GitHub for it.
+export KLEPSYDRA_DIR="$work/data" FLEET_STATE="$work/state" FLEET_GH=false
 # Git here reads no user or system config (a global worktree.useRelativePaths would
 # change what a copied .git file names).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -18,6 +20,7 @@ if [[ "$*" =~ Stop-Process ]]; then
   echo "$*" >> "${PWSH_LOG:-/dev/null}"
   exit 0
 fi
+[[ -n "${PWSH_ALL:-}" ]] && echo "$*" >>"$PWSH_ALL"
 if [[ -n "${PWSH_EXIT:-}" ]]; then
   exit "$PWSH_EXIT"
 fi
@@ -545,6 +548,29 @@ out_split=$(
 # Its fake build makes no klepsydra.exe, so it ends at that check, not at a limit.
 check "the --check limit leaves the release build alone" \
   "$rc_split $(grep -c 'hung after' <<<"$out_split") $(grep -c 'did not produce klepsydra.exe' <<<"$out_split")" "1 0 1"
+
+# The build carries the commit of main it holds (#950); --check compiles nothing that ships.
+built_in() { grep -o "KLEPSYDRA_BUILT = '[^']*'" "$1"; }
+stamp_repo=$work/stamp_repo
+mkdir -p "$stamp_repo"/{scripts,fleet,src-tauri}
+cp "$here"/{build-windows,built-stamp}.sh "$stamp_repo/scripts/"
+cp "$here/../fleet/whatsnew.py" "$stamp_repo/fleet/"
+: >"$stamp_repo/src-tauri/Cargo.toml"
+stamped() { # LOG [ARG]
+  PWSH_ALL=$1 KLEPSYDRA_STAGE=klepsydra-build-test_stamp timeout -k 2s 20s bash "$stamp_repo/scripts/build-windows.sh" "${@:2}" 2>&1
+}
+out_nogit=$(GIT_CEILING_DIRECTORIES=$work stamped "$work/nogit.log")
+check "a build that cannot say what it holds carries no stamp and says so" \
+  "$(built_in "$work/nogit.log") $(grep -c 'cannot say which commit' <<<"$out_nogit")" "KLEPSYDRA_BUILT = '' 1"
+gitc() { git -C "$stamp_repo" -c user.name=t -c user.email=t@example.invalid "$@"; }
+gitc init -q -b main && gitc add -A && gitc commit -qm "feat: one (#1)" && gitc update-ref refs/remotes/origin/main HEAD
+held=$(gitc log -1 --format='%H %ct')
+gitc commit -q --allow-empty -m "work in progress"
+stamped "$work/git.log" >/dev/null
+check "a branch's build carries the commit it left main at" "$(built_in "$work/git.log")" "KLEPSYDRA_BUILT = '$held'"
+check "and the list is brought up to date" "$(jq -c '[.changes[].pr]' "$KLEPSYDRA_DIR/whatsnew.json")" "[1]"
+stamped "$work/chk.log" --check >/dev/null
+check "a check carries none" "$(grep -c KLEPSYDRA_BUILT "$work/chk.log")" 0
 
 # A TERM to the script alone (not its process group) stops it at once.
 pwsh_term_log="$work/pwsh_term.log"

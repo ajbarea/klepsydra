@@ -33,7 +33,7 @@ fi
 do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
-SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh worker-settings.json)
+SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh worker-settings.json)
 # Scripts the checkout no longer has: their links in the state folder go.
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
@@ -435,6 +435,10 @@ if (( ! dry )) && ! python3 -I "$here/ci_gate.py" ensure "${FLEET_DIR:-$HOME/ajs
   ilog WARN "the CI gate's pre-push hook is not on in every repo; fleet ci-gate doctor lists where"
 fi
 (( dry )) || flog INFO "fleet installed" from="$here" state="$FLEET_STATE" archive="$archive"
+# The commit now in place, for the wall's What's new (#950). A failed install records nothing.
+if (( ! dry && ! failed )) && ! python3 -I "$here/whatsnew.py" installed; then
+  ilog WARN "the install is not recorded, so What's new on the wall stays as it was; its log is log/whatsnew.log"
+fi
 (( failed )) && exit 1
 (( dry )) && exit 0
 # A running service keeps the code it read at its start: an install

@@ -31,7 +31,7 @@ fn text(v: &Value) -> Value {
 /// space before the cap with "…" after it, so a cut never reads as a shorter
 /// word or number ("2 of 14" never shows as "2 of 1"). One word longer than
 /// the cap is cut inside it, still marked.
-fn clip(s: &str, cap: usize) -> String {
+pub(crate) fn clip(s: &str, cap: usize) -> String {
     if s.chars().nth(cap).is_none() {
         return s.to_string();
     }
