@@ -71,7 +71,7 @@ To see a suite as CI does without the gate: `(trap '' PIPE; bash hooks/test_sign
   ["Do not allow bypassing"](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches):
   without it protection does "not apply to people with admin permissions".
 - **The gate waits for one slot, its checks for none.** Gates that took no slot ran four at once on
-  12-23, up to sixteen suites on six cores, and good trees failed on time limits. One slot for the
+  12-23, up to sixteen suites on six cores, and a good tree failed under the load. One slot for the
   whole run means one wait; a slot per check would mean one for each, the hours-long hold #906 removed.
 - **A stamp is no evidence for CI.** It lets a push leave, and nothing in CI reads it. A cached pass
   answers only for the command it ran, so a fast pass never stands in for CI's command. The fast

@@ -1841,8 +1841,8 @@ gate_run() { make -s -n -C "$here/.." pre-push "$@" | sed 's/^ *//'; }
 check "make pre-push takes one heavy slot unless its caller holds one, and FULL=1 leaves the slots to its checks" \
   "$(gate_run FLEET_HEAVY_HELD= FULL=) | $(gate_run FLEET_HEAVY_HELD=1 FULL=) | $(gate_run FLEET_HEAVY_HELD= FULL=0) | $(gate_run FLEET_HEAVY_HELD= FULL=1)" \
   "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh python3 -I fleet/ci_gate.py run | python3 -I fleet/ci_gate.py run | FLEET_HEAVY_HELD=1 bash fleet/heavy.sh python3 -I fleet/ci_gate.py run | python3 -I fleet/ci_gate.py run --full"
-check "the tail, skill context and README say make pre-push takes its own slot, and the tail to run it in the background" \
-  "$(grep -c 'run .make pre-push. (bare).*in one heavy slot it takes itself, plus any wait in line, so run it in the background' "$here/brief-tail.md") $(grep -c 'make pre-push. take a slot of the fleet' "$here/../.claude/skill-context.md") $(grep -c '.shellcheck., .pre-push.) start tmux servers' "$here/../README.md")" "1 1 1"
+check "the tail, skill context, README and AGENTS.md say make pre-push takes its own slot, and the tail to run it in the background" \
+  "$(grep -c 'run .make pre-push. (bare).*in one heavy slot it takes itself, plus any wait in line, so run it in the background' "$here/brief-tail.md") $(grep -c 'make pre-push. take a slot of the fleet' "$here/../.claude/skill-context.md") $(grep -c '.shellcheck., .pre-push.) start tmux servers' "$here/../README.md") $(grep -c 'make pre-push. (the gate before a push): each takes a slot' "$here/../AGENTS.md")" "1 1 1 1"
 # make shellcheck runs its runner bare: the runner takes a slot per run itself, sized
 # by the mode it picks (#841), and the tail, skill context and CI still name it.
 check "#841: make shellcheck runs its runner bare, which takes its own slots, and the tail, skill context and CI name it" \
