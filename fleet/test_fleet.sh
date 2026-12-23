@@ -5931,6 +5931,46 @@ check "#558: the idle time carried over a restart of the watch counts (no fresh 
   "$(IDLE_S=50 WATCH_TICK=0.1 WATCH_SINCE_FILE=$work/wsince timeout 5 bash "$here/watch-panes.sh" "$wl_s" 2>/dev/null | cut -d' ' -f1)" "IDLE"
 check "#558: and without it the same pane waits its full idle time" \
   "$(IDLE_S=50 WATCH_TICK=0.1 timeout 3 bash "$here/watch-panes.sh" "$wl_s" 2>/dev/null | cut -d' ' -f1)" ""
+# tmux 3.4 misses an exit only now and then, so a stand-in server misses two for
+# certain, as tmux does: its child ends while SIGCHLD is discarded.
+cat >"$work/server867.py" <<'EOF'
+import os, signal, time
+def collect(*_):
+    global left
+    try:
+        if os.waitpid(-1, os.WNOHANG)[0]:
+            left = False
+    except ChildProcessError:
+        pass
+for n in (1, 2):
+    left = True
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    if (pid := os.fork()) == 0:
+        os._exit(3)
+    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+    signal.signal(signal.SIGCHLD, collect)
+    print("missed", n, flush=True)
+    while left:
+        time.sleep(0.05)
+    print("collected", n, flush=True)
+EOF
+mkdir -p "$work/bin867"
+cat >"$work/bin867/tmux" <<EOF
+#!/usr/bin/env bash
+[[ \${!#} == '#{pid}' ]] && exec cat "$work/server867.pid"
+exec "$(command -v tmux)" "\$@"
+EOF
+chmod +x "$work/bin867/tmux"
+timeout 60 python3 -I "$work/server867.py" >"$work/server867.out" & sv867=$!
+until_in "$work/server867.out" "missed 1" 20
+pgrep -P "$sv867" >"$work/server867.pid"
+sleep 1
+left867=$(grep -c collected "$work/server867.out")
+PATH="$work/bin867:$PATH" IDLE_S=600 WATCH_TICK=0.2 timeout 30 bash "$here/watch-panes.sh" "$wl_s" >/dev/null 2>&1 & wj867=$!
+until_in "$work/server867.out" "collected 2" 20
+check "#867: each pass has the tmux server collect an exit it missed" \
+  "$left867 $(paste -sd ' ' "$work/server867.out")" "0 missed 1 collected 1 missed 2 collected 2"
+kill "$wj867" "$sv867" 2>/dev/null; wait "$wj867" "$sv867" 2>/dev/null
 t kill-window -t "$wl_s"
 t kill-window -t "$wl_o"; t kill-window -t "$wl_o2"; t kill-window -t "$wl_w"
 rm -f -- "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/watch-reported" "$FLEET_STATE/watch-pending" "$FLEET_STATE/ci/alerts.jsonl" "$FLEET_STATE/ci/alerts.seen"; : >"$REGISTRY"
@@ -8534,6 +8574,7 @@ echo "a pane open with its agent dead (#288)"
 dp=$(t new-window -d -P -F '#{pane_id}' -t fleet: "sh -c 'sleep 0.5; kill -ABRT \$\$'")
 t set -p -t "$dp" remain-on-exit failed
 sleep 1.5
+kill -s CHLD "$(t display-message -p '#{pid}')"; sleep 0.2 # an exit tmux 3.4 missed is collected (#867)
 check "#288: a crashed pane is open and dead, with its signal" "$(pane_dead_why "$dp")" "its process ended on signal 6"
 IDLE_S=0 WATCH_TICK=0.1 timeout 20 bash "$here/watch-panes.sh" "$dp" >"$work/wdead.out" 2>/dev/null
 check "#288: the watcher wakes on it at once (03:07 on 11-03 woke nobody)" "$(cat "$work/wdead.out")" "DEAD $dp (its process ended on signal 6)"
