@@ -1803,6 +1803,7 @@ check "the tail makes sister sweeps automatic for every agent (AJ 12-18)" "$(gre
 check "the tail and the headless rules close the Playwright browser after its last action (#379)" \
   "$(grep -c '^Browser (AJ 11-14, #379): after the last browser action of a task, call the Playwright MCP.s .browser_close. in the same turn' "$here/brief-tail.md") $(grep -c '^4. Browser: after the last browser action' "$here/headless-rules.md")" "1 1"
 check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(grep -c '^Asks for AJ stay private' "$here/brief-tail.md")" "1"
+check "the tail and the launcher name the same subagent limit" "$(sed -n 's/^Usage cap: up to \([0-9]*\) subagents.*/\1/p' "$here/brief-tail.md")" "$(grep -o 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=[0-9]*' "$here/launch.sh" | cut -d= -f2)"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
 check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-guard., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
