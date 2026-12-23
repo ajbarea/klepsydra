@@ -22,9 +22,12 @@
   rule was measured on the week's 1,271 refused calls (one turned off at a time), and those that freed almost nothing are gone: text for `ssh tigris` (0 calls),
   prose typed into one's own tmux (2), Python with an `=` (7), `bash -n` beside programs that write or run (1). The pipeline end (50) and the hoped cd (41) stay.
   r4: 3 Blocking (a worktree the command makes counts as klepsydra's, an empty `case`, a path that ends in a newline) and 3 Should-fix, all fixed.
-- **Next**: a fresh round until clean; `chk881b.sh` (replay, new mutants, sed, paths, differential); the PR from `guard-dx/pr881.md`.
+  r5: 2 Blocking (a worktree added behind a wrapper or moved, and a copy of one, share the main checkout's config) and 2 Should-fix, all fixed.
+  r6: 2 Blocking (tar, `ln -s`, copytree and more make such a folder too; a slow `cp` of many files) and 1 Should-fix. The list of copying programs is gone:
+  a folder that does not exist yet counts as klepsydra's (`in_repo`) unless the command makes it a repository of its own (`own_repos`: clone, init).
+- **Next**: a fresh round (r7) until clean; `chk881b.sh` (replay, new mutants, sed, paths, differential); the PR from `guard-dx/pr881.md`.
 - **Open on purpose**: the four above; `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`,
-  `for` or `case` counts as unsure; `false && cd /tmp || rm -rf fleet` (main lets it through too).
+  `for` or `case` counts as unsure; a Python string of several lines naming the checkout's files; `false && cd /tmp || rm -rf fleet` (main lets it through too).
 - **Then the sed step**: branch feat/guard-sed-surface, worktree guard-sed, stacked on this one.
 - **Tools** in `guard-dx/`: `mut881.py`, `changed.py` (real calls whose verdict differs, to read), `paired_ms.py` (two guards timed in turn).
 
