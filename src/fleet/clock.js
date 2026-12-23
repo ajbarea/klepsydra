@@ -471,6 +471,7 @@ function layout(trimmed = false, trim = 0) {
   if (perf) window.__clockAskTags = new Map();
   if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, strip, density: S.density, rows: rows.map((r) => ({ kind: r.kind, key: r.key, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
   buildSide();
+  fitWords();
   if (served) roomUnder(); // a phone turned with its sheet open has another sheet
   S.dirtyTex = S.dirtyOv = true;
 }
@@ -670,7 +671,6 @@ function fillSide() {
       wireCard(s, row);
       tagFor(row);
       row.words = t;
-      fitWords(row);
     } else if (row.kind === "lane" && row.ref.first) {
       const s = el("div", "src is-lane", { api: `API jobs (${row.ref.count})`, agy: `agy runs (${row.ref.count})`, copilot: `Copilot runs (${row.ref.count})` }[row.ref.fam]);
       place(s, row);
@@ -716,15 +716,18 @@ function tag(row, t, detail) {
   const e = el("div", `edge is-${t.tone}`);
   const icon = { needs: ICON.needs, error: ICON.error, queued: ICON.dam, unknown: ICON.dam }[t.tone];
   if (icon) e.insertAdjacentHTML("afterbegin", icon);
-  e.append(el("span", "w", t.word), el("span", "d", detail));
+  const w = el("span", "w", t.word), d = el("span", "d", detail);
+  e.append(w, d);
   place(e, row);
   row.tagW = row.tagFull = e.offsetWidth + 14;
+  row.tagWord = row.tagFull - (d.offsetLeft + d.offsetWidth - w.offsetLeft - w.offsetWidth);
   row.tag = e;
 }
 /** `row`'s tag where the view stands now: its word alone where the whole of it would reach the row's name. */
 function seatTag(row) {
   const short = nowEdge() - row.tagFull < NAME_W;
-  if (row.tag.classList.toggle("is-short", short) !== (row.tagW !== row.tagFull)) row.tagW = short ? row.tag.offsetWidth + 14 : row.tagFull;
+  row.tag.classList.toggle("is-short", short);
+  row.tagW = short ? row.tagWord : row.tagFull;
   row.tag.style.right = `${8 + tagInset(row)}px`;
 }
 /** How far in from the plot's edge `row`'s tag stands: left of the now line while the view goes on past it, unless the tag fits after it. */
@@ -736,20 +739,25 @@ function tagInset(row) {
 const nowEdge = () => clamp(xOf(S.win.end), 0, L.plotW);
 /** The room `row`'s tag takes at the right of its strip. */
 const tagSpan = (row) => (row.tagW ? row.tagW + tagInset(row) : 0);
-/** `row`'s words end before its tag and before the now line, however little of the window the streams have. */
-function fitWords(row) {
-  const room = Math.round(Math.min(nowEdge(), L.plotW - (tagSpan(row) || 8)) - 14);
-  if (room === row.room) return;
-  row.room = room;
-  row.words.style.setProperty("--room", `${room}px`);
-  // What the row's marks keep clear of: its name on the left, its tag on the right.
-  row.nameW = row.words.offsetLeft + row.words.offsetWidth - L.labelW + 6;
+/** The rows' words end before their tags and before the now line, however little of the window the streams have. */
+function fitWords() {
+  const moved = L.rows.filter((row) => {
+    if (row.tag) seatTag(row);
+    if (!row.words) return false;
+    const room = Math.round(Math.min(nowEdge(), L.plotW - (tagSpan(row) || 8)) - 14);
+    if (room === row.room) return false;
+    row.room = room;
+    row.words.style.setProperty("--room", `${room}px`);
+    return true;
+  });
+  // What a row's marks keep clear of: its name on the left, its tag on the right. Read after every write, so a drag lays the page out once a frame.
+  for (const row of moved) row.nameW = row.words.offsetLeft + row.words.offsetWidth - L.labelW + 6;
 }
 /** What a row says at the now edge, if anything (calm.js). */
 function tagFor(row) {
   const roomy = S.density === "comfortable";
   if (row.kind === "headless") {
-    const edge = roomy ? runsEdge(runsLive()) : null;
+    const edge = roomy && !S.expanded ? runsEdge(runsLive()) : null; // unfolded, each run has its own words
     if (!S.headless.jobsRead) tag(row, { word: "API jobs", tone: "unknown" }, "not read");
     else if (edge) tag(row, { word: "Running", tone: "quiet" }, `${edge.strong}, ${edge.detail}`);
     return;
@@ -1352,10 +1360,7 @@ function tzOffset(t) {
 }
 function drawOverlay() {
   const ctx = ov, W = L.plotW;
-  for (const row of L.rows) {
-    if (row.tag) seatTag(row);
-    if (row.words) fitWords(row);
-  }
+  fitWords();
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   ctx.clearRect(0, 0, W, L.VH);
   const { t0, t1 } = S.view, span = t1 - t0;
@@ -2306,9 +2311,11 @@ document.addEventListener("restchange", rest);
 reduceMQ.addEventListener("change", kick);
 // Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
 touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
-let rz = 0;
+let rz = 0, wide = innerWidth;
 const relayout = () => { if (!S.win || root.hidden) return; cancelAnimationFrame(rz); rz = requestAnimationFrame((ts) => {
   layout();
+  if (served && wide !== innerWidth) clearSheet(); // a turned phone, not the browser's bar sliding away
+  wide = innerWidth;
   if (!resting()) draw(ts, !reduceMQ.matches); // in this same frame: a canvas just resized is empty, and would blink while the window is dragged
   kick();
 }); };

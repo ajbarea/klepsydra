@@ -275,6 +275,8 @@ STREAMS = """() => {
     line: Math.round(line), past: words.filter((e) => r(e).left < line - .5 && r(e).right > line + .5).map((e) => e.textContent),
     small: [...clock.querySelectorAll('button')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.className || b.textContent),
     over: rows.concat(...clock.querySelectorAll('.src.is-gate')).filter((e) => [...clock.querySelectorAll('.edge')].some((t) => Math.abs(r(t).top - r(e.querySelector('.txt')).top) < 8 && r(e.querySelector('.txt')).right > r(t).left && r(e.querySelector('.txt')).left < r(t).right)).map((e) => e.textContent),
+    tags: [...clock.querySelectorAll('.edge')].filter(shown).length, short: clock.querySelectorAll('.edge.is-short').length,
+    at: (line - plot.left) / plot.width,
     side: document.scrollingElement.scrollWidth - document.documentElement.clientWidth,
   };
 }"""
@@ -347,6 +349,19 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
         page.wait_for_timeout(200)
         run.check(not page.evaluate("document.getElementById('wc-detail').checkVisibility()"), f"{way}: Close puts it away", None)
 
+        # Turned with a sheet open: its row stays in sight and the page keeps room under it.
+        page.set_viewport_size({"width": height, "height": width})
+        page.wait_for_timeout(500)
+        page.locator('#water-clock .src[data-key^="r:"]').nth(5).tap()
+        page.wait_for_timeout(500)
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(900)
+        turned = page.evaluate("""() => { const r = (e) => e.getBoundingClientRect(), d = document.getElementById('wc-detail'), src = document.querySelectorAll('#water-clock .src[data-key^="r:"]')[5];
+          return { shown: d.checkVisibility(), row: r(src).bottom, sheet: r(d).top, tall: d.offsetHeight, room: document.getElementById('water-clock').style.paddingBottom }; }""")
+        run.check(turned["shown"] and turned["row"] <= turned["sheet"] and turned["room"] == f"{turned['tall']}px", f"{way}: turned with a sheet open, its stream is still in sight above it", turned)
+        page.locator("#wc-detail button.x").tap()
+        page.evaluate("window.scrollTo(0, 0)")
+
         page.locator("#wc-legend-toggle").tap()
         page.wait_for_timeout(400)
         more = page.evaluate("""() => { const c = document.getElementById('water-clock'), g = document.getElementById('wc-legend');
@@ -366,17 +381,24 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
         page.wait_for_timeout(300)
         s = page.evaluate(STREAMS)
         run.check(s["streams"] >= least, f"{way}: and still at least {least} whole streams", s)
-        # The last two hours, dragged on past now: every word stays on its side of the now line.
-        page.locator('#water-clock [data-range="recent"]').tap()
-        page.wait_for_timeout(300)
-        page.evaluate("""() => { const p = document.getElementById('wc-plot'), r = p.getBoundingClientRect(), at = (x) => ({ pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, button: 0, buttons: 1, clientX: x, clientY: r.top + 130 });
-          p.dispatchEvent(new PointerEvent('pointerdown', at(r.left + 200)));
-          for (let x = 190; x > 60; x -= 10) p.dispatchEvent(new PointerEvent('pointermove', at(r.left + x)));
-          p.dispatchEvent(new PointerEvent('pointerup', { ...at(r.left + 60), buttons: 0 })); }""")
-        page.wait_for_timeout(300)
-        s = page.evaluate(STREAMS)
-        run.check(s["line"] < s["now"] - 40 and s["past"] == s["over"] == [] and s["side"] <= 0, f"{way}: dragged past now, no word crosses the now line, no tag its row's name", s)
-        page.screenshot(path=str(shot.with_name(f"{shot.stem}-past-{width}{shot.suffix}")))
+        # The last two hours, dragged on past now as far as it goes: every word stays on its side of the now line, and
+        # a tag too long for the room left keeps its word alone. Comfortable says a state on every live stream.
+        for choice in ("comfortable", "compact"):
+            save(choice)
+            wait_until(page, f"document.getElementById('water-clock').dataset.density === '{choice}'", 10)
+            page.locator('#water-clock [data-range="recent"]').tap()
+            page.wait_for_timeout(300)
+            page.evaluate("""() => { const p = document.getElementById('wc-plot'), r = p.getBoundingClientRect(), at = (x) => ({ pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, button: 0, buttons: 1, clientX: r.left + r.width * x, clientY: r.top + 130 });
+              p.dispatchEvent(new PointerEvent('pointerdown', at(.95)));
+              for (let x = .9; x > .1; x -= .05) p.dispatchEvent(new PointerEvent('pointermove', at(x)));
+              p.dispatchEvent(new PointerEvent('pointerup', { ...at(.1), buttons: 0 })); }""")
+            page.evaluate("new Promise((done) => { let n = 6; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); })")  # drawn, however busy the PC
+            s = page.evaluate(STREAMS)
+            run.check(s["line"] < s["now"] - 40 and s["tags"] and s["past"] == s["over"] == [] and s["side"] <= 0, f"{way}, {choice}: dragged past now, no word crosses the now line, no tag its row's name", s)
+            run.check(s["at"] > .69, f"{way}, {choice}: and the view stops while most of it is still the day", s["at"])
+            if width < 600:
+                run.check(s["short"] > 0, f"{way}, {choice}: a tag too long for the room left keeps its word", s)
+            page.screenshot(path=str(shot.with_name(f"{shot.stem}-past-{width}-{choice}{shot.suffix}")))
         ctx.close()
     if kept is None:
         prefs.unlink()

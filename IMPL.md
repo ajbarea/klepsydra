@@ -8,6 +8,9 @@
 - **Left to #927**: the phone's pinned header, gauges and agent cards.
 - **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet phone`; `fleet heavy uv run -q --no-project --with playwright python -I
   scripts/test_wall_browser.py` with the case names `calm_*`, `water_clock*`, `settings_over_today`, `palette_streams`, `palette_light`; `scripts/test_phone_browser.py`.
+- **Reviewed** (a fresh Opus each round): r1 to r3 fixed (r3: a card's new time with its state unchanged cut the stream); r4 found no fault in the
+  product's rules, one test that could not fail and four nits, all fixed.
+- **Fails on main too** (#935, and `never_scrolls_comfortable`, `grows` in `scripts/test_wall_browser.py`): not this branch's.
 - **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does

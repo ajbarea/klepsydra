@@ -301,6 +301,10 @@ test("a snapshot newer than the day log says who asks, and who was answered", ()
     assert.equal(segs.at(-1).state, "waiting_you");
     assert.ok(segs.every((s, i) => s.end > s.start && s.end <= NOW && (!i || s.start === segs[i - 1].end)), "end to end, none past now");
   }
+  // Both times ahead of the page's clock: the later one still speaks, and says so now.
+  const both = fleetDay({ ...day, sessions: { ...day.sessions, [A]: { ...day.sessions[A], states: [...day.sessions[A].states.slice(0, -1), [NOW + 10, "needs_you"]] } } }, now(A, "working", NOW + 30), cards, NOW, TZ);
+  assert.ok(!has(needsYou(both, NOW), A));
+  assert.equal(both.agents.find((a) => a.id === A).segments.at(-1).state, "working");
   // One second holds the log's last line and a new ask: the ask wins, an answer does not.
   const worked = { ...day, sessions: { ...day.sessions, [A]: { ...day.sessions[A], states: [...day.sessions[A].states.slice(0, -1), [logged, "working"]] } } };
   assert.ok(has(needsYou(fleetDay(worked, now(A, "needs_you", logged), cards, NOW, TZ), NOW), A));
