@@ -31,7 +31,10 @@
 - Review r4 (fresh Opus, on b6835cbf): 0 Blocking, 1 Should-fix, 4 nits, all fixed: a login that finished but could not be checked ends
   `unchecked`, and another account is said in every case; a sign-out nobody could confirm says so; `gh`'s code is read from stderr in the
   tests as in life; Copilot's `--device-code` and the log's silence on a sign-in have guards.
-**Next**: r5 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r5 (fresh Opus, on f1bab416): 0 Blocking, 1 Should-fix, 4 nits, all fixed: after a sign-in or a sign-out the row says "Checking the
+  sign-in" until a check made since has answered, never its old state (`Going::how`, `Book::left`); a key found after a login is no sign-in; a
+  folder's first account that lands before a cancel is "in"; a page the app will not open is logged, without its address.
+**Next**: r6 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

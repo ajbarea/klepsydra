@@ -347,15 +347,12 @@ signin_say() { # LINE
   fi
 }
 
-# A folder of its own, SIGNIN_WORK, that goes when this ends. A signal that comes
-# while it is made waits until its name is known, or nobody would remove it.
+# A folder of its own, SIGNIN_WORK, that goes when this ends. The traps come
+# first: bash runs one only once the line that makes the folder has its name.
 signin_folder() {
-  local stop=""
   trap signin_end EXIT
-  trap 'stop=1' TERM INT HUP
-  SIGNIN_WORK=$(mktemp -d) || { SIGNIN_WORK=""; fail "No temporary folder for the sign-in."; }
   trap 'exit 143' TERM INT HUP
-  [[ -z $stop ]] || exit 143
+  SIGNIN_WORK=$(mktemp -d) || { SIGNIN_WORK=""; fail "No temporary folder for the sign-in."; }
 }
 
 # End the login's processes: its own, and any it left behind. One just started
@@ -436,7 +433,9 @@ signin_run() {
   signin_end
   if [[ $word == ended ]]; then word=$(signin_result "$rc" "$before")
   elif [[ $(signin_before) != "$before" ]]; then # the login landed first, and only the tool was ended
-    came=$(signin_came "$before"); word=${came:-$word}
+    came=$(signin_came "$before")
+    [[ -n $came || -z $(signin_before) ]] || came=in # the folder's first account
+    word=${came:-$word}
   fi
   printf 'done\t%s\n' "$word"
 }
@@ -450,10 +449,10 @@ signin_result() { # EXIT-CODE ACCOUNT-BEFORE
   [[ $1 != 0 ]] || state=$(signin_row_now | jq -r .state)
   # Another account in the folder is said even where the tool failed after it, or could not be asked.
   if [[ $state == @(in|unknown) || $(signin_before) != "$2" ]]; then came=$(signin_came "$2"); fi
-  case ${came:-$state} in
-    in | other | twin) printf '%s' "${came:-in}" ;;
-    unknown) printf unchecked ;;
-    *) printf failed ;;
+  case $state in
+    in) printf '%s' "${came:-in}" ;;
+    unknown) printf '%s' "${came:-unchecked}" ;;
+    *) printf '%s' "${came:-failed}" ;;
   esac
 }
 

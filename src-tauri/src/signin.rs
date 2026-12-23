@@ -128,6 +128,9 @@ fn follow(app: &AppHandle, tool: &str, key: &str, run: u64, output: Box<dyn std:
     let began = Instant::now();
     log::info!("signin {tool}: started");
     for line in BufReader::new(output).lines().map_while(Result::ok) {
+        if signin::refused(tool, &line) {
+            log::warn!("signin {tool}: it asked for a page klepsydra does not open");
+        }
         if let Some(url) = change(app, |b| b.said(key, run, &line)) {
             if launch::open_link(&url).is_err() {
                 log::warn!("signin {tool}: the browser did not open; the row has the link");
@@ -139,10 +142,7 @@ fn follow(app: &AppHandle, tool: &str, key: &str, run: u64, output: Box<dyn std:
     if let Some(mut over) = over {
         (over.stop)(); // it has ended: this reaps it
     }
-    let how = held(&app.state::<Signins>().book).view()["ended"][key]
-        .as_str()
-        .unwrap_or("over")
-        .to_string();
+    let how = held(&app.state::<Signins>().book).came_to(key, run);
     log::info!("signin {tool}: {how} after {} s", began.elapsed().as_secs());
     check(app);
 }
@@ -227,7 +227,8 @@ pub async fn sign_out(app: AppHandle, key: String, who: String) -> Result<String
     if !signin::who_ok(known(&key)?, &who) {
         return Err("That is not an account klepsydra can sign out.".into());
     }
-    let said = call(app.clone(), "signout", vec![key, who]).await;
+    let said = call(app.clone(), "signout", vec![key.clone(), who]).await;
+    change(&app, |b| b.left(&key));
     let _ = tauri::async_runtime::spawn_blocking(move || check(&app)).await;
     said
 }
@@ -285,6 +286,9 @@ esac
             !shown.contains("ada") && !shown.contains("NEVERSHOWN"),
             "{shown}"
         );
+        assert_eq!(book.came_to("gh", id), "in");
+        book.check();
+        book.checked(Ok(vec![]), 1);
         let view = book.view();
         assert_eq!(view["ended"]["gh"], "in");
         assert!(view["going"].get("gh").is_none(), "the code goes with it");

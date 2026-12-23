@@ -166,6 +166,10 @@ def a_github_sign_in(wall):
     wall.check(calls(page, "signin_open") == [["signin_open", {"key": "gh"}]] and calls(page, "signin_cancel") == [["signin_cancel", {"key": "gh"}]], "its page opens again and Cancel cancels", None)
     press(page, GITHUB, "Copy link")
     page.wait_for_function(f"document.querySelector('#row-account-{GITHUB} .si-note').textContent === 'Link copied.'")
+    # As the app sends it: the tool is over first, on the row's old state, and the check after it brings the new one.
+    tell(page, book(out, going={"gh": {"url": DEVICE, "opened": True, "code": "AB12-CD34", "cancelled": False, "finished": True}}))
+    m = row(page, GITHUB)
+    wall.check((m["state"], m["acts"], m["code"]) == ("Checking the sign-in", [], None), "between the two it says it is checking, never that nobody is signed in", m)
     tell(page, book(rows(), ended={"gh": "in"}))
     m = row(page, GITHUB)
     wall.check((m["tone"], m["state"], m["code"], m["note"]) == ("ok", "Signed in", None, ""), "it turns to signed in by itself, and the code and what was copied are gone", m)

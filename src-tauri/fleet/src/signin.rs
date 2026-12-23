@@ -58,6 +58,12 @@ pub fn who_ok(tool: &str, who: &str) -> bool {
     }
 }
 
+/// Whether `line` is the tool asking for a page that is not its vendor's: it does not open, and the log says that much.
+pub fn refused(tool: &str, line: &str) -> bool {
+    line.strip_prefix("open\t")
+        .is_some_and(|url| !page_ok(tool, url.trim_end_matches(['\r', '\n'])))
+}
+
 fn word(v: Option<&Value>, max: usize) -> Option<&str> {
     v.and_then(Value::as_str)
         .filter(|s| !s.is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control))
@@ -167,6 +173,9 @@ struct Going {
     cancelled: bool,
     /// The tool is over, and is being asked who came back: nothing is left to cancel.
     finished: bool,
+    /// How it ended, held back until a check made since has answered: the row
+    /// would still say what it said before.
+    how: Option<&'static str>,
 }
 
 /// What the rows show: the last check, and each sign-in on its way or just over.
@@ -199,6 +208,14 @@ impl Book {
             return true;
         }
         self.checking = false;
+        let ended = &mut self.ended;
+        self.going.retain(|key, g| match g.how {
+            Some(how) => {
+                ended.insert(key.clone(), how);
+                false
+            }
+            None => true,
+        });
         match answer {
             Ok(rows) => {
                 self.rows = rows;
@@ -269,16 +286,49 @@ impl Book {
     }
 
     /// `run` of `key` is over; without a word of its own when its launcher just stopped.
+    /// One that may have changed who is signed in is said once the check after it has answered.
     pub fn end(&mut self, key: &str, run: u64, how: &'static str) {
-        if self.going.get(key).is_some_and(|g| g.run == run) {
-            let cancelled = self.going.remove(key).is_some_and(|g| g.cancelled);
-            // One that finished before the cancel reached it did sign in.
-            let how = if cancelled && how == "failed" {
-                "cancelled"
-            } else {
-                how
-            };
-            self.ended.insert(key.into(), how);
+        let Some(g) = self.going.get_mut(key) else {
+            return;
+        };
+        if g.run != run || g.how.is_some() {
+            return;
+        }
+        if matches!(how, "in" | "other" | "twin" | "unchecked") {
+            g.finished = true;
+            g.how = Some(how);
+            self.again = self.checking; // one on its way may have asked before it
+            return;
+        }
+        // One that finished before the cancel reached it did sign in.
+        let how = if g.cancelled && how == "failed" {
+            "cancelled"
+        } else {
+            how
+        };
+        self.going.remove(key);
+        self.ended.insert(key.into(), how);
+    }
+
+    /// Row `key` was signed out, or tried to be: until a check has answered, it does not say it is signed in.
+    pub fn left(&mut self, key: &str) {
+        self.runs += 1;
+        // What the row said of its last sign-in stays, for a sign-out that did not happen.
+        let how = self.ended.get(key).copied().unwrap_or("in");
+        self.going.entry(key.into()).or_insert(Going {
+            run: self.runs,
+            finished: true,
+            how: Some(how),
+            ..Going::default()
+        });
+        self.again = self.checking;
+    }
+
+    /// How `run` of `key` ended, for the log.
+    pub fn came_to(&self, key: &str, run: u64) -> &'static str {
+        match self.going.get(key).filter(|g| g.run == run) {
+            Some(g) => g.how.unwrap_or("over"),
+            None => self.ended.get(key).copied().unwrap_or("over"),
         }
     }
 
@@ -494,6 +544,7 @@ mod tests {
             assert!(b.begin("agy").is_err(), "one at a time");
             assert!(b.begin("gh").is_ok(), "another row is free");
             assert_eq!(b.said("agy", run, &format!("done\t{how}")), None);
+            settle(&mut b);
             assert_eq!(b.view()["ended"]["agy"], how);
             assert_eq!(b.view()["going"].get("agy"), None);
             b.going.clear();
@@ -512,6 +563,7 @@ mod tests {
             let run = b.begin(key).unwrap();
             b.said(key, run, &format!("done\t{how}"));
         }
+        settle(&mut b);
         b.over();
         assert_eq!(b.view()["ended"], json!({HOME: "other"}));
         b.keep(HOME);
@@ -547,6 +599,7 @@ mod tests {
             assert_eq!(b.cancel("agy"), Some(run));
             assert!(b.cancelled(run) && !b.cancelled(run + 1));
             b.said("agy", run, said);
+            settle(&mut b);
             assert_eq!(b.view()["ended"]["agy"], shown);
         }
     }
@@ -573,6 +626,75 @@ mod tests {
         assert_eq!(answered(Ok(r#"{"v":1,"rows":[]}"#.into())), Ok(vec![]));
     }
 
+    /// A check asked for now, answered.
+    fn settle(b: &mut Book) {
+        b.check();
+        while b.checked(Ok(vec![]), 1) {}
+    }
+
+    fn agy_is(state: &str) -> Result<Vec<Value>, String> {
+        Ok(vec![json!({"key": "agy", "tool": "agy", "state": state})])
+    }
+
+    #[test]
+    fn a_row_never_goes_back_to_signed_out_after_a_sign_in() {
+        for how in ["in", "other", "twin", "unchecked"] {
+            let mut b = Book::default();
+            b.check();
+            b.checked(agy_is("out"), 1);
+            let run = b.begin("agy").unwrap();
+            b.check(); // the hour's own, on its way as the sign-in ends
+            b.said("agy", run, "ended\t");
+            b.said("agy", run, &format!("done\t{how}"));
+            b.end("agy", run, "failed"); // its launcher is gone too
+            assert_eq!(b.came_to("agy", run), how);
+            assert!(b.checked(agy_is("out"), 2), "asked before it ended: {how}");
+            assert_eq!(b.view()["going"]["agy"]["finished"], true, "{how}");
+            assert_eq!(b.view()["ended"], json!({}), "{how}");
+            assert!(!b.checked(agy_is("in"), 3));
+            assert_eq!(b.view()["rows"][0]["state"], "in");
+            assert_eq!(b.view()["ended"]["agy"], how);
+            assert_eq!(b.view()["going"], json!({}));
+            assert_eq!(b.came_to("agy", run), how);
+        }
+        // One that changed nothing is said at once.
+        let mut b = Book::default();
+        let run = b.begin("agy").unwrap();
+        b.said("agy", run, "done\ttimeout");
+        assert_eq!(b.view()["ended"]["agy"], "timeout");
+    }
+
+    #[test]
+    fn a_row_signed_out_does_not_say_signed_in_until_it_is_checked() {
+        let mut b = Book::default();
+        b.check();
+        b.checked(agy_is("in"), 1);
+        b.check(); // on its way as the sign-out ends
+        b.left("agy");
+        assert!(b.checked(agy_is("in"), 2), "asked before it");
+        assert_eq!(b.view()["going"]["agy"]["finished"], true);
+        assert!(!b.checked(agy_is("out"), 3));
+        assert_eq!(b.view()["going"], json!({}));
+        assert_eq!(b.view()["rows"][0]["state"], "out");
+        // One that did not happen leaves the row's warning.
+        b.ended.insert("agy".into(), "other");
+        b.left("agy");
+        settle(&mut b);
+        assert_eq!(b.view()["ended"]["agy"], "other");
+        // A sign-in already on its way there goes on.
+        let run = b.begin("agy").unwrap();
+        b.left("agy");
+        assert_eq!(b.cancel("agy"), Some(run));
+    }
+
+    #[test]
+    fn a_page_that_is_not_the_vendors_is_told_apart() {
+        assert!(refused("claude", "open\thttps://login.example/x"));
+        assert!(!refused("claude", &format!("open\t{AUTH}")));
+        assert!(!refused("claude", "url\thttps://docs.example/"));
+        assert!(!refused("claude", "done\tin"));
+    }
+
     #[test]
     fn a_tool_that_is_over_has_nothing_to_cancel() {
         let mut b = Book::default();
@@ -584,6 +706,7 @@ mod tests {
         assert_eq!(b.cancel(HOME), None);
         assert!(!b.cancelled(run));
         b.said(HOME, run, "done\tother");
+        settle(&mut b);
         assert_eq!(b.view()["ended"][HOME], "other");
     }
 

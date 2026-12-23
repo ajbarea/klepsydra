@@ -229,6 +229,10 @@ check "a check that is ended leaves no folder" "$held $(find "$TMPDIR" -mindepth
 mkdir "$work/callers"
 SIGNIN_WORK="$work/callers" TMPDIR="$work/no-such" L signins >/dev/null 2>&1
 check "a check that cannot start removes nothing of the caller's" "$([[ -d $work/callers ]] && echo kept)" kept
+setsid sleep 60 & theirs=$!; setsid sleep 60 & others=$!
+WATCH_PID=$theirs TOOL_PID=$others L signins >/dev/null 2>&1
+check "nor ends a process the caller's names point at" "$(kill -0 "$theirs" 2>&1 && kill -0 "$others" 2>&1 && echo both run)" "both run"
+kill "$theirs" "$others" 2>/dev/null; wait "$theirs" "$others" 2>/dev/null
 check "no status names a person or holds a token" "$(grep -cE "$MAIL|$TOKEN|$GHTOKEN|$LOGIN|Quarry" "$T/said")" 0
 
 echo "== who"
@@ -309,6 +313,9 @@ check "claude: another account is said though the tool could not be asked" "$(si
 folder "$HOME/.claude" "$A"; echo 'exit 1' >>"$T/login"
 check "claude: or failed after it" "$(sign_quick "$home_key")" $'done\tother'
 folder "$HOME/.claude" "$A"; status .claude "$(claude_in null)"; echo 'exit 0' >"$T/login"
+status .claude '{"loggedIn":true,"authMethod":"api_key"}'
+check "claude: a key found where the login should be is no sign-in" "$(sign_quick "$home_key")" $'done\tfailed'
+status .claude "$(claude_in null)"
 echo 1 >"$T/agy.rc"; echo "Error: could not verify saved credentials: no route to host" >"$T/agy.said"
 check "agy: the same, with no network at the end" "$(sign_quick agy)" $'done\tunchecked'
 rm -f "$T/agy.rc" "$T/agy.said"
@@ -353,6 +360,8 @@ cp "$T/login" "$T/login.wait"
 check "cancelled after another account came" "$(lands "$C" "$home_key")" $'done\tother'
 folder "$HOME/.claude" "$A"; rm -f "$HOME/.claude-team/.claude.json"
 check "cancelled after another folder's account came" "$(lands "$A" "$team_key")" $'done\ttwin'
+rm -f "$HOME/.claude-team/.claude.json"
+check "cancelled after the folder's first account came" "$(lands "$C" "$team_key")" $'done\tin'
 folder "$HOME/.claude-team" "$B"
 check "cancelled with the same account there is a cancel" "$(lands "$B" "$team_key")" $'done\tcancelled'
 folder "$HOME/.claude-team" "$B"; cp "$T/login.wait" "$T/login"
