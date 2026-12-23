@@ -2520,6 +2520,11 @@ WAY_JOBS = [
     ("fleet install --force", WT, ("install",)),
     ("cd $(dirname x) && echo x > f", "", ("name-folder",)),
     ("cd - && npm install", "ajsoftworks/other", ("name-folder",)),
+    # A cd that may fail: the file is meant for its folder, so name that.
+    ("mkdir -p /tmp/q12 && cd /tmp/q12 && echo a > m1.txt\necho b > m2.txt", "ajsoftworks/klepsydra", ("name-folder", "change", "read")),
+    ("cd /tmp/q12; echo b > ./fleet/m2.txt", "ajsoftworks/klepsydra", ("name-folder", "change", "read")),
+    ("cd /tmp/q12; echo b > ~/ajsoftworks/klepsydra/fleet/m2.txt", "ajsoftworks/klepsydra", ("change", "read")),
+    ("tmux -S /tmp/tmux-1001/klepsydra send-keys -t %3 hi Enter", "ajsoftworks", ("message", "test-run")),
     ('S=$(pick); sed -i "$S" notes.md', "ajsoftworks/other", ("edit", "run")),
     ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("read", "run")),
     ('S=$(pick); sed "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),  # it writes, by its redirect
@@ -2542,6 +2547,7 @@ WAY_JOBS = [
 # (command, the commands its refusal names): a blank filled wrongly is worse than one left
 # open, as it sends the agent to another pull request or another agent.
 WAY_FILLS = [
+    ("env -C ~/ajsoftworks/other bash -c 'until gh pr checks 213 | grep -q pass; do sleep 60; done'", ["gh pr checks 213 -R OWNER/REPO --watch"]),
     ("tmux -S /tmp/x/sock send-keys -t %0 hi Enter", ["fleet send PANE "]),
     ("tmux -L klepsydra send-keys -t %3 hi", ["fleet send %3 "]),
     ("cd ~/ajsoftworks/other && until gh pr checks 213 | grep -q pass; do sleep 60; done", ["gh pr checks 213 -R OWNER/REPO --watch"]),
@@ -2617,7 +2623,7 @@ def ways_out(g, home):
             if blanks - set(BLANKS):
                 fails.append(f"a blank nobody can fill: {way!r}")
                 continue
-            other = re.search(r"-S |-L (?!klepsydra)|TMUX_TMPDIR=", cmd)  # (%3 on another server is no agent's pane)
+            other = re.search(r"-S (?!\S*/klepsydra )|-L (?!klepsydra)|TMUX_TMPDIR=", cmd)  # (%3 on another server is no agent's pane)
             if "PANE" in blanks and re.search(r"-t ?%\d+", cmd) and not other or "N" in blanks and re.search(r"gh pr (view|checks) \d+(\s|$)", cmd):
                 fails.append(f"a blank the command fills: {what!r} -> {way!r}")
             typed = BLANK.sub(lambda m: BLANKS[m[0]], way)
@@ -4338,7 +4344,12 @@ MUTANTS = [
     ("a worktree's removal told to make one", 'fleet_guard.py', 'if sub == "worktree" else', 'if sub == "x" else'),
     ("a pane of another tmux server read as an agent's", 'fleet_guard.py', 'pane = "" if other else pane', 'pane = pane'),
     ("TMUX_TMPDIR names no other server", 'fleet_guard.py', 'other = any(w.startswith("TMUX_TMPDIR=") for w in ctx.all_words)', 'other = False'),
-    ("tmux -S names no other server", 'fleet_guard.py', 'other = other or c == "S"', 'pass'),
+    ("tmux -S names no other server", 'fleet_guard.py', 'other = other or (c == "S" and base(v) != FLEET_SOCKET)', 'pass'),
+    ("the fleet's own socket path read as another server", 'fleet_guard.py', '(c == "S" and base(v) != FLEET_SOCKET)', '(c == "S")'),
+    ("a file meant for the folder of a cd told only to go by PR", 'fleet_guard.py', '*([NAME_FOLDER] if moved else [])', '*[]'),
+    ("a file of main named whole told to name its folder", 'fleet_guard.py', 'any(os.path.relpath(path, d) in words for d in here)', 'True'),
+    ("a file of main told to name its folder with no cd", 'fleet_guard.py', 'moved = len(here) < len(ctx.at or []) and', 'moved ='),
+    ("a pull request's repo lost after env -C", 'fleet_guard.py', '|\\s(-C|--chdir)\\b", cmd)', '", cmd)'),
     ("tmux -L names no other server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'pass'),
     ("the fleet's own -L read as another server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'other = True'),
     ("a pull request's repo lost after a cd", 'fleet_guard.py', 'named, repo = bool(repo) or moved,', 'named, repo = bool(repo),'),
@@ -4362,7 +4373,7 @@ MUTANTS = [
     ("a way the guard refuses", 'fleet_guard.py', '"git -C {MAIN} pull --ff-only origin main"', '"git -C {MAIN} pull"'),
     ("a sed that reads told to edit", 'fleet_guard.py', "[READ_LINES] if reads", "[EDIT] if reads"),
     ("a sed that edits told to read", 'fleet_guard.py', "[EDIT] if writes", "[READ_LINES] if writes"),
-    ("an installed copy with no way to install", 'fleet_guard.py', "else [CHANGE, INSTALL, READ]", "else [CHANGE, READ]"),
+    ("an installed copy with no way to install", 'fleet_guard.py', "        ways = [CHANGE, INSTALL, READ]\n", "        ways = [CHANGE, READ]\n"),
     ("a pull of main told only to make a worktree", 'fleet_guard.py', 'return sub == "pull" or', "return"),
     ("checks waited on as an event first", 'fleet_guard.py', "return ways[::-1] if", "return ways if"),
     ("a way that fails in the main checkout", 'fleet_guard.py', '"cd /tmp && claude -p \'PROMPT\'"', '"claude -p PROMPT"'),

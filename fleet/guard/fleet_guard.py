@@ -2051,7 +2051,7 @@ def check_tmux(seg, pi, ctx):
                     elif c in "Sf":
                         fleet_server = True  # a socket path or config file: not one the guard can read
                         own_fleet = own_fleet or c == "S"
-                        other = other or c == "S"
+                        other = other or (c == "S" and base(v) != FLEET_SOCKET)
                         conf = conf or c == "f"
                     break
                 if c == "C":
@@ -3749,8 +3749,15 @@ def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refus
         pass
     elif holder:
         ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
+    elif path == ctx.checkout or path.startswith(ctx.checkout + "/"):
+        # Named from the folder the command stands in, which may be another one (a cd that
+        # may fail, then echo x > out.txt): the file is likely meant for that one.
+        here = [d for d in ctx.at or [] if in_main_checkout(d, ctx)]
+        words = {os.path.normpath(w) for w in ctx.all_words}
+        moved = len(here) < len(ctx.at or []) and any(os.path.relpath(path, d) in words for d in here)
+        ways = [*([NAME_FOLDER] if moved else []), CHANGE, READ]
     else:
-        ways = [CHANGE, READ] if path == ctx.checkout or path.startswith(ctx.checkout + "/") else [CHANGE, INSTALL, READ]
+        ways = [CHANGE, INSTALL, READ]
     ctx.deny(
         "protected",
         f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
@@ -4695,7 +4702,7 @@ def check_pr_polls(cmd, ctx):
         x.settle(code)
     polled = next(((s.words, k) for s, k, fed in code.reads for x in code.around[id(s)] if x.polls(s, k, fed)), None)
     if polled:
-        ctx.deny("poll", POLL, *pr_ways(*polled, moved=bool(re.search(r"\b(cd|pushd|popd|GH_REPO)\b", cmd))))
+        ctx.deny("poll", POLL, *pr_ways(*polled, moved=bool(re.search(r"\b(cd|pushd|popd|GH_REPO)\b|\s(-C|--chdir)\b", cmd))))
 
 
 def decide(payload, ctx_home=None):
