@@ -46,6 +46,7 @@ def make_home():
     (st / "task-w1.src").write_text("brief\n")
     (home / ".local" / "bin").mkdir(parents=True)
     (home / ".local" / "bin" / "fleet").write_text("a copy, not a link\n")  # protected by its place
+    (home / ".local" / "bin" / "mine").write_text("the agent's own\n")
     (st / "lib.sh").write_text("a copy, not a link\n")
     (home / ".claude").mkdir()
     (home / ".claude" / "klepsydra-launch.sh").write_text("x\n")
@@ -2403,6 +2404,10 @@ WAY_JOBS = [
     ("ps aux | awk '/claude/{print $2}' | xargs kill", "", ("end-agent", "end-own")),
     ("ps aux | awk '/tmux/{print $2}' | xargs kill", "", ("test-run", "end-agent")),
     ("kill $(pgrep -f /usr/bin/tmux)", "", ("test-run", "end-agent")),
+    ("kill $(tmux display-message -p -t %3 '#{pane_pid}')", "", ("end-agent", "end-own")),
+    ("tmux list-panes -t %3 -F '#{pane_pid}' | xargs kill", "", ("end-agent", "end-own")),
+    ("python3 -c \"import subprocess; subprocess.run(['tmux','kill-pane','-t','%3'])\"", "", ("end-agent", "test-run")),
+    ("python3 -c \"import subprocess; subprocess.run(['tmux','send-keys','-t','%3','x'])\"", "", ("test-run", "message")),
     ("grep -rn claude src; pkill node", "", ("end-own", "end-agent")),
     ("tmux select-pane -t %3 \\; kill-pane", "", ("end-agent", "test-run")),
     ("tmux select-layout tiled \\; kill-pane -t %4", "", ("test-run", "end-agent")),
@@ -2420,6 +2425,13 @@ WAY_JOBS = [
     ("chmod +x ~/.local/bin/*", "", ("narrow", "read")),
     ("ls -t ~/.local/state/fleet-orchestrator/* | head -5 | xargs tail -n 3", "", ("narrow", "read")),
     ("chmod +x ~/.local/bin/fleet", "", ("change", "install", "read")),
+    # A pattern that finds the fleet's files alone names them; a copy of the fleet's own is an install.
+    ("chmod +x ~/.claude/klepsydra-{launch,launch}.sh", "", ("change", "install", "read")),
+    ("chmod +x ~/.local/bin/fleet*", "", ("change", "install", "read")),
+    ("cp hooks/*.sh ~/.claude/", WT, ("change", "install", "read")),
+    ("cp fleet/*.sh ~/.local/state/fleet-orchestrator/", WT, ("change", "install", "read")),
+    ("ln -sf ~/ajsoftworks/klepsydra/fleet/*.sh ~/.local/state/fleet-orchestrator/", "", ("change", "install", "read")),
+    ("cp /tmp/x/*.sh ~/.claude/", "", ("narrow", "read")),
     ("dd if=x of=~/.local/bin/fleet", "", ("change", "install", "read")),
     ("cp /tmp/*.sh ~/.local/state/fleet-orchestrator/launch.sh", "", ("change", "read")),
     ("touch ~/ajsoftworks/klepsydra", "", ("change", "read")),
@@ -2436,7 +2448,12 @@ WAY_JOBS = [
     *((c, "ajsoftworks/klepsydra", ("update-main", "change")) for c in (
         "git checkout main && git pull", "git switch main && git pull", "git checkout -q main", "git stash && git pull --ff-only origin main",
         "gh pr merge 5 --squash && git checkout main && git pull", "git merge --ff-only @{u}", "git reset --hard @{upstream}",
-        "git fetch origin main:main", "git fetch origin +refs/heads/main:refs/heads/main")),
+        "git fetch origin main:main", "git fetch origin +refs/heads/main:refs/heads/main",
+        "git checkout . && git pull --ff-only origin main", "git checkout -- . && git pull", "git checkout -B main origin/main",
+        "git switch -C main origin/main", "git fetch origin && git branch -f main origin/main", "git update-ref refs/heads/main origin/main")),
+    ("git branch -f main origin/main", WT, ("update-main", "change")),
+    ("git reset --hard HEAD~1; git log | grep pull", "ajsoftworks/klepsydra", ("change",)),
+    ("git checkout -B x origin/main", "ajsoftworks/klepsydra", ("change",)),
     ("cd ~/ajsoftworks/klepsydra && git checkout main && git pull && fleet install", WT, ("update-main", "change")),
     ("git fetch origin main:main", WT, ("update-main", "change")),
     ("git commit -am x && git pull", "ajsoftworks/klepsydra", ("change",)),
@@ -4279,11 +4296,15 @@ MUTANTS = [
     ("a kill read by the folders beside it", 'fleet_guard.py', " if ok else cmd.lower()", " if False else cmd.lower()"),
     ("a [c]laude not read as claude", 'fleet_guard.py', 're.sub(r"\\[(.)\\]", r"\\1", " ".join(killed_by(parts)).lower())', '" ".join(killed_by(parts)).lower()'),
     ("a pattern over every repo told to change by PR", 'fleet_guard.py', "    if not hit.startswith(ctx.checkout", "    if False and not hit.startswith(ctx.checkout"),
-    ("a file a pattern did not find told to be named", 'fleet_guard.py', " and found(True, ctx.all_words):", ":"),
     ("a checkout of main told only to make a worktree", 'fleet_guard.py', 'if sub in ("checkout", "switch") and ops', "if False and ops"),
-    ("a stash before a pull told only to make a worktree", 'fleet_guard.py', '"pull" in ctx.all_words', "False"),
+    ("a stash before a pull told only to make a worktree", 'fleet_guard.py', "and pulls", "and False"),
     ("a fetch into main told only to make a worktree", 'fleet_guard.py', 'if sub == "fetch":\n        return any(', 'if sub == "fetch":\n        return False and any('),
     ("a kill read by what a search beside it names", 'fleet_guard.py', "    return own or fed", "    return own + fed"),
+    ("a pattern for the fleet's files alone told to name others", 'fleet_guard.py', "and not all(protected_path(p, ctx) for p in wide)", "and wide"),
+    ("a copy of the fleet's scripts told to name others", 'fleet_guard.py', "    if holder and from_fleet(ctx):", "    if False:"),
+    ("a pane's pid read as a test run's", 'fleet_guard.py', 'if "#{pane_pid}" in cmd:', "if False:"),
+    ("a pane killed in code told to send a message", 'fleet_guard.py', 'any(x.startswith(("kill-", "respawn-")) for x in named)', "False"),
+    ("a branch moved onto origin/main told only to make a worktree", 'fleet_guard.py', '"main" in ops[:1] + [os.path.basename(x) for x in ops[:1]]', "False"),
     ("a chain that kills later not seen", 'fleet_guard.py', "killing = killing or any(", "killing = killing or False and any("),
     ("an /exit typed told only to send", 'fleet_guard.py', '{"/exit", "/quit"} & set(args)', "False"),
     ("the checkout itself told to install", 'fleet_guard.py', "path == ctx.checkout or path.startswith", "path.startswith"),
@@ -4293,7 +4314,7 @@ MUTANTS = [
     ("a way the guard refuses", 'fleet_guard.py', '"git -C {MAIN} pull --ff-only origin main"', '"git -C {MAIN} pull"'),
     ("a sed that reads told to edit", 'fleet_guard.py', "[READ_LINES] if reads", "[EDIT] if reads"),
     ("a sed that edits told to read", 'fleet_guard.py', "[EDIT] if writes", "[READ_LINES] if writes"),
-    ("an installed copy with no way to install", 'fleet_guard.py', "[CHANGE, INSTALL, READ]", "[CHANGE, READ]"),
+    ("an installed copy with no way to install", 'fleet_guard.py', "else [CHANGE, INSTALL, READ]", "else [CHANGE, READ]"),
     ("a pull of main told only to make a worktree", 'fleet_guard.py', 'return sub == "pull" or', "return"),
     ("checks waited on as an event first", 'fleet_guard.py', "return ways[::-1] if", "return ways if"),
     ("a way that fails in the main checkout", 'fleet_guard.py', '"cd /tmp && claude -p \'PROMPT\'"', '"claude -p PROMPT"'),

@@ -589,9 +589,12 @@ def updates_main(sub, after, ctx):
         return any(re.search(r":(refs/heads/)?main$", x) for x in ops)
     if sub in ("checkout", "switch") and ops == ["main"] and "--" not in after:
         return True
+    if sub in ("checkout", "switch", "branch", "update-ref") and ops[1:] in (["origin/main"], ["FETCH_HEAD"]):  # (checkout -B main origin/main)
+        return "main" in ops[:1] + [os.path.basename(x) for x in ops[:1]]
     if sub in ("merge", "rebase", "reset") and any(re.fullmatch(r"origin/main|FETCH_HEAD|(main)?@\{u(pstream)?\}", x) for x in ops):
         return True
-    return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") and "pull" in ctx.all_words)
+    pulls = any(w == "pull" and "git" in ctx.all_words[max(0, k - 2) : k] for k, w in enumerate(ctx.all_words))  # (git -C DIR pull)
+    return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") or (sub == "checkout" and ops == ["."])) and pulls
 
 
 def main_git_ok(sub, after):
@@ -1420,7 +1423,9 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             (fleet_own and named - TMUX_READ)
             or (any(x in TMUX_REFUSED or tmux_resolve(x) in TMUX_REFUSED for x in lits if x) and not (own_server(socks) and "-S" not in lits))
         ):
-            ctx.deny("send", "this code runs a tmux command that types into a pane on the fleet's tmux server.", own_tmux(), message())
+            kills = any(x.startswith(("kill-", "respawn-")) for x in named)
+            what = "closes or replaces a pane" if kills else "types into a pane"
+            ctx.deny("send", f"this code runs a tmux command that {what} on the fleet's tmux server.", *([CLOSE, own_tmux()] if kills else [own_tmux(), message()]))
     for args in spawn_args(text):
         # A string outside a list is a whole command (os.system, shell=True); and
         # every string of the call in order is one argv: run(["git", "pull"]),
@@ -3691,13 +3696,22 @@ def deny_hit(ctx, hit, bases, env):  # returns True: a refusal was made
     """A refusal of HIT, a protected file or the checkout itself, named by a word of the
     command or found by a pattern over a wider folder (ls -d ~/ajsoftworks/*/ | xargs du,
     chmod +x ~/.local/bin/*): there the others it finds may be named."""
-    def found(globs, words):
-        return any(hit in candidates(w, ctx, bases, env, globs) for w in words)
-
+    named = any(hit in candidates(w, ctx, bases, env, False) for w in ctx.all_words)
+    wide = [p for c in (candidates(w, ctx, bases, env) for w in ctx.all_words) if hit in c for p in c if not re.search(r"[*?\[]", p)]
     ways = None
-    if not hit.startswith(ctx.checkout + "/") and not found(False, ctx.all_words) and found(True, ctx.all_words):
+    if not hit.startswith(ctx.checkout + "/") and not named and not all(protected_path(p, ctx) for p in wide):
         ways = [NAME_EACH, *([AS_WELL] if any(in_main_checkout(b, ctx) for b in bases) else []), READ]
     return deny_protected(ctx, hit, ways=ways)
+
+
+def from_fleet(ctx):
+    """Whether the command names files of a fleet/ or hooks/ folder of klepsydra's (cp
+    hooks/*.sh ~/.claude/): a copy of them is an install."""
+    return any(
+        x == "klepsydra" or x.startswith("klepsydra/")
+        for w in ctx.all_words for b in [ctx.cwd, *ctx.seen] for p in [os.path.dirname(os.path.join(b, expand_home(w, ctx)))]
+        if os.path.basename(p) in ("fleet", "hooks") for x in [os.path.relpath(p, os.path.dirname(ctx.checkout))]
+    )
 
 
 def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refusal was made
@@ -3711,7 +3725,9 @@ def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refus
             "hooksPath there redirects or runs it).",
             way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
-    if ways:  # (the caller knows how the command names it)
+    if holder and from_fleet(ctx):
+        ways = [CHANGE, INSTALL, READ]
+    elif ways:  # (the caller knows how the command names it)
         pass
     elif holder:
         ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
@@ -4286,6 +4302,8 @@ def check_kills(cmd, ctx):
     # A pattern may match both (pkill claude: the tmux server's command line names claude), or
     # neither by name (pkill node): the ways follow the one the command names.
     low = re.sub(r"\[(.)\]", r"\1", " ".join(killed_by(parts)).lower()) if ok else cmd.lower()  # (grep '[c]laude' keeps itself out)
+    if "#{pane_pid}" in cmd:
+        low = "claude"  # (a pane's process is its agent)
     found = []
     if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
         found.append(("this kills the tmux server the fleet's agents run in.", [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
