@@ -142,6 +142,7 @@ class Seg:
         self.after_group = False  # it starts where a ( ) subshell closes (not a case pattern's ))
         self.sep = ""  # the operator before it: "", ";", "\n", "&&", "||", "|", "&", "(", ")"
         self.before_c = None  # the folders before a git -C
+        self.careful = None  # the same, by the careful walk
         self.pattern = False  # a case pattern
         self.piped = False  # in a pipeline or backgrounded: a subshell too
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
@@ -922,7 +923,7 @@ class Walk:
         return out[:MAX_DIRS]
 
 
-def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
+def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None, careful=False):
     """The folders each of SEGS may stand in, following cd, pushd and popd in
     order. START: where the command starts; ENV: variables an outer command
     set; FILLED: NAME -> the words of the $(...) that filled it (read and
@@ -939,7 +940,10 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
     possible, and a variable set there is unknown from then on. A relative cd
     in a loop or a function body may run any number of times: the folder is
     unknown. A ( ) subshell or a $(...) starts straight from where its shell
-    stood and changes nothing after its close."""
+    stood and changes nothing after its close.
+
+    CAREFUL: a pipeline or a || makes every later cd unsure too, and so is a cd to a
+    folder that does not exist yet, unless mkdir or git clone made it in the same chain."""
     res = Walk()
     filled = {} if filled is None else filled
     git_sub = git_sub or git_sub_simple
@@ -984,7 +988,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
         if "&" in seps or sc.hoped and any(x in ("||", "|", "|&") for x in seps):  # its cd ran in the background, or may have failed
             sc.cur, sc.hoped = res.cap(sc.chain_from + sc.chain_via + sc.cur), False
         if any(x in ("||", "|", "|&", "&", "case )") for x in seps):
-            sc.straight, sc.bent = False, sc.bent or any(x in ("&", "case )") for x in seps)
+            sc.straight, sc.bent = False, sc.bent or careful or any(x in ("&", "case )") for x in seps)
 
     nexts = {id(a): b.sep for a, b in zip(segs, segs[1:]) if not getattr(b, "dropped", None)}  # the operator after each
     for s in segs:
@@ -1162,7 +1166,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 # ran: one that starts its line (after &&, an earlier step may fail).
                 sc.moved = sc.moved or s.sep in ("", ";", "\n", "(")
                 sc.moved_chain = sc.chain
-            elif sure and nexts.get(id(s)) == "&&" and all(t.startswith("/") and not re.search(r"[$*?\[`{]|^/(dev|proc)(/|$)", t) for t in targets):
+            elif sure and not careful and nexts.get(id(s)) == "&&" and all(t.startswith("/") and not re.search(r"[$*?\[`{]|^/(dev|proc)(/|$)", t) for t in targets):
                 # A folder not there now: what && joins to this cd runs only when it is.
                 sc.chain_via, sc.cur = res.cap(sc.chain_via + cur), targets
                 sc.chained = sc.hoped = True
@@ -1170,7 +1174,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 sc.cur = cur + targets
             sc.cur = res.cap(sc.cur)
             sc.seen = res.cap(sc.seen + sc.cur)
-        elif p == "mkdir" or (p == "git" and git_sub(w[pi + 1 :]) in ("worktree", "clone")):
+        elif p == "mkdir" or (p == "git" and git_sub(w[pi + 1 :]) in ("clone", *(() if careful else ("worktree",)))):
             # Folders this command makes: a later cd into one, in the same &&
             # chain, moves what follows.
             ops = [x for x in w[pi + 1 :] if not x.startswith("-") and x not in ("worktree", "add", "clone")]

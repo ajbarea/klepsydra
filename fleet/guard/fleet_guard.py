@@ -393,9 +393,7 @@ class Ctx:
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
-        self.own = set()  # the folders it makes a repository of their own (own_repos)
-        self.near = False  # it stands in the klepsydra repository
-        self.names = False  # it names klepsydra, or a worktree
+        self.careful = []  # the folders the command being read may stand in by the walk's careful reading
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.sets = {}  # NAME ("@": the positionals) -> an Origin per place the command sets it (collect_sets)
@@ -934,6 +932,11 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             return [b for b in git_bases(s.words[pi + 1 :], s.words[:pi], here_cur, ctx, env_now) if b != UNKNOWN_DIR] or here_cur
         return None
 
+    # git's shared config and refs are judged by a more careful walk: a cd that may fail, or
+    # into a folder that may be a copy of a worktree, leaves the folder before it possible.
+    shellpath.walk(segs, folders_of(start + ctx.careful, ctx) if depth else start, ctx.home, env, dict(ctx.filled), hook=git_where, git_sub=git_sub, careful=True)
+    for s in segs:
+        s.careful = s.before_c
     walked = shellpath.walk(segs, start, ctx.home, env, ctx.filled, hook=git_where, git_sub=git_sub)
     where, shell, env, seen = walked.where, walked.shell, walked.env, walked.seen
     if depth == 0:  # the command's own shell: a quoted value or a child shell defines none here
@@ -948,10 +951,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     # later in the command: judged from every folder the command may stand in.
     for sid, folders in walked.anywhere.items():
         where[sid] = shell[sid] = folders_of(where.get(sid, []) + folders, ctx)
-    ctx.names = ctx.names or re.search(r"/klepsydra|\bworktree\b", cmd) is not None
-    ctx.near = ctx.near or any(shares_config(b, ctx) for b in {*start, *itertools.chain(*where.values())})
-    for s in segs:
-        ctx.own |= own_repos(s, segs, ctx, where, start, walked.env_at.get(id(s), env))
     ctx.oldpwd = list(dict.fromkeys((ctx.oldpwd if depth else []) + walked.oldpwd))
     for k, v in walked.maybe.items():
         ctx.maybe[k] = list(dict.fromkeys(ctx.maybe.get(k, []) + v))[:16]
@@ -975,7 +974,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ei = effective_index(words, pi) if pi < len(words) else pi
         free = free or (pi < len(words) and powershell_reads(base(words[ei]), words[ei + 1 :]))
         here = where.get(id(s), start)
-        ctx.at = here
+        ctx.at, ctx.careful = here, s.careful or here
         env_s = walked.env_at.get(id(s), env)  # the variables the command knows here
         # A value assigned can run later (GIT_EDITOR=claude; X='tmux send ..'; $X),
         # and so can an option's value given to a program that runs things.
@@ -989,7 +988,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                     value, ctx.value = ctx.value, True
                     analyze(val, ctx, depth + 1, here, env_s, real=False)
                     ctx.value = value
-                    ctx.at = here
+                    ctx.at, ctx.careful = here, s.careful or here
         ctx.posix = posix
         if not free:
             built = [v for k in s.subst_words if k < len(words) for v in fold_word(segs, s, k)]
@@ -1015,7 +1014,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 ctx.held = True  # (check_heavy reads what the shell runs, not an interpreter's strings)
                 for text in texts:
                     check_code(text, ctx, here, depth, env_s, langs)
-                    ctx.at = here
+                    ctx.at, ctx.careful = here, s.careful or here
                 ctx.held, ctx.posix = held, posix
             if not CODE.match(effective_program(words, pi)):
                 # Each word's value may itself be a command (bash -c 'cl'\''aude'),
@@ -1032,7 +1031,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     ctx.posix = posix or ((real_text or not free) and ep not in ("bash", "zsh", "eval"))  # (watch, at and tmux run sh)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
-                    ctx.at = here
+                    ctx.at, ctx.careful = here, s.careful or here
                 ctx.script, ctx.posix = script, posix
                 ctx.held = held
         # Every position that names git or a program that writes is checked, as
@@ -3643,67 +3642,14 @@ def common_dir(folder):
     return None
 
 
-def holds_git(words, ctx, here, env):
-    """Whether one of WORDS names a folder with a .git in it, or that .git: a copy of it, or a
-    link to it, shares its config."""
-    for w in words:
-        x = expand_home(re.sub(r"^(-\w|--[\w-]+=)(?=[~./])", "", w), ctx, env)
-        for p in (os.path.normpath(os.path.join(b, x)) for b in here):
-            if any(os.path.basename(y) == ".git" or os.path.lexists(os.path.join(y, ".git")) for y in (itertools.islice(glob.iglob(p), 50) if re.search(r"[*?[]", p) else [p])):
-                return True
-    return False
-
-
-GIT_MAKES = re.compile(r"-b|-c|-o|-u|-j|--(?:initial-branch|template|object-format|ref-format|branch|depth|origin|config|filter|upload-pack|jobs|reference)")
-
-
-def own_repos(s, segs, ctx, where, start, env):
-    """The folders segment S makes repositories of their own: what git clone (gh repo clone)
-    fills, a worktree of another repository, and what git init starts, unless the command
-    SEGS copies or links a folder with a .git (git init keeps the one it finds)."""
-    w, here = s.words, where.get(id(s), start)
-    k = next((k for k, x in enumerate(w) if base(x) in ("git", "gh")), None)
-    if k is None:
-        return set()
-    rest = w[k + 1 :]
-    sub = git_sub(rest) if base(w[k]) == "git" else "clone" if rest[:2] == ["repo", "clone"] else ""
-    if sub not in ("clone", "init", "worktree"):
-        return set()
-    homes = git_bases(rest, w[:k], getattr(s, "before_c", None) or here, ctx, env) if base(w[k]) == "git" else here
-    after = rest[rest.index(sub) + 1 :]
-    ops = [x for n, x in enumerate(after) if not x.startswith("-") and not (n and GIT_MAKES.fullmatch(after[n - 1]))]
-    if sub == "init":
-        if any(base(x.words[pi]) not in ("git", "cd") and holds_git(x.words[pi + 1 :], ctx, where.get(id(x), start), env)
-               for x in segs if (pi := program_index(x.words)) < len(x.words)):  # fmt: skip
-            return set()
-        ops = ops or ["."]
-    elif sub == "clone":
-        ops = [*ops[1:], *(re.sub(r"\.git$", "", os.path.basename(x.rstrip("/"))) for x in ops[:1])]
-    else:
-        homes = [b for b in homes if not shares_config(b, ctx)]
-    return {realpath(d) for b in homes for d in (resolve_dir(b, expand_home(x, ctx, env)) for x in ops) if not d.startswith(UNKNOWN_DIR)}
-
-
-def shares_config(path, ctx):
-    """Whether PATH, as it is on disk, is in the klepsydra repository: the main checkout or any
-    of its worktrees wherever they are (/tmp too), which share its config and refs; or a
-    folder the guard cannot resolve."""
+def in_repo(path, ctx):
+    """Whether PATH is in the klepsydra repository: the main checkout or any of
+    its worktrees wherever they are (/tmp too), which share its config and
+    refs; or a folder the guard cannot resolve."""
     if path == UNKNOWN_DIR:
         return True
     r = realpath(path)
     return r == ctx.checkout or r.startswith(ctx.checkout + "/") or common_dir(r) == realpath(os.path.join(ctx.checkout, ".git"))
-
-
-def in_repo(path, ctx, named=False):
-    """Whether a git command in PATH may change the klepsydra repository's config or refs: PATH
-    is in it, or does not exist yet in a command near klepsydra, which may make it a worktree,
-    a copy of one or a link to one (git worktree add, cp -a, tar, ln -s), unless the command
-    makes it, or a folder in it, a repository of its own (own_repos). NAMED: git -C gives its whole path, so
-    standing in klepsydra says nothing of it."""
-    if shares_config(path, ctx):
-        return True
-    r = realpath(path)
-    return (ctx.names or (ctx.near and not named)) and not os.path.isdir(r) and common_dir(r) is None and not any(r == o or r.startswith(o + "/") or o.startswith(r + "/") for o in ctx.own)
 
 
 # git config keys a worktree may set: they change nothing a pull of main or
@@ -3821,7 +3767,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         gi = git_split(rest)
         after = rest[gi + 1 :]
         bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
-        named = any(x == "-C" and expand_home(y, ctx, env).startswith("/") for x, y in itertools.pairwise(rest[:gi]))
+        wide = git_bases(rest, words[:pi], s.careful or bases, ctx, env)
         # Only main reaches the main checkout: `git pull --ff-only origin main`,
         # named in full (an upstream or a bare pull reads config a worktree can
         # change), with no -c, --git-dir or GIT_* setting; git stash list and
@@ -3838,7 +3784,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             and all(x in PULL_OPTS for x in after if x.startswith("-"))
         )
         pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
-        if git_env_changed(ctx, own=mine) and any(in_repo(b, ctx, named) for b in bases):
+        if git_env_changed(ctx, own=mine) and any(in_repo(b, ctx) for b in wide):
             return ctx.deny(
                 "protected",
                 f"`git {sub}` runs here with git's environment changed (GIT_DIR, GIT_CONFIG*, HOME, "
@@ -3848,7 +3794,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             )
         ckeys = [pre[k + 1].split("=", 1)[0] for k, x in enumerate(pre[:-1]) if x in ("-c", "--config-env")]
         ckeys += [x.split("=", 2)[1] for x in pre if x.startswith("--config-env=")]
-        if any(in_repo(b, ctx, named) for b in bases) and any(C_DANGER.search(k) for k in ckeys):
+        if any(in_repo(b, ctx) for b in wide) and any(C_DANGER.search(k) for k in ckeys):
             return ctx.deny(
                 "protected",
                 f"`git -c` here sets {', '.join(k for k in ckeys if C_DANGER.search(k))} for this command, which can "
@@ -3863,14 +3809,14 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         # git config -f FILE writes FILE alone: a file git does not read for
         # this repository is no shared state.
         private = sub == "config" and config_files(after) and not named_file
-        if (any(in_repo(b, ctx, named) for b in bases) and not private) or named_file:
+        if (any(in_repo(b, ctx) for b in wide) and not private) or named_file:
             why = shared_git_write(sub, after)
             if why:
                 return ctx.deny(
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
                     "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
-                    *([] if all(shares_config(b, ctx) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),
+                    *([] if all(in_repo(b, ctx) and b != UNKNOWN_DIR for b in wide) else [FULL_REPO]),
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
@@ -4221,7 +4167,7 @@ def from_fleet(srcs, ctx, bases, env):
     checkout of it, or either folder whole (cp hooks/*.sh ~/.claude/, rsync fleet/ DIR):
     such a copy is an install."""
     froms = [os.path.normpath(p) for w in srcs for p in candidates(w, ctx, bases, env)]
-    return any({"fleet", "hooks"} & {os.path.basename(p), os.path.basename(os.path.dirname(p))} and shares_config(os.path.dirname(p), ctx) for p in froms)
+    return any({"fleet", "hooks"} & {os.path.basename(p), os.path.basename(os.path.dirname(p))} and in_repo(os.path.dirname(p), ctx) for p in froms)
 
 
 def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refusal was made
