@@ -1,10 +1,38 @@
 # IMPL: klepsydra main
 
+## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
+- **Done**: nested cases, `(( ))` as arithmetic, a cd whose failure stops its `&&` chain, a cd in the background, a pipeline over at its line's end;
+  xargs into a short list of readers; `bash -n` beside programs that only read; read-only PowerShell and docker formats; `t` of the command's own;
+  strings joined in Python only where the folder exists; `fleet heavy` seen through; a process start's text up to the later of its two ends.
+- **Refused now, let through before**: `cd X && a & b`, braces in a copy's sources, rsync's log, temp and backup options, a line that goes on after its `||`,
+  `(pat)` in a case, `read X` and `printf -v X` before `cd $X`.
+- **Reviewed**: r1 (11 Blocking), r2 (10) and r3 (11) are fixed, each with a failing row first, then a mutant. Every one was a reading loosened too far. So each
+  rule was measured on the week's 1,271 refused calls (one turned off at a time), and those that freed almost nothing are gone: text for `ssh tigris` (0 calls),
+  prose typed into one's own tmux (2), Python with an `=` (7), `bash -n` beside programs that write or run (1). The pipeline end (50) and the hoped cd (41) stay.
+  r4: 3 Blocking (a worktree the command makes counts as klepsydra's, an empty `case`, a path that ends in a newline) and 3 Should-fix, all fixed.
+  r5: 2 Blocking (a worktree added behind a wrapper or moved, and a copy of one, share the main checkout's config) and 2 Should-fix, all fixed.
+  r6: 2 Blocking (tar, `ln -s`, copytree and more make such a folder too; a slow `cp` of many files) and 1 Should-fix.
+  r7: 2 Blocking (a worktree added into an empty folder that is there; `git init` over a copy the guard cannot see), 3 Should-fix. r4 to r7 had one cause: the
+  looser `cd` rules were used for git's shared config too. So git's shared config, refs, `-c` and environment are now judged by main's own `cd` rules
+  (`walk(..., careful=True)`, `Seg.careful`), and `own_repos`, `holds_git`, `ctx.names` and `ctx.near` are gone. On 2,148 real git calls none is newly refused.
+  r8: 1 Blocking (`cd GONE && D=$(mktemp -d)`, then `cd "$D"` on the next line: D may be empty, and `cd ""` stays), fixed (`_Scope.gone`, `skipped`). No Should-fix.
+  A last pass on the r8 fix was clean; it left #1014 (a plain value set after a failed cd), which main has too.
+  CI on 02e2837d+433a9fec (PR #1015) let 6 of 1,335 mutants through. In five the guard was right and only a row was missing: a backtick no quote, a variable read fills,
+  rsync's log after a space, `(( done ))` closes the loop (`(( done == "$n" ))` still needs that check), code's chdir. Each has a row now. The sixth, `(a) in a case`, tests a
+  clause in `subshells` that only a pattern starting with esac reaches, `(esac-x)`: it has a row too. The guard's code is as reviewed at 433a9fec.
+- **Next**: PR #1015: the review posted as a comment, CI green, comments re-read, squash-merge; then
+  `git merge -s ours` of the squash into feat/guard-sed-surface (check the trees match first), and that branch's PR from `guard-dx/pr859.md`.
+- **Open on purpose**: the four above; `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`,
+  `for` or `case` counts as unsure; a Python string of several lines naming the checkout's files; `false && cd /tmp || rm -rf fleet` (main lets it through too);
+  `cp -a . X && git -C X remote remove origin` from a worktree, and the same from a folder outside klepsydra (main lets both through too).
+- **Then the sed step**: branch feat/guard-sed-surface, worktree guard-sed, stacked on this one.
+- **Tools** in `guard-dx/`: `mut881.py`, `changed.py` (real calls whose verdict differs, to read), `paired_ms.py` (two guards timed in turn).
+
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not
 - **Slice**: `needs_you_check` in `fleet/doctor.sh` reads every line but the fleet's own alerts with the guard's `choice_ask` and warns with the line's number and the words that make it a
   choice. `fleet/guard/test_guard.py` tests fixed, invented lines (`AJ_STEPS`, `FLEET_CHOICES`), so no pre-push depends on a file other sessions edit.
 - **Checked**: the real `fleet doctor` prints `ok needs-you list`; seven cases in `fleet/test_fleet.sh`.
-- **Next**: review, merge once CI is green, `fleet install`.
+- **Landed** 12-23 (PR #1007, 9b352c3a).
 - **Verify**: `python3 -I fleet/guard/test_guard.py`; the doctor shard of `make test-fleet` (CI runs it).
 
 ## Branch feat/guard-heavy-940 (#940, #953): a whole test suite runs in the heavy pool
@@ -13,7 +41,7 @@
   longest logged run plus the usual wait. `fleet/heavy.sh` prints the usual and longest time.
 - **Checked** on 0ac53bfb: 2,480 cases, the differential tests, the pool's own suite, a week of real calls (70 newly refused, all whole suites or 3+ workers).
 - **Reviewed**: 3 rounds, each a fresh Opus; r3 is clean. Its four nits (quoting in the suggested command) are fixed on fix/guard-misparse.
-- **Next**: merge once CI is green, then `git pull --ff-only origin main` in the main checkout, `fleet install`, the guard-dx line in queue.md.
+- **Landed** 12-23 (PR #1006, 4aea6dde).
 - **Known limit**: a suite run through a script of one's own (`sb.sh python -m pytest -n 8`) is not seen: scripts are not read.
 
 ## Branch feat/meter-accounts-555 (#555): choose which accounts the meter shows

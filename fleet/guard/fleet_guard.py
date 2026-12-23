@@ -155,6 +155,7 @@ NO_EXEC = {
     "export", "declare", "local", "readonly", "unset", "set", "shopt", "wait", "exit", "return",
     "break", "continue", "shift", "journalctl", "id", "whoami", "hostname", "uname", "env_list",
 }  # fmt: skip
+NO_EXEC |= {"tasklist.exe", "where.exe", "umask"}
 # Options that make a NO_EXEC program run a command.
 EXEC_OPTS = {
     "rg": ("--pre",),
@@ -174,6 +175,18 @@ NO_WRITE = {
     "uptime", "uname", "hostname", "printenv", "expr", "bc", "numfmt", "systemctl", "journalctl",
     "pgrep", "lsof", "ss", "ip", "getent", "locale", "tty", "groups", "md5sum", "cksum", "b2sum",
 }  # fmt: skip
+NO_WRITE |= {"tasklist.exe", "where.exe", "umask"}
+# Git subcommands that only read, whatever words xargs adds to them.
+GIT_LOOKS = {"ls-files", "rev-parse", "status", "describe", "ls-tree"}
+# Programs with no option that writes a file or runs a program: whatever words xargs adds.
+XARGS_READS = {
+    "cat", "head", "tail", "wc", "ls", "stat", "du", "df", "basename", "dirname", "realpath", "readlink", "grep", "egrep", "fgrep", "echo",
+    "md5sum", "sha1sum", "sha256sum", "b2sum", "cksum",
+}  # fmt: skip
+# PowerShell's cmdlets and aliases that read or print.
+PS_READS = re.compile(r"get-(?:process|childitem|item|itemproperty|content|service|ciminstance|date|command|volume|disk|netadapter|computerinfo|winevent|member|psdrive|filehash)|"
+                      r"(?:select|where|sort|measure|compare|group)-object|select-string|format-(?:table|list|wide)|test-path|convert(?:to|from)-(?:json|csv)|write-(?:output|host)|out-(?:string|host)|"
+                      r"select|where|sort|measure|group|gps|ps|gp|gi|gci|ls|dir|cat|type|gc|gsv|gcim|echo|ft|fl|fw|\?", re.I)  # fmt: skip
 # Programs that run shell commands they read (stdin, a file, their arguments):
 # with one in a command, no argument anywhere in it is plain text.
 RUNNERS = {
@@ -209,7 +222,7 @@ GIT_READ = {
     "describe", "cat-file", "for-each-ref", "merge-base", "shortlog", "name-rev",
     "check-ignore", "ls-remote", "version", "help", "fetch", "add", "commit", "push", "branch",
     "tag", "remote", "worktree", "reflog", "config", "notes", "range-diff", "format-patch",
-    "ls-tree", "show-ref", "show-branch", "whatchanged", "count-objects", "init", "clone", "archive",
+    "ls-tree", "show-ref", "show-branch", "whatchanged", "count-objects", "init", "clone", "archive", "hash-object",
     "diff-tree", "diff-index", "diff-files", "cherry", "verify-commit", "check-attr",
 }  # fmt: skip
 # Of GIT_READ, the subcommands that write files (outside the main checkout's tree).
@@ -375,10 +388,16 @@ class Ctx:
         self.env_names = set()  # every variable the command sets or unsets, nested shells too
         self.filled = {}  # NAME -> the words of the $(...) that filled it
         self.functions = set()  # functions the command defines
+        self.renames = False  # the command may give a word a new meaning: an alias, a PATH, a hashed name
+        self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
+        self.script = False  # the text being read is a sed script's: its e command runs what follows it
+        self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
+        self.careful = []  # the folders the command being read may stand in by the walk's careful reading
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.make_left = 40000  # steps left for reading Makefiles, about half a second
         self.at = None  # the folders the part being checked stands in
+        self.value = False  # the text being read is a variable's or an option's value
         self.details = []  # per refusal: {"rule", "cwd", "path", "check", "ways"}
 
     def spend(self, steps):
@@ -468,6 +487,8 @@ def kind_of(seg, prog_i, ctx, here, env):
     if p == "gh":
         return "exec" if set(rest) & {"alias", "extension", "ext", "codespace", "cs"} else "no-exec"
     if p == "command":
+        if rest and not rest[0].startswith("-"):
+            return kind_of(seg, prog_i + 1, ctx, here, env)  # (command grep: grep past any function of that name)
         return "no-exec" if rest[:1] in (["-v"], ["-V"]) else "exec"
     if p == "fleet":
         return "exec" if rest[:1] == ["heavy"] else "no-exec"
@@ -490,6 +511,42 @@ GIT_VALUED = {
               "--separate-git-dir", "--template", "-j", "--jobs", "--filter", "-u", "--upload-pack", "--shallow-since",
               "--shallow-exclude", "--bundle-uri", "--server-option", "--revision"},
 }  # fmt: skip
+
+
+def powershell_reads(p, rest):
+    """Whether the program P with arguments REST is a PowerShell that runs only cmdlets that
+    read (Get-Process x | Select Id): each pipeline step starts with one, and no step
+    redirects, calls a .NET member, a block or another program."""
+    if not re.fullmatch(r"(powershell|pwsh)\.exe", p, re.I):  # (on Linux pwsh's sort is the program)
+        return False
+    k = next((k for k, w in enumerate(rest) if re.fullmatch(r"-c(ommand)?", w, re.I)), None)
+    if k is None or not all(re.fullmatch(r"-(noprofile|nologo|noninteractive|nop)", w, re.I) for w in rest[:k]):
+        return False
+    text = re.sub(r"'[^'\n]*'", "''", " ".join(rest[k + 1 :]))
+    if re.search(r'[>&{}()`"$@#\x00-\x08\x0b-\x1f\x7f]|::|\.exe\b', text):
+        return False
+    return bool(text.strip()) and all(PS_READS.fullmatch(step.split()[0]) for step in re.split(r"[|;\n]", text) if step.strip())
+
+
+def parse_only(words, pi):
+    """Whether the shell at PI of WORDS only checks a script's syntax: bash -n FILE."""
+    ei = effective_index(words, pi)
+    opts = []
+    for w in words[ei + 1 :]:
+        if not w.startswith(("-", "+")):
+            break
+        opts.append(w)
+    return base(words[ei]) in SHELLS and "-n" in opts and all(re.fullmatch(r"-[nvx]+", w) for w in opts) and len(words) > ei + 1 + len(opts)
+
+
+@functools.lru_cache(maxsize=4096)
+def is_data(text, home):
+    """Whether TEXT, a word read as a command only in case something runs it, is data: a
+    path that is there, spaces and all, or a format of fields ({{.ID}} {{.Size}})."""
+    if re.fullmatch(r"\{\{[\w. ]+\}\}(\\[nt]|[ .:,/-]|\|?\{\{[\w. ]+\}\})*", text):
+        return True
+    p = re.sub(r"^(~|\$HOME|\$\{HOME\})(?=/)", lambda m: home, text)
+    return " " in p and p.startswith("/") and "\n" not in p and len(p) < 4096 and os.path.exists(p)
 
 
 def git_operands(sub, after):
@@ -610,7 +667,8 @@ def remove_ways(after, ctx, bases, env):
     repository may hold a worktree of the same name."""
     d = next((x for x in after[1:] if not x.startswith("-")), "")
     at = [tilde(x, ctx) for x in candidates(d, ctx, bases, env, False)] if d else []
-    name = d if re.fullmatch(r"\w[\w.-]*", d) else ""  # (git finds a worktree by its last folder too)
+    sure = all(in_repo(b, ctx) and b != UNKNOWN_DIR for b in bases)
+    name = d if sure and re.fullmatch(r"\w[\w.-]*", d) else ""  # (git finds a worktree by its last folder too)
     d = at[0] if len(set(at)) == 1 and not name and re.fullmatch(r"[~/][\w./-]+", at[0]) else "DIR"
     return [
         way("remove-worktree", "Remove it without --force, which git allows once nothing in it is left to lose", f"git -C {MAIN} worktree remove {name or d}"),
@@ -639,6 +697,8 @@ def main_git_ok(sub, after):
     upstream, worktrees without a forced removal, and read-only forms of
     remote, config, tag, notes, symbolic-ref."""
     ops = [x for x in after if not x.startswith("-")]
+    if sub == "hash-object":
+        return not has_opt(after, ("-w",))
     if sub == "fetch":
         return "--update-head-ok" not in after and not any(":" in x for x in ops) and not has_opt(after, SHALLOW + ("--set-upstream",))
     if sub == "reflog":
@@ -773,7 +833,11 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if depth > 12:
         scan_flat(cmd, ctx)  # a word read as a command only to over-approximate
         return
-    lx = Lexer(cmd)
+    if depth == 0:
+        ctx.renames = bool(re.search(r"\bPATH\+?=|\balias\b|\bhash\s+-\w*p|\benable\b|\bBASH_ENV\b", cmd))
+        ctx.posix = bool(re.search(r"(^|[\s;&|({'\"`/])(da|a)?sh\b", cmd))
+        ctx.sources = bool(re.search(r"(^|[\s;&|({'\"`])(source|\.)\s|\bBASH_ENV\b|--(rcfile|init-file)\b", cmd))
+    lx = Lexer(cmd, arith=not ctx.posix)
     segs = shellpath.keep(lx.run())  # the walk reads what the dropped commands carried
     check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
     stdin_progs = r"((ba|da|z|k|rba)?sh|source|\.|python[0-9.]*|node|perl|ruby|ed|ex)"
@@ -831,9 +895,10 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             segs.append(sg)
         runner = True
     else:
-        runner = any(
-            base(s.words[program_index(s.words)]) in RUNNERS for s in segs if program_index(s.words) < len(s.words)
-        )
+        progs = [(s.words, program_index(s.words)) for s in segs if s.words]
+        # (bash -n FILE runs nothing, so beside programs that only read, the text is no command)
+        reads = all(i < len(w) and (parse_only(w, i) or w[i] in XARGS_READS) for w, i in progs)
+        runner = not reads and any(base(w[i]) in RUNNERS for w, i in progs if i < len(w))
     texty = {}
 
     def text_ok(seg):
@@ -863,6 +928,11 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             return [b for b in git_bases(s.words[pi + 1 :], s.words[:pi], here_cur, ctx, env_now) if b != UNKNOWN_DIR] or here_cur
         return None
 
+    # git's shared config and refs are judged by a more careful walk: a cd that may fail, or
+    # into a folder that may be a copy of a worktree, leaves the folder before it possible.
+    shellpath.walk(segs, folders_of(start + ctx.careful, ctx) if depth else start, ctx.home, env, dict(ctx.filled), hook=git_where, git_sub=git_sub, careful=True)
+    for s in segs:
+        s.careful = s.before_c
     walked = shellpath.walk(segs, start, ctx.home, env, ctx.filled, hook=git_where, git_sub=git_sub)
     where, shell, env, seen = walked.where, walked.shell, walked.env, walked.seen
     for rule, why in walked.notes:
@@ -893,18 +963,25 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         pi = program_index(s.words)
         words = s.words
         free = text_ok(s)
+        ei = effective_index(words, pi) if pi < len(words) else pi
+        free = free or (pi < len(words) and powershell_reads(base(words[ei]), words[ei + 1 :]))
         here = where.get(id(s), start)
-        ctx.at = here
+        ctx.at, ctx.careful = here, s.careful or here
         env_s = walked.env_at.get(id(s), env)  # the variables the command knows here
         # A value assigned can run later (GIT_EDITOR=claude; X='tmux send ..'; $X),
         # and so can an option's value given to a program that runs things.
-        for w in words:
-            if ASSIGN.match(w) or (not free and "=" in w):
+        posix, ctx.posix = ctx.posix, True  # (git, a pager and an editor's variable run sh)
+        for k, w in enumerate(words):
+            # (fleet guard misfire ID "D=..; git -C $D": a report's text, whatever it starts with)
+            if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet")) or (not free and "=" in w):
                 val = w.split("=", 1)[1]
                 val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
-                if val.strip():
+                if val.strip() and not is_data(val, ctx.home):
+                    value, ctx.value = ctx.value, True
                     analyze(val, ctx, depth + 1, here, env_s, real=False)
-                    ctx.at = here
+                    ctx.value = value
+                    ctx.at, ctx.careful = here, s.careful or here
+        ctx.posix = posix
         if not free:
             built = [v for k in s.subst_words if k < len(words) for v in fold_word(segs, s, k)]
             check_tray(words + built, ctx)
@@ -914,22 +991,23 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 check_claude(built, ctx, env_s)
             # An option's attached value can name the program it runs (git grep -Oclaude).
             check_claude([w[k:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w) for k in range(2, len(w))], ctx, env_s)
-            check_tmux(s, pi, ctx)
+            check_tmux(s, pi, ctx, real)
             if real:
                 check_named_program(words, pi, ctx, env_s)
                 check_pattern_program(s, pi, ctx)
             texts = [w for w in words[pi + 1 :] + [t for _, t in s.redirs] if re.search(r"[\s;&|()<>$`'\"\\]", w)]
-            texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip()]
+            texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip() and not is_data(t, ctx.home)]
             # Code an interpreter runs, wherever the interpreter stands (behind
             # xargs, find -exec, watch, tmux new-window, any wrapper): the code check.
             langs = {base(x) for x in words if CODE.match(base(x))}
-            held = ctx.held
+            held, posix = ctx.held, ctx.posix
             if langs:
+                ctx.posix = True  # (os.system runs sh)
                 ctx.held = True  # (check_heavy reads what the shell runs, not an interpreter's strings)
                 for text in texts:
                     check_code(text, ctx, here, depth, env_s, langs)
-                    ctx.at = here
-                ctx.held = held
+                    ctx.at, ctx.careful = here, s.careful or here
+                ctx.held, ctx.posix = held, posix
             if not CODE.match(effective_program(words, pi)):
                 # Each word's value may itself be a command (bash -c 'cl'\''aude'),
                 # and so may a heredoc's body (bash <<EOF).
@@ -940,10 +1018,13 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")
                 texts += [w for w in dict.fromkeys([*code, *fed]) if w not in texts and re.search(r"[\s;&|()<>$`'\"\\*?[{]", w)]
                 ctx.held = held or (pi < len(words) and takes_slot(words, pi))
+                script, ctx.script = ctx.script, ctx.script or ep == "sed" or (ep == "watch" and any("sed" in t for t in texts))
                 for text in texts:
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
+                    ctx.posix = posix or ((real_text or not free) and ep not in ("bash", "zsh", "eval"))  # (watch, at and tmux run sh)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
-                    ctx.at = here
+                    ctx.at, ctx.careful = here, s.careful or here
+                ctx.script, ctx.posix = script, posix
                 ctx.held = held
         # Every position that names git or a program that writes is checked, as
         # check_claude scans every word: a wrapper the guard does not list
@@ -1382,13 +1463,32 @@ def spawn_args(text):
             out.append(re.split(r"[;\n]", text[m.end() :], maxsplit=1)[0])
             continue
         k = m.end()
-        depth, j = 0, k
+        # The later of two ends: counting every parenthesis, and passing over those in
+        # strings and comments (os.system("case 1 in 1) ..")).
+        depth = plain = 0
+        for plain in range(k, len(text)):
+            depth += {"(": 1, ")": -1}.get(text[plain], 0)
+            if depth == 0:
+                break
+        depth, j, quote = 0, k, ""
         while j < len(text):
-            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            c = text[j]
+            if c == "\\":
+                j += 1
+            elif quote:
+                if text.startswith(quote, j):
+                    j, quote = j + len(quote) - 1, ""
+            elif text.startswith(("#", "//"), j) and text[j - 1].isspace() and "\n" in text[j:]:
+                j = text.index("\n", j)  # a comment: its quotes and parentheses are text
+            elif c in "\"'`":
+                quote = c * 3 if c != "`" and text.startswith(c * 3, j) else c
+                j += len(quote) - 1
+            else:
+                depth += {"(": 1, ")": -1}.get(c, 0)
             if depth == 0:
                 break
             j += 1
-        out.append(text[k + 1 : j])
+        out.append(text[k + 1 : max(j, plain)])
     return out
 
 
@@ -1407,7 +1507,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     if any(not q for q, _ in moves):
         bases.append(UNKNOWN_DIR)  # a chdir to a folder built at run time
     bases = list(dict.fromkeys(bases))
-    text = re.sub(r"""(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
+    text = re.sub(r"""(?<!["'])(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
     ctx.env_names |= code_env_names(text)
     # The needs-you writer's own functions are no route for an agent's code, and
     # code that names needs-you writes its strings there as lines.
@@ -1490,7 +1590,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         # (a command is short: an edit script's long texts are what it writes)
         for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
             analyze(cmd, ctx, depth + 1, bases, env, real=True)
-    lits = [re.sub(r"^[+<>|]+\s*", "", x) for x in strs if x and not re.search(r"\s", x)]
+    lits = [re.sub(r"^[+<>|]+\s*", "", x) for y in strs if not re.search(r"\s", y) for x in re.split(r"(?<!\\)\\n", y) if x]  # (each line of "a\nb\n")
     # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
     # any string naming a protected path, or a folder holding one, is its target.
     spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
@@ -1511,7 +1611,8 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     paths = [re.sub(r"^\{[^}]*\}", "", x) if x.startswith("{") else x for x in lits]
     if homey:
         paths += [ctx.home + x for x in paths if x.startswith("/")]
-    paths += ["/".join(x.strip("/") for x in lits[i:j]) for i in range(len(lits)) for j in range(i + 2, min(len(lits), i + 8) + 1)]
+    joined = {"/" * lits[i].startswith("/") + "/".join(x.strip("/") for x in lits[i:j]) for i in range(len(lits)) for j in range(i + 2, min(len(lits), i + 8) + 1)}
+    paths += sorted(joined.difference(paths))
     # Strings that look like paths (a / or .) first, so a refusal names the file
     # written, not a module name (require('fs')).
     for lit in sorted(dict.fromkeys(paths), key=lambda x: not ("/" in x or "." in x.rsplit("/", 1)[-1])):
@@ -1526,7 +1627,10 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         for q in qs:
             # Any file of the main checkout only when the string names a path (a /
             # or ., a file that exists): a bare word such as "a" is no file there.
-            named = ("/" in lit and (lit in lits or lit[len(ctx.home) :] in lits)) or "." in lit.rsplit("/", 1)[-1] or os.path.lexists(q)
+            named = ("/" in lit and (lit in lits or (lit.startswith(ctx.home) and lit[len(ctx.home) :] in lits))) or "." in lit.rsplit("/", 1)[-1] or os.path.lexists(q)
+            # Strings that only stand near each other ("utf-8", "w") name a file when joined
+            # only where the folder they would name is there.
+            named = named and not (lit in joined and lit not in lits and not os.path.isdir(os.path.dirname(q)))
             # Off the read list only: any file of the main checkout only for a path
             # named outright (a relative one is judged against fleet/, hooks/ and
             # the installed copies), and never the folder itself.
@@ -2045,18 +2149,23 @@ def tmux_resolve(word):
     return hits[0] if len(hits) == 1 else None
 
 
-def check_tmux(seg, pi, ctx):
+def check_tmux(seg, pi, ctx, real=True):
+    """The tmux commands of SEG. REAL: something runs it (see analyze). fleet/lib.sh's t is
+    tmux on the fleet's server only where the command read that file, or nothing else
+    defines t."""
     words = seg.words
     starts = [i for i, w in enumerate(words) if base(w) == "tmux"]
     # fleet/lib.sh's t is tmux on the fleet's server; a program named by an
     # expansion ($(echo tmux), $T) may be tmux.
-    if pi < len(words) and (words[pi] == "t" or pi in seg.subst_words or "$" in words[pi]):
+    if pi < len(words) and (
+        (words[pi] == "t" and (ctx.sources or (real and "t" not in ctx.functions))) or pi in seg.subst_words or "$" in words[pi]
+    ):
         starts.append(pi)
     for j in starts:
         args = words[j + 1 :]
         fleet_server = base(words[j]) != "tmux"
         lib_t = own_fleet = words[j] == "t"
-        other = any(w.startswith("TMUX_TMPDIR=") for w in ctx.all_words)  # it names a server that is not the fleet's
+        other = any(re.match(r"TMUX(_TMPDIR=|=|$)", w) for w in ctx.all_words)  # set or unset, it names a server that is not the fleet's
         socket_named = control = conf = False
         k = 0
         while k < len(args) and args[k].startswith("-") and args[k] not in ("-", "--"):
@@ -2139,6 +2248,8 @@ def check_tmux(seg, pi, ctx):
                 return
         for j, piece in enumerate(cmd_words):
             name = tmux_resolve(piece)
+            if name is None and not real and not ctx.script and not ctx.value and re.fullmatch(r"[\w./:,-]+", piece):
+                continue  # (a sentence that starts with tmux: tmux has no such command)
             killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))
             if own_fleet and piece in seq and name not in TMUX_READ and not (name or "").startswith("kill") and not killing:
                 ctx.deny(
@@ -3005,6 +3116,21 @@ def xargs_drops_replace(val):
     return bool(m) and int(m.group(1)) != 1
 
 
+def xargs_reads(words, ei):
+    """Whether the xargs at EI runs a program that writes nothing whatever words its input
+    adds: xargs sha256sum, xargs -n1 du -sh, xargs -I{} git -C {} log."""
+    k, replace = xargs_program(words, ei)
+    if k is None:
+        return False
+    p, rest = base(words[k]), words[k + 1 :]
+    if p == "git":
+        rest = rest[2:] if rest[:1] == ["-C"] else rest
+        if replace and words[k + 1 : k + 3] == ["-C", replace] and rest[:1] == ["log"]:  # its input is the folder alone
+            return all(re.fullmatch(r"-\d+|--oneline", w) for w in rest[1:])
+        return rest[:1] != [] and rest[0] in GIT_LOOKS
+    return p in XARGS_READS
+
+
 def xargs_program(words, ei):
     """(the index of the program GNU xargs at EI runs, its replace string or
     None), or (None, None) where the guard cannot tell."""
@@ -3065,7 +3191,8 @@ def protected_names(segs, ctx, where, env, shell=None, env_at=None):
         env_s = (env_at or {}).get(id(s), env)
         # After --, a word with a leading dash is an operand: a file name.
         dd = s.words.index("--", pi) if "--" in s.words[pi:] else len(s.words)
-        ran = {run_file_index(s.words, pi), effective_index(s.words, pi) if pi < len(s.words) else None}
+        ei = effective_index(s.words, pi) if pi < len(s.words) else None
+        ran = {run_file_index(s.words, pi), ei, None if ei is None else slot_index(s.words, pi, ei)}
         # The code a shell or interpreter is given (bash -c CODE, python3 -c CODE)
         # is read as a command or searched, not resolved as a path.
         prog = effective_program(s.words, pi) if pi < len(s.words) else ""
@@ -3087,7 +3214,7 @@ def protected_names(segs, ctx, where, env, shell=None, env_at=None):
                 if hit:
                     out[(id(s), i)] = hit
         for i, w in enumerate(s.words + [t for _, t in s.redirs]):
-            if i not in scripts and i not in ran:
+            if i not in scripts and i not in ran and not (i == dd and i < len(s.words)):  # (-- itself ends the options)
                 # A writer's operand is a target even as a bare new name (cp x GNUmakefile).
                 tgt = i >= len(s.words) or (prog in DEST_WRITERS and i > pi)
                 at = opened if i >= len(s.words) else here
@@ -3255,9 +3382,7 @@ def in_repo(path, ctx):
     if path == UNKNOWN_DIR:
         return True
     r = realpath(path)
-    if r == ctx.checkout or r.startswith(ctx.checkout + "/"):
-        return True
-    return common_dir(r) == realpath(os.path.join(ctx.checkout, ".git"))
+    return r == ctx.checkout or r.startswith(ctx.checkout + "/") or common_dir(r) == realpath(os.path.join(ctx.checkout, ".git"))
 
 
 # git config keys a worktree may set: they change nothing a pull of main or
@@ -3375,6 +3500,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         gi = git_split(rest)
         after = rest[gi + 1 :]
         bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
+        wide = git_bases(rest, words[:pi], s.careful or bases, ctx, env)
         # Only main reaches the main checkout: `git pull --ff-only origin main`,
         # named in full (an upstream or a bare pull reads config a worktree can
         # change), with no -c, --git-dir or GIT_* setting; git stash list and
@@ -3391,7 +3517,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             and all(x in PULL_OPTS for x in after if x.startswith("-"))
         )
         pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
-        if git_env_changed(ctx, own=mine) and any(in_repo(b, ctx) for b in bases):
+        if git_env_changed(ctx, own=mine) and any(in_repo(b, ctx) for b in wide):
             return ctx.deny(
                 "protected",
                 f"`git {sub}` runs here with git's environment changed (GIT_DIR, GIT_CONFIG*, HOME, "
@@ -3401,7 +3527,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             )
         ckeys = [pre[k + 1].split("=", 1)[0] for k, x in enumerate(pre[:-1]) if x in ("-c", "--config-env")]
         ckeys += [x.split("=", 2)[1] for x in pre if x.startswith("--config-env=")]
-        if any(in_repo(b, ctx) for b in bases) and any(C_DANGER.search(k) for k in ckeys):
+        if any(in_repo(b, ctx) for b in wide) and any(C_DANGER.search(k) for k in ckeys):
             return ctx.deny(
                 "protected",
                 f"`git -c` here sets {', '.join(k for k in ckeys if C_DANGER.search(k))} for this command, which can "
@@ -3416,14 +3542,14 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         # git config -f FILE writes FILE alone: a file git does not read for
         # this repository is no shared state.
         private = sub == "config" and config_files(after) and not named_file
-        if (any(in_repo(b, ctx) for b in bases) and not private) or named_file:
+        if (any(in_repo(b, ctx) for b in wide) and not private) or named_file:
             why = shared_git_write(sub, after)
             if why:
                 return ctx.deny(
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
                     "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
-                    *([] if all(in_repo(b, ctx) for b in bases) else [FULL_REPO]),
+                    *([] if all(in_repo(b, ctx) and b != UNKNOWN_DIR for b in wide) else [FULL_REPO]),
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
@@ -3432,7 +3558,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
-                *([] if sub == "worktree" or all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),
+                *([] if all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),
                 *(remove_ways(after, ctx, bases, env) if sub == "worktree" else [CHECK_OUT, CHANGE] if sub == "fetch" and any("pull/" in x for x in after) else [UPDATE_MAIN, CHANGE] if updates_main(sub, after, ctx) else [CHANGE]),
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
@@ -3451,6 +3577,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             INSTALL,
         )
     ri = run_file_index(words, pi)
+    ri = None if parse_only(words, pi) else ri  # (bash -n FILE runs nothing)
     si = ri if ri is not None else pi if "/" in words[pi] or p == "install.sh" else None
     script = words[si] if si is not None else None
     if script is None and p in ("bash", "sh", "dash", "zsh", "ksh") and not any(x == "-c" or re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", x) for x in rest):
@@ -3472,7 +3599,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             "can put code no PR merged in place of the installed copies.",
             INSTALL,
         )
-    if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None):
+    if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)):
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -3583,14 +3710,15 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     return deny_protected(ctx, d, holder=True, ways=[CHANGE, INSTALL, READ] if from_fleet(srcs, ctx, bases, env) else None)
         for d in candidates(dest, ctx, bases, env):
             if os.path.isdir(d) or dest.endswith("/"):
-                for src in srcs:
+                for src in (y for x in srcs for y in braces(x)):
                     q = os.path.join(d, os.path.basename(src.rstrip("/")))
                     if protected_path(q, ctx):
                         return deny_protected(ctx, q)
-    if p in ("curl", "wget"):
-        dirs = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("--output-dir", "-P", "--directory-prefix")]
-        dirs += [x.split("=", 1)[1] for x in rest if x.startswith(("--output-dir=", "--directory-prefix="))]
-        dirs += [x[2:] for x in rest if x.startswith("-P") and len(x) > 2]
+    if p in ("curl", "wget", "rsync"):
+        folder = ("backup-dir", "partial-dir", "temp-dir") if p == "rsync" else ("output-dir", "directory-prefix")
+        dirs = [words[i + 1] for i in range(pi + 1, nw - 1) if long_prefix(words[i], folder) or words[i] == {"wget": "-P", "rsync": "-T"}.get(p)]
+        dirs += [x.split("=", 1)[1] for x in rest if "=" in x and long_prefix(x, folder)]
+        dirs += [x[2:] for x in rest if x.startswith("-P") and len(x) > 2 and p == "wget"]
         for d in dirs:
             for c in candidates(d, ctx, bases, env):
                 if holds_protected(c, ctx):
@@ -3605,6 +3733,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         dest = {i + 1 for i in range(pi + 1, nw - 1) if words[i] in ("-t", "--target-directory")}
         dest |= {i for i in range(pi + 1, nw) if words[i].startswith("--target-directory=")}
         dest = dest or set(ops[-1:])
+        logs = ("log-file", "write-batch", "only-write-batch")
+        dest |= {i for i in range(pi + 1, nw) if ("=" in words[i] and long_prefix(words[i], logs)) or ("=" not in words[i - 1] and long_prefix(words[i - 1], logs))}
         own = {i: x for i, x in own.items() if i in dest}
     if p == "tar" and not implied_tar(rest):
         # Creating or listing, tar writes only its archive: the word after the
@@ -3672,7 +3802,10 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
     checkout's fleet/ run as bash FILE or python3 [-I] FILE, gh (its checkout rule is
     above), a shell or interpreter given code (read as commands itself)."""
     if p == "fleet":
-        return rest[:1] != ["heavy"]
+        return rest[:1] != ["heavy"] or rest[1:2] in (["-h"], ["--help"])
+    if p == "launch.sh":  # (the worker launcher itself, main's copy or the installed link to it)
+        mine = os.path.join(ctx.protected[0], "launch.sh")
+        return all(realpath(c) == realpath(mine) for c in candidates(words[pi], ctx, bases, env, False))
     if p == "make":
         return bool(set(rest) & {"install-fleet", "install-hooks"}) and set(x for x in rest if not x.startswith("-")) <= {"install-fleet", "install-hooks", "-C"} | set(rest[i + 1] for i, x in enumerate(rest[:-1]) if x == "-C")
     if p == "gh":
@@ -3713,6 +3846,11 @@ def no_write(p, rest, sed=None):
         return not set(rest) & FIND_ACTIONS
     if p == "gh":
         return not set(rest) & {"checkout", "clone", "download", "sync", "extension", "ext"}
+    if powershell_reads(p, rest):
+        return True
+    if p == "docker":  # its subcommand first: a value of docker's own option is no subcommand
+        sub = rest[:2] if rest[:1] in (["image"], ["container"]) else rest[:1]
+        return sub in (["images"], ["ps"], ["logs"], ["inspect"], ["version"], ["info"], ["port"], ["top"], ["image", "ls"], ["image", "inspect"], ["container", "ls"])
     return p == "fleet" and rest[:1] != ["heavy"]
 
 
@@ -3817,7 +3955,7 @@ ADDRESSED = [
         r"\b(should|shall)\s+(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)\b",
         r"\b(do|would)\s+you\s+(want|like|prefer)\b",
         r"\bwant\s+(me|us|the fleet)\s+to\b",
-        r"\b(your call|up to you|your choice|let me know)\b",
+        r"\b((?<!\bfor )your call(?!\s+follow-?ups?\b)|for your call(?!\s+(?:with\s+(?-i:[A-Z])|at\s+\d{1,2}(?::\d|\s*[ap]\.?m)))|up to you|your choice|let me know)\b",
         r"\b(decide|choose|pick)\s+(whether|between|which|one)\b",
         r"\b(can|could|may|mind if)\s+(i|we|the fleet)\b",
         r"\b(needs?|awaiting|waiting (on|for)|with|pending)\s+(your|aj'?s)\s+(ok|okay|approval|go-?ahead|sign-?off|call|decision|say-?so|nod)\b",
@@ -4680,7 +4818,7 @@ class Code:
                     group_fn[at[pending[1]]] = pending[0]  # f() ( .. )
                     pending = None
                 if top and not top.opened and not top.waits and len(at) > len(top.groups):
-                    top.names |= set(re.findall(r"[A-Za-z_]\w*", " ".join(words)))  # for ((i=0; ..))
+                    top.names |= set(re.findall(r"[A-Za-z_]\w*", " ".join([*words, *(t for _, t in s.ariths)])))  # for ((i=0; ..))
                     self.heads.add(id(s))
                 empty = [x.sep for x in lst[n + 1 : n + 3]] == ["(", ")"] and not lst[n + 1].words  # NAME ()
                 for k, w in enumerate(words[:i] if head is None else words[: head + 1]):
@@ -4984,10 +5122,15 @@ def suite_in(text, folder, ctx, env, depth):
     return False
 
 
+def slot_index(words, pi, ei):
+    """The index of the fleet of a fleet heavy among the wrappers from PI to the program at EI, or None."""
+    return next((k for k in range(pi, ei + 1) if base(words[k]) == "fleet" and words[k + 1 : k + 2] == ["heavy"]), None)
+
+
 def takes_slot(words, pi):
     """Whether the command at PI runs what it is given in the heavy pool, or on another machine."""
     ei = effective_index(words, pi)
-    if base(words[ei]) == "ssh" or (base(words[ei]) == "fleet" and words[ei + 1 : ei + 2] == ["heavy"]):
+    if base(words[ei]) == "ssh" or slot_index(words, pi, ei) is not None:
         return True
     if any(base(w) == "heavy.sh" for w in words[pi : ei + 3]):
         return True
@@ -5047,8 +5190,10 @@ def typed(s, i):
     w = s.words[i]
     if SUBST in w or i in s.subst_words or i in s.arith_words or (i in s.var_words and w.count("$") != s.dollars[i]):
         return None  # (a $ in single quotes beside one that is expanded: "$HOME"'$x')
+    if "/dev/fd/" in w or (i in s.var_words and re.search(r"\$\{[^}]*[\\\"'`{]|\$\$", w)):
+        return None  # (a <(...) as bash names it, a ${..} whose own quotes the words no longer show)
     if i in s.glob_words or i in s.split_words or i in s.tilde_words:
-        return w if re.fullmatch(r"[\w./~$*?\[\]{},:=@%+-]+", w) else None
+        return w if i not in s.quoted_words and re.fullmatch(r"[\w./~$*?\[\]{},:=@%+-]+", w) else None
     name, value = w.split("=", 1) if ASSIGN.match(w) and i < program_index(s.words) else ("", w)
     if i in s.var_words:
         value = '"' + re.sub(r'(["\\`])', r"\\\1", value) + '"'
@@ -5063,6 +5208,10 @@ def in_pool(s, pi):
     would count the wait too; one the guard cannot read stays, inside), then fleet heavy."""
     k, limit = outer_timeout(s.words, pi)
     k = k if limit else pi
+    while k < len(s.words) and s.words[k] in ("exec", "command", "builtin"):  # (a builtin: the pool runs programs)
+        k += 1
+    if s.words[k : k + 1] and s.words[k].startswith("-"):  # (exec -a NAME)
+        return ""
     words = [typed(s, i) for i in range(len(s.words)) if i >= k or (i < pi and ASSIGN.match(s.words[i]))]
     if None in words or len(words) > 60:
         return ""
@@ -5142,8 +5291,8 @@ def short_timeout(s, pi, folder, ctx, segs):
     k, limit = outer_timeout(words, pi)
     if limit is None or folder.startswith(UNKNOWN_DIR):
         return None
-    ei = effective_index(words, k) if k < len(words) else k
-    if ei + 2 >= len(words) or base(words[ei]) != "fleet" or words[ei + 1] != "heavy":
+    ei = slot_index(words, k, effective_index(words, k)) if k < len(words) else None
+    if ei is None or ei + 2 >= len(words):
         return None
     if any(i > ei + 1 for i in s.var_words | s.glob_words | s.tilde_words | s.subst_words | s.arith_words):
         return None
