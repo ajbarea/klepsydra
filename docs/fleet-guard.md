@@ -150,7 +150,8 @@ This is weaker: a session can edit its own settings. Only the organization's adm
 that, with `managedSourcesBehavior: "merge"` in the settings it sends; in the local file that
 key is not read.
 
-To remove it: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/rm -r /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json`, then `fleet accounts sync`.
+To remove it, first take out an entry you added to `~/.claude` by hand (a hook whose script is
+gone refuses every call), then: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/rm -r /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json`, then `fleet accounts sync`.
 
 ## Why allowManagedHooksOnly stays off
 

@@ -486,7 +486,9 @@ for dir in $FLEET_ACCOUNTS; do
     if drift=$(bash "$here/accounts-sync.sh" --check "$dir" 2>/dev/null); then
       report ok "settings $dir" "in step with $FLEET_DEFAULT_CONFIG"
     else
-      report FAIL "settings $dir" "$(grep -c . <<<"$drift") differences: fleet accounts sync"
+      # With no difference listed, the sync itself failed: running it says why.
+      if [[ -n $drift ]]; then drift="$(grep -c . <<<"$drift") differences"; else drift="they could not be compared, and the sync says why"; fi
+      report FAIL "settings $dir" "$drift: fleet accounts sync"
     fi
   fi
   # Where the login's organization sends settings, the managed guard entry is skipped (#988).
@@ -497,7 +499,7 @@ for dir in $FLEET_ACCOUNTS; do
     managed) ;;
     own) report ok "fleet guard $dir" "its organization's settings replace the managed entry; the folder's own settings run the guard" ;;
     unread) report warn "fleet guard $dir" "remote-settings.json cannot be read; the folder's own settings run the guard, unless its organization stops them" ;;
-    stopped) report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and stop the folder's own hooks, so no session there is guarded: only the organization's admin can merge the two (managedSourcesBehavior, docs/fleet-guard.md)" ;;
+    stopped) report FAIL "fleet guard $dir" "its organization's settings stop the guard's hook, so no session there is guarded: only the organization's admin can change that (docs/fleet-guard.md)" ;;
     *) report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and the folder's own do not run the guard, so no session there is guarded: $guard_fix" ;;
   esac
 done

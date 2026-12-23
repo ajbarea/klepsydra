@@ -112,7 +112,9 @@ settings() {
   fi
   # A guard hook the source holds is taken out by itself, never its neighbours in the same group.
   want=$(jq -S --argjson own "${own:-{\}}" --argjson guard "$guard" '
-    def is_guard: type == "object" and ([.command, .args[]?] | any(type == "string" and contains("/usr/local/lib/fleet-guard/fleet-guard.sh")));
+    # Its script as an argument, or as the last word of a command line: not a hook that only names it.
+    def is_guard: type == "object" and (any(.args[]?; . == "/usr/local/lib/fleet-guard/fleet-guard.sh")
+      or (.command | type == "string" and test("^([^;&|]* )?/usr/local/lib/fleet-guard/fleet-guard[.]sh *$")));
     . + $own
     | if (.hooks | type) == "object" and (.hooks.PreToolUse | type) == "array" then
         .hooks.PreToolUse |= map(if type == "object" and (.hooks | type) == "array" and any(.hooks[]; is_guard)

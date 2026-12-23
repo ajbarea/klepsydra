@@ -2276,6 +2276,9 @@ printf '{"x' >"$work/cfg-b/remote-settings.json"
 check "#988: one whose own settings run it is ok, or a warning while the server's cannot be read" "$(gdoc | cut -d: -f1)" $'ok   fleet guard cfg-a\nwarn fleet guard cfg-b'
 printf '{"allowManagedHooksOnly":true}\n' >"$work/cfg-b/remote-settings.json"
 check "#988: one whose organization stops its own hooks fails" "$(gdoc | grep cfg-b | cut -d: -f1)" "FAIL fleet guard cfg-b"
+cp "$work/cfg-a/settings.json" "$work/cfg-a-valid"; printf '{"hooks"' >"$work/cfg-a/settings.json"
+check "#988: settings the sync cannot read are not reported as 0 differences" "$(doctor | grep -E "^FAIL +settings $work/cfg-b" | sed 's/.*cfg-b: //')" "they could not be compared, and the sync says why: fleet accounts sync"
+mv "$work/cfg-a-valid" "$work/cfg-a/settings.json"
 check "#988: with no guard installed there is no such line: the install line says so" "$(FLEET_GUARD_LIB=$work/no-guard gdoc)" ""
 for d in cfg-a cfg-b; do
   rm -f -- "$work/$d/remote-settings.json" "$work/$d/settings.json"
@@ -6246,6 +6249,8 @@ jq --argjson e "$gentry" '.hooks.PreToolUse[0].hooks += $e.hooks' "$work/gsrc-be
 check "#988: a hook that shares its group with the guard's is kept" "$(ghooks) $(jq -c '[.hooks.PreToolUse[].hooks[].command]' "$gdst/settings.json")" '["/usr/local/lib/fleet-guard/fleet-guard.sh"] ["mine","/usr/bin/env"]'
 jq '.hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "bash /usr/local/lib/fleet-guard/fleet-guard.sh"}]}]' "$work/gsrc-before" >"$gsrc/settings.json"; gsync "$gdst" >/dev/null
 check "#988: a guard hook written as one command line is not run beside the added one" "$(ghooks) $(jq -c '[.hooks.PreToolUse[].hooks[].command]' "$gdst/settings.json")" '["/usr/local/lib/fleet-guard/fleet-guard.sh"] ["mine","/usr/bin/env"]'
+jq '.hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "test -f /usr/local/lib/fleet-guard/fleet-guard.sh || notify"}]}]' "$work/gsrc-before" >"$gsrc/settings.json"; gsync "$gdst" >/dev/null
+check "#988: a hook that only names the guard's script is not taken for it" "$(jq -c '[.hooks.PreToolUse[].hooks[].command]' "$gdst/settings.json")" '["mine","test -f /usr/local/lib/fleet-guard/fleet-guard.sh || notify","/usr/bin/env"]'
 cp "$work/gsrc-before" "$gsrc/settings.json"; gsync "$gdst" >/dev/null; cp "$gdst/settings.json" "$work/gdst-before"
 for v in '' '{"hooks":[]}' '{"hooks":"x"}' '{"hooks":{"PreToolUse":"x"}}' '{"hooks"'; do
   printf '%s\n' "$v" >"$gsrc/settings.json"
@@ -6283,6 +6288,10 @@ for v in '{"allowManagedHooksOnly":true}' '{"allowManagedHooksOnly":"true"}' '{"
   check "#988: the organization stops the folder's own hooks: $v" "$(greach "$v" "$gown")" "stopped"
 done
 check "#988: the organization's stop is named with no hook of the folder's own too: a sync would not help" "$(greach '{"allowManagedHooksOnly":true}' '{}')" "stopped"
+check "#988: merged settings that switch every hook off stop the managed entry too; ones that keep managed hooks do not" \
+  "$(greach '{"managedSourcesBehavior":"merge","disableAllHooks":true}' "$gown") $(greach '{"managedSourcesBehavior":"merge","allowManagedHooksOnly":true}' '{}')" "stopped managed"
+check "#988: an entry added by hand counts beside another hook, or for every tool; for fewer tools it does not" \
+  "$(greach "$ge" "$(jq -c '.hooks.PreToolUse[0].hooks |= [{type: "command", command: "mine"}] + .' <<<"$gown")") $(greach "$ge" "$(jq -c '.hooks.PreToolUse[0].matcher = "*"' <<<"$gown")") $(greach "$ge" "$(jq -c 'del(.hooks.PreToolUse[0].matcher)' <<<"$gown")") $(greach "$ge" "$(jq -c '.hooks.PreToolUse[0].matcher = "Write"' <<<"$gown")")" "own own own none"
 check "#988: keys that say they do not" "$(greach '{"allowManagedHooksOnly":false,"strictPluginOnlyCustomization":["skills"]}' "$gown")" "own"
 check "#988: server settings nothing can read are not called ok" "$(greach '{"x' "$gown") $(greach '' "$gown") $(greach '[]' "$gown")" "unread unread unread"
 

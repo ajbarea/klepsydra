@@ -10,7 +10,9 @@
   each second folder's `remote-settings.json`.
 - Checks: test_fleet.sh's sync group (accounts shard), the doctor's and the installer's #988 rows; every hand mutant killed.
 - Review r1 (fresh Opus, on 63f4e624): 1 Blocking (an organization that stops a folder's own hooks read as ok), 5 Should-fix, 2 nits; fixed.
-**Next**: review r2 until clean, `make pre-push`, PR, merge; then `fleet install`, `fleet accounts sync` and the live proof on the lab
+- Review r2 (fresh Opus, on fd0344b4): 2 Should-fix (merged settings with `disableAllHooks`; removal left a hand-added entry), 5 nits; fixed
+  but a quoted `"false"`, which reads as a stop on purpose.
+**Next**: review r3 until clean, `make pre-push`, PR, merge; then `fleet install`, `fleet accounts sync` and the live proof on the lab
 login (one harmless refused command in a running and in a new session). Then back to feat/guard-misfire-941.
 **Verify**: `make test-fleet FLEET_SHARD=accounts` and `FLEET_SHARD=doctor`.
 

@@ -1805,19 +1805,24 @@ guard_installed() { [[ -f ${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}/fleet-g
 #   managed  the root-owned entry runs it
 #   own      that entry is skipped, and the folder's own settings run it
 #   unread   the same, but what the organization sends cannot be read, so it may stop them
-#   stopped  the organization's settings also stop a folder's own hooks (any value of these
+#   stopped  the organization's settings stop the hook wherever it is: every hook
+#            (disableAllHooks, managed ones too), or a folder's own (any value of these
 #            keys but false or a list without hooks: a value it cannot read may lock too)
 #   none     nothing runs it
 guard_reach() { # DIR
   local r=$1/remote-settings.json sent entry
-  managed_file_skipped "$1" || { echo managed; return; }
+  if ! managed_file_skipped "$1"; then
+    # merged with the local file, or nothing sent at all
+    if jq -e '.disableAllHooks == true' -- "$r" >/dev/null 2>&1; then echo stopped; else echo managed; fi
+    return
+  fi
   sent=$(jq -e 'if type == "object" then
       if [.allowManagedHooksOnly, .disableAllHooks] + [.strictPluginOnlyCustomization | if type == "array" then any(.[]; . == "hooks") else . end]
         | any(. != null and . != false) then "stopped" else "own" end
     else "unread" end' -r -- "$r" 2>/dev/null) || sent=unread
   [[ $sent == stopped ]] && { echo stopped; return; }
   if entry=$(guard_hook_entry) && jq -e --argjson e "$entry" \
-    '.disableAllHooks != true and any(.hooks.PreToolUse[]?; . == $e)' -- "$1/settings.json" >/dev/null 2>&1; then
+    '.disableAllHooks != true and any(.hooks.PreToolUse[]?; (.matcher | IN(null, "", "*", $e.matcher)) and any(.hooks[]?; . == $e.hooks[0]))' -- "$1/settings.json" >/dev/null 2>&1; then
     echo "$sent"
   else
     echo none
