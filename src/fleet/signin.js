@@ -73,10 +73,10 @@ export function signinOf({ row, going = null, ended = null, failed = null }, now
     case "in": {
       const plan = PLANS[row.plan] ? ` · ${PLANS[row.plan]}` : "";
       if (row.via === "gh") return view("ok", "Signed in", "Through your GitHub sign-in, not one of its own.", [name]);
-      const signOut = row.tool !== "copilot" && out;
+      if (row.tool === "copilot") return view("ok", "Signed in", "To sign out, type /logout in a Copilot session.", [name]);
       if (row.ends && row.ends - nowMs / 1000 < SOON_DAYS * DAY_S)
-        return view("soon", `Signed in${plan}`, `This login ends ${inDays(row.ends, nowMs)}, on ${dayOf(row.ends)}. Using it does not extend it.`, [{ ...again, main: true }, name, signOut]);
-      return view("ok", `Signed in${plan}`, row.ends ? `This login ends on ${dayOf(row.ends)}.` : "", [name, signOut]);
+        return view("soon", `Signed in${plan}`, `This login ends ${inDays(row.ends, nowMs)}, on ${dayOf(row.ends)}. Using it does not extend it.`, [{ ...again, main: true }, name, out]);
+      return view("ok", `Signed in${plan}`, row.ends ? `This login ends on ${dayOf(row.ends)}.` : "", [name, out]);
     }
     case "expired":
       return view("bad", "Login expired", "This is not a usage limit: sign in again to go on.", [{ ...again, main: true }]);

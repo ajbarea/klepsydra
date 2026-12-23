@@ -79,6 +79,7 @@ test("a sign-in that is over says how, and another account back asks which one",
 
 test("Copilot has no sign-out here, and says when it uses GitHub's sign-in", () => {
   assert.deepEqual(acts(of({ key: "copilot", tool: "copilot", state: "in" })), ["name"]);
+  assert.match(of({ key: "copilot", tool: "copilot", state: "in" }).more, /\/logout/, "its row says how");
   assert.match(of({ key: "copilot", tool: "copilot", state: "in", via: "gh" }).more, /GitHub sign-in/);
   assert.deepEqual(acts(of({ key: "agy", tool: "agy", state: "in" })), ["signout"], "agy does not say who");
 });

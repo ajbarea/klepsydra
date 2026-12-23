@@ -9,6 +9,8 @@
 - Vendor rules that shaped it: Anthropic bars offering "Claude.ai login" in an app and handling its tokens, but a user may sign in to the
   unmodified Claude Code; so the button says "Sign in to Claude Code". agy exits 1 both signed out and offline, so its words decide.
   A killed `gh` refresh can lose the login, so status uses `--no-refresh`. Copilot has no status command: GitHub's SDK call `auth.getStatus`.
+- The browser suite's first full runs found three faults, all fixed: Escape in the sign-out question left Settings, a row whose folder changed
+  account kept the shown address, "Copied" outlived its sign-in. The phone suite's five failures are #935's.
 - Checked live, status only (12-23): five logins in 1.3 s, each Claude row on its own meter account.
 - **Not checked live (needs AJ; no login may be started or ended without him)**: `claude auth login` with no terminal; agy's and Copilot's too
   (with no keychain Copilot asks before it keeps its token, which nobody can answer there); the browser opening from the Windows app.
