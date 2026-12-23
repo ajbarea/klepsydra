@@ -1530,13 +1530,6 @@ const whatsNew = createWhatsNew({
 });
 // Whether the mark is wanted, as the app keeps it: known before any list is, and the moment a choice is saved.
 let whatsNewMark = true;
-if (inTauri)
-  tauri("get_whatsnew_mark")
-    .then((on) => {
-      whatsNewMark = on !== false;
-      settingsController?.sync("whatsnew_mark");
-    })
-    .catch((err) => log.warn("get_whatsnew_mark failed; the switch shows its default", err));
 const setWhatsNewMark = async (on) => {
   await tauri("set_whatsnew_mark", { on });
   whatsNewMark = on;
@@ -1688,6 +1681,14 @@ let openedAt = 0;
 const armed = (e) => endConfirm.getAttribute("aria-disabled") !== "true" && e.timeStamp - openedAt >= ARM_MS;
 const cardEl = (id) => [...wall.children].find((c) => c.dataset.key === id) ?? null;
 const menuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter((i) => !i.hidden);
+// The What's new mark's switch, known before any list is.
+if (inTauri)
+  tauri("get_whatsnew_mark")
+    .then((on) => {
+      whatsNewMark = on !== false;
+      settingsController?.sync("whatsnew_mark");
+    })
+    .catch((err) => log.warn("get_whatsnew_mark failed; the switch shows its default", err));
 
 // An open menu keeps the items it opened with, each in its place, so a key or click aimed at one never lands on
 // another: an Interrupt that no longer applies is off, and one that newly applies waits for the next opening.

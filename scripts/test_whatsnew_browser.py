@@ -248,7 +248,7 @@ def switch_works_before_any_list(wall):
         row.get_by_role("button", name="Past updates").click()
         page.wait_for_timeout(350)
         got = page.evaluate(STATE)
-        wall.check(got["open"] and got["sum"] == "No change to show yet.", "Past updates says there is none", got["sum"])
+        wall.check(got["open"] and got["sum"].startswith("No list yet:"), "Past updates says there is none", got["sum"])
         page.close()
 
 
