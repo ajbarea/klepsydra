@@ -1167,14 +1167,16 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
         writes = r.inplace or any(">" in op and t != "/dev/null" for op, t in s.redirs)
         own = s.words[next((i for i, w in enumerate(s.words) if base(w) == "sed"), 0) :]
         reads = has_opt(own, ("-n", "--quiet", "--silent"))
-        box = [] if writes or prog or not r.expanded or r.built else [sandbox_way(s, k, end)]
+        box = [] if writes or prog or not r.expanded or r.built else [sandbox_way(s, k, end, r.scripts & s.split_words)]
         ctx.deny("malformed", f"this sed script {why}.", *([EDIT] if writes else [READ_LINES] if reads else []), *box, SCRIPT)
 
 
-def sandbox_way(s, k, end):
+def sandbox_way(s, k, end, split):
     """The way that runs the sed at K of S with --sandbox: sed refuses an e, r or w itself, so
-    the guard need not read the script."""
+    the guard need not read the script. SPLIT: bash splits the script, so a word of it may be -i."""
     lead = "Or put --sandbox right after sed, which then refuses a script that runs or writes anything"
+    if split:
+        return way("sandbox", lead.replace("put ", "put the whole script in double quotes and put ") + ".")
     words = [typed(s, i) for i in range(k + 1, len(s.words) if end is None else end) if i not in s.herestrings]
     cmd = "" if None in words else " ".join(["sed --sandbox", *words])
     return way("sandbox", lead, cmd) if 0 < len(cmd) <= 200 and "`" not in cmd and "\n" not in cmd else way("sandbox", lead + ".")
@@ -3913,7 +3915,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     "protected",
                     f"`git {sub}` here changes {why}, which the main checkout shares with every worktree and "
                     "each pull and install of main trusts. Leave main, origin and the shared config as they are.",
-                    *([] if all(in_repo(b, ctx, named) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),
+                    *([] if all(shares_config(b, ctx) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
@@ -4106,6 +4108,9 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         arch = {i + 1 for i in range(pi + 1, nw - 1) if re.fullmatch(r"-?[A-Za-z]*f[A-Za-z]*", words[i]) and not words[i].startswith("--")}
         arch |= {i for i in range(pi + 1, nw) if words[i].startswith("--file=")}
         own = {i: x for i, x in own.items() if i in arch}
+    got = sed_read(ctx, s, pi, env, bases) if p == "sed" and pi == program_index(words) else None
+    if got and got.expanded and not (got.built or got.inplace):
+        return None  # it only prints, and check_sed refuses the script it cannot read
     if own:
         return deny_hit(ctx, next(iter(own.values())), bases, env)
     # A program that may write what it reads or computes, in a command that names
@@ -4131,9 +4136,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         return deny_hit(ctx, next(iter(names.values())), bases, env)
     # In the main checkout, files a writer gets from xargs or a substitution may
     # be any of its own (git ls-files | xargs sed -i; sed -i ... $(grep -rl x .)).
-    # (A sed that only prints writes none: check_sed refuses the script it cannot read.)
-    prints = p == "sed" and pi == program_index(words) and ((got := sed_read(ctx, s, pi, env, bases)).expanded or got.built) and not got.inplace
-    if computed and real and not prints and any(in_main_checkout(b, ctx) for b in bases):
+    if computed and real and not (got and got.built and not got.inplace) and any(in_main_checkout(b, ctx) for b in bases):
         return ctx.deny(
             "protected",
             f"`{p}` writes files it gets at run time, in the main checkout ({tilde(ctx.checkout, ctx)}), which only follows main.",

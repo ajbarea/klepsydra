@@ -2730,6 +2730,7 @@ REFUSED += [(c, WT, "malformed") for c in [
     "s='p -i'; sed --sandbox $s fleet/cap.sh", "s='p -i'; sed --sandbox -e $s fleet/cap.sh",
 ]]  # fmt: skip
 REFUSED += [(c, WT, "malformed") for c in OPTIONS_MADE]
+REFUSED += [(c, KM, "malformed") for c in ['sed "s/^/$r: /" README.md', 'sed "s#^#$r#" fleet/cap.sh', "sed -n p $(cat list)"]]  # (it prints: no write to the main checkout)
 REFUSED += [(c, "ajsoftworks/fleet-briefing", "needs-you") for c in [
     "sed --sandbox -i '$a - Merge #12 or close it?' needs-you.md", "sed --sandbox -i -f /tmp/x.sed needs-you.md", 'sed --sandbox -i "$s" needs-you.md', "echo x | sed --sandbox 's/x/- Merge #12 or close it?/' >> needs-you.md",
     'echo needs-you.md | xargs sed --sandbox -i "$s" --', "find . -name '*.md' -exec sed --sandbox -i -f x.sed -- {} +",
@@ -2938,6 +2939,8 @@ WAY_JOBS = [
     ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("read", "sandbox", "run")),
     ('sed "s/^/$r#/" notes.md', "ajsoftworks/other", ("sandbox", "run")),
     ('sed "s/^/$r#/" README.md', "ajsoftworks/klepsydra", ("sandbox", "run")),
+    ('sed "s/^/$r: /" README.md', "ajsoftworks/klepsydra", ("sandbox", "run")),
+    ("sed $s notes.md", "ajsoftworks/other", ("sandbox", "run")),  # (bash splits it: a word may be -i)
     ('sed -i "s/^/$r#/" notes.md', "ajsoftworks/other", ("edit", "run")),
     ('X=-i; sed "s/^/$r#/" $X', "ajsoftworks/other", ("run",)),  # (--sandbox leaves the option it may be)
     ('S=$(pick); sed "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),  # it writes, by its redirect
@@ -4816,7 +4819,7 @@ MUTANTS = [
     ('unlisted programs on a holder allowed', 'fleet_guard.py', '                hit = next((c for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)), None)\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands', '                hit = None\n                if hit:\n                    return deny_protected(ctx, hit, holder=True)\n    # Operands'),
     ("deep nesting allowed", "fleet_guard.py", '        ctx.deny("malformed", "the command nests shells more than six deep, too deep to read.", SPLIT, SCRIPT)', "        pass"),
     ('needs-you text from the writer only', 'fleet_guard.py', '                for sg in segs\n                if not (pg == "sed" and sg is s)', '                for sg in [s]\n                if not (pg == "sed" and sg is s)'),
-    ('computed writes in main allowed', 'fleet_guard.py', '    if computed and real and not prints and any(in_main_checkout(b, ctx) for b in bases):', '    if False:'),
+    ('computed writes in main allowed', 'fleet_guard.py', '    if computed and real and not (got and got.built and not got.inplace) and any(in_main_checkout(b, ctx) for b in bases):', '    if False:'),
     ('arithmetic read as a command', 'shellpath.py', '            elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
     ("arithmetic's substitutions not read", 'shellpath.py', '        self.expansions(self.s[i + 3 : j], here())', '        pass'),
     ("app-data variables read as the checkout", "fleet_guard.py", '            temp = var and (var.group(1) in APART_VARS or ctx.filled.get(var.group(1), [""])[:1] == ["mktemp"])', "            temp = False"),
@@ -5045,11 +5048,11 @@ MUTANTS = [
     ("tmux -S names no other server", 'fleet_guard.py', 'other = other or (c == "S" and not re.fullmatch(rf"/tmp/tmux-\\d+/{FLEET_SOCKET}", v))', 'pass'),
     ("the fleet's own socket path read as another server", 'fleet_guard.py', '(c == "S" and not re.fullmatch(rf"/tmp/tmux-\\d+/{FLEET_SOCKET}", v))', '(c == "S")'),
     ("any socket named klepsydra read as the fleet's", 'fleet_guard.py', 'not re.fullmatch(rf"/tmp/tmux-\\d+/{FLEET_SOCKET}", v)', 'base(v) != FLEET_SOCKET'),
-    ("a shared git write after a cd that may fail told only to go by PR", 'fleet_guard.py', '*([] if all(in_repo(b, ctx, named) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),', ''),
-    ("a shared git write refused in either folder told to name one", 'fleet_guard.py', '*([] if all(in_repo(b, ctx, named) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),', '*([] if len(bases) == 1 else [FULL_REPO]),'),
+    ("a shared git write after a cd that may fail told only to go by PR", 'fleet_guard.py', '*([] if all(shares_config(b, ctx) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),', ''),
+    ("a shared git write refused in either folder told to name one", 'fleet_guard.py', '*([] if all(shares_config(b, ctx) and b != UNKNOWN_DIR for b in bases) else [FULL_REPO]),', '*([] if len(bases) == 1 else [FULL_REPO]),'),
     ("tmux without TMUX read as the fleet's server", 'fleet_guard.py', 'TMUX(_TMPDIR=|=|$)', 'TMUX(_TMPDIR=)'),
     ("a worktree named though its repository is not sure", 'fleet_guard.py', 'name = d if sure and', 'name = d if'),
-    ("an unknown folder read as klepsydra's by a way", 'fleet_guard.py', '*([] if all(in_repo(b, ctx, named) and b != UNKNOWN_DIR for b in bases)', '*([] if all(in_repo(b, ctx, named) for b in bases)'),
+    ("an unknown folder read as klepsydra's by a way", 'fleet_guard.py', '*([] if all(shares_config(b, ctx) and b != UNKNOWN_DIR for b in bases)', '*([] if all(in_repo(b, ctx, named) for b in bases)'),
     ("claude config told only to start a session", 'fleet_guard.py', '*([READ_SETTING] if rest[:1] == ["config"] else []), ', ''),
     ("any word config read as claude's old command", 'fleet_guard.py', 'if rest[:1] == ["config"] else []', 'if "config" in rest else []'),
     ("a git command after a cd that may fail told only to make a worktree", 'fleet_guard.py', '*([] if all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),', ''),
@@ -5488,7 +5491,11 @@ MUTANTS = [
     ('a split script believed under --sandbox', 'fleet_guard.py', ' and not own & split:', ':'),
     ('a script unread under --sandbox passed to needs-you', 'fleet_guard.py', 'self.unread = self.unread or not progs or not progs[0].ok', 'pass'),
     ('what a sandboxed script adds to needs-you unseen', 'fleet_guard.py', '                self.added += [x for p in progs for x in p.added]\n                self.stdin, self.files', '                self.stdin, self.files'),
-    ('a built sed that only prints refused as a write', 'fleet_guard.py', '    prints = p == "sed" and', '    prints = False and'),
+    ('a built sed that only prints refused as a write', 'fleet_guard.py', 'if got and got.expanded and not (got.built or got.inplace):', 'if False:'),
+    ('a built word beside sed told as a write', 'fleet_guard.py', 'and not (got and got.built and not got.inplace) and', 'and'),
+    ('a sed whose word may be -i read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.inplace:'),
+    ('--sandbox named for a script bash splits', 'fleet_guard.py', '    if split:\n        return way("sandbox"', '    if False:\n        return way("sandbox"'),
+    ('a built sed that edits in place read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.built:'),
     ("--sandbox not known", 'fleet_guard.py', 'if words[k] == "--sandbox" and k not in var:', 'if False:'),
     ("a number in any script believed", 'fleet_guard.py', '[0-9,+~!\\s;{}pPdDqQ=nNgGhHxlz]|\\$(?!', '[^$]|\\$(?!'),
     ("--sandbox named where a word may be an option", 'fleet_guard.py', 'or not r.expanded or r.built else', 'or not r.expanded else'),
