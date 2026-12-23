@@ -190,6 +190,8 @@ enum Route {
     Events,
     /// The fleet's day for the water clock (`history::Follower`).
     Day,
+    /// What changed in klepsydra (`whatsnew::view`).
+    WhatsNew,
     /// A session's latest spoken reply, by its id.
     Clip(String),
 }
@@ -298,6 +300,7 @@ fn route(path: &str) -> Option<Route> {
         "/fleet.json" => Some(Route::Snapshot),
         "/events" => Some(Route::Events),
         "/day.json" => Some(Route::Day),
+        "/whatsnew.json" => Some(Route::WhatsNew),
         _ if path.starts_with("/audio/") => {
             let id = &path["/audio/".len()..];
             crate::session::is_session_id(id).then(|| Route::Clip(id.into()))
@@ -445,6 +448,8 @@ struct Shared {
     snapshots: watch::Receiver<Option<Bytes>>,
     /// The fleet's day as JSON, once the app has read it.
     day: Arc<std::sync::Mutex<Option<Bytes>>>,
+    /// What's new as JSON, once the app has read it.
+    whatsnew: Arc<std::sync::Mutex<Option<Bytes>>>,
     streams: Arc<Semaphore>,
     heartbeat: Duration,
 }
@@ -452,7 +457,8 @@ struct Shared {
 /// The parts of the phone's snapshot: the fleet's phone view, the usage
 /// readings' once a usage source has been read, the character theme and the
 /// palette once the app has named one, the CI watch's view once `ci.json` was read,
-/// and the fleet's health once `fleet-health.json` was read.
+/// the fleet's health once `fleet-health.json` was read, and how much is new once
+/// `whatsnew.json` was.
 #[derive(Default)]
 struct Parts {
     fleet: Option<Value>,
@@ -461,6 +467,7 @@ struct Parts {
     palette: Option<Value>,
     ci: Option<Value>,
     health: Option<Value>,
+    whatsnew: Option<Value>,
 }
 
 /// The snapshot every phone gets, made from its parts.
@@ -496,6 +503,9 @@ impl Feed {
             if let Some(health) = &parts.health {
                 map.insert("health".into(), health.clone());
             }
+            if let Some(whatsnew) = &parts.whatsnew {
+                map.insert("whatsnew".into(), whatsnew.clone());
+            }
         }
         let Ok(json) = serde_json::to_vec(&view) else {
             return;
@@ -521,6 +531,20 @@ async fn follow_usage(read: Usage, feed: Arc<Feed>, every: Duration) {
             feed.update(|p| p.usage = Some(view));
         }
         tokio::time::sleep(every).await;
+    }
+}
+
+/// The JSON in `slot`, or that there is none yet.
+fn latest(slot: &std::sync::Mutex<Option<Bytes>>, only_head: bool) -> Reply {
+    match slot.lock().map(|d| d.clone()).unwrap_or(None) {
+        Some(json) => answer(
+            StatusCode::OK,
+            Some("application/json"),
+            "no-store",
+            Some(json),
+            only_head,
+        ),
+        None => refuse(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 
@@ -578,16 +602,8 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
             // No snapshot yet: an empty wall would say no session runs.
             None => refuse(StatusCode::SERVICE_UNAVAILABLE),
         },
-        Route::Day => match s.day.lock().map(|d| d.clone()).unwrap_or(None) {
-            Some(json) => answer(
-                StatusCode::OK,
-                Some("application/json"),
-                "no-store",
-                Some(json),
-                only_head,
-            ),
-            None => refuse(StatusCode::SERVICE_UNAVAILABLE),
-        },
+        Route::Day => latest(&s.day, only_head),
+        Route::WhatsNew => latest(&s.whatsnew, only_head),
         // Only a card the phone shows with a clip: what its wall would offer.
         Route::Clip(id) => match s.snapshots.borrow().clone() {
             Some(json) if offers_clip(&json, &id, req.uri().query()) => match (s.clips)(&id) {
@@ -734,6 +750,7 @@ pub struct Server {
     addr: SocketAddr,
     feed: Arc<Feed>,
     day: Arc<std::sync::Mutex<Option<Bytes>>>,
+    whatsnew: Arc<std::sync::Mutex<Option<Bytes>>>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -772,12 +789,14 @@ impl Server {
         });
         let (stop, stopped) = oneshot::channel::<()>();
         let day = Arc::new(std::sync::Mutex::new(None));
+        let whatsnew = Arc::new(std::sync::Mutex::new(None));
         let shared = Arc::new(Shared {
             bound,
             assets,
             clips,
             snapshots: watcher,
             day: day.clone(),
+            whatsnew: whatsnew.clone(),
             streams: Arc::new(Semaphore::new(limits.streams)),
             heartbeat: limits.heartbeat,
         });
@@ -800,6 +819,7 @@ impl Server {
             addr: bound,
             feed,
             day,
+            whatsnew,
             stop: Some(stop),
             thread: Some(thread),
         })
@@ -852,6 +872,19 @@ impl Server {
         if let Ok(mut d) = self.day.lock() {
             *d = json;
         }
+    }
+
+    /// Serve what changed in klepsydra (`whatsnew::view`) at `/whatsnew.json`: each
+    /// pull request's number, one line, time and its maker's face key, the public
+    /// repository they are in, and the commit times in place; how much of it is
+    /// new rides on every snapshot. Null clears both.
+    pub fn set_whatsnew(&self, view: &Value) {
+        let json = serde_json::to_vec(view).ok().map(Bytes::from);
+        if let Ok(mut w) = self.whatsnew.lock() {
+            *w = json.filter(|_| !view.is_null());
+        }
+        let part = crate::whatsnew::phone_part(view);
+        self.feed.update(|p| p.whatsnew = Some(part));
     }
 
     /// Close the port and every connection, and return once they are closed.
@@ -1146,6 +1179,7 @@ mod tests {
             ("/fleet.json", Some(Route::Snapshot)),
             ("/events", Some(Route::Events)),
             ("/day.json", Some(Route::Day)),
+            ("/whatsnew.json", Some(Route::WhatsNew)),
         ] {
             assert_eq!(route(path), want, "{path}");
         }
@@ -1532,6 +1566,38 @@ mod tests {
             "speaking": null,
             "receiver": {"addr": "127.0.0.1:4318", "listening": true, "error": null}
         })
+    }
+
+    #[test]
+    fn whatsnew_json_is_the_list_and_the_snapshot_only_says_how_much_is_new() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        assert_eq!(
+            get(addr, "GET", "/whatsnew.json", "").0,
+            503,
+            "nothing read"
+        );
+        p.server.publish(&serde_json::json!({"sessions": []}));
+        let view = serde_json::json!({
+            "repo": "o/r", "new": 2, "first": false, "mark": true,
+            "held": {"app": 5, "fleet": 6}, "changes": [{"pr": 1}],
+        });
+        p.server.set_whatsnew(&view);
+        let (code, _, body) = get(addr, "GET", "/whatsnew.json", "");
+        assert_eq!(code, 200);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), view);
+        assert_eq!(get(addr, "POST", "/whatsnew.json", "").0, 405, "read only");
+        let part = |p: &Probe| {
+            let (_, _, body) = get(p.server.addr(), "GET", "/fleet.json", "");
+            serde_json::from_slice::<Value>(&body).unwrap()["whatsnew"].clone()
+        };
+        assert_eq!(
+            part(&p),
+            serde_json::json!({"new": 2, "first": false, "mark": true, "held": {"app": 5, "fleet": 6}})
+        );
+        p.server.set_whatsnew(&Value::Null);
+        assert_eq!(get(addr, "GET", "/whatsnew.json", "").0, 503);
+        assert!(part(&p).is_null());
     }
 
     #[test]

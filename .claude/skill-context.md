@@ -95,6 +95,7 @@ files belong to: the JS guards scan hooks and scripts too.
   (deterministic, every check in one shard, drift stops the split, path selection).
 - `python3 -I fleet/test_ci_watch.py`: the CI watch against a fake GitHub.
 - `python3 -I fleet/test_prune_shots.py`: the briefing's screenshot prune against a fake gh.
+- `python3 -I fleet/test_whatsnew.py`: What's new's record and list, against a fake gh and repo.
 - `bash fleet/test_sync_mirror.sh`: the briefing sync's Drive mirror refusals (no tmux, no lock).
 - `python3 -I scripts/test_faces.py`: the face rules (docs/faces.md) against the real hook through random days;
   `--mutate` breaks each rule in turn (run it after changing `allocate_face`; not in CI).
@@ -157,6 +158,10 @@ files belong to: the JS guards scan hooks and scripts too.
   never makes the bar taller. Takes a few minutes. Needs
   Playwright's Chromium, or a Chrome at `$KLEPSYDRA_CHROME`; local only, not
   in CI.
+- `uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`:
+  What's new (#950) in the app's wall and on the real phone server: the mark only for what is new and
+  at no cost to the bar's height, the sheet's lines, links, keys and focus, the Settings row, motion,
+  contrast in both schemes, and a phone that writes nothing. Local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`:
   Needs you and Agents (#386) in layouts B, D and E at 1920 and 390, fed as
   the app feeds them: one count everywhere, the blocked rows first, Answer's

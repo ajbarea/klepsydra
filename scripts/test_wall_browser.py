@@ -2448,6 +2448,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'needs_subscribe') { window.__needs = args.onMessage; return Promise.resolve(); }
     if (cmd === 'ci_subscribe') { window.__ci = args.onMessage; return Promise.resolve(); }
     if (cmd === 'health_subscribe') { window.__health = args.onMessage; return Promise.resolve(); }
+    if (cmd === 'whatsnew_subscribe') { window.__whatsnew = args.onMessage; return Promise.resolve(); }
     if (cmd === 'split_subscribe') { window.__split = args.onMessage; return Promise.resolve(); }
     if (cmd === 'meter_subscribe') { window.__meter = args.onMessage; setTimeout(() => args.onMessage.onmessage(window.__meterShown ?? true), 0); return Promise.resolve(); }
     if (cmd === 'theme_subscribe') {
@@ -7474,7 +7475,7 @@ def settings_view(wall):
             st = page.evaluate(SETTINGS_STATE)
             tag = f"{width} {scheme}"
             seen[(width, scheme)] = st
-            wall.check(st["open"] and len(st["rows"]) == 16 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 16 rows in 7 sections", st)
+            wall.check(st["open"] and len(st["rows"]) == 17 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 17 rows in 7 sections", st)
             wall.check(TRANSPARENT not in (st["knobOff"], st["fillOff"]), f"{tag}: an off toggle's knob and track are drawn", [st["knobOff"], st["fillOff"]])
             # Measured with the pointer still over it: wall.css's button:hover must not hide the new state.
             page.click("#row-compact .tog")
@@ -7505,7 +7506,7 @@ def settings_view(wall):
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
                 after = page.evaluate(SETTINGS_STATE)
-                wall.check(len(after["rows"]) == 16 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
+                wall.check(len(after["rows"]) == 17 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
                 page.focus("#row-new_session_default select")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
@@ -7602,7 +7603,7 @@ def settings_rows_show_answers(wall):
     page.wait_for_timeout(SETTLE_MS)
     st = page.evaluate(SETTINGS_STATE)
     wall.check(
-        "ping" not in st["rows"] and len(st["rows"]) == 15 and st["autostart"] == "Start at login",
+        "ping" not in st["rows"] and len(st["rows"]) == 16 and st["autostart"] == "Start at login",
         "off Windows: no Ping row, and autostart is 'Start at login'",
         st["rows"],
     )
@@ -7687,6 +7688,111 @@ def settings_bound_controls(wall):
         got,
     )
     page.close()
+
+
+def settings_preview_after_click(wall):
+    """The preview plays the row under the pointer again right after a click
+    (#997): the click leaves the focus on the option, and that focus must not
+    hold the effect once the pointer goes. The focus of a keyboard still
+    lights its row, with no pointer on any."""
+    page = open_settings(wall)
+    state = """() => ({ door: document.querySelector('.set-stage .st-needs').classList.contains('lit'),
+      row: getComputedStyle(document.querySelector('#row-needs_layout')).backgroundColor,
+      held: document.querySelector('#row-needs_layout').contains(document.activeElement) })"""
+
+    def seen(lit):
+        """The state once door and fill (which fades) both read `lit`, or as it is after 3 s."""
+        try:
+            page.wait_for_function(f"(lit) => {{ const s = ({state})(); return s.door === lit && (s.row !== '{TRANSPARENT}') === lit && !document.querySelector('#row-needs_layout').getAnimations().length; }}", arg=lit, timeout=3000)
+        except PlaywrightTimeout:
+            pass
+        return page.evaluate(state)
+
+    def away():
+        page.hover("#sec-characters h2, #sec-characters .settings-head")
+
+    page.locator("#row-needs_layout").scroll_into_view_if_needed()
+    away()
+    before = seen(False)
+    page.click("#row-needs_layout [data-value=E]")
+    clicked = seen(True)
+    away()
+    left = seen(False)
+    wall.check(not before["door"] and clicked["door"] and clicked["held"], "a click on Amber Door opens it in the preview and keeps the focus", [before, clicked])
+    wall.check(left["held"] and not left["door"] and left["row"] == before["row"], "the pointer leaves after the click: the door shuts and the row's fill goes, the focus still there", [before, left])
+    page.hover("#row-needs_layout [data-value=B]")
+    again = seen(True)
+    away()
+    gone = seen(False)
+    wall.check(again["door"] and not gone["door"] and again["row"] != before["row"] and gone["row"] == before["row"], "the next hover opens it again with no click elsewhere", [again, gone])
+    page.keyboard.press("ArrowLeft")
+    keys = seen(True)
+    wall.check(keys["held"] and keys["door"] and keys["row"] != before["row"], "an arrow key lights the row the focus is in, with the pointer elsewhere", keys)
+
+    # A control that keeps the focus on itself when a key is pressed, and the two
+    # a browser gives `:focus-visible` to after a mouse click.
+    def lit(row, part, want):
+        """Whether `part` and the fill of `row` read `want`, waited for up to 3 s; then what they read."""
+        read = f"""() => {{ const r = document.querySelector('#row-{row}');
+          return [document.querySelector('.set-stage [data-part~={part}]').classList.contains('lit'), getComputedStyle(r).backgroundColor !== '{TRANSPARENT}', r.contains(document.activeElement)]; }}"""
+        try:
+            page.wait_for_function(f"(want) => {{ const s = ({read})(); return s[0] === want && s[1] === want; }}", arg=want, timeout=3000)
+        except PlaywrightTimeout:
+            pass
+        return page.evaluate(read)
+
+    for row, control, part, key in (
+        ("gauge_opacity", "input", "meter", "ArrowRight"),
+        ("compact", "[role=switch]", "meter", "Space"),
+        ("new_session_default", "select", "new", "ArrowDown"),
+        ("launch_folder", "input", "new", "a"),
+    ):
+        page.click(f"#row-{row} {control}")
+        on = lit(row, part, True)
+        if control == "select":
+            page.keyboard.press("Escape")  # shuts its list, which would hold the pointer
+            page.mouse.down()  # the last thing used is the mouse again
+            page.mouse.up()
+        away()
+        off = lit(row, part, False)
+        page.keyboard.press(key)
+        back = lit(row, part, True)
+        wall.check([on, off, back] == [[True, True, True], [False, False, True], [True, True, True]], f"{row}: lit under the pointer, dark once it leaves after a click, lit by the next key", [on, off, back])
+    page.click("#row-needs_layout [data-value=E]")
+    away()
+    seen(False)
+    page.keyboard.press("Shift")
+    page.wait_for_timeout(300)
+    shift = page.evaluate(state)
+    wall.check(shift["held"] and not shift["door"] and shift["row"] == before["row"], "Shift pressed alone lights nothing", shift)
+    page.keyboard.press("ArrowRight")
+    on = lit("needs_layout", "needs", True)
+    # As a press on the window's scrollbar arrives: on <html>, the focus left where it was.
+    page.evaluate("() => document.documentElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
+    off = lit("needs_layout", "needs", False)
+    wall.check([on, off] == [[True, True, True], [False, False, True]], "a press outside the page's container puts out what a key lit", [on, off])
+    page.close()
+
+    # The page is built on its first opening, after the click or key that opened it.
+    for how in ("click", "Enter"):
+        page = open_app(wall, 1920, 1000, scheme="light", init=SETTINGS_ANSWERS)
+        for visit in ("first", "second"):
+            page.click("#new-kind")
+            page.wait_for_selector("#new-menu:popover-open")
+            page.wait_for_function("() => document.activeElement.closest('#new-menu')")  # it takes the focus just after it opens
+            if how == "click":
+                page.click("#new-menu .eng-settings")
+            else:
+                page.focus("#new-menu .eng-settings")
+                page.keyboard.press("Enter")
+            page.wait_for_selector("#settings:not([hidden]) #row-new_session_default")
+            page.mouse.move(5, 5)
+            want = how == "Enter"
+            got = lit("new_session_default", "new", want)
+            wall.check(got == [want, want, True], f"Settings opened on a row by {how}, {visit} time: the row is {'lit' if want else 'dark'}", got)
+            page.click("#settings-back")
+            page.wait_for_selector("#settings", state="hidden")
+        page.close()
 
 
 def settings_by_hash(wall):
@@ -8943,6 +9049,7 @@ def main() -> int:
             settings_view,
             settings_rows_show_answers,
             settings_bound_controls,
+            settings_preview_after_click,
             settings_by_hash,
             settings_late_read,
             settings_text_and_reset,

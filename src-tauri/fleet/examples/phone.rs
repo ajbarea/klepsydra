@@ -7,7 +7,8 @@
 //! to stderr at `KLEPSYDRA_LOG`'s level (info by default). With
 //! `KLEPSYDRA_DIR` set, reply clips come from its `replies/`, the usage
 //! gauges from its `accounts/`, the character theme and palette from its `prefs.json`,
-//! the CI watch from its `ci.json` and Today from its `day.json` (the app's
+//! the CI watch from its `ci.json`, what's new from its `whatsnew.json` and
+//! `installed.json` (as an app that holds main as of `KLEPSYDRA_BUILT_AT`) and Today from its `day.json` (the app's
 //! day view, served as is), read again each time they change, as the app
 //! reads them.
 
@@ -88,6 +89,20 @@ fn main() {
     let day = dir.as_ref().map(|d| d.join("day.json"));
     let ci_dir = dir.clone();
     let mut ci = klepsydra_fleet::ci::Follower::default();
+    let mut whatsnew = {
+        use klepsydra_fleet::whatsnew::{Follower, Parts};
+        let saved: Value = prefs
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let built = std::env::var("KLEPSYDRA_BUILT_AT").ok();
+        Follower::new(
+            built.and_then(|t| t.parse().ok()),
+            Parts::of(&saved["whatsnew_seen"]),
+            saved["whatsnew_mark"] != false,
+        )
+    };
     let usage: Option<Usage> = dir.map(|dir| {
         let read: Usage = Arc::new(move || klepsydra_fleet::usage::read([&dir]));
         read
@@ -132,6 +147,9 @@ fn main() {
         }
         if let Some(view) = ci_dir.as_ref().and_then(|d| ci.step(d, unix_now())) {
             server.set_ci(&view);
+        }
+        if let Some(view) = ci_dir.as_ref().and_then(|d| whatsnew.step(d)) {
+            server.set_whatsnew(&view);
         }
         let changed = std::fs::metadata(&snapshot).and_then(|m| m.modified()).ok();
         if changed != seen {
