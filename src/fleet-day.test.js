@@ -462,9 +462,11 @@ test("an ask counts from its own second: a span cut at now still says who waits"
     assert.equal(needsYou(fd, NOW).length, 1, `asked ${lag} s before the draw`);
     assert.equal(needsYou(fd, NOW)[0].since, Math.min(t, NOW - 1), "a second at the least, as its stream shows");
   }
-  // From the card alone, in its own second too.
-  const fd = fleetDay(null, [{ session_id: B, name: "x", status: "needs_you", status_at: NOW, tmux: { pane: "%2" } }], [], NOW, TZ);
-  assert.equal(needsYou(fd, NOW).length, 1);
+  // From the card alone, in its own second too, and from a clock ahead of the page's.
+  for (const at of [NOW, NOW + 30]) {
+    const fd = fleetDay(null, [{ session_id: B, name: "x", status: "needs_you", status_at: at, tmux: { pane: "%2" } }], [], NOW, TZ);
+    assert.equal(needsYou(fd, NOW).length, 1);
+  }
 });
 
 test("the sample day moves up to now with every time in it, as the sample fleet does", async () => {

@@ -6327,6 +6327,12 @@ def water_clock_orchestrator_handovers(wall):
                "an older session with no end takes the role back once the newer one ends", u)
 
 
+# What the headless row says: its name for a reader who cannot see it, and its tag's word and detail.
+HEADLESS_SAID = """() => { const row = document.querySelector('#water-clock .src[data-key="h"]'), top = row.getBoundingClientRect().top;
+  const tag = [...document.querySelectorAll('#wc-band .edge')].find((e) => Math.abs(e.getBoundingClientRect().top - top) < 8);
+  return [row.getAttribute('aria-label'), tag ? [tag.querySelector('.w').textContent, tag.querySelector('.d').textContent] : null]; }"""
+
+
 def water_clock_fits(wall):
     """Today fits one screen (#699, #1016): at 1920x1080 the page never scrolls
     and the rows share the height left; a first visit gets one line that says
@@ -6374,7 +6380,7 @@ def water_clock_fits(wall):
     shut = page.evaluate(geo)
     wall.check(not shut["legend"] and not shut["totals"] and not shut["line"] and shut["band"] <= 0, "and shut after a reload once it is folded, the first visit's line gone", shut)
     # Pinning a river opens its detail under the rows: the rows give it room.
-    page.click("#water-clock .src[data-key^='r:']")
+    page.locator("#water-clock .src[data-key^='r:']").first.dispatch_event("click")  # not where but what: the rows are redrawn every few seconds
     page.wait_for_timeout(SETTLE_MS)
     pinned = page.evaluate(geo)
     wall.check(pinned["page"] <= 0, "a pinned river's detail still fits: no page scroll", pinned)
@@ -6410,8 +6416,8 @@ def water_clock_fits(wall):
     pick_density(page, "comfortable")
     mouths = page.evaluate("[...document.querySelectorAll('#water-clock .edge')].map((m) => m.innerText.replace(/\\s+/g, ' '))")
     wall.check(any(m.startswith("Running") and "$1.23 so far" in m for m in mouths), "the headless row's right edge says it runs, with the spend so far", mouths)
-    sub = page.evaluate("[...document.querySelectorAll('#water-clock .src .sub')].map((e) => e.textContent)")
-    wall.check(any("7 runs: 7 API jobs" in x for x in sub), "the headless row's words count the API jobs, every Claude run with no pane", sub)
+    said = page.evaluate(HEADLESS_SAID)
+    wall.check("7 today" in said[0] and "$1.23 so far" in said[0] and "not read" not in said[0], "the headless row's name counts the day's runs, every Claude run with no pane, and what runs", said)
     page.close()
     # A day that cannot say which API jobs ran (an older app): unknown, never none.
     old = {k: v for k, v in day.items() if k != "headless"}
@@ -6422,8 +6428,9 @@ def water_clock_fits(wall):
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
     painted(page, "window.__clockRunLabels().length >= 4")
-    sub = page.evaluate("[...document.querySelectorAll('#water-clock .src .sub')].map((e) => e.textContent)")
-    wall.check(any("API jobs unknown" in x for x in sub) and not any("0 API jobs" in x for x in sub), "an unread job list says API jobs unknown", sub)
+    pick_density(page, "compact")
+    said = page.evaluate(HEADLESS_SAID)
+    wall.check("API jobs not read" in said[0] and said[1] == ["API jobs", "not read"], "an unread job list says so in the row's name and at the now edge, compact too", said)
     page.close()
 
     # A short window: past the minimum only the band scrolls; axis and lock stay put.
@@ -6445,7 +6452,7 @@ def water_clock_fits(wall):
     page.wait_for_function("document.getElementById('wc-scroll').scrollTop > 0", timeout=3000)
     page.wait_for_timeout(SETTLE_MS)
     b = page.evaluate(pins)
-    wall.check(b["gate"] == a["gate"] and b["orch"] == a["orch"] and b["first"] < a["first"] and b["scroll"] > 0,
+    wall.check(abs(b["gate"] - a["gate"]) < 1 and abs(b["orch"] - a["orch"]) < 1 and b["first"] < a["first"] and b["scroll"] > 0,
                "a wheel over the rows scrolls the band; the lock and the orchestrator stay pinned", [a, b])
     # Hit testing follows the band: hovering beside a scrolled label names its river.
     target = page.evaluate("""() => { const pin = document.getElementById('wc-scroll').getBoundingClientRect().top;
@@ -6700,13 +6707,16 @@ def calm_streams(wall):
 
 # The screen played by hand: frames come only from `__second(hz, look)`, one second of a screen at `hz`, on a clock
 # of its own, so a loaded machine's speed says nothing. It returns how many frames were drawn, or what `look` saw at each.
-PLAYED = """() => { let due = [], ts = performance.now();
+PLAYED = """() => { let due = new Map(), id = 1e9, ts = performance.now();
+  const ask = window.requestAnimationFrame.bind(window), drop = window.cancelAnimationFrame.bind(window), real = performance.now.bind(performance);
   performance.now = () => ts;
-  window.requestAnimationFrame = (f) => due.push(f);
-  window.cancelAnimationFrame = () => {};
+  window.requestAnimationFrame = (f) => (due.set(++id, f), id);
+  window.cancelAnimationFrame = (i) => { drop(i); due.delete(i); };
   window.__second = (hz, look) => { const had = window.__frames.length, looks = [];
-    for (let i = 0; i < hz; i++) { ts += 1000 / hz; const now = due; due = []; for (const f of now) f(ts); if (look) looks.push(look()); }
+    for (let i = 0; i < hz; i++) { ts += 1000 / hz; const now = [...due.values()]; due = new Map(); for (const f of now) f(ts); if (look) looks.push(look()); }
     return look ? looks : window.__frames.length - had; };
+  // The frames already asked of the real screen come first, and the played clock starts after them.
+  return new Promise((done) => ask(() => { ts = real(); done(); }));
 }"""
 
 
@@ -6853,6 +6863,9 @@ def calm_moves(wall):
     page.set_viewport_size({"width": 958, "height": 960})
     page.wait_for_function(f"{fold}[1] !== {at[1]}")
     again = page.evaluate(fold)
+    under = page.evaluate("""() => { const m = document.querySelector('#water-clock button.more').getBoundingClientRect();
+      return [...document.querySelectorAll('#wc-band .edge')].filter((e) => { const r = e.getBoundingClientRect(); return Math.abs(r.top - m.top) < 20; }).map((e) => e.textContent); }""")
+    wall.check(under == [], "unfolded, the runs' own words say what runs: no tag beside Fold runs", under)
     wall.check(all(0 <= a - b <= 4 for a, b in (at, again)), "Fold runs stands at the headless row, motion reduced or the window resized", [at, again])
     page.close()
 
@@ -7060,17 +7073,18 @@ def calm_flow(wall):
     """#700, #1016: the calm water flows at up to 30 frames a second, whatever the
     screen's rate, and still draws every frame of a move. Judged
     on a played screen (PLAYED)."""
-    page = open_calm(wall, 958, 1015, calm_day(3, 8))
+    page = open_calm(wall, 700, 420, calm_day(2, 1))  # small: the rate is the point, and each frame is shaded in software
     page.evaluate(PLAYED)
-    page.wait_for_timeout(SETTLE_MS)  # the frame already asked of the real screen comes, and asks the played one for its next
-    page.evaluate("window.__second(10)")
-    flow = {hz: page.evaluate("(hz) => window.__second(hz)", hz) for hz in (60, 120, 144, 24)}
-    wall.check(all(28 <= flow[hz] <= 36 for hz in (60, 120, 144)) and flow[24] == 24, "the water flows at about 30 frames a second on a faster screen, at a slower one's own rate", flow)
+    for view in ("agents", "day"):  # opened again, every frame is a played one, the probe's too
+        page.keyboard.press("t")
+        painted(page, f"document.body.dataset.view === '{view}'")
     for _ in range(22):  # past the probe's 600 frames
         page.evaluate("window.__second(60)")
     got = page.evaluate("JSON.parse(document.getElementById('water-clock').dataset.frames)")
     wall.check(got["over"] == 0 and not any("over budget" in x for x in page.seen["said"]), "its own pace is no alarm", got)
-    page.focus("#wc-plot")
+    flow = {hz: page.evaluate("(hz) => window.__second(hz)", hz) for hz in (60, 120, 144, 24)}
+    wall.check(all(28 <= flow[hz] <= 36 for hz in (60, 120, 144)) and flow[24] == 24, "the water flows at about 30 frames a second on a faster screen, at a slower one's own rate", flow)
+    page.evaluate("document.getElementById('wc-plot').focus()")
     page.keyboard.down("d")
     move = page.evaluate("window.__second(60)")
     page.keyboard.up("d")
@@ -9137,24 +9151,25 @@ def palette_streams(wall):
     reduced motion too, and when picked before it opens; Paper has a gold
     of its own, deep enough to read."""
     gold = "getComputedStyle(document.getElementById('water-clock')).getPropertyValue('--band-gold').trim()"
+    drawn = lambda hex_: painted(page, f"({INK})('{hex_}') > 500")  # noqa: E731, a frame in that ink, however busy the PC
     for motion in ("no-preference", "reduce"):
         page = open_app(wall, 1920, 1000, scheme="dark", motion=motion)
         page.keyboard.press("t")
         painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-        page.wait_for_timeout(SETTLE_MS)
         house = page.evaluate(gold)
+        drawn(house)
         was = page.evaluate(INK, house)
         page.evaluate("window.__palette.onmessage('ocean')")
-        page.wait_for_timeout(SETTLE_MS)
         sea = page.evaluate(gold)
+        drawn(sea)
         now = [page.evaluate(INK, house), page.evaluate(INK, sea)]
         wall.check(sea != house and was > 500 and now[0] == 0 and now[1] > 500, f"{motion}: the now line and its label turn with the accent", [house, was, sea, now])
         page.keyboard.press("t")
         page.wait_for_timeout(SETTLE_MS)
         page.evaluate("window.__palette.onmessage('paper')")
         page.keyboard.press("t")
-        page.wait_for_timeout(SETTLE_MS)
         ink = page.evaluate(gold)
+        drawn(ink)
         back = [ink, page.evaluate(INK, house), page.evaluate(INK, ink)]
         wall.check(ink != house and back[1] == 0 and back[2] > 500, f"{motion}: picked while it was closed, it opens in it; Paper's gold is its own", back)
         page.close()

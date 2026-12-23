@@ -355,7 +355,8 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
         page.locator('#water-clock .src[data-key^="r:"]').nth(5).tap()
         page.wait_for_timeout(500)
         page.set_viewport_size({"width": width, "height": height})
-        page.wait_for_timeout(900)
+        wait_until(page, "document.getElementById('water-clock').style.paddingBottom === `${document.getElementById('wc-detail').offsetHeight}px`", 15)  # laid out again
+        page.wait_for_timeout(300)
         turned = page.evaluate("""() => { const r = (e) => e.getBoundingClientRect(), d = document.getElementById('wc-detail'), src = document.querySelectorAll('#water-clock .src[data-key^="r:"]')[5];
           return { shown: d.checkVisibility(), row: r(src).bottom, sheet: r(d).top, tall: d.offsetHeight, room: document.getElementById('water-clock').style.paddingBottom }; }""")
         run.check(turned["shown"] and turned["row"] <= turned["sheet"] and turned["room"] == f"{turned['tall']}px", f"{way}: turned with a sheet open, its stream is still in sight above it", turned)
