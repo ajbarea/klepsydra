@@ -20,6 +20,8 @@ use crate::launch;
 /// How long a cancelled sign-in may take to end by itself (its launcher ends
 /// the tool within about 3 seconds) before its process is.
 const CANCEL_WAIT: Duration = Duration::from_secs(10);
+/// How long after a sign-out that did not answer its row is asked about again.
+const LATE: Duration = Duration::from_secs(60);
 
 /// The launcher of one sign-in on its way.
 struct Run {
@@ -118,7 +120,7 @@ pub async fn signin_start(app: AppHandle, key: String) -> Result<(), String> {
     .unwrap_or_else(|e| Err(format!("The sign-in did not start: {e}")));
     if went.is_err() {
         log::error!("signin {tool}: did not start");
-        change(&app, |b| b.end(&key, run, "failed"));
+        change(&app, |b| b.not_started(&key, run));
     }
     went
 }
@@ -229,6 +231,14 @@ pub async fn sign_out(app: AppHandle, key: String, who: String) -> Result<String
     }
     let said = call(app.clone(), "signout", vec![key.clone(), who]).await;
     change(&app, |b| b.left(&key));
+    if said.is_err() {
+        // A slow tool may still sign out: its launcher was stopped, not the tool.
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(LATE);
+            check(&app);
+        });
+    }
     let _ = tauri::async_runtime::spawn_blocking(move || check(&app)).await;
     said
 }
@@ -320,6 +330,8 @@ esac
         }
         (run.stop)();
         std::fs::remove_dir_all(&dir).unwrap();
+        book.check();
+        book.checked(Ok(vec![]), 1);
         assert_eq!(book.view()["ended"]["gh"], "cancelled");
         assert!(
             !Path::new("/proc").join(pid.trim()).exists(),

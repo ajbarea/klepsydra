@@ -135,7 +135,9 @@ export function withSignins(chips, book) {
     return i < 0 ? null : part(left.splice(i, 1)[0]);
   };
   const own = chips.map((c) => {
-    const signin = c.harness === "claude" ? take((r) => r.tool === "claude" && r.account === c.id) : take((r) => TOOLS[r.tool]?.harness === c.harness);
+    const its = (r) => r.tool === "claude" && r.account === c.id;
+    // The folder it is signed in to, before one it was signed out of.
+    const signin = c.harness === "claude" ? (take((r) => its(r) && r.state !== "out") ?? take(its)) : take((r) => TOOLS[r.tool]?.harness === c.harness);
     return signin ? { ...c, signin } : c;
   });
   const rest = left

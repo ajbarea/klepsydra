@@ -286,7 +286,7 @@ impl Book {
     }
 
     /// `run` of `key` is over; without a word of its own when its launcher just stopped.
-    /// One that may have changed who is signed in is said once the check after it has answered.
+    /// The word is said once the check after it has answered: a login may have landed whatever its end.
     pub fn end(&mut self, key: &str, run: u64, how: &'static str) {
         let Some(g) = self.going.get_mut(key) else {
             return;
@@ -294,20 +294,22 @@ impl Book {
         if g.run != run || g.how.is_some() {
             return;
         }
-        if matches!(how, "in" | "other" | "twin" | "unchecked") {
-            g.finished = true;
-            g.how = Some(how);
-            self.again = self.checking; // one on its way may have asked before it
-            return;
-        }
+        g.finished = true;
         // One that finished before the cancel reached it did sign in.
-        let how = if g.cancelled && how == "failed" {
+        g.how = Some(if g.cancelled && how == "failed" {
             "cancelled"
         } else {
             how
-        };
-        self.going.remove(key);
-        self.ended.insert(key.into(), how);
+        });
+        self.again = self.checking; // one on its way may have asked before it
+    }
+
+    /// `run` of `key` never started: nothing changed, and no check follows it.
+    pub fn not_started(&mut self, key: &str, run: u64) {
+        if self.going.get(key).is_some_and(|g| g.run == run) {
+            self.going.remove(key);
+            self.ended.insert(key.into(), "failed");
+        }
     }
 
     /// Row `key` was signed out, or tried to be: until a check has answered, it does not say it is signed in.
@@ -552,6 +554,7 @@ mod tests {
         let run = b.begin("agy").unwrap();
         assert_eq!(b.view()["ended"].get("agy"), None, "a new try clears it");
         b.said("agy", run, "done\tada@quarry.example");
+        settle(&mut b);
         assert_eq!(b.view()["ended"]["agy"], "failed", "a word not known");
         assert!(b.begin("nothing").is_err());
     }
@@ -575,13 +578,17 @@ mod tests {
         let mut b = Book::default();
         let old = b.begin("agy").unwrap();
         b.end("agy", old, "failed");
+        settle(&mut b);
         let new = b.begin("agy").unwrap();
         b.said("agy", old, "done\tin");
         b.said("agy", old, "url\thttps://accounts.google.com/old");
         assert_eq!(b.page("agy"), None, "nor is its page the next one's");
         b.end("agy", old, "failed");
         assert!(b.view()["going"].get("agy").is_some());
+        b.not_started("agy", old);
+        assert!(b.view()["going"].get("agy").is_some());
         b.end("agy", new, "timeout");
+        settle(&mut b);
         assert_eq!(b.view()["ended"]["agy"], "timeout");
     }
 
@@ -611,6 +618,7 @@ mod tests {
         b.cancel(HOME);
         assert_eq!(b.said(HOME, run, &format!("open\t{AUTH}")), None);
         b.said(HOME, run, "done\tcancelled");
+        settle(&mut b);
         assert_eq!(b.view()["ended"][HOME], "cancelled");
     }
 
@@ -638,7 +646,7 @@ mod tests {
 
     #[test]
     fn a_row_never_goes_back_to_signed_out_after_a_sign_in() {
-        for how in ["in", "other", "twin", "unchecked"] {
+        for how in ENDS {
             let mut b = Book::default();
             b.check();
             b.checked(agy_is("out"), 1);
@@ -657,11 +665,12 @@ mod tests {
             assert_eq!(b.view()["going"], json!({}));
             assert_eq!(b.came_to("agy", run), how);
         }
-        // One that changed nothing is said at once.
+        // One that never started is said at once: no check comes after it.
         let mut b = Book::default();
         let run = b.begin("agy").unwrap();
-        b.said("agy", run, "done\ttimeout");
-        assert_eq!(b.view()["ended"]["agy"], "timeout");
+        b.not_started("agy", run);
+        assert_eq!(b.view()["ended"]["agy"], "failed");
+        assert_eq!(b.view()["going"], json!({}));
     }
 
     #[test]

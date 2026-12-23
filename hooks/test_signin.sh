@@ -44,7 +44,11 @@ case "$1 $2" in
     cat "$T/status.${dir##*/}" 2>/dev/null
     exit "$(cat "$T/status.rc" 2>/dev/null || echo 0)" ;;
   "auth logout") [[ -e $T/logout.odd ]] && { echo garbage >"$T/status.${dir##*/}"; exit; }
-    [[ -e $T/logout.stuck ]] || echo '{"loggedIn":false,"authMethod":"none"}' >"$T/status.${dir##*/}" ;;
+    [[ -e $T/logout.stuck ]] && exit
+    # Claude Code 2.1.354 takes the login's file and the account out of the config.
+    echo '{"loggedIn":false,"authMethod":"none"}' >"$T/status.${dir##*/}"
+    json=$dir/.claude.json; [[ -n ${CLAUDE_CONFIG_DIR:-} ]] || json=$HOME/.claude.json
+    rm -f "$dir/.credentials.json"; left=$(jq -c 'del(.oauthAccount)' "$json") && echo "$left" >"$json" ;;
   "auth login")
     echo "Opening browser to sign in as $MAIL with $TOKEN"
     [[ -t 0 ]] && echo tty >>"$T/calls"
@@ -360,7 +364,7 @@ cp "$T/login" "$T/login.wait"
 check "cancelled after another account came" "$(lands "$C" "$home_key")" $'done\tother'
 folder "$HOME/.claude" "$A"; rm -f "$HOME/.claude-team/.claude.json"
 check "cancelled after another folder's account came" "$(lands "$A" "$team_key")" $'done\ttwin'
-rm -f "$HOME/.claude-team/.claude.json"
+rm -f "$HOME/.claude-team/.claude.json" "$HOME/.local/state/klepsydra/accounts/$team_key"
 check "cancelled after the folder's first account came" "$(lands "$C" "$team_key")" $'done\tin'
 folder "$HOME/.claude-team" "$B"
 check "cancelled with the same account there is a cancel" "$(lands "$B" "$team_key")" $'done\tcancelled'
@@ -445,7 +449,7 @@ printf 'printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" "$C" >"$CLAU
 check "and that another account came back" "$(term | grep -c 'a different account than before')" 1
 # shellcheck disable=SC2016
 printf 'printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" "$A" >"$CLAUDE_CONFIG_DIR/.claude.json"\n' >"$T/login"
-rm -f "$HOME/.claude-team/.claude.json"
+rm -f "$HOME/.claude-team/.claude.json" "$HOME/.local/state/klepsydra/accounts/$team_key"
 check "and that another folder has it" "$(term | grep -c 'twice, in two folders')" 1
 echo 'exit 1' >"$T/login"; check "and that it did not finish" "$(term | tail -1)" "The sign-in did not finish. You can close this tab. Press Enter."
 folder "$HOME/.claude-team" "$B"
@@ -457,6 +461,26 @@ done
 check "claude: which account is always said" "$(L signout "$team_key" 2>&1) $(grep -c logout "$T/calls")" "usage: klepsydra-launch.sh signout KEY WHO 0"
 check "claude signs out of the one folder" "$(L signout "$team_key" "$B") $(grep logout "$T/calls")" "Signed out. claude [$HOME/.claude-team] auth logout env=0"
 check "and the other stays signed in" "$(state "$home_key")" in
+row_of() { L signins | jq -c --arg k "$team_key" '.rows[] | select(.key == $k) | [.folder, .state, .account]'; }
+check "its row stays, signed out, on the account it was" "$(row_of)" "[\"~/.claude-team\",\"out\",\"$B\"]"
+check "a folder no account was ever in has no row" "$(L signins | grep -c claude-notes)" 0
+check "what is kept of it is the account's id alone, for this user only" \
+  "$(cat "$HOME/.local/state/klepsydra/accounts/$team_key") $(stat -c %a "$HOME/.local/state/klepsydra/accounts/$team_key")" "$B 600"
+# shellcheck disable=SC2016
+comes() { printf 'printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" "%s" >"$CLAUDE_CONFIG_DIR/.claude.json"; %s\n' "$1" "$2" >"$T/login"; }
+status .claude-team "$(claude_in null)"
+comes "$C" :; check "another account in its place is said" "$(sign_quick "$team_key")" $'done\tother'
+echo '{}' >"$HOME/.claude-team/.claude.json"
+comes "$B" :; check "and the same one is a sign-in" "$(sign_quick "$team_key")" $'done\tin'
+echo '{}' >"$HOME/.claude-team/.claude.json"
+comes "$B" 'exit 1'; check "even where its tool then failed" "$(sign_quick "$team_key")" $'done\tin'
+echo '{}' >"$HOME/.claude-team/.claude.json"; status .claude-team "not a status"; comes "$B" :
+check "or could not be asked, which is said" "$(sign_quick "$team_key")" $'done\tunchecked'
+folder "$HOME/.claude-team" "$B"; status .claude-team "$(claude_in null)"
+mkdir "$work/state" "$work/elsewhere"; ln -s "$work/elsewhere" "$work/state/accounts"
+KLEPSYDRA_STATE="$work/state" L signins >/dev/null; rm "$work/state/accounts"
+KLEPSYDRA_STATE="$work/state" L signins >/dev/null
+check "nothing is kept through a link, only in a folder of its own" "$(find "$work/elsewhere" -type f | wc -l) $(stat -c %a "$work/state/accounts")" "0 700"
 cat >"$work/bin/xterm" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >"$T/xterm"

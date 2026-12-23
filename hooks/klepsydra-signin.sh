@@ -35,6 +35,9 @@ SIGNIN_ASK=${KLEPSYDRA_SIGNIN_ASK:-25}
 # (docs.github.com, "Authorizing OAuth apps", expires_in).
 SIGNIN_FOR=${KLEPSYDRA_SIGNIN_FOR:-900}
 SIGNIN_KEY_RE='^(agy|gh|copilot|claude-[0-9a-f]{12})$'
+# The id of the account each config folder last held, a file a folder: Claude
+# Code's own logout takes the account out of the folder's config with the login.
+SIGNIN_LAST=${KLEPSYDRA_STATE:-$HOME/.local/state/klepsydra}/accounts
 
 # What signin_end ends and removes: never a value from the caller's own variables.
 TOOL_PID="" WATCH_PID="" SIGNIN_WORK=""
@@ -108,7 +111,9 @@ signin_for() { # KEY
 signin_dirs() {
   local d
   while IFS= read -r d; do
-    if [[ ${d%/} == "${DEFAULT_CONFIG%/}" || -e $d/.credentials.json ]] || [[ -n $(signin_account "$d") ]]; then printf '%s\n' "${d%/}"; fi
+    if [[ ${d%/} == "${DEFAULT_CONFIG%/}" || -e $d/.credentials.json ]] || [[ -n $(signin_account "$d") || -n $(signin_last "$d") ]]; then
+      printf '%s\n' "${d%/}"
+    fi
   done < <(account_dirs) | awk '!seen[$0]++'
 }
 
@@ -117,6 +122,21 @@ signin_account() { # DIR
   local id
   id=$(jq -r '.oauthAccount.accountUuid | strings' "$(config_json "${1%/}")" 2>/dev/null)
   [[ $id =~ $ACCOUNT_RE ]] && printf '%s' "$id"
+}
+
+# The account a folder held when its rows were last read, signed out since or not.
+signin_last() { # DIR
+  local id=""
+  { read -r id <"$SIGNIN_LAST/$(signin_key "$1")"; } 2>/dev/null
+  [[ $id =~ $ACCOUNT_RE ]] && printf '%s' "$id"
+}
+signin_remember() { # DIR
+  local id
+  id=$(signin_account "$1")
+  [[ -n $id && $id != "$(signin_last "$1")" ]] || return 0
+  # Only into a folder of this user's own: a link planted there would be written through.
+  (umask 077; mkdir -p -- "$SIGNIN_LAST" && [[ -O $SIGNIN_LAST && ! -L $SIGNIN_LAST ]] &&
+    printf '%s\n' "$id" >"$SIGNIN_LAST/$(signin_key "$1")") 2>/dev/null
 }
 
 # Run claude on config folder DIR with none of this shell's own Claude or
@@ -164,14 +184,15 @@ signin_row_claude() { # DIR
   command -v "$CLAUDE" >/dev/null 2>&1 || { signin_row "${base[@]}" missing "$row"; return; }
   signin_refused "$dir" && refused=true
   said=$(signin_claude "$dir" auth status --json)
-  jq -c --argjson row "$row" --argjson refused "$refused" --arg key "${base[0]}" --argjson now "$(date +%s)" '
+  jq -c --argjson row "$row" --argjson refused "$refused" --arg key "${base[0]}" --arg last "$(signin_last "$dir")" --argjson now "$(date +%s)" '
     if type != "object" or (.loggedIn | type) != "boolean" then error("no status") else . end
     | ((.loginExpiresAt | strings | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch null) // null) as $ends
     | (.loggedIn and .authMethod == "claude.ai") as $own
-    | {key: $key, tool: "claude",
-       state: (if .loggedIn and ($own | not) then "other"
-         elif ($ends != null and $ends <= $now) or (.loggedIn | not) and .storedClaudeAiLogin == true or ($own and $refused) then "expired"
-         elif $own then "in" else "out" end)}
+    | (if .loggedIn and ($own | not) then "other"
+        elif ($ends != null and $ends <= $now) or (.loggedIn | not) and .storedClaudeAiLogin == true or ($own and $refused) then "expired"
+        elif $own then "in" else "out" end) as $state
+    | {key: $key, tool: "claude", state: $state}
+      + (if $state == "out" and $last != "" then {account: $last} else {} end)
       + $row
       + (if $ends then {ends: $ends} else {} end)
       + (if $own and (.subscriptionType // "" | tostring | test("^[a-z_]{1,24}$")) then {plan: .subscriptionType} else {} end)
@@ -271,6 +292,7 @@ signin_rows() {
   signin_folder
   work=$SIGNIN_WORK
   while IFS= read -r d; do
+    signin_remember "$d"
     signin_row_claude "$d" >"$work/$(printf '%03d' "$i")" &
     i=$((i + 1))
   done < <(signin_dirs)
@@ -433,9 +455,7 @@ signin_run() {
   signin_end
   if [[ $word == ended ]]; then word=$(signin_result "$rc" "$before")
   elif [[ $(signin_before) != "$before" ]]; then # the login landed first, and only the tool was ended
-    came=$(signin_came "$before")
-    [[ -n $came || -z $(signin_before) ]] || came=in # the folder's first account
-    word=${came:-$word}
+    came=$(signin_came "$before"); word=${came:-$word}
   fi
   printf 'done\t%s\n' "$word"
 }
@@ -451,13 +471,14 @@ signin_result() { # EXIT-CODE ACCOUNT-BEFORE
   if [[ $state == @(in|unknown) || $(signin_before) != "$2" ]]; then came=$(signin_came "$2"); fi
   case $state in
     in) printf '%s' "${came:-in}" ;;
-    unknown) printf '%s' "${came:-unchecked}" ;;
+    unknown) [[ $came != in ]] || came=""; printf '%s' "${came:-unchecked}" ;;
     *) printf '%s' "${came:-failed}" ;;
   esac
 }
 
-# Whether the account in KEY's folder now is not the one it had, or is another
-# folder's too: other, twin or nothing.
+# Whether the account in KEY's folder now is not the one it had (or last had,
+# where it was signed out), is another folder's too, or came to an empty folder:
+# other, twin, in or nothing.
 signin_came() { # ACCOUNT-BEFORE
   local now d
   [[ $TOOL == claude ]] || return 0
@@ -466,6 +487,8 @@ signin_came() { # ACCOUNT-BEFORE
   while IFS= read -r d; do
     [[ $d != "$DIR" && -n $now && $(account_of "$d") == "$now" ]] && { printf twin; return; }
   done < <(signin_dirs)
+  [[ -z $1 && -n $now ]] || return 0
+  if [[ $(signin_last "$DIR") == @(""|"$now") ]]; then printf in; else printf other; fi
 }
 
 # The login itself, in the terminal tab the launcher opened (signin_tab there),
@@ -494,6 +517,7 @@ signin_out() { # WHO
   case $TOOL in
     claude)
       [[ $(signin_account "$DIR") == "${who#-}" ]] || fail "Another account is signed in there now. Nothing was signed out."
+      signin_remember "$DIR"
       signin_claude "$DIR" auth logout >/dev/null ;;
     agy) (cd -- "$HOME" && timeout -k 2 "$SIGNIN_ASK" "$AGY" logout </dev/null >/dev/null 2>&1) ;;
     gh)

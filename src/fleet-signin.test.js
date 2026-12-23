@@ -154,6 +154,13 @@ test("a sign-in that finished and could not be checked says both, until a check 
   for (const state of ["in", "out", "expired"]) assert.deepEqual(signinOf({ row: { ...HOME, state }, ended: "unchecked" }, NOW), signinOf({ row: { ...HOME, state } }, NOW), state);
 });
 
+test("an account signed out of one folder and in to another shows the one it is in", () => {
+  const out = { ...HOME, key: "claude-000000000009", state: "out" };
+  const own = (rows) => withSignins(CHIPS, { rows, going: {}, ended: {}, failed: null }).find((a) => a.id === HOME.account).signin.row.key;
+  assert.equal(own([out, HOME]), HOME.key);
+  assert.equal(own([out]), out.key, "signed out everywhere, its row still has the button");
+});
+
 test("a gh that names nobody offers no name and no sign-out", () => {
   const old = signinOf({ row: { key: "gh", tool: "gh", state: "in", old: true } }, NOW);
   assert.deepEqual([old.state, old.acts], ["Signed in", []]);

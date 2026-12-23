@@ -34,7 +34,13 @@
 - Review r5 (fresh Opus, on f1bab416): 0 Blocking, 1 Should-fix, 4 nits, all fixed: after a sign-in or a sign-out the row says "Checking the
   sign-in" until a check made since has answered, never its old state (`Going::how`, `Book::left`); a key found after a login is no sign-in; a
   folder's first account that lands before a cancel is "in"; a page the app will not open is logged, without its address.
-**Next**: r6 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r6 (fresh Opus, on 980e3016): 0 Blocking, 1 Should-fix, 4 nits, all fixed. The Should-fix, confirmed on Claude Code 2.1.354 in a
+  throwaway home with no network: a logout also takes the account out of the folder's config, so a second account's row vanished with no way
+  back in. The script keeps each folder's last account id (`~/.local/state/klepsydra/accounts`, the id alone); not "any folder with a
+  config", which would list API folders. Also: every ending waits for its check, a first account counts though its tool then failed, a
+  sign-out that did not answer is asked about again after a minute, and both checks have a guard.
+- Trap: a mutation run must have its own `CARGO_TARGET_DIR`; sharing the worktree's leaves a broken build that the next `cargo test` runs.
+**Next**: r7 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not
