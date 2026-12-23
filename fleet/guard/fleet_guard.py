@@ -392,7 +392,7 @@ class Ctx:
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
-        self.trees = set()  # the folders its git worktree add makes in the klepsydra repository
+        self.trees = set()  # the folders it makes that share the klepsydra repository's config (new_trees)
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.make_left = 40000  # steps left for reading Makefiles, about half a second
@@ -936,12 +936,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     # later in the command: judged from every folder the command may stand in.
     for sid, folders in walked.anywhere.items():
         where[sid] = shell[sid] = folders_of(where.get(sid, []) + folders, ctx)
-    for s in segs:  # (a worktree shares the repository's config and refs: any operand may name it)
-        rest = s.words[program_index(s.words) :]
-        if rest and base(rest[0]) == "git" and git_sub(rest[1:]) == "worktree" and "add" in rest:
-            homes = [b for b in where.get(id(s), start) if in_repo(b, ctx)]
-            ops = [expand_home(x, ctx, walked.env_at.get(id(s), env)) for x in rest[1:] if not x.startswith("-")]
-            ctx.trees |= {realpath(d) for b in homes for d in (resolve_dir(b, x) for x in ops) if d != UNKNOWN_DIR}
+    for s in segs:
+        ctx.trees |= new_trees(s, ctx, where.get(id(s), start), shell.get(id(s), start), walked.env_at.get(id(s), env))
     ctx.oldpwd = list(dict.fromkeys((ctx.oldpwd if depth else []) + walked.oldpwd))
     for k, v in walked.maybe.items():
         ctx.maybe[k] = list(dict.fromkeys(ctx.maybe.get(k, []) + v))[:16]
@@ -3374,6 +3370,28 @@ def common_dir(folder):
                 return None
         d = os.path.dirname(d)
     return None
+
+
+def new_trees(s, ctx, here, stands, env):
+    """The folders segment S makes that share the klepsydra repository's config and refs: a
+    worktree git adds or moves, and a copy of one (its .git is a file naming the main
+    checkout's). HERE: where its program runs; STANDS: where its shell stands."""
+    w, out = s.words, set()
+    for k, x in enumerate(w):
+        rest = [y for y in w[k + 1 :] if not y.startswith("-")]
+        if base(x) == "git" and git_sub(w[k + 1 :]) == "worktree" and {"add", "move"} & set(rest):
+            homes = git_bases(w[k + 1 :], w[:k], getattr(s, "before_c", None) or stands, ctx, env)
+            k = min(rest.index(y) for y in ("add", "move") if y in rest)
+            made = {resolve_dir(b, expand_home(y, ctx, env)) for b in homes if in_repo(b, ctx) for y in rest[k + 1 :]}
+        elif base(x) in ("cp", "rsync", "mv"):
+            ops = {(b, os.path.basename(y.rstrip("/")), resolve_dir(b, expand_home(y, ctx, env))) for b in here for y in rest}
+            made = {d for _, _, d in ops if not os.path.lexists(d)} | {os.path.join(d, n) for _, _, d in ops for _, n, _ in ops}
+            made = made if any(in_repo(d, ctx) for _, _, d in ops) else set()
+        else:
+            continue
+        out |= {realpath(d) for d in made if not d.startswith(UNKNOWN_DIR)}
+        break
+    return {d for d in out if not in_repo(d, ctx)}
 
 
 def in_repo(path, ctx):
