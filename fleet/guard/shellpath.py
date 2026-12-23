@@ -521,7 +521,7 @@ class Lexer:
             c = text[k]
             if c == "\\":
                 k += 2
-            elif c == "$" and re.match(r"(?:\\\n)+\(", text[k + 1 : k + 99]):
+            elif c == "$" and SPLIT_DOLLAR.match(text, k) and re.compile(r"\$(?:\\\n)+\(").match(text, k):
                 sub.ok = False
                 k += 1
             elif c == "$" and k + 1 < m and text[k + 1] == "(":
