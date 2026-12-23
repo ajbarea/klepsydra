@@ -259,6 +259,7 @@ ELSEWHERE = way(
     "run-elsewhere", "Run it in a worktree, or from any other folder when it needs no file of this one",
     f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main",
 )  # fmt: skip
+AS_WELL = way("run-elsewhere", "Do that in a worktree or another folder as well, since this one is the main checkout", ELSEWHERE[2])
 CHECK_OUT = way("check-out", "Check a PR out in a worktree", f"git -C {MAIN} worktree add .claude/worktrees/NAME origin/BRANCH", ", or run gh pr checkout inside one")
 READ = way("read", "To read, use the Read tool, cat, grep, head or git diff.")
 READ_LINES = way("read", "To read lines, use the Read tool, or write the line numbers into the script", "sed -n 1,40p FILE")
@@ -267,6 +268,7 @@ SCRIPT = way("run", "Write the commands to a file outside the main checkout with
 DIRECT = way("run", "Run the commands directly, or write them to a file outside the main checkout with the Write tool and run that", "bash FILE")
 SPLIT = way("run", "Split it into simpler commands, one per call.")
 NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
+NAME_EACH = way("narrow", "Name the folders you mean in place of the pattern, the main checkout not among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
@@ -306,7 +308,9 @@ def tmux_ways(name, piece, args, killing):
                 break
             sends = None
         own = w if re.fullmatch(r"-[A-Za-z]*t", w) else ""
-    agent = [CLOSE] if killing else [message(pane or "PANE")] if name in ("load-buffer", "set-buffer", "paste-buffer", "send-keys") else []
+    types = ("load-buffer", "set-buffer", "paste-buffer", "send-keys")
+    typing = name in types or any(tmux_resolve(b) in types for a, b in zip(args[at:], args[at + 1 :]) if a.endswith(";"))  # (select-pane -t %3 ; send-keys hi)
+    agent = [CLOSE] if killing else [message(pane or "PANE")] if typing else []
     mine = own_tmux("" if name in (None, *TMUX_FILES) else name)  # (refused in the main checkout)
     return [*agent, mine] if pane else [mine, *agent]
 
@@ -3547,8 +3551,9 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         if held:
             # Refused for the folder it stands in, for the one it names, or for both.
             # Every file of the main checkout is refused, so there only another folder is a way.
+            wide = not all(in_main_checkout(c, ctx) for c in held)
             main = any(in_main_checkout(x, ctx) for x in [*bases, *held])
-            ways = [*([NARROW] if not all(in_main_checkout(c, ctx) for c in held) else []), *([ELSEWHERE] if main else []), READ]
+            ways = [NARROW, *([AS_WELL] if main else []), READ] if wide else [ELSEWHERE, READ]
             return deny_protected(ctx, "a folder holding them, through xargs", ways=ways)
     computed = p in ("xargs", "parallel") or (
         p in RUNNERS and p != "eval" and "-c" not in rest and run_file_index(words, pi) is None
@@ -3557,7 +3562,11 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         "$" in expand_home(w, ctx, env) and not re.search(r"[\s;|&<>'\"]", w) for w in rest
     )
     if names and computed:
-        return deny_protected(ctx, next(iter(names.values())))
+        hit = next(iter(names.values()))
+        if hit == ctx.checkout and not any(hit in candidates(w, ctx, bases, env, False) for w in ctx.all_words):
+            # A pattern over every repo (ls -d ~/ajsoftworks/*/ | xargs du) found it.
+            return deny_protected(ctx, hit, ways=[NAME_EACH, *([AS_WELL] if any(in_main_checkout(b, ctx) for b in bases) else []), READ])
+        return deny_protected(ctx, hit)
     # In the main checkout, files a writer gets from xargs or a substitution may
     # be any of its own (git ls-files | xargs sed -i; sed -i ... $(grep -rl x .)).
     if computed and real and any(in_main_checkout(b, ctx) for b in bases):
@@ -3676,12 +3685,12 @@ def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refus
             "hooksPath there redirects or runs it).",
             way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
-    if ways:  # (files xargs hands on, which the guard cannot see)
+    if ways:  # (files a program gets at run time, which the guard cannot see)
         pass
     elif holder:
         ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
     else:
-        ways = [CHANGE, READ] if path.startswith(ctx.checkout + "/") else [CHANGE, INSTALL, READ]
+        ways = [CHANGE, READ] if path == ctx.checkout or path.startswith(ctx.checkout + "/") else [CHANGE, INSTALL, READ]
     ctx.deny(
         "protected",
         f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
@@ -4220,6 +4229,18 @@ def kills(parts, target):
     return lists_all(parts) or any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)
 
 
+def killed_words(parts):
+    """The words that say what the command's kills are for: a kill's own, and those of the
+    programs that may feed it, less their paths (a scratch folder's name holds claude)."""
+    words = []
+    for p, rest, _ in parts:
+        if p in ("kill", "pkill", "killall"):
+            words += rest
+        elif p in FEEDERS - {"tmux", "t"}:
+            words += [w for w in rest if "/" not in w]
+    return re.sub(r"\[(.)\]", r"\1", " ".join(words).lower())  # (grep '[c]laude' keeps itself out)
+
+
 def check_kills(cmd, ctx):
     if not KILLERS.search(cmd):
         return
@@ -4236,7 +4257,8 @@ def check_kills(cmd, ctx):
         )
     # A pattern may match both (pkill claude: the tmux server's command line names claude), or
     # neither by name (pkill node): the ways follow the one the command names.
-    low, found = cmd.lower(), []
+    low = killed_words(parts) if ok else cmd.lower()
+    found = []
     if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
         found.append(("this kills the tmux server the fleet's agents run in.", [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
     if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):
