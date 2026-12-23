@@ -6207,8 +6207,8 @@ def water_clock_orchestrator(wall):
         order: [...document.querySelectorAll('#wc-stage > .src')].map((e) => e.dataset.key ?? e.className),
         workers: [...document.querySelectorAll('#water-clock .src[data-key^="r:Hephaestus"], #water-clock .src[data-key^="r:Athena"]')].length,
         orch: window.__clockOrch }; }""")
-    wall.check(o["label"] == "Orchestrator" and o["framed"] and o["pinned"] and "Hephaestus" in o["sub"] and o["face"] and "hephaestus" in o["face"],
-               "one Orchestrator row, pinned, the current holder's face framed in its label", o)
+    wall.check(o["label"] == "Hephaestus" and o["framed"] and o["pinned"] and o["sub"].startswith("orchestrator") and o["face"] and "hephaestus" in o["face"],
+               "one orchestrator row, pinned, named for its holder with the role beside it, the holder's face framed", o)
     wall.check(o["order"][:2] == ["src is-gate", "r:orchestrator"], "it sits under the heavy lock, above every worker", o["order"][:3])
     wall.check(o["workers"] == 0, "neither orchestrator face has a worker river too", o["workers"])
     names = [h[0] for h in o["orch"]["holders"]]
@@ -6222,7 +6222,7 @@ def water_clock_orchestrator(wall):
     page.mouse.move(box["x"] + x, box["y"] + row[0] + row[1] / 2)
     page.wait_for_timeout(SETTLE_MS)
     tip = page.locator("#wc-tip").inner_text()
-    wall.check("Orchestrator" in tip and "Held by Athena" in tip, "hovering Athena's stretch says she held it", tip)
+    wall.check("The orchestrator" in tip and "Held by Athena" in tip, "hovering Athena's stretch says she held it", tip)
     page.close()
 
     # A river minutes old: one even width, not a wedge from its source to now.
@@ -6290,11 +6290,11 @@ def water_clock_orchestrator_handovers(wall):
         got[name] = page.evaluate("window.__clockOrch")
         # Faces load, the overlay redraws with them, and a zoom redraws it again.
         page.wait_for_timeout(600)
-        page.click('#water-clock .ranges button[data-range="recent"]')
+        page.click('.ranges button[data-range="recent"]')
         page.wait_for_timeout(SETTLE_MS)
         # A save never restored would clip every later frame as surely: the overlay ends each draw at depth 0.
         bad[name] = page.evaluate("[window.__badRestores, document.getElementById('wc-ov').getContext('2d').__depth ?? 0]")
-        page.click('#water-clock .ranges button[data-range="day"]')
+        page.click('.ranges button[data-range="day"]')
         page.wait_for_timeout(SETTLE_MS)
         still[name] = page.evaluate("document.getElementById('wc-still').hidden ? '' : document.getElementById('wc-still').textContent")
         page.close()
@@ -6317,56 +6317,51 @@ def water_clock_orchestrator_handovers(wall):
 
 
 def water_clock_fits(wall):
-    """Today fits one screen (#699): at 1920x1080 the page never scrolls, the
-    pool, numbers and controls share one strip of at most 56 px, and the rows
-    share the height left; the legend folds behind a toggle that is
-    remembered; on a short window only the river band scrolls, under a pinned
-    axis and lock row; the hatch before the record stays left of its edge."""
+    """Today fits one screen (#699, #1016): at 1920x1080 the page never scrolls
+    and the rows share the height left; a first visit gets one line that says
+    where the shapes are explained, and Details (the totals, Gone still and the
+    legend) is shut until asked for, then remembered; on a short window only
+    the river band scrolls, under a pinned axis and lock row; the hatch before
+    the record stays left of its edge."""
     page = wall.open(1920, 1080, 16, query="&perf")
     page.evaluate("localStorage.removeItem('klepsydra.clockLegend')")
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
-    geo = """() => { const L = window.__clockLayout, sc = document.getElementById('wc-scroll');
-      return { page: document.scrollingElement.scrollHeight - innerHeight, strip: document.querySelector('#water-clock .top').getBoundingClientRect().height,
-        legend: !document.getElementById('wc-legend').hidden, toggle: document.getElementById('wc-legend-toggle').getAttribute('aria-expanded'),
+    geo = """() => { const L = window.__clockLayout, sc = document.getElementById('wc-scroll'), seen = (id) => document.getElementById(id).checkVisibility();
+      return { page: document.scrollingElement.scrollHeight - innerHeight,
+        legend: seen('wc-legend'), totals: seen('wc-totals'), line: seen('wc-newcomer'), toggle: document.getElementById('wc-legend-toggle').getAttribute('aria-expanded'),
         band: sc.scrollHeight - sc.clientHeight, VH: L.VH, H: L.H, pinH: L.pinH,
         minRiver: Math.min(...L.rows.filter((r) => r.kind === 'river').map((r) => r.h)),
         stageBottom: document.getElementById('wc-stage').getBoundingClientRect().bottom, inner: innerHeight }; }"""
     g = page.evaluate(geo)
-    wall.check(g["page"] <= 0 and g["strip"] <= 56, "1920x1080: no page scroll, one strip of at most 56 px", g)
-    wall.check(g["legend"] and g["toggle"] == "true", "the legend is open on a first visit", g)
-    wall.check(g["band"] <= 0 and g["minRiver"] >= 40, "every river shows at a readable height, the band need not scroll", g)
-    page.click("#wc-legend-toggle")
+    wall.check(g["page"] <= 0 and g["band"] <= 0 and g["minRiver"] >= 30, "1920x1080: no page scroll, and every river shows with no scroll of the band", g)
+    wall.check(g["line"] and not g["legend"] and not g["totals"] and g["toggle"] == "false", "a first visit: one line about the shapes, Details shut", g)
+    page.click("#wc-newcomer [data-show=details]")
     page.wait_for_timeout(SETTLE_MS)
-    shut = page.evaluate(geo)
-    wall.check(not shut["legend"] and shut["toggle"] == "false" and shut["page"] <= 0 and shut["VH"] >= g["VH"],
-               "Legend folds it away, and the rows take the room", [g["VH"], shut])
-    # The demo's 14 workers, the orchestrator, the lock and the headless river all show at once with the legend folded.
-    wall.check(shut["band"] <= 0, "folded legend: every row fits, the band need not scroll", shut)
+    wide = page.evaluate(geo)
+    held = page.evaluate("document.activeElement.id")
+    wall.check(wide["legend"] and wide["totals"] and not wide["line"] and wide["toggle"] == "true" and wide["page"] <= 0 and wide["VH"] < g["VH"] and held == "wc-legend-toggle",
+               "What the shapes mean opens Details for good, the focus on its button, and the page still fits", [wide, held])
     page.reload()
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
-    wall.check(not page.evaluate(geo)["legend"], "the legend stays folded after a reload", None)
-    # The strip's figures never clip: at any width they fit or wrap whole.
-    for w in (1500, 1600, 1800, 1920):
+    wall.check(page.evaluate(geo)["legend"], "Details stays open after a reload", None)
+    # Its figures never clip: at any width they fit or wrap whole.
+    for w in (700, 958, 1500, 1920):
         page.set_viewport_size({"width": w, "height": 1080})
         page.wait_for_timeout(SETTLE_MS)
-        fit = page.evaluate("""() => { const side = document.querySelector('#water-clock .side-ctl').getBoundingClientRect();
-          const top = document.querySelector('#water-clock .top').getBoundingClientRect();
-          return ['wc-losses', 'wc-shipped'].map((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect();
-            return { id, inside: e.scrollWidth <= e.clientWidth + 1, clear: r.right <= side.left + 1 || r.top >= side.bottom - 1, right: Math.round(r.right), side: Math.round(side.left) }; })
-            .concat([{ id: 'strip', h: Math.round(top.height), page: document.scrollingElement.scrollHeight - innerHeight }]); }""")
-        groups = fit[:2]
-        wall.check(all(g["inside"] and g["clear"] for g in groups) and fit[2]["page"] <= 0, f"{w} wide: every figure in the strip shows, none clipped", fit)
-    # At 700 px the clock is still fitted: a folded legend keeps its toggle.
-    page.set_viewport_size({"width": 700, "height": 1080})
+        fit = page.evaluate("""() => [...['wc-losses', 'wc-shipped'].map((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect();
+            return e.scrollWidth <= e.clientWidth + 1 && r.right <= innerWidth && r.height > 0; }), document.scrollingElement.scrollHeight <= innerHeight, document.scrollingElement.scrollWidth <= innerWidth]""")
+        wall.check(all(fit), f"{w} wide: every figure in Details shows, none clipped, no page scroll", fit)
+    page.click("#wc-legend-toggle")
+    page.reload()
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
-    edge = page.evaluate("[document.getElementById('water-clock').classList.contains('is-fit'), document.getElementById('wc-legend').hidden, document.getElementById('wc-legend-toggle').checkVisibility()]")
-    wall.check(edge == [True, True, True], "at 700 px a folded legend can reopen: its toggle shows", edge)
-    page.set_viewport_size({"width": 1920, "height": 1080})
-    page.wait_for_timeout(SETTLE_MS)
+    shut = page.evaluate(geo)
+    wall.check(not shut["legend"] and not shut["totals"] and not shut["line"] and shut["band"] <= 0, "and shut after a reload once it is folded, the first visit's line gone", shut)
     # Pinning a river opens its detail under the rows: the rows give it room.
     page.click("#water-clock .src[data-key^='r:']")
     page.wait_for_timeout(SETTLE_MS)
@@ -6401,10 +6396,11 @@ def water_clock_fits(wall):
     # Headless API jobs (#784): each by name, how it ended and its spend; the right edge names the running spend.
     want = ["deslop-612 \u00b7 done \u00b7 $2.87", "review-640 \u00b7 done \u00b7 $4.12", "finish-640 \u00b7 running \u00b7 $1.23 so far"]
     wall.check(all(w in labels for w in want), "an API job's lane says its name, its end and its spend", labels)
-    mouths = page.evaluate("[...document.querySelectorAll('#water-clock .mouth')].map((m) => m.textContent)")
+    pick_density(page, "comfortable")
+    mouths = page.evaluate("[...document.querySelectorAll('#water-clock .edge')].map((m) => m.innerText.replace(/\\s+/g, ' '))")
     wall.check(any(m.startswith("Running") and "$1.23 so far" in m for m in mouths), "the headless row's right edge says it runs, with the spend so far", mouths)
     sub = page.evaluate("[...document.querySelectorAll('#water-clock .src .sub')].map((e) => e.textContent)")
-    wall.check(any("7 runs: 7 API jobs" in x for x in sub), "the headless row counts the API jobs, every Claude run with no pane", sub)
+    wall.check(any("7 runs: 7 API jobs" in x for x in sub), "the headless row's words count the API jobs, every Claude run with no pane", sub)
     page.close()
     # A day that cannot say which API jobs ran (an older app): unknown, never none.
     old = {k: v for k, v in day.items() if k != "headless"}
@@ -6493,6 +6489,13 @@ def open_today(wall, width, height, day=None, scheme="dark"):
     return page
 
 
+def pick_density(page, value):
+    """Choose a density in Today's More menu, as a person would, and let the rows glide there."""
+    page.click("#more-open")
+    page.click(f"#more-menu [data-density={value}]")
+    page.wait_for_timeout(700)
+
+
 def water_clock_line_under_mouse(wall):
     """#973: the time line stands under the mouse, and names its hour, wherever the names column ends."""
     for width, height in ((1920, 1080), (1280, 900), (954, 1000), (390, 844)):
@@ -6518,9 +6521,9 @@ def water_clock_line_under_mouse(wall):
 
 
 def water_clock_labels(wall):
-    """#974: the lock's row counts the slots in use, or says it cannot know; an ask's label is its whole wait."""
-    lock = """() => { const m = [...document.querySelectorAll('#wc-stage > .mouth')][0];
-      return [m.querySelector('.w').textContent.trim(), m.querySelector('.d').textContent, m.querySelector('.w').scrollWidth <= m.querySelector('.w').clientWidth + 1]; }"""
+    """#974: the lock counts the slots in use in its words, and at the edge says only that it cannot know; an ask's label is its whole wait."""
+    lock = """() => { const m = [...document.querySelectorAll('#wc-stage > .edge')].find((e) => e.offsetTop < window.__clockLayout.rows[2].y);
+      return m ? [m.querySelector('.w').textContent.trim(), m.querySelector('.d').textContent] : null; }"""
     fixtures = ROOT / "src-tauri/fleet/tests/fixtures/history"
     base = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
     # The lock at 12:34 on 12-22 and the ask of 12-21, as recorded, moved to the demo day's end.
@@ -6529,7 +6532,7 @@ def water_clock_labels(wall):
     by, asker = base["end"] - 1_797_960_840, "demo-13-af_nicole"
     states = [[r["t"] + by, r["s"]] for r in log if r["k"] == "state"]
     asks = [[asker, r["wait"] + by, r["hold"] + by, r["t"] + by, [r["slot"]]] for r in log if r.get("e") == "ran"]
-    for name, want in (("took", ["2 of 2 in use", "1 queued", True]), ("ends_only", ["Unknown", "2 queued or running", True])):
+    for name, want in (("took", None), ("ends_only", ["Unknown", "2 queued or running"])):
         v = views[name]
         day = {**base, "lock": {
             "runs": [[s, w + by, h + by, t + by, k] for s, w, h, t, k in v["runs"]] + asks,
@@ -6538,7 +6541,9 @@ def water_clock_labels(wall):
         day["sessions"] = {**base["sessions"], asker: {"states": states, "tools": [], "ships": []}}
         page = open_today(wall, 1920, 1080, day)
         got = page.evaluate(lock)
-        wall.check(got == want, f"the lock at 12:34 on 12-22, {name}: says what the log knows", got)
+        said = page.evaluate("document.querySelector('#water-clock .src.is-gate').getAttribute('aria-label')")
+        full = {"took": "Heavy test lock: 2 of 2 in use, 1 queued", "ends_only": "Heavy test lock: Unknown, 2 queued or running"}[name]
+        wall.check(got == want and said == full, f"the lock at 12:34 on 12-22, {name}: only a gap in the record speaks at the edge, and its name says what the log knows", [got, said])
         if name == "took":
             tags = page.evaluate("[...window.__clockAskTags.values()].flat()")
             wall.check("asked you, 2 h 9 m" in tags and "asked you, 9 m" not in tags, "the 12-21 ask's label is its whole wait", tags)
@@ -6548,6 +6553,391 @@ def water_clock_labels(wall):
             tip = page.locator("#wc-tip").inner_text()
             wall.check("Free" not in tip, "the lock's tooltip never calls it free", tip)
         page.close()
+
+
+def calm_day(live, ended, **now):
+    """The demo fleet and day with `live` sessions working for hours and `ended` ones finished; `now` puts a live
+    session (by its place) in another state: {2: ("needs_you", 540)}."""
+    fleet = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end, at = day["end"], fleet["at"]
+    # The orchestrator first, as on a real day.
+    all_ = sorted(fleet["sessions"], key=lambda x: x["session_id"] != "demo-1-am_michael")[: live + ended]
+    runs = {k: v for k, v in day["sessions"].items() if not re.match(r"demo-\d", k)}
+    for n, x in enumerate(all_):
+        gone = n >= live
+        state, ago = now.get(f"s{n}", ("working", 720))
+        states = [[end - 8 * 3600, "working"], [end - 5 * 3600, "ended"]] if gone else [[end - 9 * 3600, "working"], [end - ago, state]]
+        x["name"] = x["name"] or "Unnamed work"
+        x["tmux"] = x["tmux"] or {"socket": "/tmp/tmux-1001/klepsydra", "pane": f"%{90 + n}"}  # in a pane, so a stream of its own
+        x.update(status="ended" if gone else state, status_at=at - (5 * 3600 if gone else ago), reason=None, error=None, quiet_since=None)
+        runs[x["session_id"]] = {"states": states, "tools": [], "ships": []}
+    fleet["sessions"] = all_
+    day["sessions"] = runs
+    day["lock"].update(runs=[], held=[], queued=[[all_[int(k[1:])]["session_id"], end - v[1]] for k, v in now.items() if v[0] == "lock_wait"])
+    return fleet, day
+
+
+def open_calm(wall, width, height, data, query="", motion="no-preference", init=None, seen=True):
+    """Today in the app's bar, on `data`; `seen`, its first visit is past."""
+    fleet, day = data
+    page = wall.browser.new_page(viewport={"width": width, "height": height}, reduced_motion=motion)
+    watch(page)
+    if init:
+        page.add_init_script(init)
+    if seen:
+        page.add_init_script("if (localStorage.getItem('klepsydra.clockLegend') === null) localStorage.setItem('klepsydra.clockLegend', 'shut')")
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo&perf{query}")
+    painted(page, f"document.querySelectorAll('#wall > .card').length === {len(fleet['sessions'])}")
+    page.evaluate("""() => { for (const id of ['new-session', 'new-kind', 'wrapup-open', 'split']) document.getElementById(id).hidden = false;
+      Object.assign(document.querySelector('#new-session .mono'), { hidden: false, textContent: 'RIT' }); }""")
+    page.keyboard.press("t")
+    painted(page, f"document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === {len(fleet['sessions'])}")
+    page.wait_for_timeout(SETTLE_MS)
+    return page
+
+
+CALM = """() => {
+  const L = window.__clockLayout, plot = document.getElementById('wc-plot').getBoundingClientRect(), sc = document.getElementById('wc-scroll');
+  const axis = L.rows.find((r) => r.kind === 'axis').h, stage = document.getElementById('wc-stage').getBoundingClientRect().top;
+  const labels = [...document.querySelectorAll('#water-clock .src:not(.is-lane)')].map((e) => {
+    const r = L.rows.find((x) => x.key === (e.dataset.key ?? 'g')), box = e.getBoundingClientRect(), nm = e.querySelector('.nm'), t = e.querySelector('.txt').getBoundingClientRect();
+    return { name: nm.textContent, whole: nm.scrollWidth <= nm.clientWidth + 1, task: e.querySelector('.sub:not([hidden])')?.textContent ?? '',
+      dry: t.bottom <= box.top + L.strip + 1 && t.top >= box.top, face: e.querySelector('.face, .glyph').getBoundingClientRect().toJSON(), h: r.h, kind: r.kind };
+  });
+  labels.sort((a, b) => a.face.top - b.face.top);
+  return { share: +(plot.width * (Math.min(plot.bottom, innerHeight) - plot.top - axis) / innerWidth / innerHeight * 100).toFixed(1),
+    density: L.density, page: document.scrollingElement.scrollHeight - innerHeight, side: document.scrollingElement.scrollWidth - innerWidth, band: sc.scrollHeight - sc.clientHeight,
+    bar: Math.round(document.querySelector('.bar').getBoundingClientRect().height), left: L.labelW,
+    wet: labels.filter((l) => !l.dry).map((l) => l.name), cut: labels.filter((l) => !l.whole).map((l) => l.name),
+    touching: labels.slice(1).filter((l, i) => l.face.top < labels[i].face.bottom).map((l) => l.name),
+    tasks: labels.filter((l) => l.kind === 'river' && l.task).length,
+    edges: [...document.querySelectorAll('#water-clock .edge')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim()) }; }"""
+
+
+def calm_streams(wall):
+    """#1016: Today is the streams. At every size and in both densities they take
+    at least 80% of the window; each name is whole and clear of the water; no
+    face touches the next; the now edge speaks only for an ask, an error, a
+    long queue or a gap in the record, or, comfortable, a live stream's own state."""
+    day = calm_day(3, 8)
+    for width, height, least in ((700, 1000, 80), (958, 1015, 84), (1280, 900, 80), (1920, 1000, 84), (2560, 1300, 80)):
+        page = open_calm(wall, width, height, day)
+        for density in ("compact", "comfortable"):
+            pick_density(page, density)
+            g = page.evaluate(CALM)
+            ok = g["share"] >= least and g["density"] == density and g["page"] <= 0 and g["side"] <= 0 and g["band"] <= 0
+            wall.check(ok, f"{width}x{height} {density}: the streams take at least {least}% of the window, nothing scrolls", {k: g[k] for k in ("share", "density", "page", "side", "band", "bar")})
+            wall.check(not g["wet"] and not g["cut"] and not g["touching"] and g["left"] == 56, f"{width}x{height} {density}: whole names off the water, faces apart, a 56 px strip", {k: g[k] for k in ("wet", "cut", "touching", "left")})
+            quiet = [e for e in g["edges"] if not e.startswith("Running ")]
+            want = 0 if density == "compact" else 3
+            wall.check(len(quiet) == want and all(e.startswith("Working") for e in quiet), f"{width}x{height} {density}: {want} quiet words at the now edge", g["edges"])
+            wall.check(g["tasks"] == (1 if density == "compact" else 3), f"{width}x{height} {density}: {'only the role' if density == 'compact' else 'each live task'} beside a name", g["tasks"])
+        page.close()
+
+    page = open_calm(wall, 958, 1015, calm_day(13, 3))
+    g = page.evaluate(CALM)
+    wall.check(g["density"] == "compact" and g["band"] <= 0 and not g["wet"] and not g["touching"], "13 live streams at 958: Auto turns compact and every one is in the window", g)
+    page.close()
+    page = open_calm(wall, 958, 560, calm_day(13, 3))
+    g = page.evaluate(CALM)
+    wall.check(g["page"] <= 0 and g["band"] > 0 and not g["touching"], "in a short window only the streams scroll", g)
+    page.close()
+
+    loud = {"s1": ("error", 240), "s2": ("needs_you", 540), "s3": ("lock_wait", 2700), "s4": ("lock_wait", 300)}
+    page = open_calm(wall, 958, 1015, calm_day(6, 3, **loud))
+    pick_density(page, "compact")
+    g = page.evaluate(CALM)
+    said = sorted(" ".join(e.split()[:2]) for e in g["edges"])
+    wall.check(said == ["API error", "Asking you", "Queued 45"], "compact: an error, an ask and a queue over 30 minutes speak at the edge; one of 5 minutes does not", g["edges"])
+    pool = page.evaluate("[document.getElementById('wc-needs').checkVisibility(), document.getElementById('wc-needs').innerText]")
+    wall.check(pool[0] and "waited 9 m" in pool[1] and g["page"] <= 0 and not g["wet"], "the amber pool stands over the streams while someone asks", pool)
+    page.close()
+    page = open_calm(wall, 958, 1015, calm_day(3, 1))
+    wall.check(not page.evaluate("document.getElementById('wc-needs').checkVisibility() || document.querySelector('#water-clock .top').checkVisibility()"), "and with nobody asking there is no strip over them", None)
+    page.close()
+
+    fleet, long_day = calm_day(3, 8)
+    for x in fleet["sessions"]:
+        x["name"] = "A very long piece of work that says a great deal about itself, on and on, " * 3
+    page = open_calm(wall, 958, 1015, (fleet, long_day))
+    pick_density(page, "comfortable")
+    g = page.evaluate(CALM)
+    clear = page.evaluate("""() => [...document.querySelectorAll('#water-clock .edge')].every((e) => { const b = e.getBoundingClientRect();
+      return [...document.querySelectorAll('#water-clock .src .txt')].every((t) => { const r = t.getBoundingClientRect(); return r.right < b.left || r.bottom < b.top || r.top > b.bottom; }); })""")
+    wall.check(g["side"] <= 0 and not g["wet"] and not g["cut"] and clear, "a very long task is cut on one line, its name whole, clear of the edge's words", [g, clear])
+    page.close()
+
+    fleet, none = calm_day(0, 0)
+    fleet["sessions"], none["sessions"] = [], {}
+    page = wall.browser.new_page(viewport={"width": 958, "height": 1015})
+    watch(page)
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(none)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo&perf")
+    painted(page, "!document.getElementById('empty').hidden")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 0")
+    got = page.evaluate("[document.getElementById('wc-no-rivers').checkVisibility(), document.scrollingElement.scrollHeight - innerHeight]")
+    wall.check(got[0] and got[1] <= 0 and not [x for x in page.seen["said"] if x.startswith("pageerror")], "a day with no session says so", [got, page.seen["said"][:3]])
+    page.close()
+
+
+def calm_card(wall):
+    """A stream's card (#1016) keeps to WCAG 2.2 SC 1.4.13: it opens on hover and
+    on keyboard focus with the task, the state and its age; Escape shuts it
+    with the pointer and the focus where they are; the pointer can move onto it."""
+    page = open_calm(wall, 958, 1015, calm_day(3, 8))
+    card = "(() => { const t = document.getElementById('wc-tip'); return t.hidden ? null : t.innerText; })()"
+    key = "document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')[1].dataset.key"
+    row = page.evaluate(f"(() => {{ const k = {key}, r = window.__clockLayout.rows.find((x) => x.key === k), p = document.getElementById('wc-plot').getBoundingClientRect(); return {{ x: p.left + 300, y: p.top + r.y + r.h / 2, foot: p.top + r.y + r.h }}; }})()")
+    page.mouse.move(row["x"], row["y"])
+    page.wait_for_timeout(150)
+    open_ = page.evaluate(card)
+    wall.check(open_ and "Working for 12 m" in open_, "hovering a stream opens its card: the state and how long", open_)
+    tip = page.locator("#wc-tip").bounding_box()
+    page.mouse.move(tip["x"] + 20, tip["y"] + 10, steps=8)
+    page.wait_for_timeout(150)
+    wall.check(page.evaluate(card) is not None, "the pointer can move onto the card and it stays", page.evaluate(card))
+    page.keyboard.press("Escape")
+    shut = [page.evaluate(card), page.evaluate("document.body.dataset.view")]
+    page.mouse.move(row["x"] + 3, row["y"])
+    page.wait_for_timeout(150)
+    shut.append(page.evaluate(card))
+    wall.check(shut == [None, "day", None], "Escape shuts it where the pointer is, and Today stays", shut)
+    page.mouse.move(400, 20)
+    page.mouse.move(row["x"], row["y"])
+    page.wait_for_timeout(150)
+    wall.check(page.evaluate(card) is not None, "back on the stream it opens again", None)
+    page.mouse.move(400, 20)
+    page.wait_for_timeout(150)
+    wall.check(page.evaluate(card) is None, "and leaving shuts it", page.evaluate(card))
+
+    page.focus("#more-open")
+    seen = []
+    for _ in range(30):
+        page.keyboard.press("Tab")
+        got = page.evaluate(f"[document.activeElement.dataset.focus ?? '', {card}, document.activeElement.getAttribute('aria-label')]")
+        if got[0].startswith("src:"):
+            seen.append(got)
+    names = [s[0] for s in seen]
+    wall.check(names[:2] == ["src:g", "src:r:orchestrator"] and names[12] == "src:h", "the keyboard goes down the rows as they stand", names[:13])
+    wall.check(len(set(names)) == 13 and all(s[1] and s[2] for s in seen), "Tab reaches the lock, every stream and the headless runs, each with its card and its words", [len(set(names)), [s[0] for s in seen if not s[1]]])
+    page.keyboard.press("Shift+Tab")
+    held = page.evaluate("document.activeElement.dataset.focus")
+    page.keyboard.press("Escape")
+    got = [page.evaluate(card), page.evaluate("document.activeElement.dataset.focus") == held, page.evaluate("document.body.dataset.view")]
+    wall.check(got == [None, True, "day"], "Escape shuts a focused stream's card and leaves the focus on it", got)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(SETTLE_MS)
+    pinned = page.evaluate("document.querySelector('#water-clock .src[aria-pressed=true]')?.dataset.focus")
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    after = page.evaluate("[document.querySelector('#water-clock .src[aria-pressed=true]')?.dataset.focus ?? null, document.body.dataset.view]")
+    wall.check(pinned == held and after == [None, "day"], "Enter pins it; Escape unpins before it leaves Today", [pinned, after])
+    page.close()
+
+
+def calm_more(wall):
+    """Today's More menu (#1016): the bar's tools and the density, by keyboard as
+    the APG's menu button is; the density is the wall's one saved choice; Auto
+    says what it picked and changes once as the window crosses its boundary;
+    the rows glide to a new size, and jump there under reduced motion."""
+    page = open_calm(wall, 958, 1015, calm_day(3, 8))
+    page.focus("#more-open")
+    page.keyboard.press("ArrowDown")
+    here = "[document.activeElement.textContent.trim(), document.activeElement.getAttribute('role'), document.getElementById('more-open').getAttribute('aria-expanded')]"
+    first = page.evaluate(here)
+    page.keyboard.press("End")
+    last = page.evaluate(here)
+    page.keyboard.press("ArrowDown")
+    wrapped = page.evaluate(here)
+    wall.check(first == ["Split with terminal", "menuitemcheckbox", "true"] and last[:2] == ["Compact", "menuitemradio"] and wrapped == first, "Down opens More on its first item; End and the arrows walk it and wrap", [first, last, wrapped])
+    words = page.evaluate("[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => !i.hidden).map((i) => i.textContent.trim())")
+    wall.check(words == ["Split with terminal", "Ledger", "Wrap up\u2026", "Auto (comfortable now)", "Comfortable", "Compact"], "it holds Split, Ledger, Wrap up and the density, Auto saying which it picked", words)
+    page.keyboard.press("Escape")
+    got = page.evaluate("[document.getElementById('more-menu').hidden, document.activeElement.id, document.body.dataset.view]")
+    wall.check(got == [True, "more-open", "day"], "Escape shuts it, the focus back on More, Today still open", got)
+
+    heights = "window.__clockLayout && [...document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')].slice(0, 3).map((e) => Math.round(e.getBoundingClientRect().height))"
+    before = page.evaluate(heights)
+    page.set_viewport_size({"width": 958, "height": 1240})
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate("""() => { window.__steps = []; const s = document.querySelectorAll('#water-clock .src[data-key^="r:"]')[1].dataset.key;
+      const t0 = performance.now(); (function look() { const e = document.querySelector(`#water-clock .src[data-key="${s}"]`); if (e) window.__steps.push(Math.round(e.getBoundingClientRect().top)); if (performance.now() - t0 < 1500) setTimeout(look, 15); })(); }""")
+    page.click("#more-open")
+    page.click("#more-menu [data-density=compact]")
+    page.wait_for_timeout(1600)
+    steps = page.evaluate("window.__steps")
+    ends = {steps[0], steps[-1]}
+    wall.check(page.evaluate("window.__clockLayout.density") == "compact" and len(ends) == 2 and any(min(ends) < s < max(ends) for s in steps), "Compact: the same stream glides to its new place", [before, steps[0], steps[-1], len(set(steps))])
+    kept = page.evaluate("[document.getElementById('wall').dataset.density, document.activeElement.id]")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+,")
+    row = page.evaluate("[document.querySelector('#row-card_density [aria-checked=true]').dataset.value, document.getElementById('row-card_density').innerText]")
+    wall.check(kept == ["compact", "more-open"] and row[0] == "compact" and "Today" in row[1], "it is the cards' setting too, and Settings shows it and says so", [kept, row])
+    page.close()
+
+    page = open_calm(wall, 958, 1015, calm_day(3, 8), motion="reduce")
+    page.set_viewport_size({"width": 958, "height": 1240})
+    page.wait_for_timeout(SETTLE_MS)
+    page.click("#more-open")
+    jump = page.evaluate("""() => { const top = () => Math.round(document.querySelectorAll('#water-clock .src[data-key^="r:"]')[1].getBoundingClientRect().top);
+      const a = top(); document.querySelector('#more-menu [data-density=compact]').click(); return [a, top()]; }""")
+    page.wait_for_timeout(700)
+    end = page.evaluate("Math.round(document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')[1].getBoundingClientRect().top)")
+    wall.check(jump[0] != jump[1] == end, "reduced motion: the streams are in place at once", [jump, end])
+    page.close()
+
+    page = open_calm(wall, 958, 1000, calm_day(6, 5))
+    seen, flips = [], []
+    for h in [*range(1000, 640, -8), *range(640, 1000, 8)]:
+        page.set_viewport_size({"width": 958, "height": h})
+        page.wait_for_timeout(60)
+        now = page.evaluate("[window.__clockLayout.density, document.getElementById('wc-scroll').scrollHeight - document.getElementById('wc-scroll').clientHeight]")
+        if seen and seen[-1][0] != now[0]:
+            flips.append([h, now[0]])
+        seen.append(now)
+    wall.check([f[1] for f in flips] == ["compact", "comfortable"] and flips[1][0] > flips[0][0] and all(s[1] <= 1 for s in seen if s[0] == "comfortable"),
+               "Auto: down and up through its boundary the density changes once each way, and comfortable never scrolls", flips)
+    page.close()
+
+
+def calm_ask(wall):
+    """#1016, live in the app: an ask brings the amber pool over the streams with
+    Answer, which opens that session's terminal; the same streams glide down
+    and none is lost; answered, the pool goes and they come back; the density
+    Auto chose stays."""
+    page = open_app(wall, 958, 1015, keep=lambda s: s["session_id"].split("-")[1] in ("1", "2", "3", "4", "9"), scheme="dark")
+    calm = json.loads(json.dumps(page.snapshot))
+    for x in calm["sessions"]:
+        x.update(status="working", reason=None)
+    send(page, calm)
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === 5")
+    look = """() => ({ pool: document.getElementById('wc-needs').checkVisibility(), keys: [...document.querySelectorAll('#water-clock .src[data-key]')].map((e) => e.dataset.key).sort(),
+      tops: Object.fromEntries([...document.querySelectorAll('#water-clock .src[data-key]')].map((e) => [e.dataset.key, Math.round(e.getBoundingClientRect().top)])),
+      density: document.getElementById('water-clock').dataset.density, page: document.scrollingElement.scrollHeight - innerHeight, bar: document.querySelector('.tally').innerText.replace(/\\s+/g, ' ') })"""
+    page.wait_for_timeout(SETTLE_MS)
+    was = page.evaluate(look)
+    ask = json.loads(json.dumps(calm))
+    who = ask["sessions"][3]
+    who.update(status="needs_you", reason="approve the merge")
+    page.evaluate("(s) => window.__channel.onmessage(s)", ask)
+    page.wait_for_timeout(1500)
+    now = page.evaluate(look)
+    wall.check(not was["pool"] and now["pool"] and now["keys"] == was["keys"] and now["density"] == was["density"] and now["page"] <= 0,
+               "an ask: the pool appears by itself, every stream still there, nothing scrolls", [was["density"], now])
+    page.click("#wc-needs button.answer")
+    page.wait_for_timeout(SETTLE_MS)
+    jumped = page.evaluate("window.__calls.filter(([c]) => c === 'jump_to_terminal').map(([, a]) => a.id)")
+    wall.check(jumped == [who["session_id"]], "Answer opens the asking session's terminal", jumped)
+    page.evaluate("(s) => window.__channel.onmessage(s)", calm)
+    page.wait_for_timeout(1500)
+    then = page.evaluate(look)
+    wall.check(not then["pool"] and then["tops"] == was["tops"], "answered, the pool goes and every stream is back where it was", [was["tops"], then["tops"]])
+    page.close()
+
+
+def calm_bar(wall):
+    """Today's one quiet bar (#1016): a count of none and a healthy chip step
+    aside there and only there; the range and Details sit in it, and go back
+    to the phone's strip under 700 px and on the served wall; the docked
+    Ledger's tab stays off the now line; the first visit's line answers."""
+    page = open_calm(wall, 1920, 1000, calm_day(3, 2))
+    page.evaluate("""() => { for (const [id, tone] of [['ci-open', 'ok'], ['backlog-open', 'ok'], ['health-open', 'ok']]) { const b = document.getElementById(id); b.hidden = false; b.dataset.tone = tone; } }""")
+    chips = "['ci-open', 'backlog-open', 'health-open', 'ledger-open', 'more-open'].map((id) => document.getElementById(id).checkVisibility())"
+    tally = "[...document.querySelectorAll('.tally > span')].filter((e) => e.checkVisibility()).map((e) => e.textContent.trim())"
+    calm = [page.evaluate(chips), page.evaluate(tally)]
+    page.evaluate("document.getElementById('ci-open').dataset.tone = 'error'")
+    red = page.evaluate(chips)
+    page.keyboard.press("t")
+    page.wait_for_timeout(SETTLE_MS)
+    agents = [page.evaluate(chips), len(page.evaluate(tally))]
+    wall.check(calm == [[False, False, False, False, True], ["3 working"]] and red[0], "Today's bar: only what has something to say, and a red CI comes back", [calm, red])
+    wall.check(agents == [[True, True, True, True, False], 4], "Agents keeps its counts, chips and tools", agents)
+    page.keyboard.press("t")
+    page.wait_for_timeout(SETTLE_MS)
+    tab = page.evaluate("""() => { const t = document.getElementById('ledger-tab').getBoundingClientRect(), p = document.getElementById('wc-plot').getBoundingClientRect(), n = document.querySelector('#water-clock .now-chip, #wc-now')?.getBoundingClientRect();
+      return [t.width > 0, Math.round(p.right), Math.round(t.left), n ? Math.round(n.right) : null]; }""")
+    wall.check(tab[0] and tab[1] < tab[2] and (tab[3] is None or tab[3] <= tab[2]), "the streams and their now line end before the Ledger's tab", tab)
+    page.close()
+
+    page = open_calm(wall, 958, 1000, calm_day(3, 2))
+    seat = "[!!document.querySelector('#day-ctl .ranges'), !!document.querySelector('#day-ctl #wc-legend-toggle'), !!document.querySelector('#wc-totals .mid'), document.getElementById('water-clock').classList.contains('is-calm'), document.body.classList.contains('streams-calm')]"
+    wide = page.evaluate(seat)
+    page.set_viewport_size({"width": 690, "height": 1000})
+    page.wait_for_timeout(SETTLE_MS)
+    phone = page.evaluate(seat)
+    order = page.evaluate("[[...document.querySelector('#water-clock .top').children].map((e) => e.className), [...document.querySelector('#water-clock .side-ctl').children].map((e) => e.id || e.className)]")
+    page.set_viewport_size({"width": 958, "height": 1000})
+    page.wait_for_timeout(SETTLE_MS)
+    again = page.evaluate(seat)
+    wall.check(wide == [True] * 5 and phone == [False] * 5 and again == wide, "the controls move into the bar at 700 px and back out under it", [wide, phone, again])
+    wall.check(order == [["needs-you pool", "mid", "side-ctl"], ["ranges", "wc-legend-toggle", "wc-replay"]] or order[1] == ["ranges", "wc-legend-toggle", "wc-replay"], "each in the place it had", order)
+    page.close()
+
+    page = wall.browser.new_page(viewport={"width": 1280, "height": 900})
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.evaluate("document.documentElement.classList.add('served')")
+    page.click("#day-pill")
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    page.wait_for_timeout(SETTLE_MS)
+    served = page.evaluate("[document.getElementById('water-clock').classList.contains('is-calm'), document.querySelectorAll('#water-clock .mouth').length > 3, !!document.querySelector('#water-clock .ranges'), window.__clockLayout.labelW]")
+    wall.check(served == [False, True, True, 236], "the served wall keeps its own layout", served)
+    page.close()
+
+
+def calm_ink(wall):
+    """#1016: every word on the calm streams is 4.5:1 or better on the wall's
+    colour (which its halo carries over any line behind it), in dark and light."""
+    for worn in ("gray", "paper", "ocean", "ocean:light"):
+        page = open_calm(wall, 958, 1015, calm_day(6, 3, s1=("error", 240), s2=("needs_you", 540), s3=("lock_wait", 2700)), query=f"&palette={worn}", motion="reduce")
+        pick_density(page, "comfortable")
+        got = page.evaluate("""() => {
+          const c = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+          const lum = (v, on) => { c.clearRect(0, 0, 1, 1); if (on) { c.fillStyle = on; c.fillRect(0, 0, 1, 1); } c.fillStyle = v; c.fillRect(0, 0, 1, 1); const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map((x) => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+          const bg = getComputedStyle(document.documentElement).getPropertyValue('--wall-bg').trim(), out = {};
+          for (const e of document.querySelectorAll('#water-clock .src .nm, #water-clock .src .sub:not([hidden]), #water-clock .edge .w, #water-clock .edge .d, .day-ctl button, #more-open')) {
+            const pill = e.closest('.edge.is-needs'), on = pill ? getComputedStyle(pill).backgroundColor : bg;
+            const [a, b] = [lum(getComputedStyle(e).color, on), lum(on, bg)].sort((x, y) => y - x);
+            const k = e.className || e.id || 'range', v = +((a + 0.05) / (b + 0.05)).toFixed(2);
+            out[k] = Math.min(out[k] ?? 99, v);
+          }
+          return out; }""")
+        wall.check(len(got) >= 5 and min(got.values()) >= 4.5, f"{worn}: every word 4.5:1 or better", got)
+        page.close()
+
+
+def calm_flow(wall):
+    """#700, #1016: the calm water flows at up to 30 frames a second, whatever the
+    screen's rate, and still draws every frame of a move."""
+    # The GPU's work left out, so a software renderer reaches the page's own rate.
+    stub = """(() => { const P = WebGL2RenderingContext.prototype; window.__draws = 0; window.__ticks = 0; P.drawArrays = function () { window.__draws += 1; }; P.finish = () => {};
+      const raf = window.requestAnimationFrame.bind(window); (function tick() { window.__ticks += 1; raf(tick); })(); })();"""
+    page = open_calm(wall, 958, 1015, calm_day(3, 8), init=stub)
+    count = "[window.__frames.length, window.__ticks, performance.now()]"
+
+    def rate(ms):
+        a = page.evaluate(count)
+        page.wait_for_timeout(ms)
+        b = page.evaluate(count)
+        s = (b[2] - a[2]) / 1000
+        return [round((b[0] - a[0]) / s, 1), round((b[1] - a[1]) / s, 1)]
+
+    flow = rate(3000)
+    page.focus("#wc-plot")
+    page.keyboard.down("d")
+    move = rate(1500)
+    page.keyboard.up("d")
+    wall.check(8 < flow[0] <= 33, "the water flows at up to 30 frames a second", flow)
+    wall.check(move[1] < 36 or move[0] > flow[0] * 1.3, "a pan draws every frame", [flow, move])
+    page.close()
 
 
 def water_clock_wheel(wall):
@@ -6560,7 +6950,7 @@ def water_clock_wheel(wall):
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
     # Fitted, the page never scrolls; past the rows' minimum the river band does.
-    state = """() => ({ y: scrollY + document.getElementById('wc-scroll').scrollTop, page: scrollY, day: document.querySelector('#water-clock .ranges button[data-range="day"]').getAttribute('aria-pressed'),
+    state = """() => ({ y: scrollY + document.getElementById('wc-scroll').scrollTop, page: scrollY, day: document.querySelector('.ranges button[data-range="day"]').getAttribute('aria-pressed'),
       hint: !document.getElementById('wc-zoomhint').hidden, w: innerWidth, dpr: devicePixelRatio,
       scroll: document.scrollingElement.scrollHeight - innerHeight })"""
     box = page.locator("#wc-plot").bounding_box()
@@ -6765,7 +7155,7 @@ def water_clock(wall):
     errors = [x for x in page.seen["said"] if x.startswith("pageerror")]
     dry = page.evaluate(
         """() => ({ rivers: document.querySelectorAll('#water-clock .src[data-key^="r:"]').length,
-          ended: [...document.querySelectorAll('#water-clock .mouth')].some((m) => /^Ended/.test(m.textContent)) })"""
+          ended: [...document.querySelectorAll('#water-clock .src[data-key^="r:"]')].some((m) => /, ended .* ago$/.test(m.getAttribute('aria-label'))) })"""
     )
     wall.check(not errors and dry["rivers"] == base["rivers"] and dry["ended"], "an ended session with no live span draws a dry bed, no error", {"errors": errors[:3], **dry, "base": base["rivers"]})
     page.close()
@@ -7015,21 +7405,8 @@ def water_clock(wall):
         wall.check(all(not v["small"] and (v["more room"] is None or v["more room"] >= 0) for v in seen.values()),
                    f"served {'on touch' if touch else 'with a mouse'} at {width}: every Today control 44 px both ways, Show runs inside its row, in every state", seen)
 
-    # The desktop wall (no touch): Show runs sits just under its label, as
-    # before the phone's sizing, however tall the rows grow.
-    gaps = {}
-    for cards in (2, 16):
-        page = wall.open(1920, 1080, cards)
-        page.keyboard.press("t")
-        painted(page, "document.querySelectorAll('#water-clock .src').length > 1")
-        page.wait_for_timeout(SETTLE_MS)
-        gaps[cards] = page.evaluate("""() => { const m = document.querySelector('#water-clock .more'), f = document.querySelector('#water-clock .src[data-key="h"] .face');
-          return m && f ? Math.round(m.getBoundingClientRect().top - f.getBoundingClientRect().bottom) : null; }""")
-        page.close()
-    wall.check(all(g is None or 0 <= g <= 16 for g in gaps.values()), "desktop: Show runs sits just under its label, few rivers or many", gaps)
-
     # The phone's 44 px sizing is the served page's alone: the app's wall, on a
-    # touch screen or at phone width, lays the headless row out as it always has.
+    # touch screen or at phone width, lays the headless row out as with a mouse.
     def headless_row(width, height, touch, served):
         page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch and width < 600)
         watch(page)
@@ -7041,7 +7418,7 @@ def water_clock(wall):
         painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate("""() => { const m = document.querySelector('#water-clock .more'), row = document.querySelector('#water-clock .src[data-key="h"]');
-          return row && m ? [Math.round(row.getBoundingClientRect().height), Math.round(m.getBoundingClientRect().top - row.getBoundingClientRect().top)] : null; }""")
+          return row ? [Math.round(row.getBoundingClientRect().height), m && Math.round(m.getBoundingClientRect().top - row.getBoundingClientRect().top)] : null; }""")
         page.close()
         return got
     rows = {
@@ -8071,7 +8448,7 @@ def settings_bulk_reset(wall):
     page.click(".settings-foot .bulk-reset")
     asked = page.evaluate("""() => { const d = document.querySelector('.reset-dialog'); const items = (u) => [...u.children].map((li) => li.textContent);
       return { open: d.open, looks: items(d.querySelectorAll('ul')[0]), works: items(d.querySelectorAll('ul')[1]), yes: d.querySelector('.end-confirm').textContent, focus: document.activeElement.textContent }; }""")
-    wall.check(asked["open"] and asked["focus"] == "Cancel" and any(x.startswith("Card density Compact") and x.endswith("Auto") for x in asked["looks"])
+    wall.check(asked["open"] and asked["focus"] == "Cancel" and any(x.startswith("Density Compact") and x.endswith("Auto") for x in asked["looks"])
                and [x.split(" off")[0] for x in asked["works"]] == ["Start with Windows"] and asked["yes"] == f"Reset {len(asked['looks']) + 1} settings",
                "Reset all asks first: each change from what to what, the system's apart, Cancel focused", asked)
     if shots:
@@ -9043,6 +9420,13 @@ def main() -> int:
             water_clock_wheel,
             water_clock_line_under_mouse,
             water_clock_labels,
+            calm_streams,
+            calm_card,
+            calm_more,
+            calm_ask,
+            calm_bar,
+            calm_ink,
+            calm_flow,
             water_clock_fits,
             water_clock_orchestrator,
             water_clock_orchestrator_handovers,

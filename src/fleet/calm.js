@@ -18,7 +18,7 @@ export const SIZES = {
 };
 /** The hours along the top, and the gaps: under the pinned rows and after the last one. */
 export const AXIS_H = 30;
-const GAP_H = 6;
+export const GAP_H = 6;
 /** The lock's canal, up from its row's foot: its top and its foot. */
 export const CANAL = { top: 15, foot: 4 };
 

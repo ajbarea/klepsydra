@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch feat/calm-streams-1016 (#1016): Today is the streams
+- **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (the calm layout from 700 px up in the app; the phone and
+  the served wall keep theirs), `menu.js` (menu keys, shared with a card's menu), the bar's Details and More in `wall.js`. The wall's one density (`wall_density`) sizes the
+  streams too. The calm water is capped at 30 frames a second (#700).
+- **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py` with the case names `calm_*`,
+  `water_clock*`, `settings_over_today`, `palette_streams`, `palette_light`.
+- **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
+
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
 - **Done**: nested cases, `(( ))` as arithmetic, a cd whose failure stops its `&&` chain, a cd in the background, a pipeline over at its line's end;
   xargs into a short list of readers; `bash -n` beside programs that only read; read-only PowerShell and docker formats; `t` of the command's own;

@@ -294,6 +294,7 @@ test("the clock runs one frame loop, only while it shows on a visible, uncovered
   assert.match(src, /function kick\(\) \{ if \(!raf && !resting\(\) && !root\.hidden && S\.win\) raf = requestAnimationFrame\(frame\); \}/);
   assert.match(src, /const moving = !reduceMQ\.matches;/);
   assert.match(src, /if \(\(moving \|\| held\.size\) && !root\.hidden && !resting\(\)\) \{\n\s+if \(!raf\) raf = requestAnimationFrame\(frame\);/, "with reduced motion, a frame only while a key is held; never a second loop (the browser case holds D)");
+  assert.match(src, /if \(!flowing \|\| ts - drewAt >= FLOW_MS - 4\) draw\(ts, moving\);/, "calm, the flow is capped (#700); a move is not (the browser case times both)");
   const hide = src.slice(src.indexOf("function hide()"), src.indexOf("return { update"));
   assert.match(hide, /cancelAnimationFrame\(raf\)/);
   assert.match(src, /const rest = \(\) => \{ if \(resting\(\)\) \{ cancelAnimationFrame\(raf\)/);

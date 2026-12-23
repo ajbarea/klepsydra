@@ -489,8 +489,8 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: cal
    come back as soon as they have something to say; the bar's tools are under More. */
 .more-open { display: none; }
 .day-ctl[hidden] { display: none; }
-.streams-calm .bar { --wall-pad: var(--space-5); gap: 8px 14px; padding-block: 10px 6px; }
-.streams-calm .bar .lead { gap: 6px 14px; }
+.streams-calm .bar { --wall-pad: var(--space-5); flex-wrap: wrap; gap: 8px 14px; padding-block: 10px 6px; }
+.streams-calm .bar .lead { gap: 6px 14px; flex: 0 1 auto; }
 .streams-calm .bar .tally { gap: 4px 14px; }
 .streams-calm .bar .tally b { font-size: 20px; }
 .streams-calm .bar .tally :is(.t-idle, .is-zero:not(.t-working)) { display: none; }
@@ -498,6 +498,11 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: cal
 .streams-calm .bar .tools { display: none; }
 .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { display: flex; align-self: center; align-items: center; gap: 10px; }
 .streams-calm .bar .more-open { display: inline-block; }
+/* New session is one of the bar's tools here, not its loudest one. */
+.streams-calm .bar :is(#new-session, #new-kind) { min-height: 28px; background: none; color: var(--text-dim); font-weight: 500; font-size: 13px; border: 1px solid var(--button-line); }
+.streams-calm .bar :is(#new-session, #new-kind):hover { background: var(--button-hover); color: var(--text); }
+.streams-calm .bar #new-session { padding: 0 9px; }
+.streams-calm .bar #new-kind { padding: 0 6px; border-left: 0; }
 .day-ctl { display: flex; align-items: center; gap: 2px; }
 .day-ctl .ranges { display: flex; gap: 2px; }
 .streams-calm .bar :is(.day-ctl button, .more-open) {
@@ -507,6 +512,19 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: cal
 .streams-calm .bar :is(.day-ctl button, .more-open):hover { background: var(--button-hover); color: var(--text); }
 .streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
 .day-ctl .wide { display: none; }
+/* Beside the terminal the new-session button keeps its engine's logo and account; its name stays for a screen reader. */
+@media (width < 1080px) {
+  .streams-calm .bar #new-session:has(.ico:not(:empty))::before { content: "+" / ""; font-weight: 600; }
+  .streams-calm .bar #new-session:has(.ico:not(:empty)) .new-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (width < 800px) {
+  .streams-calm .bar :is(.day-ctl button, .more-open) { padding: 0 6px; }
+  .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { gap: 5px; }
+  .streams-calm .bar .room-pill kbd { display: none; }
+  .streams-calm .bar { column-gap: 8px; }
+  .streams-calm .bar :is(.lead, .rooms-nav) { column-gap: 10px; }
+  .streams-calm .bar #new-session { padding: 0 6px; gap: 5px; }
+}
 .day-ctl .slim { display: inline !important; }
 
 /* More: a checkmark column, so a chosen density and a split show without colour. */

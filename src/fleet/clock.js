@@ -6,7 +6,7 @@
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
-import { AXIS_H, CANAL, edgeTag, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
+import { AXIS_H, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
 import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
@@ -437,7 +437,7 @@ function layout(trimmed = false, trim = 0) {
     const [base, min] = (size ?? ROW).orchestrator;
     add({ kind: "river", ref: orch, key: orch.key, strip, h: S.phone ? 72 : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0, pin: true });
   }
-  add({ kind: "gap", h: S.phone ? 10 : calm ? 6 : 14, pin: true });
+  add({ kind: "gap", h: S.phone ? 10 : calm ? GAP_H : 14, pin: true });
   for (const r of S.rivers) {
     if (r.orch) continue;
     // In the calm view a finished session's stream is a thin one.
@@ -454,7 +454,7 @@ function layout(trimmed = false, trim = 0) {
   const tall = touchSized() ? TOUCH - 26 : 0;
   if (calm) add({ kind: "headless", ref: S.headless, key: "h", strip, h: size.headless[0], min: size.headless[1], mode: 1 });
   else add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : ROW.headless[0]) + tall, min: ROW.headless[1] + tall, mode: 1 });
-  add({ kind: "gap", h: calm ? 6 : 8 });
+  add({ kind: "gap", h: calm ? GAP_H : 8 });
   let room = Infinity;
   if (calm) for (const r of rows) if (r.min) r.max = mostOf(r.ref.orch ? "orchestrator" : r.kind === "headless" ? "headless" : stateNow(r.ref) === "ended" ? "still" : "river", r.h);
   if (fit) {
@@ -728,7 +728,10 @@ function place(e, row) {
   put();
   seats.push(put);
   if (e.classList.contains("src")) e.style.width = L.labelW + "px";
-  (row.pin ? stage : band).append(e); sideEls.push(e);
+  // Calm, the pinned rows come first for the keyboard too, as they stand: the lock, the orchestrator, then the band.
+  if (!row.pin) band.append(e);
+  else stage.insertBefore(e, S.calm ? scroller : null);
+  sideEls.push(e);
 }
 /** The quiet words beside a calm row's name: the orchestrator's role, and with room for it what a live session is on. */
 function calmTask(r) {
@@ -1433,7 +1436,7 @@ function drawOverlay() {
     ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.fillStyle = midnight ? inks.gold : inks.quiet;
     const lbl = midnight ? fmtDay.format(new Date(tk * 1000)) : hm(tk);
-    if (x > 24 && x < W - 60) ctx.fillText(lbl, x, 21);
+    if (x > 24 && x < W - (S.calm ? 100 : 60)) ctx.fillText(lbl, x, 21); // clear of the now label, which ends at the calm view's edge
     lastDay = midnight ? tk : lastDay;
   }
   ctx.strokeStyle = inks.line; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
@@ -1478,7 +1481,8 @@ function drawFlood() {
   un.clearRect(0, 0, L.plotW, L.VH);
   const gr = gateRow(), hr = L.rows.find((r) => r.kind === "headless");
   const depth = S.gate.depth;
-  if (!depth || !gr || !hr) return;
+  // Calm, each stream's dams tell its own waits: the flood over the whole day shows with the lock's card.
+  if (!depth || !gr || !hr || (S.calm && card?.key !== "g")) return;
   const top = gr.y + gr.h - canal().foot, bot = clamp(midY(hr) - (hr.pin ? 0 : S.scroll), top, L.VH);
   const grad = un.createLinearGradient(0, top, 0, bot);
   FLOOD[light ? "light" : "dark"].forEach((colour, i) => grad.addColorStop([0, .55, 1][i], colour));
@@ -1545,7 +1549,9 @@ function drawHolders(ctx, row, drawn) {
   for (const h of r.holders) {
     const xa = Math.max(0, xOf(h.from)), xb = Math.min(W, xOf(h.to));
     if (xb <= xa || (S.calm && h === r.holders.at(-1) && h.name === r.holder)) continue;
-    const tw = ctx.measureText(h.name).width, tx = Math.max(xa + 16, from + 6);
+    const tw = ctx.measureText(h.name).width;
+    // Calm, over the middle of its stretch: beside the row's name it would read as part of it.
+    const tx = S.calm ? Math.max(from + 6, (xa + xb - tw) / 2) : xa + 16;
     if (tx + tw + 6 > xb || tx < lastEnd + 10 || !clear(tx - 5, tx + tw + 5)) continue;
     ctx.fillStyle = see(inks.sunk, .8); roundRect(ctx, tx - 5, y0, tw + 10, plate, 4); ctx.fill();
     ctx.fillStyle = tone(h.accent); ctx.fillRect(tx - 5, y0 + plate - 2, tw + 10, 2);
@@ -2009,8 +2015,9 @@ const CARD_REACH = 130; // px along the row before the card follows
 const LABEL_X = -12; // hung from the faces, a card starts under the name
 function openCard(row, t, x, by) {
   if (row?.key !== shutKey) shutKey = null;
-  if (!row?.key || shutKey || !tell(row, t)) { tip.hidden = true; card = null; return; }
-  if (card?.key !== row.key || Math.abs(x - card.x) > CARD_REACH) card = { key: row.key, x, by };
+  // From its face, a pinned stream opens none: all of it and more stands under the rows.
+  if (!row?.key || shutKey || (by !== "pointer" && S.pinned === row.key) || !tell(row, t)) { tip.hidden = true; hang(null); return; }
+  if (card?.key !== row.key || Math.abs(x - card.x) > CARD_REACH) hang({ key: row.key, x, by });
   tip.hidden = false;
   const tw = tip.offsetWidth, th = tip.offsetHeight, top = vy(row);
   let lx = L.labelW + card.x + 18; if (lx + tw > L.W - 8) lx = L.labelW + card.x - tw - 18;
@@ -2018,7 +2025,14 @@ function openCard(row, t, x, by) {
   tip.style.left = Math.max(4, lx) + "px";
   tip.style.top = (under + th <= L.VH ? under : Math.max(0, top - th)) + "px";
 }
-function shutCard() { tip.hidden = true; card = null; shutKey = null; }
+function shutCard() { tip.hidden = true; hang(null); shutKey = null; }
+/** Make `next` the open card, or none; the lock's brings its flood with it. */
+function hang(next) {
+  const flood = (c) => S.calm && c?.key === "g";
+  const turns = flood(card) !== flood(next);
+  card = next;
+  if (turns) { S.dirtyOv = true; kick(); }
+}
 /** The open card again after the rows were rebuilt under it: its row's new words and place, or gone with its row. */
 function refreshCard() {
   if (!card || S.hover) { if (S.hover && S.calm && card) hover(S.hover.x, S.hover.y); return; }
@@ -2033,6 +2047,10 @@ function wireCard(s, row) {
   s.addEventListener("focus", () => { if (!rebuilding && s.matches(":focus-visible")) { shutKey = null; openCard(row, S.win.end, LABEL_X, "focus"); } });
   s.addEventListener("blur", () => { if (!rebuilding && card?.by === "focus") shutCard(); });
 }
+// A face rebuilt or moved from under the pointer never says it was left.
+document.addEventListener("pointermove", (e) => {
+  if (card?.by === "label" && !e.target.closest?.("#water-clock .src, #wc-tip, #wc-plot")) shutCard();
+}, { passive: true });
 tip.addEventListener("pointerleave", (e) => {
   if (!S.calm || plot.contains(e.relatedTarget)) return;
   S.hover = null;
@@ -2273,7 +2291,7 @@ document.addEventListener("keydown", (e) => {
   if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typing(e) || document.querySelector(OVERLAYS)) return;
   const k = e.key.toLowerCase();
   if ("wasd".includes(k) && k.length === 1) { held.add(k); kick(); e.preventDefault(); }
-  else if (k === "escape" && card) { shutKey = card.key; card = null; tip.hidden = true; e.preventDefault(); }
+  else if (k === "escape" && card) { shutKey = card.key; hang(null); tip.hidden = true; e.preventDefault(); }
   else if (k === "escape" && S.pinned) { pin(null); e.preventDefault(); }
   else if (k === "0" || k === "home") { range("day"); e.preventDefault(); }
 }, true);
@@ -2296,8 +2314,24 @@ const perf = new URLSearchParams(location.search).has("perf") ? (window.__frames
 // The frame probe: frame intervals and work per frame over the first PROBE_FRAMES after each opening.
 const PROBE_FRAMES = 600;
 let probe = null;
+// The calm streams fill the window, so their water flows at up to 30 frames a second, where a screen asks for 60 to 165:
+// shading that many pixels is what the view costs (#700). A move (a pan, a glide, a new hour) draws every frame.
+const FLOW_MS = 1000 / 30;
+let drewAt = 0;
 function frame(ts) {
   raf = 0;
+  const moving = !reduceMQ.matches;
+  // A little early is on time: a 60 Hz screen then draws every second frame, not every third.
+  const flowing = S.calm && moving && !S.dirtyTex && !S.dirtyOv && !glide && !held.size;
+  if (!flowing || ts - drewAt >= FLOW_MS - 4) draw(ts, moving);
+  // A kick() during this frame (a held key moves the view) already asked for
+  // the next one: never a second loop, and none once Today or the page hides.
+  if ((moving || held.size) && !root.hidden && !resting()) {
+    if (!raf) raf = requestAnimationFrame(frame);
+  } else lastT = 0;
+}
+function draw(ts, moving) {
+  drewAt = ts;
   const tw = performance.now();
   const t0 = perf ? performance.now() : 0;
   const dt = lastT ? Math.min(.05, (ts - lastT) / 1000) : 0;
@@ -2306,16 +2340,10 @@ function frame(ts) {
   if (S.dirtyTex) { buildTextures(); uploadTextures(); S.dirtyTex = false; S.dirtyOv = true; }
   if (glide) glideStep(ts);
   if (S.dirtyOv) drawOverlay();
-  const moving = !reduceMQ.matches;
   if (moving) clock += dt;
   renderGL(clock);
   if (perf) { const js = performance.now() - t0; if (gl) gl.finish(); perf.push([js, performance.now() - t0]); }
   if (probe) sample(ts, performance.now() - tw);
-  // A kick() during this frame (a held key moves the view) already asked for
-  // the next one: never a second loop, and none once Today or the page hides.
-  if ((moving || held.size) && !root.hidden && !resting()) {
-    if (!raf) raf = requestAnimationFrame(frame);
-  } else lastT = 0;
 }
 const rest = () => { if (resting()) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); };
 document.addEventListener("visibilitychange", rest);
@@ -2324,7 +2352,11 @@ reduceMQ.addEventListener("change", kick);
 // Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
 touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
 let rz = 0;
-const relayout = () => { if (!S.win || root.hidden) return; cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { layout(); kick(); }); };
+const relayout = () => { if (!S.win || root.hidden) return; cancelAnimationFrame(rz); rz = requestAnimationFrame((ts) => {
+  layout();
+  if (!resting()) draw(ts, !reduceMQ.matches); // in this same frame: a canvas just resized is empty, and would blink while the window is dragged
+  kick();
+}); };
 addEventListener("resize", relayout);
 // A panel docked beside the streams (Ledger, Needs you) narrows them with no resize of the window.
 let sawW = 0;
