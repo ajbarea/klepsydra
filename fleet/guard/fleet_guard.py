@@ -3431,12 +3431,12 @@ def in_repo(path, ctx, named=False):
     """Whether a git command in PATH may change the klepsydra repository's config or refs: PATH
     is in it, or does not exist yet in a command near klepsydra, which may make it a worktree,
     a copy of one or a link to one (git worktree add, cp -a, tar, ln -s), unless the command
-    makes it a repository of its own (own_repos). NAMED: git -C gives its whole path, so
+    makes it, or a folder in it, a repository of its own (own_repos). NAMED: git -C gives its whole path, so
     standing in klepsydra says nothing of it."""
     if shares_config(path, ctx):
         return True
     r = realpath(path)
-    return (ctx.names or (ctx.near and not named)) and not os.path.isdir(r) and common_dir(r) is None and not any(r == o or r.startswith(o + "/") for o in ctx.own)
+    return (ctx.names or (ctx.near and not named)) and not os.path.isdir(r) and common_dir(r) is None and not any(r == o or r.startswith(o + "/") or o.startswith(r + "/") for o in ctx.own)
 
 
 # git config keys a worktree may set: they change nothing a pull of main or
@@ -3554,8 +3554,6 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         gi = git_split(rest)
         after = rest[gi + 1 :]
         bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
-        if sub in ("clone", "init"):  # (they use no repository a new folder may hold)
-            bases = [b for b in bases if shares_config(b, ctx)]
         named = any(x == "-C" and expand_home(y, ctx, env).startswith("/") for x, y in itertools.pairwise(rest[:gi]))
         # Only main reaches the main checkout: `git pull --ff-only origin main`,
         # named in full (an upstream or a bare pull reads config a worktree can
