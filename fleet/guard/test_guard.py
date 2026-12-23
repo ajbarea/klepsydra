@@ -3902,7 +3902,7 @@ MUTANTS = [
     ("quoted globs expanded", "fleet_guard.py", "            if globs and re.search(r\"[*?[]\", x):", "            if re.search(r\"[*?[]\", x):"),
     ('unquoted globs not marked', 'shellpath.py', '                st["glob"] = st.get("glob") or c in "*?[{"', '                pass'),
     ("tmux counts as writing", "fleet_guard.py", "    if p == \"tmux\":\n        return not any(", "    if False:\n        return not any("),
-    ("tmux save-buffer counts as reading", "fleet_guard.py", "        return not any(tmux_resolve(x) in (\"save-buffer\", \"pipe-pane\", \"source-file\")", "        return not any(tmux_resolve(x) in ()"),
+    ("tmux save-buffer counts as reading", "fleet_guard.py", "any(tmux_resolve(x) in TMUX_FILES for x", "any(tmux_resolve(x) in () for x"),
     ("any git stash allowed", "fleet_guard.py", "        pull_ok = pull_ok or (sub == \"stash\" and after[:1] in ([\"list\"], [\"show\"]))", "        pull_ok = pull_ok or sub == \"stash\""),
     ("braces not expanded", "fleet_guard.py", '    m = re.search(r"\\{([^{}]*,[^{}]*)\\}", w)', "    m = None"),
     ("bash FILE counts as written", "fleet_guard.py", "        ran = {run_file_index(s.words, pi), ", "        ran = {"),
