@@ -70,8 +70,8 @@ pub struct Start {
     pub gpu: Option<bool>,
     /// The environment to set, or to remove, before a window is made.
     pub env: Vec<(&'static str, Option<String>)>,
-    /// What to say once the log runs.
-    pub says: Vec<(Level, String)>,
+    /// What to say once the log runs, each with its event's name.
+    pub says: Vec<(Level, &'static str, String)>,
     /// Whether keryx must be told the saved voices mode: it follows one only when
     /// told, so after a reset it still has the old. It serves the whole machine,
     /// so a second copy leaves it alone.
@@ -93,10 +93,12 @@ pub fn begin(at: &At, env: impl Fn(&str) -> Option<String>, ended: impl Fn(u32) 
         Ok(None) => {}
         Ok(Some(kept)) => start.says.push((
             Level::Info,
+            "klepsydra.app_settings.reset",
             format!("app settings: reset to their defaults; {kept}"),
         )),
         Err(e) => start.says.push((
             Level::Error,
+            "klepsydra.app_settings.reset_failed",
             format!("app settings: the reset did not finish: {e}"),
         )),
     }
@@ -118,6 +120,7 @@ pub fn begin(at: &At, env: impl Fn(&str) -> Option<String>, ended: impl Fn(u32) 
         start.gpu = Some(!ours);
         start.says.push((
             Level::Warn,
+            "klepsydra.restart.browser_still_there",
             "restart: the old browser process was still there, so GPU rendering stays as it was; the saved choice applies at the next start".into(),
         ));
         return start;
@@ -132,9 +135,11 @@ pub fn begin(at: &At, env: impl Fn(&str) -> Option<String>, ended: impl Fn(u32) 
     start.env.push((OURS_ENV, ours.then(|| "1".into())));
     start.gpu = Some(on);
     if !on {
-        start
-            .says
-            .push((Level::Info, "GPU rendering is off".into()));
+        start.says.push((
+            Level::Info,
+            "klepsydra.gpu.off",
+            "GPU rendering is off".into(),
+        ));
     }
     start
 }
@@ -253,7 +258,7 @@ pub fn make_wall<T, E>(
     let mark = dir.map(|d| d.join(PAGES_MARK)).filter(|m| m.exists());
     let made = make(mark.as_ref().map(|_| RESET_PAGES))?;
     if let Some(Err(e)) = mark.map(std::fs::remove_file) {
-        log::warn!("app settings: the pages may be reset once more: {PAGES_MARK}: {e}");
+        log::warn!(event = "klepsydra.app_settings.mark_kept"; "app settings: the pages may be reset once more: {PAGES_MARK}: {e}");
     }
     Ok(made)
 }
@@ -340,7 +345,7 @@ mod tests {
         start
             .says
             .iter()
-            .map(|(l, t)| format!("{l} {t}\n"))
+            .map(|(l, _, t)| format!("{l} {t}\n"))
             .collect()
     }
 

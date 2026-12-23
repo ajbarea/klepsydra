@@ -59,7 +59,7 @@ impl Coalesce {
             self.starting();
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut job));
             if run.is_err() {
-                log::error!("{what}: the run panicked; the next ask runs it again");
+                log::error!(event = "klepsydra.run.panicked", what = what; "{what}: the run panicked; the next ask runs it again");
             }
             if !self.finished() {
                 break;

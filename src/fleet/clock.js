@@ -1832,7 +1832,7 @@ function sample(ts, work) {
   };
   probe = null;
   root.dataset.frames = JSON.stringify(out);
-  if (out.p95 > due * 1.2 || out.work95 > 8) log.warn("clock: frames over budget", out);
+  if (out.p95 > due * 1.2 || out.work95 > 8) log.warn("clock: frames over budget", undefined, { event: "klepsydra.clock.frames_over_budget", ...out });
   else log.debug("clock: frames", out);
 }
 

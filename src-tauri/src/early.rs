@@ -52,7 +52,7 @@ pub fn gpu(app: &AppHandle) -> Option<bool> {
 /// Turn GPU rendering on or off, and restart.
 pub fn set_gpu(app: &AppHandle, on: bool) {
     if crate::write_pref(app, start::GPU_KEY, Value::Bool(on)) {
-        log::info!(gpu = on; "GPU rendering switched; restarting");
+        log::info!(event = "klepsydra.gpu.switched", gpu = on; "GPU rendering switched; restarting");
         restart(app);
     }
 }
@@ -64,10 +64,12 @@ pub fn reset_and_restart(app: &AppHandle) {
     };
     match start::ask_reset(&dir) {
         Ok(()) => {
-            log::info!("app settings: reset asked for; restarting");
+            log::info!(event = "klepsydra.app_settings.reset_asked"; "app settings: reset asked for; restarting");
             restart(app);
         }
-        Err(e) => log::error!("app settings: not reset, the data folder took no mark: {e}"),
+        Err(e) => {
+            log::error!(event = "klepsydra.app_settings.reset_failed"; "app settings: not reset, the data folder took no mark: {e}")
+        }
     }
 }
 
@@ -89,11 +91,11 @@ fn restart(app: &AppHandle) {
             };
             match read {
                 Ok(()) => std::env::set_var(start::BROWSER_ENV, pid.to_string()),
-                Err(e) => log::warn!("restart: the browser process has no id: {e}"),
+                Err(e) => log::warn!(event = "klepsydra.restart.browser_unknown"; "restart: the browser process has no id: {e}"),
             }
         });
         if let Err(e) = told {
-            log::warn!("restart: the browser process was not asked for: {e}");
+            log::warn!(event = "klepsydra.restart.browser_unknown"; "restart: the browser process was not asked for: {e}");
         }
     }
     app.request_restart();
@@ -160,8 +162,8 @@ pub fn report(app: &AppHandle) {
     let Some(start) = app.try_state::<Start>() else {
         return;
     };
-    for (level, text) in &start.says {
-        log::log!(*level, "{text}");
+    for (level, event, text) in &start.says {
+        log::log!(*level, event = *event; "{text}");
     }
     if start.tell_voices {
         crate::launch::apply_voices();

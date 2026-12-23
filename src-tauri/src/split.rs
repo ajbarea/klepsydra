@@ -10,6 +10,7 @@
 use crate::geometry::Rect;
 use serde_json::{Map, Value};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 
 pub const SPLIT_KEY: &str = "wall_split";
@@ -43,6 +44,39 @@ fn split_of(prefs: Option<&Map<String, Value>>) -> bool {
     prefs
         .and_then(|p| p.get(SPLIT_KEY)?.as_bool())
         .unwrap_or(false)
+}
+
+/// When split last went on, None while it is off.
+static ON_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Split is now `on`: whether that is a change, and when it goes off, how long
+/// it was on.
+fn changed(since: &mut Option<Instant>, on: bool, now: Instant) -> Option<Option<Duration>> {
+    if since.is_some() == on {
+        return None;
+    }
+    let began = std::mem::replace(since, on.then_some(now));
+    Some(began.map(|at| now.saturating_duration_since(at)))
+}
+
+/// Log that split went on or off, once a change. `by` says what did it;
+/// `window` and `how`, which window left it and how.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn went(on: bool, by: &str, left: Option<(&str, &str)>) {
+    use klepsydra_fleet::logfmt::{event, ms, Kv};
+    let mut since = ON_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(was_on) = changed(&mut since, on, Instant::now()) else {
+        return;
+    };
+    drop(since);
+    let mut kv: Vec<(&str, Kv)> = vec![("on", on.into()), ("by", by.into())];
+    if let Some((window, how)) = left {
+        kv.extend([("window", window.into()), ("how", how.into())]);
+    }
+    kv.extend(was_on.map(|d| ("duration_ms", ms(d).into())));
+    let said = format_args!("split: {}, by {by}", if on { "on" } else { "off" });
+    let name = "klepsydra.split.changed";
+    event(log::Level::Info, module_path!(), name, &kv, said);
 }
 
 /// The saved choice, or an error off Windows, where the wall hides the toggle.
@@ -102,6 +136,7 @@ fn turned_on(app: &tauri::AppHandle, wall: isize, terminal: isize) {
             .is_err()
         {
             log::warn!(
+                event = "klepsydra.split.not_told";
                 "split: on, but the wall did not hear it; its toggle shows off until it reloads"
             );
         }
@@ -137,6 +172,7 @@ fn turned_off(app: &tauri::AppHandle, note: String) {
             .is_err()
         {
             log::warn!(
+                event = "klepsydra.split.not_told";
                 "split: off, but the wall did not hear it; its toggle shows on until it reloads"
             );
         }
@@ -151,6 +187,7 @@ fn turned_off(app: &tauri::AppHandle, note: String) {
 pub fn quitting() {
     #[cfg(windows)]
     win::stop_watching();
+    went(false, "quitting", None);
 }
 
 /// Split (`on`) or put both windows back, and say what happened. Off the
@@ -166,6 +203,8 @@ pub async fn set_split_mode(app: tauri::AppHandle, on: bool) -> Result<String, S
             .ok_or("The wall is not open.")?;
         let hwnd = wall.hwnd().map_err(|e| e.to_string())?.0 as isize;
         callbacks(&app);
+        // The wall asks for a saved split when it opens, as the toggle does.
+        let saved = split_of(crate::read_prefs(&app).as_ref());
         let said = tauri::async_runtime::spawn_blocking(move || {
             if on {
                 win::split(hwnd)
@@ -176,6 +215,21 @@ pub async fn set_split_mode(app: tauri::AppHandle, on: bool) -> Result<String, S
         .await
         .map_err(|e| format!("Could not split: {e}"))
         .and_then(|said| said);
+        match &said {
+            Ok(_) => went(
+                on,
+                if on && saved {
+                    "saved choice"
+                } else {
+                    "toggle"
+                },
+                None,
+            ),
+            Err(e) => {
+                log::warn!(event = "klepsydra.split.failed"; "split: not made: {e}");
+                went(false, "a failed split", None);
+            }
+        }
         let kept = crate::write_pref(&app, SPLIT_KEY, Value::Bool(saved_on(on, said.is_ok())));
         if !saved_on(on, said.is_ok()) {
             watch_for_snap(&app);
@@ -369,6 +423,20 @@ fn left(held: Rect, seen: Seen) -> Option<Left> {
         Some(Left::Moved)
     } else {
         None
+    }
+}
+
+impl Left {
+    /// Its word in the log.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn word(self) -> &'static str {
+        match self {
+            Left::Closed => "closed",
+            Left::Hidden => "hidden",
+            Left::Minimized => "minimized",
+            Left::Maximized => "maximized",
+            Left::Moved => "moved",
+        }
     }
 }
 
@@ -893,6 +961,7 @@ mod win {
                 };
                 if hook.is_invalid() {
                     log::warn!(
+                        event = "klepsydra.split.snap_unwatched";
                         "split: could not hook a window's moves, so a hand-made split is not seen"
                     );
                 } else {
@@ -988,7 +1057,7 @@ mod win {
                 .name("split-snap".into())
                 .spawn(move || run_snap(generation, wall, find));
             if let Err(e) = spawned {
-                log::warn!("split: not watching for a hand-made split: {e}");
+                log::warn!(event = "klepsydra.split.snap_unwatched"; "split: not watching for a hand-made split: {e}");
             }
         }
 
@@ -1002,7 +1071,7 @@ mod win {
                 );
             }
             if let Err(e) = per_monitor_aware() {
-                log::warn!("split: not watching for a hand-made split: {e}");
+                log::warn!(event = "klepsydra.split.snap_unwatched"; "split: not watching for a hand-made split: {e}");
                 return;
             }
             let terminal = find();
@@ -1032,7 +1101,7 @@ mod win {
                 current
             };
             if named {
-                log::debug!("split: watching for a hand-made split");
+                log::debug!(event = "klepsydra.split.watching_snap"; "split: watching for a hand-made split");
                 while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
                     if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
                         settled(&find);
@@ -1135,7 +1204,7 @@ mod win {
                 return;
             }
             forget_me();
-            log::info!("split: on, the wall and the fleet terminal were snapped into its halves");
+            super::super::went(true, "snapping both windows", None);
             if let Some(f) = ON_SNAPPED.get() {
                 f(wall, terminal);
             }
@@ -1178,7 +1247,7 @@ mod win {
                 .name("split-watch".into())
                 .spawn(move || run(generation, wall, terminal));
             if let Err(e) = spawned {
-                log::warn!("split: not watched, so it will not turn itself off: {e}");
+                log::warn!(event = "klepsydra.split.unwatched"; "split: not watched, so it will not turn itself off: {e}");
             }
         }
 
@@ -1187,6 +1256,7 @@ mod win {
             let frame = |h: isize| seen(hwnd(h)).frame;
             let (Some(w), Some(t)) = (frame(wall), frame(terminal)) else {
                 log::warn!(
+                    event = "klepsydra.split.unwatched";
                     "split: a window has no frame to watch, so split will not turn itself off"
                 );
                 return;
@@ -1219,7 +1289,7 @@ mod win {
                         )
                     };
                     if hook.is_invalid() {
-                        log::warn!("split: could not hook a window's events, so split will not turn itself off");
+                        log::warn!(event = "klepsydra.split.unwatched"; "split: could not hook a window's events, so split will not turn itself off");
                     } else {
                         hooks.push(hook);
                     }
@@ -1235,7 +1305,7 @@ mod win {
                 current
             };
             if named && hooks.len() == 4 {
-                log::debug!("split: watching both windows");
+                log::debug!(event = "klepsydra.split.watching"; "split: watching both windows");
                 // Moved while settling: it left before the hooks were in.
                 check(None);
                 while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {}
@@ -1323,7 +1393,7 @@ mod win {
                 return;
             }
             forget_me();
-            log::info!(window = who, how = format!("{how:?}"); "split: off, a window left its half; both stay where they are");
+            super::super::went(false, "a window leaving it", Some((who, how.word())));
             if let Some(f) = ON_LEFT.get() {
                 f(left_note(who, how));
             }
@@ -1973,6 +2043,18 @@ mod tests {
             [(wall, left, None), (terminal, right, Some(wall))],
             "the wall keeps its place in the z-order; the terminal is stacked under it"
         );
+    }
+
+    #[test]
+    fn split_is_logged_only_when_it_changes_with_how_long_it_was_on() {
+        let (mut since, t) = (None, Instant::now());
+        let at = |s| t + Duration::from_secs(s);
+        assert_eq!(changed(&mut since, false, t), None, "off at the start");
+        assert_eq!(changed(&mut since, true, at(1)), Some(None));
+        assert_eq!(changed(&mut since, true, at(2)), None, "the wall reloaded");
+        let on_for = Some(Some(Duration::from_secs(4)));
+        assert_eq!(changed(&mut since, false, at(5)), on_for);
+        assert_eq!(changed(&mut since, false, at(6)), None, "off twice");
     }
 
     #[test]

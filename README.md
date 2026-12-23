@@ -983,7 +983,8 @@ A click waits up to 45 seconds for WSL. Past that the note says "WSL did not
 answer within 45 seconds. The session may still be starting; check the
 terminal before clicking again." A Jump waits 15 seconds, past the 10 seconds a
 failing WSL interop call takes to report, then says "WSL did not answer within
-15 seconds. The window may still come forward; if it does not, try again." A
+15 seconds. The window may still come forward; if it does not, try again." On
+Linux both say "The launcher" in place of "WSL". A
 slow Jump holds only its own card: other cards' Jumps and **+ New session**
 still run. A Jump that has to open the terminal tab waits up to 10 seconds for
 another click opening one, then says so. Each `wsl.exe` call adds a line to
@@ -1738,34 +1739,33 @@ unit, and `fleet cutover` starts it. It logs one JSON line per decision to
 <!-- budget: 340 words -->
 The Rust shell and the pages (the gauge and the wall) write to one file,
 `logs/klepsydra.log` in the app data dir: on Windows
-`%LOCALAPPDATA%\dev.ajsoftworks.klepsydra\logs`, Tauri's log folder, and
-under `KLEPSYDRA_DIR` when that is set, so a test copy keeps its own. Each
-line is one JSON object: `ts` (UTC), `level`, `target` (the module that
-logged, `webview::<file>` for a page), `message` (a page's error with its
-stack), and `session_id` when the event is about one session. The first
-line of a run names the log file and the data folder; paths in later lines
-are relative to that folder, and a file of your own (the queue file) is named
-by its file name alone:
+`%LOCALAPPDATA%\dev.ajsoftworks.klepsydra\logs`, on Linux
+`~/.local/share/dev.ajsoftworks.klepsydra/logs`, and under `KLEPSYDRA_DIR` when
+that is set. Each line is one JSON object in the
+[log schema the fleet's repos share](src-tauri/fleet/tests/fixtures/log/log_schema.json):
+when, how bad, which module (`webview::<file>` for a page), `event` (a name that
+stays when the message is reworded, `null` where none is given), the message,
+the app's version with its commit, and `run_id`, one per start. The event's own
+fields follow with their real types:
 
 ```json
-{"ts":"2026-10-28T15:04:05.123Z","level":"WARN","target":"klepsydra::fleet","message":"skipped fleet/0b1e5b4e-6f0e-4bbd-9d3c-2a7a1c0f9e11.json: malformed: EOF while parsing a value at line 1 column 59","session_id":"0b1e5b4e-6f0e-4bbd-9d3c-2a7a1c0f9e11"}
+{"ts":"2026-12-23T15:04:05.123Z","level":"ERROR","target":"klepsydra::launch","event":"klepsydra.jump.finished","message":"wsl jump: failed in 10.21 s: The operation timed out.","service":"klepsydra","version":"0.1.0+0123456789ab","run_id":"c41f7be20d95","outcome":"failure","duration_ms":10210.4,"session_id":"0b1e5b4e-6f0e-4bbd-9d3c-2a7a1c0f9e11","exit_code":-1,"error_code":"Wsl/Service/0x8007274c","reason":"error","error":"The operation timed out."}
 ```
 
-`jq 'select(.level == "ERROR")' klepsydra.log` lists the failures. Past 1 MiB
-the file is renamed `klepsydra_<UTC time>.log` and a new one starts; the four
-newest renamed files are kept, so the logs stay under 5 MiB. While another
-program holds `klepsydra.log` open without delete sharing, that rename fails:
-tauri-plugin-log 2.10.2 then holds new lines in memory, tries the rename again
-with each line, and writes them all once it succeeds. A page failure that
-repeats on every poll or snapshot is logged the first time, then at the 10th,
-100th and 1000th. A run from a terminal also prints the same events as plain
-lines on stderr.
+- `jq 'select(.level == "ERROR")' klepsydra.log` lists the failures.
+- A run starts with `process.start`, whose `last_run` says whether the run before
+  it closed, and ends with `process.stop`. Both are written at any level.
+- A value under a name that looks secret (`token`, `password`) reads `[masked]`,
+  also inside a field that holds JSON. Messages are not searched.
+- Past 1 MiB the file is renamed `klepsydra_<UTC time>.log`; the four newest are
+  kept, so the logs stay under 5 MiB. While another program holds the file open
+  without delete sharing, new lines wait in memory until the rename succeeds.
+- A page failure that repeats is logged the 1st, 10th, 100th and 1000th time.
+- A run from a terminal also prints each event as a plain line on stderr.
 
-The level is info: a call that worked, a server that started. Set
-`KLEPSYDRA_LOG` to `error`, `warn`, `info`, `debug` or `trace` before starting
-the app to change it; an unknown value is logged and info used. In a page,
-debug lines also need localStorage's `klepsydra.debug` set to `1`. Builds
-before the log moved wrote `fleet.log` in the app data dir; it can be deleted.
+The level is info. Set `KLEPSYDRA_LOG` to `error`, `warn`, `info`, `debug` or
+`trace` before starting the app to change it; in a page, debug lines also need
+localStorage's `klepsydra.debug` set to `1`.
 
 ## Fleet engine
 

@@ -59,11 +59,26 @@ impl Parts {
     }
 }
 
-/// The commit time in the stamp a build script compiles in, `COMMIT TIME`.
-pub fn built(stamp: Option<&str>) -> Option<i64> {
+/// The commit and its time in the stamp a build script compiles in, `COMMIT TIME`.
+fn stamped(stamp: Option<&str>) -> Option<(&str, i64)> {
     let (commit, at) = stamp?.trim().split_once(' ')?;
     let sha = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
-    at.parse().ok().filter(|t| sha && *t > 0)
+    let at = at.parse().ok().filter(|t| sha && *t > 0)?;
+    Some((commit, at))
+}
+
+/// The commit time in that stamp.
+pub fn built(stamp: Option<&str>) -> Option<i64> {
+    stamped(stamp).map(|(_, at)| at)
+}
+
+/// `version` with the commit of that stamp as its build part, as Semantic
+/// Versioning writes one: `0.1.0+0123456789ab`.
+pub fn version(version: &str, stamp: Option<&str>) -> String {
+    match stamped(stamp) {
+        Some((commit, _)) => format!("{version}+{}", &commit[..12]),
+        None => version.to_owned(),
+    }
 }
 
 /// `owner/name` when it can only be a repository on github.com.
@@ -426,6 +441,10 @@ mod tests {
             assert_eq!(built(Some(bad)), None, "{bad}");
         }
         assert_eq!(built(None), None);
+        let stamp = format!("{sha} 1797997398");
+        assert_eq!(version("0.1.0", Some(&stamp)), "0.1.0+d415ccbfb227");
+        assert_eq!(version("0.1.0", Some("main 1")), "0.1.0");
+        assert_eq!(version("0.1.0", None), "0.1.0");
     }
 
     #[cfg(unix)]
