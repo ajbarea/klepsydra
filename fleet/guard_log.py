@@ -182,7 +182,8 @@ def misfires(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({**m, "now": now}))
             continue
-        state = "not judged again: no transcript held its call" if not whole else "passes now" if now is None else f"still refused ({now})"
+        lost = "no transcript held its call" if r.get("tool_use_id") else "its log line names no call: the installed guard is older than #941; rerun the root install"
+        state = f"not judged again: {lost}" if not whole else "passes now" if now is None else f"still refused ({now})"
         note = "; its secrets are redacted, so it may read otherwise" if m.get("redacted") else ""
         print(f"{m['id']} {plain(r.get('ts'))[:16]} {r.get('rule')}/{r.get('check')} marked {m['mark']}: {state}{note}\n  why: {plain(m.get('why') or '(not said)')}")
         if whole and "command" in call["input"]:

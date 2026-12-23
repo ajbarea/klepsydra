@@ -189,6 +189,14 @@ class GuardLog(unittest.TestCase):
         self.assertIn("no transcript", out)
         self.assertIn("echo x > fleet/cap.sh", out)
 
+    def test_a_refusal_with_no_call_id_names_the_old_guard(self):
+        r = self.refuse(kept=False)
+        self.log.write_text(self.log.read_text().replace(f'"tool_use_id": "{r["tool_use_id"]}"', '"tool_use_id": ""'))
+        self.run_cli("misfire", r["run_id"], "it was a test")
+        out = self.run_cli("misfires")
+        self.assertIn("the installed guard is older than #941; rerun the root install", out)
+        self.assertNotIn("no transcript", out)
+
     def test_odd_records_do_not_stop_the_lists(self):
         r = self.refuse("echo x > fleet/cap.sh; echo '\x1b[2J'")
         self.run_cli("misfire", r["run_id"], "it was a test")
