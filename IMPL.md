@@ -1,19 +1,25 @@
 # IMPL: klepsydra main
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
-Stacked on feat/guard-heavy-940 (PR #1006): merge that first.
 - **Done**: nested cases, `(( ))` as arithmetic, a cd whose failure stops its `&&` chain, a cd in the background; text that starts with no program's name is
   no command (`names_a_program`); ssh to the lab's hosts (`REMOTE_HOSTS`); xargs into a short list of readers; `bash -n`; read-only PowerShell and docker;
   `t` of the command's own; strings joined in Python only where the folder exists; `fleet heavy` seen through.
 - **Refused now, let through before**: `cd X && a & b`, braces in a copy's sources, rsync's log, temp and backup options, a line that goes on after its `||`,
   `(pat)` in a case, `read X` and `printf -v X` before `cd $X`.
-- **Reviewed**: r1 (11 Blocking) and r2 (10 Blocking, 2 Should-fix) are fixed, each with a failing row first, then a mutant. Every one was a reading loosened too
+- **Reviewed**: r1 (11 Blocking), r2 (10) and r3 (11, 6 of them likely by accident) are fixed, each with a failing row first, then a mutant. Every one was a reading loosened too
   far, so each loosened reading is now a short list of what is safe.
 - **Next**: a fresh round until clean; `mut881.py`, the replay and `changed.py`; docs/fleet-guard.md; the PR from `guard-dx/pr881.md`.
 - **Open on purpose**: `X="tmux save-buffer .." python3 test.py`; one Python script that edits needs-you.md and other files; a cd after any `if`, `for` or `case`
-  counts as unsure.
+  counts as unsure; `false && cd /tmp || rm -rf fleet` (main lets it through too).
 - **Then the sed step**: branch feat/guard-sed-surface, worktree guard-sed, stacked on this one.
 - **Tools** in `guard-dx/`: `mut881.py`, `changed.py` (real calls whose verdict differs, to read), `paired_ms.py` (two guards timed in turn).
+
+## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not
+- **Slice**: `needs_you_check` in `fleet/doctor.sh` reads every line but the fleet's own alerts with the guard's `choice_ask` and warns with the line's number and the words that make it a
+  choice. `fleet/guard/test_guard.py` tests fixed, invented lines (`AJ_STEPS`, `FLEET_CHOICES`), so no pre-push depends on a file other sessions edit.
+- **Checked**: the real `fleet doctor` prints `ok needs-you list`; seven cases in `fleet/test_fleet.sh`.
+- **Landed** 12-23 (PR #1007, 9b352c3a).
+- **Verify**: `python3 -I fleet/guard/test_guard.py`; the doctor shard of `make test-fleet` (CI runs it).
 
 ## Branch feat/guard-heavy-940 (#940, #953): a whole test suite runs in the heavy pool
 - **Slice**: `check_heavy` in `fleet/guard/fleet_guard.py` refuses a whole suite, or a run with 3 or more workers, outside `fleet heavy`, and names the pool
@@ -21,7 +27,7 @@ Stacked on feat/guard-heavy-940 (PR #1006): merge that first.
   longest logged run plus the usual wait. `fleet/heavy.sh` prints the usual and longest time.
 - **Checked** on 0ac53bfb: 2,480 cases, the differential tests, the pool's own suite, a week of real calls (70 newly refused, all whole suites or 3+ workers).
 - **Reviewed**: 3 rounds, each a fresh Opus; r3 is clean. Its four nits (quoting in the suggested command) are fixed on fix/guard-misparse.
-- **Next**: merge once CI is green, then `git pull --ff-only origin main` in the main checkout, `fleet install`, the guard-dx line in queue.md.
+- **Landed** 12-23 (PR #1006, 4aea6dde).
 - **Known limit**: a suite run through a script of one's own (`sb.sh python -m pytest -n 8`) is not seen: scripts are not read.
 
 ## Branch feat/meter-accounts-555 (#555): choose which accounts the meter shows
