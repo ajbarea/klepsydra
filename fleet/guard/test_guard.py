@@ -3466,6 +3466,13 @@ def latency(folder, home, n=60):
 # Commands the guard misread (#881 #843 #929 #765 #812 #847 #859 and the refusal log), each
 # beside the dangerous shape that must stay refused.
 REFUSED += [
+    ('X=\'((claude))\'; sh -c "$X"', "", "launch"),
+    ("X='dpkg-deb -b x fleet/new.sh'", "ajsoftworks/klepsydra", "protected"),
+    ("Pack(){ true; }; X='Pack fleet/new.sh x'", "ajsoftworks/klepsydra", "protected"),
+    ("alias Pack=rm; X='Pack ~/ajsoftworks/klepsydra/fleet/new.sh'", "ajsoftworks", "protected"),
+    ("PATH=/tmp/x:$PATH; X='Pack ~/ajsoftworks/klepsydra/fleet/new.sh'", "ajsoftworks", "protected"),
+    ("ssh tigris 'cd x && claude'", "", "launch"),
+    ('source fleet/lib.sh; t(){ :; }; t nosuch', WT, "send"),
     ('(( $(claude hi) > 1 ))', "", "launch"),
     ("sh -c '((claude))'", "", "launch"),
     ("sh -c '(( c > n ))'", "ajsoftworks/klepsydra", "protected"),
@@ -3545,6 +3552,14 @@ REFUSED += [
     ('rsync --log-file=~/.local/bin/fleet a b', "", "protected"),  # miss
 ]
 ALLOWED += [
+    ('case $V in a) echo esac;; claude) ls;; esac', ""),
+    ('case $V in a) ls;& claude) ls;; esac', ""),
+    ("command grep 'claude hi' x.trace", ""),
+    ("command grep 'tmux kill-server' x.trace", ""),
+    ("X='Pack ~/ajsoftworks/klepsydra/fleet/new.sh'", "ajsoftworks"),
+    ('python3 -c "import os; os.remove(os.path.join(\'/klepsydra/fleet\',\'lib.sh\'))"', "ajsoftworks"),
+    ('t(){ :; }; t nosuch', WT),
+    ("~/ajsoftworks/klepsydra/fleet/fleet heavy make lint", "ajsoftworks/other"),
     ('((i++)) && echo x', "ajsoftworks/klepsydra"),
     ('(( c > n )); for ((i=0;i<3;i++)); do echo $i; done', "ajsoftworks/klepsydra"),
     ('cd /tmp/nope && rm -rf src', "ajsoftworks/klepsydra"),
@@ -4250,7 +4265,7 @@ MUTANTS = [
     ("any git stash allowed", "fleet_guard.py", "        pull_ok = pull_ok or (sub == \"stash\" and after[:1] in ([\"list\"], [\"show\"]))", "        pull_ok = pull_ok or sub == \"stash\""),
     ("braces not expanded", "fleet_guard.py", '    m = re.search(r"\\{([^{}]*,[^{}]*)\\}", w)', "    m = None"),
     ("bash FILE counts as written", "fleet_guard.py", "        ran = {run_file_index(s.words, pi), ", "        ran = {"),
-    ("the program word counts as written", "fleet_guard.py", ", effective_index(s.words, pi) if pi < len(s.words) else None}", "}"),
+    ("the program word counts as written", "fleet_guard.py", "ran = {run_file_index(s.words, pi), ei, None", "ran = {run_file_index(s.words, pi), None"),
     ("file tools write fleet/", "fleet_guard.py", "    if protected_path(path, ctx):\n        return deny_protected(ctx, path)", "    if False:\n        return deny_protected(ctx, path)"),
     ("whole file counted as added", "fleet_guard.py", "    return [ln for ln in new.splitlines() if ln not in have]", "    return new.splitlines()"),
     ('Bash needs-you writes allowed', "fleet_guard.py", '            why = needs_you_refusal(re.split(r"\\n|\\\\n", text))', '            why = None'),
@@ -4815,7 +4830,6 @@ MUTANTS = [
     ("an inner case's esac ends the outer", 'shellpath.py', '                        cases.pop()', '                        cases.clear()'),
     ('echo esac ends a case', 'shellpath.py', 'and cases and command_position(sg.words):', 'and cases:'),
     (';& read as a ; and a &', 'shellpath.py', '"&&", "||", ";;", "|&", ";&")', '"&&", "||", ";;", "|&")'),
-    (';;& read as a ;; and a &', 'shellpath.py', 'op = ";;&" if s.startswith(";;&", i) else', 'op ='),
     ('a case pattern hides that its body may not run', 'shellpath.py', '"case )" if s.sep == ")" and not s.after_group else', ''),
     ('(( )) read as arithmetic in sh', 'fleet_guard.py', 'lx = Lexer(cmd, arith=not ctx.posix)', 'lx = Lexer(cmd)'),
     ('(( )) never read as arithmetic', 'shellpath.py', 'elif self.compound and s.startswith', 'elif False and s.startswith'),
@@ -4827,7 +4841,6 @@ MUTANTS = [
     ('a cd in the background moves the shell', 'shellpath.py', 'if "&" in seps or sc.hoped', 'if sc.hoped'),
     ('a cd that may have failed moves what || runs', 'shellpath.py', 'if "&" in seps or sc.hoped and any(x in ("||", "|", "|&") for x in seps):', 'if "&" in seps:'),
     ('a cd to a missing folder never holds its && chain', 'shellpath.py', 'elif sure and nexts.get(id(s)) == "&&" and', 'elif False and'),
-    ('a cd in a piped { } moves the shell', 'shellpath.py', 's.piped and w[:1] and w[0] in ("}", "done", "fi", "esac")', 'False'),
     ('fleet heavy hides the program it runs', 'shellpath.py', '            or (w == "heavy" and i > pi and base(words[i - 1]) == "fleet")\n', ''),
     ('PowerShell that reads refused', 'fleet_guard.py', 'free = free or (pi < len(words) and powershell_reads(', 'free = free or (False and powershell_reads('),
     ('a PowerShell redirect missed', 'fleet_guard.py', 're.search(r\'[>&{}()`"$@]|::|\\.exe\\b\', text)', 'False'),
@@ -4864,6 +4877,7 @@ MUTANTS = [
     ("fleet/lib.sh's t not tmux", 'fleet_guard.py', '(ctx.sources or (real and "t" not in ctx.functions))', '(real and "t" not in ctx.functions)'),
     ('a sentence that starts with tmux refused', 'fleet_guard.py', 'if name is None and not real and not ctx.script and', 'if False and'),
     ('tmux in a sed script read as a sentence', 'fleet_guard.py', 'if name is None and not real and not ctx.script and', 'if name is None and not real and'),
+    ("fleet heavy's own path read as a file it writes", 'fleet_guard.py', "None if ei is None else slot_index(s.words, pi, ei)", "None"),
 ]
 
 

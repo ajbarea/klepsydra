@@ -297,14 +297,14 @@ class Lexer:
                     continue  # the next word is a here-string: an ordinary word
                 st["redir"] = op
             elif c in ";|&":
-                op = ";;&" if s.startswith(";;&", i) else s[i : i + 2] if s[i : i + 2] in ("&&", "||", ";;", "|&", ";&") else c
+                op = s[i : i + 2] if s[i : i + 2] in ("&&", "||", ";;", "|&", ";&") else c
                 if op == "|" and cases[-1:] == ["pattern"]:
                     endword()  # a | between case patterns is no pipe
                     i += 1
                     continue
                 prev = st["seg"]
-                endseg(op if op not in (";&", ";;&") else ";;")
-                if op in (";;", ";&", ";;&") and cases:  # (after endseg: the word before it may be an inner esac)
+                endseg(";;" if op == ";&" else op)
+                if op in (";;", ";&") and cases:  # (after endseg: the word before it may be an inner esac)
                     cases[-1] = "pattern"  # the next case pattern
                 if op in ("|", "|&", "&"):
                     prev.piped = True
@@ -985,8 +985,6 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
             # from its definition on (a loop runs it again from its top: all of it)
             res.anywhere[id(s)] = 0 if "loop" in sc.body else len(res.trail) - 1
         cur = sc.cur
-        if s.piped and w[:1] and w[0] in ("}", "done", "fi", "esac"):
-            sc.cur = res.cap(sc.seen + cur)  # { cd X; .. } | Y: the whole list ran in a subshell
         res.where[id(s)] = res.shell[id(s)] = cur
         s.before_c = cur  # before a git -C: the caller applies -C itself
         assigns = [x for x in w if ASSIGN.match(x)] if pi >= len(w) or (pi < len(w) and base(w[pi]) in ("export", "declare", "local", "readonly", "typeset")) else []

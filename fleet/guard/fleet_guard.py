@@ -3167,7 +3167,8 @@ def protected_names(segs, ctx, where, env, shell=None, env_at=None):
         env_s = (env_at or {}).get(id(s), env)
         # After --, a word with a leading dash is an operand: a file name.
         dd = s.words.index("--", pi) if "--" in s.words[pi:] else len(s.words)
-        ran = {run_file_index(s.words, pi), effective_index(s.words, pi) if pi < len(s.words) else None}
+        ei = effective_index(s.words, pi) if pi < len(s.words) else None
+        ran = {run_file_index(s.words, pi), ei, None if ei is None else slot_index(s.words, pi, ei)}
         # The code a shell or interpreter is given (bash -c CODE, python3 -c CODE)
         # is read as a command or searched, not resolved as a path.
         prog = effective_program(s.words, pi) if pi < len(s.words) else ""
