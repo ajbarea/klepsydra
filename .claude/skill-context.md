@@ -12,8 +12,7 @@ belong here.
   rate-limit windows has been used, fed by the `statusLine` hook rather than by
   any API call, plus the fleet wall: a card per Claude Code session (fed by the
   fleet hook), the token ledger (a local OTLP receiver), the Needs you and
-  Agents rooms,
-  wrap-up, split mode and a read-only phone wall
+  Agents rooms, wrap-up, split mode and a read-only phone wall
 - language: JavaScript (frontend, `src/`), Rust (shell, `src-tauri/`), Bash
   (the two hooks and the build scripts)
 - toolchain: Tauri 2 + Cargo for the shell, Node's built-in test runner for the
@@ -26,9 +25,10 @@ belong here.
   and the topmost re-assert compile only for Windows; the X11 button query
   (`x11rb`) only for Linux. Windows development happens in WSL; `scripts/build-windows.sh` stages to native NTFS
   because Cargo on a `\\wsl$` UNC path is slow and prone to link failures.
-  Jump to terminal (UI Automation) also compiles only for Windows, and WSL
-  has no WebKitGTK headers, so the app crate is checked with
-  `bash scripts/build-windows.sh --check`; the fleet crate tests anywhere.
+  Jump to terminal (UI Automation) also compiles only for Windows, and the
+  app crate builds in WSL only with the WebKitGTK headers installed; its
+  Windows code is checked with `bash scripts/build-windows.sh --check`. The
+  fleet crate tests anywhere.
 - runner: a small Makefile: `make test-fleet`, `make test-launch`,
   `make test-delegate`, `make test-cap`, `make test-guard`, `make test-heavy-lock`, `make test-slice` and `make shellcheck` take a slot of the fleet's
   heavy pool themselves (run them bare; any other heavy command: `fleet heavy <command>`),
@@ -108,8 +108,8 @@ files belong to: the JS guards scan hooks and scripts too.
 - `bash hooks/test_wrapup.sh`: the wrap-up Stop hook (silent unless a live
   request is unasked, never blocks a stop, fails open) and its reporter.
 - `make test-launch` (takes the heavy lock itself: run it bare): the tmux launcher against a private tmux server
-- `make test-delegate` (takes the heavy lock itself: run it bare): `fleet delegate` and the engine adapters against stub agy and Copilot and a private tmux server; `fleet/attack_live.sh` is the live attack test against the real engines (run by hand when a lock changes)
   and a stub `wt.exe` (one tab per fleet, a failed launch starts nothing).
+- `make test-delegate` (takes the heavy lock itself: run it bare): `fleet delegate` and the engine adapters against stub agy and Copilot and a private tmux server; `fleet/attack_live.sh` is the live attack test against the real engines (run by hand when a lock changes)
 - `make test-headless` (no tmux server, no lock): `fleet headless` against stub claude, ant and systemd-run (budget and login refusals, the record, the scope, the resume loop and stall, the reaper, doctor's heavy-lock holder) and the subscription-only rule for interactive launches (#260)
 - `make test-cap` (takes the heavy lock itself): the worker cap (#693) on every start path against fake panes and a private tmux server; `bash fleet/test_cap.sh --mutate` checks each guard.
 - `make test-guard` (takes the heavy lock itself): the fleet guard's case table, five differential seeds, every mutant and the superset sweep (about half an hour).
@@ -121,45 +121,14 @@ files belong to: the JS guards scan hooks and scripts too.
   with the usage readings it serves,
   the ledger, and `ledger-verify` on its recorded transcript fixture.
 - `uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`:
-  the phone wall served by the real server (the fleet crate's `phone`
-  example) at 390x844: one column, needs-you first, sticky tally, no
-  horizontal scroll, 44 px targets, no desktop action, the Remote Control
-  link, a second snapshot over `/events`, the service worker and manifest,
-  a wrap-up request and the empty state shown without their buttons,
-  `/wall.html` sent to `/`, a stream refused at the cap opened again, and
-  the usage-limit gauges from demo readings (one per account and window in
-  the strip's words, scrolling away under a sticky bar they leave one tally
-  high, a new reading over `/events`, a stale one, none, AA contrast in
-  light and dark, a screenshot of each); a card's Full text shown only where
-  text is cut, unfolding it in place and reaching no session, at 390 and at
-  700 px with touch; and the character theme saved in the server's
-  prefs.json worn and followed live, an unknown one as Kourai, an open
-  portrait following it; and Today from a sample day.json, reached by its
-  tab, its rivers named, its controls 44 px, no Answer.
-  Needs cargo and Playwright's Chromium; local only.
+  the phone wall served by the real server (the fleet crate's `phone` example)
+  at 390x844. Needs cargo and Playwright's Chromium; local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`:
-  the wall in a real browser: 16 demo cards at 1920x1000 and 7 at 945x1000
-  fit in Auto (compact, no scrollbar, ring key in view); 3 comfortable cards
-  fit 945x1000 and 958x1000 and 8 fit 1920x1000, the demo and every card
-  full (all asking a long MCP tool, or all in a long error, twelve other
-  repos each), forced and in Auto, an MCP ask cut in the middle so the
-  tool's own name shows, each figure breaking the card's
-  top edge clear of the bar and the row above, Open terminal 24 to 28 px; Auto re-checks when
-  a card grows, never leaves a comfortable wall scrolling (a pixel at a time
-  through the boundary, and where the comfortable bar is taller), and a
-  compact note covers no text; the empty state (no sessions, or only ended
-  ones) fits both sizes, a long launch folder fits 420 px, and its buttons
-  send only launch_session and clear_session, each into its own note; each character theme
-  (Kourai, Professions, DiceBear) worn from the saved choice and switched
-  live from Settings or by the app (names, faces and epithets change; cards,
-  order, accents and focus do not; an unknown theme is Kourai), its keeper and
-  every card's portrait loading, and its comfortable wall still fitting; one
-  switch through all three with the Ledger docked and a portrait open
-  repaints cards, portrait, Ledger and keeper with no Ledger read, the picker
-  saves once where it rests, and the picker
-  never makes the bar taller. Takes a few minutes. Needs
-  Playwright's Chromium, or a Chrome at `$KLEPSYDRA_CHROME`; local only, not
-  in CI.
+  the wall in a real browser at 1920 and 945 wide: its fit, ending and wrapping
+  up sessions, the panels, Settings, and each character theme worn, switched
+  live and still fitting. Takes a few minutes. Needs Playwright's Chromium, or a
+  Chrome at `$KLEPSYDRA_CHROME`; local only, not in CI. The docstrings of both
+  suites, and of most of the wall suite's cases, say what they check.
 - `uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`:
   What's new (#950) in the app's wall and on the real phone server: the mark only for what is new and
   at no cost to the bar's height, the sheet's lines, links, keys and focus, the Settings row, motion,
@@ -202,7 +171,9 @@ files belong to: the JS guards scan hooks and scripts too.
 
 ## ci_audit
 
-- workflows: `.github/workflows/ci.yml` (the jobs below), and
+- workflows: `.github/workflows/ci.yml` (the jobs below),
+  `.github/workflows/workflow-lint.yml` (zizmor and actionlint over the
+  workflow files; not a required check) and
   `.github/workflows/dependabot-auto-merge.yml`.
 - The suites outside the fleet engine run as three parallel jobs of about ten
   minutes each on `ubuntu-latest` with Node 24 (#910): `Hooks, lints and the
@@ -274,6 +245,5 @@ files belong to: the JS guards scan hooks and scripts too.
 ## docs_site
 
 - none. Documentation is `README.md`, `ROADMAP.md` and `IMPL.md` at the root,
-  plus `docs/` (`engines.md`, `headless.md`, `fleet.md`, `ci-watch.md`,
-  `characters/`, `perf/`, `superpowers/`). There is no Zensical site, no
+  plus `docs/`. There is no Zensical site, no
   `zensical.toml` and no Pages deploy, so the docs-site dimension of any audit is N/A here.
