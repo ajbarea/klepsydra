@@ -38,6 +38,7 @@
 # nor a Claude session outside the fleet's tmux, which fleet close refuses).
 # The briefing sync: its failing streak in sync-briefing.state (ok when clear,
 # warn on 1-2 failures or an unreadable/non-regular state path, FAIL from 3).
+# AJ's needs-you.md: a line that reads as a choice the fleet can settle is a warning.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
 # for the wall, and logs a check only when its status changed since FILE's run.
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
@@ -248,6 +249,32 @@ briefing_sync_check() {
     count="$BSYNC_COUNT" since="$BSYNC_SINCE" reason="$BSYNC_REASON"
 }
 briefing_sync_check
+
+# AJ's needs-you list, read with the fleet guard's own rule (choice_ask). The guard sees
+# only the commands it is given, so a line written by a script file or on another machine
+# is caught here. No list on this machine: no line. The warning names the line and the
+# words that make it a choice, not the rest: its detail goes to the log.
+needs_you_check() {
+  local f=${FLEET_NEEDS_YOU:-${FLEET_BRIEFING%/}/needs-you.md} out
+  [[ -e $f || -L $f ]] || return 0
+  out=$(timeout 20 /usr/bin/python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import fleet_guard
+with open(sys.argv[2], encoding="utf-8") as f:
+    asks = [(n, fleet_guard.choice_ask(line)) for n, line in enumerate(f, 1)]
+asks = [f"line {n} (\"{why}\")" for n, why in asks if why]
+print(len(asks), ", ".join(asks[:5]) + (", ..." if len(asks) > 5 else ""), sep="\t")
+' "$here/guard" "$f" 2>/dev/null)
+  if [[ ! $out =~ ^[0-9]+$'\t' ]]; then
+    report warn "needs-you list" "$(tilde "$f") could not be read"
+  elif [[ $out == 0$'\t'* ]]; then
+    report ok "needs-you list" "no line reads as a choice the fleet can settle"
+  else
+    report warn "needs-you list" "a choice the fleet can settle: ${out#*$'\t'}: settle it, or word it as the step only AJ can take ($(tilde "$f"))" count="${out%%$'\t'*}"
+  fi
+}
+needs_you_check
 
 # The newest live session file of tmux pane PANE.
 session_of() {

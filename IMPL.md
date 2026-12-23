@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not
+- **Slice**: `needs_you_check` in `fleet/doctor.sh` reads every line with the guard's `choice_ask` and warns with the line's number and the words that make it a
+  choice. `fleet/guard/test_guard.py` tests fixed, invented lines (`AJ_STEPS`, `FLEET_CHOICES`), so no pre-push depends on a file other sessions edit.
+- **Checked**: the real `fleet doctor` prints `ok needs-you list`; four cases in `fleet/test_fleet.sh` (no list, clean, a choice, unreadable).
+- **Next**: review, merge once CI is green, `fleet install`.
+- **Verify**: `python3 -I fleet/guard/test_guard.py`; the doctor shard of `make test-fleet` (CI runs it).
+
 ## Branch feat/guard-ways-989 (#989): every way out a refusal names is real, allowed and for the same job
 - **Slice**: a refusal's ways out are data (`way()`, `tmux_ways`, `pr_ways`, `remove_ways`; `ctx.deny(kind, reason, *ways, path=None)`). `ways_out` in
   `fleet/guard/test_guard.py` runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and

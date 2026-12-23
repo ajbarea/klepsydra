@@ -32,7 +32,8 @@ sign, pay, log in, submit graded work, send to a person. "Reply:", "Send:" or
 "Email:" alone before a colon is a label, and the step follows it. A fleet step
 named anywhere in the line ("then drop the old branches?") ends the pass. The
 fleet's writer (`ci_watch.py needs-you add`) runs the same check on the same
-LINE, so both routes refuse the same lines.
+LINE, so both routes refuse the same lines. A line a script file or another machine wrote
+passes neither: `fleet doctor` reads the whole list with that check and warns (#1005).
 
 Each refusal says what is wrong, then the ways out, the likeliest first, and ends "Do not
 rephrase the command to get past this check". A way is a command, a harness tool or a
