@@ -116,6 +116,7 @@ printf '%s\n' "$*" >>"$T/wt"
 EOF
 chmod +x "$work/bin/"*
 export KLEPSYDRA_CLAUDE="$work/bin/claude" KLEPSYDRA_AGY="$work/bin/agy" KLEPSYDRA_GH="$work/bin/gh" KLEPSYDRA_COPILOT="$work/bin/copilot" KLEPSYDRA_WT="$work/bin/wt.exe"
+export PATH="$work/bin:$PATH" # so no name typed here can start a real tool
 export KLEPSYDRA_SIGNIN_ASK=3
 
 L() { bash "$launch" "$@"; }
@@ -323,6 +324,7 @@ status .claude "$(claude_in null)"
 echo 1 >"$T/agy.rc"; echo "Error: could not verify saved credentials: no route to host" >"$T/agy.said"
 check "agy: the same, with no network at the end" "$(sign_quick agy)" $'done\tunchecked'
 rm -f "$T/agy.rc" "$T/agy.said"
+check "this test reaches no real tool" "$(for t in claude agy gh copilot; do command -v "$t"; done | grep -vc "^$work/bin/")" 0
 check "a tool that is not installed" "$(KLEPSYDRA_AGY=no-agy sign_quick agy)" $'done\tmissing'
 
 cat >"$T/login" <<'EOF'
@@ -385,7 +387,7 @@ EOF
 out=$( (sleep 1) | L signin "$home_key" 2>&1)
 check "a login that ignores being asked to end is ended" "$(tail -1 <<<"$out") $(alive)" $'done\tcancelled 0'
 cat >"$T/login" <<'EOF'
-(while :; do echo "still here"; sleep 0.05; done) &
+yes "still here" & # with no pause, which on a busy PC would look like the end
 echo $! >"$T/pid"
 EOF
 start=$SECONDS; out=$(sign_quick "$home_key")
@@ -470,13 +472,30 @@ check "what is kept of it is the account's id alone, for this user only" \
 comes() { printf 'printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" "%s" >"$CLAUDE_CONFIG_DIR/.claude.json"; %s\n' "$1" "$2" >"$T/login"; }
 status .claude-team "$(claude_in null)"
 comes "$C" :; check "another account in its place is said" "$(sign_quick "$team_key")" $'done\tother'
-echo '{}' >"$HOME/.claude-team/.claude.json"
+echo '{}' >"$HOME/.claude-team/.claude.json"; echo "$B" >"$HOME/.local/state/klepsydra/accounts/$team_key"
+comes "$C" "bash $here/klepsydra-signin.sh signins >/dev/null"
+check "even where the rows were read as it came" "$(sign_quick "$team_key")" $'done\tother'
+echo '{}' >"$HOME/.claude-team/.claude.json"; echo "$B" >"$HOME/.local/state/klepsydra/accounts/$team_key"
 comes "$B" :; check "and the same one is a sign-in" "$(sign_quick "$team_key")" $'done\tin'
 echo '{}' >"$HOME/.claude-team/.claude.json"
 comes "$B" 'exit 1'; check "even where its tool then failed" "$(sign_quick "$team_key")" $'done\tin'
+echo '{}' >"$HOME/.claude-team/.claude.json"; status .claude-team '{"loggedIn":false,"authMethod":"none"}'
+check "but not where the tool says nobody is signed in" "$(sign_quick "$team_key")" $'done\tfailed'
+echo '{}' >"$HOME/.claude-team/.claude.json"; status .claude-team '{"loggedIn":true,"authMethod":"api_key"}'; comes "$B" :
+check "nor where a key answers" "$(sign_quick "$team_key")" $'done\tfailed'
 echo '{}' >"$HOME/.claude-team/.claude.json"; status .claude-team "not a status"; comes "$B" :
 check "or could not be asked, which is said" "$(sign_quick "$team_key")" $'done\tunchecked'
 folder "$HOME/.claude-team" "$B"; status .claude-team "$(claude_in null)"
+kept="$HOME/.local/state/klepsydra/accounts/$team_key"
+L signins >/dev/null; CLAUDE_CONFIG_DIR="$HOME/.claude-team" "$work/bin/claude" auth logout
+check "signed out in a terminal, its row stays too" "$(row_of)" "[\"~/.claude-team\",\"out\",\"$B\"]"
+rm "$kept"; echo '{}' >"$HOME/.claude-team/.claude.json"; echo '{}' >"$HOME/.claude-team/.credentials.json"
+status .claude-team "$(claude_in null)"
+check "a login whose config names nobody is signed out and keeps its row" "$(L signout "$team_key" -) $(row_of)" "Signed out. [\"~/.claude-team\",\"out\",null]"
+folder "$HOME/.claude-team" "$B"; status .claude-team "$(claude_in null)"; L signins >/dev/null
+echo '{}' >"$HOME/.claude-team/.claude.json"; L signins >/dev/null
+check "and nobody never takes a name's place" "$(cat "$kept")" "$B"
+folder "$HOME/.claude-team" "$B"
 mkdir "$work/state" "$work/elsewhere"; ln -s "$work/elsewhere" "$work/state/accounts"
 KLEPSYDRA_STATE="$work/state" L signins >/dev/null; rm "$work/state/accounts"
 KLEPSYDRA_STATE="$work/state" L signins >/dev/null
@@ -510,6 +529,9 @@ two true false; touch "$T/logout.slow"
 check "gh: a slow sign-out is not cut short" "$(KLEPSYDRA_SIGNIN_ASK=1 L signout gh "$LOGIN" 2>&1)" "Signed out. Another GitHub account is still signed in."; rm -f "$T/logout.slow"
 two true false; touch "$T/gh.broken"
 check "gh: a sign-out nobody can confirm says that" "$(L signout gh "$LOGIN" 2>&1)" "Could not confirm the sign-out. Check again."; rm -f "$T/gh.broken"
+printf '#!/bin/bash\nexit 0\n' >"$work/bin/copilot-gone"; chmod +x "$work/bin/copilot-gone"
+check "copilot: one that is over at once could not be checked, and nothing is said on stderr" \
+  "$(KLEPSYDRA_COPILOT="$work/bin/copilot-gone" L signins 2>&1 | jq -c '.rows[] | select(.tool == "copilot") | .state')" '"unknown"'
 check "copilot cannot from here" "$(L signout copilot - 2>&1)" "Copilot signs out only inside a session: type /logout there."
 check "without its script the launcher says what to run" "$(cp "$launch" "$work/alone.sh"; bash "$work/alone.sh" signins 2>&1)" "The sign-in script is not installed. Run: fleet install"
 

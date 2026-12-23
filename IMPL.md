@@ -40,7 +40,12 @@
   config", which would list API folders. Also: every ending waits for its check, a first account counts though its tool then failed, a
   sign-out that did not answer is asked about again after a minute, and both checks have a guard.
 - Trap: a mutation run must have its own `CARGO_TARGET_DIR`; sharing the worktree's leaves a broken build that the next `cargo test` runs.
-**Next**: r7 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r7 (fresh Opus, on 8224c43b): 0 Blocking, 1 Should-fix, 4 nits, all fixed. The Should-fix: a check of the rows during a sign-in put
+  the new account in the kept file, so "another account" was lost; the last account is now read before the login. Also: "in" needs the tool's
+  own word, never the account id alone; a login whose config names nobody keeps its row; going back to the first account is no other account
+  (`Book::first`); a Copilot that is over at once says nothing on stderr. The suite's PATH has the stand-ins first, so no test can start a real tool.
+- Accepted: "Sign in again" fills in the current account's address, also when going back to the first (its address is kept nowhere).
+**Next**: r8 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

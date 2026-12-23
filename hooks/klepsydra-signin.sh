@@ -111,7 +111,7 @@ signin_for() { # KEY
 signin_dirs() {
   local d
   while IFS= read -r d; do
-    if [[ ${d%/} == "${DEFAULT_CONFIG%/}" || -e $d/.credentials.json ]] || [[ -n $(signin_account "$d") || -n $(signin_last "$d") ]]; then
+    if [[ ${d%/} == "${DEFAULT_CONFIG%/}" || -e $d/.credentials.json ]] || [[ -n $(signin_account "$d") || -e $SIGNIN_LAST/$(signin_key "$d") ]]; then
       printf '%s\n' "${d%/}"
     fi
   done < <(account_dirs) | awk '!seen[$0]++'
@@ -133,7 +133,12 @@ signin_last() { # DIR
 signin_remember() { # DIR
   local id
   id=$(signin_account "$1")
-  [[ -n $id && $id != "$(signin_last "$1")" ]] || return 0
+  # A login whose config names nobody keeps its row too, by a - that never replaces a name.
+  if [[ -z $id ]]; then
+    [[ -e $1/.credentials.json && ! -e $SIGNIN_LAST/$(signin_key "$1") ]] || return 0
+    id=-
+  fi
+  [[ $id != "$(signin_last "$1")" ]] || return 0
   # Only into a folder of this user's own: a link planted there would be written through.
   (umask 077; mkdir -p -- "$SIGNIN_LAST" && [[ -O $SIGNIN_LAST && ! -L $SIGNIN_LAST ]] &&
     printf '%s\n' "$id" >"$SIGNIN_LAST/$(signin_key "$1")") 2>/dev/null
@@ -248,7 +253,8 @@ signin_copilot_said() {
   local LC_ALL=C CP CP_PID
   cd -- "$HOME" || return 1
   coproc CP { exec timeout -k 2 "$SIGNIN_ASK" "$COPILOT" --headless --no-auto-update --stdio 2>/dev/null; }
-  local out=${CP[0]} to=${CP[1]}
+  local out=${CP[0]:-} to=${CP[1]:-}
+  [[ -n $out && -n $to ]] || return 0 # it is over already, and bash took its pipes back
   { printf 'Content-Length: %d\r\n\r\n%s' "${#ask}" "$ask" >&"$to"; } 2>/dev/null
   at=$((SECONDS + SIGNIN_ASK))
   for _ in {1..20}; do # a notification may come before the answer
@@ -416,11 +422,11 @@ signin_end() {
 # with a tab after the first word. The app ends it by closing its input, so a
 # closed app leaves no sign-in waiting.
 signin_run() {
-  local before came word="" line="" buf="" until out app rc=1 n
+  local before last came word="" line="" buf="" until out app rc=1 n
   declare -g SAID_URL="" SAID_CODE="" TOOL_PID="" WATCH_PID="" SIGNIN_WORK=""
   signin_cmd
   command -v "${CMD[0]}" >/dev/null 2>&1 || { printf 'done\tmissing\n'; return; }
-  before=$(signin_before)
+  before=$(signin_before) last=$(signin_before_last)
   signin_folder
   if ! mkfifo -m 600 -- "$SIGNIN_WORK/said" || ! mkdir -- "$SIGNIN_WORK/bin"; then fail "No pipe for the sign-in."; fi
   # The tool's browser: it hands the address to the app, which knows the PC's
@@ -453,33 +459,39 @@ signin_run() {
   done
   exec {out}>&-
   signin_end
-  if [[ $word == ended ]]; then word=$(signin_result "$rc" "$before")
+  if [[ $word == ended ]]; then word=$(signin_result "$rc" "$before" "$last")
   elif [[ $(signin_before) != "$before" ]]; then # the login landed first, and only the tool was ended
-    came=$(signin_came "$before"); word=${came:-$word}
+    printf 'ended\t\n'
+    came=$(signin_result 0 "$before" "$last")
+    [[ $came == failed ]] || word=$came
   fi
   printf 'done\t%s\n' "$word"
 }
 
 # The account KEY's folder had before a login; empty for a tool that names none.
 signin_before() { [[ $TOOL != claude ]] || signin_account "$DIR"; }
+# And the one it last had: read before the login, since any check of the rows
+# that runs meanwhile puts the new account in its place.
+signin_before_last() { [[ $TOOL != claude ]] || signin_last "$DIR"; }
 
 # What a finished login came to, by asking the tool, not by its exit code alone.
-signin_result() { # EXIT-CODE ACCOUNT-BEFORE
-  local state=failed came=""
-  [[ $1 != 0 ]] || state=$(signin_row_now | jq -r .state)
+signin_result() { # EXIT-CODE ACCOUNT-BEFORE LAST-ACCOUNT
+  local state came="" new=""
+  [[ $(signin_before) == "$2" ]] || new=1
+  [[ $1 == 0 || -n $new ]] || { printf failed; return; }
+  state=$(signin_row_now | jq -r .state)
   # Another account in the folder is said even where the tool failed after it, or could not be asked.
-  if [[ $state == @(in|unknown) || $(signin_before) != "$2" ]]; then came=$(signin_came "$2"); fi
+  if [[ -n $new || $state == @(in|unknown) ]]; then came=$(signin_came "$2" "$3"); fi
   case $state in
     in) printf '%s' "${came:-in}" ;;
-    unknown) [[ $came != in ]] || came=""; printf '%s' "${came:-unchecked}" ;;
+    unknown) printf '%s' "${came:-unchecked}" ;;
     *) printf '%s' "${came:-failed}" ;;
   esac
 }
 
 # Whether the account in KEY's folder now is not the one it had (or last had,
-# where it was signed out), is another folder's too, or came to an empty folder:
-# other, twin, in or nothing.
-signin_came() { # ACCOUNT-BEFORE
+# where it was signed out), or is another folder's too: other, twin or nothing.
+signin_came() { # ACCOUNT-BEFORE LAST-ACCOUNT
   local now d
   [[ $TOOL == claude ]] || return 0
   now=$(signin_account "$DIR")
@@ -487,18 +499,17 @@ signin_came() { # ACCOUNT-BEFORE
   while IFS= read -r d; do
     [[ $d != "$DIR" && -n $now && $(account_of "$d") == "$now" ]] && { printf twin; return; }
   done < <(signin_dirs)
-  [[ -z $1 && -n $now ]] || return 0
-  if [[ $(signin_last "$DIR") == @(""|"$now") ]]; then printf in; else printf other; fi
+  [[ -n $1 || -z $now || -z $2 || $now == "$2" ]] || printf other
 }
 
 # The login itself, in the terminal tab the launcher opened (signin_tab there),
 # for a tool that asks for something: typed to the tool, never to klepsydra.
 signin_here() {
-  local before
+  local before last
   signin_cmd
-  before=$(signin_before)
+  before=$(signin_before) last=$(signin_before_last)
   (signin_exec "${CMD[@]}")
-  case $(signin_result "$?" "$before") in
+  case $(signin_result "$?" "$before" "$last") in
     in) printf '\nSigned in.' ;;
     other) printf '\nYou signed in to a different account than before. To go back, sign in again with the first one.' ;;
     twin) printf '\nThis account is signed in to Claude Code twice, in two folders. To change that, sign in again with another one.' ;;

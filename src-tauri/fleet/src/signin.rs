@@ -190,6 +190,9 @@ pub struct Book {
     failed: Option<String>,
     going: BTreeMap<String, Going>,
     ended: BTreeMap<String, &'static str>,
+    /// The account each row had when a sign-in began, until it is there again or
+    /// the one that came instead is kept: going back to it is no other account.
+    first: BTreeMap<String, String>,
     runs: u64,
 }
 
@@ -221,6 +224,18 @@ impl Book {
                 self.rows = rows;
                 self.at = Some(now);
                 self.failed = None;
+                let back: Vec<String> = self
+                    .first
+                    .iter()
+                    .filter(|(k, a)| !self.going.contains_key(*k) && self.account(k) == Some(*a))
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for key in back {
+                    self.first.remove(&key);
+                    if self.ended.get(&key) == Some(&"other") {
+                        self.ended.remove(&key);
+                    }
+                }
             }
             Err(why) => {
                 for r in self.rows.iter_mut().filter_map(Value::as_object_mut) {
@@ -232,11 +247,19 @@ impl Book {
         false
     }
 
+    /// The account of row `key`, at the last check.
+    fn account(&self, key: &str) -> Option<&str> {
+        self.rows.iter().find(|r| r["key"] == key)?["account"].as_str()
+    }
+
     /// Row `key` starts to sign in: its run's number, or why not.
     pub fn begin(&mut self, key: &str) -> Result<u64, String> {
         tool_of(key).ok_or("That is not an account klepsydra can sign in.")?;
         if self.going.contains_key(key) {
             return Err("That sign-in is already waiting for your browser.".into());
+        }
+        if let Some(now) = self.account(key).map(str::to_string) {
+            self.first.entry(key.into()).or_insert(now);
         }
         self.runs += 1;
         self.ended.remove(key);
@@ -358,6 +381,7 @@ impl Book {
 
     /// How `key`'s last sign-in went is read: the account that came back is kept.
     pub fn keep(&mut self, key: &str) {
+        self.first.remove(key);
         self.ended.remove(key);
     }
 
@@ -694,6 +718,37 @@ mod tests {
         let run = b.begin("agy").unwrap();
         b.left("agy");
         assert_eq!(b.cancel("agy"), Some(run));
+    }
+
+    #[test]
+    fn going_back_to_the_first_account_is_not_another_account() {
+        let home = |a: &str| {
+            Ok(vec![
+                json!({"key": HOME, "tool": "claude", "state": "in", "account": a}),
+            ])
+        };
+        let mut b = Book::default();
+        b.check();
+        b.checked(home("a1"), 1);
+        let comes = |b: &mut Book, said: &str, a: &str| {
+            let run = b.begin(HOME).unwrap();
+            b.said(HOME, run, said);
+            b.check();
+            while b.checked(home(a), 2) {}
+            b.view()["ended"][HOME].clone()
+        };
+        assert_eq!(comes(&mut b, "done\tother", "c3"), "other");
+        assert_eq!(comes(&mut b, "done\tfailed", "c3"), "failed", "one try");
+        assert_eq!(comes(&mut b, "done\tother", "a1"), Value::Null, "back");
+        assert_eq!(comes(&mut b, "done\tother", "c3"), "other", "anew");
+        b.keep(HOME);
+        assert_eq!(comes(&mut b, "done\tother", "a1"), "other", "c3 was kept");
+        // A check that failed has only old rows: they settle nothing.
+        let run = b.begin(HOME).unwrap();
+        b.said(HOME, run, "done\tother");
+        b.check();
+        while b.checked(Err("no answer".into()), 3) {}
+        assert_eq!(b.view()["ended"][HOME], "other");
     }
 
     #[test]
