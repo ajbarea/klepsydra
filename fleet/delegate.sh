@@ -15,7 +15,8 @@
 #
 # Print mode (default) runs one locked, timed, memory-capped one-shot and prints
 # one line: engine, model, status, path. `auto` falls back to the other engine
-# on a quota, limit or auth failure and never to Claude: with both out the line
+# on a quota, limit or auth failure, or when the engine denied itself a tool, and
+# never to Claude: with both out the line
 # says so and the orchestrator decides. A Copilot run refused with "exceeded your
 # monthly quota" marks Copilot spent until the 1st (lib.sh spent_mark): auto
 # skips it till then, --engine copilot still tries, and an answer clears it.

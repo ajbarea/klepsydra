@@ -19,7 +19,7 @@
 # compiles in (include_str!).
 # Cheap checks first: every check runs even when one fails, so one run names every failure.
 base = "origin/main"
-setup_uses = ["actions/checkout", "actions/setup-node", "Swatinem/rust-cache", "dependabot/fetch-metadata"]
+setup_uses = ["actions/checkout", "actions/setup-node", "Swatinem/rust-cache", "dependabot/fetch-metadata", "astral-sh/setup-uv"]
 
 # --- lint and format ---------------------------------------------------------------------
 
@@ -396,3 +396,7 @@ ci = [
   "dependabot-auto-merge.yml/auto-merge/Arm auto-merge (patch any-ecosystem, or any github-actions bump)",
 ]
 why = "arms auto-merge on Dependabot's own pull requests; checks nothing"
+
+[[skip]]
+ci = ["workflow-lint.yml/lint/zizmor", "workflow-lint.yml/lint/actionlint"]
+why = "lints the workflow files on GitHub; its job is not one main's required checks wait on, as a [[check]]'s must be"
