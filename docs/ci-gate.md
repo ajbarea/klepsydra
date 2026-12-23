@@ -54,6 +54,13 @@ guard's suite is split into parallel parts (`scripts/ci-gate-guard.sh --plan`).
 The fast tier runs four suites at once, beside other sessions' work, so a tight limit on what
 a piece of code costs counts processor time (`scripts/cpu-ms.sh`, Python's `time.process_time`),
 not the clock: a 60 ms limit by the clock failed a good tree at a load of 16 on six cores.
+A test that says "at once" or "cut off" proves it without the clock: it holds the slow side still and
+checks the order, has the stand-in say when it was waited out, runs a slower case beside it, or notes
+what `timeout` was given (`fleet/test_accounts.sh`, the hung tmux in `hooks/test_fleet.sh`).
+
+Every check starts with SIGPIPE ignored, as GitHub's runner starts its steps: a writer whose reader
+left early then fails with `write error: Broken pipe` here too, where a terminal would end it unseen.
+To see a suite as CI does without the gate: `(trap '' PIPE; bash hooks/test_signin.sh)`.
 
 ## Choices
 

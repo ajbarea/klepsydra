@@ -349,7 +349,8 @@ def tool_marks(names, top=None):
 
 
 def check_tools(top, check):
-    return tool_marks(["bash", "git", "python3", *check.get("requires", [])], top)
+    # The first mark is run_check's: a pass from a run with SIGPIPE at its default is not one.
+    return [["SIGPIPE", "ignored"], *tool_marks(["bash", "git", "python3", *check.get("requires", [])], top)]
 
 
 def check_key(top, tree, check, files, gone):
@@ -411,6 +412,11 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
     fleet = os.environ.get("FLEET_CMD") or shutil.which("fleet")
     if check.get("heavy") and os.environ.get("FLEET_HEAVY_HELD") != "1" and fleet:
         argv = [fleet, "heavy", *argv]
+    # GitHub's runner starts every step with SIGPIPE ignored, which each child inherits, so a
+    # writer whose reader left early gets an error there ("write error: Broken pipe") and dies
+    # unseen here (#1019, PR #1022). subprocess gives its children the default back, so bash
+    # ignores it again on the way to the check, in the same process.
+    argv = ["bash", "-c", "trap '' PIPE; exec \"$@\"", "ci-gate", *argv]
     # CI's shell has no BASH_ENV or ENV; a fleet worker's (oom-tool.sh) would run in every
     # shell a check starts. The rank they set is inherited anyway.
     env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV", *MAKE_ENV)}

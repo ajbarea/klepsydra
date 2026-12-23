@@ -30,8 +30,10 @@ now=$(printf '%(%s)T' -1)
 request() { # id until [ids as JSON]
   printf '{"id":"%s","at":%s,"until":%s,"ids":%s}\n' "$1" "$now" "$2" "${3:-[\"$S1\",\"$S2\"]}" >"$KLEPSYDRA_DIR/wrapup/request.json"
 }
-stop() { printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":%s}' "$1" "${2:-false}" | bash "$hook"; }
-stop_within() { printf '{"session_id":"%s","hook_event_name":"Stop"}' "$2" | timeout "$1" bash "$hook"; } # seconds session
+# The event comes in a here-string, not a pipe: with no request the hook ends without
+# reading it, and under pipefail a printf still writing would be the exit code (141).
+stop() { bash "$hook" <<<"{\"session_id\":\"$1\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":${2:-false}}"; }
+stop_within() { timeout "$1" bash "$hook" <<<"{\"session_id\":\"$2\",\"hook_event_name\":\"Stop\"}"; } # seconds session
 state() { jq -c "${2:-.}" "$KLEPSYDRA_DIR/wrapup/$1.json" 2>/dev/null; }
 
 echo "stop hook"
