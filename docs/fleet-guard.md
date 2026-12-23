@@ -39,9 +39,9 @@ rephrase the command to get past this check". A way is a command, a harness tool
 step. Words in capitals are blanks; the guard fills those it knows, such as the pane or the
 pull request. The ways are data in `fleet_guard.py` (`way()`), passed to `ctx.deny` after
 the reason. `ways_out` in `test_guard.py` takes every refused case and fails when one names
-no way, when the guard refuses a way, when its command does not exist, or when it is for
-another job than the refused command (`WAY_JOBS`, written by hand).
-A new refusal needs a way, and a new kind of command a row there.
+no way, when the guard refuses a way or when its command does not exist. Whether a way
+fits the job is checked for the commands listed by hand in `WAY_JOBS`, and what a blank is
+filled with for those in `WAY_FILLS`: a new refusal needs a way, and a row there.
 
 ## How it reads a command
 

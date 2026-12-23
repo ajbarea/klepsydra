@@ -133,6 +133,8 @@ TMUX_READ = {
     "display-message", "capture-pane", "has-session", "show-buffer", "show-environment", "show-hooks",
     "show-messages", "show-options", "show-prompt-history", "show-window-options", "new-window", "new-session",
 }  # fmt: skip
+# Commands that write a file, or run one, on any server.
+TMUX_FILES = ("save-buffer", "pipe-pane", "source-file")
 # Commands whose -k kills the pane or window already at the target.
 TMUX_K_KILLS = {"new-window", "move-window", "link-window", "unlink-window", "respawn-pane", "respawn-window"}
 # Names that mean tmux wherever they stand: the full names and the aliases no
@@ -253,11 +255,16 @@ def way(job, lead, cmd="", after=""):
 CHANGE = way("change", "To change files, work in a worktree and land the change by PR", f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main")
 UPDATE_MAIN = way("update-main", "To bring main into the main checkout", f"git -C {MAIN} pull --ff-only origin main")
 INSTALL = way("install", "To install what main holds, once your change is merged", f"cd {MAIN} && git pull --ff-only origin main && fleet install")
+ELSEWHERE = way(
+    "run-elsewhere", "Run it in a worktree, or from any other folder when it needs no file of this one",
+    f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main",
+)  # fmt: skip
 CHECK_OUT = way("check-out", "Check a PR out in a worktree", f"git -C {MAIN} worktree add .claude/worktrees/NAME origin/BRANCH", ", or run gh pr checkout inside one")
 READ = way("read", "To read, use the Read tool, cat, grep, head or git diff.")
 READ_LINES = way("read", "To read lines, use the Read tool, or write the line numbers into the script", "sed -n 1,40p FILE")
 EDIT = way("edit", "To change a file, use the Edit tool.")
-SCRIPT = way("run", "Run the commands directly, or write them to a file with the Write tool and run that", "bash FILE")
+SCRIPT = way("run", "Write the commands to a file outside the main checkout with the Write tool, and run that", "bash FILE")
+DIRECT = way("run", "Run the commands directly, or write them to a file outside the main checkout with the Write tool and run that", "bash FILE")
 SPLIT = way("run", "Split it into simpler commands, one per call.")
 NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
@@ -289,13 +296,13 @@ def tmux_ways(name, piece, args, killing):
     the fleet's way. A pane id (%3) is an agent's pane, so that way comes first."""
     at, pane, own = args.index(piece) if piece in args else 0, "", ""
     for w in args[at:]:  # this command's own target, up to the ; that ends it
-        if m := re.fullmatch(r"-t(%\d+)", own + w):
+        if m := re.fullmatch(r"-[A-Za-z]*t(%\d+)", own + w):
             pane = m[1]
         if w.endswith(";"):
             break
-        own = w if w == "-t" else ""
-    agent = [CLOSE] if killing else [message(pane or "PANE")] if name in TMUX_REFUSED else []
-    mine = own_tmux("" if name in (None, "source-file") else name)  # (a config file it reads may run anything: refused in the main checkout)
+        own = w if re.fullmatch(r"-[A-Za-z]*t", w) else ""
+    agent = [CLOSE] if killing else [message(pane or "PANE")] if name in ("send-keys", "paste-buffer") else []
+    mine = own_tmux("" if name in (None, *TMUX_FILES) else name)  # (refused in the main checkout)
     return [*agent, mine] if pane else [mine, *agent]
 
 
@@ -715,7 +722,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             "malformed",
             "this has a shell or interpreter run commands it reads from a pipe or a process substitution, text the "
             "guard cannot read.",
-            SCRIPT,
+            DIRECT,
         )
     if lx.extglob and real:  # (quoted text read only to over-approximate is no pattern bash expands)
         ctx.deny(
@@ -982,12 +989,12 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         or parallel_env_set(ctx, segs)
     ):  # fmt: skip
         ctx.deny(
-                "malformed",
-                "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens, --plus, a -J profile, or "
-                "options set in PARALLEL or PARALLEL_HOME), code the guard cannot read.",
-                way("run", "Use only {}, {.} or {/} as the replacement string."),
-                SCRIPT,
-            )
+            "malformed",
+            "this has parallel run Perl from a {= =} replacement string (or --rpl, --parens, --plus, a -J profile, or "
+            "options set in PARALLEL or PARALLEL_HOME), code the guard cannot read.",
+            way("run", "Use only {}, {.} or {/} as the replacement string."),
+            SCRIPT,
+        )
         return
     if prog == "parallel":
         # Each word may be code unless parallel hands its inputs over as data.
@@ -995,11 +1002,11 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         if any(re.search(r"(^|[\s;&|(=`/])sed($|[\s;&|)`])", re.sub(r"[\"'\\]", "", w)) for w in words[ei + 1 : end if data else len(words)]):
             # parallel runs its command string with its input as words: refused.
             ctx.deny(
-                    "malformed",
-                    "this has parallel run sed with words from its input (:::, {}), text the guard cannot read.",
-                    EDIT,
-                    SCRIPT,
-                )
+                "malformed",
+                "this has parallel run sed with words from its input (:::, {}), text the guard cannot read.",
+                EDIT,
+                SCRIPT,
+            )
             return
     # (input text the guard cannot read: a pipe, or a here-string bash builds)
     # (xargs unquotes its input by its own rules: a literal here-string or heredoc is not read as it reads it)
@@ -1007,7 +1014,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
     argv = [w for j, w in enumerate(words) if j <= ei or j not in s.herestrings]  # (a here-string feeds stdin, no argument)
     if unread_input and ((prog == "parallel" and not data) or (prog == "xargs" and xargs_runs_input(argv, ei))):
         # printf .. | parallel eval, | xargs nice: the pipe's text is code
-        ctx.deny("malformed", f"this has {prog} run commands it reads from a pipe, text the guard cannot read.", SCRIPT)
+        ctx.deny("malformed", f"this has {prog} run commands it reads from a pipe, text the guard cannot read.", DIRECT)
         return
     if prog in ("xargs", "find"):
         # The sed xargs or find -exec runs (behind a wrapper too), judged as
@@ -1064,10 +1071,10 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         s.sep in ("|", "|&") or any(op == "<<<" for op, _ in s.redirs) or s.herestring >= 0 or prog in ("make", "gmake")
     ):
         ctx.deny(
-                    "malformed",
-                    f"this has {prog} run commands it reads from stdin (ed's !, a makefile's recipes), text the guard cannot read.",
-                    SCRIPT,
-                )
+            "malformed",
+            f"this has {prog} run commands it reads from stdin (ed's !, a makefile's recipes), text the guard cannot read.",
+            SCRIPT,
+        )
         return
     if CODE.match(prog) and s.sep in ("|", "|&"):
         # An interpreter reading its code from the pipe (cat <<EOF | python3,
@@ -1075,10 +1082,10 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
         rest = words[ei + 1 :]
         if not any(x in ("-c", "-e", "-E", "-r", "-m", "--eval", "-p", "--print", "-n") or not x.startswith("-") for x in rest if x != "-"):
             ctx.deny(
-                    "malformed",
-                    f"this has {base(words[ei])} run code it reads from a pipe, text the guard cannot read.",
-                    way("run", "Pass the code with -c or a heredoc (python3 - <<'EOF'), or write it to a file with the Write tool and run that."),
-                )
+                "malformed",
+                f"this has {base(words[ei])} run code it reads from a pipe, text the guard cannot read.",
+                way("run", "Pass the code with -c or a heredoc (python3 - <<'EOF'), or write it to a file with the Write tool and run that."),
+            )
         return
     if (base(words[ei]) not in ("bash", "sh", "dash", "zsh", "ksh", "rbash", "source", ".") and not shellish(words[ei])) or any(
         x == "-c" or re.fullmatch(r"-[a-zA-Z]*[cn][a-zA-Z]*", x) for x in words[ei + 1 :]
@@ -1099,7 +1106,7 @@ def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
             "malformed",
             "this has a shell run commands it reads from a pipe, a here-string built at run time, /dev/stdin or a "
             "process substitution, text the guard cannot read.",
-            SCRIPT,
+            DIRECT,
         )
 
 
@@ -1681,10 +1688,10 @@ def check_named_program(words, pi, ctx, env):
         # read where the function is called.
         if [r for r in refs if r not in (env or {}) and r not in FIXED_VARS and r not in ctx.filled and not re.fullmatch(r"[0-9@*]", r)]:
             return ctx.deny(
-            "launch",
-            f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard cannot see what runs.",
-            NAME_PROGRAM,
-        )
+                "launch",
+                f"this runs a program named by an expansion the command does not fix ({w[:60]}), so the guard cannot see what runs.",
+                NAME_PROGRAM,
+            )
 
 
 GUARDED_PROGRAMS = ("claude", "claude.exe", "tmux", "sed")  # what a pattern program may not stand for
@@ -3344,7 +3351,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
                 "hooks/ the fleet runs. The main checkout only follows main.",
-                *([UPDATE_MAIN] if sub == "pull" or any(w in ("origin/main", "FETCH_HEAD") for w in after) else []),
+                *([UPDATE_MAIN] if sub == "pull" or sub in ("merge", "rebase", "reset") and {"origin/main", "FETCH_HEAD"} & set(after) else []),
                 CHANGE,
             )
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
@@ -3440,7 +3447,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             return ctx.deny(
                 "protected",
                 f"`{p}` may change files, and this runs it in the main checkout ({tilde(ctx.checkout, ctx)}), which only follows main.",
-                CHANGE,
+                ELSEWHERE,
             )
         for w in rest:
             if not w.startswith("-") and "\n" not in w:
@@ -3607,7 +3614,7 @@ def no_write(p, rest, sed=None):
     if p in ("uniq", "xxd", "pdftotext", "pdftoppm", "iconv"):
         return len(operands) <= 1  # a second operand is the file written
     if p == "tmux":
-        return not any(tmux_resolve(x) in ("save-buffer", "pipe-pane", "source-file") for x in rest if not x.startswith("-"))
+        return not any(tmux_resolve(x) in TMUX_FILES for x in rest if not x.startswith("-"))
     if p == "git":
         return git_sub(rest) in GIT_READ - GIT_WRITES and not has_opt(rest, ("--output", "--output-directory"))
     if p == "sed":
@@ -3657,12 +3664,17 @@ def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
             "hooksPath there redirects or runs it).",
             way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
-    inside = path == ctx.checkout or path.startswith(ctx.checkout + "/")
+    if holder and not path.startswith("/"):  # (files xargs hands on, which the guard cannot see)
+        ways = [way("name-files", "Write the files' names into the command, not through xargs."), READ]
+    elif holder:
+        ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
+    else:
+        ways = [CHANGE, READ] if path.startswith(ctx.checkout + "/") else [CHANGE, INSTALL, READ]
     ctx.deny(
         "protected",
         f"this is {what} the main checkout or an installed copy of the fleet's scripts ({tilde(path, ctx)}). The main "
         "checkout only follows main.",
-        *([NARROW] if holder and not inside else [CHANGE] if holder else [CHANGE, READ] if inside else [CHANGE, INSTALL, READ]),
+        *ways,
         path=path if path.startswith("/") else None,
     )
     return True
