@@ -207,20 +207,29 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
   }
 
   // Two accounts under one name (every personal Claude account is "Personal"):
-  // each gets a number, by its id, so it is the same wherever it shows and
-  // whichever is hidden.
+  // each gets a number, by its id, so it is the same on the meter and in
+  // Settings, whichever is hidden. A number that would make another's own name is passed over.
   const alike = new Map();
   for (const account of [...byAccount.keys()].sort()) {
     const { harness = "claude", accountLabel } = byAccount.get(account)[0];
     const name = chipName(harness, accountLabel);
     alike.set(name, [...(alike.get(name) ?? []), account]);
   }
+  const numbers = new Map(); // account -> " 2"
+  for (const [name, same] of alike) {
+    let n = 0;
+    if (same.length > 1)
+      for (const account of same) {
+        do n++;
+        while (alike.has(`${name} ${n}`));
+        numbers.set(account, ` ${n}`);
+      }
+  }
 
   const chips = [];
   for (const [account, windows] of byAccount) {
     const first = windows[0];
-    const same = alike.get(chipName(first.harness ?? "claude", first.accountLabel));
-    const number = same.length > 1 ? ` ${same.indexOf(account) + 1}` : "";
+    const number = numbers.get(account) ?? "";
     const harness = first.harness ?? "claude";
     const { lead, out, hidden } = leadOf(windows);
     // The chip's number is its lead's, so its age is the lead's own reading.
@@ -233,6 +242,7 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
       label: `${String(first.accountLabel ?? "").trim()}${number}`.trim(),
       name: `${chipName(harness, first.accountLabel)}${number}`,
       mark: markOf(harness, first.accountLabel),
+      numbered: number !== "",
       windows,
       lead,
       out,
@@ -277,19 +287,39 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
 
 const WHO_MAX = 18; // characters: an organisation's name is free text, and the window is as wide as the meter
 
-/** `name` with its middle left out past WHO_MAX, so two that differ at either end still do. */
+/** `name` with its middle left out past WHO_MAX. */
 const cutName = (name) => {
   const at = [...name];
   return at.length > WHO_MAX ? `${at.slice(0, 9).join("").trimEnd()}…${at.slice(-8).join("").trimStart()}` : name;
 };
+
+/** `names` ([id, name] each) cut to fit with no two the same: Map id -> name. */
+function cutApart(names) {
+  const met = (cut) => {
+    const by = new Map();
+    for (const [id, name] of cut) by.set(name, [...(by.get(name) ?? []), id]);
+    return [...by.values()].filter((ids) => ids.length > 1);
+  };
+  const cut = new Map(names.map(([id, name]) => [id, cutName(name)]));
+  // Cut to the same: they differ in the middle, so the words they all start with go instead.
+  for (const ids of met(cut)) {
+    const words = ids.map((id) => names.find(([i]) => i === id)[1].split(/\s+/));
+    let same = 0;
+    while (words.every((w) => same < w.length - 1 && w[same] === words[0][same])) same++;
+    ids.forEach((id, i) => cut.set(id, cutName(words[i].slice(same).join(" "))));
+  }
+  // Still the same: numbered by id, so neither number moves as the readings do.
+  for (const ids of met(cut)) ids.sort().forEach((id, i) => cut.set(id, `${cut.get(id)} ${i + 1}`));
+  return cut;
+}
 
 /**
  * The chips the meter shows: `chips` less the accounts whose id is in
  * `hidden`, in the same order. The route was worked out before, on every
  * account, so hiding one never moves it to another chip. Two Claude chips
  * side by side each wear the Claude mark and a name (`who`): the
- * organisation's first word, or its whole name when two start alike. A long
- * one is cut; the chip's hover has it whole.
+ * organisation's first word, or its whole name when two start alike or it has
+ * a number. A long one is cut; the chip's hover has it whole.
  */
 export function shownChips(chips, hidden = []) {
   const off = new Set(hidden);
@@ -298,12 +328,8 @@ export function shownChips(chips, hidden = []) {
   if (claude.length < 2) return shown;
   const first = (c) => c.label.split(/[\s\-_·/.]+/).find(Boolean) ?? "Claude";
   const firsts = claude.map(first);
-  return shown.map((c) => {
-    if (c.harness !== "claude") return c;
-    const word = first(c);
-    const who = firsts.filter((w) => w === word).length > 1 ? c.label || word : word;
-    return { ...c, mark: { icon: HARNESS_ICON.claude }, who: cutName(who) };
-  });
+  const who = cutApart(claude.map((c, i) => [c.id, (c.numbered || firsts.indexOf(firsts[i]) !== firsts.lastIndexOf(firsts[i])) && c.label ? c.label : firsts[i]]));
+  return shown.map((c) => (c.harness === "claude" ? { ...c, mark: { icon: HARNESS_ICON.claude }, who: who.get(c.id) } : c));
 }
 
 /**

@@ -370,6 +370,18 @@ def an_account_leaves_while_in_use(wall):
     page.wait_for_timeout(500)
     said = page.locator("#sec-accounts .settings-head").inner_text()
     wall.check(sorted(page.evaluate("window.__off")) == sorted([AGY, TEAM]) and "not brought back" not in said, "Undo hides again an account whose row has gone, and says no more", said)
+    page.evaluate("window.__usage = window.__all")
+    page.evaluate(reread)
+    page.wait_for_selector(f"#row-account-{AGY}:not([hidden])")
+    page.click(".settings-foot .bulk-reset")
+    page.wait_for_selector(".reset-dialog[open]")
+    asked = page.locator(".reset-dialog .reset-list li b").all_inner_texts()
+    wall.check(sum("show on the meter:" in a for a in asked) == 2, "the page's reset names each hidden account and what comes back", asked)
+    page.click(".reset-dialog .end-confirm")
+    page.wait_for_function("window.__off.length === 0")
+    page.wait_for_timeout(500)
+    m = page.evaluate(ROWS)
+    wall.check(m["stage"] == ORDER, "an account that came back stands in the preview where the meter has it", m["stage"])
     page.close()
 
 
@@ -408,7 +420,7 @@ PREVIEW = """() => {
   const meter = r('.st-meter'), cast = r('.st-wall'), desk = r('.set-stage');
   const box = (e) => e.getBoundingClientRect();
   const chips = [...document.querySelectorAll('.st-meter [data-account]')].filter((e) => e.checkVisibility());
-  const apart = chips.every((c) => { const k = [...c.children].map(box); return k[0].left >= meter.left && k.at(-1).right <= meter.right && k.every((b, i) => !i || b.left >= k[i - 1].right); });
+  const apart = chips.every((c) => { const k = [...c.children].filter((e) => e.checkVisibility()).map(box); return k[0].left >= meter.left && k.at(-1).right <= meter.right && k.every((b, i) => !i || b.left >= k[i - 1].right); });
   const text = [...document.querySelectorAll('.st-meter *, .settings-rows[data-section=accounts] *')].filter((e) => e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
   return { drawn: chips.length, apart, clear: meter.left >= cast.right || meter.top >= cast.bottom, inside: meter.left >= desk.left && meter.right <= desk.right && meter.bottom <= desk.bottom,
     small: Math.min(...text.map((e) => parseFloat(getComputedStyle(e).fontSize))), box: [meter.left, meter.right, cast.right, desk.right].map(Math.round) };
@@ -438,8 +450,8 @@ def preview_painted_over(page):
 
 
 def preview_fits(wall):
-    """The preview's meter of four accounts beside the cast, in both layouts and three widths, in text of 12px or more."""
-    for width, height in ((1920, 1000), (700, 900), (390, 844)):
+    """The preview's meter of four accounts beside the cast, in both layouts and four widths, in text of 12px or more."""
+    for width, height in ((1920, 1000), (700, 900), (390, 844), (320, 700)):
         for compact in (False, True):
             page = accounts_open(wall, width, height)
             if compact:

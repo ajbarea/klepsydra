@@ -14,6 +14,10 @@
   All fixed but two nits, left as they are: focus after the native menu, and the switch that races a right-click on the same account.
 - Fixing the preview showed two more faults: marks on top of their bars, and the little wall painted over the meter at 390 px though every
   box was right. `preview_painted_over` compares pixels for the second. Waits in the tests follow the end of the motion, not a time.
+- Review r2 (fresh Opus, on 39c4236e): 1 Should-fix (two long names cut to the same letters), 6 nits. Fixed: the cut names are told apart
+  (`cutApart`), a number stays with its account and never makes another's name, two untested parts have tests, the preview fits at 320 px.
+  Left: a section's Reset does not reach a hidden account with no reading, since a reset never reaches past what is on screen; it comes
+  back hidden, with its change dot. Alerts and the new-session dialog still use the bare label, as before the branch.
 **Next**: independent review until clean, then the merge; then #972 (sign-in and status on the same rows) on its own branch.
 **Verify**: `node --test src/*.test.js`; `cargo test --workspace` in src-tauri (it builds in WSL now that webkit2gtk-4.1 is installed);
 `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py`.
