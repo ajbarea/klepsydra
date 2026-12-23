@@ -61,7 +61,7 @@ WINDOW_MIN = float(os.environ.get("FLEET_CI_GATE_WINDOW_MIN", "30"))
 PR_ONLY = "${{ github.event_name == 'pull_request' }}"
 STALE_MIN = float(os.environ.get("FLEET_CI_GATE_STALE_MIN", "90"))
 KEEP_DAYS = 14  # stamps, cached check results, logs and push records older than this are pruned
-# Checks of the fast tier run at once: they take no heavy slot, so only the processors bound them.
+# Checks of the fast tier run at once, inside the one heavy slot make pre-push takes.
 _jobs = os.environ.get("FLEET_CI_GATE_JOBS", "")
 JOBS = max(1, int(_jobs)) if _jobs.isdecimal() else min(4, os.cpu_count() or 1)
 RED = {"failure", "timed_out", "startup_failure"}

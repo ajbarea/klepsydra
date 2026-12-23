@@ -8,7 +8,7 @@ and nobody merges past them, admins included (#906).
 
 | Piece | What it does |
 |---|---|
-| `make pre-push` | Runs the fast tier of the CI checks the change reaches (`ci-gate.toml`), four at once and with no heavy slot, then stamps the worktree's tree hash and names what it left to CI |
+| `make pre-push` | Runs the fast tier of the CI checks the change reaches (`ci-gate.toml`), four at once inside one heavy slot (a second gate waits while the processors are busy), then stamps the worktree's tree hash and names what it left to CI |
 | `make pre-push FULL=1` | Runs every check the change reaches as CI does, one at a time (about two hours when it reaches the fleet) |
 | main's branch protection | Merges only on green required checks, for admins too |
 | pre-push hook | Refuses a push whose tree has no passing stamp, and a push that would cancel a CI run still in progress |
