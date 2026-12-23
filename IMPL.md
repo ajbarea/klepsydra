@@ -54,7 +54,10 @@
 - Review r10 (fresh Opus, on 7a0ee387): 0 Blocking, 1 Should-fix, 3 nits, all in r8/r9's account tracking: with three folders a second
   shared account read "Signed in". `Book::first` and `twins` are gone: `Book::weigh` works out what a row says anew at each check, from the
   account it had first and the accounts every folder has now.
-**Next**: r11 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r11 (fresh Opus, on c1469593): 0 Blocking, 1 Should-fix, 2 nits. Going back to the first account said nothing where another
+  folder had taken it: the script now asks for a twin before "another account", and `weigh` looks after either word. A sign-out drops
+  how the last sign-in ended.
+**Next**: r12 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

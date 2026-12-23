@@ -492,17 +492,17 @@ signin_result() { # EXIT-CODE ACCOUNT-BEFORE LAST-ACCOUNT
   esac
 }
 
-# Whether the account in KEY's folder now is not the one it had (or last had,
-# where it was signed out), or is another folder's too: other, twin or nothing.
+# Whether the account in KEY's folder now is another folder's too, or else is not
+# the one it had (or last had, where it was signed out): twin, other or nothing.
 signin_came() { # ACCOUNT-BEFORE LAST-ACCOUNT
-  local now d
+  local now d was=${1:-$2}
   [[ $TOOL == claude ]] || return 0
   now=$(signin_account "$DIR")
-  if [[ -n $1 && -n $now && $now != "$1" ]]; then printf other; return; fi
+  [[ -n $now ]] || return 0
   while IFS= read -r d; do
-    [[ $d != "$DIR" && -n $now && $(account_of "$d") == "$now" ]] && { printf twin; return; }
+    [[ $d != "$DIR" && $(account_of "$d") == "$now" ]] && { printf twin; return; }
   done < <(signin_dirs)
-  [[ -n $1 || -z $now || -z $2 || $now == "$2" ]] || printf other
+  [[ -z $was || $now == "$was" ]] || printf other
 }
 
 # The login itself, in the terminal tab the launcher opened (signin_tab there),

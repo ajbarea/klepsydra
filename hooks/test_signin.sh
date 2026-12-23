@@ -304,6 +304,8 @@ printf 'printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" "$A" >"$CLAU
 rm -f "$HOME/.claude-team/.claude.json"
 check "claude: an account another folder already has" "$(sign_quick "$team_key" | tail -1)" $'done\ttwin'
 folder "$HOME/.claude-team" "$B"
+check "claude: even where this folder had another" "$(sign_quick "$team_key" | tail -1)" $'done\ttwin'
+folder "$HOME/.claude-team" "$B"
 echo 'exit 1' >"$T/login"; check "a login that failed" "$(sign_quick "$home_key")" $'done\tfailed'
 echo 'exit 0' >"$T/login"; status .claude '{"loggedIn":false}'
 check "a login that says it worked and did not" "$(sign_quick "$home_key")" $'done\tfailed'

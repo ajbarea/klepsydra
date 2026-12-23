@@ -264,7 +264,7 @@ impl Book {
         let on = self.state(key) == Some("in");
         let said = self.ended.get(key).copied();
         let moved = t.first.as_ref() != Some(&now);
-        if self.elsewhere(key, &now) && (moved || said == Some("twin")) {
+        if self.elsewhere(key, &now) && (moved || matches!(said, Some("twin" | "other"))) {
             if !moved {
                 t.first = None; // moving on from it is what the row asks for
             }
@@ -396,8 +396,12 @@ impl Book {
     /// Row `key` was signed out, or tried to be: until a check has answered, it does not say it is signed in.
     pub fn left(&mut self, key: &str) {
         self.runs += 1;
-        // What the row said of its last sign-in stays, for a sign-out that did not happen.
-        let how = self.ended.get(key).copied().unwrap_or("in");
+        // What the row said of its account stays, for a sign-out that did not happen;
+        // how its last sign-in ended is past.
+        let said = self.ended.get(key).copied();
+        let how = said
+            .filter(|how| matches!(*how, "twin" | "other"))
+            .unwrap_or("in");
         self.going.entry(key.into()).or_insert(Going {
             run: self.runs,
             finished: true,
@@ -773,6 +777,13 @@ mod tests {
         b.left("agy");
         settle(&mut b);
         assert_eq!(b.view()["ended"]["agy"], "other");
+        // How the last sign-in ended is no longer said, whatever came of the sign-out.
+        for how in ["cancelled", "failed", "timeout", "unchecked"] {
+            b.ended.insert("agy".into(), how);
+            b.left("agy");
+            settle(&mut b);
+            assert_eq!(b.view()["ended"]["agy"], "in", "{how}");
+        }
         // A sign-in already on its way there goes on.
         let run = b.begin("agy").unwrap();
         b.left("agy");
@@ -983,6 +994,27 @@ mod tests {
             Value::Null,
             "changed elsewhere"
         );
+        // Back to the first, which another folder took meanwhile.
+        let mut b = Book::default();
+        check(&mut b, rows("a1", t, n));
+        assert_eq!(tries(&mut b, "other", rows("a1", t, m)), "other");
+        assert_eq!(check(&mut b, rows("n9", t, m)), "other");
+        for said in ["twin", "other"] {
+            assert_eq!(tries(&mut b, said, rows("n9", t, n)), "twin", "{said}");
+            assert_eq!(tries(&mut b, "other", rows("n9", t, m)), Value::Null);
+        }
+        // An account that cannot be read for a while is still held against the first.
+        let mut b = Book::default();
+        check(&mut b, rows("a1", t, n));
+        assert_eq!(tries(&mut b, "other", rows("a1", t, m)), "other");
+        b.keep(THIRD);
+        assert_eq!(tries(&mut b, "cancelled", rows("a1", t, m)), "cancelled");
+        assert_eq!(tries(&mut b, "other", rows("a1", t, n)), "other");
+        b.ended.clear();
+        let mut unnamed = rows("a1", t, n);
+        unnamed[2]["account"] = Value::Null;
+        assert_eq!(check(&mut b, unnamed), Value::Null);
+        assert_eq!(check(&mut b, rows("a1", t, n)), "other");
         // The script knew of an account the last check did not.
         let mut b = Book::default();
         b.check();
