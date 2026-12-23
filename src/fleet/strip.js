@@ -21,7 +21,8 @@ const PLAIN_GLYPH = '<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true"><
  * `dock` docks each portrait beside its account's chip: `slots()` maps
  * a chip's key to its faces container, `of(item)` names the key an item
  * belongs to (or null). An item with no slot, and the resting keeper, stay
- * in `el`. `root` takes the clicks (default `el`), as faces sit in chips.
+ * in `el`. `hides(item)`: one of a hidden account, left out with its chip
+ * (the wall still shows it). `root` takes the clicks (default `el`), as faces sit in chips.
  */
 export function mountStrip(el, { open, cast, dock = null, root = el }) {
   let before;
@@ -54,9 +55,10 @@ export function mountStrip(el, { open, cast, dock = null, root = el }) {
   let px = 0; // a portrait's drawn size, read once per render
   return function render(sessions, nowMs, fromReader = true, speaking = null) {
     if (fromReader) heard = true;
-    const items = sessions.length
+    const all = sessions.length
       ? stripItems(sessions, cast(), nowMs, fromReader ? before : statuses(sessions), speaking)
       : heard ? [resting(cast())] : [];
+    const items = dock?.hides ? all.filter((item) => !dock.hides(item)) : all;
     // Each container gets its own items, every render, so a face that moved
     // leaves the slot it was in and an emptied slot is cleared.
     const slots = dock ? dock.slots() : new Map();

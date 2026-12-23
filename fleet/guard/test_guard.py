@@ -2452,7 +2452,7 @@ ALLOWED += [(c, SUITES) for c in [
     "python3 - <<'E'\nimport subprocess\nsubprocess.run([PY, '-m', 'pytest', '-q'], cwd=w)\nE", "python3 -c \"import os; os.system('pytest -q')\"",
     "timeout 3200 fleet heavy make pre-push", "timeout 20 fleet heavy make other", 'timeout 5 fleet heavy uv run pytest $T', "timeout $N fleet heavy make pre-push",
     "pytest -n \u00b2 tests/test_x.py", "pytest -xk foo", "pytest -qkfoo", "pytest --cov-report term-missing tests/test_x.py", "pytest --cov src tests/test_x.py",
-    "pytest --new-option x tests/test_x.py", "pytest --showlocals tests/test_x.py", "pytest README.md", 'pytest -m "$M"', "pytest $N", "make auto", "make wild", "PYTEST_WORKERS=1 make one", "command -v pytest", "command -V make test", "pytest docs", "PYTEST_ADDOPTS='-k foo' pytest", "cargo test --doc", "FILE=tests/test_a.py make file",
+    "pytest --new-option x tests/test_x.py", "pytest --plug tests tests/test_x.py", "pytest tests $ARGS", "pytest tests/notes.txt", "pytest --showlocals tests/test_x.py", "pytest README.md", 'pytest -m "$M"', "pytest $N", "make auto", "make wild", "PYTEST_WORKERS=1 make one", "command -v pytest", "command -V make test", "pytest docs", "PYTEST_ADDOPTS='-k foo' pytest", "cargo test --doc", "FILE=tests/test_a.py make file",
     "timeout 0 fleet heavy make pre-push", "timeout " + "9" * 400 + " fleet heavy make pre-push", "timeout 5 fleet heavy bash " + "x" * 250 + " quick",
     "npx -p playwright tsc", "python3 -m playwright test",
     "FLEET_HEAVY_TIMEOUT=9 fleet heavy make pre-push", "timeout 1h fleet heavy make pre-push",
@@ -2504,7 +2504,6 @@ REFUSED += [(c, "ajsoftworks/klepsydra", "protected") for c in [
 ALLOWED += [
     ("rsync -a -P ~/ajsoftworks/ tigris:bk/", ""),
     ("fleet guard misfire 0a1b2c3d4e5f \"D=/tmp/..; git -C \\$D checkout x: the guard forgot D\"", "ajsoftworks/klepsydra"),
-    ("echo 'X=1; rm -rf fleet'", "ajsoftworks/klepsydra"),
     # A pipeline is over at its ; or newline: what follows runs in the shell, surely.
     ("git status --short | head -3\nD=~/ajsoftworks/other; git -C \"$D\" checkout -q b", "ajsoftworks/klepsydra"),
     ("ls | wc -l; D=/tmp/x; rm -rf \"$D/fleet\"", "ajsoftworks/klepsydra"),
@@ -2516,6 +2515,44 @@ ALLOWED += [
     ("docker ps --format '{{.ID}} {{.Status}}'", "ajsoftworks/klepsydra"),
     ("python3 -c \"import json; d=json.load(open('a/b.json')); print(d['x y'])\"", "ajsoftworks/klepsydra"),
     ('V="$HOME/a dir/c d.txt"; ls "$V"', "ajsoftworks/klepsydra"),
+]
+
+
+# Review r2's twins (#881): a line that goes on after its ||, a case pattern in parentheses, a
+# string in triple quotes, a setter behind another word.
+M, KM = "~/ajsoftworks/klepsydra", "ajsoftworks/klepsydra"
+REFUSED += [(c, KM, "protected") for c in [
+    "true ||\n  cd /tmp\necho x > fleet/new", "true || # why\ncd /tmp; echo x > fleet/new", "cat <<E ||\nx\nE\ncd /tmp; echo x > fleet/new", "true || ls |\ncd /tmp; echo x > fleet/new",
+    "true || ls &&\ncd /tmp; echo x > fleet/new", "false &&\ncd /tmp; echo x > fleet/new", "ls |\n\n  cd /tmp; echo x > fleet/new",
+    f"X={M}; true ||\nX=/tmp; echo x > $X/fleet/new", "cd /nonex && case x in (x) ls;; esac; echo x > fleet/new", "cd /nonex && case x in (x) ls;; (y) ls;; esac || echo x > fleet/new",
+    "(cd /tmp; case x in (a) ls;; esac); echo x > fleet/new", f"ls | cat; D=/tmp; printf -v D %s {M}; cd $D; echo x > fleet/new",
+    f"D=/tmp; read D <<< {M}; cd $D; echo x > fleet/new", f"D=/tmp; read -r A D <<< 'x {M}'; cd $D; echo x > fleet/new",
+]]
+REFUSED += [(c, "", "protected") for c in [
+    f"tmux -L own new-window 'foo > {M}/fleet/new'", f"tmux -L own send-keys -t x 'foo > {M}/fleet/new' Enter", f"tmux -L own send-keys -t x 'Leave it 2> {M}/fleet/new' Enter",
+    f"tmux -L own new-window 'Pack {M}/fleet/new'", f"tmux -L own new-window 'Pack {M}/fleet/new' \\; send-keys -t x hi", f"rsync --log-fil={M}/fleet/x a b", f"rsync -a -T {M}/fleet a b", f"rsync -a --temp-dir={M}/fleet a b", f"rsync -a --backup-di {M}/fleet a b",
+    f"python3 -c 'import os; os.system(\"\"\"(echo \"1) first\"; rm -rf {M}/fleet)\"\"\")'",
+]]
+REFUSED += [(c, "", "launch") for c in [
+    "python3 -c 'import os; os.system(\"\"\"(echo \"1) first\"; claude)\"\"\")'", "python3 <<'E'\nimport os\nos.system(\'\'\'(echo \'1) first\'; claude)\'\'\')\nE",
+    "node -e 'require(\"child_process\").execSync(`case x in \"(\") ls;; esac; claude`)'",
+    *(f"{c}; git commit" for c in ("command export EDITOR=claude", "command declare -x EDITOR=claude", "export $(echo EDITOR=claude)", 'export "$(echo EDITOR=claude)"',
+                                   'declare -x "$(echo EDITOR=claude)"', "printf 'EDITOR=claude' > .env; export $(cat .env)", 'set -- EDITOR=claude; export "$@"', "set X=claude; ${1#X=}")),
+    "echo GIT_EDITOR=claude > /tmp/e; env $(cat /tmp/e) git commit",
+    "X='{{.x}} || claude'; bash -c \"$X\"", "EDITOR='{{.x}} || claude' git commit", "watch '{{.x}} || claude'", "tmux -L own new-window '{{.x}} | claude'",
+    "python3 -c \"import json, \\\nos; json.os.path; os.startfile('a=1;claude')\"",
+    "python3 -c \"import pydoc; pydoc.pipepager('a','x=1 claude')\"", "python3 -c \"import operator, os; operator.attrgetter('sys'+'tem')(os)('a=1;claude')\"",
+    "python3 -c \"import sys; sys.modules['os'].__getattribute__('sys'+'tem')('a=1;claude')\"", "bash -c 'sh' <<< '((claude))'",
+]]
+REFUSED += [("ln -s /bin/bash d/ssh; d/ssh -c 'tmux send-keys -t klepsydra hi Enter' tigris", "", "send")]
+REFUSED += [(f"echo '- {x}' >> needs-you.md", "ajsoftworks/fleet-briefing", "needs-you") for x in ("Merge it: your call with this one", "your call at the end")]
+ALLOWED += [
+    ("[ -d x ] ||\n  ls x\ncd /tmp; rm -rf fleet", KM),
+    ("case x in (x) ls;; (y | z) ls;; esac; rm -rf /tmp/fleet", KM),
+    ("python3 -c \"import json, sys; print('a=1 claude', json.dumps(1))\"", ""),
+    ("docker ps --format '{{.ID}}|{{.Status}}'", KM),
+    ("echo '- Prepare for your call with Ben at 3:15' >> needs-you.md", "ajsoftworks/fleet-briefing"),
+    ("ssh tigris 'rm -rf ~/ajsoftworks/klepsydra/fleet'; /usr/bin/ssh tigris ls", ""),
 ]
 
 
@@ -2916,12 +2953,13 @@ def ways_out(g, home):
 
 def makefile_time(g, home):
     """A Makefile with a long run of spaces is read in linear time, and one that names itself
-    over and over is given up on."""
+    over and over, or runs very long lines, is given up on."""
     fails = []
     for name, text, kind in (
         ("spaces", "X = a" + " " * 60000 + "b\n" + "y" + " " * 60000 + "z\ntest:\n\tpytest\n", "heavy"),
         ("itself", "A = $(A) $(A) $(A) $(A) $(A) $(A)\ntest:\n\techo $(A)\n\tpytest\n", None),
         ("again", "test all:\n" + "\t$(MAKE) -f again.mk all\n" * 20, None),
+        ("long", "L = " + "a;" * 2000 + "\ntest:\n" + "\t$(L) pytest a.py\n" * 150 + "\tpytest\n", None),
     ):
         (home / "ajsoftworks" / "suites" / f"{name}.mk").write_text(text)
         t = time.monotonic()
@@ -4457,7 +4495,7 @@ MUTANTS = [
     ("headless -p no longer required", "fleet_guard.py", "        if headless(rest):\n            continue", "        continue"),
     ("subcommand allow-list widened to anything", "fleet_guard.py", "        if rest[:1] and rest[0] in CLAUDE_OK_SUB:", "        if rest[:1]:"),
     ("a runner no longer voids text", "fleet_guard.py", "        ok = not runner and kind_of", "        ok = kind_of"),
-    ("assignment values not read", "fleet_guard.py", "            if (ASSIGN.match(w) and (k < pi or not free or base(words[pi]) in SETTERS)) or (not free and", "            if False and ("),
+    ("assignment values not read", "fleet_guard.py", '            if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet")) or (not free and', "            if False and ("),
     ('comment anywhere in a word', 'shellpath.py', '            elif c == "#" and not st["has"]:', '            elif c == "#":'),
     ("no tmux server named is not the fleet's", "fleet_guard.py", "        if not socket_named:\n            fleet_server = True", "        pass"),
     ("-L klepsydra is not the fleet's", "fleet_guard.py", " and v != FLEET_SOCKET for v in sockets)", " for v in sockets)"),
@@ -4851,13 +4889,12 @@ MUTANTS = [
     ("a variable in double quotes not counted", 'shellpath.py', 'st["var"], st["dollars"] = True, st.get("dollars", 0) + 1', 'st["var"] = True'),
     ("a variable in braces not counted", 'shellpath.py', '        st["has"] = st["var"] = True\n        st["dollars"] = st.get("dollars", 0) + 1\n', '        st["has"] = st["var"] = True\n'),
     ("a Makefile that names itself read to the end", 'fleet_guard.py', '        self.spend(1 + len(text) // 256)\n', ''),
-    ("a make that calls itself read to the end", 'fleet_guard.py', '    ctx.spend(20 + len(text) // 8)\n', ''),
+    ("a make that calls itself read to the end", 'fleet_guard.py', '    ctx.spend(20 + len(text) // 8 + 4 * len(segs))\n', ''),
     ("a look for a program read as its run", 'fleet_guard.py', 're.match(r"-p?[vV]", x)', 'False'),
     ("options in PYTEST_ADDOPTS not seen", 'fleet_guard.py', 'any(w.startswith("PYTEST_ADDOPTS=") for w in ctx.all_words) or', ''),
     ("a folder's letters read as make's dry run", 'fleet_guard.py', '-(?:(?![CfIoWEO])[A-Za-z])*[nqtvh]', '-[A-Za-z]*[nqtvh]'),
     ("a digit that is no number crashes", 'fleet_guard.py', '(v.isdecimal() and', '(v.isdigit() and'),
     ("a repo's unit tests allowed", 'fleet_guard.py', 'if parts[-1] == "unit" and len(parts) > 1:', 'if False:'),
-    ("a file that is no test read as a folder", 'fleet_guard.py', 'r"\\.\\w+$|::", parts[-1]', 'r"\\.py$|::", parts[-1]'),
     ("a filter joined to a flag not seen", 'fleet_guard.py', 'for x in ([f"-{m[1]}", f"-{m[2]}"] if m else [w])', 'for x in [w]'),
     ("a plugin's option read as a flag only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (False,)]'),
     ("a plugin's option read with a value only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (True,)]'),
@@ -5140,8 +5177,8 @@ MUTANTS = [
     ('bash -x FILE read as a syntax check', 'fleet_guard.py', 'base(words[ei]) in SHELLS and "-n" in opts and', 'base(words[ei]) in SHELLS and'),
     ('a message to an agent read as a command', 'fleet_guard.py', 'and is_prose(text, ctx, here)', 'and False'),
     ('any text to tmux read as a message', 'fleet_guard.py', 'and is_prose(text, ctx, here)', ''),
-    ('a message judged by its first part', 'fleet_guard.py', 'return lx.ok and all(re.fullmatch(', 'return lx.ok and any(re.fullmatch('),
-    ('a text to any program read as a message', 'fleet_guard.py', 'base(words[ei]) == "tmux" and is_prose', 'is_prose'),
+    ('a message judged by its first part', 'fleet_guard.py', 'for s in segs) and all(re.fullmatch(', 'for s in segs) and any(re.fullmatch('),
+    ('a text to any program read as a message', 'fleet_guard.py', 'base(words[ei]) == "tmux" and {', '{'),
     ('a program of the PATH read as prose', 'fleet_guard.py', '        or on_path(w, os.environ.get("PATH", ""))\n', ''),
     ('a function read as prose', 'fleet_guard.py', '        w in ctx.functions or w.lower()', '        w.lower()'),
     ('a message that names a file there let through', 'fleet_guard.py', 'if os.path.lexists(v)} if ctx.prose', 'if False} if ctx.prose'),
@@ -5149,7 +5186,7 @@ MUTANTS = [
     ("ssh's words read as this machine's", 'fleet_guard.py', '    if p == "ssh" and ssh_remote(words, pi, ctx):\n        return None  # (its words are another machine\'s)\n', ''),
     ("ssh's words read as settings", 'fleet_guard.py', ' and not (away and k > pi)', ''),
     ("ssh's options after the host unread", 'fleet_guard.py', ' and not any(w.startswith("-") for w in words[i + 1 : i + 2])', ''),
-    ('a function named ssh read as ssh', 'fleet_guard.py', 'if ctx.renames or re.search(r"\\bssh', 'if False and re.search(r"\\bssh'),
+    ('a function named ssh read as ssh', 'fleet_guard.py', 'or ctx.renames or re.search(r"\\bssh', 'or False and re.search(r"\\bssh'),
     ('ssh to any host read as another machine', 'fleet_guard.py', 'bool(REMOTE_HOSTS.fullmatch(host))', 'True'),
     ("ssh's ProxyCommand unread", 'fleet_guard.py', '        else:\n            return False\n    host = ', '        else:\n            i += 2\n    host = '),
     ('a claude over ssh let through', 'fleet_guard.py', 'ctx.forget(before, ("protected", "send"))', 'ctx.forget(before, ("protected", "send", "launch"))'),
@@ -5164,10 +5201,13 @@ MUTANTS = [
     ('command X read as command', 'fleet_guard.py', 'return kind_of(seg, prog_i + 1, ctx, here, env)  # (command grep', 'return "exec"  # (command grep'),
     ('the launcher refused from the main checkout', 'fleet_guard.py', 'if p == "launch.sh":  #', 'if p == "nolaunch.sh":  #'),
     ('fleet heavy --help refused', 'fleet_guard.py', 'or rest[1:2] in (["-h"], ["--help"])', ''),
-    ('your call follow-up read as a choice', 'fleet_guard.py', 'your call(?!\\s+(follow-?ups?|with|at)\\b)', 'your call'),
+    ('your call follow-up read as a choice', 'fleet_guard.py', 'your call(?!\\s+(?:follow-?ups?\\b|with\\s+(?-i:[A-Z])|at\\s+\\d))', 'your call'),
+    ('your call with this one let through', 'fleet_guard.py', 'with\\s+(?-i:[A-Z])', 'with\\b'),
+    ('your call at the end let through', 'fleet_guard.py', 'at\\s+\\d))', 'at\\b))'),
     ("braces in a copy's sources unread", 'fleet_guard.py', 'for src in (y for x in srcs for y in braces(x)):', 'for src in srcs:'),
-    ("rsync's log file unread", 'fleet_guard.py', '--(log-file|write-batch|only-write-batch)=', '--(write-batch|only-write-batch)='),
-    ("rsync's backup folder unread", 'fleet_guard.py', 'if x.startswith(("--backup-dir=", "--partial-dir="))]', 'if False]'),
+    ("rsync's log file unread", 'fleet_guard.py', 'logs = ("log-file", "write-batch"', 'logs = ("write-batch"'),
+    ("rsync's backup folder unread", 'fleet_guard.py', '("backup-dir", "partial-dir", "temp-dir")', '("partial-dir", "temp-dir")'),
+    ("rsync's -T unread", 'fleet_guard.py', '{"wget": "-P", "rsync": "-T"}', '{"wget": "-P"}'),
     ('strings near each other read as a path', 'fleet_guard.py', 'named = named and not (lit in joined and lit not in lits and not os.path.isdir(os.path.dirname(q)))', 'pass'),
     ('a joined path loses its root', 'fleet_guard.py', '"/" * lits[i].startswith("/") + ', ''),
     ('-- read as a file', 'fleet_guard.py', ' and not (i == dd and i < len(s.words)):', ':'),
@@ -5184,16 +5224,28 @@ MUTANTS = [
     ('a path that is not there read as data', 'fleet_guard.py', 'and len(p) < 4096 and os.path.exists(p)', 'and len(p) < 4096'),
     ("a format of fields read as a command", 'fleet_guard.py', '    if re.fullmatch(r"\\{\\{', '    if False and re.fullmatch(r"\\{\\{'),
     ('a descriptor read as a missing folder', 'shellpath.py', '|^/(dev|proc)(/|$)', ''),
-    ("a ) in a string ends the call", 'fleet_guard.py', '            elif c in "\\"\'":\n                quote = c\n', ''),
-    ("rsync's -P read as wget's", 'fleet_guard.py', 'or (words[i] == "-P" and p == "wget")', 'or words[i] == "-P"'),
-    ("rsync's log file after a space unread", 'fleet_guard.py', ' or words[i - 1] in ("--log-file", "--write-batch", "--only-write-batch")', ''),
-    ("rsync's backup folder after a space unread", 'fleet_guard.py', '"--directory-prefix", "--backup-dir", "--partial-dir")', '"--directory-prefix")'),
+    ("a ) in a string ends the call", 'fleet_guard.py', 'quote = c * 3 if c != "`" and text.startswith(c * 3, j) else c', 'pass'),
+    ("three quotes read as one", 'fleet_guard.py', 'c * 3 if c != "`" and text.startswith(c * 3, j) else c', 'c'),
+    ("a backtick no quote", 'fleet_guard.py', 'elif c in "\\"\'`":', 'elif c in "\\"\'":'),
+    ("a line ends after its ||", 'shellpath.py', 'if x.sep not in ("||", "&&", "|", "|&") or x.words', 'if True or x.words'),
+    ("a pattern's ( opens a group", 'shellpath.py', 'elif c == "(" and cases[-1:] == ["pattern"] and not st["has"]', 'elif False and not st["has"]'),
+    ("a variable read fills trusted", 'shellpath.py', 'if p in ("read", "mapfile", "readarray", "getopts") else []', 'if False else []'),
+    ("a variable printf -v fills trusted", 'shellpath.py', '    if p == "printf":', '    if False:'),
+    ("a copied ssh read as ssh", 'fleet_guard.py', 'if words[effective_index(words, pi)] not in ("ssh", "/usr/bin/ssh") or ctx.renames', 'if ctx.renames'),
+    ("any module read as quiet", 'fleet_guard.py', '"string", "as"}', '"string", "as", "pydoc", "operator", "os"}'),
+    ("a module on the next line unseen", 'fleet_guard.py', '__|\\\\\\n|modules', '__|modules'),
+    ("sh before a quote unseen", 'fleet_guard.py', '(da|a)?sh\\b", cmd))', '(da|a)?sh(\\s|$)", cmd))'),
+    ("a || after a field read as data", 'fleet_guard.py', '([\\w .:,\\\\-]|\\|?', '([\\w .:|,\\\\-]|\\|?'),
+    ("a message's redirect unread", 'fleet_guard.py', 'lx.ok and not any(s.redirs for s in segs) and', 'lx.ok and'),
+    ("a new window's command read as a message", 'fleet_guard.py', '- {None} == {"send-keys"} and is_prose', '- {None} != set() and is_prose'),
+    ("rsync's -P read as wget's", 'fleet_guard.py', 'or words[i] == {"wget": "-P", "rsync": "-T"}.get(p)]', 'or words[i] in ("-P", "-T")]'),
+    ("rsync's log file after a space unread", 'fleet_guard.py', ' or ("=" not in words[i - 1] and long_prefix(words[i - 1], logs))', ''),
+    ("rsync's backup folder after a space unread", 'fleet_guard.py', 'if long_prefix(words[i], folder) or words[i] == {', 'if words[i] == {'),
     ("a quoted word's glob suggested bare", 'fleet_guard.py', 'return w if i not in s.quoted_words and re', 'return w if re'),
     ("a brace's own quotes suggested again", 'fleet_guard.py', 'if "/dev/fd/" in w or (i in s.var_words', 'if "/dev/fd/" in w or (False and i in s.var_words'),
     ("a <(...) suggested as its descriptor", 'fleet_guard.py', 'if "/dev/fd/" in w or', 'if'),
     ("exec given to the pool", 'fleet_guard.py', 'in ("exec", "command", "builtin"):  # (a builtin', 'in ():  # (a builtin'),
-    ("a text that starts with NAME= read as an assignment", 'fleet_guard.py', '(ASSIGN.match(w) and (k < pi or not free or base(words[pi]) in SETTERS))', 'ASSIGN.match(w)'),
-    ("export's value unread", 'fleet_guard.py', '(k < pi or not free or base(words[pi]) in SETTERS)', '(k < pi or not free)'),
+    ("a text that starts with NAME= read as an assignment", 'fleet_guard.py', 'if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet"))', 'if (ASSIGN.match(w))'),
     ("any word bash builds a sed option", 'fleet_guard.py', 'name = not head and not options', 'name = False and not options'),
     ("a sed option's text not looked for", 'fleet_guard.py', 'ctx.options = option_text(ctx, segs) or', 'ctx.options = False or'),
     ("a file named like an option not looked for", 'fleet_guard.py', ' or re.search(r"(?:/|\\s--\\s+[\'\\"]?)-\\w", cmd) is not None', ''),

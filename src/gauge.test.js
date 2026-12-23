@@ -712,3 +712,13 @@ test("desktop and phone classify a harness-less Copilot reading alike", () => {
   assert.equal(desktop[0].harness, phone[0].harness);
   assert.equal(desktop[0].isBestRoute, phone[0].isBestRoute);
 });
+
+test("a reading marked hidden marks its account's rows and changes no other word of them (#555)", () => {
+  const S = 1_800_000_000;
+  const r = (account, pct, extra = {}) => ({ account, label: account, written_at: S - 5, observed_at: S - 5, windows: { five_hour: { used_percentage: pct, resets_at: S + 900 }, seven_day: { used_percentage: pct, resets_at: S + 90_000 } }, ...extra });
+  const plain = toRows([r("a", 10, { harness: "agy" }), r("b", 40)], S * 1000);
+  const marked = toRows([r("a", 10, { harness: "agy", hidden: true }), r("b", 40)], S * 1000);
+  assert.deepEqual([...new Set(marked.filter((x) => x.hidden).map((x) => x.account))], ["a"]);
+  assert.deepEqual(marked.map(({ hidden, ...x }) => x), plain.map(({ hidden, ...x }) => x), "the route and every number stand");
+  assert.ok(marked.some((x) => x.account === "a" && x.isBestRoute), "the hidden account still holds the route");
+});

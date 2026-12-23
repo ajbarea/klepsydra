@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts;
 mod early;
 mod fleet;
 mod folder;
@@ -135,6 +136,24 @@ fn write_pref(app: &tauri::AppHandle, key: &str, value: serde_json::Value) -> bo
 static PREFS_WRITE: Mutex<()> = Mutex::new(());
 
 fn write_pref_at(path: &std::path::Path, key: &str, value: serde_json::Value) -> bool {
+    change_pref_at(path, key, |_| value)
+}
+
+/// Save what `to` makes of `key`'s value as it is saved now. Read and written
+/// under one lock, so two changes to a list at once both stand.
+fn change_pref(
+    app: &tauri::AppHandle,
+    key: &str,
+    to: impl FnOnce(Option<&serde_json::Value>) -> serde_json::Value,
+) -> bool {
+    prefs_path(app).is_some_and(|path| change_pref_at(&path, key, to))
+}
+
+fn change_pref_at(
+    path: &std::path::Path,
+    key: &str,
+    to: impl FnOnce(Option<&serde_json::Value>) -> serde_json::Value,
+) -> bool {
     let _one = PREFS_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut prefs) = read_prefs_at(path) else {
         log::error!(
@@ -142,6 +161,7 @@ fn write_pref_at(path: &std::path::Path, key: &str, value: serde_json::Value) ->
         );
         return false;
     };
+    let value = to(prefs.get(key));
     prefs.insert(key.into(), value);
     if let Err(e) = save_prefs_at(path, prefs) {
         log::error!("{key} not saved to {PREFS_FILE}: {e}");
@@ -890,7 +910,7 @@ fn watch_grip(app: tauri::AppHandle) {
             // Twice a second. Measured: after the taskbar takes foreground the
             // gauge is buried until the next re-assert, so this interval is the
             // worst case it stays hidden.
-            if ticks.is_multiple_of(30) {
+            if ticks.is_multiple_of(30) && !accounts::menu_open() {
                 raise_above_taskbar(&window);
             }
         }
@@ -915,6 +935,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(Sized::default())
         .manage(Requested::default())
         .manage(Layouts::default())
+        .manage(accounts::Hidden::default())
         .manage(launch::InFlight::default())
         .manage(launch::AgyModels::default())
         .manage(launch::PaneFlight::default())
@@ -1044,6 +1065,10 @@ fn main() {
             set_layout_mode,
             meter::meter_subscribe,
             meter::set_meter_shown,
+            accounts::hidden_accounts_subscribe,
+            accounts::set_account_shown,
+            accounts::account_menu,
+            accounts::choose_accounts,
             launch::get_launch_folder,
             launch::set_launch_folder,
             fleet::get_fleet_files,
@@ -1108,6 +1133,8 @@ fn main() {
             // Before any window subscribes, so each is sent the saved opacity.
             opacity::publish(app.handle());
 
+            // Before any window subscribes, so no hidden account shows for a moment.
+            accounts::publish(app.handle());
             meter::start(app.handle());
             tray::build(app.handle())?;
 
@@ -1118,7 +1145,7 @@ fn main() {
             // A Linux desktop may show no tray: with the meter hidden too, only
             // the wall leads back to Settings.
             if cfg!(target_os = "linux") && !meter::shown() {
-                tray::open(app.handle(), false);
+                tray::open(app.handle(), fleet::Page::Cards);
             }
             fleet::start_ci(app.handle(), klepsydra_dir(app.handle()));
             fleet::start_health(app.handle(), klepsydra_dir(app.handle()));
@@ -1174,6 +1201,38 @@ mod tests {
                 "k{i}"
             );
         }
+    }
+
+    #[test]
+    fn a_reset_of_every_account_at_once_shows_them_all() {
+        use klepsydra_fleet::hidden;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("klepsydra-prefs-hidden-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prefs.json");
+        let all = |on: bool| {
+            let each: Vec<_> = (0..12)
+                .map(|i| {
+                    let path = path.clone();
+                    std::thread::spawn(move || {
+                        super::change_pref_at(&path, hidden::KEY, |now| {
+                            hidden::with(now, &format!("account-{i}"), on)
+                        })
+                    })
+                })
+                .collect();
+            for t in each {
+                assert!(t.join().unwrap());
+            }
+            hidden::of(super::read_prefs_at(&path).as_ref()).len()
+        };
+        let counts = (all(false), all(true));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+        assert_eq!(counts, (12, 0));
     }
 
     #[test]

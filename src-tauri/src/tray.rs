@@ -10,6 +10,8 @@ use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::fleet::Page;
+
 /// What the menu's labels depend on: which of the app's two windows show now,
 /// and whether GPU rendering is on (`None` where the app cannot switch it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,14 +195,15 @@ fn on_menu(app: &AppHandle, id: &str) {
     if let Some(what) = action(id) {
         act(app, what);
     }
+    crate::accounts::on_menu(app, id);
 }
 
 fn act(app: &AppHandle, what: Action) {
     match what {
-        Action::Wall(true) => open(app, false),
+        Action::Wall(true) => open(app, Page::Cards),
         Action::Wall(false) => crate::fleet::hide_wall(app),
         Action::Meter(on) => drop(crate::meter::set(app, on)),
-        Action::Settings => open(app, true),
+        Action::Settings => open(app, Page::Settings),
         Action::ResetPosition => {
             if let Some(w) = app.get_webview_window("main") {
                 if let Err(e) = crate::reset_position(w.clone()) {
@@ -231,18 +234,13 @@ fn act(app: &AppHandle, what: Action) {
     }
 }
 
-/// Open the wall on its cards, or on its settings page. From an async task:
-/// a window made on the main thread's event deadlocks on Windows.
-pub fn open(app: &AppHandle, settings: bool) {
+/// Open the wall on `page`. From an async task: a window made on the main
+/// thread's event deadlocks on Windows.
+pub fn open(app: &AppHandle, page: Page) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let opened = if settings {
-            crate::fleet::open_settings(app).await
-        } else {
-            crate::fleet::open_wall(app, String::new()).await
-        };
-        if let Err(e) = opened {
-            log::error!(settings = settings; "tray: the wall did not open: {e}");
+        if let Err(e) = crate::fleet::open_page(app, page).await {
+            log::error!(page:? = page; "tray: the wall did not open: {e}");
         }
     });
 }

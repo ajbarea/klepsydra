@@ -164,9 +164,7 @@ EXEC_OPTS = {
 }
 # Builtins that evaluate an array subscript in a word (and run a $(...) there).
 SUBSCRIPT_EVAL = {"test", "[", "[[", "printf", "read", "declare", "local", "export", "readonly", "unset", "let", "typeset", "wait", "shift", "return", "exit"}
-# Builtins whose NAME=VALUE words are assignments.
-SETTERS = {"declare", "local", "export", "readonly", "typeset"}
-# Of NO_EXEC, the ones that write no file either.
+# Of those, the ones that write no file either.
 NO_WRITE = {
     "grep", "egrep", "fgrep", "rg", "ag", "pgrep", "ps", "pidof", "cat", "tac", "head", "tail",
     "wc", "jq", "ls", "stat", "file", "du", "df", "echo", "printf",
@@ -552,7 +550,9 @@ def quiet_code(words, k):
     sets no option (json.load(open('a=b')))."""
     return (
         k > 1 and words[k - 1] == "-c" and re.fullmatch(r"python[0-9.]*", base(words[k - 2])) is not None
-        and not re.search(r"system|popen|spawn|exec|subprocess|pty|fork|eval|getattr|vars|globals|__dict__|ctypes|importlib|run|call", words[k], re.I)
+        and set(re.findall(r"\w+", " ".join(x[0] or x[1] for x in re.findall(r"\bfrom\s+([\w.]+)\s+import|\bimport\s+([\w., ]+)", words[k]))))
+        <= {"json", "re", "sys", "math", "csv", "collections", "datetime", "itertools", "statistics", "textwrap", "pathlib", "string", "as"}
+        and not re.search(r"__|\\\n|modules|system|popen|spawn|exec|subprocess|pty|fork|eval|getattr|vars|globals|__dict__|ctypes|importlib|run|call", words[k], re.I)
     )
 
 
@@ -580,7 +580,7 @@ def on_path(name, path):
 def is_data(text, home):
     """Whether TEXT, a word read as a command only in case something runs it, is data: a
     path that is there, spaces and all, or a format of fields ({{.ID}} {{.Size}})."""
-    if re.fullmatch(r"\{\{[\w. ]+\}\}([\w .:|,\\-]|\{\{[\w. ]+\}\})*", text):
+    if re.fullmatch(r"\{\{[\w. ]+\}\}([\w .:,\\-]|\|?\{\{[\w. ]+\}\})*", text):
         return True
     p = re.sub(r"^(~|\$HOME|\$\{HOME\})(?=/)", lambda m: home, text)
     return " " in p and p.startswith("/") and "\n" not in p and len(p) < 4096 and os.path.exists(p)
@@ -591,7 +591,7 @@ def is_prose(text, ctx, bases):
     of it, were it typed to a shell, starts with a word that could be a program."""
     lx = Lexer(text)
     segs = lx.run()
-    return lx.ok and all(re.fullmatch(r"[A-Za-z][A-Za-z',.:-]*", s.words[0]) and not names_a_program(s.words, 0, ctx, bases) for s in segs if s.words)
+    return lx.ok and not any(s.redirs for s in segs) and all(re.fullmatch(r"[A-Za-z][A-Za-z',.:-]*", s.words[0]) and not names_a_program(s.words, 0, ctx, bases) for s in segs if s.words)
 
 
 def names_a_program(words, pi, ctx, bases):
@@ -614,14 +614,14 @@ def ssh_remote(words, pi, ctx):
     """Whether the ssh at PI of WORDS only runs its command on another machine: one of
     REMOTE_HOSTS, and no option, before the host or after it, that may run or write
     something here (ProxyCommand, LocalCommand, -E LOG, -F FILE)."""
-    if ctx.renames or re.search(r"\bssh\s*\(\s*\)|\bfunction\s+ssh\b", ctx.text):
+    if words[effective_index(words, pi)] not in ("ssh", "/usr/bin/ssh") or ctx.renames or re.search(r"\bssh\s*\(\s*\)|\bfunction\s+ssh\b", ctx.text):
         return False  # (a function or an alias of that name)
     i = effective_index(words, pi) + 1
     while i < len(words) and words[i].startswith("-"):
         w = words[i]
         if re.fullmatch(r"-[46AaCGgKkMNnqsTtVvXxYy]+", w):
             i += 1
-        elif re.fullmatch(r"-[bcDIiJLlmpRW].*", w):
+        elif re.fullmatch(r"-[bcDiJLlmpRW].*", w):
             i += 1 if len(w) > 2 else 2
         elif w.startswith("-o") and re.match(r"(batchmode|connecttimeout|connectionattempts|stricthostkeychecking|serveralive\w+|loglevel|requesttty|controlmaster|controlpersist)\s*[= ]", w[2:] or "".join(words[i + 1 : i + 2]), re.I):
             i += 1 if len(w) > 2 else 2
@@ -917,7 +917,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         return
     if depth == 0:
         ctx.renames = bool(re.search(r"\bPATH\+?=|\balias\b|\bhash\s+-\w*p|\benable\b|\bBASH_ENV\b", cmd))
-        ctx.posix = bool(re.search(r"(^|[\s;&|({'\"`/])(da|a)?sh(\s|$)", cmd))
+        ctx.posix = bool(re.search(r"(^|[\s;&|({'\"`/])(da|a)?sh\b", cmd))
         ctx.sources = bool(re.search(r"(^|[\s;&|({'\"`])(source|\.)\s|\bBASH_ENV\b|--(rcfile|init-file)\b", cmd))
     lx = Lexer(cmd, arith=not ctx.posix)
     segs = shellpath.keep(lx.run())  # the walk reads what the dropped commands carried
@@ -1053,7 +1053,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         posix, ctx.posix = ctx.posix, True  # (git, a pager and an editor's variable run sh)
         away = pi < len(words) and base(words[ei]) == "ssh" and ssh_remote(words, pi, ctx)
         for k, w in enumerate(words):
-            if (ASSIGN.match(w) and (k < pi or not free or base(words[pi]) in SETTERS)) or (not free and "=" in w and not quiet_code(words, k) and not (away and k > pi)):
+            # (fleet guard misfire ID "D=..; git -C $D": a report's text, whatever it starts with)
+            if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet")) or (not free and "=" in w and not quiet_code(words, k) and not (away and k > pi)):
                 val = w.split("=", 1)[1]
                 val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
                 if val.strip() and not is_data(val, ctx.home):
@@ -1101,7 +1102,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 for text in texts:
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     ctx.posix = posix or ((real_text or not free) and ep not in ("bash", "zsh", "eval"))  # (watch, at and tmux run sh)
-                    prose, ctx.prose = ctx.prose, not real_text and pi < len(words) and base(words[ei]) == "tmux" and is_prose(text, ctx, here)
+                    prose, ctx.prose = ctx.prose, not real_text and pi < len(words) and base(words[ei]) == "tmux" and {tmux_resolve(w) for w in words[ei + 1 :]} - {None} == {"send-keys"} and is_prose(text, ctx, here)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
                     ctx.prose = prose
                     ctx.at = here
@@ -1564,9 +1565,11 @@ def spawn_args(text):
             if c == "\\":
                 j += 1
             elif quote:
-                quote = "" if c == quote else quote
-            elif c in "\"'":
-                quote = c
+                if text.startswith(quote, j):
+                    j, quote = j + len(quote) - 1, ""
+            elif c in "\"'`":
+                quote = c * 3 if c != "`" and text.startswith(c * 3, j) else c
+                j += len(quote) - 1
             else:
                 depth += {"(": 1, ")": -1}.get(c, 0)
             if depth == 0:
@@ -3877,10 +3880,10 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     if protected_path(q, ctx):
                         return deny_protected(ctx, q)
     if p in ("curl", "wget", "rsync"):
-        dirs = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("--output-dir", "--directory-prefix", "--backup-dir", "--partial-dir") or (words[i] == "-P" and p == "wget")]
-        dirs += [x.split("=", 1)[1] for x in rest if x.startswith(("--output-dir=", "--directory-prefix="))]
+        folder = ("backup-dir", "partial-dir", "temp-dir") if p == "rsync" else ("output-dir", "directory-prefix")
+        dirs = [words[i + 1] for i in range(pi + 1, nw - 1) if long_prefix(words[i], folder) or words[i] == {"wget": "-P", "rsync": "-T"}.get(p)]
+        dirs += [x.split("=", 1)[1] for x in rest if "=" in x and long_prefix(x, folder)]
         dirs += [x[2:] for x in rest if x.startswith("-P") and len(x) > 2 and p == "wget"]
-        dirs += [x.split("=", 1)[1] for x in rest if x.startswith(("--backup-dir=", "--partial-dir="))]
         for d in dirs:
             for c in candidates(d, ctx, bases, env):
                 if holds_protected(c, ctx):
@@ -3895,7 +3898,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         dest = {i + 1 for i in range(pi + 1, nw - 1) if words[i] in ("-t", "--target-directory")}
         dest |= {i for i in range(pi + 1, nw) if words[i].startswith("--target-directory=")}
         dest = dest or set(ops[-1:])
-        dest |= {i for i in range(pi + 1, nw) if re.match(r"--(log-file|write-batch|only-write-batch)=", words[i]) or words[i - 1] in ("--log-file", "--write-batch", "--only-write-batch")}
+        logs = ("log-file", "write-batch", "only-write-batch")
+        dest |= {i for i in range(pi + 1, nw) if ("=" in words[i] and long_prefix(words[i], logs)) or ("=" not in words[i - 1] and long_prefix(words[i - 1], logs))}
         own = {i: x for i, x in own.items() if i in dest}
     if p == "tar" and not implied_tar(rest):
         # Creating or listing, tar writes only its archive: the word after the
@@ -4116,7 +4120,7 @@ ADDRESSED = [
         r"\b(should|shall)\s+(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)\b",
         r"\b(do|would)\s+you\s+(want|like|prefer)\b",
         r"\bwant\s+(me|us|the fleet)\s+to\b",
-        r"\b(your call(?!\s+(follow-?ups?|with|at)\b)|up to you|your choice|let me know)\b",
+        r"\b(your call(?!\s+(?:follow-?ups?\b|with\s+(?-i:[A-Z])|at\s+\d))|up to you|your choice|let me know)\b",
         r"\b(decide|choose|pick)\s+(whether|between|which|one)\b",
         r"\b(can|could|may|mind if)\s+(i|we|the fleet)\b",
         r"\b(needs?|awaiting|waiting (on|for)|with|pending)\s+(your|aj'?s)\s+(ok|okay|approval|go-?ahead|sign-?off|call|decision|say-?so|nod)\b",
@@ -5095,8 +5099,8 @@ def names_all_tests(path):
     parts = [x for x in path.split("/") if x not in ("", ".")]
     if parts and re.fullmatch(r"(test_)?\*(_test)?\.py", parts[-1]):
         parts.pop()
-    if not parts or re.search(r"\.\w+$|::", parts[-1]):
-        return not parts
+    if not parts:
+        return True
     if parts[-1] == "unit" and len(parts) > 1:
         parts.pop()
         return parts[-1] in ("tests", "test")
@@ -5274,8 +5278,9 @@ def suite_in(text, folder, ctx, env, depth):
     """Whether the shell TEXT, run in FOLDER, runs a whole suite outside the pool."""
     if depth > 4 or not re.search(r"pytest|py\.test|cargo|playwright|make", text):
         return False
-    ctx.spend(20 + len(text) // 8)
-    for s in Lexer(text).run():
+    segs = Lexer(text).run()
+    ctx.spend(20 + len(text) // 8 + 4 * len(segs))
+    for s in segs:
         pi = program_index(s.words)
         if pi < len(s.words) and not takes_slot(s.words, pi) and whole_suite(s.words, pi, folder, ctx, env, depth):
             return True
