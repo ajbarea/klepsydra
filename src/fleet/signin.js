@@ -104,6 +104,7 @@ export const loginsDue = (list, nowMs) =>
       key: `login:${row.key}`,
       account: a.id,
       name: a.name,
+      mark: a.mark,
       detail: row.state === "expired" ? "Its login expired, so its sessions cannot go on." : `Its login ends ${inDays(row.ends, nowMs)}, on ${dayOf(row.ends)}.`,
     }));
 

@@ -281,6 +281,8 @@ def needs_you_and_search(wall):
     page.wait_for_selector(".ny-login")
     titles = page.locator(".ny-login .ny-title").all_inner_texts()
     wall.check(sorted(titles) == ["Claude · Personal", "Claude · Team"], "the expired login and the one about to end need you; one not checked or signed out does not", titles)
+    marks = page.evaluate("[...document.querySelectorAll('.ny-login .ny-lead .mark > *')].map((m) => m.getBoundingClientRect().width > 8)")
+    wall.check(marks == [True, True], "each wears its account's mark", marks)
     shot(page, "needs-you")
     tell(page, book())
     page.wait_for_selector(".ny-login", state="detached")

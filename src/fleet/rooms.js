@@ -8,6 +8,7 @@ import { dueLabel, dueNow, isTodaySection, needsModel } from "./needs.js";
 import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren } from "./dom.js";
 import { startedNeeding } from "./model.js";
 import { createSidePanel } from "./sidepanel.js";
+import { mark } from "./chipview.js";
 
 export const LAYOUTS = ["B", "D", "E"];
 export const DEFAULT_LAYOUT = "B";
@@ -456,7 +457,9 @@ export function createRooms({
     main.append(el(doc, "h3", "ny-title", l.name), el(doc, "p", "ny-detail", l.detail));
     const acts = el(doc, "div", "ny-acts");
     acts.append(button(doc, "ny-account", "Sign in again", `Sign in again: ${l.name}, in Settings`));
-    row.append(el(doc, "div", "ny-lead"), main, acts);
+    const lead = el(doc, "div", "ny-lead");
+    lead.append(mark(l));
+    row.append(lead, main, acts);
     row.setAttribute("aria-label", `${l.name}. ${l.detail}`);
   }
 
