@@ -147,13 +147,13 @@ signin_remember() { # DIR
 # Run claude on config folder DIR with none of this shell's own Claude or
 # Anthropic variables: a token there would answer for the folder's login.
 signin_claude() { # DIR ARGS...
-  local dir=${1%/} v
+  local dir=${1%/} v run=$CLAUDE # a caller's own CLAUDE goes with the rest
   shift
   (
     for v in $(compgen -e); do [[ $v == CLAUDE* || $v == ANTHROPIC* ]] && unset "$v"; done
     # shellcheck disable=SC2030 # for this one command only
     [[ $dir == "${DEFAULT_CONFIG%/}" ]] || export CLAUDE_CONFIG_DIR=$dir
-    cd -- "$HOME" && exec timeout -k 2 "$SIGNIN_ASK" "$CLAUDE" "$@" </dev/null 2>/dev/null
+    cd -- "$HOME" && exec timeout -k 2 "$SIGNIN_ASK" "$run" "$@" </dev/null 2>/dev/null
   )
 }
 
@@ -447,7 +447,10 @@ signin_run() {
   until=$((SECONDS + SIGNIN_FOR))
   while [[ -z $word ]]; do
     if IFS= read -r -t 0.5 -u "$out" line; then signin_say "$buf$line"; buf=""
-    elif [[ -n $line ]]; then buf+=$line; signin_say "$buf"; fi # a prompt ends in no newline
+    elif [[ -n $line ]]; then # a prompt ends in no newline, and a spinner never does
+      buf+=$line; (( ${#buf} <= 4096 )) || buf=${buf: -4096}
+      signin_say "$buf"
+    fi
     if [[ -e $SIGNIN_WORK/cancel ]]; then word=cancelled
     elif ! kill -0 "$TOOL_PID" 2>/dev/null; then
       wait "$TOOL_PID"; rc=$?

@@ -168,6 +168,7 @@ done
 status .claude "$(claude_in null)"; touch "$T/status.slow"
 check "claude: no answer in time could not be checked, and holds up nothing" "$(rows | jq -c '[.rows[].state]')" '["unknown","unknown","in","in","in"]'
 rm -f "$T/status.slow"
+check "claude: a variable of the caller's named CLAUDE changes nothing" "$(CLAUDE=yes state "$home_key")" in
 check "claude: not installed" "$(KLEPSYDRA_CLAUDE=no-claude state "$home_key")" missing
 mark="$HOME/.local/state/fleet-orchestrator/login-expired/$(printf '%s' "$HOME/.claude" | sed 's/%/%25/g; s#/#%2F#g')"
 mkdir -p "${mark%/*}"; find "$HOME/.claude/.credentials.json" -printf '%T@\n' >"$mark"
@@ -342,6 +343,14 @@ printf 'printf "To authenticate, visit https://github.com/login/device and enter
 : >"$T/calls"
 check "copilot: a prompt with no line end is read too" "$(sign_quick copilot)" $'url\thttps://github.com/login/device\ncode\tWXYZ-7890\ndone\tin'
 check "copilot: asked for a code to type, never a page of its own" "$(grep '^copilot login' "$T/calls")" "copilot login --device-code"
+# A spinner: 6000 turns in one line that never ends, then the code.
+cat >"$T/login" <<'EOF'
+for _ in {1..6000}; do printf '\e[2K\r/'; done
+for _ in {1..4}; do sleep 0.6; printf '\e[2K\r-'; done
+printf ' Enter code WXYZ-7890 '; sleep 1
+EOF
+took=$( { TIMEFORMAT=%U; time L signin copilot < <(exec sleep 20) >"$T/spun" 2>/dev/null; } 2>&1)
+check "copilot: a line that never ends is read to its end, and little of it is kept" "$(grep code "$T/spun") $(awk -v t="$took" 'BEGIN { print (t < 1.5) ? "quick" : t }')" $'code\tWXYZ-7890 quick'
 echo 'echo "code WXYZ-7890"' >"$T/login"
 check "a code from a tool that has none is not passed on" "$(sign_quick agy)" $'done\tin'
 # shellcheck disable=SC2016
@@ -368,7 +377,9 @@ folder "$HOME/.claude" "$A"; rm -f "$HOME/.claude-team/.claude.json"
 check "cancelled after another folder's account came" "$(lands "$A" "$team_key")" "ended: done:twin "
 rm -f "$HOME/.claude-team/.claude.json" "$HOME/.local/state/klepsydra/accounts/$team_key"
 check "cancelled after the folder's first account came" "$(lands "$C" "$team_key")" "ended: done:in "
-folder "$HOME/.claude-team" "$B"
+rm -f "$HOME/.claude-team/.claude.json"; status .claude-team '{"loggedIn":false,"authMethod":"none"}'
+check "cancelled after an account came with no login is a cancel" "$(lands "$C" "$team_key")" "ended: done:cancelled "
+status .claude-team "$(claude_in null)"; folder "$HOME/.claude-team" "$B"
 check "cancelled with the same account there is a cancel" "$(lands "$B" "$team_key")" "done:cancelled "
 folder "$HOME/.claude-team" "$B"; cp "$T/login.wait" "$T/login"
 alive() { local p n=0; while read -r p; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done <"$T/pid"; echo "$n"; }

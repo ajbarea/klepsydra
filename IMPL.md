@@ -48,7 +48,10 @@
 - Review r8 (fresh Opus, on 95eeda3d): 0 Blocking, 1 Should-fix, 1 nit, fixed: a second try that brought the wrong account again read
   "Signed in"; now `Book::compare` holds each row against its first account until that is back or the new one is kept, whatever the script's
   word. Three guards of r7 got a test.
-**Next**: r9 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r9 (fresh Opus, on 3ac5603c): 0 Blocking, 1 Should-fix, 4 nits, all fixed: "signed in twice" also outlives a try that came to nothing
+  (`Book::twins`), and moving on from it is no other account; a line that never ends keeps 4 KB; a caller's `CLAUDE` changes nothing.
+- To see in the live check: with the network off, Copilot must read "Could not check", never "Not signed in" (its own answer offline is unknown).
+**Next**: r10 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not
