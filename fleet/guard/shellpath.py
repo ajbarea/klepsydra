@@ -232,7 +232,10 @@ class Lexer:
                 endword()
                 i += 1
             elif c == "\n":
-                endseg("\n")
+                endword()
+                x = st["seg"]
+                if x.sep not in ("||", "&&", "|", "|&") or x.words or x.redirs or x.dups or x.bodies or st["redir"]:
+                    endseg("\n")  # (after an operator with nothing behind it the line goes on)
                 i = self.heredocs(i + 1, pending)
                 pending = []
             elif c == "#" and not st["has"]:
@@ -348,6 +351,8 @@ class Lexer:
                 endseg(")")
                 st["seg"].after_group = True
                 i = j + 2
+            elif c == "(" and cases[-1:] == ["pattern"] and not st["has"] and not re.match(r"\(\s*esac\b", s[i:]):
+                i += 1  # the ( a case pattern may start with: no group
             elif c == "(":
                 st["depth"] += 1
                 st["groups"].append(next(_IDS))
@@ -706,6 +711,14 @@ def program_index(words):
     return len(words) if head is not None else i
 
 
+def read_names(words, pi):
+    """The variables read, mapfile, readarray, getopts or printf -v at PI of WORDS fills."""
+    p = base(words[pi]) if pi < len(words) else ""
+    if p == "printf":
+        return [m[1] for m in [re.fullmatch(r"-v(\w+)", words[pi + 1])] if m] or words[pi + 2 : pi + 3] * (words[pi + 1] == "-v") if len(words) > pi + 1 else []
+    return [w for w in words[pi + 1 :] if re.fullmatch(r"[A-Za-z_]\w*", w)] if p in ("read", "mapfile", "readarray", "getopts") else []
+
+
 def loop_vars(words):
     """[(each loop variable WORDS's segment sets, its word list or None when
     it has no in)]: for NAME do and select NAME { before its commands, and a
@@ -1023,6 +1036,10 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                     res.maybe.setdefault(name, []).append(sc.env[name])
                 sc.env.pop(name, None)
                 sc.unsure.add(name)
+        for name in read_names(w, pi):  # (read X, printf -v X: a value the walk does not know)
+            if name in sc.env:
+                res.maybe.setdefault(name, []).append(sc.env.pop(name))
+            sc.unsure.add(name)
         res.env_at[id(s)] = dict(sc.env)
         if pi >= len(w):
             continue
