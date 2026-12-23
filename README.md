@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/wall-comfortable.png" alt="The fleet wall at 1920 px: eight session cards in two rows, each with a portrait, status and Open terminal, and most with a repo and branch and the last prompt and reply; the first waits for approval, the second shows an API error" width="900">
+  <img src="assets/wall-comfortable.png" alt="The fleet wall at 1920 px: eight session cards in two rows, each with a portrait, status and Open terminal, and most with a repo and branch and the last reply; the first waits for an answer, the second for approval, the fourth shows an API error" width="900">
 </p>
 
 <h1 align="center">klepsydra</h1>
@@ -68,7 +68,7 @@ The app data dir is `%LOCALAPPDATA%\dev.ajsoftworks.klepsydra` on Windows and
 Each session holds whatever *its own* last API response said, and Claude Code
 re-runs the status line with that same response on `refreshInterval`, at a
 window's reset time and on mode changes. So the hook publishes a session's
-reading only for a new response (the session's API time grew, or its windows
+reading only for a new response (the session's API time or its windows
 changed), each session to its own file, stamped `observed_at`. The overlay
 reconciles them per account and window:
 
@@ -122,8 +122,9 @@ the windows that must all have room for one lane go together, such as a Claude
 account's session and week, Antigravity's Gemini session and week, or one pool
 like Claude & GPT. A spent window closes only its own lane, so with Antigravity's
 week at 100% the chip still shows Claude & GPT, and the Gemini session hides until
-the week resets. A Claude account named for an organisation wears a monogram
-of it ("RIT"); a personal one wears the Claude mark. Hover a chip for every
+the week resets. While one Claude account shows, one named for an organisation
+wears a monogram of it ("RIT") and a personal one the Claude mark; with two or
+more, each wears the Claude mark and its name. Hover a chip for every
 window with its reset time and the reading's age; a window kept from an older
 reading names its own age there, and its pip greys once that age passes 3 hours.
 On the phone page, the same rule hides those rings (a session under a spent week).
@@ -139,14 +140,13 @@ claude                                         # the other
 ```
 
 Each account publishes to its own file, so terminals on different logins never
-overwrite each other, and the overlay draws a labelled row for each:
+overwrite each other, and the overlay shows each account on its own chip:
 
 <p align="center">
   <img src="assets/two-accounts.png" alt="Three rows: Personal session 57% used, Personal week 27% used and Team session 12% used, each with its reset time" width="428">
 </p>
 
-With one account the rows drop the prefix and read "Current session" and "This
-week". A separate config dir is a separate *everything* though: settings,
+A separate config dir is a separate *everything* though: settings,
 plugins, skills and session history. `fleet accounts sync` makes the second
 folder behave like `~/.claude` and never touches either login; the installed
 fleet (`make install-fleet`) re-runs it whenever `~/.claude`'s settings or
@@ -202,9 +202,10 @@ is the tested version.
 make install-hooks   # from the main checkout
 ```
 
-It copies 13 files into `~/.claude`: the status line, the fleet, engine,
-wrap-up, pane-died and browser hooks, the launcher and its tmux settings, the
-agy settings and rules, the wrap-up skill and the cast (as
+It copies 16 files into `~/.claude`: the status line, the fleet, engine,
+wrap-up, pane-died, browser, orchestrator, PR gate and Copilot error hooks, the
+launcher and its tmux settings, the agy settings (two files) and rules, the
+wrap-up skill and the cast (as
 `klepsydra-cast.json`), and archives a copy it replaces. When `~/.gemini`
 exists, it also merges `klepsydra-agy.json` into `~/.gemini/config/hooks.json`,
 so agy sessions reach the wall. `make install-fleet` (see [Fleet engine](#fleet-engine)) does
@@ -364,7 +365,7 @@ the XDG data dir; under WSL, the Windows side, since the overlay there is a
 Windows app.
 
 Set `KLEPSYDRA_DIR` if your Windows user differs from your WSL user. It
-configures the status line, the fleet hook and the wrap-up hook, and the scripts
+configures the status line and the fleet, wrap-up and browser hooks, and the scripts
 in `fleet/` need it whenever your Windows user is not `ajbar`. These want a WSL
 path (`/mnt/c/...`); the overlay
 reads the same setting as a Windows path (`C:\...`), so exporting one value
@@ -467,8 +468,8 @@ interrupted.
 ## Using it
 
 Grab the dotted handle on the left edge to drag the gauge anywhere; it
-remembers where you put it. Everything except that handle and the fleet
-strip is click-through, so the gauge never intercepts a click meant for the
+remembers where you put it. Everything except that handle, the account chips
+and the portraits is click-through, so the gauge never intercepts a click meant for the
 window underneath.
 
 Scroll on the handle to resize the whole gauge, text and bars together, from
@@ -535,7 +536,7 @@ itself alone; the tray's puts keryx back to **Orchestrator only**.
 </p>
 
 Press `/` to search by name, description, choice or an everyday word (`audio` finds
-**Voices**, `startup` finds **Start at login**), the best match first; Escape clears the search, then
+**Voices**, `startup` finds **Start with Windows**, on Linux **Start at login**), the best match first; Escape clears the search, then
 returns to the wall where you left it. The page is not on the phone wall, which
 only reads.
 
@@ -680,7 +681,8 @@ are idle or ended (an error count only when one exists), then **CI** and
 **+ New session** with its ▾ menu of the other engines and the gear that opens
 [Settings](#settings) sit on the right. Each card shows:
 
-- the session's face in a ring showing its background crew: one solid arc per
+- the session's face in a ring showing its background crew (a Comfortable card
+  with a figure shows the same arcs in a row at its foot): one solid arc per
   piece of work, agents first, clockwise from 12 o'clock, in the character's
   colour (gold for a medallion). A subagent's arc is thick and a background
   shell's or other task's thin, so the kind rests on width, not colour. Arcs
@@ -821,7 +823,7 @@ session is still running 10 seconds after `/exit` was sent.
   <img src="assets/wrap-up.png" alt="The wall during a wrap-up: the bar says 1 of 8 ready, and each card has a line for where its session stands, such as Wrapping up, Ready, Answer it first or Ask by hand" width="900">
 </p>
 
-**Wrap up…**, beside Queue, asks the live sessions to checkpoint, record
+**Wrap up…**, beside Ledger, asks the live sessions to checkpoint, record
 what still runs, commit their handoff and report whether stopping is safe. A dialog lists who
 is asked and how, with Cancel focused, and only those sessions are asked.
 Idle sessions in klepsydra's tmux, including one idle with background work
@@ -1159,7 +1161,8 @@ rests.
 
 Each theme has its own colour per voice; Kourai keeps kourai's canon. The
 Professions and DiceBear colours are 15 OKLCH hues 24 degrees apart over
-three lightness steps (0.66, 0.78, 0.90), so neighbours differ in lightness
+three lightness steps (0.66, 0.78, 0.90), plus one for the orchestrator's second
+face, so neighbours differ in lightness
 as well as hue, which a colour-blind eye still sees. Tests hold each colour
 to 3:1 or more on the card, the plinth and the button at rest and on hover
 (WCAG 2.2, 1.4.11), each name, task and epithet on the band to 4.5:1 under
@@ -1208,8 +1211,8 @@ session with a fresh heartbeat survives, whatever its file says. A
 beat file with no session file, and leftover temp files, go when their own
 modification time is more than a day old.
 
-The overlay starts no process and asks WSL for nothing: it watches the folder
-and re-reads it every 5 seconds. A file it cannot read is skipped and logged
+To read the sessions the overlay starts no process and asks WSL for nothing: it
+watches the folder and re-reads it every 5 seconds. A file it cannot read is skipped and logged
 once to the [log](#logs), and the rest of the fleet still shows.
 
 ### Ping
@@ -1284,8 +1287,8 @@ stays dark when the phone is in light mode.
 </p>
 
 The server answers only GET and HEAD, serves only the wall's own files, its
-snapshot at `/fleet.json`, the stream at `/events` and the reply clips of the
-cards it shows. It sends each session without its tmux pane, process or full
+snapshot at `/fleet.json`, the stream at `/events`, the day at `/day.json`,
+What's new at `/whatsnew.json` and the reply clips of the cards it shows. It sends each session without its tmux pane, process or full
 folder path, and each usage reading with only its label, times and session,
 week and spend windows, its account as `a1`, `a2`. Card previews (prompts
 and replies), the spoken replies, errors and the cost estimate are visible to any tailnet device your Tailscale ACLs
@@ -1498,8 +1501,8 @@ sessions and points to the app for the to-do file.
 
 | Layout | Needs you | Agents |
 |---|---|---|
-| **Two rooms** (default) | a full-page list, every row with its detail and links | lanes Blocked, Working, Finished, Idle |
-| **Inbox and Floor** | one line a row; the focused row opens to its detail | lanes Working, Needs you, Finished, Idle; a blocked card links to its row |
+| **Two rooms** (default) | a full-page list, every row with its detail and links | lanes Blocked, Errors, Working, Finished, Idle |
+| **Inbox and Floor** | one line a row; the focused row opens to its detail | lanes Working, Needs you, Errors, Finished, Idle; a blocked card links to its row |
 | **Amber Door** | a docked right-edge panel (`sidepanel.js`), resizable from its inner edge, that pushes the wall on wide screens and overlays on narrow ones; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
 
 When a session blocks or finishes while you are in Needs you, a toast names
@@ -1636,8 +1639,8 @@ by the zoom set from the handle. `--ramp-mode` picks between `blend` (continuous
 interpolation) and `bands` (flat colours that switch at thresholds). Edit,
 rebuild, done.
 
-The fleet strip's sizes and the compact layout's ring sit in the same block,
-followed by the few tokens the compact layout changes. The strip's badge colours are in
+The fleet strip's sizes and those of a chip's mark and pips sit in the same
+block; the few tokens the compact layout changes are further down. The strip's badge colours are in
 `src/fleet/badge.css`, where a test holds each to 3:1 contrast, and the card
 wall's tokens open `src/fleet/wall.css` (surfaces and text in near-neutral warm
 gray, with gold and bronze kept for accents and status), with a copy of the
@@ -1684,7 +1687,8 @@ It writes `ci.json` to the app data folder. The wall and the phone show it as
 a **CI** button in the bar: hidden while every repo is green, `CI ok` with
 Dependabot runs kept for the morning, red with a count when a run is red, and
 `CI ?` after 15 minutes without a report. The button lists each red run with its
-failing step, triaged cause and GitHub link. The
+failing step, triaged cause and GitHub address (a link on the phone, a tooltip on
+the desktop). The
 app reads the file capped, cuts a longer text at its last word before 300 characters
 (ending it in "…") and keeps a link
 only when it is a GitHub Actions run, so a local path never reaches the phone.
@@ -1720,7 +1724,7 @@ by its file name alone:
 the file is renamed `klepsydra_<UTC time>.log` and a new one starts; the four
 newest renamed files are kept, so the logs stay under 5 MiB. While another
 program holds `klepsydra.log` open without delete sharing, that rename fails:
-tauri-plugin-log 2.10.1 then holds new lines in memory, tries the rename again
+tauri-plugin-log 2.10.2 then holds new lines in memory, tries the rename again
 with each line, and writes them all once it succeeds. A page failure that
 repeats on every poll or snapshot is logged the first time, then at the 10th,
 100th and 1000th. A run from a terminal also prints the same events as plain
@@ -1762,23 +1766,25 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet headless NAME BRIEF` | Runs a job as `claude -p` on the API credit, capped. See [docs/headless.md](docs/headless.md). |
 | `fleet voices [MODE]` | Sets keryx to Settings' Voices mode now. |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
-| `fleet install` / `fleet cutover` | Install the scripts and units; move the ten units (eleven with `wsl-mem-watch.service` when installed) onto the installed files. |
+| `fleet install` / `fleet cutover` | Install the scripts and units; move the eleven units (twelve with `wsl-mem-watch.service` when installed) onto the installed files. |
 
 `fleet/launch.sh NAME BRIEF` starts an agent in a memory-capped scope, and
 `fleet/resume-at-reset.sh` is the resume service: it resumes a limited pane at
 its reset, moves workers between accounts, and starts an idle registered pane
 fresh after 55 minutes. Each command's flags, the timers (`fleet-doctor`,
 `fleet-sync-briefing`, `fleet-tmux-watch`, `fleet-keepalive`, `fleet-memfrag-log`,
-`fleet-accounts-sync`) and the log files
-are in [docs/fleet.md](docs/fleet.md).
+`fleet-accounts-sync`, `fleet-schedule`) and the log files are in
+[docs/fleet.md](docs/fleet.md); it and `fleet --help` cover the commands this table
+leaves out.
 
 ## Tests
 
-Six `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-heavy-lock`,
-`test-slice`, `shellcheck`) start tmux servers or lint the whole tree, so each takes
-a slot of the fleet's heavy pool (`/tmp/fleet-heavy.lock` and its siblings) itself:
+Eight `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-cap`,
+`test-guard`, `test-heavy-lock`, `test-slice`, `shellcheck`) start tmux servers, run
+for long or lint the whole tree, so each takes a slot of the fleet's heavy pool (`/tmp/fleet-heavy.lock` and its siblings) itself:
 run them bare. Any other heavy command runs as `fleet heavy <command>`.
 `make test-headless` and `make test-accounts` start no tmux server and take no lock.
+[ci-gate.toml](ci-gate.toml) names every step CI runs. To run by hand:
 
 ```bash
 bash statusline/test_statusline.sh       # usage hook and heartbeat, against recorded payloads
@@ -1789,6 +1795,7 @@ make test-headless                       # fleet headless: budget, login, record
 make test-accounts                       # fleet accounts: every allowance, against stub gh, ant and curl and saved responses
 make test-fleet                          # fleet engine: limits, resets, typed lines, launch delivery, doctor, against fake panes
 make test-cap                            # the worker cap: every start path held to N per account, against fake panes
+make test-guard                          # the fleet guard: its case table, differential tests and mutants
 make test-heavy-lock                     # a stopped suite keeps no lock; heavy.sh waits, refuses and limits
 make test-slice                          # memory slices: sizes, OOM ranks, and a live OOM in a capped slice (skips with no user manager)
 make shellcheck                          # CI's shell lint, with -x
@@ -1831,7 +1838,8 @@ A release ships only when all three hold:
       markers, into `~/.claude/settings.json`. It registers the fleet hooks
       with `async: true` and sets `statusLine.refreshInterval` to 30.
    3. With the new build running, open eight Claude Code sessions in Windows
-      Terminal tabs and bring each to one state:
+      Terminal tabs, a few at a time (eleven opened at once cut every session off
+      from Anthropic's API), and bring each to one state:
       - **not started:** start `claude` and type nothing.
       - **working:** ask for something long, such as running `sleep 300` in
         Bash.
@@ -1892,4 +1900,4 @@ A release ships only when all three hold:
    minutes and at 8 hours. It refuses to run with more than one klepsydra.exe,
    and the check fails if klepsydra restarted between the readings. The release
    is blocked if the second reading is more than 10% above the first. Record
-   both readings in the release's ROADMAP entry.
+   both readings in the release's pull request.
