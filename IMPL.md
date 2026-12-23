@@ -16,6 +16,7 @@
   half the time, so the 10 s run now starts 2 s ahead; a missing shellcheck note. Left (nit): the billing stand-in must answer within 1 s (it takes 0.1 s).
 - Found by the check itself (12-23, load 40): `fleet/test_forks_screen.sh` gave one parse 500 ms by the clock and the watch loop 6 s for two ticks. Now the
   parse counts processor time and the loop ends at its fifth sleep. Its process budget of 23 a tick has 4 to spare (19 counted here, on main too): not changed.
+- Review r3 (fresh Opus, on 31bc900b): clean. One nit, on main too: `fleet/test_keepalive.sh --mutate` stops on three stale mutant texts (for PR 2).
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
 - `hooks/klepsydra-signin.sh`, a script of its own that the launcher starts (it sources nothing, #517): `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,
