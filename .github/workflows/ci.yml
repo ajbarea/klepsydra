@@ -220,7 +220,9 @@ jobs:
           persist-credentials: false
       - name: Fleet engine tests
         run: |
-          command -v tmux >/dev/null && command -v setfacl >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux acl; }
+          if ! command -v tmux >/dev/null || ! command -v setfacl >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y tmux acl
+          fi
           make test-fleet FLEET_HEAVY_HELD=1
 
   # Which shards of fleet/test_fleet.sh and which parts of the fleet guard's suite a change
@@ -280,9 +282,11 @@ jobs:
             fi
           fi
           echo "shards to run: $run; whole suite too: $full; guard parts: $guard"
-          echo "guard=$guard" >>"$GITHUB_OUTPUT"
-          echo "run=$run" >>"$GITHUB_OUTPUT"
-          echo "full=$full" >>"$GITHUB_OUTPUT"
+          {
+            echo "guard=$guard"
+            echo "run=$run"
+            echo "full=$full"
+          } >>"$GITHUB_OUTPUT"
 
   # Every shard reports a status, run or not, so the gate never waits on a missing one.
   # The shard's name is AREA, never FLEET_SHARD, so a make inside a shard never reads it.
@@ -322,7 +326,9 @@ jobs:
         env:
           AREA: ${{ matrix.shard }}
         run: |
-          command -v tmux >/dev/null && command -v setfacl >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux acl; }
+          if ! command -v tmux >/dev/null || ! command -v setfacl >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y tmux acl
+          fi
           bash scripts/split-fleet-suite.sh
           bash "fleet/tests/shards/$AREA.sh"
 

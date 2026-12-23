@@ -10,7 +10,7 @@
 #   eng_can MODE     print|interactive: whether the engine has that lane
 #   eng_argv MODE MODEL KIND SETTINGS PROMPT   fill ENG_ARGV (the locked command)
 #   eng_settings KIND DIR OUT                  write the engine's locked settings
-#   eng_classify RC STDOUT STDERR   ok|limit|auth|empty|error for a finished print run
+#   eng_classify RC STDOUT STDERR   ok|denied|limit|auth|empty|error for a finished print run
 #   eng_state SCREEN [PROMPT]       busy|idle|limit|auth|trust|unknown for an interactive pane
 #   eng_answer SCREEN [PROMPT]      the reply under the echo of PROMPT (the last echo without one);
 #                                   no echo of PROMPT on screen gives nothing, never another turn's
