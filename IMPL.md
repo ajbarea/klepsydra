@@ -29,6 +29,10 @@
   The pass on that (7d59d719) found 4 Blocking: `IFS=,` on the line before a `read` was taken for that read's own (`READ_IFS` now wants one command, read before quotes go);
   a file list of unknown text counted as one file (`several`); `\\$$g` read as `$$` then `g` (a `$` of text beside a variable is not a known name); `((I$n=0))` (`BUILT_SUM`).
   `../web/'$id.tsx'`, `\\$postId/*.tsx` and a `grep IFS` beside sed pass.
+  The pass on that (7a2c1df6) found 1 Blocking: `BUILT_SUM` took seconds on a long JSON line, past the hook's 15 s. It caught only commands dressed up to pass the guard, which the docs
+  leave out of scope, so it is gone; `$((1))-i` at a word's head is refused under any IFS instead. A sum is split at its digits alone (`SUM_DASH`). The lexer notes an expansion behind a `$` of text (`Seg.late_words`), so
+  `"$W/src/\$id.tsx"` passes. `/$HOME/.gitconfig` is read as `~/.gitconfig` (`normpath`; main missed it).
+- **Replay** (7a2c1df6): no verdict changed on 24,941 calls. It showed a slow path main has too: #1023.
 - **Next**: a pass on those fixes, the checks tier, the week's replay, push, CI green, squash-merge; then fix/guard-1009 (r1: 4 Blocking, being fixed).
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
