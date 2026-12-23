@@ -21,6 +21,8 @@ deny line of JSON. Refuses, in every session:
              settle (choice_ask)
   poll       a loop that waits on a pull request by running `gh pr view` or
              `gh pr checks` again and again (check_pr_polls)
+  heavy      a whole test suite outside the heavy pool, or a timeout around
+             fleet heavy that the pool's log says is too short (check_heavy)
   malformed  a payload it cannot read
 
 It does not model bash: it splits the command at every place bash could start
@@ -353,6 +355,8 @@ class Ctx:
         self.env_names = set()  # every variable the command sets or unsets, nested shells too
         self.filled = {}  # NAME -> the words of the $(...) that filled it
         self.functions = set()  # functions the command defines
+        self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
+        self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.at = None  # the folders the part being checked stands in
         self.details = []  # per refusal: {"rule", "cwd", "path", "check", "ways"}
 
@@ -864,10 +868,13 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             # Code an interpreter runs, wherever the interpreter stands (behind
             # xargs, find -exec, watch, tmux new-window, any wrapper): the code check.
             langs = {base(x) for x in words if CODE.match(base(x))}
+            held = ctx.held
             if langs:
+                ctx.held = True  # (check_heavy reads what the shell runs, not an interpreter's strings)
                 for text in texts:
                     check_code(text, ctx, here, depth, env_s, langs)
                     ctx.at = here
+                ctx.held = held
             if not CODE.match(effective_program(words, pi)):
                 # Each word's value may itself be a command (bash -c 'cl'\''aude'),
                 # and so may a heredoc's body (bash <<EOF).
@@ -877,19 +884,25 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 ep, code, fed, found = run_code(s, pi)
                 whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")
                 texts += [w for w in dict.fromkeys([*code, *fed]) if w not in texts and re.search(r"[\s;&|()<>$`'\"\\*?[{]", w)]
+                ctx.held = held or (pi < len(words) and takes_slot(words, pi))
                 for text in texts:
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
                     ctx.at = here
+                ctx.held = held
         # Every position that names git or a program that writes is checked, as
         # check_claude scans every word: a wrapper the guard does not list
         # (xargs, flock, sudo) cannot hide the program it runs.
         check_protected(s, pi, ctx, names, here, env_s, real, shell.get(id(s), here))
         if real:  # a command that runs, not a word read as one to over-approximate
             check_stdin_shell(s, pi, ctx, segs, env_s)
+            if lx.ok:
+                check_heavy(s, pi, ctx, here, env_s)
     if depth == 0:
         ctx.at = None
         check_pr_polls(cmd, ctx)
+        if ctx.heavy:
+            deny_heavy(ctx)
 
 
 def find_exec_end(words, k):
@@ -4605,6 +4618,418 @@ def check_pr_polls(cmd, ctx):
     polled = next(((s.words, k) for s, k, fed in code.reads for x in code.around[id(s)] if x.polls(s, k, fed)), None)
     if polled:
         ctx.deny("poll", POLL, *pr_ways(*polled))
+
+
+# --- a whole test suite outside the heavy pool (#940), a timeout around the pool (#953) ---
+# Refused only where the guard is sure: a word it cannot read (a variable, a $(...))
+# may name one file, so the run passes.
+PYTEST_VALUED = {
+    "-k", "-m", "-n", "-o", "-c", "-p", "-W", "-r", "--maxfail", "--durations", "--durations-min", "--ignore", "--ignore-glob", "--deselect",
+    "--junitxml", "--junit-xml", "--junit-prefix", "--basetemp", "--rootdir", "--confcutdir", "--cov-config", "--tb", "--timeout", "--timeout-method",
+    "--dist", "--maxprocesses", "--numprocesses", "--log-level", "--log-cli-level", "--log-file", "--import-mode", "--color", "--capture",
+    "--show-capture", "--override-ini", "--config-file", "--verbosity", "--max-worker-restart", "--cache-clear-older", "--pythonwarnings",
+}  # fmt: skip
+PYTEST_FEW = {  # runs no test, or only the last failures
+    "--collect-only", "--co", "--version", "-V", "-h", "--help", "--markers", "--fixtures", "--fixtures-per-test", "--setup-plan", "--cache-show",
+    "--lf", "--last-failed", "--sw", "--stepwise", "--trace-config",
+}  # fmt: skip
+CARGO_VALUED = {
+    "-p", "--package", "-F", "--features", "--target", "--profile", "-j", "--jobs", "--manifest-path", "--target-dir", "--message-format", "--color",
+    "--exclude", "--config", "-Z", "-C", "--partition", "--retries", "--test-threads", "--skip", "--format", "--cargo-profile", "-P",
+}  # fmt: skip
+CARGO_FEW = ("--test", "--bin", "--example", "--bench", "-E", "--filter-expr", "--filterset", "--no-run", "--help", "-h", "--list", "--version", "-V")
+PLAYWRIGHT_VALUED = {
+    "-c", "--config", "-j", "--workers", "--project", "--reporter", "--retries", "--repeat-each", "--shard", "--timeout", "--global-timeout",
+    "--trace", "--output", "--max-failures", "--tsconfig", "-gv", "--grep-invert", "--name", "--update-snapshots",
+}  # fmt: skip
+PLAYWRIGHT_FEW = ("-g", "--grep", "--list", "--help", "-h", "--last-failed", "--only-changed", "--test-list")
+MAKE_VALUED = ("CfIoWEO", ("directory", "file", "makefile", "include-dir", "old-file", "assume-old", "what-if", "new-file", "assume-new", "eval"))
+MAKE_DRY = re.compile(r"-[A-Za-z]*[nqtvh][A-Za-z]*|--(dry-run|just-print|recon|question|touch|version|help)")
+PARALLEL_WORKERS = 3  # pytest -n of this or more is a heavy run whatever it names: each worker takes 200-300 MiB
+MAKEFILE_MAX = 1 << 18  # bytes; a larger Makefile is not read
+
+
+def operands_of(rest, valued):
+    """REST's words that are no option and no option's value."""
+    out, i = [], 0
+    while i < len(rest):
+        if rest[i] == "--":
+            return out + rest[i + 1 :]
+        if rest[i].startswith("-") and rest[i] != "-":
+            i += 2 if rest[i] in valued else 1
+        else:
+            out.append(rest[i])
+            i += 1
+    return out
+
+
+def option_values(rest, *names):
+    """The value of each of the options NAMES in REST: apart, after =, or attached to a short one."""
+    out = []
+    for i, w in enumerate(rest):
+        for n in names:
+            if w == n:
+                out.append(rest[i + 1] if i + 1 < len(rest) else "")
+            elif w.startswith(n + "=") or (len(n) == 2 and w.startswith(n)):
+                out.append(w[len(n) :].removeprefix("="))
+    return out
+
+
+def names_all_tests(path):
+    """Whether PATH, given to pytest, is a repo's whole test folder: tests, ., web/tests/,
+    tests/test_*.py; not a file, a test or a folder inside one."""
+    parts = [x for x in path.split("/") if x not in ("", ".")]
+    if parts and re.fullmatch(r"(test_)?\*(_test)?\.py", parts[-1]):
+        parts.pop()
+    if not parts or re.search(r"\.py$|::", parts[-1]):
+        return not parts
+    return parts[-1] in ("tests", "test", "..") or len(parts) == 1
+
+
+def whole_pytest(rest):
+    for v in option_values(rest, "-n", "--numprocesses"):
+        if v in ("auto", "logical") or (v.isdigit() and int(v) >= PARALLEL_WORKERS):
+            return not PYTEST_FEW.intersection(rest)
+    if any("$" in w or w.startswith("@") for w in rest) or PYTEST_FEW.intersection(rest) or option_values(rest, "-k"):
+        return False
+    if any(not re.match(r"\s*\(?\s*not\b", m) for m in option_values(rest, "-m")):
+        return False  # (-m browser picks some; -m "not slow" leaves out a few)
+    ops = operands_of(rest, PYTEST_VALUED)
+    return not ops or any(names_all_tests(x) for x in ops)
+
+
+def whole_cargo(rest):
+    rest = rest[1:] if rest[:1] and rest[0].startswith("+") else rest
+    ops = operands_of([w for w in rest if w != "--"], CARGO_VALUED)
+    sub = 2 if ops[:2] in (["nextest", "run"], ["nextest", "r"]) else 1 if ops[:1] in (["test"], ["t"]) else 0
+    return bool(sub) and len(ops) == sub and not has_flag([w for w in rest if w != "--"], CARGO_FEW) and not any("$" in w for w in rest)
+
+
+def whole_playwright(rest):
+    ops = operands_of(rest, PLAYWRIGHT_VALUED)
+    return ops == ["test"] and not has_flag(rest, PLAYWRIGHT_FEW) and not any("$" in w for w in rest)
+
+
+class Makefile:
+    """A Makefile's variables and rules, as far as finding a target's commands needs."""
+
+    def __init__(self, text, given):
+        self.vars, self.rules, self.first, now = {"MAKE": "make"}, {}, None, []
+        for line in re.sub(r"\\\n[ \t]*", " ", text).split("\n"):
+            if line.startswith("\t"):
+                for t in now:
+                    self.rules[t][1].append(line.strip())
+                continue
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            now = []
+            if m := re.match(r"\s*(?:export\s+|override\s+)*([\w.-]+)\s*([?+!]|::?:?)?=\s*(.*)", line):
+                name, how, value = m[1], m[2], re.sub(r"\s+#.*", "", m[3])
+                if how == "+":
+                    value = f"{self.vars.get(name, '')} {value}".strip()
+                if how != "?" or name not in self.vars:
+                    self.vars[name] = value
+            elif m := re.match(r"([^\s:#=][^:#=]*?)\s*::?(?!=)([^;#]*)(?:;([^#]*))?", line):
+                now = self.expand(m[1]).split()
+                self.first = self.first or next((t for t in now if not t.startswith(".")), None)
+                for t in now:
+                    rule = self.rules.setdefault(t, ([], []))
+                    rule[0].extend(self.expand(m[2]).split())
+                    if (m[3] or "").strip():
+                        rule[1].append(m[3].strip())
+        self.vars.update(given)
+
+    def expand(self, text, depth=0, args=None):
+        """TEXT with its variables and $(call ..) put in. Another function is read as
+        its words, so a command it chooses is still seen; an unset name is empty."""
+        out, i = [], 0
+        while i < len(text) and len(out) < 4096:
+            j = text.find("$", i)
+            if j < 0 or j + 1 >= len(text):
+                break
+            out.append(text[i:j])
+            c = text[j + 1]
+            i = j + 2
+            if c == "$":
+                out.append("$")
+            elif c in "({":
+                close, deep, k = ")" if c == "(" else "}", 1, i
+                while k < len(text) and deep:
+                    deep += (text[k] == c) - (text[k] == close)
+                    k += 1
+                inner, i = text[i : k - 1], k
+                if depth > 8:
+                    continue
+                if args and inner in args:
+                    out.append(args[inner])
+                elif re.fullmatch(r"[\w.-]+", inner):
+                    out.append(self.expand(self.vars.get(inner, ""), depth + 1, args))
+                elif inner.startswith("call "):
+                    name, *given = [self.expand(x, depth + 1, args) for x in self.split(inner[5:])]
+                    out.append(self.expand(self.vars.get(name.strip(), ""), depth + 1, {str(n): x for n, x in enumerate(given, 1)}))
+                elif inner.startswith("if "):  # either branch may be the one taken
+                    out += [" " + self.expand(x, depth + 1, args) for x in self.split(inner[3:])[1:]]
+        out.append(text[i:])
+        return "".join(out)[: 1 << 14]
+
+    @staticmethod
+    def split(text):
+        """TEXT at its commas, those inside a $(..) apart."""
+        parts, deep = [""], 0
+        for c in text:
+            deep += (c in "({") - (c in ")}")
+            if c == "," and not deep:
+                parts.append("")
+            else:
+                parts[-1] += c
+        return parts
+
+    def commands(self, targets):
+        """The recipe lines TARGETS and what they need run, their variables put in."""
+        todo, done = [*targets], set()
+        while todo:
+            t = todo.pop()
+            if t in done or t not in self.rules:
+                continue
+            done.add(t)
+            todo += self.rules[t][0]
+            for line in self.rules[t][1]:
+                yield self.expand(line).lstrip("@-+ ")
+
+
+def whole_make(rest, folder, ctx, env, depth):
+    """Whether make run with REST in FOLDER runs a whole suite: the Makefile's recipes
+    for its targets, read as the commands they are."""
+    given = dict(w.split("=", 1) for w in rest if ASSIGN.match(w) and "+=" not in w)
+    dirs, files, targets, i = [], [], [], 0
+    while i < len(rest):
+        w = rest[i]
+        if MAKE_DRY.fullmatch(w):
+            return False
+        width = option_width(w, *MAKE_VALUED) if w.startswith("-") else 1
+        if w in ("-j", "--jobs", "-l") and rest[i + 1 : i + 2] and rest[i + 1].isdigit():
+            width = 2
+        elif m := re.fullmatch(r"-C(.+)|--directory=(.+)", w) or (w in ("-C", "--directory") and re.fullmatch(r"(.+)()", rest[i + 1] if i + 1 < len(rest) else "")):
+            dirs.append(m[1] or m[2])
+        elif m := re.fullmatch(r"-f(.+)|--(?:make)?file=(.+)", w) or (w in ("-f", "--file", "--makefile") and re.fullmatch(r"(.+)()", rest[i + 1] if i + 1 < len(rest) else "")):
+            files.append(m[1] or m[2])
+        elif not w.startswith("-") and not ASSIGN.match(w):
+            targets.append(w)
+        i += width
+    if any("$" in w for w in targets + files):
+        return False
+    for d in dirs:
+        folder = resolve_dir(folder, expand_home(d, ctx, env))
+    if "$" in folder or folder.startswith(UNKNOWN_DIR):
+        return False
+    text = ""
+    for name in files or ("GNUmakefile", "makefile", "Makefile"):
+        try:
+            path = os.path.join(folder, expand_home(name, ctx, env))
+            if os.path.isfile(path) and os.path.getsize(path) <= MAKEFILE_MAX:  # (a pipe or a device would block)
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text += f.read() + "\n"
+                if not files:
+                    break
+        except (OSError, ValueError):
+            return False
+    mk = Makefile(text, given)
+    return any(suite_in(line, folder, ctx, env, depth + 1) for line in mk.commands(targets or [mk.first]))
+
+
+def suite_in(text, folder, ctx, env, depth):
+    """Whether the shell TEXT, run in FOLDER, runs a whole suite outside the pool."""
+    if depth > 4 or not re.search(r"pytest|py\.test|cargo|playwright|make", text):
+        return False
+    for s in Lexer(text).run():
+        pi = program_index(s.words)
+        if pi < len(s.words) and not takes_slot(s.words, pi) and whole_suite(s.words, pi, folder, ctx, env, depth):
+            return True
+    return False
+
+
+def takes_slot(words, pi):
+    """Whether the command at PI runs what it is given in the heavy pool, or on another machine."""
+    ei = effective_index(words, pi)
+    if base(words[ei]) == "ssh" or (base(words[ei]) == "fleet" and words[ei + 1 : ei + 2] == ["heavy"]):
+        return True
+    if any(base(w) == "heavy.sh" for w in words[pi : ei + 3]):
+        return True
+    return any(base(w) == "flock" for w in words[pi : ei + 1]) and any("heavy" in w or "$" in w for w in words[pi:])
+
+
+def whole_suite(words, pi, folder, ctx, env, depth=0):
+    """Whether the command at PI of WORDS, run in FOLDER, runs a repo's whole test suite."""
+    ei = effective_index(words, pi)
+    prog, rest = base(words[ei]), words[ei + 1 :]
+    if prog == "coverage" and rest[:1] == ["run"] or re.fullmatch(r"python[0-9.]*", prog):
+        k = next((k for k, w in enumerate(rest) if w == "-m" or not (w.startswith("-") or (k == 0 and w == "run"))), None)
+        if k is None or rest[k : k + 2] != ["-m", "pytest"]:
+            return False
+        prog, rest = "pytest", rest[k + 2 :]
+    if prog in ("pytest", "py.test"):
+        return whole_pytest(rest)
+    if prog == "cargo":
+        return whole_cargo(rest)
+    if prog in ("npx", "bunx", "pnpx", "pnpm", "yarn", "npm", "playwright"):
+        k = ei if prog == "playwright" else next((k for k in range(ei + 1, len(words)) if not words[k].startswith("-") and words[k] not in ("exec", "x", "dlx")), ei)
+        return re.fullmatch(r"playwright(@.*)?", base(words[k])) is not None and whole_playwright(words[k + 1 :])
+    return prog in ("make", "gmake") and whole_make(rest, folder, ctx, env, depth)
+
+
+def seconds(w):
+    """timeout's DURATION W in seconds, or None."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", w)
+    return float(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]] if m else None
+
+
+def outer_timeout(words, pi):
+    """(the index past a timeout at PI and its DURATION, the seconds it gives), or (PI, None)."""
+    if pi >= len(words) or base(words[pi]) != "timeout":
+        return pi, None
+    k = pi + 1
+    while k < len(words) and words[k].startswith("-"):
+        k += option_width(words[k], *shellpath.WRAPPER_GETOPT["timeout"][:2])
+    return (k + 1, seconds(words[k])) if k < len(words) else (pi, None)
+
+
+def typed(s, i):
+    """Word I of S as the agent may type it again, or None: a $(...) in it is not known here."""
+    w = s.words[i]
+    if SUBST in w or i in s.subst_words or i in s.arith_words:
+        return None
+    if i in s.glob_words or i in s.split_words or i in s.tilde_words:
+        return w if re.fullmatch(r"[\w./~$*?\[\]{},:=@%+-]+", w) else None
+    if i in s.var_words:
+        return '"' + re.sub(r'(["\\`])', r"\\\1", w) + '"'
+    if ASSIGN.match(w) and i < program_index(s.words):
+        name, value = w.split("=", 1)
+        return f"{name}={shlex.quote(value) if value else ''}"
+    return shlex.quote(w)
+
+
+def in_pool(s, pi, limit=None):
+    """The command at PI of S as it runs in the pool, or "" when it holds what the guard
+    cannot write again: its variables, FLEET_HEAVY_TIMEOUT for a timeout around it (which
+    would count the wait too), then fleet heavy."""
+    k, given = outer_timeout(s.words, pi)
+    limit = limit or given
+    words = [typed(s, i) for i in range(len(s.words)) if i >= k or (i < pi and ASSIGN.match(s.words[i]))]
+    if None in words or len(words) > 60:
+        return ""
+    at = sum(1 for i in range(pi) if ASSIGN.match(s.words[i]))
+    cmd = " ".join([*words[:at], *([f"FLEET_HEAVY_TIMEOUT={int(limit)}"] if limit and limit >= 1 else []), "fleet heavy", *words[at:]])
+    return cmd if len(cmd) <= 400 and "`" not in cmd and "\n" not in cmd else ""
+
+
+FEWER = way("fewer-tests", "Or name the test files your change reaches: a few, with at most 2 workers, need no slot.")
+
+
+def bash_q(w):
+    """W as bash's printf %q writes it, for the words a heavy run is logged under."""
+    if not w:
+        return "''"
+    if re.search(r"[\x00-\x1f\x7f]", w):
+        return None  # ($'..': no key is matched)
+    w = re.sub(r"([^\w@%+=:./~#-]|(?<![\s\S])[~#])", lambda m: m[1] if ord(m[1]) > 127 else "\\" + m[1], w)
+    return re.sub(r"(?<=[:=])~", r"\\~", w)
+
+
+def heavy_key(words, folder):
+    """The target heavy.sh logs a run of WORDS in FOLDER under: its repo and its words."""
+    d, repo = folder, ""
+    while d and d != "/" and not repo:
+        git = os.path.join(d, ".git")
+        if os.path.isdir(git):
+            repo = base(d)
+        elif os.path.isfile(git):
+            with open(git, encoding="utf-8", errors="replace") as f:
+                line = f.readline(4096).strip().removeprefix("gitdir: ")
+            repo = base(line.split("/.git/worktrees/")[0]) if "/.git/worktrees/" in line else base(d)
+        d = os.path.dirname(d)
+    quoted = [bash_q(w) for w in words]
+    return None if None in quoted else f"{repo or base(folder)}: {' '.join(quoted)}"[:200]
+
+
+def heavy_runs(key, state):
+    """[(seconds waited, seconds run)] of KEY's last 20 runs in the pool's log, but those the
+    pool's own limit ended (124, 137): how long such a run takes is not known."""
+    out = []
+    for name in ("heavy-runs.tsv.1", "heavy-runs.tsv"):
+        try:
+            with open(os.path.join(state, name), encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if line.endswith(f"\t{key}\n"):
+                        x = line.split("\t")
+                        if len(x) == 9 and x[2].isdigit() and x[3].isdigit() and x[6] not in ("124", "137"):
+                            out.append((int(x[2]), int(x[3])))
+        except OSError:
+            continue
+    return out[-20:]
+
+
+def minutes(s):
+    return f"{round(s)} s" if s < 120 else f"{round(s / 60)} min"
+
+
+def short_timeout(s, pi, folder, ctx):
+    """A timeout around fleet heavy that ends before the command would, by the pool's log:
+    (reason, ways), or None. A command with no run on record has any."""
+    words = s.words
+    k, limit = outer_timeout(words, pi)
+    if limit is None or folder.startswith(UNKNOWN_DIR):
+        return None
+    ei = effective_index(words, k) if k < len(words) else k
+    if ei + 2 >= len(words) or base(words[ei]) != "fleet" or words[ei + 1] != "heavy":
+        return None
+    if any(i > ei + 1 for i in s.var_words | s.glob_words | s.tilde_words | s.subst_words | s.arith_words):
+        return None
+    try:
+        key = heavy_key(words[ei + 2 :], folder)
+    except OSError:
+        return None
+    runs = heavy_runs(key, ctx.state) if key else []
+    if not runs:
+        return None
+    longest, waits = max(r for _, r in runs), sorted(w for w, _ in runs)
+    wait = waits[len(waits) // 2]
+    if limit >= longest + wait:
+        return None
+    asks = max(int(limit), -(-longest * 5 // 4 // 60) * 60)  # a quarter over the longest, in whole minutes
+    own = [typed(s, i) for i in range(len(words)) if i < pi and ASSIGN.match(words[i])], [typed(s, i) for i in range(k, ei)], [typed(s, i) for i in range(ei + 2, len(words))]
+    cmd = "" if None in sum(own, []) else " ".join([*own[0], f"FLEET_HEAVY_TIMEOUT={asks}", *own[1], "fleet heavy", *own[2]])
+    return (
+        f"`timeout {words[k - 1]}` may stop this before it ends: it has run up to {minutes(longest)} here and usually waits {minutes(wait)} "
+        "for its slot first, which a timeout around fleet heavy counts too.",
+        [way("heavy", "Let the pool hold the limit: it counts only the run", cmd) if cmd and len(cmd) <= 400
+         else way("heavy", f"Let the pool hold the limit, which counts only the run: put FLEET_HEAVY_TIMEOUT={asks} before fleet heavy, and no timeout.")],
+    )  # fmt: skip
+
+
+def check_heavy(s, pi, ctx, here, env):
+    """The command at PI of S against the heavy pool's two rules. Kept, and refused after
+    every other check, so a command refused for more than one cause names the other first."""
+    if ctx.held or ctx.heavy or s.pattern or pi >= len(s.words) or not here:
+        return
+    if not re.search(r"pytest|py\.test|cargo|playwright|make|fleet", " ".join(s.words)):
+        return
+    if takes_slot(s.words, pi):
+        for folder in here[:1] if len(here) == 1 else ():
+            if got := short_timeout(s, pi, folder, ctx):
+                ctx.heavy = (here, *got)
+        return
+    if all(whole_suite(s.words, pi, folder, ctx, env) for folder in here):
+        cmd = in_pool(s, pi)
+        run = way("heavy", "Run it in the pool, which waits for a slot and for the memory it needs", cmd) if cmd else way(
+            "heavy", "Run it in the pool, which waits for a slot and for the memory it needs: put `fleet heavy` before the command.")
+        ctx.heavy = (here, "this runs a whole test suite outside the fleet's heavy pool, beside every other agent's work; "
+                     "such runs have taken the PC's memory (#940).", [run, FEWER])  # fmt: skip
+
+
+def deny_heavy(ctx):
+    here, reason, ways = ctx.heavy
+    ctx.at = here
+    ctx.deny("heavy", reason, *ways)
 
 
 def decide(payload, ctx_home=None):

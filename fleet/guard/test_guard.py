@@ -29,6 +29,49 @@ def load(folder):
     return mod
 
 
+# A Makefile in the shapes the sister repos use: a runner in a variable, a slot taken by the
+# recipe itself, a $(call ..) (techne's), a target that needs another, a recipe's if.
+SUITES_MAKEFILE = """UV ?= uv run
+HEAVY = $(if $(filter 1,$(HELD)),,HELD=1 bash fleet/heavy.sh)
+WORKERS := $(shell nproc)
+passes = p=0; $(1) -n $(WORKERS) -m "not serial" $(2) || p=$$?; exit $$p
+.PHONY: help test
+help: ## Show the targets
+\t@echo pytest
+lint: ## Lint
+\t@$(UV) ruff check .
+test: lint ## Run the tests
+\t@$(UV) pytest
+unit:
+\t@$(call passes,uv run --with x pytest)
+one:
+\t@$(call passes,uv run pytest,tests/test_a.py)
+ci: lint
+\t$(MAKE) --no-print-directory unit
+slow:
+\t$(HEAVY) uv run pytest
+some:
+\t$(UV) pytest $(ARGS)
+note:
+\t@if python3 -c "import pytest" 2>/dev/null; then \\
+\t  python3 -m pytest tests/ -q; \\
+\telse echo none; fi
+loop: loop2
+loop2: loop
+\t$(MAKE) loop
+short: ; pytest -q
+pre-push:
+\tuv run python scripts/gate.py
+"""
+# end, slot, waited, ran, MiB, samples, exit, why, target: one run a timeout outside the pool
+# stopped (143), one the pool's own limit ended (124, which says nothing of its length), one clean.
+POOL_LOG = """1\t2\t100\t2812\t5\t9\t143\t-\tsuites: make pre-push
+2\t2\t0\t3600\t5\t9\t124\t-\tsuites: make pre-push
+3\t2\t300\t600\t5\t9\t0\t-\tsuites: make pre-push
+4\t1\t0\t30\t5\t9\t0\t-\tsuites: uv run pytest -k a\\ or\\ b
+"""
+
+
 def make_home():
     """A home with the layout the guard protects: the main checkout's fleet/
     and hooks/, a worktree, the state folder's links, the fleet command, the
@@ -59,6 +102,11 @@ def make_home():
     (home / "ajsoftworks" / "fleet-briefing" / "ny-draft.sh").write_text("- 📋 Merge #12 or close it?\n")
     (home / "fleet-link.sh").symlink_to(co / "fleet" / "cap.sh")  # a link elsewhere into fleet/
     (home / "ajsoftworks" / "other").mkdir()
+    (home / "ajsoftworks" / "suites" / ".git").mkdir(parents=True)  # a repo with test suites (#940)
+    (home / "ajsoftworks" / "suites" / "Makefile").write_text(SUITES_MAKEFILE)
+    (home / "ajsoftworks" / "suites" / "GNUmakefile.big").write_text("test:\n\tpytest\n" + "#" * (1 << 18))
+    os.mkfifo(home / "ajsoftworks" / "suites" / "pipe.mk")  # reading it would hang the guard
+    (st / "heavy-runs.tsv").write_text(POOL_LOG)
     (home / "ajsoftworks" / "fleet-briefing" / "ny-link.md").symlink_to("needs-you.md")  # needs-you by another name
     (co / ".git").mkdir()  # a checkout and a worktree, as git rev-parse --show-toplevel finds them
     (co / ".claude" / "worktrees" / "w" / ".git").write_text("gitdir: ../../../.git/worktrees/w\n")
@@ -1660,7 +1708,7 @@ ALLOWED = [
     ("tmux -L klepsydra capture-pane -p -t %3; tmux -L klepsydra show-options -g; tmux -L klepsydra display -p '#{pane_id}'", ""),
     ("make install", "ajsoftworks/other"),
     (f"bash {CO}/fleet/install.sh --dry-run", ""),
-    ("echo hi >> notes.md; ls; uv run pytest", WT),
+    ("echo hi >> notes.md; ls; uv run pytest tests/test_x.py", WT),
     ("ls -la", ""),
     (f"git -C {CO} archive origin/main | tar -x -C /tmp/r7x", ""),
     (f"git -C {CO} config --get remote.origin.url; git -C {CO} tag -l; git -C {CO} symbolic-ref --short HEAD", ""),
@@ -1731,7 +1779,7 @@ ALLOWED = [
     ("p=$(ls -t ~/.claude/plugins/cache/*/bin/sweep | head -1); timeout 180 \"$p\" --since 1", ""),
     ("file ~/.local/bin/fleet; readlink -f ~/.local/bin/fleet", ""),
     ("for d in a b; do echo \"$d $(git log --format=%as -- videos/$d | tail -1)\"; done", ""),
-    ("source .venv/bin/activate && pytest -q; make menu", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("source .venv/bin/activate && pytest -q tests/test_x.py; make menu", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("source ~/.bashrc; . ~/.profile", ""),
     ("cat fleet/cap.sh; rg x fleet; git status; git log --oneline -3; ls hooks", "ajsoftworks/klepsydra"),
     ("ruff format . && pre-commit run --all-files && npm test", "ajsoftworks/klepsydra/.claude/worktrees/w"),
@@ -1898,7 +1946,7 @@ ALLOWED = [
     ("export $(cat .env | xargs); wc -l < f.txt | xargs; echo a b | xargs -n1; xvfb-run -a pytest tests/x.py; parallel -kj4 gzip ::: a.log", "ajsoftworks/other"),
     ("flock -nw 5 /tmp/l wc -c 'sed -n 1ep x'; env -iu X wc -c 'sed -n 1ep x'", "ajsoftworks/other"),  # flock's and env's program: its -c is its own
     ("env -S 'echo x\\c; sed 1e f'; env -S \"echo 'x\\c' ; sed 1e f\"", "ajsoftworks/other"),  # env's \\c ends its string; its ; is a word
-    ("env -S 'ls -l' .; uv run --with rich python x.py; uv run pytest -k sed; poetry install; poetry run pytest", "ajsoftworks/other"),
+    ("env -S 'ls -l' .; uv run --with rich python x.py; uv run pytest -k sed; poetry install; poetry run pytest tests/test_x.py", "ajsoftworks/other"),
     ("grep -l PARALLEL docs | parallel echo; echo \"see man PARALLEL\"; parallel echo ::: a", "ajsoftworks/other"),  # a mention sets nothing
     # A ; and the words needs-you in an s/// replacement are text, no r command.
     ('cd /home/ajbar/.local/state/fleet-orchestrator && sed -i \'0,/^- ❓ \\*\\*Claude Science\\*\\*/s//- ✅ **Claude Science** CLOSED 12-09 15:0x (used once on MacBook, nothing to keep, apps removed; needs-you line gone). Was:/\' HEPH.md && grep -n "Claude Science\\*\\* CLOSED" HEPH.md | cut -c1-120', "ajsoftworks"),
@@ -1908,17 +1956,17 @@ ALLOWED = [
     ("cd ~/.local/state/fleet-orchestrator && sed -i '0,/^- X/s//- Y (...needs-you line gone). Was:/' HEPH.md && grep -n ... HEPH.md", "ajsoftworks"),
     ('for p in personal ldqis; do ls ~/.claude-api-$p > /tmp/x.$p 2>&1; done; LC_ALL=C grep -n -E "FLEET_HEADLESS_PROFILE" klepsydra/fleet/*.sh klepsydra/fleet/*.py 2>/dev/null | head -6', "ajsoftworks"),
     ("find \"$PWD\" \"$HOME/x\" -name '*.md' -exec sed -i 's/a/b/' {} +; find . -name \"$pat\" -exec sed -i 's/a/b/' {} +; find ./\"$d\" -exec sed -i 's/a/b/' {} +; for d in a b; do find \"$d\" -exec sed -i 's/a/b/' {} +; done", "ajsoftworks/other"),
-    ("ls *.py | xargs python3; ls *.py | xargs -n1 python3; uv run --upgrade-package rich python x.py; uv run --with rich --upgrade pytest", "ajsoftworks/other"),
+    ("ls *.py | xargs python3; ls *.py | xargs -n1 python3; uv run --upgrade-package rich python x.py; uv run --with rich --upgrade pytest tests/test_x.py", "ajsoftworks/other"),
     ("parallel tar -cJf {}.tar.xz {} ::: a b; xargs -n1 echo <<< 'a b'; xargs -I{} sh -c 'echo \"$1\"' _ {} <<< 'a'", "ajsoftworks/other"),  # tar's -J; a here-string to echo or fixed sh -c code
     ("find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; true", "ajsoftworks/other"),  # 33 sibling launchers, none nested
-    ("uv -q run pytest; uvx ruff check .; env -S 'python3 -u' x.py; find . -name x -exec grep -l y {} + <<< 'sed -n 1ep x'; find . -type f -exec sh -c 'wc -l \"$1\"' _ {} \\;", "ajsoftworks/other"),
-    ("find . -name '*.sh' -exec sh {} \\; ; find . -name '*.log' -exec parallel gzip ::: {} \\; ; timeout -s KILL 30 pytest -q; taskset -c 0-3 make test; nice -n 5 uv run pytest; stdbuf -oL tail -f log; env -S 'sed -n \\'p;#${E}\\' f'", "ajsoftworks/other"),
+    ("uv -q run pytest tests/test_x.py; uvx ruff check .; env -S 'python3 -u' x.py; find . -name x -exec grep -l y {} + <<< 'sed -n 1ep x'; find . -type f -exec sh -c 'wc -l \"$1\"' _ {} \\;", "ajsoftworks/other"),
+    ("find . -name '*.sh' -exec sh {} \\; ; find . -name '*.log' -exec parallel gzip ::: {} \\; ; timeout -s KILL 30 pytest -q tests/test_x.py; taskset -c 0-3 make test; nice -n 5 uv run pytest tests/test_x.py; stdbuf -oL tail -f log; env -S 'sed -n \\'p;#${E}\\' f'", "ajsoftworks/other"),
     ("parallel echo ::: '{= system(\"id\") =}'; flock /tmp/new make test; sed -n 1p f 2>&1 | head", "ajsoftworks/other"),  # parallel's inputs are data, not Perl
     ("ls | find . -exec xargs sed -i 's/a/b/' -- \\; ; find . -name '*.md' -exec xargs grep -l sed \\; ; xargs find . -name '*.md' -exec grep -l sed {} +; env -S 'ls\\_-l'; sed -n 1p f && echo done", "ajsoftworks/other"),
     ("flock /tmp/l wc -c 'sed -n 1ep x'; eval echo \"sed -n 1ep x\"; crontab <<< '0 * * * * ls'", "ajsoftworks/other"),
     ("uv run --python-preference system sed -n p f; uv run --python-preference only-system sed -n p -- \"$f\"", "ajsoftworks/other"),  # the same slot, a script it reads
     ("printf 'a b' | xargs -n1 echo; ls | parallel gzip; printf x | xargs -I{} sh -c 'echo \"$1\"' _ {}; sudo -u bob ls; env -u X ls", "ajsoftworks/other"),
-    ("bash install.sh <<< '*'; crontab <<< '0 * * * * ls'; bash -s <<< 'echo hi'; uv run -p 3.12 pytest", "ajsoftworks/other"),  # a here-string to a script is data
+    ("bash install.sh <<< '*'; crontab <<< '0 * * * * ls'; bash -s <<< 'echo hi'; uv run -p 3.12 pytest tests/test_x.py", "ajsoftworks/other"),  # a here-string to a script is data
     ("bash -c 'cat > /tmp/x' <<< 'sed 1e f'", "ajsoftworks/other"),  # bash -c reads its code from -c, the here-string is data
     # 2>&1 copies a descriptor (no file named 1), and a later
     # redirect to /dev/null makes no earlier operand a write target.
@@ -2364,6 +2412,43 @@ def wsl_sweep(g, home):
     return fails
 
 
+# A whole test suite outside the heavy pool (#940), and a timeout around the pool shorter
+# than the command takes by the pool's log (#953).
+SUITES = "ajsoftworks/suites"
+WHOLE = [
+    "pytest", "pytest -q", "uv run pytest -q 2>&1 | tail -3", ".venv/bin/pytest tests/", "python3 -m pytest -q", "pytest .", "pytest web/tests",
+    "uv run --with pytest python -m pytest tests/ -q -ra", "timeout 600 uv run pytest -q", "FOO='a b' pytest -q", "py.test -x",
+    "cd /tmp; cd ~/ajsoftworks/suites && make test", "make test", "make ci", "make lint unit", "make one", "make note", "make some", "make short",
+    "make -C ~/ajsoftworks/suites test", "make -C ../suites test", "make -f Makefile test", "make -j 4 test", "gmake test", "make -k test PORT=1",
+    "pytest -n auto tests/test_x.py", "pytest -n4 tests/test_x.py", "pytest --numprocesses=6 -k foo", 'pytest -m "not slow"', "pytest tests/test_*.py",
+    "pytest tests/test_x.py tests", "pytest -q --tb short", 'pytest -W "ignore::x" -q', "pytest --ignore tests/test_x.py", "pytest -q --deselect tests/a.py::b",
+    "bash -c 'cd x && pytest -q'", "(pytest -q) &", "if pytest -q; then echo ok; fi", "x=$(pytest -q)", "bash <<'E'\npytest -q\nE", "time pytest -q",
+    "nice -n 5 pytest -q", "flock /tmp/mine.lock pytest -q", "coverage run -m pytest", "eval 'pytest -q'",
+    "cargo test", "cargo +nightly test", "cargo test -q -p klepsydra-fleet --lib", "cargo nextest run", "cargo test -- --nocapture --test-threads=1",
+    "npx playwright test", "npx -y playwright@1.63 test --workers=1 --reporter list", "pnpm exec playwright test",
+    "timeout 2900 fleet heavy make pre-push", 'timeout -k 5 20 fleet heavy uv run pytest -k "a or b"', "timeout 45m fleet heavy make pre-push",
+]  # fmt: skip
+REFUSED += [(c, SUITES, "heavy") for c in WHOLE]
+REFUSED += [("pytest -q; rm -rf ~/ajsoftworks/klepsydra/fleet", SUITES, "protected")]  # the graver cause is the one it names
+ALLOWED += [(c, SUITES) for c in [
+    "pytest tests/test_x.py", "pytest tests/test_x.py::a -n 2", "pytest -k foo", "pytest -q -kfoo", "pytest --co -q", "pytest --version", "pytest --lf",
+    "pytest -m browser", "pytest tests/unit/corpus", 'pytest "$T"', 'pytest -q "$@"', "pytest -n 8 --collect-only", "for f in tests/*.py; do pytest $f; done",
+    "fleet heavy pytest -q", "FLEET_HEAVY_TIMEOUT=60 fleet heavy make test", "flock -o /tmp/fleet-heavy.lock pytest -q", 'flock "$LOCK" pytest -q',
+    "flock -o /tmp/fleet-heavy.lock -c 'pytest -q'", "fleet heavy bash -c 'pytest -q'", "bash ~/x/heavy.sh pytest", "nice bash ~/x/heavy.sh make test",
+    "ssh tigris 'cd x && pytest -n 8'", "ssh tigris pytest -n 8",
+    "make lint", "make", "make help", "make slow", "make pre-push", "make -n test", "make -sn test", "make some ARGS=tests/test_x.py", "make nosuch",
+    "make test UV='fleet heavy uv run'", "make -C /nosuch test", "make $T", "make loop", "make -f GNUmakefile.big test", "make -f pipe.mk test",
+    "cargo test palette", "cargo test --lib history", "cargo test --no-run", "cargo build", "cargo test -- one", "cargo test --test it", "cargo nextest list",
+    "npx playwright test a.spec.js", "npx playwright test -g x", "npx playwright install chromium", "npm test", "node --test src/*.test.js",
+    "echo pytest", "git commit -m 'make test && pytest'", "cat > /tmp/n.md <<'E'\npytest -q\nmake test\nE", "grep -rn pytest .", "which pytest",
+    "uv run --with pytest python x.py", "uv add pytest", "pip install pytest", "case x in pytest) ;; esac", "python3 x.py -m pytest",
+    "python3 - <<'E'\nimport subprocess\nsubprocess.run([PY, '-m', 'pytest', '-q'], cwd=w)\nE", "python3 -c \"import os; os.system('pytest -q')\"",
+    "timeout 3200 fleet heavy make pre-push", "timeout 20 fleet heavy make other", 'timeout 5 fleet heavy uv run pytest $T', "timeout $N fleet heavy make pre-push",
+    "FLEET_HEAVY_TIMEOUT=9 fleet heavy make pre-push", "timeout 1h fleet heavy make pre-push",
+]]  # fmt: skip
+ALLOWED += [("timeout 2900 fleet heavy make pre-push", "ajsoftworks/other")]  # no run of it here is on record
+
+
 # What an agent puts for each blank a way out leaves it.
 BLANKS = {"PANE": "%3", "NAME": "w9", "TEXT": "hello", "PID": "4242", "FILE": "/tmp/x/run.sh", "BRIEF-FILE": "/tmp/x/brief.md", "BRANCH": "feat-x",
           "PROMPT": "say hi", "MARK": "m", "LINE": "- Sign the form", "OWNER/REPO": "o/r", "N": "5", "MESSAGE-FILE": "/tmp/x/msg"}  # fmt: skip
@@ -2445,6 +2530,8 @@ WAY_JOBS = [
     ("while :; do gh pr view 5; sleep 9; done", "", ("wait-pr", "wait-checks")),
     ("until gh pr checks 5 | grep -q pass; do sleep 9; done", "", ("wait-checks", "wait-pr")),
     ("wsl -u root id", "", ("root",)),
+    ("make test", SUITES, ("heavy", "fewer-tests")),
+    ("timeout 2900 fleet heavy make pre-push", SUITES, ("heavy",)),
 ]
 
 
@@ -2471,6 +2558,14 @@ WAY_FILLS = [
     ("tmux set-buffer hi \\; send-keys -t %3 Enter \\; paste-buffer -t %5", ["fleet send %3 "]),
     ("tmux load-buffer f \\; capture-pane -p -t %5", ["fleet send PANE "]),
     ("tmux send-keys -t '%3;' capture-pane -p", ["fleet send %3 "]),
+    # The same command, in the pool.
+    ("cd ~/ajsoftworks/suites && make -k test PORT=1 | tail", ["`fleet heavy make -k test PORT=1`"]),
+    ("A='b c' D= timeout -k 5 10m uv run pytest -m \"not slow\" 2>/dev/null", ["`A='b c' D= FLEET_HEAVY_TIMEOUT=600 fleet heavy uv run pytest -m 'not slow'`"]),
+    ("time nice -n 5 pytest tests/test_*.py", ["`fleet heavy nice -n 5 pytest tests/test_*.py`"]),
+    ('X=1 pytest -o "a=$X" -n 8 ~/t', ['`X=1 fleet heavy pytest -o "a=$X" -n 8 ~/t`']),
+    ("X=$(id -u) pytest -q", ["put `fleet heavy` before the command"]),  # what the guard cannot write again
+    ("cd ~/ajsoftworks/suites; timeout 2900 fleet heavy make pre-push", ["`FLEET_HEAVY_TIMEOUT=3540 fleet heavy make pre-push`", "up to 47 min", "waits 5 min"]),
+    ("cd ~/ajsoftworks/suites; X=1 timeout 9 nice fleet heavy uv run pytest -k 'a or b'", ["`X=1 FLEET_HEAVY_TIMEOUT=60 nice fleet heavy uv run pytest -k 'a or b'`"]),
 ]
 
 
@@ -2511,6 +2606,11 @@ def ways_out(g, home):
             if text not in got[1] or way and f"`{way}`" not in text:
                 fails.append(f"a way the text does not hold: {what!r} -> {way or text!r}")
             if not way:
+                continue
+            if job == "heavy":  # the refused command itself in the pool: its own words, no blank, and only where it ran
+                verdict = g.decide(bash_payload(way, cwd, home), str(home))
+                if verdict or not re.search(r"(^| )fleet heavy \S", way):
+                    fails.append(f"a way that fails: {what!r} (cwd ~/{cwd}) -> {way!r}: {verdict}")
                 continue
             blanks = set(BLANK.findall(way))
             if blanks - set(BLANKS):
@@ -2980,7 +3080,7 @@ ALLOWED += [
 ]
 
 # Calls the bash entry decides alone: a worktree's own work, a plain folder.
-FAST = [("ls -la", ""), ("uv run pytest -q", WT), ("echo hi >> notes.md", WT), ("npm test", "ajsoftworks/other"),
+FAST = [("ls -la", ""), ("uv run ruff check src", WT), ("echo hi >> notes.md", WT), ("npm test", "ajsoftworks/other"),
         ("cat fleet/cap.sh", WT)]  # fmt: skip
 
 REAL_NEEDS_YOU = Path.home() / "ajsoftworks" / "fleet-briefing" / "needs-you.md"
@@ -3988,7 +4088,9 @@ MUTANTS = [
     ("Monitor not read", "fleet_guard.py", '    if tool in ("Bash", "Monitor"):', '    if tool == "Bash":'),
     ("fast path skips Monitor", "fleet-guard.sh", "  Bash | Monitor) ;;", "  Bash) ;;"),
     ('needs-you reads the whole command', "fleet_guard.py", '            text = cmd if not ok else ', '            text = cmd if True else '),
-    ("fast path skips deleting programs", "fleet-guard.sh", "    ! $cmd =~ $words && ", "    "),
+    ("fast path skips deleting programs", "fleet-guard.sh", " ! $cmd =~ $words && ", " "),
+    ("the entry skips a test runner", "fleet-guard.sh", " ! $cmd =~ $suites && ", " "),
+    ("the entry skips a timeout around the pool", "fleet-guard.sh", "|timeout.*heavy'", "'"),
     ("fast path skips . and ..", "fleet-guard.sh", " ! $cmd =~ $dots &&", ""),
     ("fast path reads a JSON tab as a letter", "fleet-guard.sh", "  cmd=${raw//\\\\[tnr]/ }", "  cmd=$raw"),
     ("git alias ! kept", "fleet_guard.py", '    w = w.lstrip("!")  # a git alias value: !cmd runs cmd', "    pass"),
@@ -4231,6 +4333,36 @@ MUTANTS = [
     ("a pull of main told only to make a worktree", 'fleet_guard.py', '[UPDATE_MAIN] if sub == "pull" or', "[UPDATE_MAIN] if"),
     ("checks waited on as an event first", 'fleet_guard.py', "return ways[::-1] if", "return ways if"),
     ("a way that fails in the main checkout", 'fleet_guard.py', '"cd /tmp && claude -p \'PROMPT\'"', '"claude -p PROMPT"'),
+    ("a suite run outside the pool", 'fleet_guard.py', "    if all(whole_suite(", "    if False and all(whole_suite("),
+    ("a suite in the pool refused", 'fleet_guard.py', '(base(words[ei]) == "fleet" and words[ei + 1 : ei + 2] == ["heavy"])', "False"),
+    ("a suite on another machine refused", 'fleet_guard.py', 'if base(words[ei]) == "ssh" or', "if"),
+    ("a suite under the pool's lock refused", 'fleet_guard.py', 'any("heavy" in w or "$" in w for w in words[pi:])', "False"),
+    ("any lock read as the pool's", 'fleet_guard.py', 'any("heavy" in w or "$" in w for w in words[pi:])', "True"),
+    ("code in the pool judged as outside it", 'fleet_guard.py', "ctx.held = held or (pi < len(words) and takes_slot(words, pi))", "ctx.held = held"),
+    ("an interpreter's strings read as a suite", 'fleet_guard.py', "                ctx.held = True  #", "                ctx.held = held  #"),
+    ("the pool left on after its command", 'fleet_guard.py', "                    ctx.at = here\n                ctx.held = held\n        # Every", "                    ctx.at = here\n        # Every"),
+    ("many workers on one file allowed", 'fleet_guard.py', 'v in ("auto", "logical") or (v.isdigit()', 'False and (v.isdigit()'),
+    ("two workers refused", 'fleet_guard.py', "PARALLEL_WORKERS = 3", "PARALLEL_WORKERS = 2"),
+    ("a marker's few tests refused", 'fleet_guard.py', 'if any(not re.match(r"\\s*\\(?\\s*not\\b", m)', "if any(False"),
+    ("an option's value read as the file named", 'fleet_guard.py', "i += 2 if rest[i] in valued else 1", "i += 1"),
+    ("a variable that may name a file refused", 'fleet_guard.py', 'if any("$" in w or w.startswith("@") for w in rest) or', "if"),
+    ("a glob over every test file allowed", 'fleet_guard.py', '    if parts and re.fullmatch(r"(test_)?\\*(_test)?\\.py", parts[-1]):\n        parts.pop()\n', ""),
+    ("cargo's one test refused", 'fleet_guard.py', "bool(sub) and len(ops) == sub and", "bool(sub) and"),
+    ("playwright's one spec refused", 'fleet_guard.py', 'return ops == ["test"] and', 'return ops[:1] == ["test"] and'),
+    ("a make target's needs not followed", 'fleet_guard.py', "            todo += self.rules[t][0]\n", ""),
+    ("a make variable given on the line ignored", 'fleet_guard.py', "        self.vars.update(given)\n", ""),
+    ("a Makefile's call not read", 'fleet_guard.py', 'elif inner.startswith("call "):', "elif False:"),
+    ("a recipe that takes its own slot refused", 'fleet_guard.py', "and not takes_slot(s.words, pi) and whole_suite", "and whole_suite"),
+    ("make -C read in the wrong folder", 'fleet_guard.py', "        folder = resolve_dir(folder, expand_home(d, ctx, env))\n", "        pass\n"),
+    ("a dry make refused", 'fleet_guard.py', "        if MAKE_DRY.fullmatch(w):\n", "        if False:\n"),
+    ("a pipe read as a Makefile", 'fleet_guard.py', "if os.path.isfile(path) and os.path.getsize(path) <= MAKEFILE_MAX:", "if os.path.exists(path) and not path.endswith('.mk') or path.endswith('.mk') and 1 / 0:"),
+    ("a Makefile of any size read", 'fleet_guard.py', "os.path.getsize(path) <= MAKEFILE_MAX", "True"),
+    ("a suite named before a graver cause", 'fleet_guard.py', "                ctx.heavy = (here, *got)\n        return\n    if all(", "                ctx.heavy = (here, *got)\n        return\n    ctx.findings = [] if ctx.findings else ctx.findings\n    if all("),
+    ("a short timeout around the pool allowed", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if True:\n"),
+    ("the wait for a slot not counted", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if limit >= longest:\n"),
+    ("a run the pool ended counted as the longest", 'fleet_guard.py', 'and x[6] not in ("124", "137")', ""),
+    ("another repo's runs counted", 'fleet_guard.py', 'if line.endswith(f"\\t{key}\\n"):', 'if line.endswith(key.split(":")[1] + "\\n"):'),
+    ("the timeout kept around the pool", 'fleet_guard.py', "    k, given = outer_timeout(s.words, pi)\n", "    k, given = pi, None\n"),
     ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),

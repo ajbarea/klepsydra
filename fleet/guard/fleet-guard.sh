@@ -91,6 +91,8 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
   sedx='(e|w|W|/proc/|[[:space:]=f]-([[:space:]]|$)|[[:space:]]-[A-Za-z]*f|--f)'
   sede='(^|[^A-Za-z0-9_]|[[:space:]]-[A-Za-z]+)sed([^A-Za-z0-9_].*)?'$sedx
   [[ $raw == *[\'\"\\]* || $cmd == *'>&'* || $cmd == *'<&'* || $cmd == *'&>'* || $cmd == *'>|'* ]] || sede='(^|[^A-Za-z0-9_]|[[:space:]]-[A-Za-z]+)sed([^A-Za-z0-9_|;&][^|;&]*)?'$sedx
+  # A test runner (a whole suite belongs in the heavy pool), or a timeout around the pool.
+  suites='(^|[^A-Za-z0-9_-])(pytest|py\.test|g?make|cargo|playwright)([^A-Za-z0-9_-]|$)|timeout.*heavy'
   # A loop (or watch) in a command that names gh and pr: it may poll a pull request.
   polls='(^|[^A-Za-z0-9_-])(while|until|for|select|watch)([^A-Za-z0-9_-]|$)'
   dots='(^|[^A-Za-z0-9_-])\.\.?([^A-Za-z0-9_]|$)'
@@ -103,7 +105,7 @@ if [[ -z ${full:-} && $payload =~ \"command\":[[:space:]]*\"(([^\"\\]|\\.)*)\" ]
     $cmd != *needs-you* && $cmd != *.local* && $cmd != *install* && $cmd != *[*?[\{~\$\`]* && $cmd != *[@!+]\(* &&
     ${cmd,,} != *wsl* && ${cmd,,} != *default-user* && ${cmd,,} != *lxss* &&
     ! ( $cmd == *gh*pr* && $cmd =~ $polls ) &&
-    ! $cmd =~ $words && ! $cmd =~ $loopcd && ! $cmd =~ $varset && ! $cmd =~ $dots && ! $cmd =~ $wide && ! $cmd =~ $stdinsh && ! $cmd =~ $sede &&
+    ! $cmd =~ $suites && ! $cmd =~ $words && ! $cmd =~ $loopcd && ! $cmd =~ $varset && ! $cmd =~ $dots && ! $cmd =~ $wide && ! $cmd =~ $stdinsh && ! $cmd =~ $sede &&
     $raw != *'\u'* && $raw != *"\\\\"* &&
     ($cwd != *klepsydra* || ($cwd == */klepsydra/.claude/worktrees/?* && $cwd != */.. && $cwd != */../*)) &&
     $cwd != *.local* && $cwd != *.config/git* && $cwd == /* ]]; then
