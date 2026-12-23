@@ -1,5 +1,19 @@
 # IMPL: klepsydra main
 
+## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
+Stacked on feat/guard-heavy-940, which is stacked on feat/guard-ways-989: merge in that order.
+- **Done** (85a1e7e8): nested cases, `(( ))` as arithmetic (commands still under sh and dash), a cd whose failure stops its `&&` chain, a cd in the background;
+  text that starts with no program's name is not read as a command (`names_a_program`); ssh to another host; xargs into a reader; `bash -n`; read-only
+  PowerShell and docker; `t` of the command's own; strings joined in Python only where the folder exists; `fleet heavy` seen through.
+- **Refused now, let through before**: `cd X && a & b` (b runs in the first folder), braces in a copy's sources, rsync's `--log-file` and `--backup-dir`.
+- **Checked**: 2,605 cases, the four differential tests, 51 mutants killed, 24,941 real calls (137 of them no longer refused, each read by hand: none dangerous).
+- **Open on purpose**: `X="tmux save-buffer .." python3 test.py` (allowing it allows a class blocked on purpose), one Python script that edits
+  needs-you.md and other files, `sed "s/^/$r#/"` (next step).
+- **Next**: a fresh Opus review until clean, docs/fleet-guard.md, then the PR from `guard-dx/pr881.md`.
+- **Then the sed step**: 529 of the week's 1,200 refusals are a sed whose script or file name the guard cannot read (`guard-dx/sed_week.py`); 21 of them edit in
+  place. Idea to weigh: a sed with no -i, -n, -s, -f that runs under `sed --sandbox` (GNU sed refuses e, w and r itself) needs no parser.
+- **Tools** in `guard-dx/`: `mut881.py` (this step's mutants), `changed.py` (real calls whose verdict differs, to read), `paired_ms.py` (two guards timed in turn).
+
 ## Branch feat/guard-ways-989 (#989): every way out a refusal names is real, allowed and for the same job
 - Before it: #988 (PR #990) and #941 (PR #992) merged and installed; the `friction-harvest` prompt reads `fleet guard stats`, `misfires` and `log`.
 - **Baseline (12-22, `ways_base.py`, 1,770 refused cases of the guard's own table, about 65 `ctx.deny` sites)**: with the blanks filled in, 1 of
