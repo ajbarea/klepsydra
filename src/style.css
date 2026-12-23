@@ -100,7 +100,7 @@
 /* Fully clear: no frosted glass behind nothing. */
 :root[data-clear] #panel { backdrop-filter: none; }
 
-/* Compact layout ("Compact" in the tray): the linear strip, one chip per
+/* Compact layout: the linear strip, one chip per
    account in one row, low enough to sit inside a 48px taskbar. */
 :root[data-layout="compact"] {
   --panel-pad-y: 4px;
@@ -296,7 +296,7 @@ html, body {
 .chip[data-stale] :is(.pips, .mark svg) { opacity: 0.5; }
 .chip[data-stale] .pip i, .pip.old i { background-color: var(--text-dim) !important; }
 
-/* Stacked ("Full" in the tray): a line per account, every window shown, the
+/* Stacked (Compact off in Settings): a line per account, every window shown, the
    values right-aligned like NVIDIA's stacked HUD. */
 #chips[data-layout="stacked"] {
   display: grid;

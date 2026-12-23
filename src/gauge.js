@@ -1,5 +1,5 @@
 // Pure rendering logic, kept free of Tauri and DOM so it can be unit tested.
-// The desktop gauge and the phone wall both draw from it (gaugeview.js).
+// The desktop gauge and the phone wall both draw from it (fleet/chips.js, gaugeview.js).
 
 /** What a gauge with no reading says. */
 export const WAITING = "waiting for Claude Code";
@@ -267,7 +267,7 @@ export function formatPct(pct) {
   return `${Math.floor(pct)}% used`;
 }
 
-/** "73%": formatPct for the compact layout, where the ring says "used". */
+/** "73%": formatPct for the phone wall's rows, where the ring says "used". */
 export function formatPctShort(pct) {
   if (pct === null) return "--";
   return `${Math.floor(pct)}%`;
@@ -303,7 +303,7 @@ export function ringStyle(pct, cap) {
 }
 
 /**
- * A row's words: the compact layout's short forms or the full layout's,
+ * A row's words: the short forms (`compact`, as the phone wall draws) or the full ones,
  * and one sentence for a screen reader, which reads the full forms.
  */
 export function entryText(row, compact) {
