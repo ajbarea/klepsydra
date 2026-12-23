@@ -15,9 +15,9 @@
   guard's patterns, then trace.py's; both places are tested on one list of shapes (`secret_shapes()` in test_guard.py).
 - Review r3 (fresh Opus, on 33cb29e4): clean, 4 nits; three pattern nits fixed after it. The verify pass (on c3b87202) found
   that fix leaked escaped single quotes and nested escaped ones: fixed, and compared with the older patterns on 37,000 generated quotings
-  (`diff_redact.py` in the tools folder; 8 worse, all unbalanced).
-**Next**: `make pre-push`, PR (bug or enhancement,
-`engine:opus`, assignee), merge. Then the `friction-harvest` prompt in `~/.local/state/fleet-orchestrator/schedule.json` reads
+  (`diff_redact.py` in the tools folder). A last verify pass (on 6aabbd57) was clean. Known gaps it named, left as they are: a value in escaped
+  quotes on the line after its name (`(?=\\*["'])` would hide it), and a quote inside a secret at three quoting levels.
+**Next**: the PR is open; merge it once CI is green and its comments are read, then `fleet install` from main. Then the `friction-harvest` prompt in `~/.local/state/fleet-orchestrator/schedule.json` reads
 `fleet guard stats` and `fleet guard misfires`.
 **Then, in order (the brief has the details)**: #989 (each refusal's way out as data, and a test that it passes the guard and fits the job; about
 65 `ctx.deny` sites, a handful of repeated ways); #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface.
