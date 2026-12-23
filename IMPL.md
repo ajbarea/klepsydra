@@ -11,7 +11,7 @@
   4. A read-only `sed -n` is told to use the Edit tool: the way is the Read tool (the verdict itself changes in the sed step, not here).
   5. `git pull -q --ff-only` in the main checkout is told to make a worktree first; `git pull --ff-only origin main` is the way and comes last.
 - **Done**: a refusal's ways out are data (`way()`, `CHANGE`, `CLOSE`, `tmux_ways`, `pr_ways`; `ctx.deny(kind, reason, *ways, path=None)`), and `ways_out` in
-  test_guard.py runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and `WAY_FILLS` what a blank is filled with; 19 mutants.
+  test_guard.py runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and `WAY_FILLS` what a blank is filled with; 23 mutants.
 - **Checked**: 24,941 real calls, no verdict differs from main's (`replay.py`); of the 1,200 refused, every one names a way and the guard allows them all
   (`ways_real.py`). All 2,306 cases pass. The mean reason grew from 381 to 425 characters.
 - The installed root guard is still the old one, so its log lines hold no call id: a mark made now keeps only the start of the command
@@ -20,7 +20,10 @@
   sed that writes by a redirect told how to read), 4 nits; all fixed, each with a row that failed first.
 - Review r2 (fresh Opus, on 6097513c): 2 Should-fix (a program that only reads told how to change files; a read through xargs told to leave the
   fleet's files alone), nits; fixed, each with a row that failed first.
-**Next**: a verify pass on the last commit; `make pre-push`; PR (text in the PR step's scratch, or from this file); merge; `fleet install`.
+- Review r3 (fresh Opus, on 5c66b760): 3 Should-fix (files xargs hands on told only how to change files, or only how to read; the text of a long
+  message, `load-buffer`, with no `fleet send`); fixed. Then I read the week's 1,200 real refusals by group (`ways_groups.py`) and fixed three more: a sed
+  filter told to edit (about 260 of them), git's environment, `git merge-tree`.
+**Next**: review r4 on the last commit; `make pre-push`; PR (text in the PR step's scratch, or from this file); merge; `fleet install`.
 **#940, measured (a week of calls)**: bare whole-suite runs are few and clear: `pytest -n ...`, `pytest` with no path, `make test`; runs of one file are in the
   hundreds and stay allowed. klepsydra's own targets (`$(HEAVY)` in its Makefile) and `make pre-push` take their slot themselves: leave them.
 **Then, in order (the brief has the details)**: #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface; the after figures.

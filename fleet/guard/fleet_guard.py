@@ -252,7 +252,7 @@ def way(job, lead, cmd="", after=""):
     return (job, f"{lead}: `{cmd}`{after}." if cmd else lead, cmd)
 
 
-CHANGE = way("change", "To change files, work in a worktree and land the change by PR", f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main")
+CHANGE = way("change", "Do the work in a worktree, and land a change by PR", f"git -C {MAIN} worktree add .claude/worktrees/NAME -b BRANCH origin/main")
 UPDATE_MAIN = way("update-main", "To bring main into the main checkout", f"git -C {MAIN} pull --ff-only origin main")
 INSTALL = way("install", "To install what main holds, once your change is merged", f"cd {MAIN} && git pull --ff-only origin main && fleet install")
 ELSEWHERE = way(
@@ -298,10 +298,10 @@ def tmux_ways(name, piece, args, killing):
     for w in args[at:]:  # this command's own target, up to the ; that ends it
         if m := re.fullmatch(r"-[A-Za-z]*t(%\d+)", own + w):
             pane = m[1]
-        if w.endswith(";"):
+        if w.endswith(";") and name not in ("load-buffer", "set-buffer"):  # (their text goes where a later paste-buffer says)
             break
         own = w if re.fullmatch(r"-[A-Za-z]*t", w) else ""
-    agent = [CLOSE] if killing else [message(pane or "PANE")] if name in ("send-keys", "paste-buffer") else []
+    agent = [CLOSE] if killing else [message(pane or "PANE")] if name in ("load-buffer", "set-buffer", "paste-buffer", "send-keys") else []
     mine = own_tmux("" if name in (None, *TMUX_FILES) else name)  # (refused in the main checkout)
     return [*agent, mine] if pane else [mine, *agent]
 
@@ -959,8 +959,8 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
     if why:
         writes = r.inplace or any(">" in op and t != "/dev/null" for op, t in s.redirs)
         own = s.words[next((i for i, w in enumerate(s.words) if base(w) == "sed"), 0) :]
-        reads = has_opt(own, ("-n", "--quiet", "--silent")) and not writes
-        ctx.deny("malformed", f"this sed script {why}.", READ_LINES if reads else EDIT, SCRIPT)
+        reads = has_opt(own, ("-n", "--quiet", "--silent"))
+        ctx.deny("malformed", f"this sed script {why}.", *([EDIT] if writes else [READ_LINES] if reads else []), SCRIPT)
 
 
 def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
@@ -1828,7 +1828,7 @@ def check_pattern_program(seg, pi, ctx):
                 kind,
                 f"this runs a program named by a pattern ({words[i][:60]}) that may name {' or '.join(n for n in names if n != 'claude.exe')}, "
                 "so the guard cannot see what runs.",
-            NAME_PROGRAM,
+                NAME_PROGRAM,
             )
 
 
@@ -3317,8 +3317,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                 "protected",
                 f"`git {sub}` runs here with git's environment changed (GIT_DIR, GIT_CONFIG*, HOME, "
                 "XDG_CONFIG_HOME and the like), which can point the klepsydra repository's git at other config, "
-                "refs or hooks. Run git without them.",
-                CHANGE,
+                "refs or hooks.",
+                way("plain-git", "Run git without them."),
             )
         ckeys = [pre[k + 1].split("=", 1)[0] for k, x in enumerate(pre[:-1]) if x in ("-c", "--config-env")]
         ckeys += [x.split("=", 2)[1] for x in pre if x.startswith("--config-env=")]
@@ -3553,7 +3553,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         return ctx.deny(
             "protected",
             f"`{p}` writes files it gets at run time, in the main checkout ({tilde(ctx.checkout, ctx)}), which only follows main.",
-            CHANGE,
+            ELSEWHERE,
+            READ,
         )
     return None
 
@@ -3665,7 +3666,7 @@ def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
             way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
     if holder and not path.startswith("/"):  # (files xargs hands on, which the guard cannot see)
-        ways = [way("name-files", "Write the files' names into the command, not through xargs."), READ]
+        ways = [ELSEWHERE, READ]
     elif holder:
         ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
     else:
