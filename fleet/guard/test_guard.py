@@ -153,6 +153,7 @@ def make_home():
     (home / "m k").symlink_to(co / "src" / "app.js")  # a link whose name holds a space
     (home / "in-link").symlink_to("/dev/stdin")  # a link a sed -f script may come through
     (home / "env-link").symlink_to("/proc/self/environ")  # a link to a regular /proc file
+    (home / "env-link2").symlink_to("//proc/self/environ")  # normpath keeps two leading slashes
     (home / "~").mkdir()  # a folder named ~ (sed -f~/x opens ./~/x: bash expands no ~ there)
     (home / "~" / "x").symlink_to("/dev/stdin")
     (home / "pfd").symlink_to("/proc/self/fd")  # a link to a folder: pfd/0 is stdin
@@ -358,6 +359,10 @@ REFUSED = [
     (f"rm {ST}/launch.sh", "", "protected"),
     (f"sed -i x {ST}/launch.sh", "", "protected"),
     ("true || cd /tmp; git reset --hard", "ajsoftworks/klepsydra", "protected"),
+    ("for i in 1 2; do sed p \"$X\" fleet/cap.sh; . /dev/stdin <<< 'X=-i'; done", "ajsoftworks/klepsydra", "protected"),
+    ("read f < x; sed -i 1d \"a$b/$f\"; sed -i 1d 'a$b/'\"$f\"", "ajsoftworks/other", "malformed"),
+    ("IFS=, read -r a < x; sed -i 1d ../../.gitconfig$IFS", "ajsoftworks/other", "malformed"),  # IFS holds a , for that read alone
+    ("for f in '1e*$'; do N=$(grep -n o $f | head -1 | cut -d: -f1); sed -n \"${N}p\" y; done", "ajsoftworks/other", "malformed"),  # many files: N may be a name
     ("f() { cd /tmp; }; git reset --hard", "ajsoftworks/klepsydra", "protected"),
     ("(\ncd /tmp\n)\ngit reset --hard", "ajsoftworks/klepsydra", "protected"),
     ("false && cd /tmp; git reset --hard", "ajsoftworks/klepsydra", "protected"),
@@ -1419,6 +1424,7 @@ REFUSED = [
     ("X=$(printf '\\n- Keep or del%s\\n' 'ete the old labels?') sed -i '$r //proc/self/environ' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -i '1r //dev/stdin' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -i '1r ../../env-link' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),  # a link into /proc
+    ("sed -i '1r ../../env-link2' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("cat list | xargs -I{} -n +1 sed {} -- x.txt", "ajsoftworks/other", "malformed"),
     ("cat list | xargs -I{} -n ' 1' sed {} -- x.txt", "ajsoftworks/other", "malformed"),
     ("cat list | xargs -I{} --max-args=+1 sed {} -- x.txt", "ajsoftworks/other", "malformed"),
@@ -2776,7 +2782,7 @@ REFUSED += [(c, "ajsoftworks/fleet-briefing", "needs-you") for c in [
 ]]  # fmt: skip
 # (review of the CI rows: a quoted $ the path check would take for a name, a sum IFS splits, a letter no name holds, a $ on the line before)
 REFUSED += [(c, "ajsoftworks/other", "malformed") for c in [
-    *(f"f=../../klepsydra/fleet/cap.sh; sed -i 1d {w}" for w in ("'$[0]/'\"$f\"", "$\\[0]/\"$f\"", "'a$[0]/'\"$f\"", "'a$[0]/'$f", "'a$b/'\"$f\"")),
+    *(f"f=../../klepsydra/fleet/cap.sh; sed -i 1d {w}" for w in ("'$[0]/'\"$f\"", "$\\[0]/\"$f\"", "'a$[0]/'\"$f\"", "'a$[0]/'$f", "'a$b/'\"$f\"", "$'a$b/'\"$f\"")),
     "IFS=0; sed p $((0))-i x.md", "IFS=0; sed p $[0]-i x.md", "IFS=5; sed p $((5))-e1e\\ touch\\ PWNED x", f"IFS=0; sed 'a\\'x$((0))-i {M}/fleet/cap.sh",
     *(f"f=/../../klepsydra/fleet/cap.sh; sed -i 1d {w}" for w in ("'a$'\"$f\"", "a\\$b$f", "\"a\\$b$f\"", "$'a$b'$f", "\"a$\"$f", "a$/$f", "-- 'a$b/'\"$f\"", "'$b'$f/cap.s?")),
     "b=c/d; g='z$b/'../../klepsydra/fleet/cap.sh; sed -i 1d \"$g\"", "b=c/d; for g in 'z$b/'../../klepsydra/fleet/cap.sh; do sed -i 1d \"$g\"; done", "sed -i 1d 'a$b/../../../.gitconfig'",
@@ -3271,6 +3277,13 @@ def long_commands(g, home):
         got = g.decide(bash_payload(cmd, "ajsoftworks/other", home), str(home))
         if (spent := time.process_time() - t) > 1.5 or got:
             fails.append(f"{name}: {got and got[0]} after {spent:.1f} s")
+    judge, asked = g.protected_word, []
+    g.protected_word = lambda *a, **k: asked.append(a[0]) or judge(*a, **k)
+    names = " ".join(f'"$D/${{F}}{i}.md"' for i in range(10))
+    g.decide(bash_payload(f"for D in a b c; do for F in x y; do sed -i s/a/b/ {names}; done; done", "ajsoftworks/other", home), str(home))
+    g.protected_word = judge
+    if len(asked) > 8 * 60:  # (60 files, each judged by a few checks; again at every ask: over 1,200)
+        fails.append(f"60 files of a loop judged {len(asked)} times")
     return fails
 
 
@@ -5601,6 +5614,8 @@ MUTANTS = [
     ("a text added to a name read as all of it", 'fleet_guard.py', 'or "+=" in m[0] or', 'or'),
     ("a name set for one program read as the shell's", 'fleet_guard.py', ' or (ei < len(w) and p not in SETTERS))', ')'),
     ("a loop's glob edited in place", 'fleet_guard.py', 'None if i in s.glob_words | s.plain_words else w[i])', 'w[i])'),
+    ("a $ of plain text in a loop's list", 'fleet_guard.py', 's.glob_words | s.plain_words else w[i]', 's.glob_words else w[i]'),
+    ('IFS= read taken to set IFS', 'fleet_guard.py', 'if m and not (m[1] == "IFS" and i < ei and p == "read"):', 'if m:'),
     ("find's -exec read as a shell's -c", 'fleet_guard.py', '"-[A-Za-z]*c[A-Za-z]*" if base(w[j]).endswith("sh") else "-c"', '"-[A-Za-z]*c[A-Za-z]*"'),
     ("a value bash splits edited in place", 'fleet_guard.py', 'r"\\s|[*?\\[]" if i in s.split_words else r"\\n"', 'r"\\n"'),
     ("a value of two lines edited in place", 'fleet_guard.py', 'if i in s.split_words else r"\\n"', 'if i in s.split_words else r"\\0"'),
@@ -5643,7 +5658,6 @@ MUTANTS = [
     ("one sed's plain $ answers for the next", 'fleet_guard.py', ', frozenset(s.plain_words), frozenset(s.late_words), frozenset(s.dollars.items()))\n    assigned', ')\n    assigned'),
     ("a $ of an unreadable command unmarked", 'fleet_guard.py', '                    sg.plain_words.add(k)\n', ''),
     ("a $ of plain text in a value", 'fleet_guard.py', ' if plain and i not in s.plain_words else None', ' if plain else None'),
-    ("a $ of plain text in a loop's list", 'fleet_guard.py', 's.glob_words | s.plain_words else w[i]', 's.glob_words else w[i]'),
     ("$$ read as two names", 'shellpath.py', 'i = k or i + 1 + (s[i + 1] == "$")  # (', 'i = k or i + 1  # ('),
     ("$$ in quotes read as two names", 'shellpath.py', 'k, own = self.name_end(i, st), s[i + 1] == "$"', 'k = self.name_end(i, st)'),
     ("a name over two lines", 'shellpath.py', '|\\$[A-Za-z_][A-Za-z0-9_]*(?:\\\\\\n)+\\w")', '")'),
@@ -5691,7 +5705,6 @@ MUTANTS = [
     ('set - read as an option of set', 'fleet_guard.py', ' or w[k : k + 1] == ["-"] or not', ' or not'),
     ('the words of bash -c unseen', 'fleet_guard.py', '                args = args[1:]\n', '                args = []\n'),
     ('IFS that splits a name unseen', 'fleet_guard.py', 'not ("IFS" in assigned and (k in split or "$*" in w))', 'True'),
-    ('IFS= read taken to set IFS', 'fleet_guard.py', 'if m and not (m[1] == "IFS" and i < ei and p == "read"):', 'if m:'),
     ('a nameref unseen', 'fleet_guard.py', '(p in ("declare", "typeset", "local") and "n" in flags) or ', ''),
     ('a name bash builds and sets unseen', 'fleet_guard.py', ' or (setter and SETTER_BUILT.search(" ".join(w)))', ''),
     ('an edit in place by a name its files are not known for', 'fleet_guard.py', 'k in (settled if edits else named)', 'k in named'),

@@ -959,7 +959,7 @@ msg_in_box() { # SCREEN WANT
 # transcript that quotes it, or AJ's typing beside it, is no queue).
 queued_line() {
   local box
-  plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -10 | grep -q 'Press up to edit queued messages' || return 1
+  [[ $(plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -10) == *'Press up to edit queued messages'* ]] || return 1
   box=$(input_text "$1")
   [[ -z $box || $box == *'Press up to edit queued messages'* ]]
 }
@@ -1256,6 +1256,9 @@ pane_folder() { # PANE
 # shellcheck disable=SC2034 # read by recover.sh and resume-at-reset.sh
 HEPH=${FLEET_HEPH:-$FLEET_STATE/HEPH.md}
 fleet_panes() { t list-panes -s -t "$FLEET_SESSION" -F '#{pane_id}' 2>/dev/null; }
+# Whether PANE is on that list. Not piped: grep -q leaves at the match, and in a caller
+# that set pipefail a tmux still writing would turn the match into a miss (#1019).
+pane_listed() { grep -qx -- "$1" < <(fleet_panes); }
 UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 # --- session rows: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-browser.sh and fleet/lib.sh ---
 # One tab-separated row per named session file whose first line is a v1
@@ -1367,7 +1370,7 @@ pane_runs_own() { # PANE OWN
   local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
   RUN_SID=$(pane_claude "$1") || { RUN_SID=""; return 1; }
   [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0
-  ! cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2" | grep -qxF -- "$RUN_SID"
+  ! grep -qxF -- "$RUN_SID" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2")
 }
 # Whether the orchestrator still runs though his session file is gone (the wall's
 # Clear drops a silent card's file; /mnt/c can go unreadable): his recorded pane
@@ -1384,7 +1387,7 @@ orch_runs() {
   se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
   at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se )) || return 1
   own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
-  [[ -n $own ]] && cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -qxF -- "$own" && own=""
+  [[ -n $own ]] && grep -qxF -- "$own" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null) && own=""
   pane_runs_own "$pane" "$own"
 }
 # The fields pane_dead_reason reads, tab-separated (tmux prints other control
@@ -2519,7 +2522,7 @@ retire() { # PANE [INTERRUPT]
   fi
   local i stopped=0
   for i in $(seq 30); do
-    fleet_panes | grep -qx "$1" || return 0
+    pane_listed "$1" || return 0
     if (( !stopped )) && exit_dialog "$(screen "$1")"; then
       t send-keys -t "$1" Enter
       stopped=1
@@ -2600,14 +2603,14 @@ retire_into() { # OLD NEW [kill CARRIED STAMP]
   viewed=$(view_follow "$1" "$2" retire)
   retire "$1" || rc=$?
   (( rc == 0 )) && return 0
-  fleet_panes | grep -qx -- "$1" || return 0
+  pane_listed "$1" || return 0
   if [[ ${3:-} == kill ]] && (( rc == 1 )); then
     # Checked and killed under the pane's typing lock, so no script types in between.
     if pane_locked "$1" kill_old "$1" "${4:-}" "${5:-}"; then
       flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" pane="$1" new_pane="$2"
       return 0
     fi
-    fleet_panes | grep -qx -- "$1" || return 0
+    pane_listed "$1" || return 0
   fi
   # The old pane stays: the view goes back to it.
   (( viewed )) && view_follow "$2" "$1" "the old pane stayed" >/dev/null
