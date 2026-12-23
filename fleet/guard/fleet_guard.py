@@ -271,10 +271,11 @@ SPLIT = way("run", "Split it into simpler commands, one per call.")
 NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
 NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
-FULL_PATH = way("name-folder", "Name the file by its absolute path: where the cd before it fails, it lands here.")
-FULL_REPO = way("name-folder", "Name the repository in the git command itself, git -C DIR with its absolute path: where the cd before it fails, git runs here.")
+FULL_PATH = way("name-folder", "Name the file by its absolute path: the guard takes a cd as one that may fail, which leaves the file here.")
+FULL_REPO = way("name-folder", "Name the repository in the git command itself, git -C DIR with its absolute path: the guard takes a cd as one that may fail, which leaves git here.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
+READ_SETTING = way("read", "claude has no config command now, so its words would be a prompt: to read a setting, use the Read tool on its settings file.")
 ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
@@ -1901,7 +1902,7 @@ def check_claude(words, ctx, env=None):
             continue
         if headless(rest):
             continue
-        ctx.deny("launch", "this starts an interactive Claude Code session from a tool call (`claude` without -p).", WORKER, ONE_ANSWER, TEXT)
+        ctx.deny("launch", "this starts an interactive Claude Code session from a tool call (`claude` without -p).", *([READ_SETTING] if rest[:1] == ["config"] else []), WORKER, ONE_ANSWER, TEXT)
         return
 
 

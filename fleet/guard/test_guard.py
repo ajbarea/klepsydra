@@ -2535,6 +2535,8 @@ WAY_JOBS = [
     ("tmux -S /tmp/tmux-1001/klepsydra send-keys -t %3 hi Enter", "ajsoftworks", ("message", "test-run")),
     ("tmux -S /tmp/x/klepsydra send-keys -t %3 hi Enter", "ajsoftworks", ("test-run", "message")),
     ("cd /tmp/q12/repo; git remote remove origin", "ajsoftworks/klepsydra/.claude/worktrees/w", ("name-folder", "change")),
+    ("claude config get autoUpdates 2>&1 | head -2", "ajsoftworks", ("read", "start-worker", "one-answer", "text")),
+    ("claude fix the config", "ajsoftworks", ("start-worker", "one-answer", "text")),
     ("mkdir -p /tmp/q12; cd /tmp/q12; git init -q", "ajsoftworks/klepsydra", ("name-folder", "change")),
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/gone; git commit -qam x", "ajsoftworks/klepsydra", ("name-folder", "change")),
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/gone; git remote remove origin", "ajsoftworks/klepsydra", ("change",)),  # refused in either
@@ -2560,7 +2562,7 @@ WAY_JOBS = [
 # (command, the commands its refusal names): a blank filled wrongly is worse than one left
 # open, as it sends the agent to another pull request or another agent.
 WAY_FILLS = [
-    ("cd /tmp/q12; cd ~/ajsoftworks/klepsydra && cd /tmp/q12; echo b > m2.txt", ["Name the file by its absolute path"]),
+    ("cd /tmp/q12; cd ~/ajsoftworks/klepsydra && cd /tmp/q12; echo b > m2.txt", ["Name the file by its absolute path", "a cd as one that may fail"]),
     ("env -C ~/ajsoftworks/other bash -c 'until gh pr checks 213 | grep -q pass; do sleep 60; done'", ["gh pr checks 213 -R OWNER/REPO --watch"]),
     ("tmux -S /tmp/x/sock send-keys -t %0 hi Enter", ["fleet send PANE "]),
     ("tmux -L klepsydra send-keys -t %3 hi", ["fleet send %3 "]),
@@ -4363,6 +4365,8 @@ MUTANTS = [
     ("any socket named klepsydra read as the fleet's", 'fleet_guard.py', 'not re.fullmatch(rf"/tmp/tmux-\\d+/{FLEET_SOCKET}", v)', 'base(v) != FLEET_SOCKET'),
     ("a shared git write after a cd that may fail told only to go by PR", 'fleet_guard.py', '*([] if all(in_repo(b, ctx) for b in bases) else [FULL_REPO]),', ''),
     ("a shared git write refused in either folder told to name one", 'fleet_guard.py', '*([] if all(in_repo(b, ctx) for b in bases) else [FULL_REPO]),', '*([] if len(bases) == 1 else [FULL_REPO]),'),
+    ("claude config told only to start a session", 'fleet_guard.py', '*([READ_SETTING] if rest[:1] == ["config"] else []), ', ''),
+    ("any word config read as claude's old command", 'fleet_guard.py', 'if rest[:1] == ["config"] else []', 'if "config" in rest else []'),
     ("a git command after a cd that may fail told only to make a worktree", 'fleet_guard.py', '*([] if sub == "worktree" or all(in_main_checkout(b, ctx) for b in bases) else [FULL_REPO]),', ''),
     ("a file meant for the folder of a cd told only to go by PR", 'fleet_guard.py', '*([FULL_PATH] if moved else [])', '*[]'),
     ("a file of main named whole told to name its folder", 'fleet_guard.py', 'any(os.path.relpath(path, d) in words for d in here)', 'True'),
