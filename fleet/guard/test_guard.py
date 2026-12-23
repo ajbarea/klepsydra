@@ -33,7 +33,7 @@ def load(folder):
 # recipe itself, a $(call ..) (techne's), a target that needs another, a recipe's if.
 SUITES_MAKEFILE = """UV ?= uv run
 HEAVY = $(if $(filter 1,$(HELD)),,HELD=1 bash fleet/heavy.sh)
-WORKERS := $(shell nproc)
+WORKERS = $(or $(strip $(PYTEST_WORKERS)),$(shell env -u OMP_NUM_THREADS nproc 2>/dev/null),auto)
 passes = p=0; $(1) -n $(WORKERS) -m "not serial" $(2) || p=$$?; exit $$p
 .PHONY: help test
 help: ## Show the targets
@@ -2466,7 +2466,7 @@ ALLOWED += [(c, SUITES) for c in [
     "python3 - <<'E'\nimport subprocess\nsubprocess.run([PY, '-m', 'pytest', '-q'], cwd=w)\nE", "python3 -c \"import os; os.system('pytest -q')\"",
     "timeout 3200 fleet heavy make pre-push", "timeout 20 fleet heavy make other", 'timeout 5 fleet heavy uv run pytest $T', "timeout $N fleet heavy make pre-push",
     "pytest -n \u00b2 tests/test_x.py", "pytest -xk foo", "pytest -qkfoo", "pytest --cov-report term-missing tests/test_x.py", "pytest --cov src tests/test_x.py",
-    "pytest --new-option x tests/test_x.py", "pytest README.md", 'pytest -m "$M"', "pytest $N", "make auto", "make wild", "FILE=tests/test_a.py make file",
+    "pytest --new-option x tests/test_x.py", "pytest --showlocals tests/test_x.py", "pytest README.md", 'pytest -m "$M"', "pytest $N", "make auto", "make wild", "PYTEST_WORKERS=1 make one", "FILE=tests/test_a.py make file",
     "timeout 0 fleet heavy make pre-push", "timeout " + "9" * 400 + " fleet heavy make pre-push", "timeout 5 fleet heavy bash " + "x" * 250 + " quick",
     "npx -p playwright tsc", "python3 -m playwright test",
     "FLEET_HEAVY_TIMEOUT=9 fleet heavy make pre-push", "timeout 1h fleet heavy make pre-push",
@@ -4529,14 +4529,14 @@ MUTANTS = [
     ("a plugin's option read as a flag only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (False,)]'),
     ("a plugin's option read with a value only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (True,)]'),
     ("a marker from a variable read as a leave-out", 'fleet_guard.py', 'any("$" in m or not re.match', 'any(not "$" in m and not re.match'),
-    ("a worker for each CPU not counted", 'fleet_guard.py', 'if inner == "shell nproc":', 'if False:'),
+    ("a worker for each CPU not counted", 'fleet_guard.py', 'elif re.fullmatch(r"shell (.*\\s)?nproc', 'elif False and re.fullmatch(r"shell (.*\\s)?nproc'),
+    ("a Makefile's or read as unknown", 'fleet_guard.py', 'elif inner.startswith("or "):', "elif False:"),
+    ("a Makefile's strip read as unknown", 'fleet_guard.py', 'elif inner.startswith("strip "):', "elif False:"),
     ("make's own words read as none", 'fleet_guard.py', '                    out.append("$_")\n', '                    pass\n'),
     ("make's $< read as nothing", 'fleet_guard.py', 'out.append(self.vars.get(c, "$_"))', 'pass'),
     ("a variable set for make ignored", 'fleet_guard.py', '{"MAKE": "make", **environ}', '{"MAKE": "make"}'),
     ("a Makefile of spaces read slowly", 'fleet_guard.py', 'now, line = [], re.sub(r"\\s{2,}", " ", line)', 'now = []'),
     ("python's own option read as the script", 'fleet_guard.py', 'k += 2 if rest[k] in ("-W", "-X") else 1', 'k += 1'),
-    ("coverage run by python not read", 'fleet_guard.py', 'if prog not in ("pytest", "coverage"):', 'if prog != "pytest":'),
-    ("any module of python read as a test runner", 'fleet_guard.py', 'if prog not in ("pytest", "coverage"):', 'if False:'),
     ("npx's package read as its program", 'fleet_guard.py', 'k += 2 if words[k] in ("-p", "--package") else 1', 'k += 1'),
     ("a timeout of 0 read as a limit", 'fleet_guard.py', '[m[2]] or None if m else None', '[m[2]] if m else None'),
     ("a timeout past any number crashes", 'fleet_guard.py', '(\\d{1,9}(?:\\.\\d+)?)([smhd]?)', '(\\d+(?:\\.\\d+)?)([smhd]?)'),

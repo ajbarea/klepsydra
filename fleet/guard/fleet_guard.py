@@ -4866,8 +4866,12 @@ class Makefile:
                 elif inner.startswith("call "):
                     name, *given = [self.expand(x, depth + 1, args) for x in self.split(inner[5:])]
                     out.append(self.expand(self.vars.get(name.strip(), ""), depth + 1, {str(n): x for n, x in enumerate(given, 1)}))
-                elif inner == "shell nproc":
+                elif re.fullmatch(r"shell (.*\s)?nproc(\s+2>\s*\S+)?\s*", inner):
                     out.append("auto")  # as pytest -n counts it
+                elif inner.startswith("strip "):
+                    out.append(self.expand(inner[6:], depth + 1, args).strip())
+                elif inner.startswith("or "):
+                    out.append(next((x for x in (self.expand(y, depth + 1, args) for y in self.split(inner[3:])) if x.strip()), ""))
                 elif inner.startswith("if "):  # either branch may be the one taken
                     out += [" " + self.expand(x, depth + 1, args) for x in self.split(inner[3:])[1:]]
                 elif not inner.startswith(("info ", "warning ", "eval ")):  # (these leave nothing)
@@ -4977,8 +4981,6 @@ def whole_suite(words, pi, folder, ctx, env, depth=0):
     prog, rest = base(words[ei]), words[ei + 1 :]
     if re.fullmatch(r"python[0-9.]*", prog):
         prog, rest = module_run(rest)
-        if prog not in ("pytest", "coverage"):
-            return False
     if prog == "coverage" and rest[:1] == ["run"]:
         prog, rest = module_run(rest[1:])
         if prog != "pytest":
