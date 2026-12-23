@@ -292,6 +292,8 @@ done
 MAIL=$was; folder "$HOME/.claude" "$A"
 printf 'xdg-open %q\n' "$AUTH" >"$T/login"
 check "a tool that calls xdg-open reaches the same place" "$(sign_quick "$home_key" | head -1)" $'open\t'"$AUTH"
+printf 'printf "\\036open https://claude.com/cut"; sleep 1.2; echo /short\n' >"$T/login"
+check "an address that comes in two halves is opened whole, once" "$(sign_quick "$home_key" | grep open)" $'open\thttps://claude.com/cut/short'
 printf "xdg-open 'file:///etc/passwd'; xdg-open 'http://x.example/'; xdg-open\n" >"$T/login"
 check "only an https address is passed on" "$(sign_quick "$home_key")" $'done\tin'
 
@@ -305,7 +307,9 @@ rm -f "$HOME/.claude-team/.claude.json"
 check "claude: an account another folder already has" "$(sign_quick "$team_key" | tail -1)" $'done\ttwin'
 folder "$HOME/.claude-team" "$B"
 check "claude: even where this folder had another" "$(sign_quick "$team_key" | tail -1)" $'done\ttwin'
-folder "$HOME/.claude-team" "$B"
+echo '{}' >"$HOME/.claude-team/.claude.json"; echo '{}' >"$HOME/.claude.json"; echo : >"$T/login"
+check "claude: two folders that name no account do not share one" "$(sign_quick "$team_key")" $'done\tin'
+folder "$HOME/.claude" "$A"; folder "$HOME/.claude-team" "$B"
 echo 'exit 1' >"$T/login"; check "a login that failed" "$(sign_quick "$home_key")" $'done\tfailed'
 echo 'exit 0' >"$T/login"; status .claude '{"loggedIn":false}'
 check "a login that says it worked and did not" "$(sign_quick "$home_key")" $'done\tfailed'
@@ -471,8 +475,12 @@ folder "$HOME/.claude-team" "$B"
 : >"$T/calls"
 for who in "$A" - ''; do
   check "claude: an account the page did not ask about ('$who') stays signed in" "$(L signout "$team_key" "$who" 2>&1) $(grep -c logout "$T/calls")" \
-    "Another account is signed in there now. Nothing was signed out. 0"
+    "That account is no longer signed in there. Nothing was signed out. 0"
 done
+echo '{}' >"$HOME/.claude-team/.claude.json"
+check "claude: nor is it said that another is there when nobody is" "$(L signout "$team_key" "$B" 2>&1)" \
+  "That account is no longer signed in there. Nothing was signed out."
+folder "$HOME/.claude-team" "$B"
 check "claude: which account is always said" "$(L signout "$team_key" 2>&1) $(grep -c logout "$T/calls")" "usage: klepsydra-launch.sh signout KEY WHO 0"
 check "claude signs out of the one folder" "$(L signout "$team_key" "$B") $(grep logout "$T/calls")" "Signed out. claude [$HOME/.claude-team] auth logout env=0"
 check "and the other stays signed in" "$(state "$home_key")" in

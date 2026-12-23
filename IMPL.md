@@ -57,7 +57,9 @@
 - Review r11 (fresh Opus, on c1469593): 0 Blocking, 1 Should-fix, 2 nits. Going back to the first account said nothing where another
   folder had taken it: the script now asks for a twin before "another account", and `weigh` looks after either word. A sign-out drops
   how the last sign-in ended.
-**Next**: r12 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r12 (fresh Opus, on aa02b23e): 0 Blocking, 1 Should-fix, 2 nits. About one sign-in in 450 opened an address cut short, when the
+  read's time limit fell inside its line: a page is now opened only from a whole line.
+**Next**: r13 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

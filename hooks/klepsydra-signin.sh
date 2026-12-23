@@ -354,13 +354,14 @@ signin_exec() {
   cd -- "$HOME" && exec "$@"
 }
 
-# One line of the tool's: the address or the code in it goes to the app, once
-# each, and nothing else does.
-signin_say() { # LINE
+# One line of the tool's, or what there is of it (PART): the address or the code
+# in it goes to the app, once each, and nothing else does. A page is opened only
+# from a whole line, since the read's time limit can cut its address short.
+signin_say() { # LINE [PART]
   local s=$1 u
   if [[ $s == *$'\036open '* ]]; then
     u=${s##*$'\036open '}
-    [[ $u =~ ^https://[^[:space:][:cntrl:]]+$ ]] && printf 'open\t%s\n' "$u"
+    [[ -z ${2:-} && $u =~ ^https://[^[:space:][:cntrl:]]+$ ]] && printf 'open\t%s\n' "$u"
     s=${s%%$'\036open '*}
   fi
   while [[ $s =~ $'\e'\[[0-9\;?]*[A-Za-z] ]]; do s=${s/"${BASH_REMATCH[0]}"/}; done
@@ -449,7 +450,7 @@ signin_run() {
     if IFS= read -r -t 0.5 -u "$out" line; then signin_say "$buf$line"; buf=""
     elif [[ -n $line ]]; then # a prompt ends in no newline, and a spinner never does
       buf+=$line; (( ${#buf} <= 4096 )) || buf=${buf: -4096}
-      signin_say "$buf"
+      signin_say "$buf" part
     fi
     if [[ -e $SIGNIN_WORK/cancel ]]; then word=cancelled
     elif ! kill -0 "$TOOL_PID" 2>/dev/null; then
@@ -530,7 +531,7 @@ signin_out() { # WHO
   local who=$1 left
   case $TOOL in
     claude)
-      [[ $(signin_account "$DIR") == "${who#-}" ]] || fail "Another account is signed in there now. Nothing was signed out."
+      [[ $(signin_account "$DIR") == "${who#-}" ]] || fail "That account is no longer signed in there. Nothing was signed out."
       signin_remember "$DIR"
       signin_claude "$DIR" auth logout >/dev/null ;;
     agy) (cd -- "$HOME" && timeout -k 2 "$SIGNIN_ASK" "$AGY" logout </dev/null >/dev/null 2>&1) ;;
