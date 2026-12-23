@@ -18,6 +18,8 @@
   (`cutApart`), a number stays with its account and never makes another's name, two untested parts have tests, the preview fits at 320 px.
   Left: a section's Reset does not reach a hidden account with no reading, since a reset never reaches past what is on screen; it comes
   back hidden, with its change dot. Alerts and the new-session dialog still use the bare label, as before the branch.
+- Review r3 (fresh Opus, on 7996d1ea): clean, 4 nits. Fixed with the merge of main: no name changes as another account is hidden, a number
+  another name has is passed over, and the other chips' marks have a test. Left: an account with no name beside an organisation called "Claude 1".
 **Next**: independent review until clean, then the merge; then #972 (sign-in and status on the same rows) on its own branch.
 **Verify**: `node --test src/*.test.js`; `cargo test --workspace` in src-tauri (it builds in WSL now that webkit2gtk-4.1 is installed);
 `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py`.

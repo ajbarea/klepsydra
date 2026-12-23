@@ -308,8 +308,17 @@ function cutApart(names) {
     while (words.every((w) => same < w.length - 1 && w[same] === words[0][same])) same++;
     ids.forEach((id, i) => cut.set(id, cutName(words[i].slice(same).join(" "))));
   }
-  // Still the same: numbered by id, so neither number moves as the readings do.
-  for (const ids of met(cut)) ids.sort().forEach((id, i) => cut.set(id, `${cut.get(id)} ${i + 1}`));
+  // Still the same: numbered by id, so neither number moves as the readings do, past a number another name has.
+  const taken = new Set(cut.values());
+  for (const ids of met(cut)) {
+    let n = 0;
+    for (const id of ids.sort()) {
+      const name = cut.get(id);
+      do n++;
+      while (taken.has(`${name} ${n}`));
+      cut.set(id, `${name} ${n}`);
+    }
+  }
   return cut;
 }
 
@@ -319,13 +328,14 @@ function cutApart(names) {
  * account, so hiding one never moves it to another chip. Two Claude chips
  * side by side each wear the Claude mark and a name (`who`): the
  * organisation's first word, or its whole name when two start alike or it has
- * a number. A long one is cut; the chip's hover has it whole.
+ * a number. The names are worked out on every Claude chip too, so none changes
+ * as another is hidden. A long one is cut; the chip's hover has it whole.
  */
 export function shownChips(chips, hidden = []) {
   const off = new Set(hidden);
   const shown = chips.filter((c) => !off.has(c.id));
-  const claude = shown.filter((c) => c.harness === "claude");
-  if (claude.length < 2) return shown;
+  if (shown.filter((c) => c.harness === "claude").length < 2) return shown;
+  const claude = chips.filter((c) => c.harness === "claude");
   const first = (c) => c.label.split(/[\s\-_·/.]+/).find(Boolean) ?? "Claude";
   const firsts = claude.map(first);
   const who = cutApart(claude.map((c, i) => [c.id, (c.numbered || firsts.indexOf(firsts[i]) !== firsts.lastIndexOf(firsts[i])) && c.label ? c.label : firsts[i]]));

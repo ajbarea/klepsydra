@@ -87,7 +87,7 @@
   margin: 0 -12px; padding: 12px; border-radius: 10px; min-height: 60px; scroll-margin-block: 80px;
   transition: background 160ms;
 }
-.settings-row:is(:hover, :focus-within) { background: var(--card-quiet); }
+.settings-row:hover, [data-keys] .settings-row:focus-within { background: var(--card-quiet); }
 .settings-row.found { animation: set-found 1600ms var(--ease); }
 @keyframes set-found { 0%, 60% { background: var(--button-bg); } }
 .settings-row-info { display: grid; gap: 2px; flex: 1 1 220px; min-width: 0; }

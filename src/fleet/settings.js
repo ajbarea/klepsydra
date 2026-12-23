@@ -101,6 +101,21 @@ const LAYOUT_ART = {
   E: '<rect x="1" y="1" width="62" height="38" rx="4"/><path class="floor" d="M7 7h20v12H7zM7 22h20v12H7zM31 7h10v12H31zM31 22h10v12H31z"/><path class="door" d="M43 1h16a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4H43z"/>',
 };
 
+// Pressed alone, these move nothing on the page.
+const NOT_IN_USE = /^(Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|ScrollLock|PrintScreen|AudioVolume\w+|Media\w+)$/;
+
+/**
+ * Keep `data-keys` on `root` while keys are the last input used, not the pointer.
+ * Called as the wall loads: the click or key that first opens this page comes before it is built.
+ */
+export function watchKeys(root = document.documentElement) {
+  root.toggleAttribute("data-keys", true);
+  document.addEventListener("keydown", (e) => {
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && !NOT_IN_USE.test(e.key)) root.toggleAttribute("data-keys", true);
+  }, true);
+  document.addEventListener("pointerdown", () => root.toggleAttribute("data-keys", false), true);
+}
+
 /**
  * Mount the page into `container`. `bindings` holds the wall's state by
  * registry `bind` name, each { view(), write(value), flush?(), latest?, press?(button) } (flush
@@ -314,16 +329,21 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   for (const s of SECTIONS) bulk.push(bulkReset($(`#sec-${s.id} .settings-head`), `Reset ${s.title}`, s.title, () => entriesOf(s.id)));
   bulk.push(bulkReset($(".settings-foot"), "Reset all settings…", "All settings", () => entriesOf(null), askAll));
 
-  // The preview lights what the row in use changes: the one under the pointer, else the one with the focus.
+  // The preview lights what the row in use changes: the one under the pointer, else
+  // the one the focus is in while keys are in use (watchKeys). A click leaves its focus on the option, and that
+  // must not hold the effect (#997). `:focus-visible` cannot tell: a clicked select or text field has it too.
   let relight = 0;
   function light() {
     cancelAnimationFrame(relight); // the frame after: a focusout still finds the focus where it was
     relight = requestAnimationFrame(() => {
-      const el = container.querySelector(".settings-row:hover") ?? container.querySelector(".settings-row:focus-within");
+      const el = container.querySelector(".settings-row:hover") ?? container.querySelector("[data-keys] .settings-row:focus-within");
       stage.light(rows.get(el?.dataset.rowId)?.row.stage ?? null);
     });
   }
-  if (stage) for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) container.addEventListener(type, light);
+  if (stage) {
+    for (const type of ["pointerover", "pointerleave", "focusin", "focusout", "keydown"]) container.addEventListener(type, light, true);
+    document.addEventListener("pointerdown", light, true); // the window's scrollbar is outside the page's container
+  }
 
   // A row's own control: a button beside its switch is something else.
   const focusControl = (e) => (e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])"))?.focus();
@@ -684,7 +704,9 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       window.removeEventListener("scroll", onMove);
       window.removeEventListener("resize", onMove);
       for (const type of MOVED_ON) window.removeEventListener(type, onMovedOn);
+      document.removeEventListener("pointerdown", light, true);
       cancelAnimationFrame(marking);
+      cancelAnimationFrame(relight);
       container.replaceChildren();
     },
   };

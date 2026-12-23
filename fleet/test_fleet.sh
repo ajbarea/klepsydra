@@ -1715,12 +1715,12 @@ printf '#!/bin/sh\nprintf "%%s" "$FLEET_BRIEFING"\n' >"$work/pybin/python3"; chm
 check "#531: fleet shots hands prune_shots.py the folder lib.sh resolves" \
   "$(env -u FLEET_BRIEFING HOME="$work/rh1" FLEET_WSL_BRIEFING="$work/rw0" PATH="$work/pybin:$PATH" bash "$here/fleet" shots)" "$work/rh1/fleet-briefing"
 check "--check passes a current brief" "$(bash "$here/brief.sh" --check "$out" 2>/dev/null; echo $?)" "0"
-sed 's/^Usage cap: run at most two/Usage cap: run at most three/' "$out" >"$FLEET_STATE/task-old.src"
+sed 's/^Usage cap: .*/Usage cap: an old wording./' "$out" >"$FLEET_STATE/task-old.src"
 check "--check names a brief whose shared rules drifted" "$(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" "$out" 2>/dev/null)" "stale: task-old.src"
 printf 'Last item (AJ 10-28): ship the thing.\n' >>"$FLEET_STATE/task-old.src"
 bash "$here/brief.sh" --refresh "$FLEET_STATE/task-old.src" >/dev/null 2>&1
 check "--refresh brings the rules up to date, keeping the body and a line added after them" \
-  "$(head -2 "$FLEET_STATE/task-old.src" | tr '\n' '|')$(grep -c '^Usage cap: run at most two' "$FLEET_STATE/task-old.src") $(grep -c 'at most three' "$FLEET_STATE/task-old.src") $(grep -c '^Last item (AJ 10-28): ship the thing.$' "$FLEET_STATE/task-old.src") $(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" >/dev/null 2>&1; echo $?)" \
+  "$(head -2 "$FLEET_STATE/task-old.src" | tr '\n' '|')$(grep -cxF "$(grep '^Usage cap: ' "$here/brief-tail.md")" "$FLEET_STATE/task-old.src") $(grep -c 'an old wording' "$FLEET_STATE/task-old.src") $(grep -c '^Last item (AJ 10-28): ship the thing.$' "$FLEET_STATE/task-old.src") $(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" >/dev/null 2>&1; echo $?)" \
   "Do X.|Then Y.|1 0 1 0"
 # A rule without a colon, or under a label the tail has since renamed, is
 # still an old rule. A throwaway repo holds an old tail and the current one, so
@@ -1803,6 +1803,7 @@ check "the tail makes sister sweeps automatic for every agent (AJ 12-18)" "$(gre
 check "the tail and the headless rules close the Playwright browser after its last action (#379)" \
   "$(grep -c '^Browser (AJ 11-14, #379): after the last browser action of a task, call the Playwright MCP.s .browser_close. in the same turn' "$here/brief-tail.md") $(grep -c '^4. Browser: after the last browser action' "$here/headless-rules.md")" "1 1"
 check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(grep -c '^Asks for AJ stay private' "$here/brief-tail.md")" "1"
+check "the tail and the launcher name the same subagent limit" "$(sed -n 's/^Usage cap: up to \([0-9]*\) subagents.*/\1/p' "$here/brief-tail.md")" "$(grep -o 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=[0-9]*' "$here/launch.sh" | cut -d= -f2)"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
 check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-guard., .make test-heavy-lock., .make test-slice. and .make shellcheck. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"

@@ -186,7 +186,8 @@ test("two Claude accounts side by side are both named; one alone needs no name (
   const all = chips(LIVE);
   const who = (list) => list.filter((c) => c.harness === "claude").map((c) => [c.who, c.mark]);
   assert.deepEqual(who(shownChips(all)), [["Personal", { icon: "claude" }], ["RIT", { icon: "claude" }]]);
-  assert.ok(shownChips(all).filter((c) => c.harness !== "claude").every((c) => c.who === undefined));
+  const others = (list) => list.filter((c) => c.harness !== "claude");
+  assert.deepEqual(others(shownChips(all)), others(all), "the others stay as they are, mark and all");
   assert.deepEqual(who(shownChips(all, ["96130a18-106b"])), [[undefined, { icon: "claude" }]]);
   assert.deepEqual(who(shownChips(all, ["6f5fe38b-9f23"])), [[undefined, { mono: "RIT" }]]);
   const two = (a, b) => who(shownChips(chips([reading("a", a, { five_hour: win(1, 99) }), reading("b", b, { five_hour: win(2, 99) })]))).map(([w]) => w);
@@ -215,6 +216,14 @@ test("a number stays its account's own: when its twin is hidden, and beside a na
   assert.deepEqual(names, ["Claude · Personal 1", "Claude · Personal 2", "Claude · Personal 3"]);
 });
 
+test("no account's name on the meter changes as another is hidden (#555)", () => {
+  for (const labels of [["Quarry-Works-Engineering-Team", "Quarry-Works-Marketing-Team", "Quarry-Works-Fundraising-Team"], ["Acme", "Acme Engineering Lab", "RIT"], ["Personal", "Personal", "RIT"]]) {
+    const all = chips(labels.map((l, i) => reading(`id-${i}`, l, { five_hour: win(5, 99) }))).filter((c) => !c.placeholder);
+    const names = new Map(shownChips(all).map((c) => [c.id, c.who]));
+    for (const { id } of all) for (const c of shownChips(all, [id])) assert.equal(c.who, names.get(c.id), `${id} hidden`);
+  }
+});
+
 test("a long organisation's name is cut in the middle, and two that differ at the end still do (#555)", () => {
   const who = (...labels) => shownChips(chips(labels.map((l, i) => reading(`id${i}`, l, { five_hour: win(5, 99) })))).filter((c) => c.who).map((c) => c.who).sort();
   const long = "Acme Research Laboratory for Distributed Systems";
@@ -228,6 +237,8 @@ test("a long organisation's name is cut in the middle, and two that differ at th
   assert.deepEqual(who("Quarry Works Big Team", "Quarry Works Big Team Big Team"), ["Team", "Team Big Team"], "a name keeps its last word");
   assert.deepEqual(who("Quarry-Works-East-Team", "Quarry-Works-West-Team"), ["Quarry-Wo…ast-Team", "Quarry-Wo…est-Team"]);
   assert.deepEqual(who("Quarry-Works-Engineering-Team", "Quarry-Works-Marketing-Team"), ["Quarry-Wo…ing-Team 1", "Quarry-Wo…ing-Team 2"]);
+  assert.deepEqual(who("Quarry Works Engineering Team", "Quarry Works Marketing Team", "Engineering Team", "Engineering Team 1"),
+    ["Engineering Team 1", "Engineering Team 2", "Engineering Team 3", "Marketing Team"], "a number another name has is passed over");
 });
 
 test("every chip carries a spoken line naming each shown window", () => {
