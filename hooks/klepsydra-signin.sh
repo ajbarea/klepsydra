@@ -277,12 +277,12 @@ signin_row_copilot() {
   local said
   command -v "$COPILOT" >/dev/null 2>&1 || { signin_row copilot copilot missing; return; }
   said=$(signin_copilot_said)
+  [[ -n $said ]] || { signin_row copilot copilot unknown; return; }
   jq -c '{key: "copilot", tool: "copilot"} + (
     if .isAuthenticated | not then {state: "out"}
     elif .authType == "user" then {state: "in"}
     elif .authType == "gh-cli" then {state: "in", via: "gh"}
-    else {state: "other"} end)' <<<"${said:-null}" 2>/dev/null | grep '"state"' | { [[ -n $said ]] && cat; } | grep . ||
-    signin_row copilot copilot unknown
+    else {state: "other"} end)' <<<"$said"
 }
 
 signin_row_now() { # the row of KEY, asked now

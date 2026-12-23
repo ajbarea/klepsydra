@@ -561,7 +561,7 @@ two true false; touch "$T/gh.broken"
 check "gh: a sign-out nobody can confirm says that" "$(L signout gh "$LOGIN" 2>&1)" "Could not confirm the sign-out. Check again."; rm -f "$T/gh.broken"
 printf '#!/bin/bash\nexit 0\n' >"$work/bin/copilot-gone"; chmod +x "$work/bin/copilot-gone"
 check "copilot: one that is over at once could not be checked, and nothing is said on stderr" \
-  "$(KLEPSYDRA_COPILOT="$work/bin/copilot-gone" L signins 2>&1 | jq -c '.rows[] | select(.tool == "copilot") | .state')" '"unknown"'
+  "$(trap '' PIPE; KLEPSYDRA_COPILOT="$work/bin/copilot-gone" L signins 2>&1 | jq -c '.rows[] | select(.tool == "copilot") | .state')" '"unknown"'
 check "copilot cannot from here" "$(L signout copilot - 2>&1)" "Copilot signs out only inside a session: type /logout there."
 check "without its script the launcher says what to run" "$(cp "$launch" "$work/alone.sh"; bash "$work/alone.sh" signins 2>&1)" "The sign-in script is not installed. Run: fleet install"
 
