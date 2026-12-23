@@ -85,12 +85,12 @@ const FIGURES = (totals) => {
 
 /**
  * Wire a drawer to `dialog`, toggled by `button` (which takes focus back when
- * the opener is gone) and reopened from `tab`, sharing `edge` with the other
+ * the opener is gone, or `standIn` where the button is not drawn) and reopened from `tab`, sharing `edge` with the other
  * side panels. `sessions()` gives the wall's current sessions, `cast()` the
  * character theme now worn, `fetchToday(session)` the ledger_today view;
  * `onResized()` runs once at the end of a drag of the separator.
  */
-export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchToday, onResized, saveWidth }) {
+export function createDrawer({ dialog, button, standIn = null, tab, edge, sessions, cast, fetchToday, onResized, saveWidth }) {
   const content = dialog.querySelector(".ledger-content");
   const dayLabel = dialog.querySelector(".ledger-day");
   let filter = null; // a session id, or null for all
@@ -375,7 +375,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
   const panel = createSidePanel({
     name: "ledger", dialog, button, tab, edge, onResized, saveWidth,
     // Focus goes back to what opened it, or to the Ledger button once that is gone.
-    returnTo: () => (usable(opener) ? opener : button),
+    returnTo: () => [opener, button, standIn].find(usable) ?? button,
     onOpen: () => (resuming ? resume() : start()),
     onShut: (forGood) => {
       clearTimeout(later);

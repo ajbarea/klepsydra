@@ -1,5 +1,19 @@
 # IMPL: klepsydra main
 
+## Branch feat/calm-streams-1016 (#1016): Today is the streams
+- **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served
+  wall and the phone), `menu.js` (menu keys, shared with a card's menu), the bar's Details and More in `wall.js`. The wall's one density (`wall_density`) sizes the
+  streams too, and reaches the phone in its snapshot (`phone.rs` `set_density`). On the phone: 44 px rows, the page's own scroll, a tap opens a sheet
+  (`fillDetail`). The water is capped at 30 frames a second (#700). `day.js`: a card newer than the day log speaks in the stream as in the pool.
+- **Left to #927**: the phone's pinned header, gauges and agent cards.
+- **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet phone`; `fleet heavy uv run -q --no-project --with playwright python -I
+  scripts/test_wall_browser.py` with the case names `calm_*`, `water_clock*`, `settings_over_today`, `palette_streams`, `palette_light`; `scripts/test_phone_browser.py`.
+- **Reviewed** (a fresh Opus each round): r1 to r3 fixed (r3: a card's new time with its state unchanged cut the stream); r4 found no fault in the
+  product's rules, one test that could not fail and four nits, all fixed; r5 is clean, its test nits fixed. Left: at 360 px **Fold runs** covers a few
+  letters of "API jobs not read".
+- **Fails on main too** (#935, and `never_scrolls_comfortable`, `grows`, `idle_loop` in `scripts/test_wall_browser.py`): not this branch's.
+- **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
+
 ## Branch fix/gate-flakes-1019 (#1019): a busy PC never fails a good branch (PR 1 of 2)
 - **Done**: no pipe into `grep -q` where pipefail can be on (launcher, lib.sh with `pane_listed`, cap.sh, close.sh, test_launch.sh); the wrap-up and
   push-guard suites hand a hook that may not read its input a here-string; the four clock checks in `fleet/test_accounts.sh` ask whether a hung

@@ -41,10 +41,10 @@ const duration = (minutes) => {
   return hours ? `${hours}h${rest ? ` ${rest}m` : ""}` : `${minutes}m`;
 };
 
-/** The backlog line and its per-repository popover rows, hidden until ci.json has backlog data. */
+/** The backlog line and its per-repository popover rows, hidden until ci.json has backlog data; its `tone` says whether the counts can be trusted. */
 export function backlogView(backlog, { stale = false, ageMinutes = null } = {}) {
   if (!backlog || typeof backlog !== "object" || Array.isArray(backlog)) {
-    return { hidden: true, label: "", title: "", rows: [] };
+    return { hidden: true, label: "", tone: "", title: "", rows: [] };
   }
   const unread = count(backlog.unread) ?? 0;
   const repoIncomplete = unread > 0;
@@ -62,6 +62,7 @@ export function backlogView(backlog, { stale = false, ageMinutes = null } = {}) 
     .map((r) => ({ repo: r.repo, issues: count(r.issues), prs: count(r.prs) }));
   return {
     hidden: false,
+    tone: stale ? "stale" : incomplete ? "warn" : "ok",
     label: `Open${stale ? ` (stale ${staleAge})` : ""}: ${metric("issues", "issues")} · ${metric("prs", "PRs")} · ${metric("queue", "queue")} · ${metric("yours", "yours")}`,
     title: stale
       ? `The CI watch last reported ${staleAge} ago; backlog totals may be outdated, and trend changes are withheld.`

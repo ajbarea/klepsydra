@@ -184,6 +184,7 @@ def today(browser, port):
     page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
     page.keyboard.press("t")
     page.wait_for_function("document.querySelectorAll('#water-clock .src').length > 3")
+    page.click("#wc-newcomer [data-show='']")  # the first visit's line, once answered
     page.wait_for_timeout(SETTLE_MS)
     shot = page.screenshot()
     page.close()
