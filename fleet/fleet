@@ -3,6 +3,10 @@
 #   fleet doctor [--json FILE]  check the fleet's health, one line per check (and a report)
 #   fleet doctor --prune        drop finished agents' rows from panes.tsv (a backup beside it)
 #   fleet log [N]         the last N decisions (default 30), as plain lines
+#   fleet guard misfire [ID] [--suggestion | --right] [WHY]  mark a fleet guard refusal wrong (its id is in
+#                         its message; without one, this session's last), or the way it named as broken
+#   fleet guard misfires | log [N] | stats [--days N]  the marked ones judged again; the last refusals;
+#                         refusals per 100 guarded calls and the share marked (#941)
 #   fleet trace [--session SID | --name NAME | --pr N --repo R | --run ID | --commit SHA] [--since T] [--gh]
 #                         one timeline from every fleet, hook, CI, delegate, headless, keryx and
 #                         transcript log for that subject; --failures [--hours N] lists what went
@@ -92,6 +96,7 @@ case $cmd in
     fi
     tail -n "${1:-30}" "$FLEET_LOG" | jq -r '[.ts[0:19], .level, .target, .message] + ([to_entries[] | select(.key | IN("ts","level","target","message","run_id","trace_id","span_id","parent_span_id","parent_trace","caller_session") | not) | "\(.key)=\(.value)"]) | join(" ")'
     ;;
+  guard) exec python3 -I "$here/guard_log.py" "$@" ;;
   trace)
     # shellcheck source=fleet/lib.sh
     . "$here/lib.sh"

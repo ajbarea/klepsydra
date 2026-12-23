@@ -1,5 +1,35 @@
 # IMPL: klepsydra main
 
+## Branch feat/guard-misfire-941 (#941): every fleet guard refusal on record, and a way to mark a wrong one
+- The refusal's fleet.log line (`log_refusal`, and `record` in fleet-guard.sh) now has the id the refusal shows, the check's name,
+  the `agent_id` and the `tool_use_id`. The transcript holds the call whole, so the guard writes no copy of its own.
+- `fleet guard misfire [ID] [--suggestion | --right] 'WHY'`, `misfires` (judged again by the checkout's guard), `log`, `stats`:
+  `fleet/guard_log.py`. A mark keeps the call, secrets redacted, in `guard-misfires.jsonl`.
+- `shown()` cuts a text before it redacts it, since the patterns' time grows with the square of the length.
+- Marking never changes a verdict. No refusal is made or lifted by this branch.
+- Checks: `refusal_ids` in fleet/guard/test_guard.py with 24 mutants, `fleet/test_guard_log.py` (CI step "Guard log tests").
+- Before (7 days to 12-23, `fleet guard stats`): 593 refusals of 26,102 guarded calls, 2.3 per 100.
+- Review r1 (fresh Opus): 6 Should-fix (redaction slow and leaky, flag order, mistyped ids, a rate with no log, a log failure that
+  changed the refusal), 7 nits; fixed, most by dropping the second copy of the call.
+- Review r2 (fresh Opus, on 4a1867c5): 1 Should-fix (a mark kept secrets the log hides), 4 nits; all fixed. A mark is now redacted by the
+  guard's patterns, then trace.py's; both places are tested on one list of shapes (`secret_shapes()` in test_guard.py).
+- Review r3 (fresh Opus, on 33cb29e4): clean, 4 nits; three pattern nits fixed after it. The verify pass (on c3b87202) found
+  that fix leaked escaped single quotes and nested escaped ones: fixed, and compared with the older patterns on 37,000 generated quotings
+  (`diff_redact.py` in the tools folder). A last verify pass (on 6aabbd57) was clean. Known gaps it named, left as they are: a value in escaped
+  quotes on the line after its name (`(?=\\*["'])` would hide it), and a quote inside a secret at three quoting levels.
+**Next**: the PR is open; merge it once CI is green and its comments are read, then `fleet install` from main. Then the `friction-harvest` prompt in `~/.local/state/fleet-orchestrator/schedule.json` reads
+`fleet guard stats` and `fleet guard misfires`.
+**Then, in order (the brief has the details)**: #989 (each refusal's way out as data, and a test that it passes the guard and fits the job; about
+65 `ctx.deny` sites, a handful of repeated ways); #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface.
+**Misreads met on 12-22, cases for the misparse and sed steps**: a quoted heredoc written with `cat` to a scratch file whose text holds
+`here=$root/fleet` (read as a write to the main checkout); `umask 077` in the main checkout ("may change files"); `sed "s|$HOME|~|"` to stdout;
+`sed -n 226,229p $D/docs/x.md`; `bash -n fleet/install.sh` (read as an install); `sed -n 1,9p $C`. Slow: a 16.5 KB heredoc took 52.6 s to judge, and
+200 KB of `://` or `a=` takes 1.5 s.
+**Tools**: `~/.local/state/fleet-orchestrator/guard-dx/` holds `replay.py`, `extract.py`, `summ.py` (a week of real calls judged by a given guard;
+main's on 12-22: 1,200 of 24,941 refused, 561 live) and `mut941.py` (only this branch's mutants, 40 s).
+**At the job's end**: one line in needs-you.md for the root reinstall (command in docs/fleet-guard.md): until then the installed guard is the old one, so
+its log lines have no check or call id.
+**Verify**: `python3 -I fleet/test_guard_log.py`; `make test-guard` (last full run, before the redesign: 1077 of 1077 mutants killed).
 ## Branch fix/river-truth-973 (#973, #974): the river's line, ask, lock and chip tell the truth
 - Line (#973): `hover()` set the line to `labelW + x`, but it sits inside `#wc-plot`, which starts after the names: off by 236 px (68 on
   a phone). Now `x`. Browser case `water_clock_line_under_mouse` (1920, 1280, 954, 390).
@@ -21,23 +51,6 @@
 **Next**: CI green, merge, then `fleet install` and the app build (all the orchestrator's).
 **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib history` in src-tauri; `make test-heavy-lock`;
 `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock_line_under_mouse water_clock_labels`.
-
-## Branch fix/guard-remote-settings-988 (#988): the guard runs where an organization's settings replace the managed entry
-- Cause: Claude Code uses the first managed source with a policy key; settings the login's organization sends come before
-  `/etc/claude-code/managed-settings.d`, so one server key switches the guard off in every session of that login.
-- `managed_file_skipped DIR` (lib.sh) reads the folder's `remote-settings.json`; an unreadable one counts as skipping.
-- `fleet accounts sync` takes the guard's hook out of the copied settings (never its neighbours in a group), then adds the managed
-  entry's own when the folder needs it and the guard is installed; settings it cannot add to leave the folder as it is, exit 1.
-- `guard_reach DIR` (lib.sh): managed, own, unread, stopped or none; `fleet doctor` reports each. The sync's path unit also watches
-  each second folder's `remote-settings.json`.
-- Checks: test_fleet.sh's sync group (accounts shard), the doctor's and the installer's #988 rows; every hand mutant killed.
-- Review r1 (fresh Opus, on 63f4e624): 1 Blocking (an organization that stops a folder's own hooks read as ok), 5 Should-fix, 2 nits; fixed.
-- Review r2 (fresh Opus, on fd0344b4): 2 Should-fix (merged settings with `disableAllHooks`; removal left a hand-added entry), 5 nits; fixed
-  but a quoted `"false"`, which reads as a stop on purpose.
-- Review r3 (fresh Opus, on 9eb47879): clean, 2 nits. After it: `--check` lists settings and a .claude.json it cannot use as differences; verified by a fresh reader, whose one finding is fixed.
-**Next**: PR's CI, merge; then `fleet install`, `fleet accounts sync` and the live proof on the lab
-login (one harmless refused command in a running and in a new session). Then back to feat/guard-misfire-941.
-**Verify**: `make test-fleet FLEET_SHARD=accounts` and `FLEET_SHARD=doctor`.
 
 ## Branch fix/menu-focus-983 (#983): keys and clicks in a card's menu do what the menu shows
 - Cause 1: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu

@@ -102,6 +102,8 @@ jobs:
         run: python3 -I fleet/test_trace.py
       - name: Screenshot prune tests
         run: python3 -I fleet/test_prune_shots.py
+      - name: Guard log tests
+        run: python3 -I fleet/test_guard_log.py
       - name: Schedule and rotation cost tests
         run: python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py
       # The push gate (#739): make pre-push, its stamp and the pre-push hook; then every
