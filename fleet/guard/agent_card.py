@@ -31,11 +31,12 @@ def load_guard():
 
 def table(g) -> list[dict]:
     """The card's rows: what a line says, commands it promises pass, and one of the kind that is
-    refused, each with its folder; the refused one with its rule."""
+    refused, each with its folder; the refused one with its rule. "never": the commands a line names
+    only to warn of them; every other one it names is a promise."""
     return [
         {
             "say": f"Read lines: the Read tool, or `{g.READ_LINES[2]}` with the numbers written in. For a script that must hold a variable, `sed --sandbox \"s/^/$r: /\"`.",
-            "pass": [(g.READ_LINES[2], MAIN_DIR), ('f=/tmp/a.py; sed -n 1,40p "$f"', OTHER), ('git log | sed --sandbox "s/^/$r: /"', OTHER)],
+            "pass": [(g.READ_LINES[2], MAIN_DIR), ('f=/tmp/a.py; sed -n 1,40p "$f"', OTHER), ('sed --sandbox "s/^/$r: /" /tmp/a.txt', OTHER), ('git log | sed --sandbox "s/^/$r: /"', OTHER)],
             "refuse": [('git log | sed "s/^/$r: /"', OTHER, "malformed")],
         },
         {
@@ -44,12 +45,15 @@ def table(g) -> list[dict]:
             "refuse": [(f"echo x > {g.MAIN}/fleet/cap.sh", OTHER, "protected"), ("git checkout -b x", MAIN_DIR, "protected")],
         },
         {
-            "say": "Name folders and programs in full: `git -C /full/path status`, `python3 /full/path/x.py`. A write is refused when its folder is known only at run time, and so is a program held in a variable the command does not set.",
+            "say": "Name folders and programs in full: `git -C /full/path status`, `python3 /full/path/x.py`. A write is refused when its folder is known only at run time, and so is a program held in a variable the command does not set. A loop's variable counts as unknown for both.",
             "pass": [
                 ("git -C /full/path status", OTHER), ("python3 /full/path/x.py", OTHER), ("git -C ~/ajsoftworks/klepsydra/.claude/worktrees/w status -sb", OTHER),
                 ("P=python3; $P /tmp/x.py", OTHER), ('git -C "$(cat where)" status', OTHER),
             ],
-            "refuse": [('cd "$(cat where)" && echo x > a.md', OTHER, "protected"), ('"$TOOL" --version', OTHER, "launch")],
+            "refuse": [
+                ('cd "$(cat where)" && echo x > a.md', OTHER, "protected"), ('"$TOOL" --version', OTHER, "launch"),
+                ("for p in python3 python3.12; do $p --version; done", OTHER, "launch"), ("for d in /tmp/a /tmp/b; do cd $d && echo x > a; done", OTHER, "protected"),
+            ],
         },
         {
             "say": "Run git without `GIT_DIR`, `GIT_CONFIG*` or `HOME` set in front of it.",
@@ -63,6 +67,7 @@ def table(g) -> list[dict]:
         },
         {
             "say": "Wait for CI with `gh pr checks N --repo OWNER/REPO --watch` in the background, never with a loop around `gh pr view` or `gh pr checks`.",
+            "never": ["gh pr view", "gh pr checks"],  # (in a loop)
             "pass": [("gh pr checks N --repo OWNER/REPO --watch", OTHER)],
             "refuse": [("until gh pr checks 7; do sleep 30; done", OTHER, "poll"), ("while sleep 60; do gh pr view 7 --json state; done", OTHER, "poll")],
         },
@@ -87,9 +92,10 @@ PHYLAX = [
 ]
 
 HEAD = "How to run commands on this PC. Guards check every Bash call before it runs; these forms pass the first time."
+MISFIRE = "fleet guard misfire ID 'why'"
 FOOT = (
     "If a call is refused, use the way the message names; do not send the same shape again. "
-    "If a refusal is wrong, run `fleet guard misfire ID 'why'` with the id it shows, so the guard gets fixed."
+    f"If a refusal is wrong, run `{MISFIRE}` with the id it shows, so the guard gets fixed."
 )
 
 

@@ -11,6 +11,8 @@
   `agent-card.sh` and `.md` from the state folder. Then #1010.
 - **Reviewed**: r1 (7b72b508): 0 Blocking, 5 Should-fix (a false line on the card; the rate's base; sessions left out; the weekly report; README's list), 4 nits. All fixed but the weekly report:
   it stays open on #1011, which closes only after a week of numbers (the PR says "Part of").
+  r2 (84a7dc54): 0 Blocking, 1 Should-fix (a loop's variable counts as unknown; the card says so now), 3 nits (the card test matched too loosely, fixed; a refusal copied by a resumed session may
+  go to the copy's file, 1 of 1,310 in a week, left).
 - **Found on the way**: a quoted heredoc for `cat`, then `python3 FILE; bash -n OTHER` in one call, is still refused as malformed (misfire bbd2f7ae3fb3).
 - **Verify**: `python3 -I fleet/guard/test_agent_card.py`, `python3 -I fleet/test_guard_log.py`.
 

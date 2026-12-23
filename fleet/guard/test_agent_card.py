@@ -61,13 +61,18 @@ def main() -> int:
             for cmd, cwd, rule in row["refuse"]:
                 if (got := judge(cmd, cwd)) != rule:
                     fails.append(f"the card warns of a command the guard does not refuse as {rule} (got {got}): {cmd!r} in ~/{cwd}")
-            # A command the line spells out is one of its examples, or starts one: none can drift unjudged.
-            shown = [cmd for cmd, *_ in row["pass"] + row["refuse"]]
+            # A command the line spells out is a promise, so the guard judges it as written; one it
+            # names to warn of stands in a refused example.
             for said in (x for x in re.findall(r"`([^`]+)`", row["say"]) if " " in x):
-                if not any(cmd.startswith(said) or said in cmd for cmd in shown):
-                    fails.append(f"a command on the card is judged by no example: {said!r}")
+                if said in row.get("never", ()):
+                    if not any(said in cmd for cmd, *_ in row["refuse"]):
+                        fails.append(f"the card warns of a command no refused example holds: {said!r}")
+                elif got := judge(said, agent_card.OTHER):
+                    fails.append(f"the card spells out a command the guard refuses ({got}): {said!r}")
             if not row["refuse"]:
                 fails.append(f"a row with no refused example: {row['say'][:60]}")
+        if got := judge(agent_card.MISFIRE, agent_card.OTHER):
+            fails.append(f"the card's last line names a command the guard refuses ({got})")
     finally:
         shutil.rmtree(home)
     text = agent_card.card(g)
