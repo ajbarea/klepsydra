@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch fix/guard-kills (#1032): a kill or a private tmux server the command names itself
+- **Slice**: stacked on fix/guard-1009 (#1029). `says_what`: a kill of numbers written in the command, or a pkill whose pattern is, is fed by nothing beside it. `values_of`: the texts a word can
+  hold, from what the command writes (a loop's list, `S=smoke`, `p=$!`); `tmux -L "$S"` uses it too. `check_kills` runs after the walk. The messages say what the guard cannot tell.
+- **Decided**: a name in the form programs export (`SERVER_PID`) counts only where the walk is sure of it; `$CLAUDE_PID` is judged like `$PPID`; a name arithmetic changes is unknown.
+- **Reviewed**: r1 (1177ba9d): 1 Blocking (a name set only on some path, `CLAUDE_PID` in every agent's pane), 1 Should-fix (`((p--))`), nits. All fixed with rows and copies, but for three nits:
+  `kill {42,43}` and `N=1; S=t-$N` stay refused; `pkill node` says the guard cannot tell, which is true.
+- **Known gaps, as before**: `for p in -1; do kill -9 $p; done`, `pkill "$X"`, a program held in a variable (#812).
+- **Next**: r2, the case table and copies in the pool (scratch `mutk.sh`), the week's replay, gate, PR after #1029. Also misfire bbd2f7ae3fb3 if small.
+
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served
   wall and the phone), `menu.js` (menu keys, shared with a card's menu), the bar's Details and More in `wall.js`. The wall's one density (`wall_density`) sizes the
