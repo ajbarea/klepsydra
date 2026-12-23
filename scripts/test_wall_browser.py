@@ -7724,10 +7724,40 @@ def settings_preview_after_click(wall):
     again = seen(True)
     away()
     gone = seen(False)
-    wall.check(again["door"] and not gone["door"], "the next hover opens it again with no click elsewhere", [again, gone])
+    wall.check(again["door"] and not gone["door"] and again["row"] != before["row"] and gone["row"] == before["row"], "the next hover opens it again with no click elsewhere", [again, gone])
     page.keyboard.press("ArrowLeft")
     keys = seen(True)
     wall.check(keys["held"] and keys["door"] and keys["row"] != before["row"], "an arrow key lights the row the focus is in, with the pointer elsewhere", keys)
+
+    # A control that keeps the focus on itself when a key is pressed, and the two
+    # a browser gives `:focus-visible` to after a mouse click.
+    def lit(row, part, want):
+        """Whether `part` and the fill of `row` read `want`, waited for up to 3 s; then what they read."""
+        read = f"""() => {{ const r = document.querySelector('#row-{row}');
+          return [document.querySelector('.set-stage [data-part~={part}]').classList.contains('lit'), getComputedStyle(r).backgroundColor !== '{TRANSPARENT}', r.contains(document.activeElement)]; }}"""
+        try:
+            page.wait_for_function(f"(want) => {{ const s = ({read})(); return s[0] === want && s[1] === want; }}", arg=want, timeout=3000)
+        except PlaywrightTimeout:
+            pass
+        return page.evaluate(read)
+
+    for row, control, part, key in (
+        ("gauge_opacity", "input", "meter", "ArrowRight"),
+        ("compact", "[role=switch]", "meter", "Space"),
+        ("new_session_default", "select", "new", "ArrowDown"),
+        ("launch_folder", "input", "new", "a"),
+    ):
+        page.click(f"#row-{row} {control}")
+        on = lit(row, part, True)
+        if control == "select":
+            page.keyboard.press("Escape")  # shuts its list, which would hold the pointer
+            page.mouse.down()  # the last thing used is the mouse again
+            page.mouse.up()
+        away()
+        off = lit(row, part, False)
+        page.keyboard.press(key)
+        back = lit(row, part, True)
+        wall.check([on, off, back] == [[True, True, True], [False, False, True], [True, True, True]], f"{row}: lit under the pointer, dark once it leaves after a click, lit by the next key", [on, off, back])
     page.close()
 
 

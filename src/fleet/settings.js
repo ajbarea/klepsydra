@@ -246,16 +246,26 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   bulk.push(bulkReset($(".settings-foot"), "Reset all settings…", "All settings", () => entriesOf(null), askAll));
 
   // The preview lights what the row in use changes: the one under the pointer, else
-  // the one a keyboard's focus is in. A click leaves its focus on the option, and that must not hold the effect (#997).
+  // the one the focus is in while keys are in use. A click leaves its focus on the option, and that
+  // must not hold the effect (#997). `:focus-visible` cannot tell: a clicked select or text field has it too.
   let relight = 0;
   function light() {
     cancelAnimationFrame(relight); // the frame after: a focusout still finds the focus where it was
     relight = requestAnimationFrame(() => {
-      const el = container.querySelector(".settings-row:hover") ?? container.querySelector(".settings-row:has(:focus-visible)");
+      const el = container.querySelector(".settings-row:hover") ?? container.querySelector("[data-keys] .settings-row:focus-within");
       stage.light(rows.get(el?.dataset.rowId)?.row.stage ?? null);
     });
   }
   if (stage) for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) container.addEventListener(type, light);
+  // On the document: the key that brings the focus into this page is pressed outside it.
+  container.toggleAttribute("data-keys", true);
+  const usingKeys = (on) => {
+    if (container.hasAttribute("data-keys") === on) return;
+    container.toggleAttribute("data-keys", on);
+    if (stage) light();
+  };
+  document.addEventListener("keydown", (e) => e.ctrlKey || e.altKey || e.metaKey || usingKeys(true), true);
+  document.addEventListener("pointerdown", () => usingKeys(false), true);
 
   // A row's own control: a button beside its switch is something else.
   const focusControl = (e) => (e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])"))?.focus();
