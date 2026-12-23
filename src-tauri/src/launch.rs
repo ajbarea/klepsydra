@@ -591,7 +591,7 @@ fn run(args: &[String], wait: Duration, timed_out: fn() -> String) -> Result<Str
 }
 
 /// Wait for `child`, started with piped output, at most `wait`; its last
-/// stdout line, or on failure its last stderr line, in the card's words.
+/// stdout line, or why it failed (`said::card_line`).
 fn wait_child(
     mut child: std::process::Child,
     name: &str,
@@ -2473,42 +2473,49 @@ mod tests {
         assert_eq!(v["target"], "klepsydra::launch");
     }
 
-    /// The text is WSL's own: `MessageErrorCode` in microsoft/WSL's strings, whose
-    /// older versions gave no advice, and which it translates.
+    /// The texts are WSL's own: `MessageErrorCode` and `MessageNoDefaultDistro` in
+    /// microsoft/WSL's strings. Older versions gave no advice, it translates them,
+    /// and its warnings go to stderr, its errors to stdout.
     #[test]
     fn a_wsl_failure_is_told_by_what_it_says_first_and_by_its_code() {
         let advice = "If this error was unexpected, please consider searching for existing issues or filing a new issue at https://github.com/microsoft/WSL/issues";
         let said = "There is no distribution with the supplied name.";
         let code = "Wsl/Service/WSL_E_DISTRO_NOT_FOUND";
         let proxy = "wsl: A localhost proxy configuration was detected but not mirrored into WSL.";
+        let told = |exit: i32, out: &str, err: &str| {
+            let f = card_line(Some(exit), out, err, || "exited".into()).unwrap_err();
+            assert_eq!((f.exit_code, f.late), (Some(exit), false));
+            (f.card, f.error_code)
+        };
         for text in [
             format!("{said}\r\nError code: {code}\r\n{advice}\r\n"),
             format!("\r\n{said}\r\nError code: {code}\r\n"),
             format!("{said}\r\nFehlercode: {code}\r\n"),
             format!("{proxy}\r\n{said}\r\nError code: {code}\r\n{advice}"),
         ] {
-            for (out, err) in [("", text.as_str()), (&text, "")] {
+            for (exit, out, err) in [
+                (-1, text.as_str(), ""),
+                (-1, "", text.as_str()),
+                (-1, &text, proxy),
+                (1, &text, "a program's own warning"),
+            ] {
                 assert_eq!(
-                    card_line(Some(-1), out, err, || unreachable!()),
-                    Err(Failure {
-                        card: said.into(),
-                        exit_code: Some(-1),
-                        error_code: Some(code.into()),
-                        late: false,
-                    }),
+                    told(exit, out, err),
+                    (said.into(), Some(code.into())),
                     "{text}"
                 );
             }
         }
-        let told = |text: &str| {
-            let f = card_line(Some(1), "", text, || unreachable!()).unwrap_err();
-            (f.card, f.error_code)
-        };
+        // No code, but no program in Linux ends below 0.
+        let none = "Windows Subsystem for Linux has no installed distributions.";
+        let how = "You can resolve this by installing a distribution with the instructions below:\r\n\r\nUse 'wsl.exe --list --online' to list available distributions\r\nand";
+        let text = format!("{none}\r\n{how} 'wsl.exe --install <Distro>' to install.");
+        assert_eq!(told(-1, &text, proxy), (none.into(), None));
+        assert_eq!(told(-1, "", proxy), ("exited".into(), None));
         // Once inside Linux the last line has the reason.
-        assert_eq!(
-            told(&format!("{proxy}\nstarting\nno such pane: %7\n")),
-            ("no such pane: %7".into(), None)
-        );
+        let inside = format!("{proxy}\nstarting\nno such pane: %7\n");
+        assert_eq!(told(1, "", &inside), ("no such pane: %7".into(), None));
+        assert_eq!(told(1, "refused", proxy), ("refused".into(), None));
     }
 
     #[test]

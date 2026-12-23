@@ -7,6 +7,8 @@
 - A call: `launch.rs` `Call` and `said.rs` `Failure`. Split: `split.rs` `went`, one line a change. Pages: `log.js` sends one JSON text, `fields`.
 - Review r1 (fresh Opus, on 8d627f14): 4 Blocking (one cause each: source tests in `src/*.test.js` the change had not updated), 5 Should-fix, 6 nits,
   all fixed. A line cut to fit is masked first; WSL's error is told by its code (`Wsl/...`, `MessageErrorCode` in microsoft/WSL), with or without advice.
+- Review r2 (fresh Opus, on bfa82ebf): 0 Blocking, 1 Should-fix, 4 nits, all fixed: WSL's warnings go to stderr and its errors to stdout, and
+  with no distro it gives no code (its exit code, below 0, tells it instead).
 - Next: the shell writer (`flog` in `fleet/lib.sh`, the hooks) on its own branch, after this one is up.
 - Open: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
 - Verify: `cargo test -p klepsydra-fleet`, `bash scripts/build-windows.sh --check`, `node --test src/log.test.js`.

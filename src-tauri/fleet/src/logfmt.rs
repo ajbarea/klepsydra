@@ -1082,6 +1082,14 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_event_is_none() {
+        for kv in [("event", ""), ("fields", r#"{"event":""}"#)] {
+            let line = raw(&[(kv.0, Kv::from(kv.1))], "m");
+            assert!(line.contains(r#""event":null,"message":"m""#), "{line}");
+        }
+    }
+
+    #[test]
     fn a_field_cannot_repeat_and_the_first_of_two_holds() {
         let line = raw(&[("n", Kv::from(1)), ("n", Kv::from(2))], "m");
         assert_eq!(line.matches("\"n\":").count(), 1, "{line}");

@@ -136,8 +136,8 @@ pub fn start(app: &tauri::AppHandle) {
         );
     }
     if let Some(e) = file_error {
-        let path = path.unwrap_or_default();
-        log::warn!(event = "klepsydra.log.no_file"; "no log file at {}, so lines go to stderr only: {e}", path.display());
+        let at = path.map_or(String::new(), |p| format!(" at {}", p.display()));
+        log::warn!(event = "klepsydra.log.no_file"; "no log file{at}, so lines go to stderr only: {e}");
     }
     if let Some(e) = bad_level {
         log::warn!(event = "klepsydra.log.bad_level"; "{e}");

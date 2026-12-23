@@ -55,24 +55,30 @@ pub fn error_line(text: &str) -> String {
     short(&last_line(text))
 }
 
-/// The line of `text` that says what failed, and the code for it: the last
-/// line, or, when a code says the call never got into Linux, the first that is
-/// no warning, since advice may follow.
-fn reason(text: &str) -> (String, Option<String>) {
-    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let code = lines().find_map(|l| {
+/// The line of `text` that says what failed, and the code for it. The last
+/// line, or, when the call never got into Linux (`outside`, or a code says so),
+/// the first: advice may follow. Warnings are passed over.
+fn reason(text: &str, outside: bool) -> (String, Option<String>) {
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with(HOST_WARNING));
+    let code = lines.clone().find_map(|l| {
         let (_, code) = l.rsplit_once(": ")?;
         code.starts_with(HOST_CODE).then(|| short(code))
     });
-    let first = lines()
-        .find(|l| !l.starts_with(HOST_WARNING))
-        .filter(|_| code.is_some());
-    (first.map_or_else(|| error_line(text), short), code)
+    let told = if outside || code.is_some() {
+        lines.next()
+    } else {
+        lines.next_back()
+    };
+    (told.map(short).unwrap_or_default(), code)
 }
 
 /// A call that ended with exit code `code` (None: by a signal), `stdout` and
-/// `stderr`: on success its last stdout line; on failure what stderr gives as
-/// the reason, else what stdout does, else `exited`.
+/// `stderr`: on success its last stdout line; on failure the reason from
+/// whichever of the two names a code, else from stderr, else from stdout, else
+/// `exited`. A program in Linux ends with 0 to 255; below 0 it never got there.
 pub fn card_line(
     code: Option<i32>,
     stdout: &str,
@@ -82,10 +88,13 @@ pub fn card_line(
     if code == Some(0) {
         return Ok(last_line(stdout));
     }
-    let (card, error_code) = [stderr, stdout]
-        .map(reason)
-        .into_iter()
-        .find(|(line, _)| !line.is_empty())
+    let outside = code.is_some_and(|c| c < 0);
+    let told = [stderr, stdout].map(|t| reason(t, outside));
+    let (card, error_code) = told
+        .iter()
+        .find(|(_, code)| code.is_some())
+        .or_else(|| told.iter().find(|(line, _)| !line.is_empty()))
+        .cloned()
         .unwrap_or_else(|| (exited(), None));
     Err(Failure {
         card,
