@@ -4453,7 +4453,7 @@ MUTANTS = [
     ("headless -p no longer required", "fleet_guard.py", "        if headless(rest):\n            continue", "        continue"),
     ("subcommand allow-list widened to anything", "fleet_guard.py", "        if rest[:1] and rest[0] in CLAUDE_OK_SUB:", "        if rest[:1]:"),
     ("a runner no longer voids text", "fleet_guard.py", "        ok = not runner and kind_of", "        ok = kind_of"),
-    ("assignment values not read", "fleet_guard.py", "            if ASSIGN.match(w) or (not free and", "            if False and ("),
+    ("assignment values not read", "fleet_guard.py", "            if (ASSIGN.match(w) and (k < pi or not free or base(words[pi]) in SETTERS)) or (not free and", "            if False and ("),
     ('comment anywhere in a word', 'shellpath.py', '            elif c == "#" and not st["has"]:', '            elif c == "#":'),
     ("no tmux server named is not the fleet's", "fleet_guard.py", "        if not socket_named:\n            fleet_server = True", "        pass"),
     ("-L klepsydra is not the fleet's", "fleet_guard.py", " and v != FLEET_SOCKET for v in sockets)", " for v in sockets)"),
