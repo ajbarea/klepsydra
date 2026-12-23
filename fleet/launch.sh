@@ -120,7 +120,7 @@ if [[ $name != "$FLEET_ORCH_NAME" ]]; then
 fi
 # Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
 # for AJ's approval; worker-settings.json accepts it (AJ approved).
-# The subagent cap enforces the briefs' rule of at most two at a time.
+# The subagent cap is the brief tail's own number (fleet/test_fleet.sh compares them).
 # FLEET_SETTINGS="" starts it without them (the orchestrator, fleet recover).
 # Who speaks is keryx's own setting, which `fleet voices` keeps in line with
 # Settings' Voices mode, so no session is started with KERYX_ENABLED.

@@ -3,7 +3,7 @@
 Red CI runs used to repeat: the same lint, test or shellcheck failure pushed, fixed and pushed
 again, by Claude, agy and Copilot alike. The gate stops that at the git layer, where every
 engine passes: no branch push leaves the machine unless `make pre-push` passed on the exact
-tree being pushed. That run is the fast tier, a few minutes; CI's required checks run everything,
+tree being pushed. That run is the fast tier, a few minutes plus any wait for a heavy slot; CI's required checks run everything,
 and nobody merges past them, admins included (#906).
 
 | Piece | What it does |
@@ -23,8 +23,8 @@ command to rerun it. A check passed on the same files is not run again (most rea
 tree, so most edits rerun them; a new version of a tool the check names in `requires`, or of
 bash, git or python3, reruns it), and a run stopped by
 a time limit resumes where it stopped (fleet shards included). To test what you changed before CI
-does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier. `python3 -I fleet/ci_gate.py run --no-cache` reruns the whole fast tier, and
-`run --full --no-cache` every check. There is no bypass for agents: the engine hook refuses
+does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier. `fleet heavy python3 -I fleet/ci_gate.py run --no-cache` reruns the whole fast tier, and
+`python3 -I fleet/ci_gate.py run --full --no-cache` every check (its heavy ones take their own slots). There is no bypass for agents: the engine hook refuses
 `--no-verify` and `core.hooksPath` overrides for agy and Copilot today, and phylax's
 `block_hook_bypass` (#739 PR2, techne) does the same for Claude sessions.
 
@@ -63,6 +63,9 @@ not the clock: a 60 ms limit by the clock failed a good tree at a load of 16 on 
   pull request. That holds only while nobody can merge past CI, hence
   ["Do not allow bypassing"](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches):
   without it protection does "not apply to people with admin permissions".
+- **The gate waits for one slot, its checks for none.** Gates that took no slot ran four at once on
+  12-23, up to sixteen suites on six cores, and good trees failed on time limits. One slot for the
+  whole run means one wait; a slot per check would mean one for each, the hours-long hold #906 removed.
 - **A stamp is no evidence for CI.** It lets a push leave, and nothing in CI reads it. A cached pass
   answers only for the command it ran, so a fast pass never stands in for CI's command. The fast
   tier decides a push and CI a merge: the next run on a tree `FULL=1` found red replaces that record,
