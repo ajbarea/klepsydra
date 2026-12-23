@@ -6,7 +6,9 @@
 # folders stay logged in at once; this script never reads or writes a login.
 #   settings.json      ~/.claude's: hooks, statusLine, env and OTel, plugins and
 #                      their config, autoMemoryDirectory; only its model is
-#                      the second folder's own. A link would be read as
+#                      the second folder's own, and the fleet guard's hook is
+#                      added where its login's organization sends settings that
+#                      replace the managed entry (#988). A link would be read as
 #                      project settings when run from $HOME.
 #   plugins/*.json     copies of the installed and known lists, which point at
 #                      ~/.claude's plugin cache, so both run the same plugins;
@@ -97,13 +99,37 @@ copy() { # SRC-FILE NAME
   cp -- "$1" "$DST/$2.tmp.$$" && mv -f -- "$DST/$2.tmp.$$" "$DST/$2"
 }
 
+# The settings cannot be written: --check lists that as a difference, a sync says why.
+unusable() { # WHY
+  if (( check )); then differs "$DST/settings.json cannot be compared: $1"; else err "$1; $DST/settings.json is left as it is"; fi
+  drift=1
+}
+
 # settings.json: ~/.claude's, except the second folder's own model, which
-# Claude Code rewrites per account when it starts (opus to opus[1m]).
+# Claude Code rewrites per account when it starts (opus to opus[1m]), and the
+# fleet guard's hook, held only while the managed entry is skipped there and the
+# guard is installed (a hook whose script is missing refuses every call).
 settings() {
-  local src=$SRC/settings.json dst=$DST/settings.json own want tmp
+  local src=$SRC/settings.json dst=$DST/settings.json own want tmp guard=null
   [[ -r $src ]] || return 0
   own=$(jq -c '{model} | with_entries(select(.value != null))' "$dst" 2>/dev/null) || own='{}'
-  want=$(jq -S --argjson own "${own:-{\}}" '. + $own' "$src") || return 0
+  if guard_installed && managed_file_skipped "$DST"; then
+    guard=$(guard_hook_entry) || { unusable "no guard entry in $here/guard/50-fleet-guard.json"; return 0; }
+  fi
+  # A guard hook the source holds is taken out by itself, never its neighbours in the same group.
+  want=$(jq -S --argjson own "${own:-{\}}" --argjson guard "$guard" '
+    # Its script as an argument, or as the last word of a single command: one among other commands is kept.
+    def is_guard: type == "object" and (any(.args[]?; . == "/usr/local/lib/fleet-guard/fleet-guard.sh")
+      or (.command | type == "string" and test("^([^;&|]* )?/usr/local/lib/fleet-guard/fleet-guard[.]sh *$")));
+    . + $own
+    | if (.hooks | type) == "object" and (.hooks.PreToolUse | type) == "array" then
+        .hooks.PreToolUse |= map(if type == "object" and (.hooks | type) == "array" and any(.hooks[]; is_guard)
+          then .hooks |= map(select(is_guard | not)) | select(.hooks != []) else . end)
+      else . end
+    | if $guard == null then . else .hooks.PreToolUse += [$guard] end' "$src" 2>/dev/null) && [[ -n $want ]] || {
+    unusable "$src does not parse, or the guard's hook cannot be added to it"
+    return 0
+  }
   [[ $want == "$(jq -S . "$dst" 2>/dev/null)" ]] && return 0
   if (( check )); then differs "$dst is not ~/.claude's settings"; return 0; fi
   inside_src settings.json && return 0
@@ -139,7 +165,7 @@ for DST in "${dsts[@]}"; do
     # shellcheck disable=SC2016 # jq's own variables
     MERGE='(. * $w) + ($w | del(.projects))'
     if [[ -e $DST/.claude.json ]] && ! jq -e 'type == "object"' "$DST/.claude.json" >/dev/null 2>&1; then
-      err "$DST/.claude.json does not parse; left as it is"
+      if (( check )); then differs "$DST/.claude.json does not parse"; else err "$DST/.claude.json does not parse; left as it is"; fi
       drift=1
     elif [[ -n $want ]]; then
       # Drift is a merge that would change the file: keys only the second

@@ -243,6 +243,10 @@ Description=klepsydra fleet: keep the second Claude Code config folder like ~/.c
 Type=oneshot
 Environment=\"PATH=$PATH\" \"HOME=$HOME\"
 ExecStart=/usr/bin/bash $FLEET_STATE/accounts-sync.sh"
+# Each second folder's remote-settings.json too: what its login's organization sends
+# decides whether the folder needs the guard's own hook (#988).
+sync_watch=""
+for d in $FLEET_ACCOUNTS; do [[ $d == "$FLEET_DEFAULT_CONFIG" ]] || sync_watch+="PathChanged=$d/remote-settings.json"$'\n'; done
 unit fleet-accounts-sync.path "[Unit]
 Description=klepsydra fleet: sync the second config folder when ~/.claude's settings change
 
@@ -250,7 +254,7 @@ Description=klepsydra fleet: sync the second config folder when ~/.claude's sett
 PathChanged=$HOME/.claude/settings.json
 PathChanged=$HOME/.claude/plugins/installed_plugins.json
 PathChanged=$HOME/.claude/plugins/known_marketplaces.json
-Unit=fleet-accounts-sync.service
+${sync_watch}Unit=fleet-accounts-sync.service
 
 [Install]
 WantedBy=default.target"
