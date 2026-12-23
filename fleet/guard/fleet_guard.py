@@ -399,6 +399,8 @@ class Ctx:
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.text = ""  # the whole command
+        self.options = True  # it holds a text that may become a sed option (option_text)
+        self.counted = set()  # the names its for loops set
         self.prose = False  # the text being read is a message to an agent (is_prose)
         self.make_left = 40000  # steps left for reading Makefiles, about half a second
         self.at = None  # the folders the part being checked stands in
@@ -1028,6 +1030,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
         ctx.touched = touched(cmd)
         ctx.text = cmd
+        ctx.options = option_text(ctx, segs) or re.search(r"(?:/|\s--\s+['\"]?)-\w", cmd) is not None  # (touch ./-i: a file so named)
+        ctx.counted = {n for sg in segs for n, _ in loop_vars(sg.words)}
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
         ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
@@ -1195,7 +1199,17 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
         writes = r.inplace or any(">" in op and t != "/dev/null" for op, t in s.redirs)
         own = s.words[next((i for i, w in enumerate(s.words) if base(w) == "sed"), 0) :]
         reads = has_opt(own, ("-n", "--quiet", "--silent"))
-        ctx.deny("malformed", f"this sed script {why}.", *([EDIT] if writes else [READ_LINES] if reads else []), SCRIPT)
+        box = [] if writes or prog or not r.expanded or r.built else [sandbox_way(s, k, end)]
+        ctx.deny("malformed", f"this sed script {why}.", *([EDIT] if writes else [READ_LINES] if reads else []), *box, SCRIPT)
+
+
+def sandbox_way(s, k, end):
+    """The way that runs the sed at K of S with --sandbox: sed refuses an e, r or w itself, so
+    the guard need not read the script."""
+    lead = "Or put --sandbox right after sed, which then refuses a script that runs or writes anything"
+    words = [typed(s, i) for i in range(k + 1, len(s.words) if end is None else end) if i not in s.herestrings]
+    cmd = "" if None in words else " ".join(["sed --sandbox", *words])
+    return way("sandbox", lead, cmd) if 0 < len(cmd) <= 200 and "`" not in cmd and "\n" not in cmd else way("sandbox", lead + ".")
 
 
 def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
@@ -2848,6 +2862,37 @@ def touched(cmd):
     return frozenset(out | ({"HOME", "IFS"} if SETTER_BUILT.search(cmd) else set()))
 
 
+# A text that is, or may become, a sed option that reads a script or edits in place (-i,
+# -ni, -es/a/b/e, --in-place, a lone - some other text is joined to).
+SED_OPTION = re.compile(r"(?<![\w./-])-(?:[A-Za-z]*[ief]|-[ief]|(?![\w-]))")
+
+
+def option_text(ctx, segs):
+    """Whether SEGS, the command, hold a text that a variable or a function may hand sed as an
+    option: one in a value, a loop's list, what echo or printf prints, a heredoc or here-string,
+    the words of set --, of a shell's -c code or of a function's call, or inside a word of a
+    program whose output is read ($(..), read X < <(..)). Another program's own options
+    (grep -i) go nowhere."""
+    printing = {id(x) for x in segs if x.parent is not None or x.sep in ("|", "|&") or x.piped}
+    for s in segs:
+        w, pi = s.words, program_index(s.words)
+        ei = effective_index(w, pi) if pi < len(w) else pi
+        p = base(w[ei]) if ei < len(w) else ""
+        texts = [x for i, x in enumerate(w) if (i < pi and "=" in x) or re.search(r"\$\{\w+:?[=+-]", x)] + s.bodies + [w[i] for i in s.herestrings if i < len(w)]
+        rest = [x for i, x in enumerate(w) if i > ei and i not in s.herestrings]
+        if p in ("echo", "printf"):
+            texts += list(itertools.dropwhile(lambda x: re.fullmatch(r"-[neE]+", x) and p == "echo", rest))
+        elif p == "set":
+            texts += list(itertools.dropwhile(lambda x: re.fullmatch(r"[-+][A-Za-z]+", x) and "o" not in x or x == "pipefail" or re.fullmatch(r"-[a-z]*o", x), rest))
+        elif not p or w[pi][0] == "-" or p in SETTERS | SHELLS | RUNNERS | {"eval", "read", "mapfile", "readarray"} | ctx.functions or w[0] in shellpath.KEYWORDS or w[0].endswith("()"):
+            texts += w
+        elif id(s) in printing and p != "sed":
+            texts += [x for x in rest if re.search(r"[\s='\"]", x)]
+        if any(SED_OPTION.search(x) for x in texts):
+            return True
+    return False
+
+
 def sed_read(ctx, s, k, env, here, end=None):
     """SedRead of the sed at word K of segment S (its words up to END), once
     per call: kind_of, check_sed, protected_names and the needs-you check
@@ -2856,7 +2901,9 @@ def sed_read(ctx, s, k, env, here, end=None):
     assigned = sed_assigned(ctx, env)  # (grows as the walk reads nested text)
     key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here), assigned)
     if key not in ctx.sed_reads:
-        ctx.sed_reads[key] = SedRead(s.words[:end], k, assigned, s, here, ctx.home)
+        numbers = {n for n, v in (env or {}).items() if v.isdecimal() and all(x.isdecimal() for x in ctx.maybe.get(n, []))}
+        numbers |= {n for n, v in ctx.maybe.items() if v and n not in (env or {}) and all(x.isdecimal() for x in v) and n in ctx.counted}
+        ctx.sed_reads[key] = SedRead(s.words[:end], k, assigned, s, here, ctx.home, ctx.renames or ctx.options, numbers)
     return ctx.sed_reads[key]
 
 
@@ -2874,13 +2921,15 @@ class SedRead:
     process substitution), scripts, opts, operands (word indexes), inplace,
     suffixes (-i's). SEG: the segment's word marks (Seg: var_words,
     split_words, glob_words, tilde_words, herestrings); HERE: the folders it may stand in;
-    HOME: what ~ names; ASSIGNED: the names the command sets (sed_assigned)."""
+    HOME: what ~ names; ASSIGNED: the names the command sets (sed_assigned); OPTIONS: a word
+    bash builds may be an option (option_text); NUMBERS: the names that hold digits alone."""
 
-    def __init__(self, words, pi, assigned=frozenset(), seg=None, here=(), home=None):
-        self.bad = self.e = self.inplace = self.stdin = False
+    def __init__(self, words, pi, assigned=frozenset(), seg=None, here=(), home=None, options=True, numbers=frozenset()):
+        self.bad = self.e = self.inplace = self.stdin = self.sandbox = False
         self.built = ""  # a word bash builds before the --: it may be an option
         self.ended = len(words)
         self.why = ""
+        self.expanded = False  # why is that a script word is built from an expansion
         self.w, self.r, self.added, self.files, self.suffixes = [], [], [], [], []
         self.scripts, self.opts, self.operands = set(), set(), set()
         self.reads_stdin = True  # (some reading of sed has no file, or a -)
@@ -2929,7 +2978,10 @@ class SedRead:
             fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)
             if k in split and ("IFS" in assigned or any(n != "HOME" for n in names) or (names and not at_home)):
                 fixed = False  # bash splits it: any piece may start with -
-            if not fixed:
+            # A value from outside the command, or one it holds no option's text for, is a file's
+            # name. (${X#..}, ${X:-..} and ${X/../..} make another text of it: not read.)
+            name = not head and not options and "IFS" not in assigned and plain_name(w, k in glob, here)
+            if not fixed and not name:
                 self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it (sed -i 's/a/b/' -- \"$f\")"
                 break
         self.reads_stdin = all(got is None for got in reads) or any(
@@ -2956,9 +3008,13 @@ class SedRead:
                 self.stdin |= x == "-" or any(re.search(r"(^|/)(dev|proc)/", y) for y in paths if y != "/dev/null")  # (/dev/null: an empty script)
             if any(i in glob and re.search(r"[*?[]", t) for i, t in scripts):
                 self.bad, self.why = True, "a script word bash may expand as a glob"
-            texts, why = sed_values([(t, i in var or (i in tilde and t == words[i])) for i, t in scripts])  # (~root/e.. is /root/e..)
+            known = {i: counts(t, numbers) for i, t in scripts if i in var and t == words[i] and "IFS" not in assigned}
+            texts, why = sed_values([(known.get(i) or t, (i in var and not known.get(i)) or (i in tilde and t == words[i])) for i, t in scripts])  # (~root/e.. is /root/e..)
+            if sandboxed(words, pi, var):  # (sed itself refuses e, r and w)
+                self.stdin, self.files, self.sandbox = False, [], True
+                continue
             if why:
-                self.bad, self.why = True, why
+                self.bad, self.why, self.expanded = True, why, True
                 continue
             if files:
                 # A script file the guard cannot read sits among the -e
@@ -3001,6 +3057,41 @@ def link_chain(path, hops=40):
         else:
             return out
     return out
+
+
+def plain_name(w, globbed, here):
+    """Whether word W, which starts with an expansion or a pattern, holds no option of its own:
+    its values as they are (${X%.md} may lose its end), no - after them, and no pattern that
+    may match a file named like an option."""
+    if any(not re.fullmatch(re.escape(SUBST) + r"|\$(?!_\b|[\[{]).*|\$\{(?!_\})\w+(%[^}]*)?\}", m.group()) for m in SED_VAR.finditer(w)):
+        return False
+    if re.search(r"(^|\s)-", SED_VAR.sub("", w)) or (globbed and re.search(r"[@!+*?]\(|\[|\{", w)):
+        return False
+    if globbed and re.match(r"[*?]", w):
+        try:
+            return all(b != UNKNOWN_DIR and not any(x.startswith("-") for x in os.listdir(b)) for b in here)
+        except OSError:
+            return False
+    return True
+
+
+def sandboxed(words, pi, var):
+    """Whether the sed at PI runs under --sandbox, where sed refuses a script with an e, r or w
+    before it runs: the option among the plain flags that come first."""
+    for k in range(pi + 1, len(words)):
+        if words[k] == "--sandbox" and k not in var:
+            return True
+        if not re.fullmatch(r"-[nErsuz]+|--posix|--debug", words[k]):
+            return False
+    return False
+
+
+def counts(w, numbers):
+    """Script word W with a 0 for each variable of NUMBERS, where it is only line numbers and
+    commands of one letter that take no text ($a,$((a+5))p; a $((..)) stands as 0 already):
+    whatever the digits are, it reads, prints or drops lines. Else ""."""
+    left = re.sub(r"\$(?:([A-Za-z_]\w*)|\{(\w+)\})", lambda m: "0" if (m[1] or m[2]) in numbers else m[0], w)
+    return left if re.fullmatch(r"(?:[0-9,+~!\s;{}pPdDqQ=nNgGhHxlz]|\$(?![\w{(@*?#$!\[-]))+", left) else ""
 
 
 def sed_values(words):
@@ -3913,7 +4004,7 @@ def no_write(p, rest, sed=None):
         return git_sub(rest) in GIT_READ - GIT_WRITES and not has_opt(rest, ("--output", "--output-directory"))
     if p == "sed":
         r = sed or SedRead(["sed"] + list(rest), 0)  # SED: the caller's reading, with its segment's marks
-        return bool(r.scripts) and not (r.bad or r.built or r.e or r.w or r.files or r.inplace)
+        return bool(r.scripts or r.sandbox) and not (r.bad or r.built or r.e or r.w or r.files or r.inplace)
     if p == "find":
         return not set(rest) & FIND_ACTIONS
     if p == "gh":

@@ -815,7 +815,6 @@ REFUSED = [
     # option piped into xargs sed.
     ("S='s/a/b/'; sed \"$S\" f", "", "malformed"),
     ("old=x; sed \"s/x/$old/\" f", "", "malformed"),
-    ("a=1; b=5; sed -n \"${a},${b}p\" f", "", "malformed"),
     ("sed -n '$e cp f x'\"$Z\" f", "", "malformed"),
     ("sed -n '$e cp f x' f", "", "malformed"),
     ("echo x >/dev/null; sed -n \"#$_\" f", "", "malformed"),
@@ -850,7 +849,6 @@ REFUSED = [
     ("sed -i\"$HOME/.local/bin/*\" s/a/b/ fle*", "ajsoftworks/other", "protected"),  # fle* may be fleet: its backup too
     ("X=-i; sed 1d \"$X\" ~/.gitconfig", "", "protected"),
     ("X=-i; sed 1d \"$X\" f", "", "malformed"),
-    ("sed 1d \"$X\" ~/.gitconfig", "", "protected"),
     ("touch ./-i && sed 1d * .gitconfig", "", "protected"),
     ("touch ./-i && sed 1d * x", "ajsoftworks/other", "malformed"),
     ("X=-i; sed '$a - Merge #12 or close it?' \"$X\" needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
@@ -868,9 +866,6 @@ REFUSED = [
     ("echo '1e id' | xargs -o -I{} sed {} f", "", "malformed"),
     ("printf -- '-e\\n1e id\\n' | cat | xargs sed -n p", "", "malformed"),
     ("echo a | xargs -I{} sed -n p {}", "", "malformed"),
-    ("sed -n p $(cat f)", "", "malformed"),
-    ("sed -i 's/a/b/' \"$f\"", "ajsoftworks/other", "malformed"),
-    ("sed -i 's/a/b/' *.md", "ajsoftworks/other", "malformed"),
     # A here-string word is no sed argument; w files
     # made before sed refuses the script; values the walk does not follow.
     ("sed <<< p '1e touch pwned'", "", "malformed"),
@@ -880,15 +875,12 @@ REFUSED = [
     ("X=a; for X in '-e1e touch pwned'; do sed -n p \"$X\" f; done", "", "malformed"),
     ("X=a; printf -v X %s -e1e; sed -n p \"$X\" f", "", "malformed"),
     ("A=(-e 1eid); sed -n p \"$A\" f", "", "malformed"),
-    ("X=a; let X=-1; sed -n p \"$X\" f", "", "malformed"),
     # A value is never known for an option check (HOME
     # reassigned, bash's own variables, a glob in a value); find -f {}.
-    ("f=a.md; sed -n p \"$f\" f", "", "malformed"),
     ("for HOME in -es/^/id/e; do sed -n -e p \"$HOME\" f; done", "", "malformed"),
     ("HOME=a; HOME=-es/^/id/e; sed -n -e p \"$HOME\" f", "", "malformed"),
     ("_=ok; echo -es/^/id/e; sed -n -e p \"$_\" f", "", "malformed"),
     ("REPLY=ok; read <<< -es/^/id/e; sed -n -e p \"$REPLY\" f", "", "malformed"),
-    ("f='*'; sed -n -e p $f in.txt", "", "malformed"),
     ("echo 'e id' | find /dev -maxdepth 1 -name stdin -exec sed -f {} f \\;", "ajsoftworks/other", "malformed"),
     ("printf '1e id\\n' | find /dev/stdin -exec sed -n --file={} -- f \\;", "ajsoftworks/other", "malformed"),
     ("sed -n <<< '1e id' p f; sed -n '1e id' p f", "", "malformed"),
@@ -910,7 +902,6 @@ REFUSED = [
     ("W=env; find . -exec \"$W\" sed '1e id' {} \\;", "ajsoftworks/other", "malformed"),
     ("echo '1e x' | sed -f /de?/stdin x", "", "malformed"),
     ("echo '1e x' | sed -f ~+/in-link x", "", "malformed"),
-    ("watch 'sed -e \"/tmux kill-server/p\" \"$O\" f'", "", "send"),
     # The POSIXLY_CORRECT reading where the default one
     # is refused; a built script under an unknown xargs program; needs-you
     # written by a sed find or xargs runs.
@@ -933,7 +924,6 @@ REFUSED = [
     ("echo '1e touch X' | sed -f ~sys/fd/0 f", "", "malformed"),
     ("pushd /dev; pushd /tmp; sed -f ~1/stdin f", "", "malformed"),
     ("mapfile -t HOME <<< -e; sed p \"$HOME\" '1e touch X' f", "", "malformed"),
-    ("shopt -s extglob; sed p @(-e) '1e touch X' f", "ajsoftworks/other", "malformed"),
     # A wrapper that writes needs-you itself; two
     # here-strings; a w through a link under find and xargs; wrappers whose
     # options the guard misreads.
@@ -1009,7 +999,6 @@ REFUSED = [
     ("R=HOME; declare \"$R=-es/x/y/e\"; sed -n p \"$HOME\" f", "", "malformed"),
     ("declare \"$1=-es/x/y/e\"; sed -n p \"$HOME\" f", "", "malformed"),  # a setter's built name may be HOME
     ("n=HOME; read -r \"$n\" <<< x; sed -n p ~ f", "", "malformed"),
-    ("{ shopt -s extglob; }; sed -n p !(z)", "ajsoftworks/other", "malformed"),
     ("shopt -s extglob\nrm -rf ~/ajsoftworks/@(klepsydra)/fleet", "", "protected"),
     ("cp f ~/.local/bin/@(fleet)", "", "protected"),
     ("taskset 0x3 nice sed '1e id' x", "", "malformed"),
@@ -1376,7 +1365,6 @@ REFUSED = [
     ("parallel --pare '{{ }}' echo ::: a", "ajsoftworks/other", "malformed"),
     ('printf "\'sed -n 1ep x\'" | xargs env -S', "ajsoftworks/other", "malformed"),
     ("printf 'sed -n 1ep x' | xargs timeout 5", "ajsoftworks/other", "malformed"),
-    ("read -raHOME <<< x; sed -n p ~/f", "ajsoftworks/other", "malformed"),  # read's -a sets HOME: ~/f may be an option
     ("eval time cl?ude", "ajsoftworks/other", "launch"),
     ("eval X=1 cl?ude", "ajsoftworks/other", "launch"),
     ("exec -a x -- cl?ude", "ajsoftworks/other", "launch"),
@@ -1432,9 +1420,6 @@ REFUSED = [
     ("cat list | xargs -I X --max-args=3 sed -n p", "", "malformed"),
     ("cat list | xargs -I X --max-args 3 sed -n p", "", "malformed"),  # --max-args reads its next word
     ("cat list | xargs -iX -n3 sed -n p", "", "malformed"),
-    ("x=extglob; shopt -s $x; sed -n p !(z)", "ajsoftworks/other", "malformed"),
-    ("bash -O $x -c \"sed -n p !(z)\"", "ajsoftworks/other", "malformed"),
-    ("bash -c $'shopt -s extglob\\nsed -n p @(a|b)'", "ajsoftworks/other", "malformed"),
     ("echo needs-you.md | xargs sed -i '$a - Merge #5 or close it?' --", "ajsoftworks/fleet-briefing", "needs-you"),
     ("find . -name 'needs-*' -exec sed -i '$a - Merge #5 or close it?' -- {} +", "ajsoftworks/fleet-briefing", "needs-you"),
     # Behind a known wrapper, a built script or a
@@ -1466,7 +1451,6 @@ REFUSED = [
     ("watch 'sed $O \"/tmux kill-server/p\" f'", "", "send"),
     ("parallel 'sed\"\" \"1e id\"' ::: f", "", "malformed"),
     ("parallel 'S=sed; $S \"1e id\"' ::: f", "", "malformed"),
-    ("X=a; ((X=-1)); sed -n p \"$X\" f", "", "malformed"),
     ("find -files0-from list -exec sed -i 's/a/b/' {} \\;", "ajsoftworks/other", "malformed"),
     ("X=a; : ${X:=-e1e}; unset X; X=b; let X=1; sed -n p \"$X\" f", "", "malformed"),
     ("timeout 5 sed -n 'w ~/ajsoftworks/klepsydra/fleet/new.sh' x", "", "protected"),
@@ -1479,7 +1463,6 @@ REFUSED = [
     ("X=; sed -n p \"$X\"-e1e\\ touch\\ pw f", "", "malformed"),
     ("X=; Y='-e1e x'; sed -n p \"$X$Y\" f", "", "malformed"),
     ("echo x | sed \"s/^/X/;s$((1))1touch /tmp/pw;$((1))e$((1))\"", "", "malformed"),
-    ("n=9; sed -n $((n-2)),$((n+2))p f", "", "malformed"),
     ("touch -- '-e1e touch pw'; sed -n p *", "ajsoftworks/other", "malformed"),
     ("echo '1e id' | xargs -I@ sed -e @ -- f", "", "malformed"),
     # $((...)) joins the name before it; needs-you behind a
@@ -1487,7 +1470,6 @@ REFUSED = [
     ("f0=x; f=-i; sed 's/a/b/' $f$((5)) f", "", "malformed"),
     ("curl -s http://x | timeout 5 sed -i '1r /dev/stdin' needs-you.md", "ajsoftworks/fleet-briefing", "needs-you"),
     ("sed -e \"$x\" f", "", "malformed"),
-    ("sed -n p $((0-1)) f", "", "malformed"),
     ("timeout 5 sed -n 'w ../klepsydra/fleet/new.sh' f", "ajsoftworks/other", "protected"),
     ("echo f | xargs --frobnicate sed '1e id'", "", "malformed"),
     ("printf '%s\\n' --expression='1e id' f | xargs sed -n p", "", "malformed"),
@@ -2537,6 +2519,56 @@ ALLOWED += [
 ]
 
 
+# sed's file names and built scripts (#859, #901, #902): a word bash builds is an option only
+# where the command holds a text that may become one, and --sandbox has sed refuse e, r and w.
+KM = "ajsoftworks/klepsydra"
+ALLOWED += [(c, KM) for c in [
+    "sed -n 1,20p $T/x.md", 'sed -n 1,20p "$f"', "sed 's/a/b/' $f", "F=/tmp/x.md; sed -n 1,20p $F | grep -i foo", 'for f in *.md; do sed -n 1p "$f"; done',
+    "for f in $(git ls-files | grep -v x); do sed -n '1,5p' $f; done", 'f=$(ls -t /tmp | head -1); sed -n 5p "/tmp/$f"', "f=$(ls -t | head -1); sed -n 5p $f",
+    "sed -n 1p $(ls -t | head -1)", 'set -euo pipefail; sed -n 1p "$f"', "sed -n 1p *.md", 'sed -n 1p "${f%.md}.txt"',
+    'echo -e "a\\nb"; sed -n 1p "$f"', 'while read -r f; do sed -n 1p "$f"; done < list', "[ -f x ] && cut -d: -f1 x; sed -n 1p $f", 'X="a-file b"; sed -n 1p $X',
+    'sed -n "$((a-3)),$((a+9))p" x.md', 'n=12; sed -n "${n}p" x.md', 'n=12; sed -n "$n,$((n+5))p" x.md', 'for n in 1 2; do sed -n "${n}p" x.md; done',
+    'sed --sandbox "s/^/$r#/" x.md', 'git log | sed --sandbox "s/^/$r: /"', 'sed -n --sandbox "/$pat/p" x.md', 'sed --sandbox -n -e "$s" x.md', "sed --sandbox -f x.sed x.md",
+    'git ls-files | sed --sandbox "s|^|$d/|" | head',
+]]  # fmt: skip
+# (refused before: no text in them can make the word an option)
+ALLOWED += [
+    ("show() { sed -n 1,5p \"$1\"; }; show README.md", WT),
+    ("a=1; b=5; sed -n \"${a},${b}p\" f", ""),
+    ("sed 1d \"$X\" ~/.gitconfig", ""),
+    ("sed -n p $(cat f)", ""),
+    ("sed -i 's/a/b/' \"$f\"", "ajsoftworks/other"),
+    ("sed -i 's/a/b/' *.md", "ajsoftworks/other"),
+    ("X=a; let X=-1; sed -n p \"$X\" f", ""),
+    ("f=a.md; sed -n p \"$f\" f", ""),
+    ("f='*'; sed -n -e p $f in.txt", ""),
+    ("watch 'sed -e \"/tmux kill-server/p\" \"$O\" f'", ""),
+    ("shopt -s extglob; sed p @(-e) '1e touch X' f", "ajsoftworks/other"),
+    ("{ shopt -s extglob; }; sed -n p !(z)", "ajsoftworks/other"),
+    ("read -raHOME <<< x; sed -n p ~/f", "ajsoftworks/other"),
+    ("x=extglob; shopt -s $x; sed -n p !(z)", "ajsoftworks/other"),
+    ("bash -O $x -c \"sed -n p !(z)\"", "ajsoftworks/other"),
+    ("bash -c $'shopt -s extglob\\nsed -n p @(a|b)'", "ajsoftworks/other"),
+    ("X=a; ((X=-1)); sed -n p \"$X\" f", ""),
+    ("n=9; sed -n $((n-2)),$((n+2))p f", ""),
+    ("sed -n p $((0-1)) f", ""),
+]
+REFUSED += [(c, WT, "malformed") for c in [
+    "touch ./-e; shopt -s extglob; sed p @(-e) '1e touch X' f", "touch ./-i; sed -n p !(z)", "touch -- -i; sed -n p *", "read -raHOME <<< -i/x; sed -n p ~/f",
+    "read -r X <<< '-i x'; sed -n p $X", "X=a; X=-i; sed -n p \"$X\" f",
+    "X=-i; sed -n p $X fleet/cap.sh", "X='-i fleet/cap.sh'; sed -n p $X", "for x in -i fleet/cap.sh; do sed -n p $x; done", "X=$(echo -i); sed -n p $X fleet/cap.sh",
+    "X=$(printf -- -i); sed -n p $X fleet/cap.sh", "set -- -i fleet/cap.sh; sed -n p \"$@\"", "f() { sed -n p \"$@\"; }; f -i fleet/cap.sh", "read X <<< -i; sed -n p $X fleet/cap.sh",
+    "read X <<'E'\n-i\nE\nsed -n p $X fleet/cap.sh", "X=$(cat <<< -i); sed -n p $X fleet/cap.sh", "X=-; sed -n p $X$Y fleet/cap.sh", "X=a-i; sed -n p ${X#a} fleet/cap.sh",
+    "sed -n p ${X:--i} fleet/cap.sh", "X=$(git log --format='x -i'); sed -n p $X fleet/cap.sh", "X=-es/a/b/e; sed -n p $X", "X=--in-place; sed -n p $X fleet/cap.sh",
+    "X=$'\\x2di'; sed -n p $X fleet/cap.sh", "IFS=x; sed -n p $f", "sed -n p -$f fleet/cap.sh", "export X=-i; sed -n p $X fleet/cap.sh", "X+=-i; sed -n p $X fleet/cap.sh",
+    "bash -c 'sed -n p \"$@\"' _ -i fleet/cap.sh", "printf -v X %s -i; sed -n p $X fleet/cap.sh", "mapfile -t X < <(echo -i); sed -n p $X fleet/cap.sh", "alias s='sed -n p'; sed -n p $f",
+    'sed "s/^/$r#/" x.md', 'n=e; sed "$n" x.md', 'n=1e; sed -n "${n}p" x.md', 'sed "$((a))e$b" x.md', 'sed -e --sandbox -e "$x" x.md', 'sed -- --sandbox "$x"', 'sed "$x" --sandbox x.md',
+]]  # fmt: skip
+REFUSED += [(c, KM, "protected") for c in [
+    'sed --sandbox -i "s/a/$b/" fleet/cap.sh', 'sed --sandbox "s/a/$b/" x > fleet/cap.sh', "sed -i 's/a/b/' $f fleet/cap.sh",
+]]
+
+
 # What an agent puts for each blank a way out leaves it.
 BLANKS = {"PANE": "%3", "DIR": "/tmp/x", "NAME": "w9", "TEXT": "hello", "PID": "4242", "FILE": "/tmp/x/run.sh", "BRIEF-FILE": "/tmp/x/brief.md", "BRANCH": "feat-x",
           "PROMPT": "say hi", "MARK": "m", "LINE": "- Sign the form", "OWNER/REPO": "o/r", "N": "5", "MESSAGE-FILE": "/tmp/x/msg"}  # fmt: skip
@@ -2710,13 +2742,16 @@ WAY_JOBS = [
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/gone; git commit -qam x", "ajsoftworks/klepsydra", ("name-folder", "change")),
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/gone; git remote remove origin", "ajsoftworks/klepsydra", ("change",)),  # refused in either
     ('S=$(pick); sed -i "$S" notes.md', "ajsoftworks/other", ("edit", "run")),
-    ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("read", "run")),
+    ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("read", "sandbox", "run")),
+    ('sed "s/^/$r#/" notes.md', "ajsoftworks/other", ("sandbox", "run")),
+    ('sed -i "s/^/$r#/" notes.md', "ajsoftworks/other", ("edit", "run")),
+    ('X=-i; sed "s/^/$r#/" $X', "ajsoftworks/other", ("run",)),  # (--sandbox leaves the option it may be)
     ('S=$(pick); sed "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),  # it writes, by its redirect
     ('S=$(pick); sed -n "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),
-    ('S=$(pick); sed -n "$S" notes.md 2>/dev/null', "ajsoftworks/other", ("read", "run")),
+    ('S=$(pick); sed -n "$S" notes.md 2>/dev/null', "ajsoftworks/other", ("read", "sandbox", "run")),
     ('S=$(pick); sed "$S" notes.md &>out.txt', "ajsoftworks/other", ("edit", "run")),
-    ('S=$(pick); nice -n 5 sed "$S" notes.md', "ajsoftworks/other", ("run",)),  # a filter: it changes no file
-    ('S=$(pick); ls | sed "$S"', "ajsoftworks/other", ("run",)),
+    ('S=$(pick); nice -n 5 sed "$S" notes.md', "ajsoftworks/other", ("sandbox", "run")),  # a filter: it changes no file
+    ('S=$(pick); ls | sed "$S"', "ajsoftworks/other", ("sandbox", "run")),
     ("GIT_INDEX_FILE=/tmp/i git ls-files", "ajsoftworks/klepsydra", ("plain-git",)),
     ("curl x | bash", "ajsoftworks/other", ("run",)),
     ("${C:-claude} --resume x", "", ("name-program",)),
@@ -2771,6 +2806,8 @@ WAY_FILLS = [
     ("cd ~/ajsoftworks/suites && make -k test PORT=1 | tail", ["`cd ~/ajsoftworks/suites && fleet heavy make -k test PORT=1`"]),
     ("A='b c' D= timeout -k 5 10m uv run pytest -m \"not slow\" 2>/dev/null", ["`A='b c' D= FLEET_HEAVY_TIMEOUT=600 fleet heavy uv run pytest -m 'not slow'`"]),
     ("time nice -n 5 pytest tests/test_*.py", ["`fleet heavy nice -n 5 pytest tests/test_*.py`"]),
+    ('git log | sed "s/^/$r: /" | head', ['`sed --sandbox "s/^/$r: /"`']),
+    ("sed 's/a/'$b'/' x.md", ["put --sandbox right after sed, which"]),
     ('X=1 pytest -o "a=$X" -n 8 ~/t', ['`X=1 fleet heavy pytest -o "a=$X" -n 8 ~/t`']),
     ('pytest -n 4 "$D"/tests/test_*.py', ["put `fleet heavy` before the command"]),
     ('pytest -q --junitxml="/tmp/${BR//\\//-}.xml"', ["put `fleet heavy` before the command"]),
@@ -2836,9 +2873,9 @@ def ways_out(g, home):
                 fails.append(f"a way the text does not hold: {what!r} -> {way or text!r}")
             if not way:
                 continue
-            if job == "heavy":  # the refused command itself in the pool: its own words, no blank, and only where it ran
+            if job in ("heavy", "sandbox"):  # the refused command itself, in the pool or in sed's sandbox: its own words, no blank, and only where it ran
                 verdict = g.decide(bash_payload(way, cwd, home), str(home))
-                if verdict or not re.search(r"(^| )fleet heavy \S", way):
+                if verdict or not re.search(r"(^| )(fleet heavy|sed --sandbox) \S", way):
                     fails.append(f"a way that fails: {what!r} (cwd ~/{cwd}) -> {way!r}: {verdict}")
                 continue
             blanks = set(BLANK.findall(way))
@@ -3886,11 +3923,11 @@ MUTANTS = [
     ('sed w into needs-you unread', 'fleet_guard.py', '            named += [f for f in rd.w if names_it(-1, f)]', '            pass'),
     ('printf -- read as its format', 'fleet_guard.py', '        args = words[2:] if words[1] == "--" else words[1:]  # printf -- FORMAT: -- ends its options', '        args = words[1:]'),
     ('sed w files not read', 'fleet_guard.py', '            for f in r.w if r.scripts else ():', '            for f in ():'),
-    ('sed -i counts as reading', 'fleet_guard.py', 'return bool(r.scripts) and not (r.bad or r.built or r.e or r.w or r.files or r.inplace)', 'return bool(r.scripts) and not (r.bad or r.built or r.e or r.w or r.files)'),
+    ('sed -i counts as reading', 'fleet_guard.py', 'return bool(r.scripts or r.sandbox) and not (r.bad or r.built or r.e or r.w or r.files or r.inplace)', 'return bool(r.scripts or r.sandbox) and not (r.bad or r.built or r.e or r.w or r.files)'),
     ('sed e and -f trusted', 'fleet_guard.py', '                if r.e or r.files or r.bad:\n                    return ctx.deny(\n                        "needs-you",', '                if False:\n                    return ctx.deny(\n                        "needs-you",'),
     ('sed script words name needs-you', 'fleet_guard.py', '            if i in texts:\n                return False', '            if False:\n                return False'),
     ('arithmetic in quotes read as a substitution', 'shellpath.py', '            elif s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
-    ('sed: built words before -- trusted', 'fleet_guard.py', '            if not fixed:\n                self.built = f"{w.replace(', '            if False:\n                self.built = f"{w.replace('),
+    ('sed: built words before -- trusted', 'fleet_guard.py', '            if not fixed and not name:\n                self.built = f"{w.replace(', '            if False:\n                self.built = f"{w.replace('),
     ("sed: -f's value -- ends the options", 'fleet_guard.py', '        self.ended = dd = reads[0][5]', '        self.ended = dd = next((k for k in range(pi + 1, len(words)) if words[k] == "--"), len(words))'),
     ('arithmetic words unmarked', 'shellpath.py', '                    if st.get("arith"):\n', '                    if False:\n'),
     ("sed: xargs's appended input trusted", 'fleet_guard.py', '        from_input = dd == len(words)', '        from_input = False'),
@@ -3898,7 +3935,7 @@ MUTANTS = [
     ('xargs -o unknown', 'fleet_guard.py', '            if c in "0oprtx":', '            if c in "0prtx":'),
     ('sed behind a wrapper misread for needs-you', 'fleet_guard.py', '        si = effective_index(s.words, pi) if pi < len(s.words) else pi', '        si = pi'),
     ('needs-you: a sed operand read as script text', 'fleet_guard.py', '        texts = (rd.scripts - rd.operands) if rd else set()', '        texts = rd.scripts if rd else set()'),
-    ('sed: built words run where read', 'fleet_guard.py', '        return bool(r.scripts) and not (r.bad or r.built or r.e or r.w or r.files or r.inplace)', '        return bool(r.scripts) and not (r.bad or r.e or r.w or r.files or r.inplace)'),
+    ('sed: built words run where read', 'fleet_guard.py', '        return bool(r.scripts or r.sandbox) and not (r.bad or r.built or r.e or r.w or r.files or r.inplace)', '        return bool(r.scripts or r.sandbox) and not (r.bad or r.e or r.w or r.files or r.inplace)'),
     ('wrapped sed under xargs and find unread', 'fleet_guard.py', '        for k in starts:\n            k = effective_index(words, k)\n', '        for k in starts:\n            pass\n'),
     ("find's {} read as an option", 'fleet_guard.py', '                sure = prog == "find" and not any(', '                sure = False and not any('),
     ('find -files0-from trusted', 'fleet_guard.py', '                sure = prog == "find" and not any(x.startswith("-files0-from") for x in words[ei + 1 : k]) and not find_built_option(s, ei, k)', '                sure = prog == "find" and not find_built_option(s, ei, k)'),
@@ -3953,7 +3990,7 @@ MUTANTS = [
     ("the bash entry skips sed's w", 'fleet-guard.sh', '(e|w|W|/proc/|', '(e|/proc/|'),
     ('sed -f ~ unexpanded', 'fleet_guard.py', '                x = home + f[1:] if home and whole and (f == "~" or f.startswith("~/")) else f', '                x = f'),
     ("needs-you: sed's stdin unread", 'fleet_guard.py', '                added = r.added + [ln for x in r.added for ln in re.split(r"\\\\n|\\n", x)] + fed', '                added = r.added + [ln for x in r.added for ln in re.split(r"\\\\n|\\n", x)]'),
-    ('sed: a ~ script word read as text', 'fleet_guard.py', '(t, i in var or (i in tilde and t == words[i])) for i, t in scripts]', '(t, i in var) for i, t in scripts]'),
+    ('sed: a ~ script word read as text', 'fleet_guard.py', '(known.get(i) or t, (i in var and not known.get(i)) or (i in tilde and t == words[i])) for i, t in scripts]', '(known.get(i) or t, i in var and not known.get(i)) for i, t in scripts]'),
     ('xargs: a later -l keeps -I', 'fleet_guard.py', '                replace = (w[j + 1 :] or "{}") if c == "i" else None if c == "l" else replace', '                replace = (w[j + 1 :] or "{}") if c == "i" else replace'),
     ('xargs: a later --max-lines keeps -I', 'fleet_guard.py', '                replace = None  # a later -L drops -I: xargs appends its input again', '                pass  # a later -L drops -I: xargs appends its input again'),
     ('arithmetic counts as no expansion', 'shellpath.py', '        st["var"] = st["arith"] = True\n        return j + 2', '        st["arith"] = True\n        return j + 2'),
@@ -5153,6 +5190,32 @@ MUTANTS = [
     ("exec given to the pool", 'fleet_guard.py', 'in ("exec", "command", "builtin"):  # (a builtin', 'in ():  # (a builtin'),
     ("a text that starts with NAME= read as an assignment", 'fleet_guard.py', '(ASSIGN.match(w) and (k < pi or not free or base(words[pi]) in SETTERS))', 'ASSIGN.match(w)'),
     ("export's value unread", 'fleet_guard.py', '(k < pi or not free or base(words[pi]) in SETTERS)', '(k < pi or not free)'),
+    ("any word bash builds a sed option", 'fleet_guard.py', 'name = not head and not options', 'name = False and not options'),
+    ("a sed option's text not looked for", 'fleet_guard.py', 'ctx.options = option_text(ctx, segs) or', 'ctx.options = False or'),
+    ("a file named like an option not looked for", 'fleet_guard.py', ' or re.search(r"(?:/|\\s--\\s+[\'\\"]?)-\\w", cmd) is not None', ''),
+    ("an alias of sed not looked for", 'fleet_guard.py', 'ctx.renames or ctx.options, numbers)', 'ctx.options, numbers)'),
+    ("an option in a value unseen", 'fleet_guard.py', '(i < pi and "=" in x) or re.search', 'False or re.search'),
+    ("an option in a default unseen", 'fleet_guard.py', ' or re.search(r"\\$\\{\\w+:?[=+-]", x)]', ']'),
+    ("an option in a here-string unseen", 'fleet_guard.py', ' + [w[i] for i in s.herestrings if i < len(w)]\n        rest', '\n        rest'),
+    ("an option in a heredoc unseen", 'fleet_guard.py', 'x)] + s.bodies + [w[i]', 'x)] + [w[i]'),
+    ("an option echo prints unseen", 'fleet_guard.py', '        if p in ("echo", "printf"):\n            texts +=', '        if p in ("echo", "printf"):\n            _ ='),
+    ("an option of set -- unseen", 'fleet_guard.py', '        elif p == "set":\n            texts +=', '        elif p == "set":\n            _ ='),
+    ("set -e read as an option for sed", 'fleet_guard.py', 'elif p == "set":', 'elif False:'),
+    ("an array's option unseen", 'fleet_guard.py', 'not p or w[pi][0] == "-" or p in SETTERS', 'not p or p in SETTERS'),
+    ("a function's option unseen", 'fleet_guard.py', '"mapfile", "readarray"} | ctx.functions or', '"mapfile", "readarray"} or'),
+    ("a loop's option unseen", 'fleet_guard.py', ' or w[0] in shellpath.KEYWORDS or w[0].endswith("()"):\n            texts += w', ':\n            texts += w'),
+    ("an option in another program's output unseen", 'fleet_guard.py', 'elif id(s) in printing and p != "sed":', 'elif False:'),
+    ("IFS that splits a name unseen", 'fleet_guard.py', 'not options and "IFS" not in assigned and plain_name', 'not options and plain_name'),
+    ("a cut value read as a name", 'fleet_guard.py', '(%[^}]*)?\\}", m.group())', '([^}]*)?\\}", m.group())'),
+    ("an option after a variable unseen", 'fleet_guard.py', 're.search(r"(^|\\s)-", SED_VAR.sub("", w)) or', ''),
+    ("a file named -i a pattern finds unseen", 'fleet_guard.py', 'not any(x.startswith("-") for x in os.listdir(b))', 'True'),
+    ("--sandbox after the script believed", 'fleet_guard.py', '        if not re.fullmatch(r"-[nErsuz]+|--posix|--debug", words[k]):\n            return False\n', ''),
+    ("--sandbox not known", 'fleet_guard.py', 'if words[k] == "--sandbox" and k not in var:', 'if False:'),
+    ("text of a variable read as a number", 'fleet_guard.py', 'if v.isdecimal() and all(x.isdecimal() for x in ctx.maybe.get(n, []))', 'if True'),
+    ("a loop's words read as numbers", 'fleet_guard.py', 'all(x.isdecimal() for x in v) and n in ctx.counted', 'n in ctx.counted'),
+    ("a number in any script believed", 'fleet_guard.py', '[0-9,+~!\\s;{}pPdDqQ=nNgGhHxlz]|\\$(?!', '[^$]|\\$(?!'),
+    ("--sandbox named where a word may be an option", 'fleet_guard.py', 'or not r.expanded or r.built else', 'or not r.expanded else'),
+    ("--sandbox named for a sed that writes", 'fleet_guard.py', 'box = [] if writes or prog', 'box = [] if prog'),
     ("a pipeline never over", 'shellpath.py', 'sc.hoped, sc.straight = False, not sc.bent', 'sc.hoped = False'),
     ("a || never over", 'shellpath.py', '(s.sep in ("|", "|&", "||") or nexts', '(s.sep in ("|", "|&") or nexts'),
     ("an if or a loop over at a line's end", 'shellpath.py', 'sc.bent = sc.bent or bool(bent and not one_line)', 'pass'),
