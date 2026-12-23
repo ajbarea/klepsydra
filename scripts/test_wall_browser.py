@@ -3416,6 +3416,34 @@ def menu_keeps_its_items(wall):
         page.keyboard.press("Escape")
         page.evaluate("window.__calls.length = 0")
         page.wait_for_function(f"!{asked}")
+    # The menu's own button takes the focus while the menu is open (a right click, or a press dragged off it): Down goes
+    # into the menu as it stands, and does not open it afresh.
+    at = menu_of(card).bounding_box()
+    x, y = at["x"] + at["width"] / 2, at["y"] + at["height"] / 2
+
+    def right_click():
+        page.mouse.click(x, y, button="right")
+
+    def drag_off():
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 200, y)
+        page.mouse.up()
+
+    for how, move in (("a right click", right_click), ("a press dragged off", drag_off)):
+        reads("done")
+        open_menu(page, card)
+        move()
+        on = page.evaluate("document.activeElement.className")
+        reads("working")
+        by_key(None)
+        page.wait_for_timeout(50)
+        got = [on, page.evaluate(asked), len(calls(page, "interrupt_session"))]
+        wall.check(got == ["menu", True, 0], f"{how} on the open menu's button, then the card starts working: Down and Enter ask to end the session", got)
+        page.keyboard.press("Escape")
+        page.keyboard.press("Escape")
+        page.evaluate("window.__calls.length = 0")
+        page.wait_for_function(f"!{asked}")
     # It stops working: Interrupt stays, off, with the focus; Enter and a click send nothing; Down reaches End session.
     open_menu(page, card)
     reads("done")
@@ -3438,6 +3466,22 @@ def menu_keeps_its_items(wall):
         page.keyboard.press("Escape")
         page.wait_for_selector("#session-menu", state="hidden")
     wall.check(seen == [[["end", None]], [["interrupt", None], ["end", None]]], "opened again, the menu holds what applies now", seen)
+
+    def hold_enter():
+        """Enter held down: the first press, then the keyboard's own repeats."""
+        for _ in range(12):
+            page.keyboard.down("Enter")
+            page.wait_for_timeout(35)
+        page.keyboard.up("Enter")
+
+    menu_of(card).focus()
+    hold_enter()
+    got = [page.locator("#session-menu").is_visible(), len(calls(page, "interrupt_session"))]
+    wall.check(got == [True, 0], "Enter held on the menu's button opens the menu and presses nothing in it", got)
+    page.keyboard.press("ArrowDown")
+    hold_enter()
+    got = [page.locator("#session-menu").is_visible(), len(calls(page, "interrupt_session")), page.evaluate(ENDS)]
+    wall.check(got == [False, 0, []], "Enter held on End session… never reaches Interrupt and ends nothing", got)
     page.close()
 
 
@@ -3910,6 +3954,16 @@ def wrapup_dialogs_close_on_change(wall):
     wall.check(stale == [True, "Worked since it answered; once idle, ask again: /klepsydra-wrapup", False], "a ready session prompted again says to ask again, closes End all ready and withdraws Safe to restart", stale)
     page.wait_for_timeout(5600)
     wall.check(not page.evaluate(ENDS), "none of it sent end_session", page.evaluate(ENDS))
+    page.close()
+    # Its button goes away with it: the focus goes to a card, where Enter does nothing, not to Wrap up….
+    page = open_app(wall, motion="reduce")
+    snap = with_wrapup(calm(page.snapshot), all_ready())
+    feed(page, snap)
+    page.click("#end-ready")
+    page.wait_for_function("document.getElementById('end-dialog').open")
+    feed(page, arrived(snap))
+    got = [page.evaluate(closed), page.evaluate("document.activeElement.classList.contains('card')")]
+    wall.check(got == [True, True], "End all ready closed by itself leaves the focus on a card", got)
     page.close()
 
 

@@ -7,11 +7,15 @@
   sight has it (or, for a question, its opener has). The question and the portrait ignore a close told of after they opened again.
 - Cause 2: a card that started working under its open menu put Interrupt where End session was. `syncMenu` now only turns Interrupt
   off in place; what the menu holds is settled as it opens.
+- Cause 3: a held Enter clicks at every repeat, so one hold on End session went through the question and the menu to Interrupt.
+  In the menu and on its button only the first press counts. Down on the button of an open menu goes into it, never opens it afresh.
 - Checks: `menu_keeps_its_focus` holds the close events back, so it needs no lucky timing; `menu_keeps_its_items` changes the card
-  under the open menu; keys, mouse and touch. Each part of the fix taken out fails a cell.
+  under the open menu; keys, mouse and touch. Each part of the fix taken out fails a cell there, in
+  `end_all_ready` or in `wrapup_dialogs_close_on_change`.
 - Left: End confirmed on A and B's question opened before A's close is told of loses A's end (nothing is ended; ask again).
 - Review r1 (fresh Opus, on 38c8fb74): 1 Blocking (cause 2), 2 Should-fix, 3 Minor; fixed but the one left above.
-**Next**: review r2, pre-push, PR, merge by the orchestrator.
+- Review r2 (fresh Opus, on ef709ef8): 1 Blocking (cause 3), 1 Should-fix (the button's Down), 2 Minor; fixed.
+**Next**: review r3, pre-push, PR, merge by the orchestrator.
 **Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py menu_keeps_its_focus menu_keeps_its_items`.
 
 ## Branch feat/orch-pin-951 (#951): the orchestrator's card first, a full row in split view

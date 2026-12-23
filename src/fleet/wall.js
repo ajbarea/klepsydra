@@ -1663,9 +1663,17 @@ function openMenu(button, last = false) {
   const left = Math.max(box.left + 4, Math.min(at.right - w, box.right - w - 4));
   const top = at.bottom + 4 + h <= box.bottom - 4 ? at.bottom + 4 : Math.max(box.top + 4, at.top - h - 4);
   Object.assign(menu.style, { left: `${left}px`, top: `${top}px` });
-  const items = menuItems();
-  items[last ? items.length - 1 : 0].focus();
+  enterMenu(last);
 }
+
+/** Focus the open menu's first item, or its last. */
+function enterMenu(last) {
+  menuItems().at(last ? -1 : 0).focus();
+}
+
+// A held Enter clicks again at every repeat: in the menu or on its button only the first press counts, else one hold
+// would go through the End question and back to Interrupt.
+const heldEnter = (e) => e.repeat && e.key === "Enter";
 
 const toggleMenu = (button) => (menuFor?.button === button ? closeMenu(true) : openMenu(button));
 
@@ -1687,13 +1695,18 @@ wall.addEventListener("keydown", (e) => {
     return;
   }
   const button = e.target.closest?.(".menu");
-  if (button && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+  if (!button) return;
+  if (heldEnter(e)) e.preventDefault();
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
-    openMenu(button, e.key === "ArrowUp");
+    // Already open (a right click left the focus here): into it as it stands, never opened afresh.
+    if (menuFor?.button === button) enterMenu(e.key === "ArrowUp");
+    else openMenu(button, e.key === "ArrowUp");
   }
 });
 
 menu.addEventListener("keydown", (e) => {
+  if (heldEnter(e)) e.preventDefault();
   const items = menuItems();
   const at = items.indexOf(document.activeElement);
   const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[e.key];
@@ -1820,7 +1833,8 @@ dialog.addEventListener("close", () => {
   const what = confirmFor;
   confirmFor = null;
   if (!what) return;
-  const free = focusLost() || document.activeElement === what.opener; // else the reader has moved on since
+  // Else the reader has moved on since. Wrap up… is where an opener that went away leaves the focus (paintWrapup).
+  const free = focusLost() || [what.opener, wrapButton].includes(document.activeElement);
   if (dialog.returnValue !== "confirm") {
     if (free) settleFocus(what.ids[0], what.opener);
     return;
