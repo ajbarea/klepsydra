@@ -2448,6 +2448,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'needs_subscribe') { window.__needs = args.onMessage; return Promise.resolve(); }
     if (cmd === 'ci_subscribe') { window.__ci = args.onMessage; return Promise.resolve(); }
     if (cmd === 'health_subscribe') { window.__health = args.onMessage; return Promise.resolve(); }
+    if (cmd === 'whatsnew_subscribe') { window.__whatsnew = args.onMessage; return Promise.resolve(); }
     if (cmd === 'split_subscribe') { window.__split = args.onMessage; return Promise.resolve(); }
     if (cmd === 'meter_subscribe') { window.__meter = args.onMessage; setTimeout(() => args.onMessage.onmessage(window.__meterShown ?? true), 0); return Promise.resolve(); }
     if (cmd === 'theme_subscribe') {

@@ -424,7 +424,11 @@ mod tests {
 
     #[test]
     fn the_follower_speaks_only_when_something_changed() {
-        let dir = std::env::temp_dir().join(format!("klepsydra-whatsnew-{}", std::process::id()));
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("klepsydra-whatsnew-{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         let write = |name: &str, text: &str, t: u64| {
             let p = dir.join(name);

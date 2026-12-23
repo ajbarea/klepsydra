@@ -1,0 +1,387 @@
+"""What's new in a real browser (#950): the header's mark and the sheet it
+opens, in the app (against the wall suite's stubbed runtime) and on the phone
+(against the real phone wall server).
+
+The mark shows only for what came in since the last look, costs the bar no
+height, and opens nothing by itself. The sheet names what came in, keeps it
+marked while it is read, says when it was looked at, opens a pull request
+through the app, and gives the focus back. Off in Settings, the mark goes and
+the list stays reachable. The phone reads the same list and writes nothing back.
+
+    uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py [CASE...]
+
+Set $KLEPSYDRA_WHATSNEW_SHOT to a path stem for a screenshot of each surface
+in both schemes. Needs what test_wall_browser.py needs, and cargo for the phone.
+"""
+
+import functools
+import http.server
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import test_phone_browser as phone_suite  # noqa: E402
+import test_wall_browser as wall_suite  # noqa: E402
+from test_wall_browser import open_app  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+VIEW = json.loads((ROOT / "scripts/fixtures/whatsnew-demo.json").read_text())
+FRESH = [c for c in VIEW["changes"] if c["new"]]
+SEEN = {**VIEW, "new": 0, "changes": [{**c, "new": False} for c in VIEW["changes"]]}
+SHOT = os.environ.get("KLEPSYDRA_WHATSNEW_SHOT")
+BACKLOG = {"observed_at": 1, "age_minutes": 0, "stale": False, "repos": 14, "red": [], "dependabot": 0, "unread": 0,
+           "backlog": {"issues": 112, "prs": 14, "queue": 33, "yours": 11, "unread": 0, "complete": True,
+                       "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460}, "repos": []}}  # fmt: skip
+
+STATE = """() => {
+  const b = document.getElementById('whatsnew-open'), s = document.getElementById('whatsnew');
+  const lines = (sel) => [...s.querySelectorAll(sel)].map((e) => e.textContent.replace(/\\s+/g, ' ').trim());
+  return {
+    mark: !b.hidden && b.checkVisibility(), title: b.title, faces: [...b.querySelectorAll('img')].map((i) => i.getAttribute('src')),
+    open: s.matches(':popover-open'), sum: s.querySelector('.wn-sum').textContent,
+    fresh: lines('.wn-run .wn-line'), past: s.querySelectorAll('.wn-bed .wn-row').length, days: lines('summary'),
+    openDays: s.querySelectorAll('details[open]').length, left: lines('.wn-left'), note: s.querySelector('.wn-note').textContent,
+    focus: document.activeElement.id || document.activeElement.className || document.activeElement.tagName,
+    bar: document.querySelector('.bar').getBoundingClientRect().height,
+    wide: Math.max(document.documentElement.scrollWidth - innerWidth, s.querySelector('.wn-body').scrollWidth - s.querySelector('.wn-body').clientWidth),
+  };
+}"""
+
+# The least contrast of any words in the sheet and the mark against what they stand on.
+CONTRAST = """() => {
+  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgb = (css, on = [0, 0, 0]) => {
+    c.fillStyle = `rgb(${on})`; c.fillRect(0, 0, 1, 1); c.fillStyle = css; c.fillRect(0, 0, 1, 1);
+    return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  };
+  const light = (p) => p.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ground = (el) => {
+    const up = [];
+    for (let e = el; e; e = e.parentElement) up.unshift(getComputedStyle(e).backgroundColor);
+    return up.reduce((on, css) => rgb(css, on), [0, 0, 0]);
+  };
+  const ratios = [];
+  for (const el of document.querySelectorAll('#whatsnew *, #whatsnew-open *')) {
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || !el.checkVisibility()) continue;
+    const on = ground(el), ink = rgb(getComputedStyle(el).color, on);
+    const [a, b] = [light(on), light(ink)].sort((x, y) => y - x);
+    ratios.push([Math.round(((a + 0.05) / (b + 0.05)) * 100) / 100, el.className || el.tagName]);
+  }
+  return ratios.sort((x, y) => x[0] - y[0])[0];
+}"""
+
+CALLS = "(name) => window.__calls.filter(([c]) => c === name).map(([, a]) => a)"
+
+
+def view(page, v):
+    page.evaluate("(v) => window.__whatsnew.onmessage(v)", v)
+    page.wait_for_timeout(60)
+
+
+def opened(page):
+    """Click the mark and wait out the sheet's slide."""
+    page.click("#whatsnew-open")
+    page.wait_for_function("document.querySelector('#whatsnew .wn-body').childElementCount > 0")
+    page.wait_for_timeout(320)
+    return page.evaluate(STATE)
+
+
+def mark_shows_only_what_is_new(wall):
+    page = open_app(wall, 1920, 1000)
+    got = page.evaluate(STATE)
+    wall.check(not got["mark"], "no list, no mark", got["mark"])
+    for v, shows, what in (
+        (SEEN, False, "nothing new: no mark"),
+        (VIEW, True, "something new: the mark"),
+        ({**VIEW, "mark": False}, False, "off in Settings: no mark"),
+        ({**SEEN, "first": True}, True, "before a first look: the mark"),
+        (None, False, "the list gone: no mark"),
+        (VIEW, True, "and back"),
+    ):
+        view(page, v)
+        got = page.evaluate(STATE)
+        wall.check(got["mark"] == shows and not got["open"], f"{what}, and nothing opens by itself", got)
+    wall.check(got["title"] == "17 changes since you last looked" and len(got["faces"]) == 3, "it says how many, with the faces of who made them", got)
+    was = got["faces"]
+    page.evaluate("window.__theme.onmessage('professions')")
+    page.wait_for_function("document.documentElement.dataset.theme === 'professions'")
+    got = page.evaluate(STATE)["faces"]
+    wall.check(len(got) == 3 and all("professions" in f for f in got) and got != was, "its faces follow the character set", got)
+    page.close()
+
+
+def mark_costs_the_bar_no_height(wall):
+    for width in (1920, 1300, 1100, 945, 420):
+        page = open_app(wall, width, 1000)
+        page.evaluate("(v) => window.__ci.onmessage(v)", BACKLOG)
+        page.wait_for_timeout(100)
+        before = page.evaluate(STATE)["bar"]
+        view(page, VIEW)
+        got = page.evaluate(STATE)
+        wall.check(got["mark"] and got["bar"] <= before and got["wide"] <= 0, f"at {width} px the mark leaves the bar as tall as it was", [before, got["bar"], got["wide"]])
+        page.close()
+
+
+def sheet_opens_reads_and_closes(wall):
+    page = open_app(wall, 1920, 1000)
+    view(page, VIEW)
+    got = opened(page)
+    wall.check(got["open"] and got["focus"] == "wn-close", "the click opens it, the focus on Close", got["focus"])
+    wall.check(got["sum"].startswith("17 changes came in since you last looked, made by "), "one line first", got["sum"])
+    wall.check(got["fresh"] == [c["line"] for c in FRESH], "a line a pull request, newest first", got["fresh"][:3])
+    wall.check(got["openDays"] == 0 and len(got["days"]) > 1, "past days stay folded under it", got["days"])
+    looks = page.evaluate(CALLS, "whatsnew_seen")
+    wall.check(looks == [{"held": VIEW["held"]}], "opening it is the look, of what it held", looks)
+    river = page.evaluate("[...document.querySelectorAll('.wn-river path.bed')].length")
+    wall.check(river == len(FRESH) + 1, "the river runs through every face", river)
+    # The app's answer to the look: what is on show stays marked while it is read.
+    view(page, SEEN)
+    got = page.evaluate(STATE)
+    wall.check(len(got["fresh"]) == 17 and not got["mark"], "read, the mark goes and the sheet keeps what was new", [len(got["fresh"]), got["mark"]])
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(350)
+    got = page.evaluate(STATE)
+    wall.check(not got["open"] and got["focus"] == "settings-open", "Escape closes it, and the focus has a place to go", got["focus"])
+    # Opened again from the keyboard with something newer, then shut by a click beside it.
+    view(page, VIEW)
+    page.focus("#whatsnew-open")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(350)
+    wall.check(page.evaluate(STATE)["open"], "Enter opens it too", None)
+    page.mouse.click(300, 40)
+    page.wait_for_timeout(350)
+    wall.check(not page.evaluate(STATE)["open"], "a click beside it closes it", None)
+    page.close()
+
+
+def sheet_says_what_it_leaves_out(wall):
+    page = open_app(wall, 945, 1000)
+    bumps = [{**c, "deps": True} for c in FRESH[:3]]
+    for v, want in (
+        ({**VIEW, "waiting": {"app": 1, "fleet": 2}}, "1 more change arrives with the next app build. 2 more changes arrive with the next fleet install."),
+        ({**VIEW, "unknown": ["app"]}, "This build of the app does not say which version it is, so its own changes are not listed."),
+    ):
+        view(page, v)
+        got = opened(page)
+        wall.check(got["left"] == [want], want, got["left"])
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(320)
+    view(page, {**VIEW, "new": 4, "changes": [*bumps, FRESH[3]]})
+    got = opened(page)
+    links = page.evaluate("[...document.querySelectorAll('.wn-run .wn-row:first-of-type a')].map((a) => a.textContent)")
+    wall.check(got["fresh"] == ["3 dependency updates", FRESH[3]["line"]] and links == [f"#{c['pr']}" for c in bumps], "dependency bumps fold into one line that links each", [got["fresh"], links])
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(320)
+    long = {**FRESH[0], "line": "A" * 190, "face": None}
+    view(page, {**VIEW, "new": 1, "changes": [long]})
+    got = opened(page)
+    wall.check(got["wide"] <= 0 and got["sum"] == "1 change came in since you last looked.", "one long word and no maker still fit", [got["wide"], got["sum"]])
+    page.close()
+
+
+def links_open_through_the_app(wall):
+    page = open_app(wall, 1920, 1000, init="window.__fails = {};")
+    view(page, VIEW)
+    opened(page)
+    pages = len(page.context.pages)
+    first = page.locator(".wn-run a.wn-line").first
+    wall.check(first.get_attribute("href") == f"https://github.com/ajbarea/klepsydra/pull/{FRESH[0]['pr']}", "a line links its pull request", first.get_attribute("href"))
+    first.click()
+    first.click(button="middle")
+    page.wait_for_timeout(150)
+    asked = page.evaluate(CALLS, "whatsnew_open")
+    wall.check(asked == [{"pr": FRESH[0]["pr"]}] * 2 and len(page.context.pages) == pages and "/src/wall.html" in page.url, "the app opens it; the window goes nowhere", [asked, page.url])
+    page.evaluate("window.__fails.whatsnew_open = 'Windows could not open the link: no browser'")
+    first.click()
+    page.wait_for_timeout(150)
+    got = page.evaluate(STATE)["note"]
+    wall.check(got == "Not opened: Windows could not open the link: no browser", "a refusal is said in the sheet", got)
+    page.close()
+
+
+def settings_hold_the_switch_and_past_updates(wall):
+    page = open_app(wall, 1920, 1000)
+    view(page, {**SEEN, "mark": True})
+    page.click("#settings-open")
+    row = page.locator("#row-whatsnew_mark")
+    tog = row.locator("[role=switch]")
+    wall.check(tog.get_attribute("aria-checked") == "true", "on by default", tog.get_attribute("aria-checked"))
+    tog.click()
+    page.wait_for_timeout(150)
+    asked = page.evaluate(CALLS, "set_whatsnew_mark")
+    wall.check(asked == [{"on": False}], "the switch asks the app", asked)
+    view(page, {**SEEN, "mark": False})
+    wall.check(tog.get_attribute("aria-checked") == "false", "and shows what the app then says", tog.get_attribute("aria-checked"))
+    past = row.get_by_role("button", name="Past updates")
+    past.click()
+    page.wait_for_timeout(350)
+    got = page.evaluate(STATE)
+    wall.check(got["open"] and got["sum"] == "Nothing new since you last looked." and got["openDays"] == 1 and got["past"] > 20, "Past updates opens the list, its newest day unfolded", got)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(350)
+    got = page.evaluate("[document.getElementById('settings').hidden, document.getElementById('whatsnew').matches(':popover-open'), document.activeElement.textContent]")
+    wall.check(got == [False, False, "Past updates"], "Escape closes the list alone and gives the focus back", got)
+    page.close()
+
+
+def motion_is_the_readers_choice(wall):
+    moving = "document.getAnimations().filter((a) => a.effect.target.closest('#whatsnew') && a.playState === 'running').length"
+    page = open_app(wall, 1920, 1000, motion="reduce")
+    view(page, VIEW)
+    opened(page)
+    got = page.evaluate(moving)
+    wall.check(got == 0, "reduced motion: nothing in the sheet moves", got)
+    page.close()
+    page = open_app(wall, 1920, 1000, init="window.__answers = { get_character_motion: false };")
+    view(page, VIEW)
+    opened(page)
+    got = page.evaluate("[...document.querySelectorAll('#whatsnew .wn-host video')].filter((v) => !v.paused || v.childElementCount).length")
+    wall.check(got == 0, "characters set still: the orchestrator stands too", got)
+    page.close()
+    page = open_app(wall, 1920, 1000, init="window.__answers = { get_character_motion: true };")
+    view(page, VIEW)
+    opened(page)
+    got = page.evaluate(moving)
+    page.wait_for_function("(() => { const v = document.querySelector('#whatsnew .wn-host video.loop'); return v && !v.paused; })()")
+    wall.check(got > 0, "else the river runs, and the orchestrator on duty moves", got)
+    page.wait_for_timeout(9200)
+    got = page.evaluate(moving)
+    wall.check(got == 0, "and the water comes to rest", got)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(350)
+    got = page.evaluate("document.querySelectorAll('#whatsnew video').length")
+    wall.check(got == 0, "closed, it keeps no video", got)
+    page.close()
+
+
+def words_stand_out(wall):
+    for scheme in ("dark", "light"):
+        for width, height in ((1920, 1000), (945, 1000)):
+            page = open_app(wall, width, height, scheme=scheme)
+            view(page, {**VIEW, "waiting": {"app": 2, "fleet": 0}})
+            shot(page, f"mark-{width}-{scheme}", clip={"x": 0, "y": 0, "width": width, "height": 240})
+            least = page.evaluate(CONTRAST)
+            opened(page)
+            page.evaluate("document.querySelector('#whatsnew details').open = true")
+            least = min(least, page.evaluate(CONTRAST))
+            wall.check(least[0] >= 4.5, f"every word keeps 4.5:1, {scheme} at {width}", least)
+            page.wait_for_timeout(1300)
+            page.evaluate("document.querySelector('#whatsnew details').open = false")
+            shot(page, f"sheet-{width}-{scheme}")
+            page.close()
+
+
+def shot(page, name, **kwargs):
+    if SHOT:
+        page.screenshot(path=f"{SHOT}-{name}.png", **kwargs)
+
+
+def phone_reads_and_never_writes(wall):
+    """The phone wall server with a list of its own: whatsnew.json and
+    installed.json as fleet/whatsnew.py writes them, the app's part as built."""
+    now = int(time.time())
+    newest = FRESH[0]["at"]
+    changes = [{"pr": c["pr"], "at": c["at"] + now - newest - 600, "line": c["line"], "parts": ["app"], "deps": c["deps"], "face": c["face"], "asked": True} for c in VIEW["changes"]]
+    since = changes[len(FRESH)]["at"]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        data = tmp / "klepsydra"
+        data.mkdir()
+        (tmp / "fleet.json").write_text((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+        (data / "whatsnew.json").write_text(json.dumps({"v": 1, "repo": VIEW["repo"], "changes": changes}))
+        (data / "installed.json").write_text(json.dumps({"v": 1, "fleet": {"commit": "a" * 40, "committed_at": now, "installed_at": now}}))
+        (data / "prefs.json").write_text(json.dumps({"whatsnew_seen": {"app": since, "fleet": since}}))
+        held = {p.name: p.read_bytes() for p in data.iterdir()}
+        os.environ["KLEPSYDRA_BUILT_AT"] = str(now)
+        proc, addr = phone_suite.start_server(tmp / "fleet.json")
+        try:
+            for scheme in ("dark", "light"):
+                context = wall.browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, device_scale_factor=2)
+                page = context.new_page()
+                said = []
+                page.on("pageerror", lambda e: said.append(str(e)))
+                page.on("console", lambda m: m.type == "error" and said.append(m.text))
+                sent = []
+                page.on("request", lambda r: r.method != "GET" and sent.append(r.url))
+                page.goto(f"http://{addr}/")
+                page.wait_for_selector("#whatsnew-open:not([hidden])")
+                if scheme == "light":
+                    page.evaluate("import('/fleet/palette.js').then((m) => void m.wear(document.documentElement, 'paper'))")
+                page.wait_for_timeout(300)
+                bar = page.evaluate(STATE)["bar"]
+                alone = page.evaluate("""() => { const b = document.getElementById('whatsnew-open'); b.hidden = true;
+                  const h = document.querySelector('.bar').getBoundingClientRect().height; b.hidden = false; return h; }""")
+                wall.check(bar <= alone, "phone: the mark costs the bar no height", [bar, alone])
+                shot(page, f"mark-390-{scheme}", clip={"x": 0, "y": 0, "width": 390, "height": 240})
+                page.tap("#whatsnew-open")
+                page.wait_for_selector(".wn-run")
+                page.wait_for_timeout(1600)
+                got = page.evaluate(STATE)
+                wall.check(got["fresh"] == [c["line"] for c in FRESH] and "since you last looked on the PC" in got["sum"], "phone: the same list", [len(got["fresh"]), got["sum"]])
+                box = page.evaluate("(({ width, height }) => [width, height])(document.getElementById('whatsnew').getBoundingClientRect())")
+                wall.check(box == [390, 844] and got["wide"] <= 0, "phone: the whole screen, nothing cut off", [box, got["wide"]])
+                small = page.evaluate("""[...document.querySelectorAll('#whatsnew button, #whatsnew summary')].map((b) => b.getBoundingClientRect())
+                  .filter((r) => r.width < 44 || r.height < 44).length""")
+                least = page.evaluate(CONTRAST)
+                wall.check(small == 0 and least[0] >= 4.5, f"phone: finger-size targets and 4.5:1 words, {scheme}", [small, least])
+                link = page.evaluate("(({ href, target, rel }) => [href, target, rel])(document.querySelector('.wn-run a.wn-line'))")
+                wall.check(link == [f"https://github.com/ajbarea/klepsydra/pull/{FRESH[0]['pr']}", "_blank", "noopener noreferrer"], "phone: a line links its pull request", link)
+                shot(page, f"sheet-390-{scheme}")
+                page.tap(".wn-close")
+                page.wait_for_timeout(350)
+                wall.check(not page.evaluate(STATE)["mark"], "phone: looked at, its mark goes", None)
+                page.reload()
+                page.wait_for_selector("#whatsnew-past:not([hidden])")
+                page.wait_for_timeout(300)
+                wall.check(not page.evaluate(STATE)["mark"], "phone: and stays gone after a reload", None)
+                page.tap("#whatsnew-past")
+                page.wait_for_selector(".wn-run")
+                wall.check(page.evaluate(STATE)["open"], "phone: past updates stay a tap away", None)
+                wall.check(sent == [] and said == [], "phone: nothing is sent, nothing breaks", [sent, said])
+                context.close()
+            now_held = {p.name: p.read_bytes() for p in data.iterdir()}
+            wall.check(now_held == held, "phone: the PC's own look is as it was", sorted(now_held))
+        finally:
+            proc.kill()
+
+
+CASES = (
+    mark_shows_only_what_is_new,
+    mark_costs_the_bar_no_height,
+    sheet_opens_reads_and_closes,
+    sheet_says_what_it_leaves_out,
+    links_open_through_the_app,
+    settings_hold_the_switch_and_past_updates,
+    motion_is_the_readers_choice,
+    words_stand_out,
+    phone_reads_and_never_writes,
+)
+
+
+def main() -> int:
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(wall_suite.Quiet, directory=str(ROOT)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    only = sys.argv[1:]
+    unknown = set(only) - {c.__name__ for c in CASES}
+    if unknown:
+        raise SystemExit(f"no such case: {', '.join(sorted(unknown))}")
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
+        wall = wall_suite.Wall(browser, server.server_address[1])
+        for case in CASES:
+            if not only or case.__name__ in only:
+                case(wall)
+        browser.close()
+    print(f"{wall.passed} passed, {wall.failed} failed")
+    return 1 if wall.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
