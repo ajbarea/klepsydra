@@ -581,7 +581,7 @@ rc_swap=0
 FLEET_GH=$work/gh_swap KLEPSYDRA_STAGE=klepsydra-build-test_swap timeout -k 2s 20s \
   bash "$stamp_repo/scripts/build-windows.sh" >/dev/null 2>&1 || rc_swap=$?
 check "a stage turned into a link while the stamp is read is refused before rsync" \
-  "$rc_swap $(readlink "$work/stage_root/klepsydra-build-test_swap") $(ls "$work/decoy2" | tr '\n' ' ')" "2 $work/decoy2 keep-me src-tauri "
+  "$rc_swap $(readlink "$work/stage_root/klepsydra-build-test_swap") $(entries "$work/decoy2")" "2 $work/decoy2 keep-me src-tauri "
 rc_slow=0
 FLEET_GH=$work/gh_slow KLEPSYDRA_STAGE=klepsydra-build-test_slow \
   bash "$stamp_repo/scripts/build-windows.sh" >/dev/null 2>&1 &
