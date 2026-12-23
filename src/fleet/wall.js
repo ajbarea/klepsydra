@@ -19,6 +19,7 @@ import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
 import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js";
 import { parseDensity, resolveDensity } from "./density.js";
+import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
@@ -475,9 +476,11 @@ const savePanelWidth = (panel) => (width) =>
     ? tauri("set_panel_width", { panel, width }).catch((err) => log.warnRepeat(`panel_width:${panel}`, `set_panel_width ${panel} failed`, err))
     : Promise.resolve();
 const edge = createEdge();
+const moreButton = document.getElementById("more-open"); // Today's menu holds the bar's tools, and takes back the focus theirs would
 const drawer = createDrawer({
   dialog: document.getElementById("ledger"),
   button: document.getElementById("ledger-open"),
+  standIn: moreButton,
   tab: document.getElementById("ledger-tab"),
   edge,
   sessions: () => sessions,
@@ -509,6 +512,8 @@ let clockDrawn = 0;
 const clock = createClock({
   root: clockRoot,
   log,
+  controls: document.getElementById("day-ctl"),
+  density: () => choice,
   onAnswer: inTauri
     ? (id, button, note) => {
         const c = latest.cards.find((x) => x.id === id);
@@ -1056,6 +1061,7 @@ function paintTally() {
   counts.replaceChildren(
     ...TALLY.filter(([key]) => key !== "error" || t.error > 0).map(([key, label]) => {
       const span = Object.assign(document.createElement("span"), { className: `t-${key}` });
+      span.classList.toggle("is-zero", !t[key]);
       span.append(Object.assign(document.createElement("b"), { textContent: String(t[key]) }), ` ${label}`);
       return span;
     }),
@@ -1308,7 +1314,7 @@ function dismissOverlays() {
     d.close("cancel");
   }
   for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
-  closeMenu(false);
+  closeMenus();
 }
 
 // A request for a card not drawn yet waits one snapshot, and no longer.
@@ -1428,6 +1434,7 @@ function showBacklog(backlog, stale, ageMinutes) {
   showButton(backlogButton, backlogPanel, v.hidden);
   backlogButton.textContent = v.label;
   backlogButton.title = v.title;
+  backlogButton.dataset.tone = v.tone;
   backlogPanel.querySelector(".backlog-title").textContent = v.title;
   backlogPanel.querySelector("tbody").replaceChildren(
     ...v.rows.map((r) => {
@@ -1683,7 +1690,6 @@ let openedAt = 0;
 // End takes a click only once its timer has run and the click came ARM_MS after the opening.
 const armed = (e) => endConfirm.getAttribute("aria-disabled") !== "true" && e.timeStamp - openedAt >= ARM_MS;
 const cardEl = (id) => [...wall.children].find((c) => c.dataset.key === id) ?? null;
-const menuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter((i) => !i.hidden);
 // The What's new mark's switch, known before any list is.
 if (inTauri)
   tauri("get_whatsnew_mark")
@@ -1727,17 +1733,8 @@ function openMenu(button, last = false) {
   const left = Math.max(box.left + 4, Math.min(at.right - w, box.right - w - 4));
   const top = at.bottom + 4 + h <= box.bottom - 4 ? at.bottom + 4 : Math.max(box.top + 4, at.top - h - 4);
   Object.assign(menu.style, { left: `${left}px`, top: `${top}px` });
-  enterMenu(last);
+  enterMenu(menu, last);
 }
-
-/** Focus the open menu's first item, or its last. */
-function enterMenu(last) {
-  menuItems().at(last ? -1 : 0).focus();
-}
-
-// A held Enter clicks again at every repeat: in the menu or on its button only the first press counts, else one hold
-// would go through the End question and back to Interrupt.
-const heldEnter = (e) => e.repeat && e.key === "Enter";
 
 const toggleMenu = (button) => (menuFor?.button === button ? closeMenu(true) : openMenu(button));
 
@@ -1764,27 +1761,12 @@ wall.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     // Already open (a right click left the focus here): into it as it stands, never opened afresh.
-    if (menuFor?.button === button) enterMenu(e.key === "ArrowUp");
+    if (menuFor?.button === button) enterMenu(menu, e.key === "ArrowUp");
     else openMenu(button, e.key === "ArrowUp");
   }
 });
 
-menu.addEventListener("keydown", (e) => {
-  if (heldEnter(e)) e.preventDefault();
-  const items = menuItems();
-  const at = items.indexOf(document.activeElement);
-  const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[e.key];
-  if (to !== undefined) items[to].focus();
-  else if (e.key === "Tab") {
-    // APG: Tab closes the menu and moves on. The menu sits outside the card, so focus goes back to its
-    // button first and the browser's own Tab step leaves from there.
-    closeMenu(true);
-    return;
-  } else if (e.key === "Escape") closeMenu(true);
-  else return;
-  e.preventDefault();
-  e.stopPropagation();
-});
+wireMenuKeys(menu, closeMenu);
 
 menu.addEventListener("click", (e) => {
   const item = e.target.closest("[data-act]");
@@ -1799,10 +1781,54 @@ menu.addEventListener("click", (e) => {
 
 document.addEventListener("pointerdown", (e) => {
   if (menuFor && !menu.contains(e.target) && !e.target.closest(".menu")) closeMenu(false);
+  if (!moreMenu.hidden && !moreMenu.contains(e.target) && !moreButton.contains(e.target)) closeMore(false);
 });
-addEventListener("resize", () => closeMenu(false));
-addEventListener("scroll", () => closeMenu(false), true);
-addEventListener("blur", () => closeMenu(false));
+const closeMenus = () => { closeMenu(false); closeMore(false); };
+addEventListener("resize", closeMenus);
+addEventListener("scroll", closeMenus, true);
+addEventListener("blur", closeMenus);
+
+// Today's More: Split, Ledger and Wrap up… press the bar's own buttons, which step aside there, and the
+// density is the cards' one setting, which sizes the streams too.
+const moreMenu = document.getElementById("more-menu");
+function closeMore(refocus) {
+  if (moreMenu.hidden) return;
+  moreMenu.hidden = true;
+  moreButton.setAttribute("aria-expanded", "false");
+  if (refocus && usable(moreButton)) moreButton.focus({ preventScroll: true });
+}
+function openMore(last = false) {
+  for (const item of moreMenu.querySelectorAll("[data-for]")) {
+    const tool = document.getElementById(item.dataset.for);
+    item.hidden = tool.hidden;
+    setOff(item, tool.getAttribute("aria-disabled") === "true");
+    if (tool.hasAttribute("aria-pressed")) item.setAttribute("aria-checked", tool.getAttribute("aria-pressed"));
+  }
+  for (const item of moreMenu.querySelectorAll("[data-density]")) {
+    item.setAttribute("aria-checked", String(item.dataset.density === choice));
+    if (item.dataset.density === "auto") item.textContent = choice === "auto" ? `Auto (${clock.density} now)` : "Auto";
+  }
+  moreMenu.hidden = false;
+  moreButton.setAttribute("aria-expanded", "true");
+  const at = moreButton.getBoundingClientRect();
+  Object.assign(moreMenu.style, { left: `${Math.max(8, Math.min(at.left, innerWidth - moreMenu.offsetWidth - 8))}px`, top: `${at.bottom + 6}px` });
+  enterMenu(moreMenu, last);
+}
+moreButton.addEventListener("click", () => (moreMenu.hidden ? openMore() : closeMore(true)));
+moreButton.addEventListener("keydown", (e) => {
+  if (heldEnter(e)) e.preventDefault();
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  e.preventDefault();
+  openMore(e.key === "ArrowUp");
+});
+wireMenuKeys(moreMenu, closeMore);
+moreMenu.addEventListener("click", (e) => {
+  const item = e.target.closest("[role^='menuitem']");
+  if (!item || item.getAttribute("aria-disabled") === "true") return;
+  closeMore(true);
+  if (item.dataset.density) pickDensity(item.dataset.density).catch((err) => toast.show(`The density was not saved: ${err}`));
+  else document.getElementById(item.dataset.for).click();
+});
 
 // The one confirm dialog, for End on one card, End all ready sessions and
 // Wrap up. `holds()` says whether what it names still stands; a snapshot
@@ -1909,7 +1935,7 @@ dialog.addEventListener("close", () => {
 
 // Focus back to `first`, else the card (Enter or Space on it does nothing), else the wall or the empty state.
 function settleFocus(id, first = null) {
-  [first, cardEl(id), wall, emptyTitle].find(usable)?.focus({ preventScroll: true });
+  [first, cardEl(id), wall, moreButton, emptyTitle].find(usable)?.focus({ preventScroll: true });
 }
 
 function hideEnding(el, menuOff = false) {
@@ -2003,6 +2029,8 @@ function reconcileActions() {
 // Wrapping up: the bar's Wrap up…, and while a request is shown its count,
 // Stop wrap-up, Safe to restart and End all ready sessions….
 const wrapButton = document.getElementById("wrapup-open");
+/** Wrap up…'s place in the bar: its own button, or More, which holds it on Today. */
+const wrapHome = () => [wrapButton, moreButton].find(usable);
 const wrapNote = toast.sink("wrapup");
 const wrapBar = document.querySelector(".wrapup-bar");
 const stopButton = document.getElementById("wrapup-stop");
@@ -2015,7 +2043,7 @@ stopButton.addEventListener("click", () =>
 );
 
 function startWrapup(ids, free) {
-  if (free && usable(wrapButton)) wrapButton.focus({ preventScroll: true });
+  if (free) wrapHome()?.focus({ preventScroll: true });
   press(
     wrapButton,
     wrapNote,
@@ -2048,7 +2076,7 @@ function paintWrapup(cards, now) {
   paintEndReady();
   setOff(wrapButton, !cards.some((c) => c.wrapupRoute));
   // A button that just went away hands focus to Wrap up…, never to the page.
-  if (focused && !usable(focused) && usable(wrapButton)) wrapButton.focus({ preventScroll: true });
+  if (focused && !usable(focused)) wrapHome()?.focus({ preventScroll: true });
 }
 
 // Density: the saved choice, and what is on screen. Auto measures an unseen
@@ -2184,6 +2212,7 @@ if (served) document.fonts?.ready.then(syncFullText);
 function choose(value) {
   choice = parseDensity(value);
   showDensity();
+  clock.resize(); // Today's streams wear it too
   settingsController?.sync("card_density");
 }
 

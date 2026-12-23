@@ -65,9 +65,9 @@ export const ROWS = [
   {
     id: "card_density",
     section: "appearance",
-    label: "Card density",
-    description: "Auto turns compact once the full cards would scroll.",
-    words: "size spacing",
+    label: "Density",
+    description: "For the cards and for Today's streams. Auto turns each compact once it would scroll at full size.",
+    words: "card stream size spacing",
     control: {
       type: "seg",
       options: [

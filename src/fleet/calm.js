@@ -1,0 +1,102 @@
+// The calm Streams view (#1016), free of the DOM so it can be unit tested: how
+// tall each row is, which density Auto shows, and what may speak at the now
+// edge. clock.js draws it. The phone's layout and the served wall's keep
+// their own sizes there.
+import { resolveDensity } from "./density.js";
+
+/**
+ * Each density's rows, as [usual height, least height], and the strip along
+ * the top of a row that holds its name, so the water under it never reaches
+ * the letters. `still` is a finished session's row. At its usual size its
+ * water keeps 24 px: Heer, Kong and Agrawala (CHI 2009) found small charts
+ * read about as well down to there, and worse below. `base` is the strip's
+ * line of text, down from the row's top.
+ */
+export const SIZES = {
+  compact: { strip: 16, base: 12, orchestrator: [104, 52], river: [84, 44], still: [42, 30], headless: [48, 36] },
+  comfortable: { strip: 21, base: 15, orchestrator: [128, 78], river: [106, 68], still: [50, 38], headless: [60, 46] },
+};
+/** The hours along the top, and the gaps: under the pinned rows and after the last one. */
+export const AXIS_H = 30;
+const GAP_H = 6;
+/** The lock's canal, up from its row's foot: its top and its foot. */
+export const CANAL = { top: 15, foot: 4 };
+
+const RISE_H = 5; // the flood's room with nobody queued: a past queue still shows as a ripple
+const LEVEL_H = 9; // and a level more for each agent queued now
+const LEVELS = 4;
+/** The lock row's height under a name strip of `strip` px: slim, and higher by a level for each of the first few queued now. */
+export const gateSize = (strip, queued) => strip + RISE_H + Math.min(LEVELS, queued) * LEVEL_H + CANAL.top;
+
+/** The rows a day of `counts` takes at `density`, top to bottom: orchestrator or not, sessions still open, ended ones, agents queued now. */
+export function streamRows({ orch, open, ended, queued }, density) {
+  const z = SIZES[density];
+  const row = (kind) => ({ kind, h: z[kind][0], min: z[kind][1] });
+  return [
+    { kind: "axis", h: AXIS_H },
+    { kind: "gate", h: gateSize(z.strip, queued) },
+    ...(orch ? [row("orchestrator")] : []),
+    { kind: "gap", h: GAP_H },
+    ...Array.from({ length: open }, () => row("river")),
+    ...Array.from({ length: ended }, () => row("still")),
+    row("headless"),
+    { kind: "gap", h: GAP_H },
+  ];
+}
+
+/** How far a row grows past its usual height to fill a window: a finished stream stays thin, and live ones take the rest. */
+const GROW = { orchestrator: 2.2, river: 2.6, still: 1.3, headless: 1.6 };
+/** The most a `kind` of row grows to from `h`. */
+export const mostOf = (kind, h) => h * (GROW[kind] ?? 1.45);
+
+/**
+ * Share `room` px among `rows` by one scale: a row with a `min` shrinks to it
+ * at the least and grows to its `max` at the most (1.45 times its height
+ * unless it says). Rows held at an end leave the others what is left, the
+ * way CSS flexible lengths are resolved. Past every least the rows are
+ * taller than the room.
+ */
+export function shareRoom(rows, room) {
+  let free = rows.filter((r) => r.min);
+  const base = new Map(free.map((r) => [r, r.h]));
+  let left = room - rows.filter((r) => !r.min).reduce((a, r) => a + r.h, 0);
+  while (free.length) {
+    const k = Math.max(0, left / free.reduce((a, r) => a + base.get(r), 0));
+    let over = 0; // px the ends add (rows too short) or take away (too tall), in all
+    for (const r of free) {
+      const want = base.get(r) * k;
+      r.h = Math.max(r.min, Math.min(r.max ?? base.get(r) * 1.45, want));
+      over += r.h - want;
+    }
+    const held = Math.abs(over) < 1e-6 ? [] : free.filter((r) => (over > 0 ? r.h > base.get(r) * k : r.h < base.get(r) * k));
+    if (!held.length) break;
+    left -= held.reduce((a, r) => a + r.h, 0);
+    free = free.filter((r) => !held.includes(r));
+  }
+  for (const r of base.keys()) r.h = Math.max(r.min, Math.floor(r.h));
+}
+
+/**
+ * The density the streams wear in `room` px: the wall's one saved `choice`,
+ * and for Auto the cards' own rule (density.js): comfortable while every row
+ * fits at its least, and back from compact only with room for one more live
+ * stream, so a window dragged across the boundary changes it once.
+ */
+export const streamsDensity = (choice, shown, room, counts) =>
+  resolveDensity(choice, shown, (extra) =>
+    streamRows({ ...counts, open: counts.open + extra }, "comfortable").reduce((a, r) => a + (r.min ?? r.h), 0) <= room);
+
+/** A wait on the heavy lock longer than this speaks up. */
+export const LONG_QUEUE_S = 1800;
+const LOUD = { waiting_you: { word: "Asking you", tone: "needs" }, error: { word: "API error", tone: "error" } };
+const QUIET = { working: "Working", tool_wait: "Waiting on a tool", idle: "Idle", lock_wait: "Queued" };
+/**
+ * What a stream says at the now edge after `age` s in `state`, or null: an ask,
+ * an error or a long queue, always; its own state quietly where there is room
+ * for it (`roomy`, the comfortable density) while it is live.
+ */
+export function edgeTag(state, age, roomy) {
+  if (LOUD[state]) return { ...LOUD[state] };
+  if (state === "lock_wait" && age > LONG_QUEUE_S) return { word: "Queued", tone: "queued" };
+  return roomy && QUIET[state] ? { word: QUIET[state], tone: "quiet" } : null;
+}

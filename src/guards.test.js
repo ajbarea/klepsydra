@@ -724,7 +724,7 @@ test("the Ledger is a labelled side panel dialog with a Close button that links 
   assert.match(html, /<\/dialog>\s*<button type="button" id="ledger-tab" class="ledger-tab" aria-label="Open Ledger" aria-controls="ledger"[^>]*>Ledger<\/button>/);
   const drawer = read("src/fleet/drawer.js");
   assert.match(drawer, /createSidePanel\(\{\s*name: "ledger"/, "the shared side panel, not a copy");
-  assert.match(drawer, /returnTo: \(\) => \(usable\(opener\) \? opener : button\)/, "focus returns to the opener, else the button");
+  assert.match(drawer, /returnTo: \(\) => \[opener, button, standIn\]\.find\(usable\) \?\? button/, "focus returns to the opener, else the button, else what holds it (Today's More)");
   assert.match(read("src/fleet/sidepanel.js"), /dialog\.showModal\(\)/, "modal below the dock width and in full, so the wall behind it is inert");
   assert.doesNotMatch(drawer, /innerHTML|insertAdjacentHTML|href|<a\b|https?:/, "text nodes only, and no link to follow");
   assert.doesNotMatch(dialog, /<a\b|href/);

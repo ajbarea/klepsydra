@@ -1,0 +1,105 @@
+// The calm Streams view's sizes and words (#1016): how rows share the window,
+// which density Auto shows, and what may speak at the now edge.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { CANAL, edgeTag, gateSize, LONG_QUEUE_S, SIZES, shareRoom, streamRows, streamsDensity } from "./fleet/calm.js";
+
+const river = (h, min) => ({ kind: "river", h, min });
+const total = (rows) => rows.reduce((a, r) => a + r.h, 0);
+
+test("rows share the room by one scale, each held at its least", () => {
+  const rows = [{ h: 30 }, river(80, 40), river(80, 40), river(40, 28)];
+  shareRoom(rows, 130);
+  assert.deepEqual(rows.map((r) => r.h), [30, 40, 40, 28], "past the least they stop shrinking: the band scrolls");
+  const roomy = [{ h: 30 }, river(80, 40), river(80, 40), river(40, 28)];
+  shareRoom(roomy, 230);
+  assert.deepEqual(roomy.map((r) => r.h), [30, 80, 80, 40]);
+  const wide = [river(80, 40)];
+  shareRoom(wide, 5000);
+  assert.equal(wide[0].h, 116, "a row grows to 1.45 times its size, never past");
+  // A row with a limit of its own holds there and the others take what it leaves.
+  const tall = [{ ...river(40, 28), max: 50 }, { ...river(80, 40), max: 400 }];
+  shareRoom(tall, 300);
+  assert.deepEqual(tall.map((r) => r.h), [50, 250]);
+  // Rows at both ends at once: the room is still shared to the pixel.
+  const both = [{ ...river(100, 90), max: 100 }, { ...river(100, 10), max: 110 }, { ...river(100, 10), max: 400 }];
+  shareRoom(both, 240);
+  assert.deepEqual(both.map((r) => r.h), [90, 75, 75]);
+  // One row at its least leaves the others the rest, and never more than there is.
+  const mixed = [river(100, 90), river(100, 20)];
+  shareRoom(mixed, 150);
+  assert.deepEqual(mixed.map((r) => r.h), [90, 60]);
+});
+
+test("a row's water never reaches its name: every least height leaves a strip for the name and water under it", () => {
+  for (const [name, size] of Object.entries(SIZES)) {
+    for (const kind of ["orchestrator", "river", "still", "headless"]) {
+      const [base, min] = size[kind];
+      assert.ok(base >= min, `${name} ${kind}`);
+      assert.ok(min >= 24, `${name} ${kind}: its face is a target of at least 24 px`);
+      assert.ok(min - size.strip >= 12, `${name} ${kind}: water under the name`);
+    }
+    // At its usual size a finished stream's water is as tall as a small chart still read well (Heer et al. 2009: 24 px).
+    assert.ok(size.still[0] - size.strip >= 24, name);
+    assert.ok(size.still[0] < size.river[0] / 1.8, `${name}: a finished stream is thin beside a live one`);
+  }
+  for (const kind of ["orchestrator", "river", "still", "headless"]) assert.ok(SIZES.comfortable[kind][1] > SIZES.compact[kind][1], kind);
+});
+
+test("the lock is a slim canal until someone queues, and rises with the queue to a limit", () => {
+  const { strip } = SIZES.compact;
+  const slim = gateSize(strip, 0);
+  assert.ok(slim <= 40, String(slim));
+  assert.ok(gateSize(strip, 1) > slim);
+  assert.ok(gateSize(strip, 3) > gateSize(strip, 1));
+  assert.equal(gateSize(strip, 50), gateSize(strip, 200), "a long queue never pushes the streams off the page");
+  assert.ok(gateSize(strip, 200) <= slim + 40);
+  assert.ok(CANAL.foot < CANAL.top);
+});
+
+const need = (counts, density) => total(streamRows(counts, density).map((r) => ({ h: r.min ?? r.h })));
+
+test("Auto shows comfortable streams while every row fits at that size, else compact", () => {
+  const counts = { orch: true, open: 2, ended: 8, queued: 0 };
+  const at = need(counts, "comfortable");
+  assert.equal(streamsDensity("auto", "comfortable", at, counts), "comfortable", "exactly fits");
+  assert.equal(streamsDensity("auto", "comfortable", at - 1, counts), "compact", "one pixel short");
+  assert.ok(need(counts, "compact") < at);
+});
+
+test("Auto does not flicker while the window is dragged across the boundary", () => {
+  const counts = { orch: true, open: 2, ended: 8, queued: 0 };
+  const at = need(counts, "comfortable");
+  let shown = "comfortable";
+  let flips = 0;
+  for (const room of [at + 3, at - 1, at + 1, at - 1, at + 4, at - 2, at + 20, at]) {
+    const next = streamsDensity("auto", shown, room, counts);
+    if (next !== shown) flips += 1;
+    shown = next;
+  }
+  assert.equal(flips, 1, "compact once, and it holds there");
+  // Back only with room for one more live stream, the cards' own rule.
+  const back = at + SIZES.comfortable.river[1];
+  assert.equal(streamsDensity("auto", "compact", back - 1, counts), "compact");
+  assert.equal(streamsDensity("auto", "compact", back, counts), "comfortable");
+});
+
+test("a chosen density is worn whatever the room, and anything else is Auto", () => {
+  const counts = { orch: false, open: 30, ended: 0, queued: 0 };
+  assert.equal(streamsDensity("comfortable", "compact", 100, counts), "comfortable");
+  assert.equal(streamsDensity("compact", "comfortable", 9000, counts), "compact");
+  assert.equal(streamsDensity("huge", "comfortable", 100, counts), "compact");
+});
+
+test("the now edge speaks only for an ask, an error or a long queue; comfortable adds a live stream's own state, quietly", () => {
+  assert.deepEqual(edgeTag("waiting_you", 30, false), { word: "Asking you", tone: "needs" });
+  assert.deepEqual(edgeTag("error", 30, false), { word: "API error", tone: "error" });
+  assert.equal(edgeTag("lock_wait", LONG_QUEUE_S, false), null, "not over it yet");
+  assert.deepEqual(edgeTag("lock_wait", LONG_QUEUE_S + 1, false), { word: "Queued", tone: "queued" });
+  for (const s of ["working", "tool_wait", "idle", "done", "ended", "none"]) assert.equal(edgeTag(s, 99999, false), null, s);
+  assert.deepEqual(edgeTag("working", 720, true), { word: "Working", tone: "quiet" });
+  assert.deepEqual(edgeTag("lock_wait", 60, true), { word: "Queued", tone: "quiet" });
+  assert.deepEqual(edgeTag("idle", 60, true), { word: "Idle", tone: "quiet" });
+  for (const s of ["done", "ended", "none"]) assert.equal(edgeTag(s, 60, true), null, `${s}: finished streams show just the name`);
+  assert.equal(edgeTag("waiting_you", 30, true).tone, "needs", "the loud ones stay loud");
+});

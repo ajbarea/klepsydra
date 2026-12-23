@@ -236,6 +236,9 @@
 #water-clock .legend svg.sm { width: 16px; }
 #water-clock .legend .how { flex-basis: 100%; color: var(--text-faint); }
 #water-clock .legend .how kbd, #water-clock .zoomhint kbd { font: 600 11.5px/1 var(--font); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--button-line); color: var(--text-dim); }
+/* The range and Details have a short word for the calm bar. */
+:is(.ranges, .legend-toggle) .slim { display: none; }
+#water-clock :is(.totals, .newcomer) { display: none; }
 #water-clock .msg { padding: 60px 24px; color: var(--text-dim); max-width: 640px; }
 @media (max-width: 1100px) {
 #water-clock .top { grid-template-columns: 1fr auto; }
@@ -401,3 +404,116 @@ body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !
   box-shadow: 0 0 0 2px var(--plinth-bg), 0 0 0 4px var(--band-gold), 0 0 0 6px var(--plinth-bg), 0 0 0 7px var(--acc, var(--band-gold));
 }
 #water-clock.is-fit .src.is-orch .nm { letter-spacing: .06em; }
+
+/* Calm (#1016), the desktop's Streams: the streams are the page. Faces in a 56 px strip, each name in
+   its own row above its water, one quiet bar, and everything else on hover, on focus or in Details. */
+#water-clock.is-calm .top { display: none; }
+#water-clock.is-calm.is-speaking .top { display: flex; min-height: 0; padding: 4px 16px; border: 0; background: none; }
+#water-clock.is-calm:not(:has(.pool.is-asking)) .pool { display: none; }
+#water-clock.is-calm .side-ctl { margin-left: 0; }
+#water-clock.is-calm .newcomer:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  padding: 2px 16px 6px 62px; font-size: 13px; color: var(--text-dim);
+}
+#water-clock.is-calm .newcomer button {
+  min-height: 24px; padding: 0 2px; border: 0; background: none; cursor: pointer;
+  color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-faint);
+}
+#water-clock.is-calm .newcomer button:hover { text-decoration-color: currentColor; background: none; }
+
+/* A row's face, and its name on the row's own strip: never on the water, and haloed in the wall's colour where a grid
+   line, a flood or a flag passes behind it. */
+#water-clock.is-calm .src { justify-content: center; gap: 0; padding: 0; border-radius: 0; overflow: visible; }
+#water-clock.is-calm .src:is(:hover, [aria-pressed="true"]) { background: none; box-shadow: none; }
+#water-clock.is-calm .src .face {
+  width: clamp(24px, calc(var(--rh, 74px) - 10px), 40px); height: clamp(24px, calc(var(--rh, 74px) - 10px), 40px);
+  box-shadow: 0 0 0 1.5px var(--wall-bg), 0 0 0 3px var(--acc, var(--card-line));
+}
+#water-clock.is-calm .src:is(:hover, [aria-pressed="true"]) .face { box-shadow: 0 0 0 1.5px var(--wall-bg), 0 0 0 4px var(--acc, var(--card-line)); }
+#water-clock.is-calm .src.is-orch .face { box-shadow: 0 0 0 2px var(--wall-bg), 0 0 0 4px var(--band-gold); }
+#water-clock.is-calm .src:focus-visible { outline: none; }
+#water-clock.is-calm .src:focus-visible :is(.face, .glyph) { outline: 2px solid var(--ivory); outline-offset: 5px; border-radius: 50%; }
+#water-clock.is-calm .src .glyph svg { width: 62%; height: 62%; }
+#water-clock.is-calm .src.is-gate .glyph { width: 28px; height: 28px; }
+#water-clock.is-calm .src.is-gate .glyph svg { width: 22px; height: 22px; }
+#water-clock.is-calm .src .txt {
+  position: absolute; left: calc(100% + 6px); top: 1px;
+  display: flex; align-items: baseline; gap: 8px; max-width: min(54vw, 640px);
+  pointer-events: none; white-space: nowrap; line-height: 14px;
+}
+#water-clock.is-calm .src .nm { font: 600 11.5px/14px var(--font); letter-spacing: .01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; flex: none; max-width: min(32vw, 380px); }
+#water-clock.is-calm .src.is-orch .nm { letter-spacing: .01em; }
+#water-clock.is-calm .src:is(.is-gate, [data-key="h"]) .nm { font-weight: 500; color: var(--text-dim); }
+#water-clock.is-calm .src .sub { display: block; font-size: 11.5px; line-height: 14px; color: var(--text-dim); max-width: none; min-width: 0; flex: 0 1 auto; }
+#water-clock.is-calm :is(.src .nm, .src .sub, .edge) {
+  text-shadow: 0 0 2px var(--wall-bg), 0 0 2px var(--wall-bg), 0 0 4px var(--wall-bg), 0 0 6px var(--wall-bg);
+}
+#water-clock.is-calm[data-density="comfortable"] .src .txt { top: 2px; line-height: 17px; }
+#water-clock.is-calm[data-density="comfortable"] .src .nm { font-size: 13.5px; line-height: 17px; }
+#water-clock.is-calm[data-density="comfortable"] .src .sub { font-size: 12.5px; line-height: 17px; }
+#water-clock.is-calm .src.is-lane { left: 62px; padding: 0; align-items: flex-start; font-size: 11px; line-height: 15px; color: var(--text-dim); }
+
+#water-clock .no-rivers { display: none; }
+#water-clock.is-calm .no-rivers:not([hidden]) { display: block; padding: 28px 24px 0 62px; color: var(--text-dim); }
+
+/* What a row says at the now edge: a small tag in the same strip. An ask is filled; a live stream's own state is only words. */
+#water-clock.is-calm .edge {
+  position: absolute; right: 8px; height: auto !important; margin-top: 1px;
+  display: flex; align-items: center; gap: 5px; pointer-events: none; white-space: nowrap;
+  font: 600 11.5px/14px var(--font); color: var(--text);
+}
+#water-clock.is-calm .edge svg { width: 12px; height: 12px; flex: none; }
+#water-clock.is-calm .edge .d { font-weight: 500; color: var(--text-dim); }
+#water-clock.is-calm .edge.is-quiet { font-weight: 500; color: var(--text-dim); }
+#water-clock.is-calm .edge.is-error .w { color: var(--text-error); }
+#water-clock.is-calm .edge.is-needs { padding: 0 7px 0 3px; border-radius: 8px; background: var(--badge-needs, #e69f00); color: #000; text-shadow: none; }
+#water-clock.is-calm .edge.is-needs .d { color: inherit; }
+#water-clock.is-calm[data-density="comfortable"] .edge { margin-top: 2px; font-size: 12.5px; line-height: 17px; }
+
+/* The card opens on hover and on focus, and the pointer can move onto it (WCAG 1.4.13). */
+#water-clock.is-calm .tip { pointer-events: auto; min-width: 200px; cursor: default; }
+#water-clock.is-calm .tip .on { color: var(--text-dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+#water-clock.is-calm .tip .then { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--card-line); }
+#water-clock .detail .nowline { color: var(--text); font-weight: 600; font-size: 13px; }
+
+/* Details, under the streams: the day's totals, Gone still and the legend. */
+#water-clock.is-calm:not(.is-detailed) :is(.totals, .still-list, .legend) { display: none !important; }
+#water-clock.is-calm.is-detailed .totals { display: flex; align-items: center; gap: 4px 20px; margin: 8px 24px 0; }
+#water-clock.is-calm .totals .mid { flex: 1 1 auto; }
+#water-clock.is-calm .more { position: static; flex: none; }
+#water-clock.is-calm .band .more { position: absolute; left: 180px; min-height: 24px; padding: 0 8px; }
+/* The Ledger's and Needs you's tabs stand on the right edge: the streams, and their now line, end before them. */
+body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: calc(var(--edge-tab) + var(--space-2)); }
+
+/* The one quiet bar over them. A count of none and a chip that says all is well step aside here, and
+   come back as soon as they have something to say; the bar's tools are under More. */
+.more-open { display: none; }
+.day-ctl[hidden] { display: none; }
+.streams-calm .bar { --wall-pad: var(--space-5); gap: 8px 14px; padding-block: 10px 6px; }
+.streams-calm .bar .lead { gap: 6px 14px; }
+.streams-calm .bar .tally { gap: 4px 14px; }
+.streams-calm .bar .tally b { font-size: 20px; }
+.streams-calm .bar .tally :is(.t-idle, .is-zero:not(.t-working)) { display: none; }
+.streams-calm .bar :is(#ci-open, #backlog-open, #health-open)[data-tone="ok"]:not(:focus-visible) { display: none; }
+.streams-calm .bar .tools { display: none; }
+.streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { display: flex; align-self: center; align-items: center; gap: 10px; }
+.streams-calm .bar .more-open { display: inline-block; }
+.day-ctl { display: flex; align-items: center; gap: 2px; }
+.day-ctl .ranges { display: flex; gap: 2px; }
+.streams-calm .bar :is(.day-ctl button, .more-open) {
+  min-height: 28px; padding: 0 9px; border: 0; border-radius: 7px;
+  background: none; color: var(--text-dim); font-weight: 500; font-size: 13px;
+}
+.streams-calm .bar :is(.day-ctl button, .more-open):hover { background: var(--button-hover); color: var(--text); }
+.streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
+.day-ctl .wide { display: none; }
+.day-ctl .slim { display: inline !important; }
+
+/* More: a checkmark column, so a chosen density and a split show without colour. */
+.more-menu { min-width: 208px; }
+.more-menu button { padding-left: 30px !important; position: relative; }
+.more-menu button[aria-checked="true"]::before {
+  content: ""; position: absolute; left: 13px; top: 50%; width: 5px; height: 9px;
+  border: solid currentColor; border-width: 0 2px 2px 0; translate: 0 -65%; rotate: 45deg;
+}
+.more-menu .more-head { display: block; padding: 6px 12px 2px 30px; font-size: 12px; color: var(--text-dim); }
