@@ -947,6 +947,9 @@ REFUSED = [
     ("nsenter -t 1 -nS sed -n 1ep x", "", "malformed"),  # -n's own value is the S: sed is the program
     ("nsenter -t 1 -G follow rm -rf ~/ajsoftworks/klepsydra/fleet", "", "protected"),
     ("nsenter -t 1 -S 0 claude", "", "launch"),
+    # (a sed that may edit in place is a write, whatever else in it bash builds)
+    ('X=-i; sed -e "s/a/$b/" "$X" ~/ajsoftworks/klepsydra/fleet/fleet.sh', "", "protected"),
+    ('sed -i "$X" ~/ajsoftworks/klepsydra/fleet/fleet.sh', "", "protected"),
     ("nsenter -t 1 -G follow nice -n 5 sed -n 1ep x", "", "malformed"),  # a further wrapper past -G's value
     # An -e before --version is compiled; a
     # process substitution is a word where it stands; an option's value skips
@@ -2636,6 +2639,8 @@ ALLOWED += [
     ("cd /tmp/zz9 && git remote remove origin", ""),
     ("cd /tmp/zz9 && GIT_CONFIG_GLOBAL=/dev/null git clone -q ~/ajsoftworks/klepsydra/.claude/worktrees/w repo && cd repo && git remote remove origin", "ajsoftworks/other"),
     ("T=$(mktemp -d); cd $T; git clone -q ~/ajsoftworks/klepsydra repo; cd repo; git remote remove origin", KM + "/.claude/worktrees/w"),
+    # (nsenter's option takes a value or not, which decides the program: cat reads, rm would not)
+    ("nsenter --setuid rm cat fleet/fleet.sh", KM), ("nsenter --wdns cat rm fleet/fleet.sh", KM), ("nsenter -nS cat rm fleet/fleet.sh", KM),
     ("mkdir -p /tmp/zz9 && cd /tmp/zz9 && git init -q && git remote add origin /tmp/o.git", KM), ('cd /tmp && D=$(mktemp -d); cd "$D"; rm -rf fleet; git init -q; git remote add origin x', KM), *((f'cd /tmp/gone-x && D=$(mktemp -d) && cd "$D" && {x}', KM) for x in ("rm -rf fleet", "git init -q && git remote add origin x")), ("ls . && mkdir -p /tmp/zz9 && cd /tmp/zz9 && rm -rf .git && git init -q && git remote add origin /tmp/o.git", KM + "/.claude/worktrees/w"),
     ("git -C .. worktree add /tmp/zz9 origin/main; git -C ~/ajsoftworks/other remote set-url origin x", KM + "/fleet"),
     ("cat > /tmp/a.sh <<'E'\ntmux kill-server\nE\nbash -n /tmp/a.sh && echo ok | head -1; grep -c x /tmp/a.sh", ""),
@@ -2659,7 +2664,8 @@ ALLOWED += [(c, KM) for c in [
     'n=3; [ $n -ge 2 ] && X="a -ge b"; sed -n 1p $f', 'X=$(git log --format=%B); sed -n 1p $f', "for a in --frozen --watch; do echo $a; done; sed -n 1p $f",
     'sed -n "$((a-3)),$((a+9))p" x.md', 'n=12; sed -n "${n}p" x.md', 'n=12; sed -n "$n,$((n+5))p" x.md', 'for n in 1 2; do sed -n "${n}p" x.md; done',
     'sed --sandbox "s/^/$r#/" x.md', 'git log | sed --sandbox "s/^/$r: /"', 'sed -n --sandbox "/$pat/p" x.md', 'sed --sandbox -n -e "$s" x.md', "sed --sandbox -f x.sed x.md",
-    'git ls-files | sed --sandbox "s|^|$d/|" | head',
+    'git ls-files | sed --sandbox "s|^|$d/|" | head', 'X=$(cat o); sed --sandbox "$X" x.md', 'X=$(cat o); sed --sandbox -- "$X" x.md y.md', 'X=$(cat o); sed --sandbox -e "$X" x.md y.md',
+    'X=s/a/b/; sed --sandbox "$X" x.md y.md',
 ]]  # fmt: skip
 # (refused before: no text in them can make the word an option)
 ALLOWED += [
@@ -2712,6 +2718,9 @@ REFUSED += [(c, WT, "malformed") for c in [
     'n=5; n=$(cat x); sed -n "${n}p" x.md', 'n=5; read -r n < x; sed -n "${n}p" x.md', 'f() { sed -n "${n}p" x.md; }; n=5; n=1e f', "n=5; env n='1e id;' bash -c 'sed \"${n}p\" x.md'", 'n=5; . ./e; sed "${n}p" x.md',
     'n=5; n[0]=1e; sed "${n}p" x.md', 'n=5; declare -n n=m; sed "${n}p" x.md', "REPLY=5; read <<< '1e id;'; sed \"${REPLY}p\" x.md", "BASH_REMATCH=5; [[ '1e id;' =~ .* ]]; sed \"${BASH_REMATCH}p\" x.md", 'sed -n "${n}p" x.md',
     'n=5; for n in 1 $X; do sed "${n}p" x.md; done', "w=5; sed \"${w}p;\"'$w x' x.md", 'n=$(grep -n x *.md | cut -d: -f1); sed -n "${n}p" x.md', 'sed -n "$(grep -n x x.md | cut -d: -f2)p" x.md', 'sed -n "$(cat n)p" x.md',
+    # (X may be the -i, and the next word the script)
+    'X=-i; sed --sandbox "$X" s/a/b/ README.md', 'X=$(cat o); sed --sandbox -n "$X" s/a/b/ README.md', "X=-i; bash -c \"sed --sandbox '$X' s/a/b/ README.md\"",
+    'X=-i; find . -name "*.md" | xargs sed --sandbox "$X" s/a/b/ --',
     "s='p -i'; sed --sandbox $s fleet/cap.sh", "s='p -i'; sed --sandbox -e $s fleet/cap.sh",
 ]]  # fmt: skip
 REFUSED += [(c, WT, "malformed") for c in OPTIONS_MADE]
@@ -5478,14 +5487,18 @@ MUTANTS = [
     ('a quoted $w beside a number read as the number', 'fleet_guard.py', 'if sum(m.group() != SUBST for m in found) != dollars:', 'if False:'),
     ('grep over several files read as line numbers', 'fleet_guard.py', 'not (x.glob_words or several(x)) and flag', 'not several(x) and flag'),
     ('any field cut read as line numbers', 'fleet_guard.py', 'sorted(last[1:]) == ["-d:", "-f1"] and', ''),
-    ('a split script believed under --sandbox', 'fleet_guard.py', ' and not own & split:', ':'),
-    ('a script unread under --sandbox passed to needs-you', 'fleet_guard.py', 'self.unread = self.unread or not progs or not progs[0].ok', 'pass'),
+    ('a split script believed under --sandbox', 'fleet_guard.py', 'not {i for i, _ in scripts + files} & split and', 'True and'),
+    ('a script unread under --sandbox passed to needs-you', 'fleet_guard.py', 'self.unread = self.unread or not progs', 'self.unread = self.unread'),
     ('what a sandboxed script adds to needs-you unseen', 'fleet_guard.py', '                self.added += [x for p in progs for x in p.added]\n                self.stdin, self.files', '                self.stdin, self.files'),
     ('a built sed that only prints refused as a write', 'fleet_guard.py', 'if got and got.expanded and not (got.built or got.inplace):', 'if False:'),
     ('a built word beside sed told as a write', 'fleet_guard.py', 'and not (got and got.built and not got.inplace) and', 'and'),
     ('a sed whose word may be -i read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.inplace:'),
     ('--sandbox named for a script bash splits', 'fleet_guard.py', '    if split:\n        return way("sandbox"', '    if False:\n        return way("sandbox"'),
     ('a built sed that edits in place read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.built:'),
+    ("a script word --sandbox leaves as -i", 'fleet_guard.py', 'if got and len(got[3]) > 1 for i, _', 'if False for i, _'),
+    ("a script before one file read as -i", 'fleet_guard.py', 'if got and len(got[3]) > 1 for i, _', 'if got for i, _'),
+    ("an -e script read as -i", 'fleet_guard.py', ' for i, _ in got[0] if i not in got[2]}', ' for i, _ in got[0]}'),
+    ("an outer shell's '$X' under --sandbox believed", 'fleet_guard.py', '& split and all(p.ok for p in progs):', '& split:'),
     ("--sandbox not known", 'fleet_guard.py', 'if words[k] == "--sandbox" and k not in var:', 'if False:'),
     ("a number in any script believed", 'fleet_guard.py', '[0-9,+~!\\s;{}pPdDqQ=nNgGhHxlz]|\\$(?!', '[^$]|\\$(?!'),
     ("--sandbox named where a word may be an option", 'fleet_guard.py', 'or not r.expanded or r.built else', 'or not r.expanded else'),

@@ -3104,6 +3104,8 @@ class SedRead:
         # and, unquoted, unless HOME is its one expansion and IFS is kept.
         self.ended = dd = reads[0][5]  # the -- that ends the options (never -f's value)
         own = {i for got in reads if got for i, _ in got[0] + got[1]}  # script and -f words: their own rules
+        if sandboxed(words, pi, var):  # ("$X" S FILE: with X=-i the script is S; before one word alone, no file is left to edit)
+            own -= {i for got in reads if got and len(got[3]) > 1 for i, _ in got[0] if i not in got[2]}
         for k in sorted((var | glob | tilde) & set(range(pi + 1, dd)) - own - skip):
             w = words[k]
             # Its literal head: the text before its first expansion (or glob
@@ -3158,9 +3160,11 @@ class SedRead:
                 self.bad, self.why = True, "a script word bash may expand as a glob"
             known = {i: counts(t, numbers, i in summed, seg.dollars.get(i, 0)) for i, t in scripts if i in var and t == words[i] and not ("IFS" in assigned and i in split)}
             texts, why = sed_values([(known.get(i) or t, (i in var and not known.get(i)) or (i in tilde and t == words[i])) for i, t in scripts])  # (~root/e.. is /root/e..)
-            if sandboxed(words, pi, var) and not own & split:  # (sed itself refuses e, r and w; split, a script word may hold a -i)
-                progs = [] if why or files else [sed_program("\n".join(texts))]
-                self.unread = self.unread or not progs or not progs[0].ok
+            progs = [] if why or files else [sed_program("\n".join(texts))]
+            # (sed itself refuses e, r and w. Split, a script word may hold a -i; a script written out that is none may be
+            # an outer shell's '$X'.)
+            if sandboxed(words, pi, var) and not {i for i, _ in scripts + files} & split and all(p.ok for p in progs):
+                self.unread = self.unread or not progs
                 self.added += [x for p in progs for x in p.added]
                 self.stdin, self.files, self.sandbox = False, [], True
                 continue
@@ -3172,8 +3176,6 @@ class SedRead:
                 # scripts: each one read alone. (Text an a, i or c in the
                 # file leaves open only hides commands, never adds one.)
                 progs = [sed_program(t) for t in texts]
-            else:
-                progs = [sed_program("\n".join(texts))]
             for p in progs:
                 self.w += [f for f in p.w if f not in self.w] if not p.ok else []
             parsed = None if any(not p.ok for p in progs) else progs

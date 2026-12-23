@@ -14,7 +14,10 @@
   r3 (0 Blocking, 1 Should-fix): a name set only behind `&&` may hold nothing, so `settled` reads `ctx.maybe` too. Three nits fixed; one stays open: an option passed to
   an exported function from a child shell.
 - **Week's calls**: 1,113 refused before this step, 657 after; none newly refused.
-- **Next**: one verify pass on the r3 fix; sed, paths and differential at the last commit; the PR from `guard-dx/pr859.md`, after the misreads PR merges.
+  A pass on the r3 fix was clean. The whole suite then let 5 broken copies through; each has a row now. Writing them showed one more hole, new in this branch:
+  `X=-i; sed --sandbox "$X" s/a/b/ FILE` edits FILE. Fixed: before two more words, the script word under `--sandbox` is judged as an option too, and a script written
+  out that is none is refused (`bash -c "sed --sandbox '$X' .."`).
+- **Next**: one verify pass on that sandbox fix; the PR from `guard-dx/pr859.md`, after the misreads PR (#1015) merges.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
