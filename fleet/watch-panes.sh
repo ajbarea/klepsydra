@@ -6,7 +6,8 @@
 # (DEAD: the process ended, or a shell is in front), or once the CI watch logs a
 # red run for the orchestrator (ci/alerts.jsonl: main, a branch no agent is on,
 # or one still red 30 min after it was routed). Run it in the background so the
-# orchestrator is woken when an agent finishes or CI needs him.
+# orchestrator is woken when an agent finishes or CI needs him. Each pass also
+# has the tmux server collect any exit it missed (#867).
 set -u
 FLEET_TARGET=fleet::watch
 here=$(dirname "$(readlink -f "$0")")
@@ -105,6 +106,13 @@ while :; do
     put_seen "$WAKE_SEEN"
     exit 0
   fi
+  # tmux before 3.6 discards SIGCHLD while its utempter helper runs, as a pane's
+  # terminal closes, so it can miss that the process ended: the pane stays dead,
+  # its pane-died hook not run, until another child of the server exits (#867). A
+  # SIGCHLD makes the server collect every ended child, as tmux 3.6 sends itself;
+  # with none it does nothing.
+  srv=$(t display-message -p '#{pid}' 2>/dev/null)
+  [[ $srv =~ ^[1-9][0-9]*$ ]] && kill -s CHLD "$srv" 2>/dev/null
   panes_info=$(t list-panes -s -t "$FLEET_SESSION" -F "#{pane_id}"$'\t'"$PANE_DEAD_FMT" 2>/dev/null)
   declare -A pane_lines=()
   while IFS= read -r _line; do

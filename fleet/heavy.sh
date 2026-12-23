@@ -50,7 +50,7 @@
 # as TERM, which a script's background job never ignores; setpriv --pdeathsig
 # TERM delivers the same TERM to timeout if this script dies by SIGKILL.
 # FLEET_HEAVY_PROBE=1 prints the pool's sizing and exits.
-# Usage: fleet/heavy.sh COMMAND [ARGS...]
+# Usage: fleet heavy COMMAND [ARGS...]; an option is refused, but for --help.
 set -u
 # One brace group to the end: bash parses it whole before it runs any of it, so
 # a file rewritten in place during a run (up to an hour) cannot change what runs.
@@ -90,7 +90,13 @@ case ${FLEET_HEAVY_TRY:-} in
   1) try=1 ;;
   *) echo "heavy.sh: FLEET_HEAVY_TRY must be 1 or 0, not '$FLEET_HEAVY_TRY'" >&2; exit 2 ;;
 esac
-[[ ${FLEET_HEAVY_PROBE:-} == 1 ]] || (( $# )) || { echo "usage: fleet/heavy.sh COMMAND [ARGS...]" >&2; exit 2; }
+usage="usage: fleet heavy COMMAND [ARGS...] (runs COMMAND once it has a slot in the heavy pool; FLEET_HEAVY_PROBE=1 fleet heavy prints the pool's size)"
+# An option is never a command: without this it waited in line to run a program of that name.
+case ${1:-} in
+  -h | --help) echo "$usage"; exit 0 ;;
+  -*) printf 'heavy.sh: no such option: %s\n%s\n' "$1" "$usage" >&2; exit 2 ;;
+esac
+[[ ${FLEET_HEAVY_PROBE:-} == 1 ]] || (( $# )) || { echo "$usage" >&2; exit 2; }
 t0=$EPOCHREALTIME
 
 # The wall's history: a "queued" line when a run must wait, a "took" line when

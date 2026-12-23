@@ -1198,6 +1198,21 @@ mkdir -p "$HOME/.claude"; cp "$here/klepsydra-pane-died.sh" "$HOME/.claude/"
 in4="kl-test4-$$" out4="kl-test5-$$"
 ti() { tmux -L "$in4" "$@"; }
 to() { tmux -L "$out4" "$@"; }
+# tmux before 3.6 can miss that a pane's process ended, until a SIGCHLD makes it
+# look again (#867), so each wait sends one, as the fleet's pane watcher does.
+# The deadline only ends a wait that will never succeed.
+nudge() { kill -s CHLD "$spid" 2>/dev/null; sleep 0.1; }
+marked() { # PANE [END]: wait until the hook has marked PANE, with text ending in END
+  local by=$((SECONDS + 30))
+  until [[ $(ti show -pqv -t "$1" @klepsydra_dead 2>/dev/null) == ?*"${2:-}" ]] || ((SECONDS >= by)); do nudge; done
+}
+pane_off() { # PANE [KEY]: wait until PANE is off the list, pressing KEY in it each time
+  local by=$((SECONDS + 30))
+  while ti list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$1" && ((SECONDS < by)); do
+    [[ -z ${2:-} ]] || ti send-keys -t "$1" "$2" 2>/dev/null
+    nudge
+  done
+}
 KLEPSYDRA_DEAD_DIR="$work/dead" FLEET_BIN="$work/nobin" ti -f "$KLEPSYDRA_TMUX_CONF" new-session -d -s s -x 80 -y 24 \
   "printf 'last words\n\033[?1004h'; until [ -e $work/die4 ]; do sleep 0.1; done; kill -TERM \$\$"
 spid=$(ti display -p '#{pid}')
@@ -1205,9 +1220,18 @@ v0=$(ti display -p -t s '#{pane_id}') # the first viewer's pane, whatever window
 to -f /dev/null new-session -d -s o -x 80 -y 24 "TERM=xterm-256color tmux -L $in4 attach -t s"
 sleep 1
 to send-keys -t o -l $'\033[I'; sleep 0.5
+# A second pane-died hook stamps when tmux collected the exit, so a miss (#867)
+# does not count as a slow hook.
+ti set-hook -g 'pane-died[1]' "run-shell -b 'date +%s%6N >$work/died4'"
 touch "$work/die4"
-for _ in $(seq 50); do [[ -n $(ti show -pqv -t s @klepsydra_dead 2>/dev/null) ]] && break; sleep 0.1; done
-check "#290: a pane whose process was killed is started again at once, marked with why" \
+marked s
+now4=${EPOCHREALTIME/./}; until_true test -s "$work/died4"
+took4=$(((now4 - $(cat "$work/died4" 2>/dev/null || echo 0)) / 1000))
+ti set-hook -gu 'pane-died[1]'
+# Measured 2026-12-23: 0.6 s at most in 160 runs, up to 20 side by side at load 10;
+# 1.5 s at most in 120 runs, 40 side by side at load 14.
+check "#290: the hook marks a dead pane within 5 s of tmux seeing it end" "$( ((took4 < 5000)) && echo yes || echo "no: $took4 ms")" "yes"
+check "#290: a pane whose process was killed is started again, marked with why" \
   "$(ti display -p -t s '#{pane_dead}') $(ti show -pqv -t s @klepsydra_dead | cut -d' ' -f2-)" "0 its process ended on signal 15"
 check "#292 review 3: the mark names the viewer's own pid" "$(ti show -pqv -t s @klepsydra_dead | cut -d' ' -f1)" "$(ti display -p -t s '#{pane_pid}')"
 check "#290: its last screen is saved" "$(cat "$work"/dead/*.txt 2>/dev/null | grep -c '^last words$')" "1"
@@ -1217,34 +1241,30 @@ check "#290: focus moving off it and back leaves the server running (tmux 3.4 di
 shown=$(ti capture-pane -p -J -S - -t s)
 check "#290: the pane shows its saved screen and how to close it" \
   "$(grep -q '^last words *$' <<<"$shown" && echo screen) $(grep -q 'process ended on signal 15\. .*Press Enter to close\.' <<<"$shown" && echo note)" "screen note"
-# tmux 3.4 can miss an exit right after typed input (#867), so after Enter the
-# viewer closes its own pane, on this server, rather than only exiting.
+# tmux 3.4 can miss an exit (#867), so after Enter the viewer closes its own
+# pane, on this server, rather than only exiting.
 check "#867: after Enter the viewer closes its own pane itself" \
   "$(ti display -p -t "$v0" '#{pane_start_command}' | grep -c -- "read -r _; .*tmux -S [^ ]*$in4 kill-pane -t $v0\"\?\$")" "1"
 # A viewer killed instead of closed with Enter is closed, never started again.
 w2=$(ti new-window -d -P -F '#{pane_id}' -t s: "sh -c 'sleep 0.3; exit 3'")
-for _ in $(seq 50); do [[ -n $(ti show -pqv -t "$w2" @klepsydra_dead 2>/dev/null) ]] && break; sleep 0.1; done
+marked "$w2"
 check "#290: a non-zero exit is marked with its status" "$(ti show -pqv -t "$w2" @klepsydra_dead | cut -d' ' -f2-)" "its process exited with status 3"
 kill -TERM "$(ti display -p -t "$w2" '#{pane_pid}')"
 # (display -t names a gone pane with empty fields and exit 0 in tmux 3.4, so the list decides.)
-for _ in $(seq 100); do ti list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$w2" || break; sleep 0.1; done
+pane_off "$w2"
 check "#290: its viewer killed: the pane is closed" \
   "$(ti list-panes -a -F '#{pane_id}' | grep -cx -- "$w2") (dead mark: $(ti show -pqv -t "$w2" @klepsydra_dead 2>/dev/null))" "0 (dead mark: )"
 # A viewer's pane started again by hand keeps the old mark;
 # the program there dying is a new death, saved and shown, never closed unsaved.
 w3=$(ti new-window -d -P -F '#{pane_id}' -t s: "sh -c 'sleep 0.3; exit 3'")
-for _ in $(seq 50); do [[ -n $(ti show -pqv -t "$w3" @klepsydra_dead 2>/dev/null) ]] && break; sleep 0.1; done
+marked "$w3"
 ti respawn-pane -k -t "$w3" "sh -c 'echo second words; sleep 0.3; exit 4'"
-for _ in $(seq 50); do [[ $(ti show -pqv -t "$w3" @klepsydra_dead 2>/dev/null) == *"status 4" ]] && break; sleep 0.1; done
+marked "$w3" "status 4"
 check "#292 review 3: a program started by hand in a viewer's pane dies: shown again, marked anew, its screen saved" \
   "$(ti list-panes -a -F '#{pane_id}' | grep -cx -- "$w3") $(ti show -pqv -t "$w3" @klepsydra_dead | cut -d' ' -f2-) $(cat "$work"/dead/*.txt 2>/dev/null | grep -c '^second words$')" \
   "1 its process exited with status 4 1"
 ti kill-pane -t "$w3" 2>/dev/null
-for _ in $(seq 50); do
-  ti list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$v0" || break
-  ti send-keys -t "$v0" Enter 2>/dev/null
-  sleep 0.1
-done
+pane_off "$v0" Enter
 check "#290: Enter closes a dead pane's viewer" "$(ti list-panes -a -F '#{pane_id}' 2>/dev/null | grep -cx -- "$v0") (left: $(ti list-panes -a -F '#{pane_id}:#{pane_start_command}' 2>/dev/null | tr '\n' ' '))" "0 (left: )"
 ti kill-server 2>/dev/null; to kill-server 2>/dev/null
 rm -f -- "$sockdir/${in4:?}" "$sockdir/${out4:?}"
