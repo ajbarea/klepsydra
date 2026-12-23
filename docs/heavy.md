@@ -77,7 +77,11 @@ sampled every `FLEET_HEAVY_SAMPLE_S` seconds; a daemon that detaches (a tmux
 server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`
 (the older `.1` is dropped), decided under a lock on the log; the estimate reads both. The wall reads the same runs from JSON lines in
 `$KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl` (#656): `queued` when a run must wait,
-`ran` when it ends, `left` when a waiter is stopped in line.
+`took` when it has its slot, `ran` when it ends, `left` when a waiter is stopped
+in line. `took` names the slots it keeps, the pool's size as it saw it and
+`until`, when its time limit ends it, so the wall counts a run in progress and
+lets go of one that was killed without a `ran` (#974). A bare flock writes
+nothing, so the wall never calls the lock free.
 
 ## What it prints
 

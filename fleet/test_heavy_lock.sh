@@ -733,16 +733,23 @@ mi 16384 12000
 hf=$(find "$work/kd/history" -name '*.jsonl')
 check "one file, named for the UTC day" "$(basename "$hf")" "$(TZ=UTC0 date +%Y-%m-%d).jsonl"
 check "every line is one JSON object under 1 KiB" "$(jq -c . "$hf" >/dev/null 2>&1 && echo json) $(awk 'length > 1023' "$hf" | wc -l)" "json 0"
-check "the waiter wrote queued, then ran, with one id and its session" \
+check "the waiter wrote queued, took, then ran, with one id and its session" \
   "$(jq -r 'select(.sid != "") | "\(.e) \(.id | test("^[0-9]+[.][0-9]+$")) \(.sid)"' "$hf" | tr '\n' ' ')" \
-  "queued true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d ran true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d "
+  "queued true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d took true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d ran true 0b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d "
+check "took says since when, its slots, the pool's size and when the limit ends it, as ran does after" \
+  "$(jq -rs 'map(select(.sid != "")) | (.[] | select(.e == "took")) as $t | (.[] | select(.e == "ran")) as $r
+    | "\($t.id == $r.id) \($t.t == $r.hold) \($t.wait == $r.wait) \($t.slots | index($r.slot) != null) \($t.of >= ($t.slots | max)) \($t.until - $t.t)"' "$hf")" \
+  "true true true true true 3630"
 tk=$(awk -F'\t' '$9 ~ /quoted/ { k = $9 } END { print k }' "$plog")
 check "ran carries wait <= hold <= t, its slot, peak, rc, what it waited for and the target (the log's, through JSON)" \
   "$(jq -r --arg tk "$tk" 'select(.e == "ran" and .sid != "") | "\(.k) \(.wait <= .hold and .hold <= .t) \(.slot > 0) \(.peak_mib == null or .peak_mib >= 0) \(.rc) \(.waited_for) \(.target == $tk and ($tk | test("quoted")))"' "$hf")" \
   "lock true true true 0 memory true"
-FLEET_HEAVY_SLOTS=1 pv sleep 3 2>/dev/null &
+FLEET_HEAVY_SLOTS=1 FLEET_HEAVY_TIMEOUT=77 CLAUDE_CODE_SESSION_ID=2b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d pv sleep 3 2>/dev/null &
 hl1=$!
 for _ in $(seq 50); do [[ $(slot_held "$pl") == held ]] && break; sleep 0.05; done
+for _ in $(seq 40); do grep -q 2b0e1c2d "$hf" && break; sleep 0.05; done
+check "a run in progress is in the log before it ends, though it never queued" \
+  "$(jq -r 'select(.sid == "2b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d") | "\(.e) \(.slots) \(.of) \(.until - .t)"' "$hf")" "took [1] 1 107"
 FLEET_HEAVY_SLOTS=1 CLAUDE_CODE_SESSION_ID=1b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d pv true 2>/dev/null &
 hl2=$!
 for _ in $(seq 50); do [[ -n $(find "$pl.d" -name 'w.*') ]] && break; sleep 0.1; done
@@ -750,7 +757,7 @@ pkill -TERM -P "$hl2" -x timeout 2>/dev/null
 wait "$hl1" "$hl2" 2>/dev/null
 check "a waiter stopped in line closes its queued line with a left one" \
   "$(jq -r 'select(.sid == "1b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d") | "\(.e) \(.rc // "")"' "$hf" | tr '\n' ' ')" "queued  left 143 "
-check "a run that did not wait writes ran only, with no session outside Claude Code" \
+check "a run that did not wait writes no queued line, with no session outside Claude Code" \
   "$(jq -r 'select(.target | test("touch")) | "\(.e) \(.sid) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran   "
 n0=$(wc -l <"$hf")
 [[ -n $hf ]] && : >"$hf.full"

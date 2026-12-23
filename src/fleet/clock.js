@@ -6,7 +6,7 @@
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
-import { fold, goneStill, jobSpend, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
+import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
 import { wheelPixels } from "../zoom.js";
@@ -329,7 +329,7 @@ function build(d) {
     if (cur) { cur.area += prev * (t - cur.last); cur.last = t; }
     if (prev >= 2 && c < 2 && cur) { cur.b = t; if (!best || cur.area > best.area) best = cur; cur = null; }
   }
-  S.gate = { key: "g", kind: "gate", holds, waits, maxD, peakAt, rush: best ? [best.a, best.b] : null };
+  S.gate = { key: "g", kind: "gate", known: d.lock.known, size: d.lock.size, holds, waits, maxD, peakAt, rush: best ? [best.a, best.b] : null };
 
   // losses
   const sum = (pred) => { let t = 0; const who = new Set(); let n = 0;
@@ -452,6 +452,7 @@ function layout(trimmed = false, trim = 0) {
   }
   S.scroll = scroller.scrollTop;
   if (perf) window.__clockRunLabels = () => S.headless.runs.map(runLabel);
+  if (perf) window.__clockAskTags = new Map();
   if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, rows: rows.map((r) => ({ kind: r.kind, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
   buildSide();
   S.dirtyTex = S.dirtyOv = true;
@@ -532,10 +533,8 @@ function fillSide() {
       s.append(t);
       place(s, row);
       if (!S.phone) {
-        const g = S.gate;
-        const holding = g.holds.find((h) => h.start <= now && h.end >= now);
-        const queued = g.waits.filter((w) => w.start <= now && w.end >= now).length;
-        const m = mouth(row, holding ? "Held" : "Free", queued ? `${queued} queued now` : "nobody queued now", "");
+        const { word, detail } = lockWords(lockAt(S.gate, now));
+        const m = mouth(row, word, detail, S.gate.known ? "" : "is-stale");
         m.querySelector(".w").insertAdjacentHTML("afterbegin", ICON.dam);
       }
     } else if (row.kind === "river" || row.kind === "headless") {
@@ -1477,12 +1476,13 @@ function drawRiver(ctx, row, r) {
     const xa = xOf(s.start), xb = xOf(s.end);
     if (xb < 0 || xa > W) continue;
     if (s.end - s.start < 240 && (S.view.t1 - S.view.t0) > 3 * 3600) continue;
-    const txt = `asked you, ${dur(s.end - s.start)}`;
+    // An ask older than the day's window: how long before it is not known.
+    const txt = `asked you, ${s.start <= S.win.start ? "over " : ""}${dur(s.end - s.start)}`;
     const tw = ctx.measureText(txt).width;
     const x = clamp(xa, 2, W - tw - 4);
     if (x < lastTag + 8 || x + tw > tagLimit) continue;
     lastTag = x + tw;
-    tags.push([x, x + tw]);
+    tags.push([x, x + tw, txt]);
     ctx.lineWidth = 4; ctx.strokeStyle = inks.wall; ctx.lineJoin = "round";
     ctx.strokeText(txt, x, row.y + 12);
     ctx.fillStyle = inks.ask;
@@ -1490,6 +1490,7 @@ function drawRiver(ctx, row, r) {
     ctx.lineWidth = 1;
   }
   ctx.globalAlpha = 1;
+  if (perf) window.__clockAskTags?.set(r.key, tags.map((t) => t[2]));
   // What it wrote along its top, for marks drawn after it to keep clear of.
   return { tagLimit, tags };
 }
@@ -1773,7 +1774,7 @@ function segAt(segs, t) { for (const s of segs) if (t >= s.start && t < s.end) r
 function hover(x, y) {
   if (x == null) { tip.hidden = true; cross.hidden = true; return; }
   const t = tOf(x);
-  cross.hidden = false; cross.style.left = (L.labelW + x) + "px";
+  cross.hidden = false; cross.style.left = x + "px"; // inside the plot, as x is; the tooltip is outside it
   cross.querySelector("span").textContent = hm(t);
   const row = rowAt(y);
   tip.replaceChildren();
@@ -1823,13 +1824,20 @@ function hover(x, y) {
     ok = true;
   } else if (row && row.kind === "gate") {
     const g = S.gate;
-    const h = g.holds.find((u) => t >= u.start && t < u.end);
-    const q = g.waits.filter((u) => t >= u.start && t < u.end);
+    const { holding, queued } = lockAt(g, t);
+    const by = (h) => (h.owner ? (h.owner.kind === "run" ? h.owner.title : h.owner.name) : "an agent");
+    const span = (h) => `${hm(h.start)} to ${h.open ? "now" : hm(h.end)}`;
     tip.append(el("h4", null, "Heavy test lock"));
-    tip.append(el("div", "st", h ? `Held by ${h.owner ? (h.owner.kind === "run" ? h.owner.title : h.owner.name) : "an agent"}` : "Free"));
-    if (h) tip.append(el("div", null, [h.target, `${hm(h.start)} to ${hm(h.end)}`].filter(Boolean).join(", ")));
-    tip.append(el("div", null, q.length ? `${q.length} queued behind it` : "Nobody queued"));
-    tip.append(el("div", null, "Runs by agy and Copilot show without a name."));
+    if (holding.length > 1) {
+      tip.append(el("div", "st", `Held by ${holding.length} runs`));
+      const ul = el("ul");
+      for (const h of holding) ul.append(el("li", null, `${by(h)}, ${span(h)}`));
+      tip.append(ul);
+    } else if (holding.length) {
+      tip.append(el("div", "st", `Held by ${by(holding[0])}`), el("div", null, span(holding[0])));
+    } else tip.append(el("div", "st", g.known ? "No run logged" : "No run logged yet: one shows once it ends"));
+    tip.append(el("div", null, queued ? `${queued} queued${g.known ? "" : " or running"}` : "Nobody queued"));
+    tip.append(el("div", null, "Runs by agy and Copilot show without a name; a plain flock is not logged."));
     ok = true;
   }
   if (!ok) { tip.hidden = true; return; }

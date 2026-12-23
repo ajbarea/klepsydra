@@ -484,12 +484,12 @@ def partial_mark(wall):
 def chip_name(wall):
     """The chip's accessible name says what was blocked; its short text is hidden from readers."""
     page = wall.open(1920, 1000, 16)
-    chip = page.get_by_role("button", name="3 blocked: tool calls a hook or config rule turned down")
-    one = page.get_by_role("button", name="1 blocked: tool call a hook or config rule turned down")
+    chip = page.get_by_role("button", name="3 refused: tool calls a hook or config rule turned down")
+    one = page.get_by_role("button", name="1 refused: tool call a hook or config rule turned down")
     got = page.evaluate(
         """() => [...document.querySelectorAll('.chip')].map((c) => [c.querySelector('.c-short').textContent, c.querySelector('.c-short').getAttribute('aria-hidden')])"""
     )
-    four = page.get_by_role("button", name="4 blocked: tool calls a hook or config rule turned down")
+    four = page.get_by_role("button", name="4 refused: tool calls a hook or config rule turned down")
     ok = chip.count() == 1 and one.count() == 1 and four.count() == 1 and all(h == "true" for _, h in got)
     wall.check(ok, "the guardrail chip is named in full", [chip.count(), one.count(), got[:3]])
     page.close()
@@ -628,7 +628,7 @@ def drawer_tables(wall):
         and "Tokens today by skill" in names
         and "Tokens today by plugin" in names
         and "Tokens today by MCP server" in names
-        and "Tool calls blocked today" in names
+        and "Tool calls refused today, one a row" in names
         and all(h for t in got["tables"] for h in t[1][:1])
         and not got["textOnAccent"]
         and set(got["fills"]) == {8}
@@ -6475,6 +6475,80 @@ def water_clock_fits(wall):
     page.close()
 
 
+def open_today(wall, width, height, day=None, scheme="dark"):
+    """Today at `width`, on `day` (else the demo day), once the day log has drawn. A light scheme wears Paper."""
+    page = wall.browser.new_page(viewport={"width": width, "height": height})
+    watch(page)
+    if day:
+        page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    if scheme == "light":
+        wear_scheme(page, scheme)
+    page.keyboard.press("t")
+    # The first draw comes from the cards alone; the day log's holders follow.
+    painted(page, "(window.__clockOrch?.holders?.length ?? 0) >= 2")
+    page.wait_for_timeout(SETTLE_MS)
+    return page
+
+
+def water_clock_line_under_mouse(wall):
+    """#973: the time line stands under the mouse, and names its hour, wherever the names column ends."""
+    for width, height in ((1920, 1080), (1280, 900), (954, 1000), (390, 844)):
+        page = open_today(wall, width, height)
+        page.locator("#wc-plot").scroll_into_view_if_needed()
+        box = page.locator("#wc-plot").bounding_box()
+        got = []
+        for share in (0.02, 0.3, 0.6, 0.97):
+            x = round(box["x"] + box["width"] * share)
+            page.mouse.move(x, box["y"] + 60)
+            line = page.evaluate("""(x) => { const c = document.getElementById('wc-cross'), r = c.getBoundingClientRect();
+              const v = window.__clockView, L = window.__clockLayout, p = document.getElementById('wc-plot').getBoundingClientRect();
+              const t = v.t0 + (x - p.left) / L.plotW * (v.t1 - v.t0);
+              return { shown: c.checkVisibility(), off: r.left - x, says: c.textContent, t }; }""", x)
+            got.append(line)
+        ok = all(g["shown"] and abs(g["off"]) <= 1 for g in got)
+        wall.check(ok, f"at {width} the time line is under the mouse", [[g["off"], g["says"]] for g in got])
+        # The hours it names are as far apart as the mouse moved.
+        mins = [int(g["says"][:2]) * 60 + int(g["says"][3:]) for g in got]
+        far = [((b - a) % 1440) - (h["t"] - g["t"]) / 60 for a, b, g, h in zip(mins, mins[1:], got, got[1:])]
+        wall.check(all(abs(f) <= 1 for f in far), f"at {width} the line's hours follow the mouse", far)
+        page.close()
+
+
+def water_clock_labels(wall):
+    """#974: the lock's row counts the slots in use, or says it cannot know; an ask's label is its whole wait."""
+    lock = """() => { const m = [...document.querySelectorAll('#wc-stage > .mouth')][0];
+      return [m.querySelector('.w').textContent.trim(), m.querySelector('.d').textContent, m.querySelector('.w').scrollWidth <= m.querySelector('.w').clientWidth + 1]; }"""
+    fixtures = ROOT / "src-tauri/fleet/tests/fixtures/history"
+    base = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    # The lock at 12:34 on 12-22 and the ask of 12-21, as recorded, moved to the demo day's end.
+    views = json.loads((fixtures / "lock-1234.view.json").read_text())
+    log = [json.loads(line) for line in (fixtures / "ask-2026-12-21.jsonl").read_text().splitlines()]
+    by, asker = base["end"] - 1_797_960_840, "demo-13-af_nicole"
+    states = [[r["t"] + by, r["s"]] for r in log if r["k"] == "state"]
+    asks = [[asker, r["wait"] + by, r["hold"] + by, r["t"] + by, r["slot"]] for r in log if r.get("e") == "ran"]
+    for name, want in (("took", ["2 of 2 in use", "1 queued", True]), ("ends_only", ["Unknown", "2 queued or running", True])):
+        v = views[name]
+        day = {**base, "lock": {
+            "runs": [[s, w + by, h + by, t + by, k] for s, w, h, t, k in v["runs"]] + asks,
+            "queued": [[s, t + by] for s, t in v["queued"]],
+            "held": [[s, w + by, h + by, k] for s, w, h, k in v["held"]], "size": v["size"], "live": v["live"]}}
+        day["sessions"] = {**base["sessions"], asker: {"states": states, "tools": [], "ships": []}}
+        page = open_today(wall, 1920, 1080, day)
+        got = page.evaluate(lock)
+        wall.check(got == want, f"the lock at 12:34 on 12-22, {name}: says what the log knows", got)
+        if name == "took":
+            tags = page.evaluate("[...window.__clockAskTags.values()].flat()")
+            wall.check("asked you, 2 h 9 m" in tags and "asked you, 9 m" not in tags, "the 12-21 ask's label is its whole wait", tags)
+            box = page.locator("#wc-plot").bounding_box()
+            now = page.evaluate("(() => { const v = window.__clockView; return (%d - v.t0) / (v.t1 - v.t0) * window.__clockLayout.plotW; })()" % page.evaluate("Math.floor(window.__clockView.t1 - 1)"))
+            page.mouse.move(box["x"] + min(now, box["width"] - 2), box["y"] + 60)
+            tip = page.locator("#wc-tip").inner_text()
+            wall.check("Free" not in tip, "the lock's tooltip never calls it free", tip)
+        page.close()
+
+
 def water_clock_wheel(wall):
     """Today's wheel (#699): a plain wheel over the clock scrolls the page and
     leaves the zoom alone, and the first one shows "Ctrl + scroll to zoom" once
@@ -8861,6 +8935,8 @@ def main() -> int:
             amber_door_sidepanel,
             water_clock,
             water_clock_wheel,
+            water_clock_line_under_mouse,
+            water_clock_labels,
             water_clock_fits,
             water_clock_orchestrator,
             water_clock_orchestrator_handovers,

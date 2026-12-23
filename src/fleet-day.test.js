@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { at, fleetDay, fold, goneStill, merge, needsYou, paint, replayAt, jobSpend, runsEdge, shiftDay, spendTotal, shipped, spanLabel } from "./fleet/day.js";
+import { readFileSync } from "node:fs";
+import { at, fleetDay, fold, goneStill, lockAt, lockWords, merge, needsYou, paint, replayAt, jobSpend, runsEdge, shiftDay, spendTotal, shipped, spanLabel } from "./fleet/day.js";
 
 const A = "11111111-2222-4333-8444-555555555555";
 const B = "22222222-3333-4444-8555-666666666666";
@@ -105,11 +106,70 @@ test("a red CI run with no session on its branch is still counted", () => {
 test("the lock's runs and live queue reach the gate", () => {
   const { day, sessions, cards } = sample();
   const fd = fleetDay(day, sessions, cards, NOW, TZ);
-  assert.deepEqual(fd.lock.holds, [{ start: NOW - 3200, end: NOW - 3100, agent_id: A, target: "" }]);
+  assert.deepEqual(fd.lock.holds, [{ start: NOW - 3200, end: NOW - 3100, agent_id: A, target: "", slots: [1], open: false }]);
   assert.deepEqual(fd.lock.waits, [
-    { start: NOW - 3400, end: NOW - 3200, agent_id: A },
-    { start: NOW - 300, end: NOW, agent_id: B },
+    { start: NOW - 3400, end: NOW - 3200, agent_id: A, open: false },
+    { start: NOW - 300, end: NOW, agent_id: B, open: true },
   ]);
+});
+
+const recorded = (name) => readFileSync(new URL(`../src-tauri/fleet/tests/fixtures/history/${name}`, import.meta.url), "utf8");
+
+test("#974: an ask is one wait, whatever its background runs queue for meanwhile (recorded 12-21)", () => {
+  const log = recorded("ask-2026-12-21.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+  const sid = log[0].sid;
+  const end = log.at(-1).t;
+  const day = {
+    v: 1, start: end - 86400, end, branch_ships: [],
+    sessions: { [sid]: { states: log.filter((r) => r.k === "state").map((r) => [r.t, r.s]), tools: [[1_797_890_000, 1_797_890_400, "make"]], ships: [] } },
+    lock: { runs: log.filter((r) => r.e === "ran").map((r) => [r.sid, r.wait, r.hold, r.t, r.slot]), queued: [], held: [], size: 2, live: true },
+  };
+  const [asked, answered] = [1_797_888_102, 1_797_895_839]; // 16:21:42 and 18:30:39
+  assert.ok(day.lock.runs.filter(([, wait, hold]) => hold > wait && wait > asked && hold < answered).length >= 5, "runs queued inside the ask");
+  const fd = fleetDay(day, [], [], end, TZ);
+  const asks = fd.agents[0].segments.filter((s) => s.state === "waiting_you");
+  assert.deepEqual(span(asks), [[asked, answered, "waiting_you"]], "2 h 9 m, in one piece");
+  assert.ok(fd.lock.waits.some((w) => w.start > asked && w.end < answered), "the lock's own row still shows those waits");
+});
+
+test("#974: the lock says what the log knows of it (recorded 12-22, 12:34)", () => {
+  const T = 1_797_960_840;
+  const views = JSON.parse(recorded("lock-1234.view.json"));
+  const read = (lock) => fleetDay({ v: 1, start: T - 86400, end: T, sessions: {}, lock, branch_ships: [] }, [], [], T, TZ).lock;
+  const now = lockAt(read(views.took), T);
+  assert.deepEqual([now.used, now.size, now.queued, now.known], [2, 2, 1, true]);
+  assert.deepEqual(lockWords(now), { word: "2 of 2 in use", detail: "1 queued" });
+  // Written by a heavy.sh that tells of a run only at its end, the same minute is not known.
+  assert.deepEqual(lockWords(lockAt(read(views.ends_only), T)), { word: "Unknown", detail: "2 queued or running" });
+  // Ten minutes before, a run held slot 3 of a pool now sized 2.
+  const back = lockAt(read(views.took), 1_797_960_500);
+  assert.deepEqual(lockWords(back), { word: "3 of 3 in use", detail: "2 queued" });
+});
+
+test("#974: the lock's words, in each state", () => {
+  const w = (o) => Object.values(lockWords({ known: true, used: 0, size: 2, queued: 0, ...o })).join(" / ");
+  assert.equal(w({}), "0 of 2 in use / nobody queued");
+  assert.equal(w({ used: 1, queued: 3 }), "1 of 2 in use / 3 queued");
+  assert.equal(w({ size: null }), "No run logged / nobody queued");
+  assert.equal(w({ known: false }), "Unknown / a run shows once it ends");
+  assert.equal(w({ known: false, used: 1 }), "1 or more in use / a run shows once it ends");
+});
+
+test("#974: a run that holds its slot now is held up to now, and ends its agent's wait", () => {
+  const { day, sessions, cards } = sample();
+  day.lock = { runs: [], queued: [], held: [[B, NOW - 300, NOW - 200, [1, 2]]], size: 2, live: true };
+  const fd = fleetDay(day, sessions, cards, NOW, TZ);
+  assert.deepEqual(span(fd.agents.find((x) => x.id === B).segments), [
+    [NOW - 900, NOW - 300, "working"],
+    [NOW - 300, NOW - 200, "lock_wait"],
+    [NOW - 200, NOW, "working"],
+  ]);
+  const at_ = (t, l = fd.lock) => { const { used, queued } = lockAt(l, t); return [used, queued]; };
+  assert.deepEqual([at_(NOW - 301), at_(NOW - 300), at_(NOW - 200), at_(NOW), at_(NOW + 1)], [[0, 0], [0, 1], [2, 0], [2, 0], [0, 0]]);
+  // A replay reads its own moment.
+  assert.deepEqual(at_(NOW - 250, at(fd, NOW - 250).lock), [0, 1]);
+  assert.deepEqual(at_(NOW - 100, at(fd, NOW - 100).lock), [2, 0]);
+  assert.deepEqual(shiftDay(day, 50).lock, { runs: [], queued: [], held: [[B, NOW - 250, NOW - 150, [1, 2]]], size: 2, live: true });
 });
 
 test("an empty or missing day still draws the cards", () => {
@@ -117,7 +177,8 @@ test("an empty or missing day still draws the cards", () => {
   for (const day of [null, {}, { sessions: {} }]) {
     const fd = fleetDay(day, sessions, cards, NOW, TZ);
     assert.equal(fd.agents.length, 2);
-    assert.deepEqual(fd.lock, { holds: [], waits: [] });
+    assert.deepEqual(fd.lock, { holds: [], waits: [], known: false, size: null });
+    assert.equal(lockWords(lockAt(fd.lock, NOW)).word, "Unknown", "no day read yet: not an idle lock");
   }
   assert.deepEqual(fleetDay(null, [], [], NOW, TZ).agents, []);
 });

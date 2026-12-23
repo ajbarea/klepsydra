@@ -65,6 +65,11 @@ def main():
         end = hold + rng.randint(240, 600)
         runs.append([sid, wait, hold, end, 1])
         free = end
+    # A background run that queued during one ask, as on 2026-12-21 (#974): the ask is still one wait.
+    asker = "demo-16-af_kore"
+    states = sessions[asker]["states"]
+    asked = next(a[0] for a, b in zip(states, states[1:]) if a[1] == "needs_you" and b[0] - a[0] >= 2400)
+    runs.append([asker, asked + 540, asked + 630, asked + 800, 1])
     runs.sort(key=lambda r: r[1])
     # Sessions only the day log names (#678): gone from the snapshot, each keeps
     # who it was. Athena held the orchestrator's pane overnight and handed over
@@ -108,7 +113,10 @@ def main():
         "start": START,
         "end": NOW,
         "sessions": sessions,
-        "lock": {"runs": runs, "queued": [[ids[3], NOW - 240]]},
+        # Both slots taken, one by a run that waited for it, and two more in line.
+        "lock": {"runs": runs, "queued": [[ids[3], NOW - 240], [asker, NOW - 120]],
+                 "held": [[ids[1], NOW - 900, NOW - 900, [1]], ["demo-13-af_nicole", NOW - 600, NOW - 420, [2]]],
+                 "size": 2, "live": True},
         "branch_ships": sorted(prs + [[NOW - 5400, "ci_red", "klepsydra", "feat/fleet-launch", 1]]),
         "headless": headless,
     }

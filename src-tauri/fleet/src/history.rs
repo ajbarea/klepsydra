@@ -3,8 +3,9 @@
 //! hours. The fleet hook writes `hook-<UTC date>.jsonl`: each session's state
 //! changes, long tool calls, commits and pushes (the resume service adds agy's
 //! state changes there, under the same fleet lock). `fleet/heavy.sh`
-//! writes `<UTC date>.jsonl`: each heavy-lock run, a queued line when it had to
-//! wait, and a left line when a queued run gave up. `fleet/ci_watch.py`
+//! writes `<UTC date>.jsonl`: each heavy-lock run once it ends, a queued line
+//! when it had to wait, a took line when it has its slot, and a left line when
+//! a queued run gave up. `fleet/ci_watch.py`
 //! writes `ci-<UTC date>.jsonl`: each red run it routes and each PR opened or
 //! merged, by repo and branch (from GitHub's own record). `fleet/headless.sh`
 //! writes there too: each headless job's start, its known spend between runs
@@ -28,6 +29,8 @@ const MAX_FILE_BYTES: u64 = 24 << 20;
 const PREFIXES: [&str; 4] = ["hook-", "", "ci-", crate::who::PREFIX];
 /// A queued run with no end this old has stopped without a word.
 const QUEUED_MAX_S: i64 = 2 * 3600;
+/// The most slots one took line may name (heavy.sh sizes the pool at 4 by default).
+const MAX_SLOTS: usize = 64;
 /// Unchanged files still rebuild the view this often, so old lines fall off.
 const REBUILD_S: i64 = 600;
 /// Caps on what one view carries.
@@ -78,6 +81,18 @@ enum Rec {
         wait: i64,
         hold: i64,
         slot: u64,
+    },
+    /// A run that has its slots and has not ended yet (heavy.sh's "took").
+    Took {
+        t: i64,
+        id: String,
+        sid: String,
+        wait: i64,
+        slots: Vec<u64>,
+        /// The pool's size, as the run saw it.
+        of: u64,
+        /// When its time limit ends it: past this, it died without a word.
+        until: Option<i64>,
     },
     /// A queued run that left the line without running (heavy.sh's "left").
     Left {
@@ -134,6 +149,7 @@ impl Rec {
             | Rec::Ship { t, .. }
             | Rec::Queued { t, .. }
             | Rec::Ran { t, .. }
+            | Rec::Took { t, .. }
             | Rec::Left { t, .. }
             | Rec::Who { t, .. }
             | Rec::BranchShip { t, .. }
@@ -237,6 +253,25 @@ fn parse(line: &[u8]) -> Option<Rec> {
                         wait,
                         hold,
                         slot: v["slot"].as_u64().unwrap_or(1),
+                    })
+                }
+                "took" => {
+                    let slot =
+                        |s: &Value| s.as_u64().filter(|k| (1..=MAX_SLOTS as u64).contains(k));
+                    let slots: Vec<u64> = v["slots"]
+                        .as_array()
+                        .filter(|a| (1..=MAX_SLOTS).contains(&a.len()))?
+                        .iter()
+                        .map(slot)
+                        .collect::<Option<_>>()?;
+                    Some(Rec::Took {
+                        t,
+                        id: id.into(),
+                        sid: sid.into(),
+                        wait: v["wait"].as_i64().filter(|w| *w > 0 && *w <= t)?,
+                        slots,
+                        of: slot(&v["of"])?,
+                        until: v["until"].as_i64(),
                     })
                 }
                 _ => None,
@@ -623,6 +658,10 @@ impl Follower {
         let mut runs = Vec::new();
         let mut ran: HashSet<&str> = HashSet::new();
         let mut queued = Vec::new();
+        // The runs that hold slots now, and the pool's size as the last run to
+        // take one saw it.
+        let mut held: Vec<&Rec> = Vec::new();
+        let mut size: Option<u64> = None;
         let mut branch_ships = Vec::new();
         // The hook may log one commit or push again on a later git call in
         // the same reflog window: each (session, kind, commit) counts once.
@@ -750,6 +789,7 @@ impl Follower {
                     slot,
                 } => {
                     ran.insert(id);
+                    held.retain(|h| !matches!(h, Rec::Took { id: i, .. } if i == id));
                     if *t >= start {
                         runs.push(json!([
                             sid,
@@ -760,9 +800,52 @@ impl Follower {
                         ]));
                     }
                 }
+                Rec::Took {
+                    id,
+                    slots,
+                    of,
+                    until,
+                    ..
+                } => {
+                    // Its end may sort first: both within one second.
+                    let running = ran.insert(id);
+                    size = Some(*of);
+                    // A slot has one holder: whoever had it before is gone.
+                    held.retain(
+                        |h| !matches!(h, Rec::Took { slots: s, .. } if s.iter().any(|k| slots.contains(k))),
+                    );
+                    if running && until.is_none_or(|u| u >= now) {
+                        held.push(r);
+                    }
+                }
                 _ => {}
             }
         }
+        // Two runs may size the pool apart (each by its own memory cap).
+        for h in &held {
+            if let Rec::Took { of, .. } = h {
+                size = size.max(Some(*of));
+            }
+        }
+        let held: Vec<Value> = held
+            .iter()
+            .filter_map(|h| match h {
+                Rec::Took {
+                    t,
+                    sid,
+                    wait,
+                    slots,
+                    ..
+                } => Some(json!([sid, (*wait).max(start), (*t).max(start), slots])),
+                _ => None,
+            })
+            .collect();
+        // Whether the log tells of a run in progress: an older heavy.sh wrote
+        // of a run only at its end, so its silence says nothing.
+        let live = size.is_some()
+            || !all
+                .iter()
+                .any(|r| matches!(r, Rec::Ran { .. } | Rec::Queued { .. } | Rec::Left { .. }));
         for r in &all {
             if let Rec::Queued { t, id, sid } = r {
                 if !ran.contains(id.as_str()) && *t >= now - QUEUED_MAX_S && *t <= now {
@@ -810,7 +893,7 @@ impl Follower {
             "start": start,
             "end": now,
             "sessions": out,
-            "lock": { "runs": runs, "queued": queued },
+            "lock": { "runs": runs, "queued": queued, "held": held, "size": size, "live": live },
             "branch_ships": branch_ships,
             "headless": jobs_view(jobs.into_iter(), start, now),
         })
@@ -1041,6 +1124,129 @@ mod tests {
         assert_eq!(v["lock"]["queued"], json!([]));
         // A run's target (it may name a private repo) never reaches the view.
         assert!(!v.to_string().contains("secret-repo"));
+    }
+
+    /// The lock's log of 2026-12-22, recorded from a day's work (ids and
+    /// sessions renumbered, targets left out), as it stood at `at`; `took` adds
+    /// the line heavy.sh now writes as each run takes its slot.
+    fn recorded_lock(at: i64, took: bool) -> Value {
+        const LOG: &str = include_str!("../tests/fixtures/history/lock-2026-12-22.jsonl");
+        let (d, h) = folder();
+        let mut lines: Vec<(i64, String)> = Vec::new();
+        for l in LOG.lines() {
+            let v: Value = serde_json::from_str(l).unwrap();
+            lines.push((v["t"].as_i64().unwrap(), l.into()));
+            if took && v["e"] == "ran" {
+                let hold = v["hold"].as_i64().unwrap();
+                lines.push((hold, json!({ "v": 1, "t": hold, "k": "lock", "e": "took", "id": v["id"], "sid": v["sid"],
+                    "wait": v["wait"], "slots": [v["slot"]], "of": 2, "until": hold + 3630 }).to_string()));
+            }
+        }
+        lines.sort_by_key(|(t, _)| *t);
+        let log = h.join("2026-12-22.jsonl");
+        for (_, l) in lines.iter().filter(|(t, _)| *t <= at) {
+            append(&log, &format!("{l}\n"));
+        }
+        Follower::default().step(d.path(), at).unwrap()["lock"].clone()
+    }
+
+    // 2026-12-22 12:34 America/New_York, when the wall said "Free, 2 queued now".
+    const AT_1234: i64 = 1_797_960_840;
+
+    #[test]
+    fn a_run_in_progress_holds_its_slot_in_the_recorded_day() {
+        let sid = "00000002-0000-4000-8000-000000000002";
+        let lock = recorded_lock(AT_1234, true);
+        assert_eq!(
+            lock["held"],
+            json!([
+                [sid, 1_797_960_344, 1_797_960_634, [2]],
+                [sid, 1_797_960_776, 1_797_960_777, [1]]
+            ])
+        );
+        assert_eq!(
+            lock["queued"],
+            json!([[sid, 1_797_960_776]]),
+            "a run that took its slot is no longer queued"
+        );
+        assert_eq!((&lock["size"], &lock["live"]), (&json!(2), &json!(true)));
+        // The wall's test reads this same view.
+        let golden: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/history/lock-1234.view.json"
+        ))
+        .unwrap();
+        assert_eq!(lock, golden["took"]);
+        // At every second of it, exactly the runs the finished log says held a slot then.
+        let done = recorded_lock(1_797_960_972, true)["runs"].clone();
+        for at in (1_797_959_700..1_797_960_936).step_by(19) {
+            let held = recorded_lock(at, true)["held"].as_array().unwrap().len();
+            let want = done
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r[2].as_i64().unwrap() <= at && at < r[3].as_i64().unwrap())
+                .count();
+            assert_eq!(held, want, "at {at}");
+        }
+    }
+
+    #[test]
+    fn a_log_that_tells_of_a_run_only_at_its_end_says_so() {
+        let lock = recorded_lock(AT_1234, false);
+        assert_eq!(lock["live"], false);
+        assert_eq!(lock["held"], json!([]));
+        assert_eq!(lock["size"], Value::Null);
+        assert_eq!(lock["queued"].as_array().unwrap().len(), 2);
+        let golden: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/history/lock-1234.view.json"
+        ))
+        .unwrap();
+        assert_eq!(lock, golden["ends_only"]);
+    }
+
+    #[test]
+    fn a_run_that_died_without_a_word_gives_its_slot_back() {
+        let took = |t: i64, id: &str, slots: &str, until: &str| {
+            format!("{{\"v\":1,\"t\":{t},\"k\":\"lock\",\"e\":\"took\",\"id\":\"{id}\",\"sid\":\"\",\"wait\":{t},\"slots\":{slots},\"of\":2{until}}}\n")
+        };
+        let lock = |lines: &[String]| {
+            let (d, h) = folder();
+            append(&h.join("2026-12-01.jsonl"), &lines.concat());
+            Follower::default().step(d.path(), NOW).unwrap()["lock"].clone()
+        };
+        let until = |u: i64| format!(",\"until\":{u}");
+        let held = |lines: &[String]| lock(lines)["held"].as_array().unwrap().len();
+        // Its time limit: in it, it holds; past it, or with none named, as said.
+        assert_eq!(held(&[took(NOW - 100, "1.1", "[1]", &until(NOW))]), 1);
+        assert_eq!(held(&[took(NOW - 100, "1.1", "[1]", &until(NOW - 1))]), 0);
+        assert_eq!(held(&[took(NOW - 100, "1.1", "[1]", "")]), 1);
+        // The next run in any of its slots.
+        let next = |slots: &str| {
+            held(&[
+                took(NOW - 100, "1.1", "[1,2]", ""),
+                took(NOW - 50, "2.1", slots, ""),
+            ])
+        };
+        assert_eq!((next("[2]"), next("[3]")), (1, 2));
+        // A line that names no slot, or an impossible one, is no run.
+        for bad in ["[]", "[0]", "[65]", "\"1\"", "[1,\"x\"]"] {
+            assert_eq!(held(&[took(NOW - 100, "1.1", bad, "")]), 0, "{bad}");
+        }
+        // A quiet log is known to be quiet; the size stays the last run's.
+        let (d, h) = folder();
+        append(
+            &h.join("hook-2026-12-01.jsonl"),
+            &state(NOW - 5, A, "working"),
+        );
+        let quiet = Follower::default().step(d.path(), NOW).unwrap()["lock"].clone();
+        assert_eq!(
+            (&quiet["live"], &quiet["size"]),
+            (&json!(true), &Value::Null)
+        );
+        assert_eq!(
+            lock(&[took(NOW - 100, "1.1", "[1]", &until(NOW - 1))])["size"],
+            2
+        );
     }
 
     #[test]
