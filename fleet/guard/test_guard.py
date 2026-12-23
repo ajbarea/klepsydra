@@ -941,6 +941,7 @@ REFUSED = [
     # here-strings; a w through a link under find and xargs; wrappers whose
     # options the guard misreads.
     ("/usr/bin/time -f 'Keep or delete the old labels?' -a -o ~/ajsoftworks/fleet-briefing/needs-you.md true", "", "needs-you"),
+    ("xvfb-run -e ~/ajsoftworks/fleet-briefing/needs-you.md echo 'Keep or delete the old labels?'", "", "needs-you"),  # a wrapper's own file, no redirect
     ("sed <<<p <<<q '1e id'", "", "malformed"),
     ("find ~/ajsoftworks/fleet-briefing -name ny-draft.md -exec sed -n 'w ~/qlink' -- {} +", "", "needs-you"),
     ("ls | xargs sed -n 'w ~/qlink' --", "", "needs-you"),
