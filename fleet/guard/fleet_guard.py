@@ -3132,7 +3132,8 @@ class SedRead:
             # (an edit in place is judged by its files: each must be one the path check sees)
             name = k in (settled if any(got and got[4] for got in reads) else named) and not ("IFS" in assigned and (k in split or "$*" in w))
             if not fixed and not name:
-                self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it (sed -i 's/a/b/' -- \"$f\")"
+                how = 'sed --sandbox -- "$script" FILE ..' if any(got and k in dict(got[0]) for got in reads) else "sed -i 's/a/b/' -- \"$f\""
+                self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it ({how})"
                 break
         self.reads_stdin = all(got is None for got in reads) or any(
             got is not None and (not got[3] or any(words[i] in STDIN_NAMES for i in got[3])) for got in reads

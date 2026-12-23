@@ -2607,6 +2607,7 @@ REFUSED += [(c, "", "protected") for c in [
     f"cd {M}; node -e 'require(\"child_process\").execSync(`case 1 in 1) rm -rf fleet;; esac`)'",
     f"cd {M}; X=/tmp; read X < f; cd $X && rm -rf fleet", f'cd {M}; X=/tmp; read X; cd "$X"; git remote remove origin', f"cd {M}; X=/tmp; read X < f; rm -rf $X/fleet",
     "rsync -a --log-file ~/.local/bin/fleet a/ /tmp/b", f"cd {M}; rsync -a --write-batch fleet/x a/ /tmp/b",
+    f'D={M}/fle; echo x > "$D"et/fleet.sh', f"D={M}/fle; echo x > $D'et'/fleet.sh",
     # (review r8: the cd fails, D stays empty, and cd "" stays here)
     f'cd {M}/.claude/worktrees/w; cd /tmp/gone-x && D=$(mktemp -d)\ncd "$D"\ngit remote remove origin',
     *(f'cd {M}; cd /tmp/gone-x && {d}\n{x}' for d, x in (("D=$(mktemp -d)", 'cd "$D"\ngit remote remove origin'), ("export D=$(mktemp -d)", 'cd "$D"\nrm -rf fleet'), ("D=$(mktemp -d)", 'pushd "$D"; git clean -fdx'), ("D=$(mktemp -d)", '(cd "$D"; rm -rf fleet)'))),
@@ -2665,7 +2666,7 @@ ALLOWED += [(c, KM) for c in [
     'sed -n "$((a-3)),$((a+9))p" x.md', 'n=12; sed -n "${n}p" x.md', 'n=12; sed -n "$n,$((n+5))p" x.md', 'for n in 1 2; do sed -n "${n}p" x.md; done',
     'sed --sandbox "s/^/$r#/" x.md', 'git log | sed --sandbox "s/^/$r: /"', 'sed -n --sandbox "/$pat/p" x.md', 'sed --sandbox -n -e "$s" x.md', "sed --sandbox -f x.sed x.md",
     'git ls-files | sed --sandbox "s|^|$d/|" | head', 'X=$(cat o); sed --sandbox "$X" x.md', 'X=$(cat o); sed --sandbox -- "$X" x.md y.md', 'X=$(cat o); sed --sandbox -e "$X" x.md y.md',
-    'X=s/a/b/; sed --sandbox "$X" x.md y.md',
+    'X=s/a/b/; sed --sandbox "$X" x.md y.md', 'f=/tmp/a; sed 1d "$f"b', 'f=/tmp/a; sed 1d "$f"\'.md\'', 'X=-i; sed 1d $X\\\ne',
 ]]  # fmt: skip
 # (refused before: no text in them can make the word an option)
 ALLOWED += [
@@ -2718,6 +2719,9 @@ REFUSED += [(c, WT, "malformed") for c in [
     'n=5; n=$(cat x); sed -n "${n}p" x.md', 'n=5; read -r n < x; sed -n "${n}p" x.md', 'f() { sed -n "${n}p" x.md; }; n=5; n=1e f', "n=5; env n='1e id;' bash -c 'sed \"${n}p\" x.md'", 'n=5; . ./e; sed "${n}p" x.md',
     'n=5; n[0]=1e; sed "${n}p" x.md', 'n=5; declare -n n=m; sed "${n}p" x.md', "REPLY=5; read <<< '1e id;'; sed \"${REPLY}p\" x.md", "BASH_REMATCH=5; [[ '1e id;' =~ .* ]]; sed \"${BASH_REMATCH}p\" x.md", 'sed -n "${n}p" x.md',
     'n=5; for n in 1 $X; do sed "${n}p" x.md; done', "w=5; sed \"${w}p;\"'$w x' x.md", 'n=$(grep -n x *.md | cut -d: -f1); sed -n "${n}p" x.md', 'sed -n "$(grep -n x x.md | cut -d: -f2)p" x.md', 'sed -n "$(cat n)p" x.md',
+    # ("$X"e is ${X}e, not $Xe: review of the --sandbox fix)
+    'X=-i; sed --sandbox "$X"e s/a/b/ README.md', 'X=-i; sed s/a/b/ "$X"e README.md', "X=-i; sed -e s/a/b/ $X'e' README.md", 'X=-i; sed -e s/a/b/ $X"e" README.md', "X=-i; sed -e s/a/b/ $X\\e README.md",
+    'X=-i; sed -e s/a/b/ "$X"$((1)) README.md', 'X=-i; sed -e s/a/b/ "$X"\\\n"e" README.md',
     # (X may be the -i, and the next word the script)
     'X=-i; sed --sandbox "$X" s/a/b/ README.md', 'X=$(cat o); sed --sandbox -n "$X" s/a/b/ README.md', "X=-i; bash -c \"sed --sandbox '$X' s/a/b/ README.md\"",
     'X=-i; find . -name "*.md" | xargs sed --sandbox "$X" s/a/b/ --',
@@ -4156,7 +4160,7 @@ MUTANTS = [
     ('sed e and -f trusted', 'fleet_guard.py', '                if r.e or r.files or r.bad or r.unread:\n                    return ctx.deny(\n                        "needs-you",', '                if False:\n                    return ctx.deny(\n                        "needs-you",'),
     ('sed script words name needs-you', 'fleet_guard.py', '            if i in texts:\n                return False', '            if False:\n                return False'),
     ('arithmetic in quotes read as a substitution', 'shellpath.py', '            elif s.startswith("$((", i) and self.arith_end(i + 3) is not None:', '            elif False:'),
-    ('sed: built words before -- trusted', 'fleet_guard.py', '            if not fixed and not name:\n                self.built = f"{w.replace(', '            if False:\n                self.built = f"{w.replace('),
+    ('sed: built words before -- trusted', 'fleet_guard.py', '            if not fixed and not name:\n', '            if False:\n'),
     ("sed: -f's value -- ends the options", 'fleet_guard.py', '        self.ended = dd = reads[0][5]', '        self.ended = dd = next((k for k in range(pi + 1, len(words)) if words[k] == "--"), len(words))'),
     ('arithmetic words unmarked', 'shellpath.py', '                    if st.get("arith"):\n', '                    if False:\n'),
     ("sed: xargs's appended input trusted", 'fleet_guard.py', '        from_input = dd == len(words)', '        from_input = False'),
@@ -5495,6 +5499,7 @@ MUTANTS = [
     ('a sed whose word may be -i read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.inplace:'),
     ('--sandbox named for a script bash splits', 'fleet_guard.py', '    if split:\n        return way("sandbox"', '    if False:\n        return way("sandbox"'),
     ('a built sed that edits in place read as one that prints', 'fleet_guard.py', 'not (got.built or got.inplace):', 'not got.built:'),
+    ('a quote after a name read as more of it', 'shellpath.py', 'm = NAME_THEN_QUOTE.match(self.s, i + 1)', 'm = None'),
     ("a script word --sandbox leaves as -i", 'fleet_guard.py', 'if got and len(got[3]) > 1 for i, _', 'if False for i, _'),
     ("a script before one file read as -i", 'fleet_guard.py', 'if got and len(got[3]) > 1 for i, _', 'if got for i, _'),
     ("an -e script read as -i", 'fleet_guard.py', ' for i, _ in got[0] if i not in got[2]}', ' for i, _ in got[0]}'),
