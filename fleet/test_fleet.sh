@@ -75,6 +75,11 @@ login() { # a|b
 logout() { rm -f -- "$work/cfg-${1:?}/.credentials.json"; }
 cleanup() {
   tmux -L "$FLEET_SOCK" kill-server 2>/dev/null
+  # What outlives the server, above all a fake told to linger, which ignores the hangup:
+  # each has this run's own folder on its command line.
+  local -a left
+  mapfile -t left < <(grep -lszF -- "$work/" /proc/[0-9]*/cmdline | cut -d/ -f3)
+  (( ${#left[@]} )) && kill -KILL "${left[@]}" 2>/dev/null
   chmod -R u+w -- "${work:?}" 2>/dev/null
   rm -rf -- "${work:?}"
 }
