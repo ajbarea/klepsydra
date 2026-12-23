@@ -2773,11 +2773,11 @@ REFUSED += [(c, "ajsoftworks/other", "malformed") for c in [
     "IFS=0; sed p $((0))-i x.md", "IFS=0; sed p $[0]-i x.md", "IFS=5; sed p $((5))-e1e\\ touch\\ PWNED x", f"IFS=0; sed 'a\\'x$((0))-i {M}/fleet/cap.sh",
     *(f"f=/../../klepsydra/fleet/cap.sh; sed -i 1d {w}" for w in ("'a$'\"$f\"", "a\\$b$f", "\"a\\$b$f\"", "$'a$b'$f", "\"a$\"$f", "a$/$f", "-- 'a$b/'\"$f\"", "'$b'$f/cap.s?")),
     "b=c/d; g='z$b/'../../klepsydra/fleet/cap.sh; sed -i 1d \"$g\"", "b=c/d; for g in 'z$b/'../../klepsydra/fleet/cap.sh; do sed -i 1d \"$g\"; done", "sed -i 1d 'a$b/../../../.gitconfig'",
-    "b=c/d; sed -i 1d 'a$b/../../klepsydra/fleet/cap.sh'", "sed -i 1d '$HOME/x.md'", "b=/tmp; sed -i 1d '$b'/*.md", "a=/tmp; b=c; sed -i 1d \"$a\"'/$x$b'; sed -i 1d \"$a/$x\"'$b'", "x=1; a=/tmp; sed -i 1d -- \"$a/\\$x.md\"", "a=/tmp; sed -i 1d -- \"$a/\\$x/../y.md\"", "sed -i 1d -- 'a$b/'$(mktemp)", "sed -i 1d -- 'a$b/'`mktemp`", "sed -i 1d -- 'a$b/'\"$(mktemp)\"", "f=x; sed -i 1d -- 'a$b/'${f}", "f=x; sed -i 1d 'a$b/'\"$f\"", "b=/tmp; sed -i 1d '$b/x.md'", "sed -i 1d '${PWD}/x.md'",
+    "b=c/d; sed -i 1d 'a$b/../../klepsydra/fleet/cap.sh'", "sed -i 1d '$HOME/x.md'", "b=/tmp; for g in '$b/x.md'; do sed -i 1d \"$g\"; done", "b=/tmp; g='$b/x.md'; sed -i 1d \"$g\"", "b=/tmp; sed -i 1d '$b'/*.md", "a=/tmp; b=c; sed -i 1d \"$a\"'/$x$b'; sed -i 1d \"$a/$x\"'$b'", "x=1; a=/tmp; sed -i 1d -- \"$a/\\$x.md\"", "a=/tmp; sed -i 1d -- \"$a/\\$x/../y.md\"", "sed -i 1d -- 'a$b/'$(mktemp)", "sed -i 1d -- 'a$b/'`mktemp`", "sed -i 1d -- 'a$b/'\"$(mktemp)\"", "f=x; sed -i 1d -- 'a$b/'${f}", "f=x; sed -i 1d 'a$b/'\"$f\"", "b=/tmp; sed -i 1d '$b/x.md'", "sed -i 1d '${PWD}/x.md'",
     "b=c/d; f=../../klepsydra/fleet/cap.sh; cd x; sed -i 1d \"a$b/$f\"; sed -i 1d 'a$b/'\"$f\"",
     'read f < y; sed p "$fé" x', "read f < y; sed p $fé x", "foo=-; sed 1d $fo\\\no\"i\" x.md", "X=-i; sed 1d $X\\\ne", 'f=-i; sed 1d "$f\\\né" x.md',
     *(f"X=z,-i; {s} -r a < y\nsed 1d $X x.md" for s in ("IFS=,\nread", "IFS=,; read", "IFS=','; read", "IFS=,&& read", "local IFS=,; read", "export IFS=, read", "IFS=,|read", "echo IFS=, read; IFS=, ;read", "IFS=' read'; read")),
-    "g='a -i'; sed p \\$$g x.md", "g='a -i'; sed p '$'$g x.md", "g='a -i'; sed p a\\$$g x.md", "g='a -i'; h=\\$$g; sed p $h x.md", "g='a -i'; for h in \\$$g; do sed p $h x.md; done", "sed p a\\$$(cat q) x.md",
+    "g='a -i'; sed p \\$$g x.md", "g='a -i'; sed p '$'$g x.md", "g='a -i'; sed p a\\$$g x.md", "g='a -i'; sed p \"a$\"$g x.md", "g='a -i'; h=\\$$g; sed p $h x.md", "g='a -i'; for h in \\$$g; do sed p $h x.md; done", "sed p a\\$$(cat q) x.md",
     "n=FS; ((I$n=0)); sed p $((0))-i x.md", "n=IFS; (($n++)); sed p $((1))-i x.md", ". ./e.sh; sed p $((1))-i x.md", "exec {IFS}>/dev/null; sed p a$((1))-i x.md", ": ${IFS:=0}; sed p $((0))-i x.md", "IFS=0; sed p $((0))* x.md", ": $((0-IFS++)); sed p $((1))-i x.md", ": $((--IFS)); sed p $((1))-i x.md", "read -raIFS < y; sed p $((1))-i x.md",
     "F='1e x $ zz'; n=$(grep -c x $F); sed -n \"${n}p\" x.md", "read -r F < q; n=$(grep -c x $F); sed -n \"${n}p\" x.md",
     "((IFS=0)); sed p $((0))-i x.md", ": $((IFS=0)); sed p $((0))-i x.md", "a[IFS=5]=1; sed p $((5))-i x.md", "for ((IFS=5;0;)); do :; done; sed p $((5))-i x.md", 'I\\\nFS=5; X=a5-i; set -- $X; sed 1d "$2" x.md',
@@ -2786,10 +2786,10 @@ REFUSED += [(c, "ajsoftworks/other", "malformed") for c in [
 ]]  # fmt: skip
 ALLOWED += [(c, "ajsoftworks/other") for c in [
     'sed p $f0$((5)) f', 'n=3; sed -n $((n-1)),$((n+1))p a.md', 'IFS=0; sed p "$((0))-i" a.md', 'f=a; sed -i s/a/b/ "/tmp/x/$fé.md"', 'f=a; sed -i s/a/b/ "/tmp/x/${f}.md"', "echo 'cost$'\\\nx",
-    "sed -i s/a/b/ \"$HOME/ajsoftworks/other/src/routes/\\$id.tsx\"", "W=~/ajsoftworks/other; sed -i s/a/b/ -- \"$W/src/\\$id.tsx\"", "sed -i s/a/b/ -- \"$PWD/src/\\$id.tsx\"",
+    "sed -i s/a/b/ \"$HOME/ajsoftworks/other/src/routes/\\$id.tsx\"", "W=~/ajsoftworks/other; sed -i s/a/b/ -- \"$W/src/\\$id.tsx\"", "sed -i s/a/b/ -- \"$PWD/src/\\$id.tsx\"", "sed -i s/a/b/ -- \"/tmp/$$_x/\\$id.tsx\"",
     "sed -n 1p x-$((1+2))-in.md", "sed -n 1p -- $((1+2))-in.md", "IFS=,; sed 1d /tmp/$((1+2)).md", "IFS=0; sed -n 1p /tmp/$((1+2)).md", "for f in a b; do grep -n '$IFS' $f; done; sed -n 1p $HOME/ajsoftworks/other/x", "for f in a b; do grep -n '${IFS}' $f; done; sed -n 1p $HOME/ajsoftworks/other/x",
     "cat > /tmp/a.js <<'E'\nlet url = `${base}?q=1`\nE\nsed -n 1p $HOME/ajsoftworks/other/x",
-    "sed -i s/a/b/ ../web/src/routes/'$id.tsx'", "sed -i s/a/b/ src/routes/\\$postId/*.tsx", 'f=a.sh; grep -n IFS "$f"; sed -n 1,20p $f', "IFS=' ,' read -r a b < q; sed -n 1p $g",
+    "sed -i s/a/b/ ../web/src/routes/'$id.tsx'", "sed -i s/a/b/ 'src/$...slug.tsx'", "sed -i s/a/b/ src/routes/\\$postId/*.tsx", 'f=a.sh; grep -n IFS "$f"; sed -n 1,20p $f', "IFS=' ,' read -r a b < q; sed -n 1p $g",
     "a=(); i=1; a[$i]=x; b[i]=$g; sed -n 1p $g", "(( $n > 1 )); X=/tmp/a; sed -n 1p $X", "n=$((n+1)); sed -n 1p $g", "if IFS= read -r l; then sed -n 1p $g; fi",
     "sed -i s/a/b/ 'cost$.md' '/tmp/a$b.md'", "sed -i s/a/b/ app/routes/'$id.tsx'", "sed -i s/a/b/ -- ~/notes/a\\$b.md", "f=a.md; sed -i 1d \"$f\" 'routes.$id.tsx'",
     'sed -i 1d "/tmp/x_$$_y.md"', 'sed -i 1d "/tmp/$$a.md"', "sed -i '$d' /tmp/x/a.md", "f=/tmp/a.md; sed -i '$a x' \"$f\"", "f=/tmp/a.md; sed -i 's/x$/y/' -- \"$f\"",
@@ -3186,6 +3186,20 @@ def makefile_time(g, home):
     return fails
 
 
+def long_commands(g, home):
+    """A command that is long, or whose names each hold the one before twice, is judged in about its
+    length's time (the hook has 15 s in all)."""
+    fails = []
+    doubled = "X0=a; " + "; ".join(f"X{n}=$X{n - 1}$X{n - 1}" for n in range(1, 18)) + '; sed -n 1p -- "$X17"'
+    line = '{"id": 1, "note": "let us see, it costs $5"}, ' * 1000
+    for name, cmd in (("doubled names", doubled), ("a long line", f"cat > data.json <<'E'\n{line}\nE\nX=/tmp/a; sed -n 1p $X")):
+        t = time.process_time()  # not the clock: other suites may hold the processors
+        got = g.decide(bash_payload(cmd, "ajsoftworks/other", home), str(home))
+        if (spent := time.process_time() - t) > 1 or got:
+            fails.append(f"{name}: {got and got[0]} after {spent:.1f} s")
+    return fails
+
+
 class Caught(Exception):
     """A case failed on a mutant: it is killed."""
 
@@ -3259,6 +3273,7 @@ def run_cases(folder, home, wrapper=False, fails=None):
         fails += [f"a choice the fleet can settle not seen: {ln}" for ln in FLEET_CHOICES if not g.choice_ask(ln)]
         fails += ways_out(g, home)
         fails += makefile_time(g, home)
+        fails += long_commands(g, home)
         fails += needs_you_sweeps(g)
         fails += install_doc()
         fails += wsl_sweep(g, home)
@@ -4224,8 +4239,8 @@ MUTANTS = [
     ('sed: an empty head trusted', 'fleet_guard.py', '            fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)', '            fixed = not head.startswith("-")'),
     ('sed: $HOME never fixed', 'fleet_guard.py', '            fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)', '            fixed = bool(head) and not head.startswith("-")'),
     ('sed: a reassigned HOME trusted', 'fleet_guard.py', '            at_home = "HOME" not in assigned and re.match(', '            at_home = re.match('),
-    ('sed: unquoted values never split', 'fleet_guard.py', '            if lead or k in split and (k in seg.plain_words or ("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):', '            if False:'),
-    ('sed: IFS never splits', 'fleet_guard.py', '            if lead or k in split and (k in seg.plain_words or ("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):', '            if k in split and (any(n != "HOME" for n in names) or (names and not at_home)):'),
+    ('sed: unquoted values never split', 'fleet_guard.py', '            if lead or k in split and (("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):', '            if False:'),
+    ('sed: IFS never splits', 'fleet_guard.py', '            if lead or k in split and (("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):', '            if k in split and (any(n != "HOME" for n in names) or (names and not at_home)):'),
     ("sed: a regex's [...] read as text", 'fleet_guard.py', '            elif ch == "[" and regex:', '            elif False:'),
     ('sed: a ] first in a bracket closes it', 'fleet_guard.py', '                for lead in "^]":', '                for lead in "^":'),
     ('sed: a [:..:] class closes its bracket', 'fleet_guard.py', '                    if ch == "[" and pos < n and s[pos] in ":.=":', '                    if False:'),
@@ -5464,8 +5479,8 @@ MUTANTS = [
     ("a file named like an option not looked for", 'fleet_guard.py', ' or OPTION_FILE.search(cmd) is not None', ''),
     ("a file named like an option read as a changed IFS", 'fleet_guard.py', 'ctx.option_file = ctx.option_file or OPTION_FILE.search(cmd) is not None', 'ctx.any_set = ctx.any_set or OPTION_FILE.search(cmd) is not None'),
     ("a trap that sets a name read as a changed IFS", 'fleet_guard.py', 'ctx.option_file = ctx.option_file or (p == "trap"', 'ctx.any_set = ctx.any_set or (p == "trap"'),
-    ("a name set at two places edited by its last value", 'fleet_guard.py', 'return len(texts) == 1 and None not in texts and', 'return None not in texts and'),
-    ("a name in a name's text set at two places unseen", 'fleet_guard.py', ' and all(one_text(ctx, m[1] or m[2] or "", (*seen, name)) for m in SED_VAR.finditer(next(iter(texts))))', ''),
+    ('a name set at two places edited by its last value', 'fleet_guard.py', 'not texts or (len(texts) == 1 and None not in texts and all(', 'not texts or (None not in texts and all('),
+    ("a name in a name's text set at two places unseen", 'fleet_guard.py', ' and all(one_text(ctx, m[1] or m[2] or "", seen) for m in SED_VAR.finditer(next(iter(texts))))', ''),
     ("an edit in place by a name set to two texts never read", 'fleet_guard.py', 'elif ctx.sourced or None in texts or', 'elif True or'),
     ("a text of a name in the main checkout edited in place", 'fleet_guard.py', '_, v=v: v, w), ctx, here, env) for v in vals):', '_, v=v: v, w), ctx, here, env) for v in ()):'),
     ("a name && may leave empty edited in place", 'fleet_guard.py', '        vals |= set(ctx.maybe.get(name, []))', '        pass'),
@@ -5515,7 +5530,7 @@ MUTANTS = [
     ("a $ of plain text in $HOME or $PWD", 'fleet_guard.py', '& (assigned | {"HOME", "PWD"}):', '& assigned:'),
     ("a $ of plain text before a variable, in a file", 'fleet_guard.py', '"" if k in seg.late_words else text_tail', 'text_tail'),
     ("a $ of plain text counted from the first $", 'fleet_guard.py', 'w.find("$", ends[-1] if ends else 0)', 'w.find("$")'),
-    ("a .. behind a $ of plain text", 'fleet_guard.py', ' or ".." in tail or {a or b', ' or {a or b'),
+    ("a .. behind a $ of plain text", 'fleet_guard.py', ' or re.search(r"(?:^|/)\\.\\.(?:/|$)", tail) or {a or b', ' or {a or b'),
     ("one sed's plain $ answers for the next", 'fleet_guard.py', ', frozenset(s.plain_words), frozenset(s.late_words), frozenset(s.dollars.items()))\n    assigned', ')\n    assigned'),
     ("a $ of an unreadable command unmarked", 'fleet_guard.py', '                    sg.plain_words.add(k)\n', ''),
     ("a $ of plain text in a value", 'fleet_guard.py', ' if plain and i not in s.plain_words else None', ' if plain else None'),
@@ -5532,15 +5547,15 @@ MUTANTS = [
     ("IFS in a grep taken for set", 'fleet_guard.py', 'NAMES_IFS.search(x) is not None and SETTER.search(x) is not None', 'NAMES_IFS.search(x) is not None'),
     ("a text not known taken for one file", 'fleet_guard.py', 't is None or re.search(r"\\s", t)', 're.search(r"\\s", t or "")'),
     ("a $ of plain text before a variable, in a value", 'fleet_guard.py', ' and not (i in s.plain_words and i in s.var_words | s.split_words)', ''),
-    ("a $ of plain text before a variable, beside sed", 'fleet_guard.py', '(k in seg.plain_words or ("IFS"', '(("IFS"'),
     ("a sum and a - at a word's head", 'fleet_guard.py', 'w.startswith("0-")', 'False'),
     ("a sum and a - at a word's head named", 'fleet_guard.py', 'and not lead and not (', 'and not ('),
+    ("a name read again on every path", 'fleet_guard.py', '    if name in seen:\n        return seen[name]\n    texts', '    if seen.get(name) is False:\n        return False\n    texts'),
     ("a sum a digit of IFS splits", 'fleet_guard.py', '(names or SUM_DASH.search(w))', 'names'),
     ("a sum refused under any IFS", 'fleet_guard.py', '("IFS" in assigned and (names or SUM_DASH.search(w)))', '"IFS" in assigned'),
     ("$IFS beside a setter taken for set", 'fleet_guard.py', '(?<![\\w$])(?<!\\$\\{)(?:-[A-Za-z]*)?IFS', '(?<!\\w)(?:-[A-Za-z]*)?IFS'),
     ("exec {IFS}> unseen", 'fleet_guard.py', '(?<!\\$)\\{IFS\\}|', ''),
     ("//home read as another folder", 'shellpath.py', 'return p[1:] if p.startswith("//") else p', 'return p'),
-    ("a .. before a $ of plain text refused", 'fleet_guard.py', '".." in tail', '".." in words[k]'),
+    ("a .. before a $ of plain text refused", 'fleet_guard.py', '(?:/|$)", tail)', '(?:/|$)", words[k])'),
     ("a read's own IFS read as the shell's", 'fleet_guard.py', 'READ_IFS.sub(r"\\1read", cmd)', 'cmd'),
     ("a sum never split", 'shellpath.py', '                st["has"] = st["split"] = True  # (IFS=0 splits $((10)))', '                st["has"] = True'),
     ("an old sum never split", 'shellpath.py', '                i = self.arith_bracket(i, st, here)\n                st["has"] = st["split"] = True', '                i = self.arith_bracket(i, st, here)\n                st["has"] = True'),

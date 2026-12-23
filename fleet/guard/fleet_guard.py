@@ -3017,12 +3017,16 @@ def names_file(ctx, origin, seen=None):
     return all(names_file(ctx, o, seen) for n in new for o in ctx.sets.get(n, ()))
 
 
-def one_text(ctx, name, seen=()):
-    """Whether the command sets NAME to one text wherever it does, and so each name in that text."""
-    texts = ctx.texts.get(name, set())
-    if name in seen or not texts:
-        return name not in seen
-    return len(texts) == 1 and None not in texts and all(one_text(ctx, m[1] or m[2] or "", (*seen, name)) for m in SED_VAR.finditer(next(iter(texts))))
+def one_text(ctx, name, seen=None):
+    """Whether the command sets NAME to one text wherever it does, and so each name in that text.
+    SEEN: the answer for each name already read (False while it is: a name set from itself), so
+    each is read once."""
+    seen = {} if seen is None else seen
+    if name in seen:
+        return seen[name]
+    texts, seen[name] = ctx.texts.get(name, set()), False
+    seen[name] = not texts or (len(texts) == 1 and None not in texts and all(one_text(ctx, m[1] or m[2] or "", seen) for m in SED_VAR.finditer(next(iter(texts)))))
+    return seen[name]
 
 
 def settled(ctx, s, i, env, here):
@@ -3128,7 +3132,7 @@ class SedRead:
             # ('a$b/'"$f", after a -- too: the path check gives that $b the variable's value; a name
             # it has no value for stays the text it is, as in 'routes.$id.tsx', but behind it a .. is not followed)
             tail = "" if k in seg.late_words else text_tail(words[k], seg.dollars.get(k, 0))
-            if not tail or ".." in tail or {a or b for a, b in SED_VAR.findall(tail)} & (assigned | {"HOME", "PWD"}):
+            if not tail or re.search(r"(?:^|/)\.\.(?:/|$)", tail) or {a or b for a, b in SED_VAR.findall(tail)} & (assigned | {"HOME", "PWD"}):
                 self.built = f"{words[k].replace(SUBST, '$(...)')} holds a $ that is text, so the guard cannot follow the path"
         for k in sorted((var | glob | tilde) & set(range(pi + 1, dd)) - own - skip):
             w = words[k]
@@ -3152,7 +3156,7 @@ class SedRead:
             at_home = "HOME" not in assigned and re.match(r"\$(HOME(?!\w)|\{HOME\})", w) is not None  # ($HOMEX: touched marks HOME too)
             fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)
             lead = k in split and k in seg.arith_words and w.startswith("0-")  # ($((1))-i: an option where IFS is that digit, however it was set)
-            if lead or k in split and (k in seg.plain_words or ("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):
+            if lead or k in split and (("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):
                 fixed = False  # bash splits it: any piece may start with -
             # (an edit in place is judged by its files: each must be one the path check sees)
             name = k in (settled if edits else named) and not lead and not ("IFS" in assigned and (k in split or "$*" in w))
