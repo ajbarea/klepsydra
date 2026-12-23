@@ -367,3 +367,7 @@
   .path-box { flex: 1 1 auto; max-width: none; }
   .st-desk { max-width: 46%; }
 }
+/* No room beside the cast for the bars: each account's mark and number stay. */
+@media (max-width: 360px) {
+  .st-meter .st-chip[data-account] .st-bars { display: none; }
+}
