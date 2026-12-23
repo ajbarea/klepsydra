@@ -4685,11 +4685,11 @@ def pr_read(words, k):
 
 
 def subshells(lst):
-    """{id: the ( )s it stands in} for each command of the list LST. The (
-    of a case pattern, (a), is none: the lexer reads past it."""
+    """{id: the ( )s it stands in} for each command of the list LST. The ( )
+    around a case pattern, (a), is no subshell (Seg.groups counts its ()."""
     out, stack, before = {}, (), None
     for n, s in enumerate(lst):
-        if s.sep == "(":
+        if s.sep == "(" and not (s.pattern and shellpath.lead(s.words)[1] is None):
             stack += (n,)
         elif s.sep == ")" and not before.pattern:
             stack = stack[:-1]
