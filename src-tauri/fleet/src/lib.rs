@@ -9,6 +9,7 @@ pub mod coalesce;
 pub mod cue;
 pub mod faces;
 pub mod health;
+pub mod hidden;
 pub mod history;
 pub mod hub;
 pub mod ledger;

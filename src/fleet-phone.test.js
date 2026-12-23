@@ -250,7 +250,7 @@ test("the phone draws the gauge's rows with the gauge's own code: one model, no 
   // The desktop strip draws chips from the same rows: toRows, then toChips.
   assert.match(main, /import \{ readMode, readStops \} from "\.\/gaugeview\.js";/);
   assert.match(main, /const rows = toRows\(lastPayload, now\);/);
-  assert.match(main, /chips = rows\.length \? toChips\(rows, now\) : \[\];/);
+  assert.match(main, /allChips = rows\.length \? toChips\(rows, now\) : \[\];\s*chips = shownChips\(allChips, hidden\);/, "the route is worked out on every account, then the hidden ones leave");
   assert.match(main, /syncChips\(chipsEl, chips, \{/);
   // The words and the ring's arithmetic live in gauge.js alone.
   const others = ["src/main.js", "src/gaugeview.js", ...["wall.js", "model.js", "strip.js", "drawer.js", "newsession.js", "chips.js", "chipview.js"].map((f) => `src/fleet/${f}`)];
@@ -317,8 +317,8 @@ test("the gauges open the page, outside the sticky bar, shown only for a snapsho
   assert.doesNotMatch(bar, /limits/, "the sticky bar stays one tally high");
   assert.match(html, /<main id="main">\s*<section class="limits" aria-label="Usage limits" hidden>\s*<ul class="limit-rows"><\/ul>\s*<p class="limit-wait" hidden><\/p>\s*<\/section>\s*<h1 id="wall-title"[^>]*>[^<]*<\/h1>\s*<section id="wall"/, "the sessions heading sits right before the wall it names");
   const wall = read("src/fleet/wall.js");
-  assert.match(wall, /const all = usageRows\(latestSnapshot, now\);\s*limits\.hidden = all === null;/);
-  assert.match(wall, /const hidden = hiddenRows\(all\);\s*const rows = all\.filter\(\(r\) => !hidden\.has\(r\)\);/, "a spent week hides its session row here too (#421)");
+  assert.match(wall, /const all = usageRows\(latestSnapshot, now\);\s*(?:\/\/.*\s*)*const kept = all\?\.filter\(\(r\) => !r\.hidden\);\s*limits\.hidden = all === null \|\| \(all\.length > 0 && kept\.length === 0\);/);
+  assert.match(wall, /const hidden = hiddenRows\(kept\);\s*const rows = kept\.filter\(\(r\) => !hidden\.has\(r\)\);/, "a spent week hides its session row here too (#421)");
   assert.match(wall, /paintTally\(\);\s*paintLimits\(now\);/, "drawn on every snapshot and every tick");
 });
 

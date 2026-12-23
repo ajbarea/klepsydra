@@ -7,6 +7,30 @@
 - **Next**: review, merge once CI is green, `fleet install`.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`; the doctor shard of `make test-fleet` (CI runs it).
 
+## Branch feat/meter-accounts-555 (#555): choose which accounts the meter shows
+- Kept: `prefs.json` `meter_hidden`, a list of account ids (`fleet/src/hidden.rs`), changed under one lock (`change_pref` in main.rs).
+- App: `src/accounts.rs` pushes the list to both windows (`hidden_accounts_subscribe`), saves a switch, and draws the right-click menu.
+- Pages: the route is worked out on every account, then `shownChips` (chips.js) drops the hidden ones and names two Claude chips.
+  A portrait leaves with its account (`hides` in strip.js). All hidden: `#stub`, which opens `#settings/accounts`.
+- Settings: rows made from the readings (`accountRow`, `syncAccounts`), so the change dot, Reset, Undo and search need nothing of their own.
+- Phone: the server marks a hidden account's readings (`hidden: true`), and wall.js leaves them out after the route.
+- Shown only in a browser with made-up accounts. **Not seen in the Windows app**: the right-click menu over the unfocused,
+  always-on-top gauge (it stops raising itself while the menu is open) needs a real build, which goes through the orchestrator.
+- `new_session_menu` fails two checks on main too, beside the cases #935 lists.
+- Review r1 (fresh Opus, on d3ec617f): 1 Blocking (the tray's reset kept the hidden list, and its test could not see it), 5 Should-fix, 6 nits.
+  All fixed but two nits, left as they are: focus after the native menu, and the switch that races a right-click on the same account.
+- Fixing the preview showed two more faults: marks on top of their bars, and the little wall painted over the meter at 390 px though every
+  box was right. `preview_painted_over` compares pixels for the second. Waits in the tests follow the end of the motion, not a time.
+- Review r2 (fresh Opus, on 39c4236e): 1 Should-fix (two long names cut to the same letters), 6 nits. Fixed: the cut names are told apart
+  (`cutApart`), a number stays with its account and never makes another's name, two untested parts have tests, the preview fits at 320 px.
+  Left: a section's Reset does not reach a hidden account with no reading, since a reset never reaches past what is on screen; it comes
+  back hidden, with its change dot. Alerts and the new-session dialog still use the bare label, as before the branch.
+- Review r3 (fresh Opus, on 7996d1ea): clean, 4 nits. Fixed with the merge of main: no name changes as another account is hidden, a number
+  another name has is passed over, and the other chips' marks have a test. Left: an account with no name beside an organisation called "Claude 1".
+**Next**: independent review until clean, then the merge; then #972 (sign-in and status on the same rows) on its own branch.
+**Verify**: `node --test src/*.test.js`; `cargo test --workspace` in src-tauri (it builds in WSL now that webkit2gtk-4.1 is installed);
+`fleet heavy uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py`.
+
 ## Branch feat/guard-ways-989 (#989): every way out a refusal names is real, allowed and for the same job
 - **Slice**: a refusal's ways out are data (`way()`, `tmux_ways`, `pr_ways`, `remove_ways`; `ctx.deny(kind, reason, *ways, path=None)`). `ways_out` in
   `fleet/guard/test_guard.py` runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and

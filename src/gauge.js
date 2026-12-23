@@ -425,6 +425,8 @@ export function toRows(payload, nowMs = Date.now()) {
       // its new name, and dropping older readings never changes it.
       label: (newest.find((s) => s.label) ?? sessions.find((s) => s.label))?.label ?? "Claude",
       harness: harnessOf(newest[0] ?? sessions[0]),
+      // The phone's readings carry the meter's own choice (hidden.rs).
+      hidden: all.some((s) => s.hidden === true),
       written_at: writtenAt,
       windows,
     });
@@ -458,6 +460,7 @@ export function toRows(payload, nowMs = Date.now()) {
         ...r,
         key: `${p.account}:${key}`,
         account: p.account,
+        hidden: p.hidden,
         harness: h,
         window: key,
         accountLabel: p.label,
