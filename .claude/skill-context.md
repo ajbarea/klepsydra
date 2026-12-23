@@ -102,6 +102,8 @@ files belong to: the JS guards scan hooks and scripts too.
 - `python3 -I scripts/perf/test_fixture.py`: the perf harness's demo fleet
   writes only files it owns and no future times.
 - `make test-engine` (no tmux, no lock): the agy and Copilot hook adapters in `hooks/klepsydra-engine.sh`; CI does not run it.
+- `bash hooks/test_signin.sh`: the launcher's sign-in verbs (#972) against fake `claude`, `agy`, `gh` and `copilot`:
+  every state, a login cancelled, timed out or ending in another account, sign-out, and no name or token in what is said.
 - `bash hooks/test_browser.sh`: the SessionEnd hook that closes the Playwright MCP browsers a session left open (#379).
 - `bash hooks/test_wrapup.sh`: the wrap-up Stop hook (silent unless a live
   request is unasked, never blocks a stop, fails open) and its reporter.
@@ -166,6 +168,9 @@ files belong to: the JS guards scan hooks and scripts too.
   which accounts the meter shows (#555): every set of hidden accounts in Compact and Full, the word left
   when all are, portraits, the right-click, the Settings rows with Reset and Undo, the link from the meter,
   and the phone's usage block from the real server. Local only.
+- `uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`:
+  signing in from Settings' Accounts rows (#972), each state as the app sends it: words, buttons and what each asks for,
+  GitHub's code, a name only on a click, the question before a sign-out, Needs you, search. Local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py`:
   Needs you and Agents (#386) in layouts B, D and E at 1920 and 390, fed as
   the app feeds them: one count everywhere, the blocked rows first, Answer's

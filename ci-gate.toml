@@ -131,6 +131,13 @@ paths = ["**"]
 run = "bash hooks/test_browser.sh"
 
 [[check]]
+id = "signin"
+class = "tests"
+ci = ["ci.yml/test/Sign-in tests"]
+paths = ["**"]
+run = "bash hooks/test_signin.sh"
+
+[[check]]
 id = "launch"
 class = "tests"
 ci = ["ci.yml/lanes/Launcher tests"]

@@ -1,0 +1,513 @@
+//! Signing in from Settings' Accounts rows (#972): what the launcher's sign-in
+//! verbs (hooks/klepsydra-signin.sh) say, cut to the fields the page shows, and
+//! the state the rows are drawn from. The tools sign in by themselves, between
+//! the browser and their own process; klepsydra holds no password, token or
+//! credentials file. A page's address and a one-time code pass through here
+//! while a sign-in waits, in memory only: never a log, a file or the phone wall.
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Map, Value};
+
+use crate::usage::account_name;
+
+/// The tools a row may be for, as the launcher names them.
+const TOOLS: [&str; 4] = ["claude", "agy", "gh", "copilot"];
+/// The year 5138: a time past it is no login's end, and a page cannot draw one far past it.
+const MAX_AT: i64 = 100_000_000_000;
+/// How a row may stand. "unknown" is "could not be checked", never "out".
+const STATES: [&str; 6] = ["missing", "out", "in", "expired", "other", "unknown"];
+/// How a sign-in may end.
+const ENDS: [&str; 7] = [
+    "in",
+    "other",
+    "twin",
+    "failed",
+    "cancelled",
+    "timeout",
+    "missing",
+];
+/// Where GitHub takes a one-time code (docs.github.com, "Authorizing OAuth apps").
+const DEVICE_PAGE: &str = "https://github.com/login/device";
+
+/// The tool of row `key`: `agy`, `gh`, `copilot`, or `claude-` and 12 hex
+/// digits naming a config folder. None for anything else, so nothing but a
+/// known key reaches the launcher.
+pub fn tool_of(key: &str) -> Option<&'static str> {
+    if let Some(folder) = key.strip_prefix("claude-") {
+        let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+        return (folder.len() == 12 && folder.bytes().all(hex)).then_some("claude");
+    }
+    TOOLS.into_iter().find(|t| *t == key && *t != "claude")
+}
+
+fn word(v: Option<&Value>, max: usize) -> Option<&str> {
+    v.and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control))
+}
+
+/// One row cut to what the page shows; none for one that is no row.
+fn row(v: &Value) -> Option<Value> {
+    let key = v.get("key")?.as_str()?;
+    let tool = tool_of(key).filter(|t| v.get("tool").and_then(Value::as_str) == Some(t))?;
+    let state = v.get("state")?.as_str().filter(|s| STATES.contains(s))?;
+    let mut out = Map::new();
+    out.insert("key".into(), key.into());
+    out.insert("tool".into(), tool.into());
+    out.insert("state".into(), state.into());
+    if let Some(f) = word(v.get("folder"), 200) {
+        out.insert("folder".into(), f.into());
+    }
+    if let Some(a) = word(v.get("account"), 64).filter(|a| account_name(a)) {
+        out.insert("account".into(), a.into());
+    }
+    let plan = |p: &&str| p.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    if let Some(p) = word(v.get("plan"), 24).filter(plan) {
+        out.insert("plan".into(), p.into());
+    }
+    if let Some(e) = v.get("ends").and_then(Value::as_i64).filter(|e| (1..MAX_AT).contains(e)) {
+        out.insert("ends".into(), e.into());
+    }
+    if v.get("via").and_then(Value::as_str) == Some("gh") {
+        out.insert("via".into(), "gh".into());
+    }
+    Some(Value::Object(out))
+}
+
+/// The rows in the launcher's answer to `signins`. The error quotes none of it.
+pub fn rows(line: &str) -> Result<Vec<Value>, String> {
+    serde_json::from_str::<Value>(line)
+        .ok()
+        .filter(|v| v.get("v").and_then(Value::as_i64) == Some(1))
+        .and_then(|v| v.get("rows")?.as_array().cloned())
+        .map(|all| all.iter().filter_map(row).collect())
+        .ok_or_else(|| {
+            "The launcher's sign-in list could not be read. Run fleet install to update it.".into()
+        })
+}
+
+/// Whether `url` is a page `tool` signs in on: an https address on one of its
+/// company's own hosts, or GitHub's page for one-time codes. A tool that is not
+/// what it seems can open nothing else.
+pub fn page_ok(tool: &str, url: &str) -> bool {
+    if !crate::needs::safe_url(url) {
+        return false;
+    }
+    let hosts: &[&str] = match tool {
+        "claude" => &[
+            "claude.com",
+            "claude.ai",
+            "platform.claude.com",
+            "console.anthropic.com",
+        ],
+        "agy" => &["accounts.google.com", "antigravity.google"],
+        "gh" | "copilot" => return url == DEVICE_PAGE,
+        _ => return false,
+    };
+    let rest = url.strip_prefix("https://").unwrap_or_default();
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    hosts.contains(&host)
+}
+
+/// GitHub's one-time code, `AB12-CD34`.
+fn code_ok(code: &str) -> bool {
+    code.len() == 9
+        && code.bytes().enumerate().all(|(i, b)| match i {
+            4 => b == b'-',
+            _ => b.is_ascii_uppercase() || b.is_ascii_digit(),
+        })
+}
+
+/// A sign-in on its way.
+#[derive(Default)]
+struct Going {
+    /// Which start this is: an old one's last words change nothing.
+    run: u64,
+    url: Option<String>,
+    /// Whether the tool itself asked for the browser with `url`: that address
+    /// brings the browser back to the tool, where a printed one may end in a code to paste.
+    asked: bool,
+    opened: bool,
+    code: Option<String>,
+    cancelled: bool,
+}
+
+/// What the rows show: the last check, and each sign-in on its way or just over.
+#[derive(Default)]
+pub struct Book {
+    rows: Vec<Value>,
+    at: Option<i64>,
+    checking: bool,
+    failed: Option<String>,
+    going: BTreeMap<String, Going>,
+    ended: BTreeMap<String, &'static str>,
+    runs: u64,
+}
+
+impl Book {
+    /// A check begins; false when one is already on its way.
+    pub fn check(&mut self) -> bool {
+        !std::mem::replace(&mut self.checking, true)
+    }
+
+    /// A check's answer at `now`. One that failed keeps the rows, each as "could
+    /// not be checked": what they said before may no longer hold.
+    pub fn checked(&mut self, answer: Result<Vec<Value>, String>, now: i64) {
+        self.checking = false;
+        match answer {
+            Ok(rows) => {
+                self.rows = rows;
+                self.at = Some(now);
+                self.failed = None;
+            }
+            Err(why) => {
+                for r in self.rows.iter_mut().filter_map(Value::as_object_mut) {
+                    r.insert("state".into(), "unknown".into());
+                }
+                self.failed = Some(why);
+            }
+        }
+    }
+
+    /// Row `key` starts to sign in: its run's number, or why not.
+    pub fn begin(&mut self, key: &str) -> Result<u64, String> {
+        tool_of(key).ok_or("That is not an account klepsydra can sign in.")?;
+        if self.going.contains_key(key) {
+            return Err("That sign-in is already waiting for your browser.".into());
+        }
+        self.runs += 1;
+        self.ended.remove(key);
+        self.going.insert(
+            key.into(),
+            Going {
+                run: self.runs,
+                ..Going::default()
+            },
+        );
+        Ok(self.runs)
+    }
+
+    /// One line from the launcher about `run` of `key`. Resolves with the page
+    /// to open now, at most once a run: the one the tool asked for, or GitHub's
+    /// once its code is here to type.
+    pub fn said(&mut self, key: &str, run: u64, line: &str) -> Option<String> {
+        let tool = tool_of(key)?;
+        let g = self.going.get_mut(key).filter(|g| g.run == run)?;
+        let (what, rest) = line.trim_end_matches(['\r', '\n']).split_once('\t')?;
+        match what {
+            "open" if page_ok(tool, rest) => {
+                g.url = Some(rest.into());
+                g.asked = true;
+            }
+            "url" if page_ok(tool, rest) && !g.asked => g.url = Some(rest.into()),
+            "code" if matches!(tool, "gh" | "copilot") && code_ok(rest) => {
+                g.code = Some(rest.into());
+            }
+            "done" => {
+                let how = ENDS.into_iter().find(|e| *e == rest).unwrap_or("failed");
+                self.end(key, run, how);
+                return None;
+            }
+            _ => return None,
+        }
+        if g.opened || !(g.asked || g.code.is_some()) {
+            return None;
+        }
+        let url = g.url.clone()?;
+        g.opened = true;
+        Some(url)
+    }
+
+    /// `run` of `key` is over; without a word of its own when its launcher just stopped.
+    pub fn end(&mut self, key: &str, run: u64, how: &'static str) {
+        if self.going.get(key).is_some_and(|g| g.run == run) {
+            let cancelled = self.going.remove(key).is_some_and(|g| g.cancelled);
+            // One that finished before the cancel reached it did sign in.
+            let how = if cancelled && how == "failed" {
+                "cancelled"
+            } else {
+                how
+            };
+            self.ended.insert(key.into(), how);
+        }
+    }
+
+    /// The user cancels `key`: whether there was one to cancel.
+    pub fn cancel(&mut self, key: &str) -> bool {
+        self.going
+            .get_mut(key)
+            .map(|g| g.cancelled = true)
+            .is_some()
+    }
+
+    /// Whether `key`'s sign-in on its way was cancelled.
+    pub fn cancelled(&self, key: &str) -> bool {
+        self.going.get(key).is_some_and(|g| g.cancelled)
+    }
+
+    /// The page of the sign-in on its way for `key`, to open again.
+    pub fn page(&self, key: &str) -> Option<String> {
+        self.going.get(key).and_then(|g| g.url.clone())
+    }
+
+    /// How `key`'s last sign-in went is read: the account that came back is kept.
+    pub fn keep(&mut self, key: &str) {
+        self.ended.remove(key);
+    }
+
+    /// Forget the sign-ins that came to nothing. One that brought another
+    /// account stays until it is kept or done again.
+    pub fn over(&mut self) {
+        self.ended.retain(|_, how| matches!(*how, "other" | "twin"));
+    }
+
+    /// What the page draws.
+    pub fn view(&self) -> Value {
+        let going: Map<String, Value> = self
+            .going
+            .iter()
+            .map(|(k, g)| {
+                (
+                    k.clone(),
+                    json!({"url": g.url, "opened": g.opened, "code": g.code, "cancelled": g.cancelled}),
+                )
+            })
+            .collect();
+        json!({
+            "rows": self.rows, "at": self.at, "checking": self.checking,
+            "failed": self.failed, "going": going, "ended": self.ended,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOME: &str = "claude-aaaaaaaaaaaa";
+    const AUTH: &str = "https://claude.com/cai/oauth/authorize?code=true&state=abc";
+
+    #[test]
+    fn only_a_known_key_reaches_the_launcher() {
+        for (key, tool) in [
+            (HOME, "claude"),
+            ("agy", "agy"),
+            ("gh", "gh"),
+            ("copilot", "copilot"),
+        ] {
+            assert_eq!(tool_of(key), Some(tool));
+        }
+        for bad in [
+            "",
+            "claude",
+            "claude-",
+            "claude-0123456789a",
+            "claude-aaaaaaaaaaaac",
+            "claude-0123456789AB",
+            "claude-../../etc/pw",
+            "gh ",
+            "gh;id",
+            "ollama",
+        ] {
+            assert_eq!(tool_of(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_keeps_only_what_the_page_shows() {
+        let line = r#"{"v":1,"rows":[
+            {"key":"claude-aaaaaaaaaaaa","tool":"claude","state":"in","folder":"~/.claude","account":"aaaa-1","plan":"max_5x","ends":1800000000,"email":"ada@quarry.example","token":"sk-ant-x"},
+            {"key":"copilot","tool":"copilot","state":"in","via":"gh","login":"ada"},
+            {"key":"gh","tool":"copilot","state":"in"},
+            {"key":"agy","tool":"agy","state":"signed in"},
+            {"key":"agy","tool":"agy","state":"unknown","plan":"<b>","ends":"soon","account":"../x","via":"x","folder":"a\nb"},
+            {"key":"gh","tool":"gh","state":"expired","ends":9999999999999},
+            7]}"#
+            .replace('\n', " ");
+        let got = rows(&line).unwrap();
+        assert_eq!(
+            Value::from(got),
+            json!([
+                {"key": HOME, "tool": "claude", "state": "in", "folder": "~/.claude", "account": "aaaa-1", "ends": 1_800_000_000},
+                {"key": "copilot", "tool": "copilot", "state": "in", "via": "gh"},
+                {"key": "agy", "tool": "agy", "state": "unknown"},
+                {"key": "gh", "tool": "gh", "state": "expired"},
+            ])
+        );
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_an_error_that_quotes_nothing() {
+        for bad in [
+            "",
+            "null",
+            "[]",
+            r#"{"v":2,"rows":[]}"#,
+            r#"{"v":1}"#,
+            "ada@quarry.example",
+        ] {
+            let e = rows(bad).unwrap_err();
+            assert!(e.contains("fleet install") && !e.contains("quarry"), "{e}");
+        }
+        assert_eq!(rows(r#"{"v":1,"rows":[]}"#), Ok(vec![]));
+    }
+
+    #[test]
+    fn only_the_companys_own_page_opens() {
+        assert!(page_ok("claude", AUTH));
+        assert!(page_ok(
+            "agy",
+            "https://accounts.google.com/o/oauth2/v2/auth?x=1"
+        ));
+        assert!(page_ok("gh", DEVICE_PAGE) && page_ok("copilot", DEVICE_PAGE));
+        for (tool, bad) in [
+            ("claude", "http://claude.com/x"),
+            ("claude", "https://claude.com.evil.example/x"),
+            ("claude", "https://claude.com@evil.example/x"),
+            ("claude", "https://evil.example/claude.com"),
+            ("claude", "https://evil.example?claude.com"),
+            ("claude", "https://claude.com:8443/x"),
+            ("claude", "https://accounts.google.com/x"),
+            ("claude", "file:///C:/Windows"),
+            ("agy", AUTH),
+            ("gh", "https://github.com/login/device/../../evil/repo"),
+            ("gh", "https://github.com/evil/repo"),
+            ("ollama", AUTH),
+            ("claude", ""),
+        ] {
+            assert!(!page_ok(tool, bad), "{tool} {bad}");
+        }
+    }
+
+    #[test]
+    fn the_page_the_tool_asked_for_opens_once_and_stays_the_link() {
+        let mut b = Book::default();
+        let run = b.begin(HOME).unwrap();
+        // Printed first: a link to copy, not opened, as the tool may be opening its own.
+        let printed = "https://claude.com/cai/oauth/authorize?manual=1";
+        assert_eq!(b.said(HOME, run, &format!("url\t{printed}\n")), None);
+        assert_eq!(b.page(HOME).as_deref(), Some(printed));
+        assert_eq!(
+            b.said(HOME, run, &format!("open\t{AUTH}\r\n")).as_deref(),
+            Some(AUTH)
+        );
+        assert_eq!(b.said(HOME, run, &format!("open\t{AUTH}")), None);
+        assert_eq!(b.said(HOME, run, &format!("url\t{printed}")), None);
+        assert_eq!(b.page(HOME).as_deref(), Some(AUTH));
+        assert_eq!(b.said(HOME, run, "code\tAB12-CD34"), None);
+        assert_eq!(b.view()["going"][HOME]["code"], Value::Null);
+    }
+
+    #[test]
+    fn githubs_page_opens_once_the_code_is_here_whichever_comes_first() {
+        for lines in [
+            ["code\tAB12-CD34", "url\thttps://github.com/login/device"],
+            ["url\thttps://github.com/login/device", "code\tAB12-CD34"],
+        ] {
+            let mut b = Book::default();
+            let run = b.begin("gh").unwrap();
+            assert_eq!(b.said("gh", run, lines[0]), None);
+            assert_eq!(b.said("gh", run, lines[1]).as_deref(), Some(DEVICE_PAGE));
+            assert_eq!(
+                b.view()["going"]["gh"],
+                json!({"url": DEVICE_PAGE, "opened": true, "code": "AB12-CD34", "cancelled": false})
+            );
+        }
+        let mut b = Book::default();
+        let run = b.begin("gh").unwrap();
+        for odd in [
+            "code\tab12-cd34",
+            "code\tAB12-CD345",
+            "code\t<b>12-CD34",
+            "open\thttps://evil.example",
+            "hello",
+            "",
+        ] {
+            assert_eq!(b.said("gh", run, odd), None, "{odd}");
+        }
+        assert_eq!(b.view()["going"]["gh"]["code"], Value::Null);
+        assert_eq!(b.page("gh"), None);
+    }
+
+    #[test]
+    fn one_sign_in_a_row_and_each_ends_with_its_own_word() {
+        let mut b = Book::default();
+        for how in ENDS {
+            let run = b.begin("agy").unwrap();
+            assert!(b.begin("agy").is_err(), "one at a time");
+            assert!(b.begin("gh").is_ok(), "another row is free");
+            assert_eq!(b.said("agy", run, &format!("done\t{how}")), None);
+            assert_eq!(b.view()["ended"]["agy"], how);
+            assert_eq!(b.view()["going"].get("agy"), None);
+            b.going.clear();
+        }
+        let run = b.begin("agy").unwrap();
+        assert_eq!(b.view()["ended"].get("agy"), None, "a new try clears it");
+        b.said("agy", run, "done\tada@quarry.example");
+        assert_eq!(b.view()["ended"]["agy"], "failed", "a word not known");
+        assert!(b.begin("nothing").is_err());
+    }
+
+    #[test]
+    fn another_account_stays_said_until_it_is_kept() {
+        let mut b = Book::default();
+        for (key, how) in [(HOME, "other"), ("agy", "failed"), ("gh", "in")] {
+            let run = b.begin(key).unwrap();
+            b.said(key, run, &format!("done\t{how}"));
+        }
+        b.over();
+        assert_eq!(b.view()["ended"], json!({HOME: "other"}));
+        b.keep(HOME);
+        assert_eq!(b.view()["ended"], json!({}));
+    }
+
+    #[test]
+    fn an_old_runs_last_words_do_not_end_the_next() {
+        let mut b = Book::default();
+        let old = b.begin("agy").unwrap();
+        b.end("agy", old, "failed");
+        let new = b.begin("agy").unwrap();
+        b.said("agy", old, "done\tin");
+        b.end("agy", old, "failed");
+        assert!(b.view()["going"].get("agy").is_some());
+        b.end("agy", new, "timeout");
+        assert_eq!(b.view()["ended"]["agy"], "timeout");
+    }
+
+    #[test]
+    fn a_cancel_is_a_cancel_unless_the_login_landed_first() {
+        for (said, shown) in [
+            ("done\tcancelled", "cancelled"),
+            ("done\tfailed", "cancelled"),
+            ("done\tin", "in"),
+        ] {
+            let mut b = Book::default();
+            assert!(!b.cancel("agy"));
+            let run = b.begin("agy").unwrap();
+            assert!(!b.cancelled("agy"));
+            assert!(b.cancel("agy") && b.cancelled("agy"));
+            b.said("agy", run, said);
+            assert_eq!(b.view()["ended"]["agy"], shown);
+        }
+    }
+
+    #[test]
+    fn a_check_that_failed_says_could_not_check_never_signed_out() {
+        let mut b = Book::default();
+        assert!(b.check());
+        assert!(!b.check(), "one at a time");
+        b.checked(
+            rows(r#"{"v":1,"rows":[{"key":"agy","tool":"agy","state":"in"}]}"#),
+            5,
+        );
+        assert_eq!(b.view()["at"], 5);
+        assert!(b.check());
+        b.checked(Err("The launcher did not answer".into()), 9);
+        let v = b.view();
+        assert_eq!(v["rows"][0]["state"], "unknown");
+        assert_eq!(
+            (&v["failed"], &v["at"], &v["checking"]),
+            (&json!("The launcher did not answer"), &json!(5), &json!(false))
+        );
+    }
+}

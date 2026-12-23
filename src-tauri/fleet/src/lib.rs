@@ -27,6 +27,7 @@ pub mod reconcile;
 pub mod reply;
 pub mod scan;
 pub mod session;
+pub mod signin;
 pub mod speaking;
 pub mod start;
 pub mod tabs;

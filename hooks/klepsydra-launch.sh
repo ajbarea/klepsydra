@@ -2,6 +2,7 @@
 # klepsydra's launcher, run by the overlay as
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh models|engines
+#   wsl.exe -e bash -l .claude/klepsydra-launch.sh signins | signin|signin-name|signin-tab|signout KEY
 #   wsl.exe -e bash .claude/klepsydra-launch.sh jump|end|interrupt|wrapup SOCKET PANE PID START
 # `new` starts claude in DIR as a window of tmux session "fleet" (socket
 # "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL, locked
@@ -1045,6 +1046,13 @@ case ${1:-} in
     else (( $# == 2 )) || fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]"; new "$2"; fi ;;
   models) (( $# == 1 )) || fail "usage: klepsydra-launch.sh models"; models ;;
   engines) (( $# == 1 )) || fail "usage: klepsydra-launch.sh engines"; engines ;;
+  signins | signin | signin-name | signin-tab | signin-here | signout)
+    # Settings' Accounts rows: the tools' own logins, in a file of their own.
+    signin_file=$(dirname -- "$(readlink -f -- "$0")")/klepsydra-signin.sh
+    [[ -r $signin_file ]] || fail "The sign-in script is not installed. Run: fleet install"
+    # shellcheck source=hooks/klepsydra-signin.sh
+    . "$signin_file"
+    signin_main "$@" ;;
   voices) (( $# == 1 )) || fail "usage: klepsydra-launch.sh voices"; voices ;;
   recover) (( $# == 1 )) || fail "usage: klepsydra-launch.sh recover"; recover ;;
   folder) (( $# == 2 )) || fail "usage: klepsydra-launch.sh folder DIR"; folder "$2" ;;
@@ -1054,5 +1062,5 @@ case ${1:-} in
   end) (( $# == 5 )) || fail "usage: klepsydra-launch.sh end SOCKET PANE PID START"; end_session "$2" "$3" "$4" "$5" ;;
   wrapup) (( $# == 5 )) || fail "usage: klepsydra-launch.sh wrapup SOCKET PANE PID START"; wrapup "$2" "$3" "$4" "$5" ;;
   interrupt) (( $# == 5 )) || fail "usage: klepsydra-launch.sh interrupt SOCKET PANE PID START"; interrupt "$2" "$3" "$4" "$5" ;;
-  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
+  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab|signout KEY | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
 esac
