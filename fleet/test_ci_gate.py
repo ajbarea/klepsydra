@@ -1430,6 +1430,7 @@ class Harness(unittest.TestCase):
             shutil.copy(GATE, r / "fleet/ci_gate.py")
             shutil.copy(root / "fleet/guard/full-suite-paths.re", r / "fleet/guard")
             (r / "fleet/guard/test_guard.py").write_text("print('REACHED')\n")
+            (r / "fleet/guard/test_agent_card.py").write_text("")
             (r / "fleet/lib.sh").write_text("a\n")
             (r / "scripts/shellcheck.sh").write_text('echo "REACHED $*"\n')
             (r / "scripts/split-fleet-suite.sh").write_text("grep -qx fleet/lib.sh && echo '[\"x\"]' || echo '[]'\n")
@@ -1484,6 +1485,7 @@ class Harness(unittest.TestCase):
         check = next(c for c in self.manifest()["check"] if c["id"] == "fleet-guard")
         self.assertEqual((check["run"], check["fast"]), ("bash scripts/ci-gate-guard.sh", "bash scripts/ci-gate-guard.sh --fast"))
         cases_run, whole_run = "python3 -I fleet/guard/test_guard.py", "make --no-print-directory test-guard"
+        fast_run = ["python3 -I fleet/guard/test_agent_card.py", cases_run + " --mutate 1"]
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             whole = ["fleet/guard/x.py", "Makefile", "README.md\nMakefile", "fleet/lib.sh", "fleet/fleet",
@@ -1500,7 +1502,7 @@ class Harness(unittest.TestCase):
                 p = self.guard_script(t, changed)
                 self.assertEqual((p.returncode, p.stdout.strip().split("\n")[-1].strip()), (0, whole_run), changed[-60:])
                 p = self.guard_script(t, changed, "--fast")
-                self.assertEqual((p.returncode, p.stdout.strip()), (0, cases_run + " --mutate 1"), changed[-60:])
+                self.assertEqual((p.returncode, [x.strip() for x in p.stdout.splitlines()]), (0, fast_run), changed[-60:])
             for changed in cases:
                 self.assertEqual(json.loads(self.guard_script(t, changed, "--plan").stdout), ["cases"], changed)
                 p = self.guard_script(t, changed)
@@ -1545,7 +1547,7 @@ class Harness(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             shutil.copy(HERE / "guard/test_all.sh", t)
-            names = ("test_guard.py", "test_differential.py", "test_paths.py", "test_sed.py", "test_polls.py")
+            names = ("test_guard.py", "test_agent_card.py", "test_differential.py", "test_paths.py", "test_sed.py", "test_polls.py")
 
             def run(bad="", how=""):
                 for n in names:
@@ -1554,7 +1556,7 @@ class Harness(unittest.TestCase):
 
             p = run()
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            self.assertEqual(p.stdout.count("\nran "), 14)
+            self.assertEqual(p.stdout.count("\nran "), 15)
             for n in names:
                 for how in ("sys.exit(1)", "os.kill(os.getpid(), 9)", "os.kill(os.getppid(), 9)"):
                     p = run(n, how)

@@ -2,8 +2,9 @@
 # test_all.sh [checks | mutants K/N]: the fleet guard's whole suite, as `make test-guard`
 # runs it in a slot of the heavy pool, or one part of it, as CI's parallel guard jobs do
 # (scripts/ci-gate-guard.sh names the parts).
-#   checks       the case table, the agent card (each command it promises passes), five differential seeds against bash, the path
-#                differential (where each write lands, against bash), the sed differential
+#   checks       the case table, the agent card (each command it promises passes), five
+#                differential seeds against bash, the path differential (where each write
+#                lands, against bash), the sed differential
 #                (sed's reading against the sed installed), the poll differential (which
 #                loops read one PR again, against bash) and the superset sweep
 #   mutants K/N  every Nth mutant from the Kth: the N parts together are every mutant
