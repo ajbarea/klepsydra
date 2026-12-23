@@ -152,6 +152,7 @@ class Seg:
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
         self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
         self.plain_words = set()  # indexes of words holding a $ that is text ('a$b', \$, a lone $)
+        self.late_words = set()  # the indexes of those with an expansion behind such a $ ('a$b/'"$f")
         self.redirected = False  # a redirect, heredoc included, seen in it
 
     @property
@@ -223,9 +224,11 @@ class Lexer:
                         st["seg"].quoted_words.add(len(st["seg"].words))
                     if st.get("plain"):
                         st["seg"].plain_words.add(len(st["seg"].words))
+                    if st.get("late"):
+                        st["seg"].late_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
-            st["var"] = st["split"] = st["arith"] = st["tilde"] = st["plain"] = False
+            st["var"] = st["split"] = st["arith"] = st["tilde"] = st["plain"] = st["late"] = False
             st["dollars"] = 0
 
         def endseg(op):
@@ -277,6 +280,7 @@ class Lexer:
                 i = self.backtick(i + 1, here())
                 st["word"].append(SUBST)
                 st["has"] = st["subst"] = st["split"] = True
+                st["late"] = st.get("plain")
             elif c == "$" and SPLIT_DOLLAR.match(s, i):
                 self.ok = False
                 st["word"].append(c)
@@ -292,6 +296,7 @@ class Lexer:
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
                 st["has"] = st["subst"] = st["split"] = True
+                st["late"] = st.get("plain")
             elif c == "$" and i + 1 < n and s[i + 1] == "{":
                 st["split"] = True
                 i = self.brace(i + 2, st, here)
@@ -304,6 +309,7 @@ class Lexer:
                 st["word"].append("${" + s[i + 1 : k] + "}" if k else s[i : i + 1 + (s[i + 1] == "$")])  # $NAME, $1, $@: kept as written
                 st["has"] = st["var"] = st["split"] = True
                 st["dollars"] = st.get("dollars", 0) + 1
+                st["late"] = st.get("plain")
                 i = k or i + 1 + (s[i + 1] == "$")  # ($$_y: the $$, then _y)
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 # bash puts a /dev/fd path where it stands, in the word around it.
@@ -521,7 +527,7 @@ class Lexer:
             c = text[k]
             if c == "\\":
                 k += 2
-            elif c == "$" and re.match(r"(?:\\\n)+\(", text[k + 1 : k + 99]):
+            elif c == "$" and SPLIT_DOLLAR.match(text, k) and re.compile(r"\$(?:\\\n)+\(").match(text, k):
                 sub.ok = False
                 k += 1
             elif c == "$" and k + 1 < m and text[k + 1] == "(":
@@ -562,16 +568,19 @@ class Lexer:
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
                 st["subst"] = True
+                st["late"] = st.get("plain")
             elif c == "$" and i + 1 < n and s[i + 1] == "{":
                 i = self.brace(i + 2, st, here)
             elif c == "`":
                 i = self.backtick(i + 1, here())
                 st["word"].append(SUBST)
                 st["subst"] = True
+                st["late"] = st.get("plain")
             else:
                 k = own = 0
                 if c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                     st["var"], st["dollars"] = True, st.get("dollars", 0) + 1
+                    st["late"] = st.get("plain")
                     k, own = self.name_end(i, st), s[i + 1] == "$"
                 elif c == "$":
                     st["plain"] = True
@@ -603,6 +612,7 @@ class Lexer:
         st["word"].append("${" + inner + "}")
         st["has"] = st["var"] = True
         st["dollars"] = st.get("dollars", 0) + 1
+        st["late"] = st.get("plain")
         self.expansions(inner, here())
         # A default value can be text that becomes a word: read it as a command too.
         m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)
@@ -810,15 +820,21 @@ def chdir_targets(words, pi, ei):
     return out
 
 
+def normpath(p):
+    """os.path.normpath, and /home for the //home it keeps ("/$HOME")."""
+    p = os.path.normpath(p)
+    return p[1:] if p.startswith("//") else p
+
+
 def resolve_dir(base_dir, target):
     """The folder TARGET names from BASE_DIR, or UNKNOWN_DIR when it is built at
     run time ($d from a loop, $(...), xargs's {}, a glob): one resolver for cd,
     pushd, env -C, make -C and git -C."""
     if target.startswith("/") and re.fullmatch(r"[^${}*?\[`]+", target) and SUBST not in target:
-        return os.path.normpath(target)  # an absolute folder: the base does not matter
+        return normpath(target)  # an absolute folder: the base does not matter
     if base_dir == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\[`]+", target) or SUBST in target:
         return UNKNOWN_DIR
-    return os.path.normpath(os.path.join(base_dir, target))
+    return normpath(os.path.join(base_dir, target))
 
 
 def effective_index(words, pi):
@@ -1277,10 +1293,10 @@ def resolve(word, folders, home, env=None):
     x = expand_home(word, home, env)
     m = re.match(r"^(\$\{?PWD\}?|~\+)(/.*)?$", x)
     if m:
-        return [os.path.normpath(b + (m.group(2) or "")) for b in folders]
+        return [normpath(b + (m.group(2) or "")) for b in folders]
     if x.startswith("/"):
-        return [os.path.normpath(x)]
-    return [UNKNOWN_DIR + "/" + x if b == UNKNOWN_DIR else os.path.normpath(os.path.join(b, x)) for b in folders]
+        return [normpath(x)]
+    return [UNKNOWN_DIR + "/" + x if b == UNKNOWN_DIR else normpath(os.path.join(b, x)) for b in folders]
 
 
 def locate(cmd, cwd, home, env=None):

@@ -35,6 +35,13 @@
   The pass on those (714d31bd) found 4 Blocking and 4 Should-fix, all fixed: a name over two lines (`SPLIT_DOLLAR`, heredoc bodies too); IFS set by a sum or for a list, not only
   beside the sed word (`ctx.ifs`; `IFS=, read` alone is let be); a `$` that is text is marked by the lexer (`Seg.plain_words`) in place of counting (`holds_dollar`, gone), so it is
   seen in a value, a loop's list, a glob and after `--`; `$$` is one expansion. `'routes.$id.tsx'` passes: only a name the command sets, a `..`, or a variable or glob beside it is refused.
+  The pass on that (7d59d719) found 4 Blocking: `IFS=,` on the line before a `read` was taken for that read's own (`READ_IFS` now wants one command, read before quotes go);
+  a file list of unknown text counted as one file (`several`); `\\$$g` read as `$$` then `g` (a `$` of text beside a variable is not a known name); `((I$n=0))` (`BUILT_SUM`).
+  `../web/'$id.tsx'`, `\\$postId/*.tsx` and a `grep IFS` beside sed pass.
+  The pass on that (7a2c1df6) found 1 Blocking: `BUILT_SUM` took seconds on a long JSON line, past the hook's 15 s. It caught only commands dressed up to pass the guard, which the docs
+  leave out of scope, so it is gone; `$((1))-i` at a word's head is refused under any IFS instead. A sum is split at its digits alone (`SUM_DASH`). The lexer notes an expansion behind a `$` of text (`Seg.late_words`), so
+  `"$W/src/\$id.tsx"` passes. `/$HOME/.gitconfig` is read as `~/.gitconfig` (`normpath`; main missed it).
+- **Replay** (7a2c1df6): no verdict changed on 24,941 calls. It showed a slow path main has too: #1023.
 - **Next**: a pass on those fixes, the checks tier, the week's replay, push, CI green, squash-merge; then fix/guard-1009 (r1: 4 Blocking, being fixed).
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
 
