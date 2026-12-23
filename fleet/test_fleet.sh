@@ -2135,6 +2135,23 @@ d932_out=$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor); d932_rc=$?
 check "#932: doctor FAILS on 3 briefing sync failures and exits 1" \
   "$(grep -c '^FAIL briefing sync:' <<<"$d932_out");rc=$d932_rc" "1;rc=1"
 rm -f -- "$FLEET_STATE/sync-briefing.state"
+ny_line() { # its needs-you line, in a run where nothing else fails, and the exit
+  local o rc; o=$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor); rc=$?; grep -E '^(ok|warn|FAIL) +needs-you list:' <<<"$o"; echo "rc=$rc"; }
+mkdir -p -- "$FLEET_BRIEFING"; [[ ! -e $FLEET_NEEDS_YOU ]] || mv -- "$FLEET_NEEDS_YOU" "$work/ny.saved"
+check "a machine with no needs-you list gives no line" "$(ny_line)" "rc=0"
+printf '# Needs you\n\n- Sign in to the course site.\n' >"$FLEET_NEEDS_YOU"
+check "a needs-you list of AJ's own steps is ok" "$(ny_line)" $'ok   needs-you list: no line reads as a choice the fleet can settle\nrc=0'
+printf -- '- **Old labels**: keep or delete them?\n' >>"$FLEET_NEEDS_YOU"
+check "a choice in the needs-you list warns with its line number, and fails nothing" "$(ny_line)" \
+  "warn needs-you list: a choice the fleet can settle: line 4 (\"keep or delete\"): settle it, or word it as the step only AJ can take ($FLEET_NEEDS_YOU)"$'\nrc=0'
+printf '\xff\n' >"$FLEET_NEEDS_YOU"
+check "a needs-you list that does not read says so" "$(ny_line)" "warn needs-you list: $FLEET_NEEDS_YOU could not be checked"$'\nrc=0'
+printf -- '- 🔴 **It is down**: keep or delete them? <!-- %s -->\n' ci:me/x:1 keepalive keepalive:agy login-expired:.claude-x orchestrator-rotation >"$FLEET_NEEDS_YOU"
+check "the lines the fleet's own alerts write are no choices" "$(ny_line)" $'ok   needs-you list: no line reads as a choice the fleet can settle\nrc=0'
+printf -- '- **Labels**: close the ticket after the club replies to the letter it got in the spring, OK?\n' >"$FLEET_NEEDS_YOU"
+check "a long choice is cut in the warning" "$(ny_line | grep -c 'spring')" "0"
+check "a long choice still warns" "$(ny_line | grep -c '^warn needs-you list: .*line 1 (.*…")')" "1"
+rm -f -- "$FLEET_NEEDS_YOU"; [[ ! -e $work/ny.saved ]] || mv -- "$work/ny.saved" "$FLEET_NEEDS_YOU"
 check "the watcher's panes are named" "$(DOC_WATCH='%2 %5' doctor | grep '^ok   pane watcher')" "ok   pane watcher: watching %2 %5"
 # #846: a real process naming the watcher script or holding the lock must not affect either case.
 cat >"$work/watch-panes.sh" <<'EOF'
