@@ -295,7 +295,7 @@ READ_SETTING = way("read", "claude has no config command now, so its words would
 ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
-END_OWN = way("end-own", "To end a process you started, by its own number", "kill PID")
+END_OWN = way("end-own", "To end processes you started, write their numbers out, in a call of its own", "kill PID")
 SETTLE = way("settle", "A choice the fleet can settle, settle: search, decide on the evidence, do the reversible step, and record it in queue.md.")
 TELL_AJ = way(
     "tell-aj", "A step only AJ can do (sign, pay, log in, submit graded work, send to a person) is one line that says which of those it is",
@@ -880,7 +880,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.sources = bool(re.search(r"(^|[\s;&|({'\"`])(source|\.)\s|\bBASH_ENV\b|--(rcfile|init-file)\b", cmd))
     lx = Lexer(cmd, arith=not ctx.posix)
     segs = shellpath.keep(lx.run())  # the walk reads what the dropped commands carried
-    check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
+    if not lx.ok:
+        check_kills(cmd, ctx)  # (a split command's are judged once its values are read, below)
     stdin_progs = r"((ba|da|z|k|rba)?sh|source|\.|python[0-9.]*|node|perl|ruby|ed|ex)"
     if real and (
         re.search(r"(^|[\s;&|(])" + stdin_progs + r"(\s+[^|;&\n<]*)?\s*<\s*<\(", cmd)
@@ -985,6 +986,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         for m in OPTION_SET.finditer(cmd):  # (one in a quoted text too, which is read later)
             ctx.sets.setdefault(m[1], [UNREAD])
     collect_sets(ctx, segs, where, real and not lx.ok, real)
+    if lx.ok:
+        check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
     ctx.option_file = ctx.option_file or OPTION_FILE.search(cmd) is not None
     for rule, why in walked.notes:
         ctx.deny(rule, why, NAME_FOLDER)
@@ -2228,6 +2231,7 @@ def check_tmux(seg, pi, ctx, real=True):
         lib_t = own_fleet = words[j] == "t"
         other = any(re.match(r"TMUX(_TMPDIR=|=|$)", w) for w in ctx.all_words)  # set or unset, it names a server that is not the fleet's
         socket_named = control = conf = False
+        server = "the fleet's tmux server"
         k = 0
         while k < len(args) and args[k].startswith("-") and args[k] not in ("-", "--"):
             a = args[k]
@@ -2241,8 +2245,11 @@ def check_tmux(seg, pi, ctx, real=True):
                         v = args[k] if k < len(args) else ""
                     if c == "L":
                         socket_named = True
-                        other = other or v != FLEET_SOCKET
-                        if not own_server([v]):
+                        named = values_of(ctx, v) or {v}
+                        if any("$" in x for x in named):
+                            server = "a tmux server whose name the guard cannot read, so it may be the fleet's"
+                        other = other or named != {FLEET_SOCKET}
+                        if not own_server(named):
                             fleet_server = own_fleet = True
                     elif c in "Sf":
                         fleet_server = True  # a socket path or config file: not one the guard can read
@@ -2315,7 +2322,7 @@ def check_tmux(seg, pi, ctx, real=True):
             if own_fleet and piece in seq and name not in TMUX_READ and not (name or "").startswith("kill") and not killing:
                 ctx.deny(
                     "send",
-                    f"this runs `tmux {name or piece}` on the fleet's tmux server (a bare tmux in an agent's pane "
+                    f"this runs `tmux {name or piece}` on {server} (a bare tmux in an agent's pane "
                     "reaches it), where a session only reads (capture-pane, list-panes, display-message, show-options) "
                     "or opens a window of its own.",
                     *([RENAME_T] if lib_t and name is None else []),
@@ -2324,7 +2331,7 @@ def check_tmux(seg, pi, ctx, real=True):
                 return
             if name in TMUX_REFUSED or killing:
                 what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
-                ctx.deny("send", f"this runs `tmux {name}` on the fleet's tmux server, which {what}.", *tmux_ways(name, piece, args[k:], what.startswith("kills"), other))
+                ctx.deny("send", f"this runs `tmux {name}` on {server}{', which ' + what if server.startswith('the ') else ''}.", *tmux_ways(name, piece, args[k:], what.startswith("kills"), other))
                 return
     if not starts:
         for w in words:
@@ -3097,6 +3104,21 @@ def settled(ctx, s, i, env, here):
         if any(re.search(r"\s|[*?\[]" if i in s.split_words else r"\n", v) for v in vals):
             return False
     return True
+
+
+def values_of(ctx, w):
+    """Every text word W can hold with the command's own values written in (a loop's list, S=smoke,
+    p=$!), or None when one comes from elsewhere: a program, a read, a name it never sets."""
+    texts = {w.replace("$$", "-0").replace("$!", "1")}  # (a shell's own number, and its last background job's)
+    for name in dict.fromkeys(m[1] or m[2] or "" for m in SED_VAR.finditer(*texts)):
+        vals = ctx.texts.get(name)
+        if not vals or None in vals or ctx.any_set or ctx.sourced or CHANGING.fullmatch(name):
+            return None
+        vals = {v.replace("$$", "-0").replace("$!", "1") for v in [*vals, *ctx.maybe.get(name, ())]}
+        if len(texts) * len(vals) > 256 or any(re.search(r"[^\w.%-]", v) for v in vals):
+            return None
+        texts = {re.sub(r"\$(?:\{" + name + r"\}|" + name + r"(?!\w))", lambda _, v=v: v, x) for x in texts for v in vals}
+    return texts
 
 
 def is_number(ctx, name):
@@ -4878,12 +4900,26 @@ def kills_broad(parts):
     return False
 
 
-def kills(parts, target):
+def says_what(prog, rest, words, ctx):
+    """Whether a part that may end processes says itself which: a kill of numbers written in the
+    command, or a pkill or killall whose pattern is. (Any other part: it holds no kill.)"""
+    if prog == "kill":
+        pids = [values_of(ctx, x) for x in kill_pids(rest)]
+        return bool(pids) and all(vals and all(re.fullmatch(r"%?[1-9][0-9]*", v) for v in vals) for vals in pids)
+    if prog in ("pkill", "killall"):
+        return not any("$" in w for w in rest)
+    return not any(KILLERS.search(w) for w in words)
+
+
+def kills(parts, target, ctx):
     """Whether the command runs kill, pkill or killall (itself or through
     xargs) with TARGET (claude, tmux) named by it or by a part that feeds it
-    (pgrep claude | xargs kill, kill $(pidof tmux), tmux's #{pane_pid})."""
+    (pgrep claude | xargs kill, kill $(pidof tmux), tmux's #{pane_pid}). Nothing
+    feeds a kill that says itself what it ends (kill 4242; ps aux | grep x)."""
     if not any(p in ("kill", "pkill", "killall") or (p == "xargs" and "kill" in w) for p, _, w in parts):
         return False
+    if all(says_what(p, rest, w, ctx) for p, rest, w in parts):
+        parts = [x for x in parts if x[0] in ("pkill", "killall")]
     return lists_all(parts) or any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)
 
 
@@ -4921,10 +4957,11 @@ def check_kills(cmd, ctx):
     if "#{pane_pid}" in cmd and not any(p in ("pkill", "killall") for p, _, _ in parts):
         low = "claude"  # (a pane's process is its agent)
     found = []
-    if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
-        found.append(("this kills the tmux server the fleet's agents run in.", [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
-    if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):
-        found.append(("this kills Claude Code processes, the fleet's agents, past fleet close's checks.", [CLOSE, END_OWN] if "claude" in low else [END_OWN, CLOSE]))
+    unsure = "the guard cannot tell which processes this ends, and the fleet's agents or their tmux server may be among them."
+    if kills(parts, "tmux", ctx) or (not ok and hit and hit.group(0) == "tmux"):
+        found.append(("this kills the tmux server the fleet's agents run in." if "tmux" in low else unsure, [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
+    if kills(parts, "claude", ctx) or (not ok and hit and hit.group(0) == "claude"):
+        found.append(("this kills Claude Code processes, the fleet's agents, past fleet close's checks." if "claude" in low else unsure, [CLOSE, END_OWN] if "claude" in low else [END_OWN, CLOSE]))
     for why, ways in found[::-1] if "claude" in low and "tmux" not in low else found:
         ctx.deny("send", why, *ways)
 
