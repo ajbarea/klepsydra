@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch feat/guard-misfire-941 (#941): every fleet guard refusal on record, and a way to mark a wrong one
+- `record_refusal` (fleet_guard.py) writes the whole refused call, secrets redacted, to `log/guard-refusals.jsonl` (0600, 4 MB, three full
+  files kept) under the id the refusal shows; fleet-guard.sh records its own refusals (check `entry`, no command).
+- `fleet guard misfire [ID] [--suggestion | --right] WHY`, `misfires` (judged again by the checkout's guard), `log`, `stats`: `fleet/guard_log.py`.
+- Marking never changes a verdict. No refusal is made or lifted by this branch.
+- Checks: `refusal_records` in fleet/guard/test_guard.py with 15 mutants, `fleet/test_guard_log.py` (CI step "Guard log tests").
+**Next**: #988 merges first; then Opus review until clean, `make pre-push`, PR, merge, AJ's root reinstall (at the job's end), and the
+`friction-harvest` cron prompt reads this log. Then the test that every refusal's suggestion passes the guard.
+**Verify**: `python3 -I fleet/test_guard_log.py`; `make test-guard`.
+
 ## Branch fix/menu-focus-983 (#983): keys and clicks in a card's menu do what the menu shows
 - Cause 1: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu
   button, though the menu had been opened again by then; Down landed on Interrupt, one short of End session, and Enter sent it.
