@@ -65,7 +65,11 @@ fn row(v: &Value) -> Option<Value> {
     if let Some(p) = word(v.get("plan"), 24).filter(plan) {
         out.insert("plan".into(), p.into());
     }
-    if let Some(e) = v.get("ends").and_then(Value::as_i64).filter(|e| (1..MAX_AT).contains(e)) {
+    if let Some(e) = v
+        .get("ends")
+        .and_then(Value::as_i64)
+        .filter(|e| (1..MAX_AT).contains(e))
+    {
         out.insert("ends".into(), e.into());
     }
     if v.get("via").and_then(Value::as_str) == Some("gh") {
@@ -507,7 +511,11 @@ mod tests {
         assert_eq!(v["rows"][0]["state"], "unknown");
         assert_eq!(
             (&v["failed"], &v["at"], &v["checking"]),
-            (&json!("The launcher did not answer"), &json!(5), &json!(false))
+            (
+                &json!("The launcher did not answer"),
+                &json!(5),
+                &json!(false)
+            )
         );
     }
 }

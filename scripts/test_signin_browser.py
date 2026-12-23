@@ -221,7 +221,7 @@ def names_only_on_a_click(wall):
     wall.check(MAIL not in page.evaluate(page_text), "leaving Settings puts it away", None)
     # A slow answer for a row that changed meanwhile shows nothing.
     page.click("#settings-open")
-    page.evaluate(f"window.__answers.signin_name = () => new Promise((r) => {{ window.__late = () => r({json.dumps(MAIL)}); }})")
+    page.evaluate(f"() => {{ window.__answers.signin_name = () => new Promise((r) => {{ window.__late = () => r({json.dumps(MAIL)}); }}); }}")
     press(page, HOME, "Show email")
     page.wait_for_function("Boolean(window.__late)")
     tell(page, book(rows(home={"account": "another-account"})))

@@ -227,3 +227,102 @@ pub async fn sign_out(app: AppHandle, key: String) -> Result<String, String> {
     let _ = tauri::async_runtime::spawn_blocking(move || check(&app)).await;
     said
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    const LAUNCHER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../hooks/klepsydra-launch.sh");
+
+    /// A `gh` that asks for a one-time code, says who it is on stderr, then does WAIT.
+    const GH: &str = r#"#!/bin/bash
+case "$1 $2" in
+  "auth login")
+    echo $$ >"$HOME/pid"
+    echo "First copy your one-time code: AB12-CD34"
+    echo "Open this URL to continue in your web browser: https://github.com/login/device"
+    echo "Logged in as ada-quarry with NEVERSHOWN" >&2
+    WAIT ;;
+  "auth status") echo '{"hosts":{"github.com":[{"state":"success","active":true,"tokenSource":"keyring"}]}}' ;;
+esac
+"#;
+
+    fn home(name: &str, wait: &str) -> PathBuf {
+        let name = format!("klepsydra-signin-{name}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        let gh = dir.join("gh");
+        std::fs::write(&gh, GH.replace("WAIT", wait)).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        dir
+    }
+
+    /// The launcher in this checkout signing GitHub in, started as the app does.
+    fn start(home: &Path) -> crate::helper::Started {
+        let mut cmd = std::process::Command::new("bash");
+        cmd.args([LAUNCHER, "signin", "gh"])
+            .env("HOME", home)
+            .env("KLEPSYDRA_GH", home.join("gh"));
+        launch::started(cmd, false).unwrap()
+    }
+
+    #[test]
+    fn a_sign_in_runs_from_the_button_to_signed_in() {
+        let dir = home("in", "sleep 1");
+        let mut run = start(&dir);
+        let mut book = Book::default();
+        let id = book.begin("gh").unwrap();
+        let (mut opened, mut shown) = (Vec::new(), String::new());
+        for line in BufReader::new(run.output).lines().map_while(Result::ok) {
+            opened.extend(book.said("gh", id, &line));
+            shown += &format!("{line}\n{}\n", book.view());
+        }
+        (run.stop)();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(opened, ["https://github.com/login/device"], "opened once");
+        assert!(shown.contains("AB12-CD34"), "{shown}");
+        assert!(
+            !shown.contains("ada") && !shown.contains("NEVERSHOWN"),
+            "{shown}"
+        );
+        let view = book.view();
+        assert_eq!(view["ended"]["gh"], "in");
+        assert!(view["going"].get("gh").is_none(), "the code goes with it");
+    }
+
+    #[test]
+    fn closing_its_input_cancels_a_sign_in_and_leaves_no_tool_running() {
+        let dir = home("cancel", "sleep 60");
+        let mut run = start(&dir);
+        let mut book = Book::default();
+        let id = book.begin("gh").unwrap();
+        let mut out = BufReader::new(run.output);
+        let mut line = String::new();
+        while book.page("gh").is_none() {
+            line.clear();
+            assert!(
+                out.read_line(&mut line).unwrap() > 0,
+                "it ended before its page"
+            );
+            book.said("gh", id, &line);
+        }
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+        book.cancel("gh");
+        drop(run.input);
+        let mut rest = String::new();
+        out.read_to_string(&mut rest).unwrap();
+        for line in rest.lines() {
+            book.said("gh", id, line);
+        }
+        (run.stop)();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(book.view()["ended"]["gh"], "cancelled");
+        assert!(
+            !Path::new("/proc").join(pid.trim()).exists(),
+            "gh is still running"
+        );
+    }
+}

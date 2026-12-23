@@ -320,11 +320,18 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       e.icon = accountMark(a);
       e.label.before(e.icon);
     }
-    for (const a of list) {
-      const e = rows.get(`account-${a.id}`);
-      if (!a.signin) continue;
-      if (!e.signin) e.el.append((e.signin = createSignin({ act: signinAct })).el);
-      e.signin.update(a);
+    for (const r of all) {
+      const e = rows.get(r.id);
+      const a = list.find((x) => `account-${x.id}` === r.id);
+      if (a?.signin) {
+        if (!e.signin) e.el.append((e.signin = createSignin({ act: signinAct })).el);
+        e.signin.update(a);
+      } else if (e.signin) {
+        // Its folder has another account now, or the account is gone: nothing of the sign-in stays.
+        e.signin.forget();
+        e.signin.el.remove();
+        e.signin = null;
+      }
     }
     for (const r of all) if (r.section === "accounts") sync(r.id);
     applySearch(); // with no account, no section

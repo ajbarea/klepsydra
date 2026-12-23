@@ -717,10 +717,22 @@ fn jump_through_helper(
     run(args, wait, said)
 }
 
+/// The log's line for what a launcher that goes on answering said on stderr.
+fn stderr_note(line: &str, quote: bool) -> String {
+    if quote {
+        format!("the launcher said: {}", crate::said::error_line(line))
+    } else {
+        "the launcher said something on stderr, kept out of this log".into()
+    }
+}
+
 /// `cmd` started as a launcher that goes on answering (the Jump helper, a
 /// sign-in), its pipes handed over. `quote` puts what it says on stderr in the
 /// log; without it the log has only that it said something.
-fn started(mut cmd: std::process::Command, quote: bool) -> Result<crate::helper::Started, String> {
+pub(crate) fn started(
+    mut cmd: std::process::Command,
+    quote: bool,
+) -> Result<crate::helper::Started, String> {
     use std::io::BufRead;
     use std::process::Stdio;
     let mut child = cmd
@@ -742,11 +754,7 @@ fn started(mut cmd: std::process::Command, quote: bool) -> Result<crate::helper:
         let mut err = std::io::BufReader::new(err);
         let most = if quote { 20 } else { 1 };
         for line in (&mut err).lines().map_while(Result::ok).take(most) {
-            if quote {
-                log::warn!("the launcher said: {}", crate::said::error_line(&line));
-            } else {
-                log::warn!("the launcher said something on stderr, kept out of this log");
-            }
+            log::warn!("{}", stderr_note(&line, quote));
         }
         // The rest is read and dropped: a closed pipe would end the helper.
         let _ = std::io::copy(&mut err, &mut std::io::sink());
@@ -2477,6 +2485,11 @@ mod tests {
             assert!(!line.contains("ada") && !line.contains("sk-ant"), "{line}");
             assert_eq!(r.is_ok(), said.is_ok());
         }
+        assert!(!stderr_note(who, false).contains("ada"));
+        assert!(
+            stderr_note(who, true).contains("ada"),
+            "the Jump helper's is quoted"
+        );
         // No answer in time stays a warning, in its own words.
         let late = signin_word(&Err(signin_timed_out())).map(|()| String::new());
         assert_eq!(call_level(&late), log::Level::Warn);
