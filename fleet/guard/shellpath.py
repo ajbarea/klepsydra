@@ -1113,7 +1113,7 @@ def walk(segs, start, home, env=None, filled=None, hook=None, git_sub=None):
                 # ran: one that starts its line (after &&, an earlier step may fail).
                 sc.moved = sc.moved or s.sep in ("", ";", "\n", "(")
                 sc.moved_chain = sc.chain
-            elif sure and nexts.get(id(s)) == "&&" and all(t.startswith("/") and not re.search(r"[$*?\[`{]", t) for t in targets):
+            elif sure and nexts.get(id(s)) == "&&" and all(t.startswith("/") and not re.search(r"[$*?\[`{]|^/(dev|proc)(/|$)", t) for t in targets):
                 # A folder not there now: what && joins to this cd runs only when it is.
                 sc.chain_via, sc.cur = res.cap(sc.chain_via + cur), targets
                 sc.chained = sc.hoped = True

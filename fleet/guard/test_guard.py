@@ -118,6 +118,8 @@ def make_home():
     (home / "ajsoftworks" / "fleet-briefing" / "ny-draft.sh").write_text("- 📋 Merge #12 or close it?\n")
     (home / "fleet-link.sh").symlink_to(co / "fleet" / "cap.sh")  # a link elsewhere into fleet/
     (home / "ajsoftworks" / "other").mkdir()
+    (home / "a dir").mkdir()
+    (home / "a dir" / "c d.txt").write_text("")
     (home / "ajsoftworks" / "suites" / ".git").mkdir(parents=True)  # a repo with test suites (#940)
     (home / "ajsoftworks" / "suites" / "Makefile").write_text(SUITES_MAKEFILE)
     (home / "ajsoftworks" / "suites" / "web").mkdir()
@@ -2483,6 +2485,43 @@ ALLOWED += [
 ]
 
 
+# The dangerous twins of what the guard stopped misreading (#881, review r1).
+KS, FC = "tmux kill-server", "~/ajsoftworks/klepsydra/fleet/cap.sh"
+REFUSED += [(c, "", "send") for c in [
+    "cat > /tmp/x.sh <<'EOF'\nrun() { \"$@\"; }\nrun tmux kill-server\nEOF\nbash /tmp/x.sh", f"trap 'run() {{ \"$@\"; }}; run {KS}' EXIT",
+    f"X='f() {{ \"$@\"; }}; f {KS}'; eval \"$X\"", f"vim -es -c 'silent !{KS}' -c q", f"gdb -batch -ex 'shell {KS}'", f"sqlite3 x.db '.shell {KS}'",
+    f"cp /usr/bin/env /tmp/e; cat > /tmp/y.sh <<'EOF'\n/tmp/e {KS}\nEOF\nbash /tmp/y.sh",
+    f"ssh host -o 'ProxyCommand {KS}' true", f"ssh tigris -o 'ProxyCommand {KS}' true", f"ssh 2130706433 '{KS}'", f"ssh 0x7f.1 '{KS}'", f"ssh localhost. '{KS}'",
+    f"ssh ip6-loopback '{KS}'", f"ssh() {{ bash -c \"$2\"; }}; ssh tigris '{KS}'", f"git -c 'credential.https://github.com.helper=!{KS}' fetch", f"git -c 'diff.a b.textconv={KS}' diff",
+]]  # fmt: skip
+REFUSED += [(c, "", "launch") for c in [
+    "git -c alias.x='!((claude))' x", "PAGER='((claude))' git log", "GIT_EDITOR='((claude)); :' git commit", "X='((claude))'; 'sh' -c \"$X\"",
+    "git -c 'credential.https://github.com.helper=!claude' fetch", "git -c 'mergetool.m/x.cmd=claude' mergetool", "python3 -c \"C='claude'; import os; os.system(C)\"",
+]]  # fmt: skip
+REFUSED += [(c, "ajsoftworks/klepsydra", "protected") for c in [
+    "cat > /tmp/x.sh <<'EOF'\nput() { cat > \"$1\"; }\nput ~/ajsoftworks/klepsydra/hooks/new.sh < x\nEOF\nbash /tmp/x.sh", "vim -es -c 'silent !cp x hooks/new.sh' -c q",
+    "tmux -L smoke send-keys -t a 'cp x hooks/new.sh' Enter", "tmux -L smoke send-keys -t a 'Leave it; cp x hooks/new.sh' Enter",
+    f"ssh tigris -o 'ProxyCommand rm {FC}' true", f"ssh tigris -E {FC} true", "ssh devbox 'rm -rf ~/ajsoftworks/klepsydra/fleet'",
+    *(f"docker {o} run --rm -v ~/ajsoftworks/klepsydra/fleet:/f alpine rm /f/cap.sh" for o in ("--log-level info", "-l info", "--config logs", "--context ps", "-H info")),
+    f"docker -l info cp c:/x {FC}", "echo --output=fleet/cap.sh | xargs git diff", "echo --output=fleet/cap.sh | xargs -I{} git show {}", "echo HEAD | xargs git -C . -c diff.external=rm diff",
+    "echo -Orm | xargs git grep x", "ls | xargs journalctl --cursor-file=fleet/cap.sh", "ls | xargs sort -o fleet/cap.sh", "ls | xargs git diff",
+    "pwsh -c 'sort -o fleet/cap.sh x'", 'powershell.exe -c "Format-Volume -DriveLetter D"', "powershell.exe -c \"echo <#'#>; Remove-Item fleet/cap.sh #'\"",
+    "powershell.exe -c $'Get-Date\\rRemove-Item fleet/cap.sh'", "powershell.exe -c 'Get-WindowsUpdateLog -LogPath fleet/cap.sh'",
+    "cd fleet; cd /dev/fd/9 9<. && rm cap.sh", "cd fleet; cd /proc/self/fd/9 9<. && rm cap.sh",
+    "python3 -c 'import os; os.system(\"y=$(case 1 in 1) cd /tmp;; esac); rm -rf fleet\")'",
+    f"rsync --log-file {FC} a b", "rsync -a --backup-dir ~/ajsoftworks/klepsydra/fleet a/ /tmp/b/",
+]]  # fmt: skip
+ALLOWED += [
+    ("rsync -a -P ~/ajsoftworks/ tigris:bk/", ""),
+    ("rsync -av -P ~/ajsoftworks/klepsydra tigris:~/", ""),
+    ("find ~/ajsoftworks/other -name '*.md' | xargs -r cat | tail -3", "ajsoftworks/klepsydra"),
+    ("ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} rev-parse HEAD", "ajsoftworks/klepsydra"),
+    ("docker ps --format '{{.ID}} {{.Status}}'", "ajsoftworks/klepsydra"),
+    ("python3 -c \"import json; d=json.load(open('a/b.json')); print(d['x y'])\"", "ajsoftworks/klepsydra"),
+    ('V="$HOME/a dir/c d.txt"; ls "$V"', "ajsoftworks/klepsydra"),
+]
+
+
 # What an agent puts for each blank a way out leaves it.
 BLANKS = {"PANE": "%3", "DIR": "/tmp/x", "NAME": "w9", "TEXT": "hello", "PID": "4242", "FILE": "/tmp/x/run.sh", "BRIEF-FILE": "/tmp/x/brief.md", "BRANCH": "feat-x",
           "PROMPT": "say hi", "MARK": "m", "LINE": "- Sign the form", "OWNER/REPO": "o/r", "N": "5", "MESSAGE-FILE": "/tmp/x/msg"}  # fmt: skip
@@ -3669,7 +3708,6 @@ ALLOWED += [
     ('case $V in a) ls;& claude) ls;; esac', ""),
     ("command grep 'claude hi' x.trace", ""),
     ("command grep 'tmux kill-server' x.trace", ""),
-    ("X='Pack ~/ajsoftworks/klepsydra/fleet/new.sh'", "ajsoftworks"),
     ('python3 -c "import os; os.remove(os.path.join(\'/klepsydra/fleet\',\'lib.sh\'))"', "ajsoftworks"),
     ('t(){ :; }; t nosuch', WT),
     ("~/ajsoftworks/klepsydra/fleet/fleet heavy make lint", "ajsoftworks/other"),
@@ -3685,7 +3723,6 @@ ALLOWED += [
     ("ssh -o BatchMode=yes tigris 'tmux kill-server'", ""),
     ('git ls-files | xargs wc -l', "ajsoftworks/klepsydra"),
     ('ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} log -1', ""),
-    ('ls | xargs git diff', "ajsoftworks/klepsydra"),
     ('docker ps; docker images', "ajsoftworks/klepsydra"),
     ('command grep -c x fleet/lib.sh', "ajsoftworks/klepsydra"),
     ('cd ~/ajsoftworks/klepsydra && fleet/launch.sh w9 /tmp/x/brief.md', "ajsoftworks"),
@@ -3699,7 +3736,6 @@ ALLOWED += [
     ('cd /mnt/c/Users/x/reports/mail-log && mv 2026-12-17.md 2026-W51.md', "ajsoftworks/klepsydra"),  # 881
     ('H=~/.local/state/x/HEPH.md; S=/tmp/s; cp -- "$H" "$S/HEPH.bak" && { cat -- "$H"; echo x; } > "$S/HEPH.new" && mv -- "$S/HEPH.new" "$S/h"', "ajsoftworks/klepsydra"),  # 881
     ("docker images --format '{{.Repository}} {{.Size}}'", "ajsoftworks/klepsydra"),  # 881
-    ('V="/mnt/c/a b/c d.mp4"; ls "$V"', "ajsoftworks/klepsydra"),  # 881
     ('S=/tmp/x; mv -- "$S/a" "$S/b"', "ajsoftworks/klepsydra"),  # 881
     ('n=0; c=2; if (( c > n )); then echo more; fi', "ajsoftworks/klepsydra"),  # 881
     ('timeout 30 powershell.exe -NoProfile -Command "Get-Process klepsydra | Select Id,StartTime,Path | Format-List" 2>&1 | tr -d \'\\r\'', "ajsoftworks"),  # 881

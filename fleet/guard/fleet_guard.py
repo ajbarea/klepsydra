@@ -177,9 +177,17 @@ NO_WRITE = {
 }  # fmt: skip
 NO_WRITE |= {"tasklist.exe", "where.exe", "umask"}
 # Git subcommands that only read, whatever words xargs adds to them.
-GIT_LOOKS = {"blame", "diff", "grep", "log", "ls-files", "rev-list", "rev-parse", "show", "status", "describe", "cat-file", "shortlog", "ls-tree"}
+GIT_LOOKS = {"ls-files", "rev-parse", "status", "describe", "ls-tree"}
+# Programs with no option that writes a file or runs a program: whatever words xargs adds.
+XARGS_READS = {
+    "cat", "head", "tail", "wc", "ls", "stat", "du", "df", "basename", "dirname", "realpath", "readlink", "grep", "egrep", "fgrep", "echo",
+    "md5sum", "sha1sum", "sha256sum", "b2sum", "cksum",
+}  # fmt: skip
+# The machines whose paths and tmux are their own: an ssh to any other name is judged as run here.
+REMOTE_HOSTS = re.compile(r"tigris|sporc|([a-z][a-z0-9-]*\.)+rit\.edu", re.I)
 # PowerShell's cmdlets and aliases that read or print.
-PS_READS = re.compile(r"(?:get|select|where|sort|measure|format|test|compare|group|convertto|convertfrom)-[a-z]+|write-(?:output|host)|out-(?:string|host)|"
+PS_READS = re.compile(r"get-(?:process|childitem|item|itemproperty|content|service|ciminstance|date|command|volume|disk|netadapter|computerinfo|winevent|member|psdrive|filehash)|"
+                      r"(?:select|where|sort|measure|compare|group)-object|select-string|format-(?:table|list|wide)|test-path|convert(?:to|from)-(?:json|csv)|write-(?:output|host)|out-(?:string|host)|"
                       r"select|where|sort|measure|group|gps|ps|gp|gi|gci|ls|dir|cat|type|gc|gsv|gcim|echo|ft|fl|fw|\?", re.I)  # fmt: skip
 # Programs that run shell commands they read (stdin, a file, their arguments):
 # with one in a command, no argument anywhere in it is plain text.
@@ -384,6 +392,8 @@ class Ctx:
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
+        self.text = ""  # the whole command
+        self.prose = False  # the text being read is a message to an agent (is_prose)
         self.at = None  # the folders the part being checked stands in
         self.details = []  # per refusal: {"rule", "cwd", "path", "check", "ways"}
 
@@ -512,15 +522,24 @@ def powershell_reads(p, rest):
     """Whether the program P with arguments REST is a PowerShell that runs only cmdlets that
     read (Get-Process x | Select Id): each pipeline step starts with one, and no step
     redirects, calls a .NET member, a block or another program."""
-    if not re.fullmatch(r"(powershell|pwsh)(\.exe)?", p, re.I):
+    if not re.fullmatch(r"(powershell|pwsh)\.exe", p, re.I):  # (on Linux pwsh's sort is the program)
         return False
     k = next((k for k, w in enumerate(rest) if re.fullmatch(r"-c(ommand)?", w, re.I)), None)
     if k is None or not all(re.fullmatch(r"-(noprofile|nologo|noninteractive|nop)", w, re.I) for w in rest[:k]):
         return False
     text = re.sub(r"'[^'\n]*'", "''", " ".join(rest[k + 1 :]))
-    if re.search(r'[>&{}()`"$@]|::|\.exe\b', text):
+    if re.search(r'[>&{}()`"$@#\x00-\x08\x0b-\x1f\x7f]|::|\.exe\b', text):
         return False
     return bool(text.strip()) and all(PS_READS.fullmatch(step.split()[0]) for step in re.split(r"[|;\n]", text) if step.strip())
+
+
+def quiet_code(words, k):
+    """Whether word K of WORDS is the code of a python3 -c that starts no program: an = in it
+    sets no option (json.load(open('a=b')))."""
+    return (
+        k > 1 and words[k - 1] == "-c" and re.fullmatch(r"python[0-9.]*", base(words[k - 2])) is not None
+        and not re.search(r"system|popen|spawn|exec|subprocess|pty|fork|eval|getattr|vars|globals|__dict__|ctypes|importlib|run|call", words[k], re.I)
+    )
 
 
 def parse_only(words, pi):
@@ -544,10 +563,25 @@ def on_path(name, path):
     return any(os.path.isfile(os.path.join(d, name)) for d in dirs)
 
 
+def is_data(text, home):
+    """Whether TEXT, a word read as a command only in case something runs it, is data: a
+    path that is there, spaces and all, or a format of fields ({{.ID}} {{.Size}})."""
+    if re.fullmatch(r"\{\{[\w. ]+\}\}([\w .:|,\\-]|\{\{[\w. ]+\}\})*", text):
+        return True
+    p = re.sub(r"^(~|\$HOME|\$\{HOME\})(?=/)", lambda m: home, text)
+    return " " in p and p.startswith("/") and "\n" not in p and len(p) < 4096 and os.path.exists(p)
+
+
+def is_prose(text, ctx, bases):
+    """Whether TEXT, typed to a program in a tmux of one's own, is a message to an agent: no part
+    of it, were it typed to a shell, starts with a word that could be a program."""
+    lx = Lexer(text)
+    segs = lx.run()
+    return lx.ok and all(re.fullmatch(r"[A-Za-z][A-Za-z',.:-]*", s.words[0]) and not names_a_program(s.words, 0, ctx, bases) for s in segs if s.words)
+
+
 def names_a_program(words, pi, ctx, bases):
-    """Whether the first word of a text read as a command only in case something runs it
-    could be a program at all. Prose (Leave the PR unopened.), a format ({{.Size}}) or half
-    of a path with a space in it names none, so nothing can run it."""
+    """Whether the word at PI of WORDS could be a program, a builtin or a function."""
     if pi >= len(words):
         return True
     w = words[pi]
@@ -562,10 +596,12 @@ def names_a_program(words, pi, ctx, bases):
     )
 
 
-def ssh_remote(words, pi):
-    """Whether the ssh at PI of WORDS only runs its command on another machine: a plain host
-    name or alias that is not this one, and no option that runs or writes something here
-    (ProxyCommand, LocalCommand, -E LOG, -F FILE)."""
+def ssh_remote(words, pi, ctx):
+    """Whether the ssh at PI of WORDS only runs its command on another machine: one of
+    REMOTE_HOSTS, and no option, before the host or after it, that may run or write
+    something here (ProxyCommand, LocalCommand, -E LOG, -F FILE)."""
+    if ctx.renames or re.search(r"\bssh\s*\(\s*\)|\bfunction\s+ssh\b", ctx.text):
+        return False  # (a function or an alias of that name)
     i = effective_index(words, pi) + 1
     while i < len(words) and words[i].startswith("-"):
         w = words[i]
@@ -578,8 +614,7 @@ def ssh_remote(words, pi):
         else:
             return False
     host = words[i].rsplit("@", 1)[-1] if i < len(words) else ""
-    here = {"localhost", os.uname().nodename.lower(), os.uname().nodename.lower().split(".")[0], "0", "0.0.0.0", "::1", "ip6-localhost"}
-    return bool(re.fullmatch(r"[A-Za-z0-9][\w.-]*", host)) and host.lower() not in here and not host.startswith("127.")
+    return bool(REMOTE_HOSTS.fullmatch(host)) and not any(w.startswith("-") for w in words[i + 1 : i + 2])
 
 
 def git_operands(sub, after):
@@ -980,6 +1015,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
         ctx.touched = touched(cmd)
+        ctx.text = cmd
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
         ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
@@ -998,14 +1034,16 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         env_s = walked.env_at.get(id(s), env)  # the variables the command knows here
         # A value assigned can run later (GIT_EDITOR=claude; X='tmux send ..'; $X),
         # and so can an option's value given to a program that runs things.
-        prose = not real and lx.ok and not ctx.script and not names_a_program(words, pi, ctx, here)
-        for w in words:
-            if ASSIGN.match(w) or (not free and re.match(r"[\w.+-]*=", w)):
+        posix, ctx.posix = ctx.posix, True  # (git, a pager and an editor's variable run sh)
+        away = pi < len(words) and base(words[ei]) == "ssh" and ssh_remote(words, pi, ctx)
+        for k, w in enumerate(words):
+            if ASSIGN.match(w) or (not free and "=" in w and not quiet_code(words, k) and not (away and k > pi)):
                 val = w.split("=", 1)[1]
                 val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
-                if val.strip():
+                if val.strip() and not is_data(val, ctx.home):
                     analyze(val, ctx, depth + 1, here, env_s, real=False)
                     ctx.at = here
+        ctx.posix = posix
         if not free:
             built = [v for k in s.subst_words if k < len(words) for v in fold_word(segs, s, k)]
             check_tray(words + built, ctx)
@@ -1015,13 +1053,12 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 check_claude(built, ctx, env_s)
             # An option's attached value can name the program it runs (git grep -Oclaude).
             check_claude([w[k:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w) for k in range(2, len(w))], ctx, env_s)
-            if not prose:
-                check_tmux(s, pi, ctx, real)
+            check_tmux(s, pi, ctx, real)
             if real:
                 check_named_program(words, pi, ctx, env_s)
                 check_pattern_program(s, pi, ctx)
             texts = [w for w in words[pi + 1 :] + [t for _, t in s.redirs] if re.search(r"[\s;&|()<>$`'\"\\]", w)]
-            texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip()]
+            texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip() and not is_data(t, ctx.home)]
             # Code an interpreter runs, wherever the interpreter stands (behind
             # xargs, find -exec, watch, tmux new-window, any wrapper): the code check.
             langs = {base(x) for x in words if CODE.match(base(x))}
@@ -1043,12 +1080,14 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")
                 texts += [w for w in dict.fromkeys([*code, *fed]) if w not in texts and re.search(r"[\s;&|()<>$`'\"\\*?[{]", w)]
                 ctx.held = held or (pi < len(words) and takes_slot(words, pi))
-                away, before = ep == "ssh" and ssh_remote(words, pi), len(ctx.findings)
+                before = len(ctx.findings)
                 script, ctx.script = ctx.script, ctx.script or ep == "sed" or (ep == "watch" and any("sed" in t for t in texts))
                 for text in texts:
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     ctx.posix = posix or ((real_text or not free) and ep not in ("bash", "zsh", "eval"))  # (watch, at and tmux run sh)
+                    prose, ctx.prose = ctx.prose, not real_text and pi < len(words) and base(words[ei]) == "tmux" and is_prose(text, ctx, here)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
+                    ctx.prose = prose
                     ctx.at = here
                 if away:
                     ctx.forget(before, ("protected", "send"))  # (its paths and its tmux are the other machine's)
@@ -1057,8 +1096,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         # Every position that names git or a program that writes is checked, as
         # check_claude scans every word: a wrapper the guard does not list
         # (xargs, flock, sudo) cannot hide the program it runs.
-        # A text nothing can run is judged only by the files there now that it names.
-        held_names = {k: v for k, v in names.items() if os.path.lexists(v)} if prose else names
+        # A message to an agent is judged only by the files there now that it names.
+        held_names = {k: v for k, v in names.items() if os.path.lexists(v)} if ctx.prose and not real else names
         check_protected(s, pi, ctx, held_names, here, env_s, real, shell.get(id(s), here))
         if real:  # a command that runs, not a word read as one to over-approximate
             check_stdin_shell(s, pi, ctx, segs, env_s)
@@ -1493,9 +1532,17 @@ def spawn_args(text):
             out.append(re.split(r"[;\n]", text[m.end() :], maxsplit=1)[0])
             continue
         k = m.end()
-        depth, j = 0, k
-        while j < len(text):
-            depth += {"(": 1, ")": -1}.get(text[j], 0)
+        depth, j, quote = 0, k, ""
+        while j < len(text):  # a ) in a string closes nothing (os.system("case 1 in 1) .."))
+            c = text[j]
+            if c == "\\":
+                j += 1
+            elif quote:
+                quote = "" if c == quote else quote
+            elif c in "\"'":
+                quote = c
+            else:
+                depth += {"(": 1, ")": -1}.get(c, 0)
             if depth == 0:
                 break
             j += 1
@@ -3130,13 +3177,16 @@ def xargs_drops_replace(val):
 def xargs_reads(words, ei):
     """Whether the xargs at EI runs a program that writes nothing whatever words its input
     adds: xargs sha256sum, xargs -n1 du -sh, xargs -I{} git -C {} log."""
-    k, _ = xargs_program(words, ei)
+    k, replace = xargs_program(words, ei)
     if k is None:
         return False
     p, rest = base(words[k]), words[k + 1 :]
     if p == "git":
-        return git_sub(rest) in GIT_LOOKS and rest[:1] in (["-C"], [git_sub(rest)]) and not has_opt(rest, ("--output", "--ext-diff", "-O", "--open-files-in-pager"))
-    return p in NO_WRITE - {"rg", "file", "command", "systemctl", "ip", "hostname", "date"}
+        rest = rest[2:] if rest[:1] == ["-C"] else rest
+        if replace and words[k + 1 : k + 3] == ["-C", replace] and rest[:1] == ["log"]:  # its input is the folder alone
+            return all(re.fullmatch(r"-\d+|--oneline", w) for w in rest[1:])
+        return rest[:1] != [] and rest[0] in GIT_LOOKS
+    return p in XARGS_READS
 
 
 def xargs_program(words, ei):
@@ -3610,7 +3660,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         )
     if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)):
         return None
-    if p == "ssh" and ssh_remote(words, pi):
+    if p == "ssh" and ssh_remote(words, pi, ctx):
         return None  # (its words are another machine's)
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -3726,9 +3776,9 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     if protected_path(q, ctx):
                         return deny_protected(ctx, q)
     if p in ("curl", "wget", "rsync"):
-        dirs = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("--output-dir", "-P", "--directory-prefix")]
+        dirs = [words[i + 1] for i in range(pi + 1, nw - 1) if words[i] in ("--output-dir", "--directory-prefix", "--backup-dir", "--partial-dir") or (words[i] == "-P" and p == "wget")]
         dirs += [x.split("=", 1)[1] for x in rest if x.startswith(("--output-dir=", "--directory-prefix="))]
-        dirs += [x[2:] for x in rest if x.startswith("-P") and len(x) > 2]
+        dirs += [x[2:] for x in rest if x.startswith("-P") and len(x) > 2 and p == "wget"]
         dirs += [x.split("=", 1)[1] for x in rest if x.startswith(("--backup-dir=", "--partial-dir="))]
         for d in dirs:
             for c in candidates(d, ctx, bases, env):
@@ -3744,7 +3794,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         dest = {i + 1 for i in range(pi + 1, nw - 1) if words[i] in ("-t", "--target-directory")}
         dest |= {i for i in range(pi + 1, nw) if words[i].startswith("--target-directory=")}
         dest = dest or set(ops[-1:])
-        dest |= {i for i in range(pi + 1, nw) if re.match(r"--(log-file|write-batch|only-write-batch)=", words[i])}
+        dest |= {i for i in range(pi + 1, nw) if re.match(r"--(log-file|write-batch|only-write-batch)=", words[i]) or words[i - 1] in ("--log-file", "--write-batch", "--only-write-batch")}
         own = {i: x for i, x in own.items() if i in dest}
     if p == "tar" and not implied_tar(rest):
         # Creating or listing, tar writes only its archive: the word after the
@@ -3858,8 +3908,8 @@ def no_write(p, rest, sed=None):
         return not set(rest) & {"checkout", "clone", "download", "sync", "extension", "ext"}
     if powershell_reads(p, rest):
         return True
-    if p == "docker":
-        sub = operands[:2] if operands[:1] in (["image"], ["container"]) else operands[:1]
+    if p == "docker":  # its subcommand first: a value of docker's own option is no subcommand
+        sub = rest[:2] if rest[:1] in (["image"], ["container"]) else rest[:1]
         return sub in (["images"], ["ps"], ["logs"], ["inspect"], ["version"], ["info"], ["port"], ["top"], ["image", "ls"], ["image", "inspect"], ["container", "ls"])
     return p == "fleet" and rest[:1] != ["heavy"]
 
