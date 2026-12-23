@@ -12,13 +12,35 @@
 # Run: bash fleet-guard.sh [--home DIR] < payload   (--home: the tests' home)
 here=${BASH_SOURCE[0]%/*}
 [[ $here == "${BASH_SOURCE[0]}" ]] && here=.
+args=("$@")
+# A refusal made here, on record as fleet_guard.py's own are (#941): a guard that
+# crashes leaves a trace. No command: its secrets are redacted only in the check;
+# the tool_use_id finds it in the session's transcript. Never fails the verdict.
+record() { # ID REASON (JSON text)
+  local home=~ log ts k ids="" # (~: the user's own, from the password file, as the hook runs with no HOME)
+  [[ ${args[0]:-} == --home && -n ${args[1]:-} ]] && home=${args[1]}
+  log=$home/.local/state/fleet-orchestrator/log
+  TZ=UTC printf -v ts '%(%Y-%m-%dT%H:%M:%S)T.000Z' -1
+  for k in session_id agent_id tool_use_id; do
+    [[ ${payload:-} =~ \"$k\":[[:space:]]*\"([A-Za-z0-9_-]{1,200})\" ]] && ids+="\"$k\": \"${BASH_REMATCH[1]}\", "
+  done
+  {
+    [[ -d $log ]] || mkdir -p -- "$log"
+    (umask 077; printf '{"id": "%s", "ts": "%s", %s"rule": "malformed", "check": "entry", "tool": "%s", "input": null, "cwd": "", "assumed": [], "path": "", "reason": "%s", "redacted": false, "cut": false}\n' \
+      "$1" "$ts" "$ids" "${tool:-}" "$2" >>"$log/guard-refusals.jsonl")
+    printf '{"ts": "%s", "level": "WARN", "target": "fleet::guard", "message": "guard refused a call (malformed)", "run_id": "%s", "event": "fleet.guard.refused", "rule": "malformed", "tool": "%s", "reason": "%s"}\n' \
+      "$ts" "$1" "${tool:-}" "$2" >>"$log/fleet.log"
+  } 2>/dev/null
+}
 deny() { # REASON: a deny the hook output schema accepts, built without jq
   # Printable ASCII only: a traceback's newlines and tabs (JSON allows none raw)
   # and bytes past ASCII (a cut may split a UTF-8 character) become ?.
-  local r=${1//[^ -~]/?}
+  local r=${1//[^ -~]/?} id
   r=${r//\\/\\\\}
   r=${r//\"/\\\"}
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"fleet-guard (malformed): %s Do not rephrase the command to get past this check."}}\n' "$r"
+  printf -v id '%08x%04x' "$SRANDOM" "$((SRANDOM & 65535))"
+  record "$id" "$r"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"fleet-guard (malformed): %s Do not rephrase the command to get past this check. Wrong, or the way above fails? Run: fleet guard misfire %s '"'WHY'"'. Then use a harness tool (Read, Edit, Write) or ask the orchestrator."}}\n' "$r" "$id"
   exit 0
 }
 IFS= read -r -d '' payload || [[ -n $payload ]] || deny "the hook input was empty."

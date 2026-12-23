@@ -2953,6 +2953,7 @@ def refusal_records(run, home):
     fails = []
     folder = home / ".local/state/fleet-orchestrator/log"
     rec = folder / "guard-refusals.jsonl"
+    rec.unlink(missing_ok=True)  # so the check makes it, not the entry, which refused before
 
     def last(cmd, tool="Bash", **more):
         """The records one refused call adds, and the reason it was given."""
@@ -2980,6 +2981,9 @@ def refusal_records(run, home):
         fails.append(f"a refusal does not name its misfire command: {why[-200:]!r}")
     if json.loads((folder / "fleet.log").read_text().splitlines()[-1])["run_id"] != r["id"]:
         fails.append("the fleet log's line and the record have different ids")
+    edit = last({"file_path": str(home / "ajsoftworks/klepsydra/fleet/cap.sh"), "content": "x"}, "Write")[0]
+    if [e["check"] for e in edit] != ["check_file"]:  # refused through deny_protected, a helper
+        fails.append(f"a refusal names its helper, not its check: {[e['check'] for e in edit]}")
     if rec.stat().st_mode & 0o077:
         fails.append(f"others can read the refusal records: {rec.stat().st_mode & 0o777:o}")
     # Secrets: a whole key block, a quoted value's every word, a URL's password; a file's text too.
@@ -4007,10 +4011,25 @@ MUTANTS = [
     ('a redirect from a run-time folder allowed', 'fleet_guard.py', '        if ">" in op and real and UNKNOWN_DIR in (opened or bases) and relative_target(t, ctx, env):\n', '        if False:\n'),
     ("code's path from a run-time folder allowed", 'fleet_guard.py', '        if not outright and ("/" in lit or "." in lit.rsplit("/", 1)[-1]) and any(q.startswith(UNKNOWN_DIR + "/") for q in qs):\n', '        if False:\n'),
     ('an absolute redirect read as relative', 'fleet_guard.py', '    return bool(x) and not x.startswith(("/", "$", "~")) and SUBST not in x\n', '    return bool(x)\n'),
-    ('a refusal names no path', 'fleet_guard.py', '        self.details.append({"rule": kind, "cwd": at, "path": path or ""})\n', '        self.details.append({"rule": kind, "cwd": at, "path": ""})\n'),
+    ('a refusal names no path', 'fleet_guard.py', '        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name})\n', '        self.details.append({"rule": kind, "cwd": at, "path": "", "check": f.f_code.co_name})\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{reason} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
-    ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail)\n', '        pass\n'),
+    ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
     ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
+    ('a refused call not on record', 'fleet_guard.py', '        record_refusal(folder, rid, ts, data, kind, reason, detail)\n', '        pass\n'),
+    ('a record others can read', 'fleet_guard.py', 'os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)', 'os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)'),
+    ("a record's input not redacted", 'fleet_guard.py', '            t = redact(x)\n', '            t = x\n'),
+    ("a record's nested text dropped from the redaction", 'fleet_guard.py', '        return [clean(v) for v in x] if isinstance(x, list) else x\n', '        return x\n'),
+    ('a record of any size', 'fleet_guard.py', '            if len(t) > left:\n', '            if False:\n'),
+    ('records that never turn over', 'fleet_guard.py', '        if os.fstat(fd).st_size > RECORDS_MAX:\n', '        if False:\n'),
+    ('full records never dropped', 'fleet_guard.py', '        os.unlink(old)\n', '        pass\n'),
+    ('the newest full records dropped', 'fleet_guard.py', '[:-RECORDS_KEEP]:', '[RECORDS_KEEP:]:'),
+    ('a key block redacted by its header alone', 'fleet_guard.py', '(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\\s\\S]*)"\n', '"\n'),
+    ("a quoted secret's first word redacted alone", 'fleet_guard.py', """|'[^']*'|\\S+)""", """|\\S+)"""),
+    ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""(?:"(?:[^"\\]|\\.)*"|'""", """(?:'"""),
+    ("a URL's password kept", 'fleet_guard.py', '    r"(://[^/\\s:@]+:)[^/\\s@]+(?=@)",\n', ''),
+    ('a refusal that names a helper as its check', 'fleet_guard.py', '        while f.f_back and f.f_code.co_name.startswith(("deny_", "<")):\n', '        while False:\n'),
+    ('a refusal without its misfire command', 'fleet_guard.py', '{END}{MISFIRE.format(rid)}', '{END}'),
+    ("the entry's refusal not on record", 'fleet-guard.sh', '  record "$id" "$r"\n', ''),
     ('a module name before the file written', 'fleet_guard.py', '    for lit in sorted(dict.fromkeys(paths), key=lambda x: not ("/" in x or "." in x.rsplit("/", 1)[-1])):\n', '    for lit in dict.fromkeys(paths):\n'),
     ('the unknown hint gives no path', 'fleet_guard.py', '        hint = f" From the folder this call starts in, that is {full}."\n', '        hint = ""\n'),
     ('a failed cd sets OLDPWD', 'shellpath.py', '                targets = list(sc.seen) + ([] if known else [UNKNOWN_DIR])\n', '                targets = list(sc.seen)\n'),
