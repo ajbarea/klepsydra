@@ -294,6 +294,11 @@ printf 'xdg-open %q\n' "$AUTH" >"$T/login"
 check "a tool that calls xdg-open reaches the same place" "$(sign_quick "$home_key" | head -1)" $'open\t'"$AUTH"
 printf 'printf "\\036open https://claude.com/cut"; sleep 1.2; echo /short\n' >"$T/login"
 check "an address that comes in two halves is opened whole, once" "$(sign_quick "$home_key" | grep open)" $'open\thttps://claude.com/cut/short'
+cat >"$T/login" <<'EOF'
+(trap 'echo /not-sent; exit' TERM; printf '\036open https://claude.com/cut'; while :; do sleep 0.05; done) &
+sleep 1.3
+EOF
+check "nor is one put together from half a line and what an ended child prints" "$(sign_quick "$home_key")" $'done\tin'
 printf "xdg-open 'file:///etc/passwd'; xdg-open 'http://x.example/'; xdg-open\n" >"$T/login"
 check "only an https address is passed on" "$(sign_quick "$home_key")" $'done\tin'
 
