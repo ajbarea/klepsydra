@@ -1566,6 +1566,26 @@ so each shows on the Headless runs row by name with its spend
 longer lists (10 minutes after it ends) shows in the headless lane without its
 character (#678).
 
+### What's new
+
+After an update, a small **What's new** button with the faces of who made the
+changes appears in the wall's header. It opens nothing by itself. A click shows
+one plain line per change since you last looked, newest first, each linking its
+pull request; dependency updates share one line, and the days before, up to 30, are folded
+below. Opening it counts as looking, so the button then goes until the next
+update. To hide the button for good, turn off **What's new** in Settings;
+**Past updates** there still opens the list. The phone wall shows the same list
+and keeps its own note of what you have seen.
+
+<p align="center">
+  <img src="assets/whats-new.png" alt="The What's new panel over the wall: Hephaestus beside the line '17 changes came in since you last looked', then one line per change, each with the face of the worker who made it on a river running down the left" width="800">
+</p>
+
+klepsydra has two parts, the app and the fleet scripts, and they are updated
+separately. A change is listed once every part it touches has it;
+until then the panel says how many wait for the next app build or
+`fleet install`. [How it knows](docs/whats-new.md).
+
 ## How often it refreshes
 
 The status line is event-driven: Claude Code runs it as you work, and the hook
@@ -1763,6 +1783,7 @@ bash scripts/test_measure_memory.sh      # the release memory check
 bash scripts/test_build_windows.sh       # the Windows build's stage-name check
 python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
 python3 -I fleet/test_prune_shots.py     # fleet shots, against a fake gh
+python3 -I fleet/test_whatsnew.py        # What's new: the record of an install and the list, against a fake gh
 bash fleet/test_sync_mirror.sh          # the briefing Drive mirror refusals
 python3 -I fleet/test_ci_watch.py        # CI watch: which runs count, triage once, Dependabot, 304s
 node --test src/*.test.js                # ramp, countdown, reconciliation, fleet model, faces, guards, logger
@@ -1774,6 +1795,7 @@ bash scripts/visual-check.sh             # screenshots every state, the strip an
 (cd src-tauri && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings)
 uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py    # the wall in Chromium (local only)
 uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py   # the phone wall server in Chromium (local only)
+uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py # What's new in both (local only)
 ```
 
 The app crate needs WebKitGTK headers to compile on Linux, so in WSL only the

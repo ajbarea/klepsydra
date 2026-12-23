@@ -2821,6 +2821,18 @@ check "#292 review 4 / #533 / #661: an install on WSL passes WSL_DISTRO_NAME to 
   "$(grep -c '^Environment=.*"WSL_DISTRO_NAME=Test"' "$iw/u/fleet-doctor.service" "$iw/u/fleet-tmux-watch.service" "$iw/u/fleet-resume-at-reset.service" "$iw/u/fleet-keepalive.service" "$iw/u/fleet-schedule.service" | cut -d: -f2 | paste -sd' ')" "1 1 1 1 1"
 FLEET_STATE="$inst/s2" FLEET_UNITS="$inst/u2" FLEET_BIN="$inst/b2" FLEET_HOOK_DIR="$inst/c2" bash "$here/install.sh" --dry-run --force >"$work/dry" 2>/dev/null
 check "a dry run says what it would do and changes nothing" "$(grep -c '^would' "$work/dry" | sed 's/^[1-9][0-9]*$/some/') $(find "$inst" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" "some bin claude state units "
+# What an install puts in place is recorded for the wall's What's new (#950); a dry run and
+# a failed install are not. In folders of their own: the dry-run case above lists what $inst holds.
+wn=$work/inst-whatsnew
+mkdir -p "$wn"; : >"$wn/no-folder"
+wninst() { KLEPSYDRA_DIR="$wn/$1" FLEET_STATE="$wn/s" FLEET_UNITS="$wn/u" FLEET_BIN="$wn/b" FLEET_HOOK_DIR="$2" FLEET_LOG="$wn/log" \
+  bash "$here/install.sh" --force --no-cutover "${@:3}" >/dev/null 2>&1; echo "rc=$?"; }
+wntip=$(git -C "$here" rev-parse -q --verify 'origin/main^{commit}' || echo HEAD)
+check "#950: an install records the commit of main it put in place, and when" \
+  "$(wninst app "$wn/c") $(jq -r '.fleet | "\(.commit) \(.installed_at - now | fabs < 300) \(.previous)"' "$wn/app/installed.json")" \
+  "rc=0 $(git -C "$here" merge-base HEAD "$wntip") true null"
+check "#950: a dry run records nothing" "$(wninst dry "$wn/c" --dry-run) $(find "$wn/dry" 2>/dev/null | wc -l)" "rc=0 0"
+check "#950: nor does an install that failed" "$(wninst bad "$wn/no-folder") $(find "$wn/bad" -name installed.json 2>/dev/null | wc -l)" "rc=1 0"
 # The fleet's slice and the workers' inside it, sized from MemTotal (the
 # fixture's 9948 MiB) less the 1536 MiB margin, and that less the orchestrator's
 # peak for the workers; MemoryMax only.

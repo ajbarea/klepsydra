@@ -30,6 +30,23 @@ main's on 12-22: 1,200 of 24,941 refused, 561 live) and `mut941.py` (only this b
 **At the job's end**: one line in needs-you.md for the root reinstall (command in docs/fleet-guard.md): until then the installed guard is the old one, so
 its log lines have no check or call id.
 **Verify**: `python3 -I fleet/test_guard_log.py`; `make test-guard` (last full run, before the redesign: 1077 of 1077 mutants killed).
+
+## Branch feat/whatsnew-950 (#950): "What's new" in the wall
+- Record: `fleet/whatsnew.py installed` (end of `fleet install`, never for a dry run or a failed one) writes `installed.json`; the app
+  carries its own commit, compiled in as `KLEPSYDRA_BUILT` by `scripts/built-stamp.sh`. A PR is in once every part it touches is at
+  or past it, so either part can be updated alone (docs/whats-new.md).
+- List: `whatsnew.json`, 30 days of merges, each PR's What line and maker's face, asked of GitHub once.
+- App: `fleet/src/whatsnew.rs` (the view, the follower), `src/whatsnew.rs` (commands; prefs `whatsnew_mark`, `whatsnew_seen`).
+- Wall: `src/fleet/whatsnew.{js,css}`: the mark (on narrow bars it ends the counts' line, so the bar keeps its height), the sheet (a
+  popover), the river. Settings: row `whatsnew_mark` with **Past updates**. Phone: `/whatsnew.json`, its look kept in the browser.
+- Water runs once and rests: guards.test.js allows no endless animation.
+- Shown only in the browser with demo data (`src/wall.html?demo&whatsnew`); the Windows app was compiled and tested with `--check`,
+  never built or installed.
+**Next**: independent review until clean, `make pre-push`, PR. Merge, `fleet install` and the app build are the orchestrator's; the
+first look after them lists the last 30 days.
+**Verify**: `python3 -I fleet/test_whatsnew.py`; `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib whatsnew` in src-tauri;
+`make test-fleet FLEET_SHARD=doctor`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`.
+
 ## Branch fix/river-truth-973 (#973, #974): the river's line, ask, lock and chip tell the truth
 - Line (#973): `hover()` set the line to `labelW + x`, but it sits inside `#wc-plot`, which starts after the names: off by 236 px (68 on
   a phone). Now `x`. Browser case `water_clock_line_under_mouse` (1920, 1280, 954, 390).
@@ -108,7 +125,7 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   6311e029), each checked live in the Windows app.
 - 🔄 this branch, one PR: the characters' switch (#824, that half only; the size half goes with #968), resets (#969),
   search by everyday words (#970), headings (#971).
-- 📋 the What's new switch: once #950 exists.
+- ✅ the What's new switch: on feat/whatsnew-950.
 
 **Code**
 - #824: `stillness()` in `fleet/idle.js` is the one signal (setting off, not known yet, or reduced motion);
