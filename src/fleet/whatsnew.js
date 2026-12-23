@@ -15,6 +15,9 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Whether the look `seen` (commit times by part) covers everything `held` does. */
 export const covers = (seen, held) => ["app", "fleet"].every((p) => (held?.[p] ?? 0) <= (seen?.[p] ?? 0));
 
+/** The later of two looks for each part: a look at an older build takes nothing back. */
+export const later = (a, b) => Object.fromEntries(["app", "fleet"].map((p) => [p, Math.max(a?.[p] ?? 0, b?.[p] ?? 0) || null]));
+
 /** Whether the header's mark shows for `view`, and its words: only for what came in since the last look, or before a first one. */
 export function markView(view, seen = null) {
   const fresh = view?.mark !== false && (view?.new > 0 || view?.first === true) && !covers(seen, view?.held);
@@ -318,8 +321,5 @@ export function createWhatsNew({ button, sheet, person, host, stand, open = null
     open: (from) => sheet.showPopover({ source: from }),
     /** The cast changed: the mark's faces with it. */
     dress: paint,
-    get mark() {
-      return view?.mark !== false;
-    },
   };
 }

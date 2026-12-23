@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -24,7 +25,12 @@ asked = [int(n) for n in re.findall(r"pullRequest\\(number:(\\d+)\\)", " ".join(
 with open(os.environ["GH_CALLS"], "a") as f:
     f.write(json.dumps(asked) + "\\n")
 prs = json.load(open(os.environ["GH_PRS"]))
-print(json.dumps({{"data": {{"repository": {{f"p{{n}}": prs.get(str(n)) for n in asked}}}}}}))
+got = {{f"p{{n}}": prs.get(str(n)) for n in asked}}
+lost = [k for k, v in got.items() if v is None]
+kind = os.environ.get("GH_ERROR", "NOT_FOUND")
+errors = {{"errors": [{{"type": kind, "path": ["repository", k]}} for k in lost]}} if lost else {{}}
+print(json.dumps({{"data": {{"repository": got}}}} | errors))
+sys.exit(bool(lost))
 """
 
 NOW = int(time.time())
@@ -73,6 +79,23 @@ class Line(unittest.TestCase):
         self.assertEqual(
             line("fix: t", "**What.** It now opens. The tray now opens."), "T"
         )
+
+    def test_an_abbreviation_ends_no_sentence_and_entities_are_characters(self):
+        for said, want in (
+            ("Uses e.g. Foo and v1.2. More.", "Uses e.g. Foo and v1.2"),
+            ("Old vs. New shows. More.", "Old vs. New shows"),
+            ("`fleet heavy` (#644), a queue, waits.", "Fleet heavy, a queue, waits"),
+            ("Rows &amp; cards line up.", "Rows & cards line up"),
+        ):
+            with self.subTest(said):
+                self.assertEqual(whatsnew.plain_line("t", f"**What.** {said}"), want)
+
+    def test_no_body_takes_long(self):
+        for body in ("(" + "#1234567" * 60 + "x", "[" * 60_000, "# " + " #" * 30_000):
+            start = time.monotonic()
+            whatsnew.plain_line("t", "**What.** a " + body)
+            whatsnew.plain_line("t", body)
+            self.assertLess(time.monotonic() - start, 1, body[:20])
 
     def test_a_long_line_ends_at_a_word(self):
         line = whatsnew.plain_line("feat: " + "word " * 80, "")
@@ -275,6 +298,86 @@ class Run(unittest.TestCase):
         self.run_it("installed")
         self.assertEqual(len(self.asked()), 3)
         self.assertEqual(self.lines(), ["Subject 1"])
+
+    def test_a_number_that_is_no_pull_request_costs_the_others_nothing(self):
+        self.merge(1, NOW - 50)
+        self.merge(2, NOW - 40)
+        del self.prs[2]
+        Path(self.env["GH_PRS"]).write_text(json.dumps(self.prs))
+        # An answer that failed for another reason is asked for again; an absent one is not.
+        self.run_it("installed", GH_ERROR="TIMEOUT")
+        self.assertEqual(self.lines(), ["Subject 2", "Line 1"])
+        for _ in range(2):
+            self.run_it("installed")
+        self.assertEqual(self.lines(), ["Subject 2", "Line 1"])
+        self.assertEqual(self.asked(), [[2, 1], [2]])
+
+    def test_a_list_of_odd_shape_is_replaced_and_costs_no_stamp(self):
+        one = self.merge(1, NOW - 50)
+        self.run_it("installed")
+        good = self.written("whatsnew.json")["changes"][0]
+        odd = [5, [{"asked": True}], [good | {"pr": [1]}], [good | {"at": "x"}], [None]]
+        for text in [json.dumps({"repo": "o/r", "changes": c}) for c in odd] + [
+            "[" * 200_000,
+            '{"repo": "o/r"}',
+            "[]",
+        ]:
+            with self.subTest(text[:60]):
+                (self.data / "whatsnew.json").write_text(text)
+                done = self.run_it("stamp")
+                self.assertEqual(
+                    (done.returncode, done.stdout), (0, f"{one} {NOW - 50}\n")
+                )
+                self.assertEqual(self.lines(), ["Line 1"])
+
+    def test_nothing_that_cannot_be_written_costs_the_stamp(self):
+        one = self.merge(1, NOW - 50)
+        (self.tmp / "file").write_text("")
+        for env in ("FLEET_STATE", "KLEPSYDRA_DIR"):
+            done = self.run_it("stamp", **{env: str(self.tmp / "file/under")})
+            self.assertEqual(
+                (done.returncode, done.stdout), (0, f"{one} {NOW - 50}\n"), env
+            )
+
+    def test_a_clone_that_has_not_fetched_takes_nothing_newer_away(self):
+        old = self.merge(1, NOW - 50)
+        self.merge(2, NOW - 40)
+        self.run_it("installed")
+        self.git("update-ref", "refs/remotes/origin/main", old)
+        self.git("checkout", "-q", old)
+        self.run_it("stamp")
+        self.assertEqual(self.lines(), ["Line 2", "Line 1"])
+
+    def test_the_data_folder_is_the_apps_on_each_system(self):
+        kernel = Path.read_text
+        name = "dev.ajsoftworks.klepsydra"
+        for release, env, want in (
+            (
+                "6.1-microsoft-standard",
+                {"USER": "u"},
+                f"/mnt/c/Users/u/AppData/Local/{name}",
+            ),
+            ("6.1-microsoft-standard", {}, None),
+            ("6.1-amd64", {"HOME": "/h"}, f"/h/.local/share/{name}"),
+            ("6.1-amd64", {"HOME": "/h", "XDG_DATA_HOME": "/x"}, f"/x/{name}"),
+            (
+                "6.1-amd64",
+                {"HOME": "/h", "XDG_DATA_HOME": "x"},
+                f"/h/.local/share/{name}",
+            ),
+            ("6.1-amd64", {}, None),
+            ("6.1-amd64", {"HOME": "/h", "KLEPSYDRA_DIR": "/k"}, "/k"),
+        ):
+            with self.subTest(release=release, env=env):
+                Path.read_text = lambda *_a, text=release, **_k: text
+                try:
+                    with mock.patch.dict(os.environ, env, clear=True):
+                        got = str(whatsnew.data_dir()) if want else None
+                        if not want:
+                            self.assertRaises(OSError, whatsnew.data_dir)
+                finally:
+                    Path.read_text = kernel
+                self.assertEqual(got, want)
 
     def test_the_makers_face_is_kept_once_found(self):
         self.merge(1, NOW - 50)

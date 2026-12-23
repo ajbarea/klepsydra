@@ -217,6 +217,9 @@ def settings_hold_the_switch_and_past_updates(wall):
     page.wait_for_timeout(150)
     asked = page.evaluate(CALLS, "set_whatsnew_mark")
     wall.check(asked == [{"on": False}], "the switch asks the app", asked)
+    # Before the new list is in, which the app sends after its answer.
+    got = [tog.get_attribute("aria-checked"), "Not changed" in row.inner_text()]
+    wall.check(got == ["false", False], "saved is saved: it shows off, and says nothing of a refusal", got)
     view(page, {**SEEN, "mark": False})
     wall.check(tog.get_attribute("aria-checked") == "false", "and shows what the app then says", tog.get_attribute("aria-checked"))
     past = row.get_by_role("button", name="Past updates")
@@ -229,6 +232,24 @@ def settings_hold_the_switch_and_past_updates(wall):
     got = page.evaluate("[document.getElementById('settings').hidden, document.getElementById('whatsnew').matches(':popover-open'), document.activeElement.textContent]")
     wall.check(got == [False, False, "Past updates"], "Escape closes the list alone and gives the focus back", got)
     page.close()
+
+
+def switch_works_before_any_list(wall):
+    for kept in (True, False):
+        page = open_app(wall, 1920, 1000, init=f"window.__answers = {{ get_whatsnew_mark: {json.dumps(kept)} }};")
+        page.click("#settings-open")
+        row = page.locator("#row-whatsnew_mark")
+        tog = row.locator("[role=switch]")
+        was = tog.get_attribute("aria-checked")
+        tog.click()
+        page.wait_for_timeout(150)
+        got = [was, tog.get_attribute("aria-checked"), "Not changed" in row.inner_text()]
+        wall.check(got == [json.dumps(kept), json.dumps(not kept), False], f"no list yet, kept {'on' if kept else 'off'}: the switch shows it, and changes it", got)
+        row.get_by_role("button", name="Past updates").click()
+        page.wait_for_timeout(350)
+        got = page.evaluate(STATE)
+        wall.check(got["open"] and got["sum"] == "No change to show yet.", "Past updates says there is none", got["sum"])
+        page.close()
 
 
 def motion_is_the_readers_choice(wall):
@@ -359,6 +380,7 @@ CASES = (
     sheet_says_what_it_leaves_out,
     links_open_through_the_app,
     settings_hold_the_switch_and_past_updates,
+    switch_works_before_any_list,
     motion_is_the_readers_choice,
     words_stand_out,
     phone_reads_and_never_writes,

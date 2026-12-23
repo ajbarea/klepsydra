@@ -1575,7 +1575,7 @@ pull request; dependency updates share one line, and the days before, up to 30, 
 below. Opening it counts as looking, so the button then goes until the next
 update. To hide the button for good, turn off **What's new** in Settings;
 **Past updates** there still opens the list. The phone wall shows the same list
-and keeps its own note of what you have seen.
+and keeps its own note of what you have seen. [Watch it for 13 seconds](assets/whats-new.mp4).
 
 <p align="center">
   <img src="assets/whats-new.png" alt="The What's new panel over the wall: Hephaestus beside the line '17 changes came in since you last looked', then one line per change, each with the face of the worker who made it on a river running down the left" width="800">

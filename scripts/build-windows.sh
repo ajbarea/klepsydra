@@ -259,6 +259,10 @@ check_nesting "$repo" "$stage" || exit 2
 # A .git file an older copy brought from a worktree points git at that worktree;
 # check_stage has shown it is not a checkout.
 if [[ -f $stage/.git ]]; then rm -f -- "$stage/.git"; fi
+# The commit of main this app will hold, for its What's new (#950): read before the copy, since
+# the stage has no .git and a pull during a build must not be claimed.
+built=""
+[[ ${1:-} == --check ]] || built=$(bash "$repo/scripts/built-stamp.sh" "$repo")
 # Everything except build output and VCS (a .git folder, or a worktree's .git
 # file); target/ and node_modules/ stay put.
 rsync -a --delete \
@@ -292,8 +296,6 @@ rm -f "$build_log"
 
 echo "==> cargo tauri build"
 build_log=$(mktemp)
-# The stage has no .git: the commit of main this app holds is read here, for its What's new (#950).
-built=$(bash "$repo/scripts/built-stamp.sh" "$repo")
 run_powershell -NoProfile -Command "$tools; \$env:KLEPSYDRA_BUILT = '$built'; cd '$stage_win'; npx --yes tauri build" >"$build_log" 2>&1 || {
   rc=$?
   tail -60 "$build_log"

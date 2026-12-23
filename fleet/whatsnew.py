@@ -21,6 +21,7 @@ changelog. A pull request already listed is never asked for again. With GitHub
 out of reach the line is the commit's subject, and the next run asks again.
 """
 
+import html
 import json
 import logging
 import logging.handlers
@@ -37,16 +38,13 @@ HERE = Path(__file__).resolve().parent
 STATE = Path(
     os.environ.get("FLEET_STATE") or Path.home() / ".local/state/fleet-orchestrator"
 )
-KLEPSYDRA_DIR = Path(
-    os.environ.get("KLEPSYDRA_DIR")
-    or "/mnt/c/Users/ajbar/AppData/Local/dev.ajsoftworks.klepsydra"
-)
 GH = os.environ.get("FLEET_GH", "gh")
 DAYS = 30
 BATCH = (
     40  # pull requests a query; GitHub allows 500,000 nodes, this asks for about 4,000
 )
 MAX_LINE = 180
+MAX_BLOCK = 2_000  # the characters of a paragraph read for its line
 GH_TIMEOUT_S = 60
 SHA = 12  # the characters of a commit id the fleet hook's day log keeps
 
@@ -60,6 +58,28 @@ PARTS = {
 
 
 log = logging.getLogger("fleet::whatsnew")
+
+
+def data_dir() -> Path:
+    """The app's data folder, found as the "klepsydra dir" block in hooks/klepsydra-fleet.sh finds it."""
+    env = os.environ
+    if env.get("KLEPSYDRA_DIR"):
+        return Path(env["KLEPSYDRA_DIR"])
+    name = "dev.ajsoftworks.klepsydra"
+    try:
+        kernel = Path("/proc/sys/kernel/osrelease").read_text(encoding="utf-8")
+    except OSError:
+        kernel = ""
+    if "microsoft" in kernel.lower():
+        if env.get("USER"):
+            return Path("/mnt/c/Users", env["USER"], "AppData/Local", name)
+    else:
+        data = env.get("XDG_DATA_HOME", "")
+        if data.startswith("/"):
+            return Path(data, name)
+        if env.get("HOME", "").startswith("/"):
+            return Path(env["HOME"], ".local/share", name)
+    raise OSError("no KLEPSYDRA_DIR, and nothing here says where the app's data is")
 
 
 class JsonLines(logging.Formatter):
@@ -78,17 +98,21 @@ class JsonLines(logging.Formatter):
 
 
 def setup_log() -> None:
-    folder = STATE / "log"
-    folder.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(
-        folder / "whatsnew.log", maxBytes=1 << 20, backupCount=1
-    )
-    handler.setFormatter(JsonLines())
-    log.addHandler(handler)
     term = logging.StreamHandler(sys.stderr)
     term.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(term)
     log.setLevel(logging.INFO)
+    folder = STATE / "log"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            folder / "whatsnew.log", maxBytes=1 << 20, backupCount=1
+        )
+    except OSError as e:
+        event(logging.WARNING, f"no log file: {e}")
+        return
+    handler.setFormatter(JsonLines())
+    log.addHandler(handler)
 
 
 def event(level: int, message: str, **fields: object) -> None:
@@ -158,12 +182,18 @@ def words(md: str) -> str:
     md = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", md)
     md = re.sub(r"<[^>]+>", "", md)
     md = re.sub(r"\*\*|__|`", "", md)
-    md = re.sub(r"\s*\((?:[\w./-]*#\d+(?:,\s*)?)+\)", "", md)
-    return re.sub(r"\s+", " ", md).strip()
+    md = re.sub(r"\s+", " ", md)
+    ref = r"[\w./-]*#\d+"
+    md = re.sub(rf" ?\({ref}(?:(?:, ?| ){ref})*\)", "", md)
+    return html.unescape(re.sub(r" ([,;])", r"\1", md)).strip()
 
 
 def sentences(text: str) -> list[str]:
-    return re.split(r"(?<=[.!?])\s+(?=[\"'“(]?[A-Z0-9])", text)
+    """TEXT's sentences; "e.g.", "i.e.", "vs." and "cf." end none."""
+    return re.split(
+        r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\bcf\.)(?<=[.!?])\s+(?=[\"'“(]?[A-Z0-9])",
+        text,
+    )
 
 
 def tidy(line: str) -> str:
@@ -181,7 +211,7 @@ LABEL = re.compile(
 WHAT = re.compile(r"^what( changed| changes)?$", re.I)
 # A sentence that leans on the one before it says nothing alone.
 LEANS = re.compile(
-    r"^(It|Its|They|Their|This|That|These|Those|Now|Then|Here|There|Both|Each|So|But|And|Before|Since|Until)\b"
+    r"^(It|Its|They|Their|This|That|These|Those|Now|Then|Here|There|Both|Each|So|But|And|Also|Before|Since|Until)\b"
 )
 
 
@@ -201,7 +231,7 @@ def plain_line(title: str, body: str) -> str:
     what, opening = "", []
     label = ""
     for block in re.split(r"\n\s*\n", top):
-        block = block.strip()
+        block = block.strip()[:MAX_BLOCK]
         found = LABEL.match(block)
         if found:
             label = (found[1] or found[2]).strip(" .:")
@@ -242,6 +272,8 @@ def slug(repo: Path) -> str:
 
 
 def ask_batch(name: str, numbers: list[int]) -> dict[int, dict]:
+    """What GitHub says of NUMBERS; {} for one that is no pull request (a commit may
+    end in an issue's number), and nothing for one it did not answer for."""
     owner, _, repo = name.partition("/")
     fields = "title body author{login} commits(first:100){nodes{commit{oid}}}"
     each = " ".join(f"p{n}:pullRequest(number:{n}){{{fields}}}" for n in numbers)
@@ -253,10 +285,20 @@ def ask_batch(name: str, numbers: list[int]) -> dict[int, dict]:
             capture_output=True,
             text=True,
             timeout=GH_TIMEOUT_S,
-            check=True,
         )
-        got = json.loads(done.stdout)["data"]["repository"]
-        return {int(k[1:]): v for k, v in got.items() if v}
+        # One number that is no pull request makes gh exit 1, with the others' answers printed.
+        try:
+            said = json.loads(done.stdout)
+            got = said["data"]["repository"].items()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            done.check_returncode()
+            raise
+        absent = {
+            e["path"][-1]
+            for e in said.get("errors") or []
+            if e.get("type") == "NOT_FOUND" and e.get("path")
+        }
+        return {int(k[1:]): v or {} for k, v in got if v or k in absent}
     except (
         OSError,
         subprocess.SubprocessError,
@@ -337,29 +379,41 @@ def write_json(path: Path, data: dict) -> None:
 def read(path: Path) -> dict:
     try:
         v = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return v if isinstance(v, dict) else {}
+
+
+def listed(path: Path, name: str) -> dict[int, dict]:
+    """The changes of repository NAME in the list at PATH that GitHub answered for, by number."""
+    old = read(path)
+    changes = old.get("changes")
+    if old.get("repo") != name or not isinstance(changes, list):
+        return {}
+    kinds = {"pr": int, "at": int, "line": str, "parts": list, "deps": bool}
+    return {
+        c["pr"]: c
+        for c in changes
+        if isinstance(c, dict)
+        and c.get("asked") is True
+        and all(isinstance(c.get(k), kind) for k, kind in kinds.items())
+        and isinstance(c.get("face"), str | None)
+    }
 
 
 def refresh(repo: Path, folder: Path, now: int) -> dict:
     """Write whatsnew.json for main as this checkout knows it."""
     path = folder / "whatsnew.json"
-    old = read(path)
     name = slug(repo)
-    listed = {
-        c["pr"]: c
-        for c in old.get("changes") or []
-        if isinstance(c, dict) and c.get("asked") and old.get("repo") == name
-    }
+    known = listed(path, name)
     rows = merged(repo)
-    missing = [r["pr"] for r in rows if r["pr"] not in listed]
+    missing = [r["pr"] for r in rows if r["pr"] not in known]
     got = ask_github(name, missing) if missing and name else {}
     faces = makers(folder / "history") if got else {}
     changes = []
     for r in rows:
-        if r["pr"] in listed:
-            changes.append(listed[r["pr"]])
+        if r["pr"] in known:
+            changes.append(known[r["pr"]])
             continue
         pr = got.get(r["pr"])
         title = pr["title"] if pr else r["subject"]
@@ -373,9 +427,17 @@ def refresh(repo: Path, folder: Path, now: int) -> dict:
                 "parts": r["parts"],
                 "deps": dependencies(title, author),
                 "face": maker([n["commit"]["oid"] for n in nodes], faces),
-                "asked": pr is not None,
+                "asked": r["pr"] in got,
             }
         )
+    # Read again: an install and a build at once each keep what the other was told, and a
+    # clone that has not fetched lately takes nothing newer away.
+    known = listed(path, name)
+    changes = [c if c["asked"] else known.get(c["pr"], c) for c in changes]
+    here = {c["pr"] for c in changes}
+    tip = max((c["at"] for c in changes), default=now - DAYS * 86400)
+    changes += [c for pr, c in known.items() if pr not in here and tip < c["at"] <= now]
+    changes.sort(key=lambda c: -c["at"])
     data = {"v": 1, "repo": name, "written_at": now, "changes": changes}
     write_json(path, data)
     event(
@@ -416,13 +478,17 @@ def main(argv: list[str]) -> int:
     repo = Path(os.environ.get("WHATSNEW_REPO") or HERE.parent)
     now = int(time.time())
     try:
+        # First, and whatever follows: a list that cannot be written costs a build no stamp.
         if argv == ["stamp"]:
             print(*held(repo), flush=True)
-        KLEPSYDRA_DIR.mkdir(parents=True, exist_ok=True)
+        folder = data_dir()
+        folder.mkdir(parents=True, exist_ok=True)
         if argv == ["installed"]:
-            record(repo, KLEPSYDRA_DIR, now)
-        refresh(repo, KLEPSYDRA_DIR, now)
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
+            record(repo, folder, now)
+        refresh(repo, folder, now)
+    except (
+        Exception
+    ) as e:  # said in the log and by the exit code; an install or a build goes on
         event(
             logging.ERROR,
             "what's new not written",

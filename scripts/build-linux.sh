@@ -15,6 +15,9 @@ for harness in src/dev-fixture.json src/dev-fleet.json; do
   fi
 done
 
+# The commit of main this app will hold, for its What's new (#950), before anything is built.
+built=$(bash scripts/built-stamp.sh "$repo")
+
 echo "==> installing frontend tooling"
 npm install --no-fund --no-audit --no-package-lock 2>&1 | tail -5
 
@@ -24,7 +27,7 @@ stamp=$(mktemp)
 trap 'rm -f "$stamp"' EXIT
 
 echo "==> cargo tauri build"
-KLEPSYDRA_BUILT=$(bash scripts/built-stamp.sh "$repo") npx --yes tauri build --bundles deb 2>&1 | tail -30
+KLEPSYDRA_BUILT=$built npx --yes tauri build --bundles deb 2>&1 | tail -30
 
 deb=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -newer "$stamp" 2>/dev/null | head -1 || true)
 if [[ -z "$deb" ]]; then

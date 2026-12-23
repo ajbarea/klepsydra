@@ -19,6 +19,8 @@ pub const FILE: &str = "whatsnew.json";
 pub const INSTALLED: &str = "installed.json";
 /// The most of either file read.
 const MAX_BYTES: u64 = 1 << 20;
+/// A time past this (the year 2100) is no commit's.
+const MAX_TIME: i64 = 4_102_444_800;
 /// The most pull requests shown.
 const MAX_CHANGES: usize = 400;
 /// The most characters of a line.
@@ -116,7 +118,7 @@ pub fn view(raw: &str, installed: Option<&str>, app: Option<i64>, seen: Parts) -
         else {
             continue;
         };
-        if !listed.insert(pr) {
+        if !(0..MAX_TIME).contains(&at) || !listed.insert(pr) {
             continue;
         }
         let touches = |part: &str| {
@@ -223,8 +225,13 @@ impl Follower {
         if self.stamps == Some(stamps) {
             return None;
         }
-        self.stamps = Some(stamps);
-        self.texts = [&paths[0], &paths[1]].map(|p| crate::bounded::read_text(p, MAX_BYTES).ok());
+        let read = [&paths[0], &paths[1]].map(|p| crate::bounded::read_text(p, MAX_BYTES));
+        // One that could not be read this time is read again at the next look.
+        let settled = !read
+            .iter()
+            .any(|r| matches!(r, Err(crate::bounded::Refused::Unreadable(_))));
+        self.stamps = settled.then_some(stamps);
+        self.texts = read.map(Result::ok);
         self.again()
     }
 
@@ -420,6 +427,29 @@ mod tests {
             assert_eq!(built(Some(bad)), None, "{bad}");
         }
         assert_eq!(built(None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_list_that_could_not_be_read_once_is_read_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("klepsydra-whatsnew-once-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, list()).unwrap();
+        let mode = |m| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(m)).unwrap();
+        let mut f = Follower::new(Some(300), Parts::default(), true);
+        mode(0);
+        let unread = std::fs::read(&path).is_err(); // root reads it all the same
+        assert_eq!(f.step(&dir).is_none(), unread);
+        mode(0o600); // the file's own time stays as it was
+        assert_eq!(f.step(&dir).is_some(), unread);
+        assert!(f.step(&dir).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

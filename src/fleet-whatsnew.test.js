@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { byDay, covers, fold, leftOut, makers, markView, riverPaths, summary } from "./fleet/whatsnew.js";
+import { byDay, covers, fold, later, leftOut, makers, markView, riverPaths, summary } from "./fleet/whatsnew.js";
 
 globalThis.window ??= {}; // feed.js asks it whether the app is there
 const { demoWhatsNewUrl } = await import("./fleet/feed.js");
@@ -30,6 +30,12 @@ test("a look on this page hides its own mark until something newer is held", () 
   assert.equal(markView(view, { app: 5 }).hidden, false);
   for (const odd of [null, "x", 3, [], {}]) assert.equal(markView(view, odd).hidden, false, "storage of no use hides nothing");
   assert.equal(covers({ app: 5, fleet: 7 }, { app: null, fleet: 7 }), true, "a part that cannot say what it holds");
+});
+
+test("a look at an older build takes nothing back", () => {
+  assert.deepEqual(later({ app: 5, fleet: 7 }, { app: 3, fleet: 9 }), { app: 5, fleet: 9 });
+  assert.deepEqual(later(null, { app: 3, fleet: null }), { app: 3, fleet: null });
+  assert.deepEqual(later({ app: 3 }, null), { app: 3, fleet: null });
 });
 
 test("the summary counts what came in and names who made the most", () => {

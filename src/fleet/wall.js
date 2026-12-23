@@ -26,7 +26,7 @@ import { follow } from "../ipc.js";
 import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
-import { createWhatsNew } from "./whatsnew.js";
+import { createWhatsNew, later } from "./whatsnew.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
@@ -1521,15 +1521,29 @@ const whatsNew = createWhatsNew({
       tauri("whatsnew_seen", { held }).catch((err) => log.warn("the look at What's new was not kept", err));
       return;
     }
-    whatsNewLook = held;
+    whatsNewLook = later(whatsNewLook, held);
     if (!served) return;
     try {
-      localStorage.setItem(WHATSNEW_SEEN, JSON.stringify(held));
+      localStorage.setItem(WHATSNEW_SEEN, JSON.stringify(whatsNewLook));
     } catch {} // no storage: the mark shows again after a reload
   },
 });
+// Whether the mark is wanted, as the app keeps it: known before any list is, and the moment a choice is saved.
+let whatsNewMark = true;
+if (inTauri)
+  tauri("get_whatsnew_mark")
+    .then((on) => {
+      whatsNewMark = on !== false;
+      settingsController?.sync("whatsnew_mark");
+    })
+    .catch((err) => log.warn("get_whatsnew_mark failed; the switch shows its default", err));
+const setWhatsNewMark = async (on) => {
+  await tauri("set_whatsnew_mark", { on });
+  whatsNewMark = on;
+};
 const showWhatsNew = (view) => {
   whatsNew.take(view);
+  if (typeof view?.mark === "boolean") whatsNewMark = view.mark;
   whatsNewPast.hidden = !view;
   settingsController?.sync("whatsnew_mark");
 };
@@ -2543,8 +2557,8 @@ const settingsPage = () => (settingsController ??= mountSettings({
       wire: (row) => wireOpacityPick({ ...row, invoke: tauri, subscribe: (fn) => subscribeOpacity(fn, { inTauri, follow }), log }),
     },
     whatsNew: {
-      view: inApp(() => ({ value: whatsNew.mark })),
-      write: (on) => tauri("set_whatsnew_mark", { on }),
+      view: inApp(() => ({ value: whatsNewMark })),
+      write: setWhatsNewMark,
       press: (from) => whatsNew.open(from),
     },
     newSession: { view: inApp(nsView), write: (id) => setDefault(id || null) },
