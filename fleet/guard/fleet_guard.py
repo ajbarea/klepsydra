@@ -4796,8 +4796,8 @@ def names_all_tests(path):
     parts = [x for x in path.split("/") if x not in ("", ".")]
     if parts and re.fullmatch(r"(test_)?\*(_test)?\.py", parts[-1]):
         parts.pop()
-    if not parts or re.search(r"\.\w+$|::", parts[-1]):
-        return not parts
+    if not parts:
+        return True
     if parts[-1] == "unit" and len(parts) > 1:
         parts.pop()
         return parts[-1] in ("tests", "test")
