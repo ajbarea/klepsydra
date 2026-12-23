@@ -4576,12 +4576,12 @@ def decide_detail(payload, ctx_home=None):
 VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S)+"""  # a shell word: its quoted parts hold their spaces
 # A name that holds a secret's word. Tried once per name, from its start: free to start
 # anywhere in it, the time grows with the cube of a long name's length.
-SECRET_NAME = r"(?=[\w-]*(?:token|secret|passw(?:or)?d|api[_-]?key|auth|credential))[\w-]+"
+SECRET_NAME = r"(?=[\w-]*(?:token|secret|passw(?:or)?d|(?:api|private|access)[_-]?key|auth|credential))[\w-]+"
 SECRETS = [  # patterns, compiled on the first refusal (an allowed call never needs them)
     (
         r"A[KS]IA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
         r"xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|[rs]k_live_[A-Za-z0-9]{16,}|"
-        r"GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*|"
+        r"GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|(?<![\w-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*|"
         r"sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}|"
         # a key block whole: to its END line, or all that follows when it has none
         r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\s\S]*)"
@@ -4591,6 +4591,8 @@ SECRETS = [  # patterns, compiled on the first refusal (an allowed call never ne
     rf"(?i)(?<![\w-])({SECRET_NAME}[\"'\\]*\s*[:=]\s*)" + VALUE,
     rf"(?i)(?<![\w-])(--{SECRET_NAME}\s+)" + VALUE,
     r"(://[^/\s:@]*:)[^/\s@]+(?=@)",
+    r"(?i)(\bcookie:\s*)[^\"'\n]+",
+    r"(\b(?:sshpass|mysql\w*)\b[^;|&\n]{0,200}?\s-p\s?)" + VALUE,
     r"(\s(?:-u|--user)[ =]?[\"']?[^\s:\"']+:)[^\s\"']+",
 ]
 
@@ -4607,7 +4609,7 @@ def shown(text, n):
     hook that times out loses its reason; a word the cut falls in is left out, as a
     secret cut in two has no shape to know it by."""
     if len(text) > 4 * n:
-        text = text[: 4 * n].rsplit(None, 1)[0]
+        text = " ".join(text[: 4 * n].rsplit(None, 1)[:1])
     return redact(text)[:n]
 
 

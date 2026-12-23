@@ -94,9 +94,11 @@ def call_of(r: dict) -> dict | None:
     for root in projects():
         for f in (*root.glob(f"*/{sid}.jsonl"), *root.glob(f"*/{sid}/**/*.jsonl")):
             for d in rows(f, tid):
+                if not d.get("cwd"):  # an API request's copy of the call: its folder is not known
+                    continue
                 for b in tool_calls(d):
                     if b.get("id") == tid and isinstance(b.get("input"), dict):
-                        return {"tool": str(b.get("name")), "input": b["input"], "cwd": str(d.get("cwd") or "")}
+                        return {"tool": str(b.get("name")), "input": b["input"], "cwd": str(d["cwd"])}
     return None
 
 
@@ -114,6 +116,20 @@ def what(r: dict, width: int = 100) -> str:
     """R's call on one line: its command, or the file it writes."""
     text = plain(r.get("command") or f"({r.get('check') or r.get('rule')}: no command in the log)")
     return text if len(text) <= width else text[: width - 3] + "..."
+
+
+def clean(held: dict) -> dict:
+    """HELD with its secrets redacted: by the guard's patterns (a key block, curl -u) first,
+    then by trace.py's, which know what a key's name says of its value."""
+    redact = load("guard/fleet_guard.py").redact
+
+    def each(x: object) -> object:
+        if isinstance(x, dict):
+            return {redact(str(k)): each(v) for k, v in x.items()}
+        return [each(v) for v in x] if isinstance(x, list) else redact(x) if isinstance(x, str) else x
+
+    # Their mark would read as two redirects in a command judged again.
+    return json.loads(json.dumps(load("trace.py").scrub(each(held))).replace("<redacted>", "REDACTED"))
 
 
 def misfire(args: argparse.Namespace) -> int:
@@ -135,9 +151,7 @@ def misfire(args: argparse.Namespace) -> int:
     r = found[-1]
     mark = "suggestion" if args.suggestion else "right" if args.right else "wrong"
     call = call_of(r)
-    held = {"why": " ".join(words), "refusal": r, "call": call}
-    # trace.py's own redaction; its mark would read as two redirects in a command judged again.
-    safe = json.loads(json.dumps(load("trace.py").scrub(held)).replace("<redacted>", "REDACTED"))
+    safe = clean({"why": " ".join(words), "refusal": r, "call": call})
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     line = json.dumps({"id": r["run_id"], "ts": now, "mark": mark, "by": sid or "", **safe, "redacted": safe["call"] != call})
     MARKS.parent.mkdir(parents=True, exist_ok=True)

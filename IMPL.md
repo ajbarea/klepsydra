@@ -4,22 +4,16 @@
 - The refusal's fleet.log line (`log_refusal`, and `record` in fleet-guard.sh) now has the id the refusal shows, the check's name,
   the `agent_id` and the `tool_use_id`. The transcript holds the call whole, so the guard writes no copy of its own.
 - `fleet guard misfire [ID] [--suggestion | --right] 'WHY'`, `misfires` (judged again by the checkout's guard), `log`, `stats`:
-  `fleet/guard_log.py`. A mark keeps the call, redacted by trace.py's `scrub`, in `guard-misfires.jsonl`.
+  `fleet/guard_log.py`. A mark keeps the call, secrets redacted, in `guard-misfires.jsonl`.
 - `shown()` cuts a text before it redacts it, since the patterns' time grows with the square of the length.
 - Marking never changes a verdict. No refusal is made or lifted by this branch.
-- Checks: `refusal_ids` in fleet/guard/test_guard.py with 15 mutants, `fleet/test_guard_log.py` (CI step "Guard log tests").
+- Checks: `refusal_ids` in fleet/guard/test_guard.py with 19 mutants, `fleet/test_guard_log.py` (CI step "Guard log tests").
 - Before (7 days to 12-23, `fleet guard stats`): 593 refusals of 26,102 guarded calls, 2.3 per 100.
 - Review r1 (fresh Opus): 6 Should-fix (redaction slow and leaky, flag order, mistyped ids, a rate with no log, a log failure that
   changed the refusal), 7 nits; fixed, most by dropping the second copy of the call.
-- Review r2 (fresh Opus, on 4a1867c5): not clean, 1 Should-fix, 4 nits. **OPEN, fix these first:**
-  1. Should-fix, guard_log.py `misfire`: a mark is redacted by trace.py's `scrub` alone, which misses shapes the guard's `SECRETS` knows
-     (`curl -u me:S`, `redis://:S@h`, `sk_live_`, `ASIA`, a PEM body). Run both (the guard's `redact` on short pieces only: its time grows
-     with the square of the length), and run `refusal_ids`' table of shapes through a mark in test_guard_log.py.
-  2. `call_of`: skip a transcript line with no `cwd` (`api-request-blob` lines repeat a call without one; 1 of 466 real refusals).
-  3. `shown()`: 4,100 leading blanks make `rsplit(None, 1)[0]` raise IndexError, so no line is logged.
-  4. fleet-guard.sh `record`: `tool_use_id` or `agent_id` keys inside `tool_input` can stand in for the real ones on the entry's own line.
-  5. Shapes still in the log line: `PRIVATE_KEY=S`, `Cookie: sid=S`, `sshpass -p S`, `mysql -pS`.
-**Next**: fix those, fresh Opus review until clean (r3), squash the wip commits' story into the PR body, `make pre-push`, PR (bug or enhancement,
+- Review r2 (fresh Opus, on 4a1867c5): 1 Should-fix (a mark kept secrets the log hides), 4 nits; all fixed. A mark is now redacted by the
+  guard's patterns, then trace.py's; both places are tested on one list of shapes (`secret_shapes()` in test_guard.py).
+**Next**: fresh Opus review until clean (r3), squash the wip commits' story into the PR body, `make pre-push`, PR (bug or enhancement,
 `engine:opus`, assignee), merge. Then the `friction-harvest` prompt in `~/.local/state/fleet-orchestrator/schedule.json` reads
 `fleet guard stats` and `fleet guard misfires`.
 **Then, in order (the brief has the details)**: #989 (each refusal's way out as data, and a test that it passes the guard and fits the job; about

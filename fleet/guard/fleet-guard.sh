@@ -21,9 +21,15 @@ record() { # ID REASON (JSON text)
   [[ ${args[0]:-} == --home && -n ${args[1]:-} ]] && home=${args[1]}
   log=$home/.local/state/fleet-orchestrator/log
   TZ=UTC printf -v ts '%(%Y-%m-%dT%H:%M:%S)T.000Z' -1
-  for k in session_id agent_id tool_use_id; do
-    [[ ${payload:-} =~ \"$k\":[[:space:]]*\"([A-Za-z0-9_-]{1,80})\" ]] && ids+=", \"$k\": \"${BASH_REMATCH[1]}\""
+  # The call's own ids stand before the tool's input, and its tool_use_id after it; only the
+  # ends are read, as an input may hold the same names, or megabytes.
+  local head=${payload:0:4096} tail=${payload:0-512}
+  [[ -n $tail ]] || tail=$payload
+  head=${head%%\"tool_input\":*} tail=\"tool_use_id\":${tail##*\"tool_use_id\":}
+  for k in session_id agent_id; do
+    [[ $head =~ \"$k\":[[:space:]]*\"([A-Za-z0-9_-]{1,80})\" ]] && ids+=", \"$k\": \"${BASH_REMATCH[1]}\""
   done
+  [[ $tail =~ ^\"tool_use_id\":[[:space:]]*\"([A-Za-z0-9_-]{1,80})\" ]] && ids+=", \"tool_use_id\": \"${BASH_REMATCH[1]}\""
   {
     [[ -d $log ]] || mkdir -p -- "$log"
     printf '{"ts": "%s", "level": "WARN", "target": "fleet::guard", "message": "guard refused a call (malformed)", "run_id": "%s", "event": "fleet.guard.refused", "rule": "malformed", "check": "entry", "tool": "%s", "reason": "%s"%s}\n' \

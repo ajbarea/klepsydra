@@ -2951,6 +2951,23 @@ def entry_runs_at_home():
     return [f"the entry run without --home: {m}" for m in re.findall(bare, Path(__file__).read_text())]
 
 
+def secret_shapes():
+    """Commands holding a secret in the shapes one is met in: each run of S (and
+    the words after it in quotes) must go whole, from the log and from a mark
+    (fleet/test_guard_log.py)."""
+    key = "-----BEGIN RSA " + "PRIVATE KEY-----\nSSSSSSSS\n-----END RSA " + "PRIVATE KEY-----"
+    q = "SSSSSSSS horse battery"
+    return (
+        f"echo '{key}'", f"echo '{key[:41]}'", f"DB_PASSWORD='{q}' x", f'x --password "{q}"', 'TOKEN="abc"SSSSSSSS x', "git clone https://me:SSSSSSSS@h/x",
+        "redis-cli -u redis://:SSSSSSSS@h", "curl -u me:SSSSSSSS h", "curl --user 'me:SSSSSSSS' h", "curl -H 'X-Api-Key: SSSSSSSS' h",
+        "curl -H 'Author" + "ization: SSSSSSSS' h", "curl -H 'Author" + "ization: Bearer SSSSSSSSSSSSSSSS' h", """echo '{"password": "SSSSSSSS"}'""",
+        r'''echo "{\"password\": \"SSSSSSSS\"}" ''', "echo 'password: SSSSSSSS'", 'echo password = "SSSSSSSS"', "x --client-secret SSSSSSSS", "echo sk_live_" + "SSSSSSSS" * 3,
+        "echo ASIA" + "S" * 16, "A_TOKEN=" + "x" * 3970 + " ghp_" + "S" * 36,  # the first shrinks, so the text shown reaches the cut in the second
+        "curl -ume:SSSSSSSS h", "curl -H 'Coo" + "kie: sid=SSSSSSSS; b=SSSSSSSS' h", "sshpass -p SSSSSSSS ssh h", "sshpass -pSSSSSSSS ssh h",
+        "mysql -u root -pSSSSSSSS db", "PRIVATE_KEY=SSSSSSSS x", "AWS_SECRET_ACCESS_KEY=SSSSSSSS x", "echo eyJ" + "S" * 12 + ".eyJ" + "S" * 12 + ".SSSS",
+    )  # fmt: skip
+
+
 def refusal_ids(run, home, shown):
     """A refusal's line leads back to its call (#941): the id the refusal shows,
     the check that refused, and the tool_use_id under which the session's
@@ -2978,22 +2995,15 @@ def refusal_ids(run, home, shown):
     edit = last({"file_path": target, "content": "x"}, "Write")[0]
     if [e.get("check") for e in edit] != ["check_file"]:  # refused through deny_protected, a helper
         fails.append(f"a refusal names its helper, not its check: {edit}")
-    # Secrets in the shapes a command or a path holds them; each S below must go whole.
-    key = "-----BEGIN RSA " + "PRIVATE KEY-----\nSSSSSSSS\n-----END RSA " + "PRIVATE KEY-----"
-    q = "SSSSSSSS horse battery"
-    for cmd in (
-        f"echo '{key}'", f"echo '{key[:41]}'", f"DB_PASSWORD='{q}' x", f'x --password "{q}"', 'TOKEN="abc"SSSSSSSS x', "git clone https://me:SSSSSSSS@h/x",
-        "redis-cli -u redis://:SSSSSSSS@h", "curl -u me:SSSSSSSS h", "curl --user 'me:SSSSSSSS' h", "curl -H 'X-Api-Key: SSSSSSSS' h",
-        "curl -H 'Author" + "ization: SSSSSSSS' h", "curl -H 'Author" + "ization: Bearer SSSSSSSSSSSSSSSS' h", """echo '{"password": "SSSSSSSS"}'""",
-        r'''echo "{\"password\": \"SSSSSSSS\"}" ''', "echo 'password: SSSSSSSS'", 'echo password = "SSSSSSSS"', "x --client-secret SSSSSSSS", "echo sk_live_" + "SSSSSSSS" * 3,
-        "echo ASIA" + "S" * 16, "A_TOKEN=" + "x" * 3970 + " ghp_" + "S" * 36,  # the first shrinks, so the text shown reaches the cut in the second
-    ):  # fmt: skip
+    for cmd in secret_shapes():
         text = json.dumps(last(f"{cmd}; echo x > fleet/cap.sh")[0])
         if "SSSS" in text or "horse" in text or "battery" in text or "<redacted>" not in text:
             fails.append(f"refusal log: a secret is not redacted: {cmd[:80]!r}: {text[:600]}")
     text = json.dumps(last({"file_path": str(home / "ajsoftworks/klepsydra/fleet" / ("ghp_" + "S" * 36)), "content": "x"}, "Write")[0])
     if "SSSS" in text:
         fails.append(f"refusal log: a secret in a path is not redacted: {text[:400]}")
+    if "past" in shown("A_TOKEN=" + "x" * 5000 + " past", 1000):  # the bound that holds whatever a pattern costs
+        fails.append("refusal log: more than four times the text shown is read")
     # Text that makes a careless pattern crawl: a refusal past the hook's 15 s loses its reason.
     for unit in ("auth", "secret_", "eyJ", "://", '"', "\\", "-----BEGIN PRIVATE KEY-----", "a=", "--token "):
         t = time.monotonic()
@@ -3001,6 +3011,8 @@ def refusal_ids(run, home, shown):
         if time.monotonic() - t > 1:
             fails.append(f"refusal log: 200 KB of {unit!r} took {time.monotonic() - t:.1f} s to redact")
             break
+    if len(last("\n" * 4100 + "echo x > fleet/cap.sh")[0]) != 1:
+        fails.append("a refused command after 4,100 blank lines is not on record")
     # Nothing in the payload can turn the refusal into another one.
     deep = []
     for _ in range(1500):
@@ -3016,7 +3028,14 @@ def refusal_ids(run, home, shown):
     want = {"event": "fleet.guard.refused", "rule": "malformed", "check": "entry", "session_id": "sid-2", "tool_use_id": "toolu_2"}
     if len(rows) != 1 or any(rows[0].get(k) != v for k, v in want.items()):
         fails.append(f"the entry's own refusal is not on record: {rows}")
-    elif rows[0]["reason"] not in why or f"fleet guard misfire {rows[0]['run_id']} " not in why or not rows[0]["ts"].endswith("Z"):
+    # Its ids are the call's own, not ones the tool's input holds.
+    forged = '{"session_id": "sid-3", "no": "tool", "tool_input": {"agent_id": "bad", "tool_use_id": "bad", "x": "%s"}, "tool_use_id": "toolu_3"}'
+    for pad in ("", "y" * 9000):
+        run(forged % pad)
+        got = json.loads(log.read_text().splitlines()[-1])
+        if (got["session_id"], got.get("agent_id"), got.get("tool_use_id")) != ("sid-3", None, "toolu_3"):
+            fails.append(f"the entry's line takes an id from the tool's input: {got}")
+    if len(rows) == 1 and (rows[0]["reason"] not in why or f"fleet guard misfire {rows[0]['run_id']} " not in why or not rows[0]["ts"].endswith("Z")):
         fails.append(f"the entry's refusal and its line differ: {why!r} {rows[0]}")
     return fails
 
@@ -4006,7 +4025,7 @@ MUTANTS = [
     ('a refusal that names a helper as its check', 'fleet_guard.py', '        while f.f_back and f.f_code.co_name.startswith(("deny_", "<")):\n', '        while False:\n'),
     ('a refusal without its misfire command', 'fleet_guard.py', '{END}{MISFIRE.format(rid)}', '{END}'),
     ('a long text redacted whole, however slow', 'fleet_guard.py', '    if len(text) > 4 * n:\n', '    if False:\n'),
-    ("a secret cut in two where the text is cut", 'fleet_guard.py', '        text = text[: 4 * n].rsplit(None, 1)[0]\n', '        text = text[: 4 * n]\n'),
+    ("a secret cut in two where the text is cut", 'fleet_guard.py', '        text = " ".join(text[: 4 * n].rsplit(None, 1)[:1])\n', '        text = text[: 4 * n]\n'),
     ('a key block redacted by its header alone', 'fleet_guard.py', '(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\\s\\S]*)"\n', '"\n'),
     ("a quoted secret's first word redacted alone", 'fleet_guard.py', """|'[^']*'|\\S)+""", """|\\S)+"""),
     ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""(?:"(?:[^"\\]|\\.)*"|'""", """(?:'"""),
@@ -4015,6 +4034,10 @@ MUTANTS = [
     ("curl's user and password kept", 'fleet_guard.py', """    r"(\\s(?:-u|--user)[ =]?[\\"']?[^\\s:\\"']+:)[^\\s\\"']+",\n""", ''),
     ('a secret in a path logged', 'fleet_guard.py', '        "path": shown(detail["path"], 400),\n', '        "path": detail["path"][:400],\n'),
     ('a refusal lost to its log', 'fleet_guard.py', '        except Exception:  # whatever it is, the refusal stands\n', '        except ZeroDivisionError:\n'),
+    ("a header's cookies kept", 'fleet_guard.py', """    r"(?i)(\\bcookie:\\s*)[^\\"'\\n]+",\n""", ''),
+    ("sshpass's password kept", 'fleet_guard.py', '(?:sshpass|mysql', '(?:mysql'),
+    ("the entry's ids read from the tool's input", 'fleet-guard.sh', 'head=${head%%\\"tool_input\\":*} ', ''),
+    ("the entry's call id read from the tool's input", 'fleet-guard.sh', '${tail##*\\"tool_use_id\\":}', '${payload#*\\"tool_use_id\\":}'),
     ("the entry's refusal not on record", 'fleet-guard.sh', '  record "$id" "$r"\n', ''),
     ('a module name before the file written', 'fleet_guard.py', '    for lit in sorted(dict.fromkeys(paths), key=lambda x: not ("/" in x or "." in x.rsplit("/", 1)[-1])):\n', '    for lit in dict.fromkeys(paths):\n'),
     ('the unknown hint gives no path', 'fleet_guard.py', '        hint = f" From the folder this call starts in, that is {full}."\n', '        hint = ""\n'),

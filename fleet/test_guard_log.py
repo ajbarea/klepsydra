@@ -4,11 +4,13 @@ calls it refused.
 Run: python3 -I fleet/test_guard_log.py"""
 
 import datetime as dt
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -99,12 +101,35 @@ class GuardLog(unittest.TestCase):
         self.assertEqual(self.marks(), [])
 
     def test_a_marks_secrets_are_redacted(self):
-        pw = "hunter" + "2zz"
-        r = self.refuse(f"curl -H 'X-Api-Key: {pw}' h; echo x > fleet/cap.sh")
-        self.run_cli("misfire", r["run_id"], f"it only sent password={pw} to a test server")
-        self.assertNotIn(pw, (self.state / "guard-misfires.jsonl").read_text())
-        self.assertTrue(self.marks()[0]["redacted"])
-        self.assertNotIn("<redacted>", self.marks()[0]["call"]["input"]["command"])  # two redirects, to a shell
+        spec = importlib.util.spec_from_file_location("test_guard", HERE / "guard/test_guard.py")
+        shapes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shapes)
+        marks = self.state / "guard-misfires.jsonl"
+        for cmd in shapes.secret_shapes():
+            with self.subTest(cmd[:60]):
+                r = self.refuse(f"{cmd}; echo x > fleet/cap.sh")
+                self.run_cli("misfire", r["run_id"], f"it only sent {cmd}")
+                text = marks.read_text()
+                for leak in ("SSSS", "horse", "battery"):
+                    self.assertNotIn(leak, text)
+                self.assertTrue(self.marks()[0]["redacted"])
+                self.assertNotIn("<redacted>", text)  # two redirects, to a shell
+                marks.unlink()
+
+    def test_a_long_call_is_marked_in_time(self):
+        r = self.refuse("echo x > fleet/cap.sh; echo " + "eyJ" * 66_000)
+        t = time.monotonic()
+        self.run_cli("misfire", r["run_id"], "it is one long word")
+        self.assertLess(time.monotonic() - t, 5)
+
+    def test_the_call_is_read_where_its_folder_is_known(self):
+        r = self.refuse()
+        f = self.projects / f"{S1}.jsonl"
+        line = json.loads(f.read_text())
+        blob = {k: v for k, v in line.items() if k != "cwd"}  # an API request's copy of the call
+        f.write_text(json.dumps(blob) + "\n" + json.dumps(line) + "\n")
+        self.run_cli("misfire", r["run_id"], "it was a test")
+        self.assertEqual(self.marks()[0]["call"]["cwd"], str(self.repo))
 
     def test_without_an_id_it_is_this_sessions_last(self):
         mine = self.refuse()
