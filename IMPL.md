@@ -17,7 +17,8 @@
 - Review r2 (fresh Opus, on 3fd012d9): 1 Should-fix (a prompt approved within the second, or before the window, read as one long ask),
   3 Minor (a `ran` now frees a killed run's slot; a gone pid is not signalled; "No run logged", not "0 of 2 in use"); fixed.
 - Phone suite: 5 failures, the same 5 on main (#935).
-**Next**: review until clean, `make pre-push`, PR.
+- Review r3 (fresh Opus, on e5480dc3): clean.
+**Next**: CI green, merge, then `fleet install` and the app build (all the orchestrator's).
 **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib history` in src-tauri; `make test-heavy-lock`;
 `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock_line_under_mouse water_clock_labels`.
 
