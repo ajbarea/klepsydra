@@ -69,6 +69,13 @@ pooled:
 \tflock -o /tmp/fleet-heavy.lock uv run pytest
 pre-push:
 \tuv run python scripts/gate.py
+FILE ?= tests
+file:
+\t$(UV) pytest $(FILE)
+auto: tests/test_a.py
+\tpytest $<
+wild:
+\tpytest $(wildcard tests/test_a*.py)
 """
 # end, slot, waited, ran, MiB, samples, exit, why, target: one run a timeout outside the pool
 # stopped (143), one the pool's own limit ended (124, which says nothing of its length), one clean.
@@ -77,7 +84,7 @@ POOL_LOG = """1\t2\t100\t2812\t5\t9\t143\t-\tsuites: make pre-push
 3\t2\t300\t600\t5\t9\t0\t-\tsuites: make pre-push
 5\t1\t0\t1000\t5\t9\t0\t-\tsuites: bash big.sh
 4\t1\t0\t30\t5\t9\t0\t-\tsuites: uv run pytest -k a\\ or\\ b
-"""
+""" + "6\t1\t0\t1000\t5\t9\t0\t-\t" + ("suites: bash " + "x" * 250)[:200] + "\n"  # (the log cuts a target there)
 
 
 def make_home():
@@ -114,6 +121,7 @@ def make_home():
     (home / "ajsoftworks" / "suites" / ".git").mkdir(parents=True)  # a repo with test suites (#940)
     (home / "ajsoftworks" / "suites" / "Makefile").write_text(SUITES_MAKEFILE)
     (home / "ajsoftworks" / "suites" / "web").mkdir()
+    (home / "ajsoftworks" / "a b").mkdir()
     (home / "ajsoftworks" / "suites" / "web" / "Makefile").write_text("shots:\n\tnpx playwright test\n")
     (home / "ajsoftworks" / "suites" / "GNUmakefile.big").write_text("test:\n\tpytest\n" + "#" * (1 << 18))
     os.mkfifo(home / "ajsoftworks" / "suites" / "pipe.mk")  # reading it would hang the guard
@@ -2437,6 +2445,8 @@ WHOLE = [
     "nice -n 5 pytest -q", "flock /tmp/mine.lock pytest -q", "coverage run -m pytest", "eval 'pytest -q'",
     "cargo test", "cargo +nightly test", "cargo test -q -p klepsydra-fleet --lib", "cargo nextest run", "cargo test -- --nocapture --test-threads=1",
     "npx playwright test", "npx -y playwright@1.63 test --workers=1 --reporter list", "pnpm exec playwright test",
+    "pytest tests/unit", "pytest web/tests/unit/ -q", "pytest -xq", "pytest --cov-report xml", "pytest --strict-markers tests", "pytest -n $N -q", "pytest --cov src/x",
+    "timeout " + "9" * 400 + " pytest", "python3 -W error -m pytest", "python3 -m coverage run -m pytest", "npx -p playwright playwright test", "make file",
     "timeout 2900 fleet heavy make pre-push", 'timeout -k 5 20 fleet heavy uv run pytest -k "a or b"', "timeout 45m fleet heavy make pre-push", "timeout 60 fleet heavy bash big.sh",
 ]  # fmt: skip
 REFUSED += [(c, SUITES, "heavy") for c in WHOLE]
@@ -2455,6 +2465,10 @@ ALLOWED += [(c, SUITES) for c in [
     "uv run --with pytest python x.py", "uv add pytest", "pip install pytest", "case x in pytest) ;; esac", "python3 x.py -m pytest",
     "python3 - <<'E'\nimport subprocess\nsubprocess.run([PY, '-m', 'pytest', '-q'], cwd=w)\nE", "python3 -c \"import os; os.system('pytest -q')\"",
     "timeout 3200 fleet heavy make pre-push", "timeout 20 fleet heavy make other", 'timeout 5 fleet heavy uv run pytest $T', "timeout $N fleet heavy make pre-push",
+    "pytest -n \u00b2 tests/test_x.py", "pytest -xk foo", "pytest -qkfoo", "pytest --cov-report term-missing tests/test_x.py", "pytest --cov src tests/test_x.py",
+    "pytest --new-option x tests/test_x.py", "pytest README.md", 'pytest -m "$M"', "pytest $N", "make auto", "make wild", "FILE=tests/test_a.py make file",
+    "timeout 0 fleet heavy make pre-push", "timeout " + "9" * 400 + " fleet heavy make pre-push", "timeout 5 fleet heavy bash " + "x" * 250 + " quick",
+    "npx -p playwright tsc", "python3 -m playwright test",
     "FLEET_HEAVY_TIMEOUT=9 fleet heavy make pre-push", "timeout 1h fleet heavy make pre-push",
 ]]  # fmt: skip
 REFUSED += [(c, "", "heavy") for c in ("make -C ajsoftworks/suites test", "make -C ajsoftworks/suites sub")]  # (its folder's Makefile, not the cwd's)
@@ -2671,13 +2685,22 @@ WAY_FILLS = [
     ("tmux load-buffer f \\; capture-pane -p -t %5", ["fleet send PANE "]),
     ("tmux send-keys -t '%3;' capture-pane -p", ["fleet send %3 "]),
     # The same command, in the pool.
-    ("cd ~/ajsoftworks/suites && make -k test PORT=1 | tail", ["`fleet heavy make -k test PORT=1`"]),
+    ("cd ~/ajsoftworks/suites && make -k test PORT=1 | tail", ["`cd ~/ajsoftworks/suites && fleet heavy make -k test PORT=1`"]),
     ("A='b c' D= timeout -k 5 10m uv run pytest -m \"not slow\" 2>/dev/null", ["`A='b c' D= FLEET_HEAVY_TIMEOUT=600 fleet heavy uv run pytest -m 'not slow'`"]),
     ("time nice -n 5 pytest tests/test_*.py", ["`fleet heavy nice -n 5 pytest tests/test_*.py`"]),
     ('X=1 pytest -o "a=$X" -n 8 ~/t', ['`X=1 fleet heavy pytest -o "a=$X" -n 8 ~/t`']),
+    ('PYTHONPATH="$PWD/src" pytest -q "--rootdir=$X"', ['`PYTHONPATH="$PWD/src" fleet heavy pytest -q "--rootdir=$X"`']),
+    ("timeout $T pytest -q", ["`fleet heavy timeout $T pytest -q`"]),
+    ("cd ajsoftworks/'a b' && pytest", ["needs: `cd ~/'ajsoftworks/a b' && fleet heavy pytest`"]),
+    ("cd ajsoftworks/'a b' && make -C ../suites test", ["needs: `cd ~/'ajsoftworks/a b' && fleet heavy make -C ../suites test`"]),  # its shell's folder, not -C's
+    # What an earlier part sets, or a folder that is not sure, stays the command's own.
+    ("cd ~/ajsoftworks/suites && export X=1 && pytest -q", ["needs, in its place in your command: `fleet heavy pytest -q`"]),
+    ("X=1; pytest -q", ["needs, in its place in your command: `fleet heavy pytest -q`"]),
+    ("cd /tmp/gone; pytest -q", ["needs, in its place in your command: `fleet heavy pytest -q`"]),
+    ("bash -c 'cd /tmp && pytest -q'", ["needs, in its place in your command: `fleet heavy pytest -q`"]),
     ("X=$(id -u) pytest -q", ["put `fleet heavy` before the command"]),  # what the guard cannot write again
-    ("cd ~/ajsoftworks/suites; timeout 2900 fleet heavy make pre-push", ["`FLEET_HEAVY_TIMEOUT=3540 fleet heavy make pre-push`", "up to 47 min", "waits 5 min"]),
-    ("cd ~/ajsoftworks/suites; X=1 timeout 9 nice fleet heavy uv run pytest -k 'a or b'", ["`X=1 FLEET_HEAVY_TIMEOUT=60 nice fleet heavy uv run pytest -k 'a or b'`"]),
+    ("cd ~/ajsoftworks/suites; timeout 2900 fleet heavy make pre-push", ["`cd ~/ajsoftworks/suites && FLEET_HEAVY_TIMEOUT=3540 fleet heavy make pre-push`", "up to 47 min", "waits 5 min"]),
+    ("cd ~/ajsoftworks/suites; X=1 timeout 9 nice fleet heavy uv run pytest -k 'a or b'", ["`cd ~/ajsoftworks/suites && X=1 FLEET_HEAVY_TIMEOUT=60 nice fleet heavy uv run pytest -k 'a or b'`"]),
 ]
 
 
@@ -2755,6 +2778,16 @@ def ways_out(g, home):
     return fails
 
 
+def makefile_time(g, home):
+    """A Makefile with a long run of spaces is read in linear time."""
+    mk = home / "ajsoftworks" / "suites" / "spaces.mk"
+    mk.write_text("X = a" + " " * 60000 + "b\n" + "y" + " " * 60000 + "z\ntest:\n\tpytest\n")
+    t = time.monotonic()
+    got = g.decide(bash_payload("make -f spaces.mk test", SUITES, home), str(home))
+    spent = time.monotonic() - t
+    return [f"a Makefile of spaces: {got and got[0]} after {spent:.1f} s"] if spent > 1 or not got else []
+
+
 class Caught(Exception):
     """A case failed on a mutant: it is killed."""
 
@@ -2829,6 +2862,7 @@ def run_cases(folder, home, wrapper=False, fails=None):
         if flagged:
             fails.append(f"lines of AJ's current needs-you.md read as choices: {flagged[:3]}")
         fails += ways_out(g, home)
+        fails += makefile_time(g, home)
         fails += needs_you_sweeps(g)
         fails += install_doc()
         fails += wsl_sweep(g, home)
@@ -4487,11 +4521,37 @@ MUTANTS = [
     ("code in the pool judged as outside it", 'fleet_guard.py', "ctx.held = held or (pi < len(words) and takes_slot(words, pi))", "ctx.held = held"),
     ("an interpreter's strings read as a suite", 'fleet_guard.py', "                ctx.held = True  #", "                ctx.held = held  #"),
     ("the pool left on after its command", 'fleet_guard.py', "                    ctx.at = here\n                ctx.held = held\n        # Every", "                    ctx.at = here\n        # Every"),
-    ("many workers on one file allowed", 'fleet_guard.py', 'v in ("auto", "logical") or (v.isdigit()', 'False and (v.isdigit()'),
+    ("many workers on one file allowed", 'fleet_guard.py', 'v in ("auto", "logical") or (v.isdecimal()', 'False and (v.isdecimal()'),
+    ("a digit that is no number crashes", 'fleet_guard.py', '(v.isdecimal() and', '(v.isdigit() and'),
+    ("a repo's unit tests allowed", 'fleet_guard.py', 'if parts[-1] == "unit" and len(parts) > 1:', 'if False:'),
+    ("a file that is no test read as a folder", 'fleet_guard.py', 'r"\\.\\w+$|::", parts[-1]', 'r"\\.py$|::", parts[-1]'),
+    ("a filter joined to a flag not seen", 'fleet_guard.py', 'for x in ([f"-{m[1]}", f"-{m[2]}"] if m else [w])', 'for x in [w]'),
+    ("a plugin's option read as a flag only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (False,)]'),
+    ("a plugin's option read with a value only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (True,)]'),
+    ("a marker from a variable read as a leave-out", 'fleet_guard.py', 'any("$" in m or not re.match', 'any(not "$" in m and not re.match'),
+    ("a worker for each CPU not counted", 'fleet_guard.py', 'if inner == "shell nproc":', 'if False:'),
+    ("make's own words read as none", 'fleet_guard.py', '                    out.append("$_")\n', '                    pass\n'),
+    ("make's $< read as nothing", 'fleet_guard.py', 'out.append(self.vars.get(c, "$_"))', 'pass'),
+    ("a variable set for make ignored", 'fleet_guard.py', '{"MAKE": "make", **environ}', '{"MAKE": "make"}'),
+    ("a Makefile of spaces read slowly", 'fleet_guard.py', 'now, line = [], re.sub(r"\\s{2,}", " ", line)', 'now = []'),
+    ("python's own option read as the script", 'fleet_guard.py', 'k += 2 if rest[k] in ("-W", "-X") else 1', 'k += 1'),
+    ("coverage run by python not read", 'fleet_guard.py', 'if prog not in ("pytest", "coverage"):', 'if prog != "pytest":'),
+    ("any module of python read as a test runner", 'fleet_guard.py', 'if prog not in ("pytest", "coverage"):', 'if False:'),
+    ("npx's package read as its program", 'fleet_guard.py', 'k += 2 if words[k] in ("-p", "--package") else 1', 'k += 1'),
+    ("a timeout of 0 read as a limit", 'fleet_guard.py', '[m[2]] or None if m else None', '[m[2]] if m else None'),
+    ("a timeout past any number crashes", 'fleet_guard.py', '(\\d{1,9}(?:\\.\\d+)?)([smhd]?)', '(\\d+(?:\\.\\d+)?)([smhd]?)'),
+    ("a timeout that is not read dropped", 'fleet_guard.py', '    k = k if limit else pi\n', ''),
+    ("a variable's name quoted with its value", 'fleet_guard.py', 'if ASSIGN.match(w) and i < program_index(s.words) else ("", w)', 'if ASSIGN.match(w) and i < program_index(s.words) and i not in s.var_words else ("", w)'),
+    ("the folder the run needs not named", 'fleet_guard.py', '    if opened[0] != ctx.cwd:\n', '    if False:\n'),
+    ("the folder of make's -C named as the shell's", 'fleet_guard.py', 'run = placed(lead, cmd, s, segs, opened, ctx)', 'run = placed(lead, cmd, s, segs, here, ctx)'),
+    ("what an earlier part sets left out", 'fleet_guard.py', ' or any(base("".join(x.words[:1])) != "cd" for x in before)', ''),
+    ("a folder that is not sure named", 'fleet_guard.py', 'len(opened) != 1 or "/:" in opened[0] or', ''),
+    ("a nested command's run named alone", 'fleet_guard.py', 'shell.get(id(s), here), None if depth else segs)', 'shell.get(id(s), here), segs)'),
+    ("a cut target's runs counted", 'fleet_guard.py', 'return key if len(key) < 200 else ""', 'return key[:200]'),
     ("two workers refused", 'fleet_guard.py', "PARALLEL_WORKERS = 3", "PARALLEL_WORKERS = 2"),
-    ("a marker's few tests refused", 'fleet_guard.py', 'if any(not re.match(r"\\s*\\(?\\s*not\\b", m)', "if any(False"),
-    ("an option's value read as the file named", 'fleet_guard.py', "i += 2 if rest[i] in valued else 1", "i += 1"),
-    ("a variable that may name a file refused", 'fleet_guard.py', 'if any("$" in w or w.startswith("@") for w in rest) or', "if"),
+    ("a marker's few tests refused", 'fleet_guard.py', 'or any("$" in m or not re.match(r"\\s*\\(?\\s*not\\b", m)', 'or any("$" in m'),
+    ("an option's value read as the file named", 'fleet_guard.py', "i += 2 if rest[i] in valued or", "i += 2 if"),
+    ("a variable that may name a file refused", 'fleet_guard.py', 'if any("$" in w or w.startswith("@") for ops in reads for w in ops) or', "if"),
     ("a glob over every test file allowed", 'fleet_guard.py', '    if parts and re.fullmatch(r"(test_)?\\*(_test)?\\.py", parts[-1]):\n        parts.pop()\n', ""),
     ("cargo's one test refused", 'fleet_guard.py', "bool(sub) and len(ops) == sub and", "bool(sub) and"),
     ("playwright's one spec refused", 'fleet_guard.py', 'return ops == ["test"] and', 'return ops[:1] == ["test"] and'),
@@ -4509,7 +4569,7 @@ MUTANTS = [
     ("the wait for a slot not counted", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if limit >= longest:\n"),
     ("a run the pool ended counted as the longest", 'fleet_guard.py', 'and x[6] not in ("124", "137")', ""),
     ("another repo's runs counted", 'fleet_guard.py', 'if line.endswith(f"\\t{key}\\n"):', 'if line.endswith(key.split(":")[1] + "\\n"):'),
-    ("the timeout kept around the pool", 'fleet_guard.py', "    k, given = outer_timeout(s.words, pi)\n", "    k, given = pi, None\n"),
+    ("the timeout kept around the pool", 'fleet_guard.py', "    k, limit = outer_timeout(s.words, pi)\n", "    k, limit = pi, None\n"),
     ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
