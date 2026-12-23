@@ -55,7 +55,7 @@ WRAPPER_GETOPT = {
     "chrt": ("TPD", ("sched-runtime", "sched-period", "sched-deadline"), 1),
     "taskset": ("", (), 1),
     "setpriv": ("", ("ambient-caps", "inh-caps", "bounding-set", "ruid", "euid", "rgid", "egid", "reuid", "regid", "groups", "securebits", "pdeathsig", "selinux-label", "apparmor-profile"), 0),
-    "nsenter": ("tW", ("target", "wdns"), 0),
+    "nsenter": ("tSG:muinpCUTrwW", ("target", "setuid", "setgid"), 0),  # (2.39.3: -W DIR only as -WDIR)
     "runuser": ("uwgGs", ("user", "whitelist-environment", "group", "supp-group", "shell"), 0),
     "sudo": ("pgCDhrRtUuT", ("prompt", "group", "close-from", "chdir", "chroot", "host", "role", "type", "other-user", "user", "command-timeout"), 0),
     "doas": ("uC", (), 0),
@@ -88,12 +88,16 @@ def option_width(w, short, long, exact=False):
     """How many words the option W takes, read as getopt_long reads it: 2 when
     a valued letter ends a bundle (-nw 5) or a long name or a prefix of one
     (--timeo 5) has no =VALUE; else 1. SHORT: the valued letters; LONG: the
-    valued long names; EXACT: the parser takes no abbreviation (clap: uv)."""
+    valued long names; EXACT: the parser takes no abbreviation (clap: uv). The
+    letters after a : in SHORT take a value only when it is attached (-nFILE)."""
     if w.startswith("--"):
         return 2 if "=" not in w and (w[2:] in long if exact else long_prefix(w, long)) else 1
+    valued, _, attached = short.partition(":")
     for j, c in enumerate(w[1:], 1):
-        if c in short:
+        if c in valued:
             return 1 if w[j + 1 :] else 2
+        if c in attached:
+            break
     return 1
 # Options that run a program in another folder, per program.
 CHDIR_OPTS = {

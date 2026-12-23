@@ -65,7 +65,7 @@ are klepsydra#812. A script built from an expansion (`"s/x/$v/"`, `$(...)`)
 is one the guard cannot read, and is refused, with two exceptions. One is a script
 that holds only addresses, `p`, `d`, `q` and their like around values that are
 numbers (`"$((n-3)),$((n+9))p"`, `n=12; sed -n "${n}p"`). The other is `sed --sandbox`
-as the first word after sed: GNU sed (4.3 on) then refuses `e`, `r` and `w` itself
+before the script (`-n`, `-E` and `-s` may come first): GNU sed (4.3 on) then refuses `e`, `r` and `w` itself
 before it reads a line, so the script needs no reading. `--sandbox` does not hold back
 `-i`, whose files are judged as before. Otherwise write the value into the script. A
 `$` inside quotes is text (`'$p'`, `':a;N;$!ba'`), as sed reads it. A word bash

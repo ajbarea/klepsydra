@@ -940,6 +940,12 @@ REFUSED = [
     ("nsenter -W sed -n 1ep x", "", "malformed"),  # -W takes no separate value
     ("taskset 0x3 nsenter -G follow -t 1 sed -n 1ep x", "", "malformed"),
     ("nsenter -t 1 -S follow -G follow sed -n 1ep x", "", "malformed"),
+    ("nsenter -G follow -t 1 sed -n 1ep x", "", "malformed"),  # (#902)
+    ("nsenter -t 1 --setuid follow --setgid 0 sed -n 1ep x", "", "malformed"),
+    ("nsenter -t 1 --wdns sed -n 1ep x", "", "malformed"),
+    ("nsenter -t 1 -nS sed -n 1ep x", "", "malformed"),  # -n's own value is the S: sed is the program
+    ("nsenter -t 1 -G follow rm -rf ~/ajsoftworks/klepsydra/fleet", "", "protected"),
+    ("nsenter -t 1 -S 0 claude", "", "launch"),
     ("nsenter -t 1 -G follow nice -n 5 sed -n 1ep x", "", "malformed"),  # a further wrapper past -G's value
     # An -e before --version is compiled; a
     # process substitution is a word where it stands; an option's value skips
@@ -4254,7 +4260,7 @@ MUTANTS = [
     ('xargs -I{} into a command string trusted', 'fleet_guard.py', '    if token and any(token in c for c in shell_code(words, runs)):', '    if False:'),
     ('a long option abbreviation read as a flag', 'shellpath.py', '        return 2 if "=" not in w and (w[2:] in long if exact else long_prefix(w, long)) else 1', '        return 2 if "=" not in w and w[2:] in long else 1'),
     ('a valued letter ending a bundle takes no word', 'shellpath.py', '            return 1 if w[j + 1 :] else 2', '            return 1'),
-    ('a valued letter inside a bundle unseen', 'shellpath.py', '        if c in short:\n            return 1 if w[j + 1 :] else 2', '        if j == 1 and c in short:\n            return 1 if w[j + 1 :] else 2'),
+    ('a valued letter inside a bundle unseen', 'shellpath.py', '        if c in valued:\n            return 1 if w[j + 1 :] else 2', '        if j == 1 and c in short:\n            return 1 if w[j + 1 :] else 2'),
     ('flock -- ends its scan', 'fleet_guard.py', '            if w == "--" and prog == "flock":', '            if False:'),
     ("a wrapper's option value read as an operand", 'fleet_guard.py', '            i += option_width(w, *CMD_STRING_STOP[prog]) if prog in CMD_STRING_STOP and w.startswith("-") else 1  # (flock /tmp/new: a lock, no -w)', '            i += 1'),
     ("parallel's bundles read as one flag", 'fleet_guard.py', '        elif re.fullmatch(r"-[^-]\\S+", w):', '        elif False:'),
@@ -4272,7 +4278,11 @@ MUTANTS = [
     ('wrapper operands not consumed', 'shellpath.py', '            operands = WRAPPER_GETOPT.get(last, ("", (), 0))[2]', '            operands = 0'),
     ('wrapper options read by exact name', 'shellpath.py', '            i += option_width(w, *WRAPPER_GETOPT.get(last, WRAPPER_GETOPT[""])[:2], exact=last in EXACT_LONG)', '            i += 1'),
     ('an option before any wrapper takes no value', 'shellpath.py', '    "": ("uCskno", ("unset", "chdir", "signal", "kill-after", "adjustment", "with", "python", "format", "output"), 0),', '    "": ("", ("unset", "chdir", "signal", "kill-after", "adjustment", "with", "python", "format", "output"), 0),'),
-    ('nsenter -u read as valued', 'shellpath.py', '    "nsenter": ("tW", ("target", "wdns"), 0),', '    "nsenter": ("tWu", ("target", "wdns"), 0),'),
+    ('nsenter -u read as valued', 'shellpath.py', '"nsenter": ("tSG:', '"nsenter": ("tSGu:'),
+    ("nsenter's -G read as a flag", 'shellpath.py', '"nsenter": ("tSG:', '"nsenter": ("t:'),
+    ("nsenter's --setuid read as a flag", 'shellpath.py', '("target", "setuid", "setgid")', '("target",)'),
+    ("nsenter's --wdns read as valued", 'shellpath.py', '("target", "setuid", "setgid")', '("target", "setuid", "setgid", "wdns")'),
+    ("an attached value read as more letters", 'shellpath.py', '        if c in attached:\n            break\n', ''),
     ("xvfb-run's long options read as flags", 'shellpath.py', '    "xvfb-run": ("efnpsw", ("error-file", "auth-file", "server-num", "xauth-protocol", "server-args", "wait"), 0),', '    "xvfb-run": ("efnpsw", (), 0),'),
     ('env -S split as bash splits', 'fleet_guard.py', '    words = env_split(v)\n', '    words = [[("text", x)] for x in v.split()]\n'),
     ("env -S's \\_ read as text", 'fleet_guard.py', '            elif nxt == "_":', '            elif False:'),
