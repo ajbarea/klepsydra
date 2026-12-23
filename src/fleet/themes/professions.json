@@ -23,7 +23,7 @@
     "bm_george": {"name": "Timekeeper", "face": "timekeeper", "accent": "#5EBDFF", "gender": "m", "epithet": "Keeps the Hours", "motif": "sand"},
     "am_fenrir": {"name": "Guard", "face": "guard", "accent": "#BDD5FF", "gender": "m", "epithet": "Keeps Watch", "motif": "eyes"},
     "bm_fable": {"name": "Messenger", "face": "messenger", "accent": "#9F79E6", "gender": "m", "epithet": "Carries the News", "motif": "sand"},
-    "af_alloy": {"name": "Mentor", "face": "mentor", "accent": "#E692F4", "gender": "f", "epithet": "Helps Things Grow", "motif": "fade"},
+    "af_alloy": {"name": "Gardener", "face": "gardener", "accent": "#E692F4", "gender": "f", "epithet": "Helps Things Grow", "motif": "fade"},
     "af_nicole": {"name": "Librarian", "face": "librarian", "accent": "#FFB1F4", "gender": "f", "epithet": "Keeps the Quiet", "motif": "fade"}
   }
 }
