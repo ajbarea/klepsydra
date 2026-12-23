@@ -216,7 +216,7 @@ pub async fn signin_terminal(app: AppHandle, key: String) -> Result<String, Stri
     call(app, "signin-tab", vec![key]).await
 }
 
-/// Who row `key` is signed in as, on its button's click: handed to the page and kept nowhere.
+/// Who row `key` is signed in as, while its button is held: handed to the page and kept nowhere.
 #[tauri::command]
 pub async fn signin_name(app: AppHandle, key: String) -> Result<String, String> {
     call(app, "signin-name", vec![key]).await

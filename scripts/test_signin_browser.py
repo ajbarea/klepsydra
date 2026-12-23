@@ -207,42 +207,125 @@ def a_claude_sign_in(wall):
     page.close()
 
 
-def names_only_on_a_click(wall):
-    """An address is shown on its button's click, hidden again, and gone once the page was left."""
+def held(page, account, words, wait=True):
+    """Press `words` on `account`'s row and keep the mouse down, until the name is there (`wait`)."""
+    button = page.locator(f"#row-account-{account} .si-act", has_text=words).first
+    button.scroll_into_view_if_needed()
+    button.hover()
+    page.mouse.down()
+    if wait:
+        named(page, account)
+
+
+def named(page, account):
+    page.wait_for_function(f"!['', 'Asking\u2026'].includes(document.querySelector('#row-account-{account} .si-who').textContent)")
+
+
+def a_held_button_stays_put(wall):
+    """Showing a name moves nothing under the pointer, in a wide window and the narrowest."""
+    where = "([id, words]) => { const r = [...document.querySelectorAll(`#row-account-${id} .si-act`)].find((b) => b.textContent === words).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }"
+    for width in (1920, 960, 420):
+        page = opened(wall, width=width)
+        for account, words in ((HOME, "Show email"), (GITHUB, "Show account name"), (COPILOT, "Show account name")):
+            page.locator(f"#row-account-{account} .si-act", has_text=words).first.scroll_into_view_if_needed()
+            before = page.evaluate(where, [account, words])
+            held(page, account, words)
+            now = page.evaluate(where, [account, words])
+            wall.check(now == before, f"{account} at {width}: the held button stays put", [before, now])
+            wall.check(row(page, account)["who"] == MAIL, f"{account} at {width}: and the name shows", row(page, account))
+            if width == 420 and account == HOME:
+                shot(page, "name-held-420", HOME)
+            page.mouse.up()
+        page.close()
+
+
+def names_only_while_held(wall):
+    """An address shows while its button is held, and is gone from the page the moment it is let go."""
     page = opened(wall)
     page_text = "document.documentElement.outerHTML"
-    wall.check(MAIL not in page.evaluate(page_text) and not calls(page, "signin_name"), "nobody is named, and no tool was asked", None)
-    press(page, HOME, "Show email")
-    page.wait_for_function(f"document.querySelector('#row-account-{HOME} .si-who').textContent === {json.dumps(MAIL)}")
+    gone = lambda: MAIL not in page.evaluate(page_text)  # noqa: E731
+    wall.check(gone() and not calls(page, "signin_name"), "nobody is named, and no tool was asked", None)
+    held(page, HOME, "Show email")
     m = row(page, HOME)
-    wall.check(m["who"] == MAIL and "Hide email" in m["acts"] and calls(page, "signin_name") == [["signin_name", {"key": K_HOME}]], "a click names the one account", m)
-    press(page, HOME, "Hide email")
-    page.wait_for_timeout(50)
-    wall.check(MAIL not in page.evaluate(page_text), "hidden again, it is not in the page", None)
-    press(page, HOME, "Show email")
-    page.wait_for_function(f"document.querySelector('#row-account-{HOME} .si-who').textContent !== ''")
+    wall.check(m["who"] == MAIL and "Show email" in m["acts"] and calls(page, "signin_name") == [["signin_name", {"key": K_HOME}]], "holding names the one account, and the button keeps its word", m)
+    shot(page, "name-held", HOME)
+    page.mouse.move(5, 5)
+    wall.check(row(page, HOME)["who"] == MAIL, "a pointer that slides off while held keeps it", None)
+    page.mouse.up()
+    wall.check(gone(), "let go, even off the button, it is not in the page", None)
+    page.wait_for_timeout(100)
+    wall.check(gone() and len(calls(page, "signin_name")) == 1, "and the click that follows asks for nothing", calls(page, "signin_name"))
+    button = page.locator(f"#row-account-{HOME} .si-act", has_text="Show email").first
+    for key in ("Space", "Enter"):
+        button.focus()
+        page.keyboard.down(key)
+        named(page, HOME)
+        page.keyboard.down(key)  # it repeats while held
+        wall.check(row(page, HOME)["who"] == MAIL, f"{key} held shows it", None)
+        page.keyboard.up(key)
+        page.wait_for_timeout(50)
+        wall.check(gone(), f"{key} let go hides it", None)
+    wall.check(len(calls(page, "signin_name")) == 3, "a key that repeats asks once", calls(page, "signin_name"))
+    page.keyboard.down("Space")
+    named(page, HOME)
+    page.keyboard.press("Tab")
+    wall.check(gone(), "leaving the button with Tab hides it", None)
+    page.keyboard.up("Space")
+    for what, event in (("another window in front", "window.dispatchEvent(new Event('blur'))"), ("a hidden window", "document.dispatchEvent(new Event('visibilitychange'))")):
+        held(page, HOME, "Show email")
+        page.evaluate(event)
+        wall.check(gone(), f"{what} hides it", None)
+        page.mouse.up()
+    button.click(button="right")
+    page.keyboard.press("Escape")
+    if not page.locator("#settings").is_visible():
+        page.click("#settings-open")
+    wall.check(gone(), "a right click shows nothing", None)
+    # A screen reader's click has no hold: the name stays a few seconds.
+    page.clock.install()
+    button.evaluate("(b) => b.click()")
+    named(page, HOME)
+    page.clock.run_for(4000)
+    wall.check(row(page, HOME)["who"] == MAIL, "a click with no hold shows it a while", None)
+    page.clock.run_for(1500)
+    wall.check(gone(), "and then hides it", None)
+    page.close()
+
+    page = opened(wall)
+    held(page, HOME, "Show email")
     tell(page, book(rows(home={"account": "another-account"})))
-    wall.check(MAIL not in page.evaluate(page_text), "another account in that folder never wears the first one's address", None)
+    wall.check(gone(), "another account in that folder never wears the first one's address", None)
+    page.mouse.up()
     tell(page, book())
-    press(page, HOME, "Show email")
-    page.wait_for_function(f"document.querySelector('#row-account-{HOME} .si-who').textContent !== ''")
-    page.click("#settings-back")
+    held(page, HOME, "Show email")
+    page.keyboard.press("Escape")
     page.wait_for_selector("#settings", state="hidden")
-    wall.check(MAIL not in page.evaluate(page_text), "leaving Settings puts it away", None)
+    wall.check(gone(), "leaving Settings puts it away", None)
+    page.mouse.up()
     # A slow answer for a row that changed meanwhile shows nothing.
     page.click("#settings-open")
     page.evaluate(f"() => {{ window.__answers.signin_name = () => new Promise((r) => {{ window.__late = () => r({json.dumps(MAIL)}); }}); }}")
-    press(page, HOME, "Show email")
+    held(page, HOME, "Show email", wait=False)
+    page.wait_for_function("Boolean(window.__late)")
+    wall.check(row(page, HOME)["who"] == "Asking\u2026", "while the tool is asked, the row says so", row(page, HOME))
+    page.mouse.up()
+    wall.check(row(page, HOME)["who"] is None and "Keep holding" in row(page, HOME)["note"], "let go too soon, it says how to see it", row(page, HOME))
+    page.evaluate("window.__late()")
+    page.wait_for_timeout(100)
+    wall.check(gone(), "and the late answer is thrown away", None)
+    page.evaluate("() => { window.__late = null; }")
+    held(page, HOME, "Show email", wait=False)
     page.wait_for_function("Boolean(window.__late)")
     tell(page, book(rows(home={"account": "another-account"})))
     page.evaluate("window.__late()")
     page.wait_for_timeout(100)
     wall.check(MAIL not in page.evaluate(page_text), "nor does an answer that came too late", None)
+    page.mouse.up()
     tell(page, book())
     page.evaluate("() => { window.__late = null; }")
-    press(page, HOME, "Show email")
+    held(page, HOME, "Show email", wait=False)
     page.wait_for_function("Boolean(window.__late)")
-    page.click("#settings-back")
+    page.keyboard.press("Escape")
     page.wait_for_selector("#settings", state="hidden")
     page.evaluate("window.__late()")
     page.wait_for_timeout(100)
@@ -296,8 +379,6 @@ def signing_out_asks_first(wall):
     wall.check(calls(page, "sign_out") == [["sign_out", {"key": K_TEAM, "who": TEAM}]], "and its yes signs out one account", calls(page, "sign_out"))
     wall.check("Try again" in row(page, GITHUB)["note"], "the other row says why it did not ask", row(page, GITHUB))
     page.evaluate(f"() => {{ window.__calls.length = 0; window.__answers.signin_name = () => {json.dumps(LOGIN)}; }}")
-    press(page, GITHUB, "Show account name")
-    page.wait_for_function(f"document.querySelector('#row-account-{GITHUB} .si-who').textContent")
     press(page, GITHUB, "Sign out")
     page.wait_for_selector(".signout-dialog[open]")
     wall.check(LOGIN not in page.locator(".signout-dialog").inner_text(), "GitHub's account is known to the question and not shown there", None)
@@ -306,18 +387,19 @@ def signing_out_asks_first(wall):
     wall.check(calls(page, "sign_out") == [["sign_out", {"key": "gh", "who": LOGIN}]], "GitHub's is the one signed in when it was asked", calls(page, "sign_out"))
     page.wait_for_function(f"!document.querySelector('#row-account-{GITHUB} .si-who').textContent")
     wall.check(row(page, GITHUB)["who"] is None and "Show account name" in row(page, GITHUB)["acts"], "and its name does not stay for the account that follows", row(page, GITHUB))
-    press(page, GITHUB, "Show account name")
-    page.wait_for_function(f"document.querySelector('#row-account-{GITHUB} .si-who').textContent")
+    held(page, GITHUB, "Show account name")
     tell(page, {**book(), "at": int(time.time()) + 60})
     wall.check(row(page, GITHUB)["who"] is None, "nor past a new check, which may have found another", row(page, GITHUB))
+    page.mouse.up()
     # Asked for while a check is on its way, as when Settings has just opened: the name still comes.
     page.evaluate(f"() => {{ window.__answers.signin_name = () => new Promise((r) => {{ window.__late = () => r({json.dumps(LOGIN)}); }}); window.__late = null; }}")
-    press(page, GITHUB, "Show account name")
+    held(page, GITHUB, "Show account name", wait=False)
     page.wait_for_function("Boolean(window.__late)")
     tell(page, {**book(), "at": int(time.time()) + 120})
     page.evaluate("window.__late()")
     page.wait_for_timeout(60)
     wall.check(row(page, GITHUB)["who"] == LOGIN, "a name asked for during a check is shown when it comes", row(page, GITHUB))
+    page.mouse.up()
     page.evaluate("() => { window.__calls.length = 0; window.__answers.signin_name = () => { throw 'Its tool did not say who is signed in.'; }; }")
     press(page, GITHUB, "Sign out")
     page.wait_for_function(f"document.querySelector('#row-account-{GITHUB} .si-note').textContent.includes('did not say')")
@@ -433,7 +515,8 @@ CASES = (
     every_state,
     a_github_sign_in,
     a_claude_sign_in,
-    names_only_on_a_click,
+    names_only_while_held,
+    a_held_button_stays_put,
     signing_out_asks_first,
     needs_you_and_search,
     checks_are_asked_for,

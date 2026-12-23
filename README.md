@@ -577,8 +577,8 @@ The same rows sign your tools in: Claude Code (one row per config folder), Antig
 it is done. GitHub's one-time code shows large, with **Copy code**. **Use a terminal instead** runs the same login in a
 terminal tab, for a login that asks for something there. **Sign out** asks first and names the running sessions it would stop;
 Copilot signs out only with `/logout` in a session. A login that expired, or ends within 10 days, is also in **Needs you**.
-A tool that did not answer says **Could not check**, never signed out. Emails and account names stay hidden until you
-click **Show**, and none of this reaches the phone wall.
+A tool that did not answer says **Could not check**, never signed out. Emails and account names show only while
+you hold **Show** down, and none of this reaches the phone wall.
 
 klepsydra never sees a password or token: the browser and the tool do the login between them, and the
 app asks each tool for its own status (`claude auth status`, `agy login --status`, `gh auth status`, Copilot's `auth.getStatus`).
