@@ -120,7 +120,7 @@ if [[ $name != "$FLEET_ORCH_NAME" ]]; then
 fi
 # Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
 # for AJ's approval; worker-settings.json accepts it (AJ approved).
-# The subagent cap enforces the briefs' rule of at most two at a time.
+# The subagent cap is the brief tail's own number (fleet/test_fleet.sh compares them).
 # FLEET_SETTINGS="" starts it without them (the orchestrator, fleet recover).
 # Who speaks is keryx's own setting, which `fleet voices` keeps in line with
 # Settings' Voices mode, so no session is started with KERYX_ENABLED.
@@ -184,7 +184,7 @@ pin=""
 # runs log under it, and its run id is the trace's, not the tmux server's.
 worker_tp=$(fleet_new_traceparent)
 worker_trace=${worker_tp:3:32}
-cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") KLEPSYDRA_SESSION=$sid TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=6 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
+cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") KLEPSYDRA_SESSION=$sid TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=3 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
 tmax="" role=""
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   # A task cap of its own: inherited, it was DefaultTasksMax, which one

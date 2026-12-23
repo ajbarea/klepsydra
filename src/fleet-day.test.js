@@ -126,7 +126,7 @@ test("#974: an ask is one wait, whatever its background runs queue for meanwhile
   };
   const [asked, answered] = [1_797_888_102, 1_797_895_839]; // 16:21:42 and 18:30:39
   assert.ok(day.lock.runs.filter(([, wait, hold]) => hold > wait && wait > asked && hold < answered).length >= 5, "runs queued inside the ask");
-  const fd = fleetDay(day, [], [], end, TZ);
+  const fd = fleetDay(day, [], [], end + 60, TZ);
   const asks = fd.agents[0].segments.filter((s) => s.state === "waiting_you");
   assert.deepEqual(span(asks), [[asked, answered, "waiting_you"]], "2 h 9 m, in one piece");
   assert.ok(fd.lock.waits.some((w) => w.start > asked && w.end < answered), "the lock's own row still shows those waits");
@@ -274,6 +274,62 @@ test("?at= names a clock time in the fleet's zone or epoch seconds, inside the w
   }
 });
 
+test("a snapshot newer than the day log says who asks, and who was answered", () => {
+  const { day, sessions, cards } = sample();
+  const has = (n, id) => n.some((x) => x.id === id);
+  const now = (id, status, at) => sessions.map((s) => (s.session_id === id ? { ...s, status, status_at: at } : s));
+  assert.ok(has(needsYou(fleetDay(day, sessions, cards, NOW, TZ), NOW), A));
+  const logged = day.sessions[A].states.at(-1)[0];
+  assert.ok(!has(needsYou(fleetDay(day, now(A, "working", logged + 60), cards, NOW, TZ), NOW), A), "answered, the log not read again yet");
+  assert.ok(has(needsYou(fleetDay(day, now(A, "working", logged - 60), cards, NOW, TZ), NOW), A), "an older snapshot does not undo the log");
+  assert.ok(!has(needsYou(fleetDay(day, sessions, cards, NOW, TZ), NOW), B));
+  const ask = needsYou(fleetDay(day, now(B, "needs_you", NOW - 2), cards, NOW, TZ), NOW).find((x) => x.id === B);
+  assert.equal(ask?.wait, 2, "an ask two seconds old, before the log is read again");
+  // The stream says what the pool says: one source for both.
+  const stream = (id, status, at) => fleetDay(day, now(id, status, at), cards, NOW, TZ).agents.find((a) => a.id === id).segments;
+  assert.deepEqual([stream(B, "needs_you", NOW - 2).at(-1).state, stream(B, "needs_you", NOW - 2).at(-1).start], ["waiting_you", NOW - 2]);
+  const answered = stream(A, "working", logged + 60);
+  assert.deepEqual(answered.slice(-2).map((s) => [s.state, s.end]), [["waiting_you", logged + 60], ["working", NOW]], "the ask ends where the answer came");
+  assert.ok(answered.every((s, i) => !i || s.start === answered[i - 1].end), "end to end");
+  assert.deepEqual(stream(A, "silent", logged + 60), stream(A, "needs_you", logged), "a card gone silent is no news");
+  // The page's clock behind the PC's: the ask stays once the log holds it too.
+  const ahead = { ...day, sessions: { ...day.sessions, [A]: { ...day.sessions[A], states: [...day.sessions[A].states.slice(0, -1), [logged, "working"], [NOW + 30, "needs_you"]] } } };
+  for (const snapshot of [now(A, "needs_you", NOW + 30), now(A, "needs_you", logged)]) {
+    const fd = fleetDay(ahead, snapshot, cards, NOW, TZ);
+    assert.ok(has(needsYou(fd, NOW), A));
+    const segs = fd.agents.find((a) => a.id === A).segments;
+    assert.equal(segs.at(-1).state, "waiting_you");
+    assert.ok(segs.every((s, i) => s.end > s.start && s.end <= NOW && (!i || s.start === segs[i - 1].end)), "end to end, none past now");
+  }
+  // Both times ahead of the page's clock: the later one still speaks, and says so now.
+  const both = fleetDay({ ...day, sessions: { ...day.sessions, [A]: { ...day.sessions[A], states: [...day.sessions[A].states.slice(0, -1), [NOW + 10, "needs_you"]] } } }, now(A, "working", NOW + 30), cards, NOW, TZ);
+  assert.ok(!has(needsYou(both, NOW), A));
+  assert.equal(both.agents.find((a) => a.id === A).segments.at(-1).state, "working");
+  // One second holds the log's last line and a new ask: the ask wins, an answer does not.
+  const worked = { ...day, sessions: { ...day.sessions, [A]: { ...day.sessions[A], states: [...day.sessions[A].states.slice(0, -1), [logged, "working"]] } } };
+  assert.ok(has(needsYou(fleetDay(worked, now(A, "needs_you", logged), cards, NOW, TZ), NOW), A));
+  for (const at of [NOW, NOW + 30]) {
+    const fd = fleetDay(worked, now(A, "needs_you", at), cards, NOW, TZ);
+    assert.ok(has(needsYou(fd, NOW), A), "an ask of this very second, or from a clock ahead of the page's");
+    const seg = fd.agents.find((a) => a.id === A).segments.at(-1);
+    assert.deepEqual([seg.state, NOW - seg.start], ["waiting_you", needsYou(fd, NOW).find((x) => x.id === A).wait], "the stream and the pool count alike");
+  }
+  assert.ok(has(needsYou(fleetDay(day, now(A, "working", logged), cards, NOW, TZ), NOW), A));
+});
+
+test("a card whose time moved on with its state unchanged cuts nothing: the queue and the ask keep their whole wait", () => {
+  const states = [[NOW - 9000, "working"]];
+  const day = (last) => ({ v: 1, start: NOW - 86400, end: NOW, sessions: { [A]: { states: [...states, ...last], tools: [], ships: [] } }, lock: { runs: [], queued: [[A, NOW - 2700]] }, branch_ships: [] });
+  const of = (d, s) => fleetDay(d, [{ session_id: A, name: "x", tmux: { pane: "%2" }, ...s }], [], NOW, TZ);
+  // The turn ended with its run still queued behind it: "working" again, a later time, no new log line.
+  const queued = of(day([]), { status: "working", reason: "background", status_at: NOW - 600 }).agents[0].segments.at(-1);
+  assert.deepEqual([queued.state, queued.end - queued.start], ["lock_wait", 2700]);
+  // An ask that asks for something else now.
+  const asked = of(day([[NOW - 3000, "needs_you"]]), { status: "needs_you", status_at: NOW - 600 });
+  assert.equal(needsYou(asked, NOW)[0].wait, 3000);
+  assert.equal(asked.agents[0].segments.filter((s) => s.state === "waiting_you").length, 1);
+});
+
 test("the day at a moment cuts every span there and drops what came after", () => {
   const { day, sessions, cards } = sample();
   const fd = fleetDay(day, sessions, cards, NOW, TZ);
@@ -294,6 +350,7 @@ test("the clock runs one frame loop, only while it shows on a visible, uncovered
   assert.match(src, /function kick\(\) \{ if \(!raf && !resting\(\) && !root\.hidden && S\.win\) raf = requestAnimationFrame\(frame\); \}/);
   assert.match(src, /const moving = !reduceMQ\.matches;/);
   assert.match(src, /if \(\(moving \|\| held\.size\) && !root\.hidden && !resting\(\)\) \{\n\s+if \(!raf\) raf = requestAnimationFrame\(frame\);/, "with reduced motion, a frame only while a key is held; never a second loop (the browser case holds D)");
+  assert.match(src, /if \(!flowing \|\| ts - drewAt >= FLOW_MS - 4\) draw\(ts, moving\);/, "calm, the flow is capped (#700); a move is not (the browser case times both)");
   const hide = src.slice(src.indexOf("function hide()"), src.indexOf("return { update"));
   assert.match(hide, /cancelAnimationFrame\(raf\)/);
   assert.match(src, /const rest = \(\) => \{ if \(resting\(\)\) \{ cancelAnimationFrame\(raf\)/);
@@ -403,11 +460,13 @@ test("an ask counts from its own second: a span cut at now still says who waits"
     const day = { v: 1, start: NOW - 86400, end: NOW, sessions: { [A]: { states: [[t - 600, "working"], [t, "needs_you"]], tools: [], ships: [] } }, lock: { runs: [], queued: [] }, branch_ships: [] };
     const fd = fleetDay(day, [], [], NOW, TZ);
     assert.equal(needsYou(fd, NOW).length, 1, `asked ${lag} s before the draw`);
-    assert.equal(needsYou(fd, NOW)[0].since, t);
+    assert.equal(needsYou(fd, NOW)[0].since, Math.min(t, NOW - 1), "a second at the least, as its stream shows");
   }
-  // From the card alone, in its own second too.
-  const fd = fleetDay(null, [{ session_id: B, name: "x", status: "needs_you", status_at: NOW, tmux: { pane: "%2" } }], [], NOW, TZ);
-  assert.equal(needsYou(fd, NOW).length, 1);
+  // From the card alone, in its own second too, and from a clock ahead of the page's.
+  for (const at of [NOW, NOW + 30]) {
+    const fd = fleetDay(null, [{ session_id: B, name: "x", status: "needs_you", status_at: at, tmux: { pane: "%2" } }], [], NOW, TZ);
+    assert.equal(needsYou(fd, NOW).length, 1);
+  }
 });
 
 test("the sample day moves up to now with every time in it, as the sample fleet does", async () => {

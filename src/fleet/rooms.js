@@ -264,7 +264,9 @@ export function wireTips(segs, doc = document) {
  * `showAccount(id)` its row in Settings;
  * `invoke` the app's command call (null outside the app); `openLink(url)`
  * opens an https link; `canWrite` whether Done can write the file; `copy`
- * puts text on the clipboard; `onLayout(layout)` runs after each switch.
+ * puts text on the clipboard; `onLayout(layout)` runs after each switch;
+ * `poolShows()` whether Today is on screen with its amber pool, which then
+ * answers a new ask itself.
  */
 export function createRooms({
   doc = document,
@@ -284,6 +286,7 @@ export function createRooms({
   onPanelResized = () => {},
   onLayout = () => {},
   onView = () => {},
+  poolShows = () => false,
   now = () => new Date(),
 }) {
   const { needsPill, agentsPill, dayPill = null, tabs, room, tab, toast } = nodes;
@@ -880,6 +883,8 @@ export function createRooms({
       const first = events[0];
       if (!first) return;
       const c = cards().find((x) => x.id === first.id);
+      // Today's own pool rises with Answer in it, so no room takes its place.
+      if (first.kind === "blocked" && !modal && poolShows()) return;
       const name = c?.name ?? "A session";
       if (first.kind === "blocked" && autoOpens({ layout, typing, modal })) {
         setView("needs", { focus: false });
