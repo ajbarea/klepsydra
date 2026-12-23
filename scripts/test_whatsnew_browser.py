@@ -222,6 +222,11 @@ def settings_hold_the_switch_and_past_updates(wall):
     wall.check(got == ["false", False], "saved is saved: it shows off, and says nothing of a refusal", got)
     view(page, {**SEEN, "mark": False})
     wall.check(tog.get_attribute("aria-checked") == "false", "and shows what the app then says", tog.get_attribute("aria-checked"))
+    # Reset stands on the switch, not on the button beside it, which would open the list.
+    row.locator(".row-reset").click()
+    page.wait_for_timeout(150)
+    got = page.evaluate("document.activeElement.getAttribute('role')")
+    wall.check(got == "switch", "Reset leaves the focus on the switch", got)
     past = row.get_by_role("button", name="Past updates")
     past.click()
     page.wait_for_timeout(350)
@@ -250,6 +255,18 @@ def switch_works_before_any_list(wall):
         got = page.evaluate(STATE)
         wall.check(got["open"] and got["sum"].startswith("No list yet:"), "Past updates says there is none", got["sum"])
         page.close()
+
+
+def a_late_answer_changes_no_choice(wall):
+    page = open_app(wall, 1920, 1000, init="window.__answers = { get_whatsnew_mark: () => new Promise((ok) => { window.__late = ok; }) };")
+    page.click("#settings-open")
+    tog = page.locator("#row-whatsnew_mark [role=switch]")
+    tog.click()
+    page.wait_for_timeout(100)
+    page.evaluate("window.__late(true)")
+    page.wait_for_timeout(100)
+    wall.check(tog.get_attribute("aria-checked") == "false", "the kept choice, told late, takes no newer one back", tog.get_attribute("aria-checked"))
+    page.close()
 
 
 def motion_is_the_readers_choice(wall):
@@ -381,6 +398,7 @@ CASES = (
     links_open_through_the_app,
     settings_hold_the_switch_and_past_updates,
     switch_works_before_any_list,
+    a_late_answer_changes_no_choice,
     motion_is_the_readers_choice,
     words_stand_out,
     phone_reads_and_never_writes,

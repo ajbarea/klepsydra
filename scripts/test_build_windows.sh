@@ -569,6 +569,28 @@ gitc commit -q --allow-empty -m "work in progress"
 stamped "$work/git.log" >/dev/null
 check "a branch's build carries the commit it left main at" "$(built_in "$work/git.log")" "KLEPSYDRA_BUILT = '$held'"
 check "and the list is brought up to date" "$(jq -c '[.changes[].pr]' "$KLEPSYDRA_DIR/whatsnew.json")" "[1]"
+# What GitHub takes its time over leaves no gap between the stage's checks and rsync, and a TERM still stops at once.
+mkdir -p "$work/decoy2/src-tauri" && : >"$work/decoy2/keep-me"
+printf '#!/usr/bin/env bash\nrmdir "%s" 2>/dev/null\nln -s "%s" "%s"\nexit 1\n' \
+  "$work/stage_root/klepsydra-build-test_swap" "$work/decoy2" "$work/stage_root/klepsydra-build-test_swap" >"$work/gh_swap"
+printf '#!/usr/bin/env bash\n: >"%s"\nexec sleep 20\n' "$work/gh_slow.ran" >"$work/gh_slow"
+chmod +x "$work/gh_swap" "$work/gh_slow"
+gitc remote add origin https://github.com/o/r
+gitc commit -q --allow-empty -m "feat: two (#2)" && gitc update-ref refs/remotes/origin/main HEAD
+rc_swap=0
+FLEET_GH=$work/gh_swap KLEPSYDRA_STAGE=klepsydra-build-test_swap timeout -k 2s 20s \
+  bash "$stamp_repo/scripts/build-windows.sh" >/dev/null 2>&1 || rc_swap=$?
+check "a stage turned into a link while the stamp is read is refused before rsync" \
+  "$rc_swap $(readlink "$work/stage_root/klepsydra-build-test_swap") $(ls "$work/decoy2" | tr '\n' ' ')" "2 $work/decoy2 keep-me src-tauri "
+rc_slow=0
+FLEET_GH=$work/gh_slow KLEPSYDRA_STAGE=klepsydra-build-test_slow \
+  bash "$stamp_repo/scripts/build-windows.sh" >/dev/null 2>&1 &
+slow_pid=$!
+for ((i = 0; i < 100; i++)); do [[ -e $work/gh_slow.ran ]] && break; sleep 0.1; done
+slow_from=$SECONDS
+kill -TERM "$slow_pid"
+wait "$slow_pid" || rc_slow=$?
+check "a TERM while the stamp is read exits 143 at once" "$rc_slow $(( SECONDS - slow_from < 5 ))" "143 1"
 stamped "$work/chk.log" --check >/dev/null
 check "a check carries none" "$(grep -c KLEPSYDRA_BUILT "$work/chk.log")" 0
 

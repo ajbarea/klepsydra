@@ -180,7 +180,12 @@ def words(md: str) -> str:
     """Markdown as plain words."""
     md = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", md)
     md = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", md)
-    md = re.sub(r"<[^>]+>", "", md)
+    # Tags, but not a comparison or what stands in backticks.
+    parts = re.split(r"(`[^`]*`)", md)
+    md = "".join(
+        p if i % 2 else re.sub(r"</?[A-Za-z][^<>]*>", "", p)
+        for i, p in enumerate(parts)
+    )
     md = re.sub(r"\*\*|__|`", "", md)
     md = re.sub(r"\s+", " ", md)
     ref = r"[\w./-]*#\d+"
@@ -189,9 +194,9 @@ def words(md: str) -> str:
 
 
 def sentences(text: str) -> list[str]:
-    """TEXT's sentences; "e.g.", "i.e.", "vs." and "cf." end none."""
+    """TEXT's sentences; "e.g.", "i.e.", "vs.", "cf.", "U.S." and the "No." of a number end none."""
     return re.split(
-        r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\bcf\.)(?<=[.!?])\s+(?=[\"'“(]?[A-Z0-9])",
+        r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\bcf\.)(?<!\b[A-Z]\.[A-Z]\.)(?<=[.!?])(?!(?<=\bNo\.)\s+\d)\s+(?=[\"'“(]?[A-Z0-9])",
         text,
     )
 
@@ -215,6 +220,15 @@ LEANS = re.compile(
 )
 
 
+def uncommented(md: str) -> str:
+    """MD without its HTML comments; one left open hides the rest, as on GitHub."""
+    kept, _, rest = md.partition("<!--")
+    while rest:
+        more, _, rest = rest.partition("-->")[2].partition("<!--")
+        kept += more
+    return kept
+
+
 def prose(block: str) -> str:
     """A block's words; none for a table, a list, code, a quote or a picture."""
     return (
@@ -227,7 +241,7 @@ def plain_line(title: str, body: str) -> str:
 
     Its What sentence; with none, a sentence of its opening that says how
     things are now; else its title, without the commit prefix."""
-    top = re.split(r"<details", body.replace("\r\n", "\n"), maxsplit=1)[0]
+    top = uncommented(body.replace("\r\n", "\n")).partition("<details")[0]
     what, opening = "", []
     label = ""
     for block in re.split(r"\n\s*\n", top):

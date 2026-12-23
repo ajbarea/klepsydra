@@ -252,6 +252,20 @@ trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 trap '[[ -n ${build_log:-} && -f $build_log ]] && rm -f "$build_log"' EXIT
 
+# The commit of main this app will hold, for its What's new (#950): read before the copy, since
+# the stage has no .git and a pull during a build must not be claimed. It asks GitHub, so it
+# runs before the checks below, never between them and rsync, and waits as run_powershell does.
+built=""
+if [[ ${1:-} != --check ]]; then
+  build_log=$(mktemp)
+  bash "$repo/scripts/built-stamp.sh" "$repo" >"$build_log" &
+  run_pid=$!
+  wait "$run_pid" || true
+  run_pid=""
+  built=$(<"$build_log")
+  rm -f "$build_log"
+fi
+
 mkdir -p "$stage"
 # Every check again where rsync uses the stage: nothing may have changed it since.
 check_stage "$stage_name" "$stage" "$repo" || exit 2
@@ -259,10 +273,6 @@ check_nesting "$repo" "$stage" || exit 2
 # A .git file an older copy brought from a worktree points git at that worktree;
 # check_stage has shown it is not a checkout.
 if [[ -f $stage/.git ]]; then rm -f -- "$stage/.git"; fi
-# The commit of main this app will hold, for its What's new (#950): read before the copy, since
-# the stage has no .git and a pull during a build must not be claimed.
-built=""
-[[ ${1:-} == --check ]] || built=$(bash "$repo/scripts/built-stamp.sh" "$repo")
 # Everything except build output and VCS (a .git folder, or a worktree's .git
 # file); target/ and node_modules/ stay put.
 rsync -a --delete \

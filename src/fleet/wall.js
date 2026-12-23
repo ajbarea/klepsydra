@@ -1529,7 +1529,7 @@ const whatsNew = createWhatsNew({
   },
 });
 // Whether the mark is wanted, as the app keeps it: known before any list is, and the moment a choice is saved.
-let whatsNewMark = true;
+let whatsNewMark = null; // null until the app has said
 const setWhatsNewMark = async (on) => {
   await tauri("set_whatsnew_mark", { on });
   whatsNewMark = on;
@@ -1685,7 +1685,7 @@ const menuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter((
 if (inTauri)
   tauri("get_whatsnew_mark")
     .then((on) => {
-      whatsNewMark = on !== false;
+      whatsNewMark ??= on !== false; // a click or a list that came first is newer
       settingsController?.sync("whatsnew_mark");
     })
     .catch((err) => log.warn("get_whatsnew_mark failed; the switch shows its default", err));
@@ -2558,7 +2558,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
       wire: (row) => wireOpacityPick({ ...row, invoke: tauri, subscribe: (fn) => subscribeOpacity(fn, { inTauri, follow }), log }),
     },
     whatsNew: {
-      view: inApp(() => ({ value: whatsNewMark })),
+      view: inApp(() => ({ value: whatsNewMark ?? true })),
       write: setWhatsNewMark,
       press: (from) => whatsNew.open(from),
     },

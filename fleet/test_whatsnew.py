@@ -86,12 +86,33 @@ class Line(unittest.TestCase):
             ("Old vs. New shows. More.", "Old vs. New shows"),
             ("`fleet heavy` (#644), a queue, waits.", "Fleet heavy, a queue, waits"),
             ("Rows &amp; cards line up.", "Rows & cards line up"),
+            ("Shows a < b and c > d now.", "Shows a < b and c > d now"),
+            ("`List<String>` is <b>read</b>.", "List<String> is read"),
+            ("Adds x (No. 5). Then.", "Adds x (No. 5)"),
+            ("Fixes U.S. Dates. Then.", "Fixes U.S. Dates"),
         ):
             with self.subTest(said):
                 self.assertEqual(whatsnew.plain_line("t", f"**What.** {said}"), want)
 
+    def test_a_comment_hides_no_line(self):
+        for body in (
+            "<!-- note -->\n**What.** It opens.",
+            "<!-- a\n\nb --><!--c-->**What.** Rows open.<!--",
+        ):
+            self.assertRegex(whatsnew.plain_line("feat: t", body), "^(T|Rows open)$")
+        self.assertEqual(
+            whatsnew.plain_line("t", "<!-- n -->\n**What.** Rows open. <!-- x"),
+            "Rows open",
+        )
+
     def test_no_body_takes_long(self):
-        for body in ("(" + "#1234567" * 60 + "x", "[" * 60_000, "# " + " #" * 30_000):
+        for body in (
+            "(" + "#1234567" * 60 + "x",
+            "[" * 60_000,
+            "<!--" * 15_000,
+            "<!---->" * 9_000,
+            "# " + " #" * 30_000,
+        ):
             start = time.monotonic()
             whatsnew.plain_line("t", "**What.** a " + body)
             whatsnew.plain_line("t", body)
@@ -347,6 +368,40 @@ class Run(unittest.TestCase):
         self.git("checkout", "-q", old)
         self.run_it("stamp")
         self.assertEqual(self.lines(), ["Line 2", "Line 1"])
+
+    def test_what_left_main_or_is_too_old_or_from_the_future_leaves_the_list(self):
+        self.merge(1, NOW - 50)
+        self.run_it("installed")
+        path = self.data / "whatsnew.json"
+        v = json.loads(path.read_text())
+        one = v["changes"][0]
+        # 7 was taken off main before 1 came in, 8 is past the 30 days, 9 has yet to happen.
+        v["changes"] += [
+            one | {"pr": 7, "at": NOW - 60},
+            one | {"pr": 8, "at": NOW - 31 * 86400},
+            one | {"pr": 9, "at": NOW + 9999},
+        ]
+        path.write_text(json.dumps(v))
+        self.run_it("installed")
+        self.assertEqual(
+            [c["pr"] for c in self.written("whatsnew.json")["changes"]], [1]
+        )
+
+    def test_a_run_that_was_told_nothing_keeps_what_another_was_told_meanwhile(self):
+        self.merge(1, NOW - 50)
+        self.run_it("installed")
+        good = (self.data / "whatsnew.json").read_text()
+        (self.data / "whatsnew.json").unlink()
+        (self.tmp / "good.json").write_text(good)
+        gh = (
+            self.tmp / "gh_late"
+        )  # the other run's list lands while GitHub fails this one
+        gh.write_text(
+            f"#!/bin/sh\ncp '{self.tmp}/good.json' '{self.data}/whatsnew.json'\nexit 1\n"
+        )
+        gh.chmod(0o755)
+        self.run_it("installed", FLEET_GH=str(gh))
+        self.assertEqual(self.lines(), ["Line 1"])
 
     def test_the_data_folder_is_the_apps_on_each_system(self):
         kernel = Path.read_text

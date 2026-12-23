@@ -256,7 +256,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings = {}, 
   }
   if (stage) for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) container.addEventListener(type, light);
 
-  const focusControl = (e) => e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])")?.focus();
+  // A row's own control: a button beside its switch is something else.
+  const focusControl = (e) => (e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])"))?.focus();
 
   /**
    * Row `e`'s last change was refused, in `text`; "" once it no longer is. The
