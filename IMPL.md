@@ -23,7 +23,12 @@
 - Review r3 (fresh Opus, on 5c66b760): 3 Should-fix (files xargs hands on told only how to change files, or only how to read; the text of a long
   message, `load-buffer`, with no `fleet send`); fixed. Then I read the week's 1,200 real refusals by group (`ways_groups.py`) and fixed three more: a sed
   filter told to edit (about 260 of them), git's environment, `git merge-tree`.
-**Next**: review r4 on the last commit; `make pre-push`; PR (text in the PR step's scratch, or from this file); merge; `fleet install`.
+**Next, in order**: (1) review r4 on 8bb5d706 (only IMPL.md changed since) was started just before a move to another account: its findings are in
+  `guard-dx/r4.md` (folder under Tools) if it ended in time; if that file is missing, run a fresh Opus review of `git diff origin/main...HEAD`. (2) Fix what it
+  found, rows first, until a round is clean. (3) `python3 -I fleet/guard/test_guard.py`, `make pre-push`, push. (4) Open the PR with `guard-dx/pr989.md` as its
+  body: fill in the REVIEWS line and measure the reason lengths again (425 is from before r1's fixes). (5) Merge once CI is green, pull the main checkout,
+  `fleet install`, update the guard-dx line in queue.md.
+  Left on purpose: a loop that polls two PRs names the first; `sed -n X f 2>err.log` is told to edit (the parser drops the fd); a malformed payload names no way.
 **#940, measured (a week of calls)**: bare whole-suite runs are few and clear: `pytest -n ...`, `pytest` with no path, `make test`; runs of one file are in the
   hundreds and stay allowed. klepsydra's own targets (`$(HEAVY)` in its Makefile) and `make pre-push` take their slot themselves: leave them.
 **Then, in order (the brief has the details)**: #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface; the after figures.
@@ -33,7 +38,9 @@ scratch file whose text holds `here=$root/fleet` (read as a write to the main ch
 `cd MAIN && grep ...` refused at 12-23T04:36Z (fleet guard log 68bfe36aeda3, not looked into); `sed "s|$HOME|~|"` to stdout; `sed -n 226,229p $D/docs/x.md`;
 `sed -n "$(grep -n ... | cut -d: -f1),+45p" FILE`; `bash -n fleet/install.sh` (read as an install); `sed -n 1,9p $C`. Slow: a 16.5 KB heredoc took 52.6 s to
 judge, a 3 MB command 54 s, and 200 KB of `://` or `a=` takes 1.5 s; the hook's limit is 15 s.
-**Tools**: `~/.local/state/fleet-orchestrator/guard-dx/` holds `ways_base.py` (this baseline, 5 s), `replay.py`, `extract.py`, `summ.py` (a week of real
+**Tools**: `~/.local/state/fleet-orchestrator/guard-dx/` holds `ways.py` (only #989's test, 2 s), `mutways.py` (its mutants), `one_mutant.py WORD`, `anchors.py`
+(stale mutant anchors), `ways_real.py` and `ways_groups.py` (the ways on real refusals; the second prints samples to read), `week/` (the week's calls, main's guard and both
+verdicts, for the before and after; split the calls in four and replay them side by side: 30 s), and `ways_base.py` (this baseline, 5 s), `replay.py`, `extract.py`, `summ.py` (a week of real
 calls judged by a given guard; main's on 12-22: 1,200 of 24,941 refused, 561 live). Rate before the job: 593 refusals of 26,102 guarded calls in 7 days, 2.3 per 100.
 **Verify**: `python3 -I fleet/guard/test_guard.py` (all cases), `make test-guard` (its mutants too).
 
