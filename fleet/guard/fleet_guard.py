@@ -45,6 +45,7 @@ different threat, met by running it as another user.
 Run: python3 -I -S fleet_guard.py [--home DIR] < payload
 """
 
+import collections
 import copy
 import fnmatch
 import functools
@@ -392,9 +393,16 @@ class Ctx:
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
+        self.values = {}  # value_hits's answers
+        self.ifs = False  # it may set IFS for more than one read: any value may be split anywhere
         self.careful = []  # the folders the command being read may stand in by the walk's careful reading
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
+        self.sets = {}  # NAME ("@": the positionals) -> an Origin per place the command sets it (collect_sets)
+        self.texts = {}  # NAME -> the texts, as written, the command sets it to (None: one not read)
+        self.any_set = False  # something may set a name unseen (eval, declare -n, read "$n")
+        self.option_file = False  # a file named -i, or a trap that sets a name
+        self.sourced = False  # a sourced file or a trap may set one: no name surely holds a number
         self.make_left = 40000  # steps left for reading Makefiles, about half a second
         self.at = None  # the folders the part being checked stands in
         self.value = False  # the text being read is a variable's or an option's value
@@ -866,7 +874,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.deny(
             "malformed",
             "this command cannot be split into commands (an open quote, a case inside $(...), a $[...] holding more "
-            "than plain arithmetic), and it holds a $'...', ${...}, $[, escape or line continuation that could spell any word.",
+            "than plain arithmetic, a $ or a name that goes on in the next line), and it holds a $'...', ${...}, $[, escape or line continuation that could spell any word.",
             SPLIT,
             SCRIPT,
         )
@@ -892,6 +900,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 if "$" in w or "`" in w:
                     sg.var_words.add(k)
                     sg.split_words.add(k)
+                    sg.plain_words.add(k)
+                    sg.late_words.add(k)
             segs.append(sg)
         runner = True
     else:
@@ -935,6 +945,13 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         s.careful = s.before_c
     walked = shellpath.walk(segs, start, ctx.home, env, ctx.filled, hook=git_where, git_sub=git_sub)
     where, shell, env, seen = walked.where, walked.shell, walked.env, walked.seen
+    if depth == 0:  # the command's own shell: a quoted value or a child shell defines none here
+        ctx.ifs = sets_ifs(cmd)
+        ctx.functions |= defined_functions(lx.segs)
+        for m in OPTION_SET.finditer(cmd):  # (one in a quoted text too, which is read later)
+            ctx.sets.setdefault(m[1], [UNREAD])
+    collect_sets(ctx, segs, where, real and not lx.ok, real)
+    ctx.option_file = ctx.option_file or OPTION_FILE.search(cmd) is not None
     for rule, why in walked.notes:
         ctx.deny(rule, why, NAME_FOLDER)
     # A function body or a trap runs when it is called or fires, after any move
@@ -947,8 +964,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if walked.too_many:
         ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check.", SPLIT)
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
-    if depth == 0:  # the command's own shell: a quoted value or a child shell defines none here
-        ctx.functions |= defined_functions(lx.segs)
     if depth == 0:  # the whole command's words: a nested read (a value, a substitution) keeps them
         ctx.all_words = [w for sg in segs for w in sg.words + [t for _, t in sg.redirs] if not w.startswith("-")]
         ctx.touched = touched(cmd)
@@ -1114,7 +1129,19 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
         writes = r.inplace or any(">" in op and t != "/dev/null" for op, t in s.redirs)
         own = s.words[next((i for i, w in enumerate(s.words) if base(w) == "sed"), 0) :]
         reads = has_opt(own, ("-n", "--quiet", "--silent"))
-        ctx.deny("malformed", f"this sed script {why}.", *([EDIT] if writes else [READ_LINES] if reads else []), SCRIPT)
+        box = [] if writes or prog or not r.expanded or r.built else [sandbox_way(s, k, end, r.scripts & s.split_words)]
+        ctx.deny("malformed", f"this sed script {why}.", *([EDIT] if writes else [READ_LINES] if reads else []), *box, SCRIPT)
+
+
+def sandbox_way(s, k, end, split):
+    """The way that runs the sed at K of S with --sandbox: sed refuses an e, r or w itself, so
+    the guard need not read the script. SPLIT: bash splits the script, so a word of it may be -i."""
+    lead = "Or put --sandbox right after sed, which then refuses a script that runs or writes anything"
+    if split:
+        return way("sandbox", lead.replace("put ", "put the whole script in double quotes and put ") + ".")
+    words = [typed(s, i) for i in range(k + 1, len(s.words) if end is None else end) if i not in s.herestrings]
+    cmd = "" if None in words else " ".join(["sed --sandbox", *words])
+    return way("sandbox", lead, cmd) if 0 < len(cmd) <= 200 and "`" not in cmd and "\n" not in cmd else way("sandbox", lead + ".")
 
 
 def check_stdin_shell(s, pi, ctx, segs=(), env=None, nested=False):
@@ -2309,7 +2336,7 @@ def _candidates(w, ctx, bases, globs):
             if b == UNKNOWN_DIR:
                 out.append(UNKNOWN_DIR + "/" + x)  # no .. climbs out of a folder the guard cannot know
                 continue
-            p = os.path.normpath(os.path.join(b, x)) if b else os.path.normpath(x)
+            p = shellpath.normpath(os.path.join(b, x)) if b else shellpath.normpath(x)
             out.append(p)
             if ".." in x.split("/") and not p.startswith(UNKNOWN_DIR):
                 out.append(realpath(os.path.join(b, x) if b else x))  # a link before .. (the kernel's reading)
@@ -2413,7 +2440,7 @@ SETTER_BUILT = re.compile(
     r"(?<![\w./-])(?:(?:declare|typeset|local|export|readonly)\b[^;&|<>\n]*\s[\"']?[$`][^\s=]*="
     r"|(?:read|mapfile|readarray|unset)\b[^;&|<>\n]*\s[\"']?[$`]|printf\b[^;&|<>\n]*\s-\w*v\s*[\"']?[$`]|eval\b)"
 )
-SED_VAR = re.compile(re.escape(SUBST) + r"|\$\{([A-Za-z_]\w*)\}|\$\{[^}]*\}?|\$([A-Za-z_]\w*)|\$[0-9@*#?$!-]|\$\[")
+SED_VAR = re.compile(re.escape(SUBST) + r"|\$\{([A-Za-z_]\w*)\}|\$\{[^}]*\}?|\$([A-Za-z_]\w*)|\$[0-9@*#?$!-]")
 
 
 class SedProgram:
@@ -2778,15 +2805,290 @@ def touched(cmd):
     return frozenset(out | ({"HOME", "IFS"} if SETTER_BUILT.search(cmd) else set()))
 
 
+# A file named like a sed option that reads a script or edits in place (touch ./-i, > -- -i).
+OPTION = r"(?:-[nErsuzbl\d]*[ief]|--(?:in|ex|fi))"
+OPTION_FILE = re.compile(r"(?:/|\s--\s+['\"]?|>\s*['\"]?)" + OPTION)
+# A value that is, or may join into, such an option (a -n, -- or lone - at its end).
+SED_OPTION = re.compile(r"(?:^|\s)(?:" + OPTION + r"|--[ief]|-(?:-|[nErsuzbl\d]*)(?=\s|$))")
+OPTION_SET = re.compile(r"(?<![\w$])([A-Za-z_]\w*)\+?=[\\\"']*(?:" + OPTION + ")")  # (X=-i, X=\"-i\")
+CHANGING = re.compile(r"BASH\w*|PWD|OLDPWD|REPLY|OPTARG|_")  # names bash itself sets to some text
+# What a word's value may be: ok (no text of it starts an option), number (digits alone),
+# refs (the names its value holds, judged by their own Origins).
+Origin = collections.namedtuple("Origin", "ok number refs")
+UNREAD = Origin(False, False, frozenset())
+# IFS=, read a b: for that read alone, where a command starts, its value on the same line.
+READ_IFS = re.compile(r"""(^|[\n;&|({!]|\b(?:while|until|if|do|then|else)[ \t])[ \t]*IFS=(?:\$?'[^'\w]*(?:\\[tn])?'|"[^"\w$`\\]*"|[^\s\w;&|()<>"'\\$`]*)[ \t]+read(?=[ \t])""")
+# IFS= and the like, or its name beside a command that sets the names it is given; exec {IFS}>.
+SETS_IFS = re.compile(r"(?<!\$)\{IFS\}|(?<!\w)IFS(?:\s*(?:[-+*/%&|^:]|<<|>>)?=|\s*(?:\+\+|--)|\[)|(?:\+\+|--)\s*IFS(?!\w)")
+SUM_DASH = re.compile(r"0[-*?\[]")  # what follows a sum (read as 0) is a word of its own where IFS is a digit
+NAMES_IFS = re.compile(r"(?<![\w$])(?<!\$\{)(?:-[A-Za-z]*)?IFS(?!\w)")  # (read -raIFS)
+SETTER = re.compile(r"\b(?:read|mapfile|readarray|printf|declare|typeset|local|export|readonly|unset|for|select|getopts|let|eval|wait|coproc)\b")
+
+
+def sets_ifs(cmd):
+    """Whether CMD may set IFS for more than one read."""
+    x = re.sub(r"\\\n|[\"'\\]", "", READ_IFS.sub(r"\1read", cmd))
+    return SETS_IFS.search(x) is not None or (NAMES_IFS.search(x) is not None and SETTER.search(x) is not None)
+
+
+# Programs that print names, dates or counts, whatever their arguments: no line starts with a -.
+NAMERS = {"ls", "mktemp", "pwd", "dirname", "basename", "realpath", "readlink", "which", "uname", "hostname", "whoami", "nproc", "wc", "seq", "true", "cd", "test", "["}
+FILTERS = {"sort", "uniq", "head", "tail"}  # a line of theirs is a line of their input
+GIT_NAMERS = {"rev-parse", "ls-files", "merge-base", "hash-object", "rev-list"}
+
+
+def prints_names(ctx, s, refs):
+    """Whether the command S of a $(...) prints only names, dates or numbers, or what echo is
+    given (REFS: the names in that are added)."""
+    w = s.words
+    pi = effective_index(w, program_index(w)) if program_index(w) < len(w) else len(w)
+    p, rest = (base(w[pi]), w[pi + 1 :]) if pi < len(w) else ("", [])
+    if w[:2] == ["command", "-v"] or p in NAMERS:
+        refs.add("*")  # (unknown where the command makes a file named -i)
+        return p != "seq" or digits(rest)
+    if p in FILTERS:
+        return all(re.fullmatch(r"-[A-Za-z]*\d*|\d+", x) for x in rest) and not (any("<" in op for op, _ in s.redirs) or s.herestrings or s.bodies)
+    if p == "find":
+        return not set(rest) & FIND_ACTIONS and "-printf" not in rest
+    if p == "git":
+        return git_sub(rest) in GIT_NAMERS or (git_sub(rest) == "diff" and "--name-only" in rest)
+    if p == "grep":
+        filters = s.sep in ("|", "|&") and not has_opt(rest, ("-o", "--only-matching", "-e", "-f")) and sum(not x.startswith("-") for x in rest) == 1
+        return filters or has_opt(rest, ("-l", "--files-with-matches", "-L", "--files-without-match", "-c", "--count"))
+    if p == "date":
+        return not any(re.search(r"\+-|\s-", x) for x in rest)
+    if p in ("echo", "printf"):
+        for i in range(pi + 1, len(w)):
+            got = word_origin(ctx, s, i)
+            if not got.ok or "\\" in w[i].replace("\\n", ""):
+                return False
+            refs |= got.refs
+        return True
+    return False
+
+
+def digits(words):
+    return all(x.isdecimal() for x in words)
+
+
+def prints_digits(ctx, subs):
+    """Whether each $(...) of a word, SUBS their commands, prints digits alone: wc -l < f, .. | wc -l, grep -c
+    x f, seq 1 9, grep -n x f | head -1 | cut -d: -f1 (one file: no name before the number)."""
+    starts = [k for k, x in enumerate(subs) if not x.sep]
+    if len(starts) > 1:
+        return all(prints_digits(ctx, subs[a:b]) for a, b in zip(starts, [*starts[1:], None]))
+    if not subs or ctx.renames or any(x.sep != "|" for x in subs[1:]):
+        return False
+
+    def several(x):  # (an unquoted name the command sets to a list of files)
+        names = (m[1] or m[2] for i in x.split_words for m in SED_VAR.finditer(x.words[i]))
+        return any(t is None or re.search(r"\s", t) for n in names for t in ctx.texts.get(n, ()))  # (None: a text not known)
+
+    def grep(x, flag):
+        ops = [y for y in x.words[1:] if not y.startswith("-") and not y.isdecimal()]
+        short = "".join(y[1:] for y in x.words[1:] if re.fullmatch(r"-[A-Za-z]+\d*", y))
+        return x.words[:1] == ["grep"] and not (x.glob_words or several(x)) and flag in short and len(ops) <= 2 and not set(short) & set("rRHoef") and not any(y.startswith("--") for y in x.words)
+
+    last = subs[-1].words
+    if last[:1] == ["wc"]:
+        return len(last) == 2 and re.fullmatch(r"-[lwcm]", last[1]) is not None
+    if last[:1] == ["seq"]:
+        return len(subs) == 1 and digits(last[1:])
+    if last[:1] == ["cut"]:
+        inner = subs[:-1]
+        while len(inner) > 1 and inner[-1].words[:1] in (["head"], ["tail"]) and all(re.fullmatch(r"-n?\d*|\d+", y) for y in inner[-1].words[1:]):
+            inner = inner[:-1]
+        return sorted(last[1:]) == ["-d:", "-f1"] and bool(inner) and grep(inner[-1], "n")
+    return grep(subs[-1], "c")
+
+
+def word_origin(ctx, s, i, w=None, here=()):
+    """The Origin of word I of segment S, or of W, its part that is the value."""
+    whole = s.words[i]
+    w = whole if w is None else w
+    refs, ok = set(), SED_OPTION.search(SED_VAR.sub("", w)) is None and not (i in s.plain_words and i in s.var_words | s.split_words)  # (\$$g: a $, then $g)
+    subs = getattr(s, "subs", {}).get(i, [])
+    for m in SED_VAR.finditer(w):
+        x = m.group()
+        name = re.fullmatch(r"\$(\w+)|\$\{(\w+)(?:%[^}$`]*)?\}", x)  # (${X%.md} may lose its end; ${X#..} is another text)
+        if x == SUBST:
+            ok = ok and bool(subs) and not ctx.renames and all(prints_names(ctx, y, refs) for y in subs)
+        elif x in ("$@", "$*", "${@}", "${*}"):
+            refs.add("@")
+        elif name and "_" not in (name[1], name[2]):
+            n = name[1] or name[2]
+            refs.add("@" if n.isdecimal() else n)
+        elif x not in ("$#", "$?", "$$", "$!"):
+            ok = False
+    if i in s.tilde_words and w.startswith("~"):
+        refs |= {"HOME", "OLDPWD", "PWD"}
+    if i in s.glob_words and re.search(r"[*?\[{(]", w):
+        if re.search(r"[@!+*?]\(", w) or ("-" in w and re.search(r"[\[{]", w)):
+            ok = False
+        elif w[0] in "*?[":  # (a file named like an option matches)
+            refs.add("*")  # (no name bash sets: unknown where the command makes such a file)
+            try:
+                ok = ok and bool(here) and all(b != UNKNOWN_DIR and not any(x.startswith("-") for x in os.listdir(b)) for b in here)
+            except OSError:
+                ok = False
+    number = (w.isdecimal() and w.isascii()) or re.fullmatch(r"\{[0-9]+\.\.[0-9]+\}", w) is not None or (w == SUBST and prints_digits(ctx, subs))
+    return Origin(ok, number, frozenset(refs))
+
+
+def collect_sets(ctx, segs, where, unread, real):
+    """Add to ctx.sets each place SEGS sets a name: NAME=VALUE before a program or an operand (env,
+    export), a loop's list, read and its kin, ${X:=..}, an array; and what the positionals hold
+    ("@": a function's call, set --, bash -c CODE ..)."""
+    for sg in segs:
+        if sg.parent is not None:
+            subs = sg.parent[0].__dict__.setdefault("subs", {})
+            subs.setdefault(sg.parent[1], []).append(sg)
+    ctx.any_set = ctx.any_set or unread
+
+    def put(name, origin, text=None):
+        got = ctx.sets.setdefault(name, [])
+        if origin not in got:
+            got.append(origin)
+        ctx.texts.setdefault(name, set()).add(text)
+
+    functions = ctx.functions | defined_functions(segs)
+    for n, s in enumerate(segs):
+        w, pi, here = s.words, program_index(s.words), where.get(id(s), ())
+        ei = effective_index(w, pi) if pi < len(w) else pi
+        p = base(w[ei]) if ei < len(w) else ""
+        flags = "".join(x[1:] for x in w[ei + 1 :] if re.fullmatch(r"-[A-Za-z]+", x)) if p in SETTERS else ""
+        setter = p in SETTERS | {"eval", "printf", "mapfile", "readarray", "getopts", "builtin", "command"}
+        if real and ((p in ("declare", "typeset", "local") and "n" in flags) or (setter and SETTER_BUILT.search(" ".join(w)))):
+            ctx.any_set = True
+        if real and p in ("source", ".", "trap"):
+            ctx.sourced = True
+            ctx.option_file = ctx.option_file or (p == "trap" and any("=" in x for x in w))
+        for i, x in enumerate(w):
+            if i > ei and (p in SHELLS or p == "ssh"):
+                break  # (its code is read as a command of its own)
+            m = re.match(r"([A-Za-z_]\w*)(\[[^\]]*\])?\+?=", x)
+            if m and not (m[1] == "IFS" and i < ei and p == "read"):  # (IFS= read: for that read alone)
+                array = m[2] or (m.end() == len(x) and i == len(w) - 1 and n + 1 < len(segs) and segs[n + 1].sep == "(")
+                sums = p == "let" and i > ei  # (let n=a-1: a number)
+                plain = not (sums or array or set(flags) & set("luc") or "+=" in m[0] or (ei < len(w) and p not in SETTERS))  # (X=a sed "$X": bash reads $X first)
+                put(m[1], Origin(True, True, frozenset()) if sums else UNREAD if array or set(flags) & set("luc") else word_origin(ctx, s, i, x[m.end() :], here), x[m.end() :] if plain and i not in s.plain_words else None)
+            for name in re.findall(r"\$\{(\w+)(?:\[[^\]]*\])?:?=", x):
+                put(name, UNREAD)
+        if set(flags) & set("luc"):
+            for x in w[ei + 1 :]:
+                put(x, UNREAD)
+        for name, vals in loop_vars(w):
+            for i in range(len(w) - len(vals), len(w)) if vals else ():
+                put(name, word_origin(ctx, s, i, None, here), None if i in s.glob_words | s.plain_words else w[i])
+            if vals is None:
+                put(name, Origin(True, False, frozenset("@")))
+        for x in w[ei + 1 :] if p == "read" else ():
+            if m := re.fullmatch(r"-[a-z]*a(\w+)", x):  # (read -raNAME)
+                put(m[1], UNREAD)
+        if p != "unset":
+            for name in shellpath.read_names(w, ei) or (["REPLY"] if p == "read" else []):
+                put(name, UNREAD)
+        args = []  # the words that become positionals
+        if p in functions:
+            args = range(ei + 1, len(w))
+        elif p == "set":
+            k = w.index("--") + 1 if "--" in w else ei + 1
+            args = range(k + (w[k : k + 1] == ["-"]), len(w)) if "--" in w or w[k : k + 1] == ["-"] or not "".join(w[k : k + 1]).startswith(("-", "+")) else []
+        for j in range(ei, len(w)):
+            c = next((k for k in range(j + 1, len(w)) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*" if base(w[j]).endswith("sh") else "-c", w[k])), None) if base(w[j]) in SHELLS else None
+            if c is not None:
+                args = range(c + 1, len(w))
+                if {"xargs", "parallel"} & {base(x) for x in w[:j]}:
+                    put("@", UNREAD)
+                args = args[1:]
+                break
+        for i in args:
+            put("@", word_origin(ctx, s, i, None, here))
+
+
+def names_file(ctx, origin, seen=None):
+    """Whether a word of ORIGIN holds no option: neither its text nor a value of a name in it, at
+    any place the command sets one. (A name it never sets comes from outside: a file's, or empty.)
+    SEEN: the names already read, for the whole answer (one that may be an option ends it)."""
+    if not origin.ok or ((ctx.any_set or ctx.option_file or ctx.ifs) and origin.refs):
+        return False
+    seen = set() if seen is None else seen
+    new = origin.refs - seen
+    seen |= new
+    return all(names_file(ctx, o, seen) for n in new for o in ctx.sets.get(n, ()))
+
+
+def one_text(ctx, name, seen=None):
+    """Whether the command sets NAME to one text wherever it does, and so each name in that text.
+    SEEN: the answer for each name already read (False while it is: a name set from itself), so
+    each is read once."""
+    seen = {} if seen is None else seen
+    if name in seen:
+        return seen[name]
+    texts, seen[name] = ctx.texts.get(name, set()), False
+    seen[name] = not texts or (len(texts) == 1 and None not in texts and all(one_text(ctx, m[1] or m[2] or "", seen) for m in SED_VAR.finditer(next(iter(texts)))))
+    return seen[name]
+
+
+MAX_VALUES = 1500  # how many words value_hits judges in one command, about a second's work
+
+
+def value_hits(ctx, w, here, env):
+    """Whether W, a word of a sed -i with one value of a name written in, is a file the path check
+    guards: each judged once, and past MAX_VALUES taken for one."""
+    known = [(n, (env or {}).get(n), *map(tuple, (ctx.maybe.get(n, ()), ctx.filled.get(n, ())))) for n in ["HOME", *re.findall(r"\$\{?(\w+)", w)]]
+    key = (w, tuple(here), tuple(known))
+    if key not in ctx.values:
+        ctx.values[key] = len(ctx.values) >= MAX_VALUES or bool(protected_word(w, ctx, here, env))
+    return ctx.values[key]
+
+
+def settled(ctx, s, i, env, here):
+    """Whether the path check sees every file word I of segment S may name: each name in it holds
+    one text the walk knows, or a few written out, none of them (or of the pieces and matches
+    bash makes of an unquoted one) a file the check would miss."""
+    w = s.words[i]
+    for name in dict.fromkeys(m[1] or m[2] or "" for m in SED_VAR.finditer(w)):
+        texts, now = ctx.texts.get(name, set()), expand_home(f"${name}", ctx, env)
+        if "$" not in now and one_text(ctx, name) and not ctx.sourced:
+            vals = {now}
+        elif ctx.sourced or None in texts or not 0 < len(texts) <= 8 or any("$" in x for x in texts):
+            return False
+        else:
+            vals = {expand_home(x, ctx, env) for x in texts}
+        vals |= set(ctx.maybe.get(name, []))  # ([ -d x ] && X=..: what it held before, or nothing)
+        if len(vals) > 1:
+            if any(value_hits(ctx, re.sub(r"\$\{?" + name + r"(?!\w)\}?", lambda _, v=v: v, w), here, env) for v in vals):
+                return False
+        if any(re.search(r"\s|[*?\[]" if i in s.split_words else r"\n", v) for v in vals):
+            return False
+    return True
+
+
+def is_number(ctx, name):
+    """Whether NAME, which the command sets, holds digits alone at every place it does."""
+    return not (ctx.any_set or ctx.sourced or CHANGING.fullmatch(name)) and all(o.number for o in ctx.sets[name])
+
+
 def sed_read(ctx, s, k, env, here, end=None):
     """SedRead of the sed at word K of segment S (its words up to END), once
     per call: kind_of, check_sed, protected_names and the needs-you check
     each ask."""
-    marks = (frozenset(s.var_words), frozenset(s.split_words), frozenset(s.glob_words), frozenset(s.herestrings), frozenset(s.arith_words), frozenset(s.tilde_words))
-    assigned = sed_assigned(ctx, env)  # (grows as the walk reads nested text)
+    marks = (frozenset(s.var_words), frozenset(s.split_words), frozenset(s.glob_words), frozenset(s.herestrings), frozenset(s.arith_words), frozenset(s.tilde_words), frozenset(s.plain_words), frozenset(s.late_words), frozenset(s.dollars.items()))
+    assigned = sed_assigned(ctx, env) - {"IFS"}  # (grows as the walk reads nested text)
+    assigned |= {"IFS"} if ctx.any_set or ctx.ifs else set()
     key = (tuple(s.words[:end]), k, marks, tuple(sorted((env or {}).items())), tuple(here), assigned)
+    built = (s.var_words | s.glob_words | s.tilde_words) & set(range(k + 1, len(s.words[:end])))
+    named = frozenset(i for i in built if names_file(ctx, word_origin(ctx, s, i, None, here)))
+    args = s.words[k + 1 : end]
+    ends = k + 1 + (len(args) - 1 - args[::-1].index("--") if "--" in args else len(args))  # (only a word before a -- may be an option)
+    asks = any(x.startswith("-") and "i" in x for x in args)  # (only an edit in place asks)
+    held = frozenset(i for i in named if asks and i < ends and settled(ctx, s, i, env, here))
+    numbers = frozenset(n for n in ctx.sets if is_number(ctx, n))
+    summed = frozenset(i for i in built if prints_digits(ctx, getattr(s, "subs", {}).get(i, [])))
+    key = (*key, named, held, numbers, summed)
     if key not in ctx.sed_reads:
-        ctx.sed_reads[key] = SedRead(s.words[:end], k, assigned, s, here, ctx.home)
+        ctx.sed_reads[key] = SedRead(s.words[:end], k, assigned, s, here, ctx.home, named, held, numbers, summed)
     return ctx.sed_reads[key]
 
 
@@ -2804,13 +3106,18 @@ class SedRead:
     process substitution), scripts, opts, operands (word indexes), inplace,
     suffixes (-i's). SEG: the segment's word marks (Seg: var_words,
     split_words, glob_words, tilde_words, herestrings); HERE: the folders it may stand in;
-    HOME: what ~ names; ASSIGNED: the names the command sets (sed_assigned)."""
+    HOME: what ~ names; ASSIGNED: the names the command sets (sed_assigned); NAMED: the
+    built words that hold no option (names_file); SETTLED: those of them whose every value the
+    path check sees; NUMBERS: the names that hold digits alone; SUMMED:
+    the words whose every $(...) prints digits."""
 
-    def __init__(self, words, pi, assigned=frozenset(), seg=None, here=(), home=None):
-        self.bad = self.e = self.inplace = self.stdin = False
+    def __init__(self, words, pi, assigned=frozenset(), seg=None, here=(), home=None, named=frozenset(), settled=frozenset(), numbers=frozenset(), summed=frozenset()):
+        self.bad = self.e = self.inplace = self.stdin = self.sandbox = False
         self.built = ""  # a word bash builds before the --: it may be an option
         self.ended = len(words)
         self.why = ""
+        self.expanded = False  # why is that a script word is built from an expansion
+        self.unread = False  # its script is not read (--sandbox), so what it adds is not known
         self.w, self.r, self.added, self.files, self.suffixes = [], [], [], [], []
         self.scripts, self.opts, self.operands = set(), set(), set()
         self.reads_stdin = True  # (some reading of sed has no file, or a -)
@@ -2834,18 +3141,25 @@ class SedRead:
         # and, unquoted, unless HOME is its one expansion and IFS is kept.
         self.ended = dd = reads[0][5]  # the -- that ends the options (never -f's value)
         own = {i for got in reads if got for i, _ in got[0] + got[1]}  # script and -f words: their own rules
+        if sandboxed(words, pi, var):  # ("$X" S FILE: with X=-i the script is S; before one word alone, no file is left to edit)
+            own -= {i for got in reads if got and len(got[3]) > 1 for i, _ in got[0] if i not in got[2]}
+        edits = any(got and got[4] for got in reads)
+        for k in sorted({i for got in reads if got and got[4] for i in got[3]} & (set() if seg is None else seg.plain_words)):
+            # ('a$b/'"$f", after a -- too: the path check gives that $b the variable's value; a name
+            # it has no value for stays the text it is, as in 'routes.$id.tsx', but behind it a .. is not followed)
+            tail = "" if k in seg.late_words else text_tail(words[k], seg.dollars.get(k, 0))
+            if not tail or re.search(r"(?<!\.)\.\.(?!\.)", tail) or {a or b for a, b in SED_VAR.findall(tail)} & (assigned | {"HOME", "PWD"}):
+                self.built = f"{words[k].replace(SUBST, '$(...)')} holds a $ that is text, so the guard cannot follow the path"
         for k in sorted((var | glob | tilde) & set(range(pi + 1, dd)) - own - skip):
             w = words[k]
             # Its literal head: the text before its first expansion (or glob
-            # byte, or digit of a $((...)), which stands as 0). Fixed when that
+            # byte; a $((...)) is digits, and sed refuses -5). Fixed when that
             # is text and not a -, or when it starts with a $HOME the command
             # never sets (the real home starts with /). Unquoted, bash splits
             # it: fixed only when HOME is its one expansion and IFS is kept.
             marks = [m.start() for m in SED_VAR.finditer(w)]
             if k in glob:
                 marks += [g.start() for g in re.finditer(r"[*?[]", w)][:1]
-            if k in seg.arith_words:
-                marks += [g.start() for g in re.finditer(r"[0-9$]", w)][:1]
             if k in tilde and not w.startswith("~"):
                 marks += [w.index("~")]  # NAME=~..: its head is NAME=
             elif k in tilde:
@@ -2857,10 +3171,14 @@ class SedRead:
             names = [m.group(1) or m.group(2) for m in SED_VAR.finditer(w)]
             at_home = "HOME" not in assigned and re.match(r"\$(HOME(?!\w)|\{HOME\})", w) is not None  # ($HOMEX: touched marks HOME too)
             fixed = (bool(head) and not head.startswith("-")) or (at_home and not head)
-            if k in split and ("IFS" in assigned or any(n != "HOME" for n in names) or (names and not at_home)):
+            lead = k in split and k in seg.arith_words and w.startswith("0-")  # ($((1))-i: an option where IFS is that digit, however it was set)
+            if lead or k in split and (("IFS" in assigned and (names or SUM_DASH.search(w))) or any(n != "HOME" for n in names) or (names and not at_home)):
                 fixed = False  # bash splits it: any piece may start with -
-            if not fixed:
-                self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it (sed -i 's/a/b/' -- \"$f\")"
+            # (an edit in place is judged by its files: each must be one the path check sees)
+            name = k in (settled if edits else named) and not lead and not ("IFS" in assigned and (k in split or "$*" in w))
+            if not fixed and not name:
+                how = 'sed --sandbox -- "$script" FILE ..' if any(got and k in dict(got[0]) for got in reads) else "sed -i 's/a/b/' -- \"$f\""
+                self.built = f"{w.replace(SUBST, '$(...)')} is built at run time and may be a sed option: put -- before it ({how})"
                 break
         self.reads_stdin = all(got is None for got in reads) or any(
             got is not None and (not got[3] or any(words[i] in STDIN_NAMES for i in got[3])) for got in reads
@@ -2886,17 +3204,24 @@ class SedRead:
                 self.stdin |= x == "-" or any(re.search(r"(^|/)(dev|proc)/", y) for y in paths if y != "/dev/null")  # (/dev/null: an empty script)
             if any(i in glob and re.search(r"[*?[]", t) for i, t in scripts):
                 self.bad, self.why = True, "a script word bash may expand as a glob"
-            texts, why = sed_values([(t, i in var or (i in tilde and t == words[i])) for i, t in scripts])  # (~root/e.. is /root/e..)
+            known = {i: counts(t, numbers, i in summed, seg.dollars.get(i, 0)) for i, t in scripts if i in var and t == words[i] and not ("IFS" in assigned and i in split)}
+            texts, why = sed_values([(known.get(i) or t, (i in var and not known.get(i)) or (i in tilde and t == words[i])) for i, t in scripts])  # (~root/e.. is /root/e..)
+            progs = [] if why or files else [sed_program("\n".join(texts))]
+            # (sed itself refuses e, r and w. Split, a script word may hold a -i; a script written out that is none may be
+            # an outer shell's '$X'.)
+            if sandboxed(words, pi, var) and not {i for i, _ in scripts + files} & split and all(p.ok for p in progs):
+                self.unread = self.unread or not progs
+                self.added += [x for p in progs for x in p.added]
+                self.stdin, self.files, self.sandbox = False, [], True
+                continue
             if why:
-                self.bad, self.why = True, why
+                self.bad, self.why, self.expanded = True, why, True
                 continue
             if files:
                 # A script file the guard cannot read sits among the -e
                 # scripts: each one read alone. (Text an a, i or c in the
                 # file leaves open only hides commands, never adds one.)
                 progs = [sed_program(t) for t in texts]
-            else:
-                progs = [sed_program("\n".join(texts))]
             for p in progs:
                 self.w += [f for f in p.w if f not in self.w] if not p.ok else []
             parsed = None if any(not p.ok for p in progs) else progs
@@ -2931,6 +3256,37 @@ def link_chain(path, hops=40):
         else:
             return out
     return out
+
+
+def text_tail(w, real):
+    """Word W from its first $ that is text, behind the REAL ones bash expands and its substitutions."""
+    ends = [m.end() for m in SED_VAR.finditer(w)][: real + w.count(SUBST)]
+    k = w.find("$", ends[-1] if ends else 0)
+    return w[k:] if k >= 0 else ""
+
+
+def sandboxed(words, pi, var):
+    """Whether the sed at PI runs under --sandbox, where sed refuses a script with an e, r or w
+    before it runs: the option among the plain flags that come first."""
+    for k in range(pi + 1, len(words)):
+        if words[k] == "--sandbox" and k not in var:
+            return True
+        if not re.fullmatch(r"-[nErsuz]+|--posix|--debug", words[k]):
+            return False
+    return False
+
+
+def counts(w, numbers, summed, dollars):
+    """Script word W with a 0 for each variable of NUMBERS and (SUMMED) each $(...), where it is
+    only line numbers and commands of one letter that take no text ($a,$((a+5))p; a $((..))
+    stands as 0 already): whatever the digits are, it reads, prints or drops lines. Else "".
+    DOLLARS: how many of its $ bash expands; any other is quoted text ("$a,\\$p": the last line)."""
+    found = [m for m in SED_VAR.finditer(w) if (summed if m.group() == SUBST else (m[1] or m[2]) in numbers)]
+    if sum(m.group() != SUBST for m in found) != dollars:
+        return ""
+    for m in reversed(found):
+        w = w[: m.start()] + "0" + w[m.end() :]
+    return w if re.fullmatch(r"(?:[0-9,+~!\s;{}pPdDqQ=nNgGhHxlz]|\$(?![\w{(@*?#$!\[-])|\$(?=[pPdDqQ=]\W*$))+", w) else ""
 
 
 def sed_values(words):
@@ -3742,6 +4098,9 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         arch = {i + 1 for i in range(pi + 1, nw - 1) if re.fullmatch(r"-?[A-Za-z]*f[A-Za-z]*", words[i]) and not words[i].startswith("--")}
         arch |= {i for i in range(pi + 1, nw) if words[i].startswith("--file=")}
         own = {i: x for i, x in own.items() if i in arch}
+    got = sed_read(ctx, s, pi, env, bases) if p == "sed" and pi == program_index(words) else None
+    if got and got.expanded and not (got.built or got.inplace):
+        return None  # it only prints, and check_sed refuses the script it cannot read
     if own:
         return deny_hit(ctx, next(iter(own.values())), bases, env)
     # A program that may write what it reads or computes, in a command that names
@@ -3767,7 +4126,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         return deny_hit(ctx, next(iter(names.values())), bases, env)
     # In the main checkout, files a writer gets from xargs or a substitution may
     # be any of its own (git ls-files | xargs sed -i; sed -i ... $(grep -rl x .)).
-    if computed and real and any(in_main_checkout(b, ctx) for b in bases):
+    if computed and real and not (got and got.built and not got.inplace) and any(in_main_checkout(b, ctx) for b in bases):
         return ctx.deny(
             "protected",
             f"`{p}` writes files it gets at run time, in the main checkout ({tilde(ctx.checkout, ctx)}), which only follows main.",
@@ -3841,7 +4200,7 @@ def no_write(p, rest, sed=None):
         return git_sub(rest) in GIT_READ - GIT_WRITES and not has_opt(rest, ("--output", "--output-directory"))
     if p == "sed":
         r = sed or SedRead(["sed"] + list(rest), 0)  # SED: the caller's reading, with its segment's marks
-        return bool(r.scripts) and not (r.bad or r.built or r.e or r.w or r.files or r.inplace)
+        return bool(r.scripts or r.sandbox) and not (r.bad or r.built or r.e or r.w or r.files or r.inplace)
     if p == "find":
         return not set(rest) & FIND_ACTIONS
     if p == "gh":
@@ -4210,7 +4569,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
             # Its files are any find or xargs reaches (needs-you.md among them,
             # through links too): a -f script or an r file edits them with lines
             # the guard cannot judge, as it refuses for sed itself.
-            if any(fr.inplace and (fr.files or fr.r) for _, fr in reads):
+            if any(fr.inplace and (fr.files or fr.r or fr.unread) for _, fr in reads):
                 return ctx.deny(
                     "needs-you",
                     f"this has a sed {pg} runs edit the files it finds with a -f script or an r file, lines the guard "
@@ -4234,7 +4593,7 @@ def check_bash_needs_you(cmd, ctx, segs, where, env, ok, shell=None):
                 # (and what it reads on stdin: a here-string's word, a heredoc's lines)
                 fed = [s.words[i] for i in s.herestrings if i < len(s.words)] + [ln for b in s.bodies for ln in b.split("\n")] if r.reads_stdin else []
                 added = r.added + [ln for x in r.added for ln in re.split(r"\\n|\n", x)] + fed
-                if r.e or r.files or r.bad:
+                if r.e or r.files or r.bad or r.unread:
                     return ctx.deny(
                         "needs-you",
                         "sed's e command, -f script or a script the guard cannot read adds lines to needs-you.md the guard cannot read.",
@@ -5188,7 +5547,7 @@ def outer_timeout(words, pi):
 def typed(s, i):
     """Word I of S as the agent may type it again, or None: a $(...) in it is not known here."""
     w = s.words[i]
-    if SUBST in w or i in s.subst_words or i in s.arith_words or (i in s.var_words and w.count("$") != s.dollars[i]):
+    if SUBST in w or i in s.subst_words or i in s.arith_words or (i in s.var_words and w.count("$") != s.dollars.get(i)):
         return None  # (a $ in single quotes beside one that is expanded: "$HOME"'$x')
     if "/dev/fd/" in w or (i in s.var_words and re.search(r"\$\{[^}]*[\\\"'`{]|\$\$", w)):
         return None  # (a <(...) as bash names it, a ${..} whose own quotes the words no longer show)

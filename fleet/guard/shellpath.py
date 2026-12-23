@@ -55,7 +55,7 @@ WRAPPER_GETOPT = {
     "chrt": ("TPD", ("sched-runtime", "sched-period", "sched-deadline"), 1),
     "taskset": ("", (), 1),
     "setpriv": ("", ("ambient-caps", "inh-caps", "bounding-set", "ruid", "euid", "rgid", "egid", "reuid", "regid", "groups", "securebits", "pdeathsig", "selinux-label", "apparmor-profile"), 0),
-    "nsenter": ("tW", ("target", "wdns"), 0),
+    "nsenter": ("tSG:muinpCUTrwW", ("target", "setuid", "setgid"), 0),  # (2.39.3: -W DIR only as -WDIR)
     "runuser": ("uwgGs", ("user", "whitelist-environment", "group", "supp-group", "shell"), 0),
     "sudo": ("pgCDhrRtUuT", ("prompt", "group", "close-from", "chdir", "chroot", "host", "role", "type", "other-user", "user", "command-timeout"), 0),
     "doas": ("uC", (), 0),
@@ -88,12 +88,16 @@ def option_width(w, short, long, exact=False):
     """How many words the option W takes, read as getopt_long reads it: 2 when
     a valued letter ends a bundle (-nw 5) or a long name or a prefix of one
     (--timeo 5) has no =VALUE; else 1. SHORT: the valued letters; LONG: the
-    valued long names; EXACT: the parser takes no abbreviation (clap: uv)."""
+    valued long names; EXACT: the parser takes no abbreviation (clap: uv). The
+    letters after a : in SHORT take a value only when it is attached (-nFILE)."""
     if w.startswith("--"):
         return 2 if "=" not in w and (w[2:] in long if exact else long_prefix(w, long)) else 1
+    valued, _, attached = short.partition(":")
     for j, c in enumerate(w[1:], 1):
-        if c in short:
+        if c in valued:
             return 1 if w[j + 1 :] else 2
+        if c in attached:
+            break
     return 1
 # Options that run a program in another folder, per program.
 CHDIR_OPTS = {
@@ -112,6 +116,10 @@ ASSIGN_TILDE = re.compile(r"[A-Za-z_]\w*\+?=(.*:)?", re.S)  # the text before a 
 # never two words side by side or a path's . or / after a name (dash runs (( )) as commands).
 ARITH_COMMAND = re.compile(r"(?:(?!\w\s+[\w$]|[\w}\])]\s*/\s*[A-Za-z_])(?:[\w\s+*/%<>=!&|^~?:;,()\[\]-]|\$\w+|\$\{\w+\}|\$[#?]|\$\([^()]*\)))*")
 VAR_START = re.compile(r"[A-Za-z0-9_@*#?$!-]")  # what may follow $ in an expansion of a name or a special parameter
+# A $NAME that a quote, or a letter outside ASCII, ends inside a word.
+NAME_THEN_QUOTE = re.compile(r"""([A-Za-z_][A-Za-z0-9_]*)(?:(?=[^\W\x00-\x7f])|(?:\\\n)*["'$\\](?:\\\n|["'$\\])*[\w(\[])""")
+# A $ and what it expands, or a name, over two lines: bash joins them before it reads either.
+SPLIT_DOLLAR = re.compile(r"\$(?:\\\n)+[\w({\[@*#?!$'\"-]|\$[A-Za-z_][A-Za-z0-9_]*(?:\\\n)+\w")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
@@ -143,6 +151,8 @@ class Seg:
         self.piped = False  # in a pipeline or backgrounded: a subshell too
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
         self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
+        self.plain_words = set()  # indexes of words holding a $ that is text ('a$b', \$, a lone $)
+        self.late_words = set()  # the indexes of those with an expansion behind such a $ ('a$b/'"$f")
         self.redirected = False  # a redirect, heredoc included, seen in it
 
     @property
@@ -212,9 +222,13 @@ class Lexer:
                         st["seg"].tilde_words.add(len(st["seg"].words))
                     if st["quoted"]:
                         st["seg"].quoted_words.add(len(st["seg"].words))
+                    if st.get("plain"):
+                        st["seg"].plain_words.add(len(st["seg"].words))
+                    if st.get("late"):
+                        st["seg"].late_words.add(len(st["seg"].words))
                     st["seg"].words.append(w)
             st["word"], st["has"], st["quoted"], st["subst"], st["glob"] = [], False, False, False, False
-            st["var"] = st["split"] = st["arith"] = st["tilde"] = False
+            st["var"] = st["split"] = st["arith"] = st["tilde"] = st["plain"] = st["late"] = False
             st["dollars"] = 0
 
         def endseg(op):
@@ -248,6 +262,7 @@ class Lexer:
                 else:
                     st["word"].append(s[i + 1] if i + 1 < n else "")
                     st["has"] = st["quoted"] = True
+                    st["plain"] = st.get("plain") or st["word"][-1] == "$"
                     i += 2
             elif c == "'":
                 j = s.find("'", i + 1)
@@ -257,6 +272,7 @@ class Lexer:
                 st["word"].append(s[i + 1 : j])
                 st["seg"].strings.append(s[i + 1 : j])
                 st["has"] = st["quoted"] = True
+                st["plain"] = st.get("plain") or "$" in st["word"][-1]
                 i = j + 1
             elif c == '"':
                 i = self.dquote(i + 1, st, here)
@@ -264,16 +280,23 @@ class Lexer:
                 i = self.backtick(i + 1, here())
                 st["word"].append(SUBST)
                 st["has"] = st["subst"] = st["split"] = True
+                st["late"] = st.get("plain")
+            elif c == "$" and SPLIT_DOLLAR.match(s, i):
+                self.ok = False
+                st["word"].append(c)
+                st["has"] = True
+                i += 1
             elif c == "$" and s.startswith("$((", i) and self.arith_end(i + 3) is not None:
                 i = self.arith(i, st, here)
-                st["has"] = True
+                st["has"] = st["split"] = True  # (IFS=0 splits $((10)))
             elif c == "$" and s.startswith("$[", i):
                 i = self.arith_bracket(i, st, here)
-                st["has"] = True
+                st["has"] = st["split"] = True
             elif c == "$" and i + 1 < n and s[i + 1] == "(":
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
                 st["has"] = st["subst"] = st["split"] = True
+                st["late"] = st.get("plain")
             elif c == "$" and i + 1 < n and s[i + 1] == "{":
                 st["split"] = True
                 i = self.brace(i + 2, st, here)
@@ -282,10 +305,12 @@ class Lexer:
             elif c == "$" and i + 1 < n and s[i + 1] == '"':
                 i = self.dquote(i + 2, st, here)
             elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
-                st["word"].append(c)  # $NAME, $1, $@: kept as written
+                k = self.name_end(i, st)
+                st["word"].append("${" + s[i + 1 : k] + "}" if k else s[i : i + 1 + (s[i + 1] == "$")])  # $NAME, $1, $@: kept as written
                 st["has"] = st["var"] = st["split"] = True
                 st["dollars"] = st.get("dollars", 0) + 1
-                i += 1
+                st["late"] = st.get("plain")
+                i = k or i + 1 + (s[i + 1] == "$")  # ($$_y: the $$, then _y)
             elif c in "<>" and i + 1 < n and s[i + 1] == "(":
                 # bash puts a /dev/fd path where it stands, in the word around it.
                 i = self.parse(i + 2, ")", (st["seg"], -1))
@@ -384,6 +409,7 @@ class Lexer:
                 st["word"].append(c)
                 st["has"] = True
                 st["glob"] = st.get("glob") or c in "*?[{"
+                st["plain"] = st.get("plain") or c == "$"
                 i += 1
         endword()
         if close is not None or st["redir"] is not None:
@@ -501,6 +527,9 @@ class Lexer:
             c = text[k]
             if c == "\\":
                 k += 2
+            elif c == "$" and SPLIT_DOLLAR.match(text, k) and re.compile(r"\$(?:\\\n)+\(").match(text, k):
+                sub.ok = False
+                k += 1
             elif c == "$" and k + 1 < m and text[k + 1] == "(":
                 k = sub.parse(k + 2, ")", where)
             elif c == "`":
@@ -510,6 +539,13 @@ class Lexer:
         self.segs.extend(sub.segs)
         self.ok = self.ok and sub.ok
 
+    def name_end(self, i, st):
+        """Where the name of the $NAME at I ends, when a quote, a \\ or a letter bash takes in no name
+        ends it with more of the word behind it ("$X"e is ${X}e, not $Xe), else 0. A heredoc's
+        delimiter is its text: $Xe."""
+        m = st["redir"] not in ("<<", "<<-") and NAME_THEN_QUOTE.match(self.s, i + 1)
+        return m.end(1) if m else 0
+
     def dquote(self, i, st, here):
         s, n = self.s, len(self.s)
         k0 = len(st["word"])
@@ -518,7 +554,12 @@ class Lexer:
             if c == "\\" and i + 1 < n:
                 if s[i + 1] != "\n":
                     st["word"].append(s[i + 1] if s[i + 1] in '$`"\\' else s[i : i + 2])
+                    st["plain"] = st.get("plain") or s[i + 1] == "$"
                 i += 2
+            elif SPLIT_DOLLAR.match(s, i):
+                self.ok = False
+                st["word"].append(c)
+                i += 1
             elif s.startswith("$((", i) and self.arith_end(i + 3) is not None:
                 i = self.arith(i, st, here)  # in quotes too
             elif s.startswith("$[", i):
@@ -527,17 +568,24 @@ class Lexer:
                 i = self.parse(i + 2, ")", here())
                 st["word"].append(SUBST)
                 st["subst"] = True
+                st["late"] = st.get("plain")
             elif c == "$" and i + 1 < n and s[i + 1] == "{":
                 i = self.brace(i + 2, st, here)
             elif c == "`":
                 i = self.backtick(i + 1, here())
                 st["word"].append(SUBST)
                 st["subst"] = True
+                st["late"] = st.get("plain")
             else:
+                k = own = 0
                 if c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):
                     st["var"], st["dollars"] = True, st.get("dollars", 0) + 1
-                st["word"].append(c)
-                i += 1
+                    st["late"] = st.get("plain")
+                    k, own = self.name_end(i, st), s[i + 1] == "$"
+                elif c == "$":
+                    st["plain"] = True
+                st["word"].append("${" + s[i + 1 : k] + "}" if k else s[i : i + 1 + own])
+                i = k or i + 1 + own
         if i >= n:
             self.ok = False
         # The string's value, as a command reading it would get it.
@@ -564,6 +612,7 @@ class Lexer:
         st["word"].append("${" + inner + "}")
         st["has"] = st["var"] = True
         st["dollars"] = st.get("dollars", 0) + 1
+        st["late"] = st.get("plain")
         self.expansions(inner, here())
         # A default value can be text that becomes a word: read it as a command too.
         m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)
@@ -587,6 +636,7 @@ class Lexer:
         if text is None:
             text, self.ok = raw, False
         st["word"].append(text)
+        st["plain"] = st.get("plain") or "$" in text
         st["seg"].strings.append(text)
         st["has"] = st["quoted"] = True
         return j + 1
@@ -716,8 +766,10 @@ def read_names(words, pi):
     """The variables read, mapfile, readarray, getopts or printf -v at PI of WORDS fills, or unset empties."""
     p = base(words[pi]) if pi < len(words) else ""
     if p == "printf":
-        return [m[1] for m in [re.fullmatch(r"-v(\w+)", words[pi + 1])] if m] or words[pi + 2 : pi + 3] * (words[pi + 1] == "-v") if len(words) > pi + 1 else []
-    return [w for w in words[pi + 1 :] if re.fullmatch(r"[A-Za-z_]\w*", w)] if p in ("read", "mapfile", "readarray", "getopts", "unset") else []
+        got = [words[pi + 1][2:]] if words[pi + 1 : pi + 2] != ["-v"] and "".join(words[pi + 1 : pi + 2]).startswith("-v") else words[pi + 2 : pi + 3] * (words[pi + 1 : pi + 2] == ["-v"])
+    else:
+        got = words[pi + 1 :] if p in ("read", "mapfile", "readarray", "getopts", "unset") else []
+    return [m[1] for m in (re.fullmatch(r"([A-Za-z_]\w*)(\[.*\])?", w) for w in got) if m]  # (X[0] sets X)
 
 
 def loop_vars(words):
@@ -768,15 +820,21 @@ def chdir_targets(words, pi, ei):
     return out
 
 
+def normpath(p):
+    """os.path.normpath, and /home for the //home it keeps ("/$HOME")."""
+    p = os.path.normpath(p)
+    return p[1:] if p.startswith("//") else p
+
+
 def resolve_dir(base_dir, target):
     """The folder TARGET names from BASE_DIR, or UNKNOWN_DIR when it is built at
     run time ($d from a loop, $(...), xargs's {}, a glob): one resolver for cd,
     pushd, env -C, make -C and git -C."""
     if target.startswith("/") and re.fullmatch(r"[^${}*?\[`]+", target) and SUBST not in target:
-        return os.path.normpath(target)  # an absolute folder: the base does not matter
+        return normpath(target)  # an absolute folder: the base does not matter
     if base_dir == UNKNOWN_DIR or not re.fullmatch(r"[^${}*?\[`]+", target) or SUBST in target:
         return UNKNOWN_DIR
-    return os.path.normpath(os.path.join(base_dir, target))
+    return normpath(os.path.join(base_dir, target))
 
 
 def effective_index(words, pi):
@@ -1235,10 +1293,10 @@ def resolve(word, folders, home, env=None):
     x = expand_home(word, home, env)
     m = re.match(r"^(\$\{?PWD\}?|~\+)(/.*)?$", x)
     if m:
-        return [os.path.normpath(b + (m.group(2) or "")) for b in folders]
+        return [normpath(b + (m.group(2) or "")) for b in folders]
     if x.startswith("/"):
-        return [os.path.normpath(x)]
-    return [UNKNOWN_DIR + "/" + x if b == UNKNOWN_DIR else os.path.normpath(os.path.join(b, x)) for b in folders]
+        return [normpath(x)]
+    return [UNKNOWN_DIR + "/" + x if b == UNKNOWN_DIR else normpath(os.path.join(b, x)) for b in folders]
 
 
 def locate(cmd, cwd, home, env=None):
