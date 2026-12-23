@@ -164,16 +164,24 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     const c = (s ? fromLog ?? cardOf.get(id) : cardOf.get(id) ?? fromLog) ?? null;
     let segs = segmentsOf(lanes, start, end);
     // Before this session's first logged state, the card's own status since status_at (a real time).
-    const at = typeof s?.status_at === "number" ? Math.max(s.status_at, start) : null;
+    const at = typeof s?.status_at === "number" ? Math.min(Math.max(s.status_at, start), end) : null; // a phone's clock may run behind the PC's
     if (s && at !== null && at < end && (!segs.length || at < segs[0].start)) {
       const to = segs.length ? segs[0].start : end;
       segs = merge([{ start: at, end: to, state: FROM_CARD[s.status] ?? "idle", source: "card", note: "" }, ...segs]);
     }
+    // The log is read again every few seconds: a card that changed since says it first, in the stream as in the pool.
+    // An ask wins the second it shares with the log's last line. Silence is the wall's own guess, never news.
+    const last = lanes?.states?.at(-1);
+    const newer = last && at !== null && s.status !== "silent" && (at > last[0] || (at === last[0] && s.status === "needs_you" && last[1] !== "needs_you"));
+    if (newer) {
+      const from = Math.min(at, end - 1); // this very second still shows
+      const before = segs.filter((x) => x.start < from).map((x) => ({ ...x, end: Math.min(x.end, from) }));
+      segs = merge([...before, { start: from, end, state: FROM_CARD[s.status] ?? "idle", source: "card", note: "" }]);
+    }
     // Where it is now: its latest logged state (or the card's), so an ask
     // logged in this very second counts though its span has no length yet.
-    // The app reads the log every few seconds: a card that changed since says it first.
-    const nowState = lanes?.states?.length && !(s && at !== null && at > lanes.states.at(-1)[0])
-      ? { state: FROM_HOOK[lanes.states.at(-1)[1]] ?? "idle", since: Math.max(lanes.states.at(-1)[0], start) }
+    const nowState = last && !newer
+      ? { state: FROM_HOOK[last[1]] ?? "idle", since: Math.max(last[0], start) }
       : at !== null && s ? { state: FROM_CARD[s.status] ?? "idle", since: at } : null;
     if (!segs.length && !nowState) continue;
     for (const [from, to, note] of lanes?.tools ?? []) segs = paint(approve(segs, from, to, note), from, Math.min(to, end), "tool_wait", note);

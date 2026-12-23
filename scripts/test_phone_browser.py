@@ -258,6 +258,117 @@ TODAY = """() => {
 }"""
 
 
+# How Today's streams sit on a phone (#1016): what is in view between the header and the tabs, and what crosses what.
+STREAMS = """() => {
+  const r = (e) => e.getBoundingClientRect(), shown = (e) => e.checkVisibility() && r(e).width > 0;
+  const clock = document.getElementById('water-clock'), tabs = document.getElementById('phone-tabs'), bar = document.querySelector('.bar');
+  const head = getComputedStyle(bar).position === 'sticky' ? r(bar).height : 0, foot = shown(tabs) ? r(tabs).top : innerHeight;
+  const rows = [...clock.querySelectorAll('.src[data-key^="r:"]')].filter(shown), plot = r(document.getElementById('wc-plot'));
+  const words = [...clock.querySelectorAll('.src .nm, .src .sub:not([hidden]), .edge')].filter(shown);
+  return {
+    density: clock.dataset.density,
+    streams: rows.filter((e) => r(e).top >= head - .5 && r(e).bottom <= foot + .5).length,
+    rows: rows.map((e) => Math.round(r(e).height)),
+    scrollers: [...clock.querySelectorAll('*'), clock].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).map((e) => e.id || e.className),
+    left: Math.round(Math.min(...rows.map((e) => r(e.querySelector('.face')).left))), now: Math.round(plot.right),
+    past: words.filter((e) => r(e).right > plot.right + .5).map((e) => e.textContent),
+    small: [...clock.querySelectorAll('button')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.className || b.textContent),
+    side: document.scrollingElement.scrollWidth - document.documentElement.clientWidth,
+  };
+}"""
+
+
+def check_streams(run, browser, addr, folder, snapshot, shot):
+    """#1016 on the phone, upright and on its side, clear of a notch: the
+    streams come first and one page scroll shows them all; a tap opens a
+    stream's sheet over them; the help speaks of touch; an ended agent is
+    listed once; the density saved in the app reaches an open page; an ask
+    shows at once, with no Answer."""
+    prefs = folder / "prefs.json"
+    kept = prefs.read_text() if prefs.exists() else None
+    (folder / "ci.json").write_text(json.dumps({
+        "v": 1, "observed_at": int(time.time()), "repos": 14, "dependabot": [], "errors": [],
+        "red": [{"repo": "pharos", "workflow": "CI", "branch": "main", "pr": None, "conclusion": "failure", "url": "https://github.com/ajbarea/pharos/actions/runs/5",
+                 "failing": {"job": "test", "step": "pytest"}, "triage": {"state": "done", "cause": "a test fails", "location": "tests/test_a.py:3"}}],
+        "backlog": {"issues": 388, "prs": 15, "queue": 65, "yours": 19, "unread": 0, "complete": True, "changes": {"issues": 44, "prs": -4, "queue": 14, "yours": 4, "window_s": 86460}, "repos": []},
+    }))
+    calm = lambda f: [s.update(status="working", reason=None) for s in f["sessions"] if s["status"] == "needs_you"]  # noqa: E731
+    for way, (width, height), inset, least in (
+        ("upright", (390, 844), {"top": 47, "bottom": 34, "left": 0, "right": 0}, 5),
+        ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, 3),
+    ):
+        save = lambda choice: prefs.write_text(json.dumps({**json.loads(kept or "{}"), "wall_density": choice}))  # noqa: E731
+        save("auto")
+        snapshot_file(snapshot, calm)
+        ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, reduced_motion="reduce")
+        page = ctx.new_page()
+        ctx.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": inset})
+        page.goto(f"http://{addr}/?perf")
+        wait_until(page, "document.querySelectorAll('#wall > .card').length === 16 && !document.getElementById('ci-open').hidden", 15)
+        page.locator('#phone-tabs [data-view="day"]' if width < 600 else "#day-pill").tap()
+        wait_until(page, "/[1-9][0-9]*\\s*commits/.test(document.getElementById('wc-shipped').textContent)", 15)
+        page.wait_for_timeout(400)
+        s = page.evaluate(STREAMS)
+        run.check(s["streams"] >= least, f"{way}: at least {least} whole streams under today's header", s)
+        run.check(s["scrollers"] == [] and s["side"] <= 0, f"{way}: one page scroll, none inside it and none sideways", s)
+        run.check(s["small"] == [] and min(s["rows"]) >= 44, f"{way}: every control and every stream 44 px at the least", s)
+        run.check(s["left"] >= inset["left"] and s["now"] <= width - inset["right"], f"{way}: faces and the now line clear of the notch", s)
+        page.screenshot(path=str(shot.with_name(f"{shot.stem}-streams-{width}{shot.suffix}")))
+
+        for choice in ("comfortable", "compact"):
+            save(choice)
+            got = wait_until(page, f"document.getElementById('water-clock').dataset.density === '{choice}'", 10)
+            run.check(got, f"{way}: {choice}, saved in the app, reaches the open page", page.evaluate(STREAMS))
+        run.check(page.evaluate("document.getElementById('wall').dataset.density") == "compact" or width > 600, f"{way}: the cards keep their own", None)
+        save("auto")
+
+        # A tap on the water is that stream at that moment: a sheet over the foot of the page, its row still in sight.
+        page.evaluate("window.scrollTo(0, 0)")
+        spot = page.evaluate("""() => { const p = document.getElementById('wc-plot').getBoundingClientRect(), w = window.__clockLayout.rows.filter((x) => x.key?.startsWith('r:'))[1];
+          return { x: p.left + p.width * .8, y: p.top + w.y + w.h / 2, key: w.key }; }""")
+        page.touchscreen.tap(spot["x"], spot["y"])
+        page.wait_for_timeout(500)
+        sheet = page.evaluate("""(key) => { const r = (e) => e.getBoundingClientRect(), d = document.getElementById('wc-detail'), t = document.getElementById('phone-tabs'), src = document.querySelector(`#water-clock .src[data-key="${key}"]`), b = [...d.querySelectorAll('button')];
+          return { shown: d.checkVisibility(), who: d.querySelector('h4')?.textContent, name: src.querySelector('.nm').textContent, text: d.innerText, clear: r(src).bottom <= r(d).top, foot: r(d).bottom <= (t.checkVisibility() ? r(t).top : innerHeight) + .5,
+            left: Math.round(Math.min(...b.map((e) => r(e).left))), right: Math.round(Math.max(...b.map((e) => r(e).right))), small: b.filter((e) => r(e).width < 44 || r(e).height < 44).length, tip: document.getElementById('wc-tip').checkVisibility(), said: b.map((e) => e.getAttribute('aria-label') ?? e.textContent) }; }""", spot["key"])
+        run.check(sheet["shown"] and sheet["who"] == sheet["name"] and not sheet["tip"] and "At " in sheet["text"], f"{way}: a tap on a stream opens its sheet, and no hover card", sheet)
+        run.check(sheet["clear"] and sheet["foot"] and sheet["small"] == 0 and sheet["left"] >= inset["left"] and sheet["right"] <= width - inset["right"], f"{way}: the sheet stands over the tabs, clear of the notch, its stream in sight above it", sheet)
+        run.check(any(x.startswith("Replay ") for x in sheet["said"]) and "Close" in sheet["said"], f"{way}: it offers a replay of that moment, and Close", sheet["said"])
+        page.locator("#wc-detail button.x").tap()
+        page.wait_for_timeout(200)
+        run.check(not page.evaluate("document.getElementById('wc-detail').checkVisibility()"), f"{way}: Close puts it away", None)
+
+        page.locator("#wc-legend-toggle").tap()
+        page.wait_for_timeout(400)
+        more = page.evaluate("""() => { const c = document.getElementById('water-clock'), g = document.getElementById('wc-legend');
+          return { help: [...g.querySelectorAll('.how')].filter((e) => e.checkVisibility()).map((e) => e.innerText), keys: [...c.querySelectorAll('kbd')].filter((e) => e.checkVisibility()).length, still: document.getElementById('wc-still').checkVisibility(), totals: document.getElementById('wc-losses').checkVisibility() }; }""")
+        run.check(len(more["help"]) == 1 and "tap" in more["help"][0] and "pinch" in more["help"][0] and more["keys"] == 0, f"{way}: the help is touch help and names no key", more)
+        run.check(not more["still"] and more["totals"], f"{way}: Details has the day's totals, and no second list of ended agents", more)
+        page.locator("#wc-legend-toggle").tap()
+
+        # Dragged past now, a tag stays on the near side of the now line; an ask comes over the stream as it changes.
+        def ask(f):
+            calm(f)
+            f["sessions"][1].update(status="needs_you", status_at=f["at"] - 2, reason="approve the merge")  # the server moves them up to now
+        snapshot_file(snapshot, ask)
+        up = wait_until(page, "document.querySelector('#wc-needs.is-asking')?.checkVisibility() && document.querySelector('#water-clock .edge.is-needs')?.checkVisibility()", 10)
+        said = page.evaluate("[...document.querySelectorAll('#wc-needs button')].filter((b) => b.checkVisibility()).map((b) => b.textContent)")
+        run.check(up and said == ["Show"], f"{way}: an ask shows by itself in the pool and on its stream, with Show and no Answer", [up, said])
+        page.evaluate("""() => { const p = document.getElementById('wc-plot'), r = p.getBoundingClientRect(), at = (x) => ({ pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, button: 0, buttons: 1, clientX: x, clientY: r.top + 130 });
+          p.dispatchEvent(new PointerEvent('pointerdown', at(r.left + 200)));
+          for (let x = 190; x > 60; x -= 10) p.dispatchEvent(new PointerEvent('pointermove', at(r.left + x)));
+          p.dispatchEvent(new PointerEvent('pointerup', { ...at(r.left + 60), buttons: 0 })); }""")
+        page.wait_for_timeout(300)
+        s = page.evaluate(STREAMS)
+        run.check(s["past"] == [] and s["side"] <= 0, f"{way}: no word crosses the edge, panned or not", s)
+        ctx.close()
+    if kept is None:
+        prefs.unlink()
+    else:
+        prefs.write_text(kept)
+    (folder / "ci.json").unlink()
+
+
 def start_server(snapshot):
     subprocess.run(
         ["cargo", "build", "-q", "-p", "klepsydra-fleet", "--example", "phone"],
@@ -809,13 +920,13 @@ def main() -> int:
                 tab.tap()
                 wait_until(page, "document.querySelectorAll('#water-clock .src[data-key]').length > 3", 15)
                 # The rivers come with the snapshot; the day's tallies once /day.json has painted.
-                wait_until(page, "/[1-9][0-9]* commits/.test(document.getElementById('wc-shipped').innerText)", 15)
+                wait_until(page, "/[1-9][0-9]*\\s*commits/.test(document.getElementById('wc-shipped').innerText)", 15)
                 page.wait_for_timeout(400)
                 t = page.evaluate(TODAY)
                 run.check(t["open"] and t["pressed"] == "true", "a tap on Today opens it, its tab pressed", t)
                 run.check(len(t["rivers"]) > 3 and all(t["rivers"]), "Today's rivers show their names", t["rivers"])
                 run.check(t["ranges"] == 3, "Today's three ranges show", t["ranges"])
-                commits = re.search(r"(\d+) commits?\b", t["shipped"])
+                commits = re.search(r"(\d+)\s*commits", t["shipped"])
                 run.check(commits and int(commits[1]) > 0, "Today reads the served day.json: its commits counted", t["shipped"])
                 run.check(t["answer"] == 0 and t["unmarked"] == [], "no Answer and no unmarked button shows (the CSS rule and onAnswer keep both off)", t)
                 run.check(t["small"] == [] and t["hscroll"] <= 0, "Today's controls are at least 44 px, with no sideways scroll", t)
@@ -830,6 +941,8 @@ def main() -> int:
                 page.locator('#phone-tabs [data-view="agents"]').tap()
                 back = wait_until(page, "document.getElementById('wall').checkVisibility()", 5)
                 run.check(back, "the Agents tab brings the wall back", back)
+                check_streams(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
+                snapshot_file(snapshot)
 
                 # Opened in Chrome on a wide screen, Hephaestus's card plays his idle loop: the
                 # server sends the video in the ranges Chromium asks for, past the service worker.

@@ -798,18 +798,24 @@ fn density_value(density: &str) -> Result<Value, String> {
     choice_value("density", density, &DENSITIES)
 }
 
-/// The wall's saved card density, read like the other prefs.
-#[tauri::command]
-pub fn get_wall_density(app: AppHandle) -> String {
-    density_of(crate::read_prefs(&app).as_ref()).to_owned()
+/// The wall's saved density, read like the other prefs.
+pub fn saved_density(app: &AppHandle) -> &'static str {
+    density_of(crate::read_prefs(app).as_ref())
 }
 
-/// Save the density chosen on the wall.
+/// The wall's saved density, for the page.
+#[tauri::command]
+pub fn get_wall_density(app: AppHandle) -> String {
+    saved_density(&app).to_owned()
+}
+
+/// Save the density chosen on the wall, and have the phones wear it.
 #[tauri::command]
 pub fn set_wall_density(app: AppHandle, density: String) -> Result<(), String> {
     if !crate::write_pref(&app, DENSITY_KEY, density_value(&density)?) {
         return Err("prefs.json could not be saved, so the density is not kept.".to_string());
     }
+    crate::phone::set_density(&app, saved_density(&app));
     Ok(())
 }
 

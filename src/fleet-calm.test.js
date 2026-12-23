@@ -54,7 +54,21 @@ test("the lock is a slim canal until someone queues, and rises with the queue to
   assert.ok(gateSize(strip, 3) > gateSize(strip, 1));
   assert.equal(gateSize(strip, 50), gateSize(strip, 200), "a long queue never pushes the streams off the page");
   assert.ok(gateSize(strip, 200) <= slim + 40);
+  assert.equal(gateSize(strip, 3, 44), 44, "a finger tall on the phone, and no taller");
+  assert.ok(44 - SIZES.comfortable.strip - CANAL.top > 0, "with room for its flood");
   assert.ok(CANAL.foot < CANAL.top);
+});
+
+test("on a touch screen every row that takes a tap is a finger tall, and Auto counts it so", () => {
+  const day = { orch: true, open: 2, ended: 8, queued: 0 };
+  for (const density of ["compact", "comfortable"]) {
+    const taps = streamRows(day, density, 44).filter((r) => r.kind !== "axis" && r.kind !== "gap");
+    assert.ok(taps.every((r) => r.h >= 44 && (r.min ?? r.h) >= 44), density);
+    assert.equal(taps.length, 13, density);
+  }
+  const bare = streamRows(day, "comfortable").reduce((a, r) => a + (r.min ?? r.h), 0);
+  assert.equal(streamsDensity("auto", "comfortable", bare, day), "comfortable");
+  assert.equal(streamsDensity("auto", "comfortable", bare, day, 44), "compact", "what fits a pointer does not fit fingers");
 });
 
 const need = (counts, density) => total(streamRows(counts, density).map((r) => ({ h: r.min ?? r.h })));

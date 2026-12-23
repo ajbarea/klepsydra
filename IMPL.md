@@ -1,11 +1,13 @@
 # IMPL: klepsydra main
 
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
-- **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (the calm layout from 700 px up in the app; the phone and
-  the served wall keep theirs), `menu.js` (menu keys, shared with a card's menu), the bar's Details and More in `wall.js`. The wall's one density (`wall_density`) sizes the
-  streams too. The calm water is capped at 30 frames a second (#700).
-- **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py` with the case names `calm_*`,
-  `water_clock*`, `settings_over_today`, `palette_streams`, `palette_light`.
+- **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served
+  wall and the phone), `menu.js` (menu keys, shared with a card's menu), the bar's Details and More in `wall.js`. The wall's one density (`wall_density`) sizes the
+  streams too, and reaches the phone in its snapshot (`phone.rs` `set_density`). On the phone: 44 px rows, the page's own scroll, a tap opens a sheet
+  (`fillDetail`). The water is capped at 30 frames a second (#700). `day.js`: a card newer than the day log speaks in the stream as in the pool.
+- **Left to #927**: the phone's pinned header, gauges and agent cards.
+- **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet phone`; `fleet heavy uv run -q --no-project --with playwright python -I
+  scripts/test_wall_browser.py` with the case names `calm_*`, `water_clock*`, `settings_over_today`, `palette_streams`, `palette_light`; `scripts/test_phone_browser.py`.
 - **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does

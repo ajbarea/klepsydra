@@ -6,7 +6,7 @@
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
-import { AXIS_H, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
+import { axisSize, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
 import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
@@ -25,12 +25,13 @@ const MARK = {
  * opens a waiting session's terminal (the app only); `onReplay(t)` asks for
  * the day as it stood at epoch second `t` (null: now). `log` is createLog's.
  *
- * On the desktop it is calm (#1016): the streams take the window, `controls`
- * (a slot in the page's bar) holds the range and Details, and `density()` says
- * the wall's saved card density, which sizes the rows (calm.js). The phone's
- * layout and the served wall's stay as they were.
+ * It is calm (#1016): the streams take the window, `controls` holds the range
+ * and Details, and `density()` says the wall's saved density, which sizes the
+ * rows (calm.js). In the app `controls` sits in the page's bar and the rows
+ * share the window. The phone wall has it over the streams, scrolls the page
+ * where they need more, and says on a tap what a pointer's card does.
  */
-export function createClock({ root, log, onAnswer = null, onReplay = () => {}, controls = null, density = () => "auto" }) {
+export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto" }) {
 let replaying = false;
 let started = false;
 
@@ -59,8 +60,9 @@ const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
 // same one): the rows make room for them exactly where they are drawn that tall.
 const touchMQ = matchMedia("(max-width: 600px), (pointer: coarse)");
 const TOUCH = 44;
-const isServed = () => document.documentElement.classList.contains("served");
-const touchSized = () => isServed() && touchMQ.matches;
+const served = document.documentElement.classList.contains("served"); // scheme.js marks it before the first paint
+/** The least a row that takes a tap may be. */
+const leastRow = () => (served && touchMQ.matches ? TOUCH : 0);
 // Wider than this, a minute is under a pixel: short spans fold into 5-minute strata.
 const FOLD_SPAN_S = 6 * 3600;
 
@@ -88,7 +90,7 @@ function dur(s) {
 // ---------------------------------------------------------------- model
 const S = {
   win: null, rivers: [], headless: null, gate: null, rows: [], view: { t0: 0, t1: 1 },
-  pinned: null, hover: null, expanded: false, phone: false, calm: false, density: "comfortable", scroll: 0,
+  pinned: null, tapped: null, hover: null, expanded: false, density: "comfortable", scroll: 0,
   dirtyTex: true, dirtyOv: true, maxTok: 1, maxTools: 1, range: "day",
 };
 
@@ -357,16 +359,14 @@ const stage = $("#wc-stage"), plot = $("#wc-plot"), glc = $("#wc-gl"), ovc = $("
 // it scrolls on its own, under the pinned axis and lock row; its labels scroll natively.
 const scroller = $("#wc-scroll"), band = $("#wc-band");
 let L = {};
-// A row's base height, and the least it shrinks to so its label still reads.
-const ROW = {
-  gate: [112, 72], river: [74, 40], orchestrator: [96, 50], headless: [116, 88],
-};
+const LEAST_BAND = 80; // px of streams that show under the pinned rows, however low the window
 /** Where `row` is drawn now: band rows move with the band's scroll. */
 function vy(row) { return row.pin ? row.y : row.y - S.scroll; }
-/** The height the rows may share: the window under the stage, less what sits under it. */
+/** The height the rows may share: the window under the stage, less what sits under it. On the phone wall that is only
+    what is fixed there: Details and the rest follow below the fold. */
 function roomFor() {
   const top = stage.getBoundingClientRect().top + scrollY;
-  const after = root.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom;
+  const after = served ? 0 : root.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom;
   // Under the clock: its own margin and each ancestor's bottom padding, border and margin.
   let tail = 0;
   for (let e = root; e && e !== document.documentElement; e = e.parentElement) {
@@ -374,44 +374,29 @@ function roomFor() {
     tail += parseFloat(cs.marginBottom) || 0;
     if (e !== root) tail += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
   }
-  return Math.floor(innerHeight - top - after - tail);
+  // The root's own height: on a phone it holds still while the browser's address bar slides away.
+  return Math.floor(document.documentElement.clientHeight - top - after - tail);
 }
-// Which of the three layouts this page has room for: the phone's column, the
-// calm streams, or the served wall's wide one (labels left, states right).
-// The calm one keeps the range and Details in the page's bar and the day's
-// totals under the rows; the others keep them above the rows.
-const SEATS = [
-  { node: $(".ranges"), calm: controls },
-  { node: $("#wc-legend-toggle"), calm: controls },
-  { node: $(".mid"), calm: $("#wc-totals") },
-].map((seat) => ({ ...seat, home: seat.node.parentElement, before: seat.node.nextElementSibling }));
+// The app's range and Details are in the page's bar already; the phone wall's
+// stand over its streams, and the first visit's line waits under them.
+if (served) {
+  stage.before(controls);
+  stage.after($("#wc-newcomer"));
+}
+/** The page around the streams, for a room that shows or just went; the width they have. */
 function frameIn() {
   const cs = getComputedStyle(root);
-  const W = (root.clientWidth || document.documentElement.clientWidth) - (parseFloat(cs.paddingRight) || 0);
-  S.phone = W < 700;
-  const calm = !S.phone && !isServed();
-  if (calm !== S.calm) {
-    S.calm = calm;
-    const held = document.activeElement;
-    if (calm) for (const seat of SEATS) seat.calm?.append(seat.node);
-    // Back in reverse, so each one's next sibling is home before it.
-    else for (const seat of [...SEATS].reverse()) seat.home.insertBefore(seat.node, seat.before);
-    if (held !== document.activeElement) held?.focus?.({ preventScroll: true });
-    shutCard(); // the other layout's rows would never shut it
-  }
-  // Fit the window on the desktop; the phone keeps its page scroll.
-  root.classList.toggle("is-fit", !S.phone);
-  root.classList.toggle("is-calm", calm);
-  document.body.classList.toggle("streams-calm", calm && !root.hidden);
-  if (controls) controls.hidden = !calm || root.hidden;
+  document.body.classList.toggle("streams-calm", !served && !root.hidden);
+  controls.hidden = root.hidden;
   showLegend();
-  // A control the new layout does not have hands the keyboard to the view.
+  // A control the bar puts away hands the keyboard to the view.
   const at = document.activeElement;
   if (!root.hidden && at !== document.body && at?.closest(".bar, #water-clock") && !at.checkVisibility()) root.focus({ preventScroll: true });
-  return W;
+  return (root.clientWidth || document.documentElement.clientWidth) - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
 }
-/** The calm rows' height as Auto judges it: the window under the bar, whatever is open or asking in it now. */
+/** The rows' height as Auto judges it: the window under the bar, whatever is open or asking in it now. */
 function calmRoom() {
+  if (served) return roomFor() + $(".top").offsetHeight;
   const top = root.getBoundingClientRect().top + scrollY;
   return roomFor() + (stage.getBoundingClientRect().top + scrollY - top) + (root.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom);
 }
@@ -419,63 +404,47 @@ const stateNow = (r) => r.segs[r.segs.length - 1].state;
 const queuedNow = () => lockAt(S.gate, S.win.end).queued;
 function layout(trimmed = false, trim = 0) {
   const W = frameIn();
-  const fit = !S.phone, calm = S.calm;
   glide = null;
-  if (calm) {
-    const others = S.rivers.filter((r) => !r.orch), ended = others.filter((r) => stateNow(r) === "ended").length;
-    S.density = streamsDensity(density(), S.density, calmRoom(), { orch: S.rivers.some((r) => r.orch), open: others.length - ended, ended, queued: queuedNow() });
-    root.dataset.density = S.density;
-  } else delete root.dataset.density;
-  const size = calm ? SIZES[S.density] : null;
-  // The strip along a calm row's top, for its name; the water has the rest.
-  const strip = size ? size.strip : 0;
-  const labelW = S.phone ? 68 : calm ? 56 : 236, mouthW = S.phone || calm ? 0 : 200;
-  const plotW = Math.max(120, W - labelW - mouthW);
+  const others = S.rivers.filter((r) => !r.orch), ended = others.filter((r) => stateNow(r) === "ended").length;
+  const least = leastRow();
+  S.density = streamsDensity(density(), S.density, calmRoom(), { orch: S.rivers.some((r) => r.orch), open: others.length - ended, ended, queued: queuedNow() }, least);
+  root.dataset.density = S.density;
+  const size = SIZES[S.density];
+  // The strip along a row's top, for its name; the water has the rest.
+  const strip = size.strip;
+  const labelW = 56, plotW = Math.max(120, W - labelW);
   const rows = [];
   const add = (r) => { rows.push(r); return r; };
-  add({ kind: "axis", h: calm ? AXIS_H : 34, pin: true });
-  if (calm) add({ kind: "gate", ref: S.gate, key: "g", h: gateSize(strip, queuedNow()), strip, mode: 2, pin: true });
-  else add({ kind: "gate", ref: S.gate, key: "g", h: S.phone ? 84 : ROW.gate[0], min: ROW.gate[1], mode: 2, pin: true });
+  /** A row of `kind`'s size, which may shrink to its least and grow to its most. */
+  const sized = (kind, r) => {
+    const h = Math.max(size[kind][0], least);
+    return add({ ...r, strip, h, min: Math.max(size[kind][1], least), max: mostOf(kind, h) });
+  };
+  add({ kind: "axis", h: axisSize(least), pin: true });
+  add({ kind: "gate", ref: S.gate, key: "g", h: gateSize(strip, queuedNow(), least), strip, mode: 2, pin: true });
   const orch = S.rivers.find((r) => r.orch);
-  if (orch) {
-    const [base, min] = (size ?? ROW).orchestrator;
-    add({ kind: "river", ref: orch, key: orch.key, strip, h: S.phone ? 72 : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0, pin: true });
-  }
-  add({ kind: "gap", h: S.phone ? 10 : calm ? GAP_H : 14, pin: true });
-  for (const r of S.rivers) {
-    if (r.orch) continue;
-    // In the calm view a finished session's stream is a thin one.
-    const [base, min] = size ? size[stateNow(r) === "ended" ? "still" : "river"] : ROW.river;
-    // On touch a label is a 44 px target, so its row never goes under that.
-    add({ kind: "river", ref: r, key: r.key, strip, h: S.phone ? 58 : base, min: Math.max(min, touchSized() ? TOUCH + 4 : 0), mode: 0 });
-  }
+  if (orch) sized("orchestrator", { kind: "river", ref: orch, key: orch.key, mode: 0, pin: true });
+  add({ kind: "gap", h: GAP_H, pin: true });
+  // A finished session's stream is a thin one.
+  for (const r of S.rivers) if (!r.orch) sized(stateNow(r) === "ended" ? "still" : "river", { kind: "river", ref: r, key: r.key, mode: 0 });
   if (S.expanded) {
     add({ kind: "gap", h: 6 });
-    // A calm lane has no label column: each kind's first one leaves a strip for its name.
-    for (const l of S.headless.lanes) add({ kind: "lane", ref: l, key: l.key, strip: l.first ? strip : 0, h: (S.phone ? 13 : 15) + (l.first ? strip : 0), mode: 3 });
+    // A lane has no label: each kind's first one leaves a strip for its name.
+    for (const l of S.headless.lanes) add({ kind: "lane", ref: l, key: l.key, strip: l.first ? strip : 0, h: 15 + (l.first ? strip : 0), mode: 3 });
   }
-  // Room under the label for its Show runs button: TOUCH less its usual 26 px where it is that tall.
-  const tall = touchSized() ? TOUCH - 26 : 0;
-  if (calm) add({ kind: "headless", ref: S.headless, key: "h", strip, h: size.headless[0], min: size.headless[1], mode: 1 });
-  else add({ kind: "headless", ref: S.headless, key: "h", h: (S.phone ? 86 : ROW.headless[0]) + tall, min: ROW.headless[1] + tall, mode: 1 });
-  add({ kind: "gap", h: calm ? GAP_H : 8 });
-  let room = Infinity;
-  if (calm) for (const r of rows) if (r.min) r.max = mostOf(r.ref.orch ? "orchestrator" : r.kind === "headless" ? "headless" : stateNow(r.ref) === "ended" ? "still" : "river", r.h);
-  if (fit) {
-    // Share the room: rows grow up to 1.45x to read from across the room, or
-    // shrink to their minimum; past that the band scrolls.
-    room = roomFor() - trim;
-    shareRoom(rows, room);
-  }
+  sized("headless", { kind: "headless", ref: S.headless, key: "h", mode: 1 });
+  add({ kind: "gap", h: GAP_H });
+  const room = roomFor() - trim;
+  shareRoom(rows, room);
   let y = 0;
   for (const r of rows) { r.y = y; y += r.h; }
   rows.forEach((r, i) => { r.idx = i; });
   let tex = 0;
   for (const r of rows) if (r.mode != null) r.tex = tex++;
   const pinH = rows.filter((r) => r.pin).reduce((a, r) => a + r.h, 0);
-  // What shows: all of it, or the window's share with at least a river's room for the band.
-  const VH = fit ? Math.min(y, Math.max(room, pinH + 2 * ROW.river[1])) : y;
-  L = { W, labelW, mouthW, plotW, H: y, VH, pinH, rows, texRows: tex, base: size?.base ?? 0 };
+  // What shows: all of it, as the phone's page scrolls; in the app the window's share, over which the band scrolls.
+  const VH = served ? y : Math.min(y, Math.max(room, pinH + LEAST_BAND));
+  L = { W, labelW, plotW, H: y, VH, pinH, rows, texRows: tex, base: size.base };
   S.rows = rows;
 
   stage.style.height = VH + "px";
@@ -492,32 +461,32 @@ function layout(trimmed = false, trim = 0) {
   band.style.height = (y - pinH) + "px";
   // Anything the measure missed (a sibling under the clock) shows as page scroll: take it
   // from the rows once.
-  if (fit && !trimmed) {
+  if (!served && !trimmed) {
     const over = document.scrollingElement.scrollHeight - innerHeight;
-    if (over > 0 && VH > pinH + 2 * ROW.river[1]) { layout(true, over); return; }
+    if (over > 0 && VH > pinH + LEAST_BAND) { layout(true, over); return; }
   }
   S.scroll = scroller.scrollTop;
   if (perf) window.__clockRunLabels = () => S.headless.runs.map(runLabel);
   if (perf) window.__clockAskTags = new Map();
-  if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, strip, density: calm ? S.density : null, rows: rows.map((r) => ({ kind: r.kind, key: r.key, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
+  if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, strip, density: S.density, rows: rows.map((r) => ({ kind: r.kind, key: r.key, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
   buildSide();
   S.dirtyTex = S.dirtyOv = true;
 }
 
-// A calm row that moves or changes height glides there, so an ask, a switch of
+// A row that moves or changes height glides there, so an ask, a switch of
 // density or a session's end is seen to move the same streams: one short move
 // (Heer and Robertson 2007), none under reduced motion or a resize.
 const GLIDE_MS = 420;
 let glide = null; // { from, moves } while rows are on their way
 /** Make `change` (which lays the rows out again), each row gliding from where it was. */
 function glideTo(change) {
-  const still = !S.calm || !L.rows || reduceMQ.matches || resting() || root.hidden;
+  const still = !L.rows || reduceMQ.matches || resting() || root.hidden;
   const top = stage.getBoundingClientRect().top;
   const was = still ? null : new Map(L.rows.filter((r) => r.key).map((r) => [r.key, { y: vy(r), h: r.h }]));
   change();
   if (glide) for (const m of glide.moves) { m.row.y = m.y1; m.row.h = m.h1; } // a glide inside this one: from the first place, to the last
   glide = null;
-  if (!was || !S.calm) return;
+  if (!was) return;
   const up = top - stage.getBoundingClientRect().top;
   const moves = [];
   for (const row of L.rows) {
@@ -542,26 +511,23 @@ function glideStep(ts) {
   S.dirtyOv = true;
   if (k < 1) return;
   glide = null;
-  if (S.hover) hover(S.hover.x, S.hover.y); // another stream may have come to rest under a still pointer
+  rehover(); // another stream may have come to rest under a still pointer
 }
-/** The top and height of `row`'s water: all of it, but for a calm row's name strip. */
+/** The top and height of `row`'s water: all of it, but for the row's name strip. */
 const waterY = (row) => row.y + (row.strip || 0);
 const waterH = (row) => row.h - (row.strip || 0);
 const midY = (row) => waterY(row) + waterH(row) / 2;
-// The legend folds behind a toggle. On the served wall it is open on a first visit, then as
-// left. On the desktop the toggle is Details, with the day's totals and Gone still beside the
-// legend, shut until asked for; a first visit gets one line that says where the shapes are explained.
+// Details, shut until asked for and then as left: the day's totals, Gone still and the legend. A first visit gets one
+// line that says where the shapes are explained.
 const LEGEND_KEY = "klepsydra.clockLegend";
-const legendBtn = $("#wc-legend-toggle"), legend = $("#wc-legend"), newcomer = $("#wc-newcomer");
+const legendBtn = controls.querySelector(".legend-toggle"), newcomer = $("#wc-newcomer");
 let legendSaved = null;
 try { legendSaved = localStorage.getItem(LEGEND_KEY); } catch { /* as on a first visit */ }
-let legendOpen = isServed() ? legendSaved !== "shut" : legendSaved === "open";
-// The phone has no toggle and keeps its legend under the rows.
+let legendOpen = legendSaved === "open";
 function showLegend() {
-  legend.hidden = !S.phone && !legendOpen;
   root.classList.toggle("is-detailed", legendOpen);
   legendBtn.setAttribute("aria-expanded", String(legendOpen));
-  newcomer.hidden = !S.calm || legendSaved !== null;
+  newcomer.hidden = legendSaved !== null;
 }
 /** Open or shut Details, and remember it. */
 function setLegend(open) {
@@ -571,6 +537,15 @@ function setLegend(open) {
   if (!S.win || root.hidden) { showLegend(); return; }
   glideTo(() => { showLegend(); layout(); });
   kick();
+  if (open && served) reveal($("#wc-totals")); // it opens below the fold
+}
+/** Scroll the phone wall's page by `px`, at once under reduced motion. */
+const scrollPage = (px) => scrollBy({ top: px, behavior: reduceMQ.matches ? "instant" : "smooth" });
+/** Bring the top of `e` under the page's bar, which stays put where it is sticky. */
+function reveal(e) {
+  const bar = document.querySelector(".bar");
+  const head = bar && getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
+  scrollPage(e.getBoundingClientRect().top - head - 8);
 }
 showLegend();
 legendBtn.addEventListener("click", () => setLegend(!legendOpen));
@@ -586,8 +561,7 @@ newcomer.addEventListener("click", (e) => {
 scroller.addEventListener("scroll", () => {
   S.scroll = scroller.scrollTop;
   S.dirtyOv = true;
-  if (S.hover) hover(S.hover.x, S.hover.y);
-  else followCard();
+  if (!rehover()) followCard();
   kick();
 }, { passive: true });
 
@@ -597,10 +571,6 @@ const ICON = {
   spring: '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 9c6 0 9 7 13 7M3 16h13M3 23c6 0 9-7 13-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 16h13" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>',
   copilot: '<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="11.5" cy="15" r="2.4" fill="currentColor"/><circle cx="20.5" cy="15" r="2.4" fill="currentColor"/><path d="M10 21c4 3 8 3 12 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
   needs: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#e69f00"/><path d="M6 6.2a2 2 0 1 1 2.6 1.9c-.5.2-.6.5-.6 1v.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="12" r=".9" fill="#000"/></svg>',
-  flow: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 6c3-2 5 2 7 0s4-2 7 0M1 11c3-2 5 2 7 0s4-2 7 0" fill="none" stroke="var(--tone-working)" stroke-width="1.6" stroke-linecap="round"/></svg>',
-  still: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12" stroke="var(--tone-quiet)" stroke-width="2" stroke-linecap="round"/></svg>',
-  done: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="var(--done-text)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  ended: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.2" fill="var(--tone-quiet)"/><circle cx="8" cy="8" r="1.2" fill="var(--tone-quiet)"/><circle cx="13" cy="8" r="1.2" fill="var(--tone-quiet)"/></svg>',
   dam: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="1" width="4" height="14" fill="var(--stone)"/></svg>',
   error: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 11 4 5l3 6 3-6 3 6 2-4" fill="none" stroke="var(--red)" stroke-width="1.7"/></svg>',
 };
@@ -636,38 +606,31 @@ function fillSide() {
   const now = S.win.end;
   for (const row of L.rows) {
     if (row.kind === "gate") {
-      const s = el("div", "src is-gate");
+      const { word, detail } = lockWords(lockAt(S.gate, now));
+      const s = served ? viewButton("src is-gate") : el("div", "src is-gate");
       s.innerHTML = `<span class="glyph" style="--acc:var(--band-gold)">${ICON.gate}</span>`;
       const t = el("span", "txt");
-      t.append(el("span", "nm", S.phone ? "Lock" : "Heavy test lock"));
-      if (!S.calm) {
-        t.append(el("span", "sub", "Heavy runs share a few slots. Each line in the flood is one run queued."));
-        t.querySelector(".sub").style.whiteSpace = "normal";
-      }
-      if (!S.calm) s.title = "Heavy runs share a few slots. Each line in the flood is one run queued.";
+      t.append(el("span", "nm", "Heavy test lock"));
       s.append(t);
       place(s, row);
-      const { word, detail } = lockWords(lockAt(S.gate, now));
-      if (S.calm) {
+      if (served) s.addEventListener("click", () => pin(S.pinned === "g" ? null : "g"));
+      else {
         // Nothing to press, but its card opens on the keyboard as on the pointer.
         s.tabIndex = 0;
         s.setAttribute("role", "img");
-        s.setAttribute("aria-label", `Heavy test lock: ${word}, ${detail}`);
-        s.dataset.focus = "src:g";
-        wireCard(s, row);
-        // The water shows the queue; only a gap in the record speaks.
-        if (!S.gate.known) tag(row, { word, tone: "unknown" }, detail);
-      } else if (!S.phone) {
-        const m = mouth(row, word, detail, S.gate.known ? "" : "is-stale");
-        m.querySelector(".w").insertAdjacentHTML("afterbegin", ICON.dam);
       }
+      s.setAttribute("aria-label", `Heavy test lock: ${word}, ${detail}`);
+      s.dataset.focus = "src:g";
+      wireCard(s, row);
+      // The water shows the queue; only a gap in the record speaks.
+      if (!S.gate.known) tag(row, { word, tone: "unknown" }, detail);
     } else if (row.kind === "river" || row.kind === "headless") {
       const r = row.ref;
       const s = viewButton("src");
       s.style.setProperty("--acc", bothTones(r.accent));
       s.setAttribute("aria-pressed", String(S.pinned === r.key));
       s.dataset.key = r.key;
-      if (r.orch) { s.classList.add("is-orch"); s.setAttribute("aria-label", `Orchestrator, ${r.title}`); }
+      if (r.orch) s.classList.add("is-orch");
       s.dataset.focus = "src:" + r.key;
       if (r.portrait) {
         const img = el("img", "face"); img.src = r.portrait; img.alt = ""; img.width = 52; img.height = 52; s.append(img);
@@ -675,57 +638,42 @@ function fillSide() {
         const g = el("span", "glyph face"); g.innerHTML = row.kind === "headless" ? ICON.spring : ICON.copilot; s.append(g);
       }
       const t = el("span", "txt");
-      // Calm, a row's name is its session's own, the orchestrator's too: the gold ring and the word beside it say which.
-      t.append(el("span", "nm", S.phone && r.orch ? "Orch." : S.calm && r.orch ? r.holder : r.name));
+      // A row's name is its session's own, the orchestrator's too: the gold ring and the word beside it say which.
+      t.append(el("span", "nm", r.orch ? r.holder : r.name));
       if (row.kind === "headless") {
-        const fc = r.famCount;
-        t.append(el("span", "sub", `${r.runs.length} runs: ${apiCount(r)}, ${fc.agy} agy, ${fc.copilot} Copilot`));
         // a sibling button, never nested in the pin button
-        const more = viewButton("more", S.expanded ? (S.phone ? "Fold" : "Fold runs") : (S.phone ? "Show" : `Show ${r.runs.length} runs`));
+        const more = viewButton("more", S.expanded ? "Fold runs" : `Show ${r.runs.length} runs`);
         more.setAttribute("aria-expanded", String(S.expanded));
         more.setAttribute("aria-label", S.expanded ? "Fold the headless runs into one river" : `Show all ${r.runs.length} headless runs`);
         more.addEventListener("click", () => {
           S.expanded = !S.expanded;
           glideTo(layout);
           kick();
-          // Folded with Details shut, a calm row's button goes: its row keeps the keyboard.
+          // Folded with Details shut, the row's button goes: its row keeps the keyboard.
           queueMicrotask(() => ($("button.more") ?? $('.src[data-key="h"]'))?.focus());
         });
         more.dataset.focus = "more";
-        if (S.calm) {
-          // In Details; while the runs are shown, at the row too, so they can be folded with it shut.
-          if (S.expanded || legendOpen) (legendOpen ? $("#wc-totals") : band).append(more);
-          sideEls.push(more);
-          if (!legendOpen) seat(() => { more.style.top = `${row.y - L.pinH}px`; });
-        } else {
-          // Just under the label; at 44 px on touch, held inside the row.
-          const y0 = row.y - L.pinH;
-          const under = y0 + row.h / 2 + (S.phone ? 26 : 22);
-          more.style.top = Math.min(under, y0 + row.h - (touchSized() ? TOUCH + 6 : 30)) + "px";
-          s.style.paddingBottom = (touchSized() ? TOUCH + 4 : S.phone ? 26 : 30) + "px";
-          queueMicrotask(() => { band.append(more); sideEls.push(more); });
-        }
-      } else {
-        t.append(el("span", "sub", S.calm ? calmTask(r) : [r.title, r.engine !== "claude" ? r.engine : r.account].filter(Boolean).join(", ")));
+        // In Details; while the runs are shown, at the row too, so they can be folded with it shut.
+        if (S.expanded || legendOpen) (legendOpen ? $("#wc-totals") : band).append(more);
+        sideEls.push(more);
+        if (!legendOpen) seat(() => { more.style.top = `${row.y - L.pinH}px`; });
       }
+      const task = row.kind === "headless" ? "" : calmTask(r);
+      if (task) t.append(el("span", "sub", task));
       s.append(t);
-      if (S.calm) s.setAttribute("aria-label", rowWords(row));
-      else s.title = row.kind === "headless" ? "Pin the headless river" : `Pin ${r.name}`;
+      s.setAttribute("aria-label", rowWords(row));
       s.addEventListener("click", () => pin(S.pinned === r.key ? null : r.key));
       place(s, row);
-      if (S.calm) {
-        s.querySelector(".sub").hidden = !s.querySelector(".sub").textContent || row.kind === "headless";
-        wireCard(s, row);
-        tagFor(row);
-        // Its words end before its tag, however little of the window the streams have.
-        t.style.setProperty("--room", `${L.plotW - 14 - (row.tagW || 8)}px`);
-        // What the row's marks keep clear of: its name on the left, its tag on the right.
-        row.nameW = t.offsetLeft + t.offsetWidth - L.labelW + 6;
-      } else if (!S.phone) mouthFor(row);
+      wireCard(s, row);
+      tagFor(row);
+      // Its words end before its tag, however little of the window the streams have.
+      t.style.setProperty("--room", `${L.plotW - 14 - (row.tagW || 8)}px`);
+      // What the row's marks keep clear of: its name on the left, its tag on the right.
+      row.nameW = t.offsetLeft + t.offsetWidth - L.labelW + 6;
     } else if (row.kind === "lane" && row.ref.first) {
       const s = el("div", "src is-lane", { api: `API jobs (${row.ref.count})`, agy: `agy runs (${row.ref.count})`, copilot: `Copilot runs (${row.ref.count})` }[row.ref.fam]);
       place(s, row);
-      if (S.calm) s.style.width = "";
+      s.style.width = "";
     }
   }
 }
@@ -738,19 +686,19 @@ function place(e, row) {
     e.style.setProperty("--rh", row.h + "px");
   });
   if (e.classList.contains("src")) e.style.width = L.labelW + "px";
-  // Calm, the pinned rows come first for the keyboard too, as they stand: the lock, the orchestrator, then the band.
-  if (!row.pin) band.append(e);
-  else stage.insertBefore(e, S.calm ? scroller : null);
+  // The pinned rows come first for the keyboard too, as they stand: the lock, the orchestrator, then the band.
+  if (row.pin) scroller.before(e);
+  else band.append(e);
   sideEls.push(e);
 }
-/** The quiet words beside a calm row's name: the orchestrator's role, and with room for it what a live session is on. */
+/** The quiet words beside a row's name: the orchestrator's role, and with room for it what a live session is on. */
 function calmTask(r) {
   const shown = (x) => (x.orch ? x.holder : x.name);
   const twin = S.rivers.some((x) => x !== r && shown(x) === shown(r)); // two streams of one name need their work to tell them apart
   const task = twin || (S.density === "comfortable" && LIVE.has(stateNow(r))) ? (r.orch ? r.members.find((m) => m.id === r.current)?.title : r.title) : null;
   return [r.orch ? "orchestrator" : null, task].filter(Boolean).join(", ");
 }
-/** A calm row in words, for a reader who cannot see the water: who, on what, in what state and for how long. */
+/** A row in words, for a reader who cannot see the water: who, on what, in what state and for how long. */
 function rowWords(row) {
   const r = row.ref;
   if (row.kind === "headless") {
@@ -770,8 +718,16 @@ function tag(row, t, detail) {
   e.append(el("span", "w", t.word), el("span", "d", detail));
   place(e, row);
   row.tagW = e.offsetWidth + 14;
+  row.tag = e;
 }
-/** What a calm row says at the now edge, if anything (calm.js). */
+/** How far in from the plot's edge `row`'s tag stands: left of the now line while the view goes on past it, unless the tag fits after it. */
+function tagInset(row) {
+  const after = L.plotW - xOf(S.win.end);
+  return after > 1 && after < L.plotW && after < row.tagW ? after : 0;
+}
+/** The room `row`'s tag takes at the right of its strip. */
+const tagSpan = (row) => (row.tagW ? row.tagW + tagInset(row) : 0);
+/** What a row says at the now edge, if anything (calm.js). */
 function tagFor(row) {
   const roomy = S.density === "comfortable";
   if (row.kind === "headless") {
@@ -784,48 +740,9 @@ function tagFor(row) {
   const t = edgeTag(state, age, roomy);
   if (t) tag(row, t, dur(age));
 }
-function mouth(row, word, detail, cls, strong) {
-  const m = el("div", "mouth " + (cls || ""));
-  m.style.left = (L.labelW + L.plotW) + "px"; m.style.width = L.mouthW + "px";
-  const w = el("span", "w", word);
-  const d = el("span", "d");
-  if (strong) { d.append(el("b", null, strong), document.createTextNode(" " + detail)); } else d.textContent = detail;
-  m.append(w, d);
-  place(m, row);
-  return m;
-}
 function nowState(r) {
   const last = r.segs[r.segs.length - 1];
   return { state: last.state, since: last.start, seg: last };
-}
-function mouthFor(row) {
-  const now = S.win.end;
-  if (row.kind === "headless") {
-    const live = runsLive();
-    // The right edge names a lone running job and its spend so far (#784).
-    const edge = runsEdge(live);
-    if (edge) mouth(row, "Running", edge.detail, "", edge.strong);
-    else if (!S.headless.jobsRead) {
-      mouth(row, "Unknown", "API jobs not read", "is-stale");
-    } else {
-      const ends = S.headless.runs.map((r) => r.span[1]).filter(Number.isFinite);
-      const m = ends.length
-        ? mouth(row, "No runs", "ago", "is-ended is-stale", dur(now - Math.max(...ends)))
-        : mouth(row, "No runs", "today", "is-ended is-stale");
-      m.querySelector(".w").insertAdjacentHTML("afterbegin", ICON.ended);
-    }
-    return;
-  }
-  const { state, since } = nowState(row.ref);
-  const age = now - since;
-  const stale = age > 3600 && (state === "idle" || state === "done" || state === "ended");
-  const icon = { working: ICON.flow, tool_wait: ICON.flow, idle: ICON.still, waiting_you: ICON.needs, lock_wait: ICON.dam, error: ICON.error, done: ICON.done, ended: ICON.ended }[state];
-  let m;
-  if (state === "ended") m = mouth(row, "Ended", "ago", "is-ended" + (stale ? " is-stale" : ""), dur(age));
-  else if (state === "done") m = mouth(row, "Done", "ago, not closed", "is-done" + (stale ? " is-stale" : ""), dur(age));
-  else if (state === "waiting_you") m = mouth(row, "Asking you", "waiting", "is-needs is-stale", dur(age));
-  else m = mouth(row, WORD[state], "so far", stale ? "is-stale" : "", dur(age));
-  m.querySelector(".w").insertAdjacentHTML("afterbegin", icon);
 }
 
 // ---------------------------------------------------------------- sampling into textures
@@ -871,7 +788,7 @@ function sampleSegs(segs, cols, act, opts = {}) {
       case ST.lock_wait: hw[c] = .34 + .5 * Math.min(1, el_[c] / 1800); break;
       case ST.error: hw[c] = .42; sp[c] = .5; break;
       case ST.done: hw[c] = .2; break;
-      case ST.ended: hw[c] = opts.noEnded ? 0 : S.calm ? .05 : .11; break;
+      case ST.ended: hw[c] = opts.noEnded ? 0 : .05; break;
       default: hw[c] = 0;
     }
   }
@@ -979,7 +896,7 @@ function buildTextures() {
       for (let c = 0; c < cols; c++) {
         let n = 0; for (let k = 0; k < K; k++) n += cnt[c * K + k];
         if (n > .04) { st[c] = 9; hw[c] = .16 + .82 * Math.sqrt(Math.min(1, n / H.maxN)); }
-        else { st[c] = ST.ended; hw[c] = S.calm ? .05 : .1; }
+        else { st[c] = ST.ended; hw[c] = .05; }
       }
       const r = clamp(Math.round(420 / dt), 2, 12);
       smooth(hw, st, r); smooth(hw, st, Math.ceil(r / 2));
@@ -1034,8 +951,8 @@ const FS = `#version 300 es
 precision highp float;
 uniform sampler2D uData, uMix;
 uniform vec4 uRect; uniform vec2 uRes;
-uniform float uDpr, uTime, uDim, uNowX, uRow, uTex, uMaxD, uLight, uBed;
-uniform vec3 uCanal; // the lock's canal: its top and foot, up from the row's foot, and the clear space above a full flood
+uniform float uDpr, uTime, uDim, uNowX, uRow, uTex, uMaxD, uLight;
+uniform vec2 uCanal; // the lock's canal: its top and foot, up from the row's foot
 uniform int uMode;
 uniform vec3 uAccent;
 out vec4 o;
@@ -1224,7 +1141,7 @@ void main(){
 
   if (uMode == 2) {                             // the heavy lock: a canal with a flood backed up behind the gate
     float canalTop = hpx - uCanal.x, canalBot = hpx - uCanal.y;
-    float per = (canalTop - uCanal.z) / uMaxD;
+    float per = canalTop / uMaxD;
     float level = d.g * uMaxD * per;
     if (lp.y >= canalTop && lp.y <= canalBot) {
       float yc = (lp.y - (canalTop+canalBot)*.5) / ((canalBot-canalTop)*.5);
@@ -1278,7 +1195,7 @@ void main(){
       res *= m;
     } else if (st != 0 && m > 0.) {
       res = shade(st, p, yc, hw, spd, evd, hpx, acc, coarse) * m;
-      if (st == 8) res *= uBed;                  // a dry bed steps back in the calm view
+      if (st == 8) res *= .6;                    // a dry bed steps back
     }
     if (st == 4) {                               // the glow that makes an ask visible from across the room
       float out_ = max(0., (abs(yc) - hw) * hpx * .5);
@@ -1304,7 +1221,7 @@ function initGL() {
   prog = gl.createProgram(); gl.attachShader(prog, v); gl.attachShader(prog, f); gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { log.warn("clock: shader did not link", { why: gl.getProgramInfoLog(prog) }); gl = null; return false; }
   gl.useProgram(prog);
-  for (const n of ["uRect", "uRes", "uDpr", "uTime", "uDim", "uNowX", "uRow", "uTex", "uMaxD", "uBed", "uCanal", "uMode", "uLight", "uAccent", "uData", "uMix"]) U[n] = gl.getUniformLocation(prog, n);
+  for (const n of ["uRect", "uRes", "uDpr", "uTime", "uDim", "uNowX", "uRow", "uTex", "uMaxD", "uCanal", "uMode", "uLight", "uAccent", "uData", "uMix"]) U[n] = gl.getUniformLocation(prog, n);
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
@@ -1331,8 +1248,7 @@ function renderGL(time) {
   gl.uniform2f(U.uRes, glc.width, glc.height);
   gl.uniform1f(U.uDpr, L.dpr); gl.uniform1f(U.uTime, time); gl.uniform1f(U.uLight, light ? 1 : 0);
   gl.uniform1f(U.uNowX, xOf(S.win.end)); gl.uniform1f(U.uMaxD, S.gate.maxD);
-  gl.uniform1f(U.uBed, S.calm ? .6 : 1);
-  gl.uniform3f(U.uCanal, canal().top, canal().foot, canal().clear);
+  gl.uniform2f(U.uCanal, CANAL.top, CANAL.foot);
   // Band rows are cut at the pinned lock row's foot (GL's scissor counts from the bottom).
   gl.scissor(0, 0, glc.width, Math.round((L.VH - L.pinH) * L.dpr));
   for (const row of L.rows) {
@@ -1344,7 +1260,8 @@ function renderGL(time) {
     gl.uniform1i(U.uMode, row.mode); gl.uniform1f(U.uTex, row.tex); gl.uniform1f(U.uRow, row.idx);
     const acc = row.ref && row.ref.accent ? hex(tone(row.ref.accent)) : light ? [.42, .36, .27] : [.8, .75, .65];
     gl.uniform3f(U.uAccent, acc[0], acc[1], acc[2]);
-    const dim = !S.pinned || row.kind === "gate" || row.key === S.pinned || (S.pinned === "h" && row.kind === "lane") ? 1 : 0;
+    const lit = litKey();
+    const dim = !lit || row.kind === "gate" || row.key === lit || (lit === "h" && row.kind === "lane") ? 1 : 0;
     gl.uniform1f(U.uDim, dim);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -1405,7 +1322,7 @@ function repaint() {
 }
 function niceStep(span, px) {
   const steps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600];
-  const min = S.phone ? 62 : 84;
+  const min = px < 600 ? 62 : 84;
   for (const s of steps) if (s / span * px >= min) return s;
   return 43200;
 }
@@ -1417,6 +1334,7 @@ function tzOffset(t) {
 }
 function drawOverlay() {
   const ctx = ov, W = L.plotW;
+  for (const row of L.rows) if (row.tag) row.tag.style.right = `${8 + tagInset(row)}px`;
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   ctx.clearRect(0, 0, W, L.VH);
   const { t0, t1 } = S.view, span = t1 - t0;
@@ -1432,7 +1350,7 @@ function drawOverlay() {
     for (let x = -L.VH; x < xs; x += 9) { ctx.beginPath(); ctx.moveTo(x, L.VH); ctx.lineTo(x + L.VH, axis.h); ctx.stroke(); }
     ctx.restore();
     ctx.fillStyle = inks.sunk; ctx.fillRect(0, axis.h, Math.min(xs, 0), 0);
-    if (xs > (S.calm ? 260 : 90)) { ctx.fillStyle = inks.faint; ctx.font = `500 12px ${FONT}`; ctx.textAlign = "right"; ctx.fillText("before the record", xs - 8, axis.h + 18); }
+    if (xs > 260) { ctx.fillStyle = inks.faint; ctx.font = `500 12px ${FONT}`; ctx.textAlign = "right"; ctx.fillText("before the record", xs - 8, axis.h + 18); }
   }
   // ticks
   const step = niceStep(span, W);
@@ -1448,7 +1366,7 @@ function drawOverlay() {
     ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
     ctx.fillStyle = midnight ? inks.gold : inks.quiet;
     const lbl = midnight ? fmtDay.format(new Date(tk * 1000)) : hm(tk);
-    if (x > 24 && x < W - (S.calm ? 100 : 60)) ctx.fillText(lbl, x, 21); // clear of the now label, which ends at the calm view's edge
+    if (x > 24 && x < W - 100) ctx.fillText(lbl, x, 21); // clear of the now label, which ends at the edge
     lastDay = midnight ? tk : lastDay;
   }
   ctx.strokeStyle = inks.line; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
@@ -1493,9 +1411,9 @@ function drawFlood() {
   un.clearRect(0, 0, L.plotW, L.VH);
   const gr = gateRow(), hr = L.rows.find((r) => r.kind === "headless");
   const depth = S.gate.depth;
-  // Calm, each stream's dams tell its own waits: the flood over the whole day shows with the lock's card.
-  if (!depth || !gr || !hr || (S.calm && card?.key !== "g")) return;
-  const top = gr.y + gr.h - canal().foot, bot = clamp(midY(hr) - (hr.pin ? 0 : S.scroll), top, L.VH);
+  // Each stream's dams tell its own waits: the flood over the whole day shows with the lock's card.
+  if (!depth || !gr || !hr || (card?.key !== "g" && S.pinned !== "g")) return;
+  const top = canalFoot(), bot = clamp(midY(hr) - (hr.pin ? 0 : S.scroll), top, L.VH);
   const grad = un.createLinearGradient(0, top, 0, bot);
   FLOOD[light ? "light" : "dark"].forEach((colour, i) => grad.addColorStop([0, .55, 1][i], colour));
   un.fillStyle = grad;
@@ -1508,33 +1426,14 @@ function drawFlood() {
   un.globalAlpha = 1;
 }
 function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
-const WIDE_CANAL = { top: 30, foot: 8, clear: 8 }, CALM_CANAL = { ...CANAL, clear: 0 };
-const canal = () => (S.calm ? CALM_CANAL : WIDE_CANAL);
 /** Where a thread up to the lock meets it: its canal's foot. */
-function canalFoot() { const row = gateRow(); return row.y + row.h - canal().foot; }
+function canalFoot() { const row = gateRow(); return row.y + row.h - CANAL.foot; }
 function gateRow() { return L.rows.find((r) => r.kind === "gate"); }
 
 function drawGate(ctx, row) {
-  const W = L.plotW, { top: up, foot, clear } = canal(), top = row.y + row.h - up, bot = row.y + row.h - foot;
-  if (S.calm) {
-    // A slim canal between two hairline banks; the busiest moment is on the lock's card.
-    ctx.fillStyle = see(inks.bank, .75); ctx.fillRect(0, top - 1, W, 1); ctx.fillRect(0, bot, W, 1);
-    return;
-  }
-  ctx.fillStyle = inks.bank; ctx.fillRect(0, top - 2, W, 2); ctx.fillRect(0, bot, W, 3);
-  // label the flood's peak
-  const g = S.gate, px = xOf(g.peakAt);
-  const per = (row.h - up - clear) / g.maxD;
-  if (px > 40 && px < W - 40) {
-    const y = top - g.maxD * per;
-    ctx.fillStyle = inks.text; ctx.font = `600 12.5px ${FONT}`;
-    const txt = `${g.maxD} queued at ${hm(g.peakAt)}`;
-    const tw = ctx.measureText(txt).width;
-    const left = px + 10 + tw < W - 4;
-    ctx.textAlign = left ? "left" : "right";
-    ctx.fillText(txt, px + (left ? 10 : -10), Math.max(row.y + 13, y + 4));
-    ctx.strokeStyle = inks.text; ctx.beginPath(); ctx.moveTo(px + .5, Math.max(row.y + 4, y - 2)); ctx.lineTo(px + .5, Math.max(row.y + 4, y + 8)); ctx.stroke();
-  }
+  // A slim canal between two hairline banks; the busiest moment is on the lock's card.
+  const W = L.plotW, top = row.y + row.h - CANAL.top, bot = row.y + row.h - CANAL.foot;
+  ctx.fillStyle = see(inks.bank, .75); ctx.fillRect(0, top - 1, W, 1); ctx.fillRect(0, bot, W, 1);
 }
 
 // Portraits drawn on the canvas (the orchestrator's handovers): loaded once,
@@ -1551,19 +1450,19 @@ function drawHolders(ctx, row, drawn) {
   const r = row.ref, W = L.plotW, top = row.y;
   if (!r.holders) return;
   const { tagLimit = W, tags = [] } = drawn ?? {};
-  // Calm, the row's own name (its holder now) starts the strip, so that name is not drawn again on its stretch.
-  const from = S.calm ? row.nameW + 4 : 0, plate = S.calm ? 15 : 17, y0 = S.calm ? top + L.base - 11 : top + 3, line = S.calm ? top + L.base : top + 15;
+  // The row's own name (its holder now) starts the strip, so that name is not drawn again on its stretch.
+  const from = row.nameW + 4, plate = 15, line = top + L.base, y0 = line - 11;
   const clear = (a, b) => b <= tagLimit && a >= from && !tags.some(([x0, x1]) => a < x1 + 6 && b > x0 - 6);
   ctx.save();
-  ctx.globalAlpha = S.pinned && S.pinned !== r.key ? .45 : 1;
+  ctx.globalAlpha = litKey() && litKey() !== r.key ? .45 : 1;
   ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
   let lastEnd = -1e9;
   for (const h of r.holders) {
     const xa = Math.max(0, xOf(h.from)), xb = Math.min(W, xOf(h.to));
-    if (xb <= xa || (S.calm && h === r.holders.at(-1) && h.name === r.holder)) continue;
+    if (xb <= xa || (h === r.holders.at(-1) && h.name === r.holder)) continue;
     const tw = ctx.measureText(h.name).width;
-    // Calm, over the middle of its stretch: beside the row's name it would read as part of it.
-    const tx = S.calm ? Math.max(from + 6, (xa + xb - tw) / 2) : xa + 16;
+    // Over the middle of its stretch: beside the row's name it would read as part of it.
+    const tx = Math.max(from + 6, (xa + xb - tw) / 2);
     if (tx + tw + 6 > xb || tx < lastEnd + 10 || !clear(tx - 5, tx + tw + 5)) continue;
     ctx.fillStyle = see(inks.sunk, .8); roundRect(ctx, tx - 5, y0, tw + 10, plate, 4); ctx.fill();
     ctx.fillStyle = tone(h.accent); ctx.fillRect(tx - 5, y0 + plate - 2, tw + 10, 2);
@@ -1574,7 +1473,7 @@ function drawHolders(ctx, row, drawn) {
     const x = xOf(ho.at);
     if (x < -12 || x > W + 12) continue;
     ctx.strokeStyle = tone(ho.accent); ctx.lineWidth = 2;
-    const R = S.calm ? 8 : 9, cy = top + (S.calm ? 9 : 12);
+    const R = 8, cy = top + 9;
     ctx.beginPath(); ctx.moveTo(x, cy + R + 1); ctx.lineTo(x, top + row.h - 4); ctx.stroke();
     const face = loaded(ho.portrait);
     if (!clear(x - R, x + R)) continue; // the tick stays; the face would cover a tag
@@ -1597,10 +1496,10 @@ function drawDam(ctx, x, cy, half) {
   for (let y = cy - h / 2 + 4; y < cy + h / 2 - 2; y += 5) ctx.fillRect(x - 2, y, 4, 1);
 }
 /**
- * What a stretch shipped, on its water. `lid(x)` is the highest a mark may stand at `x`: over a calm row's name or
+ * What a stretch shipped, on its water. `lid(x)` is the highest a mark may stand at `x`: over a row's name or
  * tag a flag stands lower, on the water, and never above its own row.
  */
-function drawShip(ctx, ship, cy, half, minGap, lid = null, foot = Infinity) {
+function drawShip(ctx, ship, cy, half, minGap, lid, foot) {
   const last = {};
   for (const e of ship) {
     const x = xOf(e.at);
@@ -1613,12 +1512,12 @@ function drawShip(ctx, ship, cy, half, minGap, lid = null, foot = Infinity) {
       ctx.fillStyle = inks.mark; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(x, cy, 2.3, 0, 7); ctx.fill(); ctx.stroke();
     } else if (k === "pr_open") {
-      const y0 = Math.max(cy - half - 2, lid ? lid(x) + 13 : -Infinity);
+      const y0 = Math.max(cy - half - 2, lid(x) + 13);
       ctx.strokeStyle = inks.mark; ctx.lineWidth = 1.3;
       ctx.beginPath(); ctx.moveTo(x, cy); ctx.lineTo(x, y0 - 12); ctx.stroke();
       ctx.fillStyle = inks.gold; ctx.beginPath(); ctx.moveTo(x, y0 - 12); ctx.lineTo(x + 9, y0 - 9); ctx.lineTo(x, y0 - 6); ctx.fill();
     } else if (k === "pr_merge") {
-      const y0 = Math.max(cy - half - 8, lid ? lid(x) + 7 : -Infinity);
+      const y0 = Math.max(cy - half - 8, lid(x) + 7);
       ctx.fillStyle = inks.gold; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, y0 - 6); ctx.lineTo(x + 5, y0); ctx.lineTo(x, y0 + 6); ctx.lineTo(x - 5, y0); ctx.closePath(); ctx.fill(); ctx.stroke();
     } else if (k === "ci_red") {
@@ -1636,11 +1535,11 @@ function hwAt(key, x) {
   const c = clamp(Math.round(x), 0, s.hw.length - 1);
   return s.hw[c];
 }
-/** The highest a mark may stand at `x` in a calm row: under its name and its tag, else at the row's own top. */
-const lidOf = (row) => (S.calm ? (x) => (x < (row.nameW ?? 0) || x > L.plotW - (row.tagW ?? 0) ? waterY(row) : row.y) : null);
+/** The highest a mark may stand at `x` in a row: under its name and its tag, else at the row's own top. */
+const lidOf = (row) => (x) => (x < (row.nameW ?? 0) || x > L.plotW - tagSpan(row) ? waterY(row) : row.y);
 function drawRiver(ctx, row, r) {
   const cy = midY(row), H2 = waterH(row) / 2, W = L.plotW;
-  const pinned = S.pinned === r.key, dim = S.pinned && !pinned;
+  const pinned = S.pinned === r.key, dim = litKey() && !pinned;
   ctx.globalAlpha = dim ? .45 : 1;
   // source: a spring where the river begins
   const first = r.segs[0];
@@ -1659,8 +1558,8 @@ function drawRiver(ctx, row, r) {
     if (x < -4 || xs > W + 4) continue;
     if (x - xs < 1.5 && (S.view.t1 - S.view.t0) > 7200) continue;
     const half = hwAt(row.key, x - 2) * H2;
-    // Calm, the thread to the lock shows for the stream you pin.
-    if (!S.calm || pinned) {
+    // The thread to the lock shows for the stream you pin.
+    if (pinned) {
       ctx.strokeStyle = see(inks.gold, .28); ctx.setLineDash([1, 3]);
       ctx.beginPath(); ctx.moveTo(x + .5, cy - half - 4); ctx.lineTo(x + .5, canalFoot()); ctx.stroke(); ctx.setLineDash([]);
     }
@@ -1675,21 +1574,9 @@ function drawRiver(ctx, row, r) {
     ctx.fillStyle = inks.dim; ctx.fillText(s.note, Math.max(2, xa + 3), row.y + row.h - 5);
   }
   const minGap = (S.view.t1 - S.view.t0) > 6 * 3600 ? 8 : 4;
-  drawShip(ctx, r.ship, cy, Math.max(4, hwAt(row.key, xOf(r.ship[0]?.at ?? 0)) * H2), minGap, lidOf(row), S.calm ? row.y + row.h : Infinity);
-  // on a phone, the state at now sits on the river itself
-  let tagLimit = W - (row.tagW ?? 0);
-  const textY = row.y + (S.calm ? L.base : 12); // in a calm row's strip, on its name's own line
-  if (S.phone) {
-    const { state, since } = nowState(r);
-    const age = S.win.end - since;
-    const txt = state === "waiting_you" ? `asking you, ${dur(age)}` : state === "ended" ? `ended ${dur(age)} ago` : state === "done" ? `done ${dur(age)} ago` : `${WORD[state].toLowerCase()}, ${dur(age)}`;
-    ctx.font = `600 11px ${FONT}`; ctx.textAlign = "right";
-    ctx.lineWidth = 4; ctx.strokeStyle = inks.wall; ctx.lineJoin = "round";
-    ctx.strokeText(txt, W - 6, row.y + 12);
-    ctx.fillStyle = state === "waiting_you" ? inks.ask : state === "done" ? inks.done : inks.text;
-    ctx.fillText(txt, W - 6, row.y + 12); ctx.lineWidth = 1;
-    tagLimit = W - 6 - ctx.measureText(txt).width - 8;
-  }
+  drawShip(ctx, r.ship, cy, Math.max(4, hwAt(row.key, xOf(r.ship[0]?.at ?? 0)) * H2), minGap, lidOf(row), row.y + row.h);
+  const tagLimit = W - tagSpan(row);
+  const textY = row.y + L.base; // in the row's strip, on its name's own line
   // asks: tag each pool that waited on AJ
   ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = "left";
   let lastTag = -1e9;
@@ -1704,8 +1591,8 @@ function drawRiver(ctx, row, r) {
     const tw = ctx.measureText(txt).width;
     let x = clamp(xa, 2, W - tw - 4);
     // Beside the row's name, not under it, while that is still over the ask.
-    if (S.calm && x < row.nameW + 4 && row.nameW + 4 < Math.max(xb, xa + 40)) x = row.nameW + 4;
-    if (x < lastTag + 8 || x + tw > tagLimit || (S.calm && x < row.nameW)) continue;
+    if (x < row.nameW + 4 && row.nameW + 4 < Math.max(xb, xa + 40)) x = row.nameW + 4;
+    if (x < lastTag + 8 || x + tw > tagLimit || x < row.nameW) continue;
     lastTag = x + tw;
     tags.push([x, x + tw, txt]);
     ctx.lineWidth = 4; ctx.strokeStyle = inks.wall; ctx.lineJoin = "round";
@@ -1722,7 +1609,7 @@ function drawRiver(ctx, row, r) {
 function drawLane(ctx, row) {
   const cy = midY(row), W = L.plotW;
   const hr = L.rows.find((r) => r.kind === "headless");
-  const dim = S.pinned && S.pinned !== "h";
+  const dim = litKey() && litKey() !== "h";
   ctx.globalAlpha = dim ? .45 : 1;
   ctx.font = `500 10.5px ${FONT}`; ctx.textAlign = "left";
   let lastDam = -1e9;
@@ -1773,10 +1660,10 @@ function runLabel(run) {
 }
 function drawHeadless(ctx, row) {
   const H = S.headless, cy = midY(row), W = L.plotW;
-  ctx.globalAlpha = S.pinned && S.pinned !== "h" ? .45 : 1;
-  drawShip(ctx, H.ship, cy, Math.max(6, waterH(row) * .3), (S.view.t1 - S.view.t0) > 6 * 3600 ? 6 : 3, lidOf(row), S.calm ? row.y + row.h : Infinity);
+  ctx.globalAlpha = litKey() && litKey() !== "h" ? .45 : 1;
+  drawShip(ctx, H.ship, cy, Math.max(6, waterH(row) * .3), (S.view.t1 - S.view.t0) > 6 * 3600 ? 6 : 3, lidOf(row), row.y + row.h);
   // threads from the queued share of the river up to the gate, one per release
-  if (!S.expanded && (!S.calm || S.pinned === "h")) {
+  if (!S.expanded && S.pinned === "h") {
     ctx.strokeStyle = see(inks.gold, .10);
     ctx.setLineDash([1, 3]);
     let lastX = -9;
@@ -1811,12 +1698,12 @@ function fillHeader() {
   const box = $("#wc-needs");
   box.replaceChildren();
   box.classList.toggle("is-asking", asking.length > 0);
-  // Calm, the strip over the streams is there only for this pool or a replay.
+  // The strip over the streams is there only for this pool or a replay.
   root.classList.toggle("is-speaking", asking.length > 0 || replaying);
-  const water = el("span", "water");
-  water.setAttribute("aria-hidden", "true");
-  box.append(water);
   if (asking.length) {
+    const water = el("span", "water");
+    water.setAttribute("aria-hidden", "true");
+    box.append(water);
     const a = asking[0];
     if (a.portrait) {
       const i = el("img", "face"); i.src = a.portrait; i.alt = ""; i.width = 96; i.height = 96; box.append(i);
@@ -1841,34 +1728,15 @@ function fillHeader() {
       btn.addEventListener("click", () => a.rowKey && pin(a.rowKey));
       box.append(btn);
     }
-  } else {
-    let last = null, lastR = null;
-    // By the asker's own name: the Orchestrator row stands for several faces.
-    let lastName = null;
-    for (const r of S.rivers) {
-      for (const m of r.orch ? r.members : [null]) {
-        for (const s of m ? m.segments : r.segs) {
-          if (s.state !== "waiting_you" || (last && s.start <= last.start)) continue;
-          last = s; lastR = r; lastName = m?.character || r.name;
-        }
-      }
-    }
-    const say = el("div", "say");
-    say.append(el("b", "who", "Still water"));
-    say.append(el("span", "wait", "nobody is waiting on you"));
-    if (last) say.append(el("span", "what", `Last ask: ${lastName ?? lastR.name} at ${hm(last.start)}, answered in ${dur(last.end - last.start)}`));
-    box.append(say);
   }
 
   const ls = $("#wc-losses"); ls.replaceChildren();
   const fig = (cls, b, k) => { const d = el("div", cls); d.append(el("b", null, b), el("span", "k", k)); ls.append(d); };
   const lo = S.loss;
-  // The fitted strip has one line for them all: the same figures, fewer words.
-  const short = (root.clientWidth || innerWidth) >= 700;
   const agents = `${lo.lock.who} ${lo.lock.who === 1 ? "agent" : "agents"}`, asks = `${lo.you.n} ${lo.you.n === 1 ? "ask" : "asks"}`;
-  fig("lock", dur(lo.lock.t), short ? `queued for the lock, ${agents}` : `queued for the heavy lock, across ${agents}`);
+  fig("lock", dur(lo.lock.t), `queued for the lock, ${agents}`);
   fig("tool", dur(lo.tool.t), "in long tool calls");
-  fig("you", dur(lo.you.t), short ? `waiting on you, ${asks}` : `waiting on your answer, ${asks}`);
+  fig("you", dur(lo.you.t), `waiting on you, ${asks}`);
 
   const n = shipped(S.fd, S.win.start, now);
   const sh = $("#wc-shipped"); sh.replaceChildren();
@@ -1879,7 +1747,7 @@ function fillHeader() {
     sh.append(d);
   };
   tally(n.commit, "commit", "commits", MARK.commit);
-  tally(n.pr_open, short ? "PR" : "PR opened", short ? "PRs" : "PRs opened", MARK.pr_open);
+  tally(n.pr_open, "PR", "PRs", MARK.pr_open);
   tally(n.pr_merge, "merged", "merged", MARK.pr_merge);
   tally(n.ci_red, "CI red", "CI red", MARK.ci_red);
 
@@ -1904,8 +1772,8 @@ function fillHeader() {
   }
   $("#wc-no-rivers").hidden = S.rivers.length > 0;
   const gs = $("#wc-still"); gs.replaceChildren();
-  gs.hidden = !still.length;
-  if (still.length) {
+  gs.hidden = served || !still.length; // each has its stream; on a phone's small screen that says it once
+  if (!gs.hidden) {
     gs.append(el("h3", null, "Gone still"));
     const ul = el("ul");
     for (const { r, st } of still) {
@@ -1926,7 +1794,7 @@ function sample(ts, work) {
   if (probe.gaps.length < PROBE_FRAMES) return;
   const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
   const r1 = (v) => Math.round(v * 10) / 10;
-  const due = S.calm ? FLOW_MS : 1000 / 60; // the calm water's own pace, else a 60 Hz screen's
+  const due = FLOW_MS;
   const out = {
     frames: probe.gaps.length,
     gl: Boolean(gl),
@@ -1941,33 +1809,60 @@ function sample(ts, work) {
 }
 
 // ---------------------------------------------------------------- pin + detail
-function pin(key) {
+/** The stream the others stand back for: the pinned one, but never the lock, which is about them all. */
+const litKey = () => (S.pinned === "g" ? null : S.pinned);
+/** Pin the row `key` (null: none); `tapped` says where on the water, for the phone wall's sheet: { key, t }. */
+function pin(key, tapped = null) {
   S.pinned = key;
+  S.tapped = key ? tapped : null;
   for (const b of root.querySelectorAll(".src[data-key]")) b.setAttribute("aria-pressed", String(b.dataset.key === key));
-  // Fitted, the detail's height comes out of the rows.
-  glideTo(() => { detail(); if (root.classList.contains("is-fit")) layout(); });
+  // In the app the detail's height comes out of the rows; the phone wall's is a sheet over them.
+  if (served) { detail(); roomUnder(); clearSheet(); } else glideTo(() => { detail(); layout(); });
   S.dirtyOv = true; kick();
+}
+/** The page's room under the phone wall's sheet: as much as the sheet covers. */
+function roomUnder() { root.style.paddingBottom = S.pinned ? `${$("#wc-detail").offsetHeight}px` : ""; }
+/** Scroll the pinned row out from under the phone wall's sheet. */
+function clearSheet() {
+  const row = S.pinned && L.rows.find((r) => r.key === S.pinned);
+  if (!row) return;
+  const under = stage.getBoundingClientRect().top + row.y + row.h + 8 - $("#wc-detail").getBoundingClientRect().top;
+  if (under > 0) scrollPage(under);
 }
 function detail() { keepFocus(fillDetail); }
 function fillDetail() {
   const box = $("#wc-detail");
   box.replaceChildren();
   if (!S.pinned) { box.hidden = true; return; }
-  const r = S.pinned === "h" ? S.headless : S.rivers.find((x) => x.key === S.pinned);
+  const r = S.rows.find((x) => x.key === S.pinned)?.ref;
   if (!r) { box.hidden = true; return; }
   box.hidden = false;
-  box.style.setProperty("--acc", bothTones(r.accent));
+  box.style.setProperty("--acc", r.accent ? bothTones(r.accent) : "var(--band-gold)");
   if (r.portrait) { const i = el("img"); i.src = r.portrait; i.alt = ""; box.append(i); } else box.append(el("span"));
   const mid = el("div");
+  const x = viewButton("x", "✕"); x.title = "Unpin"; x.setAttribute("aria-label", served ? "Close" : "Unpin"); x.dataset.focus = "unpin";
+  x.dataset.focusNext = "src:" + S.pinned;
+  x.addEventListener("click", () => pin(null));
+  if (served) {
+    // The card a pointer opens, for the moment under the finger or for now.
+    const { key, t } = S.tapped ?? { key: S.pinned, t: S.win.end };
+    if (!tell(S.rows.find((a) => a.key === key), t, mid)) tell(S.rows.find((a) => a.key === S.pinned), t, mid);
+    if (S.tapped && t < S.win.end - 60) {
+      const back = viewButton("then-replay", `Replay ${hm(t)}`);
+      back.addEventListener("click", () => { pin(null); onReplay(Math.round(t)); scrollTo({ top: 0 }); });
+      mid.append(back);
+    }
+    if (S.pinned === "g") { box.append(mid, x); return; }
+  }
   const segs = r.kind === "headless" ? r.runs.flatMap((x) => x.segs) : r.segs;
   const tot = {};
   for (const s of segs) tot[s.state] = (tot[s.state] || 0) + (s.end - s.start);
   const liveT = Object.entries(tot).filter(([k]) => LIVE.has(k) || k === "done").reduce((a, [, v]) => a + v, 0) || 1;
-  mid.append(el("h2", null, r.kind === "headless" ? `Headless runs, ${r.runs.length} today` : r.name));
+  if (!served) mid.append(el("h2", null, r.kind === "headless" ? `Headless runs, ${r.runs.length} today` : r.name));
   mid.append(el("div", "meta", r.kind === "headless"
     ? `${apiCount(r)}${r.apiUsd !== null ? ` (${r.apiUsd})` : ""}, ${r.famCount.agy} agy runs, ${r.famCount.copilot} Copilot runs; up to ${r.maxN} at once`
-    : [r.title, r.repo, r.branch, [r.engine, r.account].filter(Boolean).join(", ")].filter(Boolean).join("  /  ")));
-  if (S.calm && r.kind !== "headless") {
+    : [served ? null : r.title, r.repo, r.branch, [r.engine, r.account].filter(Boolean).join(", ")].filter(Boolean).join("  /  ")));
+  if (!served && r.kind !== "headless") {
     const { state, since } = nowState(r);
     mid.append(el("div", "nowline", `${WORD[state]} ${ageWords(state, S.win.end - since)}`));
   }
@@ -1989,9 +1884,6 @@ function fillDetail() {
   }
   if (r.coarse || r.kind === "headless") ship.append(el("span", null, r.kind === "headless" ? "API jobs show their start, lock waits and end; agy and Copilot runs only start and end" : "Only start and end are known for this engine"));
   mid.append(ship);
-  const x = viewButton("x", "✕"); x.title = "Unpin"; x.setAttribute("aria-label", "Unpin"); x.dataset.focus = "unpin";
-  x.dataset.focusNext = "src:" + S.pinned;
-  x.addEventListener("click", () => pin(null));
   box.append(mid, x);
 }
 
@@ -2008,16 +1900,10 @@ function hover(x, y) {
   cross.hidden = false; cross.style.left = x + "px"; // inside the plot, as x is; the tooltip is outside it
   cross.querySelector("span").textContent = hm(t);
   const row = rowAt(y);
-  if (S.calm) { openCard(row, t, x, "pointer"); return; }
-  if (!tell(row, t)) { tip.hidden = true; return; }
-  tip.hidden = false;
-  const tw = tip.offsetWidth, th = tip.offsetHeight;
-  let lx = L.labelW + x + 16; if (lx + tw > L.W - 8) lx = L.labelW + x - tw - 16;
-  let ly = y + 14; if (ly + th > L.VH) ly = Math.max(0, y - th - 10);
-  tip.style.left = Math.max(4, lx) + "px"; tip.style.top = ly + "px";
+  openCard(row, t, x, "pointer");
 }
 
-// A calm row's card: what its session is on, its state and for how long, and
+// A row's card: what its session is on, its state and for how long, and
 // under the pointer the moment there. It opens on hover and on keyboard focus
 // and keeps to WCAG 2.2's 1.4.13: Escape shuts it with the pointer and the
 // focus where they are, the pointer can move onto it (it touches its row and
@@ -2060,7 +1946,7 @@ function focusedRow() {
 }
 /** The pointer has left: back to the card of the stream the keyboard is on, else none. */
 function leaveCard() {
-  const key = S.calm ? focusedRow() : null;
+  const key = focusedRow();
   const row = key && key !== shutFocus && L.rows.find((r) => r.key === key);
   shutKey = null;
   if (row) openCard(row, S.win.end, LABEL_X, "focus");
@@ -2068,14 +1954,20 @@ function leaveCard() {
 }
 /** Make `next` the open card, or none; the lock's brings its flood with it. */
 function hang(next) {
-  const flood = (c) => S.calm && c?.key === "g";
+  const flood = (c) => c?.key === "g";
   const turns = flood(card) !== flood(next);
   card = next;
   if (turns) { S.dirtyOv = true; kick(); }
 }
+/** The card of whatever stream is under a still pointer now, unless the keyboard opened the one that shows: whether it did. */
+function rehover() {
+  if (!S.hover || card?.by === "focus") return false;
+  hover(S.hover.x, S.hover.y);
+  return true;
+}
 /** The open card again after the rows were rebuilt under it: its row's new words and place, or gone with its row. */
 function refreshCard() {
-  if (!card || S.hover) { if (S.hover && S.calm && card) hover(S.hover.x, S.hover.y); return; }
+  if (!card || rehover()) return;
   const row = L.rows.find((r) => r.key === card.key);
   if (!row || (card.by === "focus" && document.activeElement?.closest(".src")?.dataset.focus !== "src:" + card.key)) shutCard();
   else openCard(row, S.win.end, card.x, card.by);
@@ -2092,75 +1984,71 @@ document.addEventListener("pointermove", (e) => {
   if (card?.by === "label" && !e.target.closest?.("#water-clock .src, #wc-tip, #wc-plot")) leaveCard();
 }, { passive: true });
 tip.addEventListener("pointerleave", (e) => {
-  if (!S.calm || plot.contains(e.relatedTarget)) return;
+  if (plot.contains(e.relatedTarget)) return;
   S.hover = null;
   cross.hidden = true;
   leaveCard();
 });
 
-/** Fill the card with what `row` was at `t`, and in the calm view what it is now; false for a row with nothing to say. */
-function tell(row, t) {
-  tip.replaceChildren();
+/** Fill `box`, the card unless it says, with what `row` is now and was at `t`; false for a row with nothing to say. */
+function tell(row, t, box = tip) {
+  box.replaceChildren();
   const now = S.win.end;
   if (row?.kind === "river") {
     const r = row.ref, s = segAt(r.segs, Math.min(t, now - 1e-3));
-    tip.append(el("h4", null, S.calm && r.orch ? r.holder : r.name));
-    if (S.calm) {
-      const { state, since, seg } = nowState(r);
-      const task = r.orch ? r.members.find((m) => m.id === r.current)?.title : r.title;
-      if (r.orch) tip.append(el("div", null, "The orchestrator"));
-      if (task) tip.append(el("div", "on", task));
-      tip.append(el("div", "st " + stateClass(state), `${WORD[state]} ${ageWords(state, now - since)}`));
-      if (s === seg) {
-        if (s.note && state !== "ended") tip.append(el("div", null, s.note));
-        addEvents(r.events, t);
-        return true;
-      }
-      tip.append(el("div", "then", `At ${hm(t)}`));
+    const { state, since, seg } = nowState(r);
+    const task = r.orch ? r.members.find((m) => m.id === r.current)?.title : r.title;
+    box.append(el("h4", null, r.orch ? r.holder : r.name));
+    if (r.orch) box.append(el("div", null, "The orchestrator"));
+    if (task) box.append(el("div", "on", task));
+    box.append(el("div", "st " + stateClass(state), `${WORD[state]} ${ageWords(state, now - since)}`));
+    if (s === seg) {
+      if (s.note && state !== "ended") box.append(el("div", null, s.note));
+      addEvents(box, r.events, t);
+      return true;
     }
+    box.append(el("div", "then", `At ${hm(t)}`));
     if (r.orch) {
       const h = holderAt(r, t);
-      tip.append(el("div", "st", h ? `Held by ${h.name}` : "Nobody held it"));
+      box.append(el("div", "st", h ? `Held by ${h.name}` : "Nobody held it"));
       const near = r.handovers.find((ho) => Math.abs(xOf(ho.at) - xOf(t)) < 10);
-      if (near) tip.append(el("div", null, `Handed over at ${hm(near.at)}: ${near.from} to ${near.to}`));
+      if (near) box.append(el("div", null, `Handed over at ${hm(near.at)}: ${near.from} to ${near.to}`));
     }
     if (s) {
-      tip.append(el("div", "st " + stateClass(s.state), WORD[s.state]));
-      tip.append(el("div", null, `${hm(s.start)} to ${hm(s.end)}, ${dur(s.end - s.start)}`));
-      if (s.note && s.state !== "ended") tip.append(el("div", null, s.note));
-      if (s.state === "waiting_you") tip.append(el("div", null, "The turn ended on a question."));
-      if (s.source === "coarse") tip.append(el("div", null, "Only start and end are known; idle time inside is not measured."));
-    } else tip.append(el("div", null, "Not started yet"));
-    addEvents(r.events, t);
+      box.append(el("div", "st " + stateClass(s.state), WORD[s.state]));
+      box.append(el("div", null, `${hm(s.start)} to ${hm(s.end)}, ${dur(s.end - s.start)}`));
+      if (s.note && s.state !== "ended") box.append(el("div", null, s.note));
+      if (s.state === "waiting_you") box.append(el("div", null, "The turn ended on a question."));
+      if (s.source === "coarse") box.append(el("div", null, "Only start and end are known; idle time inside is not measured."));
+    } else box.append(el("div", null, "Not started yet"));
+    addEvents(box, r.events, t);
     return true;
   }
   if (row?.kind === "lane") {
     const run = row.ref.runs.find((u) => t >= u.span[0] - 30 && t <= u.span[1] + 30);
     if (!run) return false;
-    tip.append(el("h4", null, run.title || run.name));
+    box.append(el("h4", null, run.title || run.name));
     const s = segAt(run.segs, t);
-    if (s) { tip.append(el("div", "st", WORD[s.state])); tip.append(el("div", null, `${hm(s.start)} to ${hm(s.end)}, ${dur(s.end - s.start)}`)); }
-    tip.append(el("div", null, `${run.name}, ${run.repo || "no repo"}; ran ${hm(run.span[0])} to ${hm(run.span[1])}`));
+    if (s) { box.append(el("div", "st", WORD[s.state])); box.append(el("div", null, `${hm(s.start)} to ${hm(s.end)}, ${dur(s.end - s.start)}`)); }
+    box.append(el("div", null, `${run.name}, ${run.repo || "no repo"}; ran ${hm(run.span[0])} to ${hm(run.span[1])}`));
     const live = run.span[1] >= now - 1 && LIVE.has(run.lastState);
-    if (run.job) tip.append(el("div", null, `Spend: ${jobSpend(run.job, live) ?? "unknown"}`));
-    addEvents(run.events, t);
+    if (run.job) box.append(el("div", null, `Spend: ${jobSpend(run.job, live) ?? "unknown"}`));
+    addEvents(box, run.events, t);
     return true;
   }
   if (row?.kind === "headless") {
     const live = S.headless.runs.map((u) => [u, segAt(u.segs, Math.min(t, now - 1e-3))]).filter(([, s]) => s && LIVE.has(s.state));
-    tip.append(el("h4", null, live.length ? `${live.length} headless ${live.length === 1 ? "run" : "runs"}` : "No headless runs"));
+    box.append(el("h4", null, live.length ? `${live.length} headless ${live.length === 1 ? "run" : "runs"}` : "No headless runs"));
     const by = {};
     for (const [, s] of live) by[s.state] = (by[s.state] || 0) + 1;
     const parts = Object.entries(by).map(([k, v]) => `${v} ${WORD[k].toLowerCase()}`);
-    if (parts.length) tip.append(el("div", "st", parts.join(", ")));
+    if (parts.length) box.append(el("div", "st", parts.join(", ")));
     const ul = el("ul");
     for (const [u, s] of live.slice(0, 7)) ul.append(el("li", null, `${u.title}: ${WORD[s.state].toLowerCase()}`));
     if (live.length > 7) ul.append(el("li", null, `and ${live.length - 7} more`));
-    tip.append(ul);
-    if (S.calm) {
-      const fc = S.headless.famCount;
-      tip.append(el("div", "then", `Today: ${apiCount(S.headless)}, ${fc.agy} agy, ${fc.copilot} Copilot`));
-    }
+    box.append(ul);
+    const fc = S.headless.famCount;
+    box.append(el("div", "then", `Today: ${apiCount(S.headless)}, ${fc.agy} agy, ${fc.copilot} Copilot`));
     return true;
   }
   if (row?.kind === "gate") {
@@ -2168,31 +2056,31 @@ function tell(row, t) {
     const { holding, queued } = lockAt(g, t);
     const by = (h) => (h.owner ? (h.owner.kind === "run" ? h.owner.title : h.owner.name) : "an agent");
     const span = (h) => `${hm(h.start)} to ${h.open ? "now" : hm(h.end)}`;
-    tip.append(el("h4", null, "Heavy test lock"));
+    box.append(el("h4", null, "Heavy test lock"));
     if (holding.length > 1) {
-      tip.append(el("div", "st", `Held by ${holding.length} runs`));
+      box.append(el("div", "st", `Held by ${holding.length} runs`));
       const ul = el("ul");
       for (const h of holding) ul.append(el("li", null, `${by(h)}, ${span(h)}`));
-      tip.append(ul);
+      box.append(ul);
     } else if (holding.length) {
-      tip.append(el("div", "st", `Held by ${by(holding[0])}`), el("div", null, span(holding[0])));
-    } else tip.append(el("div", "st", g.known ? "No run logged" : "No run logged yet: one shows once it ends"));
-    tip.append(el("div", null, queued ? `${queued} queued${g.known ? "" : " or running"}` : "Nobody queued"));
-    if (S.calm && g.peakAt) tip.append(el("div", null, `Busiest at ${hm(g.peakAt)}: ${g.maxD} queued`));
-    if (S.calm) tip.append(el("div", null, "Heavy runs share a few slots. Each line in the flood is one run queued."));
-    tip.append(el("div", null, "Runs by agy and Copilot show without a name; a plain flock is not logged."));
+      box.append(el("div", "st", `Held by ${by(holding[0])}`), el("div", null, span(holding[0])));
+    } else box.append(el("div", "st", g.known ? "No run logged" : "No run logged yet: one shows once it ends"));
+    box.append(el("div", null, queued ? `${queued} queued${g.known ? "" : " or running"}` : "Nobody queued"));
+    if (g.peakAt) box.append(el("div", null, `Busiest at ${hm(g.peakAt)}: ${g.maxD} queued`));
+    box.append(el("div", null, "Heavy runs share a few slots. Each line in the flood is one run queued."));
+    box.append(el("div", null, "Runs by agy and Copilot show without a name; a plain flock is not logged."));
     return true;
   }
   return false;
 }
 const stateClass = (state) => ({ waiting_you: "needs", error: "err", done: "done" })[state] ?? "";
-function addEvents(events, t) {
+function addEvents(box, events, t) {
   const near = events.filter((e) => SHIPPED.has(e.kind) && Math.abs(xOf(e.at) - xOf(t)) < 8);
   if (!near.length) return;
   const ul = el("ul");
   const name = { commit: "Commit", push: "Push", pr_open: "PR opened", pr_merge: "PR merged", ci_red: "CI red" };
   for (const e of near.slice(0, 5)) ul.append(el("li", null, `${name[e.kind]} ${hm(e.at)}${e.label && !/repo$/.test(e.label) ? ", " + e.label : ""}`));
-  tip.append(ul);
+  box.append(ul);
 }
 
 // ---------------------------------------------------------------- view + input
@@ -2213,7 +2101,7 @@ function zoomAt(f, x) {
   const t = tOf(x), { t0, t1 } = S.view;
   setView(t - (t - t0) * f, t + (t1 - t) * f);
 }
-const rangeBtns = root.querySelectorAll(".ranges button"); // held from the start: calm, they sit in the page's bar
+const rangeBtns = controls.querySelectorAll(".ranges button");
 function markRange(r) {
   S.range = r;
   for (const b of rangeBtns) b.setAttribute("aria-pressed", String(b.dataset.range === r));
@@ -2300,6 +2188,7 @@ plot.addEventListener("pointermove", (e) => {
       setView(drag.t0 - dx * k, drag.t1 - dx * k);
     }
   }
+  if (e.pointerType === "touch") return; // a finger covers a card: its tap opens the sheet
   S.hover = { x: e.offsetX, y: e.offsetY };
   hover(e.offsetX, e.offsetY);
 });
@@ -2307,10 +2196,12 @@ const endPointer = (e) => {
   pointers.delete(e.pointerId);
   if (drag && !drag.pinch && drag.moved <= 3 && e.type === "pointerup") {
     const row = rowAt(e.offsetY);
-    if (row?.kind === "axis") onReplay(Math.round(clamp(tOf(e.offsetX), S.win.start, S.win.end)));
+    const t = clamp(tOf(e.offsetX), S.win.start, S.win.end);
+    // The hours are a strip too thin for a finger: there the sheet of any stream replays its moment.
+    if (row?.kind === "axis") { if (e.pointerType !== "touch") onReplay(Math.round(t)); }
     else {
-      const key = row && (row.kind === "river" ? row.key : row.kind === "headless" || row.kind === "lane" ? "h" : null);
-      pin(key && key !== S.pinned ? key : null);
+      const key = row && (row.kind === "river" ? row.key : row.kind === "headless" || row.kind === "lane" ? "h" : row.kind === "gate" && served ? "g" : null);
+      pin(key && key !== S.pinned ? key : null, { key: row?.key, t });
     }
   }
   if (!pointers.size) { drag = null; plot.classList.remove("is-dragging"); }
@@ -2318,7 +2209,7 @@ const endPointer = (e) => {
 plot.addEventListener("pointerup", endPointer);
 plot.addEventListener("pointercancel", endPointer);
 plot.addEventListener("pointerleave", (e) => {
-  if (S.calm && tip.contains(e.relatedTarget)) return; // onto the card: it stays
+  if (tip.contains(e.relatedTarget)) return; // onto the card: it stays
   S.hover = null;
   hover(null);
 });
@@ -2354,7 +2245,7 @@ const perf = new URLSearchParams(location.search).has("perf") ? (window.__frames
 // The frame probe: frame intervals and work per frame over the first PROBE_FRAMES after each opening.
 const PROBE_FRAMES = 600;
 let probe = null;
-// The calm streams fill the window, so their water flows at up to 30 frames a second, where a screen asks for 60 to 165:
+// The streams fill the window, so their water flows at up to 30 frames a second, where a screen asks for 60 to 165:
 // shading that many pixels is what the view costs (#700). A move (a pan, a glide, a new hour) draws every frame.
 const FLOW_MS = 1000 / 30;
 let drewAt = 0;
@@ -2362,7 +2253,7 @@ function frame(ts) {
   raf = 0;
   const moving = !reduceMQ.matches;
   // A little early is on time: a 60 Hz screen then draws every second frame, not every third.
-  const flowing = S.calm && moving && !S.dirtyTex && !S.dirtyOv && !glide && !held.size;
+  const flowing = moving && !S.dirtyTex && !S.dirtyOv && !glide && !held.size;
   if (!flowing || ts - drewAt >= FLOW_MS - 4) draw(ts, moving);
   // A kick() during this frame (a held key moves the view) already asked for
   // the next one: never a second loop, and none once Today or the page hides.
@@ -2433,8 +2324,8 @@ function redraw(fd, prev) {
     if (prev.pinned && !keys.has(prev.pinned)) pin(null);
     else if (prev.pinned) {
       detail();
-      // Fitted, a refilled detail of another height changes the rows' room.
-      if (root.classList.contains("is-fit")) layout();
+      // A refilled detail of another height changes the rows' room, or the sheet's.
+      if (served) roomUnder(); else layout();
     }
   }
 }
@@ -2454,7 +2345,7 @@ function show() {
 function hide() {
   root.hidden = true;
   document.body.classList.remove("streams-calm");
-  if (controls) controls.hidden = true;
+  controls.hidden = true;
   glide = null;
   S.hover = null;
   shutCard();
@@ -2468,7 +2359,7 @@ function hide() {
 
 /** The saved density changed: size the streams for it, each one gliding there. */
 function resize() {
-  if (!S.win || root.hidden || !S.calm) return;
+  if (!S.win || root.hidden) return;
   glideTo(layout);
   kick();
 }

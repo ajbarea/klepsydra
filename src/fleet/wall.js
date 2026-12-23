@@ -513,7 +513,7 @@ const clock = createClock({
   root: clockRoot,
   log,
   controls: document.getElementById("day-ctl"),
-  density: () => choice,
+  density: () => (served ? sentDensity : choice),
   onAnswer: inTauri
     ? (id, button, note) => {
         const c = latest.cards.find((x) => x.id === id);
@@ -1565,6 +1565,7 @@ function take(message) {
   if (served && "ci" in (message ?? {})) showCi(message.ci);
   if (served && "health" in (message ?? {})) showHealth(message.health);
   if (served && "whatsnew" in (message ?? {})) showWhatsNew(message.whatsnew);
+  if (served && "density" in (message ?? {})) followDensity(message.density);
   if (Array.isArray(message?.sessions)) {
     const fresh = message.sessions;
     const got = arrivals(seenIds, fresh);
@@ -2223,6 +2224,15 @@ function choose(value) {
   showDensity();
   clock.resize(); // Today's streams wear it too
   settingsController?.sync("card_density");
+}
+
+// The phone wall has no Settings: Today's streams there wear the choice the app sends. Its cards keep their own.
+let sentDensity = "auto";
+function followDensity(value) {
+  const next = parseDensity(value);
+  if (next === sentDensity) return;
+  sentDensity = next;
+  clock.resize();
 }
 
 /** Wear and save density `value`, for the settings page. */

@@ -1,7 +1,6 @@
 // The calm Streams view (#1016), free of the DOM so it can be unit tested: how
 // tall each row is, which density Auto shows, and what may speak at the now
-// edge. clock.js draws it. The phone's layout and the served wall's keep
-// their own sizes there.
+// edge. clock.js draws it, in the app and on the phone wall.
 import { resolveDensity } from "./density.js";
 
 /**
@@ -17,24 +16,35 @@ export const SIZES = {
   comfortable: { strip: 21, base: 15, orchestrator: [128, 78], river: [106, 68], still: [50, 38], headless: [60, 46] },
 };
 /** The hours along the top, and the gaps: under the pinned rows and after the last one. */
-export const AXIS_H = 30;
+const AXIS_H = 30;
 export const GAP_H = 6;
+/** The hours' row: slimmer where rows are finger tall (`least`), so a phone on its side still shows three streams. */
+export const axisSize = (least = 0) => (least ? 24 : AXIS_H);
 /** The lock's canal, up from its row's foot: its top and its foot. */
 export const CANAL = { top: 15, foot: 4 };
 
 const RISE_H = 5; // the flood's room with nobody queued: a past queue still shows as a ripple
 const LEVEL_H = 9; // and a level more for each agent queued now
 const LEVELS = 4;
-/** The lock row's height under a name strip of `strip` px: slim, and higher by a level for each of the first few queued now. */
-export const gateSize = (strip, queued) => strip + RISE_H + Math.min(LEVELS, queued) * LEVEL_H + CANAL.top;
+/**
+ * The lock row's height under a name strip of `strip` px: slim, and higher by a
+ * level for each of the first few queued now. Where it takes a finger it is
+ * `least` px and stays so, the flood drawn to fit: a phone on its side has no
+ * room to spare.
+ */
+export const gateSize = (strip, queued, least = 0) => least || strip + RISE_H + Math.min(LEVELS, queued) * LEVEL_H + CANAL.top;
 
-/** The rows a day of `counts` takes at `density`, top to bottom: orchestrator or not, sessions still open, ended ones, agents queued now. */
-export function streamRows({ orch, open, ended, queued }, density) {
+/**
+ * The rows a day of `counts` takes at `density`, top to bottom: orchestrator
+ * or not, sessions still open, ended ones, agents queued now. `least` is the
+ * least a row that takes a tap may be.
+ */
+export function streamRows({ orch, open, ended, queued }, density, least = 0) {
   const z = SIZES[density];
-  const row = (kind) => ({ kind, h: z[kind][0], min: z[kind][1] });
+  const row = (kind) => ({ kind, h: Math.max(least, z[kind][0]), min: Math.max(least, z[kind][1]) });
   return [
-    { kind: "axis", h: AXIS_H },
-    { kind: "gate", h: gateSize(z.strip, queued) },
+    { kind: "axis", h: axisSize(least) },
+    { kind: "gate", h: gateSize(z.strip, queued, least) },
     ...(orch ? [row("orchestrator")] : []),
     { kind: "gap", h: GAP_H },
     ...Array.from({ length: open }, () => row("river")),
@@ -82,9 +92,9 @@ export function shareRoom(rows, room) {
  * fits at its least, and back from compact only with room for one more live
  * stream, so a window dragged across the boundary changes it once.
  */
-export const streamsDensity = (choice, shown, room, counts) =>
+export const streamsDensity = (choice, shown, room, counts, least = 0) =>
   resolveDensity(choice, shown, (extra) =>
-    streamRows({ ...counts, open: counts.open + extra }, "comfortable").reduce((a, r) => a + (r.min ?? r.h), 0) <= room);
+    streamRows({ ...counts, open: counts.open + extra }, "comfortable", least).reduce((a, r) => a + (r.min ?? r.h), 0) <= room);
 
 /** A wait on the heavy lock longer than this speaks up. */
 export const LONG_QUEUE_S = 1800;

@@ -125,6 +125,12 @@ def painted(page, expression):
         raise
 
 
+def as_served(page):
+    """The page marks itself served, as scheme.js marks the phone server's, from before its first script reads it."""
+    page.add_init_script("""new MutationObserver(() => { const c = document.documentElement?.classList; if (c && !c.contains('served')) c.add('served'); })
+      .observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })""")
+
+
 def laid(page):
     """Three frames on: a resize or a scroll has reached the page, however slow the machine."""
     page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
@@ -6799,6 +6805,29 @@ def calm_moves(wall):
     wall.check(stray == end and not page.evaluate(where)["open"], "a pointer over the hours leaves the focused stream's card; once Escape shut it, it stays shut", [stray, page.evaluate(where)])
     page.close()
 
+    # A pointer at rest on one stream, the keyboard on others: each focused stream keeps its own card as the band scrolls to it.
+    page = open_calm(wall, 958, 560, calm_day(13, 3), motion="reduce")
+    page.mouse.move(500, 400)
+    page.focus("#more-open")
+    wrong, band = [], 0
+    for _ in range(30):
+        page.keyboard.press("Tab")
+        laid(page)
+        at = page.evaluate("(() => { const s = document.activeElement.closest('#wc-band .src'), t = document.getElementById('wc-tip'); return s && [s.querySelector('.nm').textContent, t.hidden ? null : t.querySelector('h4').textContent]; })()")
+        if at:
+            band += 1
+            if at[0] != at[1] and at != ["Headless runs", "1 headless run"]:
+                wrong.append(at)
+    wall.check(band == 16 and not wrong, "a resting pointer never takes a focused stream's card, scrolled or not", [band, wrong])
+    page.mouse.move(500, 401)
+    laid(page)
+    open_ = page.evaluate(where)["open"]
+    page.click("#agents-pill")
+    page.click("#day-pill")
+    laid(page)
+    wall.check(open_ and not page.evaluate(where)["open"], "back from Agents, no old card is open", [open_, page.evaluate(where)])
+    page.close()
+
     page = open_calm(wall, 958, 560, calm_day(13, 3), motion="reduce")
     tab_to(page, page.evaluate("document.querySelectorAll('#wc-band .src')[2].dataset.focus"))
     page.wait_for_timeout(SETTLE_MS)
@@ -6825,20 +6854,6 @@ def calm_moves(wall):
     page.wait_for_function(f"{fold}[1] !== {at[1]}")
     again = page.evaluate(fold)
     wall.check(all(0 <= a - b <= 4 for a, b in (at, again)), "Fold runs stands at the headless row, motion reduced or the window resized", [at, again])
-    tab_to(page, page.evaluate("document.querySelectorAll('#wc-band .src')[1].dataset.focus"))
-    open_ = page.evaluate(where)["open"]
-    page.set_viewport_size({"width": 690, "height": 960})
-    page.wait_for_function("!document.body.classList.contains('streams-calm')")
-    laid(page)
-    wall.check(open_ and not page.evaluate(where)["open"], "under 700 px no card is left behind", page.evaluate(where))
-    page.set_viewport_size({"width": 958, "height": 960})
-    page.wait_for_function("document.body.classList.contains('streams-calm')")
-    page.click("#more-open")
-    page.set_viewport_size({"width": 690, "height": 960})
-    page.wait_for_function("!document.body.classList.contains('streams-calm')")
-    laid(page)
-    held = page.evaluate("[document.getElementById('more-menu').hidden, document.activeElement.id]")
-    wall.check(held == [True, "water-clock"], "nor an open menu, and the keyboard stays in Today", held)
     page.close()
 
     fleet, day = calm_day(6, 3, s1=("error", 240), s2=("needs_you", 540))
@@ -6952,13 +6967,16 @@ def calm_ask(wall):
     page.evaluate("() => { window.__slides = 0; document.startViewTransition = (f) => { window.__slides += 1; f(); return { updateCallbackDone: Promise.resolve(), finished: Promise.resolve() }; }; }")
     page.evaluate("(s) => window.__channel.onmessage(s)", calm)  # just drawn: the next one is inside the redraw limit
     ask = json.loads(json.dumps(calm))
-    who = ask["sessions"][3]
-    who.update(status="needs_you", reason="approve the merge")
+    who = ask["sessions"].pop(3)
+    who.update(status="needs_you", reason="approve the merge", status_at=int(time.time()) - 2)
+    ask["sessions"].insert(0, who)  # the app sorts an ask first, which slides the cards in Agents
     page.evaluate("(s) => window.__channel.onmessage(s)", ask)
     page.wait_for_timeout(1500)
     now = page.evaluate(look)
     wall.check(now["day"] == "day" and not was["pool"] and now["pool"] and now["keys"] == was["keys"] and now["density"] == was["density"] and now["page"] <= 0,
                "an ask: the pool appears by itself over Today, every stream still there, nothing scrolls", [was["density"], now])
+    rows = page.evaluate("[...document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')].map((e) => e.getAttribute('aria-label')).filter((s) => /asking you/i.test(s))")
+    wall.check(len(rows) == 1, "and its stream says so too, before the day log is read again", rows)
     page.click("#wc-needs button.answer")
     page.wait_for_timeout(SETTLE_MS)
     jumped = page.evaluate("window.__calls.filter(([c]) => c === 'jump_to_terminal').map(([, a]) => a.id)")
@@ -6973,9 +6991,8 @@ def calm_ask(wall):
 
 def calm_bar(wall):
     """Today's one quiet bar (#1016): a count of none and a healthy chip step
-    aside there and only there; the range and Details sit in it, and go back
-    to the phone's strip under 700 px and on the served wall; the docked
-    Ledger's tab stays off the now line; the first visit's line answers."""
+    aside there and only there; the range and Details sit in it at every width, and
+    over the streams on the phone wall; the docked Ledger's tab stays off the now line; the first visit's line answers."""
     page = open_calm(wall, 1920, 1000, calm_day(3, 2))
     page.evaluate("""() => { for (const [id, tone] of [['ci-open', 'ok'], ['backlog-open', 'ok'], ['health-open', 'ok']]) { const b = document.getElementById(id); b.hidden = false; b.dataset.tone = tone; } }""")
     chips = "['ci-open', 'backlog-open', 'health-open', 'ledger-open', 'more-open'].map((id) => document.getElementById(id).checkVisibility())"
@@ -6995,34 +7012,26 @@ def calm_bar(wall):
     wall.check(tab[0] and tab[1] <= tab[2] - 4, "the streams and their now line end before the Ledger's tab", tab)
     page.close()
 
-    children = "[[...document.querySelector('#water-clock .top').children].map((e) => e.id || e.className.split(' ')[0]), [...document.querySelector('#water-clock .side-ctl').children].map((e) => e.id || e.className)]"
-    page = open_calm(wall, 690, 1000, calm_day(3, 2))
-    home = page.evaluate(children)  # never moved: the page as written
-    page.close()
-    page = open_calm(wall, 958, 1000, calm_day(3, 2))
-    seat = "[!!document.querySelector('#day-ctl .ranges'), !!document.querySelector('#day-ctl #wc-legend-toggle'), !!document.querySelector('#wc-totals .mid'), document.getElementById('water-clock').classList.contains('is-calm'), document.body.classList.contains('streams-calm')]"
-    wide = page.evaluate(seat)
-    page.set_viewport_size({"width": 690, "height": 1000})
-    page.wait_for_timeout(SETTLE_MS)
-    phone = page.evaluate(seat)
-    order = page.evaluate(children)
-    page.set_viewport_size({"width": 958, "height": 1000})
-    page.wait_for_timeout(SETTLE_MS)
-    again = page.evaluate(seat)
-    wall.check(wide == [True] * 5 and phone == [False] * 5 and again == wide, "the controls move into the bar at 700 px and back out under it", [wide, phone, again])
-    wall.check(order == home, "each in the place it had", order)
+    seat = "[document.querySelector('.bar').contains(document.getElementById('day-ctl')), !!document.querySelector('#day-ctl .ranges'), !!document.querySelector('#wc-totals .mid'), document.body.classList.contains('streams-calm'), window.__clockLayout.labelW]"
+    page = open_calm(wall, 1280, 900, calm_day(3, 2))
+    got = [page.evaluate(seat)]
+    for width in (690, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(SETTLE_MS)
+        got.append(page.evaluate(seat))
+    wall.check(got == [[True, True, True, True, 56]] * 3, "one layout at every width of the app's window", got)
     page.close()
 
     page = wall.browser.new_page(viewport={"width": 1280, "height": 900})
     watch(page)
+    as_served(page)
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
-    page.evaluate("document.documentElement.classList.add('served')")
     page.click("#day-pill")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     page.wait_for_timeout(SETTLE_MS)
-    served = page.evaluate("[document.getElementById('water-clock').classList.contains('is-calm'), document.querySelectorAll('#water-clock .mouth').length > 3, !!document.querySelector('#water-clock .ranges'), window.__clockLayout.labelW]")
-    wall.check(served == [False, True, True, 236], "the served wall keeps its own layout", served)
+    served = page.evaluate("[!!document.querySelector('#water-clock > #day-ctl .ranges'), document.body.classList.contains('streams-calm'), window.__clockLayout.labelW, document.getElementById('wc-scroll').classList.contains('is-scrolling')]")
+    wall.check(served == [True, False, 56, False], "the phone wall has the same streams, the range over them, its bar as it was, one page scroll", served)
     page.close()
 
 
@@ -7474,9 +7483,9 @@ def water_clock(wall):
     for width, height in ((1920, 1080), (390, 844)):
         page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=width < 600)
         watch(page)
+        as_served(page)
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
         painted(page, "document.querySelectorAll('#wall > .card').length === 16")
-        page.evaluate("document.documentElement.classList.add('served')")
         if width < 600:
             tabs = {v: page.evaluate(shown, f'#phone-tabs [data-view="{v}"]') for v in ("needs", "agents", "day")}
             page.click('#phone-tabs [data-view="day"]')
@@ -7499,66 +7508,59 @@ def water_clock(wall):
         page.close()
 
     # Touch screens: every visible control on Today is 44 px both ways (the
-    # phone suite's own rule), in each state Today can be in, and Show runs
+    # phone suite's own rule), in each state Today can be in, and Fold runs
     # stays inside its row.
     small = """() => [...document.querySelectorAll('button')]
       .filter((b) => b.offsetParent && getComputedStyle(b).display !== 'none' && getComputedStyle(b).visibility !== 'hidden')
       .map((b) => [b.dataset.focus || b.className || b.id || b.textContent.trim().slice(0, 12), Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)])
       .filter(([, w, h]) => w < 44 || h < 44)"""
-    # Show runs inside the headless row, clear of its label's face and name,
-    # and the face inside the row too: the px to spare, negative when not.
-    inside = """() => { const m = document.querySelector('#water-clock .more'), row = document.querySelector('#water-clock .src[data-key="h"]');
+    # Fold runs inside the headless row and past its name: the px to spare, negative when not.
+    inside = """() => { const m = document.querySelector('#wc-band .more'), row = document.querySelector('#water-clock .src[data-key="h"]');
       if (!m || !row) return null;
       const r = row.getBoundingClientRect(), b = m.getBoundingClientRect();
-      const face = row.querySelector('.face').getBoundingClientRect(), nm = row.querySelector('.nm').getBoundingClientRect();
-      return Math.round(Math.min(r.bottom - b.bottom, b.top - face.bottom, b.top - nm.bottom, face.top - r.top, r.bottom - face.bottom)); }"""
+      return Math.round(Math.min(r.bottom - b.bottom, b.top - r.top, b.left - row.querySelector('.nm').getBoundingClientRect().right)); }"""
     # At 390 with a mouse too: the phone width alone takes the 44 px.
     for width, height, touch in ((390, 844, True), (820, 1180, True), (390, 844, False)):
         seen = {}
         for state in ("today", "pinned", "runs", "replay"):
             page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch and width < 600)
             watch(page)
+            as_served(page)
             page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16" + ("&at=22:00" if state == "replay" else ""))
             painted(page, "document.querySelectorAll('#wall > .card').length === 16")
-            page.evaluate("document.documentElement.classList.add('served')")
             page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
             painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
             page.wait_for_timeout(SETTLE_MS)
             if state == "pinned":
                 page.evaluate("""document.querySelector('#water-clock .src[data-key^="r:"]').click()""")
             if state == "runs":
-                page.evaluate("document.querySelector('#water-clock .more').click()")
+                page.evaluate("for (const s of ['#wc-legend-toggle', '#water-clock .more', '#wc-legend-toggle']) document.querySelector(s).click()")
             page.wait_for_timeout(SETTLE_MS)
             seen[state] = {"small": page.evaluate(small), "more room": page.evaluate(inside)}
             page.close()
-        wall.check(all(not v["small"] and (v["more room"] is None or v["more room"] >= 0) for v in seen.values()),
-                   f"served {'on touch' if touch else 'with a mouse'} at {width}: every Today control 44 px both ways, Show runs inside its row, in every state", seen)
+        wall.check(all(not v["small"] for v in seen.values()) and seen["runs"]["more room"] is not None and seen["runs"]["more room"] >= 0,
+                   f"served {'on touch' if touch else 'with a mouse'} at {width}: every Today control 44 px both ways, Fold runs inside its row", seen)
 
-    # The phone's 44 px sizing is the served page's alone: the app's wall, on a
-    # touch screen or at phone width, lays the headless row out as with a mouse.
+    # Finger-tall rows are the served page's alone: the app's wall, on a touch screen, keeps a mouse's.
     def headless_row(width, height, touch, served):
         page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch and width < 600)
         watch(page)
+        if served:
+            as_served(page)
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
         painted(page, "document.querySelectorAll('#wall > .card').length === 16")
-        if served:
-            page.evaluate("document.documentElement.classList.add('served')")
         page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
         painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
         page.wait_for_timeout(SETTLE_MS)
-        got = page.evaluate("""() => { const m = document.querySelector('#water-clock .more'), row = document.querySelector('#water-clock .src[data-key="h"]');
-          return row ? [Math.round(row.getBoundingClientRect().height), m && Math.round(m.getBoundingClientRect().top - row.getBoundingClientRect().top)] : null; }""")
+        got = page.evaluate("Math.round(document.querySelector('#water-clock .src[data-key=\"h\"]').getBoundingClientRect().height)")
         page.close()
         return got
     rows = {
-        "app 820 touch": headless_row(820, 1180, True, False),
-        "app 820": headless_row(820, 1180, False, False),
-        "app 390 touch": headless_row(390, 844, True, False),
+        "app 820 touch": headless_row(820, 700, True, False),
+        "app 820": headless_row(820, 700, False, False),
         "served 390 touch": headless_row(390, 844, True, True),
     }
-    ok = (None not in rows.values() and rows["app 820 touch"] == rows["app 820"]
-          and rows["served 390 touch"][0] - rows["app 390 touch"][0] == 44 - 26)
-    wall.check(ok, "the app's wall ignores touch: only the served page grows the headless row for 44 px controls", rows)
+    wall.check(rows["app 820 touch"] == rows["app 820"] < 44 <= rows["served 390 touch"], "only the served page's rows are 44 px at the least", rows)
 
 
 def living_backdrop_and_arrival_motifs(wall):

@@ -1,5 +1,7 @@
-/* The water clock: the fleet's day, one river per agent. Ported from
-   docs/mockups/2026-12-01-water-clock/streams. */
+/* The water clock: the fleet's day, one river per agent, first drawn in
+   docs/mockups/2026-12-01-water-clock/streams. Calm since #1016: the streams are
+   the page. Faces in a 56 px strip, each name in its own row above its water, and
+   everything else on hover, on focus, on a tap or in Details. */
 #water-clock {
   /* Its surfaces, text and status colours are wall.css's, so it wears the palette. */
   --done-text: #3fc79c;
@@ -13,8 +15,6 @@
   --red: #e8743b;
   --lift: 0 12px 32px rgb(0 0 0 / 45%);
   --face-ring: #000;
-  --pool-still: radial-gradient(circle at 38% 32%, #2b4a44 0, #163430 38%, #0c1e1c 70%, #091514 100%);
-  --pool-shade: inset 0 0 26px rgb(0 0 0 / 65%), inset 0 -6px 18px rgb(120 190 175 / 10%), 0 0 0 2px var(--card-line);
   --pool-ask: radial-gradient(circle at 38% 30%, #ffe2a0 0, #f2b53a 30%, #e69f00 55%, #8a5a00 100%);
   --font: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif;
   --title: "Cinzel", "Trajan Pro", Georgia, serif;
@@ -40,8 +40,6 @@
   --red: #c04a12;
   --lift: 0 10px 28px rgb(60 48 30 / 16%), 0 1px 3px rgb(60 48 30 / 12%);
   --face-ring: var(--card-bg);
-  --pool-still: radial-gradient(circle at 38% 32%, #fbfffe 0, #d3ebe5 34%, #a4cfc5 72%, #7fb3a8 100%);
-  --pool-shade: inset 0 0 18px rgb(40 96 86 / 22%), 0 0 0 2px var(--card-line);
   --pool-ask: radial-gradient(circle at 38% 30%, #fff6dc 0, #ffd272 34%, #f0ac1c 68%, #c98500 100%);
   --lg-rim: var(--card-bg);
   --lg-gold: var(--gold-ink);
@@ -64,71 +62,136 @@
 #water-clock * { margin: 0; padding: 0; box-sizing: border-box; }
 #water-clock [hidden] { display: none !important; }
 #water-clock {
+  color-scheme: dark;
   background: var(--wall-bg) var(--grain);
   color: var(--text);
   font: 14px/1.45 var(--font);
   font-variant-numeric: tabular-nums;
-  min-height: 100vh;
-  overflow-x: hidden;
+  border-radius: 10px;
+  overflow: hidden;
 }
+:root[data-scheme="light"] #water-clock { color-scheme: light; }
+body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
+#water-clock:focus { outline: none; }
 #water-clock button { font: inherit; color: inherit; }
 #water-clock :focus-visible { outline: 2px solid var(--ivory); outline-offset: 2px; }
-#water-clock .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#water-clock .top {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 12px 28px;
-  padding: 14px 24px 10px;
-  border-bottom: 1px solid var(--card-line);
-  background: linear-gradient(var(--plinth-bg), transparent);
+/* The Ledger's and Needs you's tabs stand on the right edge: the streams, and their now line, end before them. */
+body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--edge-tab) + var(--space-2)); }
+
+/* Over the streams, only while it has something to say: the pool of whoever waits on you, or a replay. */
+#water-clock .top { display: none; }
+#water-clock.is-speaking .top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 4px 16px; }
+#water-clock .replay { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-dim); }
+#water-clock .replay b { color: var(--tone-needs); font-size: 16px; }
+#water-clock .replay button {
+  min-height: 30px; padding: 0 12px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text);
 }
-#water-clock .brand { display: flex; align-items: center; gap: 16px; }
-#water-clock .wall-link {
-  display: inline-flex; align-items: center; gap: 8px;
-  min-height: 32px; padding: 0 12px;
-  border: 1px solid var(--button-line); border-radius: 7px;
-  background: var(--button-bg); color: var(--text-dim);
-  cursor: pointer; text-decoration: none; font-size: 13px;
+#water-clock .pool:not(.is-asking) { display: none; }
+#water-clock .pool {
+  display: grid; grid-template-columns: 40px minmax(0, auto) auto auto; align-items: center; gap: 0 10px;
+  min-height: 44px; padding: 2px 10px 2px 2px;
+  border: 1px solid var(--tone-needs); border-radius: 22px 10px 10px 22px;
+  background: color-mix(in oklab, var(--tone-needs) 14%, var(--card-quiet));
+  box-shadow: 0 0 0 1px var(--tone-needs), 0 0 18px color-mix(in oklab, var(--tone-needs) 35%, transparent);
 }
-#water-clock .wall-link:hover { background: var(--button-hover); color: var(--text); }
-#water-clock .wall-link svg { width: 14px; height: 14px; }
-#water-clock h1 {
-  font: 600 26px/1 var(--title);
-  letter-spacing: .04em;
-  color: var(--ivory);
+#water-clock .pool .water {
+  grid-area: 1 / 1; width: 40px; height: 40px; border-radius: 50%;
+  background: var(--pool-ask);
+  box-shadow: inset 0 0 22px rgb(70 40 0 / 55%), 0 0 0 2px var(--tone-needs), 0 0 34px color-mix(in oklab, var(--tone-needs) 55%, transparent);
 }
-#water-clock h1 small { display: block; font: 500 12px/1.3 var(--font); letter-spacing: 0; color: var(--text-faint); margin-top: 5px; }
-#water-clock .ranges { display: flex; gap: 6px; }
-#water-clock .ranges button {
-  min-height: 32px; padding: 0 12px; border-radius: 7px;
-  border: 1px solid var(--button-line); background: var(--button-bg);
-  color: var(--text-dim); cursor: pointer; font-size: 13px;
+#water-clock .pool .face {
+  grid-area: 1 / 1; justify-self: center; width: 34px; height: 34px; border-radius: 50%;
+  object-fit: cover; object-position: 50% 22%; box-shadow: 0 0 0 2px var(--face-ring);
 }
-#water-clock .ranges button:hover { background: var(--button-hover); color: var(--text); }
-#water-clock .ranges button[aria-pressed="true"] { border-color: var(--band-gold); color: var(--ivory); }
-#water-clock .losses {
-  grid-column: 1 / -1;
-  display: flex; flex-wrap: wrap; gap: 6px 32px;
-  font-size: 13px; color: var(--text-quiet);
+#water-clock .pool .say { display: grid; grid-template-columns: auto auto; align-items: baseline; gap: 0 8px; min-width: 0; line-height: 1.2; }
+#water-clock .pool .who { font: 600 15px/1.1 var(--title); color: var(--ivory); letter-spacing: .03em; }
+#water-clock .pool .wait { color: var(--tone-needs); font-size: 12.5px; font-weight: 600; }
+#water-clock .pool :is(.what, .more-ask) {
+  font-size: 11.5px; color: light-dark(var(--text-dim), var(--text-faint)); /* on the amber wash */
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-#water-clock .losses div { display: flex; align-items: baseline; gap: 8px; }
-#water-clock .losses b { font: 600 15px/1 var(--font); color: var(--text); }
-#water-clock .losses .lock b { color: var(--ivory); }
-#water-clock .losses .you b { color: var(--tone-needs); }
-#water-clock .losses .k { color: var(--text-faint); }
-#water-clock #wc-stage { position: relative; user-select: none; -webkit-user-select: none; }
-#water-clock #wc-un, #water-clock #wc-gl, #water-clock #wc-ov { position: absolute; top: 0; display: block; }
-#water-clock #wc-un, #water-clock #wc-ov { pointer-events: none; }
-#water-clock #wc-plot {
-  position: absolute; top: 0;
-  cursor: grab; touch-action: pan-y;
+#water-clock .pool .answer {
+  min-height: 32px; min-width: 72px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+  border: 0; background: var(--badge-needs, #e69f00); color: #000; font-weight: 700; font-size: 13px;
 }
+#water-clock .pool .answer.is-quiet { background: var(--button-bg); color: var(--text); border: 1px solid var(--button-line); font-weight: 600; }
+#water-clock .pool .answer:hover { filter: brightness(1.08); }
+#water-clock .pool .answer-note { font-size: 12px; color: var(--text-error); }
+#water-clock .pool .answer-note:empty { display: none; }
+#water-clock .newcomer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  padding: 2px 16px 6px 62px; font-size: 13px; color: var(--text-dim);
+}
+#water-clock .newcomer button {
+  min-height: 24px; padding: 0 2px; border: 0; background: none; cursor: pointer;
+  color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-faint);
+}
+#water-clock .newcomer button:hover { text-decoration-color: currentColor; background: none; }
+
+/* The streams */
+#water-clock #wc-stage { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; }
+#water-clock :is(#wc-un, #wc-gl, #wc-ov) { position: absolute; top: 0; display: block; }
+#water-clock :is(#wc-un, #wc-ov) { pointer-events: none; }
+#water-clock #wc-plot { position: absolute; top: 0; cursor: grab; touch-action: pan-y; }
 #water-clock #wc-plot.is-dragging { cursor: grabbing; }
+#water-clock #wc-plot:focus-visible { outline: 2px solid var(--band-gold); outline-offset: -2px; }
 #water-clock .band-scroll { position: absolute; left: 0; right: 0; overflow: hidden; scrollbar-width: thin; scrollbar-color: var(--button-line) transparent; }
 #water-clock .band-scroll.is-scrolling { overflow-y: auto; overscroll-behavior: contain; }
 #water-clock .band { position: relative; }
-#water-clock #wc-plot:focus-visible { outline: 2px solid var(--band-gold); outline-offset: -2px; }
+#water-clock .no-rivers:not([hidden]) { padding: 28px 24px 0 62px; color: var(--text-dim); }
+
+/* A row's face, and its name on the row's own strip: never on the water, and haloed in the wall's colour where a grid
+   line, a flood or a flag passes behind it. */
+#water-clock .src {
+  position: absolute; left: 0; display: flex; align-items: center; justify-content: center;
+  border: 0; background: none; text-align: left; cursor: pointer;
+}
+#water-clock .src.is-gate { cursor: default; }
+#water-clock .src :is(.face, .glyph) { --size: clamp(24px, calc(var(--rh, 74px) - 10px), 40px); flex: none; width: var(--size); height: var(--size); border-radius: 50%; }
+#water-clock .src .face {
+  object-fit: cover; object-position: 50% 22%; background: var(--card-bg);
+  box-shadow: 0 0 0 1.5px var(--wall-bg), 0 0 0 3px var(--acc, var(--card-line));
+}
+#water-clock .src:is(:hover, [aria-pressed="true"]) .face { box-shadow: 0 0 0 1.5px var(--wall-bg), 0 0 0 4px var(--acc, var(--card-line)); }
+#water-clock .src.is-orch .face { box-shadow: 0 0 0 2px var(--wall-bg), 0 0 0 4px var(--band-gold); }
+#water-clock .src:focus-visible { outline: none; }
+#water-clock .src:focus-visible :is(.face, .glyph) { outline: 2px solid var(--ivory); outline-offset: 5px; }
+#water-clock .src .glyph { display: grid; place-items: center; color: var(--acc, var(--text-dim)); }
+#water-clock .src .glyph svg { width: 62%; height: 62%; }
+#water-clock .src.is-gate .glyph { --size: 28px; }
+#water-clock .src.is-gate .glyph svg { width: 22px; height: 22px; }
+#water-clock .src .txt {
+  position: absolute; left: calc(100% + 6px); top: 1px;
+  display: flex; align-items: baseline; gap: 8px; max-width: min(var(--room, 54vw), 640px);
+  pointer-events: none; white-space: nowrap; line-height: 14px;
+}
+#water-clock .src .nm { font: 600 11.5px/14px var(--font); letter-spacing: .01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; flex: none; max-width: min(calc(var(--room, 54vw) * .6), 380px); }
+#water-clock .src:is(.is-gate, [data-key="h"]) .nm { font-weight: 500; color: var(--text-dim); }
+#water-clock .src .sub { font-size: 11.5px; line-height: 14px; color: var(--text-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#water-clock :is(.src .nm, .src .sub, .edge) {
+  text-shadow: 0 0 2px var(--wall-bg), 0 0 2px var(--wall-bg), 0 0 4px var(--wall-bg), 0 0 6px var(--wall-bg);
+}
+#water-clock[data-density="comfortable"] .src .txt { top: 2px; line-height: 17px; }
+#water-clock[data-density="comfortable"] .src .nm { font-size: 13.5px; line-height: 17px; }
+#water-clock[data-density="comfortable"] .src .sub { font-size: 12.5px; line-height: 17px; }
+#water-clock .src.is-lane { left: 62px; align-items: flex-start; cursor: default; font-size: 11px; line-height: 15px; color: var(--text-dim); }
+
+/* What a row says at the now edge: a small tag in the same strip. An ask is filled; a live stream's own state is only words. */
+#water-clock .edge {
+  position: absolute; right: 8px; height: auto !important; margin-top: 1px;
+  display: flex; align-items: center; gap: 5px; pointer-events: none; white-space: nowrap;
+  font: 600 11.5px/14px var(--font); color: var(--text);
+}
+#water-clock .edge svg { width: 12px; height: 12px; flex: none; }
+#water-clock .edge .d { font-weight: 500; color: var(--text-dim); }
+#water-clock .edge.is-quiet { font-weight: 500; color: var(--text-dim); }
+#water-clock .edge.is-error .w { color: var(--text-error); }
+#water-clock .edge.is-needs { padding: 0 7px 0 3px; border-radius: 8px; background: var(--badge-needs, #e69f00); color: #000; text-shadow: none; }
+#water-clock .edge.is-needs .d { color: inherit; }
+#water-clock[data-density="comfortable"] .edge { margin-top: 2px; font-size: 12.5px; line-height: 17px; }
+
+/* The card opens on hover and on focus, and the pointer can move onto it (WCAG 1.4.13). */
 #water-clock .cross {
   position: absolute; top: 0; width: 1px; pointer-events: none;
   background: color-mix(in oklab, var(--ivory) 55%, transparent);
@@ -139,8 +202,8 @@
   background: var(--ivory); color: var(--on-ivory);
 }
 #water-clock .tip {
-  position: absolute; z-index: 5; pointer-events: none;
-  max-width: 320px; padding: 10px 12px;
+  position: absolute; z-index: 5; cursor: default;
+  min-width: 200px; max-width: 320px; padding: 10px 12px;
   background: color-mix(in oklab, var(--card-bg) 94%, transparent);
   border: 1px solid var(--button-line); border-radius: 8px;
   box-shadow: var(--lift);
@@ -156,59 +219,19 @@
 }
 #water-clock .zoomhint.is-on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { #water-clock .zoomhint { transition: none; } }
-#water-clock .tip h4 { font: 600 14px/1.2 var(--title); color: var(--ivory); margin-bottom: 4px; }
-#water-clock .tip .st { color: var(--text); font-weight: 600; }
-#water-clock .tip .st.needs { color: var(--tone-needs); }
-#water-clock .tip .st.err { color: var(--text-error); }
-#water-clock .tip .st.done { color: var(--done-text); }
-#water-clock .tip ul { list-style: none; margin-top: 4px; }
-#water-clock .tip li { color: var(--text-quiet); }
-#water-clock .src {
-  position: absolute; left: 0;
-  display: flex; align-items: center; gap: 12px;
-  padding: 0 10px 0 20px;
-  border: 0; background: none; text-align: left; cursor: pointer;
-  border-radius: 0 10px 10px 0;
-}
-#water-clock .src:hover { background: color-mix(in oklab, var(--card-bg) 70%, transparent); }
-#water-clock .src[aria-pressed="true"] { background: var(--card-bg); box-shadow: inset 3px 0 0 var(--acc, var(--band-gold)); }
-#water-clock .src .face {
-  flex: none; width: 52px; height: 52px; border-radius: 50%;
-  object-fit: cover; object-position: 50% 22%;
-  box-shadow: 0 0 0 2px var(--plinth-bg), 0 0 0 4px var(--acc, var(--card-line));
-  background: var(--card-bg);
-}
-#water-clock .src .glyph { display: grid; place-items: center; color: var(--acc, var(--text-dim)); }
-#water-clock .src .glyph svg { width: 28px; height: 28px; }
-#water-clock .src .nm { font: 600 16px/1.15 var(--title); color: var(--ivory); letter-spacing: .02em; }
-#water-clock .src .sub { display: block; font-size: 12px; line-height: 1.3; color: var(--text-faint); max-width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#water-clock .more {
-  position: absolute; left: 84px; z-index: 2;
-  display: inline-flex; align-items: center; gap: 6px;
-  min-height: 26px; padding: 0 10px; border-radius: 6px;
-  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text-dim);
-  font-size: 12px; cursor: pointer;
-}
-#water-clock .more:hover { color: var(--text); background: var(--button-hover); }
-#water-clock .src.is-gate { cursor: default; }
-#water-clock .src.is-gate:hover { background: none; }
-#water-clock .src.is-lane { padding-left: 84px; cursor: default; font-size: 11.5px; color: var(--text-faint); }
-#water-clock .src.is-lane:hover { background: none; }
-#water-clock .mouth {
-  position: absolute; display: flex; flex-direction: column; justify-content: center;
-  padding: 0 16px 0 14px; line-height: 1.25;
-  border-left: 1px solid var(--card-line);
-}
-#water-clock .mouth .w { font-weight: 600; font-size: 13.5px; color: var(--text); display: flex; align-items: center; gap: 7px; }
-#water-clock .mouth .w svg { width: 14px; height: 14px; flex: none; }
-#water-clock .mouth .d { font-size: 12.5px; color: var(--text-faint); overflow-wrap: anywhere; }
-#water-clock .mouth .d b { font-weight: 600; color: var(--text-dim); font-size: 15px; }
-#water-clock .mouth.is-stale .d b { color: var(--ivory); font-size: 17px; }
-#water-clock .mouth.is-needs .w { color: var(--tone-needs); }
-#water-clock .mouth.is-done .w { color: var(--done-text); }
-#water-clock .mouth.is-ended .w { color: var(--text-quiet); }
+#water-clock :is(.tip, .detail) h4 { font: 600 14px/1.2 var(--title); color: var(--ivory); margin-bottom: 4px; }
+#water-clock :is(.tip, .detail) .st { color: var(--text); font-weight: 600; }
+#water-clock :is(.tip, .detail) .st.needs { color: var(--tone-needs); }
+#water-clock :is(.tip, .detail) .st.err { color: var(--text-error); }
+#water-clock :is(.tip, .detail) .st.done { color: var(--done-text); }
+#water-clock :is(.tip, .detail) ul { list-style: none; margin-top: 4px; }
+#water-clock :is(.tip, .detail) li { color: var(--text-quiet); }
+#water-clock :is(.tip, .detail) .on { color: var(--text-dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+#water-clock :is(.tip, .detail) .then { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--card-line); }
+
+/* A pinned stream's whole day, under the rows; on the phone wall a sheet over the foot of them. */
 #water-clock .detail {
-  margin: 10px 24px 0; padding: 14px 18px;
+  margin: 6px 24px 0; padding: 10px 16px;
   display: grid; grid-template-columns: auto 1fr auto; gap: 8px 22px; align-items: start;
   border-top: 2px solid var(--acc, var(--band-gold));
   background: var(--card-quiet);
@@ -226,9 +249,37 @@
   min-width: 32px; min-height: 32px; border-radius: 7px; cursor: pointer;
   border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text-dim);
 }
+#water-clock .detail .nowline { color: var(--text); font-weight: 600; font-size: 13px; }
+
+/* Details, under the streams: the day's totals, Gone still and the legend. */
+#water-clock:not(.is-detailed) :is(.totals, .still-list, .legend) { display: none; }
+#water-clock .totals { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin: 8px 24px 0; }
+#water-clock .mid { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; min-width: 0; }
+#water-clock .span-label { flex-basis: 100%; font: 600 14px/1.2 var(--title); letter-spacing: .03em; color: var(--ivory); }
+#water-clock :is(.losses, .shipped) { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 12px; white-space: nowrap; min-width: 0; color: var(--text-quiet); }
+#water-clock :is(.losses, .shipped) div { display: flex; align-items: baseline; gap: 5px; }
+#water-clock .losses b { font: 600 13px/1 var(--font); color: var(--text); }
+#water-clock .losses .lock b { color: var(--ivory); }
+#water-clock .losses .you b { color: var(--tone-needs); }
+#water-clock .losses .k { color: var(--text-faint); }
+#water-clock .shipped svg { width: 14px; height: 16px; align-self: center; flex: none; }
+#water-clock .shipped b { font: 600 14px/1 var(--font); color: var(--ivory); }
+#water-clock .more {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 26px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text-dim);
+  font-size: 12px; cursor: pointer;
+}
+#water-clock .more:hover { color: var(--text); background: var(--button-hover); }
+#water-clock .band .more { position: absolute; left: 180px; z-index: 2; min-height: 24px; padding: 0 8px; }
+#water-clock .still-list { margin: 6px 24px 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; font-size: 13px; color: var(--text-quiet); }
+#water-clock .still-list h3 { font: 600 14px/1.2 var(--title); color: var(--ivory); letter-spacing: .04em; }
+#water-clock .still-list ul { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 22px; }
+#water-clock .still-list li { padding-left: 9px; border-left: 3px solid var(--acc, var(--card-line)); }
+#water-clock .still-list b { font: 600 13px/1.2 var(--title); color: var(--ivory); margin-right: 4px; }
 #water-clock .legend {
-  margin: 14px 24px 22px;
-  display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center;
+  margin: 8px 24px 10px;
+  display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center;
   font-size: 12.5px; color: var(--text-quiet);
 }
 #water-clock .legend > div { display: flex; align-items: center; gap: 8px; }
@@ -236,254 +287,8 @@
 #water-clock .legend svg.sm { width: 16px; }
 #water-clock .legend .how { flex-basis: 100%; color: var(--text-faint); }
 #water-clock .legend .how kbd, #water-clock .zoomhint kbd { font: 600 11.5px/1 var(--font); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--button-line); color: var(--text-dim); }
-/* The range and Details have a short word for the calm bar. */
-:is(.ranges, .legend-toggle) .slim { display: none; }
-#water-clock :is(.totals, .newcomer) { display: none; }
-#water-clock .msg { padding: 60px 24px; color: var(--text-dim); max-width: 640px; }
-@media (max-width: 1100px) {
-#water-clock .top { grid-template-columns: 1fr auto; }
-}
-@media (width < 700px) {
-#water-clock .top { padding: 10px 14px 8px; gap: 8px 12px; grid-template-columns: 1fr; }
-#water-clock .brand { gap: 10px; }
-#water-clock h1 { font-size: 20px; }
-#water-clock h1 small { font-size: 11.5px; }
-#water-clock .wall-link span { display: none; }
-#water-clock .wall-link { padding: 0 8px; min-width: 32px; justify-content: center; }
-#water-clock .ranges { width: 100%; }
-#water-clock .ranges button { flex: 1; padding: 0 6px; font-size: 12.5px; }
-#water-clock .losses { gap: 4px 16px; font-size: 12px; }
-#water-clock .losses div { flex-wrap: wrap; }
-#water-clock .src { padding: 0 4px 0 8px; gap: 0; flex-direction: column; justify-content: center; align-items: center; }
-#water-clock .src .face { width: 34px; height: 34px; }
-#water-clock .src .txt { text-align: center; }
-#water-clock .src .nm { font-size: 10.5px; margin-top: 4px; display: block; }
-#water-clock .src .sub { display: none; }
-#water-clock .more { left: 10px; width: 50px; justify-content: center; font-size: 11px; padding: 0 4px; min-height: 26px; }
-#water-clock .src.is-lane { display: none; }
-#water-clock .detail { margin: 8px 14px 0; grid-template-columns: auto 1fr; }
-#water-clock .detail .x { grid-column: 2; grid-row: 1; justify-self: end; }
-#water-clock .legend { margin: 12px 14px 20px; gap: 8px 14px; font-size: 12px; }
-#water-clock .legend > div { flex-basis: calc(50% - 7px); }
-#water-clock .legend .how { flex-basis: 100%; }
-}
-
-/* The wall around it */
-body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
-#water-clock { color-scheme: dark; min-height: calc(100vh - 64px); border-radius: 10px; overflow: hidden; }
-#water-clock:focus { outline: none; }
-
-/* header: the pool, the day's figures, the range */
-#water-clock .top { grid-template-columns: auto 1fr auto; align-items: center; }
-#water-clock .mid { display: grid; gap: 6px; min-width: 0; }
-#water-clock .span-label { font: 600 18px/1.2 var(--title); letter-spacing: .03em; color: var(--ivory); }
-#water-clock .losses { grid-column: auto; }
-#water-clock .shipped { display: flex; flex-wrap: wrap; gap: 6px 26px; font-size: 13px; color: var(--text-quiet); }
-#water-clock .shipped div { display: flex; align-items: baseline; gap: 7px; }
-#water-clock .shipped svg { width: 14px; height: 16px; align-self: center; flex: none; }
-#water-clock .shipped b { font: 600 18px/1 var(--font); color: var(--ivory); }
-#water-clock .side-ctl { display: grid; justify-items: end; gap: 8px; }
-#water-clock .replay { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-dim); }
-#water-clock .replay b { color: var(--tone-needs); font-size: 16px; }
-#water-clock .replay button {
-  min-height: 30px; padding: 0 12px; border-radius: 7px; cursor: pointer;
-  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text);
-}
-
-/* The pool: still water while nobody waits; amber, with the face, while someone does. */
-#water-clock .pool {
-  display: grid; grid-template-columns: 112px minmax(0, auto) auto; align-items: center; gap: 6px 18px;
-  min-height: 128px; padding: 8px 22px 8px 8px;
-  border-radius: 72px 18px 18px 72px;
-  border: 1px solid var(--card-line); background: var(--card-quiet); box-shadow: none;
-}
-#water-clock .pool .water {
-  grid-area: 1 / 1; width: 112px; height: 112px; border-radius: 50%;
-  background: var(--pool-still);
-  box-shadow: var(--pool-shade);
-}
-#water-clock .pool .face {
-  grid-area: 1 / 1; justify-self: center; width: 96px; height: 96px; border-radius: 50%;
-  object-fit: cover; object-position: 50% 22%; box-shadow: 0 0 0 3px var(--face-ring);
-}
-#water-clock .pool .say { display: grid; gap: 3px; min-width: 0; line-height: 1.25; }
-#water-clock .pool .who { font: 600 24px/1.1 var(--title); color: var(--ivory); letter-spacing: .03em; }
-#water-clock .pool .wait { font-size: 14px; color: var(--text-dim); }
-#water-clock .pool .what, #water-clock .pool .more-ask {
-  font-size: 12.5px; color: var(--text-faint); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-#water-clock .pool.is-asking {
-  border-color: var(--tone-needs);
-  background: color-mix(in oklab, var(--tone-needs) 14%, var(--card-quiet));
-  box-shadow: 0 0 0 1px var(--tone-needs), 0 0 44px color-mix(in oklab, var(--tone-needs) 40%, transparent);
-}
-#water-clock .pool.is-asking :is(.what, .more-ask) { color: light-dark(var(--text-dim), var(--text-faint)); } /* on the amber wash */
-#water-clock .pool.is-asking .water {
-  background: var(--pool-ask);
-  box-shadow: inset 0 0 22px rgb(70 40 0 / 55%), 0 0 0 2px var(--tone-needs), 0 0 34px color-mix(in oklab, var(--tone-needs) 55%, transparent);
-}
-#water-clock .pool.is-asking .wait { color: var(--tone-needs); font-size: 16px; font-weight: 600; }
-#water-clock .pool .answer {
-  min-height: 40px; min-width: 96px; padding: 0 18px; border-radius: 8px; cursor: pointer;
-  border: 0; background: var(--badge-needs, #e69f00); color: #000; font-weight: 700; font-size: 15px;
-}
-#water-clock .pool .answer.is-quiet { background: var(--button-bg); color: var(--text); border: 1px solid var(--button-line); font-weight: 600; }
-#water-clock .pool .answer:hover { filter: brightness(1.08); }
-
-/* Gone still */
-#water-clock .still-list { margin: 8px 24px 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; font-size: 13px; color: var(--text-quiet); }
-#water-clock .still-list h3 { font: 600 14px/1.2 var(--title); color: var(--ivory); letter-spacing: .04em; }
-#water-clock .still-list ul { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 22px; }
-#water-clock .still-list li { padding-left: 9px; border-left: 3px solid var(--acc, var(--card-line)); }
-#water-clock .still-list b { font: 600 13px/1.2 var(--title); color: var(--ivory); margin-right: 4px; }
-
-@media (max-width: 1100px) {
-  #water-clock .top { grid-template-columns: auto 1fr; }
-  #water-clock .side-ctl { grid-column: 1 / -1; justify-items: start; }
-}
-@media (width < 700px) {
-  #water-clock .top { grid-template-columns: 1fr; }
-  #water-clock .pool { grid-template-columns: 76px minmax(0, 1fr); min-height: 0; border-radius: 48px 14px 14px 48px; }
-  #water-clock .pool .water { width: 76px; height: 76px; }
-  #water-clock .pool .face { width: 64px; height: 64px; }
-  #water-clock .pool .who { font-size: 19px; }
-  #water-clock .pool .answer { grid-column: 1 / -1; min-height: 44px; }
-  #water-clock .side-ctl { justify-items: stretch; }
-  #water-clock .still-list { margin: 8px 14px 0; }
-}
-#water-clock .pool .answer-note { grid-column: 2 / -1; font-size: 12px; color: var(--text-error); }
-#water-clock .pool .answer-note:empty { display: none; }
-
-/* Fitted to the window (desktop): one strip of at most 56 px for the pool,
-   the day's numbers and the controls; the rows share the height left. */
-#water-clock.is-fit { min-height: 0; }
-#water-clock.is-fit #wc-stage { overflow: hidden; }
-#water-clock.is-fit .top {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
-  min-height: 56px; padding: 5px 16px;
-}
-#water-clock.is-fit .pool {
-  grid-template-columns: 40px minmax(0, auto) auto auto; gap: 0 10px;
-  min-height: 0; height: 44px; padding: 2px 10px 2px 2px; border-radius: 22px 10px 10px 22px;
-}
-#water-clock.is-fit .pool .water { width: 40px; height: 40px; }
-#water-clock.is-fit .pool .face { width: 34px; height: 34px; box-shadow: 0 0 0 2px var(--face-ring); }
-#water-clock.is-fit .pool .say { grid-template-columns: auto auto; align-items: baseline; gap: 0 8px; line-height: 1.2; }
-#water-clock.is-fit .pool .who { font-size: 15px; }
-#water-clock.is-fit .pool .wait, #water-clock.is-fit .pool.is-asking .wait { font-size: 12.5px; }
-#water-clock.is-fit .pool .what, #water-clock.is-fit .pool .more-ask { font-size: 11.5px; max-width: 220px; }
-#water-clock.is-fit .pool.is-asking { box-shadow: 0 0 0 1px var(--tone-needs), 0 0 18px color-mix(in oklab, var(--tone-needs) 35%, transparent); }
-#water-clock.is-fit .pool .answer { min-height: 32px; min-width: 72px; padding: 0 12px; font-size: 13px; }
-#water-clock.is-fit .pool .answer-note { grid-column: auto; }
-/* The figures wrap as whole groups when the strip is too narrow for one line: never clipped. */
-#water-clock.is-fit .mid { flex: 1 1 520px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; min-width: 0; }
-#water-clock.is-fit .span-label { flex-basis: 100%; font-size: 14px; }
-#water-clock.is-fit .losses, #water-clock.is-fit .shipped { flex-wrap: wrap; gap: 0 14px; font-size: 12px; white-space: nowrap; min-width: 0; }
-#water-clock.is-fit .losses div, #water-clock.is-fit .shipped div { gap: 5px; }
-#water-clock.is-fit .losses b { font-size: 13px; }
-#water-clock.is-fit .shipped b { font-size: 14px; }
-#water-clock.is-fit .side-ctl { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-#water-clock .legend-toggle {
-  min-height: 32px; padding: 0 12px; border-radius: 7px; cursor: pointer; font-size: 13px;
-  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text-dim);
-}
-#water-clock .legend-toggle:hover { background: var(--button-hover); color: var(--text); }
-#water-clock .legend-toggle[aria-expanded="true"] { border-color: var(--band-gold); color: var(--ivory); }
-#water-clock.is-fit .legend { margin: 8px 24px 10px; gap: 6px 20px; }
-#water-clock.is-fit .detail { margin-top: 6px; padding: 10px 16px; }
-#water-clock.is-fit .still-list { margin-top: 6px; }
-/* Hidden exactly where clock.js lays out for the phone (no .is-fit), whatever a scrollbar takes, so a folded legend can always reopen. */
-#water-clock:not(.is-fit) .legend-toggle { display: none; }
-#water-clock.is-fit .src .face { width: min(52px, calc(var(--rh, 74px) - 12px)); height: min(52px, calc(var(--rh, 74px) - 12px)); }
-#water-clock.is-fit .src.is-gate .sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-/* One line each, cut with an ellipsis: block, not flex, so text-overflow applies. */
-#water-clock.is-fit .mouth .w, #water-clock.is-fit .mouth .d { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#water-clock.is-fit .mouth .w svg { display: inline-block; vertical-align: -2px; margin-right: 7px; }
-/* The orchestrator's row: its current holder in a gold orchestrator frame. */
-#water-clock .src.is-orch .face {
-  box-shadow: 0 0 0 2px var(--plinth-bg), 0 0 0 4px var(--band-gold), 0 0 0 6px var(--plinth-bg), 0 0 0 7px var(--acc, var(--band-gold));
-}
-#water-clock.is-fit .src.is-orch .nm { letter-spacing: .06em; }
-
-/* Calm (#1016), the desktop's Streams: the streams are the page. Faces in a 56 px strip, each name in
-   its own row above its water, one quiet bar, and everything else on hover, on focus or in Details. */
-#water-clock.is-calm .top { display: none; }
-#water-clock.is-calm.is-speaking .top { display: flex; min-height: 0; padding: 4px 16px; border: 0; background: none; }
-#water-clock.is-calm:not(:has(.pool.is-asking)) .pool { display: none; }
-#water-clock.is-calm .side-ctl { margin-left: 0; }
-#water-clock.is-calm .newcomer:not([hidden]) {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
-  padding: 2px 16px 6px 62px; font-size: 13px; color: var(--text-dim);
-}
-#water-clock.is-calm .newcomer button {
-  min-height: 24px; padding: 0 2px; border: 0; background: none; cursor: pointer;
-  color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-faint);
-}
-#water-clock.is-calm .newcomer button:hover { text-decoration-color: currentColor; background: none; }
-
-/* A row's face, and its name on the row's own strip: never on the water, and haloed in the wall's colour where a grid
-   line, a flood or a flag passes behind it. */
-#water-clock.is-calm .src { justify-content: center; gap: 0; padding: 0; border-radius: 0; overflow: visible; }
-#water-clock.is-calm .src:is(:hover, [aria-pressed="true"]) { background: none; box-shadow: none; }
-#water-clock.is-calm .src .face {
-  width: clamp(24px, calc(var(--rh, 74px) - 10px), 40px); height: clamp(24px, calc(var(--rh, 74px) - 10px), 40px);
-  box-shadow: 0 0 0 1.5px var(--wall-bg), 0 0 0 3px var(--acc, var(--card-line));
-}
-#water-clock.is-calm .src:is(:hover, [aria-pressed="true"]) .face { box-shadow: 0 0 0 1.5px var(--wall-bg), 0 0 0 4px var(--acc, var(--card-line)); }
-#water-clock.is-calm .src.is-orch .face { box-shadow: 0 0 0 2px var(--wall-bg), 0 0 0 4px var(--band-gold); }
-#water-clock.is-calm .src:focus-visible { outline: none; }
-#water-clock.is-calm .src:focus-visible :is(.face, .glyph) { outline: 2px solid var(--ivory); outline-offset: 5px; border-radius: 50%; }
-#water-clock.is-calm .src .glyph svg { width: 62%; height: 62%; }
-#water-clock.is-calm .src.is-gate .glyph { width: 28px; height: 28px; }
-#water-clock.is-calm .src.is-gate .glyph svg { width: 22px; height: 22px; }
-#water-clock.is-calm .src .txt {
-  position: absolute; left: calc(100% + 6px); top: 1px;
-  display: flex; align-items: baseline; gap: 8px; max-width: min(var(--room, 54vw), 640px);
-  pointer-events: none; white-space: nowrap; line-height: 14px;
-}
-#water-clock.is-calm .src .nm { font: 600 11.5px/14px var(--font); letter-spacing: .01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; flex: none; max-width: min(calc(var(--room, 54vw) * .6), 380px); }
-#water-clock.is-calm .src.is-orch .nm { letter-spacing: .01em; }
-#water-clock.is-calm .src:is(.is-gate, [data-key="h"]) .nm { font-weight: 500; color: var(--text-dim); }
-#water-clock.is-calm .src .sub { display: block; font-size: 11.5px; line-height: 14px; color: var(--text-dim); max-width: none; min-width: 0; flex: 0 1 auto; }
-#water-clock.is-calm :is(.src .nm, .src .sub, .edge) {
-  text-shadow: 0 0 2px var(--wall-bg), 0 0 2px var(--wall-bg), 0 0 4px var(--wall-bg), 0 0 6px var(--wall-bg);
-}
-#water-clock.is-calm[data-density="comfortable"] .src .txt { top: 2px; line-height: 17px; }
-#water-clock.is-calm[data-density="comfortable"] .src .nm { font-size: 13.5px; line-height: 17px; }
-#water-clock.is-calm[data-density="comfortable"] .src .sub { font-size: 12.5px; line-height: 17px; }
-#water-clock.is-calm .src.is-lane { left: 62px; padding: 0; align-items: flex-start; font-size: 11px; line-height: 15px; color: var(--text-dim); }
-
-#water-clock .no-rivers { display: none; }
-#water-clock.is-calm .no-rivers:not([hidden]) { display: block; padding: 28px 24px 0 62px; color: var(--text-dim); }
-
-/* What a row says at the now edge: a small tag in the same strip. An ask is filled; a live stream's own state is only words. */
-#water-clock.is-calm .edge {
-  position: absolute; right: 8px; height: auto !important; margin-top: 1px;
-  display: flex; align-items: center; gap: 5px; pointer-events: none; white-space: nowrap;
-  font: 600 11.5px/14px var(--font); color: var(--text);
-}
-#water-clock.is-calm .edge svg { width: 12px; height: 12px; flex: none; }
-#water-clock.is-calm .edge .d { font-weight: 500; color: var(--text-dim); }
-#water-clock.is-calm .edge.is-quiet { font-weight: 500; color: var(--text-dim); }
-#water-clock.is-calm .edge.is-error .w { color: var(--text-error); }
-#water-clock.is-calm .edge.is-needs { padding: 0 7px 0 3px; border-radius: 8px; background: var(--badge-needs, #e69f00); color: #000; text-shadow: none; }
-#water-clock.is-calm .edge.is-needs .d { color: inherit; }
-#water-clock.is-calm[data-density="comfortable"] .edge { margin-top: 2px; font-size: 12.5px; line-height: 17px; }
-
-/* The card opens on hover and on focus, and the pointer can move onto it (WCAG 1.4.13). */
-#water-clock.is-calm .tip { pointer-events: auto; min-width: 200px; cursor: default; }
-#water-clock.is-calm .tip .on { color: var(--text-dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-#water-clock.is-calm .tip .then { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--card-line); }
-#water-clock .detail .nowline { color: var(--text); font-weight: 600; font-size: 13px; }
-
-/* Details, under the streams: the day's totals, Gone still and the legend. */
-#water-clock.is-calm:not(.is-detailed) :is(.totals, .still-list, .legend) { display: none !important; }
-#water-clock.is-calm.is-detailed .totals { display: flex; align-items: center; gap: 4px 20px; margin: 8px 24px 0; }
-#water-clock.is-calm .totals .mid { flex: 1 1 auto; }
-#water-clock.is-calm .more { position: static; flex: none; }
-#water-clock.is-calm .band .more { position: absolute; left: 180px; min-height: 24px; padding: 0 8px; }
-/* The Ledger's and Needs you's tabs stand on the right edge: the streams, and their now line, end before them. */
-body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: calc(var(--edge-tab) + var(--space-2)); }
+@media (pointer: coarse) { #water-clock .legend .is-keys { display: none; } }
+@media not (pointer: coarse) { #water-clock .legend .is-touch { display: none; } }
 
 /* The one quiet bar over them. A count of none and a chip that says all is well step aside here, and
    come back as soon as they have something to say; the bar's tools are under More. */
@@ -514,7 +319,6 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: cal
 @media (forced-colors: active) {
   .streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
 }
-.day-ctl .wide { display: none; }
 /* Beside the terminal the new-session button keeps its engine's logo and account; its name stays for a screen reader. */
 @media (width < 1080px) {
   .streams-calm .bar #new-session:has(.ico:not(:empty))::before { content: "+" / ""; font-weight: 600; }
@@ -528,7 +332,6 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: cal
   .streams-calm .bar :is(.lead, .rooms-nav) { column-gap: 10px; }
   .streams-calm .bar #new-session { padding: 0 6px; gap: 5px; }
 }
-.day-ctl .slim { display: inline !important; }
 
 /* More: a checkmark column, so a chosen density and a split show without colour. */
 .more-menu { min-width: 208px; }
@@ -538,3 +341,36 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock.is-calm { padding-right: cal
   border: solid currentColor; border-width: 0 2px 2px 0; translate: 0 -65%; rotate: 45deg;
 }
 .more-menu .more-head { display: block; padding: 6px 12px 2px 30px; font-size: 12px; color: var(--text-dim); }
+
+/* The phone wall: clear of the notch and the home bar; one page scroll, the range and Details over the streams. */
+.served #water-clock { margin-bottom: env(safe-area-inset-bottom); padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+.served #water-clock.is-speaking .top { padding: 4px var(--space-3); }
+.served #water-clock .pool { flex: 1 1 320px; max-width: 520px; grid-template-columns: 40px minmax(0, 1fr) auto; }
+.served #water-clock .day-ctl { gap: var(--space-1); max-width: 520px; padding: 0 var(--space-3); }
+.served #water-clock .day-ctl .ranges { flex: 3; gap: var(--space-1); }
+:where(.served) #water-clock .day-ctl button {
+  flex: 1; min-height: 28px; padding: 0 var(--space-2); border: 0; border-radius: 8px; cursor: pointer;
+  background: none; color: var(--text-dim); font-weight: 500; font-size: 13.5px;
+}
+.served #water-clock .day-ctl button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
+.served #water-clock .newcomer { padding: var(--space-3) var(--space-5); }
+.served #water-clock :is(.totals, .legend) { margin-inline: var(--space-5); }
+/* The sheet: what a pointer's card says, and how the stream's day was spent. */
+.served #water-clock .detail {
+  position: fixed; z-index: 4; inset: auto 0 0; margin: 0 auto; max-width: 720px;
+  max-height: 60vh; max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain;
+  --clear: max(0px, (100vw - 720px) / 2); /* of the notch, by standing in the middle */
+  padding: var(--space-4) max(var(--space-5), env(safe-area-inset-right) - var(--clear)) calc(var(--space-4) + env(safe-area-inset-bottom)) max(var(--space-5), env(safe-area-inset-left) - var(--clear));
+  gap: 0 var(--space-5); background: var(--card-bg); border-radius: 14px 14px 0 0; box-shadow: var(--lift);
+  font-size: 13px; line-height: 1.4; color: var(--text-dim);
+}
+.served #water-clock .detail img { width: 44px; height: 44px; margin: 3px; }
+.served #water-clock .detail .spent { margin: var(--space-3) 0 var(--space-1); height: 10px; }
+.served #water-clock .then-replay {
+  margin-top: var(--space-2); padding: 0 var(--space-5); border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text); font-weight: 600;
+}
+/* Over the phone's tabs (rooms.css). */
+@media (max-width: 640px) {
+  .served #water-clock .detail { bottom: calc(45px + 2 * var(--space-3) + env(safe-area-inset-bottom)); padding-bottom: var(--space-4); }
+}

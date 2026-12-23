@@ -1510,8 +1510,8 @@ sessions and points to the app for the to-do file.
 When a session blocks or finishes while you are in Needs you, a toast names
 it, and **Enter** shows its card. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
-while you are typing, a dialog is open, or Today's streams are showing, where
-the amber pool rises with **Answer** instead.
+while you are typing, a dialog is open, or Today's streams are showing now,
+where the amber pool rises with **Answer** instead.
 
 **Which files.** Pick other files under **Files** in Settings, or let a session own one: an orchestrator that
 keeps the queue runs
@@ -1579,7 +1579,12 @@ quiet for an hour or more), the button that unfolds the headless runs, and what 
 Ledger, Wrap up… and the [density](#density). *Compact* is faces and names. *Comfortable* has taller
 streams, with the task beside each live name and its state and time at the now edge. *Auto* is comfortable while every
 stream fits that way, and compact once they would scroll; past that the streams scroll under the hours and the lock.
-The bar leaves out a count of none, the idle count and a chip that is all well while Today shows. A phone keeps its own layout.
+The bar leaves out a count of none, the idle count and a chip that is all well while Today shows.
+
+On the [phone wall](#fleet-on-your-phone) the streams are the same, under the range and **Details**, in one page
+that scrolls. Every row is at least 44 px tall, for a finger. Tap a stream for its sheet: the task, the state, how the
+day was spent and, tapped on the past, a button that replays that moment. The streams wear the
+[density](#density) saved in the app.
 
 **Ctrl** + wheel, a touchpad pinch or **W** / **S** zoom (a plain wheel
 scrolls the page), drag or **A** / **D** pan, a click pins a river,

@@ -285,6 +285,22 @@ test("a snapshot newer than the day log says who asks, and who was answered", ()
   assert.ok(!has(needsYou(fleetDay(day, sessions, cards, NOW, TZ), NOW), B));
   const ask = needsYou(fleetDay(day, now(B, "needs_you", NOW - 2), cards, NOW, TZ), NOW).find((x) => x.id === B);
   assert.equal(ask?.wait, 2, "an ask two seconds old, before the log is read again");
+  // The stream says what the pool says: one source for both.
+  const stream = (id, status, at) => fleetDay(day, now(id, status, at), cards, NOW, TZ).agents.find((a) => a.id === id).segments;
+  assert.deepEqual([stream(B, "needs_you", NOW - 2).at(-1).state, stream(B, "needs_you", NOW - 2).at(-1).start], ["waiting_you", NOW - 2]);
+  const answered = stream(A, "working", logged + 60);
+  assert.deepEqual(answered.slice(-2).map((s) => [s.state, s.end]), [["waiting_you", logged + 60], ["working", NOW]], "the ask ends where the answer came");
+  assert.ok(answered.every((s, i) => !i || s.start === answered[i - 1].end), "end to end");
+  assert.deepEqual(stream(A, "silent", logged + 60), stream(A, "needs_you", logged), "a card gone silent is no news");
+  // One second holds the log's last line and a new ask: the ask wins, an answer does not.
+  const worked = { ...day, sessions: { ...day.sessions, [A]: { ...day.sessions[A], states: [...day.sessions[A].states.slice(0, -1), [logged, "working"]] } } };
+  assert.ok(has(needsYou(fleetDay(worked, now(A, "needs_you", logged), cards, NOW, TZ), NOW), A));
+  for (const at of [NOW, NOW + 30]) {
+    const fd = fleetDay(worked, now(A, "needs_you", at), cards, NOW, TZ);
+    assert.ok(has(needsYou(fd, NOW), A), "an ask of this very second, or from a clock ahead of the page's");
+    assert.equal(fd.agents.find((a) => a.id === A).segments.at(-1).state, "waiting_you");
+  }
+  assert.ok(has(needsYou(fleetDay(day, now(A, "working", logged), cards, NOW, TZ), NOW), A));
 });
 
 test("the day at a moment cuts every span there and drops what came after", () => {
