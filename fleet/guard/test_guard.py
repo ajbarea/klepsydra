@@ -29,6 +29,64 @@ def load(folder):
     return mod
 
 
+# A Makefile in the shapes the sister repos use: a runner in a variable, a slot taken by the
+# recipe itself, a $(call ..) (techne's), a target that needs another, a recipe's if.
+SUITES_MAKEFILE = """UV ?= uv run
+HEAVY = $(if $(filter 1,$(HELD)),,HELD=1 bash fleet/heavy.sh)
+WORKERS = $(or $(strip $(PYTEST_WORKERS)),$(shell env -u OMP_NUM_THREADS nproc 2>/dev/null),auto)
+passes = p=0; $(1) -n $(WORKERS) -m "not serial" $(2) || p=$$?; exit $$p
+.PHONY: help test
+help: ## Show the targets
+\t@echo pytest
+lint: ## Lint
+\t@$(UV) ruff check .
+test: lint ## Run the tests
+\t@$(UV) pytest
+unit:
+\t@$(call passes,uv run --with x pytest)
+one:
+\t@$(call passes,uv run pytest,tests/test_a.py)
+ci: lint
+\t$(MAKE) --no-print-directory unit
+slow:
+\t$(HEAVY) uv run pytest
+some:
+\t$(UV) pytest $(ARGS)
+note:
+\t@if python3 -c "import pytest" 2>/dev/null; then \\
+\t  python3 -m pytest tests/ -q; \\
+\telse echo none; fi
+loop: loop2
+loop2: loop
+\t$(MAKE) loop
+short: ; pytest -q
+all: test
+sub:
+\t$(MAKE) -C web shots
+own:
+\tnice fleet heavy bash -c 'pytest -q'
+pooled:
+\tflock -o /tmp/fleet-heavy.lock uv run pytest
+pre-push:
+\tuv run python scripts/gate.py
+FILE ?= tests
+file:
+\t$(UV) pytest $(FILE)
+auto: tests/test_a.py
+\tpytest $<
+wild:
+\tpytest $(wildcard tests/test_a*.py)
+"""
+# end, slot, waited, ran, MiB, samples, exit, why, target: one run a timeout outside the pool
+# stopped (143), one the pool's own limit ended (124, which says nothing of its length), one clean.
+POOL_LOG = """1\t2\t100\t2812\t5\t9\t143\t-\tsuites: make pre-push
+2\t2\t0\t3600\t5\t9\t124\t-\tsuites: make pre-push
+3\t2\t300\t600\t5\t9\t0\t-\tsuites: make pre-push
+5\t1\t0\t1000\t5\t9\t0\t-\tsuites: bash big.sh
+4\t1\t0\t30\t5\t9\t0\t-\tsuites: uv run pytest -k a\\ or\\ b
+""" + "6\t1\t0\t1000\t5\t9\t0\t-\t" + ("suites: bash " + "x" * 250)[:200] + "\n"  # (the log cuts a target there)
+
+
 def make_home():
     """A home with the layout the guard protects: the main checkout's fleet/
     and hooks/, a worktree, the state folder's links, the fleet command, the
@@ -60,6 +118,16 @@ def make_home():
     (home / "ajsoftworks" / "fleet-briefing" / "ny-draft.sh").write_text("- 📋 Merge #12 or close it?\n")
     (home / "fleet-link.sh").symlink_to(co / "fleet" / "cap.sh")  # a link elsewhere into fleet/
     (home / "ajsoftworks" / "other").mkdir()
+    (home / "ajsoftworks" / "suites" / ".git").mkdir(parents=True)  # a repo with test suites (#940)
+    (home / "ajsoftworks" / "suites" / "Makefile").write_text(SUITES_MAKEFILE)
+    (home / "ajsoftworks" / "suites" / "web").mkdir()
+    (home / "ajsoftworks" / "a b").mkdir()
+    (home / "ajsoftworks" / "suites" / "nh").mkdir()  # letters that are make's dry-run flags elsewhere
+    (home / "ajsoftworks" / "suites" / "nh" / "Makefile").write_text("test:\n\tpytest\n")
+    (home / "ajsoftworks" / "suites" / "web" / "Makefile").write_text("shots:\n\tnpx playwright test\n")
+    (home / "ajsoftworks" / "suites" / "GNUmakefile.big").write_text("test:\n\tpytest\n" + "#" * (1 << 18))
+    os.mkfifo(home / "ajsoftworks" / "suites" / "pipe.mk")  # reading it would hang the guard
+    (st / "heavy-runs.tsv").write_text(POOL_LOG)
     (home / "ajsoftworks" / "fleet-briefing" / "ny-link.md").symlink_to("needs-you.md")  # needs-you by another name
     (co / ".git").mkdir()  # a checkout and a worktree, as git rev-parse --show-toplevel finds them
     (co / ".claude" / "worktrees" / "w" / ".git").write_text("gitdir: ../../../.git/worktrees/w\n")
@@ -1661,7 +1729,7 @@ ALLOWED = [
     ("tmux -L klepsydra capture-pane -p -t %3; tmux -L klepsydra show-options -g; tmux -L klepsydra display -p '#{pane_id}'", ""),
     ("make install", "ajsoftworks/other"),
     (f"bash {CO}/fleet/install.sh --dry-run", ""),
-    ("echo hi >> notes.md; ls; uv run pytest", WT),
+    ("echo hi >> notes.md; ls; uv run pytest tests/test_x.py", WT),
     ("ls -la", ""),
     (f"git -C {CO} archive origin/main | tar -x -C /tmp/r7x", ""),
     (f"git -C {CO} config --get remote.origin.url; git -C {CO} tag -l; git -C {CO} symbolic-ref --short HEAD", ""),
@@ -1732,7 +1800,7 @@ ALLOWED = [
     ("p=$(ls -t ~/.claude/plugins/cache/*/bin/sweep | head -1); timeout 180 \"$p\" --since 1", ""),
     ("file ~/.local/bin/fleet; readlink -f ~/.local/bin/fleet", ""),
     ("for d in a b; do echo \"$d $(git log --format=%as -- videos/$d | tail -1)\"; done", ""),
-    ("source .venv/bin/activate && pytest -q; make menu", "ajsoftworks/klepsydra/.claude/worktrees/w"),
+    ("source .venv/bin/activate && pytest -q tests/test_x.py; make menu", "ajsoftworks/klepsydra/.claude/worktrees/w"),
     ("source ~/.bashrc; . ~/.profile", ""),
     ("cat fleet/cap.sh; rg x fleet; git status; git log --oneline -3; ls hooks", "ajsoftworks/klepsydra"),
     ("ruff format . && pre-commit run --all-files && npm test", "ajsoftworks/klepsydra/.claude/worktrees/w"),
@@ -1899,7 +1967,7 @@ ALLOWED = [
     ("export $(cat .env | xargs); wc -l < f.txt | xargs; echo a b | xargs -n1; xvfb-run -a pytest tests/x.py; parallel -kj4 gzip ::: a.log", "ajsoftworks/other"),
     ("flock -nw 5 /tmp/l wc -c 'sed -n 1ep x'; env -iu X wc -c 'sed -n 1ep x'", "ajsoftworks/other"),  # flock's and env's program: its -c is its own
     ("env -S 'echo x\\c; sed 1e f'; env -S \"echo 'x\\c' ; sed 1e f\"", "ajsoftworks/other"),  # env's \\c ends its string; its ; is a word
-    ("env -S 'ls -l' .; uv run --with rich python x.py; uv run pytest -k sed; poetry install; poetry run pytest", "ajsoftworks/other"),
+    ("env -S 'ls -l' .; uv run --with rich python x.py; uv run pytest -k sed; poetry install; poetry run pytest tests/test_x.py", "ajsoftworks/other"),
     ("grep -l PARALLEL docs | parallel echo; echo \"see man PARALLEL\"; parallel echo ::: a", "ajsoftworks/other"),  # a mention sets nothing
     # A ; and the words needs-you in an s/// replacement are text, no r command.
     ('cd /home/ajbar/.local/state/fleet-orchestrator && sed -i \'0,/^- ❓ \\*\\*Claude Science\\*\\*/s//- ✅ **Claude Science** CLOSED 12-09 15:0x (used once on MacBook, nothing to keep, apps removed; needs-you line gone). Was:/\' HEPH.md && grep -n "Claude Science\\*\\* CLOSED" HEPH.md | cut -c1-120', "ajsoftworks"),
@@ -1909,17 +1977,17 @@ ALLOWED = [
     ("cd ~/.local/state/fleet-orchestrator && sed -i '0,/^- X/s//- Y (...needs-you line gone). Was:/' HEPH.md && grep -n ... HEPH.md", "ajsoftworks"),
     ('for p in personal ldqis; do ls ~/.claude-api-$p > /tmp/x.$p 2>&1; done; LC_ALL=C grep -n -E "FLEET_HEADLESS_PROFILE" klepsydra/fleet/*.sh klepsydra/fleet/*.py 2>/dev/null | head -6', "ajsoftworks"),
     ("find \"$PWD\" \"$HOME/x\" -name '*.md' -exec sed -i 's/a/b/' {} +; find . -name \"$pat\" -exec sed -i 's/a/b/' {} +; find ./\"$d\" -exec sed -i 's/a/b/' {} +; for d in a b; do find \"$d\" -exec sed -i 's/a/b/' {} +; done", "ajsoftworks/other"),
-    ("ls *.py | xargs python3; ls *.py | xargs -n1 python3; uv run --upgrade-package rich python x.py; uv run --with rich --upgrade pytest", "ajsoftworks/other"),
+    ("ls *.py | xargs python3; ls *.py | xargs -n1 python3; uv run --upgrade-package rich python x.py; uv run --with rich --upgrade pytest tests/test_x.py", "ajsoftworks/other"),
     ("parallel tar -cJf {}.tar.xz {} ::: a b; xargs -n1 echo <<< 'a b'; xargs -I{} sh -c 'echo \"$1\"' _ {} <<< 'a'", "ajsoftworks/other"),  # tar's -J; a here-string to echo or fixed sh -c code
     ("find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; find . -name x -exec sh -c 'echo' \\; ; true", "ajsoftworks/other"),  # 33 sibling launchers, none nested
-    ("uv -q run pytest; uvx ruff check .; env -S 'python3 -u' x.py; find . -name x -exec grep -l y {} + <<< 'sed -n 1ep x'; find . -type f -exec sh -c 'wc -l \"$1\"' _ {} \\;", "ajsoftworks/other"),
-    ("find . -name '*.sh' -exec sh {} \\; ; find . -name '*.log' -exec parallel gzip ::: {} \\; ; timeout -s KILL 30 pytest -q; taskset -c 0-3 make test; nice -n 5 uv run pytest; stdbuf -oL tail -f log; env -S 'sed -n \\'p;#${E}\\' f'", "ajsoftworks/other"),
+    ("uv -q run pytest tests/test_x.py; uvx ruff check .; env -S 'python3 -u' x.py; find . -name x -exec grep -l y {} + <<< 'sed -n 1ep x'; find . -type f -exec sh -c 'wc -l \"$1\"' _ {} \\;", "ajsoftworks/other"),
+    ("find . -name '*.sh' -exec sh {} \\; ; find . -name '*.log' -exec parallel gzip ::: {} \\; ; timeout -s KILL 30 pytest -q tests/test_x.py; taskset -c 0-3 make test; nice -n 5 uv run pytest tests/test_x.py; stdbuf -oL tail -f log; env -S 'sed -n \\'p;#${E}\\' f'", "ajsoftworks/other"),
     ("parallel echo ::: '{= system(\"id\") =}'; flock /tmp/new make test; sed -n 1p f 2>&1 | head", "ajsoftworks/other"),  # parallel's inputs are data, not Perl
     ("ls | find . -exec xargs sed -i 's/a/b/' -- \\; ; find . -name '*.md' -exec xargs grep -l sed \\; ; xargs find . -name '*.md' -exec grep -l sed {} +; env -S 'ls\\_-l'; sed -n 1p f && echo done", "ajsoftworks/other"),
     ("flock /tmp/l wc -c 'sed -n 1ep x'; eval echo \"sed -n 1ep x\"; crontab <<< '0 * * * * ls'", "ajsoftworks/other"),
     ("uv run --python-preference system sed -n p f; uv run --python-preference only-system sed -n p -- \"$f\"", "ajsoftworks/other"),  # the same slot, a script it reads
     ("printf 'a b' | xargs -n1 echo; ls | parallel gzip; printf x | xargs -I{} sh -c 'echo \"$1\"' _ {}; sudo -u bob ls; env -u X ls", "ajsoftworks/other"),
-    ("bash install.sh <<< '*'; crontab <<< '0 * * * * ls'; bash -s <<< 'echo hi'; uv run -p 3.12 pytest", "ajsoftworks/other"),  # a here-string to a script is data
+    ("bash install.sh <<< '*'; crontab <<< '0 * * * * ls'; bash -s <<< 'echo hi'; uv run -p 3.12 pytest tests/test_x.py", "ajsoftworks/other"),  # a here-string to a script is data
     ("bash -c 'cat > /tmp/x' <<< 'sed 1e f'", "ajsoftworks/other"),  # bash -c reads its code from -c, the here-string is data
     # 2>&1 copies a descriptor (no file named 1), and a later
     # redirect to /dev/null makes no earlier operand a write target.
@@ -2365,6 +2433,50 @@ def wsl_sweep(g, home):
     return fails
 
 
+# A whole test suite outside the heavy pool (#940), and a timeout around the pool shorter
+# than the command takes by the pool's log (#953).
+SUITES = "ajsoftworks/suites"
+WHOLE = [
+    "pytest", "pytest -q", "uv run pytest -q 2>&1 | tail -3", ".venv/bin/pytest tests/", "python3 -m pytest -q", "pytest .", "pytest web/tests",
+    "uv run --with pytest python -m pytest tests/ -q -ra", "timeout 600 uv run pytest -q", "FOO='a b' pytest -q", "py.test -x",
+    "cd /tmp; cd ~/ajsoftworks/suites && make test", "make test", "make ci", "make all", "make sub", "make lint unit", "make one", "make note", "make some", "make short",
+    "make -C ~/ajsoftworks/suites test", "make -C ../suites test", "make -f Makefile test", "make -j 4 test", "gmake test", "make -k test PORT=1",
+    "pytest -n auto tests/test_x.py", "pytest -n4 tests/test_x.py", "pytest --numprocesses=6 -k foo", 'pytest -m "not slow"', "pytest tests/test_*.py",
+    "pytest tests/test_x.py tests", "pytest -q --tb short", 'pytest -W "ignore::x" -q', "pytest --ignore tests/test_x.py", "pytest -q --deselect tests/a.py::b",
+    "bash -c 'cd x && pytest -q'", "(pytest -q) &", "if pytest -q; then echo ok; fi", "x=$(pytest -q)", "bash <<'E'\npytest -q\nE", "time pytest -q",
+    "nice -n 5 pytest -q", "flock /tmp/mine.lock pytest -q", "coverage run -m pytest", "eval 'pytest -q'",
+    "cargo test", "cargo +nightly test", "cargo test -q -p klepsydra-fleet --lib", "cargo nextest run", "cargo test -- --nocapture --test-threads=1",
+    "npx playwright test", "npx -y playwright@1.63 test --workers=1 --reporter list", "pnpm exec playwright test",
+    "pytest tests/unit", "pytest web/tests/unit/ -q", "pytest -xq", "pytest --cov-report xml", "pytest --strict-markers tests", "pytest -n $N -q", "pytest --cov src/x",
+    "timeout " + "9" * 400 + " pytest", "python3 -W error -m pytest", "python3 -m coverage run -m pytest", "npx -p playwright playwright test", "make file", "command pytest", "make -Cnh test",
+    "timeout 2900 fleet heavy make pre-push", 'timeout -k 5 20 fleet heavy uv run pytest -k "a or b"', "timeout 45m fleet heavy make pre-push", "timeout 60 fleet heavy bash big.sh",
+]  # fmt: skip
+REFUSED += [(c, SUITES, "heavy") for c in WHOLE]
+REFUSED += [("pytest -q; rm -rf ~/ajsoftworks/klepsydra/fleet", SUITES, "protected")]  # the graver cause is the one it names
+ALLOWED += [(c, SUITES) for c in [
+    "pytest tests/test_x.py", "pytest tests/test_x.py::a -n 2", "pytest -k foo", "pytest -q -kfoo", "pytest --co -q", "pytest --version", "pytest --lf",
+    "pytest -m browser", "pytest tests/unit/corpus", 'pytest "$T"', 'pytest -q "$@"', "pytest -n 8 --collect-only", "for f in tests/*.py; do pytest $f; done",
+    "fleet heavy pytest -q", "FLEET_HEAVY_TIMEOUT=60 fleet heavy make test", "flock -o /tmp/fleet-heavy.lock pytest -q", 'flock "$LOCK" pytest -q',
+    "flock -o /tmp/fleet-heavy.lock -c 'pytest -q'", "fleet heavy bash -c 'pytest -q'", "bash ~/x/heavy.sh pytest", "nice bash ~/x/heavy.sh make test",
+    "ssh tigris 'cd x && pytest -n 8'", "ssh tigris pytest -n 8",
+    "make lint", "make", "make help", "make slow", "make own", "make pooled", "make pre-push", "make -n test", "make -sn test", "make some ARGS=tests/test_x.py", "make nosuch",
+    "make test UV='fleet heavy uv run'", "make -C /nosuch test", "make $T", "make loop", "make -f GNUmakefile.big test", "make -f pipe.mk test",
+    "cargo test palette", "cargo test --lib history", "cargo test --no-run", "cargo build", "cargo test -- one", "cargo test --test it", "cargo nextest list",
+    "npx playwright test a.spec.js", "npx playwright test -g x", "npx playwright install chromium", "npm test", "node --test src/*.test.js",
+    "echo pytest", "git commit -m 'make test && pytest'", "cat > /tmp/n.md <<'E'\npytest -q\nmake test\nE", "grep -rn pytest .", "which pytest",
+    "uv run --with pytest python x.py", "uv add pytest", "pip install pytest", "case x in pytest) ;; esac", "python3 x.py -m pytest",
+    "python3 - <<'E'\nimport subprocess\nsubprocess.run([PY, '-m', 'pytest', '-q'], cwd=w)\nE", "python3 -c \"import os; os.system('pytest -q')\"",
+    "timeout 3200 fleet heavy make pre-push", "timeout 20 fleet heavy make other", 'timeout 5 fleet heavy uv run pytest $T', "timeout $N fleet heavy make pre-push",
+    "pytest -n \u00b2 tests/test_x.py", "pytest -xk foo", "pytest -qkfoo", "pytest --cov-report term-missing tests/test_x.py", "pytest --cov src tests/test_x.py",
+    "pytest --new-option x tests/test_x.py", "pytest --plug tests tests/test_x.py", "pytest tests $ARGS", "pytest tests/notes.txt", "pytest --showlocals tests/test_x.py", "pytest README.md", 'pytest -m "$M"', "pytest $N", "make auto", "make wild", "PYTEST_WORKERS=1 make one", "command -v pytest", "command -V make test", "pytest docs", "PYTEST_ADDOPTS='-k foo' pytest", "cargo test --doc", "FILE=tests/test_a.py make file",
+    "timeout 0 fleet heavy make pre-push", "timeout " + "9" * 400 + " fleet heavy make pre-push", "timeout 5 fleet heavy bash " + "x" * 250 + " quick",
+    "npx -p playwright tsc", "python3 -m playwright test",
+    "FLEET_HEAVY_TIMEOUT=9 fleet heavy make pre-push", "timeout 1h fleet heavy make pre-push",
+]]  # fmt: skip
+REFUSED += [(c, "", "heavy") for c in ("make -C ajsoftworks/suites test", "make -C ajsoftworks/suites sub")]  # (its folder's Makefile, not the cwd's)
+ALLOWED += [("timeout 2900 fleet heavy make pre-push", "ajsoftworks/other")]  # no run of it here is on record
+
+
 # What the name-folder ways say, done.
 ALLOWED += [
     ("cd /tmp/q12/repo; git -C /tmp/q12/repo remote remove origin", "ajsoftworks/klepsydra/.claude/worktrees/w"),
@@ -2556,6 +2668,8 @@ WAY_JOBS = [
     ("while :; do gh pr view 5; sleep 9; done", "", ("wait-pr", "wait-checks")),
     ("until gh pr checks 5 | grep -q pass; do sleep 9; done", "", ("wait-checks", "wait-pr")),
     ("wsl -u root id", "", ("root",)),
+    ("make test", SUITES, ("heavy", "fewer-tests")),
+    ("timeout 2900 fleet heavy make pre-push", SUITES, ("heavy",)),
 ]
 
 
@@ -2594,6 +2708,28 @@ WAY_FILLS = [
     ("tmux load-buffer f \\; paste-buffer -t smoke \\; send-keys -t %5 Enter", ["fleet send PANE "]),
     ("tmux load-buffer f \\; capture-pane -p -t %5", ["fleet send PANE "]),
     ("tmux send-keys -t '%3;' capture-pane -p", ["fleet send %3 "]),
+    # The same command, in the pool.
+    ("cd ~/ajsoftworks/suites && make -k test PORT=1 | tail", ["`cd ~/ajsoftworks/suites && fleet heavy make -k test PORT=1`"]),
+    ("A='b c' D= timeout -k 5 10m uv run pytest -m \"not slow\" 2>/dev/null", ["`A='b c' D= FLEET_HEAVY_TIMEOUT=600 fleet heavy uv run pytest -m 'not slow'`"]),
+    ("time nice -n 5 pytest tests/test_*.py", ["`fleet heavy nice -n 5 pytest tests/test_*.py`"]),
+    ('X=1 pytest -o "a=$X" -n 8 ~/t', ['`X=1 fleet heavy pytest -o "a=$X" -n 8 ~/t`']),
+    ('PYTHONPATH="$PWD/src" pytest -q "--rootdir=$X"', ['`PYTHONPATH="$PWD/src" fleet heavy pytest -q "--rootdir=$X"`']),
+    ("timeout $T pytest -q", ["`fleet heavy timeout $T pytest -q`"]),
+    ("pytest --cov=\"$HOME\"'$x'", ["put `fleet heavy` before the command"]),  # a $ that is no variable beside one that is
+    ('X="$HOME \\$y" pytest', ["put `fleet heavy` before the command"]),
+    ("pytest --rootdir=$HOME'$x'", ["put `fleet heavy` before the command"]),
+    ('pytest "--rootdir=${HOME}/$X"', ['`fleet heavy pytest "--rootdir=${HOME}/$X"`']),
+    ("pytest -n 4 tests/test_x.py", ["3 or more workers"]),
+    ("cd ajsoftworks/'a b' && pytest", ["needs: `cd ~/'ajsoftworks/a b' && fleet heavy pytest`"]),
+    ("cd ajsoftworks/'a b' && make -C ../suites test", ["needs: `cd ~/'ajsoftworks/a b' && fleet heavy make -C ../suites test`"]),  # its shell's folder, not -C's
+    # What an earlier part sets, or a folder that is not sure, stays the command's own.
+    ("cd ~/ajsoftworks/suites && export X=1 && pytest -q", ["needs, in its place in your command: `fleet heavy pytest -q`"]),
+    ("X=1; pytest -q", ["needs, in its place in your command: `fleet heavy pytest -q`"]),
+    ("cd /tmp/gone; pytest -q", ["needs, in its place in your command: `fleet heavy pytest -q`"]),
+    ("bash -c 'cd /tmp && pytest -q'", ["needs, in its place in your command: `fleet heavy pytest -q`"]),
+    ("X=$(id -u) pytest -q", ["put `fleet heavy` before the command"]),  # what the guard cannot write again
+    ("cd ~/ajsoftworks/suites; timeout 2900 fleet heavy make pre-push", ["`cd ~/ajsoftworks/suites && FLEET_HEAVY_TIMEOUT=3540 fleet heavy make pre-push`", "up to 47 min", "waits 5 min"]),
+    ("cd ~/ajsoftworks/suites; X=1 timeout 9 nice fleet heavy uv run pytest -k 'a or b'", ["`cd ~/ajsoftworks/suites && X=1 FLEET_HEAVY_TIMEOUT=60 nice fleet heavy uv run pytest -k 'a or b'`"]),
 ]
 
 
@@ -2635,6 +2771,11 @@ def ways_out(g, home):
                 fails.append(f"a way the text does not hold: {what!r} -> {way or text!r}")
             if not way:
                 continue
+            if job == "heavy":  # the refused command itself in the pool: its own words, no blank, and only where it ran
+                verdict = g.decide(bash_payload(way, cwd, home), str(home))
+                if verdict or not re.search(r"(^| )fleet heavy \S", way):
+                    fails.append(f"a way that fails: {what!r} (cwd ~/{cwd}) -> {way!r}: {verdict}")
+                continue
             blanks = set(BLANK.findall(way))
             if blanks - set(BLANKS):
                 fails.append(f"a blank nobody can fill: {way!r}")
@@ -2663,6 +2804,24 @@ def ways_out(g, home):
         judge(cmd, bash_payload(cmd, "", home), "", "")
         got = g.decide(bash_payload(cmd, "", home), str(home)) or ("", "")
         fails += [f"a blank filled wrongly: {cmd!r} names no {x!r}: {got[1][-420:]}" for x in want if x not in got[1]]
+    return fails
+
+
+def makefile_time(g, home):
+    """A Makefile with a long run of spaces is read in linear time, and one that names itself
+    over and over, or runs very long lines, is given up on."""
+    fails = []
+    for name, text, kind in (
+        ("spaces", "X = a" + " " * 60000 + "b\n" + "y" + " " * 60000 + "z\ntest:\n\tpytest\n", "heavy"),
+        ("itself", "A = $(A) $(A) $(A) $(A) $(A) $(A)\ntest:\n\techo $(A)\n\tpytest\n", None),
+        ("again", "test all:\n" + "\t$(MAKE) -f again.mk all\n" * 20, None),
+        ("long", "L = " + "a;" * 2000 + "\ntest:\n" + "\t$(L) pytest a.py\n" * 150 + "\tpytest\n", None),
+    ):
+        (home / "ajsoftworks" / "suites" / f"{name}.mk").write_text(text)
+        t = time.monotonic()
+        got = g.decide(bash_payload(f"make -f {name}.mk test", SUITES, home), str(home))
+        if (spent := time.monotonic() - t) > 1.5 or (got and got[0]) != kind:
+            fails.append(f"{name}.mk: {got and got[0]} after {spent:.1f} s")
     return fails
 
 
@@ -2740,6 +2899,7 @@ def run_cases(folder, home, wrapper=False, fails=None):
         if flagged:
             fails.append(f"lines of AJ's current needs-you.md read as choices: {flagged[:3]}")
         fails += ways_out(g, home)
+        fails += makefile_time(g, home)
         fails += needs_you_sweeps(g)
         fails += install_doc()
         fails += wsl_sweep(g, home)
@@ -3104,7 +3264,7 @@ ALLOWED += [
 ]
 
 # Calls the bash entry decides alone: a worktree's own work, a plain folder.
-FAST = [("ls -la", ""), ("uv run pytest -q", WT), ("echo hi >> notes.md", WT), ("npm test", "ajsoftworks/other"),
+FAST = [("ls -la", ""), ("uv run ruff check src", WT), ("echo hi >> notes.md", WT), ("npm test", "ajsoftworks/other"),
         ("cat fleet/cap.sh", WT)]  # fmt: skip
 
 REAL_NEEDS_YOU = Path.home() / "ajsoftworks" / "fleet-briefing" / "needs-you.md"
@@ -3720,8 +3880,8 @@ MUTANTS = [
     ('sed r files unread', 'fleet_guard.py', '                for f in r.r:', '                for f in []:'),
     ('expansions unseen in a word', 'shellpath.py', '                    if st.get("var") or st.get("subst"):', '                    if st.get("subst"):'),
     ('$NAME unseen', 'shellpath.py', '            elif c == "$" and i + 1 < n and VAR_START.match(s[i + 1]):', '            elif False:'),
-    ('$NAME in double quotes unseen', 'shellpath.py', '                st["var"] = st.get("var") or (c == "$" and i + 1 < n and bool(VAR_START.match(s[i + 1])))\n', ''),
-    ('${...} unseen', 'shellpath.py', '        st["has"] = st["var"] = True\n        self.expansions(inner, here())', '        st["has"] = True\n        self.expansions(inner, here())'),
+    ('$NAME in double quotes unseen', 'shellpath.py', '                    st["var"], st["dollars"] = True, st.get("dollars", 0) + 1\n', '                    pass\n'),
+    ('${...} unseen', 'shellpath.py', '        st["has"] = st["var"] = True\n        st["dollars"]', '        st["has"] = True\n        st["dollars"]'),
     ('unquoted expansions not split', 'shellpath.py', '                    if st.get("split"):\n                        st["seg"].split_words.add', '                    if False:\n                        st["seg"].split_words.add'),
     ("eval's built words not read alone", 'fleet_guard.py', '        code |= {w for w in ev if re.search(r"[$`]", w)}  # (eval echo "$a": the value runs, read alone too)', '        code |= set()  # (eval echo "$a": the value runs, read alone too)'),
     ("eval's words read alone", 'fleet_guard.py', '                whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")', '                whole = ep in ("eval", "ssh", "su", "wsl", "wsl.exe", "at", "batch")'),
@@ -4112,7 +4272,9 @@ MUTANTS = [
     ("Monitor not read", "fleet_guard.py", '    if tool in ("Bash", "Monitor"):', '    if tool == "Bash":'),
     ("fast path skips Monitor", "fleet-guard.sh", "  Bash | Monitor) ;;", "  Bash) ;;"),
     ('needs-you reads the whole command', "fleet_guard.py", '            text = cmd if not ok else ', '            text = cmd if True else '),
-    ("fast path skips deleting programs", "fleet-guard.sh", "    ! $cmd =~ $words && ", "    "),
+    ("fast path skips deleting programs", "fleet-guard.sh", " ! $cmd =~ $words && ", " "),
+    ("the entry skips a test runner", "fleet-guard.sh", " ! $cmd =~ $suites && ", " "),
+    ("the entry skips a timeout around the pool", "fleet-guard.sh", "|timeout.*heavy'", "'"),
     ("fast path skips . and ..", "fleet-guard.sh", " ! $cmd =~ $dots &&", ""),
     ("fast path reads a JSON tab as a letter", "fleet-guard.sh", "  cmd=${raw//\\\\[tnr]/ }", "  cmd=$raw"),
     ("git alias ! kept", "fleet_guard.py", '    w = w.lstrip("!")  # a git alias value: !cmd runs cmd', "    pass"),
@@ -4399,6 +4561,70 @@ MUTANTS = [
     ("a pull of main told only to make a worktree", 'fleet_guard.py', 'return sub == "pull" or', "return"),
     ("checks waited on as an event first", 'fleet_guard.py', "return ways[::-1] if", "return ways if"),
     ("a way that fails in the main checkout", 'fleet_guard.py', '"cd /tmp && claude -p \'PROMPT\'"', '"claude -p PROMPT"'),
+    ("a suite run outside the pool", 'fleet_guard.py', "        whole = all(whole_suite(", "        whole = False and all(whole_suite("),
+    ("a suite in the pool refused", 'fleet_guard.py', '(base(words[ei]) == "fleet" and words[ei + 1 : ei + 2] == ["heavy"])', "False"),
+    ("a suite on another machine refused", 'fleet_guard.py', 'if base(words[ei]) == "ssh" or', "if"),
+    ("a suite under the pool's lock refused", 'fleet_guard.py', 'any("heavy" in w or "$" in w for w in words[pi:])', "False"),
+    ("any lock read as the pool's", 'fleet_guard.py', 'any("heavy" in w or "$" in w for w in words[pi:])', "True"),
+    ("code in the pool judged as outside it", 'fleet_guard.py', "ctx.held = held or (pi < len(words) and takes_slot(words, pi))", "ctx.held = held"),
+    ("an interpreter's strings read as a suite", 'fleet_guard.py', "                ctx.held = True  #", "                ctx.held = held  #"),
+    ("the pool left on after its command", 'fleet_guard.py', "                    ctx.at = here\n                ctx.held = held\n        # Every", "                    ctx.at = here\n        # Every"),
+    ("many workers on one file allowed", 'fleet_guard.py', 'v in ("auto", "logical") or (v.isdecimal()', 'False and (v.isdecimal()'),
+    ("a $ in quotes beside a variable expanded", 'fleet_guard.py', ' or (i in s.var_words and w.count("$") != s.dollars[i])', ''),
+    ("a variable in double quotes not counted", 'shellpath.py', 'st["var"], st["dollars"] = True, st.get("dollars", 0) + 1', 'st["var"] = True'),
+    ("a variable in braces not counted", 'shellpath.py', '        st["has"] = st["var"] = True\n        st["dollars"] = st.get("dollars", 0) + 1\n', '        st["has"] = st["var"] = True\n'),
+    ("a Makefile that names itself read to the end", 'fleet_guard.py', '        self.spend(1 + len(text) // 256)\n', ''),
+    ("a make that calls itself read to the end", 'fleet_guard.py', '    ctx.spend(20 + len(text) // 8 + 4 * len(segs))\n', ''),
+    ("a look for a program read as its run", 'fleet_guard.py', 're.match(r"-p?[vV]", x)', 'False'),
+    ("options in PYTEST_ADDOPTS not seen", 'fleet_guard.py', 'any(w.startswith("PYTEST_ADDOPTS=") for w in ctx.all_words) or', ''),
+    ("a folder's letters read as make's dry run", 'fleet_guard.py', '-(?:(?![CfIoWEO])[A-Za-z])*[nqtvh]', '-[A-Za-z]*[nqtvh]'),
+    ("a digit that is no number crashes", 'fleet_guard.py', '(v.isdecimal() and', '(v.isdigit() and'),
+    ("a repo's unit tests allowed", 'fleet_guard.py', 'if parts[-1] == "unit" and len(parts) > 1:', 'if False:'),
+    ("a filter joined to a flag not seen", 'fleet_guard.py', 'for x in ([f"-{m[1]}", f"-{m[2]}"] if m else [w])', 'for x in [w]'),
+    ("a plugin's option read as a flag only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (False,)]'),
+    ("a plugin's option read with a value only", 'fleet_guard.py', 'for guess in (False, True)]', 'for guess in (True,)]'),
+    ("a marker from a variable read as a leave-out", 'fleet_guard.py', 'any("$" in m or not re.match', 'any(not "$" in m and not re.match'),
+    ("a worker for each CPU not counted", 'fleet_guard.py', 'elif re.fullmatch(r"shell (.*\\s)?nproc', 'elif False and re.fullmatch(r"shell (.*\\s)?nproc'),
+    ("a Makefile's or read as unknown", 'fleet_guard.py', 'elif inner.startswith("or "):', "elif False:"),
+    ("a Makefile's strip read as unknown", 'fleet_guard.py', 'elif inner.startswith("strip "):', "elif False:"),
+    ("make's own words read as none", 'fleet_guard.py', '                    out.append("$_")\n', '                    pass\n'),
+    ("make's $< read as nothing", 'fleet_guard.py', 'out.append(self.vars.get(c, "$_"))', 'pass'),
+    ("a variable set for make ignored", 'fleet_guard.py', '{"MAKE": "make", **environ}', '{"MAKE": "make"}'),
+    ("a Makefile of spaces read slowly", 'fleet_guard.py', 'now, line = [], re.sub(r"\\s{2,}", " ", line)', 'now = []'),
+    ("python's own option read as the script", 'fleet_guard.py', 'k += 2 if rest[k] in ("-W", "-X") else 1', 'k += 1'),
+    ("npx's package read as its program", 'fleet_guard.py', 'k += 2 if words[k] in ("-p", "--package") else 1', 'k += 1'),
+    ("a timeout of 0 read as a limit", 'fleet_guard.py', '[m[2]] or None if m else None', '[m[2]] if m else None'),
+    ("a timeout past any number crashes", 'fleet_guard.py', '(\\d{1,9}(?:\\.\\d+)?)([smhd]?)', '(\\d+(?:\\.\\d+)?)([smhd]?)'),
+    ("a timeout that is not read dropped", 'fleet_guard.py', '    k = k if limit else pi\n', ''),
+    ("a variable's name quoted with its value", 'fleet_guard.py', 'if ASSIGN.match(w) and i < program_index(s.words) else ("", w)', 'if ASSIGN.match(w) and i < program_index(s.words) and i not in s.var_words else ("", w)'),
+    ("the folder the run needs not named", 'fleet_guard.py', '    if opened[0] != ctx.cwd:\n', '    if False:\n'),
+    ("the folder of make's -C named as the shell's", 'fleet_guard.py', 'run = placed(lead, cmd, s, segs, opened, ctx)', 'run = placed(lead, cmd, s, segs, here, ctx)'),
+    ("what an earlier part sets left out", 'fleet_guard.py', ' or any(base("".join(x.words[:1])) != "cd" for x in before)', ''),
+    ("a folder that is not sure named", 'fleet_guard.py', 'len(opened) != 1 or "/:" in opened[0] or', ''),
+    ("a nested command's run named alone", 'fleet_guard.py', 'shell.get(id(s), here), None if depth else segs)', 'shell.get(id(s), here), segs)'),
+    ("a cut target's runs counted", 'fleet_guard.py', 'return key if len(key) < 200 else ""', 'return key[:200]'),
+    ("two workers refused", 'fleet_guard.py', "PARALLEL_WORKERS = 3", "PARALLEL_WORKERS = 2"),
+    ("a marker's few tests refused", 'fleet_guard.py', 'or any("$" in m or not re.match(r"\\s*\\(?\\s*not\\b", m)', 'or any("$" in m'),
+    ("an option's value read as the file named", 'fleet_guard.py', "i += 2 if rest[i] in valued or", "i += 2 if"),
+    ("a variable that may name a file refused", 'fleet_guard.py', 'if any("$" in w or w.startswith("@") for ops in reads for w in ops) or', "if"),
+    ("a glob over every test file allowed", 'fleet_guard.py', '    if parts and re.fullmatch(r"(test_)?\\*(_test)?\\.py", parts[-1]):\n        parts.pop()\n', ""),
+    ("cargo's one test refused", 'fleet_guard.py', "bool(sub) and len(ops) == sub and", "bool(sub) and"),
+    ("playwright's one spec refused", 'fleet_guard.py', 'return ops == ["test"] and', 'return ops[:1] == ["test"] and'),
+    ("a make target's needs not followed", 'fleet_guard.py', "            todo += self.rules[t][0]\n", ""),
+    ("a make variable given on the line ignored", 'fleet_guard.py', "        self.vars.update(given)\n", ""),
+    ("a Makefile's call not read", 'fleet_guard.py', 'elif inner.startswith("call "):', "elif False:"),
+    ("a recipe that takes its own slot refused", 'fleet_guard.py', "and not takes_slot(s.words, pi) and whole_suite", "and whole_suite"),
+    ("make -C read in the wrong folder", 'fleet_guard.py', "    for d in dirs if depth else ():", "    for d in dirs:"),
+    ("a recipe's make -C read in the wrong folder", 'fleet_guard.py', "    for d in dirs if depth else ():", "    for d in ():"),
+    ("a dry make refused", 'fleet_guard.py', "        if MAKE_DRY.fullmatch(w):\n", "        if False:\n"),
+    ("a pipe read as a Makefile", 'fleet_guard.py', "if os.path.isfile(path) and os.path.getsize(path) <= MAKEFILE_MAX:", "if os.path.exists(path) and not path.endswith('.mk') or path.endswith('.mk') and 1 / 0:"),
+    ("a Makefile of any size read", 'fleet_guard.py', "os.path.getsize(path) <= MAKEFILE_MAX", "True"),
+    ("a suite named before a graver cause", 'fleet_guard.py', "            ctx.heavy = (opened, *got)\n        return\n    try:\n        whole = all(", "            ctx.heavy = (opened, *got)\n        return\n    ctx.findings = [] if ctx.findings else ctx.findings\n    try:\n        whole = all("),
+    ("a short timeout around the pool allowed", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if True:\n"),
+    ("the wait for a slot not counted", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if limit >= longest:\n"),
+    ("a run the pool ended counted as the longest", 'fleet_guard.py', 'and x[6] not in ("124", "137")', ""),
+    ("another repo's runs counted", 'fleet_guard.py', 'if line.endswith(f"\\t{key}\\n"):', 'if line.endswith(key.split(":")[1] + "\\n"):'),
+    ("the timeout kept around the pool", 'fleet_guard.py', "    k, limit = outer_timeout(s.words, pi)\n", "    k, limit = pi, None\n"),
     ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
