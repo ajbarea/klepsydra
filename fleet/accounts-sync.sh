@@ -165,7 +165,7 @@ for DST in "${dsts[@]}"; do
     # shellcheck disable=SC2016 # jq's own variables
     MERGE='(. * $w) + ($w | del(.projects))'
     if [[ -e $DST/.claude.json ]] && ! jq -e 'type == "object"' "$DST/.claude.json" >/dev/null 2>&1; then
-      err "$DST/.claude.json does not parse; left as it is"
+      if (( check )); then differs "$DST/.claude.json does not parse"; else err "$DST/.claude.json does not parse; left as it is"; fi
       drift=1
     elif [[ -n $want ]]; then
       # Drift is a merge that would change the file: keys only the second

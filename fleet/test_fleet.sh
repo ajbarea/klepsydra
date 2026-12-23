@@ -2282,6 +2282,13 @@ for d in cfg-a cfg-b; do
   [[ ! -e $work/$d-settings.keep ]] || mv -- "$work/$d-settings.keep" "$work/$d/settings.json"
 done
 rmdir -- "$work/cfg-b" 2>/dev/null
+if [[ ! -e $work/cfg-b ]]; then
+  ln -s cfg-a "$work/cfg-b"
+  check "#988: a folder the sync will not run on is not reported as 0 differences" "$(doctor | grep -E "^FAIL +settings $work/cfg-b" | sed 's/.*cfg-b: //')" "it cannot be compared, and the sync says why: fleet accounts sync"
+  rm -- "$work/cfg-b"
+else
+  check "#988: cfg-b is this block's own to remove" "left behind" ""
+fi
 # The lock folder, from the installed hook's own block.
 lkrun="$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)"
 check "#518: a lock folder the hooks can use is ok, and named" "$(doctor | grep 'lock folder')" "ok   lock folder: $(tilde "$lkrun")"
@@ -6254,6 +6261,10 @@ for v in '' '{"hooks":[]}' '{"hooks":"x"}' '{"hooks":{"PreToolUse":"x"}}' '{"hoo
   check "#988: settings the hook cannot be added to leave the folder as it is, and the sync and --check fail: $v" \
     "$(gsync "$gdst" >/dev/null; echo $?) $(gsync --check "$gdst" >/dev/null; echo $?) $(cmp -s "$gdst/settings.json" "$work/gdst-before" && echo same) $(gsync --check "$gdst" | grep -c "^differs: $gdst/settings.json ")" "1 1 same 1"
 done
+cp "$work/gsrc-before" "$gsrc/settings.json"; gsync "$gdst" >/dev/null; printf '{"numStartups":1}' >"$gsrc/none"; printf '{"x' >"$gdst/.claude.json"
+check "#988: --check lists a .claude.json that does not parse, and both leave it" \
+  "$(gsync --check "$gdst" | grep '^differs' | sed "s|$gdst/||") $(gsync "$gdst" >/dev/null; echo $?) $(cat "$gdst/.claude.json")" 'differs: .claude.json does not parse 1 {"x'
+rm -f -- "$gsrc/none" "$gdst/.claude.json"
 printf '{"model":"m","hooks":{"PreToolUse":["x",{"hooks":null},{"hooks":[{"args":"y"},3]}]}}\n' >"$gsrc/settings.json"; rm -f -- "$gdst/remote-settings.json"; gsync "$gdst" >/dev/null
 check "#988: odd entries that are not the guard's are copied as they stand" "$(grest)" "true"
 printf '{"channelsEnabled":true}\n' >"$gdst/remote-settings.json"

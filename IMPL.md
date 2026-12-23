@@ -12,7 +12,7 @@
 - Review r1 (fresh Opus, on 63f4e624): 1 Blocking (an organization that stops a folder's own hooks read as ok), 5 Should-fix, 2 nits; fixed.
 - Review r2 (fresh Opus, on fd0344b4): 2 Should-fix (merged settings with `disableAllHooks`; removal left a hand-added entry), 5 nits; fixed
   but a quoted `"false"`, which reads as a stop on purpose.
-- Review r3 (fresh Opus, on 9eb47879): clean, 2 nits. After it: `--check` lists settings it cannot use as a difference; one verify pass.
+- Review r3 (fresh Opus, on 9eb47879): clean, 2 nits. After it: `--check` lists settings and a .claude.json it cannot use as differences; verified by a fresh reader, whose one finding is fixed.
 **Next**: PR's CI, merge; then `fleet install`, `fleet accounts sync` and the live proof on the lab
 login (one harmless refused command in a running and in a new session). Then back to feat/guard-misfire-941.
 **Verify**: `make test-fleet FLEET_SHARD=accounts` and `FLEET_SHARD=doctor`.
