@@ -86,13 +86,14 @@ export function compactPick(parts, max = COMPACT_PARTS) {
 
 export const receiptText = (parts) => parts.map((p) => p.text).join(" · ");
 
-/** The guardrail chip: its short visible text and its full accessible name. null with none blocked. */
+/** The guardrail chip: its short visible text and its full accessible name. null with none.
+ * "Refused", not "blocked": the header's "blocked" counts sessions waiting on you (#974). */
 export function chipLabel(count) {
-  const blocked = n(count);
-  if (!blocked) return null;
+  const refused = n(count);
+  if (!refused) return null;
   // The name starts with the visible words, so speaking them finds the button (WCAG 2.5.3).
-  const calls = blocked === 1 ? "tool call" : "tool calls";
-  return { short: `${blocked} blocked`, full: `${blocked} blocked: ${calls} a hook or config rule turned down` };
+  const calls = refused === 1 ? "tool call" : "tool calls";
+  return { short: `${refused} refused`, full: `${refused} refused: ${calls} a hook or config rule turned down` };
 }
 
 /** The partial mark's reason, in full: the mark itself is one word. */

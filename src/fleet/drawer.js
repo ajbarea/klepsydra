@@ -272,21 +272,21 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
   }
 
   function blockedSection(guardrails, total, nameOf) {
-    const s = section("ledger-blocked", "Blocked today");
+    const s = section("ledger-blocked", "Tool calls refused today");
     const scope = filter === null ? "" : " in this session";
     if (!total) {
-      s.append(el("p", "none", `No tool calls blocked today${scope}.`));
+      s.append(el("p", "none", `No tool calls refused today${scope}.`));
       return s;
     }
     const cut = total > guardrails.length ? `, the newest ${guardrails.length} below` : "";
-    s.append(el("p", "hint", `${plural(total, "tool call")} blocked today${scope} by a config rule or a hook${cut}.`));
+    s.append(el("p", "hint", `${plural(total, "tool call")} refused today${scope} by a config rule or a hook${cut}.`));
     if (filter !== null) {
       s.append(el("p", "hint", "The count on the card is the whole session; this list is today's."));
     }
     s.append(
       table(
         "ledger-blocked-table",
-        "Tool calls blocked today",
+        "Tool calls refused today, one a row",
         ["Time", "Character", "Tool", "Source"],
         guardrails.map((g) => {
           const time = el("time", null, clock(g.at), { datetime: new Date(g.at * 1000).toISOString() });
