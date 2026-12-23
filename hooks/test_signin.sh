@@ -195,6 +195,7 @@ check "claude: the address, when asked" "$(L signin-name "$home_key")" "$MAIL"
 check "gh: the account name" "$(L signin-name gh)" "$LOGIN"
 check "copilot: the account name" "$(L signin-name copilot)" "$LOGIN"
 check "agy does not say" "$(L signin-name agy 2>&1)" "Antigravity's CLI does not say which Google account it uses."
+# shellcheck disable=SC2016 # a key as an attacker would write it
 for bad in claude-000000000000 'claude-../../x' '$(id)' '' "agy x"; do
   check "a key klepsydra does not know ('$bad') is refused" "$(L signin "$bad" 2>&1 </dev/null | grep -c 'gone\|not an account'; grep -c "auth login" "$T/calls")" $'1\n0'
 done

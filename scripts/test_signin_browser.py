@@ -9,7 +9,7 @@ a click, nothing of it reaches the console, and the phone wall has none of it.
     uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py [CASE...]
 
 Set $KLEPSYDRA_SIGNIN_SHOT to a folder for a screenshot of each surface.
-Needs what test_wall_browser.py needs.
+Needs what test_wall_browser.py needs, and cargo for the phone.
 """
 
 import functools
@@ -18,6 +18,7 @@ import json
 import os
 import pathlib
 import sys
+import tempfile
 import threading
 import time
 
@@ -25,6 +26,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_accounts_browser as accounts_suite  # noqa: E402
+import test_phone_browser as phone_suite  # noqa: E402
 import test_wall_browser as wall_suite  # noqa: E402
 from test_accounts_browser import AGY, COPILOT, HOME, TEAM  # noqa: E402
 from test_wall_browser import calls, open_app, open_settings  # noqa: E402
@@ -87,6 +89,7 @@ ROW = """(id) => {
     shown: seen(row), tone: si.dataset.tone, icon: seen(si.querySelector('.si-icon svg')), state: si.querySelector('.si-state').textContent,
     more: si.querySelector('.si-more').textContent, code: seen(si.querySelector('.si-code')) ? si.querySelector('.si-digits').textContent : null,
     who: seen(si.querySelector('.si-who')) ? si.querySelector('.si-who').textContent : null, note: si.querySelector('.si-note').textContent,
+    under: si.getBoundingClientRect().top >= row.querySelector('.settings-row-info').getBoundingClientRect().bottom - 1 && si.offsetWidth > row.clientWidth * 0.8,
     acts: [...si.querySelectorAll('.si-acts button')].map((b) => b.textContent), toggle: Boolean(row.querySelector('.tog')),
     small: Math.min(...[...si.querySelectorAll('*')].filter((e) => seen(e) && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => parseFloat(getComputedStyle(e).fontSize))),
     inside: [...si.querySelectorAll('button, p, output')].filter(seen).every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }),
@@ -129,6 +132,7 @@ def every_state(wall):
             wall.check(all(m["shown"] and m["icon"] and m["inside"] and m["small"] >= 12 for m in got.values()), f"{tag}: each is drawn whole, with an icon, in text of 12px or more", got)
             wall.check("in 3 days" in got[HOME]["more"] and "not a usage limit" in got[TEAM]["more"], f"{tag}: a login's end is named, and an expired one is no limit", [got[HOME]["more"], got[TEAM]["more"]])
             wall.check(not any(w in (got[GITHUB]["state"] + got[GITHUB]["more"]).lower() for w in ("signed out", "not signed in")), f"{tag}: could not check is not signed out", got[GITHUB])
+            wall.check(all(m["under"] for m in got.values()), f"{tag}: each has a line of its own under its account", {a: m["under"] for a, m in got.items()})
             wall.check([got[a]["toggle"] for a in (HOME, GITHUB)] == [True, False], f"{tag}: GitHub is not on the meter, so it has no switch for it", None)
             wide = page.evaluate("document.documentElement.scrollWidth > innerWidth")
             wall.check(not wide and not page.seen["said"], f"{tag}: nothing scrolls sideways or complains", [wide, page.seen["said"]])
@@ -160,9 +164,11 @@ def a_github_sign_in(wall):
     press(page, GITHUB, "Cancel")
     page.wait_for_function("window.__calls.some(([c]) => c === 'signin_cancel')")
     wall.check(calls(page, "signin_open") == [["signin_open", {"key": "gh"}]] and calls(page, "signin_cancel") == [["signin_cancel", {"key": "gh"}]], "its page opens again and Cancel cancels", None)
+    press(page, GITHUB, "Copy link")
+    page.wait_for_function(f"document.querySelector('#row-account-{GITHUB} .si-note').textContent === 'Link copied.'")
     tell(page, book(rows(), ended={"gh": "in"}))
     m = row(page, GITHUB)
-    wall.check((m["tone"], m["state"], m["code"]) == ("ok", "Signed in", None), "it turns to signed in by itself, and the code is gone", m)
+    wall.check((m["tone"], m["state"], m["code"], m["note"]) == ("ok", "Signed in", None, ""), "it turns to signed in by itself, and the code and what was copied are gone", m)
     page.close()
 
 
@@ -228,6 +234,15 @@ def names_only_on_a_click(wall):
     page.evaluate("window.__late()")
     page.wait_for_timeout(100)
     wall.check(MAIL not in page.evaluate(page_text), "nor does an answer that came too late", None)
+    tell(page, book())
+    page.evaluate("() => { window.__late = null; }")
+    press(page, HOME, "Show email")
+    page.wait_for_function("Boolean(window.__late)")
+    page.click("#settings-back")
+    page.wait_for_selector("#settings", state="hidden")
+    page.evaluate("window.__late()")
+    page.wait_for_timeout(100)
+    wall.check(MAIL not in page.evaluate(page_text), "nor one that came after Settings was left", None)
     wall.check(not any(MAIL in s or "NEVERSHOWN" in s for s in page.seen["said"]), "and the console has none of it", page.seen["said"])
     page.close()
 
@@ -298,15 +313,27 @@ def checks_are_asked_for(wall):
 
 
 def the_phone_has_none_of_it(wall):
-    """The phone wall asks the app for no sign-in and draws none, whatever its page is given."""
-    page = wall.browser.new_page(viewport={"width": 390, "height": 844})
-    asked = []
-    page.on("request", lambda r: asked.append(r.url))
-    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_selector(".card")
-    page.wait_for_timeout(400)
-    wall.check(page.locator(".signin, .ny-login").count() == 0 and not any("signin" in u and not u.endswith("signin.js") for u in asked), "a page outside the app has no sign-in", asked[-5:])
-    page.close()
+    """The phone wall, from its real server: no sign-in, none asked for, and no address."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        (tmp / "klepsydra").mkdir()
+        (tmp / "fleet.json").write_text((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+        phone_suite.write_reading(tmp / "klepsydra", phone_suite.PERSONAL, "Personal", {"five_hour": (18, 5000)})
+        proc, addr = phone_suite.start_server(tmp / "fleet.json")
+        try:
+            page = wall.browser.new_page(viewport={"width": 390, "height": 844})
+            asked, said = [], []
+            page.on("request", lambda r: asked.append(r.url))
+            page.on("console", lambda m: said.append(m.text))
+            page.goto(f"http://{addr}/")
+            page.wait_for_selector(".card")
+            page.wait_for_selector(".limit-rows > *")
+            wall.check(page.locator(".signin, .ny-login").count() == 0, "the phone draws no sign-in", None)
+            wall.check(not any("signin" in u and not u.endswith("/fleet/signin.js") for u in asked), "and asks for none", asked[-5:])
+            wall.check(not any("signin" in s for s in said), "nor complains of it", said)
+            page.close()
+        finally:
+            proc.kill()
 
 
 CASES = (

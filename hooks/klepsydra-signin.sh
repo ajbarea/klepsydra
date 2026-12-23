@@ -81,6 +81,7 @@ signin_claude() { # DIR ARGS...
   shift
   (
     for v in $(compgen -e); do [[ $v == CLAUDE* || $v == ANTHROPIC* ]] && unset "$v"; done
+    # shellcheck disable=SC2030 # for this one command only
     [[ $dir == "${DEFAULT_CONFIG%/}" ]] || export CLAUDE_CONFIG_DIR=$dir
     cd -- "$HOME" && exec timeout -k 2 "$SIGNIN_ASK" "$CLAUDE" "$@" </dev/null 2>/dev/null
   )
@@ -184,7 +185,8 @@ signin_copilot_said() {
       [[ -n $h ]] || break
       [[ $h =~ ^[Cc]ontent-[Ll]ength:\ *([0-9]{1,6})$ ]] && n=${BASH_REMATCH[1]}
     done
-    (( n > 0 )) && IFS= read -r -N "$n" -t "$SIGNIN_ASK" -u "$out" body 2>/dev/null || break
+    (( n > 0 )) || break
+    IFS= read -r -N "$n" -t "$SIGNIN_ASK" -u "$out" body 2>/dev/null || break
     jq -ce 'select(.id == 1) | .result | objects | select(.isAuthenticated | type == "boolean")' <<<"$body" 2>/dev/null && break
   done
   [[ -z ${CP_PID:-} ]] || kill "$CP_PID" 2>/dev/null
@@ -264,6 +266,7 @@ signin_exec() {
   for v in $(compgen -e); do
     [[ $v == CLAUDE* || $v == ANTHROPIC* || $v == GH_TOKEN || $v == GITHUB_TOKEN || $v == COPILOT_GITHUB_TOKEN ]] && unset "$v"
   done
+  # shellcheck disable=SC2031
   [[ $TOOL != claude || $DIR == "${DEFAULT_CONFIG%/}" ]] || export CLAUDE_CONFIG_DIR=$DIR
   cd -- "$HOME" && exec "$@"
 }
@@ -319,9 +322,10 @@ signin_run() {
   SIGNIN_WORK=$(mktemp -d) || fail "No temporary folder for the sign-in."
   trap signin_end EXIT
   trap 'exit 143' TERM INT HUP
-  mkfifo -m 600 -- "$SIGNIN_WORK/said" && mkdir -- "$SIGNIN_WORK/bin" || fail "No pipe for the sign-in."
+  if ! mkfifo -m 600 -- "$SIGNIN_WORK/said" || ! mkdir -- "$SIGNIN_WORK/bin"; then fail "No pipe for the sign-in."; fi
   # The tool's browser: it hands the address to the app, which knows the PC's
   # own browser (inside WSL there may be another, or none).
+  # shellcheck disable=SC2016 # the $1 is that program's own
   printf '#!/bin/bash\nprintf '"'"'\\036open %%s\\n'"'"' "${1:-}" >%q\n' "$SIGNIN_WORK/said" >"$SIGNIN_WORK/bin/xdg-open"
   chmod 700 -- "$SIGNIN_WORK/bin/xdg-open"
   for n in wslview x-www-browser www-browser sensible-browser; do ln -s xdg-open "$SIGNIN_WORK/bin/$n"; done

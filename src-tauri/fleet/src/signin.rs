@@ -359,6 +359,7 @@ mod tests {
     #[test]
     fn only_the_companys_own_page_opens() {
         assert!(page_ok("claude", AUTH));
+        assert!(page_ok("claude", "https://claude.ai?code=true"));
         assert!(page_ok(
             "agy",
             "https://accounts.google.com/o/oauth2/v2/auth?x=1"
@@ -472,6 +473,8 @@ mod tests {
         b.end("agy", old, "failed");
         let new = b.begin("agy").unwrap();
         b.said("agy", old, "done\tin");
+        b.said("agy", old, "url\thttps://accounts.google.com/old");
+        assert_eq!(b.page("agy"), None, "nor is its page the next one's");
         b.end("agy", old, "failed");
         assert!(b.view()["going"].get("agy").is_some());
         b.end("agy", new, "timeout");

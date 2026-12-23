@@ -266,8 +266,10 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       const now = next.signin.row;
       // Another account in the row never wears the first one's name.
       if (was && (now.account !== was.account || now.state !== was.state || next.signin.going)) forget();
-      if (was && next.signin.going && note.textContent) say(note, "");
+      const before = shown?.state;
       paint();
+      // "Code copied." is over once the row says something else.
+      if (was && note.textContent && (next.signin.going || shown.state !== before)) say(note, "");
       for (const b of acts.children) setOff(b, false);
     },
     forget() {
