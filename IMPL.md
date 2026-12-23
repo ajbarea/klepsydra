@@ -45,7 +45,10 @@
   own word, never the account id alone; a login whose config names nobody keeps its row; going back to the first account is no other account
   (`Book::first`); a Copilot that is over at once says nothing on stderr. The suite's PATH has the stand-ins first, so no test can start a real tool.
 - Accepted: "Sign in again" fills in the current account's address, also when going back to the first (its address is kept nowhere).
-**Next**: r8 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+- Review r8 (fresh Opus, on 95eeda3d): 0 Blocking, 1 Should-fix, 1 nit, fixed: a second try that brought the wrong account again read
+  "Signed in"; now `Book::compare` holds each row against its first account until that is back or the new one is kept, whatever the script's
+  word. Three guards of r7 got a test.
+**Next**: r9 on a fresh reader until clean, PR, merge. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
 `cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch feat/doctor-needs-you (#1005): fleet doctor reads AJ's needs-you list, the guard's suite does not

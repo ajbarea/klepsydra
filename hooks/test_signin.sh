@@ -360,16 +360,16 @@ EOF
 lands() { # ACCOUNT KEY
   # shellcheck disable=SC2016
   printf 'j="${CLAUDE_CONFIG_DIR:+$CLAUDE_CONFIG_DIR/.claude.json}"; printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" %q >"${j:-$HOME/.claude.json}"; sleep 60\n' "$1" >"$T/login"
-  (sleep 1.5) | L signin "$2" 2>&1 | tail -1
+  (sleep 1.5) | L signin "$2" 2>&1 | grep -v '^\(url\|open\)' | tr '\n\t' ' :'
 }
 cp "$T/login" "$T/login.wait"
-check "cancelled after another account came" "$(lands "$C" "$home_key")" $'done\tother'
+check "cancelled after another account came" "$(lands "$C" "$home_key")" "ended: done:other "
 folder "$HOME/.claude" "$A"; rm -f "$HOME/.claude-team/.claude.json"
-check "cancelled after another folder's account came" "$(lands "$A" "$team_key")" $'done\ttwin'
+check "cancelled after another folder's account came" "$(lands "$A" "$team_key")" "ended: done:twin "
 rm -f "$HOME/.claude-team/.claude.json" "$HOME/.local/state/klepsydra/accounts/$team_key"
-check "cancelled after the folder's first account came" "$(lands "$C" "$team_key")" $'done\tin'
+check "cancelled after the folder's first account came" "$(lands "$C" "$team_key")" "ended: done:in "
 folder "$HOME/.claude-team" "$B"
-check "cancelled with the same account there is a cancel" "$(lands "$B" "$team_key")" $'done\tcancelled'
+check "cancelled with the same account there is a cancel" "$(lands "$B" "$team_key")" "done:cancelled "
 folder "$HOME/.claude-team" "$B"; cp "$T/login.wait" "$T/login"
 alive() { local p n=0; while read -r p; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done <"$T/pid"; echo "$n"; }
 start=$SECONDS
@@ -472,6 +472,8 @@ check "what is kept of it is the account's id alone, for this user only" \
 comes() { printf 'printf "{\\"oauthAccount\\":{\\"accountUuid\\":\\"%%s\\"}}" "%s" >"$CLAUDE_CONFIG_DIR/.claude.json"; %s\n' "$1" "$2" >"$T/login"; }
 status .claude-team "$(claude_in null)"
 comes "$C" :; check "another account in its place is said" "$(sign_quick "$team_key")" $'done\tother'
+echo '{}' >"$HOME/.claude-team/.claude.json"; echo "$B" >"$HOME/.local/state/klepsydra/accounts/$team_key"
+check "and in the terminal's tab" "$(term | grep -c 'a different account than before')" 1
 echo '{}' >"$HOME/.claude-team/.claude.json"; echo "$B" >"$HOME/.local/state/klepsydra/accounts/$team_key"
 comes "$C" "bash $here/klepsydra-signin.sh signins >/dev/null"
 check "even where the rows were read as it came" "$(sign_quick "$team_key")" $'done\tother'

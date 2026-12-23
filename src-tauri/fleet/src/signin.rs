@@ -224,18 +224,7 @@ impl Book {
                 self.rows = rows;
                 self.at = Some(now);
                 self.failed = None;
-                let back: Vec<String> = self
-                    .first
-                    .iter()
-                    .filter(|(k, a)| !self.going.contains_key(*k) && self.account(k) == Some(*a))
-                    .map(|(k, _)| k.clone())
-                    .collect();
-                for key in back {
-                    self.first.remove(&key);
-                    if self.ended.get(&key) == Some(&"other") {
-                        self.ended.remove(&key);
-                    }
-                }
+                self.compare();
             }
             Err(why) => {
                 for r in self.rows.iter_mut().filter_map(Value::as_object_mut) {
@@ -245,6 +234,30 @@ impl Book {
             }
         }
         false
+    }
+
+    /// Each row a sign-in was tried on, against the account it had first: back
+    /// again, there is nothing to say; signed in to another, that is said
+    /// however the last try ended, until the first is back or this one is kept.
+    fn compare(&mut self) {
+        for (key, first) in std::mem::take(&mut self.first) {
+            let (on, now) = (self.state(&key), self.account(&key));
+            if self.going.contains_key(&key) || now != Some(&first) {
+                if on == Some("in") && now.is_some() && !self.going.contains_key(&key) {
+                    let how = self.ended.entry(key.clone()).or_insert("other");
+                    if *how != "twin" {
+                        *how = "other";
+                    }
+                }
+                self.first.insert(key, first);
+            } else if self.ended.get(&key) == Some(&"other") {
+                self.ended.remove(&key);
+            }
+        }
+    }
+
+    fn state(&self, key: &str) -> Option<&str> {
+        self.rows.iter().find(|r| r["key"] == key)?["state"].as_str()
     }
 
     /// The account of row `key`, at the last check.
@@ -738,11 +751,36 @@ mod tests {
             b.view()["ended"][HOME].clone()
         };
         assert_eq!(comes(&mut b, "done\tother", "c3"), "other");
-        assert_eq!(comes(&mut b, "done\tfailed", "c3"), "failed", "one try");
+        for again in ["in", "failed", "cancelled", "timeout"] {
+            let said = format!("done\t{again}");
+            assert_eq!(comes(&mut b, &said, "c3"), "other", "{again}: still not a1");
+        }
+        assert_eq!(comes(&mut b, "done\ttwin", "c3"), "twin");
         assert_eq!(comes(&mut b, "done\tother", "a1"), Value::Null, "back");
+        assert_eq!(comes(&mut b, "done\tcancelled", "a1"), "cancelled");
         assert_eq!(comes(&mut b, "done\tother", "c3"), "other", "anew");
         b.keep(HOME);
+        b.check();
+        b.checked(home("c3"), 2);
+        assert_eq!(b.view()["ended"], json!({}), "kept, and not said again");
         assert_eq!(comes(&mut b, "done\tother", "a1"), "other", "c3 was kept");
+        b.keep(HOME);
+        // A check while a sign-in waits settles nothing.
+        let run = b.begin(HOME).unwrap();
+        b.check();
+        b.checked(home("a1"), 2);
+        b.said(HOME, run, "done\tin");
+        b.check();
+        while b.checked(home("c3"), 2) {}
+        assert_eq!(b.view()["ended"][HOME], "other", "a1 is remembered");
+        b.keep(HOME);
+        // Nor does a row that is not signed in say whose it is.
+        let run = b.begin(HOME).unwrap();
+        b.said(HOME, run, "done\tunchecked");
+        b.check();
+        let unknown = json!({"key": HOME, "tool": "claude", "state": "unknown", "account": "a1"});
+        while b.checked(Ok(vec![unknown.clone()]), 2) {}
+        assert_eq!(b.view()["ended"][HOME], "unchecked");
         // A check that failed has only old rows: they settle nothing.
         let run = b.begin(HOME).unwrap();
         b.said(HOME, run, "done\tother");
