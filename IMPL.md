@@ -24,6 +24,31 @@
 **Verify**: `node --test src/*.test.js`; `cargo test --workspace` in src-tauri (it builds in WSL now that webkit2gtk-4.1 is installed);
 `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py`.
 
+## Branch feat/guard-ways-989 (#989): every way out a refusal names is real, allowed and for the same job
+- **Slice**: a refusal's ways out are data (`way()`, `tmux_ways`, `pr_ways`, `remove_ways`; `ctx.deny(kind, reason, *ways, path=None)`). `ways_out` in
+  `fleet/guard/test_guard.py` runs each over every refused case, from its folder and from the main checkout; `WAY_JOBS` names the jobs by hand and
+  `WAY_FILLS` what a blank is filled with. No verdict changes.
+- **Checked** on d1dcab69: 2,309 cases; 72 new mutants killed; 24,941 real calls judged as main judges them (`replay.py`), every refusal naming a way the
+  guard allows (`ways_real.py`); the mean reason 381 -> 421 characters; the same time per call (`paired_ms.py`).
+- **Reviewed**: 15 rounds, each a fresh Opus. No round found a changed verdict; each Should-fix got a failing row, then a fix and a mutant. r15 is clean.
+- **Next**: PR open; merge once CI is green, then `git pull --ff-only origin main` in the main checkout, `fleet install`, the guard-dx line in queue.md.
+- **Left for the misreads branch** (r15's nits): a bare worktree name after a cd that may fail is filled in; `TMUX= tmux ..` and `env -u TMUX tmux ..` are read
+  as the fleet's server; `cd "$R/k" && git remote remove ..` is not told to name the repository. **Left on purpose**: a loop that polls two PRs names the
+  first; `sed -n X f 2>err.log` is told to edit; a malformed payload names no way.
+- **The other branches of this job, stacked in this order**: `feat/guard-heavy-940` (#940, #953; worktree guard-940; in review r2; drop its `fleet heavy --help`
+  part when PR #1003 merges), `fix/guard-misparse` (#881 #843 #929 #765 #812 #847 #859; worktree guard-misparse; not reviewed yet), then the sed step.
+- The installed root guard is the old one, so its log lines hold no call id. The job ends with one needs-you line for the root reinstall.
+- **Rate before the job**: 593 refusals of 26,102 guarded calls in 7 days, 2.3 per 100 (`fleet guard stats`).
+- **Tools** in `~/.local/state/fleet-orchestrator/guard-dx/`: `ways.py` (#989's test alone, 2 s), `mutways.py`, `one_mutant.py WORD`, `anchors.py`, `replay.py`,
+  `ways_real.py`, `changed.py`, `paired_ms.py`; `week/` holds the week's calls and main's verdicts.
+**Verify**: `python3 -I fleet/guard/test_guard.py` (all cases), `make test-guard` (its mutants too).
+**Misreads met on 12-22, cases for the misparse and sed steps**: a python heredoc whose strings `utf-8`, a newline and `w` were joined into
+`klepsydra/utf-8/\n/w/utf-8` (12-23T04:37Z, cwd the main checkout; twin of the `content/\n/text` case); a quoted heredoc written with `cat` to a
+scratch file whose text holds `here=$root/fleet` (read as a write to the main checkout); `umask 077` in the main checkout ("may change files");
+`cd MAIN && grep ...` refused at 12-23T04:36Z (fleet guard log 68bfe36aeda3, not looked into); `sed "s|$HOME|~|"` to stdout; `sed -n 226,229p $D/docs/x.md`;
+`sed -n "$(grep -n ... | cut -d: -f1),+45p" FILE`; `bash -n fleet/install.sh` (read as an install); `sed -n 1,9p $C`. Slow: a 16.5 KB heredoc took 52.6 s to
+judge, a 3 MB command 54 s, and 200 KB of `://` or `a=` takes 1.5 s; the hook's limit is 15 s.
+
 ## Branch feat/guard-misfire-941 (#941): every fleet guard refusal on record, and a way to mark a wrong one
 - The refusal's fleet.log line (`log_refusal`, and `record` in fleet-guard.sh) now has the id the refusal shows, the check's name,
   the `agent_id` and the `tool_use_id`. The transcript holds the call whole, so the guard writes no copy of its own.
