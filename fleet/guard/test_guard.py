@@ -2827,7 +2827,7 @@ def wrapper_only(folder, home):
         shutil.copy(folder / "fleet-guard.sh", broken / "fleet-guard.sh")
         # A traceback past the 300 characters kept, its error at the end.
         (broken / "fleet_guard.py").write_text("import sys\nsys.stderr.write('x' * 400 + '\\n')\ndef f():\n    raise ValueError('boom')\nf()\n")
-        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(broken / "fleet-guard.sh")],
+        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(broken / "fleet-guard.sh"), "--home", str(home)],
                              input=bash_payload("claude -p x", "", home), capture_output=True, text=True, timeout=30)  # fmt: skip
         try:
             reason = json.loads(out.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
@@ -2836,7 +2836,7 @@ def wrapper_only(folder, home):
             fails.append(f"a check that fails does not refuse with its error as valid JSON: {out.stdout!r}")
         # A short error (under the 300 characters kept) is kept whole.
         (broken / "fleet_guard.py").write_text("import sys\nsys.exit('short-error')\n")
-        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(broken / "fleet-guard.sh")],
+        out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(broken / "fleet-guard.sh"), "--home", str(home)],
                              input=bash_payload("claude -p x", "", home), capture_output=True, text=True, timeout=30)  # fmt: skip
         if "short-error" not in out.stdout:
             fails.append(f"a check that fails with a short error does not name it: {out.stdout!r}")
@@ -2847,7 +2847,7 @@ def wrapper_only(folder, home):
         try:
             shutil.copy(folder / "fleet-guard.sh", uni / "fleet-guard.sh")
             (uni / "fleet_guard.py").write_text(f"raise ValueError({pad + 'é' * 400 + pad!r})\n", encoding="utf-8")
-            out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(uni / "fleet-guard.sh")],
+            out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(uni / "fleet-guard.sh"), "--home", str(home)],
                                  input=bash_payload("claude -p x", "", home).encode(), capture_output=True, timeout=30)  # fmt: skip
             try:
                 assert "(malformed)" in json.loads(out.stdout.decode("utf-8"))["hookSpecificOutput"]["permissionDecisionReason"]
@@ -2931,7 +2931,7 @@ def refusal_log(run, home):
     run(bash_payload("ls -la", "ajsoftworks/klepsydra", home))
     if log.exists() and len(log.read_text().splitlines()) != n:
         fails.append("an allowed call wrote a refusal log line")
-    fails += refusal_records(run, home)
+    fails += refusal_records(run, home) + entry_runs_at_home()
     # A log folder that cannot be written: the same refusal, nothing else printed.
     lp = log.parent
     shutil.rmtree(lp, ignore_errors=True)
@@ -2943,6 +2943,12 @@ def refusal_log(run, home):
     finally:
         lp.unlink()
     return fails
+
+
+def entry_runs_at_home():
+    """A run of the entry here without --home would log its refusals in the user's own fleet log."""
+    bare = r'"/bin/bash"[^\]\n]*"fleet-guard\.sh"\)' + r"\]"
+    return [f"the entry run without --home: {m}" for m in re.findall(bare, Path(__file__).read_text())]
 
 
 def refusal_records(run, home):
