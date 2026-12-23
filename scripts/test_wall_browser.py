@@ -7758,7 +7758,34 @@ def settings_preview_after_click(wall):
         page.keyboard.press(key)
         back = lit(row, part, True)
         wall.check([on, off, back] == [[True, True, True], [False, False, True], [True, True, True]], f"{row}: lit under the pointer, dark once it leaves after a click, lit by the next key", [on, off, back])
+    page.click("#row-needs_layout [data-value=E]")
+    away()
+    seen(False)
+    page.keyboard.press("Shift")
+    page.wait_for_timeout(300)
+    shift = page.evaluate(state)
+    wall.check(shift["held"] and not shift["door"] and shift["row"] == before["row"], "Shift pressed alone lights nothing", shift)
     page.close()
+
+    # The page is built on its first opening, after the click or key that opened it.
+    for how in ("click", "Enter"):
+        page = open_app(wall, 1920, 1000, scheme="light", init=SETTINGS_ANSWERS)
+        for visit in ("first", "second"):
+            page.click("#new-kind")
+            page.wait_for_selector("#new-menu:popover-open")
+            if how == "click":
+                page.click("#new-menu .eng-settings")
+            else:
+                page.focus("#new-menu .eng-settings")
+                page.keyboard.press("Enter")
+            page.wait_for_selector("#settings:not([hidden]) #row-new_session_default")
+            page.mouse.move(5, 5)
+            want = how == "Enter"
+            got = lit("new_session_default", "new", want)
+            wall.check(got == [want, want, True], f"Settings opened on a row by {how}, {visit} time: the row is {'lit' if want else 'dark'}", got)
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#settings", state="hidden")
+        page.close()
 
 
 def settings_by_hash(wall):
