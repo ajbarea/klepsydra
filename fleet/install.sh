@@ -175,6 +175,11 @@ register_hook orchestrator klepsydra-orchestrator.sh Stop "$ORCH_HOOK" "$ORCH_RE
 # The handoff state given to each new orchestrator session: a new one, after /clear, after a compaction.
 ORCH_START_HOOK='{"matcher": "startup|clear|compact", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-orchestrator.sh", "timeout": 10}]}'
 register_hook orchestrator klepsydra-orchestrator.sh SessionStart "$ORCH_START_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+# The agent card (#1011): the command forms the guard passes, given to each new session and helper.
+CARD_RE='agent-card\.sh'  # (a card's hook set up by hand before this one is replaced too)
+CARD_CMD='{"type": "command", "command": "~/.claude/klepsydra-agent-card.sh", "timeout": 10}'
+register_hook agent-card klepsydra-agent-card.sh SessionStart "{\"matcher\": \"startup|clear|compact\", \"hooks\": [$CARD_CMD]}" "$CARD_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+register_hook agent-card klepsydra-agent-card.sh SubagentStart "{\"hooks\": [$CARD_CMD]}" "$CARD_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 # The browser hook: README's entry, whose `|| true`
 # keeps every browser call going whatever the script does.
 BROWSER_HOOK='{"matcher": "mcp__.*playwright.*__browser_.*", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-browser.sh --pre-tool || true", "timeout": 10}]}'

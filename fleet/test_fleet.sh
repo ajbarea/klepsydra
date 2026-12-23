@@ -2806,6 +2806,7 @@ chmod 600 "$inst/dotfiles/settings.json"; ln -s "$inst/dotfiles/settings.json" "
 check "#533 / #444: the old blocking entry is replaced by README's where it stood, other hooks kept, the orchestrator's added last" "$(binst) $(bhooks)" \
   '0 [["Bash",["guard.sh"]],["mcp__.*playwright.*__browser_.*",["~/.claude/klepsydra-browser.sh --pre-tool || true"]],["CronCreate",["~/.claude/klepsydra-orchestrator.sh"]]]'
 check "#444: and the orchestrator's PreCompact and Stop entries" "$(jq -c '[.hooks.PreCompact, .hooks.Stop | map(.hooks | map(.command))]' "$inst/cfg/settings.json")" '[[["~/.claude/klepsydra-orchestrator.sh"]],[["~/.claude/klepsydra-orchestrator.sh"]]]'
+check "#1011: the agent card's hook at both start events, once each" "$(jq -c '[.hooks.SessionStart, .hooks.SubagentStart | [.[].hooks[].command | select(test("agent-card"))]]' "$inst/cfg/settings.json")" '[["~/.claude/klepsydra-agent-card.sh"],["~/.claude/klepsydra-agent-card.sh"]]'
 check "#533: a linked settings file stays a link, its file 0600, no temp file left, the rest kept" \
   "$([[ -L $inst/cfg/settings.json ]] && echo link) $(stat -c %a "$inst/dotfiles/settings.json") $(find "$inst/dotfiles" -name 'settings.json.*' | wc -l) $(jq -c '[.model, (.hooks.SessionEnd | length)]' "$inst/cfg/settings.json")" \
   'link 600 0 ["opus",1]'

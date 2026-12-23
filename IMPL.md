@@ -1,5 +1,16 @@
 # IMPL: klepsydra main
 
+## Branch feat/agent-card-1011 (#1011): agents are told the forms that pass before their first command
+- **Slice**: stacked on fix/guard-1009. `fleet/guard/agent_card.py` holds the card as a table: what each line says (with the guard's own `way()` commands), examples that must pass, one
+  that must be refused. `--write` builds `hooks/klepsydra-agent-card.md`; `hooks/klepsydra-agent-card.sh` prints it at SessionStart and SubagentStart; `fleet install` copies both and
+  registers the hook (it replaces the hand-made stopgap's entry, `agent-card.sh`).
+- **Rows**: the kinds that are still 2% or more of the week's 646 refusals once #1018 and #1009 are in.
+- **Done**: card, hook, registration, `test_agent_card.py` (in `test_all.sh checks`), one row in `test_fleet.sh` (not run yet).
+- **Next**: `fleet guard stats` gains refusals per helper, share of helpers refused, repeats of a kind within one agent. The log names no helper (the installed guard is older than #941, and a
+  main session's `agent_id` is empty), so count from the transcripts: `projects/*/SESSION/subagents/*.jsonl`. Then ci-gate paths for `hooks/klepsydra-agent-card.*`, docs/fleet-guard.md, README's
+  hook list, review, gate, PR. Then #1010.
+- **Verify**: `python3 -I fleet/guard/test_agent_card.py`, `python3 -I fleet/test_guard_log.py`.
+
 ## Branch fix/guard-1009 (#1009): git merge-tree, a curl that prints, a bare pull of main
 - **Slice**: stacked on feat/guard-sed-surface. `git merge-tree` is a read; `curl_prints` is a short list of options with no config file of curl's about; a bare
   `git pull --ff-only` in the main checkout passes while it stands on main, main follows origin's (`tracks_main`) and the command pushes nothing.
