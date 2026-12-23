@@ -2145,7 +2145,12 @@ printf -- '- **Old labels**: keep or delete them?\n' >>"$FLEET_NEEDS_YOU"
 check "a choice in the needs-you list warns with its line number, and fails nothing" "$(ny_line)" \
   "warn needs-you list: a choice the fleet can settle: line 4 (\"keep or delete\"): settle it, or word it as the step only AJ can take ($FLEET_NEEDS_YOU)"$'\nrc=0'
 printf '\xff\n' >"$FLEET_NEEDS_YOU"
-check "a needs-you list that does not read says so" "$(ny_line)" "warn needs-you list: $FLEET_NEEDS_YOU could not be read"$'\nrc=0'
+check "a needs-you list that does not read says so" "$(ny_line)" "warn needs-you list: $FLEET_NEEDS_YOU could not be checked"$'\nrc=0'
+printf -- '- 🔴 **CI is red**: the image was removed or not yet published <!-- ci:me/x:1 -->\n' >"$FLEET_NEEDS_YOU"
+check "a line the fleet's own alert wrote is no choice" "$(ny_line)" $'ok   needs-you list: no line reads as a choice the fleet can settle\nrc=0'
+printf -- '- **Labels**: close the ticket after the club replies to the letter it got in the spring, OK?\n' >"$FLEET_NEEDS_YOU"
+check "a long choice is cut in the warning" "$(ny_line | grep -c 'spring')" "0"
+check "a long choice still warns" "$(ny_line | grep -c '^warn needs-you list: .*line 1 (.*…")')" "1"
 rm -f -- "$FLEET_NEEDS_YOU"; [[ ! -e $work/ny.saved ]] || mv -- "$work/ny.saved" "$FLEET_NEEDS_YOU"
 check "the watcher's panes are named" "$(DOC_WATCH='%2 %5' doctor | grep '^ok   pane watcher')" "ok   pane watcher: watching %2 %5"
 # #846: a real process naming the watcher script or holding the lock must not affect either case.

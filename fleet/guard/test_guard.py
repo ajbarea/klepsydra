@@ -3116,7 +3116,7 @@ AJ_STEPS = [
     "- 📋 **Before May 4: read the club's yearly form, then submit it.** Final and ready to file; the text is [here](https://example.org/a?b=1).",
     "- 📋 **Plan the lake trip** (Jun 8-12; plan to drive the whole way yourself). ✅ Cabin held until Apr 9.",
     "- 📋 **Tue 03-10, 11:30 AM, room 7: your piano recital** (4 min + 1 min of questions; you're third).",
-    '- 📋 **Read the garden plan, "Beans Here, Roses There"** (3 pages), and practice the answers out loud.',
+    '- 📋 **Read the garden notes, "What to plant in May"** (2 pages), then try the first exercise.',
     "- 📋 **Sam**: reply to the thread about Friday's room.",
     "- 🤝 **Sign in to the library site** in the shared browser; its session ended on 03-01.",
     "- 📋 **Run one line in PowerShell** to reinstall the guard: `wsl -u root bash install.sh`. Nothing else waits on it.",

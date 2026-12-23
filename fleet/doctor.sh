@@ -252,22 +252,25 @@ briefing_sync_check
 
 # AJ's needs-you list, read with the fleet guard's own rule (choice_ask). The guard sees
 # only the commands it is given, so a line written by a script file or on another machine
-# is caught here. No list on this machine: no line. The warning names the line and the
-# words that make it a choice, not the rest: its detail goes to the log.
+# is caught here. No list on this machine: no line. The fleet's own alert lines carry a mark
+# and are left out: they go when what they report ends. The warning names the line and the
+# first words that make it a choice, not the rest: its detail goes to the log and the wall.
 needs_you_check() {
-  local f=${FLEET_NEEDS_YOU:-${FLEET_BRIEFING%/}/needs-you.md} out
+  local f=${FLEET_NEEDS_YOU:-${FLEET_BRIEFING%/}/needs-you.md} out=""
   [[ -e $f || -L $f ]] || return 0
-  out=$(timeout 20 /usr/bin/python3 -I -c '
-import sys
+  [[ ! -f $f ]] || out=$(timeout 20 /usr/bin/python3 -I -c '
+import re, sys
 sys.path.insert(0, sys.argv[1])
 import fleet_guard
 with open(sys.argv[2], encoding="utf-8") as f:
-    asks = [(n, fleet_guard.choice_ask(line)) for n, line in enumerate(f, 1)]
-asks = [f"line {n} (\"{why}\")" for n, why in asks if why]
+    asks = [(n, fleet_guard.choice_ask(line)) for n, line in enumerate(f, 1)
+            if not re.search("<!-- (ci:|keepalive|login-expired:|orchestrator-rotation)", line)]
+asks = [(n, " ".join(why.replace("\x1b", "").split())) for n, why in asks if why]
+asks = [f"line {n} (\"{why if len(why) <= 40 else why[:40] + chr(8230)}\")" for n, why in asks]
 print(len(asks), ", ".join(asks[:5]) + (", ..." if len(asks) > 5 else ""), sep="\t")
 ' "$here/guard" "$f" 2>/dev/null)
   if [[ ! $out =~ ^[0-9]+$'\t' ]]; then
-    report warn "needs-you list" "$(tilde "$f") could not be read"
+    report warn "needs-you list" "$(tilde "$f") could not be checked"
   elif [[ $out == 0$'\t'* ]]; then
     report ok "needs-you list" "no line reads as a choice the fleet can settle"
   else
