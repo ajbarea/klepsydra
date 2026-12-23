@@ -6,7 +6,7 @@ Stacked on feat/guard-heavy-940, which is stacked on feat/guard-ways-989: merge 
   text that starts with no program's name is not read as a command (`names_a_program`); ssh to another host; xargs into a reader; `bash -n`; read-only
   PowerShell and docker; `t` of the command's own; strings joined in Python only where the folder exists; `fleet heavy` seen through.
 - **Refused now, let through before**: `cd X && a & b` (b runs in the first folder), braces in a copy's sources, rsync's `--log-file` and `--backup-dir`.
-- **Checked**: 2,605 cases, the four differential tests, 51 mutants killed, 24,941 real calls (137 of them no longer refused, each read by hand: none dangerous).
+- **Checked**: 2,605 cases, the four differential tests, 51 mutants killed, 24,941 real calls (136 no longer refused; I read the first 430 characters of each and, past that, every part that writes: none dangerous).
 - **Open on purpose**: `X="tmux save-buffer .." python3 test.py` (allowing it allows a class blocked on purpose), one Python script that edits
   needs-you.md and other files, `sed "s/^/$r#/"` (next step).
 - **Next**: a fresh Opus review until clean, docs/fleet-guard.md, then the PR from `guard-dx/pr881.md`.
