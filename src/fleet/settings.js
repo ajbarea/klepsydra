@@ -7,6 +7,7 @@ import { createLog } from "../log.js";
 import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
+import { createSignin, signedInAs } from "./signin.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
 import { createStage } from "./stage.js";
 
@@ -124,10 +125,12 @@ export function watchKeys(root = document.documentElement) {
  * instead of waiting for the one before), or for a slider { view(),
  * wire({ input, value, note, shown }) }, which returns the function that
  * picks a value. `accounts` { list(), write(id, on) } gives Accounts its rows,
- * one per account of the meter: { id, name, harness, mark, shown, value, bars }.
+ * one per account: { id, name, harness, mark, shown, value, bars, meter, signin }
+ * (signin.js withSignins). Its sign-in part needs `act(id, account)`, `check()`
+ * (the page opened) and `using(account)`, the sessions a sign-out would stop.
  * Outside the app (`inApp` false) a row the app reads is
  * hidden; in it, only an `optional` row is. `preview` is stage.js createStage's `cast`
- * and `loop`. Returns { refresh, sync(rowId), syncAccounts(), dress(),
+ * and `loop`. Returns { refresh, sync(rowId), syncAccounts(), left(), dress(),
  * reveal(rowId), goTo(sectionId), destroy }: refresh reads every row (on each open, and when the window
  * comes back to the front), sync re-reads one bound row after its state
  * changed on the wall.
@@ -185,6 +188,16 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         <div class="end-buttons">
           <button type="button" class="reset-cancel">Cancel</button>
           <button type="button" class="end-confirm"></button>
+        </div>
+      </div>
+    </dialog>
+    <dialog class="end-dialog signout-dialog" role="alertdialog" aria-labelledby="signout-title" aria-describedby="signout-text">
+      <div class="end-body">
+        <h2 id="signout-title"></h2>
+        <div id="signout-text"><p class="signout-what"></p><ul class="reset-list signout-list"></ul><p>Signing in again takes your browser.</p></div>
+        <div class="end-buttons">
+          <button type="button" class="reset-cancel">Cancel</button>
+          <button type="button" class="end-confirm">Sign out</button>
         </div>
       </div>
     </dialog>
@@ -282,6 +295,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       view() {
         const now = accounts.list().find((x) => x.id === a.id);
         if (!now) return { value: last, available: false, chip: null };
+        if (now.meter === false) return { available: true, label: now.name };
         last = now.shown;
         return { value: now.shown, available: true, label: now.name, chip: now };
       },
@@ -320,6 +334,19 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       e.icon?.remove();
       e.icon = accountMark(a);
       e.label.before(e.icon);
+    }
+    for (const r of all) {
+      const e = rows.get(r.id);
+      const a = list.find((x) => `account-${x.id}` === r.id);
+      if (a?.signin) {
+        if (!e.signin) e.el.append((e.signin = createSignin({ act: signinAct })).el);
+        e.signin.update(a);
+      } else if (e.signin) {
+        // Its folder has another account now, or the account is gone: nothing of the sign-in stays.
+        e.signin.forget();
+        e.signin.el.remove();
+        e.signin = null;
+      }
     }
     for (const r of all) if (r.section === "accounts") sync(r.id);
     applySearch(); // with no account, no section
@@ -532,12 +559,40 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     });
   }
   let answer = null; // answers the question last asked
+
+  /** Do what a sign-in button says; a sign-out asks first, naming the sessions it would stop. */
+  const signinAct = async (id, a) => {
+    if (id !== "signout") return accounts.act(id, a);
+    const who = await signedInAs(a.signin.row, () => accounts.act("name", a));
+    if (container.hidden) return ""; // the page was left meanwhile
+    return (await askOut(a)) ? accounts.act(id, a, who) : "";
+  };
+  function askOut(a) {
+    const dialog = $(".signout-dialog");
+    // One question at a time: a yes answers the one that is read.
+    if (dialog.open) throw "Another sign-out was being asked about. Try again.";
+    const using = accounts.using(a);
+    dialog.querySelector("h2").textContent = `Sign out of ${a.name}?`;
+    dialog.querySelector(".signout-what").textContent = !using.length
+      ? "No session on the wall uses this sign-in now."
+      : using.length === 1 ? "This running session uses it and would stop working:" : `These ${using.length} running sessions use it and would stop working:`;
+    dialog.querySelector("ul").replaceChildren(...using.map((name) => make("li", { textContent: name })));
+    dialog.querySelector("ul").hidden = !using.length;
+    return new Promise((done) => {
+      dialog.returnValue = "";
+      dialog.addEventListener("close", () => done(dialog.returnValue === "yes"), { once: true });
+      dialog.showModal();
+      dialog.querySelector(".reset-cancel").focus(); // the safe answer first
+    });
+  }
+  $(".signout-dialog .reset-cancel").addEventListener("click", () => $(".signout-dialog").close(""));
+  $(".signout-dialog .end-confirm").addEventListener("click", () => $(".signout-dialog").close("yes"));
   const close = (yes) => {
     $(".reset-dialog").close();
     answer?.(yes);
     answer = null;
   };
-  $(".reset-cancel").addEventListener("click", () => close(false));
+  $(".reset-dialog .reset-cancel").addEventListener("click", () => close(false));
   $(".reset-dialog .end-confirm").addEventListener("click", () => close(true));
   // Escape, or the page left. The browser tells of it late: a question asked again since is not the one that closed.
   $(".reset-dialog").addEventListener("close", (e) => e.target.open || close(false));
@@ -648,7 +703,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   $("#settings-back").addEventListener("click", () => onBack?.());
 
   function onKeyDown(e) {
-    if (container.hidden || e.defaultPrevented || $(".reset-dialog").open || document.querySelector(":popover-open")) return; // the question's keys are its own, and a sheet's over the page
+    if (container.hidden || e.defaultPrevented || $("dialog[open]") || document.querySelector(":popover-open")) return; // a question's keys are its own, and a sheet's over the page
     const at = e.target instanceof HTMLElement ? e.target : null;
     if (e.key === "/" && !at?.matches("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
@@ -674,10 +729,15 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       awaited = null;
       markReading();
       syncAccounts();
+      accounts?.check?.();
       return refresh();
     },
     sync,
     syncAccounts,
+    /** The page was left: no account's name stays on it. */
+    left() {
+      for (const e of rows.values()) e.signin?.forget();
+    },
     /** Bring section `id` to the top, now or once it has rows. */
     goTo(id) {
       if (!sections.has(id)) return;
@@ -795,6 +855,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     e.picking = () => (way && way.value !== row.fallback ? way.value : undefined);
     e.kept = async () => (await bindings[row.bind]?.flush?.()) !== false && !e.refusal;
     const { type } = row.control;
+
+    if (type === "none") return { pick() {}, show() {} };
 
     if (type === "toggle") {
       const tog = labelled(make("button", { type: "button", className: "tog" }, make("i")));

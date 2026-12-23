@@ -82,6 +82,8 @@ jobs:
         run: bash hooks/test_wrapup.sh
       - name: Browser closer tests
         run: bash hooks/test_browser.sh
+      - name: Sign-in tests
+        run: bash hooks/test_signin.sh
       - name: Keepalive tests
         run: make test-keepalive
       - name: Release memory check tests

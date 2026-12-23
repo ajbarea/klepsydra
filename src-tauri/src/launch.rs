@@ -453,6 +453,13 @@ fn wrapup_timed_out() -> String {
     )
 }
 
+fn signin_timed_out() -> String {
+    format!(
+        "WSL did not answer within {} seconds. Try again.",
+        TIMEOUT.as_secs()
+    )
+}
+
 /// The log's line for one call: its verb, how long it took and its outcome.
 fn call_line(verb: &str, took: Duration, r: &Result<String, String>) -> String {
     let secs = took.as_secs_f64();
@@ -473,6 +480,7 @@ fn call_level(r: &Result<String, String>) -> log::Level {
                 jump_timed_out(),
                 pane_timed_out(),
                 wrapup_timed_out(),
+                signin_timed_out(),
             ]
             .contains(e) =>
         {
@@ -684,7 +692,7 @@ fn jump_through_helper(
         move || {
             let args = launcher_call(Some(&distro), &["serve"])
                 .ok_or("its distro cannot be named safely")?;
-            started(wsl_command(&args))
+            started(wsl_command(&args), true)
         }
     };
     helpers.jump_or(
@@ -709,9 +717,19 @@ fn jump_through_helper(
     run(args, wait, said)
 }
 
-/// `cmd` started as a launcher helper, its pipes handed to `crate::helper`.
-#[cfg(any(windows, test))]
-fn started(mut cmd: std::process::Command) -> Result<crate::helper::Started, String> {
+/// The log's line for what a launcher that goes on answering said on stderr.
+fn stderr_note(line: &str, quote: bool) -> String {
+    if quote {
+        format!("the launcher said: {}", crate::said::error_line(line))
+    } else {
+        "the launcher said something on stderr, kept out of this log".into()
+    }
+}
+
+/// `cmd` started as a launcher that goes on answering (the Jump helper, a
+/// sign-in), its pipes handed over. `quote` puts what it says on stderr in the
+/// log; without it the log has only that it said something.
+fn started(mut cmd: std::process::Command, quote: bool) -> Result<crate::helper::Started, String> {
     use std::io::BufRead;
     use std::process::Stdio;
     let mut child = cmd
@@ -731,8 +749,9 @@ fn started(mut cmd: std::process::Command) -> Result<crate::helper::Started, Str
     // error) goes to the log, a few lines of it.
     std::thread::spawn(move || {
         let mut err = std::io::BufReader::new(err);
-        for line in (&mut err).lines().map_while(Result::ok).take(20) {
-            log::warn!("launcher helper said: {}", crate::said::error_line(&line));
+        let most = if quote { 20 } else { 1 };
+        for line in (&mut err).lines().map_while(Result::ok).take(most) {
+            log::warn!("{}", stderr_note(&line, quote));
         }
         // The rest is read and dropped: a closed pipe would end the helper.
         let _ = std::io::copy(&mut err, &mut std::io::sink());
@@ -1387,6 +1406,66 @@ fn list_args(prefs: Option<&Prefs>, what: &str) -> Vec<String> {
     }
     a.extend(["--cd", "~", "-e", "bash", "-l", SCRIPT, what].map(String::from));
     a
+}
+
+/// wsl.exe's arguments for the launcher's sign-in verb `verb`: `on` is the row's
+/// key, and the account to sign out.
+fn signin_args(prefs: Option<&Prefs>, verb: &str, on: &[&str]) -> Vec<String> {
+    let mut args = list_args(prefs, verb);
+    args.extend(on.iter().map(|s| s.to_string()));
+    args
+}
+
+/// The log's word for a sign-in verb's answer: how it went, never what was
+/// said, as a tool's own words may name a person.
+fn signin_word(r: &Result<String, String>) -> Result<(), String> {
+    match r {
+        Ok(_) => Ok(()),
+        Err(e) if *e == signin_timed_out() => Err(e.clone()),
+        Err(_) => Err("the page has the reason".into()),
+    }
+}
+
+/// One sign-in verb run to its end: its last line. The log names the verb and
+/// the tool; what was said, and the account in `on`, go only to the caller.
+pub fn signin_call(app: &tauri::AppHandle, verb: &str, on: &[&str]) -> Result<String, String> {
+    let args = signin_args(crate::read_prefs(app).as_ref(), verb, on);
+    let tool = on.first().and_then(|k| klepsydra_fleet::signin::tool_of(k));
+    let name = [Some(verb), tool]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut said = Err(String::new());
+    let _ = logged(&name, None, || {
+        said = run(&args, TIMEOUT, signin_timed_out);
+        signin_word(&said)
+    });
+    said
+}
+
+/// Row `key`'s login, started: it says a line at a time, and ends when its input closes.
+pub fn signin_started(app: &tauri::AppHandle, key: &str) -> Result<crate::helper::Started, String> {
+    let args = signin_args(crate::read_prefs(app).as_ref(), "signin", &[key]);
+    #[cfg(windows)]
+    let cmd = wsl_command(&args);
+    #[cfg(not(windows))]
+    let cmd = linux_command(&linux_argv(std::env::var("HOME").ok().as_deref(), &args)?);
+    signin_process(cmd)
+}
+
+/// A sign-in's launcher, started: what it says on stderr may name a person, so the log quotes none of it.
+fn signin_process(cmd: std::process::Command) -> Result<crate::helper::Started, String> {
+    started(cmd, false)
+}
+
+/// The launcher in this checkout signing GitHub in with the `gh` in `home`, started as the app does.
+#[cfg(all(test, unix))]
+pub fn signin_of(home: &std::path::Path) -> crate::helper::Started {
+    let launcher = concat!(env!("CARGO_MANIFEST_DIR"), "/../hooks/klepsydra-launch.sh");
+    let mut cmd = linux_command(&[launcher, "signin", "gh"].map(String::from));
+    cmd.env("HOME", home).env("KLEPSYDRA_GH", home.join("gh"));
+    signin_process(cmd).unwrap()
 }
 
 /// Which engines can start here, asked each time (an engine installed or
@@ -2405,11 +2484,30 @@ mod tests {
         assert!(helper_distros(&serde_json::json!({})).is_empty());
     }
 
+    #[test]
+    fn a_sign_in_verbs_log_line_never_has_what_was_said() {
+        let who = "ada@quarry.example is not allowed: sk-ant-oat01-x";
+        for said in [Ok(who.to_string()), Err(who.to_string())] {
+            let r = signin_word(&said).map(|()| String::new());
+            let line = call_line("signin-name gh", Duration::from_secs(1), &r);
+            assert!(!line.contains("ada") && !line.contains("sk-ant"), "{line}");
+            assert_eq!(r.is_ok(), said.is_ok());
+        }
+        assert!(!stderr_note(who, false).contains("ada"));
+        assert!(
+            stderr_note(who, true).contains("ada"),
+            "the Jump helper's is quoted"
+        );
+        // No answer in time stays a warning, in its own words.
+        let late = signin_word(&Err(signin_timed_out())).map(|()| String::new());
+        assert_eq!(call_level(&late), log::Level::Warn);
+    }
+
     /// The launcher in this checkout running `serve`, as a helper.
     #[cfg(unix)]
     fn launcher_helper(script: &str) -> impl FnOnce() -> Result<crate::helper::Started, String> {
         let argv = vec![script.to_string(), "serve".to_string()];
-        move || started(linux_command(&argv))
+        move || started(linux_command(&argv), true)
     }
 
     #[cfg(unix)]

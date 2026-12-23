@@ -35,8 +35,72 @@
   The pass on that (94baea78) found 1 Blocking, older than it: `one_text` read each name again on every path (18 names, each twice the one before: 4.6 s). It reads each once now;
   `long_commands` times it. The delta itself held. Its CI-style mutants showed one clause that decided nothing (gone) and three missing rows.
 - **Replay** (94baea78): no verdict changed on 24,941 calls. It showed a slow path main has too: #1023.
-- **Next**: a pass on those fixes, the checks tier, the week's replay, push, CI green, squash-merge; then fix/guard-1009 (r1: 4 Blocking, being fixed).
+- **Next**: the pass on 017d13b0, `make pre-push`, push once, update PR #1018 (draft in the state folder's guard-dx/pr859.md), CI green, squash-merge; then fix/guard-1009.
 - **Verify**: `python3 -I fleet/guard/test_guard.py`, `test_sed.py`, `test_paths.py`.
+
+## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
+- `hooks/klepsydra-signin.sh`, a script of its own that the launcher starts (it sources nothing, #517): `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,
+  `done`; closing its input cancels it), `signin-name`, `signin-tab`, `signout KEY WHO`. It starts each tool's own login and reads no credentials file.
+- Rules and state: `src-tauri/fleet/src/signin.rs` (`page_ok` is the only list of pages that open; `Book` is what the rows draw).
+  `src-tauri/src/signin.rs` runs them; its processes start in `launch.rs`, whose log never quotes a tool on this path.
+- Page: `src/fleet/signin.js` (words per state, `withSignins` joins a login to its account by id), drawn by settings.js; `loginsDue` feeds Needs you.
+- Vendor rules that shaped it: Anthropic bars offering "Claude.ai login" in an app and handling its tokens, but a user may sign in to the
+  unmodified Claude Code; so the button says "Sign in to Claude Code". agy exits 1 both signed out and offline, so its words decide.
+  A killed `gh` refresh can lose the login, so status uses `--no-refresh`. Copilot has no status command: GitHub's SDK call `auth.getStatus`.
+- The browser suite's first full runs found three faults, all fixed: Escape in the sign-out question left Settings, a row whose folder changed
+  account kept the shown address, "Copied" outlived its sign-in. The phone suite's five failures are #935's.
+- Checked live, status only (12-23): five logins in 1.3 s, each Claude row on its own meter account.
+- **Not checked live (no real login was started or ended)**: `claude auth login` with no terminal; agy's and Copilot's too
+  (with no keychain Copilot asks before it keeps its token, which nobody can answer there); the browser opening from the Windows app.
+- Review r1 (fresh Opus, on 8f9a927a): 2 Blocking, 7 Should-fix, 4 nits. The two: a slow `gh` status fell back to one that renews and was
+  cut short, which can lose the login (now only for a gh whose help has no `--no-refresh`); a sign-out took whichever account was there
+  by then (now the page sends the account it asked about, and the script refuses another). Also fixed: an old launcher's end stopped the
+  row's next sign-in, a check asked for during another was dropped, a second GitHub account made a sign-out look failed, a login with no
+  plan read "Could not check", the terminal never said another account came back, a first check that failed said nothing, a login past its
+  end. Each has a test and a break. Left (nit): a status tool that exits and leaves a child holding its output delays the rows.
+- Review r2 (fresh Opus, on bc55e8b8): 1 Blocking, 4 Should-fix, 3 nits, all fixed. The Blocking: two sign-out questions shared one dialog,
+  so one yes could sign out two accounts; now a second is refused while one is open. Also: a login that landed before its cancel still says
+  who came back (`ended` tells the app nothing is left to cancel), a GitHub name does not stay for the account that follows, the launcher
+  suite's usage line (the gate leaves that suite to CI: run it by hand), four guards no test noticed, a login ended while it starts, the
+  folder of an ended check, and a `gh` too old to say who is signed in.
+- Review r3 (fresh Opus, on dc57bae8): 0 Blocking, 1 Should-fix, 5 nits, all fixed: GitHub's sign-out names Copilot's sessions when Copilot
+  could not be checked, "Check this account" only while it is signed in, a name asked for during a check is shown, no page opens after a
+  cancel, the sign-in script's own names never come from the caller, an older launcher says "Run: fleet install".
+- Review r4 (fresh Opus, on b6835cbf): 0 Blocking, 1 Should-fix, 4 nits, all fixed: a login that finished but could not be checked ends
+  `unchecked`, and another account is said in every case; a sign-out nobody could confirm says so; `gh`'s code is read from stderr in the
+  tests as in life; Copilot's `--device-code` and the log's silence on a sign-in have guards.
+- Review r5 (fresh Opus, on f1bab416): 0 Blocking, 1 Should-fix, 4 nits, all fixed: after a sign-in or a sign-out the row says "Checking the
+  sign-in" until a check made since has answered, never its old state (`Going::how`, `Book::left`); a key found after a login is no sign-in; a
+  folder's first account that lands before a cancel is "in"; a page the app will not open is logged, without its address.
+- Review r6 (fresh Opus, on 980e3016): 0 Blocking, 1 Should-fix, 4 nits, all fixed. The Should-fix, confirmed on Claude Code 2.1.354 in a
+  throwaway home with no network: a logout also takes the account out of the folder's config, so a second account's row vanished with no way
+  back in. The script keeps each folder's last account id (`~/.local/state/klepsydra/accounts`, the id alone); not "any folder with a
+  config", which would list API folders. Also: every ending waits for its check, a first account counts though its tool then failed, a
+  sign-out that did not answer is asked about again after a minute, and both checks have a guard.
+- Trap: a mutation run must have its own `CARGO_TARGET_DIR`; sharing the worktree's leaves a broken build that the next `cargo test` runs.
+- Review r7 (fresh Opus, on 8224c43b): 0 Blocking, 1 Should-fix, 4 nits, all fixed. The Should-fix: a check of the rows during a sign-in put
+  the new account in the kept file, so "another account" was lost; the last account is now read before the login. Also: "in" needs the tool's
+  own word, never the account id alone; a login whose config names nobody keeps its row; going back to the first account is no other account
+  (`Book::first`); a Copilot that is over at once says nothing on stderr. The suite's PATH has the stand-ins first, so no test can start a real tool.
+- Accepted: "Sign in again" fills in the current account's address, also when going back to the first (its address is kept nowhere).
+- Review r8 (fresh Opus, on 95eeda3d): 0 Blocking, 1 Should-fix, 1 nit, fixed: a second try that brought the wrong account again read
+  "Signed in"; now `Book::compare` holds each row against its first account until that is back or the new one is kept, whatever the script's
+  word. Three guards of r7 got a test.
+- Review r9 (fresh Opus, on 3ac5603c): 0 Blocking, 1 Should-fix, 4 nits, all fixed: "signed in twice" also outlives a try that came to nothing
+  (`Book::twins`), and moving on from it is no other account; a line that never ends keeps 4 KB; a caller's `CLAUDE` changes nothing.
+- To see in the live check: with the network off, Copilot must read "Could not check", never "Not signed in" (its own answer offline is unknown).
+- Review r10 (fresh Opus, on 7a0ee387): 0 Blocking, 1 Should-fix, 3 nits, all in r8/r9's account tracking: with three folders a second
+  shared account read "Signed in". `Book::first` and `twins` are gone: `Book::weigh` works out what a row says anew at each check, from the
+  account it had first and the accounts every folder has now.
+- Review r11 (fresh Opus, on c1469593): 0 Blocking, 1 Should-fix, 2 nits. Going back to the first account said nothing where another
+  folder had taken it: the script now asks for a twin before "another account", and `weigh` looks after either word. A sign-out drops
+  how the last sign-in ended.
+- Review r12 (fresh Opus, on aa02b23e): 0 Blocking, 1 Should-fix, 2 nits. About one sign-in in 450 opened an address cut short, when the
+  read's time limit fell inside its line: a page is now opened only from a whole line.
+- Review r13 (fresh Opus, on 70e322aa): clean, 2 nits, both fixed: a folder that names no account is not said to have lost one, and the
+  read after the tool has ended keeps no half line.
+**Next**: PR, CI green, merge; then the sign-ins themselves on Windows. **Verify**: `bash hooks/test_signin.sh`; `node --test src/fleet-signin.test.js`;
+`cargo test --workspace` in src-tauri; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`.
 
 ## Branch fix/guard-misparse (#881 #843 #929 #765 #812 #847 #859): the guard reads a command as the shell does
 - **Done**: nested cases, `(( ))` as arithmetic, a cd whose failure stops its `&&` chain, a cd in the background, a pipeline over at its line's end;
