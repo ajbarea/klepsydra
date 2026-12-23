@@ -22,6 +22,23 @@
 **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib history` in src-tauri; `make test-heavy-lock`;
 `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock_line_under_mouse water_clock_labels`.
 
+## Branch fix/guard-remote-settings-988 (#988): the guard runs where an organization's settings replace the managed entry
+- Cause: Claude Code uses the first managed source with a policy key; settings the login's organization sends come before
+  `/etc/claude-code/managed-settings.d`, so one server key switches the guard off in every session of that login.
+- `managed_file_skipped DIR` (lib.sh) reads the folder's `remote-settings.json`; an unreadable one counts as skipping.
+- `fleet accounts sync` takes the guard's hook out of the copied settings (never its neighbours in a group), then adds the managed
+  entry's own when the folder needs it and the guard is installed; settings it cannot add to leave the folder as it is, exit 1.
+- `guard_reach DIR` (lib.sh): managed, own, unread, stopped or none; `fleet doctor` reports each. The sync's path unit also watches
+  each second folder's `remote-settings.json`.
+- Checks: test_fleet.sh's sync group (accounts shard), the doctor's and the installer's #988 rows; every hand mutant killed.
+- Review r1 (fresh Opus, on 63f4e624): 1 Blocking (an organization that stops a folder's own hooks read as ok), 5 Should-fix, 2 nits; fixed.
+- Review r2 (fresh Opus, on fd0344b4): 2 Should-fix (merged settings with `disableAllHooks`; removal left a hand-added entry), 5 nits; fixed
+  but a quoted `"false"`, which reads as a stop on purpose.
+- Review r3 (fresh Opus, on 9eb47879): clean, 2 nits. After it: `--check` lists settings and a .claude.json it cannot use as differences; verified by a fresh reader, whose one finding is fixed.
+**Next**: PR's CI, merge; then `fleet install`, `fleet accounts sync` and the live proof on the lab
+login (one harmless refused command in a running and in a new session). Then back to feat/guard-misfire-941.
+**Verify**: `make test-fleet FLEET_SHARD=accounts` and `FLEET_SHARD=doctor`.
+
 ## Branch fix/menu-focus-983 (#983): keys and clicks in a card's menu do what the menu shows
 - Cause 1: the browser tells of a dialog's close a task later. The End question's handler then put the focus back on the card's menu
   button, though the menu had been opened again by then; Down landed on Interrupt, one short of End session, and Enter sent it.
