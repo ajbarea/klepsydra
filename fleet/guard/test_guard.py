@@ -5376,7 +5376,7 @@ MUTANTS = [
     ('a path that is not there read as data', 'fleet_guard.py', 'and len(p) < 4096 and os.path.exists(p)', 'and len(p) < 4096'),
     ("a format of fields read as a command", 'fleet_guard.py', '    if re.fullmatch(r"\\{\\{', '    if False and re.fullmatch(r"\\{\\{'),
     ('a descriptor read as a missing folder', 'shellpath.py', '|^/(dev|proc)(/|$)', ''),
-    ("a ) in a string ends the call", 'fleet_guard.py', 'quote = c * 3 if c != "`" and text.startswith(c * 3, j) else c', 'pass'),
+    ("a ) in a string ends the call", 'fleet_guard.py', 'quote = c * 3 if c != "`" and text.startswith(c * 3, j) else c', 'j += 1'),
     ('a call that ends where its strings say, only', 'fleet_guard.py', 'text[k + 1 : max(j, plain)]', 'text[k + 1 : j]'),
     ('a call that ends at any parenthesis, only', 'fleet_guard.py', 'text[k + 1 : max(j, plain)]', 'text[k + 1 : plain]'),
     ("three quotes read as one", 'fleet_guard.py', 'c * 3 if c != "`" and text.startswith(c * 3, j) else c', 'c'),
