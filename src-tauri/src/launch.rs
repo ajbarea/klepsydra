@@ -14,6 +14,8 @@ use std::time::Instant;
 use serde_json::Value;
 use tauri::Manager;
 
+use crate::said::Failure;
+
 /// The only program klepsydra starts on Windows.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const WSL_EXE: &str = r"C:\Windows\System32\wsl.exe";
@@ -183,7 +185,10 @@ pub fn apply_voices() {
     let args = voices_args();
     tauri::async_runtime::spawn_blocking(move || {
         VOICES_RUN.serve("voices", || {
-            let _ = logged("voices", None, || run(&args, VOICES_TIMEOUT, timed_out));
+            let _ = logged(
+                Call::new("klepsydra.voices_apply.finished", "voices"),
+                || run(&args, VOICES_TIMEOUT, timed_out),
+            );
         });
     });
 }
@@ -194,7 +199,7 @@ const RECOVER_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn recover_timed_out() -> String {
     format!(
-        "WSL did not answer within {} seconds, so fleet recover did not start. Run it in a terminal to see why.",
+        "{WHO} did not answer within {} seconds, so fleet recover did not start. Run it in a terminal to see why.",
         RECOVER_TIMEOUT.as_secs()
     )
 }
@@ -206,7 +211,7 @@ pub async fn recover_fleet(app: tauri::AppHandle) -> Result<String, String> {
     let args = list_args(crate::read_prefs(&app).as_ref(), "recover");
     tauri::async_runtime::spawn_blocking(move || {
         gated(&app.state::<InFlight>(), || {
-            logged("recover", None, || {
+            logged(Call::new("klepsydra.recover.finished", "recover"), || {
                 run(&args, RECOVER_TIMEOUT, recover_timed_out)
             })
         })
@@ -232,6 +237,16 @@ impl PaneVerb {
             PaneVerb::Interrupt => "interrupt",
             PaneVerb::Wrapup => "wrapup",
         }
+    }
+
+    fn call(self) -> Call<'static> {
+        let event = match self {
+            PaneVerb::Jump => "klepsydra.jump.finished",
+            PaneVerb::End => "klepsydra.end.finished",
+            PaneVerb::Interrupt => "klepsydra.interrupt.finished",
+            PaneVerb::Wrapup => "klepsydra.wrapup.finished",
+        };
+        Call::new(event, self.word())
     }
 }
 
@@ -427,85 +442,124 @@ fn drain<R: std::io::Read + Send + 'static>(mut r: R) -> Drain {
 
 fn timed_out() -> String {
     format!(
-        "WSL did not answer within {} seconds. The session may still be starting; check the terminal before clicking again.",
+        "{WHO} did not answer within {} seconds. The session may still be starting; check the terminal before clicking again.",
         TIMEOUT.as_secs()
     )
 }
 
 fn jump_timed_out() -> String {
     format!(
-        "WSL did not answer within {} seconds. The window may still come forward; if it does not, try again.",
+        "{WHO} did not answer within {} seconds. The window may still come forward; if it does not, try again.",
         JUMP_TIMEOUT.as_secs()
     )
 }
 
 fn pane_timed_out() -> String {
     format!(
-        "WSL did not answer within {} seconds; the session may not have ended. Check its terminal.",
+        "{WHO} did not answer within {} seconds; the session may not have ended. Check its terminal.",
         TIMEOUT.as_secs()
     )
 }
 
 fn wrapup_timed_out() -> String {
     format!(
-        "WSL did not answer within {} seconds; the session may not have been asked. Check its terminal.",
+        "{WHO} did not answer within {} seconds; the session may not have been asked. Check its terminal.",
         TIMEOUT.as_secs()
     )
 }
 
 fn signin_timed_out() -> String {
     format!(
-        "WSL did not answer within {} seconds. Try again.",
+        "{WHO} did not answer within {} seconds. Try again.",
         TIMEOUT.as_secs()
     )
 }
 
+/// What a call goes through, as its lines name it: on native Linux there is no
+/// WSL between the app and the launcher.
+const WHO: &str = if NATIVE { "The launcher" } else { "WSL" };
+const WHO_SHORT: &str = if NATIVE { "launcher" } else { "wsl" };
+
 /// The log's line for one call: its verb, how long it took and its outcome.
-fn call_line(verb: &str, took: Duration, r: &Result<String, String>) -> String {
+fn call_line(verb: &str, took: Duration, failed: Option<&Failure>) -> String {
     let secs = took.as_secs_f64();
-    match r {
-        Ok(_) => format!("wsl {verb}: ok in {secs:.2} s"),
-        Err(e) => format!("wsl {verb}: failed in {secs:.2} s: {e}"),
+    match failed {
+        None => format!("{WHO_SHORT} {verb}: ok in {secs:.2} s"),
+        Some(f) => format!("{WHO_SHORT} {verb}: failed in {secs:.2} s: {}", f.card),
     }
 }
 
-/// A call's level: info when it worked; warn when WSL did not answer in
-/// time, since the call may still land; error when it failed.
-fn call_level(r: &Result<String, String>) -> log::Level {
-    match r {
-        Ok(_) => log::Level::Info,
-        Err(e)
-            if [
-                timed_out(),
-                jump_timed_out(),
-                pane_timed_out(),
-                wrapup_timed_out(),
-                signin_timed_out(),
-            ]
-            .contains(e) =>
-        {
-            log::Level::Warn
+/// One call as the log names it.
+#[derive(Clone, Copy)]
+struct Call<'a> {
+    /// The event of its one line, written when it ends.
+    event: &'static str,
+    /// The words of its message.
+    verb: &'a str,
+    /// The session it is for, and the tool a sign-in is of.
+    session: Option<&'a str>,
+    tool: Option<&'a str>,
+}
+
+impl<'a> Call<'a> {
+    fn new(event: &'static str, verb: &'a str) -> Self {
+        Self {
+            event,
+            verb,
+            session: None,
+            tool: None,
         }
-        Err(_) => log::Level::Error,
+    }
+
+    fn of(self, session: &'a str) -> Self {
+        Self {
+            session: Some(session),
+            ..self
+        }
+    }
+
+    /// Log how it went. Info when it worked; warn when nothing answered in
+    /// time, since the call may still land; error when it failed.
+    fn log(&self, took: Duration, failed: Option<&Failure>) {
+        use klepsydra_fleet::logfmt::{event, ms, Kv};
+        let level = match failed {
+            None => log::Level::Info,
+            Some(f) if f.late => log::Level::Warn,
+            Some(_) => log::Level::Error,
+        };
+        let outcome = if failed.is_none() {
+            "success"
+        } else {
+            "failure"
+        };
+        let mut kv: Vec<(&str, Kv)> = vec![
+            ("outcome", outcome.into()),
+            ("duration_ms", ms(took).into()),
+        ];
+        kv.extend(self.session.map(|id| ("session_id", id.into())));
+        kv.extend(self.tool.map(|t| ("tool", t.into())));
+        if let Some(f) = failed {
+            kv.extend(f.exit_code.map(|c| ("exit_code", c.into())));
+            kv.extend(f.error_code.as_deref().map(|c| ("error_code", c.into())));
+            kv.push(("reason", if f.late { "timeout" } else { "error" }.into()));
+            kv.push(("error", f.card.as_str().into()));
+        }
+        event(
+            level,
+            module_path!(),
+            self.event,
+            &kv,
+            format_args!("{}", call_line(self.verb, took, failed)),
+        );
     }
 }
 
-/// Run `f`, a call named `verb` for session `session` if it has one, and log
-/// it with `call_line` at `call_level`.
-fn logged<T>(
-    verb: &str,
-    session: Option<&str>,
-    f: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
-    let started = std::time::Instant::now();
+/// Run `f`, the call `call`, and log it. The card's line is what its caller gets.
+fn logged<T>(call: Call, f: impl FnOnce() -> Result<T, Failure>) -> Result<T, String> {
+    let started = Instant::now();
     let r = f();
-    let said = r.as_ref().map(|_| String::new()).map_err(String::clone);
-    let (level, line) = (call_level(&said), call_line(verb, started.elapsed(), &said));
-    match session {
-        Some(id) => log::log!(level, session_id = id; "{line}"),
-        None => log::log!(level, "{line}"),
-    }
-    r
+    call.log(started.elapsed(), r.as_ref().err());
+    r.map_err(|f| f.card)
 }
 
 /// wsl.exe with `args`, without a window: every call klepsydra makes.
@@ -521,7 +575,7 @@ fn wsl_command(args: &[String]) -> std::process::Command {
 }
 
 #[cfg(windows)]
-fn run(args: &[String], wait: Duration, timed_out: fn() -> String) -> Result<String, String> {
+fn run(args: &[String], wait: Duration, timed_out: fn() -> String) -> Result<String, Failure> {
     use std::process::Stdio;
     let child = wsl_command(args)
         .stdin(Stdio::null())
@@ -539,7 +593,7 @@ fn wait_child(
     name: &str,
     wait: Duration,
     timed_out: fn() -> String,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let out = drain(
         child
             .stdout
@@ -559,14 +613,14 @@ fn wait_child(
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             Ok(None) => {
                 let _ = child.kill();
-                return Err(timed_out());
+                return Err(Failure::late(timed_out()));
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(e.to_string().into()),
         }
     };
     let until = Instant::now() + DRAIN_GRACE;
     let (stdout_raw, stderr_raw) = (decode(&out.wait(until)), decode(&err.wait(until)));
-    crate::said::card_line(status.success(), &stdout_raw, &stderr_raw, || {
+    crate::said::card_line(status.code(), &stdout_raw, &stderr_raw, || {
         format!("{name} exited with {status}.")
     })
 }
@@ -622,7 +676,11 @@ fn linux_command(argv: &[String]) -> std::process::Command {
 }
 
 #[cfg(not(windows))]
-fn run_linux(argv: &[String], wait: Duration, timed_out: fn() -> String) -> Result<String, String> {
+fn run_linux(
+    argv: &[String],
+    wait: Duration,
+    timed_out: fn() -> String,
+) -> Result<String, Failure> {
     use std::process::Stdio;
     let child = linux_command(argv)
         .stdin(Stdio::null())
@@ -634,7 +692,7 @@ fn run_linux(argv: &[String], wait: Duration, timed_out: fn() -> String) -> Resu
 }
 
 #[cfg(not(windows))]
-fn run(args: &[String], wait: Duration, timed_out: fn() -> String) -> Result<String, String> {
+fn run(args: &[String], wait: Duration, timed_out: fn() -> String) -> Result<String, Failure> {
     let argv = linux_argv(std::env::var("HOME").ok().as_deref(), args)?;
     run_linux(&argv, wait, timed_out)
 }
@@ -648,7 +706,7 @@ fn run_open(
     wsl: &[String],
     wait: Duration,
     timed_out: fn() -> String,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     #[cfg(windows)]
     {
         let _ = (verb, target);
@@ -666,7 +724,7 @@ fn run_open(
 pub fn tmux_jump(app: &tauri::AppHandle, id: &str, t: &Target) -> Result<String, String> {
     let args = pane_args(t, PaneVerb::Jump)?;
     jump_with(&app.state::<JumpFlight>(), id, |wait, said| {
-        logged(PaneVerb::Jump.word(), Some(id), || {
+        logged(PaneVerb::Jump.call().of(id), || {
             jump_through_helper(app, t, &args, wait, said)
         })
     })
@@ -681,7 +739,7 @@ fn jump_through_helper(
     args: &[String],
     wait: Duration,
     said: fn() -> String,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let Some(distro) = t.distro.clone().filter(|d| distro_ok(d)) else {
         return run(args, wait, said);
     };
@@ -713,7 +771,7 @@ fn jump_through_helper(
     args: &[String],
     wait: Duration,
     said: fn() -> String,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     run(args, wait, said)
 }
 
@@ -751,7 +809,7 @@ fn started(mut cmd: std::process::Command, quote: bool) -> Result<crate::helper:
         let mut err = std::io::BufReader::new(err);
         let most = if quote { 20 } else { 1 };
         for line in (&mut err).lines().map_while(Result::ok).take(most) {
-            log::warn!("{}", stderr_note(&line, quote));
+            log::warn!(event = "klepsydra.launcher.stderr"; "{}", stderr_note(&line, quote));
         }
         // The rest is read and dropped: a closed pipe would end the helper.
         let _ = std::io::copy(&mut err, &mut std::io::sink());
@@ -816,9 +874,7 @@ async fn to_pane(app: tauri::AppHandle, id: String, verb: PaneVerb) -> Result<St
     let args = pane_args(&target, verb)?;
     tauri::async_runtime::spawn_blocking(move || {
         pane_gated(&app.state::<PaneFlight>(), &id, || {
-            logged(verb.word(), Some(&id), || {
-                run(&args, TIMEOUT, pane_timed_out)
-            })
+            logged(verb.call().of(&id), || run(&args, TIMEOUT, pane_timed_out))
         })
     })
     .await
@@ -842,13 +898,14 @@ pub fn folder_args(dir: &str, distro: Option<&str>) -> Result<Vec<String>, Strin
 /// explorer.exe exits 1 even when it opened the folder: that status, with
 /// nothing on stderr, is its success.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn explorer_opened(said: Result<String, String>) -> Result<String, String> {
+fn explorer_opened(said: Result<String, Failure>) -> Result<String, Failure> {
     match said {
-        Err(e) if e == "wsl.exe exited with exit code: 1." => Ok(String::new()),
+        Err(f) if f.card == "wsl.exe exited with exit code: 1." => Ok(String::new()),
         other => other,
     }
 }
 
+const FOLDER_OPENED: &str = "klepsydra.open_folder.finished";
 const NO_FOLDER: &str = "klepsydra does not know this session's folder.";
 const NO_PAGE: &str = "klepsydra does not know this session's GitHub page.";
 
@@ -881,7 +938,7 @@ pub async fn open_folder(app: tauri::AppHandle, id: String) -> Result<String, St
         .unwrap_or_else(|| Err(NO_FOLDER.into()))?;
     let shown = dir.rsplit('/').next().unwrap_or(&dir).to_string();
     tauri::async_runtime::spawn_blocking(move || {
-        logged("open folder", Some(&id), || {
+        logged(Call::new(FOLDER_OPENED, "open folder").of(&id), || {
             run_open("folder", &dir, &args, JUMP_TIMEOUT, jump_timed_out)
         })
     })
@@ -921,9 +978,10 @@ pub async fn open_github(
         .with_latest(|v| github_request(v, &id, branch))
         .unwrap_or_else(|| Err(NO_PAGE.into()))?;
     tauri::async_runtime::spawn_blocking(move || {
-        logged("open github", Some(&id), || {
-            run_open("github", &url, &args, JUMP_TIMEOUT, jump_timed_out)
-        })
+        logged(
+            Call::new("klepsydra.open_github.finished", "open github").of(&id),
+            || run_open("github", &url, &args, JUMP_TIMEOUT, jump_timed_out),
+        )
     })
     .await
     .map_err(|e| format!("Could not open GitHub: {e}"))??;
@@ -970,7 +1028,7 @@ pub fn open_dir(dir: &std::path::Path) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        logged("open folder", None, || {
+        logged(Call::new(FOLDER_OPENED, "open folder"), || {
             run_open("folder", dir, &[], JUMP_TIMEOUT, jump_timed_out)
         })
         .map(drop)
@@ -991,9 +1049,10 @@ pub fn open_link(url: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        logged("open link", None, || {
-            run_open("link", url, &[], JUMP_TIMEOUT, jump_timed_out)
-        })
+        logged(
+            Call::new("klepsydra.open_link.finished", "open link"),
+            || run_open("link", url, &[], JUMP_TIMEOUT, jump_timed_out),
+        )
         .map(drop)
     }
 }
@@ -1062,7 +1121,7 @@ pub async fn start_wrapup(
                 .and_then(|t| pane_args(t, PaneVerb::Wrapup))
                 .map_err(failed)?;
             pane_gated(&app.state::<PaneFlight>(), id, || {
-                logged(PaneVerb::Wrapup.word(), Some(id), || {
+                logged(PaneVerb::Wrapup.call().of(id), || {
                     run(&args, TIMEOUT, wrapup_timed_out)
                 })
             })
@@ -1304,7 +1363,9 @@ pub async fn launch_session(
         let app = app.clone();
         move || {
             gated(&app.state::<InFlight>(), || {
-                logged("launch", None, || run(&args, TIMEOUT, timed_out))
+                logged(Call::new("klepsydra.launch.finished", "launch"), || {
+                    run(&args, TIMEOUT, timed_out)
+                })
             })
         }
     })
@@ -1418,11 +1479,15 @@ fn signin_args(prefs: Option<&Prefs>, verb: &str, on: &[&str]) -> Vec<String> {
 
 /// The log's word for a sign-in verb's answer: how it went, never what was
 /// said, as a tool's own words may name a person.
-fn signin_word(r: &Result<String, String>) -> Result<(), String> {
+fn signin_word(r: &Result<String, Failure>) -> Result<(), Failure> {
     match r {
         Ok(_) => Ok(()),
-        Err(e) if *e == signin_timed_out() => Err(e.clone()),
-        Err(_) => Err("the page has the reason".into()),
+        Err(f) if f.late => Err(f.clone()),
+        Err(f) => Err(Failure {
+            card: "the page has the reason".into(),
+            exit_code: f.exit_code,
+            ..Failure::default()
+        }),
     }
 }
 
@@ -1436,12 +1501,16 @@ pub fn signin_call(app: &tauri::AppHandle, verb: &str, on: &[&str]) -> Result<St
         .flatten()
         .collect::<Vec<_>>()
         .join(" ");
-    let mut said = Err(String::new());
-    let _ = logged(&name, None, || {
+    let mut said = Err(Failure::default());
+    let call = Call {
+        tool,
+        ..Call::new("klepsydra.signin_call.finished", &name)
+    };
+    let _ = logged(call, || {
         said = run(&args, TIMEOUT, signin_timed_out);
         signin_word(&said)
     });
-    said
+    said.map_err(|f| f.card)
 }
 
 /// Row `key`'s login, started: it says a line at a time, and ends when its input closes.
@@ -1474,8 +1543,8 @@ pub fn signin_of(home: &std::path::Path) -> crate::helper::Started {
 pub async fn engines_status(app: tauri::AppHandle) -> Result<Engines, String> {
     let args = list_args(crate::read_prefs(&app).as_ref(), "engines");
     tauri::async_runtime::spawn_blocking(move || {
-        logged("engines", None, || {
-            run(&args, TIMEOUT, timed_out).and_then(|l| parse_engines(&l))
+        logged(Call::new("klepsydra.engines.finished", "engines"), || {
+            run(&args, TIMEOUT, timed_out).and_then(|l| Ok(parse_engines(&l)?))
         })
     })
     .await
@@ -1527,9 +1596,10 @@ pub async fn agy_models(app: tauri::AppHandle) -> Result<Vec<AgyModel>, String> 
     }
     let args = models_args(crate::read_prefs(&app).as_ref());
     let got = tauri::async_runtime::spawn_blocking(move || {
-        logged("agy models", None, || {
-            run(&args, TIMEOUT, timed_out).and_then(|l| parse_models(&l))
-        })
+        logged(
+            Call::new("klepsydra.agy_models.finished", "agy models"),
+            || run(&args, TIMEOUT, timed_out).and_then(|l| Ok(parse_models(&l)?)),
+        )
     })
     .await
     .map_err(|e| format!("Could not ask agy for its models: {e}"))??;
@@ -1641,10 +1711,11 @@ mod tests {
         let go = |word: &str, wait: u64| {
             let argv = [script.display().to_string(), word.to_string()];
             run_linux(&argv, Duration::from_secs(wait), timed_out)
+                .map_err(|f| (f.card, f.exit_code, f.late))
         };
         assert_eq!(go("ok", 5), Ok("fine".to_string()));
-        assert_eq!(go("bad", 5), Err("why".to_string()));
-        assert_eq!(go("slow", 1), Err(timed_out()));
+        assert_eq!(go("bad", 5), Err(("why".to_string(), Some(1), false)));
+        assert_eq!(go("slow", 1), Err((timed_out(), None, true)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2052,18 +2123,18 @@ mod tests {
             ]
         );
         assert!(
-            explorer_opened(Err(
-                "env: cannot change directory to '/gone': No such file or directory".into()
+            explorer_opened(failed(
+                "env: cannot change directory to '/gone': No such file or directory"
             ))
             .is_err(),
             "a folder that is gone is said, not opened"
         );
         assert_eq!(
-            explorer_opened(Err("wsl.exe exited with exit code: 1.".into())),
+            explorer_opened(failed("wsl.exe exited with exit code: 1.")),
             Ok(String::new())
         );
-        assert!(explorer_opened(Err("wsl.exe exited with exit code: 2.".into())).is_err());
-        assert!(explorer_opened(Err("Could not start wsl.exe".into())).is_err());
+        assert!(explorer_opened(failed("wsl.exe exited with exit code: 2.")).is_err());
+        assert!(explorer_opened(failed("Could not start wsl.exe")).is_err());
         assert!(folder_args("/home/aj/../x", Some("Ubuntu")).is_err());
         assert!(folder_args("/home/aj", Some("Ubuntu;rm")).is_err());
         assert!(folder_args("/home/aj/../x", None).is_err());
@@ -2341,45 +2412,93 @@ mod tests {
         assert!(JUMP_TIMEOUT * 2 < TIMEOUT, "{JUMP_TIMEOUT:?}");
         assert_eq!(
             jump_timed_out(),
-            "WSL did not answer within 15 seconds. The window may still come forward; if it does not, try again."
+            format!("{WHO} did not answer within 15 seconds. The window may still come forward; if it does not, try again.")
         );
     }
 
+    fn failed(card: &str) -> Result<String, Failure> {
+        Err(card.to_owned().into())
+    }
+
     #[test]
-    fn each_call_logs_its_verb_time_and_outcome() {
+    fn a_calls_message_names_what_it_went_through_its_time_and_its_outcome() {
         let ms = Duration::from_millis;
+        let who = if cfg!(windows) { "wsl" } else { "launcher" };
         assert_eq!(
-            call_line("jump", ms(420), &Ok("x".into())),
-            "wsl jump: ok in 0.42 s"
+            call_line("jump", ms(420), None),
+            format!("{who} jump: ok in 0.42 s")
         );
+        let late = Failure::late("No answer.".into());
         assert_eq!(
-            call_line("launch", ms(15_003), &Err("WSL did not answer.".into())),
-            "wsl launch: failed in 15.00 s: WSL did not answer."
+            call_line("launch", ms(15_003), Some(&late)),
+            format!("{who} launch: failed in 15.00 s: No answer.")
         );
+        for said in [timed_out(), jump_timed_out(), recover_timed_out()] {
+            assert_eq!(said.contains("WSL"), cfg!(windows), "{said}");
+        }
+    }
+
+    /// The log line of a call for a session that ends as `r`, parsed.
+    fn line_of(call: Call, r: Result<(), Failure>) -> Value {
+        use crate::logging::captured;
+        captured::start();
+        // A session id of its own finds the line among other tests'.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = format!("a call's test {id}");
+        let _ = logged(call.of(&id), || r);
+        let mut lines = captured::with("session_id", &id);
+        assert_eq!(lines.len(), 1, "one line a call: {lines:?}");
+        lines.remove(0)
     }
 
     #[test]
-    fn a_call_logs_info_when_it_worked_warn_when_wsl_was_late_and_error_when_it_failed() {
-        assert_eq!(call_level(&Ok("x".into())), log::Level::Info);
-        for late in [
-            timed_out(),
-            jump_timed_out(),
-            pane_timed_out(),
-            wrapup_timed_out(),
-        ] {
-            assert_eq!(call_level(&Err(late.clone())), log::Level::Warn, "{late}");
-        }
-        for failed in [
-            "Could not start C:\\Windows\\System32\\wsl.exe: access denied",
-            "wsl.exe exited with exit code: 1.",
-            "WSL did not answer.",
-        ] {
-            assert_eq!(
-                call_level(&Err(failed.into())),
-                log::Level::Error,
-                "{failed}"
-            );
-        }
+    fn a_call_logs_one_event_with_how_it_went() {
+        let jump = || PaneVerb::Jump.call();
+        let v = line_of(jump(), Ok(()));
+        assert_eq!(v["event"], "klepsydra.jump.finished");
+        assert_eq!(
+            (&v["level"], &v["outcome"]),
+            (&"INFO".into(), &"success".into())
+        );
+        assert!(v["duration_ms"].is_f64(), "{v}");
+        assert!(
+            v.get("error").is_none() && v.get("exit_code").is_none(),
+            "{v}"
+        );
+        assert_eq!(v["target"], "klepsydra::launch");
+    }
+
+    #[test]
+    fn a_failed_call_logs_its_exit_code_its_error_and_wsls_code() {
+        let v = line_of(
+            PaneVerb::Jump.call(),
+            Err(Failure {
+                exit_code: Some(-1),
+                error_code: Some("Wsl/Service/0x8007274c".into()),
+                ..Failure::from("The connection timed out.".to_owned())
+            }),
+        );
+        assert_eq!(
+            (&v["level"], &v["outcome"]),
+            (&"ERROR".into(), &"failure".into())
+        );
+        assert_eq!(
+            (&v["exit_code"], &v["reason"]),
+            (&(-1).into(), &"error".into())
+        );
+        assert_eq!(v["error"], "The connection timed out.");
+        assert_eq!(v["error_code"], "Wsl/Service/0x8007274c");
+    }
+
+    #[test]
+    fn a_call_nothing_answered_in_time_is_a_warning_since_it_may_still_land() {
+        let v = line_of(PaneVerb::End.call(), Err(Failure::late(pane_timed_out())));
+        assert_eq!(
+            (&v["level"], &v["reason"]),
+            (&"WARN".into(), &"timeout".into())
+        );
+        assert_eq!(v["event"], "klepsydra.end.finished");
     }
 
     #[test]
@@ -2396,7 +2515,7 @@ mod tests {
     fn a_pane_verb_timeout_says_the_session_may_not_have_ended() {
         assert_eq!(
             pane_timed_out(),
-            "WSL did not answer within 45 seconds; the session may not have ended. Check its terminal."
+            format!("{WHO} did not answer within 45 seconds; the session may not have ended. Check its terminal.")
         );
     }
 
@@ -2465,7 +2584,7 @@ mod tests {
         assert_eq!(TIMEOUT, Duration::from_secs(45));
         assert_eq!(
             timed_out(),
-            "WSL did not answer within 45 seconds. The session may still be starting; check the terminal before clicking again."
+            format!("{WHO} did not answer within 45 seconds. The session may still be starting; check the terminal before clicking again.")
         );
     }
 
@@ -2487,11 +2606,21 @@ mod tests {
     #[test]
     fn a_sign_in_verbs_log_line_never_has_what_was_said() {
         let who = "ada@quarry.example is not allowed: sk-ant-oat01-x";
-        for said in [Ok(who.to_string()), Err(who.to_string())] {
-            let r = signin_word(&said).map(|()| String::new());
-            let line = call_line("signin-name gh", Duration::from_secs(1), &r);
-            assert!(!line.contains("ada") && !line.contains("sk-ant"), "{line}");
+        let told = Failure {
+            exit_code: Some(4),
+            error_code: Some(who.into()),
+            ..Failure::from(who.to_owned())
+        };
+        for said in [Ok(who.to_string()), Err(told)] {
+            let r = signin_word(&said);
             assert_eq!(r.is_ok(), said.is_ok());
+            let v = line_of(
+                Call::new("klepsydra.signin_call.finished", "signin-name gh"),
+                r,
+            );
+            let line = v.to_string();
+            assert!(!line.contains("ada") && !line.contains("sk-ant"), "{line}");
+            assert_eq!(v.get("exit_code").is_some(), said.is_err(), "{line}");
         }
         assert!(!stderr_note(who, false).contains("ada"));
         assert!(
@@ -2499,8 +2628,8 @@ mod tests {
             "the Jump helper's is quoted"
         );
         // No answer in time stays a warning, in its own words.
-        let late = signin_word(&Err(signin_timed_out())).map(|()| String::new());
-        assert_eq!(call_level(&late), log::Level::Warn);
+        let late = Failure::late(signin_timed_out());
+        assert_eq!(signin_word(&Err(late.clone())), Err(late));
     }
 
     /// The launcher in this checkout running `serve`, as a helper.

@@ -119,7 +119,7 @@ pub async fn signin_start(app: AppHandle, key: String) -> Result<(), String> {
     .await
     .unwrap_or_else(|e| Err(format!("The sign-in did not start: {e}")));
     if went.is_err() {
-        log::error!("signin {tool}: did not start");
+        log::error!(event = "klepsydra.signin.start_failed", tool = tool; "signin {tool}: did not start");
         change(&app, |b| b.not_started(&key, run));
     }
     went
@@ -128,14 +128,14 @@ pub async fn signin_start(app: AppHandle, key: String) -> Result<(), String> {
 /// Read the launcher's lines about one sign-in to its end.
 fn follow(app: &AppHandle, tool: &str, key: &str, run: u64, output: Box<dyn std::io::Read + Send>) {
     let began = Instant::now();
-    log::info!("signin {tool}: started");
+    log::info!(event = "klepsydra.signin.started", tool = tool; "signin {tool}: started");
     for line in BufReader::new(output).lines().map_while(Result::ok) {
         if signin::refused(tool, &line) {
-            log::warn!("signin {tool}: it asked for a page klepsydra does not open");
+            log::warn!(event = "klepsydra.signin.page_refused", tool = tool; "signin {tool}: it asked for a page klepsydra does not open");
         }
         if let Some(url) = change(app, |b| b.said(key, run, &line)) {
             if launch::open_link(&url).is_err() {
-                log::warn!("signin {tool}: the browser did not open; the row has the link");
+                log::warn!(event = "klepsydra.signin.browser_failed", tool = tool; "signin {tool}: the browser did not open; the row has the link");
             }
         }
     }
@@ -145,7 +145,7 @@ fn follow(app: &AppHandle, tool: &str, key: &str, run: u64, output: Box<dyn std:
         (over.stop)(); // it has ended: this reaps it
     }
     let how = held(&app.state::<Signins>().book).came_to(key, run);
-    log::info!("signin {tool}: {how} after {} s", began.elapsed().as_secs());
+    log::info!(event = "klepsydra.signin.finished", tool = tool, how = how, duration_ms = klepsydra_fleet::logfmt::ms(began.elapsed()); "signin {tool}: {how} after {} s", began.elapsed().as_secs());
     check(app);
 }
 
@@ -163,7 +163,7 @@ fn close(app: &AppHandle, run: u64) {
             return; // its tool ended just before the cancel: who came back is still to be said
         }
         if let Some(r) = held(&app.state::<Signins>().runs).get_mut(&run) {
-            log::warn!("signin: a cancelled one did not end by itself and was stopped");
+            log::warn!(event = "klepsydra.signin.cancel_forced"; "signin: a cancelled one did not end by itself and was stopped");
             (r.stop)();
         }
     });

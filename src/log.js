@@ -71,7 +71,11 @@ export function createLog(where, env = {}) {
   function send(level, message, fields) {
     const invoke = win()?.__TAURI__?.core?.invoke;
     if (typeof invoke !== "function") return;
-    const keyValues = fields ? Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)])) : undefined;
+    // The plugin's command takes text values only, so the fields go as one JSON text, which the
+    // log's writer (logfmt.rs) unpacks with their types. `event` among them names the line's event.
+    const plain = (v) => (v === null || ["number", "boolean", "string"].includes(typeof v) ? v : describe(v));
+    const typed = (f) => JSON.stringify(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, plain(v)])));
+    const keyValues = fields ? { fields: typed(fields) } : undefined;
     const args = { level: LEVELS[level], message: message.slice(0, MAX_CHARS), location: where, keyValues };
     try {
       // A log that cannot be written must not disturb the page, nor log again.

@@ -61,7 +61,7 @@ pub fn set(app: &AppHandle, on: bool) -> bool {
     crate::write_pref(app, KEY, Value::Bool(on));
     let now = of(crate::read_prefs(app).as_ref());
     if now != on {
-        log::error!(asked = on; "meter: prefs.json did not keep the choice, so nothing changed");
+        log::error!(event = "klepsydra.meter.choice_not_saved", asked = on; "meter: prefs.json did not keep the choice, so nothing changed");
     }
     apply(app, now);
     now
@@ -80,7 +80,7 @@ fn apply(app: &AppHandle, on: bool) {
         crate::fleet::show_page(&window, on);
         let done = if on { window.show() } else { window.hide() };
         if let Err(e) = done {
-            log::error!(shown = on; "meter: its window did not change: {e}");
+            log::error!(event = "klepsydra.meter.show_failed", shown = on; "meter: its window did not change: {e}");
         }
         if on {
             crate::raise_above_taskbar(&window);

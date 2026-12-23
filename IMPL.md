@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/shared-log-lines-1017 (#1017, techne#654 step 2): the app's log lines follow the shared schema
+- `src-tauri/fleet/src/logfmt.rs` writes the line, `mask.rs` hides secrets (techne's `applog.py` is the reference; the schema and samples in
+  `fleet/tests/fixtures/log/` are techne's own, brought in by its `sync_logger.py`: never edit them here).
+- `last_run.rs` reads how the last run ended before this one writes; `logging.rs` writes `process.start`, `process.stop` (the doctor needs it last) and panics.
+- A call: `launch.rs` `Call` and `said.rs` `Failure`. Split: `split.rs` `went`, one line a change. Pages: `log.js` sends one JSON text, `fields`.
+- Next: the shell writer (`flog` in `fleet/lib.sh`, the hooks) on its own branch, after this one is up.
+- Open: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
+- Verify: `cargo test -p klepsydra-fleet`, `bash scripts/build-windows.sh --check`, `node --test src/log.test.js`.
+
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served
   wall and the phone), `menu.js` (menu keys, shared with a card's menu), the bar's Details and More in `wall.js`. The wall's one density (`wall_density`) sizes the

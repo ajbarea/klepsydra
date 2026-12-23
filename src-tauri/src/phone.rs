@@ -94,7 +94,7 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
     if !on {
         if let Some(server) = slot.take() {
             server.stop();
-            log::info!("phone: wall closed on {ADDR}");
+            log::info!(event = "klepsydra.phone.closed"; "phone: wall closed on {ADDR}");
         }
         return Ok(());
     }
@@ -143,12 +143,12 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
             app.state::<crate::whatsnew::WhatsNew>()
                 .hub
                 .with_latest(|v| server.set_whatsnew(v));
-            log::info!("phone: wall serving on {ADDR}");
+            log::info!(event = "klepsydra.phone.serving"; "phone: wall serving on {ADDR}");
             *slot = Some(server);
             Ok(())
         }
         Err(e) => {
-            log::warn!("phone: no wall on {ADDR}, so Phone wall is on but not running: {e}");
+            log::warn!(event = "klepsydra.phone.bind_failed"; "phone: no wall on {ADDR}, so Phone wall is on but not running: {e}");
             Err(refusal(&e))
         }
     }

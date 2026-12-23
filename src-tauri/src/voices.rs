@@ -52,7 +52,7 @@ pub async fn get_voices_mode(app: AppHandle) -> VoicesShown {
     })
     .await
     .unwrap_or_else(|_| voices::unknown("the read of keryx's config failed"));
-    log::debug!(tick = shown.tick.unwrap_or("none"); "voices: {}", shown.says);
+    log::debug!(event = "klepsydra.voices.read", tick = shown.tick.unwrap_or("none"); "voices: {}", shown.says);
     shown.into()
 }
 
@@ -65,16 +65,18 @@ pub fn set_voices_mode(app: AppHandle, mode: String) -> VoicesShown {
         Ok(v) => {
             crate::write_pref(&app, voices::KEY, v);
         }
-        Err(e) => log::warn!(voices = mode.as_str(); "voices: {e}"),
+        Err(e) => {
+            log::warn!(event = "klepsydra.voices.refused", voices = mode.as_str(); "voices: {e}")
+        }
     }
     // write_pref logs its own failure; this says which mode holds now.
     let now = saved(&app);
     let says = if now == mode {
-        log::info!(voices = now; "voices: saved; keryx follows it now (fleet voices)");
+        log::info!(event = "klepsydra.voices.saved", voices = now; "voices: saved; keryx follows it now (fleet voices)");
         crate::launch::apply_voices();
         String::new()
     } else {
-        log::warn!(voices = mode.as_str(), saved = now; "voices: not saved; the mode is still the saved one");
+        log::warn!(event = "klepsydra.voices.not_saved", voices = mode.as_str(), saved = now; "voices: not saved; the mode is still the saved one");
         let label = VOICES
             .iter()
             .find(|(id, _)| *id == now)
