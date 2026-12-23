@@ -478,8 +478,10 @@ for who in "$A" - ''; do
     "That account is no longer signed in there. Nothing was signed out. 0"
 done
 echo '{}' >"$HOME/.claude-team/.claude.json"
-check "claude: nor is it said that another is there when nobody is" "$(L signout "$team_key" "$B" 2>&1)" \
-  "That account is no longer signed in there. Nothing was signed out."
+for who in "$B" ''; do
+  check "claude: nor is one signed out that the folder does not name ('$who')" "$(L signout "$team_key" "$who" 2>&1) $(grep -c logout "$T/calls")" \
+    "Could not tell which account is signed in there. Nothing was signed out. 0"
+done
 folder "$HOME/.claude-team" "$B"
 check "claude: which account is always said" "$(L signout "$team_key" 2>&1) $(grep -c logout "$T/calls")" "usage: klepsydra-launch.sh signout KEY WHO 0"
 check "claude signs out of the one folder" "$(L signout "$team_key" "$B") $(grep logout "$T/calls")" "Signed out. claude [$HOME/.claude-team] auth logout env=0"

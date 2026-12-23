@@ -457,7 +457,7 @@ signin_run() {
       wait "$TOOL_PID"; rc=$?
       printf 'ended\t\n' # nothing is left to cancel: the rest is asking the tool who came back
       signin_stop gone # before its last lines are read: a child still printing would never let them end
-      while IFS= read -r -t 0.1 -u "$out" line; do signin_say "$buf$line"; buf=""; done
+      while IFS= read -r -t 0.1 -u "$out" line; do signin_say "$line"; done
       word=ended
     elif (( SECONDS >= until )); then word=timeout; fi
   done
@@ -528,10 +528,12 @@ signin_here() {
 # about (a Claude account's id, a GitHub login, or - where none is known), and no
 # other is signed out: another may have come in its place since. agy names none.
 signin_out() { # WHO
-  local who=$1 left
+  local who=$1 left now
   case $TOOL in
     claude)
-      [[ $(signin_account "$DIR") == "${who#-}" ]] || fail "That account is no longer signed in there. Nothing was signed out."
+      now=$(signin_account "$DIR")
+      [[ -n $now || $who == - ]] || fail "Could not tell which account is signed in there. Nothing was signed out."
+      [[ $now == "${who#-}" ]] || fail "That account is no longer signed in there. Nothing was signed out."
       signin_remember "$DIR"
       signin_claude "$DIR" auth logout >/dev/null ;;
     agy) (cd -- "$HOME" && timeout -k 2 "$SIGNIN_ASK" "$AGY" logout </dev/null >/dev/null 2>&1) ;;

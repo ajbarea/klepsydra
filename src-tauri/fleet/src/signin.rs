@@ -995,11 +995,11 @@ mod tests {
             "changed elsewhere"
         );
         // Back to the first, which another folder took meanwhile.
-        let mut b = Book::default();
-        check(&mut b, rows("a1", t, n));
-        assert_eq!(tries(&mut b, "other", rows("a1", t, m)), "other");
-        assert_eq!(check(&mut b, rows("n9", t, m)), "other");
         for said in ["twin", "other"] {
+            let mut b = Book::default();
+            check(&mut b, rows("a1", t, n));
+            assert_eq!(tries(&mut b, "other", rows("a1", t, m)), "other");
+            assert_eq!(check(&mut b, rows("n9", t, m)), "other");
             assert_eq!(tries(&mut b, said, rows("n9", t, n)), "twin", "{said}");
             assert_eq!(tries(&mut b, "other", rows("n9", t, m)), Value::Null);
         }
