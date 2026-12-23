@@ -1,35 +1,38 @@
 # IMPL: klepsydra main
 
-## Branch feat/guard-misfire-941 (#941): every fleet guard refusal on record, and a way to mark a wrong one
-- The refusal's fleet.log line (`log_refusal`, and `record` in fleet-guard.sh) now has the id the refusal shows, the check's name,
-  the `agent_id` and the `tool_use_id`. The transcript holds the call whole, so the guard writes no copy of its own.
-- `fleet guard misfire [ID] [--suggestion | --right] 'WHY'`, `misfires` (judged again by the checkout's guard), `log`, `stats`:
-  `fleet/guard_log.py`. A mark keeps the call, secrets redacted, in `guard-misfires.jsonl`.
-- `shown()` cuts a text before it redacts it, since the patterns' time grows with the square of the length.
-- Marking never changes a verdict. No refusal is made or lifted by this branch.
-- Checks: `refusal_ids` in fleet/guard/test_guard.py with 24 mutants, `fleet/test_guard_log.py` (CI step "Guard log tests").
-- Before (7 days to 12-23, `fleet guard stats`): 593 refusals of 26,102 guarded calls, 2.3 per 100.
-- Review r1 (fresh Opus): 6 Should-fix (redaction slow and leaky, flag order, mistyped ids, a rate with no log, a log failure that
-  changed the refusal), 7 nits; fixed, most by dropping the second copy of the call.
-- Review r2 (fresh Opus, on 4a1867c5): 1 Should-fix (a mark kept secrets the log hides), 4 nits; all fixed. A mark is now redacted by the
-  guard's patterns, then trace.py's; both places are tested on one list of shapes (`secret_shapes()` in test_guard.py).
-- Review r3 (fresh Opus, on 33cb29e4): clean, 4 nits; three pattern nits fixed after it. The verify pass (on c3b87202) found
-  that fix leaked escaped single quotes and nested escaped ones: fixed, and compared with the older patterns on 37,000 generated quotings
-  (`diff_redact.py` in the tools folder). A last verify pass (on 6aabbd57) was clean. Known gaps it named, left as they are: a value in escaped
-  quotes on the line after its name (`(?=\\*["'])` would hide it), and a quote inside a secret at three quoting levels.
-**Next**: the PR is open; merge it once CI is green and its comments are read, then `fleet install` from main. Then the `friction-harvest` prompt in `~/.local/state/fleet-orchestrator/schedule.json` reads
-`fleet guard stats` and `fleet guard misfires`.
-**Then, in order (the brief has the details)**: #989 (each refusal's way out as data, and a test that it passes the guard and fits the job; about
-65 `ctx.deny` sites, a handful of repeated ways); #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface.
-**Misreads met on 12-22, cases for the misparse and sed steps**: a quoted heredoc written with `cat` to a scratch file whose text holds
-`here=$root/fleet` (read as a write to the main checkout); `umask 077` in the main checkout ("may change files"); `sed "s|$HOME|~|"` to stdout;
-`sed -n 226,229p $D/docs/x.md`; `bash -n fleet/install.sh` (read as an install); `sed -n 1,9p $C`. Slow: a 16.5 KB heredoc took 52.6 s to judge, and
-200 KB of `://` or `a=` takes 1.5 s.
-**Tools**: `~/.local/state/fleet-orchestrator/guard-dx/` holds `replay.py`, `extract.py`, `summ.py` (a week of real calls judged by a given guard;
-main's on 12-22: 1,200 of 24,941 refused, 561 live) and `mut941.py` (only this branch's mutants, 40 s).
-**At the job's end**: one line in needs-you.md for the root reinstall (command in docs/fleet-guard.md): until then the installed guard is the old one, so
-its log lines have no check or call id.
-**Verify**: `python3 -I fleet/test_guard_log.py`; `make test-guard` (last full run, before the redesign: 1077 of 1077 mutants killed).
+## Branch feat/guard-ways-989 (#989): every way out a refusal names is real, allowed and for the same job
+- Before it: #988 (PR #990) and #941 (PR #992) merged and installed; the `friction-harvest` prompt reads `fleet guard stats`, `misfires` and `log`.
+- **Baseline (12-22, `ways_base.py`, 1,770 refused cases of the guard's own table, about 65 `ctx.deny` sites)**: with the blanks filled in, 1 of
+  about 2,400 suggested commands is refused (`git worktree add ...` from inside the main checkout's fleet/). What is wrong instead:
+  1. 52 refusals (check_tmux) say `fleet launch`, which does not exist (fleet/fleet has no such command): the way is `launch.sh NAME BRIEF-FILE`.
+  2. Wrong job first: `fleet close NAME` or `fleet send PANE TEXT` lead 165 and 102 refusals, a session's own test server or process among them.
+     One text lists send, launch, close and `tmux -L` together, whatever tmux command was refused.
+  3. Placeholders where the guard knows the value (the pane after -t, the pid, the folder, the rest of the tmux command after `tmux -L NAME`).
+  4. A read-only `sed -n` is told to use the Edit tool: the way is the Read tool (the verdict itself changes in the sed step, not here).
+  5. `git pull -q --ff-only` in the main checkout is told to make a worktree first; `git pull --ff-only origin main` is the way and comes last.
+- **Design (decided)**: `ctx.deny(kind, reason, *ways, path=None)`. A way = (job, text, command or None for a tool or a question), made by one small
+  function each (`close_agent(name)`, `message_agent(pane)`, `own_tmux(rest)`, `kill_own(pid)`, `start_worker()`, `script_file()`, `edit_tool()`, `read_tool()`,
+  `worktree(branch)`, `pull_main()`, `needs_you_line()`, `ask()`). The message is the reason, then the ways, so text and test share one source.
+  `details` carries the ways. No verdict changes. When the guard cannot tell whose thing it is, it gives both ways, each with its condition
+  ("your own test run: ...; an agent: ..."), the session's own first.
+- **Test (first, red)**: in run_cases, for every refused case: at least one way; each command way passes `decide` from the same folder; its program is real
+  (a `fleet X` is a branch of fleet/fleet's case, a script path exists in fleet/); no bare NAME, PANE or FILE where the refused command held the value;
+  its job is one the refused command asked for. The refused command's job is written in the test by hand for a few dozen rows (not derived by the
+  guard's own code, or the test agrees with itself). Mutants: a way for another job, a missing way, a command that is not real.
+- The installed root guard is still the old one, so its log lines hold no call id: a mark made now keeps only the start of the command
+  (b430daa68c96 is one). It ends with the root reinstall, one needs-you line at the job's end.
+**Next**: the failing test, then the ways, check by check; fresh Opus review until clean; `make pre-push`; PR.
+**Then, in order (the brief has the details)**: #940 with #953; the misparse issues #881 #843 #929 #765 #812 #847 #859; the sed surface; the after figures.
+**Misreads met on 12-22, cases for the misparse and sed steps**: a python heredoc whose strings `utf-8`, a newline and `w` were joined into
+`klepsydra/utf-8/\n/w/utf-8` (12-23T04:37Z, cwd the main checkout; twin of the `content/\n/text` case); a quoted heredoc written with `cat` to a
+scratch file whose text holds `here=$root/fleet` (read as a write to the main checkout); `umask 077` in the main checkout ("may change files");
+`cd MAIN && grep ...` refused at 12-23T04:36Z (fleet guard log 68bfe36aeda3, not looked into); `sed "s|$HOME|~|"` to stdout; `sed -n 226,229p $D/docs/x.md`;
+`sed -n "$(grep -n ... | cut -d: -f1),+45p" FILE`; `bash -n fleet/install.sh` (read as an install); `sed -n 1,9p $C`. Slow: a 16.5 KB heredoc took 52.6 s to
+judge, a 3 MB command 54 s, and 200 KB of `://` or `a=` takes 1.5 s; the hook's limit is 15 s.
+**Tools**: `~/.local/state/fleet-orchestrator/guard-dx/` holds `ways_base.py` (this baseline, 5 s), `replay.py`, `extract.py`, `summ.py` (a week of real
+calls judged by a given guard; main's on 12-22: 1,200 of 24,941 refused, 561 live). Rate before the job: 593 refusals of 26,102 guarded calls in 7 days, 2.3 per 100.
+**Verify**: `python3 -I fleet/guard/test_guard.py` (all cases), `make test-guard` (its mutants too).
+
 ## Branch fix/river-truth-973 (#973, #974): the river's line, ask, lock and chip tell the truth
 - Line (#973): `hover()` set the line to `labelW + x`, but it sits inside `#wc-plot`, which starts after the names: off by 236 px (68 on
   a phone). Now `x`. Browser case `water_clock_line_under_mouse` (1920, 1280, 954, 390).
