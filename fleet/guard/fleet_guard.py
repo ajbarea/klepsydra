@@ -295,11 +295,16 @@ def tmux_ways(name, piece, args, killing):
     written in ARGS) on a server of the session's own, and what it does to an agent done
     the fleet's way. A pane id (%3) is an agent's pane, so that way comes first."""
     at, pane, own = args.index(piece) if piece in args else 0, "", ""
+    buffer, sends = name in ("load-buffer", "set-buffer"), True
     for w in args[at:]:  # this command's own target, up to the ; that ends it
-        if m := re.fullmatch(r"-[A-Za-z]*t(%\d+)", own + w):
+        if sends is None:  # the first word after a ;
+            sends = tmux_resolve(w) in ("paste-buffer", "send-keys")
+        if sends and (m := re.fullmatch(r"-[A-Za-z]*t(%\d+);?", own + w)):
             pane = m[1]
-        if w.endswith(";") and name not in ("load-buffer", "set-buffer"):  # (their text goes where a later paste-buffer says)
-            break
+        if w.endswith(";"):
+            if pane or not buffer:  # (a buffer's text goes where the first paste-buffer after it says)
+                break
+            sends = None
         own = w if re.fullmatch(r"-[A-Za-z]*t", w) else ""
     agent = [CLOSE] if killing else [message(pane or "PANE")] if name in ("load-buffer", "set-buffer", "paste-buffer", "send-keys") else []
     mine = own_tmux("" if name in (None, *TMUX_FILES) else name)  # (refused in the main checkout)
@@ -3537,8 +3542,14 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
     # a protected path elsewhere (find fleet | xargs rm; ls fleet | while read f;
     # do sed -i x "$f"; done).
     # (A shell given its code with -c, and eval, are read as commands above.)
-    if p in ("xargs", "parallel") and any(holds_protected(c, ctx) for w in ctx.all_words for c in candidates(w, ctx, bases, env, False)):
-        return deny_protected(ctx, "a folder holding them, through xargs", holder=True)
+    if p in ("xargs", "parallel"):
+        held = {c for w in ctx.all_words for c in candidates(w, ctx, bases, env, False) if holds_protected(c, ctx)}
+        if held:
+            # Refused for the folder it stands in, for the one it names, or for both.
+            stands = any(in_main_checkout(b, ctx) for b in bases)
+            names_it = not stands or not all(in_main_checkout(c, ctx) for c in held)
+            ways = [*([NARROW] if names_it else []), *([ELSEWHERE] if stands else []), READ]
+            return deny_protected(ctx, "a folder holding them, through xargs", ways=ways)
     computed = p in ("xargs", "parallel") or (
         p in RUNNERS and p != "eval" and "-c" not in rest and run_file_index(words, pi) is None
     )
@@ -3654,10 +3665,10 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
     return True
 
 
-def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
+def deny_protected(ctx, path, holder=False, ways=None):  # returns True: a refusal was made
     if path == UNKNOWN_DIR or path.startswith(UNKNOWN_DIR + "/"):
         return deny_unknown(ctx, path[len(UNKNOWN_DIR) + 1 :] or None, None)
-    what = "a folder that holds" if holder else "a write to"
+    what = "a folder that holds" if holder or ways else "a write to"
     if not holder and (path.endswith("/.gitconfig") or "/.config/git/" in path or path == "/etc/gitconfig"):
         return ctx.deny(
             "protected",
@@ -3665,8 +3676,8 @@ def deny_protected(ctx, path, holder=False):  # returns True: a refusal was made
             "hooksPath there redirects or runs it).",
             way("git-config", "Set a repository's own user or branch keys with git config in a worktree."),
         ) or True
-    if holder and not path.startswith("/"):  # (files xargs hands on, which the guard cannot see)
-        ways = [ELSEWHERE, READ]
+    if ways:  # (files xargs hands on, which the guard cannot see)
+        pass
     elif holder:
         ways = [CHANGE if in_main_checkout(path, ctx) else NARROW, READ]
     else:
