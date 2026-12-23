@@ -19,9 +19,10 @@ session that stops answering reads as silent, never as working.
 ## Later
 - Optional: flash or notify when crossing a threshold.
 - A product version of the fleet strip (heuresis verdict `later`, 2026-10-18).
-- Clear a card's state on an interrupted turn (Esc on a need, an interrupt; #754)
+- Clear a card's state on an interrupted turn (Esc on a need, an interrupt)
   once Claude Code fires a hook for it; until then the card keeps its state
-  until the next prompt, or reads "working?" at 10 minutes.
+  until the next prompt, or reads "working?" at 10 minutes. #754 covers the
+  card's own Interrupt.
 - Name a session that keeps Claude Code's default display name (`my-app-3f`),
   which reaches no hook; it is named by its folder for now.
 
@@ -32,3 +33,5 @@ session that stops answering reads as silent, never as working.
 - Xbox Game Bar and the Windows 11 Widgets Board (checked 2026-09-16). Game Bar
   widgets are UWP apps that ship through the Microsoft Store, and the Widgets
   Board shows only Adaptive Cards, which cannot draw a custom bar.
+- Registering autostart from a build folder: the next rebuild breaks it, so the
+  installed app registers itself.

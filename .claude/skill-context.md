@@ -25,9 +25,10 @@ belong here.
   and the topmost re-assert compile only for Windows; the X11 button query
   (`x11rb`) only for Linux. Windows development happens in WSL; `scripts/build-windows.sh` stages to native NTFS
   because Cargo on a `\\wsl$` UNC path is slow and prone to link failures.
-  Jump to terminal (UI Automation) also compiles only for Windows, and WSL
-  has no WebKitGTK headers, so the app crate is checked with
-  `bash scripts/build-windows.sh --check`; the fleet crate tests anywhere.
+  Jump to terminal (UI Automation) also compiles only for Windows, and the
+  app crate builds in WSL only with the WebKitGTK headers installed; its
+  Windows code is checked with `bash scripts/build-windows.sh --check`. The
+  fleet crate tests anywhere.
 - runner: a small Makefile: `make test-fleet`, `make test-launch`,
   `make test-delegate`, `make test-cap`, `make test-guard`, `make test-heavy-lock`, `make test-slice` and `make shellcheck` take a slot of the fleet's
   heavy pool themselves (run them bare; any other heavy command: `fleet heavy <command>`),
@@ -122,9 +123,10 @@ files belong to: the JS guards scan hooks and scripts too.
   at 390x844. Needs cargo and Playwright's Chromium; local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`:
   the wall in a real browser at 1920 and 945 wide: its fit, ending and wrapping
-  up sessions, the panels, the themes. Takes a few minutes. Needs Playwright's
-  Chromium, or a Chrome at `$KLEPSYDRA_CHROME`; local only, not in CI. Each
-  suite's docstring lists what it checks.
+  up sessions, the panels, Settings, and each character theme worn, switched
+  live and still fitting. Takes a few minutes. Needs Playwright's Chromium, or a
+  Chrome at `$KLEPSYDRA_CHROME`; local only, not in CI. The docstrings of both
+  suites, and of the wall suite's cases, say what they check.
 - `uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`:
   What's new (#950) in the app's wall and on the real phone server: the mark only for what is new and
   at no cost to the bar's height, the sheet's lines, links, keys and focus, the Settings row, motion,

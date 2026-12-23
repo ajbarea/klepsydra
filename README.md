@@ -469,8 +469,9 @@ interrupted.
 
 Grab the dotted handle on the left edge to drag the gauge anywhere; it
 remembers where you put it. Everything except that handle, the account chips
-and the portraits is click-through, so the gauge never intercepts a click meant for the
-window underneath.
+(or the word in their place when all are hidden) and the portraits is
+click-through, so the gauge never intercepts a click meant for the window
+underneath.
 
 Scroll on the handle to resize the whole gauge, text and bars together, from
 75% to 236% in 10% steps; the new size shows briefly and is remembered,
@@ -1161,9 +1162,9 @@ rests.
 
 Each theme has its own colour per voice; Kourai keeps kourai's canon. The
 Professions and DiceBear colours are 15 OKLCH hues 24 degrees apart over
-three lightness steps (0.66, 0.78, 0.90), plus one for the orchestrator's second
-face, so neighbours differ in lightness
-as well as hue, which a colour-blind eye still sees. Tests hold each colour
+three lightness steps (0.66, 0.78, 0.90), so neighbours differ in lightness
+as well as hue, which a colour-blind eye still sees; the orchestrator's second
+face has one more of its own. Tests hold each colour
 to 3:1 or more on the card, the plinth and the button at rest and on hover
 (WCAG 2.2, 1.4.11), each name, task and epithet on the band to 4.5:1 under
 every light (1.4.3), every pair apart in OKLab by 0.08 or more, and by
@@ -1822,8 +1823,8 @@ uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser
 uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py # which accounts the meter shows (local only)
 ```
 
-The app crate needs WebKitGTK headers to compile on Linux, so in WSL only the
-fleet crate's tests run locally; `--check` and CI cover the rest.
+The app crate needs WebKitGTK headers to compile on Linux. Without them, only the
+fleet crate's tests run in WSL; `--check` and CI cover the rest.
 
 ## Releasing
 
