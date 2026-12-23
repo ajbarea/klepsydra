@@ -85,8 +85,8 @@ next run takes its slot. A limit that is no whole number of seconds, or 0, gives
 no `until`: such a run counts until its `ran` or the slot's next taker. A
 `queued` line with `"next":"took"` and a `ran` with `slots` come from a script
 that writes `took`; while the last 24 hours hold one without, the wall does not
-claim to know every run. A bare flock writes nothing, so the wall never calls
-the lock free.
+claim to know every run. A bare flock writes nothing, so with no run in
+the log the wall says "No run logged", never that the lock is free.
 
 ## What it prints
 

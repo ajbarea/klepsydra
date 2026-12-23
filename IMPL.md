@@ -14,6 +14,9 @@
 - After merge: `fleet install` (heavy.sh) and an app build, both the orchestrator's. Until the first run after it, the lock reads "Unknown".
 - Review r1 (fresh Opus, on 6ea38bd5): 3 Should-fix (one new `took` hid older writers; a run's other slots were lost at its end; an
   approved prompt read as one long ask), 5 Minor, all fixed.
+- Review r2 (fresh Opus, on 3fd012d9): 1 Should-fix (a prompt approved within the second, or before the window, read as one long ask),
+  3 Minor (a `ran` now frees a killed run's slot; a gone pid is not signalled; "No run logged", not "0 of 2 in use"); fixed.
+- Phone suite: 5 failures, the same 5 on main (#935).
 **Next**: review until clean, `make pre-push`, PR.
 **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet --lib history` in src-tauri; `make test-heavy-lock`;
 `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py water_clock_line_under_mouse water_clock_labels`.

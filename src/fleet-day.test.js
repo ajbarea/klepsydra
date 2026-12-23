@@ -155,6 +155,8 @@ test("an approved prompt is an ask only until its tool began, though the turn re
   }, [], [], NOW, TZ).agents[0].segments).slice(1, -2).map(([a, b, s]) => [a - T, b - T, s]);
   assert.deepEqual(segs([[T + 60, T + 1860, "make"]]), [[0, 60, "waiting_you"], [60, 1860, "tool_wait"]]);
   assert.deepEqual(segs([[T + 60, T + 1860, "fleet"]], [[A, T + 60, T + 600, T + 1859, [1]]]), [[0, 60, "waiting_you"], [60, 600, "lock_wait"], [600, 1860, "tool_wait"]]);
+  // Approved within the second, or before the window opened, which cuts both to its start.
+  assert.deepEqual(segs([[T, T + 1860, "make"]]), [[0, 1860, "tool_wait"]]);
   // A background run's tool ends when it likes; the question's own is the ask.
   const whole = [[0, 1860, "waiting_you"]];
   assert.deepEqual(segs([[T + 60, T + 1700, "make"]]), whole);
@@ -168,7 +170,7 @@ test("a run that kept every slot still counts them all once it ended", () => {
 
 test("#974: the lock's words, in each state", () => {
   const w = (o) => Object.values(lockWords({ known: true, used: 0, size: 2, queued: 0, ...o })).join(" / ");
-  assert.equal(w({}), "0 of 2 in use / nobody queued");
+  assert.equal(w({}), "No run logged / nobody queued");
   assert.equal(w({ used: 1, queued: 3 }), "1 of 2 in use / 3 queued");
   assert.equal(w({ size: null }), "No run logged / nobody queued");
   assert.equal(w({ known: false }), "Unknown / a run shows once it ends");

@@ -704,7 +704,9 @@ while :; do
 done
 t2=$EPOCHREALTIME
 [[ -n $sampler ]] && { kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; }
-kill "$teller" 2>/dev/null; wait "$teller" 2>/dev/null
+# Long gone as a rule, and its pid may be another process by now: only while it runs.
+[[ $'\n'$(jobs -pr)$'\n' == *$'\n'"$teller"$'\n'* ]] && kill "$teller" 2>/dev/null
+wait "$teller" 2>/dev/null
 peak="" nsamp=0
 # Appended, never rewritten: a kill between samples cannot leave it empty.
 if [[ -n $peakf ]]; then

@@ -816,7 +816,11 @@ impl Follower {
                     ..
                 } => {
                     ran.insert(id);
-                    held.retain(|h| !matches!(h, Rec::Took { id: i, .. } if i == id));
+                    // Its own hold is over, and so is one its slot had before it.
+                    held.retain(|h| {
+                        !matches!(h, Rec::Took { id: i, t: took, slots: s, .. }
+                            if i == id || (took < hold && s.iter().any(|k| slots.contains(k))))
+                    });
                     if *t >= start {
                         runs.push(json!([
                             sid,
@@ -1316,6 +1320,18 @@ mod tests {
             ])
         };
         assert_eq!((next("[2]"), next("[3]")), (1, 2));
+        // Or one too short to say it took the slot, or by an older writer: only
+        // its end is logged. A run that had the slot before frees nothing.
+        let ended = |hold: i64, slot: u64| {
+            held(&[
+                took(NOW - 100, "1.1", "[2]", ""),
+                format!("{{\"v\":1,\"t\":{},\"k\":\"lock\",\"e\":\"ran\",\"id\":\"2.1\",\"sid\":\"\",\"wait\":{hold},\"hold\":{hold},\"slot\":{slot}}}\n", NOW - 50),
+            ])
+        };
+        assert_eq!(
+            (ended(NOW - 60, 2), ended(NOW - 60, 1), ended(NOW - 100, 2)),
+            (0, 1, 1)
+        );
         // A line that names no slot, or an impossible one, is no run.
         for bad in ["[]", "[0]", "[65]", "\"1\"", "[1,\"x\"]"] {
             assert_eq!(held(&[took(NOW - 100, "1.1", bad, "")]), 0, "{bad}");

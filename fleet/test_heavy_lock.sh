@@ -760,6 +760,13 @@ check "a waiter stopped in line closes its queued line with a left one" \
   "$(jq -r 'select(.sid == "1b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d") | "\(.e) \(.rc // "")"' "$hf" | tr '\n' ' ')" "queued  left 143 "
 check "a run that did not wait writes no queued line, with no session outside Claude Code" \
   "$(jq -r 'select(.target | test("touch")) | "\(.e) \(.sid) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran   "
+# The process that wrote the took line is long gone when the run ends: its pid
+# may be another's, so nothing is sent to it.
+printf '#!/bin/bash\nexec bash -x "%s" "$@"\n' "$root/fleet/heavy.sh" >"$work/traced" && chmod +x "$work/traced"
+HV=$work/traced KLEPSYDRA_DIR=$work/kd FLEET_HEAVY_SLOTS=1 pv sleep 1 >/dev/null 2>"$work/trace"
+tp=$(sed -n 's/^+ teller=//p' "$work/trace")
+check "a run's end signals no process that is gone" \
+  "$([[ $tp =~ ^[0-9]+$ ]] && echo pid) $(grep -c "^+ wait $tp\$" "$work/trace") $(grep -c "^+ kill $tp\$" "$work/trace")" "pid 1 0"
 n0=$(wc -l <"$hf")
 [[ -n $hf ]] && : >"$hf.full"
 pv true 2>/dev/null

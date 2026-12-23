@@ -38,14 +38,15 @@ export function paint(segs, a, b, state, note = "") {
  * `segs` with an approved permission prompt ended where its tool began. The
  * hook may log the turn as working again only as that tool ends, so a tool that
  * began inside the ask and ended with it is what the ask was for, and its time
- * since is the tool's (duration_ms leaves the prompt out). A background run
- * ends when it likes, and "tool" may be the question itself.
+ * since is the tool's (duration_ms leaves the prompt out). Both may start in one
+ * second, as when the window opens on a tool approved before it. A background
+ * run ends when it likes, and "tool" may be the question itself.
  */
 function approve(segs, from, to, note) {
   if (note === "tool") return segs;
   return segs.flatMap((s) =>
-    s.state === "waiting_you" && s.start < from && from < s.end && Math.abs(to - s.end) <= 1
-      ? [{ ...s, end: from }, { ...s, start: from, state: "working" }]
+    s.state === "waiting_you" && s.start <= from && from < s.end && Math.abs(to - s.end) <= 1
+      ? [...(s.start < from ? [{ ...s, end: from }] : []), { ...s, start: from, state: "working" }]
       : [s]);
 }
 
@@ -324,7 +325,7 @@ export function lockAt(lock, t) {
   return { known: lock.known, holding, used: slots.size, size: Math.max(lock.size ?? 0, ...slots) || null, queued: lock.waits.filter(covers).length };
 }
 
-/** `lockAt`'s answer in the wall's words: never "free", which the log cannot say (a bare flock writes nothing). */
+/** `lockAt`'s answer in the wall's words: never "free" nor "0 in use", which the log cannot say (a bare flock writes nothing). */
 export function lockWords({ known, used, size, queued }) {
   if (!known) {
     return {
@@ -332,7 +333,7 @@ export function lockWords({ known, used, size, queued }) {
       detail: queued ? `${queued} queued or running` : "a run shows once it ends",
     };
   }
-  return { word: size ? `${used} of ${size} in use` : "No run logged", detail: queued ? `${queued} queued` : "nobody queued" };
+  return { word: used ? `${used} of ${size} in use` : "No run logged", detail: queued ? `${queued} queued` : "nobody queued" };
 }
 
 /** Shipped totals over [t0, t1]: commits, PRs opened and merged, red CI runs. */

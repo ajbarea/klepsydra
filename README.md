@@ -1535,7 +1535,8 @@ heavy test lock as a sluice across the top. A river runs wider and faster
 with more turns, slows during a long tool call, lies still while idle, pools
 amber while it asks you something and dams while it queues for the lock (an
 ask stays one pool, whatever its background runs queue for meanwhile). The lock's
-row says how many of its slots are in use and how many runs wait. While an
+row says how many of its slots are in use and how many runs wait, or "No run
+logged": it cannot see a plain `flock`, so it never says free. While an
 older `fleet/heavy.sh`, which logs a run only once it ends, wrote in the last 24
 hours (a worktree not yet rebased), it says "1 or more in use" or "Unknown".
 Commits, PRs opened and merged, and red CI runs sit on the rivers; headless
