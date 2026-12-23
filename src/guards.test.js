@@ -887,6 +887,25 @@ export function strayListeners(files) {
   return bad;
 }
 
+test("a sign-in's log quotes nothing a tool says: its one starter asks for that, and every sign-in goes through it (#972)", () => {
+  const rust = read(LAUNCHER);
+  const body = (name) => rust.match(new RegExp(`\\nfn ${name}\\(|\\npub fn ${name}\\(`)) && rust.split(new RegExp(`\\n(?:pub )?fn ${name}\\(`))[1].split("\n}\n")[0];
+  assert.match(body("signin_process"), /^[^\n]*\{\n    started\(cmd, false\)$/);
+  for (const name of ["signin_started", "signin_of"]) {
+    assert.match(body(name), /signin_process\(cmd\)/, name);
+    assert.doesNotMatch(body(name), /[^_]started\(/, name);
+  }
+  assert.match(body("signin_call"), /signin_word\(&said\)/, "what a verb answered reaches the log only as a word");
+});
+
+test("a row that waits for a check gets one: after every sign-in, and after a sign-out, again where that did not answer (#972)", () => {
+  const rust = read("src-tauri/src/signin.rs");
+  const body = (name) => rust.split(new RegExp(`\\n(?:pub )?(?:async )?fn ${name}\\(`))[1].split("\n}\n")[0];
+  assert.match(body("follow"), /\n    check\(app\);$/);
+  assert.match(body("sign_out"), /b\.left\(&key\)\);\n    if said\.is_err\(\) \{[^}]*sleep\(LATE\);\n\s+check\(&app\);[\s\S]*\|\| check\(&app\)\)\.await;\n    said$/);
+  assert.match(body("signin_start"), /b\.not_started\(&key, run\)/);
+});
+
 test("nothing under src-tauri listens except through the loopback-only bind", () => {
   const rust = filesUnder("src-tauri", [".rs"]).filter((f) => !f.startsWith("src-tauri/target/"));
   assert.ok(rust.includes("src-tauri/fleet/src/receiver.rs"), "the receiver is scanned");
