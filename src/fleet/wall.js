@@ -2273,21 +2273,33 @@ function wallProbe() {
   const foot = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
   const height = () => Math.ceil(probe.getBoundingClientRect().height + foot);
   /**
-   * Whether full cards run past the window even with every row given up that a card can give (tight.js), read in one layout where the
-   * true fit takes up to seven. Asked only as smaller cards show, whose full size nobody has fitted yet. What the rows' spacing may
-   * still take back, and the line an ask's Play may add on a tight card, are left as doubt: a close call is measured in full.
+   * Whether full cards run past the window even at their very least, read in one layout where the true fit takes up to seven: every row
+   * given up that a card can give (tight.js), and the least space rowlift.js ever leaves over a card and a lane's name. Asked only as
+   * smaller cards show, whose full size nobody has fitted yet. Never more than the true height, or a wall that fits would be passed
+   * over: the line an ask's Play may add on a tight card is left as doubt, once a row, and each lane starts a row of its own.
    */
   const farOver = (f) => {
     if (f.size !== "comfortable" || wall.dataset.density !== "compact") return false;
     const cards = [...grid.querySelectorAll(":scope > .card")];
+    const names = [...grid.querySelectorAll(":scope > .lane-head")];
+    const kept = cards.filter((el) => el.hasAttribute("data-keeps-where"));
+    const style = getComputedStyle(grid);
+    const lift = Math.min(0, parseFloat(style.getPropertyValue("--space-6")) - parseFloat(style.rowGap));
     for (const el of cards) {
       el.dataset.tight = TIGHTEST;
+      el.removeAttribute("data-keeps-where");
       el.style.removeProperty("--worker-h");
+      el.style.setProperty("--row-lift", `${lift}px`);
     }
+    for (const el of names) el.style.setProperty("--lane-above", el === grid.firstElementChild ? "0px" : "var(--space-5)");
     const tall = height();
-    const doubt = 24 * Math.ceil(cards.length / f.columns) + parseFloat(getComputedStyle(grid).rowGap) * grid.querySelectorAll(":scope > .lane-head").length;
-    for (const el of cards) delete el.dataset.tight;
-    return tall > innerHeight + doubt;
+    for (const el of cards) {
+      delete el.dataset.tight;
+      el.style.removeProperty("--row-lift");
+    }
+    for (const el of names) el.style.removeProperty("--lane-above");
+    for (const el of kept) el.setAttribute("data-keeps-where", "");
+    return tall > innerHeight + 24 * (Math.ceil(cards.length / f.columns) + names.length);
   };
   return {
     /** Whether fit `f` holds with `extra` more cards, as tall as its tallest worker's: one role, one card, so the next to come is a worker. */
@@ -2349,8 +2361,8 @@ function wallProbe() {
         liftRows(grid);
         return height() <= innerHeight;
       };
-      let [cap, over] = [0, Math.max(...more) + 1];
-      if (over > 1 && holds(over - 1)) cap = over - 1;
+      let [cap, over] = [0, Math.max(...more)];
+      if (over > 0 && holds(over)) cap = over;
       else while (over - cap > 1) {
         const mid = (cap + over) >> 1;
         if (holds(mid)) cap = mid;
@@ -2375,7 +2387,10 @@ function showDensity({ settled = false, afresh = false } = {}) {
   const phone = phoneNarrow();
   const away = !wall.hidden && !wall.offsetWidth;
   const room = `${probeWidth()} ${innerHeight}`;
-  if (away && room !== shownRoom) measured = null; // another window than the one it measured
+  if (away && room !== shownRoom && measured) {
+    measured = null; // another window than the one it measured
+    settingsController?.sync("card_density");
+  }
   if (away && !phone && choice === "auto") return;
   if (away || phone) {
     shownFit = null;
@@ -2470,10 +2485,12 @@ function paintFold() {
     mark.dataset.tone = cards[0].tone; // done's badge, or the resting ones' when none is done
     mark.innerHTML = cards[0].badge;
   }
-  setText(foldLine.querySelector(".fold-count"), [ends.length && `${ends.length} done`, rests.length && `${rests.length} idle`].filter(Boolean).join(", "));
+  setText(foldLine.querySelector(".fold-count"), [ends.length && `${ends.length} done`, rests.length && `${rests.length} quiet`].filter(Boolean).join(", "));
   setText(foldLine.querySelector(".fold-names"), cards.map((c) => c.name).join(", "));
   foldLine.setAttribute("aria-expanded", String(foldOpen));
 }
+// A finished card stays on the wall while its note has words: once they go, it joins the line.
+wall.addEventListener("noteout", () => shownFit?.fold && paintFold());
 foldLine.addEventListener("click", () => {
   foldOpen = !foldOpen;
   showDensity({ afresh: true });

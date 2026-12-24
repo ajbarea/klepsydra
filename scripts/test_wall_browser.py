@@ -314,6 +314,52 @@ def groups_pack_before_cards_shrink(wall):
     page.close()
 
 
+def picks_alike(wall, width):
+    """#968: the size Auto picks for a window does not hang on the one shown before it. A wall that shows smaller cards
+    rules a size far too tall out in one layout, which must never rule out one that fits: so just where each size of
+    full card begins to fit, and a little over it, a wall that grew to that height wears what one that shrank to it
+    wears. In layout B, whose groups have names."""
+    look = "(() => { const w = document.getElementById('wall'); return [w.dataset.density, w.dataset.fit ?? '', w.hasAttribute('data-lanes'), w.dataset.cols, w.dataset.fold ?? '0'].join(' '); })()"
+
+    def at(height, first):
+        """What the wall wears at `height`, coming from `first`."""
+        for h in (first, height):
+            page.set_viewport_size({"width": width, "height": h})
+            page.wait_for_timeout(130)
+            laid(page)
+        return page.evaluate(look)
+
+    holds = {"names": lambda worn: worn.split(" ")[2] == "true", "full cards": lambda worn: worn.startswith("comfortable")}
+    page = app_wall(wall, width, 3000, crowd(3), "B")
+    for n in (3, 8):
+        for lead in (True, False):
+            snap = crowd(n)
+            snap["sessions"][0]["orchestrator"] = lead
+            refill(page, snap)
+            bad, found = [], []
+            for what, still in holds.items():
+                # The least height they still show at, within 12 px, coming down from a tall window.
+                low, high = 420, 2800
+                found.append(still(at(high, 3000)) and not still(at(low, 3000)))
+                while high - low > 12:
+                    mid = (low + high) // 2
+                    low, high = (low, mid) if still(at(mid, 3000)) else (mid, high)
+                for over in (0, 20, 60):
+                    shrank, grew = at(high + over, 3000), at(high + over, 420)
+                    if shrank != grew:
+                        bad.append((what, high + over, shrank, grew))
+            wall.check(all(found) and not bad, f"{n} cards at {width} px, {'with' if lead else 'without'} the orchestrator: grown to a height or shrunk to it, the wall wears the same", [found, bad])
+    page.close()
+
+
+def picks_alike_1280(wall):
+    picks_alike(wall, 1280)
+
+
+def picks_alike_1920(wall):
+    picks_alike(wall, 1920)
+
+
 # What the wall never does in Auto (#968): scroll, cut a card, or leave one that needs AJ out.
 FITTED = """() => {
   const wall = document.getElementById('wall');
@@ -451,6 +497,13 @@ def fold_spares_the_busy(wall):
     page.wait_for_timeout(5600)
     sent = page.evaluate("window.__calls.filter(([c]) => c === 'end_session').length")
     wall.check(seen and sent == 0, "an End under way keeps its card and its Undo in sight as the wall fills", [seen, sent])
+    # Its words stay 8 s; then it folds, and the line counts it with no snapshot to tell it to.
+    counted = "[[...document.querySelectorAll('#wall > .card.tone-done')].filter((c) => !c.checkVisibility()).length, parseInt(document.querySelector('#done-strip .fold-count').textContent)]"
+    kept = [card.is_visible(), *page.evaluate(counted)]
+    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key, timeout=6000)
+    page.wait_for_timeout(50)
+    gone = page.evaluate(counted)
+    wall.check(kept[0] and kept[1] == kept[2] and gone == [kept[1] + 1, kept[1] + 1], "a finished card whose note runs out joins the line, which counts it at once", [kept, gone])
     page.close()
 
 
@@ -10139,6 +10192,8 @@ def main() -> int:
             grows,
             never_scrolls_comfortable,
             groups_pack_before_cards_shrink,
+            picks_alike_1280,
+            picks_alike_1920,
             fold_spares_the_busy,
             fold_opens_and_shuts,
             fit_keeps_focus_and_stop,

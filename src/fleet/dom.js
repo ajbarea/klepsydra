@@ -21,7 +21,7 @@ export function syncChildren(parent, items, key, make, update) {
 export const NOTE_MS = 8000;
 const timers = new WeakMap();
 
-/** Show `text` in `note` for `ms`, or until replaced when `ms` is 0; a newer text restarts the clock. */
+/** Show `text` in `note` for `ms`, or until replaced when `ms` is 0; a newer text restarts the clock. Its time up, the note says `noteout`. */
 export function say(note, text, ms = NOTE_MS, opts = undefined) {
   if (!note) return;
   if (typeof note.say === "function") {
@@ -31,7 +31,12 @@ export function say(note, text, ms = NOTE_MS, opts = undefined) {
   clearTimeout(timers.get(note));
   // The title holds the whole text where a narrow card cuts it short.
   note.textContent = note.title = text ?? "";
-  if (text && ms) timers.set(note, setTimeout(() => { note.textContent = note.title = ""; }, ms));
+  if (text && ms) {
+    timers.set(note, setTimeout(() => {
+      note.textContent = note.title = "";
+      note.dispatchEvent?.(new Event("noteout", { bubbles: true }));
+    }, ms));
+  }
 }
 
 // Off is aria-disabled, never the disabled property, so a focused button keeps focus.
