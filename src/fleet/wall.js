@@ -1,6 +1,6 @@
 // The card wall: a card per Claude Code session, in the reader's order, with
 // a way back to its terminal.
-import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTones, branchPage, announcements, card, identity, needsFirst, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
+import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTones, branchPage, announcements, card, identity, needsFirst, plainText, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
 import { ORCHESTRATOR_FACES } from "./cast.js";
 import { NOTE_MS, OVERLAYS, announcer, createToast, focusLost, press, say, setOff, setWaiting, syncChildren, usable } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
@@ -27,6 +27,8 @@ import { follow } from "../ipc.js";
 import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
+import { isOld, phoneCounts, taskNow, usageSplit } from "./phonebar.js";
+import { createStatus, createUsage } from "./phonetop.js";
 import { createWhatsNew, later } from "./whatsnew.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
@@ -94,6 +96,7 @@ const limits = document.querySelector(".limits");
 const limitRows = limits.querySelector(".limit-rows");
 
 const limitWait = limits.querySelector(".limit-wait");
+const usageSheet = served ? createUsage({ limits }) : null;
 // + New session: the split button names the engine it
 // starts; its caret opens one row per other engine with its account, room and
 // models. Room comes from read_usage through the gauge's own toRows (the
@@ -439,9 +442,10 @@ const linkNote = document.getElementById("link");
 const showLink = (up) => {
   linkNote.hidden = up;
   linkNote.textContent = up ? "" : "Reconnecting: the cards may be out of date";
+  status?.link(up);
 };
-// A phone's narrow screen takes one column of compact cards.
-const phoneNarrow = () => served && matchMedia("(max-width: 600px)").matches;
+// A phone, upright or on its side, takes compact cards.
+const phoneNarrow = () => served && matchMedia("(max-width: 600px), (max-height: 500px)").matches;
 
 // The character theme the wall wears: who each voice is and how they look.
 let worn = DEFAULT_THEME;
@@ -642,6 +646,8 @@ const rooms = createRooms({
   },
   savePanelWidth: savePanelWidth("needs"),
   onPanelResized: () => showDensity(),
+  // The phone's tab counts the cards under it: none while a wall of ended sessions is folded away.
+  countAll: served ? () => (wallState(sessions) === "ended" && !revealed ? 0 : sessions.length) : null,
   // A replay shows the asks of its own moment, not the new one.
   poolShows: () => document.body.classList.contains("streams-calm") && replay == null,
   onLayout: () => {
@@ -830,6 +836,7 @@ function paint(el, c) {
     setText(said, text);
     said.title = text ?? "";
   }
+  if (served) paintNamed(el, c);
   paintPlay(el, c);
   show(el.querySelector(".updated"), c.updated);
   paintLedger(el, c);
@@ -1062,16 +1069,32 @@ function paintLimits(now) {
   const rows = kept.filter((r) => !hidden.has(r));
   limitWait.hidden = rows.length > 0;
   limitWait.textContent = WAITING;
-  syncEntries(limitRows, rows, { compact: true, stops: readStops(), mode: readMode() }, true);
+  const look = { compact: true, stops: readStops(), mode: readMode() };
+  if (!usageSheet) {
+    syncEntries(limitRows, rows, look, true);
+    return;
+  }
+  // The phone's page shows the account in use, and its sheet every one.
+  const split = usageSplit(rows, roleHolder(sessions), now);
+  for (const [list, some] of [[limitRows, split.now], [usageSheet.rows, split.all]]) {
+    syncEntries(list, some, look, true);
+    some.forEach((r, i) => list.children[i].toggleAttribute("data-old", isOld(r, now)));
+  }
+  usageSheet.paint(split.all.length > split.now.length);
 }
 
 function paintTally() {
+  if (served && seenIds === null) return; // no snapshot yet: nothing is known, not even that it is calm
   const t = tally(sessions);
+  const phone = served ? phoneCounts(t, sessions.filter((s) => s.status === "silent").length) : null;
+  const shown = phone ? phone.counts.map((c) => [c.key, c.label]) : TALLY.filter(([key]) => key !== "error" || t.error > 0);
   counts.replaceChildren(
-    ...TALLY.filter(([key]) => key !== "error" || t.error > 0).map(([key, label]) => {
+    ...(phone?.still ? [Object.assign(document.createElement("span"), { className: "t-still", textContent: "Still water" })] : []),
+    ...shown.map(([key, label]) => {
+      const n = phone ? phone.counts.find((c) => c.key === key).n : t[key];
       const span = Object.assign(document.createElement("span"), { className: `t-${key}` });
-      span.classList.toggle("is-zero", !t[key]);
-      span.append(Object.assign(document.createElement("b"), { textContent: String(t[key]) }), ` ${label}`);
+      span.classList.toggle("is-zero", !n);
+      span.append(Object.assign(document.createElement("b"), { textContent: String(n) }), ` ${label}`);
       return span;
     }),
   );
@@ -1110,8 +1133,28 @@ function paintLane(el, x) {
   setText(el.querySelector(".lane-count"), String(x.count));
 }
 
+// The phone's card titles say what each session is doing now (phonebar.js taskNow); a name that gives way
+// to one stays under Full text (`named`).
+function paintTasks(cards, holder) {
+  cards.forEach((c, i) => {
+    const task = plainText(taskNow(sessions[i], sessions[i] === holder));
+    if (!task || task === plainText(c.session)) return;
+    c.task = task;
+    c.named = c.session;
+  });
+}
+function paintNamed(el, c) {
+  let line = el.querySelector(".said .named");
+  if (!line) {
+    line = Object.assign(document.createElement("p"), { className: "named" });
+    el.querySelector(".said").prepend(line);
+  }
+  setText(line, c.named ? `Session: ${c.named}` : "");
+}
+
 // A snapshot (`snapshot` = ids that started needing) may slide and pulse; the 15 s tick passes nothing and does neither.
 // Returns what the live region should say about the wrap-up since the last render.
+
 function render(snapshot) {
   const started = snapshot ?? new Set();
   const now = Date.now();
@@ -1122,6 +1165,7 @@ function render(snapshot) {
   const cards = sessions.map((s) => card(s, cast, now, request, native));
   const twoAccounts = accountsDiffer(cards);
   const holder = roleHolder(sessions);
+  if (served) paintTasks(cards, holder);
   if (holder) {
     const passed = ["session_id", "face", "name"].some((k) => holder[k] !== lastHolder?.[k]);
     lastHolder = holder;
@@ -1439,8 +1483,19 @@ const ciButton = document.getElementById("ci-open");
 const ciPanel = document.getElementById("ci");
 const backlogButton = document.getElementById("backlog-open");
 const backlogPanel = document.getElementById("backlog");
+const status = served
+  ? createStatus({
+      lead: document.querySelector(".lead"),
+      panels: { ci: ciPanel, health: document.getElementById("health"), backlog: backlogPanel },
+      news: document.getElementById("whatsnew-open"),
+    })
+  : null;
 function showBacklog(backlog, stale, ageMinutes) {
   const v = backlogView(backlog, { stale, ageMinutes });
+  if (status) {
+    if (!drawnAlready("backlog", [v, backlog?.repos, stale])) status.backlog(backlog, v, stale);
+    return;
+  }
   showButton(backlogButton, backlogPanel, v.hidden);
   backlogButton.textContent = v.label;
   backlogButton.title = v.title;
@@ -1458,6 +1513,15 @@ function showBacklog(backlog, stale, ageMinutes) {
     }),
   );
 }
+// The phone's CI and Fleet views come whole with every snapshot, each with its own time: a list whose words
+// are the same is not drawn again, so a link in the sheet keeps the focus and a screen reader its place.
+const drawnLists = new Map();
+function drawnAlready(key, words) {
+  const text = JSON.stringify(words ?? null);
+  if (drawnLists.get(key) === text) return true;
+  drawnLists.set(key, text);
+  return false;
+}
 function showCi(view) {
   const v = ciView(view);
   showBacklog(view?.backlog, view?.stale, view?.age_minutes);
@@ -1467,7 +1531,9 @@ function showCi(view) {
   ciButton.dataset.tone = v.tone;
   ciPanel.querySelector(".ci-title").textContent = v.title;
   ciPanel.querySelector(".ci-note").textContent = v.note;
-  ciPanel.querySelector(".ci-runs").replaceChildren(
+  const runs = ciPanel.querySelector(".ci-runs");
+  const held = runs.contains(document.activeElement) ? document.activeElement.href : null;
+  if (!served || !drawnAlready("ci", v.rows)) runs.replaceChildren(
     ...v.rows.map((r) => {
       const li = document.createElement("li");
       // A link on the phone; on the desktop a run's address is its tooltip (the app opens only a session's own GitHub pages).
@@ -1483,6 +1549,10 @@ function showCi(view) {
       return li;
     }),
   );
+  if (held !== null && !runs.contains(document.activeElement)) {
+    ([...runs.querySelectorAll("a")].find((a) => a.href === held) ?? document.querySelector("#status-sheet .sheet-close"))?.focus();
+  }
+  status?.ci(v);
 }
 if (inTauri) follow("ci_subscribe", showCi).catch(() => {});
 
@@ -1492,6 +1562,7 @@ const healthButton = document.getElementById("health-open");
 const healthPanel = document.getElementById("health");
 function showHealth(view) {
   const v = healthView(view);
+  if (served && drawnAlready("health", v)) return;
   showButton(healthButton, healthPanel, v.hidden);
   healthButton.textContent = v.label;
   healthButton.title = v.title;
@@ -1510,6 +1581,7 @@ function showHealth(view) {
       return li;
     }),
   );
+  status?.health(v);
 }
 if (inTauri) follow("health_subscribe", showHealth).catch(() => {});
 
@@ -2208,12 +2280,12 @@ document.fonts?.addEventListener("loadingdone", () => {
   syncFullText();
 });
 
-// The phone's Full text shows on a card that cuts text short, and stays on
+// The phone's Full text shows on a card that cuts text short or keeps its session's name there, and stays on
 // one already open. A pointer has each cut line's title; touch has no hover.
 function syncFullText() {
   if (!served) return;
   const cards = [...wall.children].filter((el) => cardOf.has(el.dataset.key));
-  const want = cards.map((el) => openText.has(el.dataset.key) || cutsText(el, usable));
+  const want = cards.map((el) => openText.has(el.dataset.key) || cardOf.get(el.dataset.key).named || cutsText(el, usable));
   cards.forEach((el, i) => {
     const button = el.querySelector(".unfold");
     if (!want[i] && document.activeElement === button) el.focus({ preventScroll: true });

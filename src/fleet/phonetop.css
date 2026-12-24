@@ -1,0 +1,76 @@
+/* The phone wall's status button and its bottom sheets (phonetop.js), made only on the page the phone server serves. */
+
+/* Quiet, it is an icon; it has words and a ground only when something needs a look. */
+#status-open {
+  position: relative; flex: none; display: grid; place-items: center; min-width: 44px; min-height: 44px; max-width: 60%;
+  padding: 0 var(--space-5); font-size: 13.5px; line-height: 1.2; white-space: normal;
+}
+#status-open[hidden] { display: none; }
+#status-open[data-tone=""] { padding: 0; background: none; border-color: transparent; color: var(--text-dim); }
+#status-open[data-tone="red"] { background: var(--danger-bg); border-color: var(--danger-bg); color: var(--danger-ink); }
+#status-open:is([data-tone="warn"], [data-tone="stale"]) { border-color: var(--tone-needs); }
+#status-open svg, #usage-open svg, .sheet-close svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* Something new since the last look (What's new); its words are in the button's name. */
+#status-open[data-news]::after { content: ""; position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px var(--wall-bg); }
+
+/* The page's gauges: the account in use. All of it opens the Usage sheet, and the mark at its end says so. */
+.served #main > .limits { position: relative; }
+.served #main > .limits:has(#usage-open:not([hidden])) { padding-right: calc(var(--wall-pad-right) + 32px); }
+.served #main > .limits .limit-rows { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); align-items: center; min-height: 44px; }
+.served #main > .limits .route-badge { display: none; } /* where work goes next is the sheet's */
+#usage-open { position: absolute; inset: var(--space-2) 0 0; display: flex; align-items: center; justify-content: flex-end; min-height: 44px; padding: 0 calc(var(--wall-pad-right) - 4px) 0 0; background: none; border: 0; border-radius: 10px; color: var(--text-dim); -webkit-tap-highlight-color: transparent; }
+#usage-open[hidden] { display: none; }
+#usage-open:hover:not([aria-disabled="true"]) { background: none; }
+#usage-open:active:not([aria-disabled="true"]) { background: color-mix(in oklab, var(--text) 8%, transparent); } /* after :hover, which a press matches too */
+#usage-open:focus-visible { outline: 2px solid var(--card-focus); outline-offset: -2px; }
+
+.sheet {
+  position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0; width: 100%; max-width: 720px;
+  max-height: 85vh; max-height: 85dvh; overflow: hidden; border: 0; border-radius: 16px 16px 0 0;
+  background: var(--card-bg); color: var(--text); box-shadow: var(--lift);
+}
+.sheet[open] { display: flex; flex-direction: column; }
+.sheet::backdrop { background: rgb(0 0 0 / 60%); touch-action: none; }
+html:has(.sheet[open]) { overflow: hidden; }
+/* Pulled down, the head closes the sheet; the bar over it says it can be. */
+.sheet-head { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; padding: var(--space-4) var(--space-3) 0 var(--space-6); touch-action: none; }
+.sheet-head::before { content: ""; position: absolute; top: 6px; left: calc(50% - 18px); width: 36px; height: 4px; border-radius: 2px; background: var(--text-faint); }
+.sheet-head h2 { font: 650 18px/1.2 var(--display); }
+.sheet-close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; color: var(--text-dim); }
+.sheet-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3) var(--space-6) calc(var(--space-7) + env(safe-area-inset-bottom)); outline: none; }
+/* The session's own name, where the card's title says what it is doing now: under Full text. */
+.served .card .said p.named { display: none; }
+#wall .open-text .said p.named:not(:empty) { display: block; color: var(--text-dim); }
+
+/* More below: the last lines fade under the sheet's foot until the end is reached. */
+.sheet::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 56px; pointer-events: none; opacity: 0; transition: opacity 150ms;
+  background: linear-gradient(transparent, var(--card-bg));
+}
+.sheet[data-more]::after { opacity: 1; }
+.sheet[open] { animation: sheet-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes sheet-up { from { transform: translateY(40%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sheet[open] { animation: none; } }
+
+/* The app's popovers, as this sheet's sections. */
+.sheet :is(#ci, #health, #backlog) { max-width: none; max-height: none; overflow: visible; padding: 0; border: 0; border-radius: 0; background: none; }
+.sheet :is(#ci, #health, #backlog):not([hidden]) ~ :is(#health, #backlog) { margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--card-line); }
+.sheet h2:is(.ci-title, .health-title, .backlog-title) { font-size: 15px; }
+.sheet :is(.ci-step, .ci-note, .health-detail, .health-note, .open-note) { font-size: 13.5px; color: var(--text-dim); }
+.sheet .ci-runs a { display: flex; align-items: center; min-height: 44px; }
+.sheet summary { display: list-item; min-height: 44px; line-height: 44px; color: var(--text-dim); cursor: pointer; }
+.sheet .open-sum { margin-bottom: var(--space-3); }
+.sheet .open-note { margin-top: var(--space-4); }
+.sheet .health-checks + details { margin-top: var(--space-3); }
+.sheet [hidden] { display: none; }
+.sheet #backlog .backlog-table { font-size: 15px; }
+.sheet #backlog .backlog-table :is(th, td) { padding: 8px 0 8px var(--space-5); border-top: 1px solid var(--card-line); }
+.sheet #backlog .backlog-table thead th { border-top: 0; }
+.sheet #backlog .backlog-table th:first-child { padding-left: 0; overflow-wrap: anywhere; }
+.sheet #backlog .backlog-table thead th:not(:first-child) { text-align: right; }
+.sheet #backlog .backlog-table tbody th { color: var(--text); font-weight: 500; }
+.sheet .backlog-table .by { color: var(--text-dim); font-size: 13px; }
+.sheet #whatsnew-open { display: flex; min-height: 44px; margin-top: var(--space-6); padding: 0 var(--space-6) 0 var(--space-3); border-top: 1px solid var(--button-line); font-size: 14px; }
+.sheet #whatsnew-open[hidden] { display: none; }
+.sheet .limits { padding: 0; }
+.sheet .limit-rows { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-5) var(--space-6); }

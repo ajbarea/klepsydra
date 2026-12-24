@@ -148,6 +148,7 @@ mod tests {
         View {
             session_id: id.into(),
             name: None,
+            task: None,
             launch_dir: None,
             face: None,
             status,

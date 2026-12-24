@@ -41,7 +41,8 @@ Opening the panel stores what each part held at that moment, in `prefs.json`
 
 The phone wall serves the list at `/whatsnew.json`, read-only. It cannot tell the
 PC that you looked, so it remembers its own look in the browser and shows no
-button for anything you already saw on either.
+button for anything you already saw on either. The button is in the sheet the header's
+status button opens, and a dot on that button says something is new.
 
 ## Logs
 
