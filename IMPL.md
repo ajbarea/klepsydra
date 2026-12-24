@@ -6,18 +6,11 @@
   figure. The orchestrator's card is unchanged. A card taller than its figure (Full text) fades the figure's foot.
 - **Narrow**: the wall keeps 396 px for its cards from 404 to 452 px and gives them its sides (no step at a width, a scrollbar included). A worker's card with more to show than its figure is
   deep gives up rows by measure (`src/fleet/tight.js`, the steps in `wall.css`): the reply's words (Play stays), the wrap-up's second line, the repo, then the ask's
-  or error's extra lines, and last a note's lines past two. Reviewed (fresh Opus each): r1 on 54c9eecc, 4 Should-fix; r2 on 00dcb79d, 1 Blocking and 3 Should-fix, which the measure replaced; r3 on 74a51e62, 1 Blocking (steps kept on a card Auto turned compact) and 4 Should-fix, fixed. The orchestrator's card
+  or error's extra lines, and last a note's lines past two. Reviewed (fresh Opus each): r1 on 54c9eecc, 4 Should-fix; r2 on 00dcb79d, 1 Blocking and 3 Should-fix, which the measure replaced; r3 on 74a51e62, 1 Blocking (steps kept on a card Auto turned compact) and 4 Should-fix, fixed; r4 on af5c842e, no Blocking, 2 Should-fix (a click lost as a focused repo row went; Auto's unseen copy measured every tight card afresh), 3 nits, fixed. Known cost: when every tight card's words change in one snapshot the wall lays out 5 times, not 2. The orchestrator's card
   is the same as before from 452 px up; under it, up to 32 px wider.
 - **Verify**: `node --test src/*.test.js`; `scripts/test_wall_browser.py` with `workers_at_one_scale tight_cards_give_and_take figure_stands_on_its_card narrow_window_keeps_cards_inside`.
 - **Next**: the 14 new portraits and their check (branch feat/card-art-824), the wall that never scrolls in Auto, then #968's mockups for AJ's pick.
   Art and its notes: `~/.local/state/fleet-orchestrator/avatars-824/` (KIT.md, cast/README.md).
-
-## Branch fix/news-tables-1062 (#1062): a table in a session's news shows its words
-- **Slice**: `plainText` in `src/fleet/model.js`, the one cleaner behind a card's prompt, reply and narration on the desktop wall and the phone. A table's rows read "name: cell, cell; ...", its marks go; a pipe in prose
-  or code stays. A message at the hook's length (`KEPT_CHARS` = `PROMPT_CHARS`) may have lost its end, so there alone headings with no rule yet, or half a rule, count as a table, and an opening `**` left alone goes.
-- **Checked**: about 24,700 of this PC's own messages, cut at 300, leave no `|---|` outside a code block (the reviewer's run). keryx cleans the spoken text itself and already drops tables.
-- **Reviewed**: r1 (fresh Opus, on 5f8b0fde): 2 Should-fix (whole messages were treated as cut; a cut after an alignment colon showed the rule), 4 nits; fixed but a quoted table (`> | a |`), which shows as on main. r2 (on 0b4bba6b): clean, 5 nits, fixed but one (a quote right under a table reads as a row).
-- **Verify**: `node --test src/fleet-model.test.js`. **Next**: CI, merge.
 
 ## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
 - **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 48, drops the clean cache under 8),
