@@ -4,6 +4,7 @@ repos share (src-tauri/fleet/tests/fixtures/log/, techne's own files), its versi
 plain copy on stderr, and what happens when no line can be written.
 Run: python3 -I fleet/test_flog.py"""
 
+import datetime as dt
 import http.server
 import json
 import os
@@ -370,15 +371,11 @@ class Flog(unittest.TestCase):
         )
 
     def test_the_time_is_now_in_utc(self) -> None:
-        before = subprocess.run(
-            ["date", "-u", "+%FT%T.%3NZ"], capture_output=True, text=True
-        ).stdout.strip()
         [got] = self.flog("INFO", "m", TZ="America/New_York")
-        after = subprocess.run(
-            ["date", "-u", "+%FT%T.%3NZ"], capture_output=True, text=True
-        ).stdout.strip()
-        self.assertLessEqual(before, got["ts"])
-        self.assertLessEqual(got["ts"], after)
+        at = dt.datetime.strptime(got["ts"], "%Y-%m-%dT%H:%M:%S.%f%z")
+        off = abs((dt.datetime.now(dt.timezone.utc) - at).total_seconds())
+        # New York is hours away. A minute leaves room for a clock that steps back.
+        self.assertLess(off, 60, got["ts"])
 
     def test_a_line_holds_no_other_line_end(self) -> None:
         said = "a\u0085b\u2028c\u2029d\ne\rf"
