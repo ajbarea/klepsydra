@@ -764,6 +764,14 @@ are idle or ended (an error count only when one exists), then **CI** and
   account chip while live cards run on more than one account;
 - a chip counting the tool calls a guardrail turned down, when there are any.
 
+Click a card anywhere outside its own buttons and links, or its figure from the keyboard, to open the
+whole session (#968): the character standing on the left, and on the right everything the card holds
+with nothing cut, its latest message in full (up to 8,000 characters), your last prompt, where it
+works, its model and what it did today. It follows the session while it is open. Escape, **Close** or
+a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
+of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
+than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
+
 Each card wears its character's colour: its edge, the line under its header,
 a wash behind the figure and its chips (#247). Status is the pill's. Only the
 exceptions are loud: a card that needs you takes an amber frame and a filled
@@ -1215,7 +1223,7 @@ itself and another the first time it is worn, so a face key is one character in
 every theme and no session changes face key with the theme. A test holds every
 theme to every key. Only Kourai has
 half-figures and idle loops, so in the other two a card keeps its round face on the band
-and the portrait button opens the face drawn large. The empty wall's keeper
+and the portrait button opens the session. The empty wall's keeper
 is each theme's `af_nicole` (Hesychia, the Librarian, Luna). Picking with
 the arrow keys wears each theme at once and saves only where the picker
 rests.
@@ -1339,8 +1347,8 @@ ledger stay on the desktop, though a wrap-up's answers and readiness count
 show. Touch has no hover, so a card that cuts text short shows **Full text**,
 which unfolds it in place and asks the server nothing. A card's play button
 plays its latest spoken reply on the phone. A session with Remote Control on
-(`/remote-control` in its terminal) shows **Open in Claude**, and a tap on its
-card opens that session on claude.ai or in the Claude app. The link appears at
+(`/remote-control` in its terminal) shows **Open in Claude**, on its card and
+in the view a tap on the card opens, which opens that session on claude.ai or in the Claude app. The link appears at
 the session's next hook event after Remote Control connects, survives
 `/clear`, and goes when it disconnects or the session ends. When the stream
 drops, the wall says the cards may be out of date until it reconnects, and
@@ -1361,7 +1369,7 @@ stays dark when the phone is in light mode.
 
 The server answers only GET and HEAD, serves only the wall's own files, its
 snapshot at `/fleet.json`, the stream at `/events`, the day at `/day.json`,
-What's new at `/whatsnew.json` and the reply clips of the cards it shows. It sends each session without its tmux pane, process or full
+What's new at `/whatsnew.json`, and the reply clips and the whole latest message (at `/message/<id>`) of the cards it shows. It sends each session without its tmux pane, process or full
 folder path, and each usage reading with only its label, times and session,
 week and spend windows, its account as `a1`, `a2`. Card previews (prompts
 and replies), the spoken replies, errors and the cost estimate are visible to any tailnet device your Tailscale ACLs
