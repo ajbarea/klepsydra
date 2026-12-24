@@ -1169,6 +1169,24 @@ class Readers(unittest.TestCase):
             ["phylax", "claude-prefs::poll-loop"],
         )
 
+    def test_the_call_after_a_refusal_is_not_shown_as_a_refusal(self) -> None:
+        row = {
+            "epoch": T0,
+            "event": "deny",
+            "guard": "g",
+            "session_id": SID_A,
+            "id": "1",
+        }
+        after = {"epoch": T0 + 1, "event": "next_call", "of": "1", "session_id": SID_A}
+        write_jsonl(TMP / "phylax" / "denied-calls.jsonl", [row, after])
+        self.assertEqual(
+            [(e["level"], e["msg"]) for e in events("--session", SID_A[:8])],
+            [
+                ("WARN", "g refused a call"),
+                ("INFO", "the session's next call after a refusal"),
+            ],
+        )
+
     def test_heph_notes_are_approximate_and_join_a_pr_they_mention(self) -> None:
         (STATE / "HEPH.md").write_text(
             "- 12-02 01:5x CI red #611 sent to review.\n- 12-02 02:00 unrelated #612\n"
@@ -1476,7 +1494,9 @@ class Subjects(unittest.TestCase):
         }
         old = {k: v for k, v in line.items() if k != "service"} | {"run_id": 45}
         write_jsonl(STATE / "log" / "ci.log", [line | {"ci_run": 44}, line, old])
-        self.assertEqual([e.get("run") for e in fleet_trace.src_ci_log()][-3:], [44, None, 45])
+        self.assertEqual(
+            [e.get("run") for e in fleet_trace.src_ci_log()][-3:], [44, None, 45]
+        )
 
     def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
         write_jsonl(

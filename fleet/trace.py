@@ -878,12 +878,17 @@ def src_phylax() -> Iterator[dict]:
             if t is None:
                 continue
             sid = d.get("session_id") if is_sid(d.get("session_id")) else None
+            after = (
+                d.get("event") == "next_call"
+            )  # what the session did next, no refusal
             yield event(
                 t,
                 "phylax",
                 f"phylax.{d.get('event', 'deny')}",
-                f"{d.get('guard', '?')} refused a call",
-                "WARN",
+                "the session's next call after a refusal"
+                if after
+                else f"{d.get('guard', '?')} refused a call",
+                "INFO" if after else "WARN",
                 sid=sid,
                 trace=d.get("trace_id"),
                 reason=clip(d.get("reason") or "", 220),
