@@ -5,7 +5,7 @@
   `flog`'s version. Every line names its event. In `ci.log`, `ci_run` is GitHub's run and `run_id` the watcher's process; `trace.py` reads both that and older lines.
 - **Not here**: `ci_gate.py` and the guard keep their own lines. Page lines have no event yet but the clock's; lines of other crates have
   `event: null`; no run id reaches the launcher's scripts; most `flog` calls give no `event=`.
-- **Next**: one review, gate, PR.
+- **Next**: review r1 (0 Blocking, 1 Should-fix, 5 nits) is answered; gate, PR, review r2 (the last).
 - **Verify**: `python3 -I fleet/test_flog.py PythonScripts`, `python3 -I fleet/test_ci_watch.py`, `python3 -I fleet/test_trace.py`, `bash fleet/test_keepalive.sh`,
   `bash scripts/test_build_windows.sh`.
 

@@ -536,6 +536,8 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
     sid = next((d[k] for k in SID_KEYS if is_sid(d.get(k))), None)
     agent = next((str(d[k]) for k in NAME_KEYS if d.get(k)), None)
     reason = next((clip(d[k]) for k in REASON_KEYS if d.get(k)), None)
+    if not reason and (kind := d.get("exception.type")):  # the shared logger's keys
+        reason = clip(f"{kind}: {d.get('exception.message') or ''}".rstrip(": "))
     attrs = {
         k: v
         for k, v in d.items()
@@ -1738,7 +1740,8 @@ def incident_key(e: dict, ship_run: dict[int, str] | None = None) -> tuple:
     )
     if e.get("unit"):
         return (e["event"], subject)
-    return (e["msg"], subject)  # one message from several scripts is one incident
+    # One message from several scripts is one incident, unless two kinds of error are behind it.
+    return (e["msg"], subject, e.get("attrs", {}).get("exception.type"))
 
 
 def ship_runs(failures: list[dict]) -> dict[int, str]:

@@ -1,6 +1,7 @@
 """The version on every line the fleet's Python scripts log: what fleet_version in lib.sh gives
 the shell's lines, the app's version and the commit."""
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -21,6 +22,8 @@ def fleet_version() -> str:
             capture_output=True,
             text=True,
             timeout=10,
+            # A git hook names its own repo in GIT_DIR, which would win over -C.
+            env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         head = ""

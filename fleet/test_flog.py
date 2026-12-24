@@ -9,6 +9,7 @@ import os
 import random
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -606,8 +607,18 @@ class PythonScripts(unittest.TestCase):
 
     def fleet_version(self) -> str:
         return subprocess.run(
-            ["bash", "-c", '. "$1"; fleet_version; printf %s "$FLEET_VERSION"', "x", HERE / "lib.sh"],
-            env={"PATH": os.environ["PATH"], "HOME": str(self.tmp), "FLEET_STATE": str(self.tmp / "s")},
+            [
+                "bash",
+                "-c",
+                '. "$1"; fleet_version; printf %s "$FLEET_VERSION"',
+                "x",
+                HERE / "lib.sh",
+            ],
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(self.tmp),
+                "FLEET_STATE": str(self.tmp / "s"),
+            },
             capture_output=True,
             text=True,
             check=True,
@@ -618,7 +629,9 @@ class PythonScripts(unittest.TestCase):
             for key in SCHEMA["required"]:
                 self.assertIn(key, line)
             self.assertRegex(line["ts"], SCHEMA["properties"]["ts"]["pattern"])
-            self.assertEqual((line["service"], line["version"]), ("fleet", self.fleet_version()))
+            self.assertEqual(
+                (line["service"], line["version"]), ("fleet", self.fleet_version())
+            )
         self.assertEqual(len({line["run_id"] for line in lines}), 1)
         self.assertEqual({line["target"] for line in lines[1:-1]}, {target})
         self.assertEqual(
@@ -631,6 +644,55 @@ class PythonScripts(unittest.TestCase):
         self.same_shape(lines, "fleet::ci")
         self.assertEqual([x["event"] for x in lines[1:-1]], ["ci.no_github_login"])
         self.assertIn("no GitHub login", self.said)
+
+    def test_a_ci_pass_that_cannot_write_says_what_broke(self) -> None:
+        (self.tmp / "k").write_text("a file where the folder goes")
+        (self.tmp / "state/ci/known.json").mkdir(parents=True)
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude/techne.toml").write_text(
+            'github_user = "someone"\n[sisters]\n'
+        )
+        lines = self.ran(
+            "ci_watch.py", "--once", gh="someone", HTTPS_PROXY="http://127.0.0.1:9"
+        )
+        self.assertEqual(self.code, 0, self.said)
+        failed = [x for x in lines if x["level"] == "ERROR"]
+        self.assertEqual(
+            [x["event"] for x in failed],
+            [
+                "ci.backlog_history_not_written",
+                "ci.state_not_written",
+                "ci.pass_failed",
+            ],
+        )
+        for line in failed:
+            self.assertIn(
+                line["exception.type"],
+                ("FileExistsError", "NotADirectoryError", "IsADirectoryError"),
+            )
+            self.assertIn(str(self.tmp), line["exception.message"])
+            self.assertIn("ci_watch.py", line["exception.stacktrace"])
+
+    def test_no_line_of_the_ci_watch_takes_the_name_of_the_process_id(self) -> None:
+        """GitHub's run is ci_run: a run_id= given by hand would replace the process's own."""
+        self.assertNotRegex((HERE / "ci_watch.py").read_text(), r"\brun_id=")
+
+    def test_a_git_hooks_repo_does_not_change_the_version(self) -> None:
+        other = self.tmp / "other"
+        subprocess.run(["git", "init", "-q", other], check=True)
+        said = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import fleet_version as f; print(f.fleet_version())",
+            ],
+            env=os.environ | {"GIT_DIR": str(other / ".git")},
+            cwd=HERE,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(said.stdout.strip(), self.fleet_version())
 
     def test_the_screenshot_prune(self) -> None:
         repo = self.tmp / "briefing"
@@ -648,6 +710,23 @@ class PythonScripts(unittest.TestCase):
         [failed] = [x for x in lines if x["level"] == "ERROR"]
         self.assertEqual(failed["event"], "whatsnew.not_written")
         self.assertIn("CalledProcessError", failed["error"])
+
+    def test_whats_new_keeps_one_older_log(self) -> None:
+        log = self.tmp / "state/log/whatsnew.log"
+        log.parent.mkdir(parents=True)
+        for n in range(3):
+            log.write_text("x" * (1 << 20) + "\n")
+            subprocess.run(
+                ["python3", "-I", str(HERE / "whatsnew.py"), "installed"],
+                env={"PATH": os.environ["PATH"], "HOME": str(self.tmp)}
+                | {
+                    "FLEET_STATE": str(self.tmp / "state"),
+                    "WHATSNEW_REPO": str(self.tmp),
+                },
+                capture_output=True,
+            )
+        older = sorted(x.name for x in log.parent.glob("whatsnew.log.*"))
+        self.assertEqual(older, ["whatsnew.log.1"])
 
 
 if __name__ == "__main__":

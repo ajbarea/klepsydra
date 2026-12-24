@@ -1169,6 +1169,28 @@ class Readers(unittest.TestCase):
             ["phylax", "claude-prefs::poll-loop"],
         )
 
+    def test_two_kinds_of_exception_are_two_incidents_that_name_their_cause(
+        self,
+    ) -> None:
+        line = {"level": "ERROR", "target": "fleet::ci", "message": "a pass failed"}
+        line |= {"event": "ci.pass_failed", "service": "fleet", "run_id": "a1"}
+        kinds = [
+            ("PermissionError", "no"),
+            ("KeyError", "'x'"),
+            ("PermissionError", "no"),
+        ]
+        write_jsonl(
+            STATE / "log" / "ci.log",
+            [
+                {**line, "ts": iso(T0 + n), "exception.type": k, "exception.message": m}
+                for n, (k, m) in enumerate(kinds)
+            ],
+        )
+        out = run("--failures", "--since", iso(T0 - 60))
+        self.assertEqual(out.count("ci.pass_failed"), 2, out)
+        self.assertIn("PermissionError: no", out)
+        self.assertIn("KeyError: 'x'", out)
+
     def test_the_call_after_a_refusal_is_not_shown_as_a_refusal(self) -> None:
         row = {
             "epoch": T0,
@@ -1496,6 +1518,9 @@ class Subjects(unittest.TestCase):
         write_jsonl(STATE / "log" / "ci.log", [line | {"ci_run": 44}, line, old])
         self.assertEqual(
             [e.get("run") for e in fleet_trace.src_ci_log()][-3:], [44, None, 45]
+        )
+        self.assertFalse(
+            [e for e in fleet_trace.src_ci_log() if "ci_run" in e.get("attrs", {})]
         )
 
     def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
