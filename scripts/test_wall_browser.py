@@ -43,7 +43,10 @@ import threading
 import time
 import traceback
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
@@ -186,6 +189,8 @@ class Wall:
         self.passed += bool(ok)
         self.failed += not ok
         print(f"{'ok' if ok else 'FAIL'} {what}: {got}")
+        if not ok:
+            browser_suite.failed(self.browser, what, got)
 
     def resize(self, page, width, height):
         page.set_viewport_size({"width": width, "height": height})
@@ -9433,7 +9438,6 @@ def main() -> int:
 
         browser.new_page = new_page
         wall = Wall(browser, server.server_address[1])
-        only = sys.argv[1:]
         cases = (
             fit,
             queue_file_renders_as_text_and_copies,
@@ -9603,14 +9607,19 @@ def main() -> int:
             palette_light,
             gauge_palette,
         )
+        only = browser_suite.chosen([case.__name__ for case in cases], sys.argv[1:])
         for case in cases:
-            if not only or case.__name__ in only:
+            if case.__name__ in only:
+                checked, began = wall.passed + wall.failed, time.monotonic()
                 try:
                     case(wall)
+                    if wall.passed + wall.failed == checked:
+                        wall.check(False, f"{case.__name__} checks something", "no check ran")
                 except Exception as exc:
                     traceback.print_exc(file=sys.stderr)
                     wall.check(False, f"{case.__name__} raised {type(exc).__name__}", str(exc))
                 finally:
+                    print(f"case {case.__name__} took {time.monotonic() - began:.1f} s", flush=True)
                     for ctx in list(browser.contexts):
                         for pg in list(ctx.pages):
                             if not pg.is_closed():

@@ -414,3 +414,15 @@ why = "arms auto-merge on Dependabot's own pull requests; checks nothing"
 [[skip]]
 ci = ["workflow-lint.yml/lint/zizmor", "workflow-lint.yml/lint/actionlint"]
 why = "lints the workflow files on GitHub; its job is not one main's required checks wait on, as a [[check]]'s must be"
+
+[[skip]]
+ci = [
+  "browser.yml/plan/Pick the suites this change reaches",
+  "browser.yml/suite/Install headless Chromium",
+  "browser.yml/suite/Run the suite",
+  "browser.yml/suite/Name the evidence",
+  "browser.yml/probe/Install headless Chromium",
+  "browser.yml/probe/Probe",
+  "browser.yml/suite/Keep the log and pictures of a failed run",
+]
+why = "the browser suites, while they are measured on their own branch (#659)"

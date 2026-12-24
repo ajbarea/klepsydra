@@ -23,10 +23,11 @@ import sys
 import threading
 import time
 
-from playwright.sync_api import sync_playwright
-
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
 from needs_scrub import scrub  # noqa: E402
+
+from playwright.sync_api import sync_playwright  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TIMES = {"status_at", "active_at", "updated_at", "quiet_since", "at", "started_at", "ends_at", "until", "settled_at", "turn_at"}
@@ -106,6 +107,7 @@ class Run:
     def __init__(self):
         self.failed = 0
         self.passed = 0
+        self.browser = None
 
     def check(self, ok, what, got=None):
         if ok:
@@ -114,6 +116,7 @@ class Run:
         else:
             self.failed += 1
             print(f"FAIL  {what}: {got!r}")
+            browser_suite.failed(self.browser, what, got)
 
 
 def serve():
@@ -1363,7 +1366,7 @@ def main():
     httpd, port = serve()
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = run.browser = p.chromium.launch()
             if args.issue_shots:
                 capture_issue_shots(browser, port, needs, args.issue_shots)
             elif args.amber_shots:

@@ -46,7 +46,10 @@ import sys
 import tempfile
 import time
 
-from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
+
+from playwright.sync_api import sync_playwright  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TAURI = ROOT / "src-tauri"
@@ -77,6 +80,7 @@ class Run:
     def __init__(self):
         self.passed = 0
         self.failed = 0
+        self.browser = None
 
     def check(self, ok, what, got=None):
         if ok:
@@ -85,6 +89,7 @@ class Run:
         else:
             self.failed += 1
             print(f"  FAIL {what}: {got!r}")
+            browser_suite.failed(self.browser, what, got)
 
 
 def snapshot_file(path, change=None):
@@ -845,7 +850,7 @@ def main() -> int:
         demo_usage(pathlib.Path(tmp) / "klepsydra")
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
+                browser = run.browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
                 ctx = browser.new_context(
                     viewport={"width": 390, "height": 844},
                     device_scale_factor=3,
@@ -1309,7 +1314,7 @@ def main() -> int:
             snapshot_file(snapshot)
             held = [hold_stream(addr) for _ in range(8)]
             with sync_playwright() as p:
-                browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
+                browser = run.browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
                 page = browser.new_page(viewport={"width": 390, "height": 844})
                 page.goto(f"http://{addr}/")
                 wait_until(page, "!document.getElementById('link').hidden", 10)
