@@ -63,7 +63,8 @@ export function carryFit(card, copy) {
  * wears no step. The phone's page cuts no card to a figure, so its cards keep every row. A card
  * still past its art's foot is marked `data-past`, and wall.css fades the foot. The card whose repo or
  * branch holds the focus is marked `data-keeps-where`, and keeps that row until it is fitted again: decided
- * here, not by :focus-within, or a press on Open terminal would move the button from under the pointer.
+ * here, not by :focus-within, and never while the card is pressed, or a press on Open terminal would move the
+ * button from under the pointer.
  */
 export function tighten(grid, only = [...grid.children]) {
   const full = grid.dataset.density === "compact" ? [] : only.filter((el) => el.matches(FULL));
@@ -73,7 +74,7 @@ export function tighten(grid, only = [...grid.children]) {
     const kept = new Set(full);
     for (const card of only) if (card.dataset.tight && !kept.has(card)) wear(card, 0);
     const focused = document.activeElement?.closest?.(".where")?.closest(".card");
-    const freed = full.filter((card) => card.hasAttribute("data-keeps-where") && card !== focused);
+    const freed = full.filter((card) => card.hasAttribute("data-keeps-where") && card !== focused && !card.matches(":active"));
     for (const card of freed) card.removeAttribute("data-keeps-where");
     if (full.includes(focused)) focused.setAttribute("data-keeps-where", "");
     const changed = full.filter((card) => !card.dataset.tight || freed.includes(card) || fitted.get(card) !== looksOf(card));

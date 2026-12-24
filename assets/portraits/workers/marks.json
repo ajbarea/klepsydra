@@ -1,0 +1,16 @@
+{
+  "aidos": {"eyes": 18.95, "chin": 27.6, "middle": 49.0, "from": "aidos-3.png", "sha256": "c1f963ef143b6b016aa2ab51ba951c969070719afa2c0dfdf2c9acdf0a57980f"},
+  "aletheia": {"eyes": 18.0, "chin": 27.9, "middle": 48.0, "from": "aletheia-4.png", "sha256": "368295d08f40acb5479142b0c558d0ea94cae03712a9e7b6ec7a5d81931f2e4f"},
+  "argos": {"eyes": 14.2, "chin": 23.2, "middle": 53.0, "from": "argos-3.png", "sha256": "a84822fb40505da5037b43303d88e54726f13b0d6f6edea77b99d0320762bd02"},
+  "chronos": {"eyes": 18.2, "chin": 28.0, "middle": 53.6, "from": "chronos-4-arm.png", "sha256": "af34a55f13a52b4b39d3f8be0db596be0db5505d11c9827716424b27afc9ac24"},
+  "cupid": {"eyes": 18.4, "chin": 28.1, "middle": 50.0, "from": "cupid-1.png", "sha256": "998d9827af3dcabef31510e581f045a18212c58150130d585b9dfb8f1249b44a"},
+  "dokimasia": {"eyes": 18.2, "chin": 27.9, "middle": 50.0, "from": "dokimasia-4.png", "sha256": "5876ca28d097d32911c56198b008381224b0e4d78c0676a023c6ec8437e5d784"},
+  "elpis": {"eyes": 18.5, "chin": 28.2, "middle": 50.0, "from": "elpis-1.png", "sha256": "eff9fdc90e42aed23465ebc9f21f28fe46c5239150eb42810ad05fd9269fc4cf"},
+  "hermes": {"eyes": 18.7, "chin": 28.8, "middle": 49.0, "from": "hermes-4.png", "sha256": "fe682739458816156eba259dfb2b80c2a9199cf6151d272d3a36ecaf1b055e2a"},
+  "hesychia": {"eyes": 19.0, "chin": 28.1, "middle": 48.5, "from": "hesychia-2.png", "sha256": "17f6fedcb969040136bfb07570e25af1509de08f4d80d5051a53acaece350ef9"},
+  "kallos": {"eyes": 18.5, "chin": 27.8, "middle": 52.0, "from": "kallos-3.png", "sha256": "83442bdacb340545b506be6b61bfa54307dbe488f6938753b16f6a8da505c959"},
+  "metis": {"eyes": 21.4, "chin": 29.3, "middle": 47.5, "from": "metis-3-trim.png", "sha256": "adcc6f4cf1f9f4a1412120cc4deb31e5c6ea97502194e8e7617aef066a3756e4"},
+  "mneme": {"eyes": 18.3, "chin": 27.2, "middle": 51.0, "from": "mneme-2.png", "sha256": "9102fbe31798361dbfd2d420b8b13ce3294cbea7a868d034d6b517f35e6619e6"},
+  "puck": {"eyes": 18.7, "chin": 28.0, "middle": 52.0, "from": "puck-1.png", "sha256": "8c2b6f6640421fbcbc41c36e26f7110cd5fbd4a4b07e5ae220c09756fe18b96b"},
+  "techne": {"eyes": 18.9, "chin": 27.9, "middle": 52.0, "from": "techne-3-trim.png", "sha256": "648a6ea9982025f315748e2d5e81212dc1cabf40b426e30d3267e502669f544b"}
+}
