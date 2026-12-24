@@ -183,6 +183,55 @@ state() { # NAME STATE-JSON
 }
 events() { cat "$work/$1.log"; }
 settle() { sleep 0.6; }
+# Locks held by order, not for a time a slow PC outlasts (#1046).
+# COMMAND, run while this suite holds LOCK: from before its start until it is done. One that waits
+# with no limit gets the lock after 5 min, and a line in its output that says so.
+while_held() { # LOCK COMMAND...
+  local fd rc free _
+  exec {fd}>>"$1"; flock "$fd"
+  rm -f -- "$work/held-done"
+  { for _ in $(seq 1500); do [[ -d $work && ! -e $work/held-done ]] || exit; sleep 0.2; done
+    echo "let go after 5 min: ${*:2} still ran with $1 held"; flock -u "$fd"; } & free=$!
+  "${@:2}"; rc=$?
+  : >"$work/held-done"; wait "$free"
+  flock -u "$fd"; exec {fd}>&-
+  return "$rc"
+}
+# A flock for a command's PATH: it adds a line to $work/asked each time the command asks for ASK_LOCK with
+# options that match ASK_OPTS, then runs the real one. All the command does before that is then done.
+mkdir -p "$work/askbin"
+cat >"$work/askbin/flock" <<EOF
+#!/usr/bin/env bash
+if [[ "\${*:1:\$#-1}" == \$ASK_OPTS ]]; then
+  for a; do # the lock as a descriptor, or as a file
+    [[ "/proc/\$\$/fd/\$a" -ef "\$ASK_LOCK" || \$a -ef "\$ASK_LOCK" ]] && { echo >>"$work/asked"; break; }
+  done
+fi
+exec $(command -v flock) "\$@"
+EOF
+chmod +x "$work/askbin/flock"
+asked() { # N: wait until the lock was asked for N times
+  local _
+  for _ in $(seq 1200); do
+    (( $(cat "$work/asked" 2>/dev/null | wc -l) >= $1 )) && return
+    [[ -d $work ]] || return 1 # the suite was ended
+    sleep 0.1
+  done
+  return 1
+}
+# COMMAND, which asks for LOCK with OPTIONS while this suite holds it; CHANGE is made once
+# it has asked, and then the lock is let go. One that never asks so is a failure of its own.
+changed_at_lock() { # CHANGE OPTIONS LOCK COMMAND...
+  local fd rc change
+  rm -f -- "$work/asked"
+  exec {fd}>>"$3"; flock "$fd"
+  { asked 1; [[ -d $work ]] || exit; "$1"; flock -u "$fd"; } & change=$!
+  ASK_OPTS=$2 ASK_LOCK=$3 PATH="$work/askbin:$PATH" "${@:4}"; rc=$?
+  [[ -s $work/asked ]] || check "$1: the command asked for ${3##*/} with flock $2" "never" "asked"
+  echo >>"$work/asked" # ends the wait of one that never asked
+  wait "$change"; exec {fd}>&-
+  return "$rc"
+}
 # Wait until tmux has collected the end of a pane's process: its status or signal
 # is set. pane_dead alone says only that the terminal closed: tmux before 3.6 can
 # miss the exit then, until a SIGCHLD makes it look again (#867).
@@ -1214,12 +1263,9 @@ live "$p"
 printf '%s\tidler\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
 : >"$work/launched"
 resume "$morning"
-( exec 8>>"$FLEET_STATE/.fresh.lock"; flock -x 8; : >"$work/il7-held"; sleep 3
-  jq -c --argjson at "$((noon + 4331))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/il7.json" && mv -- "$work/il7.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
-lockp=$!
-for _ in $(seq 50); do [[ -e $work/il7-held ]] && break; sleep 0.1; done
-LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) bash "$here/resume-at-reset.sh" --once 2>/dev/null
-wait "$lockp" 2>/dev/null; rm -f -- "$work/il7-held"
+il7_prompt() { jq -c --argjson at "$((noon + 4331))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/il7.json" && mv -- "$work/il7.json" "$KLEPSYDRA_DIR/fleet/$SID.json"; }
+LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) \
+  changed_at_lock il7_prompt -s "$FLEET_STATE/.fresh.lock" bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "#770 review: a prompt that reaches an idle pane while its fresh start waits for a cut-over's lock keeps the old pane" \
   "$(grep -c 'SUBMIT /exit' "$work/latelock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
@@ -3184,12 +3230,8 @@ rm -f -- "$FLEET_STATE/resume-state"; rm -rf -- "${FLEET_STATE:?}/limited"; : >"
 p=$(pane wlock "{\"above\":[\"⏺ Done. done 11:50 AM\",\"$LIMIT\"]}"); settle
 live "$p"
 printf '%s\twlock\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
-( exec 8>>"$FLEET_STATE/.fresh.lock"; flock -x 8; : >"$work/wl7-held"; sleep 3
-  jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/wl7.json" && mv -- "$work/wl7.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
-lockp=$!
-for _ in $(seq 50); do [[ -e $work/wl7-held ]] && break; sleep 0.1; done
-mover "$noon"
-wait "$lockp" 2>/dev/null; rm -f -- "$work/wl7-held"
+wl7_prompt() { jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/wl7.json" && mv -- "$work/wl7.json" "$KLEPSYDRA_DIR/fleet/$SID.json"; }
+changed_at_lock wl7_prompt -s "$FLEET_STATE/.fresh.lock" mover "$noon"
 check "#770: a prompt that reaches a worker while its limit move waits for a cut-over's lock keeps the old pane" \
   "$(grep -c '^SUBMIT /exit' "$work/wlock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"; rm -rf -- "${FLEET_STATE:?}/limited"; rm -f -- "$FLEET_STATE/resume-state"
@@ -3287,12 +3329,8 @@ h=$(pane hlock "{\"above\":[\"⏺ ok\",\"$LIMIT\"]}"); settle
 printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"
 # No prompt on his card yet: an empty stamp is checked again under the lock too.
 live "$h"
-( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/hl-held"; sleep 3
-  jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
-lockp=$!
-for _ in $(seq 50); do [[ -e $work/hl-held ]] && break; sleep 0.1; done
-hmove "$noon"
-wait "$lockp" 2>/dev/null; rm -f -- "$work/hl-held"
+hl_prompt() { jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json"; }
+changed_at_lock hl_prompt "-w 360" "$FLEET_STATE/.schedule-tick.lock" hmove "$noon"
 check "#770: a prompt that reaches Heph while his limit move waits for the tick lock keeps him: nothing launched" \
   "$(wc -c <"$work/moved") $(logged 'his pane changed while it waited for the tick lock')" "0 $h "
 t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
@@ -5412,13 +5450,11 @@ h=$(rot_fresh rotlock); settle
 orch_card "$h" 200000 "ok" "$((noon - 4000))"
 rot "$((noon - 60))"
 printf '%s\t%s\t%s\n' "$SID" "asked for with fleet rotate --now" "$noon" >"$FLEET_STATE/orchestrator.rotate"
-( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 3
+vip_sent() {
   jq -c '.prompt = {text: "[fleet schedule: vip] check", at: '"$((noon + 1))"'} | .turn_at = '"$((noon + 1))"'' \
-    "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st2.json" && mv -- "$work/st2.json" "$KLEPSYDRA_DIR/fleet/$SID.json" ) &
-lockp=$!
-for _ in $(seq 50); do [[ -e $work/lock-held ]] && break; sleep 0.1; done
-rot "$noon"
-wait "$lockp" 2>/dev/null; rm -f -- "$work/lock-held"
+    "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/st2.json" && mv -- "$work/st2.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+}
+changed_at_lock vip_sent "-w 360" "$FLEET_STATE/.schedule-tick.lock" rot "$noon"
 check "#444 review 2: a send that lands while the move waits for its lock: nothing launched, no hold" \
   "$(wc -c <"$work/moved") $(jq -r 'select(.message | startswith("orchestrator move: his pane changed while it waited")) | .pane' "$FLEET_LOG" | grep -c .) $(jq -r 'select(.event == "fleet.orchestrator.rotate.failed") | .tries' "$FLEET_LOG")" "0 1 0"
 check "#444 review 7: a move that launched nothing (rc 1) is no give-up: the hold stands, nobody told" \
@@ -5737,14 +5773,10 @@ check "#582 (review 3): a crons record that does not read is kept aside on a han
   "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(compgen -G "$FLEET_STATE/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-*" | grep -c .)" "1 1"
 rm -f -- "$FLEET_STATE"/orchestrator.crons.prev-cccccccc-0000-4000-8000-0000000005d1.unread-* "$FLEET_STATE/orchestrator.crons"
 printf '%s\n' "%9999" >"$FLEET_STATE/orchestrator.pane"
-rm -f -- "$work/ho-lock-held"
-( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/ho-lock-held"; sleep 3 ) &
-ho_lk=$!
-for _ in $(seq 50); do [[ -e $work/ho-lock-held ]] && break; sleep 0.1; done
-out=$(FLEET_HANDOFF_LOCK_WAIT=1 hres "$op_new"); rc=$?
+out=$(FLEET_HANDOFF_LOCK_WAIT=1 while_held "$FLEET_STATE/.schedule-tick.lock" hres "$op_new"); rc=$?
 check "#582 (review 1): while a move holds the tick lock --resume changes nothing and says so" \
   "$(grep -c "^failed: fleet schedule's tick lock stayed held 1 s (a move of the orchestrator" <<<"$out") $(cat "$FLEET_STATE/orchestrator.pane") rc=$rc" "1 %9999 rc=1"
-wait "$ho_lk"; printf '%s\n' "$op_new" >"$FLEET_STATE/orchestrator.pane"
+printf '%s\n' "$op_new" >"$FLEET_STATE/orchestrator.pane"
 cp -- "$FLEET_STATE/schedule.json" "$work/ho-sched.json"; printf '{' >"$FLEET_STATE/schedule.json"
 check "#582 (review 1): a section that does not read is written as not read; the rest stands" \
   "$(FLEET_NOW=$noon ho >/dev/null 2>&1; echo $?) $(hj '.checked.schedule') $(hj '.checked.workers') $(FLEET_NOW=$noon ho --show | grep -c '^fleet schedule (not read when the state was written: check it live):')" "0 0 $noon 1"
@@ -5918,7 +5950,7 @@ wl_o=$(pane wlorch "$rot_idle"); wl_w=$(pane wlwork '{"above":["⏺ working"],"b
 printf '%s\n' "$wl_o" >"$FLEET_STATE/orchestrator.pane"
 printf '%s\tkv-larger\t/b.src\n' "$wl_w" >"$REGISTRY"
 mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; echo 0 >"$FLEET_STATE/ci/alerts.seen"
-FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
+ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
 wl=$!
 sleep 1
 printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "main", "text": "CI Pipeline failed", "run_id": 1}' >>"$FLEET_STATE/ci/alerts.jsonl"
@@ -5949,14 +5981,14 @@ until_in "$work/wlorch2.log" "SUBMIT fleet-watch: LIMIT $wl_w (kv-larger)" 40
 check "#558 (review 1): a reported agent that works again is watched again: a limit in its next turn wakes him" \
   "$(grep -c "^SUBMIT fleet-watch: LIMIT $wl_w (kv-larger)" "$work/wlorch2.log")" "1"
 state wlorch2 "$rot_idle"
-rm -f -- "$work/wl-lock-held"
-( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/wl-lock-held"; sleep 5 ) &
-wl_lk=$!
-for _ in $(seq 50); do [[ -e $work/wl-lock-held ]] && break; sleep 0.1; done
-printf '%s\n' '{"wake": true, "kind": "red", "repo": "ariadne", "branch": "main", "text": "moving red", "run_id": 3}' >>"$FLEET_STATE/ci/alerts.jsonl"
-sleep 3
-held_n=$(grep -c 'SUBMIT fleet-watch: CI RED ariadne main' "$work/wlorch2.log")
-wait "$wl_lk"
+# Asked for twice: what the watcher made of the first refusal is done.
+wl_held() {
+  rm -f -- "$work/asked"
+  printf '%s\n' '{"wake": true, "kind": "red", "repo": "ariadne", "branch": "main", "text": "moving red", "run_id": 3}' >>"$FLEET_STATE/ci/alerts.jsonl"
+  asked 2 || echo "never asked twice"
+  grep -c 'SUBMIT fleet-watch: CI RED ariadne main' "$work/wlorch2.log"
+}
+held_n=$(while_held "$FLEET_STATE/.schedule-tick.lock" wl_held)
 until_in "$work/wlorch2.log" "SUBMIT fleet-watch: CI RED ariadne main" 30
 check "#558 (review 1): a wake waits while a move holds the tick lock, then goes" \
   "$held_n $(grep -c 'SUBMIT fleet-watch: CI RED ariadne main' "$work/wlorch2.log") $(jq -c 'select(.event == "fleet.watch.held")' "$FLEET_LOG" | grep -c .)" "0 1 1"
@@ -6880,10 +6912,8 @@ check "#261 review 11: set_pane moves only the named row back, the other agent's
 # retires nothing: both panes stay, and it says so.
 printf '%%7\tw1\t/b\tNEWSID\t/w\n' >"$work/reg-r11"
 : >"$FLEET_LOG"
-flock "$FLEET_STATE/.registry.lock" sleep 3 & lk=$!
-for _ in $(seq 40); do flock -n "$FLEET_STATE/.registry.lock" true || break; sleep 0.05; done
-out=$(retire() { echo "retired $1"; }; REGISTRY=$work/reg-r11 FLEET_REGISTRY_WAIT=1 rollback_fresh %7 %1 OLDSID "" w1)
-wait "$lk"
+# shellcheck disable=SC2329 # rollback_fresh calls retire
+out=$(retire() { echo "retired $1"; }; REGISTRY=$work/reg-r11 FLEET_REGISTRY_WAIT=1 while_held "$FLEET_STATE/.registry.lock" rollback_fresh %7 %1 OLDSID "" w1)
 check "#261 review 11: a busy lock: nothing is retired, the row is untouched, and an ERROR says both panes stay" \
   "[$out] $(cut -f1,4 "$work/reg-r11") $(jq -r 'select(.level == "ERROR") | .message' "$FLEET_LOG" | grep -c 'both panes stay running')" "[] %7	NEWSID 1"
 out=$(retire() { echo "retired $1"; }; REGISTRY=$work/reg-r11 rollback_fresh %7 %1 OLDSID "" w1)
@@ -7307,10 +7337,8 @@ check "and he is the orchestrator" "$(CLAUDECODE=1 TMUX_PANE=%1 TMUX="/tmp/tmux-
 rm -f "$KLEPSYDRA_DIR/fleet/$SWOLD.json" "$KLEPSYDRA_DIR/fleet/$SHNEW.json"; : >"$REGISTRY"
 
 echo "recover: one run at a time"
-flock "$FLEET_STATE/.recover.lock" sleep 3 &
-sleep 0.3
-check "a second run while one holds the lock refuses" "$(bash "$here/recover.sh" --no-orchestrator 2>&1; echo "rc=$?")" $'error: another fleet recover is running\nrc=1'
-wait
+check "a second run while one holds the lock refuses" \
+  "$(while_held "$FLEET_STATE/.recover.lock" bash "$here/recover.sh" --no-orchestrator 2>&1; echo "rc=$?")" $'error: another fleet recover is running\nrc=1'
 # At a boot the wait for the runtime folder runs under the lock (#517), so a
 # second run is refused at once, not after the wait.
 XDG_RUNTIME_DIR="$work/rec-not-yet" FLEET_RUNTIME_WAIT=10 FLEET_RUNTIME_TICK=0.1 LAUNCH=/bin/false \
@@ -7525,12 +7553,14 @@ FLEET_KERYX="$work/kxslow/bin/keryx" bash "$here/fleet" voices heph >/dev/null 2
 wait
 check "#273 verify: Off then Heph clicked together ends as Heph, keryx on, as recorded" \
   "$(jq -r .voices "$KLEPSYDRA_DIR/prefs.json") $(cat "$FLEET_STATE/voices.applied") $(jq -c '[.enabled, (.speak_only | length)]' "$kc")" "heph heph [true,1]"
-flock "$FLEET_STATE/voices.lock" sleep 4 &
-sleep 0.3
-t0=$(date +%s)
-fv --check >/dev/null; fv --if-changed >/dev/null
-check "#273 verify 2: --check and an idle service pass never wait behind a running apply" "$(( $(date +%s) - t0 < 2 ))" "1"
-wait
+fv_idle() { # each one's rc, and how often they asked for the lock
+  rm -f -- "$work/asked"
+  local -x ASK_OPTS='*' ASK_LOCK=$FLEET_STATE/voices.lock PATH=$work/askbin:$PATH
+  fv --check >/dev/null 2>&1; echo -n "$? "
+  fv --if-changed >/dev/null 2>&1; echo "$? $(cat "$work/asked" 2>/dev/null | wc -l)"
+}
+check "#273 verify 2: --check and an idle service pass never wait behind a running apply" \
+  "$(KERYX_WAIT_S=1 while_held "$FLEET_STATE/voices.lock" fv_idle)" "0 0 0"
 # A service pass that waited behind a failing run does not try keryx again.
 vreset; echo '{"speak_only":[]}' >"$kc"; : >"$kcalls"; : >"$FLEET_LOG"
 mkdir -p "$work/kxfail/bin" "$work/kxfail/src/keryx"; cp "$work/kx/src/keryx/__main__.py" "$work/kxfail/src/keryx/"
