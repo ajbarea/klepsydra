@@ -335,7 +335,7 @@ def picks_alike(wall, width):
         """What the wall wears at `height`, coming from `first`."""
         for h in (first, height):
             resized(page, width, h)
-            if h == 420:  # it did shrink first, or growing proves nothing
+            if h == 300:  # it did shrink first, or growing proves nothing
                 page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'", timeout=5000)
         return page.evaluate(look)
 
@@ -349,13 +349,13 @@ def picks_alike(wall, width):
             bad, found = [], []
             for what, still in holds.items():
                 # The least height they still show at, within 12 px, coming down from a tall window.
-                low, high = 420, 2800
+                low, high = 300, 2800  # three of the picked full cards still fit 420
                 found.append(still(at(high, 3000)) and not still(at(low, 3000)))
                 while high - low > 12:
                     mid = (low + high) // 2
                     low, high = (low, mid) if still(at(mid, 3000)) else (mid, high)
                 for over in (0, 20, 60):
-                    shrank, grew = at(high + over, 3000), at(high + over, 420)
+                    shrank, grew = at(high + over, 3000), at(high + over, 300)
                     if shrank != grew:
                         bad.append((what, high + over, shrank, grew))
             wall.check(all(found) and not bad, f"{n} cards at {width} px, {'with' if lead else 'without'} the orchestrator: grown to a height or shrunk to it, the wall wears the same", [found, bad])
