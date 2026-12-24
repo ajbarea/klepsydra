@@ -120,6 +120,10 @@
 }
 [data-density="compact"] .card::before { border-radius: 13px; }
 
+/* The app's narrowest windows (420 px at the least) give their sides to the cards, 396 px of them, so a figure and its
+   text both fit the one card. The share is of the box the wall is in, so a scrollbar comes out of the sides too. */
+:root:not(.served) { --wall-pad: clamp(var(--space-1), (100% - 396px) / 2, var(--space-9)); }
+
 * { margin: 0; padding: 0; box-sizing: border-box; }
 [hidden] { display: none !important; }
 
@@ -384,6 +388,8 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
   --on-card: var(--accent); /* the character on the card's own surface; the light scheme deepens it (model.js accentLight) */
   --edge: var(--on-card, var(--card-line)); /* the character's colour; an exception's takes over */
   --badge-ring: var(--card-bg);
+  --fig: 172px; /* a seated figure breaks the frame: 52 px over the card's top edge, 8 px clear of the row above */
+  --fig-left: -6px;
   position: relative;
   isolation: isolate; /* the waves sit behind the card's text, above its fill */
   display: flex;
@@ -452,8 +458,8 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
    latest reply on one line (with its play button) and its actions. */
 .card.slim:not(.open-text) .ask { display: none; }
 .card.slim:not(.open-text) .said p.reply { -webkit-line-clamp: 1; }
-.wall:not([data-density="compact"]) .card.slim { --band-h: 72px; }
-.wall:not([data-density="compact"]) .card.slim header { --fig: 84px; --fig-left: 4px; --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pill" "task task"; column-gap: var(--space-3); }
+.wall:not([data-density="compact"]) .card.slim { --band-h: 72px; --fig: 84px; --fig-left: 4px; }
+.wall:not([data-density="compact"]) .card.slim header { --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pill" "task task"; column-gap: var(--space-3); }
 /* The slim band puts the name in the pill's row, so the pill joins the grid
    there (a long name ellipsizes before it) at the corner it rides elsewhere. */
 .wall:not([data-density="compact"]) .card.slim .pill { position: static; grid-area: pill; align-self: center; margin-right: calc(var(--space-6) - var(--space-8)); }
@@ -491,8 +497,6 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    the pill rides the corner. Past the figure only --under-text of the light
    reaches the text, so it reads at 4.5:1 in every light (fleet-style test). */
 .card header {
-  --fig: 172px; /* breaks the frame: 52 px over the card's top edge, 8 px clear of the row above */
-  --fig-left: -6px;
   --rays-x: 82px; /* where the light comes from: behind the figure's middle (a stand sets its own) */
   --fade-to: calc(var(--rays-x) + 73px);
   --fade-from: max(var(--rays-x), calc(var(--fade-to) - 40px)); /* full light at least where the rays start */
@@ -574,7 +578,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .herald-epithet:empty { display: none; }
 .wall:not([data-density="compact"]) .card.slim .herald { left: 104px; }
 .wall:not([data-density="compact"]) .card.slim .herald-name { font-size: 22px; }
-/* The figure is the button that opens the full portrait. */
+/* The figure is the button that opens the full portrait. It is the card's own child, beside the
+   header, so a worker's can run from the band to the card's foot. */
 .look {
   display: block;
   padding: 0;
@@ -588,7 +593,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   position: absolute;
   z-index: 1;
   left: var(--fig-left);
-  bottom: 0;
+  top: calc(var(--band-h) - 2px - var(--fig)); /* its feet on the band's line */
   width: var(--fig);
   height: var(--fig);
 }
@@ -617,6 +622,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .aura { display: contents; }
 .has-figure .portrait .ring,
 .has-figure .portrait .face { display: none; }
+.wall:not([data-density="compact"]) .has-figure .portrait .more { display: none; } /* the plinth's marks count them (#824: it sat on the art) */
 .card:not(.has-figure) .portrait { position: absolute; left: 29px; top: 20px; }
 .card:not(.has-figure) .look { position: absolute; z-index: 1; left: 29px; top: 20px; width: var(--wall-face); height: var(--wall-face); border-radius: 50%; }
 /* A slim band (72 px) has no room for the full portrait: a theme with no
@@ -655,18 +661,25 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    gap between columns, never cut by the card. The nameplate and the card's text start past
    what it takes. Its art draws over the cards and lane names before it (a later card paints
    later) and takes no clicks: the button that opens the portrait covers only its part inside
-   the card. The card is at least as tall as that part, borders included, so the figure never
-   hangs into the row below; a taller card leaves the figure's faded foot above its own. Every stand fades at its
-   cut edges in its own pixels, so no mask or filter runs on a loop's frames. A slim (done or
+   the card. Every worker stands at one size (#824): --stand-w comes from the wall's width alone, so
+   cards of any width or height show the same scale. The art hangs from the top of its card, runs
+   past the card's foot and is cut there; no figure is ever stretched to a tall card. The
+   orchestrator's figure, and any loop, is whole instead: his card is at least as tall as it, borders
+   included. No mask or filter runs on a loop's frames. A slim (done or
    dim) card and Compact keep the half figure or the round portrait, and the loop rests there
    (idle.js plays only a loop on screen). */
+/* A length, not text: its cqi is the wall's, worked out on the card, wherever below it is read. */
+@property --stand-w { syntax: "<length>"; inherits: true; initial-value: 220px; }
 .wall:not([data-density="compact"]) > * {
-  --stand-w: 220px; /* the column: the narrowest card (--card-min, 420 px) keeps 180 px for its text */
+  /* The column: a --card-min card (420 px) keeps 180 px for its text, a narrower wall gives the figure
+     half its one card, and under the app's narrowest window (420 px) the text keeps its room first. */
+  --stand-w: min(220px, 53cqi, 100cqi - 186px);
   --stand-out: 10px; /* past the padding edge: clear of the next card, its focus outline and its needs-you ring */
-  --stand-over: 52px; /* 8 px clear of the row above */
+  --stand-over: calc(var(--stand-w) * 13 / 55); /* 52 px at 220, so a figure's eyes keep their place on the band; 8 px clear of the row above */
   --stand-in: calc(var(--stand-w) - var(--stand-out));
   --stand-h: calc(var(--stand-w) / var(--stand-a, 1));
 }
+.wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: 220px; --stand-over: 52px; }
 /* The hero is the orchestrator's card, first on the wall whatever the sort (rooms.js pinFirst,
    #951). When the comfortable wall has room (wall.js showDensity) he stands 350 px wide, across
    two columns so the nameplate keeps its room and workers fill the rest of his row. */
@@ -679,9 +692,9 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* Every card keeps its own height, none stretched empty to a taller row-mate (#821), and leaves
    above it its row's lift (#877, the rule on .wall above). */
 .wall:not([data-density="compact"]) > .card { align-self: start; margin-top: var(--row-lift, calc(var(--fig-over) - var(--card-gap))); }
-/* One column: the card is the wall's width, and the figure leaves its text 200 px of it. */
+/* One column: the card is the wall's width, and the orchestrator's figure leaves its text 200 px of it. */
 @container wall (max-width: 855.98px) {
-  .wall:not([data-density="compact"]) > * { --stand-w: min(220px, 100cqi - 200px); }
+  .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: min(220px, 100cqi - 200px); }
   .wall[data-hero="tall"]:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: min(350px, 100cqi - 200px); }
 }
 /* Two columns (the split view): the orchestrator's card is a row of its own above the workers,
@@ -721,11 +734,37 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   .wall[data-density="compact"] .card.orchestrator .herald { grid-row: 1 / 4; }
   .wall[data-density="compact"] .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
 }
+/* A card with more to show than its figure is deep gives up rows until it fits (tight.js, by measure).
+   1: the reply. An ask or an error drops its words, which a screen reader still reads, and its Play button, if it has one, sits on their own line. */
+.card[data-tight] .said p.reply { -webkit-line-clamp: 1; }
+.card[data-tight]:is(.asking, .tone-error) .reply,
+.card[data-tight].asking .said:not(:has(.play:not([hidden]))),
+.card[data-tight].tone-error .reply-line:not(:has(.play:not([hidden]))) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wall:not([data-density="compact"]) > .card[data-tight].asking:has(.play:not([hidden])) .ask { padding-right: 36px; }
+.card[data-tight].asking .said { flex: none; justify-items: end; margin: calc(-28px - var(--card-rows)) 4px 4px 0; pointer-events: none; }
+.card[data-tight].asking .play { pointer-events: auto; }
+.card[data-tight].tone-error:not(.asking):has(.play:not([hidden])) .error { padding-right: 32px; }
+.card[data-tight].tone-error:not(.asking) :is(.error, .reply-line) { grid-row: 2; grid-column: 1; }
+.card[data-tight].tone-error:not(.asking) .reply-line { z-index: 1; justify-self: end; }
+/* 2: the wrap-up's line keeps to one row (its title holds it all), and gives way to a note, which soon goes. */
+.card[data-tight~="2"] .wrapup { -webkit-line-clamp: 1; }
+.card[data-tight~="2"]:has(.note:not(:empty), .ending:not([hidden])) .wrapup { display: none; }
+/* 3: the repo and branch, but never while one holds the focus (tight.js): a pressed name answers with a note. */
+.card[data-tight~="3"]:not([data-keeps-where]) .where { display: none; }
+/* 4: one line of the ask or the error; the pill still says which it is, and the title holds it all. "In Needs you" (layout D) keeps a line of its own. */
+.card[data-tight~="4"] .said .error { -webkit-line-clamp: 1; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-lead { flex: 1 1 4ch; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep { max-width: calc(100% - 4ch - 18px - 2 * var(--space-3)); white-space: nowrap; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep wbr { display: none; }
+/* 5: two lines of the note; its title holds it all. */
+.card[data-tight~="5"] .note:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* The card's text starts past the figure; the band still spans the card. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) {
   --text-from: calc(var(--stand-in) + var(--space-3));
-  min-height: max(var(--stand-h) - var(--stand-over) + 4px, var(--least-h, 0px)); /* border-box: and the widest borders, 2 px */
   padding-left: var(--text-from);
+}
+.wall:not([data-density="compact"]) > .card.has-stand:is(.orchestrator, .has-loop):not(.slim) {
+  min-height: max(var(--stand-h) - var(--stand-over) + 4px, var(--least-h, 0px)); /* border-box: and the widest borders, 2 px */
 }
 /* The nameplate past the figure; the crew marks step off the portrait to the epithet's end. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) header {
@@ -781,6 +820,19 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   height: var(--stand-h);
   pointer-events: none; /* art, not a target: the button beneath takes the click */
 }
+/* A worker's button runs to the card's foot, which cuts the art: its light and shadow keep their room on the other three sides. */
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look {
+  bottom: 0;
+  height: auto;
+  clip-path: inset(-140px -40px 0); /* the room an arriving figure leaps into (figure-arrive) */
+  contain: layout; /* the cut part of the figure is ink, not height: the page never scrolls for it */
+}
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look:focus-visible { outline-offset: -2px; } /* inside the cut */
+/* A card taller than its figure (Full text open; no step made it fit) shows the art's foot: it fades there, never a straight cut (tight.js marks it). */
+.wall:not([data-density="compact"]) .card.has-stand[data-past]:not(.slim, .orchestrator, .has-loop) .figure {
+  -webkit-mask-image: linear-gradient(#000 86%, transparent);
+  mask-image: linear-gradient(#000 86%, transparent);
+}
 .wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) .figure { display: none; }
 .wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) video.loop { display: block; }
 /* The waves rise behind the head, in a box that is the figure's. */
@@ -789,7 +841,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   left: calc(-1 * var(--stand-out));
   top: calc(-1 * var(--stand-over));
   width: var(--stand-w);
-  height: var(--stand-h);
+  height: calc(var(--stand-hy) * var(--stand-h) + var(--wall-face)); /* the head and its waves, never past the card's foot */
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .portrait {
   left: calc(var(--stand-hx) * var(--stand-w) - var(--wall-face) / 2);
@@ -1050,6 +1102,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall:not([data-density="compact"]) .actions .why { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wall:not([data-density="compact"]) .actions:has(.ledger-line:not([hidden]) :is(.chip, .partial):not([hidden])) .why { display: none; }
 .wall:not([data-density="compact"]) .actions:has(.note:not(:empty), .ending:not([hidden])) .ledger-line { display: none; }
+.wall:not([data-density="compact"]) .actions .ending { flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; } /* Undo under the count, never over Open terminal */
+.wall:not([data-density="compact"]) .actions .ending-text { min-width: 0; overflow-wrap: anywhere; }
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
 /* A character's mark on Open terminal: the button keeps an unmarked one's width (the 944 column has
    no more), its left padding 4 px wider than its right, so the label sits 6 px past a 4 px mark
