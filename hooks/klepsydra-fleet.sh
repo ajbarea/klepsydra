@@ -852,8 +852,8 @@ face_now() { # sid [succeeds]
 read -r -d '' APPLY <<'JQ' || true
 def clip: if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
-# The latest message past the card's cut, or none: said or reply holds a shorter one whole.
-def keep_message($full): if ($full | type) == "string" and ($full | length) > $chars then .message = {text: $full[:$whole], at: $now} else del(.message) end;
+# A message as the card shows it, and beside it the whole of one the card cuts: each field keeps its own, so the two never disagree.
+def told($full): {text: ($full | clip), at: $now} + (if ($full | length) > $chars then {whole: $full[:$whole]} else {} end);
 def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
 def ended_as: {clear: "cleared", resume: "resumed elsewhere", logout: "logged out",
@@ -1167,11 +1167,11 @@ def assistant_text($line):
       (assistant_text($said_line) // $ev.last_assistant_message) as $full
       | ($full | clip) as $narration
       | if $narration then
-          if .said.text == $narration and ($narration == $full or .message.text == $full[:$whole]) then .
-          else .said = {text: $narration, at: $now} | keep_message($full) end
+          if .said.text == $narration and ($narration == $full or .said.whole == $full[:$whole]) then .
+          else .said = told($full) end
         else . end
     elif $event == "Stop" then
-      (($ev.last_assistant_message | clip) as $r | if $r then .reply = {text: $r, at: $now} | keep_message($ev.last_assistant_message) else . end)
+      (if $ev.last_assistant_message | clip then .reply = told($ev.last_assistant_message) else . end)
       # Turns ended so far; Stop is the only event that ends one.
       | .turns += 1
     elif $event == "StopFailure" then

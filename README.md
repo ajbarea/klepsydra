@@ -766,8 +766,8 @@ are idle or ended (an error count only when one exists), then **CI** and
 
 Click a card anywhere outside its own buttons and links, or its figure from the keyboard, to open the
 whole session (#968): the character standing on the left, and on the right everything the card holds
-with nothing cut, its latest message in full (up to 8,000 characters), your last prompt, where it
-works, its model and what it did today. It follows the session while it is open. Escape, **Close** or
+with its lines uncut: its latest message in full (up to 8,000 characters), your last prompt (its first
+300 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Escape, **Close** or
 a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.

@@ -775,6 +775,7 @@ export function card(s, cast, nowMs, request = null, native = false) {
     reply: plainText(nowReply),
     said: plainText(s.said?.text ?? null),
     message: nowReply, // as the hook sent it, for the session view (sessionview.js)
+    messageAt: Math.max(saidAt, replyAt),
     messageCut: hookCut(nowReply),
     promptCut: hookCut(s.prompt?.text),
     error: s.status === "error" ? s.error ?? null : null,

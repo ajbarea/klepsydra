@@ -483,16 +483,33 @@ jq -cn --arg t "$long_msg" '{type:"assistant",message:{role:"assistant",content:
 now=1792353085
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "a long message: cut on the card, kept to 8000 characters beside it" \
-  "$(field '[(.said.text | length), (.message.text | length), .message.at]')" '[300,8000,1792353085]'
+  "$(field '[(.said.text | length), (.said.whole | length), .said.at]')" '[300,8000,1792353085]'
 now=1792353086
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
-check "the same long message again rewrites nothing" "$(field '[.said.at, .message.at]')" '[1792353085,1792353085]'
+check "the same long message again rewrites nothing" "$(field '[.said.at, (.said.whole | length)]')" '[1792353085,8000]'
 cat >>"$unchanged_transcript" <<'EOF'
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Narration updated"}]}}
 EOF
 now=1792353084
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
-check "a short message after it leaves no long one behind" "$(field '[.said.text, .message]')" '["Narration updated",null]'
+check "a short message after it leaves no long one behind" "$(field '[.said.text, .said.whole]')" '["Narration updated",null]'''
+# A reply keeps its own whole text, through the narration and the prompt that come after it.
+now=1792353084
+fire stop.json ".last_assistant_message = \"$long_msg\""
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a long reply is kept whole, and a short narration after it leaves it be" \
+  "$(field '[(.reply.text | length), (.reply.whole | length), .said.whole]')" '[300,8000,null]'
+fire user-prompt.json
+check "a new prompt drops the narration and keeps the reply's whole text" "$(field '[.said, (.reply.whole | length)]')" '[null,8000]'
+# Both at their longest, in characters JSON writes as six: the file still goes to jq as one argument (128 KB at most).
+esc_msg=$(printf '\\u0001%.0s' {1..8100})
+fire stop.json ".last_assistant_message = \"$esc_msg\""
+fire post-tool-bash.json "del(.transcript_path) | .last_assistant_message = \"$esc_msg\""
+now=1792353085
+fire stop.json '.last_assistant_message = "Short again"'
+check "a session file with both at their longest is still read and written" "$(field '[.reply.text, .reply.whole, (.said.whole | length)]')" '["Short again",null,8000]'
+now=1792353084
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 
 now=1792353086
 empty_transcript="$work/empty-transcript.jsonl"

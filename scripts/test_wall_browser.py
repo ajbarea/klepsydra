@@ -1360,7 +1360,8 @@ def session_view(wall):
     page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
     page.wait_for_function("document.querySelectorAll('#wall > .card').length === 3")
     left = page.evaluate(VIEW)
-    wall.check(left["open"] and left["message"] == "The newest words", "its card gone, the view keeps its last words until shut", left["message"])
+    gone = page.evaluate("[document.querySelector('.view-state .words').textContent, document.querySelector('.view-jump').getAttribute('aria-disabled')]")
+    wall.check(left["open"] and left["message"] == "The newest words" and gone == ["left the wall", "true"], "its card gone, the view keeps its last words, says so and has nothing left to press", [left["message"], gone])
     page.keyboard.press("Escape")
 
     page.evaluate("window.__calls.length = 0")
@@ -1371,11 +1372,61 @@ def session_view(wall):
     page.evaluate("document.querySelector('#wall > .card .reply').click()")
     wall.check(not page.evaluate("document.getElementById('portrait').open"), "a click that ends a selection opens nothing", page.evaluate("getSelection().toString().length"))
     page.evaluate("getSelection().removeAllRanges()")
+    for control in (".menu", ".jump"):
+        page.evaluate("(q) => [...document.querySelectorAll('#wall > .card ' + q)].find((b) => b.checkVisibility()).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))", control)
+        wall.check(not page.evaluate("document.getElementById('portrait').open"), f"{control} opens no view")
+        page.keyboard.press("Escape")
+    page.locator(OPENER).first.focus()
+    page.keyboard.press("Enter")
+    # A selection dragged past the view's edge leaves it open; a press on the backdrop shuts it.
+    box = page.locator("#portrait .view-task").bounding_box()
+    page.mouse.move(box["x"] + 5, box["y"] + 5)
+    page.mouse.down()
+    page.mouse.move(4, 4, steps=4)
+    page.mouse.up()
+    still = page.evaluate("document.getElementById('portrait').open")
+    page.mouse.click(4, 4)
+    wall.check(still and not page.evaluate("document.getElementById('portrait').open"), "a selection dragged out of the view keeps it, a click outside shuts it", still)
     page.locator(OPENER).first.focus()
     page.keyboard.press("Enter")
     page.evaluate("window.__calls.length = 0")
     page.click("#portrait .view-jump")
     wall.check(page.evaluate("window.__calls.some(([c]) => c === 'jump_to_terminal')"), "Enter on the figure opens the view, whose Open terminal reaches the session", page.evaluate("window.__calls"))
+    page.close()
+
+    # The whole message: a read that failed is asked again, another message's is never shown, a view opens at its top.
+    snap = crowd(4, long=True)
+    card = snap["sessions"][1]
+    words = "The same first words. " * 20
+    card |= {"reply": {"text": words[:300], "at": int(time.time()) - 60}, "said": None}
+    page = app_wall(wall, 1920, 1000, snap, "E")
+    page.evaluate("() => { window.__whole = () => Promise.reject('gone'); window.__answers = { ...window.__answers, session_message: () => window.__whole() }; }")
+    says = "document.querySelector('.view-message').textContent"
+    page.locator("#wall > .card .task").nth(1).click()
+    page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
+    page.wait_for_timeout(50)
+    failed = page.evaluate(says)
+    page.evaluate("(t) => { window.__whole = () => t; }", words + "First ending. " + "More of it. " * 300)
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function(f"{says}.includes('First ending.')")
+    page.evaluate("document.querySelector('.view-text').scrollTop = 400")
+    page.keyboard.press("Escape")
+    card["reply"]["at"] += 30
+    page.evaluate("(t) => { window.__whole = () => t; }", words + "Second ending.")
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.locator("#wall > .card .task").nth(1).click()
+    page.wait_for_function(f"{says}.includes('Second ending.')")
+    top = page.evaluate("document.querySelector('.view-text').scrollTop")
+    page.keyboard.press("Escape")
+    card["reply"]["at"] += 30
+    page.evaluate("() => { window.__whole = () => 'Words of another message altogether'; window.__calls.length = 0; }")
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.locator("#wall > .card .task").nth(1).click()
+    page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
+    page.wait_for_timeout(50)
+    other = page.evaluate(says)
+    wall.check(failed.endswith("\u2026") and top == 0 and other.startswith("The same first words.") and "another" not in other,
+               "a failed read is asked again, a newer message with the same start shows its own end, and another message's words never show", [failed[-20:], top, other[-40:]])
     page.close()
 
     page = wall.open(1920, 1000, 8)

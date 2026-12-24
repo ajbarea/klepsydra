@@ -198,6 +198,7 @@ enum Route {
     WhatsNew,
     /// A session's latest spoken reply, by its id.
     Clip(String),
+    /// The whole of the message a session's card cuts, by its id.
     Message(String),
 }
 
@@ -651,7 +652,6 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
         },
         Route::Day => latest(&s.day, only_head),
         Route::WhatsNew => latest(&s.whatsnew, only_head),
-        // Only a card the phone shows with a clip: what its wall would offer.
         // Only for a card the phone shows, and only its latest message: more of what the card says.
         Route::Message(id) => match s.snapshots.borrow().clone() {
             Some(json) if shows(&json, &id) => match (s.messages)(&id) {
@@ -666,6 +666,7 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
             },
             _ => refuse(StatusCode::NOT_FOUND),
         },
+        // Only a card the phone shows with a clip: what its wall would offer.
         Route::Clip(id) => match s.snapshots.borrow().clone() {
             Some(json) if offers_clip(&json, &id, req.uri().query()) => match (s.clips)(&id) {
                 Some(bytes) => ranged(

@@ -211,8 +211,8 @@ test("the phone wall installs: manifest, Home Screen icon, and a shell-only serv
   assert.equal(`${touch.readUInt32BE(16)}x${touch.readUInt32BE(20)}`, "180x180");
   assert.equal(touch[25], 2, "opaque RGB: iOS fills a transparent icon with black");
   const sw = read("src/sw.js");
-  assert.match(sw, /const LIVE = new Set\(\["\/fleet\.json", "\/events"\]\);/);
-  assert.match(sw, /LIVE\.has\(url\.pathname\) \|\| url\.pathname\.startsWith\("\/audio\/"\) \|\| e\.request\.headers\.has\("range"\)\) return;/, "the fleet, its clips and any range (an idle loop's video) are never answered from the cache");
+  assert.match(sw, /const LIVE = new Set\(\["\/fleet\.json", "\/events", "\/day\.json"\]\);\nconst OWN = \/\^\\\/\(audio\|message\)\\\/\/;/);
+  assert.match(sw, /LIVE\.has\(url\.pathname\) \|\| OWN\.test\(url\.pathname\) \|\| e\.request\.headers\.has\("range"\)\) return;/, "the fleet, its clips and messages, and any range (an idle loop's video) are never answered from the cache");
   assert.match(read("src/fleet/wall.js"), /if \(served\) navigator\.serviceWorker\?\.register\("\/sw\.js"\)/);
 });
 

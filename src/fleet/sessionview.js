@@ -30,9 +30,12 @@ export function readable(md) {
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** The message the view shows: the whole one once it is `read`, until then the card's, marked as cut where it is. */
+/** The message the view shows: the whole one once it is `read`, until then the card's, marked as cut where it is. One the hook kept no more of (`read` is "") ends there. */
 export const messageText = (c, read) =>
-  read ? readable(cutAt(read, VIEW_CHARS)) : readable(c.messageCut ? `${c.message}…` : c.message);
+  read ? readable(cutAt(read, VIEW_CHARS)) : readable(c.messageCut && read !== "" ? `${c.message}…` : c.message);
+
+/** Whether `read` is the whole of the message card `c` shows, and not one before or after it. */
+export const isWholeOf = (c, read) => typeof read === "string" && read.startsWith(c.message);
 
 /** The card's facts as rows of a name and a value; one with nothing to say is left out. */
 export function factsOf(c) {
@@ -79,6 +82,12 @@ export function fillTold(view, c, read) {
     Object.assign(document.createElement("dt"), { textContent: name }),
     Object.assign(document.createElement("dd"), { textContent: value }),
   ]));
+}
+
+/** The session has left the wall: the view keeps its last words, and says so. */
+export function fillLeft(view) {
+  view.dataset.tone = "idle";
+  put(view.querySelector(".view-state .words"), "left the wall");
 }
 
 /** The opening's first frame: the view drawn over its card, as wide as the card and cut to the card's height. */

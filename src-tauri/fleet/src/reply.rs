@@ -62,9 +62,10 @@ pub fn read(dir: &Path, session: &str) -> Option<Vec<u8>> {
 /// A session file larger than this is not read for its message.
 const MAX_SESSION_BYTES: u64 = 1024 * 1024;
 
-/// `session`'s latest message past its card's cut, as the fleet hook kept it
-/// in the session's own file; None when the card already holds it whole. A
-/// snapshot never carries it: the wall asks when a session's view opens.
+/// The whole of the message `session`'s card shows, as the fleet hook kept it
+/// beside the cut one in the session's own file; None when the card already
+/// holds it whole. A snapshot never carries it: the wall asks when a
+/// session's view opens.
 pub fn message(dir: &Path, session: &str) -> Option<String> {
     if !is_session_id(session) {
         return None;
@@ -72,8 +73,19 @@ pub fn message(dir: &Path, session: &str) -> Option<String> {
     let file = dir.join("fleet").join(format!("{session}.json"));
     let text = crate::bounded::read_text(&file, MAX_SESSION_BYTES).ok()?;
     let file: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let message = file.get("message")?.get("text")?.as_str()?;
-    (!message.is_empty()).then(|| message.to_owned())
+    // The later of the two, as model.js picks the card's own.
+    let at = |of: &str| {
+        let field = file.get(of)?;
+        field.get("text")?.as_str().filter(|t| !t.is_empty())?;
+        Some(field.get("at")?.as_i64()?)
+    };
+    let shown = if at("said") > at("reply") {
+        "said"
+    } else {
+        "reply"
+    };
+    let whole = file.get(shown)?.get("whole")?.as_str()?;
+    (!whole.is_empty()).then(|| whole.to_owned())
 }
 
 #[cfg(test)]
@@ -143,32 +155,87 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_long_message_is_read_from_its_sessions_own_file() {
         let s = Scratch::new("message");
         std::fs::create_dir(s.0.join("fleet")).unwrap();
         s.write(
             &format!("fleet/{A}.json"),
-            r#"{"v":1,"message":{"text":"whole","at":5}}"#,
+            r#"{"v":1,"reply":{"text":"wh","whole":"whole","at":5}}"#,
         );
         assert_eq!(message(&s.0, A).as_deref(), Some("whole"));
+        for (file, shown) in [
+            (
+                r#"{"reply":{"text":"r","whole":"reply","at":5},"said":{"text":"s","whole":"said","at":6}}"#,
+                Some("said"),
+            ),
+            (
+                r#"{"reply":{"text":"r","whole":"reply","at":6},"said":{"text":"s","whole":"said","at":6}}"#,
+                Some("reply"),
+            ),
+            (
+                r#"{"reply":{"text":"r","whole":"reply","at":5},"said":{"text":"s","at":6}}"#,
+                None,
+            ),
+            (
+                r#"{"reply":{"text":"r","at":6},"said":{"text":"s","whole":"said","at":5}}"#,
+                None,
+            ),
+            (
+                r#"{"said":{"text":"s","whole":"said","at":5}}"#,
+                Some("said"),
+            ),
+        ] {
+            s.write(&format!("fleet/{A}.json"), file);
+            assert_eq!(
+                message(&s.0, A).as_deref(),
+                shown,
+                "the card's own message: {file}"
+            );
+        }
         for none in [
             r#"{"v":1}"#,
-            r#"{"message":null}"#,
-            r#"{"message":{"text":""}}"#,
-            r#"{"message":{"text":7}}"#,
+            r#"{"reply":null}"#,
+            r#"{"reply":{"text":"r","whole":"","at":5}}"#,
+            r#"{"reply":{"text":"r","whole":7,"at":5}}"#,
             "not json",
         ] {
             s.write(&format!("fleet/{A}.json"), none);
             assert_eq!(message(&s.0, A), None, "{none}");
         }
-        s.write("secret.json", r#"{"message":{"text":"no"}}"#);
+        let long = "x".repeat(MAX_SESSION_BYTES as usize);
+        s.write(
+            &format!("fleet/{A}.json"),
+            &format!(r#"{{"reply":{{"text":"r","whole":"{long}","at":5}}}}"#),
+        );
+        assert_eq!(message(&s.0, A), None, "a file past the cap");
+        s.write(
+            "secret.json",
+            r#"{"reply":{"text":"n","whole":"no","at":5}}"#,
+        );
         for bad in ["../secret", "", "x", "0b6e1c5a-1111-4222-8333-444455556666"] {
             assert_eq!(message(&s.0, bad), None, "{bad}");
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_session_file_gives_no_message() {
+        let s = Scratch::new("message-link");
+        std::fs::create_dir(s.0.join("fleet")).unwrap();
+        s.write(
+            "secret.json",
+            r#"{"reply":{"text":"n","whole":"no","at":5}}"#,
+        );
+        std::os::unix::fs::symlink(
+            s.0.join("secret.json"),
+            s.0.join("fleet").join(format!("{A}.json")),
+        )
+        .unwrap();
+        assert_eq!(message(&s.0, A), None);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_clip_or_folder_is_not_read() {
         let dir = Scratch::new("reply-link");

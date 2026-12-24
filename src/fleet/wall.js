@@ -34,7 +34,7 @@ import { healthView } from "./health.js";
 import { isOld, phoneCounts, taskNow, usageSplit } from "./phonebar.js";
 import { createStatus, createUsage } from "./phonetop.js";
 import { createWhatsNew, later } from "./whatsnew.js";
-import { fillTold, growFrom } from "./sessionview.js";
+import { fillLeft, fillTold, growFrom, isWholeOf } from "./sessionview.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
@@ -1314,6 +1314,8 @@ wall.addEventListener("animationcancel", arrived);
 // wall when that card has left.
 const portrait = document.getElementById("portrait");
 let openedFrom = null;
+let pressedOn = null; // what the last press landed on: a click names only where it ended
+document.addEventListener("pointerdown", (e) => { pressedOn = e.target; }, true);
 // A character with an idle loop opens as its whole figure moving, muted and
 // looping while the portrait is open and motion is allowed; else its first frame stands.
 const portraitLoop = Object.assign(loopVideo(), { className: "full full-loop", hidden: true });
@@ -1337,6 +1339,7 @@ function showPortrait(id) {
   const card = cardEl(id);
   if (card && !card.contains(document.activeElement)) card.querySelector(".look").focus({ preventScroll: true });
   portrait.showModal();
+  setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
   portrait.querySelector(".view-text").scrollTop = 0;
   const from = reducedMotion() ? null : card?.getBoundingClientRect();
@@ -1344,21 +1347,27 @@ function showPortrait(id) {
   if (first) portrait.animate([first, { transform: "none", clipPath: "inset(0 round 14px)" }], { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
 }
 // The whole of the latest message, read when its card cuts it: once for each message, while its view is open.
+// "" says the hook kept no more of it. A read that failed is asked again by the next snapshot, one that
+// brought another message by the next opening (that message's own snapshot is on its way).
 let whole = { key: null, text: null };
+const wholeKey = (c) => `${c.id}\n${c.messageAt}\n${c.message}`;
 function readWhole(c) {
-  const key = `${c.id}\n${c.message}`;
+  const key = wholeKey(c);
   if (!c.messageCut || !portrait.open || whole.key === key) return;
   whole = { key, text: null };
   const mine = whole;
   const asked = served
-    ? fetch(`/message/${encodeURIComponent(c.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.text() : null))
+    ? fetch(`/message/${encodeURIComponent(c.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.text() : r.status === 404 ? null : Promise.reject(new Error(`HTTP ${r.status}`))))
     : inTauri ? tauri("session_message", { id: c.id }) : Promise.resolve(null);
   asked.then((text) => {
-    mine.text = text || null;
+    mine.text = !text ? "" : isWholeOf(c, text) ? text : null;
     if (whole === mine) refillPortrait();
-  }, (err) => log.warnRepeat("session_message", "a session's whole message was not read", err));
+  }, (err) => {
+    mine.key = null;
+    log.warnRepeat("session_message", "a session's whole message was not read", err);
+  });
 }
-const wholeOf = (c) => (whole.key === `${c.id}\n${c.message}` ? whole.text : null);
+const wholeOf = (c) => (whole.key === wholeKey(c) ? whole.text : null);
 function fillPortrait(c) {
   readWhole(c);
   fillTold(portrait, c, wholeOf(c));
@@ -1389,9 +1398,9 @@ function fillPortrait(c) {
   } else {
     loops.drop(portraitLoop); // a theme with no loop for them rests it
   }
-  if (!full && img.getAttribute("src") !== c.full) {
+  if (!full && img.getAttribute("src") !== (c.full ?? null)) {
     img.removeAttribute("src"); // never the last portrait under this name while the new one loads
-    img.src = c.full;
+    if (c.full) img.src = c.full;
   }
   img.alt = `${c.name}'s portrait`;
   setText(portrait.querySelector("#portrait-name"), c.name);
@@ -1412,19 +1421,28 @@ function playReply(id, note) {
 
 /** An open portrait shows its card as now painted: a theme switch renames and redraws it. */
 function refillPortrait() {
-  if (!portrait.open || !cardOf.has(openedFrom)) return; // its card has left: the view keeps its last words
-  fillPortrait(cardOf.get(openedFrom));
+  if (!portrait.open) return;
+  if (cardOf.has(openedFrom)) {
+    fillPortrait(cardOf.get(openedFrom));
+    return;
+  }
+  // Its card has left: the last words stay to be read, with nothing left to press but Close.
+  fillLeft(portrait);
+  setOff(portrait.querySelector(".view-jump"), true);
+  for (const q of [".view-remote", ".view-play"]) portrait.querySelector(q).hidden = true;
 }
 portrait.addEventListener("close", () => {
   if (portrait.open) return; // told of late: opened again since
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
+  if (whole.text === null) whole = { key: null, text: null }; // asked for again when next opened
   if (focusLost()) [card?.querySelector(".look"), wall, emptyTitle].find(usable)?.focus();
 });
 // A click on the backdrop lands on the dialog itself; its content fills the rest.
 portrait.addEventListener("click", (e) => {
   if (e.target === portrait) {
-    portrait.close();
+    // A selection dragged out of the view ends on the backdrop too: only a press that began there shuts it.
+    if (!e.detail || pressedOn === portrait) portrait.close();
     return;
   }
   const c = cardOf.get(openedFrom);
@@ -1765,8 +1783,6 @@ function take(message) {
   }
 }
 
-let pressedOn = null; // what the last press landed on: a click names only where it ended
-wall.addEventListener("pointerdown", (e) => { pressedOn = e.target; });
 wall.addEventListener("click", (e) => {
   // The desktop webview opens no new window: the app opens the page it has on record.
   const ghLink = inTauri && !served ? e.target.closest(".gh[href], .branch[href]") : null;
@@ -2913,6 +2929,7 @@ firstTheme.then(() => subscribe(receive, showLink));
 setInterval(() => {
   const said = render();
   if (said.length) announce(said.join(". "));
+  refillPortrait(); // its age too
   drawer.checkDay();
 }, TICK_MS);
 document.addEventListener("visibilitychange", () => {

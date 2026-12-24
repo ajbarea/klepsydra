@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CARD_CHARS, VIEW_CHARS, factsOf, growFrom, messageText, readable } from "./fleet/sessionview.js";
+import { CARD_CHARS, VIEW_CHARS, factsOf, growFrom, isWholeOf, messageText, readable } from "./fleet/sessionview.js";
 import { card } from "./fleet/model.js";
 
 const hook = readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8");
@@ -24,6 +24,9 @@ test("a cut message says so until the whole one is read", () => {
   assert.equal(messageText({ message: "short", messageCut: false }, null), "short");
   assert.equal(messageText({ message: "long", messageCut: true }, null), "long…");
   assert.equal(messageText({ message: "long", messageCut: true }, "long and whole"), "long and whole");
+  assert.equal(messageText({ message: "just 300", messageCut: true }, ""), "just 300", "the hook kept no more: it ends there");
+  assert.ok(isWholeOf({ message: "long" }, "long and whole"));
+  for (const other of ["short", "a long", "", null, undefined]) assert.equal(isWholeOf({ message: "long" }, other), false, "another message is never shown as this one");
   assert.ok(messageText({ message: "x", messageCut: true }, "y".repeat(VIEW_CHARS)).endsWith("y…"), "the hook cut this one too");
 });
 
@@ -44,6 +47,8 @@ test("the facts name every repo and leave out what the card does not have", () =
   assert.equal(facts.Branch, "b1");
   assert.equal(facts["Also in"], "a, b, c, d, e");
   assert.equal("Account" in facts, false, "only while the cards differ in it, as on the wall");
+  const all = { place: { repo: "r" }, also: [], alsoPast: [], account: "work", showAccount: true, crew: "2 agents", delegate: "agy", ledger: { full: "12 calls" } };
+  assert.deepEqual(factsOf(all), [["Repo", "r"], ["Account", "work"], ["Helpers", "2 agents, delegated to agy"], ["Today", "12 calls"]]);
   assert.deepEqual(Object.keys(Object.fromEntries(factsOf(card(session(), cast, 2000)))).includes("Repo"), false);
 });
 
