@@ -5164,6 +5164,11 @@ head -c 900 /dev/zero | tr '\0' 'x' >"$work/alert-long.txt"
 check "review 2: an alert over 800 characters (shown as [Pasted text #1]) is sent" \
   "$(inbox_deliver "$p" "$work/alert-long.txt") $(grep -c '^SUBMIT x' "$work/cil.log")" "sent 1"
 turn_started cil
+q=$(pane cio '{"above":["⏺ Done. done 11:50 AM"]}'); settle
+{ cat "$work/alert-long.txt"; printf '\nand its last line'; } >"$work/alert-two.txt"
+check "one with a single line break (shown as [Pasted text #1 +1 line]) is sent" \
+  "$(inbox_deliver "$q" "$work/alert-two.txt") [$(input_text "$(screen "$q")")]" "sent []"
+t kill-window -t "$q"
 state cil '{"above":["⏺ Done. done 11:50 AM"],"paste_prefix":"AJ: ","clear":true}'
 check "review 5: a long alert pasted as AJ began a line shows beside it, and nothing is sent" \
   "$(inbox_deliver "$p" "$work/alert-long.txt") [$(input_text "$(screen "$p")")] $(grep -c '^SUBMIT' "$work/cil.log")" "mixed [AJ: [Pasted text #2]] 1"

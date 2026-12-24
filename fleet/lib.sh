@@ -976,7 +976,7 @@ sent_or_started() {
 # no turn runs, right before the paste; it is sent only when the box then
 # holds the message alone (its text, or a paste's placeholder), never with a
 # line AJ began meanwhile. Claude Code shows a paste over 800 characters, or
-# with more than two newlines, as "[Pasted text #N]" ("... +M lines]" when it
+# with more than two newlines, as "[Pasted text #N]" ("... +M lines]", "+1 line]", when it
 # has newlines). Prints sent, not-pasted, mixed (pasted beside a line AJ
 # began: left in the box unsent, since taking it back out by keystrokes could
 # take his characters with it), queued (with ANY: Claude Code's "Press up to edit
@@ -1000,7 +1000,7 @@ msg_in_box() { # SCREEN WANT
   local box
   has_input_box "$1" || return 1
   box=$(input_text "$1")
-  [[ ${box//[[:space:]]/} == "$2" || $box =~ ^\[Pasted\ text\ \#[0-9]+(\ \+[0-9]+\ lines)?\]$ ]]
+  [[ ${box//[[:space:]]/} == "$2" || $box =~ ^\[Pasted\ text\ \#[0-9]+(\ \+[0-9]+\ lines?)?\]$ ]]
 }
 # Claude Code's note that it queued a message sent during a turn: among the
 # last lines of the screen, with the box empty or holding the note itself (a
