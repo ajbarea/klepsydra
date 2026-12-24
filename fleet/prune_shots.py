@@ -53,7 +53,8 @@ def event(level: int, name: str, message: str, /, **fields: object) -> None:
     applog.event(log, level, name, message, **fields)
 
 
-ADDRESS = re.compile(r"[^\s<>\"'()]+@[^\s<>\"'()]+")
+# A match starts only where a word does, so a long word is read once, not once a character.
+ADDRESS = re.compile(r"(?<![^\s<>\"'()])[^\s<>\"'()]+@[^\s<>\"'()]+")
 
 
 def end_of(said: object) -> str:

@@ -781,6 +781,22 @@ class PythonScripts(unittest.TestCase):
             (1, "shots.review_not_closed", 7, "HTTP 403 for <[address]>\n"),
         )
 
+    def test_a_long_word_with_no_address_costs_the_prune_little(self) -> None:
+        said = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import time, prune_shots as p\n"
+                "t = time.process_time(); end = p.end_of('a' * 60000)\n"
+                "print(len(end), time.process_time() - t < 1)",
+            ],
+            cwd=HERE,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(said.stdout, "300 True\n")
+
     def test_a_prune_that_cannot_read_github_says_why(self) -> None:
         repo = self.tmp / "briefing"
         repo.mkdir()
