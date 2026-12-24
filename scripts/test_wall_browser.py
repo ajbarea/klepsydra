@@ -148,6 +148,16 @@ def laid(page):
     page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
 
 
+def resized(page, width, height):
+    """Resize the window and wait for Auto's own look at it, not for a time: a timer set in the page once the new size has
+    reached it, and due after the wall's own (RESIZE_SETTLE_MS, 100), runs after the look, however slow the machine."""
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_function(f"innerWidth === {width} && innerHeight === {height}")
+    laid(page)
+    page.evaluate("() => new Promise((r) => setTimeout(r, 120))")
+    laid(page)
+
+
 def drawn(page):
     """Wait for the slide or fade that is running, if any, to end. With motion on, a snapshot that reorders the
     cards, or a palette pick, changes the page inside a view transition: a moment later, on a busy machine more."""
@@ -324,10 +334,8 @@ def picks_alike(wall, width):
     def at(height, first):
         """What the wall wears at `height`, coming from `first`."""
         for h in (first, height):
-            page.set_viewport_size({"width": width, "height": h})
-            page.wait_for_timeout(130)
-            laid(page)
-            if h == 420:  # it did shrink first: a look skipped on a busy machine would prove nothing
+            resized(page, width, h)
+            if h == 420:  # it did shrink first, or growing proves nothing
                 page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'", timeout=5000)
         return page.evaluate(look)
 
