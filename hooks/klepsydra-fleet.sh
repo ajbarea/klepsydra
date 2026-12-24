@@ -1711,6 +1711,7 @@ main() {
       brief_file=""
     done <"$reg" 2>/dev/null
   fi
+  ((${#brief_file} > 4096)) && brief_file="" # no path (PATH_MAX), and the trims below are slow on a long word
   brief_file=${brief_file#[\`\"\']}
   [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
   # A path at a sentence's end or in quotes: a few characters at most, as the fleet's lock is held.

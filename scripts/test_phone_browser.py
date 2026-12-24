@@ -552,8 +552,8 @@ def check_header(run, browser, addr, folder, snapshot, shot):
     page.goto(f"http://{addr}/")
     said = "document.getElementById('status-open').getAttribute('aria-label')"
     run.check(wait_until(page, f"{said}?.includes('are well')", 15), "read whole, the button says CI and the fleet are well", page.evaluate(said))
-    page.evaluate("window.__stream.onerror?.(new Event('error')) ?? window.__stream.dispatchEvent(new Event('error'))")
-    down, head = page.evaluate(f"[{said}, document.getElementById('status-sheet-title').textContent]")
+    # In one step, before a snapshot can say the stream is up again.
+    down, head = page.evaluate(f"(window.__stream.onerror?.(new Event('error')) ?? window.__stream.dispatchEvent(new Event('error')), [{said}, document.getElementById('status-sheet-title').textContent])")
     run.check("well" not in down and "out of date" in down and "out of date" in head, "with the stream down it no longer does, nor does its sheet", [down, head])
     state(unread=14)
     ok = wait_until(page, "document.getElementById('status-open').textContent === 'CI 14 not read'", 15)

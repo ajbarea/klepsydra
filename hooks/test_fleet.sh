@@ -709,21 +709,23 @@ check "a brief's path in quotes, at a sentence's end" "$(field .task)" '"Fix agy
 printf -- '---\nowner: x\n---\n# Late title\n' >"$work/briefs/front.md"
 now=1792353534 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/front.md\""
 check "front matter is no title" "$(field .task)" '"Fix agy cards"'
+brief_at=1792353540
 printf '## Task: Deep heading\n' >"$work/briefs/deep.md"
 now=1792353535 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/deep.md\""
 check "a deeper heading is a title too" "$(field .task)" '"Deep heading"'
-SECONDS=0
-dots=$(head -c 100000 /dev/zero | tr '\0' .)
-now=1792353535 fire user-prompt.json ".prompt = \"Read your brief at /x$dots\""
-check "a path with 100,000 dots after it takes no time" "$((SECONDS < 10)) $(field .prompt.at)" '1 1792353535'
+for long in '"/x" + "." * 1000000' '"/x" + "a" * 1000000' '"~" + "a" * 1000000'; do
+  SECONDS=0
+  now=$((++brief_at)) fire user-prompt.json ".prompt = (\"Read your brief at \" + $long)"
+  check "a word of 1 MB for a path takes no time ($long)" "$((SECONDS < 5)) $(field .prompt.at)" "1 $brief_at"
+done
 SECONDS=0
 blanks=$(head -c 100000 /dev/zero | tr '\0' ' ')
-now=1792353535 fire user-prompt.json ".prompt = \"# Task: far${blanks}off\""
+now=1792353545 fire user-prompt.json ".prompt = \"# Task: far${blanks}off\""
 check "a heading with 100,000 spaces in it takes no time" "$((SECONDS < 10)) $(field .task)" '1 "far"'
 { printf '# Long '; head -c 5000000 /dev/zero | tr '\0' x; } >"$work/briefs/long.md"
 SECONDS=0
-now=1792353536 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/long.md\""
-check "a brief with one line of 5 MB is read in part, at once" "$(field '.task[0:8]') $((SECONDS < 10)) $(field .prompt.at)" '"Long xxx" 1 1792353536'
+now=1792353546 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/long.md\""
+check "a brief with one line of 5 MB is read in part, at once" "$(field '.task[0:8]') $((SECONDS < 10)) $(field .prompt.at)" '"Long xxx" 1 1792353546'
 rm -f "$work/briefs/long.md"
 
 rm -f "$file"
