@@ -2489,8 +2489,8 @@ function paintFold() {
   setText(foldLine.querySelector(".fold-names"), cards.map((c) => c.name).join(", "));
   foldLine.setAttribute("aria-expanded", String(foldOpen));
 }
-// A finished card stays on the wall while its note has words: once they go, it joins the line.
-wall.addEventListener("noteout", () => shownFit?.fold && paintFold());
+// A finished card stays on the wall while its note has words, and joins the line once they go.
+wall.addEventListener("noted", () => shownFit?.fold && paintFold());
 foldLine.addEventListener("click", () => {
   foldOpen = !foldOpen;
   showDensity({ afresh: true });
