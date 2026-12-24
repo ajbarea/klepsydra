@@ -343,7 +343,7 @@ test("a slider goes past both ends, and dragged close to an edge rests on it", a
   const to = [];
   for (const v of [-10, -9.99, -2.1, -2, -0.3, 1.9, 2.1, 97.9, 98.2, 101.5, 102.1, 110]) {
     s.drag(s.x, v);
-    await tick(10);
+    await s.hand.spot.idle(); // until the move is answered
     to.push(Math.round(s.meter.x * 1e4) / 100 + 0);
   }
   assert.deepEqual(to, [-10, -9.99, -2.1, 0, 0, 0, 2.1, 97.9, 100, 100, 102.1, 110]);
@@ -352,7 +352,7 @@ test("a slider goes past both ends, and dragged close to an edge rests on it", a
   // An arrow key does not rest: the pixel beside the edge can be reached.
   s.push({ x: 0 });
   s.x.fire("keydown", { key: "ArrowLeft" });
-  await tick(20);
+  await s.hand.spot.idle();
   assert.equal(s.says.text[0], "-1% across, 1 px off the left");
 });
 
