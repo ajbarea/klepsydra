@@ -6912,6 +6912,7 @@ check "#261 review 11: set_pane moves only the named row back, the other agent's
 # retires nothing: both panes stay, and it says so.
 printf '%%7\tw1\t/b\tNEWSID\t/w\n' >"$work/reg-r11"
 : >"$FLEET_LOG"
+# shellcheck disable=SC2329 # rollback_fresh calls retire
 out=$(retire() { echo "retired $1"; }; REGISTRY=$work/reg-r11 FLEET_REGISTRY_WAIT=1 while_held "$FLEET_STATE/.registry.lock" rollback_fresh %7 %1 OLDSID "" w1)
 check "#261 review 11: a busy lock: nothing is retired, the row is untouched, and an ERROR says both panes stay" \
   "[$out] $(cut -f1,4 "$work/reg-r11") $(jq -r 'select(.level == "ERROR") | .message' "$FLEET_LOG" | grep -c 'both panes stay running')" "[] %7	NEWSID 1"
