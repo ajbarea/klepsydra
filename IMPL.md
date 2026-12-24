@@ -10,6 +10,46 @@
   `--streams-shots DIR` for pictures); `scripts/test_wall_browser.py` `water_clock`, `calm_*`, `amber_door_sidepanel`.
 - **Next**: CI, an independent review, merge.
 
+## Branch feat/card-fit-824 (#824, then #968): every worker's figure at one scale
+- **Slice** (layout only, today's art): `--stand-w` in `wall.css` is one length from the wall's width, shared by every worker's card; the figure hangs from the
+  card's top and the card's foot cuts it (`clip-path` on `.look`, now the card's own child, so the glow and outline stay whole). No `min-height` from a worker's
+  figure. The orchestrator's card is unchanged. A card taller than its figure (Full text) fades the figure's foot.
+- **Narrow**: the wall keeps 396 px for its cards from 404 to 452 px and gives them its sides (no step at a width, a scrollbar included). A worker's card with more to show than its figure is
+  deep gives up rows by measure (`src/fleet/tight.js`, the steps in `wall.css`): the reply's words (Play stays), the wrap-up's second line, the repo, then the ask's
+  or error's extra lines, and last a note's lines past two. Reviewed (fresh Opus each): r1 on 54c9eecc, 4 Should-fix; r2 on 00dcb79d, 1 Blocking and 3 Should-fix, which the measure replaced; r3 on 74a51e62, 1 Blocking (steps kept on a card Auto turned compact) and 4 Should-fix, fixed; r4 on af5c842e, no Blocking, 2 Should-fix (a click lost as a focused repo row went; Auto's unseen copy measured every tight card afresh), 3 nits, fixed. Known cost: when every tight card's words change in one snapshot the wall lays out 5 times, not 2. The orchestrator's card
+  is the same as before from 452 px up; under it, up to 32 px wider.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_wall_browser.py` with `workers_at_one_scale tight_cards_give_and_take figure_stands_on_its_card narrow_window_keeps_cards_inside`.
+- **Next**: the 14 new portraits and their check (branch feat/card-art-824), the wall that never scrolls in Auto, then #968's mockups for AJ's pick.
+  Art and its notes: `~/.local/state/fleet-orchestrator/avatars-824/` (KIT.md, cast/README.md).
+
+## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
+- **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside
+  another (`watch-panes.sh` names one pane and ends), was never GONE. A screen or a pane list that failed to read dropped a reported pane the same way.
+- **Fix**: `watch-loop.sh` keeps such panes in `OWED` until a watch on them starts or they are GONE (`settle_owed`). `queue_gone` says nothing while tmux does not answer.
+  A pane is in `OWED` or has a row, never both (`unowe`). A row holds the finish he was told of, not the one on the screen by then, so a later one is told too; and
+  its kind, so an idle agent found at a limit is told LIMIT and one found dead DEAD, each once, whatever its last screen shows.
+- **Tests** (`test_fleet.sh`, watcher shard): a stand-in `tmux` ends a pane just before or after its screen is read, blanks a screen, or lists nothing; two panes end at
+  once; one ends, finishes again or reads empty as it is reported; one ends before its first watch. A failure prints the watcher's own log.
+- Also: `test_heavy_lock.sh` writes its memory reading in one step and holds each level longer than a tenth of its time limit. That failure was seen once in CI (run
+  51566312819) and not reproduced.
+- **A dead pane** stays told until `pane_claude` finds Claude Code in it again, or its screen shows work or another finish: a command typed in
+  the shell it left is not its return.
+- **No TERM trap in the loop**: bash 5.2 can lose a trapped TERM that arrives while it reads a `$(...)` (1 of 90 here). TERM ends the loop by default, and `setpriv --pdeathsig` ends watch-panes with it.
+- **Known limits**, as before this branch: `OWED` is in memory, so a restart of the service between two watches forgets a pane; one registered and lost, or dead,
+  started again and finished, within one tick is not told; a limit hit between two watches is held as one there from the start.
+- **Known limits**, new: in the shell a dead agent left, a fresh `claude` beside a background job (or in a nested shell) counts as back only once a look sees it
+  work or finish; a `claude` subcommand running there at a look counts as its return, so DEAD is told again after it. A pane told DEAD before the upgrade is told once more.
+- **Reviewed**: 8 fresh rounds, the last at bfb9dd26: 0 Blocking, 2 Should-fix, 1 nit, all three kept as the new known limits.
+- **Next**: CI, merge, restart `fleet-watch`.
+- **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
+
+## Branch fix/news-tables-1062 (#1062): a table in a session's news shows its words
+- **Slice**: `plainText` in `src/fleet/model.js`, the one cleaner behind a card's prompt, reply and narration on the desktop wall and the phone. A table's rows read "name: cell, cell; ...", its marks go; a pipe in prose
+  or code stays. A message at the hook's length (`KEPT_CHARS` = `PROMPT_CHARS`) may have lost its end, so there alone headings with no rule yet, or half a rule, count as a table, and an opening `**` left alone goes.
+- **Checked**: about 24,700 of this PC's own messages, cut at 300, leave no `|---|` outside a code block (the reviewer's run). keryx cleans the spoken text itself and already drops tables.
+- **Reviewed**: r1 (fresh Opus, on 5f8b0fde): 2 Should-fix (whole messages were treated as cut; a cut after an alignment colon showed the rule), 4 nits; fixed but a quoted table (`> | a |`), which shows as on main. r2 (on 0b4bba6b): clean, 5 nits, fixed but one (a quote right under a table reads as a row).
+- **Verify**: `node --test src/fleet-model.test.js`. **Next**: CI, merge.
+
 ## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
 - **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 48, drops the clean cache under 8),
   `fleet-guard-update` (installs the guard from GitHub's main at one commit, whole or not at all), `bootstrap.sh` (the one paste, printed by `paste.sh`), `update-line.txt`

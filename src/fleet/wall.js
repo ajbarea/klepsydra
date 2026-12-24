@@ -21,6 +21,7 @@ import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js
 import { parseDensity, resolveDensity } from "./density.js";
 import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
+import { carryFit, tighten } from "./tight.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
@@ -83,6 +84,8 @@ const empty = document.getElementById("empty");
 const live = document.getElementById("live");
 const announce = announcer(live);
 const tpl = document.getElementById("card-tpl");
+// A note and the Undo window come and go with no paint of their card: it is fitted again in the same frame.
+const noteSizes = new ResizeObserver((notes) => tighten(wall, [...new Set(notes.map((n) => n.target.closest(".card")))].filter((c) => c?.parentElement === wall)));
 const counts = document.querySelector(".tally");
 const toast = createToast(document.getElementById("room-toast"));
 const newButton = document.getElementById("new-session");
@@ -1204,6 +1207,7 @@ function render(snapshot) {
     const make = (c) => {
       const el = tpl.content.firstElementChild.cloneNode(true);
       el.dataset.motif = c.motif || "burst";
+      for (const said of el.querySelectorAll(".actions :is(.note, .ending)")) noteSizes.observe(said);
       if (arriving.delete(c.id) && !(c.orchestrator && pinned)) {
         el.style.setProperty("--arrive-at", `${ARRIVE_STAGGER_MS * turn++}ms`);
         if (document.hidden) heldArrivals.add(c.id);
@@ -1734,6 +1738,7 @@ wall.addEventListener("click", (e) => {
     if (!openText.delete(id)) openText.add(id);
     card.classList.toggle("open-text", openText.has(id));
     unfold.setAttribute("aria-expanded", String(openText.has(id)));
+    tighten(wall, [card]);
     syncFullText();
     return;
   }
@@ -2200,6 +2205,7 @@ function comfortableFits(extra, hero) {
     return c;
   };
   const grid = copy(wall);
+  [...wall.children].forEach((el, i) => carryFit(el, grid.children[i]));
   grid.dataset.hero = hero;
   // Without the id, wall.css's #wall .open-text rules miss the copy: Auto
   // judges every card shut, so opening Full text never turns the wall compact.
@@ -2211,7 +2217,11 @@ function comfortableFits(extra, hero) {
   const cards = [...grid.children];
   const workers = cards.filter((el) => !el.classList.contains("orchestrator")); // one role, one card: the next to come is a worker
   const tallest = (workers.length ? workers : cards).reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
-  for (let i = 0; i < extra && tallest; i++) grid.append(tallest.cloneNode(true));
+  for (let i = 0; i < extra && tallest; i++) {
+    const spare = tallest.cloneNode(true);
+    carryFit(tallest, spare);
+    grid.append(spare);
+  }
   liftRows(grid); // its rows as the wall would space them, the clones' included
   // Fractional heights round up: a wall 0.4 px over still scrolls.
   const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight;
