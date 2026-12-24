@@ -18,13 +18,16 @@ import fcntl
 import fnmatch
 import json
 import logging
-import logging.handlers
 import os
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out; last, as this folder has a trace.py too
+import applog  # noqa: E402
+from fleet_version import fleet_version  # noqa: E402
 
 HOME = Path.home()
 STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
@@ -44,37 +47,8 @@ SQUASH_AT_MB = 500
 log = logging.getLogger("fleet::shots")
 
 
-class JsonLines(logging.Formatter):
-    """The app log's line: ts, level, target, message, then the event's own fields."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        line = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(record.created))
-            + f".{int(record.msecs):03d}Z",
-            "level": record.levelname.replace("WARNING", "WARN"),
-            "target": record.name,
-            "message": record.getMessage(),
-        }
-        line |= getattr(record, "fields", {})
-        return json.dumps(line)
-
-
-def setup_log() -> None:
-    folder = STATE / "log"
-    folder.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(
-        folder / "shots.log", maxBytes=1 << 20, backupCount=4
-    )
-    handler.setFormatter(JsonLines())
-    log.addHandler(handler)
-    term = logging.StreamHandler(sys.stderr)
-    term.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    log.addHandler(term)
-    log.setLevel(logging.INFO)
-
-
-def event(level: int, message: str, **fields: object) -> None:
-    log.log(level, message, extra={"fields": fields})
+def event(level: int, name: str, message: str, /, **fields: object) -> None:
+    applog.event(log, level, name, message, **fields)
 
 
 def gh_json(*args: str) -> object:
@@ -187,6 +161,7 @@ def apply(readme: Path, dropped: set[str], gone: dict[str, str]) -> bool:
         if changed:
             event(
                 logging.WARNING,
+                "shots.prune_skipped",
                 "shots prune skipped: images changed",
                 paths=changed[:5],
             )
@@ -235,14 +210,23 @@ def apply(readme: Path, dropped: set[str], gone: dict[str, str]) -> bool:
         if readme.exists() or before:
             readme.write_text(before)
         event(
-            logging.ERROR, "shots prune failed; nothing removed", said=str(said)[-300:]
+            logging.ERROR,
+            "shots.prune_failed",
+            "shots prune failed; nothing removed",
+            said=str(said)[-300:],
         )
         print(f"prune failed, nothing removed: {str(said).strip()[-200:]}")
         return False
     finally:
         if lock is not None:
             lock.close()
-    event(logging.INFO, "shots pruned", removed=len(gone), readme_lines=len(dropped))
+    event(
+        logging.INFO,
+        "shots.pruned",
+        "shots pruned",
+        removed=len(gone),
+        readme_lines=len(dropped),
+    )
     return True
 
 
@@ -252,7 +236,7 @@ def main() -> int:
         "--apply", action="store_true", help="remove, edit, commit and close for real"
     )
     args = ap.parse_args()
-    setup_log()
+    applog.setup("fleet", fleet_version(), file=STATE / "log/shots.log")
     failed = 0
     shots = REPO / "shots"
     # Tracked images only: an untracked or edited file is not the sync's yet, and never removed.
@@ -351,12 +335,18 @@ def main() -> int:
                 failed = 1
                 event(
                     logging.ERROR,
+                    "shots.review_not_closed",
                     "review issue not closed",
                     issue=n,
                     said=r.stderr[-300:],
                 )
             else:
-                event(logging.INFO, "review issue closed", issue=n)
+                event(
+                    logging.INFO,
+                    "shots.review_closed",
+                    "review issue closed",
+                    issue=n,
+                )
 
     size_mb = 0.0
     for ln in git("count-objects", "-v").splitlines():
@@ -371,6 +361,7 @@ def main() -> int:
     print(f"briefing repo: {size_mb:.0f} MB{note}")
     event(
         logging.INFO,
+        "shots.checked",
         "shots checked",
         remove=len(gone),
         close=len(closing),

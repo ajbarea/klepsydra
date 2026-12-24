@@ -513,6 +513,7 @@ CORE = {
     "service",
     "version",
     "run_id",
+    "ci_run",
     "trace_id",
     "span_id",
     "parent_span_id",
@@ -544,7 +545,10 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
         and k not in ("pane", "repo", "pr", "branch")
     }
     trace = d.get("trace_id")
-    run = d.get("run_id") if gh_run else None
+    # The CI watch's lines name GitHub's run in ci_run. Before #654 they had no service and
+    # named it in run_id, which is now the id of the process that wrote the line.
+    old_ci = gh_run and "service" not in d
+    run = d.get("run_id") if old_ci else d.get("ci_run")
     return event(
         t,
         src,
@@ -554,7 +558,7 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
         sid=sid,
         agent=agent,
         trace=trace,
-        legacy_run=None if gh_run else d.get("run_id"),
+        legacy_run=None if old_ci else d.get("run_id"),
         pane=d.get("pane"),
         repo=d.get("repo"),
         pr=_int(d.get("pr")),

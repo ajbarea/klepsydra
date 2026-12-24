@@ -1462,6 +1462,22 @@ class Subjects(unittest.TestCase):
         subj.grow([red, green, push, other])
         self.assertEqual([subj.match(e) for e in (push, other)], [True, False])
 
+    def test_a_line_names_github_run_apart_from_its_own_process(self) -> None:
+        line = {
+            "ts": iso(T0 + 3),
+            "level": "WARN",
+            "target": "fleet::ci",
+            "event": "ci.red_run",
+            "message": "red run",
+            "service": "fleet",
+            "version": "1",
+            "run_id": "123456789012",
+            "repo": "k",
+        }
+        old = {k: v for k, v in line.items() if k != "service"} | {"run_id": 45}
+        write_jsonl(STATE / "log" / "ci.log", [line | {"ci_run": 44}, line, old])
+        self.assertEqual([e.get("run") for e in fleet_trace.src_ci_log()][-3:], [44, None, 45])
+
     def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
         write_jsonl(
             STATE / "log" / "ci.log",

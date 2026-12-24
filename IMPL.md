@@ -1,12 +1,13 @@
 # IMPL: klepsydra main
 
-## Branch fix/mask-cut-665 (techne#665): both log writers mask cut-off JSON as the shared Python one does
-- `mask.rs` and `flog.jq`: a value whose end is not certain (an escaped line end, or a closing bracket in a body that is not whole JSON) is masked to the end of the text.
-- Both now go on from a name's separator, not past the gap after it: `login:\\token=x` was read as `oken`, so its value showed.
-- The schema and samples in `src-tauri/fleet/tests/fixtures/log/` are techne's own (`sync_logger.py`), as merged in its PR 666.
-- Open in the logs (techne#654): page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts;
-  most `flog` calls give no `event=`; the Python writers (`ci_gate.py`, `ci_watch.py`, `prune_shots.py`, `whatsnew.py`, the guard) write their own lines.
-- Verify: `cargo test --lib` in `src-tauri/fleet`, `python3 -I fleet/test_flog.py`.
+## Branch feat/python-logger-654 (techne#654 step 3): the fleet's Python scripts log through techne's shared logger
+- **Slice**: `fleet/applog.py` (techne's file, a copy) replaces three formatters in `ci_watch.py`, `prune_shots.py` and `whatsnew.py`. `fleet_version.py` gives their lines
+  `flog`'s version. Every line names its event. In `ci.log`, `ci_run` is GitHub's run and `run_id` the watcher's process; `trace.py` reads both that and older lines.
+- **Not here**: `ci_gate.py` and the guard keep their own lines. Page lines have no event yet but the clock's; lines of other crates have
+  `event: null`; no run id reaches the launcher's scripts; most `flog` calls give no `event=`.
+- **Next**: one review, gate, PR.
+- **Verify**: `python3 -I fleet/test_flog.py PythonScripts`, `python3 -I fleet/test_ci_watch.py`, `python3 -I fleet/test_trace.py`, `bash fleet/test_keepalive.sh`,
+  `bash scripts/test_build_windows.sh`.
 
 ## Branch feat/agent-card-1011 (#1011): agents are told the forms that pass before their first command
 - **Slice**: `fleet/guard/agent_card.py` holds the card as a table: what each line says (with the guard's own `way()` commands), examples that must pass, some that must be refused.

@@ -1,4 +1,5 @@
-"""Tests for flog (lib.sh and flog.jq): each line against the log schema and samples our
+"""Tests for flog (lib.sh and flog.jq), and that the fleet's Python scripts log the same way
+(applog.py): each line against the log schema and samples our
 repos share (src-tauri/fleet/tests/fixtures/log/, techne's own files), its version, its
 plain copy on stderr, and what happens when no line can be written.
 Run: python3 -I fleet/test_flog.py"""
@@ -562,6 +563,91 @@ class Flog(unittest.TestCase):
                 self.assertEqual(
                     self.flog("INFO", "m", set_=cd, lib=Path(lib))[0]["message"], "m"
                 )
+
+
+class PythonScripts(unittest.TestCase):
+    """What each script writes when it is run, never its functions called from here."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        (self.tmp / "bin").mkdir()
+
+    def ran(self, script: str, *args: str, gh: str = "", **env: str) -> list[dict]:
+        """The lines SCRIPT wrote, with a `gh` that prints GH and nothing real in reach."""
+        fake = self.tmp / "bin/gh"
+        fake.write_text(f"#!/bin/sh\nprintf '%s' '{gh}'\n")
+        fake.chmod(0o755)
+        gone = ("TRACEPARENT", "FLEET_LOG_LEVEL", "FLEET_QUEUE", "FLEET_BRIEFING")
+        e = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in gone and not k.startswith("GIT_")
+        }
+        e |= {
+            "HOME": str(self.tmp),
+            "PATH": f"{self.tmp}/bin:{os.environ['PATH']}",
+            "FLEET_STATE": str(self.tmp / "state"),
+            "KLEPSYDRA_DIR": str(self.tmp / "k"),
+            "FLEET_GH": str(fake),
+        } | env
+        p = subprocess.run(
+            ["python3", "-I", str(HERE / script), *args],
+            env=e,
+            capture_output=True,
+            text=True,
+            cwd=self.tmp,
+        )
+        self.code, self.said = p.returncode, p.stderr
+        [log] = (self.tmp / "state/log").glob("*.log")
+        self.log = log.name
+        return [json.loads(x) for x in log.read_text().splitlines()]
+
+    def fleet_version(self) -> str:
+        return subprocess.run(
+            ["bash", "-c", '. "$1"; fleet_version; printf %s "$FLEET_VERSION"', "x", HERE / "lib.sh"],
+            env={"PATH": os.environ["PATH"], "HOME": str(self.tmp), "FLEET_STATE": str(self.tmp / "s")},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def same_shape(self, lines: list[dict], target: str) -> None:
+        for line in lines:
+            for key in SCHEMA["required"]:
+                self.assertIn(key, line)
+            self.assertRegex(line["ts"], SCHEMA["properties"]["ts"]["pattern"])
+            self.assertEqual((line["service"], line["version"]), ("fleet", self.fleet_version()))
+        self.assertEqual(len({line["run_id"] for line in lines}), 1)
+        self.assertEqual({line["target"] for line in lines[1:-1]}, {target})
+        self.assertEqual(
+            [lines[0]["event"], lines[-1]["event"]], ["process.start", "process.stop"]
+        )
+
+    def test_the_ci_watch_with_no_login(self) -> None:
+        lines = self.ran("ci_watch.py", "--once")
+        self.assertEqual((self.code, self.log), (1, "ci.log"), self.said)
+        self.same_shape(lines, "fleet::ci")
+        self.assertEqual([x["event"] for x in lines[1:-1]], ["ci.no_github_login"])
+        self.assertIn("no GitHub login", self.said)
+
+    def test_the_screenshot_prune(self) -> None:
+        repo = self.tmp / "briefing"
+        (repo / "shots").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        lines = self.ran("prune_shots.py", gh="[]", BRIEFING_DIR=str(repo))
+        self.assertEqual((self.code, self.log), (0, "shots.log"), self.said)
+        self.same_shape(lines, "fleet::shots")
+        self.assertEqual([x["event"] for x in lines[1:-1]], ["shots.checked"])
+
+    def test_whats_new_with_no_checkout(self) -> None:
+        lines = self.ran("whatsnew.py", "installed", WHATSNEW_REPO=str(self.tmp))
+        self.assertEqual((self.code, self.log), (1, "whatsnew.log"), self.said)
+        self.same_shape(lines, "fleet::whatsnew")
+        [failed] = [x for x in lines if x["level"] == "ERROR"]
+        self.assertEqual(failed["event"], "whatsnew.not_written")
+        self.assertIn("CalledProcessError", failed["error"])
 
 
 if __name__ == "__main__":
