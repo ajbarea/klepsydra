@@ -6514,6 +6514,26 @@ def open_today(wall, width, height, day=None, scheme="dark"):
     return page
 
 
+def day_at_rest(page):
+    """Wait until the day's file has drawn (the first draw comes from the cards alone), and then until no row
+    of Today glides: three frames in a row with every row in one place."""
+    painted(page, "(window.__clockOrch?.holders?.length ?? 0) >= 2")
+    still = page.evaluate("""async () => {
+      const at = () => JSON.stringify([...document.querySelectorAll('#water-clock .src')].map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.key, r.top, r.height]; }));
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      const end = performance.now() + 10000;
+      for (let last = at(), same = 0; performance.now() < end;) {
+        await frame();
+        const now = at();
+        same = now === last ? same + 1 : 0;
+        last = now;
+        if (same === 3) return true;
+      }
+      return false;
+    }""")
+    assert still, "Today's rows never came to rest"
+
+
 def pick_density(page, value):
     """Choose a density in Today's More menu, as a person would, and let the rows glide there."""
     page.click("#more-open")
@@ -8876,8 +8896,7 @@ def settings_over_today(wall):
     def today(width, height):
         page = wall.open(width, height, 16, query="&perf")
         page.keyboard.press("t")
-        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-        page.wait_for_timeout(SETTLE_MS)
+        day_at_rest(page)
         return page
 
     page = today(1600, 900)
@@ -8888,6 +8907,7 @@ def settings_over_today(wall):
     page.wait_for_timeout(SETTLE_MS)
     page.click("#settings-back")
     page.wait_for_timeout(SETTLE_MS)
+    day_at_rest(page)
     back = [page.evaluate(drawn), page.evaluate(size)]
     page.close()
     page = today(1200, 700)

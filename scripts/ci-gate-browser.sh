@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # scripts/ci-gate-browser.sh [--plan | --install | SUITE]: the wall, phone and rooms pages in a
 # real browser (#659), as CI's Browser suites workflow runs them.
-#   (none)      every suite, one after another (make pre-push FULL=1)
-#   --plan      the suites as a JSON list, for CI's job matrix: all of them, or none when the
-#               change (CI_GATE_CHANGED_FILE names the list `ci_gate.py changed` prints)
-#               reaches no file they read
+#   (none)      every suite, one after another, when the change reaches them (make pre-push FULL=1)
+#   --plan      the suites as a JSON list, for CI's job matrix: all of them, or none when
+#               CI_GATE_CHANGED_FILE (the list `ci_gate.py changed` prints) reaches no file they
+#               read; with no list, all of them
 #   --install   Playwright's headless Chromium and the system packages it needs
 #   SUITE       one entry of that list: "wall 2/6", phone or rooms
 set -euo pipefail
@@ -21,22 +21,32 @@ suites+=(phone rooms)
 # browser-suites check names the same paths (test_browser_suite.py holds it).
 reach='^(src/|scripts/|src-tauri/|fleet/voices\.sh$|hooks/klepsydra-launch\.sh$|\.github/workflows/(ci|browser)\.yml$)'
 
+reached() {
+  local rc=0
+  . scripts/ci-gate-changed.sh
+  grep -qE -- "$reach" "$CI_GATE_CHANGED_FILE" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "ci-gate-browser: grep could not read the changed files (exit $rc)" >&2
+    exit 2
+  fi
+  return "$rc"
+}
+
 py() { uv run -q --no-project --with "$playwright" python -u -I "$@"; }
 
 case ${1:-} in
   "")
+    if ! reached; then echo "no browser suite reads what this change touches"; exit 0; fi
     rc=0
     for suite in wall rooms phone; do py "scripts/test_${suite}_browser.py" || rc=1; done
     exit "$rc"
     ;;
   --plan)
-    rc=0
-    if [[ -n ${CI_GATE_CHANGED_FILE:-} ]]; then grep -qE -- "$reach" "$CI_GATE_CHANGED_FILE" || rc=$?; fi
-    case $rc in
-      0) jq -cn '$ARGS.positional' --args "${suites[@]}" ;;
-      1) echo '[]' ;;
-      *) echo "ci-gate-browser: could not read the changed files (grep exit $rc)" >&2; exit 2 ;;
-    esac
+    if [[ -z ${CI_GATE_CHANGED_FILE:-} ]] || reached; then
+      jq -cn '$ARGS.positional' --args "${suites[@]}"
+    else
+      echo '[]'
+    fi
     ;;
   --install) py -m playwright install --with-deps --only-shell chromium ;;
   "wall "[0-9]*) py scripts/test_wall_browser.py --part "${1#wall }" ;;
