@@ -56,8 +56,9 @@ then the one that has waited longest: since its ticket came, or since its agent
 last had a slot when that is later. So an agent alone gets every slot, and one
 with ten tickets holds up no other. One that keeps a slot while it waits for
 room keeps its turn. Give each job its own `fleet heavy`: a script of ten keeps
-its slot for all ten. "In line behind N" counts the turns before this one, as
-if no one else came and the runs ended in the order they started. Each waiter
+its slot for all ten. "In line behind N" is an estimate of the turns before this
+one, as if no one else came and the runs ended in the order they started: exact
+with one slot, now and then one off with more. Each waiter
 rewrites its ticket's expiry every poll (five of its own polls, at least 30 s
 ahead), so a waiter killed outright loses its place at
 once when its pid is gone, and at its expiry when the pid was reused. Only the

@@ -13,7 +13,9 @@
 - Kept on purpose: a big run that has its turn keeps it until it fits, so a small older one waits, as behind any first in line.
 - **Reviewed**: r3 at the merge of main: turns and admission held in 13 stress runs; 1 Should-fix (the count in "in line behind N" took the pool as frozen), 1 nit
   (every poll read up to 120 ended runs; now one per agent), both fixed.
-- **Next**: a check of that last fix, `make pre-push`, PR ("Closes #1065."), merge.
+- **Reviewed**: r4 at edbffb88: clean; whose turn it is never differed from before in 6,000 random lines. 3 nits left: the count can be one off with two slots or more
+  (the docs say so), and a clock set back can lose when an agent last had a slot until its next one.
+- **Next**: `make pre-push`, PR ("Closes #1065."), merge.
 - **Verify**: `make test-heavy-lock`.
 
 ## Branch feat/card-fit-824 (#824, then #968): every worker's figure at one scale
