@@ -1910,10 +1910,10 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
     "said said said"
     "remote remote remote";
 }
-/* No button here leaves a note, so its empty line goes to the message, unless a ledger or wrap-up line sits there. */
+/* No button here leaves a note, so its empty line goes to the message: the page scrolls, and an empty row says nothing. */
 .served .wall[data-density="compact"] .note:empty { display: none; }
-.served .wall[data-density="compact"]:not([data-cols]) .card:not(:has(:is(.ledger-line, .wrapup):not([hidden]))) .said p.reply { -webkit-line-clamp: 3; }
-.served .wall[data-density="compact"]:not([data-cols]) .card.asking:not(:has(:is(.ledger-line, .wrapup):not([hidden]))) .said p.reply { -webkit-line-clamp: 2; }
+.served .wall[data-density="compact"]:not([data-cols]) .card:not(.slim) .said p.reply { -webkit-line-clamp: 3; }
+.served .wall[data-density="compact"]:not([data-cols]) .card.asking .said p.reply { -webkit-line-clamp: 2; }
 [data-density="compact"] a.remote { flex: 1; justify-content: center; }
 /* Full text and Open in Claude: in the footer's row on the full card, a row
    of their own under the foot on the compact one. */

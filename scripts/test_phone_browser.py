@@ -661,9 +661,10 @@ LOOK = """() => {
     return {
       lead: c.classList.contains('orchestrator'), slim: c.classList.contains('slim'), loop: art?.tagName === 'VIDEO',
       figure: art ? [Math.round(r(art).width), Math.round(r(art).height)] : null,
-      // The words and the base's buttons start past the figure; the figure stands on the base or fades above it.
-      clear: !art || body.every((e) => r(e).left >= r(art).right - 14),
-      stands: !art || r(art).bottom >= r(base).top - 1 || c.hasAttribute('data-past'),
+      // The words start past the figure, or under it; it stands on the base or fades above it, and the orchestrator's, which ends at the knees, on his own words.
+      clear: !art || body.every((e) => r(e).left >= r(art).right - 14 || r(e).top >= r(art).bottom - 1),
+      stands: !art || r(art).bottom >= r(base).top - 1 || c.hasAttribute('data-past') || (c.matches('.orchestrator') && [...c.querySelectorAll('.ask, .said')].some((e) => shown(e) && r(e).top - r(art).bottom < 60 && r(e).left < r(art).right)),
+      ask: !shown(c.querySelector('.ask')) || [...c.querySelectorAll('.ask .text, .ask .text > span')].filter(shown).every((e) => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).overflow === 'visible'),
       inside: words.every((w) => w.right <= r(c).right + 1), circle: shown(c.querySelector('.face')),
       gap: words.length ? Math.round(r(base).top - Math.max(...words.map((w) => w.bottom))) : 0,
       short: art ? Math.round(r(c).height) <= Math.round(r(art).height) + 60 : true,
@@ -702,6 +703,7 @@ def check_look(run, browser, addr, folder, snapshot, shot):
             workers = {tuple(c["figure"]) for c in full if not c["lead"]}
             run.check(len(workers) == 1 and lead and lead[0] > max(w for w, _ in workers), f"{way}: one size for every worker, the orchestrator the largest", [sorted(workers), lead])
             run.check(all(c["clear"] and c["stands"] and c["inside"] and not c["circle"] for c in full), f"{way}: each figure stands on its base in place of the circle, its words beside it", full)
+            run.check(all(c["ask"] for c in s["cards"]) and (width > 500 or max(c["gap"] for c in s["cards"] if not c["slim"]) <= 48), f"{way}: what waits for an answer reads whole, and no card has an empty row", [(c["ask"], c["gap"]) for c in s["cards"]])
             run.check(s["small"] == [] and s["sideways"] <= 0, f"{way}: every control 44 px, nothing sideways", [s["small"], s["sideways"]])
             run.check(wait_until(page, f"({LOOK})().plays", 5), f"{way}: the orchestrator moves", None)
             run.check(faults == [], f"{way}: no error", faults)
