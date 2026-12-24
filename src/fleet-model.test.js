@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   STATUS, shortAge, longAge, statusParts, voiceName, identity, accessibleName,
   statuses, startedNeeding, orderChanged, shouldSlide, transitionName, announcements, updatedText, badgeSvg, stripItems, card,
-  askText, askParts, plainText, tally, crewOf, crewText, crewRing, crewRings, crewMarks, RINGS, RING_MAX, alsoChip, ALSO_NAMED, pillWhen,
+  askText, askParts, plainText, KEPT_CHARS, tally, crewOf, crewText, crewRing, crewRings, crewMarks, RINGS, RING_MAX, alsoChip, ALSO_NAMED, pillWhen,
   BAND, accountsDiffer, arrivals, arrivalLine, ARRIVALS_KEPT,
   branchPage,
   githubPage,
@@ -778,18 +778,28 @@ test("plainText: a table keeps its words, not its marks (#1062)", () => {
   assert.equal(plainText("| Case | Before | After |\r\n|:--|--:|:-:|\r\n| **Wall** | 24 | 25 |\r\n| a\\|b | - |  |"), "Case: Before, After; Wall: 24, 25; a|b: -", "a table alone");
   assert.equal(plainText("Name | Size\n--- | ---\na | 1\nb | 2\n\nDone."), "Name: Size; a: 1; b: 2. Done.", "no outer pipes, and prose after it");
   assert.equal(plainText("| A | B |\n|-|-|\n| 1 | 2 |\n\n| C | D |\n|-|-|\n| 3 | 4 |"), "A: B; 1: 2. C: D; 3: 4", "two tables");
-  for (const end of ["", "\n", "\n|", "\n|--", "\n|---|---|"]) assert.equal(plainText(`Counts:\n| Lane | Open |${end}`), "Counts: Lane: Open", `cut after the headings: ${JSON.stringify(end)}`);
+  assert.equal(plainText("| A | B |\n|---|---|\n| 1 | **All passed.** |\n\nNext."), "A: B; 1: All passed. Next.", "a row that ends its own sentence");
+  // Cut at the hook's length, anywhere in or before the rule.
+  const cut = (end) => { const tail = `\n| Lane | Open |${end}`; return `${"x".repeat(KEPT_CHARS - tail.length)}${tail}`; };
+  for (const end of ["", "\n", "\n|", "\n|:", "\n|--", "\n|:--|", "\n|:--|:", "\n|---|---|"]) assert.match(plainText(cut(end)), /^x+ Lane: Open$/, `cut after ${JSON.stringify(end)}`);
+  assert.equal(plainText("Counts:\n| Lane | Open |"), "Counts: | Lane | Open |", "a whole message with no rule has no table");
 });
 
 test("plainText: a pipe that is no table stays", () => {
   for (const s of ["cat a | grep b", "a | b | c", "either | or", "x || y", "| alone", "flags: --a | --b", "a | b\u2014c"]) assert.equal(plainText(s), s);
   assert.equal(plainText("either | or\nnext line"), "either | or next line");
+  assert.equal(plainText("cat log\n  | grep x | wc -l"), "cat log | grep x | wc -l");
+  assert.equal(plainText("make build\n|| exit 1"), "make build || exit 1");
+  assert.equal(plainText("a | b\n---\nc"), "a | b c", "a rule needs a pipe of its own");
   assert.equal(plainText("run `ls | wc -l`\n```\n| a | b |\n|---|---|\n```\nend"), "run ls | wc -l | a | b | |---|---| end", "a code block is kept as it is");
 });
 
 test("plainText: a marker whose other half was cut off goes", () => {
-  assert.equal(plainText("Merged. **What is left for yo"), "Merged. What is left for yo");
-  for (const s of ["2**3", "a ** b"]) assert.equal(plainText(s), s);
+  assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS}$`, "m"), "the hook's own length");
+  const cut = (s) => plainText(`${"x".repeat(KEPT_CHARS - s.length)}${s}`).replace(/^x+/, "");
+  assert.equal(cut(" Merged. **What is left for yo"), " Merged. What is left for yo");
+  for (const kept of [" 2**3", " f(**kwargs)", " a ** b"]) assert.equal(cut(kept), kept);
+  for (const s of ["2**3", "a ** b", "open **/*.ts", "f(*args, **kwargs)"]) assert.equal(plainText(s), s, "a whole message lost nothing");
 });
 
 test("plainText: null and empty", () => {

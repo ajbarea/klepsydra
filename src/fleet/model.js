@@ -548,8 +548,15 @@ export function tally(sessions) {
   return t;
 }
 
-// The row under a table's headings, all dashes (GFM), whole or cut off where the kept text ends.
-const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+/** Where the hook cuts a message (PROMPT_CHARS in klepsydra-fleet.sh): only one this long may have lost its end. */
+export const KEPT_CHARS = 300;
+
+/** Whether `line` is the row under a table's headings, all dashes (GFM), `cut` when the text may end inside it. */
+function isRule(line, cut) {
+  const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  if (cut && /^:?$/.test(cells.at(-1))) cells.pop();
+  return cells.every((c) => /^:?-+:?$/.test(c));
+}
 
 /** The words of a table's row, its first cell naming the rest: "main: 9 failed, 3 passed". */
 function rowText(line) {
@@ -577,18 +584,19 @@ export function plainText(md) {
   const endTable = (more) => {
     if (!table) return;
     const words = table.filter(Boolean).join("; ");
-    lines.push(more && words && !/[.!?:;]$/.test(words) ? `${words}.` : words);
+    lines.push(more && words && !/[.!?:;]\**$/.test(words) ? `${words}.` : words);
     table = null;
   };
   const all = String(md).split(/\r?\n/);
+  const cut = [...String(md)].length >= KEPT_CHARS;
   for (const [i, raw] of all.entries()) {
     if (!fenced && raw.includes("|")) {
       if (table && !blank) { table.push(rowText(raw)); continue; }
       endTable(true); // a blank line ends a table
-      // Headings: the rule is the next line, or the text ends before it could be.
+      // Headings: the rule is the next line, or a cut message ends before it could be.
       const next = all[i + 1];
-      const cut = next === undefined || (i + 2 === all.length && /^\s*\|?\s*$/.test(next));
-      if (cut ? /^\s*\|.*\|/.test(raw) : next.includes("|") && TABLE_RULE.test(next)) {
+      const last = cut && i + 2 >= all.length;
+      if (last && !next?.trim() ? /^\s*\|.*\|/.test(raw) : next?.includes("|") && isRule(next, last)) {
         table = [rowText(raw)];
         blank = false;
         all[i + 1] = "|"; // the rule says nothing
@@ -605,18 +613,18 @@ export function plainText(md) {
     );
   }
   endTable(false);
-  const t = lines.join(" ")
+  let t = lines.join(" ")
     .replace(/`+([^`]+?)`+/g, (_, c) => hold(c))
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
     .replace(/<(https?:\/\/[^>\s]+)>/g, "$1")
     .replace(/(?<=[:;.!?] )[-*+] (?=\S)/g, "")
     .replace(/(\*\*\*|___)(?=\S)(.+?)\1/g, "$2")
     .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/(^|[\s(])\*\*(?=[^\s*])/g, "$1")
     .replace(/(?<![\w_])__(?=\S)(.+?)(?<=\S)__(?![\w_])/g, "$1")
     .replace(/~~(.+?)~~/g, "$1")
     .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1")
     .replace(/(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])/g, "$1");
+  if (cut) t = t.replace(/(^|\s)\*\*(?=[^\s*])/g, "$1");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[i]).replace(/\s+/g, " ").trim();
 }
 
