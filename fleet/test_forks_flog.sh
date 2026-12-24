@@ -20,6 +20,7 @@ unset FLEET_LOG TRACEPARENT
 # counts N: "processes: programs" of N calls after the first, which makes the log's
 # folder. A shell with "mark" as its argument stands before them in the trace.
 counts() {
+  # shellcheck disable=SC2016 # expanded by the traced shell
   "$STRACE" -f -qq -e trace=clone,clone3,fork,vfork,execve -e signal=none -o "$work/trace" \
     bash -c '. "$1/fleet/lib.sh"; flog INFO first; "$BASH" -c : mark
       for ((i = 0; i < $2; i++)); do flog INFO "a line" pane=%7 name=agent tokens:=5; done' _ "$root" "$1" >/dev/null 2>&1 ||
