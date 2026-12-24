@@ -1649,8 +1649,8 @@ def text_reads(wall, page, lane):
     """The text around a loop card reads with him there. His smoke drifts on
     behind the nameplate (AJ, 12-03), so the name, epithet and task hold their
     contrast over the brightest of what lies behind them, halo included, in
-    frames across the loop: 3:1 for the large name, 4.5:1 for the rest
-    (WCAG 2.2, 1.4.3), each glyph ringed so what touches it is the plate; and
+    frames across the loop: 4.5:1, or 3:1 for large text
+    (WCAG 2.2, 1.4.3); a worker-sized card shows no epithet, each glyph ringed so what touches it is the plate; and
     the smoke is really there behind the name. The lane's name and count above the card,
     which step aside for him, lie over none of the loop: the decoded alpha
     under each stays near 0. The state's base is solid, and lies over his foot (#968)."""
@@ -1691,8 +1691,9 @@ def text_reads(wall, page, lane):
     # covers whole (as a contrast checker samples solid ink), itself outside the glyph's
     # antialiased fringe.
     texts = page.evaluate("""() => { const card = document.querySelector('video.loop').closest('.card');
-      return ['name', 'epithet', 'task'].map((k) => { const e = card.querySelector('header .' + k); const r = e.getBoundingClientRect();
-        return { k, color: getComputedStyle(e.matches('.epithet') ? e.querySelector('span') : e).color.match(/[0-9.]+/g).slice(0, 3).map(Number),
+      return ['name', 'epithet', 'task'].filter((k) => card.querySelector('header .' + k).checkVisibility()).map((k) => { const e = card.querySelector('header .' + k); const r = e.getBoundingClientRect();
+        const cs = getComputedStyle(e), size = parseFloat(cs.fontSize);
+        return { k, least: size >= 24 || (size >= 18.66 && cs.fontWeight >= 700) ? 3 : 4.5, color: getComputedStyle(e.matches('.epithet') ? e.querySelector('span') : e).color.match(/[0-9.]+/g).slice(0, 3).map(Number),
                  box: [Math.floor(r.left) - 3, Math.floor(r.top) - 3, Math.ceil(r.width) + 7, Math.ceil(r.height) + 7] }; }); }""")
     probe = page.add_style_tag(content="header .laurel { visibility: hidden !important; }")
     mask = page.add_style_tag(content="header :is(.name, .epithet span, .task) { color: #f0f !important; text-shadow: none !important; } video.loop { visibility: hidden !important; }")
@@ -1717,8 +1718,8 @@ def text_reads(wall, page, lane):
             worst[t["k"]] = min(worst[t["k"]], round((hi + 0.05) / (lo + 0.05), 2))
     probe.evaluate("(s) => s.remove()")
     wall.check(all(len(g) > 20 for g in glyphs.values()), "the pixels touching the nameplate's glyphs were found", {k: len(g) for k, g in glyphs.items()})
-    wall.check(worst["name"] >= 3 and worst["epithet"] >= 4.5 and worst["task"] >= 4.5,
-               "over his smoke the name keeps 3:1 and the epithet and task 4.5:1 against what touches their letters, in every frame", worst)
+    wall.check({"name", "task"} <= worst.keys() and all(worst[t["k"]] >= t["least"] for t in texts),
+               "over his smoke the name, epithet and task keep 4.5:1 (3:1 where large) against what touches their letters, in every frame", worst)
 
 
 def waves_move_again_once_shown(wall):
@@ -2018,8 +2019,12 @@ def tight_cards_give_and_take(wall):
     """#824: a card too tall for its figure gives up rows as its words change,
     with no resize, and has them back after. A phone or tablet's page, whose
     cards are not cut to a figure, keeps every row."""
+    # The picked cards (#968) fit their figures at every width but with the longest notes on the narrowest wall, so
+    # the figures are made this small, where a card gives up its first row and still shows its repo.
+    small = ".wall > .card:not(.orchestrator) { --stand-w: 140px !important; }"
     # A note speaks and falls silent with no paint of its card.
     page = on_canvas(wall, busy(16))
+    page.add_style_tag(content=small)
     page.set_viewport_size({"width": 930, "height": 1000})
     laid(page)
     TIGHT = "() => [...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.tight ?? '')"
@@ -2106,6 +2111,7 @@ def tight_cards_give_and_take(wall):
         page.close()
     # Auto turns the wall compact with tight cards on it: compact cards wear no step.
     page = on_canvas(wall, busy(16))
+    page.add_style_tag(content=small)
     page.set_viewport_size({"width": 930, "height": 5200})
     pick(page, "auto")
     laid(page)
@@ -3241,7 +3247,7 @@ def band_clear(wall):
               const top = el === '.portrait' && card.classList.contains('has-figure') ? card.querySelector('.aura').getBoundingClientRect().top : r.top;
               // The figure breaks the frame by its overshoot (#247): --fig less the band's height.
               const head = card.querySelector('header');
-              const allow = card.matches('.has-stand:not(.slim)') ? card.querySelector('.figure, video.loop').offsetWidth * 13 / 55 + 6 // --stand-over, and the waves' reach
+              const allow = card.matches('.has-stand:not(.slim)') ? Math.max(...[...card.querySelectorAll('.figure, video.loop')].map((e) => e.offsetWidth)) * 13 / 55 + 6 // --stand-over, and the waves' reach
                 : Math.max(14.5, parseFloat(getComputedStyle(head).getPropertyValue('--fig')) - head.getBoundingClientRect().height + 2.5);
               if (top < c.top - allow) out.push(`${name}: ${el} ${(c.top - top).toFixed(1)} px over the top`);
             }
