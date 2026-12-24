@@ -132,6 +132,7 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
             server.set_theme(crate::theme::saved(app));
             server.set_palette(crate::palette::saved(app));
             server.set_density(crate::fleet::saved_density(app));
+            server.set_motion(crate::fleet::saved_motion(app));
             app.state::<crate::fleet::Fleet>()
                 .with_latest(|v| server.publish(v));
             app.state::<crate::fleet::CiFeed>()
@@ -220,11 +221,20 @@ pub fn set_palette(app: &AppHandle, id: serde_json::Value) {
     }
 }
 
-/// Have a running server's phones wear the wall's density `choice` in Today.
+/// Tell a running server's phones the wall's density `choice`.
 pub fn set_density(app: &AppHandle, choice: &str) {
     if let Ok(slot) = app.state::<Phone>().0.lock() {
         if let Some(server) = slot.as_ref() {
             server.set_density(choice);
+        }
+    }
+}
+
+/// Tell a running server's phones whether the characters move.
+pub fn set_motion(app: &AppHandle, on: bool) {
+    if let Ok(slot) = app.state::<Phone>().0.lock() {
+        if let Some(server) = slot.as_ref() {
+            server.set_motion(on);
         }
     }
 }

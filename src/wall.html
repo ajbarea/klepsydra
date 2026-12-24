@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="fleet/whatsnew.css" />
 <link rel="stylesheet" href="fleet/phonetop.css" />
 <link rel="stylesheet" href="fleet/caption.css" />
+<link rel="stylesheet" href="fleet/phonelook.css" />
 </head>
 <body>
   <!-- Windows' own title bar is this page's to draw (caption.js): the strip the window is dragged by, first so what lies over it is taken back out of it. -->
@@ -42,6 +43,7 @@
       <button type="button" id="ci-open" popovertarget="ci" data-phone hidden>CI</button>
       <button type="button" id="backlog-open" popovertarget="backlog" data-phone hidden></button>
       <button type="button" id="health-open" popovertarget="health" data-phone hidden>Fleet</button>
+      <button type="button" class="look-open" data-phone aria-haspopup="dialog" aria-label="Settings" hidden></button>
       <button type="button" id="whatsnew-open" aria-haspopup="dialog" data-phone hidden><span class="wn-stack" aria-hidden="true"></span><span class="wn-label">What's new</span></button>
       <p class="wrapup-bar" hidden>
         <span class="wrapup-count"></span>
@@ -390,6 +392,7 @@
     <button type="button" data-view="needs" aria-pressed="false"><span class="pt-name">Needs you</span> <span class="pt-count">0</span></button>
     <button type="button" data-phone data-view="agents" aria-pressed="true"><span class="pt-name">Agents</span> <span class="pt-count">0</span></button>
     <button type="button" data-phone data-view="day" aria-pressed="false"><span class="pt-name">Today</span></button>
+    <button type="button" class="look-open" data-phone aria-haspopup="dialog" aria-label="Settings" hidden></button>
   </nav>
 </body>
 </html>

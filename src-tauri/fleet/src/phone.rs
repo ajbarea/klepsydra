@@ -494,7 +494,7 @@ fn name_accounts(view: &mut Value, names: &BTreeMap<String, String>) {
 
 /// The parts of the phone's snapshot: the fleet's phone view, the usage
 /// readings' (and what each account is called there) once a usage source has been read, the character theme, the
-/// palette and the density once the app has named one, the CI watch's view once `ci.json` was read,
+/// palette, the density and whether the characters move once the app has named one, the CI watch's view once `ci.json` was read,
 /// the fleet's health once `fleet-health.json` was read, and how much is new once
 /// `whatsnew.json` was.
 #[derive(Default)]
@@ -505,6 +505,7 @@ struct Parts {
     theme: Option<&'static str>,
     palette: Option<Value>,
     density: Option<String>,
+    motion: Option<bool>,
     ci: Option<Value>,
     health: Option<Value>,
     whatsnew: Option<Value>,
@@ -539,6 +540,9 @@ impl Feed {
             }
             if let Some(density) = &parts.density {
                 map.insert("density".into(), Value::from(density.as_str()));
+            }
+            if let Some(motion) = parts.motion {
+                map.insert("motion".into(), Value::from(motion));
             }
             // Null too, once read: a phone that saw a view must hear it is gone.
             if let Some(ci) = &parts.ci {
@@ -925,10 +929,15 @@ impl Server {
         self.feed.update(|p| p.palette = Some(id));
     }
 
-    /// Have every phone's Today wear the wall's density `choice`: auto,
-    /// comfortable or compact. The phone has no Settings of its own.
+    /// Tell every phone the wall's density `choice`: auto, comfortable or
+    /// compact. A phone whose Density says "Same as PC" wears it.
     pub fn set_density(&self, choice: &str) {
         self.feed.update(|p| p.density = Some(choice.to_owned()));
+    }
+
+    /// Tell every phone whether the wall's characters move.
+    pub fn set_motion(&self, on: bool) {
+        self.feed.update(|p| p.motion = Some(on));
     }
 
     /// Show every phone the CI watch's view (`ci::view`); null clears it.
@@ -2343,6 +2352,22 @@ mod tests {
             "comfortable",
             "a new choice is the next event, without a new fleet snapshot"
         );
+    }
+
+    #[test]
+    fn whether_characters_move_rides_on_the_snapshot_and_a_change_reaches_open_streams() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        p.server.publish(&snapshot(1));
+        let (_, _, body) = get(addr, "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.get("motion").is_none(), "not said yet");
+        p.server.set_motion(true);
+        let (code, mut r) = open_events(addr);
+        assert_eq!(code, 200);
+        assert_eq!(data(&next_item(&mut r))["motion"], true);
+        p.server.set_motion(false);
+        assert_eq!(data(&next_item(&mut r))["motion"], false);
     }
 
     #[test]

@@ -360,7 +360,7 @@ export function createRooms({
     const view = shown();
     agentsPill.setAttribute("aria-pressed", String(view === "agents"));
     dayPill?.setAttribute("aria-pressed", String(view === "day"));
-    for (const t of tabs.querySelectorAll("button")) {
+    for (const t of tabs.querySelectorAll("[data-view]")) {
       t.setAttribute("aria-pressed", String(t.dataset.view === view));
       t.classList.toggle("is-amber", t.dataset.view === "needs" && n > 0);
       const badge = t.querySelector(".pt-count");
@@ -806,7 +806,7 @@ export function createRooms({
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
   if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill, ...named].filter(Boolean), doc);
-  for (const t of tabs.querySelectorAll("button")) t.addEventListener("click", () => setView(t.dataset.view));
+  for (const t of tabs.querySelectorAll("[data-view]")) t.addEventListener("click", () => setView(t.dataset.view));
 
   function setLayout(next) {
     layout = parseLayout(next);

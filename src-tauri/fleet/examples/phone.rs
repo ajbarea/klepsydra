@@ -149,6 +149,8 @@ fn main() {
                 server.set_palette(Value::from(palette::of(saved)));
                 let density = saved.and_then(|p| p.get("wall_density")?.as_str());
                 server.set_density(density.unwrap_or("auto"));
+                let motion = saved.and_then(|p| p.get("character_motion")?.as_bool());
+                server.set_motion(motion.unwrap_or(true));
             }
         }
         if let Some(day) = &day {

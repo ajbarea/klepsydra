@@ -52,6 +52,7 @@ import { FIX_STEPS, buildEntries, buttonTitle, firstModel, launchArgs, menuEntri
 import { mountSettings, watchKeys } from "./settings.js";
 import { loginsDue, sessionsOn, withSignins } from "./signin.js";
 import { WORKERS } from "./stage.js";
+import { createLook, createLookSheet } from "./phonelook.js";
 import { DEFAULT_PALETTE, hueOf, paletteFor, paletteId, paletteOf, subscribePalette, tokensOf, wear } from "./palette.js";
 
 const FIRST_THEME_MS = 1500; // the longest the first paint waits for the app to name the theme
@@ -454,8 +455,12 @@ const showLink = (up) => {
   linkNote.textContent = up ? "" : "Reconnecting: the cards may be out of date";
   status?.link(up);
 };
-// A phone, upright or on its side, takes compact cards.
+// A phone, upright or on its side: its page scrolls, so nothing is fitted to it.
 const phoneNarrow = () => served && matchMedia("(max-width: 600px), (max-height: 500px)").matches;
+
+// The phone's own look, chosen there and saved there, over what the PC sends (phonelook.js).
+const look = served ? createLook() : null;
+let lookSheet = null;
 
 // The character theme the wall wears: who each voice is and how they look.
 let worn = DEFAULT_THEME;
@@ -530,7 +535,7 @@ const clock = createClock({
   root: clockRoot,
   log,
   controls: document.getElementById("day-ctl"),
-  density: () => (served ? sentDensity : choice),
+  density: () => choice,
   onDensity: () => paintSizes(),
   keyTaken: (e) => rooms.takesKey(e),
   onAnswer: inTauri
@@ -685,7 +690,8 @@ let pending = null; // a card to show once it exists
 const speaker = new Speaker();
 // Whether the characters stand still: their setting (Settings, Animated characters) or the
 // system's reduced motion. The app says the setting once; a page with no app behind it moves.
-const still = stillness(inTauri ? null : true);
+// The phone's comes with the first snapshot, unless this phone has its own.
+const still = stillness(inTauri || look?.follows("character_motion") ? null : look?.worn("character_motion") ?? true);
 const loops = idleLoops(document, still, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
 // The app says when other windows cover the wall: its motion rests, its page keeps painting.
 if (document.documentElement.classList.contains("own-bar")) {
@@ -1582,9 +1588,13 @@ function receive(message) {
   }
   const theme = Array.isArray(message?.sessions)
     ? () => {
-        paletteChosen = message.palette ?? null;
-        wearPalette();
-        return wearSoon(message.theme, false);
+        look.hear("card_density", message.density);
+        look.hear("palette", message.palette ?? null);
+        look.hear("character_theme", themeId(message.theme));
+        look.hear("character_motion", message.motion !== false);
+        for (const id of ["card_density", "palette", "character_motion"]) wearLook(id);
+        lookSheet?.paint();
+        return wearSoon(look.worn("character_theme"), false);
       }
     : () => null;
   inbox = inbox
@@ -1769,7 +1779,6 @@ function take(message) {
   if (served && "ci" in (message ?? {})) showCi(message.ci);
   if (served && "health" in (message ?? {})) showHealth(message.health);
   if (served && "whatsnew" in (message ?? {})) showWhatsNew(message.whatsnew);
-  if (served && "density" in (message ?? {})) followDensity(message.density);
   if (Array.isArray(message?.sessions)) {
     const fresh = message.sessions;
     const got = arrivals(seenIds, fresh);
@@ -2257,7 +2266,7 @@ function paintWrapup(cards, now) {
 
 // Density: the saved choice, and what is on screen. Auto measures an unseen copy of the wall at each
 // size (cardfit.js), so what it picks rests on the real render and never scrolls (#968).
-let choice = "auto";
+let choice = served ? look.worn("card_density") : "auto";
 let shown = "comfortable";
 let shownBar = -1; // the bar's height the last fit was made under
 let shownRoom = ""; // the window's room the last fit was made for: its width less a docked panel, and its height
@@ -2475,8 +2484,9 @@ function showDensity({ settled = false, afresh = false } = {}) {
   }
   if (away || phone) {
     shownFit = null;
-    shown = phone ? "compact" : choice;
-    wearFit(wall, null);
+    shown = choice;
+    wearFit(wall, phone ? { size: choice } : null);
+    if (phone) wall.dataset.hero = "short"; // his size there is the phone's own (cards.css)
     for (const el of wall.children) el.style.removeProperty("--more");
   } else {
     // No card, nothing to fit: the hidden wall has no width to measure, and the bar takes the largest size.
@@ -2640,13 +2650,16 @@ function choose(value) {
   paintSizes();
 }
 
-// The phone wall has no Settings: Today's streams there wear the choice the app sends. Its cards keep their own.
-let sentDensity = "auto";
-function followDensity(value) {
-  const next = parseDensity(value);
-  if (next === sentDensity) return;
-  sentDensity = next;
-  clock.resize();
+/** Put row `id` of the phone's look on the page. */
+function wearLook(id) {
+  const value = look.worn(id);
+  if (id === "card_density") {
+    if (value !== choice) choose(value);
+  } else if (id === "palette") {
+    paletteChosen = value;
+    wearPalette();
+  } else if (id === "character_theme") wearTheme(value);
+  else still.set(value);
 }
 
 /** Wear and save density `value`, for the settings page. */
@@ -2760,6 +2773,7 @@ const themeNote = document.getElementById("theme-note");
 function sayTheme(text) {
   setText(themeNote, text);
   settingsController?.sync("character_theme");
+  lookSheet?.paint();
 }
 /**
  * Wear theme `id` (an unknown one is the default), repainting unless `paint`
@@ -3119,6 +3133,13 @@ const handOnMeter = () => (meterHand ??= createMeterHand({
   },
   log,
 }));
+/** The faces that stand for cast `id` on its choice. */
+async function castFaces(id) {
+  const theme = await loadTheme(id);
+  return [...ORCHESTRATOR_FACES, WORKERS[0].voice].map((face) => identity({ session_id: face, face }, theme).face2x);
+}
+const castOptions = Object.entries(THEME_LABELS).map(([value, label]) => ({ value, label }));
+const motionNote = (whose) => (reducedMotion() ? `Your ${whose} asks for reduced motion, so they stand still either way.` : "");
 const meterRow = (part) => (inTauri ? handOnMeter()[part] : { view: () => ({ available: false }) });
 watchKeys();
 /** The page, built the first time it opens: a wall that never shows it loads no cast for it. */
@@ -3139,7 +3160,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
     theme: {
       view: () => ({
         value: themeShown,
-        options: Object.entries(THEME_LABELS).map(([value, label]) => ({ value, label })),
+        options: castOptions,
         note: themeNote.textContent,
       }),
       write: chooseTheme,
@@ -3152,7 +3173,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
     motion: {
       view: () => ({
         value: still.on !== false,
-        note: reducedMotion() ? "Your system asks for reduced motion, so they stand still either way." : "",
+        note: motionNote("system"),
       }),
       write: pickMotion,
     },
@@ -3185,10 +3206,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
   preview: {
     cast: () => cast,
     loop: stageLoop,
-    faces: async (id) => {
-      const theme = await loadTheme(id);
-      return [...ORCHESTRATOR_FACES, WORKERS[0].voice].map((face) => identity({ session_id: face, face }, theme).face2x);
-    },
+    faces: castFaces,
   },
   onBack: leaveSettings,
 }));
@@ -3220,7 +3238,26 @@ still.addEventListener("change", () => {
   }
   settingsController?.dress();
 });
-matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => settingsController?.sync("character_motion"));
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => {
+  settingsController?.sync("character_motion");
+  lookSheet?.paint();
+});
+if (served) {
+  const openers = document.querySelectorAll(".look-open");
+  for (const b of openers) b.append(document.querySelector("#settings-open svg").cloneNode(true));
+  lookSheet = createLookSheet({
+    look,
+    wear: wearLook,
+    faces: castFaces,
+    openers,
+    views: {
+      card_density: () => ({ value: look.worn("card_density") }),
+      palette: () => ({ value: look.worn("palette"), shows: paletteWorn }),
+      character_theme: () => ({ value: look.worn("character_theme"), options: castOptions, note: themeNote.textContent }),
+      character_motion: () => ({ value: look.worn("character_motion"), note: motionNote("phone") }),
+    },
+  });
+}
 /** Let the characters move, or stand them still, and save it, for the settings page. */
 function pickMotion(on) {
   still.set(on);

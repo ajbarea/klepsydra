@@ -859,9 +859,13 @@ fn motion_of(prefs: Option<&serde_json::Map<String, Value>>) -> bool {
 }
 
 /// Whether the wall's characters move, as saved.
+pub fn saved_motion(app: &AppHandle) -> bool {
+    motion_of(crate::read_prefs(app).as_ref())
+}
+
 #[tauri::command]
 pub fn get_character_motion(app: AppHandle) -> bool {
-    motion_of(crate::read_prefs(&app).as_ref())
+    saved_motion(&app)
 }
 
 /// Save whether the wall's characters move.
@@ -870,6 +874,7 @@ pub fn set_character_motion(app: AppHandle, on: bool) -> Result<(), String> {
     if !crate::write_pref(&app, MOTION_KEY, Value::from(on)) {
         return Err("prefs.json could not be saved, so the choice is not kept.".to_string());
     }
+    crate::phone::set_motion(&app, on);
     Ok(())
 }
 
