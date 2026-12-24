@@ -5202,6 +5202,7 @@ long=$(<"$work/alert-long.txt")
 check "#1021 review: a placeholder is ours only with our count of line breaks, the last ones counted or not" \
   "$(holds '[Pasted text #1]' "$long") $(holds '[Pasted text #1]' short) $(holds '[Pasted text #1 +1 line]' "$long") $(holds '[Pasted text #1 +2 lines]' $'a\nb\nc\n') $(holds '[Pasted text #1 +3 lines]' $'a\nb\nc\n') $(holds '[Pasted text #1 +4 lines]' $'a\nb\nc\n')" \
   "yes no no yes yes no"
+# shellcheck disable=SC2329 # deliver_now calls them
 his_paste() ( # deliver_now of a long message, on a pane where AJ pastes one as long right after our Enter
   box=$work/his.box; : >"$box"
   screen() { cat -- "$box"; }; plain() { cat; }; input_text() { printf '%s' "$1"; }
