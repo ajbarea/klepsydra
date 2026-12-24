@@ -4,7 +4,7 @@
 // and a name asked for live on this page only while they are shown, and are
 // never logged.
 
-import { press, say, setOff, syncChildren } from "./dom.js";
+import { NOTE_MS, press, say, setOff, syncChildren } from "./dom.js";
 
 const DAY_S = 86_400;
 /**
@@ -12,6 +12,8 @@ const DAY_S = 86_400;
  * warning starts there (code.claude.com/docs/en/authentication, "Check when a stored login ends").
  */
 export const SOON_DAYS = 10;
+/** A click with no hold behind it (a screen reader's, voice control's) shows a name this long. */
+export const PEEK_MS = 5000;
 
 /** Each tool: what its button signs in to, what stops without it, and what its name on the account is called. */
 const TOOLS = {
@@ -189,8 +191,9 @@ const ICONS = {
 
 /**
  * The sign-in part of account row `label`, in `doc`. `act(id, account)` does
- * what a button says and resolves with words to show, or none. Returns
- * { el, update(account), forget() }: `forget` puts a shown name away.
+ * what a button says and resolves with words to show, or none. A name shows
+ * only while its button is held (#1028). Returns { el, update(account),
+ * forget() }: `forget` puts a shown name away.
  */
 export function createSignin({ doc = document, act, copy = (text) => navigator.clipboard.writeText(text) }) {
   const make = (tag, className, text) => Object.assign(doc.createElement(tag), { className }, text === undefined ? {} : { textContent: text });
@@ -201,7 +204,9 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
   const more = make("span", "si-more");
   const who = make("span", "si-who");
   who.hidden = true;
-  line.append(icon, state, who, more);
+  const side = make("span", "si-side"); // a name stands in for the rest of the line: only one long enough to wrap moves its button
+  side.append(who, more);
+  line.append(icon, state, side);
   line.setAttribute("role", "status");
   const code = make("p", "si-code");
   const digits = make("output", "si-digits");
@@ -218,37 +223,97 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
   let named = false; // a name is shown
   let asks = 0; // an answer that comes after its row changed or was left is not shown
   let dropped = ""; // why an answer on its way is not shown
+  let hold = null; // the hold in progress: aborting it drops its listeners and its timer
+  let pending = null; // the lookup on its way, which a second press waits for too
   const forget = (why = "") => {
+    hold?.abort();
+    hold = null;
     asks++;
     dropped = why;
     named = false;
     who.textContent = "";
     who.hidden = true;
   };
+  /** Let go: the name goes. One that had not come yet leaves a word on how to see it. */
+  const release = () => {
+    if (!hold) return;
+    const early = !named;
+    forget();
+    if (early) say(note, "Keep holding to see it.");
+  };
+  /**
+   * Show the name until button `b` is let go or left: pressed by `pointer`, or
+   * by a key without one. With `ms`, for that long once it is there.
+   */
+  const reveal = async (b, { pointer = null, ms = 0 } = {}) => {
+    forget();
+    hold = new AbortController();
+    const { signal } = hold;
+    if (pointer !== null) {
+      // On the document: a row redrawn or moved under a finger never hears it lift.
+      for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) doc.addEventListener(end, (e) => { if (e.pointerId === pointer) release(); }, { signal });
+      // With another mouse button down too, the pointer is not up yet, but this one is.
+      doc.addEventListener("mouseup", (e) => { if (e.button === 0) release(); }, { signal });
+    }
+    b.addEventListener("blur", () => forget(), { signal });
+    doc.defaultView.addEventListener("blur", () => forget(), { signal });
+    doc.addEventListener("visibilitychange", () => forget(), { signal });
+    say(note, "");
+    who.textContent = "Asking\u2026";
+    who.hidden = false;
+    const ask = asks;
+    try {
+      if (!pending) {
+        const mine = Promise.resolve(act("name", account)).finally(() => { if (pending === mine) pending = null; });
+        pending = mine;
+      }
+      const text = await pending;
+      if (ask !== asks) {
+        if (dropped) say(note, dropped);
+        return;
+      }
+      named = true;
+      who.textContent = text;
+      if (ms) {
+        const timer = setTimeout(forget, ms);
+        signal.addEventListener("abort", () => clearTimeout(timer));
+      }
+    } catch (err) {
+      if (ask !== asks) return;
+      forget();
+      say(note, String(err), NOTE_MS, { error: true });
+    }
+  };
+  const holds = (b) => {
+    const key = (e) => e.key === " " || e.key === "Enter";
+    b.title = "Hold to show, let go to hide";
+    b.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      reveal(b, { pointer: e.pointerId });
+      b.setPointerCapture(e.pointerId); // let go outside the window, it is still heard
+    });
+    b.addEventListener("keydown", (e) => {
+      if (!key(e)) return;
+      e.preventDefault(); // no click from a key: it is a hold
+      if (!e.repeat) reveal(b);
+    });
+    b.addEventListener("keyup", (e) => {
+      if (!key(e)) return;
+      e.preventDefault();
+      release();
+    });
+    b.addEventListener("contextmenu", (e) => e.preventDefault()); // Windows opens one after a long touch lifts
+    b.addEventListener("click", (e) => { if (e.detail === 0) reveal(b, { ms: PEEK_MS }); });
+  };
   const run = async (id) => {
     if (id === "copylink") {
       await copy(shown.url);
       return "Link copied.";
     }
-    if (id === "name") {
-      if (named) {
-        forget();
-        paint();
-        return "";
-      }
-      const ask = ++asks;
-      const text = await act("name", account);
-      if (ask !== asks) return dropped;
-      named = true;
-      who.textContent = text;
-      who.hidden = false;
-      paint();
-      return "";
-    }
     const said = (await act(id, account)) ?? "";
-    if (id === "signout") {
-      forget(); // the row may stay signed in, as someone else
-      paint();
+    if (id === "signout") { // the row may stay signed in, as someone else
+      pending = null;
+      forget();
     }
     return said;
   };
@@ -277,14 +342,14 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       (a) => {
         const b = make("button", "si-act");
         b.type = "button";
-        b.addEventListener("click", () => press(b, note, () => run(a.id)));
+        if (a.id === "name") holds(b);
+        else b.addEventListener("click", () => press(b, note, () => run(a.id)));
         return b;
       },
       (b, a) => {
-        const label = a.id === "name" && named ? a.label.replace("Show", "Hide") : a.label;
-        if (b.textContent !== label) b.textContent = label;
+        if (b.textContent !== a.label) b.textContent = a.label;
         b.classList.toggle("main", a.main === true);
-        b.setAttribute("aria-label", `${label}, ${account.name}`);
+        b.setAttribute("aria-label", `${a.label}, ${account.name}`);
       },
     );
     // The button used may go with its state: the focus stays in the row.
@@ -298,6 +363,7 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       const asked = account?.signin.at;
       account = next;
       const now = next.signin.row;
+      if (was && (now.account !== was.account || now.state !== was.state || next.signin.at !== asked)) pending = null; // it may name another account
       // Another account in the row never wears the first one's name. Where no account is known, each check may
       // have found another: a name shown goes, and one just being asked for is as new as the check.
       if (was && named && !now.account && next.signin.at !== asked) forget();
@@ -308,9 +374,6 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       if (was && note.textContent && (next.signin.going || shown.state !== before)) say(note, "");
       for (const b of acts.children) setOff(b, false);
     },
-    forget() {
-      forget();
-      if (account) paint();
-    },
+    forget: () => forget(),
   };
 }

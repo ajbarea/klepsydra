@@ -395,7 +395,7 @@ done
 # nothing, so the last one ages and the strip shows it stale.
 COPILOT_READING=${FLEET_COPILOT_READING:-$KLEPSYDRA_DIR/accounts/copilot-primary/fleet-accounts.json}
 if [[ -d $KLEPSYDRA_DIR/accounts ]] && r=$(jq -ce 'select(.source == "copilot" and (.room_pct | type) == "number")
-    | {account: "copilot-primary", label: "GitHub Copilot (\(.user))", harness: "copilot", session: "fleet-accounts",
+    | {account: "copilot-primary", label: "GitHub Copilot", harness: "copilot", session: "fleet-accounts",
        written_at: .observed_at, observed_at: .observed_at, source: .room_source, allowance,
        windows: {ai_credits: {used_percentage: (100 - .room_pct), resets_at: (.resets_at | fromdateiso8601)}}}' "$tmp/copilot.json" 2>/dev/null); then
   mkdir -p -- "${COPILOT_READING%/*}" && printf '%s\n' "$r" >"$COPILOT_READING.$$" && mv -f -- "$COPILOT_READING.$$" "$COPILOT_READING"

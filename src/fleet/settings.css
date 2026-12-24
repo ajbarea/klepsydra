@@ -107,7 +107,11 @@
 [data-tone="bad"] .si-icon { color: var(--text-error); }
 .si-state { font-weight: 600; color: var(--text); }
 .si-who { color: var(--text); overflow-wrap: anywhere; }
-.si-more { flex: 1 1 260px; color: var(--text-dim); }
+.si-more { color: var(--text-dim); }
+.si-side { display: grid; flex: 1 1 260px; min-width: 0; }
+.si-side > * { grid-area: 1 / 1; }
+.si-side:has(.si-more:empty) { flex-basis: 0; }
+.si-who:not([hidden]) + .si-more { visibility: hidden; }
 .si-more:empty, .si-note:empty, .si-acts:empty, :is(.si-who, .si-code)[hidden] { display: none; }
 .si-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .si-digits { padding: 8px 14px; border: 1px solid var(--button-line); border-radius: 8px; background: var(--card-quiet); font: 700 26px/1.1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 0.08em; user-select: all; color: var(--text); }
@@ -115,6 +119,7 @@
 .settings-view .si-act { min-height: 30px; padding: 5px 12px; font: 600 12.5px/1.3 var(--font); }
 .settings-view .si-act.main { border-color: var(--text-dim); background: var(--button-hover); }
 .settings-view .si-act[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.si-act[title] { user-select: none; touch-action: none; } /* held, its words are not selected and a finger that drifts scrolls nothing */
 .si-note { color: var(--text-dim); overflow-wrap: anywhere; }
 .signout-dialog #signout-text { display: grid; gap: var(--space-4); font-size: 13.5px; color: var(--text-dim); }
 .signout-list[hidden] { display: none; }
