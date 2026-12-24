@@ -436,7 +436,7 @@ why = "lints the workflow files on GitHub; its job is not one main's required ch
 
 [[skip]]
 ci = ["ci.yml/browser/./.github/workflows/browser.yml"]
-why = "the wall, phone and rooms pages in a real browser, about 45 min in one go: CI runs them in parallel jobs; not a required check until they have been steady on main (#659)"
+why = "the wall, phone and rooms pages in a real browser, about 48 min in one go: CI runs them in parallel jobs; not a required check until they have been steady on main (#659)"
 
 [skip_workflows]
 "browser.yml" = "ci.yml calls it as one job, named above; by hand it runs the browser suites on any branch"
