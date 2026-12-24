@@ -665,7 +665,11 @@ fn show_wall(app: &AppHandle, focus: &str, page: Option<Page>) -> Result<(), Str
         .min_inner_size(420.0, 320.0);
     // The page's one bar is the title bar (caption.rs). The name stays on the taskbar and in Alt+Tab.
     #[cfg(windows)]
-    let made = made.decorations(false);
+    let made = made.decorations(false).on_page_load(|wall, load| {
+        if load.event() == tauri::webview::PageLoadEvent::Started {
+            crate::caption::page_starts(&wall);
+        }
+    });
     let dir = crate::klepsydra_dir(app);
     let wall = klepsydra_fleet::start::make_wall(dir.as_deref(), |script| match script {
         Some(s) => made.initialization_script(s).build(),

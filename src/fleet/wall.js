@@ -2698,7 +2698,7 @@ if (inTauri) {
 // its top follows the bar's foot as the bar wraps or scrolls away. An observer and
 // a scroll both run once a frame, before its paint: waiting for a frame would show
 // the panel over a bar that wraps as it opens.
-const placeDoor = () => document.body.style.setProperty("--bar-foot", `${Math.max(0, Math.round(bar.getBoundingClientRect().bottom))}px`);
+const placeDoor = () => document.documentElement.style.setProperty("--bar-foot", `${Math.max(0, Math.round(bar.getBoundingClientRect().bottom))}px`);
 new ResizeObserver(placeDoor).observe(bar);
 addEventListener("scroll", placeDoor, { passive: true });
 

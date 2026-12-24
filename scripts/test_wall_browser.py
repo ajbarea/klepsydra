@@ -3518,11 +3518,67 @@ def one_bar(wall):
         page.close()
     finally:
         wall.browser.new_page = plain
+    beside_a_scrollbar(wall)
     # Anywhere else the page draws no window buttons.
     page = open_app(wall, 1280, 800)
     off = page.evaluate("[document.documentElement.classList.contains('own-bar'), document.querySelector('.caption-buttons').checkVisibility(), document.querySelector('.caption-grip').checkVisibility()]")
     wall.check(off == [False, False, False], "off Windows the window keeps the system's title bar", off)
     page.close()
+
+
+def beside_a_scrollbar(wall):
+    """#1051 with the scrollbars Windows shows, which a headless browser hides: the app hears where the
+    buttons are beside one, and nothing that is pointed at, tabbed to or stuck lies behind the bar."""
+    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    beside = Wall(seen, wall.port)
+    plain = seen.new_page
+
+    def on_windows(*args, **kwargs):
+        page = plain(*args, **{"user_agent": ON_WINDOWS, **kwargs})
+        page.add_init_script("window.__layout ??= 'E';")
+        return page
+
+    seen.new_page = on_windows
+    told = """() => { const { right, height } = window.__calls.filter(([c]) => c === 'caption_place').at(-1)[1], b = document.querySelector('.caption-buttons').getBoundingClientRect();
+      return { told: right, drawn: innerWidth - b.right, tall: [height, b.height], bar: innerWidth - document.documentElement.clientWidth }; }"""
+    try:
+        for width in (700, 1280, 1920):
+            page = open_app(beside, width, 420, motion="reduce")
+            page.wait_for_timeout(300)
+            got = page.evaluate(told)
+            wall.check(got["bar"] > 8 and got["told"] == got["drawn"] == got["bar"] and got["tall"][0] == got["tall"][1], f"{width}: beside a scrollbar the app hears where the buttons are", got)
+            page.set_viewport_size({"width": width, "height": 6000})
+            page.wait_for_timeout(300)
+            got = page.evaluate(told)
+            wall.check(got["bar"] == got["told"] == got["drawn"] == 0, f"{width}: and again as the scrollbar goes", got)
+            # Tabbed back to from below, a card's control stops under the bar.
+            page.set_viewport_size({"width": width, "height": 420})
+            page.wait_for_timeout(200)
+            hid = page.evaluate("""async () => { const out = [], all = [...document.querySelectorAll('#wall > .card button')].filter((e) => e.checkVisibility()).reverse();
+              for (const e of all) { e.focus(); await new Promise(requestAnimationFrame); const r = e.getBoundingClientRect(), foot = document.querySelector('.bar').getBoundingClientRect().bottom; if (r.top < foot - 1) out.push([e.textContent.trim().slice(0, 20), Math.round(r.top), Math.round(foot)]); }
+              return [all.length, out]; }""")
+            wall.check(hid[0] > 3 and not hid[1], f"{width}: nothing tabbed to lies behind the bar", hid)
+            page.close()
+        for width, height in ((820, 900), (1280, 900), (1920, 1000)):
+            page = open_app(beside, width, height, motion="reduce")
+            page.evaluate("location.hash = '#settings'")
+            page.wait_for_selector(".set-stage", state="visible")
+            page.wait_for_timeout(400)
+            got = page.evaluate(told)
+            wall.check(got["bar"] > 8 and got["told"] == got["drawn"] == got["bar"], f"{width}: in Settings too the app hears where the buttons are", got)
+            page.evaluate("scrollTo(0, 900)")
+            page.wait_for_timeout(300)
+            stuck = page.evaluate("[document.querySelector('.set-stage'), document.querySelector('.settings-nav')].map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom])")
+            wall.check(stuck[0][0] >= stuck[1][1] - 5, f"{width}: the preview stays clear of the section tabs", stuck)
+            page.close()
+        # A menu that opens upward lies over the bar, and its first row takes the press.
+        page = open_app(beside, 1280, 420, motion="reduce")
+        page.evaluate("() => { const m = document.getElementById('session-menu'); m.hidden = false; m.querySelectorAll('button').forEach((b) => (b.hidden = false)); Object.assign(m.style, { left: '300px', top: '20px' }); }")
+        over = page.evaluate("() => { const b = [...document.querySelectorAll('#session-menu button')].find((e) => e.checkVisibility()), r = b.getBoundingClientRect(); return [document.elementFromPoint(r.left + 9, r.top + 9) === b, r.top, document.querySelector('.bar').getBoundingClientRect().bottom]; }")
+        wall.check(over[0] and over[1] < over[2], "a card's menu lies over the bar", over)
+        page.close()
+    finally:
+        seen.close()
 
 
 def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html", touch=False):

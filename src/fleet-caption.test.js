@@ -38,7 +38,7 @@ test("the one bar is the app's on Windows alone: not a browser, a phone, or the 
   const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0";
   const linux = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)";
   assert.deepEqual([own(true, windows), own(true, linux), own(false, windows)], [true, false, false]);
-  assert.match(read("src-tauri/src/fleet.rs"), /#\[cfg\(windows\)\]\s*let made = made\.decorations\(false\);/, "and the window has no other there");
+  assert.match(read("src-tauri/src/fleet.rs"), /#\[cfg\(windows\)\]\s*let made = made\.decorations\(false\)/, "and the window has no other there");
 });
 
 /** A stand-in for the page: enough of an element for wireCaption. */
@@ -114,7 +114,35 @@ test("a press is sent by name, the buttons' place once for each change, and a wi
   ]);
   hear({ over: "maximize", down: false, maximized: true });
   assert.deepEqual([buttons[1].classList.contains("over"), buttons[1].attrs["aria-label"], box.classList.contains("maximized")], [true, "Restore", true]);
+  hear({ over: "close", down: true });
+  assert.deepEqual([buttons[2].classList.contains("down"), buttons[1].classList.contains("over")], [true, false]);
+  assert.ok(!box.classList.contains("asleep"));
   win.lit = false;
   win.heard.blur();
   assert.ok(box.classList.contains("asleep"));
+  win.lit = true;
+  win.heard.focus();
+  assert.ok(!box.classList.contains("asleep"));
+});
+
+test("a window opened in the background says so, and an app that cannot be followed still hears where the buttons are", async () => {
+  const { box, win } = page();
+  win.lit = false;
+  const calls = [];
+  const invoke = (...a) => {
+    calls.push(a);
+    return Promise.resolve();
+  };
+  await assert.rejects(wireCaption({ box, win, invoke, follow: () => Promise.reject(new Error("no feed")), failed: assert.fail }), /no feed/);
+  assert.ok(box.classList.contains("asleep"));
+  assert.deepEqual(calls, [["caption_place", { scale: 1.5, height: 32, right: 0 }]]);
+});
+
+test("the app lays its window over the buttons as the wall opens, follows its size, and starts again with each page", () => {
+  const fleet = read("src-tauri/src/fleet.rs");
+  assert.match(fleet, /WindowEvent::Resized\(size\) => \{\s*#\[cfg\(windows\)\]\s*crate::caption::resized\(\);/);
+  assert.match(fleet, /ScaleFactorChanged \{ \.\. \} => crate::caption::resized\(\)/);
+  assert.match(fleet, /\}\);\s*#\[cfg\(windows\)\]\s*crate::caption::attach\(&wall\);/);
+  assert.match(fleet, /PageLoadEvent::Started \{\s*crate::caption::page_starts\(&wall\);/);
+  assert.equal((rust.match(/window\.label\(\) != crate::fleet::WALL/g) ?? []).length, 2, "both commands are the wall's alone");
 });

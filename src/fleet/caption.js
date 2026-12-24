@@ -43,8 +43,8 @@ export function wireCaption({ box, follow, invoke, failed, win = window }) {
   win.addEventListener("blur", lit);
   lit();
   // Their place goes once the app has the buttons, which it has once it follows.
-  return follow("caption_subscribe", show).then(() => {
-    place();
+  return follow("caption_subscribe", show).finally(() => {
+    place(); // said even where the app could not be followed: a click must land on the button it is on
     new win.ResizeObserver(place).observe(win.document.documentElement); // a scrollbar resizes no window
   });
 }

@@ -6,8 +6,9 @@
 .own-bar {
   --cap-w: 138px;
   --cap-h: 32px;
-  scroll-padding-top: 56px; /* a card brought into view stops under the bar */
+  scroll-padding-top: var(--bar-foot, 56px); /* what is brought into view, or tabbed to, stops under the bar */
 }
+.own-bar.settings-open { scroll-padding-top: var(--cap-h); } /* no bar there, and its rows keep clear of the section tabs themselves */
 .own-bar .caption-grip { display: block; position: fixed; inset: 0 0 auto; height: var(--cap-h); app-region: drag; }
 .own-bar .caption-buttons { display: flex; position: fixed; z-index: 50; top: 0; right: 0; height: var(--cap-h); app-region: no-drag; }
 .caption-buttons button { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 46px; height: 100%; color: var(--text); }
@@ -46,6 +47,9 @@
   .own-bar body:not(.streams-calm) .lead { margin-right: calc(var(--cap-w) + var(--space-5) - var(--wall-pad)); }
 }
 
+/* A card's menu may open upward, over the bar. */
+.own-bar .session-menu { z-index: 40; }
+
 /* What stands at the right edge starts under the buttons. */
 .own-bar .ledger { top: var(--bar-foot, var(--cap-h)); height: auto; }
 .own-bar .ledger:is([data-mode="full"], [data-snap="full"], [data-mode="modal"]) { top: var(--cap-h); }
@@ -58,9 +62,11 @@
 .own-bar .settings-view { padding-top: var(--cap-h); }
 .own-bar .set-page { padding-top: 8px; }
 .own-bar .settings-nav { top: var(--cap-h); }
+.own-bar .set-stage { top: calc(72px + var(--cap-h)); }
+@media (width < 860px) and (height >= 620px) { .own-bar .set-stage { top: calc(46px + var(--cap-h)); } }
 
 @media (forced-colors: active) {
   .caption-buttons button { color: ButtonText; }
   .caption-buttons button:is(:hover, .over), .caption-buttons [data-caption="close"]:is(:hover, .over) { background: Highlight; color: HighlightText; }
-  .caption-buttons.asleep button { color: GrayText; }
+  .caption-buttons.asleep button:not(:hover, .over) { color: GrayText; }
 }

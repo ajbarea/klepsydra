@@ -118,6 +118,29 @@ fn spot(x: i32, width: i32, alone: Option<f64>) -> Option<Spot> {
     }
 }
 
+/// The screen place a mouse message carries: two signed halves, negative on a
+/// monitor left of or above the main one.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn place_in(l: isize) -> (i32, i32) {
+    (
+        i32::from((l & 0xffff) as i16),
+        i32::from(((l >> 16) & 0xffff) as i16),
+    )
+}
+
+/// What a point of the strip answers for, none where the window under it
+/// answers. `page`: where a page draws the buttons, none while there is none;
+/// `own`: the monitor's scale.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn hit(at: (i32, i32), width: i32, zoomed: bool, page: Option<Drawn>, own: f64) -> Option<Spot> {
+    let edge = (EDGE * page.map_or(own, |drawn| drawn.scale)).round() as i32;
+    // The window's top edge resizes it here too, but not a maximized one, whose very corner closes it.
+    if !zoomed && at.1 < edge {
+        return None;
+    }
+    spot(at.0, width, page.is_none().then_some(own))
+}
+
 /// What the page draws of its buttons: the one under the pointer, whether it
 /// is held down, and whether the window is maximized (Maximize then restores).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -176,6 +199,9 @@ pub fn caption_place(window: tauri::WebviewWindow, scale: f64, height: f64, righ
 /// A caption button pressed by keyboard or a screen reader, on the page's own button.
 #[tauri::command]
 pub fn caption_press(window: tauri::WebviewWindow, button: String) -> Result<(), String> {
+    if window.label() != crate::fleet::WALL {
+        return Err("this window has no buttons of its own".into());
+    }
     let button = Button::named(&button).ok_or("no such button")?;
     #[cfg(windows)]
     return win32::press(&window, button);
@@ -187,11 +213,11 @@ pub fn caption_press(window: tauri::WebviewWindow, button: String) -> Result<(),
 }
 
 #[cfg(windows)]
-pub use win32::{attach, resized};
+pub use win32::{attach, page_starts, resized};
 
 #[cfg(windows)]
 mod win32 {
-    use super::{spot, strip, undrawn, Button, CaptionFeed, Drawn, Look, Spot, EDGE};
+    use super::{hit, place_in, strip, undrawn, Button, CaptionFeed, Drawn, Look, Spot};
     use std::cell::RefCell;
     use tauri::{AppHandle, Manager};
     use windows::core::w;
@@ -206,7 +232,8 @@ mod win32 {
         RegisterClassW, SetWindowPos, HTCAPTION, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTRANSPARENT,
         HWND_TOP, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SWP_NOACTIVATE, WINDOW_EX_STYLE,
         WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-        WM_NCMOUSEMOVE, WM_SYSCOMMAND, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
+        WM_NCMOUSEMOVE, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SYSCOMMAND, WNDCLASSW, WS_CHILD,
+        WS_CLIPSIBLINGS, WS_VISIBLE,
     };
 
     struct Strip {
@@ -283,10 +310,21 @@ mod win32 {
     }
 
     pub fn drawn_at(wall: &tauri::WebviewWindow, drawn: Drawn) {
+        page_is(wall, Some(drawn));
+    }
+
+    /// Another page starts to load: a reload, or WebView2's own error page where
+    /// the wall's process ended. The strip is the whole top again until a page
+    /// says where its buttons are, so one that never does can still be moved.
+    pub fn page_starts(wall: &tauri::WebviewWindow) {
+        page_is(wall, None);
+    }
+
+    fn page_is(wall: &tauri::WebviewWindow, page: Option<Drawn>) {
         let _ = wall.run_on_main_thread(move || {
             STRIP.with_borrow_mut(|s| {
                 if let Some(s) = s {
-                    s.page = Some(drawn);
+                    s.page = page;
                 }
             });
             place();
@@ -366,29 +404,25 @@ mod win32 {
     unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         match msg {
             WM_NCHITTEST => {
-                let mut at = windows::Win32::Foundation::POINT {
-                    x: (l.0 & 0xffff) as i16 as i32,
-                    y: ((l.0 >> 16) & 0xffff) as i16 as i32,
-                };
+                let (x, y) = place_in(l.0);
+                let mut at = windows::Win32::Foundation::POINT { x, y };
                 let mut own = RECT::default();
                 let known = unsafe { ScreenToClient(h, &mut at) }.as_bool()
                     && unsafe { GetClientRect(h, &mut own) }.is_ok();
                 let zoomed =
                     unsafe { GetParent(h) }.is_ok_and(|p| unsafe { IsZoomed(p) }.as_bool());
                 let page = STRIP.with_borrow(|s| s.as_ref().and_then(|s| s.page));
-                let alone = page.is_none().then(|| own_scale(h));
-                let scale = page.map_or_else(|| own_scale(h), |drawn| drawn.scale);
-                let edge = (EDGE * scale).round() as i32;
-                let hit = match known.then(|| spot(at.x, own.right, alone)).flatten() {
-                    // The window's top edge resizes it here too: the hit goes on to the window under this one.
-                    _ if !zoomed && at.y < edge => HTTRANSPARENT,
-                    None => HTTRANSPARENT,
+                let on = known
+                    .then(|| hit((at.x, at.y), own.right, zoomed, page, own_scale(h)))
+                    .flatten();
+                let code = match on {
+                    None => HTTRANSPARENT, // on to the window under this one
                     Some(Spot::Bar) => HTCAPTION as i32,
                     Some(Spot::Button(Button::Minimize)) => HTMINBUTTON as i32,
                     Some(Spot::Button(Button::Maximize)) => HTMAXBUTTON as i32,
                     Some(Spot::Button(Button::Close)) => HTCLOSE as i32,
                 };
-                return LRESULT(hit as isize);
+                return LRESULT(code as isize);
             }
             WM_NCMOUSEMOVE => {
                 let mut leave = TRACKMOUSEEVENT {
@@ -416,8 +450,10 @@ mod win32 {
                 });
                 return LRESULT(0);
             }
-            // The bar is the window's: a child would move itself.
-            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if w.0 as u32 == HTCAPTION => {
+            // The bar is the window's: a child would move itself, and has no system menu.
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK | WM_NCRBUTTONDOWN | WM_NCRBUTTONUP
+                if w.0 as u32 == HTCAPTION =>
+            {
                 if let Ok(parent) = unsafe { GetParent(h) } {
                     let _ = unsafe { ReleaseCapture() };
                     let _ = unsafe { PostMessageW(Some(parent), msg, w, l) };
@@ -492,6 +528,40 @@ mod tests {
             Some(Spot::Button(Button::Minimize)),
             "no pixel of the bar"
         );
+    }
+
+    #[test]
+    fn a_place_left_of_the_main_monitor_is_negative() {
+        let l = |x: i16, y: i16| ((y as u16 as isize) << 16) | x as u16 as isize;
+        assert_eq!(place_in(l(1919, 12)), (1919, 12));
+        assert_eq!(place_in(l(-138, 0)), (-138, 0));
+        assert_eq!(place_in(l(-1920, -1080)), (-1920, -1080));
+    }
+
+    #[test]
+    fn the_top_edge_resizes_the_window_unless_it_is_maximized() {
+        let page = |scale| {
+            Some(Drawn {
+                scale,
+                tall: 46.0,
+                right: 0.0,
+            })
+        };
+        let close = Some(Spot::Button(Button::Close));
+        assert_eq!(hit((137, 3), 138, false, page(1.0), 1.0), None);
+        assert_eq!(hit((137, 4), 138, false, page(1.0), 1.0), close);
+        assert_eq!(
+            hit((137, 0), 138, true, page(1.0), 1.0),
+            close,
+            "the very corner closes a maximized window"
+        );
+        // The page's scale counts, which Windows' text size is in, and the monitor's while there is none.
+        assert_eq!(hit((206, 5), 207, false, page(1.5), 1.0), None);
+        assert_eq!(hit((206, 6), 207, false, page(1.5), 1.0), close);
+        assert_eq!(hit((1919, 7), 1920, false, None, 2.0), None);
+        assert_eq!(hit((1919, 8), 1920, false, None, 2.0), close);
+        assert_eq!(hit((9, 8), 1920, false, None, 2.0), Some(Spot::Bar));
+        assert_eq!(hit((138, 9), 138, false, page(1.0), 1.0), None);
     }
 
     #[test]
