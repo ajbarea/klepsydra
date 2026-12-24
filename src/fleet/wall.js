@@ -2191,6 +2191,7 @@ function paintWrapup(cards, now) {
 // size (cardfit.js), so what it picks rests on the real render and never scrolls (#968).
 let choice = "auto";
 let shown = "comfortable";
+let shownRoom = ""; // the window's room the last fit was made for: its width less a docked panel, and its height
 let shownFit = null; // the last fit: { size, fold, columns, fits }; none before the first look, or on a phone
 let foldOpen = false; // the finished cards' line was opened: they show again
 let lastIds = "";
@@ -2339,11 +2340,16 @@ function showDensity({ settled = false } = {}) {
     // No card, nothing to fit: the hidden wall has no width to measure, and the bar takes the largest size.
     const before = shownFit;
     const n = wall.querySelectorAll(":scope > .card").length;
+    // Room for one card more is asked while sessions come and go in the same room. The window's own
+    // size decides afresh, so a panel opened and shut leaves the cards as large as it found them.
+    const room = `${probeWidth()} ${innerHeight}`;
+    const held = room === shownRoom ? shownFit : null;
+    shownRoom = room;
     const probe = n ? wallProbe() : null;
     try {
       const columns = new Map(); // by size: the width does not change under one look
       const at = (size) => columns.get(size) ?? columns.set(size, probe.columns(size, n)).get(size);
-      shownFit = probe ? pickFit(stepsFor(choice), at, shownFit, (f, extra) => probe.fits(f, extra)) : { ...stepsFor(choice)[0], columns: 1, fits: true };
+      shownFit = probe ? pickFit(stepsFor(choice), at, held, (f, extra) => probe.fits(f, extra)) : { ...stepsFor(choice)[0], columns: 1, fits: true };
       shown = shownFit.size === "comfortable" ? "comfortable" : "compact";
       if (!shownFit.fold) foldOpen = false;
       // Then the hero, the orchestrator's card, stands tall (wall.css: 350 px wide, across two columns where

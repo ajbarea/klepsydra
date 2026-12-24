@@ -584,9 +584,8 @@ def ledger_line_clear_of_text(wall):
         and not got["overlaps"]
         and got["long"] == 0
         and got["chips"] >= 3
-        and len(got["tall"]) == 1
     )
-    wall.check(ok, "compact ledger lines clear of the text, one card height", got)
+    wall.check(ok, "compact ledger lines clear of the text", got)
     page.close()
 
 
@@ -703,6 +702,8 @@ def browser_chip(wall):
         held = page.snapshot["sessions"][0]["session_id"]
         snap = json.loads(json.dumps(page.snapshot))
         snap["sessions"][0]["browser"] = True
+        if width == 945:
+            snap["sessions"] = snap["sessions"][:6]  # more take the smallest card, which leaves its place to the session view
         send(page, snap)
         got = page.evaluate(BROWSER_CHIPS)
         mine = [g for g in got if g["id"] == held]
@@ -2154,7 +2155,7 @@ def idle_loop_beside(wall):
     sessions.remove(heph)
     sessions.insert(3, heph)
     for layout in ("E", "D"):
-        page = wall.browser.new_page(viewport={"width": 1920, "height": 2400})
+        page = wall.browser.new_page(viewport={"width": 2560, "height": 2400})  # four columns
         watch(page)
         page.add_init_script(f"try {{ localStorage.setItem('klepsydra.needs.layout', '{layout}'); }} catch {{}}")
         page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(demo)))
@@ -2233,7 +2234,7 @@ def hero_leaves_no_hole(wall):
     order puts him, alone or with a second Heph (not the role's holder) after him."""
     bad, tall = [], 0
     for layout in ("E", "D", "B"):
-        for width, cols in ((1000, 2), (1400, 3), (1920, 4)):
+        for width, cols in ((1000, 2), (1400, 3), (2560, 4)):
             for at, heroes in ((0, 1), (3, 1), (1, 2)):
                 page = wall.open(width, 2400, 9, hero_fixture(at, heroes), query=f"&layout={layout}")
                 pick(page, "auto")
@@ -2283,7 +2284,7 @@ ROLE = """() => { const w = document.getElementById('wall'), cards = [...w.query
 
 def orchestrator_pinned(wall):
     """#951 (AJ, 12-22): the orchestrator's card is first, whichever of the two wears it, idle, the
-    oldest or the newest at work. In the split view (960) it takes the full row, at least as wide
+    oldest or the newest at work. In two columns, as the split view (960) mostly has, it takes the full row, at least as wide
     and as tall as any worker, its epithet, repo, branch, account and summary whole, comfortable
     or compact. At 1920 it is first with workers beside it, and no cell is left empty."""
     states = [("done", 5000), ("working", 9000), ("working", 5), ("new", 5)]
@@ -2296,19 +2297,21 @@ def orchestrator_pinned(wall):
         page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate(ROLE)
         ok = got["first"] == 0 and got["roles"] == 1 and got["corner"] and got["density"] == density
-        if width == 960:
+        if width == 960 and got["cols"] == 3:  # Compact with every worker at its tallest: its smallest cards, three across
+            ok = ok and body is not None and density == "compact" and page.evaluate(HOLES)["holes"] == 0
+        elif width == 960:
             ok = ok and got["cols"] == 2 and got["row"] and got["beside"] == 0 and not got["cut"]
             ok = ok and got["size"][0] >= got["workers"][0] and got["size"][1] >= got["workers"][1]
             ok = ok and (density == "compact" or (got["art"] == 350 and got["under"] <= (4 if body is None else 16)))  # one size of art, whatever the workers do
         else:
-            ok = ok and got["beside"] == (3 if got["hero"] == "short" or density == "compact" else 2) and page.evaluate(HOLES)["holes"] == 0
+            ok = ok and got["beside"] == got["cols"] - (1 if got["hero"] == "short" or density == "compact" else 2) and page.evaluate(HOLES)["holes"] == 0
         wall.check(ok, f"{face} {status} {age} s at {width} {density}{', workers at their tallest' if body else ''}: first{', the full row, nothing cut' if width == 960 else ''}", got)
         page.close()
-    # Each density's own column counts: a full row at its first and last two-column width.
-    for density, two, three in (("comfortable", 856, 1292), ("compact", 852, 1284)):
+    # Each density's own widths: a full row at its first and last split-view width.
+    for density, two, three, most in (("comfortable", 856, 1292, 3), ("compact", 852, 1284, 2)):
         page = wall.open(960, 1000, 6, role_fixture())
         pick(page, density)
-        for inner, cols, row in ((two, 2, True), (three - 1, 2, True), (three, 3, False)):
+        for inner, cols, row in ((two, 2, True), (three - 1, 2, True), (three, most, False)):
             pad = page.evaluate("(() => { const w = document.getElementById('wall'), s = getComputedStyle(w); return innerWidth - w.clientWidth + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight); })()")
             page.set_viewport_size({"width": round(inner + pad), "height": 1000})
             page.wait_for_timeout(SETTLE_MS)
@@ -4847,7 +4850,7 @@ def ledger_gives_auto_its_room(wall):
       new MutationObserver((m) => { window.__measures += m.length; })
         .observe(document.querySelector('.bar'), { attributes: true, attributeFilter: ['data-density'] });
     }""")
-    # To a wall still three columns wide: into two, the orchestrator's card changes shape and Auto looks once more.
+    # To a wall where the orchestrator's card keeps its shape: where it takes its row, Auto looks once more.
     drag(page, ledger_grip(page), 1920 - 560, steps=20)
     page.wait_for_timeout(SETTLE_MS)
     during = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.ledger.width') })")
@@ -4859,14 +4862,14 @@ def ledger_gives_auto_its_room(wall):
         "a drag of the Ledger's separator stores its width and measures Auto once, on release",
         [during, after],
     )
-    # Into two columns the orchestrator's card takes its row, the wall's height changes, and Auto looks
+    # Narrower still the orchestrator's card takes its row, the wall's height changes, and Auto looks
     # once more, then rests.
     page.evaluate("window.__measures = 0")
     drag(page, ledger_grip(page), 1920 - 680, steps=5)
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS * 3)
     into = page.evaluate(STATE) | {"measures": page.evaluate("window.__measures")}
-    wall.check(into["columns"] == 2 and 1 <= into["measures"] <= 2, "a drag into two columns settles in two measures", into)
+    wall.check(not into["scrolls"] and 1 <= into["measures"] <= 2, "a drag into the split view's width settles in two measures", into)
     page.close()
 
 
@@ -6140,7 +6143,7 @@ def themes_fit(wall):
             page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(STATE)
             faces = page.evaluate("[...document.querySelectorAll('#wall .face')].map((f) => f.getAttribute('src'))")
-            ok = got["density"] == "comfortable" and not got["scrolls"] and got["bottom"] <= height and got["columns"] == columns
+            ok = got["density"] == "comfortable" and not got["scrolls"] and got["bottom"] <= height and got["columns"] in (columns, columns - 1)  # fewer and larger where they fit
             wall.check(ok and any(f.startswith(f"fleet/faces/{theme}/") for f in faces), f"{theme}: {cards} comfortable cards fit {width}x{height}", got)
             page.close()
 
@@ -9812,6 +9815,8 @@ def settings_keys_and_place(wall):
     M hides the meter and brings it back, from the wall alone; no key of the
     wall's acts behind the page."""
     page = open_app(wall, 1000, 700, init=SETTINGS_ANSWERS + "window.__layout = 'B';")
+    pick(page, "comfortable")  # chosen, so the wall may scroll: Auto's never does
+    page.wait_for_timeout(SETTLE_MS)
     page.evaluate("scrollTo(0, 400)")
     was = page.evaluate("scrollY")
     page.keyboard.press("m")

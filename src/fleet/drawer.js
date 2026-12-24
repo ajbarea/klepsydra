@@ -384,6 +384,11 @@ export function createDrawer({ dialog, button, standIn = null, tab, edge, sessio
       turn++; // an answer still on its way has nowhere to go
       resuming = !forGood;
       if (resuming) return; // back from Settings: the same session, the same opener
+      // A card's chip the narrower wall had no room for: the wall takes its room back now, and the chip the focus.
+      if (opener && !usable(opener) && [button, standIn].includes(document.activeElement)) {
+        onResized();
+        if (usable(opener)) opener.focus({ preventScroll: true });
+      }
       filter = null;
       opener = null;
     },
