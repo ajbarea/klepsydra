@@ -467,14 +467,14 @@ def fold_opens_and_shuts(wall):
     shut = page.evaluate(look)
     wall.check(shut == was and opened != was, "the finished cards' line, opened and shut, leaves the wall as it was", [was, opened, shut])
     page.close()
-    page = wall.browser.new_page(viewport={"width": 820, "height": 700})
+    page = wall.browser.new_page(viewport={"width": 820, "height": 480})
     watch(page)
     as_served(page)
-    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=20")
-    painted(page, "document.querySelectorAll('#wall > .card').length === 20")
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.wait_for_timeout(500)
     got = page.evaluate("(() => { const w = document.getElementById('wall'), s = document.getElementById('done-strip'); return [w.dataset.fold ?? '0', [...w.querySelectorAll(':scope > .card')].filter((e) => !e.checkVisibility()).length, s.checkVisibility()]; })()")
-    wall.check(got[1] == 0 or got[2], "on a tablet's page the folded cards leave their line in sight", got)
+    wall.check(got[1] > 0 and got[2], "on a tablet's page the folded cards leave their line in sight", got)
     page.close()
 
 
@@ -493,7 +493,8 @@ def fit_keeps_focus_and_stop(wall):
     refill(page, crowd(20))
     page.evaluate("() => { const p = document.querySelector('#wall > .card:not(.orchestrator, .tone-done, .tone-error, .dim) .play'); p.hidden = false; p.classList.add('playing'); }")
     page.wait_for_timeout(100)
-    wall.check(page.locator("#wall .play.playing").first.is_visible(), "a reply being read keeps its Stop on the smallest card")
+    got = [page.locator("#wall .play.playing").first.is_visible(), page.evaluate("[document.getElementById('wall').dataset.fit, document.getElementById('wall').dataset.fold ?? '0']")]
+    wall.check(got[0] and got[1][0] == "brief", "a reply being read keeps its Stop on the smallest card", got)
     page.close()
 
 
