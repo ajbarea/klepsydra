@@ -18,7 +18,9 @@ import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
 import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js";
-import { parseDensity, resolveDensity } from "./density.js";
+import { shareRoom } from "./calm.js";
+import { columnsFor, pickFit, stepsFor } from "./cardfit.js";
+import { parseDensity } from "./density.js";
 import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
 import { carryFit, tighten } from "./tight.js";
@@ -1246,11 +1248,14 @@ function render(snapshot) {
     // changed kind (its row's figures with it) is spaced in this frame, not one late from the
     // wall's ResizeObserver.
     const heroes = [...wall.querySelectorAll(":scope > :is(.card.orchestrator, .card.has-loop:not(.slim))")].map((el) => el.dataset.key);
-    const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}|${holder?.session_id ?? ""}`;
+    const ids = `${visible.map((c) => c.id).join(" ")}|${heroes.join(" ")}|${holder?.session_id ?? ""}|${visible.filter((c) => c.slim).map((c) => c.id).join(" ")}`;
     if (ids !== lastIds) {
       lastIds = ids;
       showDensity();
-    } else liftRows(wall);
+    } else {
+      liftRows(wall);
+      paintFold();
+    }
   };
   const was = [...wall.children].map((el) => el.dataset.key).filter((k) => !k.startsWith("lane:"));
   const next = lanes(visibleCards(), wallLayout()).filter((x) => !x.lane).map((c) => c.id);
@@ -1389,6 +1394,10 @@ function focusCard(id, retry = false) {
     return;
   }
   pending = null;
+  if (el.closest("[data-fold]") && !el.checkVisibility()) { // folded with the finished ones: they open
+    foldOpen = true;
+    showDensity();
+  }
   el.scrollIntoView({ block: "center" });
   el.focus({ preventScroll: true });
 }
@@ -2171,22 +2180,37 @@ function paintWrapup(cards, now) {
   if (focused && !usable(focused)) wrapHome()?.focus({ preventScroll: true });
 }
 
-// Density: the saved choice, and what is on screen. Auto measures an unseen
-// comfortable copy of the wall, so its switch rests on the real render.
+// Density: the saved choice, and what is on screen. Auto measures an unseen copy of the wall at each
+// size (cardfit.js), so what it picks rests on the real render and never scrolls (#968).
 let choice = "auto";
 let shown = "comfortable";
+let shownFit = null; // the last fit: { size, fold, columns, fits }; none before the first look, or on a phone
+let foldOpen = false; // the finished cards' line was opened: they show again
 let lastIds = "";
 let cardOf = new Map(); // the last painted card by id, to redraw rings for a new density
+const foldLine = document.getElementById("done-strip");
+const SPARE_LINES = 8; // the most lines of a message a card takes from the room to spare
 
-/**
- * Whether the comfortable wall, with `extra` more cards as tall as its
- * tallest, fits the window without scrolling. The copy carries the bar too,
- * as comfortable, since the compact bar can be a line shorter.
- */
 /** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
 const probeWidth = () => innerWidth - edge.dockedWidth();
 
-function comfortableFits(extra, hero) {
+/** Lay `grid` out at fit `f`: its cards' size, columns and what has folded; null is the phone's own column. */
+function wearFit(grid, f) {
+  const set = (name, value) => (value === null ? grid.removeAttribute(name) : grid.getAttribute(name) !== value && grid.setAttribute(name, value));
+  grid.dataset.density = f?.size === "comfortable" ? "comfortable" : "compact";
+  set("data-fit", f?.size === "brief" ? "brief" : null);
+  set("data-fold", f?.fold ? String(f.fold) : null);
+  set("data-cols", f ? String(f.columns) : null);
+  if (f) grid.style.setProperty("--cols", f.columns);
+  else grid.style.removeProperty("--cols");
+  grid.toggleAttribute("data-fold-open", Boolean(f?.fold) && foldOpen);
+}
+
+/**
+ * An unseen copy of the bar, the wall and what sits under it, to measure fits on: one copy for the
+ * whole look, laid out again for each. Call `done` to take it away.
+ */
+function wallProbe() {
   const probe = document.createElement("div");
   probe.inert = true;
   probe.setAttribute("aria-hidden", "true");
@@ -2195,39 +2219,86 @@ function comfortableFits(extra, hero) {
   Object.assign(probe.style, { position: "absolute", top: "0", left: "0", width: `${probeWidth()}px`, visibility: "hidden" });
   const copy = (el) => {
     const c = el.cloneNode(true);
-    c.dataset.density = "comfortable";
     // A copied radio would join the real control's group and take its check.
     for (const input of c.querySelectorAll("input[name]")) input.removeAttribute("name");
-    // Auto judges every card shut: a card's open Full text never turns the wall compact.
-    for (const card of c.querySelectorAll(".card")) {
-      card.style.viewTransitionName = "";
-      card.classList.remove("open-text");
-    }
     return c;
   };
+  const top = copy(bar);
   const grid = copy(wall);
   [...wall.children].forEach((el, i) => carryFit(el, grid.children[i]));
-  grid.dataset.hero = hero;
-  // Without the id, wall.css's #wall .open-text rules miss the copy: Auto
-  // judges every card shut, so opening Full text never turns the wall compact.
-  grid.removeAttribute("id");
-  probe.append(copy(bar), grid);
+  // Judged every card shut and at its least: an open Full text or a longer message never changes the size.
+  for (const card of grid.querySelectorAll(":scope > .card")) {
+    card.style.viewTransitionName = "";
+    card.style.removeProperty("--more");
+    card.classList.remove("open-text", "arriving", "pulse");
+  }
+  grid.removeAttribute("id"); // without it, wall.css's #wall .open-text rules miss the copy
+  const line = foldLine.cloneNode(true);
+  line.removeAttribute("id");
+  probe.append(top, grid, line);
   // The queue file under the cards, as it shows: Auto keeps the whole Agents room in one screen.
   if (!queueSection.hidden && getComputedStyle(queueSection).display !== "none") probe.append(queueSection.cloneNode(true));
   document.body.append(probe);
-  const cards = [...grid.children];
-  const workers = cards.filter((el) => !el.classList.contains("orchestrator")); // one role, one card: the next to come is a worker
-  const tallest = (workers.length ? workers : cards).reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
-  for (let i = 0; i < extra && tallest; i++) {
-    const spare = tallest.cloneNode(true);
-    carryFit(tallest, spare);
-    grid.append(spare);
-  }
-  liftRows(grid); // its rows as the wall would space them, the clones' included
+  const seen = () => [...grid.children].filter((el) => el.classList.contains("card") && el.offsetHeight);
+  const lay = (f, hero) => {
+    wearFit(grid, f);
+    top.dataset.density = grid.dataset.density;
+    grid.dataset.hero = hero;
+    line.hidden = !f.fold;
+  };
   // Fractional heights round up: a wall 0.4 px over still scrolls.
-  const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight;
-  probe.remove();
-  return fits;
+  const height = () => Math.ceil(probe.getBoundingClientRect().height);
+  return {
+    /** Whether fit `f` holds with `extra` more cards, as tall as its tallest worker's: one role, one card, so the next to come is a worker. */
+    fits(f, extra = 0, hero = "short") {
+      lay(f, hero);
+      const spare = [];
+      if (extra) {
+        const cards = seen();
+        const workers = cards.filter((el) => !el.classList.contains("orchestrator"));
+        const tallest = (workers.length ? workers : cards).reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
+        for (let i = 0; i < extra && tallest; i++) {
+          spare.push(tallest.cloneNode(true));
+          carryFit(tallest, spare[i]);
+        }
+        grid.append(...spare);
+      }
+      liftRows(grid); // its rows as the wall would space them, the clones' included
+      const ok = height() <= innerHeight;
+      for (const el of spare) el.remove();
+      return ok;
+    },
+    /** The column counts to try at `size` for `n` cards. */
+    columns(size, n) {
+      wearFit(grid, { size, fold: 0, columns: 1 });
+      const style = getComputedStyle(grid);
+      return columnsFor(size, n, grid.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), parseFloat(style.columnGap));
+    },
+    /** The lines each card's message may add at fit `f`, by key: the room left over, shared among the rows that have more to say. */
+    lines(f, hero) {
+      lay(f, hero);
+      liftRows(grid);
+      const cards = seen();
+      const spare = innerHeight - height();
+      const read = () => cards.map((el) => ({ top: el.offsetTop, h: el.offsetHeight }));
+      const least = read();
+      for (const el of cards) el.style.setProperty("--more", SPARE_LINES);
+      const most = read();
+      const line = parseFloat(getComputedStyle(cards[0].querySelector(".said")).lineHeight);
+      const rows = new Map();
+      cards.forEach((_, i) => {
+        const row = rows.get(least[i].top) ?? rows.set(least[i].top, { h: 0, min: 0, max: 0 }).get(least[i].top);
+        row.h = row.min = Math.max(row.min, least[i].h);
+        row.max = Math.max(row.max, most[i].h);
+      });
+      shareRoom([...rows.values()], [...rows.values()].reduce((a, r) => a + r.min, 0) + Math.max(0, spare));
+      return new Map(cards.map((el, i) => {
+        const row = rows.get(least[i].top);
+        return [el.dataset.key, Math.min(SPARE_LINES, Math.floor((row.h - row.min) / line))];
+      }));
+    },
+    done: () => probe.remove(),
+  };
 }
 
 // Decided on the Agents wall, never on a copy of a room that hides it (Needs you and Today
@@ -2235,31 +2306,76 @@ function comfortableFits(extra, hero) {
 // last decision standing, and the way back decides again before it paints (onView). A chosen
 // density shows at once, the bar's included. The empty state's wall (hidden, no cards) still
 // decides, so the bar follows it.
-function showDensity() {
+// `settled`: only the wall's own height changed (a message came in). The lines shared out stay as
+// they are while the wall still holds, so a card's words never resize its neighbours.
+function showDensity({ settled = false } = {}) {
   const was = shown;
-  const want = phoneNarrow() ? "compact" : choice;
+  const phone = phoneNarrow();
   const away = !wall.hidden && !wall.offsetWidth;
-  if (away && want === "auto") return;
-  if (away) shown = want;
-  else {
-    // Density as ever, on the short hero. Then the hero, the orchestrator's card, stands tall
-    // (wall.css: 350 px wide, across two columns where there are three or more) when the
-    // comfortable wall still fits so; first on the wall, he leaves no cell empty. Neither reads the
-    // hero on screen, so one call decides what the next would. Under a 500 px wall (its content box) he stays short: no probe.
-    shown = resolveDensity(want, shown, (extra) => comfortableFits(extra, "short"));
+  if (away && !phone && choice === "auto") return;
+  if (away || phone) {
+    shownFit = null;
+    shown = phone ? "compact" : choice;
+    wearFit(wall, null);
+    for (const el of wall.children) el.style.removeProperty("--more");
+  } else {
+    const before = shownFit;
+    const probe = wallProbe();
+    const n = wall.querySelectorAll(":scope > .card").length;
+    const columns = new Map(); // by size: the width does not change under one look
+    const at = (size) => columns.get(size) ?? columns.set(size, probe.columns(size, n)).get(size);
+    shownFit = pickFit(stepsFor(choice), at, shownFit, (f, extra) => probe.fits(f, extra));
+    shown = shownFit.size === "comfortable" ? "comfortable" : "compact";
+    if (!shownFit.fold) foldOpen = false;
+    // Then the hero, the orchestrator's card, stands tall (wall.css: 350 px wide, across two columns where
+    // there are three or more) when the comfortable wall still fits so; first on the wall, he leaves no cell
+    // empty. Neither reads the hero on screen, so one call decides what the next would. Under a 500 px wall
+    // (its content box) he stays short: no probe.
     const style = getComputedStyle(wall);
     const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const tallMayShow = shown !== "compact" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
-    wall.dataset.hero = tallMayShow && comfortableFits(0, "tall") ? "tall" : "short";
+    const tallMayShow = shown === "comfortable" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
+    wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
+    const same = before && ["size", "fold", "columns"].every((k) => before[k] === shownFit[k]);
+    wearFit(wall, shownFit);
+    if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
+      const more = n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();
+      for (const el of wall.children) {
+        const lines = more.get(el.dataset.key);
+        if (lines) el.style.setProperty("--more", lines);
+        else el.style.removeProperty("--more");
+      }
+    }
+    probe.done();
   }
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
   liftRows(wall);
+  paintFold();
   syncNames();
   syncFullText();
   sizeLoops();
 }
+
+/** The line the finished cards fold into: how many, and their faces. A card folded with focus in it hands that to the line. */
+function paintFold() {
+  const cards = [...cardOf.values()].filter((c) => !c.orchestrator && c.tone === "done");
+  const folded = Boolean(shownFit?.fold) && cards.length > 0;
+  if (!folded && foldLine.contains(document.activeElement)) wall.focus({ preventScroll: true });
+  foldLine.hidden = !folded;
+  if (!folded) return;
+  const mark = foldLine.querySelector(".mark");
+  if (!mark.firstChild) mark.innerHTML = cards[0].badge; // the done badge, every time
+  setText(foldLine.querySelector(".fold-count"), `${cards.length} done`);
+  setText(foldLine.querySelector(".fold-names"), cards.map((c) => c.name).join(", "));
+  foldLine.setAttribute("aria-expanded", String(foldOpen));
+  const inside = document.activeElement?.closest?.("#wall > .card");
+  if (inside && !inside.checkVisibility()) foldLine.focus({ preventScroll: true });
+}
+foldLine.addEventListener("click", () => {
+  foldOpen = !foldOpen;
+  showDensity();
+});
 
 // Each card loop plays the copy for the size it is drawn at, measured once the hero and
 // density are set. A loop not drawn (a resting card) keeps the copy it has.
@@ -2330,7 +2446,7 @@ function pickDensity(value) {
 let resizeTimer = 0;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(showDensity, RESIZE_SETTLE_MS);
+  resizeTimer = setTimeout(() => showDensity(), RESIZE_SETTLE_MS);
 });
 // A card that grows or shrinks (a needs-you line, a longer error) changes the
 // wall's height without a card arriving: Auto looks again, once a frame. A
@@ -2339,7 +2455,7 @@ let densityFrame = 0;
 new ResizeObserver(() => {
   if (edge.resizing) return; // a drag of a panel's separator measures once, on release
   cancelAnimationFrame(densityFrame);
-  densityFrame = requestAnimationFrame(showDensity);
+  densityFrame = requestAnimationFrame(() => showDensity({ settled: true }));
 }).observe(wall);
 if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () => {});
 if (inTauri) tauri("get_needs_layout").then((l) => {

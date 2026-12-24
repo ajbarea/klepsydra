@@ -126,7 +126,7 @@ test("the needs fill carries 4.5:1 ink, at rest and on hover", () => {
 
 test("only an enabled needs button is filled; the marker rule sets a shadow and no fill", () => {
   const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
-  const fills = [...css.matchAll(/(\.jump[^{]*)\{([^}]*background:[^}]*)\}/g)].map((m) => m[1].trim());
+  const fills = [...css.matchAll(/(\.jump[^{]*)\{([^}]*background:[^}]*)\}/g)].map((m) => m[1].trim()).filter((s) => !s.endsWith("::before")); // the brief card's icon is a mask, in the label's own ink
   assert.deepEqual(fills, ['.jump[data-kind="needs"]', '.jump[data-kind="needs"]:hover:not([aria-disabled="true"])']);
   const mark = css.match(/\.jump\[data-kind="accent"\] \{([^}]*)\}/)[1];
   assert.match(mark, /box-shadow: inset var\(--mark-w\) 0 0 var\(--on-card, var\(--accent\)\)/);

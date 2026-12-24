@@ -280,6 +280,160 @@ def never_scrolls_comfortable(wall):
         page.close()
 
 
+# What the wall never does in Auto (#968): scroll, cut a card, or leave one that needs AJ out.
+FITTED = """() => {
+  const wall = document.getElementById('wall');
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  const cards = [...wall.querySelectorAll(':scope > .card')];
+  const seen = cards.filter(shown);
+  const box = (el) => el.getBoundingClientRect();
+  const holds = (c) => [...c.querySelectorAll('.name, .task, .pill, .jump, .ask, .reply, .error, .menu, .clear')]
+    .filter((el) => shown(el) && box(el).width && (box(el).right > box(c).right + 0.5 || box(el).bottom > box(c).bottom + 0.5 || box(el).left < box(c).left - 0.5));
+  const text = (c, sel) => { const el = c.querySelector(sel); return el && shown(el) && box(el).width ? el : null; };
+  const strip = document.getElementById('done-strip');
+  const folded = cards.filter((c) => !shown(c));
+  return {
+    n: cards.length,
+    fit: `${wall.dataset.density}${wall.dataset.fit ? '/' + wall.dataset.fit : ''}`,
+    columns: getComputedStyle(wall).gridTemplateColumns.split(' ').length,
+    width: Math.round(box(seen.find((c) => !c.classList.contains('orchestrator')) ?? seen[0]).width),
+    scrolls: document.documentElement.scrollHeight > innerHeight,
+    wide: document.documentElement.scrollWidth > innerWidth,
+    under: Math.max(...seen.map((c) => Math.round(box(c).bottom))) - innerHeight,
+    spill: seen.filter((c) => holds(c).length).map((c) => `${c.querySelector('.name').textContent}: ${holds(c).map((el) => el.className)}`),
+    // A name or a state is never cut: its box holds its words.
+    cut: seen.flatMap((c) => ['.name', '.pill .label'].map((sel) => text(c, sel)).filter((el) => el && el.scrollWidth > el.clientWidth + 1 && el.clientWidth).map((el) => el.textContent)),
+    small: seen.flatMap((c) => ['.name', '.task', '.label', '.reply', '.ask'].map((sel) => text(c, sel)).filter((el) => el && parseFloat(getComputedStyle(el).fontSize) < 12).map((el) => el.className)),
+    folded: folded.length,
+    live: folded.filter((c) => c.matches('.asking, .tone-working, .tone-needs, .tone-error, .orchestrator')).length,
+    said: strip && shown(strip) ? strip.textContent.replace(/\\s+/g, ' ').trim() : null,
+  };
+}"""
+
+LINE = "Running the sweep on seed 3 of 5 across all corpora; the median holds and the range is narrower than the last run by a third. "
+
+
+def crowd(n, long=False):
+    """`n` sessions as a busy day has them, orchestrator first: working, asking, done, in error, idle.
+    `long`: every text runs past its card."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    base = [s for s in demo["sessions"] if s["session_id"] != "demo-14-medallion"]
+    lead, rest = base[0], base[1:]
+    states = ("working", "working", "needs_you", "done", "working", "new", "working", "done")
+    out = [lead]
+    for i in range(n - 1):
+        s, status = rest[i % len(rest)], states[i % len(states)]
+        one = {**s, "session_id": f"crowd-{i}", "status": status, "orchestrator": False, "quiet_since": None,
+               "reason": "approve Bash" if status == "needs_you" else None, "error": None}
+        if long:
+            one |= {"name": "A session name long enough to run past the nameplate", "reply": {"text": LINE * 6, "at": demo["at"] - 60}, "said": None,
+                    "where": {**s["where"], "worktree": "comfortable-density-four-and-eight", "branch": "feat/comfortable-density-four-and-eight"}}
+        out.append(one)
+    return shifted({"at": demo["at"], "sessions": out[:n], "speaking": None}, int(time.time()) - demo["at"])
+
+
+def app_wall(wall, width, height, snapshot, layout):
+    """The wall as the app runs it, on `snapshot`: the next ones go in through window.__channel. Nothing moves."""
+    page = wall.browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce")
+    watch(page)
+    page.add_init_script(f"window.__layout = '{layout}';")
+    page.add_init_script(TAURI_STUB % json.dumps(snapshot))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+    painted(page, "document.querySelectorAll('#wall > .card').length > 0")
+    page.wait_for_timeout(SETTLE_MS)
+    return page
+
+
+def never_scrolls(wall, width, height):
+    """Auto sizes 1 to 24 cards so the wall never scrolls (#968), with short text and with long text under status
+    lanes, cards arriving one at a time and leaving again. A name, a state or the smallest size of its words is
+    never the price, and only finished cards ever fold."""
+    for long in (False, True):
+        page = app_wall(wall, width, height, crowd(1, long), "B" if long else "E")
+        bad, sizes = [], []
+        for n in (*range(1, 25), 16, 8, 3):
+            page.evaluate("(snap) => window.__channel.onmessage(snap)", crowd(n, long))
+            page.wait_for_function(f"document.querySelectorAll('#wall > .card').length === {n}")
+            drawn(page)
+            laid(page)
+            got = page.evaluate(FITTED)
+            sizes.append((n, got["fit"], got["columns"], got["width"], got["folded"]))
+            wrong = {k: got[k] for k in ("scrolls", "wide", "spill", "cut", "small", "live") if got[k]}
+            if wrong or got["under"] > 0:
+                bad.append((n, got["fit"], got["columns"], wrong or got["under"]))
+        words = "long" if long else "short"
+        wall.check(not bad, f"{width}x{height}, {words} text: 1 to 24 cards never scroll", bad[:6] or sizes[::4])
+        wall.check(sizes[0][3] >= sizes[23][3], f"{width}x{height}, {words} text: fewer cards are never smaller cards", [sizes[0], sizes[23]])
+        page.close()
+
+
+def served_lead_card_spans(wall):
+    """The phone server's page at tablet widths (#967): the orchestrator's text runs the card's inner width, with no
+    empty column at its right, and his epithet sits between his name and his task."""
+    for width in (700, 860, 900, 960, 1000, 1240, 1400):
+        page = wall.browser.new_page(viewport={"width": width, "height": 1000})
+        watch(page)
+        as_served(page)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 8")
+        page.evaluate("""() => { const w = document.getElementById('wall'); w.dataset.density = 'compact';
+          for (const a of ['data-cols', 'data-fit', 'data-fold']) w.removeAttribute(a);
+          document.querySelector('.card.orchestrator .phone-acts .remote').hidden = false; }""")
+        got = page.evaluate("""() => { const c = document.querySelector('.card.orchestrator'); const s = getComputedStyle(c);
+          const box = c.getBoundingClientRect(); const inner = box.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth);
+          const at = (q) => c.querySelector(q).getBoundingClientRect(); const e = at('.epithet');
+          return { short: Math.round(inner - at('.said').right), epithet: !e.height || (e.top >= at('.name').bottom - 3 && e.bottom <= at('.task').top + 3),
+            tracks: s.gridTemplateColumns, foot: Math.round(box.bottom - at('.remote').bottom) }; }""")
+        wall.check(abs(got["short"]) <= 1 and got["epithet"] and got["foot"] >= 0, f"served, {width} px: the orchestrator's text runs the card's width", got)
+        page.close()
+
+
+def wall_never_scrolls_700(wall):
+    never_scrolls(wall, 700, 1000)
+
+
+def wall_never_scrolls_960(wall):
+    never_scrolls(wall, 960, 1000)
+
+
+def wall_never_scrolls_1280(wall):
+    never_scrolls(wall, 1280, 800)
+
+
+def wall_never_scrolls_1920(wall):
+    never_scrolls(wall, 1920, 1000)
+
+
+def wall_never_scrolls_2560(wall):
+    never_scrolls(wall, 2560, 1300)
+
+
+def wall_fits_while_dragged(wall):
+    """An edge dragged across the breakpoints with 7, 16 and 24 cards: the wall never runs wide on the way, settles
+    without a scrollbar, and a second look at the same size changes nothing."""
+    for n in (7, 16, 24):
+        page = app_wall(wall, 700, 1000, crowd(n), "B")
+        bad = []
+        for width in [*range(700, 1960, 60), *range(1920, 690, -90)]:
+            page.set_viewport_size({"width": width, "height": 1000})
+            laid(page)
+            if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+                bad.append((width, "runs wide on the way"))
+            page.wait_for_timeout(130)
+            laid(page)
+            got = page.evaluate(FITTED)
+            page.evaluate("dispatchEvent(new Event('resize'))")
+            page.wait_for_timeout(130)
+            again = page.evaluate(FITTED)
+            if got["scrolls"] or got["wide"] or got["live"]:
+                bad.append((width, got["fit"], got["columns"], "scrolls"))
+            if [got[k] for k in ("fit", "columns", "folded")] != [again[k] for k in ("fit", "columns", "folded")]:
+                bad.append((width, got["fit"], again["fit"], "changed on a second look"))
+        wall.check(not bad, f"{n} cards, an edge dragged from 700 to 1920 and back: never a scrollbar, never a second thought", bad[:6])
+        page.close()
+
+
+
 def same_cards(n):
     """The demo with `n` copies of its speaking session: every card alike, so
     the spare card Auto asks for adds no height of its own."""
@@ -9752,6 +9906,13 @@ def main() -> int:
             theme_renames_the_queue_file_keeper,
             grows,
             never_scrolls_comfortable,
+            wall_never_scrolls_700,
+            wall_never_scrolls_960,
+            wall_never_scrolls_1280,
+            wall_never_scrolls_1920,
+            wall_never_scrolls_2560,
+            wall_fits_while_dragged,
+            served_lead_card_spans,
             bar_of_comfortable,
             note_clear_of_exchange,
             ledger_line_clear_of_text,

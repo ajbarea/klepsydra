@@ -352,6 +352,11 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
   padding: var(--card-gap) var(--wall-pad) var(--wall-pad);
   container: wall / inline-size; /* card-width rules below query the wall, not the window */
 }
+/* Auto's fit (cardfit.js) sets how many columns: never narrower than --card-min, so while an edge
+   is dragged, before the next look, a column drops out and no card runs past the window. */
+.wall[data-cols] {
+  grid-template-columns: repeat(auto-fill, minmax(max(min(var(--card-min), 100%), (100% - (var(--cols) - 1) * var(--card-gap)) / var(--cols) - 0.5px), 1fr));
+}
 /* Comfortable rows leave room for the figures that break the frame, each row as much as its own
    figures rise past its top and 8 px clear (#877): a row of slim busts sits closer than a row of
    standing figures. Grid has one row gap for every row, so wall.js (rowlift.js) measures each row
@@ -717,7 +722,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 /* The same in Compact, whose gaps are 12 px: a larger portrait, and the epithet between his name and his task. */
 @container wall (min-width: 852px) and (max-width: 1283.98px) {
-  .wall[data-density="compact"] > .card.orchestrator {
+  .wall[data-density="compact"]:not([data-fit]) > .card.orchestrator {
     --wall-face: 84px;
     grid-column: 1 / -1;
     min-height: var(--worker-h, 0px);
@@ -731,10 +736,23 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
       "said said said said said"
       "menu note note note note";
   }
-  .wall[data-density="compact"] .card.orchestrator .name { font-size: 20px; align-self: end; }
-  .wall[data-density="compact"] .card.orchestrator .epithet:not([hidden]) { display: flex; margin-left: var(--head-gap); color: var(--text-dim); }
-  .wall[data-density="compact"] .card.orchestrator .herald { grid-row: 1 / 4; }
-  .wall[data-density="compact"] .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
+  /* The phone server's page at this width: the same, with its own row of buttons under the foot (#967). */
+  .served .wall[data-density="compact"]:not([data-fit]) > .card.orchestrator {
+    grid-template-rows: auto auto auto auto auto 1fr auto auto;
+    grid-template-areas:
+      "face name pill clear jump"
+      "face epithet epithet epithet epithet"
+      "face task task task task"
+      "meta meta meta meta meta"
+      "ask ask ask ask ask"
+      "said said said said said"
+      "menu note note note note"
+      "remote remote remote remote remote";
+  }
+  .wall[data-density="compact"]:not([data-fit]) .card.orchestrator .name { font-size: 20px; align-self: end; }
+  .wall[data-density="compact"]:not([data-fit]) .card.orchestrator .epithet:not([hidden]) { display: flex; margin-left: var(--head-gap); color: var(--text-dim); }
+  .wall[data-density="compact"]:not([data-fit]) .card.orchestrator .herald { grid-row: 1 / 4; }
+  .wall[data-density="compact"]:not([data-fit]) .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
 }
 /* A card with more to show than its figure is deep gives up rows until it fits (tight.js, by measure).
    1: the reply. An ask or an error drops its words, which a screen reader still reads, and its Play button, if it has one, sits on their own line. */
@@ -1041,6 +1059,11 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    or one while the card asks or shows an error, since that is the news. */
 .card.asking .said p.reply,
 .said:has(.error:not([hidden])) p.reply { -webkit-line-clamp: 1; }
+/* Compact shares out the window's room to spare as more lines of the message (wall.js --more). */
+.wall[data-cols][data-density="compact"] .said p.reply { -webkit-line-clamp: calc(2 + var(--more, 0)); }
+.wall[data-cols][data-density="compact"] .card.asking .said p.reply,
+.wall[data-cols][data-density="compact"] .said:has(.error:not([hidden])) p.reply { -webkit-line-clamp: calc(1 + var(--more, 0)); }
+.wall[data-fit="brief"] .said p.reply { -webkit-line-clamp: calc(1 + var(--more, 0)); }
 .said p.prompt { -webkit-line-clamp: 1; color: var(--text-dim); padding-left: 10px; border-left: 2px solid var(--card-line); }
 .said .reply { color: var(--text); }
 .reply-line { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
@@ -1177,6 +1200,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall[data-density="compact"] { grid-auto-rows: 1fr; }
 /* The orchestrator's own row (rowlift.js) takes its own height, so its larger portrait grows no worker's. */
 .wall[data-density="compact"][data-lead-row] { grid-template-rows: auto; }
+/* Sized to fit, each row takes its own height, so a row with more to say gets the room. */
+.wall[data-density="compact"][data-cols] { grid-auto-rows: auto; }
 .wall[data-density="compact"] .card {
   display: grid;
   grid-template-columns: var(--wall-face) minmax(var(--name-floor), 1fr) auto max-content max-content;
@@ -1237,7 +1262,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    content, which the Ledger's tab narrows. */
 @container wall (max-width: 499.98px) {
   /* The phone wall keeps its own one-line header (.served), so these are the desktop's. */
-  :root:not(.served) .wall[data-density="compact"] .card {
+  :root:not(.served) .wall[data-density="compact"]:not([data-fit]) .card {
     grid-template-rows: auto auto auto auto auto 1fr auto;
     grid-template-areas:
       "face name name name name"
@@ -1249,7 +1274,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
       "menu note note note note";
   }
   /* The pill keeps to its share of the line: its time gives way first ("12m qu…"). */
-  :root:not(.served) [data-density="compact"] .pill { justify-self: start; max-width: calc(100% - var(--head-gap)); margin-left: var(--head-gap); }
+  :root:not(.served) [data-density="compact"]:not([data-fit]) .pill { justify-self: start; max-width: calc(100% - var(--head-gap)); margin-left: var(--head-gap); }
 }
 [data-density="compact"] .jump,
 [data-density="compact"] .clear {
@@ -1322,6 +1347,82 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 [data-density="compact"] .ask .badge { width: 14px; height: 14px; }
 [data-density="compact"] .said { grid-area: said; gap: 2px; margin-top: var(--space-2); font-size: 13px; line-height: 1.4; }
 [data-density="compact"] .updated { display: none; }
+
+/* Brief, the smallest card that still reads (#968, cardfit.js): name, state, task and a line of the
+   message, Open terminal as its icon. Everything else is on the full card. A note, the undo window
+   and a wrap-up's line lie over the card's foot, so none of them resizes the wall. */
+.wall[data-fit="brief"] {
+  --card-min: 206px;
+  --card-gap: var(--space-3);
+  --card-pad: var(--space-2) var(--space-3);
+  --head-gap: var(--space-3);
+  --wall-face: 42px;
+  --face-inset: 5px;
+}
+.wall[data-fit="brief"] > .lane-head { display: none; } /* the cards keep the lanes' order */
+.wall[data-fit="brief"] .card {
+  position: relative;
+  grid-template-columns: var(--wall-face) minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto auto 1fr;
+  grid-template-areas:
+    "face name jump"
+    "face pill menu"
+    "task task task"
+    "ask ask ask"
+    "said said said";
+}
+.wall[data-fit="brief"] > .card.orchestrator { grid-column: span min(2, var(--cols)); min-height: 0; }
+.wall[data-fit="brief"] .name { font-size: 15px; align-self: center; }
+.wall[data-fit="brief"] .pill { justify-self: start; max-width: calc(100% - var(--head-gap)); margin-left: var(--head-gap); padding-block: 2px; }
+.wall[data-fit="brief"] .task { grid-area: task; margin: var(--space-1) 0 0; font-size: 12.5px; }
+.wall[data-fit="brief"] .ask { margin-top: var(--space-1); padding: 2px var(--space-2); font-size: 12px; }
+.wall[data-fit="brief"] .said { margin-top: 2px; font-size: 12.5px; line-height: 18px; }
+.wall[data-fit="brief"] :is(.meta, .prompt, .ledger-line, .why, .epithet, .to-needs, .updated) { display: none; }
+.wall[data-fit="brief"] :is(.play, .note:empty) { display: none; } /* an empty note would hold a row */
+.wall[data-fit="brief"] .jump { width: 28px; min-height: 24px; margin-left: var(--space-2); padding: 0; font-size: 0; }
+.wall[data-fit="brief"] .jump::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: auto;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4 4 4-4 4M8.5 12.5H13'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.wall[data-fit="brief"] .clear { grid-area: jump; min-height: 24px; margin-left: var(--space-2); padding: 0 var(--space-3); }
+.wall[data-fit="brief"] button.menu { grid-area: menu; justify-self: end; margin: 0; }
+.wall[data-fit="brief"] .card :is(.note:not(:empty), .ending:not([hidden]), .wrapup:not([hidden])) {
+  position: absolute;
+  inset: auto 0 0;
+  max-width: none;
+  margin: 0;
+  padding: 3px var(--space-3);
+  border-radius: 0 0 12px 12px;
+  background: var(--card-bg);
+  border-top: 1px solid var(--card-line);
+}
+/* The wall is still too full: the finished cards fold into the line under it, then the resting ones keep their name and state. */
+.wall[data-fold]:not([data-fold-open]) > .card.tone-done:not(.orchestrator) { display: none; }
+.wall[data-fold="2"] > .card.dim:not(.orchestrator) :is(.task, .said, .ask) { display: none; }
+.done-strip {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: calc(100% - 2 * var(--space-5));
+  min-height: 30px;
+  margin: 0 var(--space-5) var(--space-3);
+  padding: 0 var(--space-5);
+  text-align: left;
+  font-size: 13px;
+}
+.done-strip .mark { flex: none; display: grid; }
+.done-strip .badge { width: 14px; height: 14px; }
+.done-strip .fold-count { flex: none; }
+.done-strip .fold-names { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.done-strip .fold-caret { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.done-strip[aria-expanded="true"] .fold-caret { rotate: 180deg; }
 
 /* The ledger line takes the foot slot: the three most telling parts of the
    receipt and the chip, on the line a note or Open terminal's reason would
@@ -1767,6 +1868,21 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
     "menu note note note note"
     "remote remote remote remote remote";
 }
+/* The brief card on a wide page from the phone server: its buttons take a row of their own too. */
+.served .wall[data-fit="brief"] .card {
+  grid-template-rows: auto auto auto auto 1fr auto;
+  grid-template-areas:
+    "face name jump"
+    "face pill menu"
+    "task task task"
+    "ask ask ask"
+    "said said said"
+    "remote remote remote";
+}
+/* No button here leaves a note, so its empty line goes to the message, unless a ledger or wrap-up line sits there. */
+.served .wall[data-density="compact"] .note:empty { display: none; }
+.served .wall[data-density="compact"]:not([data-cols]) .card:not(:has(:is(.ledger-line, .wrapup):not([hidden]))) .said p.reply { -webkit-line-clamp: 3; }
+.served .wall[data-density="compact"]:not([data-cols]) .card.asking:not(:has(:is(.ledger-line, .wrapup):not([hidden]))) .said p.reply { -webkit-line-clamp: 2; }
 [data-density="compact"] a.remote { flex: 1; justify-content: center; }
 /* Full text and Open in Claude: in the footer's row on the full card, a row
    of their own under the foot on the compact one. */

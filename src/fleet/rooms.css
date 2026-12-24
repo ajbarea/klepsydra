@@ -59,8 +59,8 @@
 
 /* Which room shows. data-view is the one in the wall's place; data-drawer is E's Needs you beside it:
    docked, it pushes the wall or the streams; on narrow screens it lies over them, dimmed. */
-body[data-view="needs"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
-body[data-drawer]:not(.needs-docked) :is(#wall, #empty, .limits, #queue-file, #water-clock) { filter: brightness(0.55) saturate(0.8); transition: filter 160ms ease; }
+body[data-view="needs"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { display: none !important; }
+body[data-drawer]:not(.needs-docked) :is(#wall, #done-strip, #empty, .limits, #queue-file, #water-clock) { filter: brightness(0.55) saturate(0.8); transition: filter 160ms ease; }
 /* The streams answer a press, not a click: under the drawer it only shuts the drawer (sidepanel.js). */
 body[data-drawer]:not(.needs-docked) #water-clock { pointer-events: none; }
 

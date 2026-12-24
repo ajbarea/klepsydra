@@ -71,7 +71,7 @@
   overflow: hidden;
 }
 :root[data-scheme="light"] #water-clock { color-scheme: light; }
-body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
+body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { display: none !important; }
 #water-clock:focus { outline: none; }
 #water-clock button { font: inherit; color: inherit; }
 #water-clock :focus-visible { outline: 2px solid var(--ivory); outline-offset: 2px; }
