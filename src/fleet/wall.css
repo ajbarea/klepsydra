@@ -700,12 +700,12 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 /* Two columns (the split view): the orchestrator's card is a row of its own above the workers,
    never shorter than the tallest of them (--worker-h, rowlift.js). His figure is the tall one
-   whatever they are doing, so his text never moves with their state, and the loop's 1x copy
-   serves (idle.js). His epithet, his chips and his summary show whole. */
+   whatever they are doing, so his text never moves with their state (above status lanes it grows
+   with his row, cards.css), and the loop's 1x copy serves (idle.js). His epithet, his chips and his summary show whole. */
 @container wall (min-width: 856px) and (max-width: 1291.98px) {
   .wall:not([data-density="compact"]) > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
   .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
-  /* No taller a line than a worker's 21 px name, so its box stays clear of the pill above it. */
+  /* No taller a line than a worker's band gives a name. */
   .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 24px; line-height: 1; }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) header { grid-template-columns: max-content minmax(0, 1fr); }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) .marks:not(:empty) { justify-self: start; }
@@ -802,7 +802,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks svg { width: 15px; height: 9px; flex: none; }
-/* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
+/* The state's label gives way before the buttons beside it. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill :is(.label, .age) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A needs-you line beside the figure wraps when it must: the tool's own name takes a line of its
    own, the line's whole width, once it and eight characters of lead no longer fit beside the mark.

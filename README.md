@@ -737,8 +737,8 @@ are idle or ended (an error count only when one exists), then **CI** and
   keeps its gap at 12 o'clock, at most five show with "+N" beside the ring for
   the rest (a shell keeps at least one), and the ring is plain with none out.
   The ring's tooltip names the two kinds;
-- a status pill, top right, with the badge, label and age, and the reason on
-  an ended or error card;
+- its state: a badge, a label and an age, with the reason on an ended or error card. In Comfortable
+  they stand at the left of the card's base; in Compact, beside the name;
 - what is out ("2 agents, 1 shell, 1 task") and, once the turn has ended with
   that work still running, "prompt free": the session takes a new prompt
   meanwhile. Screen readers hear it; **Full text** shows it;
@@ -772,10 +772,9 @@ a click outside shuts it, and focus goes back to the card. The view grows out of
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
 
-Each card wears its character's colour: its edge, the line under its header,
-a wash behind the figure and its chips (#247). Status is the pill's. Only the
-exceptions are loud: a card that needs you takes an amber frame and a filled
-amber pill, and an error card a vermillion frame. A done, not-started, silent
+Each card wears its character's colour: its edge, the light behind the figure, its name in Comfortable
+and its chips (#247). Status is the card's base in Comfortable, and the whole card in Compact
+([Density](#density)). Only the exceptions are loud: amber when a card needs you, red on an error. A done, not-started, silent
 or ended card shrinks to a slim row (its name, where it worked, its latest
 reply on one line and its buttons), and ended, silent and not-started ones are
 dimmer. The grid uses
@@ -913,7 +912,7 @@ klepsydra's tmux, which you end yourself.
 **Density** in Settings is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
 [Today's streams](#today-the-water-clock). Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
 the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
-content), four cards while no orchestrator runs, and eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
+content), four cards while no orchestrator runs, and eight fit it maximised (three columns, or four when what the cards ask needs the height, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
 MCP tool, or every card ending on a long API error, each with a long session
 name, place and branch, twelve other repos, a crew, a long prompt and reply,
@@ -924,7 +923,7 @@ Both give way as Auto does while the wall would scroll: Comfortable drops the na
 to the brief card and the line of finished ones described below.
 In Compact the card itself is the state: a card that needs you is amber all over, one that stopped on an error is red,
 a working one is tinted with a lit edge, and a finished or resting one is dark with only its edge. The task is
-the largest line, beside a 64 px portrait (crew ring and speaking waves included) and the smaller name;
+the largest line, beside a 64 px portrait (crew ring and speaking waves included, in black or white on amber and red) and the smaller name;
 then one line for where it works, the crew and a "+N" chip
 for the other repos it touched (hover it for their names); and the exchange,
 the reply on two lines. The orchestrator's card, the widest, is only tinted, and its figure moves there as it does in Comfortable.
@@ -1131,18 +1130,19 @@ each painted character.
 On a Comfortable card the character stands at the left, over the card's top edge, lit from behind in their
 colour, which fades out before the words. The whole base of the card is its state: amber when it needs you, red
 on an error, a quiet tint otherwise, with the state and its time at the left and **Open terminal** at the right.
-The base cuts the figure at one height for every worker. Beside the figure
+The base cuts the figure in a straight line. Beside the figure
 sit the name in classical capitals (Cinzel, bundled under the
 SIL Open Font License) in the character's colour, the task at the same size on up to four lines, where it works, and the
 last message. The orchestrator's card also shows its epithet ("Master of the Forge"); a worker's is in the
-whole session, one click away. Tests check that every name, and every word on a state's
-colour, keeps 4.5:1 on every palette, dark and light. A resting card is slim: a
+whole session, one click away. Tests check that every name, and the ink on each state's colour, keeps 4.5:1 on every
+palette, and measure every word on every kind of card against the pixels under it, dark and light. A resting card is slim: a
 half-figure in a short band, dimmed and grey when it is quiet or ended. On a figure the crew ring would
 cross the face, so its arcs ride a small plinth beside the name instead (on a slim card, at the figure's foot), the
 same thick and thin arcs in the same order, and the speaking waves rise behind
 the head. A medallion keeps its round portrait and ring. A new
 card's figure steps in and its light rises, once, unless the system asks for
-reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait and its ring, but for the orchestrator.
+reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait and its ring; the
+orchestrator's figure keeps the row of arcs at its foot and the waves behind his head there too.
 
 A character with an idle loop (Hephaestus, and Athena, the orchestrator's other
 face) breathes in their figure's place: a muted cut-out video of 2.6 s (his) or

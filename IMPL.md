@@ -6,6 +6,10 @@
   (`src/wall.html`). The phone's page keeps its own compact card (`:root:not(.served)`). Picked 12-24 by a blind panel (three judges and a chair), recorded on #968.
 - **Checks**: `src/fleet-cards.test.js` (every name and every word on a state's colour at 4.5:1 on every palette, dark and light), the wall suite, the phone suite.
 - **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`; `scripts/test_phone_browser.py`.
+- **Reviewed**: r1 (fresh Opus): 2 Blocking (in Compact, parts of an amber or red card kept their own ground under the state's ink; the card's own focus ring was drawn in that ink on the wall), 9 Should-fix, 6 nits.
+  Fixed: one rule gives everything on a state's surface that state's colours. In Compact the orchestrator keeps his crew marks and his voice's ring, and stands on the card's foot.
+- **Held by** `cards_read_comfortable`, `_compact`, `_brief`: every word on nine kinds of card against the pixels under it, three themes, dark and light, with hover, Undo and a note; each fault above, put back, fails there.
+- **Left as it is**: above status lanes the orchestrator's figure grows with his row, so his text starts further right as it does (the growing cards replace that rule).
 - **Next**: CPU before and after (the method of #718 and #730), the clip, independent review, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
 
 ## Planned: #1090, the size switch in the top bar (its own small PR, straight after #1051 lands, before the growing cards)

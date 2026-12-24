@@ -11,6 +11,32 @@
 .card.tone-error { --sign: var(--danger-bg); --sign-ink: var(--danger-ink); }
 .card:is(.tone-needs, .tone-error) .pill .badge .shape { fill: var(--sign-ink); stroke: none; }
 .card:is(.tone-needs, .tone-error) .pill .badge .ink { fill: var(--sign); }
+/* What lies on a state's own surface (Comfortable's base, the whole Compact card) is written, lined and filled from its two
+   colours alone: its words, its buttons, and the note or the undo that covers its rows. */
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions,
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) {
+  --text: var(--sign-ink);
+  --text-dim: var(--sign-ink);
+  --text-quiet: var(--sign-ink);
+  --text-error: var(--sign-ink);
+  --text-done: var(--sign-ink);
+  --pill-age: var(--sign-ink);
+  --card-bg: var(--sign);
+  --button-bg: color-mix(in oklab, var(--sign-ink) 10%, var(--sign));
+  --button-hover: color-mix(in oklab, var(--sign-ink) 14%, var(--sign));
+  --button-line: color-mix(in oklab, var(--sign-ink) 60%, var(--sign));
+  --card-line: color-mix(in oklab, var(--sign-ink) 60%, var(--sign));
+  --ring-track: color-mix(in oklab, var(--sign-ink) 40%, var(--sign));
+  --badge-ring: var(--sign);
+}
+/* The focus ring of what is on it; the card's own ring stands outside it, on the wall, and keeps the wall's. */
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions,
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) > * { --card-focus: var(--sign-ink); }
+/* The main button, filled in the ink. Off, it is an outline (wall.css). */
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions button:not(.chip, [aria-disabled="true"]),
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) .jump:not([aria-disabled="true"]) { background: var(--sign-ink); color: var(--sign); border-color: transparent; box-shadow: none; }
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions button:not(.chip, [aria-disabled="true"]):hover,
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) .jump:not([aria-disabled="true"]):hover { background: color-mix(in oklab, var(--sign-ink) 86%, var(--sign)); }
 
 /* ---- Comfortable: the relief ---- */
 
@@ -62,22 +88,23 @@
 .wall:not([data-density="compact"]) > .card > .actions .pill .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wall:not([data-density="compact"]) > .card > .actions .pill .when { flex-shrink: 100000; } /* the time gives way before the state */
 .wall:not([data-density="compact"]) > .card > .actions :is(.note, .ending) { margin-right: 0; }
+.wall:not([data-density="compact"]) > .card > .actions .note { flex-shrink: 1000; } /* a long note wraps before the state is cut */
 .wall:not([data-density="compact"]) > .card > .actions .why { flex-shrink: 100000; } /* the button's title and name say it too */
-.wall:not([data-density="compact"]) > .card > .actions:has(.clear:not([hidden])) .why { display: none; } /* "session ended", which the state says */
-.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions { --card-focus: var(--sign-ink); --badge-ring: var(--sign); }
-.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions button:not(.chip) { background: var(--sign-ink); color: var(--sign); border-color: transparent; box-shadow: none; }
-.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions button:not(.chip):hover:not([aria-disabled="true"]) { background: color-mix(in oklab, var(--sign-ink) 86%, var(--sign)); }
-.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions button[aria-disabled="true"] { background: transparent; color: inherit; border-color: currentColor; }
+.wall:not([data-density="compact"]) > .card > .actions:has(.clear:not([hidden])) .why { display: none; } /* the button's title and name still say why it is off */
 .wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions :is(.chip, .partial) { border-color: currentColor; }
 
 /* A full card: the character's light fades out before the words, and the name is no louder than the task. */
-.wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) header { --task-lines: 2; border: 0; background: none; padding-bottom: 0; }
+.wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) header {
+  --task-lines: 2;
+  align-content: center; /* beside the middle of the portrait */
+  border: 0;
+  padding-bottom: 0;
+  /* Behind the portrait alone: the rows under it start at the card's edge. */
+  background: radial-gradient(circle calc(var(--wall-face) / 2 + 18px) at calc(29px + var(--wall-face) / 2) calc(20px + var(--wall-face) / 2), color-mix(in oklab, var(--on-card, var(--light)) 45%, transparent) 50%, transparent);
+}
 .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) .stage,
 .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim, .orchestrator) .epithet { display: none; }
-.wall:not([data-density="compact"]) > .card:not(.slim) {
-  --text-from: 176px;
-  background: linear-gradient(90deg, color-mix(in oklab, var(--on-card, var(--light)) 30%, var(--card-bg)), var(--card-bg) var(--text-from)) var(--card-bg);
-}
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim) { background: linear-gradient(90deg, color-mix(in oklab, var(--on-card, var(--light)) 30%, var(--card-bg)), var(--card-bg) var(--text-from)) var(--card-bg); }
 .wall:not([data-density="compact"]) > .card.has-menu:not(.slim, .orchestrator) { min-height: 204px; } /* the open actions menu ends 48 px clear of Open terminal */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header {
   height: auto;
@@ -100,7 +127,7 @@
 .wall:not([data-density="compact"]) > .card.has-menu:not(.has-stand:not(.slim)) header { padding-right: calc(var(--space-3) + 24px + var(--space-2)); }
 .wall:not([data-density="compact"]) > .card.has-stand.has-menu:not(.slim) header { padding-right: calc(var(--space-3) + 24px + var(--space-2)); }
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) .stage { display: none; }
-.wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator) .epithet { display: none; } /* the session view says it */
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator) :is(.epithet, .herald-epithet) { display: none; } /* the session view says it */
 .wall:not([data-density="compact"]) > .card:not(.slim, .orchestrator) .name { font-size: 17px; line-height: 1.2; }
 .wall:not([data-density="compact"]) > .card:not(.slim) .name { color: var(--accent-ink, var(--ivory)); }
 .wall:not([data-density="compact"]) > .card:not(.slim) .task {
@@ -114,6 +141,7 @@
   font-weight: 600;
   line-height: 1.28;
 }
+.wall:not([data-density="compact"]) > .card.open-text .task { display: block; -webkit-line-clamp: none; } /* Full text, on the phone server's page */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator, .has-loop) .look { bottom: var(--bar-h); clip-path: inset(-140px -40px 0); } /* cut on the base's straight line, not round the card's corner */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .open-text, .asking, .tone-error, [data-tight]) .said p.reply { -webkit-line-clamp: 3; }
 
@@ -136,18 +164,15 @@
 :root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) {
   border-left-color: var(--sign-ink);
   color: var(--sign-ink);
-  --text: var(--sign-ink);
-  --text-dim: var(--sign-ink);
-  --text-quiet: var(--sign-ink);
-  --text-error: var(--sign-ink);
-  --pill-age: var(--sign-ink);
-  --card-focus: var(--sign-ink);
 }
+/* An agent's own colour, or the voice's gold, is lost on amber and red: the ring and the waves are in the ink. */
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) :is(.ring .seg:not(.leave), .waves circle) { stroke: var(--sign-ink); }
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) .ask .badge .shape { fill: var(--sign-ink); stroke: none; }
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) .ask .badge .ink { fill: var(--sign); }
 :root:not(.served) .wall[data-density="compact"] > .card:is(.tone-done, .dim) { background: var(--card-quiet); box-shadow: inset 0 0 0 1px var(--card-line); }
 :root:not(.served) .wall[data-density="compact"] > .card .pill { background: none; box-shadow: none; color: inherit; padding-inline: 0; }
 :root:not(.served) .wall[data-density="compact"] > .card .ask { background: none; padding-inline: 0; color: inherit; }
 :root:not(.served) .wall[data-density="compact"] > .card .name { align-self: center; font-size: 13.5px; font-weight: 600; color: var(--text-dim); letter-spacing: 0; }
-:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) .jump { background: var(--sign-ink); color: var(--sign); border-color: transparent; box-shadow: none; }
 :root:not(.served) .wall[data-density="compact"] > .card .task {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -168,9 +193,22 @@
 :root:not(.served) .wall[data-fit="brief"] > .card.orchestrator { --lead-w: clamp(80px, 24%, 132px); }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.tone-needs { --sign: color-mix(in oklab, var(--fill-needs) 24%, var(--card-bg)); --sign-ink: var(--text); }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.tone-error { --sign: color-mix(in oklab, var(--danger-bg) 24%, var(--card-bg)); --sign-ink: var(--text); }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator:is(.tone-needs, .tone-error) { --text-error: var(--text); --text-done: var(--text); } /* neither colour reads on the tint */
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) { padding-left: calc(var(--lead-w) + var(--space-3)); --wall-face: 0px; --head-gap: 0px; min-height: max(128px, var(--worker-h, 0px)); }
-:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .portrait { display: none; }
-:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .look { position: absolute; grid-area: auto; inset: 0 auto 0 0; width: var(--lead-w); height: auto; border-radius: 0; overflow: clip; }
+/* His crew rides a plaque at the figure's foot, and the voice's waves rise behind his head, as in Comfortable. */
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .aura { display: grid; position: absolute; z-index: 0; inset: 0 auto 0 0; width: var(--lead-w); overflow: clip; container-type: inline-size; } /* 100cqi in it is his figure's width */
+/* He stands on the card's foot; in a card lower than he is, he shows from the head down. */
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) :is(.look, .aura) { align-content: safe end; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .portrait { grid-area: 1 / 1; position: relative; left: auto; top: auto; width: 100%; height: auto; aspect-ratio: var(--stand-a, 1); } /* the figure's own box, wherever he stands */
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .portrait .waves {
+  inset: calc(var(--stand-hy) * 100% - 29cqi) auto auto calc(var(--stand-hx) * 100% - 29cqi);
+  width: 58cqi;
+  height: 58cqi;
+}
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .portrait :is(.ring, .face, .more) { display: none; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .marks:not(:empty) { display: flex; justify-content: center; left: 0; bottom: 0; translate: none; box-sizing: border-box; width: var(--lead-w); padding: 0 var(--space-1); background: var(--card-bg); border: 0; border-top: 1px solid var(--card-line); border-radius: 0; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .marks svg { flex: 0 1 22px; min-width: 0; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .look { display: grid; position: absolute; grid-area: auto; inset: 0 auto 0 0; width: var(--lead-w); height: auto; border-radius: 0; overflow: clip; }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) video.loop { display: block; width: 100%; height: auto; pointer-events: none; }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .where { flex-wrap: wrap; } /* beside his figure the chips take a second line, none cut */
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator .pill :is(.age, .when) { color: var(--text-dim); }

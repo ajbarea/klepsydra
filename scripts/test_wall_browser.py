@@ -31,6 +31,7 @@ Needs Playwright's Chromium (`uvx playwright install chromium`), or a Chrome
 at $KLEPSYDRA_CHROME.
 """
 
+import base64
 import contextlib
 import functools
 import http.server
@@ -1297,6 +1298,207 @@ def comfortable(wall, width, cards):
     pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     return page
+
+
+# Every word and button mark on the cards against the pixels it stands on, from a screenshot taken with the words
+# clear: what reads under its least contrast (4.5, large text and marks 3), as [card, what, words, contrast].
+CARDS_READ = """async (shot) => {
+  const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob());
+  const make = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
+  const c = make(img.width, img.height), dot = make(1, 1);
+  c.drawImage(img, 0, 0);
+  const rgb = (color) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = color; dot.fillRect(0, 0, 1, 1); return dot.getImageData(0, 0, 1, 1).data; };
+  const lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const over = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const low = [];
+  let seen = 0;
+  const test = (card, what, words, color, rect, least) => {
+    const [x0, x1, y0, y1] = [Math.max(rect.left, 0), Math.min(rect.right, img.width), Math.max(rect.top, 0), Math.min(rect.bottom, img.height)];
+    if (x1 - x0 < 3 || y1 - y0 < 3) return;
+    seen++;
+    const ink = lum(rgb(color)), got = [];
+    for (let i = 0; i <= 12; i++) for (const f of [0.25, 0.5, 0.75]) {
+      const x = Math.min(img.width - 1, Math.floor(x0 + ((x1 - x0 - 1) * i) / 12)), y = Math.floor(y0 + (y1 - y0) * f);
+      got.push(over(ink, lum(c.getImageData(x, y, 1, 1).data)));
+    }
+    got.sort((a, b) => a - b);
+    const r = got[Math.floor(got.length * 0.1)]; // a line or an edge under a word or two is no ground
+    if (r < least) low.push([card.dataset.key + ' ' + card.className.match(/tone-\\w+/)[0], what, words.slice(0, 24), +r.toFixed(2)]);
+  };
+  for (const card of document.querySelectorAll('#wall > .card')) {
+    if (!card.checkVisibility()) continue;
+    const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const el = n.parentElement, s = getComputedStyle(el), size = parseFloat(s.fontSize);
+      if (!n.data.trim() || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || size < 6 || el.closest('.visually-hidden, .crew-line, svg')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      let box = range.getClientRects()[0];
+      if (!box) continue;
+      let clip = { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+      for (let p = el; p && p !== card.parentElement; p = p.parentElement) {
+        if (getComputedStyle(p).overflowX === 'visible' || getComputedStyle(p).display === 'contents') continue;
+        const b = p.getBoundingClientRect();
+        clip = { left: Math.max(clip.left, b.left), right: Math.min(clip.right, b.right), top: Math.max(clip.top, b.top), bottom: Math.min(clip.bottom, b.bottom) };
+      }
+      const large = size >= 24 || (size >= 18.66 && +s.fontWeight >= 700);
+      test(card, el.className || el.tagName, n.data.trim(), s.color, clip, large ? 3 : 4.5);
+    }
+    for (const b of card.querySelectorAll('.ask .badge, .pill .badge')) {
+      const shape = b.querySelector('.shape');
+      if (b.checkVisibility() && shape) test(card, 'badge in ' + b.closest('.ask, .pill').className, '', getComputedStyle(shape).fill, { left: b.getBoundingClientRect().left - 5, right: b.getBoundingClientRect().left - 1, top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom }, card.matches('.dim') ? 0 : 1.5); // its words say it too: it only has to show
+    }
+    for (const b of card.querySelectorAll('button.menu, button.play, .jump')) {
+      const svg = b.querySelector('svg');
+      if (!b.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      if (svg) test(card, 'mark of ' + b.className, '', getComputedStyle(b).color, svg.getBoundingClientRect(), 3);
+      else if (parseFloat(getComputedStyle(b).fontSize) === 0) test(card, 'mark of ' + b.className, '', getComputedStyle(b).color, b.getBoundingClientRect(), 3);
+    }
+  }
+  return { seen, low };
+}"""
+# With the words clear, a screenshot is what they stand on.
+WORDS_CLEAR = "#wall * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; transition: none !important; } #wall button svg, #wall .jump::before { visibility: hidden !important; }"
+
+
+def every_kind(lead):
+    """One card of each kind, the orchestrator first and `lead` in state: with a crew of seven, refused calls and missed telemetry."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    by = {s["session_id"]: s for s in demo["sessions"]}
+    crew = {"agents": 4, "shells": 3}
+    chips = {"ledger_partial": True}
+    refused = {**by["demo-11-am_fenrir"]["ledger"], "guardrail_rejects": 3}
+    states = {"needs_you": {"reason": "approve Bash"}, "error": {"reason": "overloaded", "error": "API error: overloaded (529). The turn stopped."}, "working": {"reason": None}}
+    out = [
+        {**by["demo-1-am_michael"], "status": lead, "background": crew, **states[lead]},
+        {**by["demo-11-am_fenrir"], "background": crew, "ledger": refused, **chips},
+        {**by["demo-15-af_heart"], "name": None, "tmux": None},
+        {**by["demo-6-af_nova"], "tmux": {**by["demo-6-af_nova"]["tmux"], "socket": by["demo-2-af_bella"]["tmux"]["socket"]}, "background": crew, "ledger": refused, **chips},
+        {**by["demo-2-af_bella"], "ledger": refused, **chips},
+        by["demo-5-bf_isabella"], by["demo-7-af_aoede"], by["demo-8-am_puck"], by["demo-14-medallion"],
+    ]
+    snap = shifted({"at": demo["at"], "sessions": out, "speaking": None}, int(time.time()) - demo["at"])
+    now = time.time()
+    return snap | {"speaking": {"session_id": out[0]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}}
+
+
+def cards_read(wall, look):
+    """In `look`, every word and mark of every kind of card reads on the pixels under it (4.5:1, large text and marks 3:1),
+    dark and light, with a menu hovered, a refused chip hovered, an End that may be undone and a note. The state is the
+    card's own surface, the task leads, and the focus rings show."""
+    width, height = {"brief": (960, 640)}.get(look, (1920, 1400))
+    for theme in ("kourai", "professions", "dicebear"):
+        page = wall.browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce")
+        watch(page)
+        page.add_init_script(f"window.__layout = 'E'; window.__savedTheme = '{theme}';")
+        page.add_init_script(TAURI_STUB % json.dumps(every_kind("needs_you")))
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 9")
+        if look != "brief":
+            pick(page, look)
+        page.wait_for_timeout(SETTLE_MS)
+        asking, failed = (f'#wall > .card[data-key="{k}"]' for k in ("demo-11-am_fenrir", "demo-6-af_nova"))
+
+        def show(lead):
+            """`lead`'s wall; a new ask may open Needs you over a narrow one, which Escape shuts."""
+            page.evaluate("(s) => window.__channel.onmessage(s)", every_kind(lead))
+            drawn(page)
+            page.wait_for_timeout(200)
+            if page.evaluate("'drawer' in document.body.dataset && !document.body.classList.contains('needs-docked')"):
+                page.keyboard.press("Escape")
+                page.wait_for_function("!('drawer' in document.body.dataset)")
+                page.wait_for_timeout(250)
+
+        def read(at):
+            page.wait_for_timeout(60)
+            clear = page.add_style_tag(content=WORDS_CLEAR)
+            shot = base64.b64encode(page.screenshot(animations="disabled")).decode()
+            clear.evaluate("(s) => s.remove()")
+            got = page.evaluate(CARDS_READ, shot)
+            wall.check(got["seen"] > 30 and not got["low"], f"{look}, {theme}, {at}: every word and mark on the cards reads", got["low"] or got["seen"])
+
+        for scheme in ("dark", "light"):
+            wear_scheme(page, scheme)
+            show("needs_you")
+            read(scheme)
+            fit = page.evaluate("document.getElementById('wall').dataset.fit ?? null")
+            if look == "brief":
+                wall.check(fit == "brief", f"{theme}: the smallest cards are the ones read", fit)
+            if theme == "kourai":
+                show("error")
+                read(f"{scheme}, the orchestrator in error")
+                card_signs(wall, page, look, scheme, asking, failed)
+            for card in (asking, failed):
+                page.locator(f"{card} .menu").hover()
+                read(f"{scheme}, {'asking' if card == asking else 'in error'}, its menu hovered")
+                if look != "brief":
+                    page.locator(f"{card} .chip").hover()
+                    read(f"{scheme}, {'asking' if card == asking else 'in error'}, its chip hovered")
+            page.mouse.move(2, 2)
+        for card in (asking, failed):
+            page.locator(f"{card} .menu").click()
+            page.locator('#session-menu [data-act="end"]').click()
+            page.wait_for_selector("#end-dialog .end-confirm:not([aria-disabled='true'])")
+            page.wait_for_timeout(600)
+            page.locator("#end-dialog .end-confirm").click()
+            page.wait_for_selector(f"{card} .undo", state="visible")
+            read(f"light, {'asking' if card == asking else 'in error'}, its End to undo")
+            page.locator(f"{card} .undo").click()
+            page.evaluate("(q) => { document.querySelector(q + ' .note').textContent = 'That window is gone'; }", card)
+            read(f"light, {'asking' if card == asking else 'in error'}, a note")
+        page.close()
+
+
+def card_signs(wall, page, look, scheme, asking, failed):
+    """What carries a card's state, which text leads, and that a focus ring shows on the card, in it, and on the wall."""
+    got = page.evaluate("""([look, asking, failed]) => {
+      const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+      const rgb = (color) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = color; dot.fillRect(0, 0, 1, 1); return [...dot.getImageData(0, 0, 1, 1).data]; };
+      const lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      const lum = (color) => { const [r, g, b] = rgb(color); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
+      const over = (a, b) => +((Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)).toFixed(2);
+      const root = getComputedStyle(document.documentElement), css = (e) => getComputedStyle(e), at = (q) => document.querySelector(q);
+      const sign = (q) => css(look === 'comfortable' ? at(q + ' > .actions') : at(q)).backgroundColor;
+      const size = (e) => parseFloat(css(e).fontSize);
+      const ring = (e, ground) => { e.focus({ focusVisible: true }); return over(css(e).outlineColor, ground); };
+      const off = at('#wall > .card[data-key="demo-15-af_heart"] .jump');
+      const lead = at('#wall > .card.orchestrator'), marks = lead.querySelector('.marks'), more = lead.querySelector('.more'), waves = lead.querySelector('.waves circle');
+      const shown = (e) => Boolean(e?.checkVisibility() && e.getBoundingClientRect().width > 4);
+      return {
+        amber: rgb(sign(asking)).join() === rgb(root.getPropertyValue('--fill-needs')).join(), red: rgb(sign(failed)).join() === rgb(root.getPropertyValue('--danger-bg')).join(),
+        tint: rgb(css(lead).backgroundColor).join() !== rgb(root.getPropertyValue('--card-bg')).join() && rgb(css(lead).backgroundColor).join() !== rgb(sign(failed)).join(),
+        sizes: [asking, failed].map((q) => [size(at(q + ' .name')), size(at(q + ' .task')), Math.max(...[...at(q).querySelectorAll('.reply, .error, .ask .text, .pill .label, .where')].filter(shown).map(size))]),
+        rings: [asking, failed].flatMap((q) => [ring(at(q), css(document.body).backgroundColor === 'rgba(0, 0, 0, 0)' ? root.getPropertyValue('--wall-bg') : css(document.body).backgroundColor), ring(at(q + ' .jump'), sign(q)), ring(at(q + ' .menu'), look === 'comfortable' ? root.getPropertyValue('--card-bg') : sign(q))]),
+        off: [off.getAttribute('aria-disabled'), rgb(css(off).backgroundColor)[3]],
+        around: ['.portrait', 'video.loop'].map((q) => { const r = lead.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round); }),
+        crew: shown(marks) || shown(more), voice: shown(waves), inside: [marks, waves].filter(shown).every((e) => { const a = e.getBoundingClientRect(), b = lead.getBoundingClientRect(); return a.left >= b.left - 12 && a.bottom <= b.bottom + 1; }),
+      };
+    }""", [look, asking, failed])
+    at = f"{look}, {scheme}"
+    wall.check(got["amber"] and got["red"], f"{at}: a card that asks is amber and one in error is red", got)
+    if look == "comfortable":
+        wall.check(all(abs(name - task) <= 1 and task > rest for name, task, rest in got["sizes"]), f"{at}: the name is the task's size, and both lead", got["sizes"])
+    else:
+        wall.check(all(task > name and task > rest for name, task, rest in got["sizes"]), f"{at}: the task is the largest line", got["sizes"])
+    wall.check(all(r >= 3 for r in got["rings"]), f"{at}: a focus ring shows on the card, its button and its menu", got["rings"])
+    wall.check(got["off"] == ["true", 0], f"{at}: an Open terminal that is off is no filled button", got["off"])
+    wall.check(got["crew"] and got["voice"] and got["inside"], f"{at}: the orchestrator's crew and voice show on his card", got)
+    if look != "comfortable":
+        wall.check(got["tint"], f"{at}: the orchestrator's own card is tinted by its state, not filled", got)
+        wall.check(got["around"][0] == got["around"][1], f"{at}: his voice's ring keeps to his figure, wherever he stands", got["around"])
+
+
+def cards_read_comfortable(wall):
+    cards_read(wall, "comfortable")
+
+
+def cards_read_compact(wall):
+    cards_read(wall, "compact")
+
+
+def cards_read_brief(wall):
+    cards_read(wall, "brief")
 
 
 # What the open session view shows and whether any of it is cut or off the page.
@@ -10656,6 +10858,9 @@ def main() -> int:
             grows,
             never_scrolls_comfortable,
             groups_pack_before_cards_shrink,
+            cards_read_comfortable,
+            cards_read_compact,
+            cards_read_brief,
             picks_alike_1280,
             picks_alike_1920,
             fold_spares_the_busy,
