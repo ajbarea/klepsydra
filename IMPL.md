@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch fix/install-path-1021 (#1021): the services' PATH holds nothing of one session
+- **Slice**: `services_path` (lib.sh) cleans a PATH: no plugin, guard, temp, worktree or virtual environment folder, no repeat, and nvm's newest Node of the same major
+  that has the same `claude` and `copilot`. `fleet install` writes it into every unit. `fleet doctor` has a "service paths" row: a unit whose PATH it would change.
+- A list of kept folders was the issue's idea; a filter keeps the Windows folders, which differ per PC, and any tool folder of one's own.
+- Also: doctor's "preferred accounts" no longer warns of a worker whose own account already runs all the workers it may (the mover leaves it there too).
+- Also: `fleet send` left its own message unsent ("mixed") when it had one line break: Claude Code shows "+1 line", and `msg_in_box` knew only "lines".
+- Also (#780, first step): the day logs stay 90 days, not 2, so longer Streams spans have something to show. The app reads files by day, so Today costs the same.
+- **Next**: CI, merge, a full `fleet install` at a quiet moment (it also resizes the memory slices, doctor's other warning).
+- **Verify**: `make test-fleet FLEET_SHARD=doctor` (install and doctor checks), the shard with "back to the preferred account", and `python3 -I fleet/test_trace.py`.
+
 ## Branch feat/card-art-824 (#824): the fourteen workers redrawn on one canvas
 - **Slice**: `assets/portraits/workers/` holds the pictures AJ's cast round kept, their prompts and `marks.json` (where each face sits, and the picture's SHA-256);
   `scripts/cut_workers.py` puts each on the shared 9:16 canvas, cuts six sizes, writes the theme's `head` and `stand` and the licences, and refuses a face

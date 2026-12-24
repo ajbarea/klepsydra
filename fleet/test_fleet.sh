@@ -2015,7 +2015,7 @@ echo 44444444-4444-4444-8444-444444444444 >"$work/dboot"
 doc_prefs() { local c=${DOC_PREFS-'{"phone_wall": true}'}; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; [[ $c == none ]] || printf '%s' "$c" >"$KLEPSYDRA_DIR/prefs.json"; }
 # doc_run: doctor.sh with every host read stubbed (#846), shared by doctor and djson.
 doc_run() { FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
-  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" KLEPSYDRA_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="$work/dunits" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
+  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" KLEPSYDRA_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="${DOC_UNITS:-$work/dunits}" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
 doctor() { local rc; doc_prefs; doc_run 2>/dev/null; rc=$?
   rm -f -- "$KLEPSYDRA_DIR/prefs.json"; return "$rc"; }
 phone_lines() { grep -E '^(ok|warn|FAIL) +phone wall' | cut -d: -f1 | paste -sd'|'; }
@@ -2075,6 +2075,17 @@ check "#484: a prefs.json that reads gives no prefs line" "$(DOC_PREFS='{"theme"
 check "#484: no prefs.json at all gives no prefs line (the app's defaults)" "$(DOC_PREFS=none doctor | grep -c '^[a-zA-Z]* *prefs:')" "0"
 check "#384: a prefs.json opening with a UTF-8 BOM reads, as in the app" \
   "$(DOC_PREFS=$'\xef\xbb\xbf{"theme":"kourai"}' doctor | grep -c '^warn prefs:')" "0"
+mkdir -p "$work/sunits"
+printf '[Service]\nEnvironment="PATH=/usr/bin:/bin"\n' >"$work/sunits/fleet-a.service"
+check "#1021: services whose PATH holds nothing of one session are ok, counted" \
+  "$(DOC_UNITS="$work/sunits" doctor | grep 'service paths')" "ok   service paths: 1 services on the newest Node, with no folder of one session"
+printf '[Service]\nEnvironment="PATH=%s/.claude/rm-guard/x:/usr/bin"\n' "$HOME" >"$work/sunits/fleet-b.service"
+check "#1021: one with a session's folder warns, named" "$(DOC_UNITS="$work/sunits" doctor | grep 'service paths')" \
+  "warn service paths: an older Node, or folders of one session, in the PATH of: fleet-b (fleet install writes it again)"
+printf '[Service]\nEnvironment="PATH=%s/.claude/plugins/cache/techne/keryx/0.13.0/bin:/usr/bin"\n' "$HOME" >"$work/sunits/fleet-b.service"
+check "#1021 review 2: and so does one with a plugin's folder" "$(DOC_UNITS="$work/sunits" doctor | grep -c '^warn service paths: .*: fleet-b ')" "1"
+check "#1021: no installed service gives no line" "$(grep -c 'service paths' <<<"$out")" "0"
+rm -rf -- "${work:?}/sunits"
 check "#289: with no fleet scope there is no task caps line" "$(grep -c 'task caps' <<<"$out")" "0"
 printf 'fleet-a-1.scope 7000 8745\nfleet-b-2.scope 100 8745\nnot-fleet.scope 9 10\n' >"$work/scopes"
 check "#289: a scope past 80% of its task cap warns, naming it" "$(DOC_SCOPES="$work/scopes" doctor | grep 'task caps')" \
@@ -2873,10 +2884,31 @@ printf 'old hook\n' >"$inst/claude/klepsydra-fleet.sh"
 ln -s "$here/agora.py" "$inst/state/agora.py"
 ln -s "$here/digest.py" "$inst/state/digest.py"
 for v in TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; do t set-environment -g "$v" x; done
-FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \
+PATH="$HOME/.claude/rm-guard/test:$PATH:/usr/bin" FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \
   bash "$here/install.sh" --force >/dev/null 2>&1
 check "#884: install takes a trace and an agent's names out of a running server's environment" \
   "$(t show-environment -g 2>/dev/null | grep -cE '^(TRACEPARENT|FLEET_RUN_ID|KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)|KERYX_VOICE)=')" "0"
+# A home with three Nodes: the newest has no claude, so its services stay on the one before.
+nh=$inst/nh nv=.nvm/versions/node
+mkdir -p "$nh/$nv"/{v24.2.0,v24.10.0,v24.11.0,v26.0.0}/bin "$nh/.local/bin"
+for v in v24.2.0 v24.10.0 v24.11.0 v26.0.0; do printf '#!/bin/sh\n' >"$nh/$nv/$v/bin/node"; chmod +x "$nh/$nv/$v/bin/node"; done
+touch "$nh/$nv/v24.2.0/bin/claude" "$nh/$nv/v24.10.0/bin/claude"
+svc() { HOME=$nh TMPDIR=/tmp services_path "$1"; }
+check "#1021: a service's PATH: no session's, plugin's or temp folder, no repeat, the newest Node that has claude" \
+  "$(svc "$nh/.claude/rm-guard/a:$nh/$nv/v24.2.0/bin:/usr/bin:$nh/.claude-rit/plugins/cache/t/bin:/tmp/x:rel::$nh/w/.venv/bin:$nh/$nv/v24.10.0/bin:$nh/.local/bin/:/usr/bin:/mnt/c/Program Files/Git/cmd")" \
+  "$nh/$nv/v24.10.0/bin:/usr/bin:$nh/.local/bin:/mnt/c/Program Files/Git/cmd"
+check "#1021: one already clean stays as it is, and a Node with no claude moves to the newest of its major" \
+  "$(svc "$nh/$nv/v24.10.0/bin:/usr/bin") $(rm -f -- "${nh:?}/$nv/v24.2.0/bin/claude"; svc "$nh/$nv/v24.2.0/bin")" "$nh/$nv/v24.10.0/bin:/usr/bin $nh/$nv/v24.11.0/bin"
+check "#1021 review 2: a bin folder deeper under ~/.claude is a plugin's, a guard's or a worktree's, and goes; every last slash goes" \
+  "$(svc "$nh/.claude/plugins/cache/techne/keryx/0.13.0/bin:$nh/.claude/rm-guard/bin:$nh/.claude/worktrees/w/bin:$nh/.claude-rit/local/x/bin:/usr/bin//")" "/usr/bin"
+check "#1021 review: a program's own folder under ~/.claude stays; a worktree's, node_modules/.bin and / go" \
+  "$(svc "$nh/.claude/local:$nh/.claude-tools/bin:$nh/r/.claude/worktrees/w/bin:$nh/r/node_modules/.bin:/:/bin")" "$nh/.claude/local:$nh/.claude-tools/bin:/bin"
+touch "$nh/$nv/v24.10.0/bin/copilot"
+check "#1021 review: a Node with copilot stays when no newer one has it; one uninstalled becomes the newest with claude, else the newest" \
+  "$(svc "$nh/$nv/v24.10.0/bin") $(svc "$nh/$nv/v24.1.0/bin") $(svc "$nh/$nv/v26.9.0/bin")" "$nh/$nv/v24.10.0/bin $nh/$nv/v24.10.0/bin $nh/$nv/v26.0.0/bin"
+check "#1021: every installed service has the cleaned PATH" \
+  "$(grep -hoE '^Environment="PATH=[^"]*"' "$inst/units"/*.service | sort -u)" "Environment=\"PATH=$(services_path "$PATH")\""
+rm -rf -- "${nh:?}"
 check "#531: the CI watch unit carries the briefing folder, so its needs-you line lands there" \
   "$(grep -c "\"FLEET_BRIEFING=$FLEET_BRIEFING\"" "$inst/units/fleet-ci-watch.service")" "1"
 check "#988: what an organization sends a second folder is watched, beside the first folder's settings, and starts the sync" \
@@ -4623,6 +4655,8 @@ t kill-window -t "$p"; : >"$REGISTRY"; reading b RIT 10 4000; rm -f "$FLEET_STAT
 p=$(backpane away)
 check "review 2: fleet doctor names a pane left away from its preferred account" \
   "$(bash "$here/doctor.sh" 2>/dev/null | grep 'preferred accounts' | cut -c1-61)" "warn preferred accounts: on another account while their own h"
+printf 'max %s 0\n' "$work/cfg-a" >"$work/doc-cap.conf"
+check "nor while that account runs all the workers it may" "$(FLEET_CAP_CONF="$work/doc-cap.conf" bash "$here/doctor.sh" 2>/dev/null | grep -c '^ok *preferred accounts')" "1"
 reading a Personal 60 5000
 check "and not while that account is short of room" "$(bash "$here/doctor.sh" 2>/dev/null | grep -c '^ok *preferred accounts')" "1"
 reading a Personal 10 5000
@@ -5148,6 +5182,11 @@ head -c 900 /dev/zero | tr '\0' 'x' >"$work/alert-long.txt"
 check "review 2: an alert over 800 characters (shown as [Pasted text #1]) is sent" \
   "$(inbox_deliver "$p" "$work/alert-long.txt") $(grep -c '^SUBMIT x' "$work/cil.log")" "sent 1"
 turn_started cil
+q=$(pane cio '{"above":["⏺ Done. done 11:50 AM"]}'); settle
+{ cat "$work/alert-long.txt"; printf '\nand its last line'; } >"$work/alert-two.txt"
+check "one with a single line break (shown as [Pasted text #1 +1 line]) is sent" \
+  "$(inbox_deliver "$q" "$work/alert-two.txt") [$(input_text "$(screen "$q")")]" "sent []"
+t kill-window -t "$q"
 state cil '{"above":["⏺ Done. done 11:50 AM"],"paste_prefix":"AJ: ","clear":true}'
 check "review 5: a long alert pasted as AJ began a line shows beside it, and nothing is sent" \
   "$(inbox_deliver "$p" "$work/alert-long.txt") [$(input_text "$(screen "$p")")] $(grep -c '^SUBMIT' "$work/cil.log")" "mixed [AJ: [Pasted text #2]] 1"
@@ -5155,6 +5194,29 @@ state cil '{"above":["⏺ Done. done 11:50 AM"],"paste_prefix":"AJ: ","clear":tr
 check "review 4: pasted as AJ began a line, nothing is sent and none of his line is taken" \
   "$(inbox_deliver "$p" "$work/alert3.txt") [$(input_text "$(screen "$p")")] $(grep -c '^SUBMIT' "$work/cil.log")" "mixed [AJ: $(<"$work/alert3.txt")] 1"
 t kill-window -t "$p"
+holds() ( # BOX TEXT: does an input box showing BOX hold the message TEXT?
+  has_input_box() { :; }; input_text() { printf '%s' "$1"; }
+  msg_in_box "$1" "$2" && echo yes || echo no
+)
+long=$(<"$work/alert-long.txt")
+check "#1021 review: a placeholder is ours only with our count of line breaks, the last ones counted or not" \
+  "$(holds '[Pasted text #1]' "$long") $(holds '[Pasted text #1]' short) $(holds '[Pasted text #1 +1 line]' "$long") $(holds '[Pasted text #1 +2 lines]' $'a\nb\nc\n') $(holds '[Pasted text #1 +3 lines]' $'a\nb\nc\n') $(holds '[Pasted text #1 +4 lines]' $'a\nb\nc\n')" \
+  "yes no no yes yes no"
+# shellcheck disable=SC2329 # deliver_now calls them
+his_paste() ( # deliver_now of a long message, on a pane where AJ pastes one as long right after our Enter
+  box=$work/his.box; : >"$box"
+  screen() { cat -- "$box"; }; plain() { cat; }; input_text() { printf '%s' "$1"; }
+  has_input_box() { :; }; idle_empty() { [[ -z $1 ]]; }; holds_input() { [[ -n $1 ]]; }; busy() { return 1; }
+  t() { case $1 in
+    paste-buffer) printf '[Pasted text #1]' >"$box" ;;
+    display-message) echo %1 ;;
+    send-keys) echo Enter >>"$box.keys"; printf '[Pasted text #2]' >"$box" ;;
+  esac; }
+  : >"$box.keys"
+  FLEET_START_WAIT=1 deliver_now %1 "$work/alert-long.txt"
+  wc -l <"$box.keys"
+)
+check "#1021 review: AJ's own paste, as long as ours, is never sent by the next Enter" "$(his_paste | paste -sd' ')" "held 1"
 echo "#515: the context budget: checkpoint, then a fresh session"
 login a; login b; reading a Personal 10 5000; reading b RIT 10 4000
 ctx_file() { # PANE TOKENS STAMP [STATE]: the hook's file for the session live in PANE, one line as the hook writes it
