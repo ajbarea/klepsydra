@@ -1327,7 +1327,8 @@ def session_view(wall):
         snap = crowd(8, long=True)
         snap["sessions"][0] |= {"reply": {"text": LINE * 6, "at": int(time.time()) - 60}, "said": None}  # crowd leaves the orchestrator's words short
         page = app_wall(wall, width, height, snap, "E")
-        page.evaluate("(t) => { window.__answers = { ...window.__answers, session_message: () => t }; }", whole)
+        shown = {s["session_id"]: max((s.get("reply"), s.get("said")), key=lambda m: m["at"] if m else -1) for s in snap["sessions"]}
+        page.evaluate("([shown, t]) => { window.__answers = { ...window.__answers, session_message: ({ id }) => (shown[id]?.text ?? '') + t }; }", [shown, whole])
         ids = page.evaluate("[...document.querySelectorAll('#wall > .card')].filter((c) => c.checkVisibility()).map((c) => c.dataset.key)")
         bad = []
         for key in ids:
