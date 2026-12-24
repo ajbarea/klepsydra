@@ -211,7 +211,6 @@ flog() {
     printf '%s a line is missing from the fleet log: jq could not write %q\n' "$level" "$message" >&2 || :
     return 0
   fi
-  printf '%(%F %T)T %s\n' "${now%[.,]*}" "${out#*$'\n'}" >&2 || :
   [[ -d ${FLEET_LOG%/*} ]] || mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null || :
   # A subshell, so a trap that logs too cannot wait for the lock its own shell holds.
   (
@@ -226,6 +225,8 @@ flog() {
       while IFS= read -r old; do rm -f -- "${old:?}"; done < <(find "${FLEET_LOG%/*}" -maxdepth 1 -name "$(basename "${FLEET_LOG%.log}")_*.log" -printf '%T@ %p\n' | sort -rn | tail -n +$((FLEET_LOG_KEEP + 1)) | cut -d' ' -f2-)
     fi
   ) 9>>"${FLEET_LOG%/*}/.lock" || : # bash has said why; a script under set -e goes on
+  # After the log, which keeps the line when a closed pipe ends the script here.
+  printf '%(%F %T)T %s\n' "${now%[.,]*}" "${out#*$'\n'}" >&2 || :
 }
 
 # Claude Code's screen as capture-pane shows it, with its escapes.

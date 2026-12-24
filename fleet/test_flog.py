@@ -259,6 +259,30 @@ class Flog(unittest.TestCase):
                 self.assertEqual(got["body"], want)
                 self.assertNotIn("hun", got["body"] + self.said)
 
+    def test_a_secret_is_found_in_every_form_a_name_and_value_take(self) -> None:
+        """As the shared Python writer masks each; a rule of flog.jq left out shows hunter2 in one."""
+        forms = (
+            ("['token=(hunter2)'", "['token=[masked]"),
+            ("[(b'token', b'hunter2')]", "[(b'token', [masked])]"),
+            ("[('token', 'hunter2')]", "[('token', [masked])]"),
+            ('["db pass", "hunter2"]', '["db pass", [masked]]'),
+            ('["token" , "hunter2"]', '["token" , [masked]]'),
+            ('{"x": "access-token=hunter2"}', '{"x": "access-token=[masked]"}'),
+            (r'{"x": "token\n=hunter2"}', r'{"x": "token\n=[masked]"}'),
+            (r'{"x": "a\tcookie: hunter2"}', r'{"x": "a\tcookie: [masked]"}'),
+            ("[{token: hunter2}]", "[{token: [masked]"),
+            ("['token: hunter2']", "['token: [masked]"),
+            ("['cookie: a, hunter2']", "['cookie: [masked]"),
+            ("[('token', (a, hunter2))]", "[('token', [masked]"),
+            (r"{'password': 'a\', hunter2'}", "{'password': [masked]}"),
+            ("{'password': null e\u0301=hunter2}", "{'password': [masked]"),
+        )
+        [got] = self.flog("INFO", "m", *(f"b{i}={x}" for i, (x, _) in enumerate(forms)))
+        for i, (body, want) in enumerate(forms):
+            with self.subTest(body):
+                self.assertEqual(got[f"b{i}"], want)
+        self.assertNotIn("hunter2", self.said)
+
     def test_a_long_line_keeps_the_schemas_keys_and_says_so(self) -> None:
         [got] = self.flog(
             "ERROR",
