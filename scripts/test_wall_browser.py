@@ -5111,7 +5111,7 @@ def ledger_chip_opens_on_a_session(wall):
     """A card's chip opens the docked Ledger on that session; another chip
     while it is open turns it to that one; Close returns focus to the chip;
     the Ledger button shuts the open Ledger; a snapshot reads it again."""
-    page = wall.open(1920, 1000, 16)
+    page = comfortable(wall, 1920, 16)  # the smallest cards have no chip
     kallos = page.locator(".card[data-key='demo-2-af_bella'] .chip")
     kallos.click()
     page.wait_for_selector("#ledger .scope")
@@ -5271,7 +5271,7 @@ def ledger_button_keeps_focus(wall):
         [toggled, escaped],
     )
     page.close()
-    page = wall.open(945, 1000, 8)
+    page = comfortable(wall, 945, 8)
     chip = page.locator(".card[data-key='demo-2-af_bella'] .chip")
     chip.click()
     page.wait_for_selector("#ledger .scope")
