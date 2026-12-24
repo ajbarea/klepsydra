@@ -24,7 +24,9 @@ export function ciView(view) {
   if (rows.length) {
     return { hidden: false, label: `CI ${rows.length} red`, tone: "red", title: `${rows.length} red CI ${rows.length === 1 ? "run" : "runs"} across ${repos} repos`, rows, note: extras.join("; ") };
   }
-  return { hidden: !extras.length, label: "CI ok", tone: "ok", title: `CI green across ${repos} repos`, rows, note: extras.join("; ") || `Green across ${repos} repos.` };
+  // What was not read is not known to be well: the phone's one button says so (phonebar.js).
+  const gap = unread ? `CI ${unread} not read` : repos ? "" : "CI ?";
+  return { hidden: !extras.length, label: "CI ok", tone: "ok", gap, title: `CI green across ${repos} repos`, rows, note: extras.join("; ") || `Green across ${repos} repos.` };
 }
 
 const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;

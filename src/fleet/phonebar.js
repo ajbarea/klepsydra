@@ -25,32 +25,36 @@ const RANK = { red: 3, stale: 2, warn: 1 };
 /**
  * The header's one status button, from the CI and Fleet views (ci.js, health.js). It names the most
  * urgent of what needs a look and counts the other; with nothing to look at it is an icon, a check only
- * when both were read and are well. A view with no label had no reading, which is not "well".
+ * while both were read whole, are well, and the `link` that brings them is up. A view with no label had
+ * no reading, and one with a `gap` was read in part: neither is "well".
  */
-export function statusView({ ci = null, health = null, backlog = null, news = false } = {}) {
-  const read = [ci, health].filter((v) => v?.label);
+export function statusView({ ci = null, health = null, backlog = null, news = false, link = true } = {}) {
+  const read = [ci, health].filter((v) => v?.label).map((v) => (v.gap && !RANK[v.tone] ? { label: v.gap, tone: "stale" } : v));
   const look = read.filter((v) => RANK[v.tone]).sort((a, b) => RANK[b.tone] - RANK[a.tone]);
   const text = look.length ? `${look[0].label}${look.length > 1 ? ` +${look.length - 1}` : ""}` : "";
   const said = look.length > 1 ? `${text}: ${look.map((v) => v.label).join(" and ")}` : text;
-  const well = read.length === 2 && !look.length;
-  const quiet = well ? "Fleet status: CI and the fleet are well" : "Fleet status";
+  const well = link && read.length === 2 && !look.length;
+  const missing = [["CI", ci], ["fleet", health]].filter(([, v]) => !v?.label).map(([name]) => name);
+  const quiet = well ? "Fleet status: CI and the fleet are well" : missing.length ? `Fleet status: no ${missing.join(" or ")} reading` : "Fleet status";
   return {
     hidden: !read.length && !backlog?.label && !news,
     text,
     tone: look[0]?.tone ?? "",
     mark: well ? "ok" : "info",
     news: Boolean(news),
-    label: `${said || quiet}${news ? ". Something new" : ""}`,
+    label: `${said || quiet}${link ? "" : ", maybe out of date"}${news ? ". Something new" : ""}`,
   };
 }
 
 /**
  * The account to show on the page: the one the orchestrator runs on (`holder`), else the one read last.
+ * Accounts can share a label ("Personal"), so the label counts only for a session that names no id.
  * Rows come most recently read first (gauge.js toRows); a polled engine's reading is not a use of it.
  */
 export function accountInUse(rows, holder = null) {
-  const label = holder?.account?.label;
-  const row = (label && rows.find((r) => r.accountLabel === label && r.harness === "claude"))
+  const { id, label } = holder?.account ?? {};
+  const his = id ? (r) => r.account === id : (r) => label && r.accountLabel === label && r.harness === "claude";
+  const row = rows.find(his)
     || rows.find((r) => !POLLED_HARNESSES.has(r.harness))
     || rows[0];
   return row?.account ?? null;
@@ -68,15 +72,20 @@ export function usageSplit(rows, holder, nowMs) {
 
 const whole = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null);
 
-/** The Open work table: repos with something open or just closed, the most first, each with its own change since the day before. */
+/**
+ * The Open work table: repos with something open or just closed, the most first, each with its own change
+ * since the day before: blank for none, "?" where only other repos have a day of samples.
+ */
 export function openRows(backlog, { stale = false } = {}) {
-  const change = (n) => (stale || !Number.isSafeInteger(n) || n === 0 ? "" : delta(n));
-  const rows = (Array.isArray(backlog?.repos) ? backlog.repos : [])
+  const repos = Array.isArray(backlog?.repos) ? backlog.repos : [];
+  const known = !stale && repos.some((r) => Number.isSafeInteger(r?.issues_change));
+  const change = (n) => (!known || n === 0 ? "" : delta(n));
+  const moved = (n) => known && Number.isSafeInteger(n) && n !== 0;
+  const rows = repos
     .filter((r) => typeof r?.repo === "string" && r.repo)
+    .filter((r) => whole(r.issues) !== 0 || whole(r.prs) !== 0 || moved(r.issues_change) || moved(r.prs_change))
     .map((r) => ({ repo: r.repo, issues: whole(r.issues), prs: whole(r.prs), issuesChange: change(r.issues_change), prsChange: change(r.prs_change) }))
-    .filter((r) => r.issues !== 0 || r.prs !== 0 || r.issuesChange || r.prsChange)
     .sort((a, b) => b.issues + b.prs - (a.issues + a.prs) || a.repo.localeCompare(b.repo));
-  const known = !stale && (backlog?.repos ?? []).some((r) => Number.isSafeInteger(r?.issues_change));
   return { rows, known };
 }
 

@@ -110,7 +110,7 @@ export function createStatus({ lead, panels, news }) {
   backlog.querySelector(".backlog-title").after(totals);
   backlog.append(note);
 
-  const views = { ci: null, health: null, backlog: null };
+  const views = { ci: null, health: null, backlog: null, link: true };
   function paint() {
     const v = statusView({ ...views, news: !news.hidden });
     open.hidden = v.hidden;
@@ -127,6 +127,12 @@ export function createStatus({ lead, panels, news }) {
   new MutationObserver(paint).observe(news, { attributes: true, attributeFilter: ["hidden"] }); // new changes, or a look at them
 
   return {
+    /** Whether the stream that brings the readings is up. */
+    link(up) {
+      if (views.link === up) return;
+      views.link = up;
+      paint();
+    },
     ci(view) {
       views.ci = view;
       ci.querySelector(".ci-note").hidden = view.hidden; // all well: its title says so already

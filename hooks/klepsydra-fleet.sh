@@ -1154,8 +1154,11 @@ def assistant_text($line):
       .error = null | .turn_at = $now | del(.said)
       | if ($ev.prompt // "" | test("^\\s*<task-notification>")) then .
         else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end)
-          # A prompt that opens with a heading is a brief: its heading is the task until the next one.
-          | .task = ([$ev.prompt // "" | scan("^\\s*#{1,3} +(?:Task: *)?([^\\n]*[^\\s])")[0]][0] // .task | clip) end
+          # A brief gives the task until the next one: the heading of the file the prompt points to, or the one it
+          # opens with. A pasted script opens with a "# comment" too, but its next line follows at once.
+          | ([$ev.prompt // "" | capture("\\A\\s*#{1,3} +(?<task>Task: *)?(?<title>[^\\r\\n]*)(?<gap>\\r?\\n[ \\t]*(\\r?\\n|\\z)|\\z)?")][0]) as $head
+          | (if $brief_here != "" then $brief_title elif $head.task or $head.gap then $head.title else null end) as $title
+          | .task = (($title | clip) // .task) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
       ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
       | if $narration then
@@ -1695,12 +1698,12 @@ main() {
   [[ -n $old_git && ! -e $old_git ]] && where_gone=true
   # A session with no name yet is named after its brief's first line (or,
   # in jq below, its worktree's branch), never a number.
-  local brief_title="" brief_file="" reg reg_p
+  local brief_title="" brief_file="" brief_here="" reg reg_p
   reg=${REGISTRY:-${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/panes.tsv}
-  if [[ $old == *'"name":"'* ]]; then :
-  elif [[ $prompt =~ Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
-    brief_file=${BASH_REMATCH[1]}
+  if [[ $prompt =~ Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
+    brief_file=${BASH_REMATCH[1]} brief_here=1
     [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
+  elif [[ $old == *'"name":"'* ]]; then :
   elif [[ -n $tmux_pane && -r $reg ]]; then
     while IFS=$'\t' read -r reg_p _ brief_file _; do
       [[ $reg_p == "$tmux_pane" ]] && break
@@ -1716,7 +1719,7 @@ main() {
     brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
   fi
   new=$(printf '%s' "$input" | jq -c --arg old "$old" --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
-    --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" \
+    --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
     --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --arg remote "$remote" --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \

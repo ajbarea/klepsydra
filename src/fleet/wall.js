@@ -1,6 +1,6 @@
 // The card wall: a card per Claude Code session, in the reader's order, with
 // a way back to its terminal.
-import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTones, branchPage, announcements, card, identity, needsFirst, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
+import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTones, branchPage, announcements, card, identity, needsFirst, plainText, roleHolder, shouldSlide, startedNeeding, transitionName, statuses, tally } from "./model.js";
 import { ORCHESTRATOR_FACES } from "./cast.js";
 import { NOTE_MS, OVERLAYS, announcer, createToast, focusLost, press, say, setOff, setWaiting, syncChildren, usable } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
@@ -441,6 +441,7 @@ const linkNote = document.getElementById("link");
 const showLink = (up) => {
   linkNote.hidden = up;
   linkNote.textContent = up ? "" : "Reconnecting: the cards may be out of date";
+  status?.link(up);
 };
 // A phone, upright or on its side, takes compact cards.
 const phoneNarrow = () => served && matchMedia("(max-width: 600px), (max-height: 500px)").matches;
@@ -644,8 +645,9 @@ const rooms = createRooms({
   },
   savePanelWidth: savePanelWidth("needs"),
   onPanelResized: () => showDensity(),
+  // The phone's tab counts the cards under it: none while a wall of ended sessions is folded away.
+  countAll: served ? () => (wallState(sessions) === "ended" && !revealed ? 0 : sessions.length) : null,
   // A replay shows the asks of its own moment, not the new one.
-  countAll: served,
   poolShows: () => document.body.classList.contains("streams-calm") && replay == null,
   onLayout: () => {
     render();
@@ -833,6 +835,7 @@ function paint(el, c) {
     setText(said, text);
     said.title = text ?? "";
   }
+  if (served) paintNamed(el, c);
   paintPlay(el, c);
   show(el.querySelector(".updated"), c.updated);
   paintLedger(el, c);
@@ -1127,17 +1130,27 @@ function paintLane(el, x) {
   setText(el.querySelector(".lane-count"), String(x.count));
 }
 
-// A snapshot (`snapshot` = ids that started needing) may slide and pulse; the 15 s tick passes nothing and does neither.
-// Returns what the live region should say about the wrap-up since the last render.
-// The phone's card titles say what each session is doing now (phonebar.js taskNow), its name under Full text.
+// The phone's card titles say what each session is doing now (phonebar.js taskNow); a name that gives way
+// to one stays under Full text (`named`).
 function paintTasks(cards, holder) {
   cards.forEach((c, i) => {
-    const task = taskNow(sessions[i], sessions[i] === holder);
+    const task = plainText(taskNow(sessions[i], sessions[i] === holder));
     if (!task || task === c.session) return;
     c.task = task;
-    if (c.session) c.prompt = `Session: ${c.session}`;
+    c.named = c.session;
   });
 }
+function paintNamed(el, c) {
+  let line = el.querySelector(".said .named");
+  if (!line) {
+    line = Object.assign(document.createElement("p"), { className: "named" });
+    el.querySelector(".said").prepend(line);
+  }
+  setText(line, c.named ? `Session: ${c.named}` : "");
+}
+
+// A snapshot (`snapshot` = ids that started needing) may slide and pulse; the 15 s tick passes nothing and does neither.
+// Returns what the live region should say about the wrap-up since the last render.
 
 function render(snapshot) {
   const started = snapshot ?? new Set();
@@ -1477,7 +1490,7 @@ const status = served
 function showBacklog(backlog, stale, ageMinutes) {
   const v = backlogView(backlog, { stale, ageMinutes });
   if (status) {
-    status.backlog(backlog, v, stale);
+    if (!drawnAlready("backlog", [v, backlog?.repos, stale])) status.backlog(backlog, v, stale);
     return;
   }
   showButton(backlogButton, backlogPanel, v.hidden);
@@ -1497,17 +1510,16 @@ function showBacklog(backlog, stale, ageMinutes) {
     }),
   );
 }
-// The phone's CI and Fleet views come whole with every snapshot: one that says the same is not drawn
-// again, so a link or a fold in the sheet keeps the focus.
-const drawnViews = new Map();
-function drawnAlready(key, view) {
-  const text = JSON.stringify(view ?? null);
-  if (drawnViews.get(key) === text) return true;
-  drawnViews.set(key, text);
+// The phone's CI and Fleet views come whole with every snapshot, each with its own time: a list whose words
+// are the same is not drawn again, so a link in the sheet keeps the focus and a screen reader its place.
+const drawnLists = new Map();
+function drawnAlready(key, words) {
+  const text = JSON.stringify(words ?? null);
+  if (drawnLists.get(key) === text) return true;
+  drawnLists.set(key, text);
   return false;
 }
 function showCi(view) {
-  if (served && drawnAlready("ci", view)) return;
   const v = ciView(view);
   showBacklog(view?.backlog, view?.stale, view?.age_minutes);
   showButton(ciButton, ciPanel, v.hidden);
@@ -1516,7 +1528,7 @@ function showCi(view) {
   ciButton.dataset.tone = v.tone;
   ciPanel.querySelector(".ci-title").textContent = v.title;
   ciPanel.querySelector(".ci-note").textContent = v.note;
-  ciPanel.querySelector(".ci-runs").replaceChildren(
+  if (!served || !drawnAlready("ci", v.rows)) ciPanel.querySelector(".ci-runs").replaceChildren(
     ...v.rows.map((r) => {
       const li = document.createElement("li");
       // A link on the phone; on the desktop a run's address is its tooltip (the app opens only a session's own GitHub pages).
@@ -1541,8 +1553,8 @@ if (inTauri) follow("ci_subscribe", showCi).catch(() => {});
 const healthButton = document.getElementById("health-open");
 const healthPanel = document.getElementById("health");
 function showHealth(view) {
-  if (served && drawnAlready("health", view)) return;
   const v = healthView(view);
+  if (served && drawnAlready("health", v)) return;
   showButton(healthButton, healthPanel, v.hidden);
   healthButton.textContent = v.label;
   healthButton.title = v.title;
@@ -2260,12 +2272,12 @@ document.fonts?.addEventListener("loadingdone", () => {
   syncFullText();
 });
 
-// The phone's Full text shows on a card that cuts text short, and stays on
+// The phone's Full text shows on a card that cuts text short or keeps its session's name there, and stays on
 // one already open. A pointer has each cut line's title; touch has no hover.
 function syncFullText() {
   if (!served) return;
   const cards = [...wall.children].filter((el) => cardOf.has(el.dataset.key));
-  const want = cards.map((el) => openText.has(el.dataset.key) || cutsText(el, usable));
+  const want = cards.map((el) => openText.has(el.dataset.key) || cardOf.get(el.dataset.key).named || cutsText(el, usable));
   cards.forEach((el, i) => {
     const button = el.querySelector(".unfold");
     if (!want[i] && document.activeElement === button) el.focus({ preventScroll: true });

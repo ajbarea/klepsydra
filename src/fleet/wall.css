@@ -1837,6 +1837,12 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served #portrait .close { min-height: 44px; }
 }
 
+/* A small phone on its side has no height to keep both the header and the tabs. */
+@media (max-width: 600px) and (max-height: 500px) {
+  .served .bar { position: static; }
+  html.served { scroll-padding-top: 0; }
+}
+
 /* Any touch screen takes a card's controls at 44 px. */
 @media (max-width: 600px), (pointer: coarse) {
   .served .card .unfold,

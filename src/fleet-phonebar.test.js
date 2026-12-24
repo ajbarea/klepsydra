@@ -42,7 +42,26 @@ test("quiet, the button is a check only when CI and the fleet were both read and
     const v = statusView(views);
     assert.equal(v.mark, "info");
     assert.doesNotMatch(v.label, /well/);
+    assert.match(v.label, /no (CI|fleet) reading/, "it says which is missing");
   }
+  const parts = [
+    [{ ci: ci(0, { unread: 14 }), health: health("ok") }, "CI 14 not read"],
+    [{ ci: ci(0, { unread: 1 }), health: health("ok") }, "CI 1 not read"],
+    [{ ci: ci(0, { repos: 0 }), health: health("ok") }, "CI ?"],
+    [{ ci: ciView({}), health: health("ok") }, "CI ?"],
+    [{ ci: ci(), health: health() }, "Fleet ?"],
+    [{ ci: ci(), health: health("ok", "odd") }, "Fleet ?"],
+    [{ ci: ci(1, { unread: 3 }), health: health("ok") }, "CI 1 red"],
+  ];
+  for (const [views, text] of parts) {
+    const v = statusView(views);
+    assert.deepEqual([v.text, v.mark], [text, "info"], "a reading with a gap is never well");
+    assert.ok(v.tone, text);
+  }
+  const down = statusView({ ci: ci(), health: health("ok"), link: false });
+  assert.equal(down.mark, "info", "no check while the link that brings the readings is down");
+  assert.doesNotMatch(down.label, /well/);
+  assert.match(down.label, /out of date/);
   assert.equal(statusView({}).hidden, true, "nothing to open");
   assert.equal(statusView({ news: true }).hidden, false);
   assert.match(statusView({ ci: ci(), health: health("ok"), news: true }).label, /Something new/, "the dot is in the name too");
@@ -64,6 +83,10 @@ test("the page shows the orchestrator's account, else the one read last, never o
   assert.equal(accountInUse(rows(), null), "a1");
   assert.equal(accountInUse(rows(), { account: { label: "Gone" } }), "a1");
   assert.equal(accountInUse(rows(), { account: { label: "Google" } }), "a1", "another engine's account of the same name");
+  const twins = rows().map((r) => ({ ...r, accountLabel: "Personal" }));
+  assert.equal(accountInUse(twins, { account: { id: "a2", label: "Personal" } }), "a2", "two accounts of one label");
+  assert.equal(accountInUse(rows(), { account: { id: "a3", label: "Google" } }), "a3", "an orchestrator on another engine");
+  assert.equal(accountInUse(rows(), { account: { id: "gone", label: "Personal" } }), "a1", "an account with no reading lends no other its place");
   assert.equal(accountInUse(rows().filter((r) => r.account === "a4")), "a4", "all there is");
   assert.equal(accountInUse([]), null);
 });
@@ -96,10 +119,11 @@ test("Open work lists the most first, each repo with its own change, and no repo
   assert.deepEqual(got.map((r) => r.repo), ["big", "a", "b", "closed"]);
   assert.deepEqual([got[0].issuesChange, got[0].prsChange, got[2].issuesChange, got[3].issuesChange], ["+12", "−2", "", "−4"]);
   assert.equal(known, true);
+  assert.deepEqual([got[1].issuesChange, got[2].prsChange], ["?", "?"], "a repo with no sample yet is not one with no change");
   const old = openRows({ repos }, { stale: true });
   assert.deepEqual([old.known, old.rows.map((r) => r.repo), old.rows[0].issuesChange], [false, ["big", "a", "b"], ""], "a stale reading claims no change");
   assert.equal(openRows({ repos: [{ repo: "a", issues: 2, prs: 0 }] }).known, false);
-  assert.deepEqual(openRows(null), { rows: [], known: false });
+  for (const odd of [null, {}, { repos: { a: 1 } }]) assert.deepEqual(openRows(odd), { rows: [], known: false });
 });
 
 test("a card's title is its last brief, the orchestrator's is his standing job, and else the session's name", () => {

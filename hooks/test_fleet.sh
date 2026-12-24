@@ -690,6 +690,16 @@ now=1792353514 fire user-prompt.json '.prompt = "yes, go on\n# not a brief"'
 check "an answer keeps the task" "$(field .task)" '"second work (Opus)"'
 now=1792353516 fire user-prompt.json '.prompt = "## third work"'
 check "the next brief replaces it" "$(field .task)" '"third work"'
+now=1792353518 fire user-prompt.json '.prompt = "# install the deps\napt install x\n\n# then\n"'
+check "a pasted script's comment is no brief" "$(field .task)" '"third work"'
+now=1792353520 fire user-prompt.json '.prompt = "# Task:"'
+check "an empty heading is no brief" "$(field .task)" '"third work"'
+now=1792353522 fire user-prompt.json '.prompt = "# Task: with its text at once\r\nDo it"'
+check "a heading that says Task is a brief whatever follows" "$(field .task)" '"with its text at once"'
+now=1792353524 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/brief.md\""
+check "a brief in a file gives its heading, and the name stays" "$(field '[.name, .task]')" '["first-work","Fix agy cards"]'
+now=1792353526 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/gone.md\""
+check "a brief that cannot be read keeps the task" "$(field .task)" '"Fix agy cards"'
 
 rm -f "$file"
 fire session-start.json '.engine = "agy" | .session_title = "custom-agy"'

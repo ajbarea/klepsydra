@@ -422,9 +422,9 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         tmp.write_text(json.dumps(value))
         tmp.replace(folder / name)
 
-    def state(red=0, checks=(), blocked=False):
-        now = int(time.time())
-        put("ci.json", {"v": 1, "observed_at": now, "repos": 14, "dependabot": [], "errors": [], "red": [RED] * red,
+    def state(red=0, checks=(), blocked=False, unread=0, now=None):
+        now = now or int(time.time())
+        put("ci.json", {"v": 1, "observed_at": now, "repos": 14, "dependabot": [], "errors": [{"repo": f"r{i}"} for i in range(unread)], "red": [RED] * red,
                         "backlog": {"issues": 388, "prs": 45, "queue": 16, "yours": 19, "unread": 0, "complete": True,
                                     "changes": {"issues": -2, "prs": 1, "queue": 0, "yours": 0, "window_s": 86460}, "repos": REPOS}})
         put("fleet-health.json", {"v": 1, "observed_at": now, "failed": 0, "checks": [
@@ -491,10 +491,12 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         run.check(sheet["open"] == ["klepsydra 385 \u22122 44 +1", f"{LONG} 3 1"] and sheet["sum"].startswith("388 issues (\u22122)"), f"{way}: open work, the most first, each repo's change, none with nothing", [sheet["open"], sheet["sum"]])
         run.check(sheet["small"] == [] and sheet["sideways"] <= 0, f"{way}: the sheet's controls are 44 px and nothing scrolls sideways", sheet)
         page.evaluate("document.querySelector('.sheet[open] .ci-head').focus()")
+        page.evaluate("document.querySelector('.sheet[open] .ci-runs li').dataset.mine = '1'")
+        state(**kw, now=int(time.time()) - 60)
         snapshot_file(snapshot, lambda f: f["sessions"][0].update(prompt={"text": "a new prompt", "at": f["at"]}))
-        page.wait_for_timeout(1500)
-        held = page.evaluate("[document.activeElement.className, document.activeElement.isConnected]")
-        run.check(held == ["ci-head", True], f"{way}: a new snapshot leaves the focus where it was in the sheet", held)
+        page.wait_for_timeout(2500)
+        held = page.evaluate("[document.activeElement.className, document.activeElement.closest('li')?.dataset.mine]")
+        run.check(held == ["ci-head", "1"], f"{way}: a new snapshot and a later reading of the same leave the focus where it was in the sheet", held)
         faded = wait_until(page, "getComputedStyle(document.querySelector('.sheet[open]'), '::after').opacity === '1'", 5)
         run.check(sheet["hidden"] > 4 and sheet["more"] and faded, f"{way}: a fade says there is more below", sheet)
         page.evaluate("document.querySelector('.sheet[open] .sheet-body').scrollTop = 1e6")
@@ -530,6 +532,29 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         titles = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => [c.classList.contains('orchestrator'), c.querySelector('.task').textContent, c.querySelector('.said .prompt').textContent])")
         run.check([True, "Running the fleet", "Session: Fleet terminal visibility"] in titles and any(t == "the brief given last" and said.startswith("Session: ") for _, t, said in titles), f"{way}: a card's title is its task now", titles)
         ctx.close()
+
+    # A reading in part, or one the stream can no longer bring up to date, is never "well".
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, service_workers="block")
+    ctx.add_init_script("{ const Real = window.EventSource; window.EventSource = class extends Real { constructor(...a) { super(...a); window.__stream = this; } }; }")
+    page = ctx.new_page()
+    state()
+    page.goto(f"http://{addr}/")
+    said = "document.getElementById('status-open').getAttribute('aria-label')"
+    run.check(wait_until(page, f"{said}?.includes('are well')", 15), "read whole, the button says CI and the fleet are well", page.evaluate(said))
+    page.evaluate("window.__stream.onerror?.(new Event('error')) ?? window.__stream.dispatchEvent(new Event('error'))")
+    down = page.evaluate(said)
+    run.check("well" not in down and "out of date" in down, "with the stream down it no longer does", down)
+    state(unread=14)
+    ok = wait_until(page, "document.getElementById('status-open').textContent === 'CI 14 not read'", 15)
+    run.check(ok, "CI that could not be read is named, not passed as well", page.evaluate(said))
+    # The last brief is the title, the session's name and its last prompt under Full text.
+    card = page.locator("#wall > .card", has_text="the brief given last")
+    shut = card.evaluate("(c) => c.querySelector('.named').checkVisibility()")
+    card.locator(".unfold").tap()
+    got = card.evaluate("(c) => [c.querySelector('.named').checkVisibility(), c.querySelector('.named').textContent, c.querySelector('.prompt').textContent]")
+    fleet = snapshot_file(snapshot, None)["sessions"][3]
+    run.check(not shut and got[:2] == [True, f"Session: {fleet['name']}"] and not got[2].startswith("Session:"), "a card titled by its brief keeps its name and its prompt under Full text", [shut, got])
+    ctx.close()
 
     # Nothing read at all: no button, and nothing claims to be well.
     for f in ("ci.json", "fleet-health.json"):

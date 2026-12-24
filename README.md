@@ -1278,7 +1278,7 @@ whose Host is not loopback or a `*.ts.net` name.
 
 On the phone the wall is one column of compact cards, the orchestrator's first
 and then needs-you, under a one-row header that stays at the top; on its side the cards stand in
-two columns and the header scrolls away. It updates as the desktop's does, over one
+two columns where they fit and the header scrolls away. It updates as the desktop's does, over one
 event stream.
 
 The header has the counts, the most urgent first, and one button. While CI and the fleet are well
@@ -1287,7 +1287,8 @@ the button is a check mark; when something needs a look it says what, as in **CI
 fail or warn, open issues and PRs per repo with each one's change over a day, and What's new. Close
 it with its button, a tap outside, Escape or a pull down. A card's title is the heading of the
 last brief its session was given, else the session's name.
- Nothing on it acts on a session: every session action and the
+
+Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
 show. Touch has no hover, so a card that cuts text short shows **Full text**,
 which unfolds it in place and asks the server nothing. A card's play button
