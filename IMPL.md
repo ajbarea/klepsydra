@@ -6,6 +6,9 @@
   `clock.js` refits in the frame a panel moves (`ruler`, a line of no height it watches), and leaves the drawer its own keys and Escape (`keyTaken`).
 - **Also** (AJ, 12-24): midnight on the hours says "00:00 Thu 24 Dec" in the text ink, the date alone where that does not fit (`calm.js` `axisLabels`); the lock's card says what its gold bands are.
 - **Kept**: `poolShows()`: over live Streams a new ask raises the pool and no drawer; in a replay the drawer opens beside them.
+- **Drawer over the view** (`over()`, full screen or 641 to 1199 px): the pool does not count as showing, so a new block takes the focus to its row. Picking a view docks a
+  full drawer (`dock`), except Show card, which shuts it. Full screen rests the streams' loop (`clock.cover`).
+- **Reviewed**: r1 (fresh reviewer, on 8e862365): no Blocking, 2 Should-fix, 2 nits; both and one nit fixed, the last (unit tests for what the browser suite covers) skipped.
 - **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py` (`--only streams` for this part,
   `--streams-shots DIR` for pictures); `scripts/test_wall_browser.py` `water_clock`, `calm_*`, `amber_door_sidepanel`.
 - **Next**: CI, an independent review, merge.

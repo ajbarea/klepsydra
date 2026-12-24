@@ -161,6 +161,7 @@ body[data-layout="E"] .needs-room[data-snap="shut"] .needs-body { visibility: hi
 body[data-layout="E"] .needs-body {
   height: 100%; overflow-y: auto; overscroll-behavior: contain;
   padding: var(--space-6) var(--space-8) 96px;
+  scroll-padding-block: var(--space-6); /* a row brought into view stands clear of the edge */
   container: needs / inline-size;
 }
 body[data-layout="E"] .ny-head { align-items: center; }

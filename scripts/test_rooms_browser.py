@@ -990,6 +990,63 @@ def beside_streams(run, browser, port, needs):
     run.check(s["view"] == "day" and s["drawer"] and s["mode"] == "docked" and s["active"] == f"s:{working[1]['session_id']}" and page.locator("#wc-replay").is_visible(), "E, Streams in a replay: a new block opens the drawer on its row, the replay still there", s)
     page.close()
 
+    # Where the drawer lies over the streams, filling the window or dimming them, it answers a new block itself: on its row.
+    who = working[2]["session_id"]
+    for name, width, fill in (("full screen", 1920, True), ("overlay", 945, False)):
+        page = open_streams(browser, port, "E", width, 700, needs, zoom=False)
+        snap = json.loads(json.dumps(page.snapshot))
+        page.click("#needs-pill")
+        if fill:
+            page.click("#needs-room .needs-full")
+        page.evaluate("document.querySelector('#needs-room .needs-body').scrollTop = 9999")
+        far = page.evaluate("document.querySelector('#needs-room .needs-body').scrollTop")
+        next(x for x in snap["sessions"] if x["session_id"] == who).update(status="needs_you", status_at=int(time.time()))
+        page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+        page.wait_for_timeout(300)
+        s = page.evaluate(BESIDE)
+        seen = page.evaluate("(key) => { const e = document.querySelector(`#needs-room .ny-row[data-key=\"${key}\"]`)?.getBoundingClientRect(); const b = document.querySelector('#needs-room .needs-body').getBoundingClientRect(); return e ? [e.top - b.top, b.bottom - e.bottom] : null; }", f"s:{who}")
+        run.check(far > 100 and s["active"] == f"s:{who}" and seen and min(seen) >= 0 and s["drawer"] and s["view"] == "day" and s["mode"] == ("full" if fill else "overlay"),
+                  f"E, {name} over Streams, scrolled down: a new block takes the focus to its row, in sight", [far, seen, s])
+        page.close()
+
+    # Full screen hides the views: picking one docks the drawer beside it, by a key inside or outside it, or the switch.
+    page = open_streams(browser, port, "E", 1920, 1000, needs, motion="no-preference")
+    was = page.evaluate(BESIDE)
+    page.click("#needs-pill")
+    for way, act, view in (("A in the drawer", lambda: page.keyboard.press("a"), "agents"), ("T in the drawer", lambda: page.keyboard.press("t"), "day"),
+                           ("A with the focus on the page", lambda: page.evaluate("document.activeElement.blur()") or page.keyboard.press("a"), "agents"),
+                           ("the view switch", lambda: page.evaluate("document.getElementById('day-pill').click()"), "day")):
+        page.click("#needs-room .needs-full")
+        full = page.evaluate(BESIDE)
+        act()
+        page.wait_for_timeout(250)
+        s = page.evaluate(BESIDE)
+        run.check(full["mode"] == "full" and s["mode"] == "docked" and s["drawer"] and s["view"] == view and (s["streams"] if view == "day" else s["wall"]), f"E, full screen: {way} docks the drawer beside {view}", [full["mode"], s])
+        run.check(s["inside"] == ("in the drawer" in way or way == "the view switch"), f"E, full screen: {way}: the focus stays where it was", s["active"])
+        if view == "day":
+            run.check(kept(was, s) and fits(s["seen"]), f"E, full screen: {way}: the same streams, at the width they have", [was, s])
+    # Nobody sees the streams behind it: their loop rests, and goes on once they show.
+    count = "window.__frames.length"
+    page.click("#needs-room .needs-full")
+    page.wait_for_timeout(300)
+    a = page.evaluate(count)
+    page.wait_for_timeout(1500)
+    b = page.evaluate(count)
+    page.keyboard.press("w")
+    page.keyboard.press("Escape")
+    s = page.evaluate(BESIDE)
+    page.wait_for_function(f"{count} >= {b + 3}")
+    c = page.evaluate(count)
+    run.check(b == a and s["mode"] == "docked" and kept(was, s) and fits(s["seen"]), "E, full screen: the streams rest behind the drawer, and Escape docks it beside a fresh frame", [a, b, c, s])
+    # Show card goes to the card itself, with nothing over it.
+    page.click("#needs-room .needs-full")
+    page.click("#needs-room .ny-blocked .ny-card >> nth=0")
+    page.wait_for_timeout(300)
+    s = page.evaluate(BESIDE)
+    run.check(s["view"] == "agents" and s["wall"] and not s["drawer"] and not s["inside"], "E, full screen: Show card shuts the drawer and goes to the card", s)
+    run.check(page.errors == [], "E, full screen: no page error", page.errors)
+    page.close()
+
     # Narrow: a click on the dimmed streams shuts the drawer, pins nothing and moves nothing.
     page = open_streams(browser, port, "E", 945, 1000, needs, zoom=False)
     page.click("#needs-pill")

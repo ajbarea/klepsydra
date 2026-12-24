@@ -1565,13 +1565,13 @@ sessions and points to the app for the to-do file.
 |---|---|---|
 | **Two rooms** (default) | a full-page list, every row with its detail and links | lanes Blocked, Errors, Working, Finished, Idle |
 | **Inbox and Floor** | one line a row; the focused row opens to its detail | lanes Working, Needs you, Errors, Finished, Idle; a blocked card links to its row |
-| **Amber Door** | a docked right-edge panel (`sidepanel.js`), resizable from its inner edge, that opens beside Agents or Today and stays as you switch between them, pushing the view on wide screens and lying over it on narrow ones; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
+| **Amber Door** | a docked right-edge panel (`sidepanel.js`), resizable from its inner edge, that opens beside Agents or Today and stays as you switch between them, pushing the view on wide screens and lying over it on narrow ones, and docks from full screen when you pick a view; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
 
 When a session blocks or finishes while you are in Needs you, a toast names
 it, and **Enter** shows its card. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
-while you are typing, a dialog is open, or Today's streams are showing now,
-where the amber pool rises with **Answer** instead.
+while you are typing, a dialog is open, or Today's streams are showing now
+with no panel over them, where the amber pool rises with **Answer** instead.
 
 **Which files.** Pick other files under **Files** in Settings, or let a session own one: an orchestrator that
 keeps the queue runs

@@ -654,6 +654,7 @@ const rooms = createRooms({
   countAll: served ? () => (wallState(sessions) === "ended" && !revealed ? 0 : sessions.length) : null,
   // A replay shows the asks of its own moment, not the new one.
   poolShows: () => document.body.classList.contains("streams-calm") && replay == null,
+  onFull: (on) => clock.cover(on),
   onLayout: () => {
     render();
     showDensity();

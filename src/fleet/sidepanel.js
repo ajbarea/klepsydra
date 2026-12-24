@@ -542,6 +542,10 @@ export function createSidePanel({
       else if (focus === true) title?.focus();
       else if (focus instanceof HTMLElement) focus.focus();
     },
+    /** Step back from full screen, the focus staying where it is. */
+    dock() {
+      if (view === "full") setView("docked", dialog.contains(document.activeElement) ? document.activeElement : false);
+    },
     /** Close the panel and move focus to `focus` (defaults to `returnTo()`). */
     close(focus = returnTo()) {
       if (view !== "shut") setView("shut", focus);

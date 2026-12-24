@@ -282,7 +282,8 @@ export function wireTips(segs, doc = document) {
  * `onView(view)` after the view in the wall's place changes, which Amber
  * Door's drawer opening or shutting beside it does not;
  * `poolShows()` whether Today is on screen with its amber pool, which then
- * answers a new ask itself.
+ * answers a new ask itself, unless the drawer lies over it; `onFull(on)` runs
+ * as Amber Door's drawer comes to fill the window, and as it no longer does.
  */
 export function createRooms({
   doc = document,
@@ -303,6 +304,7 @@ export function createRooms({
   onLayout = () => {},
   onView = () => {},
   poolShows = () => false,
+  onFull = () => {},
   countAll = null, // how many cards are under the tab, where it counts them all and not only the working ones
   now = () => new Date(),
 }) {
@@ -584,14 +586,15 @@ export function createRooms({
   }
   phone.addEventListener("change", settle);
 
-  /** Move `to` needs, agents, day or back. */
-  function setView(to, { focus = true, focusTo = null } = {}) {
+  /** Move `to` needs, agents, day or back. A view picked behind a full-screen drawer would change unseen, so the drawer docks (`dock`). */
+  function setView(to, { focus = true, focusTo = null, dock = true } = {}) {
     const inRoom = room.contains(doc.activeElement);
     at = go(at, to, covers());
     settle();
     if (panel && layout === "E") {
       if (to === "needs") panel.open(false);
       else if (!at.open) panel.close(focusTo ?? needsPill);
+      else if (dock) panel.dock();
     } else if (!at.open && inRoom) (focusTo || needsPill).focus({ preventScroll: true }); // the room hid its focus
     if (to === "needs" && focus && !focusRow(focusKey)) ((layout === "E" && panel?.title) || room).focus({ preventScroll: true });
   }
@@ -724,7 +727,9 @@ export function createRooms({
   }
 
   /** The agents in the wall's place; Amber Door's drawer stays, and `edge` shuts it if it lies over them. */
-  const showWall = () => setView("agents", { focus: false });
+  const showWall = () => setView("agents", { focus: false, dock: false });
+  /** Amber Door's drawer lies over the wall or the streams: dimming them (overlay) or hiding them (full). */
+  const over = () => layout === "E" && at.open && room.dataset.mode !== "docked";
 
   room.addEventListener("click", (e) => {
     const t = e.target;
@@ -882,6 +887,8 @@ export function createRooms({
         onPanelResized();
       },
       onResized: onPanelResized,
+      // A drag of the separator shows where it would land before it does.
+      onLayout: () => onFull(layout === "E" && (room.dataset.snap ?? room.dataset.mode) === "full"),
     });
   }
 
@@ -913,8 +920,8 @@ export function createRooms({
       const first = events[0];
       if (!first) return;
       const c = cards().find((x) => x.id === first.id);
-      // Today's own pool rises with Answer in it, so no room takes its place.
-      if (first.kind === "blocked" && !modal && poolShows()) return;
+      // Today's own pool rises with Answer in it, so no room takes its place while it can be seen and pressed.
+      if (first.kind === "blocked" && !modal && poolShows() && !over()) return;
       const name = c?.name ?? "A session";
       if (first.kind === "blocked" && autoOpens({ layout, typing, modal })) {
         setView("needs", { focus: false });
@@ -946,8 +953,8 @@ export function createRooms({
     get view() {
       return shown();
     },
-    /** Whether key press `e` is the open drawer's and not the streams' beside it: any in the drawer, and Escape anywhere. */
-    takesKey: (e) => at.open && (room.contains(e.target) || e.key === "Escape"),
+    /** Whether key press `e` is the open drawer's and not the streams' beside it: any in the drawer or while it hides them, and Escape anywhere. */
+    takesKey: (e) => at.open && (room.contains(e.target) || e.key === "Escape" || panel?.view === "full"),
     /** The header's count, as the pills show it. */
     count,
   };

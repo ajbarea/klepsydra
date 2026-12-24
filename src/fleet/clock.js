@@ -484,7 +484,7 @@ const GLIDE_MS = 420;
 let glide = null; // { from, moves } while rows are on their way
 /** Make `change` (which lays the rows out again), each row gliding from where it was. */
 function glideTo(change) {
-  const still = !L.rows || reduceMQ.matches || resting() || root.hidden;
+  const still = !L.rows || reduceMQ.matches || idle() || root.hidden;
   const top = stage.getBoundingClientRect().top;
   const was = still ? null : new Map(L.rows.filter((r) => r.key).map((r) => [r.key, { y: vy(r), h: r.h }]));
   change();
@@ -2269,7 +2269,9 @@ function keys(dt) {
 
 // ---------------------------------------------------------------- the one loop
 let raf = 0, lastT = 0, clock = 7.3;
-function kick() { if (!raf && !resting() && !root.hidden && S.win) raf = requestAnimationFrame(frame); }
+let covered = false; // a panel fills the window: nothing here can be seen
+const idle = () => covered || resting();
+function kick() { if (!raf && !idle() && !root.hidden && S.win) raf = requestAnimationFrame(frame); }
 const perf = new URLSearchParams(location.search).has("perf") ? (window.__frames = []) : null;
 // The frame probe: frame intervals and work per frame over the first PROBE_FRAMES after each opening.
 const PROBE_FRAMES = 600;
@@ -2286,7 +2288,7 @@ function frame(ts) {
   if (!flowing || ts - drewAt >= FLOW_MS - 4) draw(ts, moving);
   // A kick() during this frame (a held key moves the view) already asked for
   // the next one: never a second loop, and none once Today or the page hides.
-  if ((moving || held.size) && !root.hidden && !resting()) {
+  if ((moving || held.size) && !root.hidden && !idle()) {
     if (!raf) raf = requestAnimationFrame(frame);
   } else lastT = 0;
 }
@@ -2305,7 +2307,7 @@ function draw(ts, moving) {
   if (perf) { const js = performance.now() - t0; if (gl) gl.finish(); perf.push([js, performance.now() - t0]); }
   if (probe) sample(ts, performance.now() - tw);
 }
-const rest = () => { if (resting()) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); };
+const rest = () => { if (idle()) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); };
 document.addEventListener("visibilitychange", rest);
 document.addEventListener("restchange", rest);
 reduceMQ.addEventListener("change", kick);
@@ -2363,6 +2365,14 @@ function redraw(fd, prev) {
   }
 }
 
+/** A panel covers the whole clock, or no longer does: its loop rests, then goes on from a fresh frame. */
+function cover(on) {
+  if (covered === on) return;
+  covered = on;
+  if (!on) S.dirtyOv = true;
+  rest();
+}
+
 /** Open the clock: lay it out for the space it has now, and time its first frames. */
 function show() {
   root.hidden = false;
@@ -2397,5 +2407,5 @@ function resize() {
   kick();
 }
 
-return { update, show, hide, repaint, resize, get shown() { return !root.hidden; }, get density() { return S.density; } };
+return { update, show, hide, cover, repaint, resize, get shown() { return !root.hidden; }, get density() { return S.density; } };
 }
