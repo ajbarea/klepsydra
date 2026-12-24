@@ -203,9 +203,9 @@ printf 'cat /proc/$p/%s\n%s -x "$p"\n' maps pmap >"$work/maps/fleet/a.sh"
 printf 'p.%s()\n' memory_full_info memory_maps memory_footprint >"$work/maps/fleet/b.py"
 printf 'run(["%s", "-x", pid])\nPath("/proc", pid, "%s")\n' pmap maps >"$work/maps/fleet/c.py"
 printf 'ps -eo pid,%s,args\nps -o %s= -p 1\nps -eo pid,rss,args\n' pss uss >"$work/maps/fleet/d.sh"
-printf 'read("/proc/1/%s")\n' smaps >"$work/maps/src-tauri/fleet/src/scan.rs"
+printf 'read("/proc/1/%s")\n' smaps numa_maps pagemap >"$work/maps/src-tauri/fleet/src/scan.rs"
 check "a memory map reader is found in any kind of program, by each name we know; ps asked for RSS is not one" "$(map_readers "$work/maps" | cut -d: -f1,2 | sort | paste -sd' ')" \
-  "fleet/a.sh:1 fleet/a.sh:2 fleet/b.py:1 fleet/b.py:2 fleet/b.py:3 fleet/c.py:1 fleet/c.py:2 fleet/d.sh:1 fleet/d.sh:2 fleet/fleet:2 src-tauri/fleet/src/scan.rs:1"
+  "fleet/a.sh:1 fleet/a.sh:2 fleet/b.py:1 fleet/b.py:2 fleet/b.py:3 fleet/c.py:1 fleet/c.py:2 fleet/d.sh:1 fleet/d.sh:2 fleet/fleet:2 src-tauri/fleet/src/scan.rs:1 src-tauri/fleet/src/scan.rs:2 src-tauri/fleet/src/scan.rs:3"
 check "no fleet program reads a process's memory map" "$(map_readers "$here/..")" ""
 kernels() { local k; for k in "$@"; do kernel_loses_oom_victims "$k" && printf 'bug ' || printf 'ok '; done; }
 check "the kernels that lose a dying job, and the ones before and after" \

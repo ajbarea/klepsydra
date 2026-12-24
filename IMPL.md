@@ -947,5 +947,6 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   memory map check; 7.4-rc1 to rc4 called safe), 3 nits; all fixed.
 - **Reviewed**: r2 at 0a409f59: 0 Blocking, 1 Should-fix (the map check missed `ps -o pss` and psutil's `memory_footprint`), 4 nits (no swap, distribution names of 7.4's
   candidates, the gate's paths, doctor's next step); all fixed.
-- **Next**: PR #1102: 100 live repeats on GitHub at the last commit, a verify pass, merge.
+- **Reviewed**: r3 (verify pass) at b1abb5f6: clean; 2 nits, one fixed (samples for two names), one left (rarer spellings, such as `xargs pmap`, pass the map check).
+- **Next**: PR #1102: 100 live repeats on GitHub at the last commit, merge.
 - **Verify**: `make test-slice`; `gh workflow run ci.yml --ref fix/slice-race-471 -f slice_live_repeat=50`.
