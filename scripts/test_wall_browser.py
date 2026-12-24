@@ -327,6 +327,8 @@ def picks_alike(wall, width):
             page.set_viewport_size({"width": width, "height": h})
             page.wait_for_timeout(130)
             laid(page)
+            if h == 420:  # it did shrink first: a look skipped on a busy machine would prove nothing
+                page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'", timeout=5000)
         return page.evaluate(look)
 
     holds = {"names": lambda worn: worn.split(" ")[2] == "true", "full cards": lambda worn: worn.startswith("comfortable")}
