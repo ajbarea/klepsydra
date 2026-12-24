@@ -7463,13 +7463,15 @@ def calm_more(wall):
     auto = "document.querySelector('#row-card_density [data-value=auto]').textContent"
     plain = page.evaluate(auto)
     page.click("#row-card_density [data-value=auto]")
-    says = [page.evaluate(auto)]
-    for height in (420, 2400):
+    says = []
+    for height in (420, 2400):  # the cards are measured on their own wall, so Settings says what Auto last picked there
+        page.keyboard.press("Escape")
+        page.click("#agents-pill")
         page.set_viewport_size({"width": 958, "height": height})
         page.wait_for_timeout(SETTLE_MS)
-        says.append(page.evaluate(auto))
-    wall.check(plain == "Auto" and set(says) <= {"Auto (Comfortable)", "Auto (Compact)"} and says[1:] == ["Auto (Compact)", "Auto (Comfortable)"],
-               "Auto says in Settings what it picked, and says it again as the window changes that", [plain, says])
+        page.keyboard.press("Control+,")
+        says.append([page.evaluate(auto), page.evaluate("document.getElementById('wall').dataset.density")])
+    wall.check(plain == "Auto" and says == [["Auto (Compact)", "compact"], ["Auto (Comfortable)", "comfortable"]], "Auto says in Settings what it picked", [plain, says])
     wall.check(kept == ["compact", "more-open"] and row[0] == "compact" and "Today" in row[1], "it is the cards' setting too, and Settings shows it and says so", [kept, row])
     page.close()
 
