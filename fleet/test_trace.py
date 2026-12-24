@@ -1523,6 +1523,42 @@ class Subjects(unittest.TestCase):
             [e for e in fleet_trace.src_ci_log() if "ci_run" in e.get("attrs", {})]
         )
 
+    def test_what_failed_in_the_scripts_own_logs_is_shown_each_kind_apart(self) -> None:
+        def line(target: str, event: str, **more: object) -> dict:
+            return {
+                "ts": iso(T0 + 3),
+                "level": "ERROR",
+                "target": f"fleet::{target}",
+                "event": event,
+                "message": event,
+                "service": "fleet",
+                "version": "1",
+                "run_id": "a1b2c3d4e5f6",
+            } | more
+
+        log = STATE / "log"
+        write_jsonl(
+            log / "shots.log", [line("shots", "shots.prune_failed", said="locked")]
+        )
+        write_jsonl(
+            log / "whatsnew.log", [line("whatsnew", "whatsnew.not_written", error="E")]
+        )
+        kinds = ("KeyError", "OSError", ["KeyError"])  # all in one second
+        write_jsonl(
+            log / "ci.log",
+            [line("ci", "ci.pass_failed", **{"exception.type": k}) for k in kinds]
+            + [line("ci", "ci.repo_not_read", repo=r) for r in ("one", "two")],
+        )
+        got = [
+            e
+            for e in fleet_trace.collect(["shots", "whatsnew", "ci"], {})
+            if e["t"] == T0 + 3 and e["level"] == "ERROR"  # not another test's
+        ]
+        found = fleet_trace.incidents(fleet_trace.dedupe(got))
+        self.assertEqual(len(found), 7)
+        for path in ("shots", "whatsnew"):
+            (log / f"{path}.log").unlink()
+
     def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
         write_jsonl(
             STATE / "log" / "ci.log",

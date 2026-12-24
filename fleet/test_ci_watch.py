@@ -299,6 +299,17 @@ class Backlog(unittest.TestCase):
             "backlog file not read", [record.getMessage() for record in logs.records]
         )
 
+    def test_a_day_log_that_cannot_be_written_is_logged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            day = time.strftime("%Y-%m-%d", time.gmtime(1700000000))
+            (Path(tmp) / "history" / f"ci-{day}.jsonl").mkdir(parents=True)
+            with (
+                mock.patch.object(ci_watch, "KLEPSYDRA_DIR", Path(tmp)),
+                self.assertLogs(ci_watch.log, "WARNING") as logs,
+            ):
+                ci_watch.day_log("pr_opened", "one", "main", at=1700000000)
+        self.assertEqual(logs.records[0].event, "ci.day_log_not_written")
+
     def test_invalid_history_encoding_is_logged_and_rebuilt_without_a_trend(self):
         now = 1_800_000_000
         path = TMP / "backlog-invalid-encoding.jsonl"

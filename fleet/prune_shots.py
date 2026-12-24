@@ -25,7 +25,9 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out; last, as this folder has a trace.py too
+sys.path.append(
+    str(Path(__file__).resolve().parent)
+)  # -I leaves it out; last, as this folder has a trace.py too
 import applog  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
 
@@ -51,8 +53,25 @@ def event(level: int, name: str, message: str, /, **fields: object) -> None:
     applog.event(log, level, name, message, **fields)
 
 
+ADDRESS = re.compile(r"[^\s<>\"'()]+@[^\s<>\"'()]+")
+
+
+def end_of(said: object) -> str:
+    """The end of what a program said, with no mail or login address: git names the committer."""
+    return ADDRESS.sub("[address]", str(said))[-300:]
+
+
 def gh_json(*args: str) -> object:
-    out = subprocess.run([GH, *args], capture_output=True, text=True, check=True)
+    out = subprocess.run([GH, *args], capture_output=True, text=True)
+    if out.returncode:
+        event(
+            logging.ERROR,
+            "shots.github_not_read",
+            "GitHub not read; nothing removed",
+            exit_code=out.returncode,
+            said=end_of(out.stderr),
+        )
+        out.check_returncode()
     return json.loads(out.stdout)
 
 
@@ -213,7 +232,7 @@ def apply(readme: Path, dropped: set[str], gone: dict[str, str]) -> bool:
             logging.ERROR,
             "shots.prune_failed",
             "shots prune failed; nothing removed",
-            said=str(said)[-300:],
+            said=end_of(said),
         )
         print(f"prune failed, nothing removed: {str(said).strip()[-200:]}")
         return False
@@ -338,7 +357,7 @@ def main() -> int:
                     "shots.review_not_closed",
                     "review issue not closed",
                     issue=n,
-                    said=r.stderr[-300:],
+                    said=end_of(r.stderr),
                 )
             else:
                 event(

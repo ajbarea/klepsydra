@@ -1014,6 +1014,10 @@ def src_heph() -> Iterator[dict]:
 SOURCES = {
     "fleet": src_fleet_log,
     "ci": src_ci_log,
+    "shots": lambda: src_structured(STATE / "log" / "shots.log", "fleet::shots"),
+    "whatsnew": lambda: src_structured(
+        STATE / "log" / "whatsnew.log", "fleet::whatsnew"
+    ),
     "alerts": src_alerts,
     "daylog": src_day_logs,
     "headless": src_headless,
@@ -1028,6 +1032,8 @@ SOURCES = {
 SOURCE_PATHS = {
     "fleet": STATE / "log" / "fleet.log",
     "ci": STATE / "log" / "ci.log",
+    "shots": STATE / "log" / "shots.log",
+    "whatsnew": STATE / "log" / "whatsnew.log",
     "alerts": STATE / "ci" / "alerts.jsonl",
     "daylog": KDIR / "history",
     "headless": STATE / "headless",
@@ -1634,6 +1640,10 @@ def collect(names: Iterable[str], counts: dict[str, int]) -> list[dict]:
     return out
 
 
+def error_kind(e: dict) -> str:
+    return str((e.get("attrs") or {}).get("exception.type") or "")
+
+
 def dedupe(events: list[dict]) -> list[dict]:
     """The same line logged twice (runner.log and the fleet log both carry a headless line)."""
     seen, out = set(), []
@@ -1645,6 +1655,8 @@ def dedupe(events: list[dict]) -> list[dict]:
             e.get("agent"),
             e.get("sid"),
             e.get("pane"),
+            e.get("repo"),
+            error_kind(e),
         )
         if k in seen:
             continue
@@ -1741,7 +1753,7 @@ def incident_key(e: dict, ship_run: dict[int, str] | None = None) -> tuple:
     if e.get("unit"):
         return (e["event"], subject)
     # One message from several scripts is one incident, unless two kinds of error are behind it.
-    return (e["msg"], subject, e.get("attrs", {}).get("exception.type"))
+    return (e["msg"], subject, error_kind(e))
 
 
 def ship_runs(failures: list[dict]) -> dict[int, str]:

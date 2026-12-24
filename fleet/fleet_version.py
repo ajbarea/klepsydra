@@ -16,6 +16,8 @@ def fleet_version() -> str:
         text = ""
     found = re.search(r'^version = "([^"]*)"', text, re.M)
     out = found[1] if found else "0"
+    if not (HERE.parent / ".git").exists():
+        return out  # a copy with no checkout of its own, whatever repo it stands in
     try:
         head = subprocess.run(
             ["git", "-C", str(HERE), "rev-parse", "--verify", "-q", "HEAD"],
