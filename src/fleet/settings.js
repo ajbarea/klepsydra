@@ -5,7 +5,7 @@
 
 import { createLog } from "../log.js";
 import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
-import { due, explained, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
+import { due, explained, movedBy, reached, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
 import { createSignin, signedInAs } from "./signin.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
@@ -86,6 +86,7 @@ export function valueWords(row, value, options = row.control.options ?? []) {
   const o = [...options, ...(row.control.lights ?? [])].find((x) => x.value === value);
   if (o) return o.words ?? o.label;
   if (row.control.dial && hueOf(value) !== null) return `Your own (${paletteOf(value).light ? "light, " : ""}${likeName(hueOf(value))})`;
+  if (row.control.words) return row.control.words(value);
   if (typeof value === "boolean") return value ? "on" : "off";
   return row.control.type === "range" ? `${value}%` : String(value);
 }
@@ -122,9 +123,10 @@ export function watchKeys(root = document.documentElement) {
  * registry `bind` name, each { view(), write(value), flush?(), latest?, press?(button) } (flush
  * saves a choice still waiting, and resolves false when the last save was refused)
  * (`latest`: write() lets its last call win, so each choice goes to it at once
- * instead of waiting for the one before), or for a slider { view(),
+ * instead of waiting for the one before), or for a slider { view(), idle?(),
  * wire({ input, value, note, shown }) }, which returns the function that
- * picks a value. `accounts` { list(), write(id, on) } gives Accounts its rows,
+ * picks a value (`idle`: resolves once no change of its is on its way); the
+ * meter's place has two sliders and a drawing (meterhand.js). `accounts` { list(), write(id, on) } gives Accounts its rows,
  * one per account: { id, name, harness, mark, shown, value, bars, meter, signin }
  * (signin.js withSignins). Its sign-in part needs `act(id, account)`, `check()`
  * (the page opened) and `using(account)`, the sessions a sign-out would stop.
@@ -183,7 +185,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         <div id="reset-text">
           <ul class="reset-list"></ul>
           <div class="reset-works"><h3>These change how the app works</h3><ul class="reset-list"></ul></div>
-          <p>Your Fleet queue and Needs you files stay as chosen. Windows stay where they are, and nothing restarts.</p>
+          <p>Your Fleet queue and Needs you files stay as chosen. The wall stays where it is, and nothing restarts.</p>
         </div>
         <div class="end-buttons">
           <button type="button" class="reset-cancel">Cancel</button>
@@ -373,7 +375,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   }
 
   // A row's own control: a button beside its switch is something else.
-  const focusControl = (e) => (e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input, select, button:not([tabindex='-1'])"))?.focus();
+  const focusControl = (e) => (e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input:enabled, select, button:not([tabindex='-1'])"))?.focus();
 
   /**
    * Row `e`'s last change was refused, in `text`; "" once it no longer is. The
@@ -500,10 +502,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         waiting = true;
         box.setAttribute("aria-busy", "true");
         await settled(chosen); // a folder just typed is asked about as typed
+        chosen = await reached(due(chosen), chosen, invoke);
         waiting = false;
         box.removeAttribute("aria-busy");
         if (container.hidden) return; // the page was left meanwhile
-        chosen = due(chosen);
         if (chosen.length) chosen = await ask(chosen);
       }
       if (!chosen.length) return;
@@ -534,7 +536,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     };
   }
 
-  /** Ask before every setting goes back: each one, from what to what. Resolves with `asked`, or none for a no. */
+  /**
+   * Ask before every setting goes back: each one, from what to what; a row the
+   * others move, only to what. Resolves with `asked`, or none for a no.
+   */
   function askAll(asked) {
     const dialog = $(".reset-dialog");
     const item = (e) => {
@@ -542,7 +547,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       const arrow = make("span", { textContent: " → " });
       arrow.setAttribute("aria-hidden", "true");
       const words = (v) => wordsFor(e, v);
-      return make("li", {}, make("b", { textContent: titleOf(e) }), " ", make("span", { className: "reset-from-to" }, words(e.picking?.() ?? e.shown.value), arrow, to, words(e.row.fallback)));
+      const from = movedBy(e, asked) ? [] : [words(e.picking?.() ?? e.shown.value)];
+      return make("li", {}, make("b", { textContent: titleOf(e) }), " ", make("span", { className: "reset-from-to" }, ...from, arrow, to, words(e.row.fallback)));
     };
     const [looks, works] = dialog.querySelectorAll("ul");
     looks.replaceChildren(...asked.filter((e) => !e.row.works).map(item));
@@ -851,10 +857,15 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         for (const { landed } of others) landed();
       }
     };
-    e.idle = () => running;
+    e.idle = () => running ?? bindings[row.bind]?.idle?.();
     e.picking = () => (way && way.value !== row.fallback ? way.value : undefined);
     e.kept = async () => (await bindings[row.bind]?.flush?.()) !== false && !e.refusal;
     const { type } = row.control;
+    /** A slider shows `value` now: the row's mark and the resets follow. */
+    const moved = (value) => {
+      e.shown = { ...e.shown, value };
+      if (rows.has(row.id)) shown(e);
+    };
 
     if (type === "none") return { pick() {}, show() {} };
 
@@ -970,21 +981,54 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     }
 
     if (type === "range") {
-      const input = labelled(make("input", { type: "range", min: "0", max: "100", step: "5", className: "range-control" }));
+      const { min, max, step, words } = row.control;
+      const input = labelled(make("input", { type: "range", min, max, step, className: "range-control" }));
       const value = make("output", { className: "range-value" });
       value.setAttribute("aria-hidden", "true"); // the slider says its own value
       e.ctrl.append(input, value);
       const pick = bindings[row.bind]?.wire?.({
         input,
         value,
+        words,
         note: (text) => refuse(e, text),
         shown(v) {
-          input.style.setProperty("--at", `${v}%`);
-          e.shown = { ...e.shown, value: v };
-          shown(e);
+          input.style.setProperty("--at", `${((v - min) / (max - min)) * 100}%`);
+          moved(v);
         },
       });
-      return { pick: pick ?? (() => {}), show() {} };
+      return {
+        pick: pick ?? (() => {}),
+        show(view) {
+          if ("disabled" in view) input.disabled = Boolean(view.disabled);
+        },
+      };
+    }
+
+    if (type === "spot") {
+      // The screen in small with the meter in it, and a slider along its foot and its side.
+      const slider = (name, way) => {
+        const input = make("input", { type: "range", min: 0, max: 100, step: "any", className: `spot-slider spot-${way}`, disabled: true });
+        input.setAttribute("aria-label", name);
+        input.setAttribute("aria-describedby", `desc-${row.id} note-${row.id}`);
+        return input;
+      };
+      const x = slider("Left and right", "x");
+      const y = slider("Up and down", "y");
+      y.setAttribute("aria-orientation", "vertical");
+      const screen = make("div", { className: "spot-screen" }, make("i", { className: "spot-meter" }));
+      const says = make("div", { className: "spot-says" });
+      for (const el of [screen, says]) el.setAttribute("aria-hidden", "true"); // each slider says its own place
+      const box = make("div", { className: "spot" }, screen, x, y, says);
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-labelledby", `label-${row.id}`);
+      e.ctrl.append(box);
+      const pick = bindings[row.bind]?.wire?.({ box, x, y, says, note: (text) => refuse(e, text), shown: moved });
+      return {
+        pick: pick ?? (() => {}),
+        show(view) {
+          if ("disabled" in view) box.classList.toggle("off", Boolean(view.disabled));
+        },
+      };
     }
 
     if (type === "text") {

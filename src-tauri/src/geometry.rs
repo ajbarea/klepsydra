@@ -92,6 +92,83 @@ pub fn grow_from_edges(old: Rect, w: i32, h: i32, monitor: Rect) -> Rect {
     Rect { x, y, w, h }
 }
 
+/// The rect a resize grows from: where the window sat before its last resizes,
+/// while nothing else has moved it since. `last` is that rect and what the last
+/// resize made of it. Growing step by step instead would let a window near the
+/// middle change halves on the way up and come back down somewhere else.
+pub fn resize_base(from: Rect, last: Option<(Rect, Rect)>) -> Rect {
+    match last {
+        Some((base, made)) if made == from => base,
+        _ => from,
+    }
+}
+
+/// How far along its free travel (screen less window) a window starting at
+/// `at` is, 0 to 1; `None` when it has none.
+fn share(at: i32, len: i32, start: i32, screen: i32) -> Option<f64> {
+    let free = screen - len;
+    (free > 0).then(|| (f64::from(at - start) / f64::from(free)).clamp(0.0, 1.0))
+}
+
+/// Where `r` sits on `monitor`, across and down, each as a share of its free
+/// travel: 0 is flush with the left or top edge, 1 with the right or bottom,
+/// at any size. `None` on an axis the window fills.
+pub fn shares(r: Rect, monitor: Rect) -> (Option<f64>, Option<f64>) {
+    (
+        share(r.x, r.w, monitor.x, monitor.w),
+        share(r.y, r.h, monitor.y, monitor.h),
+    )
+}
+
+/// `r` moved to these shares of its free travel on `monitor`. An axis not
+/// given, or not a number, keeps its place. Wholly on `monitor` either way.
+pub fn at_shares(r: Rect, monitor: Rect, x: Option<f64>, y: Option<f64>) -> Rect {
+    let to = |at: i32, len: i32, start: i32, screen: i32, share: Option<f64>| match share {
+        Some(s) if s.is_finite() => {
+            let free = f64::from((screen - len).max(0));
+            start + (s.clamp(0.0, 1.0) * free).round() as i32
+        }
+        _ => at,
+    };
+    let x = to(r.x, r.w, monitor.x, monitor.w, x);
+    let y = to(r.y, r.h, monitor.y, monitor.h, y);
+    clamp_into(Rect { x, y, ..r }, monitor)
+}
+
+/// `from` on `here` as it is once it stands at these shares of its free travel
+/// on `there` ([`at_shares`]): at the size a monitor of that scale gives it.
+pub fn landed(from: Rect, here: &Display, there: &Display, x: Option<f64>, y: Option<f64>) -> Rect {
+    let sized = |v: i32| (f64::from(v) * there.scale / here.scale).round() as i32;
+    let (w, h) = (sized(from.w), sized(from.h));
+    at_shares(Rect { w, h, ..from }, there.bounds, x, y)
+}
+
+/// Resize to `w` by `h` away from the edges it sits nearest, from where it sat
+/// before its last resizes ([`resize_base`]). Returns that rect and the new one.
+pub fn regrow(
+    from: Rect,
+    last: Option<(Rect, Rect)>,
+    w: i32,
+    h: i32,
+    monitor: Rect,
+) -> (Rect, Rect) {
+    let base = resize_base(from, last);
+    let to = clamp_into(grow_from_edges(base, w, h, monitor), monitor);
+    (base, to)
+}
+
+/// Whether the gauge has the mouse now: while the pointer is `inside` its hit
+/// areas, but not when it came there with a button `pressed` elsewhere.
+/// Settings' sliders may bring the gauge under the pointer that moves them.
+pub fn has_mouse(had: bool, inside: bool, pressed: bool) -> bool {
+    inside && (had || !pressed)
+}
+
+/// Whether `a` and `b` start at the same spot, give or take a rounded pixel.
+pub fn same_spot(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1
+}
+
 /// Resize around a point: the content under (`px`, `py`) stays under it when
 /// everything grows by `ratio`, as a map zooms around the pointer.
 pub fn grow_from_point(old: Rect, w: i32, h: i32, px: i32, py: i32, ratio: f64) -> Rect {
@@ -345,6 +422,178 @@ mod tests {
             grow_from_edges(old, 500, 100, right),
             Rect::new(2000, 20, 500, 100)
         );
+    }
+
+    /// Screens a meter may be on: the first, one right of it, one left of and
+    /// above it, a tall one, and one at 1.5 scale (its size in its own pixels).
+    const SCREENS: [Rect; 5] = [
+        SCREEN,
+        Rect {
+            x: 1920,
+            y: 0,
+            w: 2560,
+            h: 1440,
+        },
+        Rect {
+            x: -2560,
+            y: -360,
+            w: 2560,
+            h: 1440,
+        },
+        Rect {
+            x: -1080,
+            y: 200,
+            w: 1080,
+            h: 1920,
+        },
+        Rect {
+            x: 1920,
+            y: -540,
+            w: 2880,
+            h: 1620,
+        },
+    ];
+
+    #[test]
+    fn the_ends_of_the_travel_are_flush_with_the_edges_at_any_size() {
+        for m in SCREENS {
+            for (w, h) in [(420, 58), (315, 44), (991, 137), (m.w - 1, m.h - 1)] {
+                let r = Rect::new(m.x + 7, m.y + 9, w, h);
+                let low = at_shares(r, m, Some(0.0), Some(0.0));
+                assert_eq!(low, Rect::new(m.x, m.y, w, h));
+                assert_eq!(shares(low, m), (Some(0.0), Some(0.0)));
+                let high = at_shares(r, m, Some(1.0), Some(1.0));
+                assert_eq!((high.x + w, high.y + h), (m.x + m.w, m.y + m.h));
+                assert_eq!(shares(high, m), (Some(1.0), Some(1.0)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_share_leads_back_to_the_pixel_it_was_read_from() {
+        for m in SCREENS {
+            for step in 0..=(m.w - 420) {
+                let r = Rect::new(m.x + step, m.y + step.min(m.h - 58), 420, 58);
+                let (x, y) = shares(r, m);
+                assert_eq!(at_shares(Rect::new(m.x, m.y, 420, 58), m, x, y), r);
+            }
+        }
+    }
+
+    #[test]
+    fn one_slider_moves_one_way_only() {
+        let r = Rect::new(-2000, 300, 420, 58);
+        let m = SCREENS[2];
+        assert_eq!(
+            at_shares(r, m, Some(1.0), None),
+            Rect::new(-420, 300, 420, 58)
+        );
+        assert_eq!(
+            at_shares(r, m, None, Some(0.0)),
+            Rect::new(-2000, -360, 420, 58)
+        );
+        assert_eq!(at_shares(r, m, None, None), r);
+    }
+
+    #[test]
+    fn a_window_as_large_as_its_screen_has_no_travel() {
+        for (w, h) in [(SCREEN.w, SCREEN.h), (SCREEN.w + 300, SCREEN.h + 40)] {
+            let r = Rect::new(0, 0, w, h);
+            assert_eq!(shares(r, SCREEN), (None, None));
+            assert_eq!(at_shares(r, SCREEN, Some(1.0), Some(0.5)), r);
+        }
+        // Wide as the screen, it still moves up and down.
+        let r = Rect::new(0, 200, SCREEN.w, 100);
+        let (x, y) = shares(r, SCREEN);
+        assert!(x.is_none() && y.is_some());
+        assert_eq!(at_shares(r, SCREEN, Some(0.7), Some(1.0)).y, 980);
+    }
+
+    #[test]
+    fn a_share_out_of_range_never_leaves_the_screen() {
+        let r = Rect::new(100, 100, 420, 58);
+        assert_eq!(
+            at_shares(r, SCREEN, Some(-3.0), Some(9.0)),
+            Rect::new(0, 1022, 420, 58)
+        );
+        assert_eq!(at_shares(r, SCREEN, Some(f64::NAN), Some(f64::INFINITY)), r);
+        let right = SCREENS[1];
+        assert_eq!(
+            at_shares(r, right, Some(1e18), Some(-1e18)),
+            Rect::new(1920 + 2560 - 420, 0, 420, 58)
+        );
+        // Hanging over the edge, as a drag by hand may leave it: read as at the edge.
+        assert_eq!(
+            shares(Rect::new(-50, 1060, 420, 58), SCREEN),
+            (Some(0.0), Some(1.0))
+        );
+        // And the axis not asked about comes back on screen too.
+        assert_eq!(
+            at_shares(Rect::new(500, 1060, 420, 58), SCREEN, Some(0.0), None),
+            Rect::new(0, 1022, 420, 58)
+        );
+    }
+
+    #[test]
+    fn sizing_up_and_back_down_ends_where_it_began() {
+        // Just left of the middle: larger, it would pass into the right half.
+        for from in [
+            Rect::new(740, 480, 420, 100),
+            Rect::new(1400, 980, 420, 100),
+            Rect::new(0, 0, 420, 100),
+        ] {
+            let (mut at, mut last) = (from, None);
+            for zoom in [1.1, 1.5, 2.358, 1.5, 0.751, 1.0] {
+                let (w, h) = ((420.0 * zoom) as i32, (100.0 * zoom) as i32);
+                let grown = regrow(at, last, w, h, SCREEN);
+                (at, last) = (grown.1, Some(grown));
+            }
+            assert_eq!(at, from);
+        }
+        // Moved since, it grows from where it is now.
+        let moved = Rect::new(5, 5, 420, 100);
+        let last = Some((Rect::new(740, 480, 420, 100), Rect::new(700, 480, 460, 110)));
+        assert_eq!(resize_base(moved, last), moved);
+        // Never off its screen, however large.
+        let (base, to) = regrow(Rect::new(1700, 900, 220, 100), None, 2000, 300, SCREEN);
+        assert_eq!((base.x, to), (1700, Rect::new(0, 700, 2000, 300)));
+    }
+
+    #[test]
+    fn brought_back_to_a_screen_of_another_scale_it_stands_where_it_stood() {
+        let small = display("A", Rect::new(-1920, 0, 1920, 1080));
+        let large = Display {
+            scale: 1.5,
+            ..display("B", Rect::new(0, 0, 2880, 1620))
+        };
+        let was = Rect::new(-1500, 300, 420, 58);
+        let (x, y) = shares(was, small.bounds);
+        let there = landed(was, &small, &large, Some(1.0), Some(1.0));
+        assert_eq!(there, Rect::new(2880 - 630, 1620 - 87, 630, 87));
+        assert_eq!(landed(there, &large, &small, x, y), was);
+        // On its own screen only the place changes.
+        let here = landed(was, &small, &small, Some(0.0), None);
+        assert_eq!(here, Rect::new(-1920, 300, 420, 58));
+        // At the size it has there, home reads as home.
+        let home = default_rect(&large, 420.0, 58.0);
+        let again = default_rect(&large, f64::from(home.w) / 1.5, f64::from(home.h) / 1.5);
+        assert!(same_spot(home, again));
+    }
+
+    #[test]
+    fn a_button_pressed_elsewhere_keeps_the_mouse_from_the_gauge() {
+        assert!(!has_mouse(false, true, true), "it came under a held slider");
+        assert!(has_mouse(false, true, false));
+        assert!(has_mouse(true, true, true), "a press on the gauge itself");
+        assert!(!has_mouse(true, false, true) && !has_mouse(true, false, false));
+    }
+
+    #[test]
+    fn the_same_spot_forgives_one_rounded_pixel() {
+        let r = Rect::new(-10, 20, 420, 58);
+        assert!(same_spot(r, Rect::new(-11, 21, 300, 40)));
+        assert!(!same_spot(r, Rect::new(-12, 20, 420, 58)));
+        assert!(!same_spot(r, Rect::new(-10, 22, 420, 58)));
     }
 
     #[test]
