@@ -55,12 +55,8 @@ export const NEEDS_LAYOUTS = [
 /** Palettes as the picker's cards; `words` tells a light twin from its dark one where no card does. */
 const offer = (palettes) => palettes.map((p) => ({ value: p.id, label: p.name, ...(p.light && p.hue !== undefined && { words: `Light ${p.name.toLowerCase()}` }) }));
 
-/** A place (fleet/meterhand.js) as a reset's question and its button say it. */
-function spotWords(value) {
-  if (value === "home") return "its home";
-  const said = String(value).split(",").slice(0, 2).map((share, i) => share !== "" && `${Math.round(share * 100)}% ${["across", "down"][i]}`);
-  return said.filter(Boolean).join(", ") || "where it is";
-}
+/** A place as a reset's question and its button say it; one that is not home, the meter's own words say (`placeSaid` in fleet/meterhand.js). */
+const spotWords = (value) => (value === "home" ? "its home" : "where it is");
 
 export const ROWS = [
   {
