@@ -20,6 +20,7 @@
 // one of them reaches this one too, once they have their values; `undoAfter`,
 // the rows an Undo puts back before it. `undoTo: "start"`: an Undo gives it what
 // it held before the reset began, not what the others had made of it by its turn.
+// `lands(invoke)`: what it will hold once those in `after` have their defaults.
 
 import { DARK, LIGHTS } from "../fleet/palette.js";
 import { STEP as OPACITY_STEP } from "../opacity.js";
@@ -166,6 +167,7 @@ export const ROWS = [
     bind: "meterSize",
     fallback: 0,
     after: ["meter_shown", "compact"],
+    lands: (invoke) => invoke("get_zoom", { layout: "full" }),
     stage: "meter",
   },
   {

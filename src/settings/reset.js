@@ -26,15 +26,26 @@ export const resettable = (e) => changed(e.row, e.shown.value) && !e.shown.disab
 /** The entries a reset has work for: those it can reset, and one on its way to another value than its default. */
 export const due = (entries) => entries.filter((e) => resettable(e) || (e.picking?.() !== undefined && !e.shown.disabled));
 
+/** Whether a reset of `asked` moves `e` before its own turn: what it holds now is then not what its reset starts from. */
+export const movedBy = (e, asked) => Boolean(e.row.after?.some((id) => asked.some((a) => a.row.id === id)));
+
 /** `asked`, and those of `entries` they move: resetting them may leave these to reset. In the order of `entries`. */
-export const withMoved = (asked, entries) => entries.filter((e) => asked.includes(e) || e.row.after?.some((id) => asked.some((a) => a.row.id === id)));
+export const withMoved = (asked, entries) => entries.filter((e) => asked.includes(e) || movedBy(e, asked));
+
+/** `withMoved`, less each row that the others leave at its default (`lands`, registry.js): a reset has nothing to do there. */
+export async function reached(asked, entries, invoke, ms = SETTLE_MS) {
+  const all = withMoved(asked, entries);
+  const lands = async (e) => (movedBy(e, asked) ? e.row.lands?.(invoke) : undefined);
+  const held = await Promise.all(all.map((e) => within(lands(e).catch(() => undefined), undefined, ms))); // not known: it is named
+  return all.filter((e, i) => held[i] === undefined || held[i] !== e.row.fallback);
+}
 
 /** Resolves once every change of the entries' own has landed. A click on a reset first saves the field it left. */
 export const settled = (entries, ms = SETTLE_MS) => Promise.all(entries.map((e) => within(e.idle?.(), null, ms)));
 
 /**
  * Give `e` the value `want`. Resolves with its part: { e, want, before (what it
- * held), left (what it holds now), says (its words now), saved }. One that did
+ * held), left (what it holds now), moved, says (its words now), saved }. One that did
  * not answer in time is not saved, and has `late`: resolves once it answers
  * after all, with `done` set if it was saved.
  */
@@ -42,7 +53,7 @@ async function put(e, want, ms) {
   const before = e.shown.value;
   const saving = Promise.resolve(e.pick(want)).then(async () => (await e.kept?.()) !== false);
   const saved = await within(saving, null, ms);
-  const part = { e, want, before, left: e.shown.value, says: words(e), saved: saved === true };
+  const part = { e, want, before, left: e.shown.value, moved: e.shown.value !== before, says: words(e), saved: saved === true };
   if (saved === null) {
     part.late = saving.then((ok) => {
       part.done = ok;
@@ -83,7 +94,8 @@ export async function resetEntries(entries, ms = SETTLE_MS) {
     return part;
   };
   const all = (await inTurn(withMoved(now, entries).map((e) => ({ e, go: () => go(e) })), "after", ms)).filter(Boolean);
-  return { undo: all.filter((p) => p.left !== p.before), refused: all.filter((p) => !p.saved || resettable(p.e)) };
+  // One back where it started has moved all the same: an Undo of the others moves it again.
+  return { undo: all.filter((p) => p.moved || p.left !== p.before), refused: all.filter((p) => !p.saved || resettable(p.e)) };
 }
 
 /** The parts that still stand: a row changed since is newer, and is left alone. */

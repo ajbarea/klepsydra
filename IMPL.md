@@ -33,6 +33,8 @@
   place, shown).
 - Review r1 (independent, on PR #1035): 0 Blocking, 2 bugs, both fixed: Reset all left out the size and place the other rows were about to change; a
   move onto a monitor of another scale kept the old size as the meter's for half a second, so `place` now reads the rect back.
+- Review r2 (independent, on 74c1d77b): those fixes hold; 2 leftovers, both fixed: Undo lost a place that was home before the reset; the question
+  promised Size a change when only Compact's own size differed. It now asks for the size Full keeps (`lands` in `registry.js`).
 - **Verify**: `node --test src/*.test.js`; `fleet heavy bash scripts/build-windows.sh --check`; `fleet heavy uv run -q --no-project --with playwright
   python -I scripts/test_meter_sliders_browser.py`; `scripts/test_wall_browser.py` with the `settings_*` cases and `gauge_opacity_slider`.
 - **Not checked here**: the built Windows app: focus while the meter moves, smoothness, two monitors of different scale, place and size after a restart.

@@ -68,6 +68,7 @@ window.__m = { levels: { full: 0, compact: 2 }, layout: 'full', at: [300, 1000],
     }),
     reset_meter_spot: () => busy(() => { m.at = [...m.home]; keep(); return spot(); }),
     set_meter_level: ({ level, layout }) => busy(() => { if (layout === m.layout) setTimeout(() => { m.levels[layout] = level; window.__tell(); }, 5); }),
+    get_zoom: ({ layout }) => m.levels[layout],
     get_layout: () => (m.saved ?? m.layout) === 'compact', // saved before the meter wears it
     set_layout_mode: ({ compact }) => { m.saved = compact ? 'compact' : 'full'; setTimeout(() => { m.layout = m.saved; window.__tell(); }, 40); return compact; },
     set_meter_shown: ({ on }) => { m.shown = on; return on; },
@@ -297,9 +298,11 @@ def reset_and_undo(wall):
 
 
 def reset_all_reaches_what_the_others_move(wall):
-    """Reset all settings, from Compact over a large Full, and with the meter hidden: the question names size and place, both go back, and Undo returns all of it."""
+    """Reset all settings, from Compact over a large Full, and with the meter hidden: the question names size and place, both go back, and Undo returns all of it.
+    Compact's own size stays, so the question says nothing of it."""
     starts = {
         "Compact on": "window.__m.layout = 'compact'; window.__m.levels = { full: 4, compact: 0 };",
+        "Large Compact": "window.__m.layout = 'compact'; window.__m.levels = { full: 0, compact: 2 };",
         "hidden": "window.__m.shown = window.__meterShown = false; window.__m.levels = { full: 4, compact: 0 };",
     }
     for tag, app in starts.items():
@@ -308,13 +311,15 @@ def reset_all_reaches_what_the_others_move(wall):
         page.click(".settings-foot .bulk-reset")
         page.wait_for_selector(".reset-dialog[open]")
         asked = page.evaluate("[...document.querySelectorAll('.reset-dialog li')].map((li) => li.textContent)")
-        wall.check(any(a.startswith("Size") and a.endswith("to 100%") for a in asked) and any(a.startswith("Position") and a.endswith("to its home") for a in asked), f"{tag}: the question names the meter's size and place", asked)
+        named = [a for a in asked if a.startswith(("Size", "Position"))]
+        size = [] if was["levels"]["full"] == 0 else ["Size  \u2192  to 100%"]
+        wall.check(named == [*size, "Position  \u2192  to its home"] and page.inner_text(".reset-dialog .end-confirm") == f"Reset {len(asked)} settings", f"{tag}: the question names what will change of the meter's size and place", asked)
         if SHOT:
             page.screenshot(path=str(pathlib.Path(SHOT) / f"sliders-reset-all-{tag.split()[0].lower()}.png"))
         page.click(".reset-dialog .end-confirm")
         page.wait_for_selector(".settings-foot .bulk-undo:not([hidden])")
         st, m = rest(page), meter(page)
-        wall.check([m["shown"], m["layout"], m["levels"], m["at"]] == [True, "full", {"full": 0, "compact": 0}, [1900, 1260]] and not st["rows"]["size"]["changed"] and not st["rows"]["spot"]["changed"],
+        wall.check([m["shown"], m["layout"], m["levels"], m["at"]] == [True, "full", {**was["levels"], "full": 0}, [1900, 1260]] and not st["rows"]["size"]["changed"] and not st["rows"]["spot"]["changed"],
                    f"{tag}: the meter is shown, in Full, at 100% and at home", [m["shown"], m["layout"], m["levels"], m["at"], st["rows"]])
         page.click(".settings-foot .bulk-undo")
         page.wait_for_selector(".settings-foot .bulk-undo", state="hidden")

@@ -8600,8 +8600,8 @@ def settings_bulk_reset(wall):
         page.screenshot(path=str(pathlib.Path(shots) / "reset-all-asks.png"))
     page.keyboard.press("Escape")
     page.wait_for_timeout(200)
-    got = page.evaluate("[document.querySelector('.reset-dialog').open, document.getElementById('settings').hidden, window.__calls.length, document.activeElement.textContent]")
-    wall.check(got == [False, False, before, "Reset all settings…"], "Escape is a no: nothing sent, still on the page, the focus back", got)
+    got = page.evaluate("(before) => [document.querySelector('.reset-dialog').open, document.getElementById('settings').hidden, window.__calls.slice(before).map(([cmd]) => cmd).filter((cmd) => !cmd.startsWith('get_')), document.activeElement.textContent]", before)
+    wall.check(got == [False, False, [], "Reset all settings…"], "Escape is a no: nothing sent but reads, still on the page, the focus back", got)
     # Closed and asked again in one go: the first question's close event comes after the second is open.
     got = page.evaluate("""async () => { const d = document.querySelector('.reset-dialog'), b = document.querySelector('.settings-foot .bulk-reset'), t = () => new Promise((r) => setTimeout(r, 20));
       b.click(); await t(); d.close(); b.click(); await t(); await t(); const open = d.open, sent = window.__calls.length; d.querySelector('.end-confirm').click(); await t(); return [open, window.__calls.length > sent]; }""")
