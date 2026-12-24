@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GUARD_FILES = ("fleet-guard.sh", "fleet_guard.py", "shellpath.py")  # what the root install copies
+GUARD_FILES = ("fleet-guard.sh", "fleet_guard.py", "shellpath.py")  # what fleet-guard-update installs
 
 
 def load(folder):
@@ -2382,36 +2382,18 @@ def needs_you_sweeps(g):
     return fails
 
 
-ROOT_PREFIX = (
-    "$env:WSLENV=''; C:\\Windows\\System32\\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin "
-    "/bin/bash --noprofile --norc -euc '"
-)
-
-
 def install_doc():
-    """AJ's root install in docs/fleet-guard.md runs as root from PowerShell, whose
-    folder, environment (WSLENV) and PATH a session can set: it clears WSLENV,
-    names wsl.exe by its path, starts bash with an empty environment in / with
-    umask 022, installs only plain files staged with cp -P, and every python in
-    it is isolated (-I)."""
+    """The guard is installed by fleet/root/fleet-guard-update, from the line docs/fleet-guard.md
+    gives (test_root.py tests both). Every file the guard loads is one it installs."""
     doc = (HERE.parent.parent / "docs" / "fleet-guard.md").read_text()
-    lines = [ln for ln in doc.splitlines() if "wsl.exe -u root -e /usr/bin/env -i" in ln and "-euc '" in ln]
-    if len(lines) != 1:
-        return [f"docs/fleet-guard.md: want one root install line, found {len(lines)}"]
+    line = (HERE.parent / "root" / "update-line.txt").read_text().strip()
+    updater = (HERE.parent / "root" / "fleet-guard-update").read_text()
+    code = re.search(r"^CODE = \((.*?)\)", updater, re.M)
     fails = []
-    if not lines[0].startswith(ROOT_PREFIX):
-        fails.append("the root install does not start by clearing WSLENV and running env -i bash --noprofile --norc")
-    body = lines[0].split("-euc '", 1)[1]
-    if not body.startswith("cd /; umask 022; "):
-        fails.append("the root install does not start with `cd /; umask 022;`")
-    if "cp -P $src/" not in body or "[ ! -L $f ]" not in body or re.search(r"install [^;]*\$src/", body):
-        fails.append("the root install does not install from plain files staged with cp -P")
-    for f in GUARD_FILES:  # every file the guard loads is staged and installed
-        if f"$src/{f}" not in body or f"$t/{f}" not in body.split("install -m 0644", 1)[-1]:
-            fails.append(f"the root install does not copy and install {f}")
-    for m in re.finditer(r"python[0-9.]*((?:\s+-\w+)*)", body):
-        if "-I" not in m.group(1).split():
-            fails.append(f"the root install runs python without -I: {m.group(0)!r}")
+    if line not in doc.splitlines():
+        fails.append("docs/fleet-guard.md does not give fleet/root/update-line.txt's line")
+    if not code or tuple(re.findall(r'"([^"]+)"', code[1])) != GUARD_FILES:
+        fails.append(f"fleet-guard-update does not install {GUARD_FILES}")
     return fails
 
 
