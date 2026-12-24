@@ -3516,6 +3516,23 @@ def one_bar(wall):
           return { y: scrollY, top: r.top, ground: getComputedStyle(b).backgroundColor, on: b.contains(c) || c === b }; }""")
         wall.check(stays["y"] > 100 and stays["top"] == 0 and stays["on"] and not stays["ground"].endswith(", 0)"), "the bar stays at the top as the cards scroll, and hides what passes under it", stays)
         page.close()
+        # The bar is part of the page now, so Auto sizes the cards for what it leaves (#968).
+        for width, height in ((960, 1000), (1280, 900), (1920, 1000)):
+            page = app_wall(wall, width, height, crowd(1), "B")
+            bad = []
+            for n in (1, 5, 8, 12, 16):
+                refill(page, crowd(n))
+                got = page.evaluate(FITTED)
+                if got["scrolls"] or got["cut"]:
+                    bad.append((n, got["fit"], got["scrolls"], got["cut"]))
+            wall.check(not bad, f"{width}x{height}: under the one bar 1 to 16 cards never scroll", bad)
+            # A session opened from its card stays clear of the window's buttons.
+            page.locator("#wall > .card .task").first.click()
+            page.wait_for_selector("#portrait[open]")
+            page.wait_for_timeout(300)
+            clear = page.evaluate("() => { const v = document.getElementById('portrait').getBoundingClientRect(), c = document.querySelector('.caption-buttons').getBoundingClientRect(); return [v.top >= c.bottom || v.right <= c.left, v.top, v.bottom <= innerHeight]; }")
+            wall.check(clear[0] and clear[2], f"{width}x{height}: an open session keeps clear of the window's buttons", clear)
+            page.close()
     finally:
         wall.browser.new_page = plain
     beside_a_scrollbar(wall)
@@ -3542,8 +3559,8 @@ def beside_a_scrollbar(wall):
     told = """() => { const { right, height } = window.__calls.filter(([c]) => c === 'caption_place').at(-1)[1], b = document.querySelector('.caption-buttons').getBoundingClientRect();
       return { told: right, drawn: innerWidth - b.right, tall: [height, b.height], bar: innerWidth - document.documentElement.clientWidth }; }"""
     try:
-        for width in (700, 1280, 1920):
-            page = open_app(beside, width, 420, motion="reduce")
+        for width, low in ((700, 420), (1280, 420), (1920, 260)):  # low enough that even the smallest cards scroll
+            page = open_app(beside, width, low, motion="reduce")
             page.wait_for_timeout(300)
             got = page.evaluate(told)
             wall.check(got["bar"] > 8 and got["told"] == got["drawn"] == got["bar"] and got["tall"][0] == got["tall"][1], f"{width}: beside a scrollbar the app hears where the buttons are", got)
@@ -3552,7 +3569,7 @@ def beside_a_scrollbar(wall):
             got = page.evaluate(told)
             wall.check(got["bar"] == got["told"] == got["drawn"] == 0, f"{width}: and again as the scrollbar goes", got)
             # Tabbed back to from below, a card's control stops under the bar.
-            page.set_viewport_size({"width": width, "height": 420})
+            page.set_viewport_size({"width": width, "height": low})
             page.wait_for_timeout(200)
             hid = page.evaluate("""async () => { const out = [], all = [...document.querySelectorAll('#wall > .card button')].filter((e) => e.checkVisibility()).reverse();
               for (const e of all) { e.focus(); await new Promise(requestAnimationFrame); const r = e.getBoundingClientRect(), foot = document.querySelector('.bar').getBoundingClientRect().bottom; if (r.top < foot - 1) out.push([e.textContent.trim().slice(0, 20), Math.round(r.top), Math.round(foot)]); }
