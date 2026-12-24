@@ -6,8 +6,10 @@
 - **Decided**: a name in the form programs export (`SERVER_PID`) counts only where the walk is sure of it; `$CLAUDE_PID` is judged like `$PPID`; a name arithmetic changes is unknown.
 - **Reviewed**: r1 (1177ba9d): 1 Blocking (a name set only on some path, `CLAUDE_PID` in every agent's pane), 1 Should-fix (`((p--))`), nits. All fixed with rows and copies, but for three nits:
   `kill {42,43}` and `N=1; S=t-$N` stay refused; `pkill node` says the guard cannot tell, which is true.
+  r2 (4ec037fa): 0 Blocking, 5 Should-fix (arithmetic beside a `sh` word or in a subscript; `export $(cat .env)`; a kill quoted in awk or python beside a typed one; `CLAUDE_PID` in code; a typed
+  kill beside a `ppid` listing still refused), 4 nits. All fixed with rows and copies.
 - **Known gaps, as before**: `for p in -1; do kill -9 $p; done`, `pkill "$X"`, a program held in a variable (#812).
-- **Next**: r2, the case table and copies in the pool (scratch `mutk.sh`), the week's replay, gate, PR after #1029. Also misfire bbd2f7ae3fb3 if small.
+- **Next**: r3, the case table and copies in the pool (scratch `mutk.sh`), the week's replay, gate, PR after #1029. Also misfire bbd2f7ae3fb3 if small.
 
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served

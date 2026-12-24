@@ -401,6 +401,7 @@ class Ctx:
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.sets = {}  # NAME ("@": the positionals) -> an Origin per place the command sets it (collect_sets)
+        self.names_built = False  # a setter given names the text does not hold
         self.summed = set()  # names arithmetic changes: ((p--)), let n+=1
         self.written = {}  # values_of's answers
         self.texts = {}  # NAME -> the texts, as written, the command sets it to (None: one not read)
@@ -987,6 +988,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.functions |= defined_functions(lx.segs)
         for m in OPTION_SET.finditer(cmd):  # (one in a quoted text too, which is read later)
             ctx.sets.setdefault(m[1], [UNREAD])
+    ctx.summed |= changed_by_arithmetic(cmd)
     collect_sets(ctx, segs, where, real and not lx.ok, real)
     ctx.option_file = ctx.option_file or OPTION_FILE.search(cmd) is not None
     for rule, why in walked.notes:
@@ -1613,7 +1615,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
                  for a in re.split(r",|=>", m)]  # fmt: skip
     kill_args += [a.strip() for m in re.findall(r"\bkill\s+([^;(\n][^;\n]*)", bare_code) for a in re.split(r",|=>", m)]
     if kill_call and (
-        re.search(r"\b(getppid|ppid|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
+        re.search(r"\b(getppid|ppid|CLAUDE_PID|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
         or any(re.fullmatch(r"-\s*[\w$].*|0|\$\$", a) or a.lstrip("$") in low for a in kill_args[1:] + kill_args[:1] if a)
     ):
         ctx.deny("send", "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude.", END_OWN, CLOSE)
@@ -2248,7 +2250,7 @@ def check_tmux(seg, pi, ctx, real=True, env=None):
                     if c == "L":
                         socket_named = True
                         named = values_of(ctx, v, env) or {v}
-                        if any("$" in x for x in named):
+                        if not own_server(named) and FLEET_SOCKET not in named:
                             server = "a tmux server whose name the guard cannot read, so it may be the fleet's"
                         other = other or named != {FLEET_SOCKET}
                         if not own_server(named):
@@ -2995,9 +2997,10 @@ def collect_sets(ctx, segs, where, unread, real):
         ctx.texts.setdefault(name, set()).add(text)
 
     for s in segs:
-        for t in [t for _, t in s.ariths] + (s.words if "let" in s.words else []):
-            if re.search(r"\+\+|--|=", t):
-                ctx.summed |= set(re.findall(r"[A-Za-z_]\w*", t))
+        if "let" in s.words:
+            ctx.summed |= {n for t in s.words if re.search(r"\+\+|--|=", t) for n in re.findall(r"[A-Za-z_]\w*", t)}
+        # (export $(cat .env), declare "$X": the names it sets are not in the text)
+        ctx.names_built = ctx.names_built or bool(s.words and base(s.words[0]) in SETTERS and any(x.startswith(("$", "`")) for x in s.words[1:]))
     functions = ctx.functions | defined_functions(segs)
     for n, s in enumerate(segs):
         w, pi, here = s.words, program_index(s.words), where.get(id(s), ())
@@ -3112,6 +3115,19 @@ def settled(ctx, s, i, env, here):
     return True
 
 
+ARITH = re.compile(r"\(\(((?:(?!\)\)).){1,300})|[\w$]\[([^\]\n]{1,300})", re.S)  # ((..)), $((..)), a[..] and $[..]
+STEPS = re.compile(r"(?<![\w$-])([A-Za-z_]\w*)(?:\+\+|--(?!\w)|(?:[-*/%&|^]|<<|>>)=)")  # p--, p-=1 wherever they stand (let, declare -i)
+
+
+def changed_by_arithmetic(cmd):
+    """The names CMD may count up or down, or set in arithmetic."""
+    names = set(STEPS.findall(cmd))
+    for m in ARITH.finditer(cmd):
+        if re.search(r"\+\+|--|=", m[0]):
+            names |= set(re.findall(r"[A-Za-z_]\w*", m[0]))
+    return names
+
+
 EXPORTED = re.compile(r"[A-Z]+_\w*")  # the form of a name programs export: an agent's pane may hold one (CLAUDE_PID, FLEET_SOCK)
 
 
@@ -3121,7 +3137,7 @@ def values_of(ctx, w, env):
     sets. One in the form of an exported name counts only where the shell surely set it (ENV: what
     it knows there), as the pane's own value stands where [ -f x ] && SERVER_PID=42 is skipped."""
     names = list(dict.fromkeys(m[1] or m[2] or "" for m in SED_VAR.finditer(w.replace("$$", "").replace("$!", ""))))
-    key = (w, ctx.any_set or ctx.sourced, *((n, (env or {}).get(n), n in ctx.summed, len(ctx.texts.get(n, ())), len(ctx.maybe.get(n, ()))) for n in names))
+    key = (w, ctx.any_set or ctx.sourced or ctx.names_built, *((n, (env or {}).get(n), n in ctx.summed, len(ctx.texts.get(n, ())), len(ctx.maybe.get(n, ()))) for n in names))
     if key not in ctx.written:
         ctx.written[key] = written_values(ctx, w, names, env or {})
     return ctx.written[key]
@@ -3136,7 +3152,7 @@ def written_values(ctx, w, names, env):
     texts = {own(w)}
     for name in names:
         vals = ctx.texts.get(name)
-        if not vals or None in vals or ctx.any_set or ctx.sourced or name in ctx.summed or CHANGING.fullmatch(name):
+        if not vals or None in vals or ctx.any_set or ctx.sourced or ctx.names_built or name in ctx.summed or CHANGING.fullmatch(name):
             return None
         if EXPORTED.fullmatch(name) and (name not in env or "" in ctx.maybe.get(name, ())):
             return None
@@ -4892,7 +4908,7 @@ def kill_pids(rest):
     return rest[i:]
 
 
-def kills_broad(parts):
+def kills_broad(parts, ctx, envs):
     """A kill of a whole set: a negative pid (-1 is every process), killall5,
     skill, fuser -k. (pkill or killall by user alone has no pattern: kills()
     counts that as naming every target.)"""
@@ -4917,10 +4933,10 @@ def kills_broad(parts):
         (p == "ps" and any("ppid" in x for x in r)) or any(re.search(r"/proc/(\$\$|\$\{?BASHPID\}?|self)/(stat|status)\b", x) for x in r)
         for p, r, _ in parts
     )  # fmt: skip
-    for prog, rest, _ in parts:
+    for prog, rest, words in parts:
         if prog in ("killall5", "skill") or (prog == "fuser" and has_opt(rest, ("-k", "--kill"))):
             return True
-        if prog == "kill" and (parent or any(
+        if prog == "kill" and ((parent and not says_what(prog, rest, words, ctx, envs.get(id(words)))) or any(
             v.startswith("-") or v == "0" or re.fullmatch(r"\$\{?(?:PPID|CLAUDE_PID)(:?[-=].*)?\}?", v) for x in kill_pids(rest) for v in values(x)
         )):
             return True  # -N and 0: a process group (the caller's own for 0); $PPID, $CLAUDE_PID: the agent's own claude
@@ -4935,7 +4951,7 @@ def says_what(prog, rest, words, ctx, env):
         return bool(pids) and all(vals and all(re.fullmatch(r"(?: *%?[1-9][0-9]*)+ *", v) for v in vals) for vals in pids)
     if prog in ("pkill", "killall"):
         return not any("$" in w for w in rest)
-    return not any(KILLERS.search(w) for w in words)
+    return not any(KILLERS.search(re.sub(r"[\"',\[\]]", " ", w)) for w in words)  # (awk's system("kill "$2), ["kill", p])
 
 
 def kills(parts, target, ctx, envs):
@@ -4972,7 +4988,7 @@ def check_kills(cmd, ctx, envs=None, lx=None):
     envs = envs or {}
     if not ok:
         hit = re.search(r"claude|tmux", cmd)
-    if kills_broad(parts):
+    if kills_broad(parts, ctx, envs):
         ctx.deny(
             "send",
             "this kills every process of a user, group or session (every process with pid -1, your own group with "
