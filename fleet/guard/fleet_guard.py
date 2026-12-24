@@ -393,6 +393,8 @@ class Ctx:
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
+        self.once = {}  # what tracks_main and curl_prints found in the whole command
+        self.text = ""  # the whole command as bash joins it: no quote, backslash or line continuation
         self.values = {}  # value_hits's answers
         self.ifs = False  # it may set IFS for more than one read: any value may be split anywhere
         self.careful = []  # the folders the command being read may stand in by the walk's careful reading
@@ -620,7 +622,7 @@ MAIN_GIT_OK = {
     "version", "help", "fetch", "branch", "remote", "worktree", "reflog", "range-diff", "ls-tree",
     "show-ref", "show-branch", "whatchanged", "count-objects", "diff-tree", "diff-index", "diff-files",
     "cherry", "verify-commit", "check-attr", "archive", "format-patch", "var", "check-ref-format",
-    "bundle",
+    "bundle", "merge-tree",
 }  # fmt: skip
 def subst_output(words):
     """What a substitution prints when its own words say so (:, true, echo,
@@ -697,6 +699,37 @@ def updates_main(sub, after, ctx):
         return True
     pulls = any(w == "pull" and "git" in ctx.all_words[max(0, k - 2) : k] for k, w in enumerate(ctx.all_words))  # (git -C DIR pull)
     return sub == "pull" or (sub in ("stash", "reset", "restore", "clean") or (sub == "checkout" and ops in (["."], ["HEAD", "."]))) and pulls
+
+
+def tracks_main(ctx):
+    """["origin", "main"] when the main checkout stands on main and main follows origin's main, so
+    that a bare git pull is git pull origin main; else None. (A command that would change either
+    file is refused on its own, but for a push, whose -u names another branch to follow.)"""
+    if "main" not in ctx.once:
+        ctx.once["main"] = follows_main(ctx)
+    return ctx.once["main"]
+
+
+def follows_main(ctx):
+    """tracks_main's answer, read from the command and the checkout's files."""
+    if re.search(r"\bpush\b", ctx.text):
+        return None
+    try:
+        texts, git = [], os.path.join(ctx.checkout, ".git")
+        for f in ("HEAD", "config", "config.worktree"):  # (the last is read too where extensions.worktreeConfig is on)
+            if f != "config.worktree" or os.path.lexists(os.path.join(git, f)):
+                with open(os.path.join(git, f), encoding="utf-8") as fh:
+                    texts.append(fh.read())
+    except (OSError, UnicodeDecodeError):
+        return None
+    head, conf = texts[0], "\n".join(texts[1:])
+    # One section for main, its header alone on its line; no other file that may hold one.
+    kept = re.findall(r'^\s*\[branch "main"\][ \t]*$(.*?)(?=^\s*\[|\Z)', conf, re.M | re.S)
+    named = re.findall(r"^\s*\[\s*branch\b[\s.\"]*main[\s\"]*\]", conf, re.M | re.I)
+    if head.strip() != "ref: refs/heads/main" or len(kept) != 1 or len(named) != 1 or re.search(r"^\s*\[include", conf, re.M | re.I):
+        return None
+    keys = sorted((k.lower(), v) for k, v in re.findall(r"^\s*(remote|merge)\s*=\s*(.*?)\s*$", kept[0], re.M | re.I))
+    return ["origin", "main"] if keys == [("merge", "refs/heads/main"), ("remote", "origin")] else None
 
 
 def main_git_ok(sub, after):
@@ -946,6 +979,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     walked = shellpath.walk(segs, start, ctx.home, env, ctx.filled, hook=git_where, git_sub=git_sub)
     where, shell, env, seen = walked.where, walked.shell, walked.env, walked.seen
     if depth == 0:  # the command's own shell: a quoted value or a child shell defines none here
+        ctx.text = re.sub(r"\\\n|[\"'\\]", "", cmd)
         ctx.ifs = sets_ifs(cmd)
         ctx.functions |= defined_functions(lx.segs)
         for m in OPTION_SET.finditer(cmd):  # (one in a quoted text too, which is read later)
@@ -3857,10 +3891,10 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         after = rest[gi + 1 :]
         bases = git_bases(rest, words[:pi], getattr(s, "before_c", None) or bases, ctx, env)
         wide = git_bases(rest, words[:pi], s.careful or bases, ctx, env)
-        # Only main reaches the main checkout: `git pull --ff-only origin main`,
-        # named in full (an upstream or a bare pull reads config a worktree can
-        # change), with no -c, --git-dir or GIT_* setting; git stash list and
-        # show change nothing.
+        # Only main reaches the main checkout: `git pull --ff-only origin main`, or
+        # a bare one while config, which a worktree can change, says the same
+        # (tracks_main), with no -c, --git-dir or GIT_* setting; git stash list
+        # and show change nothing.
         pre = rest[:gi]
         plain = all(x == "-C" or (k > 0 and pre[k - 1] == "-C") for k, x in enumerate(pre))
         mine = own_env(words, pi)
@@ -3869,7 +3903,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             and plain
             and not git_env_changed(ctx, strict=True, own=mine)
             and "--ff-only" in after
-            and [x for x in after if not x.startswith("-")] == ["origin", "main"]
+            and ([x for x in after if not x.startswith("-")] or tracks_main(ctx)) == ["origin", "main"]
             and all(x in PULL_OPTS for x in after if x.startswith("-"))
         )
         pull_ok = pull_ok or (sub == "stash" and after[:1] in (["list"], ["show"]))
@@ -3955,7 +3989,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             "can put code no PR merged in place of the installed copies.",
             INSTALL,
         )
-    if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)):
+    if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)):
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -4175,6 +4209,38 @@ def sanctioned(p, rest, words, pi, ctx, bases, env):
         # (python3 -m ruff) is a program like any other: not sanctioned here.
         return True
     return (p in RUNNERS or CODE.match(p)) and any(x in ("-c", "-e", "--eval", "-") for x in rest)
+
+
+# What names a config file curl reads its options from (trace = FILE), or the file it logs keys to.
+CURL_FILES = re.compile(
+    r"curlrc|(?<!\w)\.curl|CURL_HOME|XDG_CONFIG_HOME|SSLKEYLOGFILE|BASH_ENV|(?:^|[\s;&|({!`])(?:eval|source)\s"
+    # a . where a command may start: `find . -name x` names a folder with it
+    r"|(?:^|[\n;&|({!)`]|(?:\b(?:if|while|until|then|do|else|time|command|builtin)|\b(?:ba|da|z|k)?sh\s[^\n;|&]{0,60}?-\w*c|\w=\S{0,200}|[<>][ \t]?\S{1,200})\s)[ \t]*\.\s"
+)
+
+
+def curl_prints(rest, ctx):
+    """Whether curl with arguments REST only prints: web addresses, and options of a short list
+    that write no file (-o, -O, -D, -c, --trace and -w %output{FILE} do), with no config file of
+    the user's there or made by the command."""
+    if "curl" not in ctx.once:
+        ctx.once["curl"] = CURL_FILES.search(ctx.text) is None and not any(os.path.lexists(os.path.join(ctx.home, f)) for f in (".curlrc", ".config/curlrc"))
+    if not ctx.once["curl"] or "curl" in ctx.functions or "HOME" in ctx.env_names or "HOME" in ctx.touched:
+        return False
+    i, urls = 0, 0
+    while i < len(rest):
+        x = rest[i]
+        m = re.fullmatch(r"-[sSfLIkgivN46]*([mowHAXd]?)|--(?:silent|show-error|fail|location|head|insecure|compressed|(max-time|connect-timeout|retry|header|user-agent|request|write-out|output))", x)
+        if "$" in x or SUBST in x or not (m or re.match(r"https?://[\w.]", x)):
+            return False
+        if m and (m[1] or m[2]):  # its value is the next word
+            i += 1
+            v = rest[i] if i < len(rest) else "$"
+            if "$" in v or SUBST in v or "%output" in v or v.startswith("@") or (v != "/dev/null" and (m[1] == "o" or m[2] == "output")):
+                return False
+        urls += not m
+        i += 1
+    return urls > 0
 
 
 def no_write(p, rest, sed=None):

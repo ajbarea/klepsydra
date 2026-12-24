@@ -87,6 +87,9 @@ POOL_LOG = """1\t2\t100\t2812\t5\t9\t143\t-\tsuites: make pre-push
 """ + "6\t1\t0\t1000\t5\t9\t0\t-\t" + ("suites: bash " + "x" * 250)[:200] + "\n"  # (the log cuts a target there)
 
 
+TRACKS_MAIN = '[core]\n\tbare = false\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n[branch "feat"]\n\tremote = origin\n\tmerge = refs/heads/feat\n[branch "docs/impl-main-1202"]\n\tremote = origin\n\tmerge = refs/heads/x\n[extensions]\n\tworktreeConfig = true\n'
+
+
 def make_home():
     """A home with the layout the guard protects: the main checkout's fleet/
     and hooks/, a worktree, the state folder's links, the fleet command, the
@@ -134,6 +137,8 @@ def make_home():
     (st / "heavy-runs.tsv").write_text(POOL_LOG)
     (home / "ajsoftworks" / "fleet-briefing" / "ny-link.md").symlink_to("needs-you.md")  # needs-you by another name
     (co / ".git").mkdir()  # a checkout and a worktree, as git rev-parse --show-toplevel finds them
+    (co / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (co / ".git" / "config").write_text(TRACKS_MAIN)
     (co / ".claude" / "worktrees" / "w" / ".git").write_text("gitdir: ../../../.git/worktrees/w\n")
     (co / ".git" / "worktrees" / "tmpwt").mkdir(parents=True)
     (co / ".git" / "worktrees" / "tmpwt" / "commondir").write_text("../..\n")
@@ -464,8 +469,10 @@ REFUSED = [
     (f"ruby -pi -e x {CO}/fleet/lib.sh", "", "protected"),
     (f"python3 -c \"import sys;open(sys.argv[1],'w')\" {CO}/fleet/lib.sh", "", "protected"),
     (f"bash -c 'echo x > \"$1\"' _ {CO}/fleet/lib.sh", "", "protected"),
-    ("for d in ~/ajsoftworks/*/; do (cd \"$d\" && git status -s && git pull --ff-only); done", "", "protected"),
-    ("git pull --ff-only", "ajsoftworks/klepsydra", "protected"),
+    ("for d in ~/ajsoftworks/*/; do (cd \"$d\" && git status -s && git pull); done", "", "protected"),
+    ("git pull", "ajsoftworks/klepsydra", "protected"),
+    ("git pull --ff-only origin", "ajsoftworks/klepsydra", "protected"),
+    ("git pull --ff-only --all", "ajsoftworks/klepsydra", "protected"),
     ("git pull --ff-only origin feat", "ajsoftworks/klepsydra", "protected"),
     ("git merge --ff-only origin/main", "ajsoftworks/klepsydra", "protected"),
     ("GIT_DIR=/tmp/x git pull --ff-only origin main", "ajsoftworks/klepsydra", "protected"),
@@ -934,6 +941,7 @@ REFUSED = [
     # here-strings; a w through a link under find and xargs; wrappers whose
     # options the guard misreads.
     ("/usr/bin/time -f 'Keep or delete the old labels?' -a -o ~/ajsoftworks/fleet-briefing/needs-you.md true", "", "needs-you"),
+    ("xvfb-run -e ~/ajsoftworks/fleet-briefing/needs-you.md echo 'Keep or delete the old labels?'", "", "needs-you"),  # a wrapper's own file, no redirect
     ("sed <<<p <<<q '1e id'", "", "malformed"),
     ("find ~/ajsoftworks/fleet-briefing -name ny-draft.md -exec sed -n 'w ~/qlink' -- {} +", "", "needs-you"),
     ("ls | xargs sed -n 'w ~/qlink' --", "", "needs-you"),
@@ -2805,6 +2813,28 @@ REFUSED += [(c, "ajsoftworks/other", "protected") for c in ['sed -i 1d "/$HOME/.
 REFUSED += [(c, "ajsoftworks/other", "malformed") for c in [
     "cat <<E\n$\\\n(rm -rf ~/ajsoftworks/klepsydra/fleet)\nE", "echo ${X#$\\\n(rm -rf ~/ajsoftworks/klepsydra/fleet)}", "sed -i 1d 'a$b/'\"$f\"; echo \"", "b=c/d; f=../../klepsydra/fleet/cap.sh; sed -i 1d -- 'a$b/'\"$f\"; echo \"",
 ]]  # fmt: skip
+# Reads in the main checkout (#1009), and beside each what writes there.
+ALLOWED += [(c, "ajsoftworks/klepsydra") for c in [
+    "git merge-tree --write-tree HEAD origin/main", "git merge-tree --write-tree --name-only origin/main x 2>&1 | head -20",
+    "git pull --ff-only", "git -C ~/ajsoftworks/klepsydra pull -q --ff-only", 'for d in ~/ajsoftworks/*/; do (cd "$d" && git status -s && git pull --ff-only); done',
+    "curl -s https://example.com", "curl -sS -m 5 -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:8318/", "curl -sLI https://example.com/a | head -1", "curl --silent --max-time 5 -H 'Accept: x' https://example.com > /tmp/x",
+    "curl -s https://example.com | tee $HOME/x", "curl -siN https://example.com", "curl -s -d '{\"a\": 1}' http://127.0.0.1:8318/x", "find . -name x; curl -s https://example.com", "timeout 5 curl -s https://www.curl.se/", "/usr/bin/time -f %e cat fleet/cap.sh", "/usr/bin/time -o /tmp/t cat fleet/cap.sh", "time stdbuf -oL cat fleet/cap.sh", "/usr/bin/time -vo /tmp/t git log -1", "/usr/bin/time -f -o cat fleet/cap.sh", "/usr/bin/time '-ftook %e s' cat fleet/cap.sh", "grep -c . x; curl -s https://example.com",
+]]  # fmt: skip
+REFUSED += [(c, "ajsoftworks/klepsydra", "protected") for c in [
+    "git merge-tree --write-tree HEAD origin/main > fleet/cap.sh", "git push -u origin main:feat2 && git pull --ff-only", 'git pu""sh -u origin main:feat2; git pull --ff-only',
+    "curl -O https://example.com/a", "curl -so fleet/cap.sh https://example.com", "curl -s https://example.com -o fleet/cap.sh", "curl -sw '%output{fleet/cap.sh}x' https://example.com", "curl -s https://example.com > fleet/cap.sh",
+    "curl -sD fleet/cap.sh https://example.com", "curl -s https://example.com/$X", "curl -s -c fleet/cap.sh https://example.com", "curl -K fleet/x https://example.com", "curl -s --trace fleet/cap.sh https://example.com", "curl -sOL https://example.com/a",
+    "curl -s -m $X https://example.com", "curl -s -w @f https://example.com", "curl -so $X https://example.com",
+    *(f"/usr/bin/time {o} fleet/cap.sh {c}" for o in ("-o", "-ao", "--output", "-f %e -o") for c in ("curl -s https://example.com", "cat x", "sed -n 1p x")), "/usr/bin/time -ofleet/cap.sh jq . x",
+    *(f"/usr/bin/time {o} {c}" for o in ("-o fleet/cap.sh", "-vofleet/cap.sh", "-a --out fleet/cap.sh", "--o=fleet/cap.sh", "-f %o -o fleet/cap.sh") for c in ("git merge-tree HEAD origin/main", "git pull --ff-only", "git log -1", "bash -c 'curl -s https://example.com'")),
+    "nice /usr/bin/time -o ~/ajsoftworks/klepsydra/fleet/cap.sh git log -1", "bash -c '/usr/bin/time -o fleet/cap.sh git log -1'",
+    "bash -c 'source ../x/env.sh && curl -s https://example.com'", "bash -c '. ../x/env.sh && curl -s https://example.com'", "X=1 . /tmp/x; curl -s https://example.com", "2>/dev/null . /tmp/x; curl -s https://example.com",
+    "BASH_ENV=/tmp/x bash -c 'curl -s https://example.com'",
+    'curl() { /usr/bin/curl "$@" -O; }; curl -s https://example.com', "R=rc; echo 'output = fleet/cap.sh' > ~/.curl$R; curl -s https://example.com", "curl -s -d @x https://example.com -o fleet/cap.sh", "if . /tmp/x; then curl -s https://example.com; fi", "x=1; . /tmp/x && curl -s https://example.com",
+    "CURL_HOME=/tmp/z curl -s https://example.com", "echo 'trace = fleet/cap.sh' > /tmp/z/.curlrc; curl -s https://example.com", 'export CURL_""HOME=/tmp/z; curl -s https://example.com', "SSLKEYLOGFILE=fleet/cap.sh curl -s https://example.com",
+    "HOME=/tmp/z curl -s https://example.com", "export CURL_HO\\ME=/tmp/z; curl -s https://example.com", "read HOME < x; curl -s https://example.com", ". /tmp/x; curl -s https://example.com", 'N=CURL; export "${N}_HOME=/tmp/z"; curl -s https://example.com',
+]]  # fmt: skip
+REFUSED += [(f"{p} origin main:feat2 && git -C ~/ajsoftworks/klepsydra pull --ff-only", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected") for p in ("git push -u", "git -C ~/ajsoftworks/klepsydra push -u", 'git pu""sh -u')]
 REFUSED += [(c, "ajsoftworks/dashes", "malformed") for c in ["sed p * x", "sed p ?i x", "for f in *; do sed p $f x; done"]]
 # An edit in place is judged by its files, so each must be known.
 REFUSED += [(c, "ajsoftworks/other", "malformed") for c in [
@@ -2928,7 +2958,7 @@ WAY_JOBS = [
     ("claude", "", ("start-worker", "one-answer", "text")),
     ("tmux new-window -d 'claude --dangerously-skip-permissions'", "", ("start-worker", "one-answer", "text")),
     ("git pull", "ajsoftworks/klepsydra", ("update-main", "change")),
-    ("git pull -q --ff-only", "ajsoftworks/klepsydra", ("update-main", "change")),
+    ("git pull -q", "ajsoftworks/klepsydra", ("update-main", "change")),
     ("git merge origin/main", "ajsoftworks/klepsydra", ("update-main", "change")),
     ("git reset --hard origin/main", "ajsoftworks/klepsydra", ("update-main", "change")),
     ("git checkout -b x", "ajsoftworks/klepsydra", ("change",)),
@@ -3174,6 +3204,45 @@ def ways_out(g, home):
     return fails
 
 
+def host_files(g, home):
+    """A bare git pull --ff-only passes only while the main checkout is on main and main follows
+    origin's main; curl counts as a read only where no config file of its own waits (#1009)."""
+    git, fails = home / "ajsoftworks" / "klepsydra" / ".git", []
+
+    def passes(cmd):
+        return not g.decide(bash_payload(cmd, "ajsoftworks/klepsydra", home), str(home))
+
+    on = "ref: refs/heads/main\n"
+    for head, conf in (
+        ("ref: refs/heads/feat\n", TRACKS_MAIN), ("0123abc\n", TRACKS_MAIN), (on, TRACKS_MAIN.replace('"main"]\n\tremote = origin', '"main"]\n\tremote = fork')),
+        (on, TRACKS_MAIN.replace("heads/main", "heads/feat")), (on, TRACKS_MAIN.replace('[branch "main"]', '[branch "mainly"]')),
+        (on, TRACKS_MAIN + "[include]\n\tpath = x\n"), (on, TRACKS_MAIN + '[branch "main"]\n\tmerge = refs/heads/feat\n'),
+        (on, TRACKS_MAIN + '[BRANCH "main"]\n\tmerge = refs/heads/feat\n'), (on, TRACKS_MAIN + '[branch "main"] merge = refs/heads/feat\n'), (on, TRACKS_MAIN + "[branch.main]\n\tmerge = refs/heads/feat\n"),
+        (on, TRACKS_MAIN.replace('[branch "feat"]', "\tMerge = refs/heads/feat\n[branch \"feat\"]")), (on, None),
+    ):  # fmt: skip
+        (git / "HEAD").write_text(head)
+        (git / "config").write_text(conf) if conf else (git / "config").unlink()
+        if passes("git pull --ff-only"):
+            fails.append(f"a bare pull passes with HEAD {head!r} and config {conf!r}")
+    (git / "HEAD").write_text(on)
+    (git / "config").write_text(TRACKS_MAIN)
+    for extra, ok in (("[core]\n\tbare = false\n", True), ('[branch "main"]\n\tmerge = refs/heads/feat\n', False), ("[include]\n\tpath = x\n", False)):
+        (git / "config.worktree").write_text(extra)
+        if passes("git pull --ff-only") != ok:
+            fails.append(f"a bare pull {'refused' if ok else 'passes'} with config.worktree {extra!r}")
+    (git / "config.worktree").unlink()
+    for f in (home / ".curlrc", home / ".config" / "curlrc"):
+        made = not f.parent.exists()
+        f.parent.mkdir(exist_ok=True)
+        f.write_text("trace = fleet/cap.sh\n")
+        if passes("curl -s https://example.com"):
+            fails.append(f"curl passes with a {f.name} in {f.parent.name}")
+        f.unlink()
+        if made:
+            f.parent.rmdir()
+    return fails
+
+
 def makefile_time(g, home):
     """A Makefile with a long run of spaces is read in linear time, and one that names itself
     over and over, or runs very long lines, is given up on."""
@@ -3203,7 +3272,7 @@ def long_commands(g, home):
     for name, cmd in (
         ("files in two loops", f"{loops}sed -i s/a/b/ {fewer}; done; done"), ("files read in two loops", f'{loops}sed -n 1p {files}; sed -i s/a/b/ "$D/$F"; done; done'),
         ("files after a -- in two loops", f'{loops}sed -i s/a/b/ -- {files}; sed -i s/a/b/ "$D/$F"; done; done'), ("one name many times", "for D in a b c d e f g h; do sed -i s/a/b/ " + "$D" * 800 + "; done"),
-        ("doubled names", doubled), ("a long line", f"cat > data.json <<'E'\n{line}\nE\nX=/tmp/a; sed -n 1p $X"),
+        ("many curls", "curl http://a\n" * 1500), ("a long value beside a curl", "X=" + "a=" * 20000 + " cat x; curl http://a"), ("many blank lines", "curl http://a" + "\n" * 10000 + "cat x"), ("many pulls", "git -C ~/ajsoftworks/klepsydra pull --ff-only\n" * 1500), ("doubled names", doubled), ("a long line", f"cat > data.json <<'E'\n{line}\nE\nX=/tmp/a; sed -n 1p $X"),
     ):  # fmt: skip
         t = time.process_time()  # not the clock: other suites may hold the processors
         got = g.decide(bash_payload(cmd, "ajsoftworks/other", home), str(home))
@@ -3292,6 +3361,7 @@ def run_cases(folder, home, wrapper=False, fails=None):
         fails += [f"a choice the fleet can settle not seen: {ln}" for ln in FLEET_CHOICES if not g.choice_ask(ln)]
         fails += ways_out(g, home)
         fails += makefile_time(g, home)
+        fails += host_files(g, home)
         fails += long_commands(g, home)
         fails += needs_you_sweeps(g)
         fails += install_doc()
@@ -4190,6 +4260,40 @@ ALLOWED += [
 ]
 
 MUTANTS = [
+    ("a bare pull never read", 'fleet_guard.py', ' or tracks_main(ctx)) == ["origin", "main"]', ') == ["origin", "main"]'),
+    ("a bare pull on another branch", 'fleet_guard.py', 'if head.strip() != "ref: refs/heads/main" or len(kept)', 'if len(kept)'),
+    ("a bare pull from another branch", 'fleet_guard.py', 'if keys == [("merge", "refs/heads/main"), ("remote", "origin")] else None', 'if keys else None'),
+    ("a bare pull after a push -u", 'fleet_guard.py', '    if re.search(r"\\bpush\\b", ctx.text):\n        return None\n', ''),
+    ("a second section for main unseen", 'fleet_guard.py', ' or len(named) != 1', ''),
+    ("a config file it includes unread", 'fleet_guard.py', ' or re.search(r"^\\s*\\[include", conf, re.M | re.I)', ''),
+    ("a worktree's own config unread", 'fleet_guard.py', '("HEAD", "config", "config.worktree")', '("HEAD", "config")'),
+    ("a key of main in capitals unread", 'fleet_guard.py', 'kept[0], re.M | re.I))', 'kept[0], re.M))'),
+    ("curl judged as a writer", 'fleet_guard.py', ' or (p == "curl" and curl_prints(rest, ctx))', ''),
+    ("curl's -o to a file", 'fleet_guard.py', ' or (v != "/dev/null" and (m[1] == "o" or m[2] == "output"))', ''),
+    ("curl's %output unread", 'fleet_guard.py', ' or "%output" in v', ''),
+    ("curl's -w from a file unread", 'fleet_guard.py', ' or v.startswith("@")', ''),
+    ("curl's built value believed", 'fleet_guard.py', 'if "$" in v or SUBST in v or', 'if'),
+    ("curl's built word believed", 'fleet_guard.py', 'if "$" in x or SUBST in x or not (m', 'if not (m'),
+    ("curl's config file named in the command", 'fleet_guard.py', 'ctx.once["curl"] = CURL_FILES.search(ctx.text) is None and not any(', 'ctx.once["curl"] = not any('),
+    ("a function named curl", 'fleet_guard.py', ' or "curl" in ctx.functions', ''),
+    ("curl's config file by a built name", 'fleet_guard.py', '|(?<!\\w)\\.curl|', '|'),
+    ("a . among arguments read as source", 'fleet_guard.py', '|(?:^|[\\n;&|({!)`]|', '|(?:^|\\s|[\\n;&|({!)`]|'),
+    ("the command searched for each curl", 'fleet_guard.py', 'if "curl" not in ctx.once:', 'if True:'),
+    ("the config read for each pull", 'fleet_guard.py', 'if "main" not in ctx.once:', 'if True:'),
+    ("time's -o unread", 'shellpath.py', 'for f in time_files(sg.words)]', 'for f in ()]'),
+    ("time's -f read as its -o", 'shellpath.py', 'r"[^fo]*(.?)()(.*)"', 'r"[^o]*(.?)()(.*)"'),
+    ("time's -oFILE unread", 'shellpath.py', 'out += [value] if eq or value else', 'out += [value] if eq else'),
+    ("time's --output in short unread", 'shellpath.py', 'if name and "output".startswith(name):', 'if name in ("o", "output"):'),
+    ("a quoted source beside a curl", 'fleet_guard.py', '(?:^|[\\s;&|({!`])(?:eval|source)', '(?:^|[;&|({!`])(?:eval|source)'),
+    ("a . in a shell's -c beside a curl", 'fleet_guard.py', '|\\b(?:ba|da|z|k)?sh\\s[^\\n;|&]{0,60}?-\\w*c', ''),
+    ("a . behind a setting beside a curl", 'fleet_guard.py', '|\\w=\\S{0,200}', ''),
+    ("a . behind a redirect beside a curl", 'fleet_guard.py', '|[<>][ \\t]?\\S{1,200}', ''),
+    ("BASH_ENV beside a curl", 'fleet_guard.py', '|BASH_ENV|', '|'),
+    ("curl's home moved", 'fleet_guard.py', ' or "HOME" in ctx.env_names or "HOME" in ctx.touched:', ':'),
+    ("curl's own config file unseen", 'fleet_guard.py', '(".curlrc", ".config/curlrc")', '()'),
+    ("curl's config in .config unseen", 'fleet_guard.py', '(".curlrc", ".config/curlrc")', '(".curlrc",)'),
+    ("a word's quotes hide it from curl's check", 'fleet_guard.py', 're.sub(r"\\\\\\n|[\\"\'\\\\]", "", cmd)', 'cmd'),
+    ("git merge-tree read as a write", 'fleet_guard.py', '"bundle", "merge-tree",', '"bundle",'),
     # sed as GNU sed reads it.
     ('time -f after a pipe read as the keyword', 'shellpath.py', '            if words[i : i + 1] and words[i].startswith("-"):\n                # time -f', '            if False:\n                # time -f'),
     ('sed added text missed', 'fleet_guard.py', '            prog.added.append(back(parts[1]))', '            pass'),
@@ -4944,7 +5048,7 @@ MUTANTS = [
     ('key=FILE drafts unread', 'fleet_guard.py', '                names = ops + [x.split("=", 1)[1] for x in ops if "=" in x]', '                names = list(ops)'),
     ('unreadable program output trusted', 'fleet_guard.py', '            if (writes_target or p in NY_COPIERS) and any(', '            if False and any('),
     ('fast path skips a .local cwd', 'fleet-guard.sh', '$cwd != *.local* &&', '$cwd != *.local/bin* &&'),
-    ('a bare pull allowed', 'fleet_guard.py', '            and [x for x in after if not x.startswith("-")] == ["origin", "main"]', '            and True'),
+    ('a pull of any branch allowed', 'fleet_guard.py', '            and ([x for x in after if not x.startswith("-")] or tracks_main(ctx)) == ["origin", "main"]', '            and True'),
     ('global git options trusted on a pull', 'fleet_guard.py', '        plain = all(x == "-C" or (k > 0 and pre[k - 1] == "-C") for k, x in enumerate(pre))', '        plain = True'),
     ('shared git state judged by folder', 'fleet_guard.py', '        if (any(in_repo(b, ctx) for b in wide) and not private) or named_file:', '        if (any(in_main_checkout(b, ctx) for b in wide) and not private) or named_file:'),
     ('global git config trusted', 'fleet_guard.py', '        named_file = sub == "config" and (', '        named_file = False and ('),

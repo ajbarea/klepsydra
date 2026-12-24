@@ -174,6 +174,8 @@ class Lexer:
         i = self.parse(0, None, None)
         while i < len(self.s):  # a stray ")" at the top: go on after it
             i = self.parse(i + 1, None, None)
+        for sg in self.segs:
+            sg.redirs += [(">", f) for f in time_files(sg.words)]
         return self.segs
 
     def parse(self, i, close, parent):
@@ -760,6 +762,20 @@ def program_index(words):
     or case head has none)."""
     i, head, _ = lead(words)
     return len(words) if head is not None else i
+
+
+def time_files(words):
+    """The files `time -o` opens for WORDS, whatever program it times: each is written as a redirect's target is."""
+    out, end = [], effective_index(words, program_index(words)) if words else 0
+    for i in range(end):
+        k = i + 1
+        while base(words[i]) == "time" and k < end and re.match(r"--?\w", words[k]):
+            w, width = words[k], option_width(words[k], *WRAPPER_GETOPT["time"][:2])
+            name, eq, value = w[2:].partition("=") if w.startswith("--") else re.match(r"[^fo]*(.?)()(.*)", w[1:], re.S).groups()
+            if name and "output".startswith(name):
+                out += [value] if eq or value else words[k + 1 : k + width]
+            k += width
+    return out
 
 
 def read_names(words, pi):
