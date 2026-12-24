@@ -12,22 +12,21 @@
 - **Next**: five clean runs (`gh workflow run browser.yml --ref browser-ci-659`); merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
 - **Reviewed** (PR #1081): r1 (fresh Opus, on 31a1dd5c): 0 Blocking, 3 Should-fix (the jobs' wiring was untested; two comments named a check that is not there; the
   pull request path had not run yet), 5 nits; all fixed. r2 (fresh Opus, on a40269ec): 0 Blocking, 1 Should-fix (two lines of browser.yml
-  that could turn the gate green were held by no test), 5 nits; all fixed. r3 (fresh Opus, on e46654e7): clean, 3 nits, fixed. 51 mutants of the script, the workflow and the suites' ends are all caught.
+  that could turn the gate green were held by no test), 5 nits; all fixed. r3 (fresh Opus, on e46654e7): clean, 3 nits, fixed. r4 (fresh Opus, on a777f617): 2 Should-fix (the new diagnostic named causes it had not measured; no test held that it speaks), 2 nits; rewritten. 61 mutants of the script, the workflow and the suites' ends are all caught.
 - **First pull request run** (51629062551): one flip, `settings_text_and_reset`: `calm_flow` left up to half a minute of drawing queued in the one GPU process, so the next
   page got no frame (measured here: 27.2 s once in 3; 0.5 to 0.7 s with a pixel read back each played second). One job's Ubuntu packages took 18 minutes: each try now has 120 s.
+- **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
+  again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
 
-## Branch feat/card-fit-824 (#824, then #968): every worker's figure at one scale
-- **Slice** (layout only, today's art): `--stand-w` in `wall.css` is one length from the wall's width, shared by every worker's card; the figure hangs from the
-  card's top and the card's foot cuts it (`clip-path` on `.look`, now the card's own child, so the glow and outline stay whole). No `min-height` from a worker's
-  figure. The orchestrator's card is unchanged. A card taller than its figure (Full text) fades the figure's foot.
-- **Narrow**: the wall keeps 396 px for its cards from 404 to 452 px and gives them its sides (no step at a width, a scrollbar included). A worker's card with more to show than its figure is
-  deep gives up rows by measure (`src/fleet/tight.js`, the steps in `wall.css`): the reply's words (Play stays), the wrap-up's second line, the repo, then the ask's
-  or error's extra lines, and last a note's lines past two. Reviewed (fresh Opus each): r1 on 54c9eecc, 4 Should-fix; r2 on 00dcb79d, 1 Blocking and 3 Should-fix, which the measure replaced; r3 on 74a51e62, 1 Blocking (steps kept on a card Auto turned compact) and 4 Should-fix, fixed; r4 on af5c842e, no Blocking, 2 Should-fix (a click lost as a focused repo row went; Auto's unseen copy measured every tight card afresh), 3 nits, fixed. Known cost: when every tight card's words change in one snapshot the wall lays out 5 times, not 2. The orchestrator's card
-  is the same as before from 452 px up; under it, up to 32 px wider.
-- **Verify**: `node --test src/*.test.js`; `scripts/test_wall_browser.py` with `workers_at_one_scale tight_cards_give_and_take figure_stands_on_its_card narrow_window_keeps_cards_inside`.
-- **Next**: the 14 new portraits and their check (branch feat/card-art-824), the wall that never scrolls in Auto, then #968's mockups for AJ's pick.
-  Art and its notes: `~/.local/state/fleet-orchestrator/avatars-824/` (KIT.md, cast/README.md).
+## Branch feat/card-art-824 (#824): the fourteen workers redrawn on one canvas
+- **Slice**: `assets/portraits/workers/` holds the pictures AJ's cast round kept, their prompts and `marks.json` (where each face sits, and the picture's SHA-256);
+  `scripts/cut_workers.py` puts each on the shared 9:16 canvas, cuts six sizes, writes the theme's `head` and `stand` and the licences, and refuses a face
+  off the shared lines or a body that stops short of, or fades at, the bottom edge. CI runs `scripts/test_cut_workers.py`.
+- **Back out one picture**: take its line out of `marks.json` and its source out of the folder, run `scripts/cut-portraits.py` (it then cuts that name again) and put the theme's old line back by git.
+- **Reviewed**: r1 (fresh Opus), no Blocking, 2 Should-fix (a refused cut wrote its faces; Argos's cloak squared the card's corner) and 4 nits, fixed. The verify pass: clean, two gaps in the tests and the script's crashes on a broken line, closed.
+- **Next**: merge PR #1085, then the stack on it: feat/wall-fit-968, feat/session-view-968, feat/cards-pick-968; and feat/titlebar-1051.
+- **Verify**: `uv run scripts/test_cut_workers.py`; `node --test src/*.test.js`; the wall suite's `workers_at_one_scale portrait_dialog figure_stands_on_its_card`.
 
 ## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
 - **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside
