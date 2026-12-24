@@ -700,6 +700,20 @@ now=1792353524 fire user-prompt.json ".prompt = \"Read your brief at $work/brief
 check "a brief in a file gives its heading, and the name stays" "$(field '[.name, .task]')" '["first-work","Fix agy cards"]'
 now=1792353526 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/gone.md\""
 check "a brief that cannot be read keeps the task" "$(field .task)" '"Fix agy cards"'
+now=1792353528 fire user-prompt.json '.prompt = "Task: no hash\nDo it"'
+check "a Task line is a brief without a hash too" "$(field .task)" '"no hash"'
+now=1792353530 fire user-prompt.json ".prompt = \"The log says Read your brief at $work/briefs/brief.md and stops\""
+check "a mention of a brief is no brief" "$(field .task)" '"no hash"'
+now=1792353532 fire user-prompt.json ".prompt = \"Read your brief at \`$work/briefs/brief.md\`.\""
+check "a brief's path in quotes, at a sentence's end" "$(field .task)" '"Fix agy cards"'
+printf -- '---\nowner: x\n---\n# Late title\n' >"$work/briefs/front.md"
+now=1792353534 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/front.md\""
+check "front matter is no title" "$(field .task)" '"Fix agy cards"'
+{ printf '# Long '; head -c 5000000 /dev/zero | tr '\0' x; } >"$work/briefs/long.md"
+SECONDS=0
+now=1792353536 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/long.md\""
+check "a brief with one line of 5 MB is read in part, at once" "$(field '.task[0:8]') $((SECONDS < 10)) $(field .prompt.at)" '"Long xxx" 1 1792353536'
+rm -f "$work/briefs/long.md"
 
 rm -f "$file"
 fire session-start.json '.engine = "agy" | .session_title = "custom-agy"'

@@ -37,7 +37,6 @@ html:has(.sheet[open]) { overflow: hidden; }
 .sheet-head h2 { font: 650 18px/1.2 var(--display); }
 .sheet-close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; background: none; border: 0; color: var(--text-dim); }
 .sheet-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3) var(--space-6) calc(var(--space-7) + env(safe-area-inset-bottom)); outline: none; }
-/* More below: the last lines fade under the sheet's foot until the end is reached. */
 /* The session's own name, where the card's title says what it is doing now: under Full text. */
 .served .card .said p.named { display: none; }
 #wall .open-text .said p.named:not(:empty) { display: block; color: var(--text-dim); }
@@ -45,6 +44,7 @@ html:has(.sheet[open]) { overflow: hidden; }
 #usage-open { -webkit-tap-highlight-color: transparent; }
 #usage-open:active { background: color-mix(in oklab, var(--text) 8%, transparent); }
 
+/* More below: the last lines fade under the sheet's foot until the end is reached. */
 .sheet::after {
   content: ""; position: absolute; inset: auto 0 0; height: 56px; pointer-events: none; opacity: 0; transition: opacity 150ms;
   background: linear-gradient(transparent, var(--card-bg));

@@ -1084,15 +1084,17 @@ function paintLimits(now) {
 }
 
 function paintTally() {
+  if (served && seenIds === null) return; // no snapshot yet: nothing is known, not even that it is calm
   const t = tally(sessions);
-  const phone = served ? phoneCounts(t) : null;
+  const phone = served ? phoneCounts(t, sessions.filter((s) => s.status === "silent").length) : null;
   const shown = phone ? phone.counts.map((c) => [c.key, c.label]) : TALLY.filter(([key]) => key !== "error" || t.error > 0);
   counts.replaceChildren(
     ...(phone?.still ? [Object.assign(document.createElement("span"), { className: "t-still", textContent: "Still water" })] : []),
     ...shown.map(([key, label]) => {
+      const n = phone ? phone.counts.find((c) => c.key === key).n : t[key];
       const span = Object.assign(document.createElement("span"), { className: `t-${key}` });
-      span.classList.toggle("is-zero", !t[key]);
-      span.append(Object.assign(document.createElement("b"), { textContent: String(t[key]) }), ` ${label}`);
+      span.classList.toggle("is-zero", !n);
+      span.append(Object.assign(document.createElement("b"), { textContent: String(n) }), ` ${label}`);
       return span;
     }),
   );
@@ -1136,7 +1138,7 @@ function paintLane(el, x) {
 function paintTasks(cards, holder) {
   cards.forEach((c, i) => {
     const task = plainText(taskNow(sessions[i], sessions[i] === holder));
-    if (!task || task === c.session) return;
+    if (!task || task === plainText(c.session)) return;
     c.task = task;
     c.named = c.session;
   });
@@ -1529,7 +1531,9 @@ function showCi(view) {
   ciButton.dataset.tone = v.tone;
   ciPanel.querySelector(".ci-title").textContent = v.title;
   ciPanel.querySelector(".ci-note").textContent = v.note;
-  if (!served || !drawnAlready("ci", v.rows)) ciPanel.querySelector(".ci-runs").replaceChildren(
+  const runs = ciPanel.querySelector(".ci-runs");
+  const held = runs.contains(document.activeElement) ? document.activeElement.href : null;
+  if (!served || !drawnAlready("ci", v.rows)) runs.replaceChildren(
     ...v.rows.map((r) => {
       const li = document.createElement("li");
       // A link on the phone; on the desktop a run's address is its tooltip (the app opens only a session's own GitHub pages).
@@ -1545,6 +1549,9 @@ function showCi(view) {
       return li;
     }),
   );
+  if (held !== null && !runs.contains(document.activeElement)) {
+    ([...runs.querySelectorAll("a")].find((a) => a.href === held) ?? document.querySelector("#status-sheet .sheet-close"))?.focus();
+  }
   status?.ci(v);
 }
 if (inTauri) follow("ci_subscribe", showCi).catch(() => {});

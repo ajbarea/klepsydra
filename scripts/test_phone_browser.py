@@ -567,6 +567,19 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         shutil.rmtree(folder / "accounts" / account)
     state(unread=14)
 
+    # A crashed session is counted as silent, and the fleet is not called calm for it.
+    def crash(f):
+        for i, x in enumerate(f["sessions"]):
+            x.update(status="done" if i else "silent", reason=None, error=None)
+
+    snapshot_file(snapshot, crash)
+    ok = wait_until(page, "document.querySelector('.tally').textContent.startsWith('1 silent')", 15)
+    run.check(ok and "Still water" not in page.locator(".tally").inner_text(), "a silent session is named, not called still water", page.locator(".tally").inner_text())
+    snapshot_file(snapshot, lambda f: [x.update(status="done", reason=None, error=None) for x in f["sessions"]])
+    run.check(wait_until(page, "document.querySelector('.tally').textContent.startsWith('Still water')", 15), "with all done it is still water", page.locator(".tally").inner_text())
+    state(unread=14)
+    wait_until(page, "document.querySelector('.tally').textContent.startsWith('12 working')", 15)
+
     # The last brief is the title, the session's name and its last prompt under Full text.
     card = page.locator("#wall > .card", has_text="the brief given last")
     shut = card.evaluate("(c) => c.querySelector('.named').checkVisibility()")

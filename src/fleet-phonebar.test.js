@@ -17,6 +17,9 @@ test("the header counts only what there is, the most urgent first, and a fleet a
   for (const key of ["needs", "error", "working"]) assert.equal(phoneCounts({ [key]: 1, done: 2 }).still, false, key);
   assert.deepEqual(phoneCounts({ needs: 0, working: 0, done: 2, error: 0, idle: 1 }).still, true);
   assert.deepEqual(phoneCounts({}), { counts: [], still: true });
+  const crashed = phoneCounts({ done: 2, idle: 3 }, 1);
+  assert.deepEqual(crashed.counts.map((c) => `${c.n} ${c.label}`), ["1 silent", "2 done", "2 idle or ended"]);
+  assert.equal(crashed.still, false, "a session with no word is not calm");
 });
 
 test("the one status button names the most urgent thing and counts the other", () => {
@@ -58,6 +61,10 @@ test("quiet, the button is a check only when CI and the fleet were both read and
     assert.deepEqual([v.text, v.mark], [text, "info"], "a reading with a gap is never well");
     assert.ok(v.tone, text);
   }
+  assert.equal(statusView({ ci: ci(), health: healthView({ checks: [check("ok")], odd: 1 }) }).text, "Fleet ?", "a check the server could not read");
+  const part = statusView({ ci: ci(), health: health("ok"), backlog: { label: "Open", tone: "warn" } });
+  assert.deepEqual([part.mark, /well/.test(part.label), /open work read in part/.test(part.label)], ["info", false, true]);
+  assert.equal(statusView({ ci: ci(), health: health("ok"), backlog: { label: "Open", tone: "ok" } }).mark, "ok");
   const down = statusView({ ci: ci(), health: health("ok"), link: false });
   assert.equal(down.mark, "info", "no check while the link that brings the readings is down");
   assert.doesNotMatch(down.label, /well/);

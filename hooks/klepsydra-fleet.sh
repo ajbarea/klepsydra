@@ -1156,8 +1156,8 @@ def assistant_text($line):
         else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end)
           # A brief gives the task until the next one: the heading of the file the prompt points to, or the one it
           # opens with. A pasted script opens with a "# comment" too, but its next line follows at once.
-          | ([$ev.prompt // "" | capture("\\A\\s*#{1,3} +(?<task>Task: *)?(?<title>[^\\r\\n]*)(?<gap>\\r?\\n[ \\t]*(\\r?\\n|\\z)|\\z)?")][0]) as $head
-          | (if $brief_here != "" then $brief_title elif $head.task or $head.gap then $head.title else null end) as $title
+          | ([$ev.prompt // "" | capture("\\A\\s*(?<hash>#{1,3} +)?(?<task>Task: *)?(?<title>[^\\r\\n]*)(?<gap>\\r?\\n[ \\t]*(\\r?\\n|\\z)|\\z)?")][0]) as $head
+          | (if $brief_here != "" then $brief_title elif $head.task or ($head.hash and $head.gap) then $head.title else null end) as $title
           | .task = (($title | clip) // .task) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
       ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
@@ -1700,18 +1700,25 @@ main() {
   # in jq below, its worktree's branch), never a number.
   local brief_title="" brief_file="" brief_here="" reg reg_p
   reg=${REGISTRY:-${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/panes.tsv}
-  if [[ $prompt =~ Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
+  if [[ $prompt =~ ^[[:space:]]*Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
     brief_file=${BASH_REMATCH[1]} brief_here=1
-    [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
   elif [[ $old == *'"name":"'* ]]; then :
+  elif [[ $prompt =~ Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
+    brief_file=${BASH_REMATCH[1]}
   elif [[ -n $tmux_pane && -r $reg ]]; then
     while IFS=$'\t' read -r reg_p _ brief_file _; do
       [[ $reg_p == "$tmux_pane" ]] && break
       brief_file=""
     done <"$reg" 2>/dev/null
   fi
+  brief_file=${brief_file#[\`\"\']}
+  [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
+  # A path at a sentence's end or in quotes.
+  while [[ $brief_file == *[.,\;:\`\"\'\)] && ! -e $brief_file ]]; do brief_file=${brief_file%?}; done
   if [[ -n $brief_file && -f $brief_file ]]; then
-    { IFS= read -r brief_title <"$brief_file"; } 2>/dev/null
+    # Its first line, never more: a title is short, and the fleet's lock is held.
+    { IFS= read -r -n 1000 brief_title <"$brief_file"; } 2>/dev/null
+    [[ $brief_title == ---* ]] && brief_title=""
     brief_title=${brief_title#\# }
     brief_title=${brief_title#\#}
     brief_title=${brief_title#Task: }

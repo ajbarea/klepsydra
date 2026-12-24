@@ -9,15 +9,20 @@ import { rowAge } from "./chips.js";
 const COUNTS = [
   ["needs", "blocked"],
   ["error", "error"],
+  ["silent", "silent"],
   ["working", "working"],
   ["done", "done"],
   ["idle", "idle or ended"],
 ];
 
-/** The header's counts, none of them zero, and whether the fleet is `still`: nothing runs and nothing waits. */
-export function phoneCounts(tally) {
-  const counts = COUNTS.map(([key, label]) => ({ key, label, n: tally?.[key] ?? 0 })).filter((c) => c.n > 0);
-  return { counts, still: !counts.some((c) => ["needs", "error", "working"].includes(c.key)) };
+/**
+ * The header's counts, none of them zero, and whether the fleet is `still`: nothing runs, waits or has gone
+ * quiet unexplained. `silent` sessions (no word for a while, as after a crash) are in the tally's idle (model.js).
+ */
+export function phoneCounts(tally, silent = 0) {
+  const n = { ...tally, silent, idle: (tally?.idle ?? 0) - silent };
+  const counts = COUNTS.map(([key, label]) => ({ key, label, n: n[key] ?? 0 })).filter((c) => c.n > 0);
+  return { counts, still: !counts.some((c) => ["needs", "error", "silent", "working"].includes(c.key)) };
 }
 
 const RANK = { red: 3, stale: 2, warn: 1 };
@@ -33,9 +38,10 @@ export function statusView({ ci = null, health = null, backlog = null, news = fa
   const look = read.filter((v) => RANK[v.tone]).sort((a, b) => RANK[b.tone] - RANK[a.tone]);
   const text = look.length ? `${look[0].label}${look.length > 1 ? ` +${look.length - 1}` : ""}` : "";
   const said = look.length > 1 ? `${text}: ${look.map((v) => v.label).join(" and ")}` : text;
-  const well = link && read.length === 2 && !look.length;
+  const work = !backlog?.label || backlog.tone === "ok"; // all of it read, or none to read
+  const well = link && work && read.length === 2 && !look.length;
   const missing = [["CI", ci], ["fleet", health]].filter(([, v]) => !v?.label).map(([name]) => name);
-  const quiet = well ? "Fleet status: CI and the fleet are well" : missing.length ? `Fleet status: no ${missing.join(" or ")} reading` : "Fleet status";
+  const quiet = well ? "Fleet status: CI and the fleet are well" : missing.length ? `Fleet status: no ${missing.join(" or ")} reading` : work ? "Fleet status" : "Fleet status: open work read in part";
   return {
     hidden: !read.length && !backlog?.label && !news,
     text,
