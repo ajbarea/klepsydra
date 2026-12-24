@@ -3462,7 +3462,7 @@ WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden
 
 ON_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0"
 
-BAR = """() => { const bar = document.querySelector('.bar'), box = document.querySelector('.caption-buttons'), cap = box.getBoundingClientRect(), b = bar.getBoundingClientRect();
+WINDOW_BAR = """() => { const bar = document.querySelector('.bar'), box = document.querySelector('.caption-buttons'), cap = box.getBoundingClientRect(), b = bar.getBoundingClientRect();
   const region = (e) => getComputedStyle(e).getPropertyValue('app-region') || getComputedStyle(e).getPropertyValue('-webkit-app-region');
   const parts = [...bar.querySelectorAll('button, a, .tally > *')].filter((e) => e.checkVisibility()).map((e) => ({ id: e.id || e.textContent.trim().slice(0, 16), press: e.matches('button, a'), region: region(e), r: e.getBoundingClientRect() }));
   const mids = parts.map((p) => (p.r.top + p.r.bottom) / 2).sort((x, y) => x - y);
@@ -3490,7 +3490,7 @@ def one_bar(wall):
                 if view == "day":
                     page.click("#day-pill")
                     page.wait_for_timeout(400)
-                got = page.evaluate(BAR)
+                got = page.evaluate(WINDOW_BAR)
                 most = 1 if width >= 1440 else 2 if width >= 960 else 9
                 wall.check(got["rows"] <= most, f"{width}, {view}: the bar takes at most {most} rows", got)
                 wall.check(not got["under"] and not got["out"] and not got["sideways"], f"{width}, {view}: nothing of the bar lies under the window's buttons or past the window", got)
