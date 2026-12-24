@@ -35,6 +35,23 @@
   report stays open). After the install, remove the hand-made `agent-card.sh` and `.md` from the state folder. Then #1010.
 - **Found on the way**: a quoted heredoc for `cat`, then `python3 FILE; bash -n OTHER` in one call, is still refused as malformed (misfire bbd2f7ae3fb3).
 
+## Branch feat/meter-sliders-1030 (#1030): size and move the meter from Settings
+- **How it goes**: `src/fleet/meterhand.js` (the sliders' hand: one call at a time each for size and place, one a frame, newest wins; a held slider
+  beats the app's word) asks `spot.rs`. A place goes to the window (`move_meter`, shares of the free travel, `geometry::at_shares`); a size goes to the
+  gauge's own page (`set_meter_level`, `meter_level_subscribe` in `main.js`), which sizes the window as the wheel does and saves the level. `spot::tell`
+  is the one source of truth: after every sizing, move, home change and drag tick, numbered so a late reply never undoes a newer word.
+- **Changed for it**: a resize grows from where the meter sat before its last resizes (`geometry::resize_base`), so sweeping up and back ends where it
+  began; the pointer watcher leaves the mouse alone while a button pressed elsewhere is down, since the meter may pass under a held slider; `after` in
+  `registry.js` orders a reset (shown, layout, size, place) and brings the rows the others move into it; `undoAfter` orders its Undo (size, layout,
+  place, shown).
+- Review r1 (independent, on PR #1035): 0 Blocking, 2 bugs, both fixed: Reset all left out the size and place the other rows were about to change; a
+  move onto a monitor of another scale kept the old size as the meter's for half a second, so `place` now reads the rect back.
+- Review r2 (independent, on 74c1d77b): those fixes hold; 2 leftovers, both fixed: Undo lost a place that was home before the reset; the question
+  promised Size a change when only Compact's own size differed. It now asks for the size Full keeps (`lands` in `registry.js`).
+- **Verify**: `node --test src/*.test.js`; `fleet heavy bash scripts/build-windows.sh --check`; `fleet heavy uv run -q --no-project --with playwright
+  python -I scripts/test_meter_sliders_browser.py`; `scripts/test_wall_browser.py` with the `settings_*` cases and `gauge_opacity_slider`.
+- **Not checked here**: the built Windows app: focus while the meter moves, smoothness, two monitors of different scale, place and size after a restart.
+
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served
   wall and the phone), `menu.js` (menu keys, shared with a card's menu), the bar's Details and More in `wall.js`. The wall's one density (`wall_density`) sizes the

@@ -37,6 +37,7 @@ import { WAITING, toRows, usageRows } from "../gauge.js";
 import { hiddenRows, toChips } from "./chips.js";
 import { wireOpacityPick } from "./opacitypick.js";
 import { subscribeOpacity } from "../opacity.js";
+import { createMeterHand } from "./meterhand.js";
 import { readMode, readStops, syncEntries } from "../gaugeview.js";
 import { createLog } from "../log.js";
 import { FIX_STEPS, buildEntries, buttonTitle, firstModel, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
@@ -2621,13 +2622,16 @@ const nsView = () => {
 };
 // The meter: shown or hidden from here, the tray or M; the app says which.
 let meterShown = true;
+let meterHand = null; // Settings' sliders for its size and place, made with the page
 const setMeter = async (on) => {
   meterShown = await tauri("set_meter_shown", { on });
+  meterHand?.look();
 };
 if (inTauri)
   follow("meter_subscribe", (on) => {
     meterShown = Boolean(on);
     settingsController?.sync("meter_shown");
+    meterHand?.look();
   }).catch((err) => log.warn("meter_subscribe failed, so Settings may show the meter's old state", err));
 // The accounts the meter hides (ids): changed on the settings page or by a right-click on the meter.
 let hiddenAccounts = [];
@@ -2700,6 +2704,18 @@ const showAccount = async (account, on) => {
   hiddenAccounts = [...hiddenAccounts.filter((id) => id !== account), ...(on ? [] : [account])];
 };
 const inApp = (view) => () => (inTauri ? view() : { available: false });
+/** The sliders' hand on the meter. Outside the app there is no meter: nothing is asked, and its rows are not shown. */
+const handOnMeter = () => (meterHand ??= createMeterHand({
+  invoke: tauri,
+  subscribe: (fn) => follow("meter_spot_subscribe", fn).catch((err) => log.warn("meter_spot_subscribe failed, so Settings cannot size or move the meter", err)),
+  meterOn: () => meterShown,
+  changed: () => {
+    settingsController?.sync("meter_size");
+    settingsController?.sync("meter_spot");
+  },
+  log,
+}));
+const meterRow = (part) => (inTauri ? handOnMeter()[part] : { view: () => ({ available: false }) });
 watchKeys();
 /** The page, built the first time it opens: a wall that never shows it loads no cast for it. */
 const settingsPage = () => (settingsController ??= mountSettings({
@@ -2753,6 +2769,8 @@ const settingsPage = () => (settingsController ??= mountSettings({
       view: inApp(() => ({})),
       wire: (row) => wireOpacityPick({ ...row, invoke: tauri, subscribe: (fn) => subscribeOpacity(fn, { inTauri, follow }), log }),
     },
+    meterSize: { ...meterRow("size") },
+    meterSpot: { ...meterRow("spot") },
     whatsNew: {
       view: inApp(() => ({ value: whatsNewMark ?? true })),
       write: setWhatsNewMark,
@@ -2870,6 +2888,7 @@ function showView() {
     scrollTo(0, 0);
     settingsPage().dress();
     settingsPage().refresh();
+    meterHand?.refresh();
     if (inTauri) readRows(); // the accounts as they are now
     afterLoad(() => settingsEl.querySelector("#settings-search-input").focus({ preventScroll: true }));
   } else {

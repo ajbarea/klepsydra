@@ -22,7 +22,8 @@ test("the default matches the app's (klepsydra_fleet::opacity::DEFAULT)", () => 
   const css = readFileSync(new URL("./style.css", import.meta.url), "utf8");
   assert.equal(Number(css.match(/--panel-alpha: ([\d.]+);/)[1]), DEFAULT_OPACITY / 100, "the panel before the first message wears the default");
   assert.equal(ROWS.find((r) => r.id === "gauge_opacity").fallback, DEFAULT_OPACITY, "Settings marks a change from it, and goes back to it");
-  assert.match(readFileSync(new URL("./fleet/settings.js", import.meta.url), "utf8"), new RegExp(`step: "${STEP}"`), "the slider steps as the app snaps");
+  const { min, max, step } = ROWS.find((r) => r.id === "gauge_opacity").control;
+  assert.deepEqual([min, max, step], [0, 100, STEP], "the slider steps as the app snaps");
 });
 
 test("ink: the theme's own at 85% and up, full ink below, a dark halo below 65% (dark) or 50% (light)", () => {

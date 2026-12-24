@@ -7997,7 +7997,7 @@ def settings_view(wall):
             st = page.evaluate(SETTINGS_STATE)
             tag = f"{width} {scheme}"
             seen[(width, scheme)] = st
-            wall.check(st["open"] and len(st["rows"]) == 17 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 17 rows in 7 sections", st)
+            wall.check(st["open"] and len(st["rows"]) == 19 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 19 rows in 7 sections", st)
             wall.check(TRANSPARENT not in (st["knobOff"], st["fillOff"]), f"{tag}: an off toggle's knob and track are drawn", [st["knobOff"], st["fillOff"]])
             # Measured with the pointer still over it: wall.css's button:hover must not hide the new state.
             page.click("#row-compact .tog")
@@ -8028,7 +8028,7 @@ def settings_view(wall):
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
                 after = page.evaluate(SETTINGS_STATE)
-                wall.check(len(after["rows"]) == 17 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
+                wall.check(len(after["rows"]) == 19 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
                 page.focus("#row-new_session_default select")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
@@ -8125,7 +8125,7 @@ def settings_rows_show_answers(wall):
     page.wait_for_timeout(SETTLE_MS)
     st = page.evaluate(SETTINGS_STATE)
     wall.check(
-        "ping" not in st["rows"] and len(st["rows"]) == 16 and st["autostart"] == "Start at login",
+        "ping" not in st["rows"] and len(st["rows"]) == 18 and st["autostart"] == "Start at login",
         "off Windows: no Ping row, and autostart is 'Start at login'",
         st["rows"],
     )
@@ -8600,8 +8600,8 @@ def settings_bulk_reset(wall):
         page.screenshot(path=str(pathlib.Path(shots) / "reset-all-asks.png"))
     page.keyboard.press("Escape")
     page.wait_for_timeout(200)
-    got = page.evaluate("[document.querySelector('.reset-dialog').open, document.getElementById('settings').hidden, window.__calls.length, document.activeElement.textContent]")
-    wall.check(got == [False, False, before, "Reset all settings…"], "Escape is a no: nothing sent, still on the page, the focus back", got)
+    got = page.evaluate("(before) => [document.querySelector('.reset-dialog').open, document.getElementById('settings').hidden, window.__calls.slice(before).map(([cmd]) => cmd).filter((cmd) => !cmd.startsWith('get_')), document.activeElement.textContent]", before)
+    wall.check(got == [False, False, [], "Reset all settings…"], "Escape is a no: nothing sent but reads, still on the page, the focus back", got)
     # Closed and asked again in one go: the first question's close event comes after the second is open.
     got = page.evaluate("""async () => { const d = document.querySelector('.reset-dialog'), b = document.querySelector('.settings-foot .bulk-reset'), t = () => new Promise((r) => setTimeout(r, 20));
       b.click(); await t(); d.close(); b.click(); await t(); await t(); const open = d.open, sent = window.__calls.length; d.querySelector('.end-confirm').click(); await t(); return [open, window.__calls.length > sent]; }""")

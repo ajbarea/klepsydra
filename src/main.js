@@ -132,21 +132,22 @@ function stripRect() {
  * Tell the window how big the gauge and strip are, so it never clips or gaps.
  * `pin` marks a zoom, which keeps the point under the pointer still. The
  * grip's and strip's new rectangles travel with the size, so the pointer
- * watcher never pairs a new position with an old hit area.
+ * watcher never pairs a new position with an old hit area; the zoom worn goes
+ * with it to Settings' sliders.
  */
 function syncSize(pin = false) {
   if (!inTauri) return;
   const r = frame.getBoundingClientRect();
   const w = Math.ceil(r.width);
   const h = Math.ceil(r.height);
-  const size = `${w}x${h}`;
+  const size = `${w}x${h} at ${zoomLevel} ${layout}`; // Settings waits to hear the last two
   if (w < 1 || h < 1 || (size === lastSize && !pin)) return;
   lastSize = size;
   const g = gripRect();
   const strip = stripRect();
   lastGrip = `${g.join(",")}|${strip ?? ""}`;
   window.__TAURI__.core
-    .invoke("set_size", { width: w, height: h, pin, grip: g, strip })
+    .invoke("set_size", { width: w, height: h, pin, grip: g, strip, level: zoomLevel, layout })
     .catch((err) => {
       lastSize = ""; // not applied; the next render tries again
       log.warnRepeat("set_size", `set_size ${size} failed; the next render tries again`, err);
@@ -302,22 +303,35 @@ function saveZoomNow() {
   pendingZoom = null;
 }
 
+/**
+ * Wear zoom `next`, from a scroll on the grip (`pin`: the point under the pointer
+ * stays still) or Settings' slider (it grows away from the edges it sits nearest).
+ */
+function zoomTo(next, pin) {
+  const level = clampLevel(next);
+  if (level === zoomLevel) return;
+  zoomLevel = level;
+  applyZoom();
+  showZoom();
+  render(pin);
+  // Saved under the layout it was set in; a layout switch saves it at once.
+  pendingZoom = { level: zoomLevel, layout };
+  clearTimeout(zoomSave);
+  zoomSave = setTimeout(saveZoomNow, ZOOM_SAVE_MS);
+}
+
 grip.addEventListener("wheel", (e) => {
   e.preventDefault();
   if (layout === null) return; // a zoom is saved per layout, so wait for it
   const r = wheelStep(wheel, wheelPixels(e.deltaY, e.deltaMode), performance.now());
   wheel = r.state;
-  const next = clampLevel(zoomLevel + r.steps);
-  if (next === zoomLevel) return;
-  zoomLevel = next;
-  applyZoom();
-  showZoom();
-  render(true);
-  // Saved under the layout it was set in; a layout switch saves it at once.
-  pendingZoom = { level: zoomLevel, layout };
-  clearTimeout(zoomSave);
-  zoomSave = setTimeout(saveZoomNow, ZOOM_SAVE_MS);
+  zoomTo(zoomLevel + r.steps, true);
 }, { passive: false });
+// A size from Settings' slider, for the layout it was asked in: each keeps its own.
+if (inTauri)
+  follow("meter_level_subscribe", (asked) => {
+    if (asked?.layout === layout) zoomTo(asked.level, false);
+  }).catch((err) => log.warn("meter_level_subscribe failed, so Settings cannot size the gauge", err));
 
 // A right-click on an account's part offers to hide it; the app draws the menu,
 // since this window is only as big as the meter.
