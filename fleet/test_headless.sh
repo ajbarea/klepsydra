@@ -84,6 +84,8 @@ case $(cat "$REC/mode" 2>/dev/null || echo ok) in
   waits2) res success 0.5 $'FINAL REPORT: so far.\nI\'ll continue once the suite finishes.' ;;
   # The text in $REC/text, marked or not.
   text) res success 0.3 "$(cat "$REC/text")" ;;
+  # $REC/text without the report, then a resume finishes.
+  textlate) if [[ $resumed == no ]]; then res success 0.3 "$(cat "$REC/text")"; else res success 0.4 'FINAL REPORT: ok.'; fi ;;
   # Spends, then its resume crashes with a zeroed cost.
   crashlate) if [[ $resumed == no ]]; then res success 6 'Working.'
              else jq -nc '{type: "result", subtype: "error_during_execution", is_error: true, total_cost_usd: 0, session_id: "sess-1"}'; exit 1; fi ;;
@@ -301,6 +303,13 @@ check "#784: the day log has its known spend between the runs, then its end" "$(
 check "#784: only the first run names the session id; the resume resumes it" \
   "$(sed -n 1p "$work/rec/calls" | grep -c -- "--session-id $(dayl r1 'select(.e == "start") | .sid')") $(sed -n 2p "$work/rec/calls" | grep -c -- '--session-id')" "1 0"
 check "the fleet log has the resume" "$(jq -r 'select(.message | startswith("headless job resumed")) | [.name, .resume] | join(" ")' "$work/state/log/fleet.log")" "r1 1/4"
+said() { jq -r --arg n "$1" 'select((.message | startswith("headless job resumed")) and .name == $n) | .said' "$work/state/log/fleet.log"; } # NAME
+check "and a short last text whole, on one line" "$(said r1)" "Started the browser suite in the background. I'll continue once it finishes."
+echo textlate >"$work/rec/mode"
+printf 'the key is sk-ant-%s\nand I wait' "$(printf 'EXAMPLE1%.0s' {1..40})" >"$work/rec/text"
+check "a token that the cut of a long last text goes through is not in the log" "$(runj r1b) $(said r1b)" "0 and I wait"
+printf 'sk-ant-%s' "$(printf 'EXAMPLE1%.0s' {1..40})" >"$work/rec/text"
+check "nor one that is all of the text" "$(runj r1c) $(said r1c)" "0 "
 echo waits >"$work/rec/mode"
 check "a report whose last lines say it waits is resumed" "$(runj r2) $(wc -l <"$work/rec/calls") $(rec r2 '[.result, .resumes] | join(" ")')" "0 2 success 1"
 echo waits2 >"$work/rec/mode"
