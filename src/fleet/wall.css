@@ -120,10 +120,9 @@
 }
 [data-density="compact"] .card::before { border-radius: 13px; }
 
-/* The app's narrowest windows (420 px at the least) keep Compact's slim sides, so a figure and its text both fit the one card. */
-@media (max-width: 499.98px) {
-  :root:not(.served) { --wall-pad: var(--space-5); }
-}
+/* The app's narrowest windows (420 px at the least) give their sides to the cards, 396 px of them, so a figure and its
+   text both fit the one card. The share is of the box the wall is in, so a scrollbar comes out of the sides too. */
+:root:not(.served) { --wall-pad: clamp(var(--space-1), (100% - 396px) / 2, var(--space-9)); }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -735,16 +734,33 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   .wall[data-density="compact"] .card.orchestrator .herald { grid-row: 1 / 4; }
   .wall[data-density="compact"] .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
 }
-/* Where an ask or an error shares the column with a wrap-up's line, the reply gives way and that line
-   keeps to one (its title holds it all), so the figure still reaches the foot. The narrowest wall, whose
-   ask wraps, leaves the reply to the ask or a note, and the repo to a wrap-up. */
-.wall:not([data-density="compact"]) > .card.has-stand:is(.asking, .tone-error):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) {
-  .reply-line { display: none; }
-  .wrapup { -webkit-line-clamp: 1; }
-}
+/* Where an ask or an error shares the column with a wrap-up's line, the reply gives way so the figure still
+   reaches the foot, and its Play button sits on the ask's or the error's own line. The narrowest wall, whose
+   ask wraps, does the same for any ask and for an error with a note. A note, which soon goes, stands in for the
+   wrap-up's line, and that line keeps to one row where the repo's is there too (its title holds it all). */
+.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .reply,
+.wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .reply { display: none; }
+.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .ask { padding-right: 36px; }
+.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .said { flex: none; justify-items: end; margin: calc(-28px - var(--card-rows)) 4px 4px 0; pointer-events: none; }
+.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .play { pointer-events: auto; }
+.wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .error { padding-right: 32px; }
+.wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) :is(.error, .reply-line) { grid-row: 2; grid-column: 1; }
+.wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .reply-line { z-index: 1; justify-self: end; }
+.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .wrapup { -webkit-line-clamp: 1; }
+.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) .wrapup { display: none; }
 @container wall (max-width: 443.98px) {
-  .wall:not([data-density="compact"]) > .card.has-stand:is(.asking, .tone-error:has(.note:not(:empty))):not(.slim, .open-text, .orchestrator) .reply-line,
-  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .where { display: none; }
+  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .wrapup { -webkit-line-clamp: 2; }
+  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator) .wrapup { -webkit-line-clamp: 1; }
+  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .reply,
+  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) .reply { display: none; }
+  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .ask { padding-right: 36px; }
+  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .said { flex: none; justify-items: end; margin: calc(-28px - var(--card-rows)) 4px 4px 0; pointer-events: none; }
+  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .play { pointer-events: auto; }
+  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) .error { padding-right: 32px; }
+  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) :is(.error, .reply-line) { grid-row: 2; grid-column: 1; }
+  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) .reply-line { z-index: 1; justify-self: end; }
+  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .where,
+  .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) :is(.where, .wrapup) { display: none; }
 }
 /* The card's text starts past the figure; the band still spans the card. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) {
@@ -813,8 +829,10 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   bottom: 0;
   height: auto;
   container: look / size;
-  clip-path: inset(-80px -20px 0 -24px round 0 0 0 13px);
+  clip-path: inset(-140px -40px 0); /* the room an arriving figure leaps into (figure-arrive) */
+  contain: layout; /* the cut part of the figure is ink, not height: the page never scrolls for it */
 }
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look:focus-visible { outline-offset: -2px; } /* inside the cut */
 /* A card taller than its figure (Full text open, a long note) shows the art's foot: it fades there, never a straight cut. */
 @container look (max-aspect-ratio: 62 / 100) { /* --stand-in over the figure's depth in the card, at any --stand-w */
   .wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .figure {
@@ -830,7 +848,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   left: calc(-1 * var(--stand-out));
   top: calc(-1 * var(--stand-over));
   width: var(--stand-w);
-  height: var(--stand-h);
+  height: calc(var(--stand-hy) * var(--stand-h) + var(--wall-face)); /* the head and its waves, never past the card's foot */
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .portrait {
   left: calc(var(--stand-hx) * var(--stand-w) - var(--wall-face) / 2);

@@ -1240,6 +1240,16 @@ WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.s
 })"""
 
 
+PLAY_ON_LINE = """() => [...document.querySelectorAll('#wall > .card.has-stand:is(.asking, .tone-error):not(.slim, .orchestrator)')].map((c) => {
+  const play = c.querySelector('.play'), line = c.querySelector(c.classList.contains('asking') ? '.ask' : '.error');
+  if (play.hidden) return null;
+  const p = play.getBoundingClientRect(), l = line.getBoundingClientRect(), hit = document.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2);
+  const words = [...line.querySelectorAll('.ask-lead, .ask-keep')].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+  const on = p.top >= l.top - 4 && p.bottom <= l.bottom + 4 && p.right <= l.right + 1 && words.every((r) => r.right <= p.left + 1 || r.bottom <= p.top + 1);
+  return on && (play.contains(hit) || p.bottom > innerHeight) ? null : { name: c.querySelector('.name').textContent, play: [p.left, p.top, p.right, p.bottom], line: [l.left, l.top, l.right, l.bottom], hit: hit?.className };
+}).filter(Boolean)"""
+
+
 def workers_at_one_scale(wall):
     """#824 (AJ, 12-23): every worker's figure is one size, whatever its card's
     width, height or words, and reaches the card's foot, which cuts it. With
@@ -1248,7 +1258,7 @@ def workers_at_one_scale(wall):
     on each, or a note. The figure's size follows the window's edge with no
     step while it is dragged. A card taller than its figure (Full text open)
     fades the figure's foot rather than show a straight cut."""
-    widths = (420, 450, 500, 700, 855, 960, 1280, 1920, 2560)
+    widths = (405, 420, 450, 500, 700, 855, 960, 1280, 1920, 2560)  # 405: the narrowest window less a scrollbar
     wrapup = "Not ready: the sweep is still running and two pull requests wait for a review that has not started yet"
     states = (
         ("demo", None, None),
@@ -1256,13 +1266,16 @@ def workers_at_one_scale(wall):
         ("error", busy(16, "error"), None),
         ("asking, wrapping up", busy(16), "wrapup"),
         ("error, wrapping up", busy(16, "error"), "wrapup"),
+        ("asking, with a note", busy(16), "note"),
         ("error, with a note", busy(16, "error"), "note"),
+        ("demo, wrapping up, with a note", None, "wrapup note"),
+        ("asking, wrapping up, with a note", busy(16), "wrapup note"),
     )
     for name, body, extra in states:
         page = on_canvas(wall, body)
         page.evaluate("""([extra, wrapup]) => { for (const c of document.querySelectorAll('#wall > .card')) {
-          if (extra === 'wrapup') Object.assign(c.querySelector('.wrapup'), { hidden: false, textContent: wrapup });
-          if (extra === 'note') c.querySelector('.note').textContent = 'That terminal is on another desktop.';
+          if (extra?.includes('wrapup')) Object.assign(c.querySelector('.wrapup'), { hidden: false, textContent: wrapup });
+          if (extra?.includes('note')) c.querySelector('.note').textContent = 'That terminal is on another desktop.';
         } }""", [extra, wrapup])
         for width in widths:
             page.set_viewport_size({"width": width, "height": 1000})
@@ -1271,21 +1284,33 @@ def workers_at_one_scale(wall):
             sizes, rises = {g["w"] for g in got}, {g["rise"] for g in got}
             ok = len(got) >= 9 and len(sizes) == 1 and max(rises) - min(rises) <= 1.1  # a needs-you border is a pixel wider
             ok = ok and all(g["past"] >= 0 and g["clipped"] and abs(g["foot"]) <= 1 and (g["past"] <= 3 or not g["faded"]) for g in got)
+            # What the foot cuts off adds no height: the page is as tall with every figure as without.
+            past = page.evaluate("""() => { const tall = () => document.documentElement.scrollHeight; const looks = [...document.querySelectorAll('#wall .look, #wall .aura')];
+              const full = tall(); for (const el of looks) el.style.display = 'none';
+              const bare = tall(); for (const el of looks) el.style.display = ''; return full - bare; }""")
+            ok = ok and past <= 1
             wall.check(ok, f"{name} at {width}: {len(got)} workers at one size ({sorted(sizes)}), each cut by its card's foot",
                        min(got, key=lambda g: g["past"], default=None))
+            if name in ("asking, wrapping up", "error, wrapping up") and width in (420, 1920):
+                lost = page.evaluate(PLAY_ON_LINE)
+                wall.check(not lost, f"{name} at {width}: a card whose reply gives way keeps Play on its ask's or error's line", lost[:3])
         page.close()
     page = on_canvas(wall, None)
     page.set_viewport_size({"width": 420, "height": 1000})
     laid(page)
-    bad, last = [], None
-    for width in range(420, 1000, 4):  # the window's edge dragged, one frame a step, no settle
+    bad, last, card = [], None, None
+    CARD = "() => { const c = document.querySelector('#wall > .card:not(.orchestrator)'), r = c.getBoundingClientRect(); return { left: r.left, width: r.width, cols: getComputedStyle(c.parentElement).gridTemplateColumns.split(' ').length }; }"
+    for width in range(405, 1000, 4):  # the window's edge dragged, one frame a step, no settle
         page.set_viewport_size({"width": width, "height": 1000})
         got = page.evaluate(WORKERS)
         sizes, short = {g["w"] for g in got}, min(g["past"] for g in got)
         size = max(sizes)
         if len(sizes) != 1 or short < 0 or (last is not None and not -0.01 <= size - last <= 2.2):
             bad.append([width, sorted(sizes), last, short])
-        last = size
+        now = page.evaluate(CARD)
+        if card and card["cols"] == now["cols"] and (abs(now["left"] - card["left"]) > 2.1 or not -0.1 <= now["width"] - card["width"] <= 4.1):
+            bad.append([width, card, now])
+        last, card = size, now
     wall.check(not bad, "the figures follow a dragged window edge with no step back and no jump, each reaching its card's foot", bad[:5])
     page.set_viewport_size({"width": 1920, "height": 1000})
     laid(page)
@@ -1295,6 +1320,16 @@ def workers_at_one_scale(wall):
     got = page.evaluate(WORKERS)
     tall = [g for g in got if g["past"] < 0]
     wall.check(bool(tall) and all(g["faded"] for g in tall), "a card taller than its figure fades the figure's foot", got[:3])
+    # An arriving figure leaps past its card's top: at the leap's height the clip still holds all of it.
+    cut = page.evaluate("""() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator, .has-loop)')].map((c) => {
+      c.classList.add('arriving');
+      for (const a of c.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 396; }
+      const [top, side] = getComputedStyle(c.querySelector('.look')).clipPath.match(/-?[\\d.]+px/g).map(parseFloat);
+      const look = c.querySelector('.look').getBoundingClientRect(), art = c.querySelector('.figure').getBoundingClientRect();
+      c.classList.remove('arriving');
+      return { name: c.querySelector('.name').textContent, over: Math.round(look.top - art.top), left: Math.round(look.left - art.left), top, side };
+    }).filter((g) => g.over < 1 || g.over > -g.top || g.left > -g.side)""")
+    wall.check(not cut, "an arriving figure is whole at the top of its leap", cut[:3])
     page.close()
 
 
@@ -2066,7 +2101,7 @@ def idle_loop(wall):
     page.wait_for_function("!document.querySelector('video.loop').paused")
     wall.check(rest["paused"] and rest["t"] == 0, "a hidden window rests it on its first frame", rest)
     # Scrolled off screen, it rests.
-    page.set_viewport_size({"width": 1920, "height": 300})  # two rows of cards: the first scrolls out
+    page.set_viewport_size({"width": 1920, "height": 180})  # two rows of cards: the first scrolls out
     page.evaluate("[...document.querySelectorAll('.card')].at(-1).scrollIntoView({ block: 'end' })")
     try:  # the observer hears of it in its own time; the check below says if it never does
         page.wait_for_function("document.querySelector('.card.has-loop video.loop').paused", timeout=3000)

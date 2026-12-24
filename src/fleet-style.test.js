@@ -510,7 +510,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   assert.match(block(`${FULL} .marks:not(:empty)`), /position: static;[\s\S]*grid-area: marks;/, "the crew marks off the portrait, at the epithet's end");
   // A worker's art hangs from the card's top, and the card's foot cuts it.
   const worker = block('.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look');
-  assert.match(worker, /bottom: 0;\s*height: auto;\s*container: look \/ size;\s*clip-path: inset\(-80px -20px 0 -24px round/);
+  assert.match(worker, /bottom: 0;\s*height: auto;\s*container: look \/ size;\s*clip-path: inset\(-140px -40px 0\);/);
   // The loop's box keeps its stand's aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
   const kourai = JSON.parse(read("./fleet/themes/kourai.json"));
   const moving = Object.values(kourai.characters).filter((c) => c.idle);
@@ -531,7 +531,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   }
   // The waves ride the stand's head, in a box that is the figure's.
   assert.match(block(`${FULL} .portrait`), /left: calc\(var\(--stand-hx\) \* var\(--stand-w\) - var\(--wall-face\) \/ 2\);\s*top: calc\(var\(--stand-hy\) \* var\(--stand-h\) - var\(--wall-face\) \/ 2\);/);
-  assert.match(block(`${FULL} .aura`), /left: calc\(-1 \* var\(--stand-out\)\);\s*top: calc\(-1 \* var\(--stand-over\)\);\s*width: var\(--stand-w\);\s*height: var\(--stand-h\);/);
+  assert.match(block(`${FULL} .aura`), /left: calc\(-1 \* var\(--stand-out\)\);\s*top: calc\(-1 \* var\(--stand-over\)\);\s*width: var\(--stand-w\);\s*height: calc\(var\(--stand-hy\) \* var\(--stand-h\) \+ var\(--wall-face\)\);/);
   // The hero, the orchestrator's card, when the wall has room: 350 px wide, across two columns where there are three.
   const TALL = String.raw`\.wall\[data-hero="tall"\]:not\(\[data-density="compact"\]\) > \.card\.orchestrator\.has-stand:not\(\.slim\)`;
   assert.match(standCss, new RegExp(`${TALL} \\{ --stand-w: 350px; \\}`));
