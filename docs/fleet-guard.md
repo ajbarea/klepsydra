@@ -160,22 +160,38 @@ copies, links or kills, a loop beside `gh` and `pr`, a `$`, glob, backtick or pa
 main checkout leaves in bash alone; any other runs the Python check
 (`test_guard.py --latency` measures both).
 
-## Install (AJ, once, as root)
+## Install
 
-The guard's files are root-owned, so a change to them reaches the machine only
-through this install. From Windows PowerShell:
+The guard's files are root-owned, so a change to them reaches the machine only when a person runs
+one line in Windows PowerShell. That run is the yes:
 
 ```powershell
-$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/bin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; src=/home/ajbar/ajsoftworks/klepsydra/fleet/guard; t=$(mktemp -d); cp -P $src/fleet-guard.sh $src/fleet_guard.py $src/shellpath.py $src/50-fleet-guard.json $t/; for f in $t/*; do [ -f $f ] && [ ! -L $f ] || { echo not a plain file: $f; exit 1; }; done; install -d -m 0755 -o root -g root /usr/local/lib/fleet-guard /etc/claude-code /etc/claude-code/managed-settings.d; install -m 0644 -o root -g root $t/fleet-guard.sh $t/fleet_guard.py $t/shellpath.py /usr/local/lib/fleet-guard/; install -m 0644 -o root -g root $t/50-fleet-guard.json /etc/claude-code/managed-settings.d/; rm -r $t; /usr/bin/python3 -I -m compileall -f -q --invalidation-mode checked-hash /usr/local/lib/fleet-guard; ls -lR /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d'
+$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/local/sbin/fleet-guard-update
 ```
 
-It copies four files from the main checkout, the managed entry into the
-drop-in folder so a later managed file merges beside it, and writes the
-check's bytecode cache, which halves each call. Sessions
-pick the hook up at their next start. The check needs Python 3.11 or newer at
-`/usr/bin/python3`. `fleet doctor` then reads "fleet guard:
-installed, root-owned, the same as ..."; after a merge that changes
-`fleet/guard/`, it warns until the install runs again.
+It ends with `OK: the installed fleet guard is main's, COMMIT (DATE)`. If it fails, the guard in
+place is whole and the line can be run again. Sessions pick a change up at their next start.
+
+The first time, a longer line installs that command and the [memory timer](wsl-memory.md).
+`bash fleet/root/paste.sh` prints it; it ends with `ALL DONE`. A stop half way, or a WSL timeout, is
+answered by pasting it again.
+
+| `fleet-guard-update` | Why |
+|---|---|
+| takes the four files from GitHub's `main`, at one commit | any session can write the checkout; `main` changes only by a pull request |
+| refuses a commit that does not follow the installed one | an older guard cannot come back unseen (`--allow-rollback` says it is meant) |
+| refuses links, and files or folders root does not own alone | today's checks, kept |
+| builds the new folder beside the old one and swaps them in one step | a run stopped anywhere leaves a whole guard |
+| runs nothing it fetched, and never updates the code root runs | otherwise whoever can merge to `main` could become root |
+
+When its own code on `main` has changed, it says so, and so does `fleet doctor`: that needs the
+longer line again. The line pins `bootstrap.sh` by commit and hash, and that file pins the others.
+Clearing `WSLENV` and naming `wsl.exe` by its path keep what a session set on the Windows side out
+of the root process.
+
+The check needs git, and Python 3.11 or newer at `/usr/bin/python3`; its bytecode cache halves each
+call. `fleet doctor` reads "fleet guard: installed, root-owned, the same as ..." and warns when the
+checkout's `fleet/guard/` is newer, or older, than what is installed.
 
 The managed entry runs the guard as `env -i PATH=/usr/bin:/bin /bin/bash
 /usr/local/lib/fleet-guard/fleet-guard.sh` in exec form, so no variable a

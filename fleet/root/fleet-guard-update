@@ -1,0 +1,328 @@
+#!/usr/bin/env -S -i PATH=/usr/bin:/bin /usr/bin/python3 -I
+"""fleet-guard-update [--allow-rollback]: install the fleet guard that is on GitHub's main.
+
+Runs as root, from Windows, by a person: that run is the yes (docs/fleet-guard.md, Install; the
+line to type is in update-line.txt). Installed root-owned in /usr/local/sbin by bootstrap.sh.
+
+It never reads the checkout, which any session can write. It turns main into one commit, reads
+the guard's files at that commit into memory through git, which checks each against the commit,
+checks them, builds the whole new folder beside the old one and swaps the two in one step. So a run
+that stops anywhere leaves a whole guard, old or new, and the next run finishes the job.
+Nothing it fetches is run. A change to the code root itself runs (ROOT_CODE) is only reported:
+that needs a new paste, since whoever can merge to main could otherwise become root.
+"""
+
+import ctypes
+import fcntl
+import json
+import os
+import py_compile
+import re
+import resource
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+
+REPO = "https://github.com/ajbarea/klepsydra"
+BRANCH = "refs/heads/main"
+ALLOW = "https"  # the one transport git may use
+PREFIX = ""  # the tests' scratch root
+OWNER = 0  # who must own every folder and file here; the tests' own user there
+LIB = "/usr/local/lib/fleet-guard"
+STAGE = "/usr/local/lib/.fleet-guard.new"
+ENTRY = "/etc/claude-code/managed-settings.d/50-fleet-guard.json"
+LOCK = "/run/fleet-guard-update.lock"
+CLONE = "/run/fleet-guard-update.git"  # main's commits, for one run
+CODE = ("fleet-guard.sh", "fleet_guard.py", "shellpath.py")  # into LIB
+ROOT_CODE = {
+    "fleet-guard-update": "/usr/local/sbin/fleet-guard-update",
+    "wsl-defrag": "/usr/local/sbin/wsl-defrag",
+    "wsl-defrag.service": "/etc/systemd/system/wsl-defrag.service",
+    "wsl-defrag.timer": "/etc/systemd/system/wsl-defrag.timer",
+}
+MAX_FILE = 4 << 20
+MAX_FETCH = 64 << 20
+TIMEOUT = 60
+AT_FDCWD, RENAME_EXCHANGE = -100, 2
+
+
+class Refused(Exception):
+    """A check failed. The message says which, and what is still in place."""
+
+
+def git(repo, *args):
+    """git with no config but its own, one transport, a time limit and a size limit."""
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": repo,
+        "LC_ALL": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ALLOW_PROTOCOL": ALLOW,
+    }
+    conf = ("gc.auto=0", "maintenance.auto=false", "core.hooksPath=/dev/null", "fetch.fsckObjects=true")
+    cmd = ["/usr/bin/git", "-C", repo, *(x for c in conf for x in ("-c", c)), *args]
+    p = subprocess.Popen(
+        cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FETCH, MAX_FETCH)),
+    )
+    try:
+        out, err = p.communicate(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)  # its transport too
+        p.communicate()
+        raise Refused(f"GitHub gave no answer within {TIMEOUT} s") from None
+    if p.returncode:
+        lines = err.decode("utf-8", "replace").strip().splitlines() or [f"exit {p.returncode}"]
+        raise Refused(f"git {args[0]} failed: {lines[-1][:300]}")
+    return out
+
+
+def fetch(repo):
+    """The commit main is at, and its date. Commits only: file contents come one by one."""
+    git(repo, "init", "-q", "--bare", "--template=", ".")
+    git(repo, "fetch", "-q", "--no-tags", "--filter=tree:0", REPO, f"{BRANCH}:{BRANCH}")
+    out = git(repo, "log", "-1", "--format=%H %cs", BRANCH)
+    m = re.fullmatch(r"([0-9a-f]{40}) (\d{4}-\d\d-\d\d)\n", out.decode())
+    if not m:
+        raise Refused(f"cannot read main's commit: {out[:80]!r}")
+    return m[1], m[2]
+
+
+def read(repo, sha, paths):
+    """{path: its bytes at SHA, or None where SHA has no such path}: plain files only."""
+    out = git(repo, "ls-tree", "-z", sha, "--", *paths)
+    blobs = {}
+    for row in filter(None, out.decode().split("\0")):
+        meta, path = row.split("\t", 1)
+        mode, kind, blob = meta.split(" ")
+        if kind != "blob" or mode not in ("100644", "100755"):
+            raise Refused(f"{path} is not a plain file on main (mode {mode})")
+        blobs[path] = blob
+    got = {}
+    for path in paths:
+        got[path] = None
+        if path in blobs:
+            size = git(repo, "cat-file", "-s", blobs[path])
+            if int(size) > MAX_FILE:
+                raise Refused(f"{path} is {int(size)} bytes, past the limit of {MAX_FILE}")
+            got[path] = git(repo, "cat-file", "blob", blobs[path])
+    return got
+
+
+def check_guard(files):
+    """Whether the files can be what they are named: read, never run."""
+    for name, data in files.items():
+        if not data:
+            raise Refused(f"fleet/guard/{name} is missing or empty on main")
+        try:
+            if name.endswith(".py"):
+                compile(data, name, "exec", dont_inherit=True)
+            elif name.endswith(".json"):
+                if "PreToolUse" not in json.loads(data)["hooks"]:
+                    raise ValueError("no PreToolUse hook")
+            elif not data.startswith(b"#!/bin/bash\n"):
+                raise ValueError("not a bash script")
+        except (SyntaxError, ValueError, KeyError, TypeError) as e:
+            raise Refused(f"fleet/guard/{name} on main does not read as it should: {e}") from None
+
+
+def own(path, kind=stat.S_ISREG):
+    """Refuse PATH, when it exists, unless it is root's alone: no link, no other owner or writer.
+    Whether it exists."""
+    try:
+        s = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(s.st_mode):
+        raise Refused(f"{path} is a link")
+    if not kind(s.st_mode):
+        raise Refused(f"{path} is not a {'folder' if kind is stat.S_ISDIR else 'plain file'}")
+    if s.st_uid != OWNER:
+        raise Refused(f"{path} belongs to user {s.st_uid}, not {OWNER}")
+    if s.st_mode & 0o022 or "system.posix_acl_access" in os.listxattr(path, follow_symlinks=False):
+        raise Refused(f"others may write {path} (mode {stat.S_IMODE(s.st_mode):o}, or an ACL)")
+    return True
+
+
+def folder(path):
+    """PATH and each folder above it, made where missing, each root's alone."""
+    here = PREFIX or "/"
+    own(here, stat.S_ISDIR)
+    for part in path.strip("/").split("/"):
+        here = os.path.join(here, part)
+        if not own(here, stat.S_ISDIR):
+            os.mkdir(here, 0o755)
+            os.chmod(here, 0o755)
+    return here
+
+
+def write(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        os.fchmod(fd, 0o644)
+        f.flush()
+        os.fsync(fd)
+
+
+def sync(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def swap(new, old):
+    """NEW takes OLD's place in one step, and OLD's folder NEW's name."""
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(AT_FDCWD, os.fsencode(new), AT_FDCWD, os.fsencode(old), RENAME_EXCHANGE):
+        raise Refused(f"cannot swap {new} and {old}: {os.strerror(ctypes.get_errno())}")
+
+
+def stage(files, sha):
+    """The whole new folder beside the installed one, which nothing here touches. Whether one is installed."""
+    folder(os.path.dirname(LIB))
+    lib, new = PREFIX + LIB, PREFIX + STAGE
+    if own(new, stat.S_ISDIR):  # a run that was stopped
+        shutil.rmtree(new)
+    there = own(lib, stat.S_ISDIR)
+    if there:
+        for name in (*CODE, "COMMIT"):
+            own(f"{lib}/{name}")
+    folder(os.path.dirname(ENTRY))
+    own(PREFIX + ENTRY)
+    own(f"{PREFIX}{ENTRY}.new")
+    os.mkdir(new, 0o755)
+    os.chmod(new, 0o755)
+    for name in CODE:
+        write(f"{new}/{name}", files[name])
+    write(f"{new}/COMMIT", f"{sha}\n".encode())
+    # The bytecode the hook loads: checked against its source on every load, and named as installed.
+    for name in CODE:
+        if name.endswith(".py"):
+            pyc = py_compile.compile(
+                f"{new}/{name}", dfile=f"{LIB}/{name}", doraise=True,
+                invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH,
+            )
+            os.chmod(pyc, 0o644)
+            sync(pyc)
+    os.chmod(f"{new}/__pycache__", 0o755)
+    sync(f"{new}/__pycache__")
+    sync(new)
+    return there
+
+
+def install(files, there):
+    lib, new, entry = PREFIX + LIB, PREFIX + STAGE, PREFIX + ENTRY
+    if there:
+        swap(new, lib)
+    else:
+        os.rename(new, lib)
+    sync(os.path.dirname(lib))
+    # The entry last: it names a script that is now there. Its new copy ends in .new, which
+    # Claude Code does not read.
+    fresh = f"{entry}.new"
+    if own(fresh):
+        os.unlink(fresh)
+    write(fresh, files["50-fleet-guard.json"])
+    os.replace(fresh, entry)
+    sync(os.path.dirname(entry))
+    if there:
+        shutil.rmtree(new)  # the old guard, by now
+
+
+def verify(files, sha):
+    """The installed guard read back from the disk."""
+    own(PREFIX + LIB, stat.S_ISDIR)
+    want = {f"{LIB}/{n}": files[n] for n in CODE} | {f"{LIB}/COMMIT": f"{sha}\n".encode(), ENTRY: files["50-fleet-guard.json"]}
+    for path, data in want.items():
+        if not own(PREFIX + path):
+            raise Refused(f"{path} is missing after the install")
+        with open(PREFIX + path, "rb") as f:
+            if f.read() != data:
+                raise Refused(f"{path} is not what was installed")
+
+
+def installed_commit():
+    """The commit the installed guard came from; None before this tool's first install."""
+    if not own(PREFIX + LIB, stat.S_ISDIR) or not own(f"{PREFIX}{LIB}/COMMIT"):
+        return None
+    with open(f"{PREFIX}{LIB}/COMMIT", encoding="ascii", errors="replace") as f:
+        sha = f.read(64).strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refused(f"{LIB}/COMMIT names no commit")
+    return sha
+
+
+def behind(root_code):
+    """The files root runs that are not what main has."""
+    out = []
+    for name, path in ROOT_CODE.items():
+        try:
+            with open(PREFIX + path, "rb") as f:
+                same = f.read() == root_code[f"fleet/root/{name}"]
+        except OSError:
+            same = False
+        if not same:
+            out.append(name)
+    return out
+
+
+def main(argv):
+    os.environ.clear()
+    os.umask(0o022)
+    os.chdir("/")
+    if argv not in ([], ["--allow-rollback"]):
+        print("usage: fleet-guard-update [--allow-rollback]", file=sys.stderr)
+        return 2
+    if os.geteuid() != OWNER:
+        print("fleet-guard-update: run it as root, from Windows (docs/fleet-guard.md, Install)", file=sys.stderr)
+        return 2
+    started = False
+    try:
+        folder(os.path.dirname(LOCK))
+        own(PREFIX + LOCK)
+        lock = os.open(PREFIX + LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("another update is running") from None
+        repo = PREFIX + CLONE
+        if own(repo, stat.S_ISDIR):  # a run that was stopped
+            shutil.rmtree(repo)
+        os.mkdir(repo, 0o700)
+        try:
+            old = installed_commit()
+            sha, date = fetch(repo)
+            print(f"main is at {sha} ({date})")
+            if old and not argv and old not in git(repo, "rev-list", sha).decode().split():
+                raise Refused(f"main does not follow the installed commit {old}; --allow-rollback installs it anyway")
+            guard = [f"fleet/guard/{n}" for n in (*CODE, "50-fleet-guard.json")]
+            got = read(repo, sha, [*guard, *(f"fleet/root/{n}" for n in ROOT_CODE)])
+        finally:
+            shutil.rmtree(repo)
+        files = {p.rsplit("/", 1)[1]: got[p] for p in guard}
+        check_guard(files)
+        there = stage(files, sha)
+        started = True
+        install(files, there)
+        verify(files, sha)
+    except (Refused, OSError, ValueError, subprocess.SubprocessError) as e:
+        left = "The guard in place is whole, old or new: run it again." if started else "Nothing changed."
+        print(f"FAILED: {e}\n{left}", file=sys.stderr)
+        return 1
+    print(f"was {old or 'not recorded'}")
+    stale = behind(got)
+    if stale:
+        print(f"NOTE: the code root runs is not main's ({', '.join(stale)}): it needs a new paste, printed by bash fleet/root/paste.sh")
+    print(f"OK: the installed fleet guard is main's, {sha[:12]} ({date})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
+- **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 32, drops the clean cache under 8),
+  `fleet-guard-update` (installs the guard from GitHub's main at one commit, whole or not at all), `bootstrap.sh` (the one paste, printed by `paste.sh`), `update-line.txt`
+  (the short line's one place), `ci-root.sh` (the real root run, GitHub's runner only). `fleet doctor` has a "root helpers" row. Docs: `docs/wsl-memory.md`, `docs/fleet-guard.md` Install.
+- **Decided** (Athena, 12-24): the updater never changes code root runs; it and doctor say when a new paste is needed. The updater reads main through git, not the checkout.
+- **After changing a file in `fleet/root/`**: `python3 -I fleet/root/test_root.py --write` (the hashes in `bootstrap.sh`).
+- **Verify**: `python3 -I fleet/root/test_root.py`, the same with `--mutate`, `make test-fleet FLEET_SHARD=doctor`, `python3 -I fleet/guard/test_guard.py`; CI's "Root helpers, installed for real".
+- **Never** run anything here as root on this PC. The first real run is AJ's paste: report it to the orchestrator with `fleet send`, after the merge (it pins main's commit).
+- **Next**: review until a round is clean, PR 1, merge, report. Then PR 2: can Windows Hello make a signature root can check? Answer on #830 before building.
+
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
 - **Done**: `mask.rs` (`tokens`, `cut_token`), `logfmt.rs` and `flog.jq` mask Anthropic, GitHub, AWS and Slack tokens in any text of a line, on the
   finished line and on stderr. A token that a cut goes through is masked before it, and a stack trace before it is measured and cut.

@@ -1,0 +1,84 @@
+#!/bin/bash
+# wsl-defrag: keep large free memory blocks available in WSL (#236, #830). Runs as root from
+# wsl-defrag.timer; installed root-owned in /usr/local/sbin by fleet/root/bootstrap.sh.
+# Every channel between Windows and WSL needs a free 512 KiB block (order 7). With none left,
+# Windows programs stop starting from WSL ("UtilAcceptVsock: accept4 failed 110") and new WSL
+# sessions time out (WSAETIMEDOUT), however much smaller memory is free.
+# One pass: enough blocks: leave. Few: compact memory. Almost none even then: also drop the clean
+# file cache, which gives compaction room. docs/wsl-memory.md has the measurements.
+# No option or variable changes what it does: it runs as root.
+
+PROC=/proc
+STATE=/run/wsl-defrag # what the last pass that acted left; root-owned, gone at a restart
+
+# Measured 2026-12-14 to 12-24 (docs/wsl-memory.md): in 383 of 384 failed channels at most 3
+# blocks were listed free. One Windows program opens about 5 channels.
+COMPACT_BELOW=32 # six program starts
+DROP_BELOW=8     # not two
+RESERVE=32       # the kernel's own reserve counts as free but no channel may use it: at most 28 seen
+DROP_EVERY=120   # seconds between cache drops; under load blocks last a minute or two after one
+DROP_RETRY=600   # and after a drop that did not help
+DUTY=9           # rest this many times as long as the last pass took: at most a tenth of a core
+
+now() { # centiseconds since boot, which a clock change does not move
+  local up
+  read -r up _ <"$PROC/uptime" && NOW=${up/./} && NOW=$((10#$NOW))
+}
+listed() { # LISTED: free blocks of order 7 and up, the reserve included
+  local w n zones=0
+  LISTED=0
+  while read -ra w; do
+    [[ ${w[0]:-} == Node && ${#w[@]} -ge 12 ]] || continue
+    zones=$((zones + 1))
+    for n in "${w[@]:11}"; do LISTED=$((LISTED + n)); done # Node 0, zone NAME, then orders 0 to 10
+  done <"$PROC/buddyinfo"
+  ((zones > 0)) # nothing read is not nothing free
+}
+reserved() { # HELD: how many of those are the kernel's reserve for urgent requests
+  local w line n
+  HELD=0
+  while read -r line; do
+    [[ $line == Node*' type '*HighAtomic* ]] || continue
+    read -ra w <<<"$line"
+    for n in "${w[@]:13}"; do HELD=$((HELD + ${n#>})); done # Node 0, zone NAME, type HighAtomic, orders
+  done <"$PROC/pagetypeinfo"
+}
+usable() { # FREE: blocks a channel can use; the reserve is read only when it could matter
+  listed || return 1
+  FREE=$LISTED
+  ((LISTED >= COMPACT_BELOW + RESERVE)) && return 0
+  reserved || return 1
+  FREE=$((LISTED - HELD))
+}
+compact() { echo 1 >"$PROC/sys/vm/compact_memory"; }
+drop() {
+  timeout 20 sync # only written-back pages can be dropped
+  echo 3 >"$PROC/sys/vm/drop_caches"
+}
+say() { echo "<5>$*"; } # notice: the unit's LogLevelMax hides systemd's own line per pass
+
+main() {
+  local t0 before after dropped=no rest_until=0 drop_after=0 took
+  usable || { echo "<3>cannot read the free blocks under $PROC"; return 1; }
+  ((FREE >= COMPACT_BELOW)) && return 0
+  now || return 1
+  t0=$NOW before=$FREE
+  [[ -r $STATE/last ]] && read -r rest_until drop_after <"$STATE/last"
+  [[ $rest_until =~ ^[0-9]+$ && $drop_after =~ ^[0-9]+$ ]] || rest_until=0 drop_after=0
+  ((t0 >= rest_until)) || return 0
+  compact || { echo "<3>compaction refused"; return 1; }
+  usable || return 1
+  after=$FREE
+  if ((FREE < DROP_BELOW && t0 >= drop_after)); then
+    drop && compact && dropped=yes
+    usable || return 1
+  fi
+  now || return 1
+  took=$((NOW - t0))
+  if [[ $dropped == yes ]]; then
+    if ((FREE >= COMPACT_BELOW)); then drop_after=$((NOW + DROP_EVERY * 100)); else drop_after=$((NOW + DROP_RETRY * 100)); fi
+  fi
+  echo "$((NOW + took * DUTY)) $drop_after" >"$STATE/last"
+  say "free 512 KiB blocks: $before before, $after after compaction$([[ $dropped == yes ]] && echo ", $FREE after a cache drop") (${took}0 ms)"
+}
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main

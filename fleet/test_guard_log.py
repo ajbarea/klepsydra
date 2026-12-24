@@ -194,7 +194,7 @@ class GuardLog(unittest.TestCase):
         self.log.write_text(self.log.read_text().replace(f'"tool_use_id": "{r["tool_use_id"]}"', '"tool_use_id": ""'))
         self.run_cli("misfire", r["run_id"], "it was a test")
         out = self.run_cli("misfires")
-        self.assertIn("the installed guard is older than #941; rerun the root install", out)
+        self.assertIn("the installed guard is older than #941; it needs an update (docs/fleet-guard.md, Install)", out)
         self.assertNotIn("no transcript", out)
 
     def test_odd_records_do_not_stop_the_lists(self):

@@ -1,0 +1,9 @@
+# Free blocks of 512 KiB and up when the kernel could not open a Windows-WSL channel (vmbus_alloc_ring,
+# order 7), both zones, 2026-12-14 to 12-24, from its own reports: failures, blocks listed, of them reserved.
+300	1	1
+54	2	2
+14	0	0
+10	3	3
+4	2	1
+1	3	1
+1	12	1
