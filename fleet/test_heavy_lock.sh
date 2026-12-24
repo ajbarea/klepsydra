@@ -237,6 +237,9 @@ check "sizing: a 64 GB node stops at FLEET_HEAVY_SLOTS (4)" "$(probe 65536 /none
 check "sizing: a 4 GB Slurm job inside a 512 GB node takes 2, from its cgroup" "$(probe 524288 /slurm/uid_1/job_7/step_0 64)" "2"
 check "sizing: 2 CPUs take 1 slot whatever the memory" "$(probe 65536 /none 2)" "1"
 check "sizing: a node below one slot's memory still takes 1" "$(probe 1024 /none 8)" "1"
+# The workers' cap at 4,070 MiB (#1013), then both sides of a twentieth of a slot (102 MiB).
+check "sizing: a cap a few MiB under a slot boundary loses no slot" "$(probe 4070 /none 8) $(probe 3994 /none 8) $(probe 3993 /none 8)" "2 2 1"
+check "sizing: the orchestrator's 5,120 MiB stays 2, not rounded up" "$(probe 5120 /none 8)" "2"
 mi 16384 12000
 
 # Room for both: a second run starts beside the first, in another slot, and
@@ -259,7 +262,7 @@ up "$work/p2.up"
 out=$(pv echo third 2>&1)
 wait "$p2"
 check "without room, it waits, naming memory, and runs after" \
-  "$(grep -c 'waiting for .*: memory: this run needs ~1536 MiB' <<<"$out") $(grep -c '^third$' <<<"$out") $(logcol 8 'echo third')" "1 1 memory"
+  "$(grep -c 'waiting for .*: memory: this run needs ~1024 MiB' <<<"$out") $(grep -c '^third$' <<<"$out") $(logcol 8 'echo third')" "1 1 memory"
 mi 16384 10
 out=$(pv echo alone 2>"$work/alone.err")
 check "alone, a run starts however little room is left" "$out" "alone"
@@ -276,6 +279,40 @@ up "$work/p3.up"
 out=$(PCG=/fleet.slice/w.scope pv echo capped 2>&1)
 wait "$p3"
 check "a full fleet.slice holds a run back though MemAvailable is high" "$(grep -c 'MiB at fleet.slice less' <<<"$out")" "1"
+
+# The workers' slice of 12-23 (#1013): a 4,112 MiB cap, 642 in use. Two unknown runs fit.
+printf '%s\n' $((4112 << 20)) >"$cgr/fleet.slice/memory.max"
+printf 'anon %s\nshmem 0\nkernel 0\n' $((642 << 20)) >"$cgr/fleet.slice/memory.stat"
+# shellcheck disable=SC2016 # expanded by the command's shell
+PCG=/fleet.slice/w.scope pv bash -c 'touch "$1"; sleep 2; : default' _ "$work/two.up" 2>/dev/null &
+p3=$!
+up "$work/two.up"
+check "two runs of unknown targets fit beside two ordinary workers" "$(PCG=/fleet.slice/w.scope pv echo two 2>&1)" "two"
+wait "$p3"
+
+# A long wait for memory is said again: once the room moved 256 MiB (after a tenth of
+# FLEET_HEAVY_SAY_S) or after FLEET_HEAVY_SAY_S, never every poll.
+said_while() { # SAY_S AVAIL_MIB...: the waiter's memory lines, with that MemAvailable for 2 s each in turn
+  local h w a s=$1
+  shift
+  rm -f -- "$work/say.up"
+  mi 16384 "$1"
+  # shellcheck disable=SC2016 # expanded by the command's shell
+  FLEET_HEAVY_DEFAULT_MIB=1 pv bash -c 'touch "$1"; sleep "$2"' _ "$work/say.up" $(( $# * 2 )) 2>/dev/null &
+  h=$!
+  up "$work/say.up"
+  FLEET_HEAVY_SAY_S=$s FLEET_HEAVY_MIN_MIB=9000 pv true 2>"$work/say.err" &
+  w=$!
+  for a; do mi 16384 "$a"; sleep 2; done
+  wait "$h" "$w"
+  grep -c 'waiting.*: memory: ' "$work/say.err"
+}
+check "a wait for memory is said again when its room moved, not when it moved a little" \
+  "$(said_while 10 8000 8000 8600 8650) $(grep -c 'still waiting: memory: this run needs ~9000 MiB, room 696[0-9] MiB (6962 MiB at' "$work/say.err")" "2 1"
+check "and unmoved, once when its time has not come" "$(said_while 300 8000 8100 8000)" "1"
+n=$(said_while 2 8000 8000 8000)
+check "and unmoved, again after its time, not every poll" "$(( n >= 2 && n <= 4 ))" "1"
+mi 16384 12000
 
 # Pressure: beside another run, memory PSI past its threshold waits.
 psi memory 55.20
@@ -321,10 +358,10 @@ est_after() { # "PEAK SAMPLES RC"...: the estimate after a log of those runs of 
   done
   PLOG=$work/est.tsv pv "${ep[@]}" 2>/dev/null
 }
-check "estimate: a target never seen gets the default" "$(est_after)" "1536"
+check "estimate: a target never seen gets the default" "$(est_after)" "1024"
 check "estimate: a clean run teaches its peak" "$(est_after '500 3 0')" "500"
 check "estimate: an unsampled run teaches nothing" "$(est_after '500 3 0' '- 0 0')" "500"
-check "estimate: a short or failed run alone never lowers the default" "$(est_after '200 1 0') $(est_after '200 3 1')" "1536 1536"
+check "estimate: a short or failed run alone never lowers the default" "$(est_after '200 1 0') $(est_after '200 3 1')" "1024 1024"
 cells="" want=""
 for rc in 0 1 124 143; do
   for sm in 1 3; do
@@ -358,7 +395,7 @@ check "floor: a target never seen is estimated at the floor, not the default" "$
 check "floor: it raises a learned lower peak" "$(FLEET_HEAVY_MIN_MIB=2000 est_after '500 3 0')" "2000"
 check "floor: a learned higher peak stays" "$(FLEET_HEAVY_MIN_MIB=2000 est_after '3000 3 0')" "3000"
 check "floor: one under the default, 0 or empty changes nothing" \
-  "$(FLEET_HEAVY_MIN_MIB=900 est_after) $(FLEET_HEAVY_MIN_MIB=0 est_after '500 3 0') $(FLEET_HEAVY_MIN_MIB='' est_after '500 3 0')" "1536 500 500"
+  "$(FLEET_HEAVY_MIN_MIB=900 est_after) $(FLEET_HEAVY_MIN_MIB=0 est_after '500 3 0') $(FLEET_HEAVY_MIN_MIB='' est_after '500 3 0')" "1024 500 500"
 cells=""
 for v in abc -5 12.5 ' 9' 0x10 1234567890; do
   out=$(FLEET_HEAVY_MIN_MIB=$v pv echo ran 2>&1); rc=$?
@@ -646,7 +683,7 @@ for _ in $(seq 40); do [[ -s $pl.d/run.2 ]] && break; sleep 0.02; done
 ue=""
 read -r _ ue _ <"$pl.d/run.2"
 wait "$u1"
-check "and a target whose runs logged no peak is estimated at the default" "$ue" "1536"
+check "and a target whose runs logged no peak is estimated at the default" "$ue" "1024"
 
 # A bare flock checks no memory: a run that leaves too little room for one keeps
 # slot 1 too, so a bare flock that comes later starts after it.
@@ -729,7 +766,7 @@ rp=$!
 up "$work/rot.up"
 read -r _ re _ <"$pl.d/run.2"
 wait "$rp"
-check "and the estimate still reads LOG.1 (an unknown target: the default)" "$re" "1536"
+check "and the estimate still reads LOG.1 (an unknown target: the default)" "$re" "1024"
 # Two runs that both saw the log at 2000 lines: the first moves it, the second
 # appends to the new one and moves nothing, so no history is lost.
 awk 'BEGIN { for (i = 1; i <= 2000; i++) printf "%d\t2\t0\t1\t5\t3\t0\t-\tklepsydra: r%d\n", 1000 + i, i }' >"$rl"

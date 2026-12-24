@@ -31,7 +31,6 @@ red twice.
 import datetime as dt
 import json
 import logging
-import logging.handlers
 import os
 import re
 import subprocess
@@ -43,6 +42,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out; last, as this folder has a trace.py too
+import applog  # noqa: E402
+from fleet_version import fleet_version  # noqa: E402
 
 API = "https://api.github.com"
 RED = ("failure", "timed_out", "startup_failure")
@@ -76,37 +79,8 @@ BOOT_ID = Path(os.environ.get("FLEET_BOOT_ID", "/proc/sys/kernel/random/boot_id"
 log = logging.getLogger("fleet::ci")
 
 
-class JsonLines(logging.Formatter):
-    """The app log's line: ts, level, target, message, then the event's own fields."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        line = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(record.created))
-            + f".{int(record.msecs):03d}Z",
-            "level": record.levelname.replace("WARNING", "WARN"),
-            "target": record.name,
-            "message": record.getMessage(),
-        }
-        line |= getattr(record, "fields", {})
-        return json.dumps(line)
-
-
-def setup_log() -> None:
-    folder = STATE / "log"
-    folder.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(
-        folder / "ci.log", maxBytes=1 << 20, backupCount=4
-    )
-    handler.setFormatter(JsonLines())
-    log.addHandler(handler)
-    term = logging.StreamHandler(sys.stderr)
-    term.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    log.addHandler(term)
-    log.setLevel(logging.INFO)
-
-
-def event(level: int, message: str, **fields: object) -> None:
-    log.log(level, message, extra={"fields": fields})
+def event(level: int, name: str, message: str, /, **fields: object) -> None:
+    applog.event(log, level, name, message, **fields)
 
 
 def sisters(toml: Path) -> tuple[str, list[str]]:
@@ -127,6 +101,7 @@ def count_briefing_items(path: Path) -> int | None:
     except (OSError, UnicodeError) as e:
         event(
             logging.WARNING,
+            "ci.backlog_unread",
             "backlog file not read",
             file=path.name,
             error=f"{type(e).__name__}: {e}"[:200],
@@ -368,6 +343,7 @@ def triage_accounts() -> list[str | None]:
     except (OSError, subprocess.TimeoutExpired) as e:
         event(
             logging.WARNING,
+            "ci.triage_account_unread",
             "triage account not read; the default folder is used",
             why=type(e).__name__,
         )
@@ -508,7 +484,7 @@ def needs_you(run: dict) -> bool:
     )
     line = f"- 🔴 **CI {one_line(str(run['repo']), 60)}**: {what}: {cause}{where}. {run.get('url', '')}"
     # A machine-built CI record, not an agent's ask: the choice gate is not its.
-    return add_line(line, mark, gate=False, repo=run["repo"], run_id=run["run_id"])
+    return add_line(line, mark, gate=False, repo=run["repo"], ci_run=run["run_id"])
 
 
 INSTALLED_GUARD = Path("/usr/local/lib/fleet-guard/fleet_guard.py")
@@ -576,6 +552,7 @@ def add_line(line: str, mark: str, gate: bool = True, **fields: object) -> bool:
     if why:
         event(
             logging.WARNING,
+            "ci.needs_you_refused",
             "needs-you line refused: a choice the fleet can settle",
             line=one_line(line, 200),
             matched=why,
@@ -590,6 +567,7 @@ def add_line(line: str, mark: str, gate: bool = True, **fields: object) -> bool:
         if at is None:
             event(
                 logging.WARNING,
+                "ci.queue_line_failed",
                 "queue line not written: no Needs you heading",
                 path=str(QUEUE),
             )
@@ -636,7 +614,7 @@ def drop_lines(text: str, mark: str) -> str:
 def drop_queue_line(repo: str, run_id: object) -> bool:
     """Remove red run RUN_ID's line from the queue file once it no longer needs
     AJ (#321). True when no such line is left."""
-    return drop_line(queue_mark(repo, run_id), repo=repo, run_id=run_id)
+    return drop_line(queue_mark(repo, run_id), repo=repo, ci_run=run_id)
 
 
 def drop_line(mark: str, **fields: object) -> bool:
@@ -663,7 +641,12 @@ def rewrite_queue(
     if not QUEUE.exists():
         if missing_ok:
             return True
-        event(logging.WARNING, f"queue line not {verb}: no queue file", path=str(QUEUE))
+        event(
+            logging.WARNING,
+            "ci.queue_line_failed",
+            f"queue line not {verb}: no queue file",
+            path=str(QUEUE),
+        )
         return False
     tmp = QUEUE.with_name(f".{QUEUE.name}.{os.getpid()}.tmp")
     try:
@@ -680,15 +663,19 @@ def rewrite_queue(
                 tmp.unlink(missing_ok=True)
                 continue
             tmp.replace(QUEUE)
-            event(logging.INFO, done, **fields)
+            event(logging.INFO, "ci.queue_line_changed", done, **fields)
             return True
         event(
-            logging.WARNING, f"queue line not {verb}: the file kept changing", **fields
+            logging.WARNING,
+            "ci.queue_line_failed",
+            f"queue line not {verb}: the file kept changing",
+            **fields,
         )
     except (OSError, ValueError) as e:
         tmp.unlink(missing_ok=True)
         event(
             logging.WARNING,
+            "ci.queue_line_failed",
             f"queue line not {verb}: the file could not be changed",
             error=str(e)[:200],
         )
@@ -787,7 +774,12 @@ def day_log(
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line, separators=(",", ":")) + "\n")
     except OSError as e:
-        event(logging.WARNING, "day log not written", error=str(e))
+        event(
+            logging.WARNING,
+            "ci.day_log_not_written",
+            "day log not written",
+            error=str(e),
+        )
 
 
 def epoch(stamp: object) -> int | None:
@@ -866,9 +858,10 @@ def route(run: dict) -> dict:
     day_log("ci_red", run["repo"], run["branch"], run.get("pr"))
     event(
         logging.INFO,
+        "ci.red_run_routed",
         "red run routed",
         repo=run["repo"],
-        run_id=run["run_id"],
+        ci_run=run["run_id"],
         to=name or "heph",
     )
     return {"to": name or "heph", "at": int(time.time())}
@@ -880,9 +873,10 @@ def drop_inbox(repo: str, run_id: object) -> None:
         f.unlink(missing_ok=True)
         event(
             logging.INFO,
+            "ci.inbox_alert_withdrawn",
             "inbox alert withdrawn",
             repo=repo,
-            run_id=run_id,
+            ci_run=run_id,
             agent=f.parent.name,
         )
 
@@ -905,9 +899,10 @@ def drop_held(repo: str, k: dict, why: str, cleared: bool = True) -> None:
     unqueue = cleared and k.get("queued") is True and not k.get("unqueued")
     event(
         logging.INFO,
+        "ci.held_red_let_go",
         "held red let go",
         repo=repo,
-        run_id=item["run_id"],
+        ci_run=item["run_id"],
         why=why,
         withdraw=withdraw,
         unqueue=unqueue,
@@ -937,9 +932,10 @@ def retriage(user: str, repo: str, run_id: int, k: dict, save_known) -> None:
             k["triage"]["since"] = since
     event(
         logging.INFO,
+        "ci.triaged_again",
         "triaged again",
         repo=repo,
-        run_id=run_id,
+        ci_run=run_id,
         **{
             x: v
             for x, v in k["triage"].items()
@@ -986,6 +982,7 @@ def record_backlog_history(
         ) as e:
             event(
                 logging.WARNING,
+                "ci.backlog_history_line_skipped",
                 "backlog history line skipped",
                 line=number,
                 error=f"{type(e).__name__}: {e}"[:200],
@@ -1160,9 +1157,10 @@ def route_and_escalate(
             if not k.get("routed_noted"):
                 event(
                     logging.INFO,
+                    "ci.escalation_skipped",
                     "red run already routed; escalation skipped",
                     repo=repo,
-                    run_id=run_id,
+                    ci_run=run_id,
                 )
                 k["routed_noted"] = True
                 save_known()
@@ -1179,9 +1177,10 @@ def route_and_escalate(
             k["escalated"] = int(time.time())
             event(
                 logging.WARNING,
+                "ci.red_run_escalated",
                 "red run escalated",
                 repo=repo,
-                run_id=run_id,
+                ci_run=run_id,
                 taken_by=k["routed"]["to"],
             )
         k["queued"] = needs_you(item | k)
@@ -1203,6 +1202,7 @@ def poll(
             errors.append({"repo": repo, "error": f"{type(e).__name__}: {e}"[:200]})
             event(
                 logging.WARNING,
+                "ci.repo_not_read",
                 "repo not read",
                 repo=repo,
                 error=f"{type(e).__name__}: {e}"[:200],
@@ -1252,6 +1252,7 @@ def repo_pass(
     except Exception as e:  # noqa: BLE001 — the day log never stops the watch
         event(
             logging.WARNING,
+            "ci.pr_moves_not_read",
             "PR moves not read",
             repo=repo,
             error=f"{type(e).__name__}: {e}"[:200],
@@ -1272,9 +1273,10 @@ def repo_pass(
         if r["workflow_id"] not in workflows:  # deleted or disabled: nobody to fix it
             event(
                 logging.DEBUG,
+                "ci.red_run_skipped",
                 "red run skipped: its workflow is not active",
                 repo=repo,
-                run_id=r["id"],
+                ci_run=r["id"],
             )
             continue
         if not r["_pr"]:
@@ -1308,11 +1310,12 @@ def repo_pass(
                 # it back, a green or red one takes its place as any newer run does.
                 event(
                     logging.INFO,
+                    "ci.fix_in_flight_on_main",
                     "fix in flight on main",
                     repo=repo,
                     branch=default,
                     workflow=r["name"],
-                    run_id=flight["id"],
+                    ci_run=flight["id"],
                     status=flight["status"],
                 )
                 continue
@@ -1348,9 +1351,10 @@ def repo_pass(
             item["failing"] = failing_step(user, repo, r["id"], gh)
             event(
                 logging.WARNING,
+                "ci.red_run",
                 "red run",
                 repo=repo,
-                run_id=r["id"],
+                ci_run=r["id"],
                 workflow=r["name"],
                 branch=r["head_branch"],
                 **{f"failing_{k}": v for k, v in item["failing"].items()},
@@ -1358,9 +1362,10 @@ def repo_pass(
             item["triage"] = triage(user, repo, r["id"])
             event(
                 logging.INFO,
+                "ci.triaged",
                 "triaged",
                 repo=repo,
-                run_id=r["id"],
+                ci_run=r["id"],
                 **{
                     k: v
                     for k, v in item["triage"].items()
@@ -1410,9 +1415,10 @@ def repo_pass(
         if superseded:
             event(
                 logging.INFO,
+                "ci.red_run_superseded",
                 "red run superseded: its PR's head moved on",
                 repo=repo,
-                run_id=held["run_id"],
+                ci_run=held["run_id"],
                 pr=held["place"],
                 sha=held["sha"],
                 head=open_prs.get(held["place"]),
@@ -1446,6 +1452,7 @@ def sweep(user: str, repos: list[str], gh: GitHub, swept: set) -> list[dict]:
         except Exception as e:  # noqa: BLE001 — the sweep skips what it cannot read
             event(
                 logging.WARNING,
+                "ci.sweep_repo_not_read",
                 "sweep: repo not read",
                 repo=repo,
                 error=f"{type(e).__name__}: {e}"[:200],
@@ -1499,7 +1506,12 @@ def prune_reports(folder: Path, now: float) -> None:
                 p = Path(top) / name
                 p.unlink() if p.is_symlink() else p.rmdir()
         d.rmdir()
-        event(logging.INFO, "old triage removed", folder=d.name)
+        event(
+            logging.INFO,
+            "ci.old_triage_removed",
+            "old triage removed",
+            folder=d.name,
+        )
 
 
 def main(argv: list[str]) -> int:
@@ -1517,12 +1529,12 @@ def main(argv: list[str]) -> int:
             return 0 if drop_line(argv[3], marker=argv[3]) else 1
         print("usage: ci_watch.py needs-you add [--alert] MARK LINE | drop MARK", file=sys.stderr)
         return 2
-    setup_log()
+    applog.setup("fleet", fleet_version(), file=STATE / "log/ci.log")
     token = subprocess.run(
         ["gh", "auth", "token"], capture_output=True, text=True
     ).stdout.strip()
     if not token:
-        event(logging.ERROR, "no GitHub login: run gh auth login")
+        event(logging.ERROR, "ci.no_github_login", "no GitHub login: run gh auth login")
         return 1
     (STATE / "ci").mkdir(parents=True, exist_ok=True)
     gh = GitHub(token, STATE / "ci" / "etags.json")
@@ -1534,7 +1546,13 @@ def main(argv: list[str]) -> int:
     for v in known.values():
         v.setdefault("seen", int(time.time()))
     user, repos = sisters(TECHNE_TOML)
-    event(logging.INFO, "ci watch started", repos=len(repos), poll_s=POLL_S)
+    event(
+        logging.INFO,
+        "ci.watch_started",
+        "ci watch started",
+        repos=len(repos),
+        poll_s=POLL_S,
+    )
     sweep_path = STATE / "ci" / "sweep.json"
     try:
         last_sweep = json.loads(sweep_path.read_text())
@@ -1554,9 +1572,14 @@ def main(argv: list[str]) -> int:
             sweep_gh.save()
             last_sweep = {"date": today, "items": items, "swept": sorted(swept)[-2000:]}
             write_json(sweep_path, last_sweep)
-            event(logging.INFO, "daily sweep", items=len(items))
+            event(logging.INFO, "ci.daily_sweep", "daily sweep", items=len(items))
         except Exception:  # noqa: BLE001 — logged; tomorrow's sweep tries again
-            log.exception("daily sweep failed")
+            event(
+                logging.ERROR,
+                "ci.daily_sweep_failed",
+                "daily sweep failed",
+                exc_info=True,
+            )
 
     while True:
         try:
@@ -1578,7 +1601,12 @@ def main(argv: list[str]) -> int:
                     complete=backlog_complete,
                 )
             except OSError:
-                log.exception("backlog history not written")
+                event(
+                    logging.ERROR,
+                    "ci.backlog_history_not_written",
+                    "backlog history not written",
+                    exc_info=True,
+                )
                 backlog["changes"] = {
                     key: None for key in ("issues", "prs", "queue", "yours", "window_s")
                 }
@@ -1606,7 +1634,12 @@ def main(argv: list[str]) -> int:
             try:
                 write_json(KLEPSYDRA_DIR / "ci.json", state)
             except OSError:
-                log.exception("ci.json not written")
+                event(
+                    logging.ERROR,
+                    "ci.state_not_written",
+                    "ci.json not written",
+                    exc_info=True,
+                )
             month = time.time() - 30 * 86400
             for key in [
                 k
@@ -1618,7 +1651,9 @@ def main(argv: list[str]) -> int:
             gh.save()
             prune_reports(STATE / "ci", time.time())
         except Exception:  # noqa: BLE001 — logged; the next pass tries again
-            log.exception("a pass failed")
+            event(
+                logging.ERROR, "ci.pass_failed", "a pass failed", exc_info=True
+            )
         if "--once" in argv:
             return 0
         time.sleep(gh.poll_s)

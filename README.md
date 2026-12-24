@@ -1847,7 +1847,7 @@ make test-launch                         # launcher: new, jump, tab reuse, again
 make test-delegate                       # fleet delegate: locked agy and Copilot lanes against stub engines
 make test-headless                       # fleet headless: budget, login, record, scope, resume, reaper and doctor's lock holder; interactive launches never get a key
 make test-accounts                       # fleet accounts: every allowance, against stub gh, ant and curl and saved responses
-make test-fleet                          # fleet engine: limits, resets, typed lines, launch delivery, doctor, against fake panes
+make test-fleet FLEET_SHARD=doctor       # one shard of the fleet engine's suite (CI runs them all; FLEET_ALL=1 does here): limits, resets, typed lines, launch delivery, doctor, against fake panes
 make test-cap                            # the worker cap: every start path held to N per account, against fake panes
 make test-guard                          # the fleet guard: its case table, differential tests and mutants
 make test-heavy-lock                     # a stopped suite keeps no lock; heavy.sh waits, refuses and limits

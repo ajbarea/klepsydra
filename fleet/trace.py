@@ -513,6 +513,7 @@ CORE = {
     "service",
     "version",
     "run_id",
+    "ci_run",
     "trace_id",
     "span_id",
     "parent_span_id",
@@ -535,6 +536,8 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
     sid = next((d[k] for k in SID_KEYS if is_sid(d.get(k))), None)
     agent = next((str(d[k]) for k in NAME_KEYS if d.get(k)), None)
     reason = next((clip(d[k]) for k in REASON_KEYS if d.get(k)), None)
+    if not reason and (kind := d.get("exception.type")):  # the shared logger's keys
+        reason = clip(f"{kind}: {d.get('exception.message') or ''}".rstrip(": "))
     attrs = {
         k: v
         for k, v in d.items()
@@ -544,7 +547,10 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
         and k not in ("pane", "repo", "pr", "branch")
     }
     trace = d.get("trace_id")
-    run = d.get("run_id") if gh_run else None
+    # The CI watch's lines name GitHub's run in ci_run. Before #654 they had no service and
+    # named it in run_id, which is now the id of the process that wrote the line.
+    old_ci = gh_run and "service" not in d
+    run = d.get("run_id") if old_ci else d.get("ci_run")
     return event(
         t,
         src,
@@ -554,7 +560,7 @@ def from_structured(d: dict, src_default: str, gh_run: bool = False) -> dict | N
         sid=sid,
         agent=agent,
         trace=trace,
-        legacy_run=None if gh_run else d.get("run_id"),
+        legacy_run=None if old_ci else d.get("run_id"),
         pane=d.get("pane"),
         repo=d.get("repo"),
         pr=_int(d.get("pr")),
@@ -874,12 +880,17 @@ def src_phylax() -> Iterator[dict]:
             if t is None:
                 continue
             sid = d.get("session_id") if is_sid(d.get("session_id")) else None
+            after = (
+                d.get("event") == "next_call"
+            )  # what the session did next, no refusal
             yield event(
                 t,
                 "phylax",
                 f"phylax.{d.get('event', 'deny')}",
-                f"{d.get('guard', '?')} refused a call",
-                "WARN",
+                "the session's next call after a refusal"
+                if after
+                else f"{d.get('guard', '?')} refused a call",
+                "INFO" if after else "WARN",
                 sid=sid,
                 trace=d.get("trace_id"),
                 reason=clip(d.get("reason") or "", 220),
@@ -1003,6 +1014,10 @@ def src_heph() -> Iterator[dict]:
 SOURCES = {
     "fleet": src_fleet_log,
     "ci": src_ci_log,
+    "shots": lambda: src_structured(STATE / "log" / "shots.log", "fleet::shots"),
+    "whatsnew": lambda: src_structured(
+        STATE / "log" / "whatsnew.log", "fleet::whatsnew"
+    ),
     "alerts": src_alerts,
     "daylog": src_day_logs,
     "headless": src_headless,
@@ -1017,6 +1032,8 @@ SOURCES = {
 SOURCE_PATHS = {
     "fleet": STATE / "log" / "fleet.log",
     "ci": STATE / "log" / "ci.log",
+    "shots": STATE / "log" / "shots.log",
+    "whatsnew": STATE / "log" / "whatsnew.log",
     "alerts": STATE / "ci" / "alerts.jsonl",
     "daylog": KDIR / "history",
     "headless": STATE / "headless",
@@ -1623,6 +1640,10 @@ def collect(names: Iterable[str], counts: dict[str, int]) -> list[dict]:
     return out
 
 
+def error_kind(e: dict) -> str:
+    return str((e.get("attrs") or {}).get("exception.type") or "")
+
+
 def dedupe(events: list[dict]) -> list[dict]:
     """The same line logged twice (runner.log and the fleet log both carry a headless line)."""
     seen, out = set(), []
@@ -1634,6 +1655,8 @@ def dedupe(events: list[dict]) -> list[dict]:
             e.get("agent"),
             e.get("sid"),
             e.get("pane"),
+            e.get("repo"),
+            error_kind(e),
         )
         if k in seen:
             continue
@@ -1729,7 +1752,8 @@ def incident_key(e: dict, ship_run: dict[int, str] | None = None) -> tuple:
     )
     if e.get("unit"):
         return (e["event"], subject)
-    return (e["msg"], subject)  # one message from several scripts is one incident
+    # One message from several scripts is one incident, unless two kinds of error are behind it.
+    return (e["msg"], subject, error_kind(e))
 
 
 def ship_runs(failures: list[dict]) -> dict[int, str]:

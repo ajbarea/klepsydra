@@ -4,18 +4,11 @@
 - **Done**: `mask.rs` (`tokens`, `cut_token`), `logfmt.rs` and `flog.jq` mask Anthropic, GitHub, AWS and Slack tokens in any text of a line, on the
   finished line and on stderr. A token that a cut goes through is masked before it, and a stack trace before it is measured and cut.
 - The rules are the shared schema's `x-tokens`; tests in both languages hold their patterns to it, and build each kind at its real length from pieces
-  (a scanner refuses a commit that holds one).
-- **Next**: the schema and samples in `src-tauri/fleet/tests/fixtures/log/` must equal techne's after its PR 672 is merged (`sync_logger.py --check`);
-  then gate, PR, review.
-- Verify: `cargo test --lib -- mask:: logfmt::` in `src-tauri/fleet` (heavy pool), `python3 -I fleet/test_flog.py`.
-
-## Branch fix/mask-cut-665 (techne#665): both log writers mask cut-off JSON as the shared Python one does
-- `mask.rs` and `flog.jq`: a value whose end is not certain (an escaped line end, or a closing bracket in a body that is not whole JSON) is masked to the end of the text.
-- Both now go on from a name's separator, not past the gap after it: `login:\\token=x` was read as `oken`, so its value showed.
-- The schema and samples in `src-tauri/fleet/tests/fixtures/log/` are techne's own (`sync_logger.py`), as merged in its PR 666.
-- Open in the logs (techne#654): page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts;
-  most `flog` calls give no `event=`; the Python writers (`ci_gate.py`, `ci_watch.py`, `prune_shots.py`, `whatsnew.py`, the guard) write their own lines.
-- Verify: `cargo test --lib` in `src-tauri/fleet`, `python3 -I fleet/test_flog.py`.
+  (a scanner refuses a commit that holds one). `fleet/applog.py`, the schema and the samples are techne's files (`sync_logger.py --check`).
+- **Next**: gate, PR, review, CI, merge.
+- **Open in the logs**: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts;
+  most `flog` calls give no `event=`; `ci_gate.py` and the guard keep their own lines.
+- **Verify**: `cargo test --lib -- mask:: logfmt::` in `src-tauri/fleet` (heavy pool), `python3 -I fleet/test_flog.py`.
 
 ## Branch feat/agent-card-1011 (#1011): agents are told the forms that pass before their first command
 - **Slice**: `fleet/guard/agent_card.py` holds the card as a table: what each line says (with the guard's own `way()` commands), examples that must pass, some that must be refused.

@@ -1,14 +1,19 @@
-"""Tests for flog (lib.sh and flog.jq): each line against the log schema and samples our
+"""Tests for flog (lib.sh and flog.jq), and that the fleet's Python scripts log the same way
+(applog.py): each line against the log schema and samples our
 repos share (src-tauri/fleet/tests/fixtures/log/, techne's own files), its version, its
 plain copy on stderr, and what happens when no line can be written.
 Run: python3 -I fleet/test_flog.py"""
 
+import http.server
 import json
 import os
 import random
 import re
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -602,6 +607,300 @@ class Flog(unittest.TestCase):
                 self.assertEqual(
                     self.flog("INFO", "m", set_=cd, lib=Path(lib))[0]["message"], "m"
                 )
+
+
+class PythonScripts(unittest.TestCase):
+    """What each script writes when it is run, never its functions called from here."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        (self.tmp / "bin").mkdir()
+
+    def ran(
+        self, script: str, *args: str, gh: str = "", until: str = "", **env: str
+    ) -> list[dict]:
+        """The lines SCRIPT wrote, with a `gh` that prints GH and closes nothing, and nothing real
+        in reach. UNTIL: it runs for good, and is stopped once a line names that event."""
+        fake = self.tmp / "bin/gh"
+        fake.write_text(
+            "#!/bin/sh\n"
+            '[ "$2" != close ] || { echo "HTTP 403 for <me@box.local>" >&2; exit 1; }\n'
+            f"printf '%s' '{gh}'\n"
+        )
+        fake.chmod(0o755)
+        gone = ("TRACEPARENT", "FLEET_LOG_LEVEL", "FLEET_QUEUE")
+        e = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in gone and not k.startswith("GIT_")
+        }
+        e |= {
+            "HOME": str(self.tmp),
+            "PATH": f"{self.tmp}/bin:{os.environ['PATH']}",
+            "FLEET_STATE": str(self.tmp / "state"),
+            "FLEET_BRIEFING": str(self.tmp / "briefing"),
+            "KLEPSYDRA_DIR": str(self.tmp / "k"),
+            "FLEET_GH": str(fake),
+        } | env
+        logs = self.tmp / "state/log"
+        with subprocess.Popen(
+            ["python3", "-I", str(HERE / script), *args],
+            env=e,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=self.tmp,
+        ) as p:
+            end = time.monotonic() + 30
+            while until and p.poll() is None and time.monotonic() < end:
+                if any(until in x.read_text() for x in logs.glob("*.log")):
+                    break
+                time.sleep(0.05)
+            if until:
+                p.terminate()
+            _, self.said = p.communicate(timeout=60)
+        self.code = p.returncode
+        [log] = logs.glob("*.log")
+        self.log = log.name
+        return [json.loads(x) for x in log.read_text().splitlines()]
+
+    def fleet_version(self) -> str:
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                '. "$1"; fleet_version; printf %s "$FLEET_VERSION"',
+                "x",
+                HERE / "lib.sh",
+            ],
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(self.tmp),
+                "FLEET_STATE": str(self.tmp / "s"),
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def same_shape(self, lines: list[dict], target: str) -> None:
+        for line in lines:
+            for key in SCHEMA["required"]:
+                self.assertIn(key, line)
+            self.assertRegex(line["ts"], SCHEMA["properties"]["ts"]["pattern"])
+            self.assertEqual(
+                (line["service"], line["version"]), ("fleet", self.fleet_version())
+            )
+        self.assertEqual(len({line["run_id"] for line in lines}), 1)
+        self.assertEqual({line["target"] for line in lines[1:-1]}, {target})
+        self.assertEqual(
+            [lines[0]["event"], lines[-1]["event"]], ["process.start", "process.stop"]
+        )
+
+    def test_the_ci_watch_with_no_login(self) -> None:
+        lines = self.ran("ci_watch.py", "--once")
+        self.assertEqual((self.code, self.log), (1, "ci.log"), self.said)
+        self.same_shape(lines, "fleet::ci")
+        self.assertEqual([x["event"] for x in lines[1:-1]], ["ci.no_github_login"])
+        self.assertIn("no GitHub login", self.said)
+
+    def test_a_ci_pass_that_cannot_write_says_what_broke(self) -> None:
+        (self.tmp / "k").write_text("a file where the folder goes")
+        (self.tmp / "state/ci/known.json").mkdir(parents=True)
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude/techne.toml").write_text(
+            'github_user = "someone"\n[sisters]\n'
+        )
+        (self.tmp / "briefing").mkdir()
+        for name in ("queue.md", "needs-you.md"):  # without them no history is due
+            (self.tmp / "briefing" / name).touch()
+        lines = self.ran(
+            "ci_watch.py", "--once", gh="someone", HTTPS_PROXY="http://127.0.0.1:9"
+        )
+        self.assertEqual(self.code, 0, self.said)
+        failed = [x for x in lines if x["level"] == "ERROR"]
+        self.assertEqual(
+            [x["event"] for x in failed],
+            [
+                "ci.backlog_history_not_written",
+                "ci.state_not_written",
+                "ci.pass_failed",
+            ],
+        )
+        for line in failed:
+            self.assertIn(
+                line["exception.type"],
+                ("FileExistsError", "NotADirectoryError", "IsADirectoryError"),
+            )
+            self.assertIn(str(self.tmp), line["exception.message"])
+            self.assertIn("ci_watch.py", line["exception.stacktrace"])
+
+    def test_the_daily_sweep_says_what_it_did_not_read_and_what_broke(self) -> None:
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude/techne.toml").write_text(
+            'github_user = "someone"\n[[sisters]]\nname = "one"\nstatus = "active"\n'
+        )
+        # A proxy that opens no tunnel: a closed port can leave a caller waiting, as on WSL.
+        proxy = http.server.HTTPServer(
+            ("127.0.0.1", 0), type("Refuses", (http.server.BaseHTTPRequestHandler,), {})
+        )
+        self.addCleanup(proxy.server_close)
+        self.addCleanup(proxy.shutdown)
+        proxy.RequestHandlerClass.log_message = lambda *_: None
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        away = {
+            "CI_SWEEP_HOUR": "0",
+            "HTTPS_PROXY": f"http://127.0.0.1:{proxy.server_port}",
+        }
+        lines = self.ran("ci_watch.py", gh="someone", until="ci.daily_sweep", **away)
+        named = {x["event"]: x for x in lines}
+        self.assertIn("URLError", named["ci.sweep_repo_not_read"]["error"])
+        self.assertEqual(named["ci.daily_sweep"]["items"], 0)
+
+        (self.tmp / "state/ci/sweep.json").unlink()
+        (self.tmp / "state/ci/sweep-etags.tmp").mkdir()  # where a file is to go
+        lines = self.ran(
+            "ci_watch.py", gh="someone", until="ci.daily_sweep_failed", **away
+        )
+        [failed] = [x for x in lines if x["event"] == "ci.daily_sweep_failed"]
+        self.assertEqual(
+            (failed["level"], failed["exception.type"]), ("ERROR", "IsADirectoryError")
+        )
+
+    def test_no_line_of_the_ci_watch_takes_the_name_of_the_process_id(self) -> None:
+        """GitHub's run is ci_run: a run_id= given by hand would replace the process's own."""
+        self.assertNotRegex((HERE / "ci_watch.py").read_text(), r"\brun_id=")
+
+    def test_a_git_hooks_repo_does_not_change_the_version(self) -> None:
+        other = self.tmp / "other"
+        subprocess.run(["git", "init", "-q", other], check=True)
+        said = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import fleet_version as f; print(f.fleet_version())",
+            ],
+            env=os.environ | {"GIT_DIR": str(other / ".git")},
+            cwd=HERE,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(said.stdout.strip(), self.fleet_version())
+
+    def test_the_screenshot_prune(self) -> None:
+        repo = self.tmp / "briefing"
+        (repo / "shots").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        lines = self.ran("prune_shots.py", gh="[]", BRIEFING_DIR=str(repo))
+        self.assertEqual((self.code, self.log), (0, "shots.log"), self.said)
+        self.same_shape(lines, "fleet::shots")
+        self.assertEqual([x["event"] for x in lines[1:-1]], ["shots.checked"])
+
+    def test_a_review_that_cannot_be_closed_names_no_address(self) -> None:
+        repo = self.tmp / "briefing"
+        (repo / "shots").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        issue = {
+            "number": 7,
+            "title": "Review: shots",
+            "body": "## 1. A\n- [x] ok",
+            "comments": [],
+        }
+        lines = self.ran(
+            "prune_shots.py",
+            "--apply",
+            gh=json.dumps([issue]),
+            BRIEFING_DIR=str(repo),
+        )
+        [failed] = [x for x in lines if x["level"] == "ERROR"]
+        self.assertEqual(
+            (self.code, failed["event"], failed["issue"], failed["said"]),
+            (1, "shots.review_not_closed", 7, "HTTP 403 for <[address]>\n"),
+        )
+
+    def test_a_long_word_with_no_address_costs_the_prune_little(self) -> None:
+        said = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import time, prune_shots as p\n"
+                "t = time.process_time(); end = p.end_of('a' * 60000)\n"
+                "print(len(end), time.process_time() - t < 1)",
+            ],
+            cwd=HERE,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(said.stdout, "300 True\n")
+
+    def test_a_prune_that_cannot_read_github_says_why(self) -> None:
+        repo = self.tmp / "briefing"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        gh = self.tmp / "no-login"
+        gh.write_text("#!/bin/sh\necho HTTP 401 >&2\nexit 4\n")
+        gh.chmod(0o755)
+        lines = self.ran("prune_shots.py", BRIEFING_DIR=str(repo), FLEET_GH=str(gh))
+        named = {x["event"]: x for x in lines}
+        self.assertEqual(self.code, 1)
+        self.assertEqual(
+            (
+                named["shots.github_not_read"]["said"],
+                named["shots.github_not_read"]["exit_code"],
+            ),
+            ("HTTP 401\n", 4),
+        )
+
+    def test_a_copy_inside_another_repo_does_not_take_its_commit(self) -> None:
+        repo = self.tmp / "other"
+        (repo / "x/fleet").mkdir(parents=True)
+        (repo / "x/fleet/fleet_version.py").write_bytes(
+            (HERE / "fleet_version.py").read_bytes()
+        )
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo)]
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        said = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import fleet_version as f; print(f.fleet_version())",
+            ],
+            cwd=repo / "x/fleet",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(said.stdout, "0\n")
+
+    def test_whats_new_with_no_checkout(self) -> None:
+        lines = self.ran("whatsnew.py", "installed", WHATSNEW_REPO=str(self.tmp))
+        self.assertEqual((self.code, self.log), (1, "whatsnew.log"), self.said)
+        self.same_shape(lines, "fleet::whatsnew")
+        [failed] = [x for x in lines if x["level"] == "ERROR"]
+        self.assertEqual(failed["event"], "whatsnew.not_written")
+        self.assertIn("CalledProcessError", failed["error"])
+
+    def test_whats_new_keeps_one_older_log(self) -> None:
+        log = self.tmp / "state/log/whatsnew.log"
+        log.parent.mkdir(parents=True)
+        for n in range(3):
+            log.write_text("x" * (1 << 20) + "\n")
+            subprocess.run(
+                ["python3", "-I", str(HERE / "whatsnew.py"), "installed"],
+                env={"PATH": os.environ["PATH"], "HOME": str(self.tmp)}
+                | {
+                    "FLEET_STATE": str(self.tmp / "state"),
+                    "WHATSNEW_REPO": str(self.tmp),
+                },
+                capture_output=True,
+            )
+        older = sorted(x.name for x in log.parent.glob("whatsnew.log.*"))
+        self.assertEqual(older, ["whatsnew.log.1"])
 
 
 if __name__ == "__main__":
