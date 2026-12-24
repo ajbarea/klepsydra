@@ -82,7 +82,7 @@ function stackedBody(chip, opts) {
     const lead = r === chip.lead;
     // A window read longer ago than the lead says so in its own cell.
     const age = rowAge(r, opts.now);
-    const own = !lead && !(age <= chip.ageMs) ? ageText(age) : null;
+    const own = !lead && !(age <= chip.ageMs) ? ageText(age, chip.harness) : null;
     const when = lead ? chip.when : cellWhen(r, opts.now);
     cell.append(
       el("b", "", lead ? chip.value : r.isCapped ? "out" : `${Math.floor(r.pct ?? 0)}%`),

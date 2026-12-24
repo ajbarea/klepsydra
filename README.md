@@ -910,8 +910,8 @@ browser test measures them: every card waiting on you to approve a long
 MCP tool, or every card ending on a long API error, each with a long session
 name, place and branch, twelve other repos, a crew, a long prompt and reply,
 and a guardrail chip. A wrap-up line or a long note under a
-button can still make a forced Comfortable wall scroll; Auto turns compact
-then.
+button can still make a forced Comfortable wall scroll; Auto takes a smaller
+card then.
 Compact keeps three short rows: the header, with a 64 px portrait (crew ring
 and speaking waves included), the name and session name, the pill and a
 smaller **Open terminal**; one line for where it works, the crew and a "+N" chip
@@ -925,12 +925,16 @@ carries its reason for screen readers too.
 Seven compact cards, the orchestrator's row among them, fit the wall snapped to half a
 1920x1080 screen (about 945x1000 of content) and sixteen fit it maximised (about 1920x1000).
 
-Auto turns compact as soon as the comfortable cards would scroll, measured on
-an unseen comfortable copy of the wall and its bar whenever the wall changes
-size (a card arriving, leaving or growing) and when the window is resized. It turns back only once the comfortable cards would
-still fit with one more card, so a session ending and another starting at the
-boundary leaves the wall as it is. The choice is saved as `wall_density` in
-`prefs.json`.
+In Auto the wall never scrolls. It tries the largest card first, at every number of columns the window has
+room for, on an unseen copy of the wall and its bar, and keeps the first that fits: Comfortable, then Compact,
+then a brief card with the name, the state, the task and one line of the message. Room left over goes to the
+messages, as more lines. When even brief cards do not fit, the finished ones fold into one line under the wall
+("6 done", with their names), which opens on a click; then the resting ones keep only their name and state;
+then the working ones leave their message to a click. A card that is working, asks you something or stopped on an error never folds.
+It measures again when a card arrives, leaves or grows and when the window is resized, and turns to a larger
+size only once one more card would still fit, so a session ending and another starting at the boundary leaves
+the wall as it is. A window too small for the last step, or text enlarged past it, scrolls. The phone's page
+keeps one column and scrolls. The choice is saved as `wall_density` in `prefs.json`.
 
 <p align="center">
   <img src="assets/wall-compact.png" alt="The wall in Compact at 1920 px: sixteen smaller cards in four rows, each with its round portrait and status, and most with a place and the last exchange cut short" width="900">

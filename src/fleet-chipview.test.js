@@ -77,7 +77,7 @@ test("a window kept from an older reading: its pip greys, its stacked cell says 
   assert.equal("stale" in linear.dataset, false, "the chip itself is fresh");
   const stacked = draw([fresh, old], "stacked").box.children.find((c) => c.dataset.key === "agy");
   const cells = stacked.all().filter((e) => e.has("cell"));
-  assert.match(cells[1].textContent, /· 2d old$/);
+  assert.match(cells[1].textContent, /· ran 2d ago$/);
   assert.doesNotMatch(cells[0].textContent, /old/);
 });
 

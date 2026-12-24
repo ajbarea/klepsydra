@@ -2284,7 +2284,6 @@ function wallProbe() {
       const least = read();
       for (const el of cards) el.style.setProperty("--more", SPARE_LINES);
       const most = read();
-      const line = parseFloat(getComputedStyle(cards[0].querySelector(".said")).lineHeight);
       const rows = new Map();
       cards.forEach((_, i) => {
         const row = rows.get(least[i].top) ?? rows.set(least[i].top, { h: 0, min: 0, max: 0 }).get(least[i].top);
@@ -2292,10 +2291,21 @@ function wallProbe() {
         row.max = Math.max(row.max, most[i].h);
       });
       shareRoom([...rows.values()], [...rows.values()].reduce((a, r) => a + r.min, 0) + Math.max(0, spare));
-      return new Map(cards.map((el, i) => {
+      const more = cards.map((el, i) => {
         const row = rows.get(least[i].top);
-        return [el.dataset.key, Math.min(SPARE_LINES, Math.floor((row.h - row.min) / line))];
-      }));
+        const line = parseFloat(getComputedStyle(el.querySelector(".said .reply")).lineHeight);
+        return Math.min(SPARE_LINES, Math.floor((row.h - row.min) / line));
+      });
+      // One row's height can raise another's (the orchestrator's card is never shorter than a worker's),
+      // so the shares are laid out as they will show, and give lines back until the wall holds.
+      for (;;) {
+        cards.forEach((el, i) => el.style.setProperty("--more", more[i]));
+        liftRows(grid);
+        const top = Math.max(...more);
+        if (!top || height() <= innerHeight) break;
+        more.forEach((m, i) => { if (m === top) more[i] = m - 1; });
+      }
+      return new Map(cards.map((el, i) => [el.dataset.key, more[i]]));
     },
     done: () => probe.remove(),
   };

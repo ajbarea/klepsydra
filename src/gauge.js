@@ -214,6 +214,12 @@ export function formatAgeShort(ms) {
   return a === null ? "now" : `${a[0]}${a[1][0]}`;
 }
 
+/**
+ * A reading's age in a few words: "3h old", or for agy "ran 3h ago". Its usage comes only from its own
+ * status line (README), so an old number means nobody has run it since, not that a read failed.
+ */
+export const ageWords = (ms, harness) => (harness === "agy" ? `ran ${formatAgeShort(ms)} ago` : `${formatAgeShort(ms)} old`);
+
 /** When a window's number was read (s): its own stamp, else its reading's. */
 export function readAtOf(payload, win) {
   return num(win?.observed_at ?? payload?.observed_at ?? payload?.written_at);
@@ -250,7 +256,7 @@ export function evaluate(payload, key, nowMs = Date.now()) {
     short += " \u00b7 age unknown";
   } else if (age > SHOW_AGE_AFTER_MS) {
     sub += ` \u00b7 updated ${formatAge(age)}`;
-    short += ` \u00b7 ${formatAgeShort(age)} old`;
+    short += ` \u00b7 ${ageWords(age, payload.harness)}`;
   }
 
   return {
