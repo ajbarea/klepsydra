@@ -1316,6 +1316,16 @@ const portrait = document.getElementById("portrait");
 let openedFrom = null;
 let pressedOn = null; // what the last press landed on: a click names only where it ended
 document.addEventListener("pointerdown", (e) => { pressedOn = e.target; }, true);
+// A double click is one click: where its first opened or shut the session view, its second, landing on what that
+// brought under the pointer, does nothing. How fast a double click is, is the system's to say (`detail` counts it).
+let viewAtFirst = null; // whether the view was open at the last single click; null once a key has been pressed since
+document.addEventListener("keydown", () => { viewAtFirst = null; }, true);
+document.addEventListener("click", (e) => {
+  if (e.detail === 1) viewAtFirst = portrait.open;
+  if (e.detail < 2 || viewAtFirst === null || viewAtFirst === portrait.open) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
 // A character with an idle loop opens as its whole figure moving, muted and
 // looping while the portrait is open and motion is allowed; else its first frame stands.
 const portraitLoop = Object.assign(loopVideo(), { className: "full full-loop", hidden: true });
@@ -1331,13 +1341,6 @@ const portraitMoves = () => {
 };
 still.addEventListener("change", portraitMoves);
 document.addEventListener("restchange", portraitMoves);
-// The second click of the double click that opened the view, which may land on any of its buttons, does nothing.
-let viewOpenedAt = 0;
-portrait.addEventListener("click", (e) => {
-  if (e.detail < 2 || performance.now() - viewOpenedAt > 500) return; // 500 ms: the longest double click, as systems set it
-  e.preventDefault();
-  e.stopImmediatePropagation();
-}, true);
 function showPortrait(id) {
   const c = cardOf.get(id);
   if (!c || portrait.open) return;
@@ -1346,7 +1349,6 @@ function showPortrait(id) {
   const card = cardEl(id);
   if (card && !card.contains(document.activeElement)) card.querySelector(".look").focus({ preventScroll: true });
   portrait.showModal();
-  viewOpenedAt = performance.now();
   setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
   portrait.querySelector(".view-text").scrollTop = 0;
@@ -1851,11 +1853,10 @@ wall.addEventListener("click", (e) => {
   const button = e.target.closest(".jump, .clear");
   if (!button) {
     // Anywhere else on a card opens its session's view, unless the click ended a selection of its words,
-    // or the press began on a control and was let go off it, which takes it back, or it is the second of a
-    // double click whose first shut the view that lay here.
+    // or the press began on a control and was let go off it, which takes it back.
     const card = e.target.closest(".card");
     const control = (el) => el?.closest?.("a, button, [role]:not(article, [role=img])");
-    if (card && e.detail < 2 && !control(e.target) && !(e.detail && control(pressedOn)) && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
+    if (card && !control(e.target) && !(e.detail && control(pressedOn)) && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
     return;
   }
   if (!inTauri) return;

@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL(".", import.meta.url));
-const scripts = readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"));
+const scripts = readdirSync(root, { recursive: true }).map((f) => f.replaceAll("\\", "/")).filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"));
 
 test("every script of the pages parses", async () => {
   assert.ok(scripts.includes("fleet/wall.js"), "the wall's own script is among them");

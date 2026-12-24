@@ -3427,17 +3427,6 @@ history_append() { # dir now text
   [[ -L $dir ]] || { printf '%s' "$3" >>"$f"; } 2>/dev/null
   return 0
 }
-# Replace a session's file with TEXT, whole and for its owner alone, as the hook's write_atomic does:
-# it holds what the session said.
-put_session() { # FILE TEXT
-  local tmp=$1.$$.tmp
-  if (umask 077 && printf '%s\n' "$2" >"$tmp") 2>/dev/null; then
-    mv -f -- "$tmp" "$1" 2>/dev/null || rm -f -- "$tmp"
-  else
-    rm -f -- "$tmp"
-  fi
-}
-
 # The day log's line when a session file's state moved from OLD's to NEW's
 # (the files' own text, compact or spaced); nothing when it did not.
 history_state() { # dir now sid old new
@@ -3457,6 +3446,17 @@ state_line() { # now sid old new
   printf -v line '{"v":1,"t":%s,"sid":"%s","k":"state","s":"%s"}\n' "$1" "$2" "$is"
 }
 # --- end day log ---
+
+# Replace a session's file with TEXT, whole and for its owner alone, as the hook's write_atomic does:
+# it holds what the session said.
+put_session() { # FILE TEXT
+  local tmp=$1.$$.tmp
+  if (umask 077 && printf '%s\n' "$2" >"$tmp") 2>/dev/null; then
+    mv -f -- "$tmp" "$1" 2>/dev/null || rm -f -- "$tmp"
+  else
+    rm -f -- "$tmp"
+  fi
+}
 
 # keepalive's and the worker cap's.
 # The Claude Code that PANE runs on the fleet's tmux server: the pane's own

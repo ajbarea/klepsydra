@@ -1391,7 +1391,38 @@ def session_view(wall):
     page.mouse.dblclick(edge["x"] + edge["width"] - 6, edge["y"] + 6)
     twice = page.evaluate("document.getElementById('portrait').open")
     wall.check(twice, "a double click opens the view once and leaves it open", twice)
-    page.wait_for_timeout(600)
+    page.keyboard.press("Escape")
+    # However slow its second click: here on Open terminal, where the view has put it.
+    page.locator("#wall > .card .task").first.click()
+    jump = page.locator("#portrait .view-jump").bounding_box()
+    page.evaluate("window.__calls.length = 0")
+    page.wait_for_timeout(700)
+    page.mouse.move(jump["x"] + jump["width"] / 2, jump["y"] + jump["height"] / 2)
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+    late = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal')]")
+    wall.check(late == [True, False], "a slow second click presses nothing in the view it opened", late)
+    # A key between two clicks makes them two: the view shut by Escape opens again at once.
+    page.keyboard.press("Escape")
+    again = page.locator("#wall > .card .task").first.bounding_box()
+    page.mouse.move(again["x"] + 4, again["y"] + 4)
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+    back = page.evaluate("document.getElementById('portrait').open")
+    wall.check(back, "a click right after Escape opens the view again", back)
+    # A double click outside presses no control beneath: not the figure, Open terminal or the menu.
+    for control in (".look", ".jump", ".menu"):
+        if not page.evaluate("document.getElementById('portrait').open"):
+            page.locator("#wall > .card .task").first.click()
+        at = page.evaluate("""(q) => { const v = document.getElementById('portrait').getBoundingClientRect();
+          return [...document.querySelectorAll('#wall > .card ' + q)].filter((b) => b.checkVisibility()).map((b) => b.getBoundingClientRect())
+            .map((r) => [r.x + r.width / 2, r.y + r.height / 2]).find(([x, y]) => (x < v.left - 4 || x > v.right + 4 || y < v.top - 4 || y > v.bottom + 4) && x > 0 && y > 0 && x < innerWidth && y < innerHeight) ?? null; }""", control)
+        page.evaluate("window.__calls.length = 0")
+        if at:
+            page.mouse.dblclick(*at)
+        done = at and page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal'), document.querySelector('.menu[aria-expanded=true]') !== null]")
+        wall.check(done == [False, False, False], f"a double click outside, over {control}, only shuts the view", [at, done])
+    page.locator("#wall > .card .task").first.click()
     # One on the backdrop shuts it, and its second click opens nothing beneath.
     over = page.locator("#wall > .card .task").first.bounding_box()
     spot = [over["x"] + 4, over["y"] + over["height"] / 2]
