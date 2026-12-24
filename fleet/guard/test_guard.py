@@ -3068,6 +3068,7 @@ WAY_FILLS = [
     ("pkill node", ["the guard cannot tell which processes this ends"]),
     ("for p in $(pgrep -x tmux); do kill $p; done", ["this kills the tmux server the fleet's agents run in"]),
     ("pkill claude", ["this kills Claude Code processes"]),
+    ("kill $(tmux -L klepsydra display-message -p '#{pid}')", ["this kills the tmux server the fleet's agents run in"]),
     ("for s in a b; do tmux -L $s kill-server; done", ["`tmux kill-server` on a tmux server whose name is not typed out, so it may be the fleet's. ", "`tmux -L NAME kill-server`"]),
     ("tmux -L $s -C attach", ["on a tmux server whose name is not typed out"]),
     ("tmux -L klepsydra kill-server", ["`tmux kill-server` on the fleet's tmux server, which kills or replaces an agent's pane."]),
@@ -4294,6 +4295,7 @@ REFUSED += [
     ('kill $(cat f); ps aux', "", 'send'),
     ('kill 42; kill $X; ps aux', "", 'send'),
     ('kill 0; ps aux', "", 'send'),
+    ('kill 00; ps aux', "", 'send'),
     ('kill; ps aux', "", 'send'),
     ('kill 42 $(pidof tmux)', "", 'send'),
     ('kill 42; pkill tmux', "", 'send'),
@@ -4314,6 +4316,7 @@ REFUSED += [
     ('if x; then s=-test; fi; tmux -L "klepsydra$s" kill-server', "", 'send'),
 ]
 MUTANTS = [
+    ("a kill of the tmux server's own number said to be unknown", 'fleet_guard.py', '    elif "#{pid}" in cmd:\n', '    elif False:\n'),
     ('a kill of typed numbers fed by what stands beside it', 'fleet_guard.py', '    if all(says_what(*x) for x in parts):\n', '    if False:\n'),
     ('every kill says what it ends', 'fleet_guard.py', '    if all(says_what(*x) for x in parts):\n', '    if True:\n'),
     ('one kill that says what it ends speaks for all', 'fleet_guard.py', '    if all(says_what(*x) for x in parts):\n', "    if any(says_what(*x) and x[0] == 'kill' for x in parts):\n"),

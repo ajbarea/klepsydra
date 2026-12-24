@@ -6,7 +6,8 @@
 - **Decided**: no variables. A first version worked out what `$p` or `$S` may hold; three reviews found 2 Blocking and 7 Should-fix there (a name set on only some path, arithmetic,
   `export $(cat .env)`), and on the week's calls it freed 5 of 24. Without it: 19 freed of 746 calls with a kill or tmux, none newly refused. A loop over typed numbers beside a `ps` stays refused.
 - **Known gaps, as on main**: `kill $CLAUDE_PID` (the pane's own claude; to #926), `for p in -1; do kill -9 $p; done`, `pkill "$X"`, a program held in a variable (#812).
-- **Next**: r4 on the rewrite, the case table and copies in the pool (scratch `mutk.sh`), the week's replay, gate, PR after #1029. Also misfire bbd2f7ae3fb3 if small.
+- **Reviewed**: r4 on the rewrite (468f546d): 0 Blocking, 1 Should-fix (a broken copy no row caught), 5 nits; the row, a message and the doc fixed, the rest are true on main too or need no change.
+- **Next**: the case table and copies in the pool (scratch `mutk.sh`), the week's replay, gate, PR after #1029. Also misfire bbd2f7ae3fb3 if small.
 
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served

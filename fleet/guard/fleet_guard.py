@@ -4941,6 +4941,8 @@ def check_kills(cmd, ctx):
     low = re.sub(r"\[(.)\]", r"\1", " ".join(killed_by(parts)).lower()) if ok else cmd.lower()  # (grep '[c]laude' keeps itself out)
     if "#{pane_pid}" in cmd and not any(p in ("pkill", "killall") for p, _, _ in parts):
         low = "claude"  # (a pane's process is its agent)
+    elif "#{pid}" in cmd:
+        low += " tmux"  # (the server's own)
     found = []
     unsure = "the guard cannot tell which processes this ends, and the fleet's agents or their tmux server may be among them."
     if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
