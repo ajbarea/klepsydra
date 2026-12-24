@@ -2336,33 +2336,37 @@ function showDensity({ settled = false } = {}) {
     wearFit(wall, null);
     for (const el of wall.children) el.style.removeProperty("--more");
   } else {
+    // No card, nothing to fit: the hidden wall has no width to measure, and the bar takes the largest size.
     const before = shownFit;
-    const probe = wallProbe();
     const n = wall.querySelectorAll(":scope > .card").length;
-    const columns = new Map(); // by size: the width does not change under one look
-    const at = (size) => columns.get(size) ?? columns.set(size, probe.columns(size, n)).get(size);
-    shownFit = pickFit(stepsFor(choice), at, shownFit, (f, extra) => probe.fits(f, extra));
-    shown = shownFit.size === "comfortable" ? "comfortable" : "compact";
-    if (!shownFit.fold) foldOpen = false;
-    // Then the hero, the orchestrator's card, stands tall (wall.css: 350 px wide, across two columns where
-    // there are three or more) when the comfortable wall still fits so; first on the wall, he leaves no cell
-    // empty. Neither reads the hero on screen, so one call decides what the next would. Under a 500 px wall
-    // (its content box) he stays short: no probe.
-    const style = getComputedStyle(wall);
-    const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const tallMayShow = shown === "comfortable" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
-    wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
-    const same = before && ["size", "fold", "columns"].every((k) => before[k] === shownFit[k]);
-    wearFit(wall, shownFit);
-    if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
-      const more = n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();
-      for (const el of wall.children) {
-        const lines = more.get(el.dataset.key);
-        if (lines) el.style.setProperty("--more", lines);
-        else el.style.removeProperty("--more");
+    const probe = n ? wallProbe() : null;
+    try {
+      const columns = new Map(); // by size: the width does not change under one look
+      const at = (size) => columns.get(size) ?? columns.set(size, probe.columns(size, n)).get(size);
+      shownFit = probe ? pickFit(stepsFor(choice), at, shownFit, (f, extra) => probe.fits(f, extra)) : { ...stepsFor(choice)[0], columns: 1, fits: true };
+      shown = shownFit.size === "comfortable" ? "comfortable" : "compact";
+      if (!shownFit.fold) foldOpen = false;
+      // Then the hero, the orchestrator's card, stands tall (wall.css: 350 px wide, across two columns where
+      // there are three or more) when the comfortable wall still fits so; first on the wall, he leaves no cell
+      // empty. Neither reads the hero on screen, so one call decides what the next would. Under a 500 px wall
+      // (its content box) he stays short: no probe.
+      const style = getComputedStyle(wall);
+      const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const tallMayShow = shown === "comfortable" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
+      wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
+      const same = before && ["size", "fold", "columns"].every((k) => before[k] === shownFit[k]);
+      wearFit(wall, shownFit);
+      if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
+        const more = n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();
+        for (const el of wall.children) {
+          const lines = more.get(el.dataset.key);
+          if (lines) el.style.setProperty("--more", lines);
+          else el.style.removeProperty("--more");
+        }
       }
+    } finally {
+      probe?.done(); // never left on the page
     }
-    probe.done();
   }
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
