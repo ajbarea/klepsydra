@@ -23,6 +23,7 @@ import { columnsFor, pickFit, stepsFor } from "./cardfit.js";
 import { autoWords, parseDensity } from "./density.js";
 import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
+import { STEPS as TIGHT_STEPS } from "./tight.js";
 import { carryFit, tighten } from "./tight.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
@@ -2206,6 +2207,7 @@ let foldOpen = false; // the finished cards' line was opened: they show again
 let lastIds = "";
 let cardOf = new Map(); // the last painted card by id, to redraw rings for a new density
 const foldLine = document.getElementById("done-strip");
+const TIGHTEST = TIGHT_STEPS.map((_, i) => i + 1).join(" "); // data-tight with every row given up
 const SPARE_LINES = 8; // the most lines of a message a card takes from the room to spare
 
 /** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
@@ -2270,10 +2272,28 @@ function wallProbe() {
   // Fractional heights round up: a wall 0.4 px over still scrolls. The narrow page keeps its foot clear for its tabs.
   const foot = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
   const height = () => Math.ceil(probe.getBoundingClientRect().height + foot);
+  /**
+   * Whether full cards run past the window even with every row given up that a card can give (tight.js), read in one layout where the
+   * true fit takes up to seven. Asked only as smaller cards show, whose full size nobody has fitted yet. What the rows' spacing may
+   * still take back, and the line an ask's Play may add on a tight card, are left as doubt: a close call is measured in full.
+   */
+  const farOver = (f) => {
+    if (f.size !== "comfortable" || wall.dataset.density !== "compact") return false;
+    const cards = [...grid.querySelectorAll(":scope > .card")];
+    for (const el of cards) {
+      el.dataset.tight = TIGHTEST;
+      el.style.removeProperty("--worker-h");
+    }
+    const tall = height();
+    const doubt = 24 * Math.ceil(cards.length / f.columns) + parseFloat(getComputedStyle(grid).rowGap) * grid.querySelectorAll(":scope > .lane-head").length;
+    for (const el of cards) delete el.dataset.tight;
+    return tall > innerHeight + doubt;
+  };
   return {
     /** Whether fit `f` holds with `extra` more cards, as tall as its tallest worker's: one role, one card, so the next to come is a worker. */
     fits(f, extra = 0, hero = "short") {
       lay(f, hero);
+      if (farOver(f)) return false;
       const spare = [];
       if (extra) {
         const cards = seen();
@@ -2292,9 +2312,13 @@ function wallProbe() {
     },
     /** The column counts to try at `size` for `n` cards. */
     columns(size, n) {
-      wearFit(grid, { size, packed: true, fold: 0, columns: 1 });
-      const style = getComputedStyle(grid);
-      return columnsFor(size, n, grid.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), parseFloat(style.columnGap));
+      const bare = grid.cloneNode(false); // the wall without its cards: the same width and gaps, and next to nothing to lay out
+      wearFit(bare, { size, packed: true, fold: 0, columns: 1 });
+      probe.append(bare);
+      const style = getComputedStyle(bare);
+      const all = columnsFor(size, n, bare.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), parseFloat(style.columnGap));
+      bare.remove();
+      return all;
     },
     /** The lines each card's message may add at fit `f`, by key: the room left over, shared among the rows that have more to say. */
     lines(f, hero) {
@@ -2319,15 +2343,20 @@ function wallProbe() {
         return Math.min(SPARE_LINES, Math.floor((row.h - row.min) / line));
       });
       // One row's height can raise another's (the orchestrator's card is never shorter than a worker's),
-      // so the shares are laid out as they will show, and give lines back until the wall holds.
-      for (;;) {
-        cards.forEach((el, i) => el.style.setProperty("--more", more[i]));
+      // so the shares are laid out as they will show, and the longest give lines back until the wall holds.
+      const holds = (cap) => {
+        cards.forEach((el, i) => el.style.setProperty("--more", Math.min(more[i], cap)));
         liftRows(grid);
-        const top = Math.max(...more);
-        if (!top || height() <= innerHeight) break;
-        more.forEach((m, i) => { if (m === top) more[i] = m - 1; });
+        return height() <= innerHeight;
+      };
+      let [cap, over] = [0, Math.max(...more) + 1];
+      if (over > 1 && holds(over - 1)) cap = over - 1;
+      else while (over - cap > 1) {
+        const mid = (cap + over) >> 1;
+        if (holds(mid)) cap = mid;
+        else over = mid;
       }
-      return new Map(cards.map((el, i) => [el.dataset.key, more[i]]));
+      return new Map(cards.map((el, i) => [el.dataset.key, Math.min(more[i], cap)]));
     },
     done: () => probe.remove(),
   };
