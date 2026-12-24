@@ -186,6 +186,32 @@ test("while a slider is held the hand wins, and let go it shows what the app tol
   assert.deepEqual([s.x.value, s.meter.x], ["90", 0.9]);
 });
 
+test("a slider is let go when the window loses the pointer, and the app is asked afresh when it comes back", async () => {
+  const s = setup();
+  s.push();
+  s.x.fire("pointerdown");
+  s.win.fire("blur");
+  s.push({ x: 0.2 });
+  assert.equal(s.x.value, "20", "no button came up here, and it follows all the same");
+  s.meter.x = 0.6; // its screen changed while the window was behind: nothing was told
+  s.win.fire("focus");
+  await tick(20);
+  assert.deepEqual([s.x.value, s.sent("meter_spot").length], ["60", 1]);
+});
+
+test("a meter shown for the first time is waited for", async () => {
+  const s = setup({ on: false });
+  s.show(true);
+  let there = false;
+  const waits = s.hand.size.idle().then(() => { there = true; });
+  await tick(10);
+  assert.equal(there, false);
+  s.push({ level: 4 });
+  await waits;
+  assert.equal(s.hand.size.view().value, 4);
+  await setup().hand.size.idle(); // one that is only slow to start holds up nothing
+});
+
 test("an older word that comes late changes nothing", () => {
   const s = setup();
   s.push();

@@ -175,13 +175,7 @@ pub fn move_meter(
         .unwrap_or_else(|| here.clone());
     // Windows sizes it for a monitor of another scale as it lands there, so its
     // place is worked out at that size and it is moved at this one (`reset_position`).
-    let sized = |v: i32| (f64::from(v) * there.scale / here.scale).round() as i32;
-    let landed = Rect {
-        w: sized(from.w),
-        h: sized(from.h),
-        ..from
-    };
-    let to = geometry::at_shares(landed, there.bounds, x, y);
+    let to = geometry::landed(from, &here, &there, x, y);
     crate::place(
         &window,
         from,

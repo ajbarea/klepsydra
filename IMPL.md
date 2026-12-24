@@ -29,7 +29,10 @@
   is the one source of truth: after every sizing, move, home change and drag tick, numbered so a late reply never undoes a newer word.
 - **Changed for it**: a resize grows from where the meter sat before its last resizes (`geometry::resize_base`), so sweeping up and back ends where it
   began; the pointer watcher leaves the mouse alone while a button pressed elsewhere is down, since the meter may pass under a held slider; `after` in
-  `registry.js` orders a reset (layout, size, place) and its Undo (the other way round).
+  `registry.js` orders a reset (shown, layout, size, place) and brings the rows the others move into it; `undoAfter` orders its Undo (size, layout,
+  place, shown).
+- Review r1 (independent, on PR #1035): 0 Blocking, 2 bugs, both fixed: Reset all left out the size and place the other rows were about to change; a
+  move onto a monitor of another scale kept the old size as the meter's for half a second, so `place` now reads the rect back.
 - **Verify**: `node --test src/*.test.js`; `fleet heavy bash scripts/build-windows.sh --check`; `fleet heavy uv run -q --no-project --with playwright
   python -I scripts/test_meter_sliders_browser.py`; `scripts/test_wall_browser.py` with the `settings_*` cases and `gauge_opacity_slider`.
 - **Not checked here**: the built Windows app: focus while the meter moves, smoothness, two monitors of different scale, place and size after a restart.

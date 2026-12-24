@@ -386,15 +386,25 @@ fn display_of(m: &tauri::Monitor) -> Display {
 }
 
 /// Move and resize to `to`, and tell the grip watcher, which also saves the
-/// spot once the moves settle.
+/// spot once the moves settle. A window that lands on a monitor of another scale
+/// is resized for it before this returns, so its rect is read back.
 fn place(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<(), String> {
     if to == from {
         return Ok(());
     }
-    if let Ok(mut r) = window.state::<Requested>().0.lock() {
-        *r = Some((to, Instant::now()));
-    }
+    let request = |at: Rect| {
+        if let Ok(mut r) = window.state::<Requested>().0.lock() {
+            *r = Some((at, Instant::now()));
+        }
+    };
+    let scale = window.scale_factor().ok();
+    request(to);
     move_resize(window, to)?;
+    if window.scale_factor().ok() != scale {
+        if let Some(landed) = placement(window) {
+            request(landed);
+        }
+    }
     window.state::<Moved>().0.store(true, Ordering::Relaxed);
     Ok(())
 }
@@ -490,9 +500,9 @@ fn set_size(
         }
         (false, _, None, Some(m)) => {
             let last = window.state::<Resized>().0.lock().ok().and_then(|r| *r);
-            let grown = geometry::resize_base(from, last);
+            let (grown, to) = geometry::regrow(from, last, w, h, m);
             base = Some(grown);
-            geometry::grow_from_edges(grown, w, h, m)
+            to
         }
         (false, _, None, None) => Rect { w, h, ..from },
     };
@@ -946,11 +956,10 @@ fn watch_grip(app: tauri::AppHandle) {
                 continue; // hold interactivity and skip the re-assert mid-drag
             }
 
-            // A press that began elsewhere keeps the mouse where it is: Settings'
-            // sliders may bring the gauge under the pointer that moves them.
-            if inside != interactive && !(inside && cursor.pressed) {
-                interactive = inside;
-                let _ = window.set_ignore_cursor_events(!inside);
+            let has = geometry::has_mouse(interactive, inside, cursor.pressed);
+            if has != interactive {
+                interactive = has;
+                let _ = window.set_ignore_cursor_events(!has);
             }
 
             // Twice a second. Measured: after the taskbar takes foreground the

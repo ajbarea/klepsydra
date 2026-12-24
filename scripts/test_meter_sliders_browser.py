@@ -296,6 +296,34 @@ def reset_and_undo(wall):
     page.close()
 
 
+def reset_all_reaches_what_the_others_move(wall):
+    """Reset all settings, from Compact over a large Full, and with the meter hidden: the question names size and place, both go back, and Undo returns all of it."""
+    starts = {
+        "Compact on": "window.__m.layout = 'compact'; window.__m.levels = { full: 4, compact: 0 };",
+        "hidden": "window.__m.shown = window.__meterShown = false; window.__m.levels = { full: 4, compact: 0 };",
+    }
+    for tag, app in starts.items():
+        page = sliders_open(wall, app=app)
+        was = meter(page)
+        page.click(".settings-foot .bulk-reset")
+        page.wait_for_selector(".reset-dialog[open]")
+        asked = page.evaluate("[...document.querySelectorAll('.reset-dialog li')].map((li) => li.textContent)")
+        wall.check(any(a.startswith("Size") and a.endswith("to 100%") for a in asked) and any(a.startswith("Position") and a.endswith("to its home") for a in asked), f"{tag}: the question names the meter's size and place", asked)
+        if SHOT:
+            page.screenshot(path=str(pathlib.Path(SHOT) / f"sliders-reset-all-{tag.split()[0].lower()}.png"))
+        page.click(".reset-dialog .end-confirm")
+        page.wait_for_selector(".settings-foot .bulk-undo:not([hidden])")
+        st, m = rest(page), meter(page)
+        wall.check([m["shown"], m["layout"], m["levels"], m["at"]] == [True, "full", {"full": 0, "compact": 0}, [1900, 1260]] and not st["rows"]["size"]["changed"] and not st["rows"]["spot"]["changed"],
+                   f"{tag}: the meter is shown, in Full, at 100% and at home", [m["shown"], m["layout"], m["levels"], m["at"], st["rows"]])
+        page.click(".settings-foot .bulk-undo")
+        page.wait_for_selector(".settings-foot .bulk-undo", state="hidden")
+        rest(page)
+        m = meter(page)
+        wall.check([m[k] for k in ("shown", "layout", "levels", "at")] == [was[k] for k in ("shown", "layout", "levels", "at")], f"{tag}: Undo brings back each of them", [m["shown"], m["layout"], m["levels"], m["at"]])
+        page.close()
+
+
 def a_refusal_puts_the_slider_back(wall):
     page = sliders_open(wall, app="window.__answers.move_meter = () => Promise.reject('its place could not be read.');")
     was = page.evaluate(STATE)["x"][0]
@@ -377,6 +405,7 @@ CASES = [
     the_hand_wins_while_it_holds,
     a_hidden_meter_turns_them_off,
     reset_and_undo,
+    reset_all_reaches_what_the_others_move,
     a_refusal_puts_the_slider_back,
     looks_right,
     the_meter_wears_what_the_slider_asks,

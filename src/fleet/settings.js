@@ -5,7 +5,7 @@
 
 import { createLog } from "../log.js";
 import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
-import { due, explained, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
+import { due, explained, resetEntries, resettable, settled, standing, told, undoReset, withMoved } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
 import { createSignin, signedInAs } from "./signin.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
@@ -505,8 +505,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         waiting = false;
         box.removeAttribute("aria-busy");
         if (container.hidden) return; // the page was left meanwhile
-        chosen = due(chosen);
-        if (chosen.length) chosen = await ask(chosen);
+        const now = due(chosen);
+        chosen = now.length ? await ask(withMoved(now, chosen)) : now;
       }
       if (!chosen.length) return;
       run(async () => {
@@ -536,7 +536,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     };
   }
 
-  /** Ask before every setting goes back: each one, from what to what. Resolves with `asked`, or none for a no. */
+  /**
+   * Ask before every setting goes back: each one, from what to what; a row the
+   * others move, only to what. Resolves with `asked`, or none for a no.
+   */
   function askAll(asked) {
     const dialog = $(".reset-dialog");
     const item = (e) => {
@@ -544,7 +547,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       const arrow = make("span", { textContent: " → " });
       arrow.setAttribute("aria-hidden", "true");
       const words = (v) => wordsFor(e, v);
-      return make("li", {}, make("b", { textContent: titleOf(e) }), " ", make("span", { className: "reset-from-to" }, words(e.picking?.() ?? e.shown.value), arrow, to, words(e.row.fallback)));
+      const from = due([e]).length ? [words(e.picking?.() ?? e.shown.value)] : [];
+      return make("li", {}, make("b", { textContent: titleOf(e) }), " ", make("span", { className: "reset-from-to" }, ...from, arrow, to, words(e.row.fallback)));
     };
     const [looks, works] = dialog.querySelectorAll("ul");
     looks.replaceChildren(...asked.filter((e) => !e.row.works).map(item));

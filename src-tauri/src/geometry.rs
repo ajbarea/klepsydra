@@ -135,6 +135,35 @@ pub fn at_shares(r: Rect, monitor: Rect, x: Option<f64>, y: Option<f64>) -> Rect
     clamp_into(Rect { x, y, ..r }, monitor)
 }
 
+/// `from` on `here` as it is once it stands at these shares of its free travel
+/// on `there` ([`at_shares`]): at the size a monitor of that scale gives it.
+pub fn landed(from: Rect, here: &Display, there: &Display, x: Option<f64>, y: Option<f64>) -> Rect {
+    let sized = |v: i32| (f64::from(v) * there.scale / here.scale).round() as i32;
+    let (w, h) = (sized(from.w), sized(from.h));
+    at_shares(Rect { w, h, ..from }, there.bounds, x, y)
+}
+
+/// Resize to `w` by `h` away from the edges it sits nearest, from where it sat
+/// before its last resizes ([`resize_base`]). Returns that rect and the new one.
+pub fn regrow(
+    from: Rect,
+    last: Option<(Rect, Rect)>,
+    w: i32,
+    h: i32,
+    monitor: Rect,
+) -> (Rect, Rect) {
+    let base = resize_base(from, last);
+    let to = clamp_into(grow_from_edges(base, w, h, monitor), monitor);
+    (base, to)
+}
+
+/// Whether the gauge has the mouse now: while the pointer is `inside` its hit
+/// areas, but not when it came there with a button `pressed` elsewhere.
+/// Settings' sliders may bring the gauge under the pointer that moves them.
+pub fn has_mouse(had: bool, inside: bool, pressed: bool) -> bool {
+    inside && (had || !pressed)
+}
+
 /// Whether `a` and `b` start at the same spot, give or take a rounded pixel.
 pub fn same_spot(a: Rect, b: Rect) -> bool {
     (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1
@@ -515,10 +544,9 @@ mod tests {
         ] {
             let (mut at, mut last) = (from, None);
             for zoom in [1.1, 1.5, 2.358, 1.5, 0.751, 1.0] {
-                let base = resize_base(at, last);
                 let (w, h) = ((420.0 * zoom) as i32, (100.0 * zoom) as i32);
-                at = clamp_into(grow_from_edges(base, w, h, SCREEN), SCREEN);
-                last = Some((base, at));
+                let grown = regrow(at, last, w, h, SCREEN);
+                (at, last) = (grown.1, Some(grown));
             }
             assert_eq!(at, from);
         }
@@ -526,6 +554,38 @@ mod tests {
         let moved = Rect::new(5, 5, 420, 100);
         let last = Some((Rect::new(740, 480, 420, 100), Rect::new(700, 480, 460, 110)));
         assert_eq!(resize_base(moved, last), moved);
+        // Never off its screen, however large.
+        let (base, to) = regrow(Rect::new(1700, 900, 220, 100), None, 2000, 300, SCREEN);
+        assert_eq!((base.x, to), (1700, Rect::new(0, 700, 2000, 300)));
+    }
+
+    #[test]
+    fn brought_back_to_a_screen_of_another_scale_it_stands_where_it_stood() {
+        let small = display("A", Rect::new(-1920, 0, 1920, 1080));
+        let large = Display {
+            scale: 1.5,
+            ..display("B", Rect::new(0, 0, 2880, 1620))
+        };
+        let was = Rect::new(-1500, 300, 420, 58);
+        let (x, y) = shares(was, small.bounds);
+        let there = landed(was, &small, &large, Some(1.0), Some(1.0));
+        assert_eq!(there, Rect::new(2880 - 630, 1620 - 87, 630, 87));
+        assert_eq!(landed(there, &large, &small, x, y), was);
+        // On its own screen only the place changes.
+        let here = landed(was, &small, &small, Some(0.0), None);
+        assert_eq!(here, Rect::new(-1920, 300, 420, 58));
+        // At the size it has there, home reads as home.
+        let home = default_rect(&large, 420.0, 58.0);
+        let again = default_rect(&large, f64::from(home.w) / 1.5, f64::from(home.h) / 1.5);
+        assert!(same_spot(home, again));
+    }
+
+    #[test]
+    fn a_button_pressed_elsewhere_keeps_the_mouse_from_the_gauge() {
+        assert!(!has_mouse(false, true, true), "it came under a held slider");
+        assert!(has_mouse(false, true, false));
+        assert!(has_mouse(true, true, true), "a press on the gauge itself");
+        assert!(!has_mouse(true, false, true) && !has_mouse(true, false, false));
     }
 
     #[test]

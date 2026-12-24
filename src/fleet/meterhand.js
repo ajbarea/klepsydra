@@ -103,6 +103,8 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
   const drawn = { size: null, spot: null }; // what draws each row, once it is on the page
   const waiting = new Set(); // { test, done }
   let looks = "";
+  let wasOn = meterOn();
+  let shownAt = Number.NEGATIVE_INFINITY; // when it was last shown: one hidden since the app started is first told of soon after
 
   const now = (key) => hand[key] ?? heard?.[key] ?? null;
   /** Resolves true once `test()` holds, false after `wait`. */
@@ -199,6 +201,8 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
   }
 
   function draw() {
+    if (meterOn() && !wasOn) shownAt = performance.now();
+    wasOn = meterOn();
     if (!meterOn() || !heard) {
       held.clear();
       for (const key of Object.keys(hand)) delete hand[key];
@@ -219,6 +223,7 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
   /** Resolves once nothing asked for is on its way and the meter wears the layout last chosen. */
   async function idle() {
     await Promise.all([sizes.idle(), places.idle()]);
+    if (!heard && performance.now() - shownAt < wait) await until(() => heard || !meterOn());
     if (!heard || !meterOn()) return;
     const compact = await invoke("get_layout").catch(() => null);
     if (typeof compact === "boolean") await until(() => !meterOn() || (heard.layout === "compact") === compact);

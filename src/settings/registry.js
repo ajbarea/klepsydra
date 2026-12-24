@@ -16,8 +16,10 @@
 // changed and offers a way back. `stage` names the part of the live preview
 // (fleet/stage.js) the row changes, lit while the row is in use. `works`
 // marks a setting that changes how the app works, not how it looks: Reset all
-// names those apart. `after` names the rows that move this one: a reset of
-// several gives it its value once they have theirs, and an Undo before them.
+// names those apart. `after` names the rows that move this one, so a reset of
+// one of them reaches this one too, once they have their values; `undoAfter`,
+// the rows an Undo puts back before it. `undoTo: "start"`: an Undo gives it what
+// it held before the reset began, not what the others had made of it by its turn.
 
 import { DARK, LIGHTS } from "../fleet/palette.js";
 import { STEP as OPACITY_STEP } from "../opacity.js";
@@ -129,6 +131,7 @@ export const ROWS = [
     control: { type: "toggle" },
     bind: "meter",
     fallback: true,
+    undoAfter: ["meter_size", "compact", "meter_spot"], // a hidden meter takes neither
     stage: "meter",
   },
   {
@@ -140,6 +143,7 @@ export const ROWS = [
     read: (invoke) => invoke("get_layout"),
     write: (invoke, compact) => invoke("set_layout_mode", { compact: Boolean(compact) }),
     fallback: false,
+    undoAfter: ["meter_size"], // the size reset was the other layout's
     stage: "meter",
   },
   {
@@ -174,6 +178,8 @@ export const ROWS = [
     bind: "meterSpot",
     fallback: "home",
     after: ["meter_shown", "compact", "meter_size"],
+    undoAfter: ["meter_size", "compact"],
+    undoTo: "start",
     stage: "meter",
   },
   {
