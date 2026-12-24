@@ -20,7 +20,7 @@ def probe(tries):
     said = collections.Counter()
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        for when in ("commit", "load"):
+        for when in ("commit",):
             for _ in range(tries):
                 page = browser.new_page(viewport={"width": 1920, "height": 1000})
                 page.goto(f"http://127.0.0.1:{server.server_address[1]}/src/wall.html?demo=16", wait_until=when)
@@ -41,4 +41,4 @@ if len(sys.argv) > 1:
 else:
     for legacy in (None, "1", None, "1"):
         env = {k: v for k, v in os.environ.items() if k != "PLAYWRIGHT_LEGACY_SCREENSHOT"} | ({"PLAYWRIGHT_LEGACY_SCREENSHOT": legacy} if legacy else {})
-        subprocess.run([sys.executable, "-I", __file__, "200"], env=env, check=True)
+        subprocess.run([sys.executable, "-I", __file__, "500"], env=env, check=True)

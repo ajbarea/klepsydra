@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch browser-ci-659 (#659, #669, #1058): the wall, phone and rooms browser suites in CI
+- **Slice**: `.github/workflows/browser.yml` runs what `scripts/ci-gate-browser.sh --plan` lists: the wall in parts, phone, rooms. `scripts/browser_suite.py`
+  picks a part's cases at run time by `scripts/wall-case-seconds.json` (no case is moved or renamed: cards-968 has open branches on that file), and leaves
+  a picture of each open page when a check fails. An unknown case name, or a case that checks nothing, now fails.
+- **Steps**: 1 first run on GitHub (times, red cases); 2 fix each red case or file it; 3 five clean runs; 4 one wall and one phone case broken on purpose;
+  5 `ci.yml` calls `browser.yml`; 6 Opus review, merge; 7 after stable runs on main, the required gate job waits on it.
+- **Temporary, take out before the PR is ready**: browser.yml's `push` trigger and `probe` job, `scripts/shot_probe.py`, the `browser.yml/...` skips in ci-gate.toml.
+- **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
+
 ## Branch feat/meter-edge (#1050): the meter may go a little past the screen's edge
 - **Slice**: `geometry.rs` holds the one allowance (`PAST`, `most_off`): Settings' place sliders run from -10% to 110%, and past an edge they count the
   meter's own size, a quarter of it at the ends, each way on its own. `keep_past` carries it through a resize, a pinned zoom, a restart and a home saved there;

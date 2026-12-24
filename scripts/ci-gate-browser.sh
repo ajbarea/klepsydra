@@ -5,13 +5,13 @@
 #   --plan      the suites as a JSON list, for CI's job matrix: all of them, or none when
 #               CI_GATE_CHANGED_FILE (the list `ci_gate.py changed` prints) reaches no file they
 #               read; with no list, all of them
-#   --install   Playwright's headless Chromium and the system packages it needs
+#   --install   Playwright's headless Chromium, the system packages it needs and the pages' font
 #   SUITE       one entry of that list: "wall 2/6", phone or rooms
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Pinned, so a new release turns no pull request red on its own.
 playwright=playwright==1.66.1
-wall_parts=8
+wall_parts=6
 suites=()
 for i in $(seq "$wall_parts"); do suites+=("wall $i/$wall_parts"); done
 suites+=(phone rooms)
@@ -48,7 +48,12 @@ case ${1:-} in
       echo '[]'
     fi
     ;;
-  --install) py -m playwright install --with-deps --only-shell chromium ;;
+  --install)
+    py -m playwright install --with-deps --only-shell chromium
+    # The pages' type is Segoe UI, then Inter: without either, a runner lays them out in a wider
+    # face no wall is measured in.
+    sudo apt-get install -y fonts-inter
+    ;;
   "wall "[0-9]*) py scripts/test_wall_browser.py --part "${1#wall }" ;;
   phone | rooms) py "scripts/test_$1_browser.py" ;;
   *) echo "ci-gate-browser: no suite ${1@Q}" >&2; exit 2 ;;

@@ -65,6 +65,17 @@ class Split(unittest.TestCase):
             if isinstance(f, ast.FunctionDef) and [a.arg for a in f.args.args] == ["wall"]:
                 self.assertTrue(f.name in listed or f.name in called, f"{f.name} is in no list of cases")
 
+    def test_no_name_is_defined_twice(self):
+        """A second definition replaces the first for every case, wherever it stands: a list of
+        calls became a script this way, and its check failed for weeks (#659)."""
+        for name in ("wall", "phone", "rooms"):
+            seen = set()
+            for n in ast.parse((HERE / f"test_{name}_browser.py").read_text()).body:
+                names = [n.name] if isinstance(n, ast.FunctionDef | ast.ClassDef) else [x.id for x in getattr(n, "targets", []) if isinstance(x, ast.Name)]
+                for d in names:
+                    self.assertNotIn(d, seen, f"test_{name}_browser.py:{n.lineno}")
+                    seen.add(d)
+
     def test_an_argument_that_names_nothing_ends_the_run(self):
         for argv in (["gone"], ["a", "gone"], ["--part"], ["--part", "3/2"], ["--part", "0/2"], ["--part", "1"], ["--part", "1/2", "a"]):
             with self.assertRaises(SystemExit) as end, open(os.devnull, "w") as null:
