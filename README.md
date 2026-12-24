@@ -202,9 +202,9 @@ is the tested version.
 make install-hooks   # from the main checkout
 ```
 
-It copies 16 files into `~/.claude`: the status line, the fleet, engine,
-wrap-up, pane-died, browser, orchestrator, PR gate and Copilot error hooks, the
-launcher and its tmux settings, the agy settings (two files) and rules, the
+It copies the files `HOOK_COPIES` lists into `~/.claude`: the status line, the fleet, engine,
+wrap-up, pane-died, browser, orchestrator, agent card, PR gate and Copilot error hooks, the
+card itself, the sign-in script, the launcher and its tmux settings, the agy settings (two files) and rules, the
 wrap-up skill and the cast (as
 `klepsydra-cast.json`), and archives a copy it replaces. When `~/.gemini`
 exists, it also merges `klepsydra-agy.json` into `~/.gemini/config/hooks.json`,

@@ -132,6 +132,26 @@ different threat, and a text check cannot hold it: #749 moves that boundary to
 the operating system. It also leaves config the fleet's scripts do not run from alone:
 `~/.claude/settings.json`, the systemd units and the agy and Copilot hook files.
 
+## The agent card (#1011)
+
+A new agent used to learn these rules by being refused. Now each session and each helper gets a
+short card before its first command: the forms that pass, for the kinds of refusal that made up at
+least 2% of a week's.
+
+| Part | Where |
+|---|---|
+| The lines, each with commands that must pass and one that must be refused | `fleet/guard/agent_card.py` |
+| The card as text, built from it with `--write` | `hooks/klepsydra-agent-card.md` |
+| The hook that gives it, at `SessionStart` and `SubagentStart` | `hooks/klepsydra-agent-card.sh`, registered by `fleet install` |
+
+The commands on it are the guard's own ways out, and `test_agent_card.py` judges every example with
+the guard. So a rule cannot change while the card still says the old thing. The rules of the phylax
+plugin are quoted, not tested here.
+
+`fleet guard stats` says whether it helps, for helpers and for sessions: refusals each, the share
+refused, and how often one meets a kind again. A kind many helpers meet once belongs on the card. A kind one helper
+meets again and again has an unclear message or a wrong rule.
+
 ## Speed
 
 A call that names none of the guard's trigger words (`claude`, `tmux`,

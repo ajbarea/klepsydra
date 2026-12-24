@@ -9,7 +9,8 @@
   fleet guard misfires [--json]   the marked ones, each judged again by this checkout's guard
   fleet guard log [N]             the last N refusals (20), newest last
   fleet guard stats [--days N] [--json]
-        refusals per 100 guarded calls and the share marked, over the last N days (7)
+        refusals per 100 guarded calls and the share marked, over the last N days (7); then for
+        helpers and for sessions, refusals by any guard: each one's, the share refused, repeats of a kind (#1011)
 
 The guard writes one fleet.guard.refused line to the fleet log per refusal; the session's
 transcript holds the call whole. A mark copies both, secrets redacted, to guard-misfires.jsonl
@@ -46,12 +47,12 @@ def load(path: str):
     return module
 
 
-def rows(path: Path, having: str = "") -> Iterator[dict]:
-    """PATH's JSON objects, one a line, of the lines HAVING that text; a torn line is skipped."""
+def rows(path: Path, *having: str) -> Iterator[dict]:
+    """PATH's JSON objects, one a line, of the lines HAVING any of those texts; a torn line is skipped."""
     try:
         with path.open(encoding="utf-8", errors="replace") as f:
             for line in f:
-                if having not in line:
+                if having and not any(x in line for x in having):
                     continue
                 try:
                     d = json.loads(line)
@@ -208,21 +209,70 @@ def log(args: argparse.Namespace) -> int:
     return 0
 
 
-def guarded_calls(since: str) -> int:
-    """The guarded tool calls the transcripts hold since SINCE (UTC, ISO), each counted once
-    by its id: a resumed session copies its history."""
+REFUSED = re.compile(r"(?:<tool_use_error>)?PreToolUse:\w+ hook error: (.*)", re.S)
+
+
+def refused_kind(block: object) -> str | None:
+    """What a tool result BLOCK was refused for, as one text for every call of that kind: the
+    message's first words with the names in it left out. None when no hook refused it."""
+    if not isinstance(block, dict) or block.get("type") != "tool_result" or not block.get("is_error"):
+        return None
+    m = REFUSED.match(block["content"]) if isinstance(block.get("content"), str) else None
+    if not m:
+        return None
+    rule = re.match(r"fleet-guard \([\w-]+\): ", m[1])  # (its rule is in brackets, as a name may be)
+    head = rule[0] if rule else ""
+    return head + " ".join(re.sub(r"`[^`]*`|\([^)]*\)?|\S*[/$~'\"\d]\S*", "_", m[1][len(head) : len(head) + 200]).split()[:8])
+
+
+def transcripts(since: str) -> tuple[int, dict[str, dict[str, collections.Counter]]]:
+    """What the transcripts hold since SINCE (UTC, ISO): how many guarded calls, each counted once
+    by its id (a resumed session copies its history), and for each agent that made any call, a
+    helper or a session, how often a hook refused it, by kind. A helper's own file holds its calls."""
     start = dt.datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp()
-    ids = set()
+    ids, refused = set(), set()
+    agents: dict[str, dict[str, collections.Counter]] = {"helpers": {}, "sessions": {}}
     for f in (f for root in projects() for f in root.rglob("*.jsonl")):
         try:
             if f.stat().st_mtime < start:
                 continue
         except OSError:
             continue
-        for d in rows(f, '"tool_use"'):
-            if isinstance(d.get("timestamp"), str) and d["timestamp"] >= since:
-                ids.update(b["id"] for b in tool_calls(d) if b.get("name") in GUARDED and isinstance(b.get("id"), str))
-    return len(ids)
+        mine = agents["helpers" if "subagents" in f.parts else "sessions"]
+        for d in rows(f, '"tool_use"', "hook error: "):
+            if not isinstance(d.get("timestamp"), str) or d["timestamp"] < since:
+                continue
+            called = tool_calls(d)
+            ids.update(b["id"] for b in called if b.get("name") in GUARDED and isinstance(b.get("id"), str))
+            if called:
+                mine.setdefault(f.stem, collections.Counter())
+            content = d["message"].get("content") if isinstance(d.get("message"), dict) else None
+            for b in content if isinstance(content, list) else ():
+                if (kind := refused_kind(b)) and b.get("tool_use_id") not in refused:
+                    refused.add(b.get("tool_use_id"))
+                    mine.setdefault(f.stem, collections.Counter())[kind] += 1
+    return len(ids), agents
+
+
+def agent_stats(agents: dict[str, collections.Counter]) -> dict:
+    """The numbers the agent card is judged by (#1011): how many refusals an agent meets, how many
+    agents meet any, and how often one meets a kind again."""
+    total, met = sum(c.total() for c in agents.values()), sum(1 for c in agents.values() if c)
+    again = collections.Counter()
+    first = collections.Counter()
+    for c in agents.values():
+        first.update(c.keys())
+        again.update({k: n - 1 for k, n in c.items() if n > 1})
+    kinds = sorted(first, key=lambda k: (-first[k] - again[k], k))[:10]
+    return {
+        "agents": len(agents),
+        "refused": met,
+        "share_refused": round(met / len(agents), 3) if agents else None,
+        "refusals": total,
+        "per_agent": round(total / len(agents), 2) if agents else None,
+        "repeats": again.total(),
+        "kinds": [{"kind": k, "agents": first[k], "repeats": again[k]} for k in kinds],
+    }
 
 
 def stats(args: argparse.Namespace) -> int:
@@ -234,7 +284,8 @@ def stats(args: argparse.Namespace) -> int:
     mine = [r for r in refusals() if r["ts"] >= since and SESSION.fullmatch(r.get("session_id") or "")]
     seen = marks()
     kinds = collections.Counter(seen[r["run_id"]].get("mark") if r["run_id"] in seen else "unmarked" for r in mine)
-    calls = guarded_calls(since)
+    calls, agents = transcripts(since)
+    met = {who: agent_stats(agents[who]) for who in ("helpers", "sessions")}
     bad = kinds["wrong"] + kinds["suggestion"]
     d = {
         "since": since,
@@ -244,6 +295,7 @@ def stats(args: argparse.Namespace) -> int:
         "marked": {k: kinds[k] for k in ("wrong", "suggestion", "right", "unmarked")},
         "misfire_share_at_least": round(bad / len(mine), 3) if mine else None,
         "by_rule": dict(collections.Counter(r["rule"] for r in mine).most_common()),
+        **met,
         "by_check": dict(collections.Counter(r["check"] for r in mine if r.get("check")).most_common()),
     }
     if args.json:
@@ -255,6 +307,12 @@ def stats(args: argparse.Namespace) -> int:
         print("rules: " + ", ".join(f"{k} {n}" for k, n in d["by_rule"].items()))
         # An unmarked refusal may be wrong too, so the share is a floor.
         print(f"marked: {kinds['wrong']} wrong, {kinds['suggestion']} with a way that fails, {kinds['right']} right; {kinds['unmarked']} unmarked. Misfires: at least {100 * bad / len(mine):.0f}%")
+    for who, m in met.items():
+        # Often repeated: an unclear message or a wrong rule. Met once by many: a line for the agent card.
+        if m["agents"]:
+            print(f"{who}, by any guard: {m['refused']} of {m['agents']} refused at least once; {m['refusals']} refusals, {m['per_agent']} each, {m['repeats']} of them a kind it had met")
+        for k in m["kinds"][:5]:
+            print(f"  {k['agents']} {who}, {k['repeats']} repeats: {plain(k['kind'])}")
     return 0
 
 

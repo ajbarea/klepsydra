@@ -483,6 +483,7 @@ const NOT_SCANNED = {
   "hooks/klepsydra-agy-locked.json": "agy's lock policy, data the launcher and fleet delegate pass to --settings",
   "hooks/klepsydra-agy.json": "agy's settings, data the launcher passes to --settings",
   "hooks/klepsydra-copilot.json": "Copilot's preToolUse registration for the review cap, data fleet install writes to ~/.copilot/hooks",
+  "hooks/klepsydra-agent-card.md": "the agent card's text, prose built and tested by fleet/guard/agent_card.py",
   "hooks/klepsydra-engine-rules.md": "the helper rules for agy and Copilot sessions, prose",
 };
 

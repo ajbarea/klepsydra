@@ -235,6 +235,45 @@ class GuardLog(unittest.TestCase):
         self.assertIn("8.0 per 100", text)
         self.assertIn("at least 50%", text)
 
+    def helper(self, name, *said, root=".claude", start="2099-01-01T00:00:00.000Z"):
+        """Helper NAME's transcript: one Bash call for each of SAID, a hook's message or None for a call that ran."""
+        f = self.home / root / f"projects/p/{S1}/subagents/agent-{name}.jsonl"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open("a") as h:
+            for i, text in enumerate(said):
+                tid = f"toolu_{name}_{i}"
+                h.write(json.dumps({"timestamp": start, "message": {"content": [{"type": "tool_use", "id": tid, "name": "Bash", "input": {}}]}}) + "\n")
+                result = {"type": "tool_result", "tool_use_id": tid, "is_error": text is not None, "content": text or "PreToolUse:Bash hook error: only quoted"}
+                h.write(json.dumps({"timestamp": start, "message": {"content": [result]}}) + "\n")
+
+    def test_stats_of_helpers(self):
+        self.refuse()
+        sed = "<tool_use_error>PreToolUse:Bash hook error: fleet-guard (malformed): this sed script has a word the guard cannot read: {} is built"
+        loop = "PreToolUse:Bash hook error: phylax: this loop has no limit"
+        self.helper("a", sed.format("$x"), sed.format("/tmp/$y"), None, loop)
+        self.helper("b", sed.format("$z"), None)
+        self.helper("c", None)
+        self.helper("a", sed.format("$x"), root=".claude-rit")  # a copy of a's first call
+        self.helper("old", loop, start="2000-01-01T00:00:00.000Z")
+        f = self.home / f".claude/projects/p/{S1}/subagents/agent-reader.jsonl"  # it made no guarded call
+        f.write_text(json.dumps({"timestamp": "2099-01-01T00:00:00.000Z", "message": {"content": [{"type": "tool_use", "id": "toolu_r", "name": "Read", "input": {}}]}}) + "\n" + json.dumps({"timestamp": "2099-01-01T00:00:00.000Z", "message": None}) + "\n")
+        got = json.loads(self.run_cli("stats", "--json"))
+        d = got["helpers"]
+        self.assertEqual({k: d[k] for k in ("agents", "refused", "refusals", "per_agent", "repeats")}, {"agents": 4, "refused": 2, "refusals": 4, "per_agent": 1.0, "repeats": 1})
+        self.assertEqual(d["share_refused"], 0.5)
+        self.assertEqual([(k["agents"], k["repeats"]) for k in d["kinds"]], [(2, 1), (1, 0)])
+        self.assertIn("fleet-guard (malformed): this sed script", d["kinds"][0]["kind"])
+        self.assertEqual((got["sessions"]["agents"], got["sessions"]["refusals"]), (1, 0))  # (its transcript here holds no result)
+        text = self.run_cli("stats")
+        self.assertIn("helpers, by any guard: 2 of 4 refused at least once; 4 refusals, 1.0 each, 1 of them a kind it had met", text)
+        self.assertIn("sessions, by any guard: 0 of 1", text)
+
+    def test_stats_with_no_helper(self):
+        self.refuse()
+        d = json.loads(self.run_cli("stats", "--json"))["helpers"]
+        self.assertEqual((d["agents"], d["share_refused"], d["per_agent"]), (0, None, None))
+        self.assertNotIn("helpers", self.run_cli("stats"))
+
     def test_stats_counts_no_day_before_the_log_begins(self):
         self.calls(((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "Bash", "t1"))
         self.refuse(kept=False)
