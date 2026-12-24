@@ -186,7 +186,7 @@ test("every character has its figure and full portrait, and every face file has 
 
 test("#388: every character stands whole on a full card: its stand's two files, at the column's 2x and 1x width and its stand's aspect", () => {
   const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
-  const column = Number(css.match(/\n {2}--stand-w: (\d+)px;/)[1]);
+  const column = Number(css.match(/--stand-w: min\((\d+)px, \d+cqi, 100cqi - \d+px\);/)[1]); // the most a worker's column takes
   const canvas = (path) => {
     const webp = readFileSync(new URL(`./${path}`, import.meta.url));
     assert.ok(webp.toString("latin1", 12, 16) === "VP8X" && (webp[20] & 0x10) !== 0, `${path}: with alpha`);

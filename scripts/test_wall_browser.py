@@ -38,10 +38,12 @@ import json
 import re
 import os
 import pathlib
+import struct
 import sys
 import threading
 import time
 import traceback
+import zlib
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
@@ -1192,6 +1194,281 @@ def figure_stands_on_its_card(wall):
     wall.check(columns >= 30, "the column checks ran on every run's stand cards", columns)
 
 
+# The shared canvas every worker is drawn on (#824): 9:16, the head at 48% across and 18% down, painted to its foot.
+CANVAS = [0.5625, 0.48, 0.18]
+
+
+def flat_png(width, height, rgba):
+    """A `width` x `height` PNG of one colour, for a stand-in picture."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = (b"\0" + bytes(rgba) * width) * height
+    head = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def on_canvas(wall, body):
+    """The wall at 1920 with sixteen cards, every still figure a stand-in painted over the whole shared canvas."""
+    theme = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())
+    for c in theme["characters"].values():
+        if "idle" not in c:
+            c["stand"] = CANVAS
+    art, theme = flat_png(220, 391, (176, 128, 64, 255)), json.dumps(theme)
+    plain = wall.browser.new_page
+
+    def new_page(*args, **kwargs):
+        page = plain(*args, **kwargs)
+        page.route("**/*-stand*.webp", lambda r: r.fulfill(status=200, content_type="image/png", body=art))
+        page.route("**/themes/kourai.json", lambda r: r.fulfill(status=200, content_type="application/json", body=theme))
+        return page
+
+    wall.browser.new_page = new_page
+    try:
+        page = wall.open(1920, 1000, 16, body)
+    finally:
+        wall.browser.new_page = plain
+    pick(page, "comfortable")
+    return page
+
+
+WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')].map((c) => {
+  const r = c.getBoundingClientRect(), f = c.querySelector('.figure').getBoundingClientRect(), look = c.querySelector('.look').getBoundingClientRect();
+  return { name: c.querySelector('.name').textContent, w: +f.width.toFixed(2), rise: +(r.top - f.top).toFixed(1), tall: Math.round(r.height), past: Math.round(f.bottom - r.bottom),
+    foot: +(r.bottom - c.clientTop - look.bottom).toFixed(1), clipped: getComputedStyle(c.querySelector('.look')).clipPath !== 'none',
+    faded: getComputedStyle(c.querySelector('.figure')).maskImage !== 'none' };
+})"""
+
+
+PLAY_ON_LINE = """() => [...document.querySelectorAll('#wall > .card.has-stand:is(.asking, .tone-error):not(.slim, .orchestrator)')].map((c) => {
+  const play = c.querySelector('.play'), line = c.querySelector(c.classList.contains('asking') ? '.ask' : '.error');
+  if (!c.dataset.tight || play.hidden) return null;
+  const p = play.getBoundingClientRect(), l = line.getBoundingClientRect(), hit = document.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2);
+  const words = [...line.querySelectorAll('.ask-lead, .ask-keep')].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+  const on = p.top >= l.top - 4 && p.bottom <= l.bottom + 4 && p.right <= l.right + 1 && words.every((r) => r.right <= p.left + 1 || r.bottom <= p.top + 1);
+  return on && (play.contains(hit) || p.bottom > innerHeight) ? null : { name: c.querySelector('.name').textContent, play: [p.left, p.top, p.right, p.bottom], line: [l.left, l.top, l.right, l.bottom], hit: hit?.className };
+}).filter(Boolean)"""
+
+
+# The rows of each worker's card that run into the row above them. An ask's own Play sits on its line.
+ROWS_APART = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')].flatMap((c) => {
+  const boxes = ['header', '.where', '.ask', '.said .reply', '.said .error', '.wrapup', '.actions'].map((q) => c.querySelector(q))
+    .filter((e) => e && e.checkVisibility() && e.offsetWidth > 1).map((e) => [e.className || e.tagName, e.getBoundingClientRect()]);
+  const apart = boxes.slice(1).filter(([, r], i) => r.top < boxes[i][1].bottom - 0.5).map(([q]) => `${c.querySelector('.name').textContent}: ${q}`);
+  const lead = c.querySelector('.ask-lead'); // an ask keeps some of its words, however tight the card
+  return lead?.checkVisibility() && lead.textContent && lead.getBoundingClientRect().width < 24 ? [...apart, `${c.querySelector('.name').textContent}: no words of the ask`] : apart;
+})"""
+
+
+def workers_at_one_scale(wall):
+    """#824 (AJ, 12-23): every worker's figure is one size, whatever its card's
+    width, height or words, and reaches the card's foot, which cuts it. With
+    pictures on the shared canvas no figure stops short in any window from 420
+    to 2560 px: as the demo is, all asking, all in error, with a wrap-up's line
+    on each, or a note. The figure's size follows the window's edge with no
+    step while it is dragged. A card taller than its figure (Full text open)
+    fades the figure's foot rather than show a straight cut."""
+    widths = (405, 420, 450, 500, 700, 855, 912, 930, 960, 1280, 1348, 1800, 1920, 2560)  # 405: the narrowest window less a scrollbar
+    wrapup = "Not ready: the sweep is still running and two pull requests wait for a review that has not started yet"
+    silent = json.loads(busy(16))
+    for s in silent["sessions"]:
+        s.pop("reply_at", None)  # no spoken reply kept: no Play button
+    silent = json.dumps(silent)
+    states = (
+        ("demo", None, None),
+        ("asking", busy(16), None),
+        ("error", busy(16, "error"), None),
+        ("asking, wrapping up", busy(16), "wrapup"),
+        ("error, wrapping up", busy(16, "error"), "wrapup"),
+        ("asking, with a note", busy(16), "note"),
+        ("error, with a note", busy(16, "error"), "note"),
+        ("demo, wrapping up, with a note", None, "wrapup note"),
+        ("asking, wrapping up, with a note", busy(16), "wrapup note"),
+        ("error, wrapping up, with a note", busy(16, "error"), "wrapup note"),
+        ("asking with no clip", silent, None),
+        ("asking with no clip, wrapping up", silent, "wrapup"),
+        ("asking in layout D, with a note", busy(16), "D wrapup note"),
+    )
+    for name, body, extra in states:
+        page = on_canvas(wall, body)
+        page.evaluate("""([extra, wrapup]) => {
+          if (extra?.includes('D')) for (const b of document.querySelectorAll('#wall > .card .to-needs')) b.hidden = false; for (const c of document.querySelectorAll('#wall > .card')) {
+          if (extra?.includes('wrapup')) Object.assign(c.querySelector('.wrapup'), { hidden: false, textContent: wrapup });
+          if (extra?.includes('note')) c.querySelector('.note').textContent = 'That terminal is on another desktop.';
+        } }""", [extra, wrapup])
+        for width in widths:
+            page.set_viewport_size({"width": width, "height": 1000})
+            laid(page)
+            got = page.evaluate(WORKERS)
+            sizes, rises = {g["w"] for g in got}, {g["rise"] for g in got}
+            ok = len(got) >= 9 and len(sizes) == 1 and max(rises) - min(rises) <= 1.1  # a needs-you border is a pixel wider
+            ok = ok and all(g["past"] >= 0 and g["clipped"] and abs(g["foot"]) <= 1 and (g["past"] <= 3 or not g["faded"]) for g in got)
+            # What the foot cuts off adds no height: the page is as tall with every figure as without.
+            past = page.evaluate("""() => { const tall = () => document.documentElement.scrollHeight; const looks = [...document.querySelectorAll('#wall .look, #wall .aura')];
+              const full = tall(); for (const el of looks) el.style.display = 'none';
+              const bare = tall(); for (const el of looks) el.style.display = ''; return full - bare; }""")
+            ok = ok and past <= 1
+            wall.check(ok, f"{name} at {width}: {len(got)} workers at one size ({sorted(sizes)}), each cut by its card's foot",
+                       min(got, key=lambda g: g["past"], default=None))
+            if name != "demo" and width in (420, 930, 1920):
+                lost = page.evaluate(PLAY_ON_LINE) + page.evaluate(ROWS_APART)
+                wall.check(not lost, f"{name} at {width}: no row runs into another, and a reply that gave way left Play on its card's own line", lost[:3])
+        page.close()
+    page = on_canvas(wall, None)
+    page.set_viewport_size({"width": 420, "height": 1000})
+    laid(page)
+    bad, last, card = [], None, None
+    CARD = "() => { const c = document.querySelector('#wall > .card:not(.orchestrator)'), r = c.getBoundingClientRect(); return { left: r.left, width: r.width, cols: getComputedStyle(c.parentElement).gridTemplateColumns.split(' ').length }; }"
+    for width in range(405, 1000, 4):  # the window's edge dragged, one frame a step, no settle
+        page.set_viewport_size({"width": width, "height": 1000})
+        got = page.evaluate(WORKERS)
+        sizes, short = {g["w"] for g in got}, min(g["past"] for g in got)
+        size = max(sizes)
+        if len(sizes) != 1 or short < 0 or (last is not None and not -0.01 <= size - last <= 2.2):
+            bad.append([width, sorted(sizes), last, short])
+        now = page.evaluate(CARD)
+        if card and card["cols"] == now["cols"] and (abs(now["left"] - card["left"]) > 2.1 or not -0.1 <= now["width"] - card["width"] <= 4.1):
+            bad.append([width, card, now])
+        last, card = size, now
+    wall.check(not bad, "the figures follow a dragged window edge with no step back and no jump, each reaching its card's foot", bad[:5])
+    page.set_viewport_size({"width": 1920, "height": 1000})
+    laid(page)
+    page.evaluate("""() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')) {
+      c.querySelector('.reply').textContent = 'A reply long enough to run well past the figure. '.repeat(12); c.querySelector('.unfold').click(); } }""")
+    laid(page)
+    got = page.evaluate(WORKERS)
+    tall = [g for g in got if g["past"] < 0]
+    wall.check(bool(tall) and all(g["faded"] for g in tall), "a card taller than its figure fades the figure's foot", got[:3])
+    # An arriving figure leaps past its card's top: at the leap's height the clip still holds all of it.
+    cut = page.evaluate("""() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator, .has-loop)')].map((c) => {
+      c.classList.add('arriving');
+      for (const a of c.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 396; }
+      const [top, side] = getComputedStyle(c.querySelector('.look')).clipPath.match(/-?[\\d.]+px/g).map(parseFloat);
+      const look = c.querySelector('.look').getBoundingClientRect(), art = c.querySelector('.figure').getBoundingClientRect();
+      c.classList.remove('arriving');
+      return { name: c.querySelector('.name').textContent, over: Math.round(look.top - art.top), left: Math.round(look.left - art.left), top, side };
+    }).filter((g) => g.over < 1 || g.over > -g.top || g.left > -g.side)""")
+    wall.check(not cut, "an arriving figure is whole at the top of its leap", cut[:3])
+    page.close()
+
+
+def tight_cards_give_and_take(wall):
+    """#824: a card too tall for its figure gives up rows as its words change,
+    with no resize, and has them back after. A phone or tablet's page, whose
+    cards are not cut to a figure, keeps every row."""
+    # A note speaks and falls silent with no paint of its card.
+    page = on_canvas(wall, busy(16))
+    page.set_viewport_size({"width": 930, "height": 1000})
+    laid(page)
+    TIGHT = "() => [...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.tight ?? '')"
+    # One card's note, beside a taller row-mate, so the wall's own size never changes.
+    page.evaluate("() => { document.querySelectorAll('#wall > .card')[1].style.minHeight = '560px'; }")
+    laid(page)
+    say = "(text) => { document.querySelectorAll('#wall > .card')[2].querySelector('.note').textContent = text; }"
+    before = page.evaluate(TIGHT)
+    page.evaluate(say, "That terminal is on another desktop. Bring it here, or open the session in a new one.")
+    laid(page)
+    spoke, short = page.evaluate(TIGHT), [g for g in page.evaluate(WORKERS)[1:2] if g["past"] < 0]
+    page.evaluate(say, "")
+    laid(page)
+    wall.check(spoke != before and not short, "a card makes room for a note as it appears", [before, spoke, short[:2]])
+    wall.check(page.evaluate(TIGHT) == before, "and has its rows back when the note goes", [before, page.evaluate(TIGHT)])
+    # So does the Undo window, which no paint announces either.
+    page.evaluate("""() => { const e = document.querySelectorAll('#wall > .card')[2].querySelector('.ending');
+      e.querySelector('.ending-text').textContent = 'Ending the session in 5 s'; e.hidden = false; }""")
+    laid(page)
+    ending, short = page.evaluate(TIGHT), [g for g in page.evaluate(WORKERS)[1:2] if g["past"] < 0]
+    wall.check(ending != before and not short, "a card makes room for the Undo window", [before, ending, short[:2]])
+    page.evaluate("() => { document.querySelectorAll('#wall > .card')[2].querySelector('.ending').hidden = true; }")
+    laid(page)
+    wall.check(page.evaluate(TIGHT) == before, "and has its rows back when it shuts", [before, page.evaluate(TIGHT)])
+    # The repo's name, pressed by keyboard, is answered by a long note: it keeps the focus and its place.
+    held = page.evaluate("""async () => {
+      const cards = [...document.querySelectorAll('#wall > .card.has-stand:not(.orchestrator, .slim)')].slice(0, 6), lost = [];
+      let pressed = 0;
+      for (const c of cards) {
+        const name = c.querySelector('.where .repo');
+        if (!name.checkVisibility()) continue; // a card already as tight as that shows none to press
+        pressed++;
+        name.tabIndex = 0;
+        name.focus();
+        c.querySelector('.note').textContent = 'The folder /home/aj/ajsoftworks/klepsydra is not there any more. Open it from the terminal, or end the session.';
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+        if (document.activeElement !== name || !name.checkVisibility()) lost.push(c.dataset.key);
+        c.querySelector('.note').textContent = '';
+      }
+      return [pressed, lost];
+    }""")
+    wall.check(held[0] >= 3 and not held[1], "a pressed repo name keeps the focus while its answer shows", held)
+    # The mouse goes from that name to Open terminal: the button is still under the pointer as it is let go.
+    lost, tried = [], 0
+    page.evaluate("""() => { window.__opened = []; addEventListener('click', (e) => { const j = e.target.closest?.('.jump');
+      if (j) { window.__opened.push(j.closest('.card').dataset.key); e.preventDefault(); e.stopImmediatePropagation(); } }, true); }""")
+    for key in page.evaluate("[...document.querySelectorAll('#wall > .card.has-stand:not(.orchestrator, .slim)')].slice(0, 6).map((c) => c.dataset.key)"):
+        card = page.locator(f"#wall > .card[data-key='{key}']")
+        if not card.locator(".where .repo").is_visible():
+            continue
+        tried += 1
+        card.scroll_into_view_if_needed()
+        card.locator(".where .repo").evaluate("(n) => { n.tabIndex = 0; n.focus({ preventScroll: true }); }")
+        card.locator(".note").evaluate("(n) => { n.textContent = 'The folder /home/aj/ajsoftworks/klepsydra is not there any more. Open it from the terminal, or end the session.'; }")
+        laid(page)
+        card.locator(".jump").scroll_into_view_if_needed()
+        box = card.locator(".jump").bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(80)
+        page.mouse.up()
+        if key not in page.evaluate("window.__opened"):
+            lost.append(key)
+        card.locator(".note").evaluate("(n) => { n.textContent = ''; }")
+        laid(page)
+    wall.check(tried >= 3 and not lost, "a click on Open terminal lands after a pressed repo name's answer", [tried, lost])
+    page.close()
+    # A long note, on every card at once: no figure ends above its card's foot.
+    for width, kind in [(w, k) for w in (420, 454, 930, 1348, 1784, 1920) for k in ("asking", "error")]:
+        page = on_canvas(wall, busy(16, kind))
+        page.set_viewport_size({"width": width, "height": 1000})
+        laid(page)
+        page.evaluate("""() => { for (const n of document.querySelectorAll('#wall > .card .note'))
+          n.textContent = 'WSL did not answer within 15 seconds. The window may still come forward; if it does not, try again.'; }""")
+        laid(page)
+        short = [g for g in page.evaluate(WORKERS) if g["past"] < 0]
+        wall.check(not short, f"{width}, {kind}: a long note leaves no figure short", short[:3])
+        page.close()
+    # Auto turns the wall compact with tight cards on it: compact cards wear no step.
+    page = on_canvas(wall, busy(16))
+    page.set_viewport_size({"width": 930, "height": 5200})
+    pick(page, "auto")
+    laid(page)
+    tall = page.evaluate(TIGHT)
+    # With nothing changed, a look measures no tight card again, on the wall or on Auto's unseen copy of it.
+    page.evaluate("""() => { window.__fits = []; new MutationObserver((m) => window.__fits.push(...m.map((x) => x.target.dataset.key)))
+      .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-tight'] });
+      window.__copies = 0; new MutationObserver(() => { window.__copies++; }).observe(document.body, { childList: true });
+      dispatchEvent(new Event('resize')); }""")
+    page.wait_for_function("window.__copies > 0")
+    laid(page)
+    again = page.evaluate("[window.__copies, window.__fits]")
+    wall.check(any(tall) and not again[1], "an unchanged wall fits no card again", [again[0], again[1][:4]])
+    page.set_viewport_size({"width": 930, "height": 1000})
+    painted(page, "document.getElementById('wall').dataset.density === 'compact'")
+    laid(page)
+    wall.check(any(tall) and not any(page.evaluate(TIGHT)), "a card that turns compact has every row back", [tall, page.evaluate(TIGHT)])
+    page.close()
+    page = wall.browser.new_page(viewport={"width": 1280, "height": 900}, has_touch=True)
+    watch(page)
+    as_served(page)
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=busy(16)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.evaluate("document.getElementById('wall').dataset.density = 'comfortable'")
+    page.set_viewport_size({"width": 940, "height": 900})
+    laid(page)
+    wall.check(not any(page.evaluate(TIGHT)), "a served page's cards give up no row", page.evaluate(TIGHT))
+    page.close()
+
+
 def twins(width, chip=163, partial=False, why=False, base="demo-2-af_bella"):
     """Two working row-mates alike but for the guardrail chip (and, with `partial`, the partial mark;
     with `why`, neither card has a name or pane yet, so Open terminal says why it is off), both the
@@ -1960,7 +2237,7 @@ def idle_loop(wall):
     page.wait_for_function("!document.querySelector('video.loop').paused")
     wall.check(rest["paused"] and rest["t"] == 0, "a hidden window rests it on its first frame", rest)
     # Scrolled off screen, it rests.
-    page.set_viewport_size({"width": 1920, "height": 300})  # two rows of cards: the first scrolls out
+    page.set_viewport_size({"width": 1920, "height": 180})  # two rows of cards: the first scrolls out
     page.evaluate("[...document.querySelectorAll('.card')].at(-1).scrollIntoView({ block: 'end' })")
     try:  # the observer hears of it in its own time; the check below says if it never does
         page.wait_for_function("document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
@@ -9472,6 +9749,8 @@ def main() -> int:
             hero_arrives_scaled,
             portrait_outlives_card,
             hero_takes_the_room,
+            workers_at_one_scale,
+            tight_cards_give_and_take,
             figure_stands_on_its_card,
             chip_costs_no_row,
             row_gap_by_its_figures,

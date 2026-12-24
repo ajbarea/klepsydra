@@ -548,19 +548,63 @@ export function tally(sessions) {
   return t;
 }
 
+/** Where the hook cuts a message (PROMPT_CHARS in klepsydra-fleet.sh): only one this long may have lost its end. */
+export const KEPT_CHARS = 300;
+
+/** Whether `line` is the row under a table's headings, all dashes (GFM), `cut` when the text may end inside it. */
+function isRule(line, cut) {
+  const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  if (cut && /^:?$/.test(cells.at(-1))) cells.pop();
+  return cells.every((c) => /^:?-+:?$/.test(c));
+}
+
+/** The words of a table's row, its first cell naming the rest: "main: 9 failed, 3 passed". */
+function rowText(line) {
+  const cells = line.trim().replace(/^\|/, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim());
+  const said = cells.slice(1).filter(Boolean).join(", ");
+  return cells[0] && said ? `${cells[0]}: ${said}` : cells[0] || said;
+}
+
 // Markdown to clean one-line text for a preview. The wall sets it with
 // textContent, so this only removes markers; it never produces markup.
 // Emphasis needs a word boundary outside (snake_case, a*b, 2 * 3 stay); a
 // double marker is stripped even with a space inside, as `** x**` is still noise
 // in a preview. A "- " after "label: " is a list item the agent's reply had
 // flattened onto one line, so it goes too; a spaced dash elsewhere is prose.
+// A table keeps its words, "; " between its rows. The kept text is cut at a length,
+// so a marker may have lost its other half: an opening `**` left alone goes as well.
 export function plainText(md) {
   if (md == null) return md;
   const codes = [];
   const hold = (t) => `\u0000${codes.push(t) - 1}\u0000`;
   let fenced = false;
   const lines = [];
-  for (const raw of String(md).split(/\r?\n/)) {
+  let table = null; // the rows of the table being read
+  let blank = false; // whether the last line was
+  const endTable = (more) => {
+    if (!table) return;
+    const words = table.filter(Boolean).join("; ");
+    lines.push(more && words && !/[.!?:;][*_`]*$/.test(words) ? `${words}.` : words);
+    table = null;
+  };
+  const all = String(md).split(/\r?\n/);
+  const cut = [...String(md)].length >= KEPT_CHARS;
+  for (const [i, raw] of all.entries()) {
+    if (!fenced && raw.includes("|") && !/^\s*(```|~~~)/.test(raw)) {
+      if (table && !blank) { table.push(rowText(raw)); continue; }
+      endTable(true); // a blank line ends a table
+      // Headings: the rule is the next line, or a cut message ends before it could be.
+      const next = all[i + 1];
+      const last = cut && i + 2 >= all.length;
+      if (last && !next?.trim() ? /^\s*\|(?!\|).*\|/.test(raw) : next?.includes("|") && isRule(next, last)) {
+        table = [rowText(raw)];
+        blank = false;
+        all[i + 1] = "|"; // the rule says nothing
+        continue;
+      }
+    }
+    blank = !raw.trim();
+    if (!blank) endTable(true);
     if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; continue; }
     if (fenced) { lines.push(hold(raw)); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(raw)) continue;
@@ -568,6 +612,7 @@ export function plainText(md) {
       raw.replace(/^\s*(>\s?)+/, "").replace(/^\s*#{1,6}\s+/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""),
     );
   }
+  endTable(false);
   let t = lines.join(" ")
     .replace(/`+([^`]+?)`+/g, (_, c) => hold(c))
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
@@ -579,6 +624,7 @@ export function plainText(md) {
     .replace(/~~(.+?)~~/g, "$1")
     .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1")
     .replace(/(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])/g, "$1");
+  if (cut) t = t.replace(/(^|\s)\*\*(?=[^\s*/])(?!.*\*\*)/, "$1");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[i]).replace(/\s+/g, " ").trim();
 }
 

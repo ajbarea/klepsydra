@@ -173,7 +173,7 @@ test("#388: each character's loop is a file drop: six files beside its face and 
   const slots = loopSlots();
   // The stand's widths in css px, as wall.css lays them out: the short column, and the tall hero's.
   const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
-  const short = Number(css.match(/\n {2}--stand-w: (\d+)px;/)[1]);
+  const short = Number(css.match(/> \.card\.orchestrator \{ --stand-w: (\d+)px;/)[1]);
   const tall = Number(css.match(/\.wall\[data-hero="tall"\][^{]*\{ --stand-w: (\d+)px; \}/)[1]);
   assert.ok(slots.length >= 1, "Hephaestus's at least");
   for (const { theme, cast, voice, face } of slots) {
