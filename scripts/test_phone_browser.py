@@ -488,7 +488,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         run.check(sheet["dim"] == "rgba(0, 0, 0, 0.6)", f"{way}: the page behind it is dimmed", sheet["dim"])
         run.check(len(sheet["runs"]) == 1 and "tests/test_a.py:3" in sheet["runs"][0] and sheet["link"] == RED["url"], f"{way}: it holds the red run, its cause and its link", sheet)
         run.check([c.split()[0] for c in sheet["checks"]] == ["Failing", "Warning"] and sheet["folded"] == ["9 checks OK"], f"{way}: the checks that need a look, the rest folded", sheet)
-        run.check(sheet["open"] == ["klepsydra 385 \u22122 44 +1", f"{LONG} 3 1"] and sheet["sum"].startswith("388 issues (\u22122)"), f"{way}: open work, the most first, each repo's change, none with nothing", [sheet["open"], sheet["sum"]])
+        run.check(sheet["open"] == ["klepsydra 385 \u22122 44 +1", f"{LONG} 3 ? 1 ?"] and sheet["sum"].startswith("388 issues (\u22122)"), f"{way}: open work, the most first, each repo's change or a ? with no day of samples yet, none with nothing", [sheet["open"], sheet["sum"]])
         run.check(sheet["small"] == [] and sheet["sideways"] <= 0, f"{way}: the sheet's controls are 44 px and nothing scrolls sideways", sheet)
         page.evaluate("document.querySelector('.sheet[open] .ci-head').focus()")
         page.evaluate("document.querySelector('.sheet[open] .ci-runs li').dataset.mine = '1'")
@@ -526,11 +526,11 @@ def check_header(run, browser, addr, folder, snapshot, shot):
             run.check(got == want, f"{way}: a pull of {far} px {'closes' if want else 'leaves'} the sheet", got)
             page.keyboard.press("Escape")
 
-        # A card's title is the last brief, the orchestrator's his job; Full text keeps the session's name.
+        # A card's title is the last brief, the orchestrator's the job of the role; the last prompt stays as it was.
         state()
         wait_until(page, "document.querySelector('.tally').textContent.startsWith('12 working')", 10)
         titles = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => [c.classList.contains('orchestrator'), c.querySelector('.task').textContent, c.querySelector('.said .prompt').textContent])")
-        run.check([True, "Running the fleet", "Session: Fleet terminal visibility"] in titles and any(t == "the brief given last" and said.startswith("Session: ") for _, t, said in titles), f"{way}: a card's title is its task now", titles)
+        run.check([o for o, t, _ in titles if t == "Running the fleet"] == [True] and sum(t == "the brief given last" for _, t, _ in titles) == 1 and not any(said.startswith("Session: ") for *_, said in titles), f"{way}: a card's title is its task now", titles)
         ctx.close()
 
     # A reading in part, or one the stream can no longer bring up to date, is never "well".
