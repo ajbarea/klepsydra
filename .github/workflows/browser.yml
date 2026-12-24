@@ -5,9 +5,6 @@ name: Browser suites
 on:
   workflow_call:
   workflow_dispatch:
-  # Until the workflow is on main, which GitHub needs before it can be started by hand.
-  push:
-    branches: [browser-ci-659]
 
 permissions:
   contents: read
@@ -97,24 +94,3 @@ jobs:
           path: ${{ runner.temp }}/browser
           retention-days: 14
           overwrite: true
-
-  # Temporary (#659): the first-screenshot error, before and after the switch.
-  probe:
-    name: First screenshot probe
-    if: github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.14.0"
-          checksum: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
-          enable-cache: false
-      - name: Install headless Chromium
-        run: bash scripts/ci-gate-browser.sh --install
-      - name: Probe
-        run: uv run -q --no-project --with playwright==1.66.1 python -I scripts/shot_probe.py

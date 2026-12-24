@@ -124,12 +124,13 @@ files belong to: the JS guards scan hooks and scripts too.
   the ledger, and `ledger-verify` on its recorded transcript fixture.
 - `uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`:
   the phone wall served by the real server (the fleet crate's `phone` example)
-  at 390x844. Needs cargo and Playwright's Chromium; local only.
+  at 390x844. Needs cargo and Playwright's Chromium. CI runs it.
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`:
   the wall in a real browser at 1920 and 945 wide: its fit, ending and wrapping
   up sessions, the panels, Settings, and each character theme worn, switched
-  live and still fitting. Takes a few minutes. Needs Playwright's Chromium, or a
-  Chrome at `$KLEPSYDRA_CHROME`; local only, not in CI. The docstrings of both
+  live and still fitting. Name the cases your change touches; CI runs all of
+  them, in parts (`.github/workflows/browser.yml`, #659). Needs Playwright's
+  Chromium, or a Chrome at `$KLEPSYDRA_CHROME`. The docstrings of both
   suites, and of most of the wall suite's cases, say what they check.
 - `uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`:
   What's new (#950) in the app's wall and on the real phone server: the mark only for what is new and
@@ -153,7 +154,7 @@ files belong to: the JS guards scan hooks and scripts too.
   do nothing (Ctrl+C, a held E, Enter after E, behind a dialog), the block
   toast and Amber Door's auto-open, and the file's text staying text.
   `--shots DIR` saves a screenshot per layout and width; `--needs FILE` shows
-  that file's shape with every word swapped. Local only.
+  that file's shape with every word swapped. CI runs it.
 
 ### do_not_run (interactive / long-running / platform-bound)
 

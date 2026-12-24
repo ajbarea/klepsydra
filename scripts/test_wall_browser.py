@@ -1970,7 +1970,7 @@ def idle_loop(wall):
     page.wait_for_function("!document.querySelector('video.loop').paused")
     wall.check(rest["paused"] and rest["t"] == 0, "a hidden window rests it on its first frame", rest)
     # Scrolled off screen, it rests.
-    page.set_viewport_size({"width": 1920, "height": 300})  # two rows of cards: the first scrolls out
+    page.set_viewport_size({"width": 1920, "height": 180})  # two rows of cards: the first scrolls out
     page.evaluate("[...document.querySelectorAll('.card')].at(-1).scrollIntoView({ block: 'end' })")
     try:  # the observer hears of it in its own time; the check below says if it never does
         page.wait_for_function("document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
@@ -6485,15 +6485,12 @@ def water_clock_fits(wall):
     page.close()
 
 
-def day_drawn(page):
-    """Wait until Today shows the day: its first draw comes from the cards alone, the day's file follows, and the
-    rows then glide for 420 ms. At rest is every row in one place for three frames in a row."""
-    painted(page, """document.querySelectorAll('#water-clock .src').length > 3 && performance.getEntriesByType('resource')
-      .some((e) => /\\/day(-demo)?\\.json/.test(e.name) && e.responseEnd > 0)""")
-    page.wait_for_timeout(SETTLE_MS)
+def rows_rest(page):
+    """Wait until Today's rows have glided to their places: every one in the same place for three frames in a row.
+    The glide takes 420 ms, but a wide window drawn without a GPU takes most of a second a frame (#659)."""
     rest = page.evaluate("""async () => {
       const at = () => JSON.stringify([...document.querySelectorAll('#water-clock .src')].map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.key, r.top, r.height]; }));
-      const until = performance.now() + 10000;
+      const until = performance.now() + 20000;
       for (let last = at(), same = 0; performance.now() < until;) {
         await new Promise((r) => requestAnimationFrame(r));
         const now = at();
@@ -6504,6 +6501,14 @@ def day_drawn(page):
       return false;
     }""")
     assert rest, "Today's rows never came to rest"
+
+
+def day_drawn(page):
+    """Wait until Today shows the day: its first draw comes from the cards alone, then the day's file moves the rows."""
+    painted(page, """document.querySelectorAll('#water-clock .src').length > 3 && performance.getEntriesByType('resource')
+      .some((e) => /\\/day(-demo)?\\.json/.test(e.name) && e.responseEnd > 0)""")
+    page.wait_for_timeout(SETTLE_MS)
+    rows_rest(page)
 
 
 def open_today(wall, width, height, day=None, scheme="dark"):
@@ -6528,6 +6533,7 @@ def pick_density(page, value):
     page.click("#more-open")
     page.click(f"#more-menu [data-density={value}]")
     page.wait_for_timeout(700)
+    rows_rest(page)
 
 
 def water_clock_line_under_mouse(wall):

@@ -4,9 +4,11 @@
 - **Slice**: `.github/workflows/browser.yml` runs what `scripts/ci-gate-browser.sh --plan` lists: the wall in parts, phone, rooms. `scripts/browser_suite.py`
   picks a part's cases at run time by `scripts/wall-case-seconds.json` (no case is moved or renamed: cards-968 has open branches on that file), and leaves
   a picture of each open page when a check fails. An unknown case name, or a case that checks nothing, now fails.
-- **Steps**: 1 first run on GitHub (times, red cases); 2 fix each red case or file it; 3 five clean runs; 4 one wall and one phone case broken on purpose;
-  5 `ci.yml` calls `browser.yml`; 6 Opus review, merge; 7 after stable runs on main, the required gate job waits on it.
-- **Temporary, take out before the PR is ready**: browser.yml's `push` trigger and `probe` job, `scripts/shot_probe.py`, the `browser.yml/...` skips in ci-gate.toml.
+- **Done**: 14 red wall cases mended, each with its cause (#669's Start panel, a list a later name replaced, a light check on a dark wall, the runner's
+  missing Inter, #1058's race and the same one in `pick_density`: rows still gliding when a slow frame outlasted a fixed wait); `ci.yml` calls `browser.yml`,
+  which the required gate does not wait on yet.
+- **Next**: five clean runs (`gh workflow run browser.yml --ref browser-ci-659`); one wall and one phone case broken on purpose on a scratch branch; PR;
+  Opus review; merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
 
 ## Branch feat/meter-edge (#1050): the meter may go a little past the screen's edge

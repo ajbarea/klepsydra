@@ -1894,8 +1894,10 @@ uvx ruff check                           # the Python scripts, logging rules inc
 bash scripts/build-windows.sh --check    # clippy and every Rust test, on Windows
 bash scripts/visual-check.sh             # screenshots every state, the strip and wall included
 (cd src-tauri && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings)
-uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py    # the wall in Chromium (local only)
-uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py   # the phone wall server in Chromium (local only)
+uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py CASE # the wall in Chromium, one case; CI runs them all
+uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py   # the phone wall server in Chromium (CI runs it too)
+uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py   # Needs you and Agents in Chromium (CI runs it too)
+python3 -I scripts/test_browser_suite.py # how CI cuts those three suites into jobs
 uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py # What's new in both (local only)
 uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py # which accounts the meter shows (local only)
 uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py  # signing in from Settings (local only)
