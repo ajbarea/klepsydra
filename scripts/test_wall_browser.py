@@ -509,7 +509,7 @@ def fit_with_scrollbars(wall):
         for width in (880, 1316):
             for height in range(400, 801, 80):
                 page.set_viewport_size({"width": width, "height": height})
-                page.wait_for_timeout(260)
+                page.wait_for_timeout(500)  # the look waits 100 ms for the drag to pause
                 fits, over = page.evaluate(f"[document.documentElement.hasAttribute('data-wall-fits'), {OVER}]")
                 if fits and over > 0:
                     stuck.append([width, height, over])
@@ -536,9 +536,26 @@ def arrival_shows_no_scrollbar(wall):
     for n in (7, 9):
         page.evaluate("() => { window.__bars.length = 0; }")
         page.evaluate("(s) => window.__channel.onmessage(s)", crowd(n))
-        page.wait_for_timeout(3900)
-        bars = page.evaluate("[window.__bars.length, window.__bars.slice(0, 3), document.querySelectorAll('.card.arriving').length]")
-        wall.check(bars[0] == 0 and bars[2] == 0, f"card {n} arrives with no scrollbar flashing", bars)
+        painted(page, "document.querySelectorAll('.card.arriving').length > 0")
+        painted(page, "document.querySelectorAll('.card.arriving').length === 0")
+        page.wait_for_timeout(200)
+        bars = page.evaluate("[window.__bars.length, window.__bars.slice(0, 3)]")
+        wall.check(bars[0] == 0, f"card {n} arrives with no scrollbar flashing", bars)
+    page.close()
+    # A finished card that comes in on a full wall folds at once: its arrival is over, and never plays when the line opens.
+    page = wall.browser.new_page(viewport={"width": 1280, "height": 720})
+    watch(page)
+    page.add_init_script("window.__layout = 'B';")
+    page.add_init_script(TAURI_STUB % json.dumps(crowd(23)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 23")
+    more = crowd(23)
+    more["sessions"].append({**more["sessions"][4], "session_id": "crowd-late", "status": "done"})
+    page.evaluate("(s) => window.__channel.onmessage(s)", more)
+    painted(page, "document.querySelectorAll('#wall > .card').length === 24")
+    page.wait_for_timeout(400)
+    late = page.evaluate("(() => { const c = document.querySelector('#wall > .card[data-key=\"crowd-late\"]'); return [c.checkVisibility(), c.classList.contains('arriving')]; })()")
+    wall.check(late == [False, False], "a card that folds as it arrives has arrived", late)
     page.close()
 
 

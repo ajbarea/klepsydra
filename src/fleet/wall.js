@@ -1281,9 +1281,12 @@ function render(snapshot) {
 const arrived = (e) => {
   if (e.animationName !== "herald" && e.animationName !== "herald-calm") return;
   const el = e.target.closest(".card");
-  el?.classList.remove("arriving");
-  el?.style.removeProperty("--arrive-at");
+  if (el) endArrival(el);
 };
+function endArrival(el) {
+  el.classList.remove("arriving");
+  el.style.removeProperty("--arrive-at");
+}
 // The wall's motion rests or moves again, one rule for both events: the page
 // hidden or shown, the wall covered or uncovered (rest.js).
 const rest = () => {
@@ -2377,7 +2380,6 @@ function showDensity({ settled = false, afresh = false } = {}) {
       wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
       const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
       wearFit(wall, shownFit);
-      dropBar();
       if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
         const more = n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();
         for (const el of wall.children) {
@@ -2397,17 +2399,22 @@ function showDensity({ settled = false, afresh = false } = {}) {
   if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
   document.documentElement.toggleAttribute("data-wall-fits", Boolean(shownFit?.fits));
   paintFold();
+  dropBar();
   syncNames();
   syncFullText();
   sizeLoops();
   laidHeight = wall.offsetHeight;
 }
 
-/** A classic scrollbar narrows the wall, which can then be too tall for want of the bar's own width, and so keeps the bar: a wall that fits lays out once without it. */
+/**
+ * A classic scrollbar narrows the wall, which can then be too tall for want of the bar's own width, and so keeps the bar: a wall that
+ * fits lays out once without it. Last, on the lines and the rows' spacing it will show: what the earlier size left would bring the bar back.
+ */
 function dropBar() {
   const root = document.documentElement;
-  if (!shownFit.fits || root.clientWidth === innerWidth) return;
+  if (!shownFit?.fits || root.clientWidth === innerWidth) return;
   root.style.overflow = "hidden";
+  liftRows(wall);
   void root.scrollHeight;
   root.style.overflow = "";
 }
@@ -2423,6 +2430,8 @@ function paintFold() {
   const folded = Boolean(shownFit?.fold) && cards.length > 0;
   if (!folded && foldLine.contains(document.activeElement)) wall.focus({ preventScroll: true });
   foldLine.hidden = !folded;
+  // An arrival ends with its banner's animation, which a card out of sight never plays to its end.
+  for (const el of wall.querySelectorAll(":scope > .card.arriving")) if (getComputedStyle(el).display === "none") endArrival(el);
   // Focus on what a smaller or folded card no longer shows goes to the card, else to the line, never to the page.
   const at = document.activeElement?.closest?.("#wall > .card");
   if (at && !document.activeElement.checkVisibility()) [at, foldLine, wall].find(usable)?.focus({ preventScroll: true });
