@@ -227,6 +227,46 @@ class Flog(unittest.TestCase):
         )
         self.assertEqual(re.findall(r"[^\x20-\x7e]", self.said), ["\n"])
 
+    def test_a_token_of_every_kind_is_masked_at_its_real_length(self) -> None:
+        """The schema's forms are the filter's. In two pieces, so no scanner reads a token here."""
+        x = SCHEMA["x-tokens"]
+        jq = (HERE / "flog.jq").read_text()
+        for pattern in ("|".join(x["forms"]), x["start"], f"[^{x['characters']}]"):
+            self.assertIn(json.dumps(pattern), jq)
+        for start, rest in {
+            "sk-ant-": "api03-" + "EXAMPLE_" * 11 + "EXAMPLEAA",
+            "ghs_": "12345_eyJEXAMPLE1" + ".eyJEXAMPLE2EXAMPLE3.EXAMPLE_4-EXAMPLE5",
+            "github_pat_": "EXAMPLE1EXAMPLE1EXAMPL_" + "EXAMPLE2" * 7 + "abc",
+            "xoxp-": "111-222-333-" + "EXAMPLE1" * 4,
+            "xoxe.xoxp-": "1-" + "EXAMPLE1" * 20,
+            "xapp-": "1-A111-222-" + "EXAMPLE1" * 8,
+            "ASIA": "IOSFODNN7EXAMPLE",
+        }.items():
+            with self.subTest(start):
+                token = start + rest
+                room = 4096 - 12  # characters before a token that the cut goes through
+                [got] = self.flog(
+                    "WARN",
+                    f"refused {token}, stop",
+                    f"cut={'x ' * (room // 2)}{token}",
+                    "name=highs_and_lows_by_city",
+                    f'body={{"a": "{"x " * (room // 2 - 4)}{token}"}}',
+                    f"saw_{token}=1",
+                    f"saw_{start}{rest[::-1] if start == 'ASIA' else rest + 'abc'}=2",
+                )
+                self.assertEqual(got["message"], "refused [masked], stop")
+                self.assertEqual(got["name"], "highs_and_lows_by_city")
+                self.assertRegex(
+                    got["cut"], r" \[masked\]\[cut, 4096 of \d+ characters\]$"
+                )
+                self.assertRegex(
+                    got["body"], r" \[masked\]\[cut, 4096 of \d+ characters\]$"
+                )
+                self.assertEqual(
+                    (got["saw_[masked]"], got["field.saw_[masked]"]), ("1", "2")
+                )
+                self.assertNotRegex(json.dumps(got) + self.said, "EXA|MPLE")
+
     def test_a_secret_in_a_text_the_samples_do_not_cover(self) -> None:
         """Bodies jq reads as other parsers do not, or as no JSON at all."""
         for body, want in (

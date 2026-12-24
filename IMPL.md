@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
+- **Done**: `mask.rs` (`tokens`, `cut_token`), `logfmt.rs` and `flog.jq` mask Anthropic, GitHub, AWS and Slack tokens in any text of a line, on the
+  finished line and on stderr. A token that a cut goes through is masked before it, and a stack trace before it is measured and cut.
+- The rules are the shared schema's `x-tokens`; tests in both languages hold their patterns to it, and build each kind at its real length from pieces
+  (a scanner refuses a commit that holds one).
+- **Next**: the schema and samples in `src-tauri/fleet/tests/fixtures/log/` must equal techne's after its PR 672 is merged (`sync_logger.py --check`);
+  then gate, PR, review.
+- Verify: `cargo test --lib -- mask:: logfmt::` in `src-tauri/fleet` (heavy pool), `python3 -I fleet/test_flog.py`.
+
 ## Branch fix/mask-cut-665 (techne#665): both log writers mask cut-off JSON as the shared Python one does
 - `mask.rs` and `flog.jq`: a value whose end is not certain (an escaped line end, or a closing bracket in a body that is not whole JSON) is masked to the end of the text.
 - Both now go on from a name's separator, not past the gap after it: `login:\\token=x` was read as `oken`, so its value showed.

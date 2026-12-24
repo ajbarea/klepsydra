@@ -3,7 +3,23 @@
 # then VALUE, in turn; every value is text, but a NAME ending in ":" takes a
 # JSON scalar (duration_ms: 12).
 
-def cut($n): if length > $n then .[:$n] + "[cut, \($n) of \(length) characters]" else . end;
+# A token of a published form is masked in any text (Anthropic, GitHub, AWS, Slack): the shared
+# schema's x-tokens. highs_and_lows is none.
+def token_start: "sk-ant-|gh[pousr]_|github_pat_|x(?:ox[a-z]|app|wfp)[.-]|A[KS]IA";
+def tokens:
+  if test(token_start) then
+    gsub("sk-ant-[A-Za-z0-9_-]{16,}|(?:gh[pousr]|github_pat)_(?:[A-Za-z0-9]{16,}|[A-Za-z0-9]+_eyJ)[A-Za-z0-9_.-]*|x(?:ox[a-z]|app|wfp)[.-][A-Za-z0-9_.%-]{16,}|A[KS]IA[0-9A-Z]{16}"; "[masked]")
+  else . end;
+
+# The first $n characters, less a token the cut goes through: what is left of one can be too short
+# to be told by its form.
+def head($n):
+  .[:$n]
+  | (([match("[^A-Za-z0-9_.%-]"; "g").offset] | last // -1) + 1) as $from
+  | (.[$from:] | [match(token_start).offset][0]) as $at
+  | if $at == null then . else .[:$from + $at] + "[masked]" end;
+
+def cut($n): if length > $n then head($n) + "[cut, \($n) of \(length) characters]" else . end;
 
 # "one" when a field of this name would hold a secret, "many" for a plural
 # (tokens), which may also be a count, "" for any other name.
@@ -94,11 +110,12 @@ def valid:
 # A text field: searched for secrets only when it starts as JSON does.
 def clean:
   if json_like then
-    length as $n | .[:4096] | valid as $valid
+    length as $n | (if $n > 4096 then head(4096) else . end) | valid as $valid
     | scrubbed(.; 0; $valid) + (if $n > 4096 then "[cut, 4096 of \($n) characters]" else "" end)
   else cut(4096) end;
 
-def tail($n): if length > $n then "[cut, last \($n) of \(length) characters]" + .[-$n:] else . end;
+# Masked before it is measured: the end of a token has no prefix to know it by.
+def tail($n): tokens | if length > $n then "[cut, last \($n) of \(length) characters]" + .[-$n:] else . end;
 
 def value($name):
   ($name | secret) as $kind
@@ -152,7 +169,7 @@ def line($by; $own):
   | reduce ($own | keys_unsorted[]) as $name (.;
       if $name == "event" or ($name == "run_id" and $run) or ($name == "trace_id" and $trace) or ($name == "span_id" and $span) then . else
         . as $line
-        | ($name | cut(4096) | if ($own[$name] | fits($name)) == false then "field.\(.)" else . end | free($line)) as $as
+        | ($name | cut(4096) | tokens | if ($own[$name] | fits($name)) == false then "field.\(.)" else . end | free($line)) as $as
         | .[$as] = $own[$name]
       end)
   # Who called, when something did.
@@ -162,7 +179,7 @@ def line($by; $own):
 # As text on one line: some readers split on these three, which JSON lets through.
 def text:
   reduce (["\u0085", "\\u0085"], ["\u2028", "\\u2028"], ["\u2029", "\\u2029"]) as [$raw, $written] (tojson;
-    if contains($raw) then split($raw) | join($written) else . end);
+    if contains($raw) then split($raw) | join($written) else . end) | tokens;
 
 def fitted:
   text as $whole | ($whole | utf8bytelength + 1) as $bytes
@@ -179,7 +196,7 @@ def fitted:
 
 # The same for a terminal: the event's own fields as name=value, no control character raw.
 def plain($by; $own):
-  [$by.level, $by.message, ($own | to_entries[] | "\(.key)=\(.value)")] | join(" ")
+  [$by.level, $by.message, ($own | to_entries[] | "\(.key)=\(.value)")] | join(" ") | tokens
   | if test("[\\x00-\\x1f\u007f-\u009f\u2028\u2029]") then text[1:-1] | gsub("[\u007f-\u009f]"; "?") else . end;
 
 $ARGS.named as $by | own($ARGS.positional) as $own | line($by; $own) | fitted, plain($by; $own)

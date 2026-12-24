@@ -1,12 +1,96 @@
 //! Which values a log line hides: those under a name that looks secret, and
-//! those after such a name inside a text that holds JSON. The rules and word
+//! those after such a name inside a text that holds JSON, and tokens of a
+//! published form in any text. The rules and word
 //! lists are techne's shared log schema (`x-masked` in tests/fixtures/log/
 //! log_schema.json), which every writer follows in its own language; the
 //! tests hold the lists here to that file. Where a text is not certain, more
 //! is hidden, never less.
 
+use std::borrow::Cow;
+
 /// What stands in a hidden value's place.
 pub const MASK: &str = "[masked]";
+
+/// How many bytes `t` starts with that `is` holds for.
+fn run(t: &[u8], is: impl Fn(u8) -> bool) -> usize {
+    t.iter().take_while(|&&b| is(b)).count()
+}
+
+fn in_token(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'%' | b'-')
+}
+
+/// The length of a published token's prefix at the start of `t`: Anthropic's,
+/// GitHub's, Slack's, or that of an AWS access key id.
+fn token_start(t: &[u8]) -> Option<usize> {
+    match t {
+        [b's', b'k', b'-', b'a', b'n', b't', b'-', ..] => Some(7),
+        [b'g', b'h', b'p' | b'o' | b'u' | b's' | b'r', b'_', ..] => Some(4),
+        [b'x', b'o', b'x', b'a'..=b'z', b'.' | b'-', ..]
+        | [b'x', b'a', b'p', b'p', b'.' | b'-', ..]
+        | [b'x', b'w', b'f', b'p', b'.' | b'-', ..] => Some(5),
+        [b'A', b'K' | b'S', b'I', b'A', ..] => Some(4),
+        _ => t.starts_with(b"github_pat_").then_some(11),
+    }
+}
+
+/// The length of the token at the start of `t`, by the shared schema's
+/// `x-tokens`. GitHub's have 16 letters and
+/// digits in a row, or an app's id and a JWT, so `highs_and_lows` is none.
+fn token(t: &[u8]) -> Option<usize> {
+    let start = token_start(t)?;
+    let rest = &t[start..];
+    let len = match t[0] {
+        b's' => run(rest, |b| in_token(b) && !matches!(b, b'.' | b'%')),
+        b'A' => {
+            return (run(rest, |b| b.is_ascii_digit() || b.is_ascii_uppercase()) >= 16)
+                .then_some(20)
+        }
+        b'x' => run(rest, in_token),
+        _ => {
+            let word = run(rest, |b| b.is_ascii_alphanumeric());
+            if word < 16 && (word == 0 || !rest[word..].starts_with(b"_eyJ")) {
+                return None;
+            }
+            return Some(start + run(rest, |b| in_token(b) && b != b'%'));
+        }
+    };
+    (len >= 16).then_some(start + len)
+}
+
+/// `t` with each token of a published form masked.
+pub fn tokens(t: &str) -> Cow<'_, str> {
+    let bytes = t.as_bytes();
+    let (mut out, mut done, mut at) = (String::new(), 0, 0);
+    while at < bytes.len() {
+        // A token is ASCII, so both of its ends stand between characters.
+        if let Some(len) = token(&bytes[at..]) {
+            out.push_str(&t[done..at]);
+            out.push_str(MASK);
+            at += len;
+            done = at;
+        } else {
+            at += 1;
+        }
+    }
+    if done == 0 {
+        return Cow::Borrowed(t);
+    }
+    out.push_str(&t[done..]);
+    Cow::Owned(out)
+}
+
+/// `head`, the start of a text that was cut there, less a token that the cut
+/// goes through: what is left of one can be too short to be told by its form.
+pub fn cut_token(head: &str) -> Cow<'_, str> {
+    let bytes = head.as_bytes();
+    let last = bytes.iter().rev().take_while(|&&b| in_token(b)).count();
+    (bytes.len() - last..bytes.len())
+        .find(|&at| token_start(&bytes[at..]).is_some())
+        .map_or(Cow::Borrowed(head), |at| {
+            Cow::Owned(format!("{}{MASK}", &head[..at]))
+        })
+}
 
 const WORDS: [&str; 21] = [
     "accesskey",
@@ -562,6 +646,86 @@ mod tests {
             serde_json::from_value(schema["x-masked"][name].clone()).unwrap();
         words.sort();
         words
+    }
+
+    /// Every kind at its real length, in two pieces, so that no scanner reads
+    /// a token in this file.
+    const TOKENS: [(&str, &str); 13] = [
+        ("sk-ant-", "api03-EXAMPLE_EXAMPLE_EXAMPLE_EXAMPLE-EXAMPLEAA"),
+        ("ghp_", "EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1abcd"),
+        ("ghr_", "EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1abcd"),
+        (
+            "ghs_",
+            concat!(
+                "12345_eyJEXAMPLE1",
+                ".eyJEXAMPLE2EXAMPLE3.EXAMPLE_4-EXAMPLE5"
+            ),
+        ),
+        (
+            "github_pat_",
+            "EXAMPLE1EXAMPLE1EXAMPL_EXAMPLE2EXAMPLE2EXAMPLE2EXAMPLE2EXAMPLE2EXAMPLE2EXAMPLE2abc",
+        ),
+        ("xoxb-", "111-222-EXAMPLE1EXAMPLE1EXAMPLE1"),
+        ("xoxp-", "111-222-333-EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1"),
+        ("xoxe.xoxp-", "1-EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1"),
+        ("xoxd-", "EXAMPLE1%2BEXAMPLE2EXAMPLE2EXAMPLE2%3D"),
+        ("xapp-", "1-A111-222-EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1"),
+        ("xwfp-", "111-222-EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1"),
+        ("AKIA", "IOSFODNN7EXAMPLE"),
+        ("ASIA", "IOSFODNN7EXAMPLE"),
+    ];
+
+    #[test]
+    fn a_token_is_masked_whole_and_none_of_it_is_left_at_a_cut() {
+        for (start, rest) in TOKENS {
+            let token = format!("{start}{rest}");
+            assert_eq!(tokens(&format!("é {token} é")), "é [masked] é", "{start}");
+            assert_eq!(tokens(&format!("\\n{token}\"")), "\\n[masked]\"", "{start}");
+            for end in start.len()..=token.len() {
+                let head = format!("highs_ é {}", &token[..end]);
+                assert_eq!(cut_token(&head), "highs_ é [masked]", "{start} {end}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_that_only_starts_like_a_token_stays() {
+        for name in [
+            "daily_highs_and_lows_by_city",
+            "github_pat_rotation_schedule",
+            "ghs_12345_eyes_only_for_the_team",
+            "ghp_EXAMPLE",
+            "xoxo-hugs-to-ann",
+            "sk-ant-EXAMPLE-short1",
+            "AKIAexample0123456789",
+            "sk-ant-",
+            "é",
+            "",
+        ] {
+            assert_eq!(tokens(name), name);
+            assert!(matches!(tokens(name), Cow::Borrowed(_)));
+        }
+    }
+
+    /// The forms are written by hand here, so a change to the shared ones must
+    /// be seen.
+    #[test]
+    fn the_token_forms_are_the_shared_schemas() {
+        let schema: serde_json::Value = serde_json::from_str(SCHEMA).unwrap();
+        assert_eq!(
+            schema["x-tokens"]["forms"],
+            serde_json::json!([
+                r"sk-ant-[A-Za-z0-9_-]{16,}",
+                r"(?:gh[pousr]|github_pat)_(?:[A-Za-z0-9]{16,}|[A-Za-z0-9]+_eyJ)[A-Za-z0-9_.-]*",
+                r"x(?:ox[a-z]|app|wfp)[.-][A-Za-z0-9_.%-]{16,}",
+                r"A[KS]IA[0-9A-Z]{16}",
+            ])
+        );
+        assert_eq!(
+            schema["x-tokens"]["start"],
+            r"sk-ant-|gh[pousr]_|github_pat_|x(?:ox[a-z]|app|wfp)[.-]|A[KS]IA"
+        );
+        assert_eq!(schema["x-tokens"]["characters"], "A-Za-z0-9_.%-");
     }
 
     #[test]
