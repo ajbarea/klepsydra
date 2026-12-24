@@ -4,7 +4,7 @@
 Heavy commands (test suites, builds, browser runs, measurements, shellcheck
 over the tree) run through `fleet heavy <command>`, or a klepsydra `make`
 target that calls `fleet/heavy.sh` itself. The pool lets two or more of them
-run at once when memory allows, and makes the rest wait in arrival order.
+run at once when memory allows, and makes the rest wait, the agents in turns.
 
 ## Slots
 
@@ -50,9 +50,17 @@ at its floor.
 
 ## The line
 
-Waiters hold tickets in `/tmp/fleet-heavy.lock.d` and start in the order they
-came. Each waiter rewrites its ticket's expiry every poll (five of its own
-polls, at least 30 s ahead), so a waiter killed outright loses its place at
+Waiters hold tickets in `/tmp/fleet-heavy.lock.d`, and agents (Claude Code
+sessions) take turns. First goes the agent with the fewest runs in the pool,
+then the one that has waited longest: since its ticket came, or since its agent
+last had a slot when that is later. So an agent alone gets every slot, and one
+with ten tickets holds up no other. One that keeps a slot while it waits for
+room keeps its turn. Give each job its own `fleet heavy`: a script of ten keeps
+its slot for all ten. "In line behind N" is an estimate of the turns before this
+one, as if no one else came and the runs ended in the order they started: exact
+with one slot, now and then one off with more. Each waiter
+rewrites its ticket's expiry every poll (five of its own polls, at least 30 s
+ahead), so a waiter killed outright loses its place at
 once when its pid is gone, and at its expiry when the pid was reused. Only the
 first in line takes slots. It waits for slot 1 outside the door
 (`/tmp/fleet-heavy.lock.door`) and holds the door only for one admission try,
@@ -81,7 +89,8 @@ sampled every `FLEET_HEAVY_SAMPLE_S` seconds; a daemon that detaches (a tmux
 server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`
 (the older `.1` is dropped), decided under a lock on the log; the estimate reads both. The wall reads the same runs from JSON lines in
 `$KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl` (#656): `queued` when a run must wait,
-`took` when it has its slot, `ran` when it ends, `left` when a waiter is stopped
+`took` when it has its slot (`line`: when it waited its turn, behind how many
+as counted then and why, the first six times), `ran` when it ends, `left` when a waiter is stopped
 in line. `took` names the slots it keeps, the pool's size as it saw it and
 `until`, when its time limit ends it, so the wall counts a run in progress and
 lets go of one that was killed without a `ran` (#974), at that time or when the

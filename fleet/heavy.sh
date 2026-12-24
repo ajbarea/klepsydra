@@ -28,8 +28,12 @@
 # from COMMAND's own exit 75. A malformed value of either is refused (exit 2).
 # COMMAND sees none of the three: they were for this admission.
 #
-# The line. Waiters queue in arrival order by tickets in LOCK.d (live until
-# the expiry each rewrites every poll), and only the first in line takes slots,
+# The line. Waiters hold tickets in LOCK.d (live until the expiry each rewrites
+# every poll) and agents take turns (#1065): first the agent (Claude Code session)
+# with the fewest runs in the pool, then the one that has waited longest: since
+# its ticket came, or since its agent last had a slot when that is later. So an agent alone gets every slot, and one
+# with many tickets holds up no other. A waiter that holds a slot while it waits for
+# room keeps its turn. Only the first in line takes slots,
 # holding the door (LOCK.door) for one admission try at a time. It keeps
 # each slot that frees until its run fits or runs alone, so later heavy.sh runs
 # never overtake it; on slot 1 it waits in the kernel's queue beside bare
@@ -374,12 +378,17 @@ done
 # --- the line and admission ---
 
 mytk="" nap="" head="" queued=0 myns=""
-# A waiter rewrites its ticket every poll: "EXPIRY NS TARGET", EXPIRY its own
+# A waiter rewrites its ticket every poll: "EXPIRY NS AGENT HOLDS TARGET" (HOLDS: 1 while it keeps a slot until it fits), EXPIRY its own
 # poll's five rounds (at least 30 s) from now, so a reader with a shorter poll
 # never takes a slower waiter for gone. A pid alone could be reused, or belong
 # to another pid namespace sharing this /tmp (NS: the waiter's), so a ticket is
 # stale once it expires, or at once when its pid is gone from this namespace.
 ttl=$(( poll * 5 > 30 ? poll * 5 : 30 ))
+turns_said="" told=0 # the first six times it had to wait its turn, for the wall's history: when, how many went first, and why
+agent=${sid:--} # every run outside Claude Code counts as one agent, "-"
+# 1 once this run had its turn, got a slot and did not fit. A slot it only caught between
+# tries is not that: the turn may have passed to another agent as the slot came free.
+keeps_turn=0
 pidns() { # myns: this script's pid namespace number (one process, once)
   [[ -n $myns ]] && return 0
   myns=$(readlink /proc/$$/ns/pid 2>/dev/null)
@@ -390,10 +399,11 @@ snooze() { # S: sleep S seconds with no process started per sleep
   [[ -n $nap ]] || exec {nap}<> <(:)
   read -rt "$1" -u "$nap" _
 }
-fresh() { # TICKET: 0 live (this waiter's own always is), 1 stale, 2 not yet written (skipped, kept)
+fresh() { # TICKET: 0 live (this waiter's own always is), 1 stale, 2 not yet written (skipped, kept); REPLY its agent, holds
   local exp="" ns="" pid=${1##*.}
+  REPLY=$agent holds=$keeps_turn
   [[ $1 == "$mytk" ]] && return 0
-  { read -r exp ns _ <"$1"; } 2>/dev/null
+  { read -r exp ns REPLY holds _ <"$1"; } 2>/dev/null
   if [[ ! $exp =~ ^[0-9]+$ ]]; then
     alive "$pid" && return 2
     return 1
@@ -404,25 +414,124 @@ fresh() { # TICKET: 0 live (this waiter's own always is), 1 stale, 2 not yet wri
 }
 # Written in place (1<>, no truncation; the line's length never changes), so a
 # reader never finds it empty mid-write and takes it for stale.
-beat() { [[ -n $mytk ]] && { printf '%s %s %s\n' $(( EPOCHSECONDS + ttl )) "$myns" "$key" 1<>"$mytk"; } 2>/dev/null; } # write (or rewrite) this waiter's ticket
-first_in_line() { # head: the oldest live ticket ("" when none); stale ones are removed
-  local t
-  head=""
+beat() { [[ -n $mytk ]] && { printf '%s %s %s %s %s\n' $(( EPOCHSECONDS + ttl )) "$myns" "$agent" "$keeps_turn" "$key" 1<>"$mytk"; } 2>/dev/null; } # write (or rewrite) this waiter's ticket
+# LOCK.d/turns: "AGENT TIME PID SLOT NS" for each run started, written with the door held,
+# and one with SLOT 0 as it ends (lost when a start is written at that moment: its start then
+# counts). PID and SLOT are 0 once another run has had that slot.
+declare -A ran=() last=() served=()
+pool=() # the agents of the runs in the pool, oldest start first
+slot_held() { # K: whether any process holds its flock, seen alike from every pid namespace
+  local fd rc
+  slotfile "$1"
+  { exec {fd}<"$REPLY"; } 2>/dev/null || return 1
+  flock -ns "$fd"; rc=$?
+  exec {fd}<&-
+  (( rc != 0 ))
+}
+read_turns() { # ran, last: per agent, its runs in the pool now and when it last had a slot
+  local a at pid k ns p now=${EPOCHREALTIME//[!0-9]/}
+  pidns
+  ran=() last=() pool=()
+  { while read -r a at pid k ns; do
+      [[ -n $a && $at =~ ^[1-9][0-9]{15}$ && $pid =~ ^[0-9]+$ && $k =~ ^[0-9]{1,4}$ ]] || continue
+      # One still to come is from before the clock went back.
+      (( at <= now && at > ${last[$a]:-0} )) && last[$a]=$at
+      [[ $k == 0 ]] && continue
+      p=""
+      read -r p _ <"$dir/run.$k"
+      # Waiters in every pid namespace must count a run alike, or two could each wait for the
+      # other: one whose heavy.sh is not seen alive from here counts while its slot is held.
+      [[ $p == "$pid" ]] && { { [[ $ns == "$myns" ]] && runs_heavy "$pid"; } || slot_held "$k"; } && ran[$a]=$(( ${ran[$a]:-0} + 1 )) && pool+=("$a")
+    done <"$dir/turns"; } 2>/dev/null
+}
+took_turn() { # this run, in slot $mine, into turns; of the ended ones only each agent's newest stays
+  local i a at pid k ns out="" past=0 old=() now=${t1//[!0-9]/}
+  local -A newer=([$agent]=1)
+  pidns
+  { mapfile -t old <"$dir/turns"; } 2>/dev/null
+  for (( i = ${#old[@]} - 1; i >= 0; i-- )); do
+    read -r a at pid k ns <<<"${old[i]}"
+    [[ $k =~ ^[0-9]{1,4}$ ]] || continue
+    [[ $k == "$mine" ]] && pid=0 k=0
+    if [[ $k == 0 ]]; then
+      [[ -n ${newer[$a]-} ]] || (( ++past > 120 )) && continue
+    fi
+    [[ $at =~ ^[1-9][0-9]{15}$ ]] && (( at <= now )) && newer[$a]=1
+    out="$a $at $pid $k $ns"$'\n'$out
+  done
+  { printf '%s%s %s %s %s %s\n' "$out" "$agent" "${t1//[!0-9]/}" "$$" "$mine" "$myns" >"$dir/turns.$$" && mv -fT -- "$dir/turns.$$" "$dir/turns"; } 2>/dev/null && return 0
+  rm -f -- "$dir/turns.$$" # a folder in its place, or a full disk
+}
+tks=() whose=() holder_at=-1 # the live tickets as they came, their agents, and which one keeps a slot (-1: none)
+next_turn() { # REPLY: whose turn it is, an index of tks (none of served's), -1 when none is left
+  local i r l at b=-1 br=0 bl=0
+  # One that keeps a slot while it waits for room keeps its turn: passed by each new
+  # agent, a run that needs much memory would start last (#1065).
+  REPLY=$holder_at
+  (( holder_at >= 0 )) && [[ -z ${served[$holder_at]-} ]] && return 0
+  for i in "${!tks[@]}"; do
+    [[ -n ${served[$i]-} ]] && continue
+    # Since when it waits: this ticket's arrival, or its agent's last slot when that is later.
+    # So an agent seen for the first time does not pass one that has waited longer.
+    r=${ran[${whose[i]}]:-0} l=${last[${whose[i]}]:-0} at=${tks[i]##*/w.}
+    at=${at%%.*}
+    [[ $at =~ ^[1-9][0-9]{0,15}$ ]] && (( at > l )) && l=$at
+    (( b >= 0 && (r > br || (r == br && l >= bl)) )) && continue
+    b=$i br=$r bl=$l
+  done
+  REPLY=$b
+}
+# A ticket with no agent is of the version before, whose waiters go by arrival alone. While
+# one waits all do, or it and the head chosen here could each wait for the other.
+by_arrival=0
+first_in_line() { # head: the live ticket whose turn it is ("" when none); stale ones are removed
+  local t holds
+  head="" tks=() whose=() holder_at=-1 by_arrival=0
   [[ -n $dir ]] || return 0
   for t in "$dir"/w.*; do
     [[ -e $t ]] || continue
     fresh "$t"
     case $? in
-      0) head=$t; return 0 ;;
+      0) tks+=("$t"); whose+=("$REPLY")
+        [[ $holds == 1 ]] && (( holder_at < 0 )) && holder_at=$(( ${#tks[@]} - 1 ))
+        [[ $REPLY =~ ^(-|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$ ]] || by_arrival=1 ;;
       1) rm -f -- "${t:?}" ;;
     esac
   done
+  (( ${#tks[@]} )) || return 0
+  head=${tks[0]}
+  (( by_arrival || ${#tks[@]} == 1 )) && return 0
+  read_turns
+  served=()
+  next_turn
+  head=${tks[REPLY]}
 }
-behind() { # REPLY: how many live tickets are ahead of mine
-  local t
-  REPLY=0
-  for t in "$dir"/w.*; do [[ $t == "$mytk" ]] && break; fresh "$t" && REPLY=$((REPLY + 1)); done
-  return 0
+# As if no one else came and the runs in the pool ended in the order they started.
+behind() { # after first_in_line: REPLY, how many go before mine as the line stands; why, the first one's reason
+  local i c=0 h="" now=${EPOCHREALTIME//[!0-9]/} full=${#pool[@]}
+  (( full )) || full=1
+  why="it came first"
+  if (( by_arrival )); then
+    for i in "${!tks[@]}"; do [[ ${tks[i]} == "$mytk" ]] && break; c=$((c + 1)); done
+    REPLY=$c
+    return 0
+  fi
+  served=()
+  while next_turn; i=$REPLY; (( i >= 0 )) && [[ ${tks[i]} != "$mytk" ]]; do
+    if (( c == 0 )); then
+      h=${whose[i]}
+      if (( i == holder_at )); then why="it keeps a slot until it fits"
+      elif [[ $h == "$agent" ]]; then why="this agent's own, queued before"
+      elif (( ${ran[$h]:-0} < ${ran[$agent]:-0} )); then why="its agent has ${ran[$h]:-0} running, this one ${ran[$agent]}"
+      elif [[ ! ${tks[i]} < $mytk ]]; then why="its agent has waited longer for a turn"; fi
+    fi
+    h=${whose[i]} served[$i]=1 c=$((c + 1))
+    last[$h]=$(( now + 2 * c )) ran[$h]=$(( ${ran[$h]:-0} + 1 )) pool+=("$h")
+    (( ${#pool[@]} > full )) || continue
+    h=${pool[0]} pool=("${pool[@]:1}") # its slot is free: that agent had its turn
+    ran[$h]=$(( ${ran[$h]} - 1 )) last[$h]=$(( now + 2 * c + 1 ))
+  done
+  REPLY=$c
 }
 lockers() { # FILE: REPLY, each pid (other than this script) whose open descriptor on FILE holds its flock, "(stopped)" when stopped
   local l q fd k st s=""
@@ -601,7 +710,12 @@ if (( ! mine )); then
     fi
     if [[ -z $mytk || $head == "$mytk" ]]; then
       if take "$doorfd"; then
+        # Read again with the door held: a run may have started since, and its agent had its turn.
+        [[ -n $mytk ]] && first_in_line
+        [[ $head == "$mytk" ]] || { open_door; continue; }
         attempt && break
+        keeps_turn=$(( ${#have[@]} > 0 ))
+        beat # says so before another can take the door
         open_door
         # With no line (no ticket folder) every waiter tries: keep no slot between tries.
         [[ -z $mytk ]] && for k in "${!sfd[@]}"; do drop_slot "$k"; done
@@ -619,8 +733,12 @@ if (( ! mine )); then
     else
       # Not first: hold no slot file open, so fleet doctor does not take it for a holder.
       for k in "${!sfd[@]}"; do drop_slot "$k"; done
-      behind
-      say line "in line behind $REPLY (first: pid ${head##*.})"
+      keeps_turn=0
+      if [[ $said != line ]]; then # worked out only to be said
+        behind
+        say line "in line behind $REPLY (first: pid ${head##*.}, $why)"
+        (( ++told > 6 )) || turns_said+=",[$EPOCHSECONDS,$REPLY,\"$why\"]"
+      fi
       snooze "$poll"
     fi
   done
@@ -640,6 +758,7 @@ done
 # half written. The sampler rewrites run.N in place (1<>) at this same width.
 ticket=""
 if [[ -n $dir ]]; then
+  took_turn
   ticket=$dir/run.$mine
   { printf '%s %s %10s %10s %s %s\n' "$$" "$est" 0 0 "${t1%[!0-9]*}" "$key" >"$ticket"; } 2>/dev/null || ticket=""
   if (( exclusive )); then
@@ -734,7 +853,7 @@ until=""
 (
   for x in "${kept[@]}"; do exec {x}>&-; done
   trap - INT TERM HUP
-  hist "${t1%[!0-9]*}" "\"e\":\"took\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"slots\":[$keeps],\"of\":$n$until"
+  hist "${t1%[!0-9]*}" "\"e\":\"took\",\"id\":\"$$.${t0%[!0-9]*}\",\"sid\":\"$sid\",\"wait\":${t0%[!0-9]*},\"slots\":[$keeps],\"of\":$n$until${turns_said:+,\"line\":[${turns_said:1}]}"
 ) &
 teller=$!
 rc=0
@@ -756,6 +875,7 @@ fi
 # No sample (a run shorter than the first, or no temp file): no peak, so the
 # estimate is not taught a 0.
 [[ $peak =~ ^[0-9]+$ ]] || peak=""
+[[ -n $dir ]] && { printf '%s %s 0 0 %s\n' "$agent" "${t2//[!0-9]/}" "$myns" >>"$dir/turns"; } 2>/dev/null
 [[ -n $ticket ]] && { : >"$ticket"; } 2>/dev/null
 if [[ -n $dir ]]; then
   if (( exclusive )); then

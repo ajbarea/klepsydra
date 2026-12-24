@@ -46,7 +46,10 @@ import sys
 import tempfile
 import time
 
-from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
+
+from playwright.sync_api import sync_playwright  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TAURI = ROOT / "src-tauri"
@@ -77,6 +80,7 @@ class Run:
     def __init__(self):
         self.passed = 0
         self.failed = 0
+        self.browser = None
 
     def check(self, ok, what, got=None):
         if ok:
@@ -85,6 +89,7 @@ class Run:
         else:
             self.failed += 1
             print(f"  FAIL {what}: {got!r}")
+            browser_suite.failed(self.browser, what, got)
 
 
 def snapshot_file(path, change=None):
@@ -489,7 +494,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         run.check(sheet["dim"] == "rgba(0, 0, 0, 0.6)", f"{way}: the page behind it is dimmed", sheet["dim"])
         run.check(len(sheet["runs"]) == 1 and "tests/test_a.py:3" in sheet["runs"][0] and sheet["link"] == RED["url"], f"{way}: it holds the red run, its cause and its link", sheet)
         run.check([c.split()[0] for c in sheet["checks"]] == ["Failing", "Warning"] and sheet["folded"] == ["9 checks OK"], f"{way}: the checks that need a look, the rest folded", sheet)
-        run.check(sheet["open"] == ["klepsydra 385 \u22122 44 +1", f"{LONG} 3 ? 1 ?"] and sheet["sum"].startswith("388 issues (\u22122)"), f"{way}: open work, the most first, each repo's change or a ? with no day of samples yet, none with nothing", [sheet["open"], sheet["sum"]])
+        run.check(sheet["open"] == ["klepsydra 385 \u22122 44 +1", f"{LONG_REPO} 3 ? 1 ?"] and sheet["sum"].startswith("388 issues (\u22122)"), f"{way}: open work, the most first, each repo's change or a ? with no day of samples yet, none with nothing", [sheet["open"], sheet["sum"]])
         run.check(sheet["small"] == [] and sheet["sideways"] <= 0, f"{way}: the sheet's controls are 44 px and nothing scrolls sideways", sheet)
         page.evaluate("document.querySelector('.sheet[open] .ci-head').focus()")
         page.evaluate("document.querySelector('.sheet[open] .ci-runs li').dataset.mine = '1'")
@@ -702,10 +707,10 @@ LAYOUT = """() => {
 RED = {"repo": "pharos", "workflow": "CI", "branch": "main", "pr": None, "conclusion": "failure",
        "url": "https://github.com/ajbarea/pharos/actions/runs/5", "failing": {"job": "test", "step": "pytest"},
        "triage": {"state": "done", "cause": "a test fails", "location": "tests/test_a.py:3"}}
-LONG = "a-repository-name-long-enough-to-need-breaking-somewhere"
+LONG_REPO = "a-repository-name-long-enough-to-need-breaking-somewhere"
 # Most first; one with nothing open is no row; a change only where one is known.
 REPOS = [{"repo": "quiet", "issues": 0, "prs": 0, "issues_change": 0, "prs_change": 0},
-         {"repo": LONG, "issues": 3, "prs": 1},
+         {"repo": LONG_REPO, "issues": 3, "prs": 1},
          {"repo": "klepsydra", "issues": 385, "prs": 44, "issues_change": -2, "prs_change": 1}]
 
 # The one-row header: what shows whole, what wrapped out of it, and where the page starts under it.
@@ -845,7 +850,7 @@ def main() -> int:
         demo_usage(pathlib.Path(tmp) / "klepsydra")
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
+                browser = run.browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
                 ctx = browser.new_context(
                     viewport={"width": 390, "height": 844},
                     device_scale_factor=3,
@@ -1309,7 +1314,7 @@ def main() -> int:
             snapshot_file(snapshot)
             held = [hold_stream(addr) for _ in range(8)]
             with sync_playwright() as p:
-                browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
+                browser = run.browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
                 page = browser.new_page(viewport={"width": 390, "height": 844})
                 page.goto(f"http://{addr}/")
                 wait_until(page, "!document.getElementById('link').hidden", 10)
@@ -1324,8 +1329,7 @@ def main() -> int:
         finally:
             proc.kill()
             proc.wait()
-    print(f"{run.passed} passed, {run.failed} failed")
-    return 1 if run.failed else 0
+    return browser_suite.verdict(run.passed, run.failed)
 
 
 if __name__ == "__main__":

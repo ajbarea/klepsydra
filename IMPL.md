@@ -32,6 +32,24 @@
 - **Next**: merge PR #1085, then the stack on it: feat/wall-fit-968, feat/session-view-968, feat/cards-pick-968; and feat/titlebar-1051.
 - **Verify**: `uv run scripts/test_cut_workers.py`; `node --test src/*.test.js`; the wall suite's `workers_at_one_scale portrait_dialog figure_stands_on_its_card`.
 
+## Branch feat/fair-1065 (#1065): agents take turns in the heavy pool's line
+- **Slice**: `heavy.sh`: a ticket names its agent (the Claude Code session, "-" outside one). `first_in_line` picks the agent with the fewest runs in the pool,
+  then the one that has waited longest: since its ticket came, or since that agent last had a slot when that is later. `LOCK.d/turns` keeps each start and end.
+- A waiter reads the line again once it holds the door: a run may have started since. One that keeps a slot while it waits for room says so in its ticket and keeps its turn.
+- **Upgrade**: waiters of the version before go by arrival alone. While one of their tickets (no agent in it) waits, all do, or two could each wait for the other.
+- **Left as it was**: a script of many jobs under one `fleet heavy` keeps its slot for all of them; `docs/heavy.md` says to give each its own.
+- **Reviewed**: r1 at c68f3e1e: 0 Blocking, 2 Should-fix (a big run passed by every new agent; waiters in two pid namespaces that counted
+  each other's runs differently), 4 nits; all fixed but one: no test covers the second reading under the door (its window is microseconds).
+- **Reviewed**: r2 at d99035f1: 2 Should-fix, both fixed: agents never seen before passed one that had waited longer, without end; a run
+  killed with SIGKILL counted as running in another pid namespace, so two waiters waited for each other. 4 nits, fixed (tests, a folder in place of `turns`).
+- Kept on purpose: a big run that has its turn keeps it until it fits, so a small older one waits, as behind any first in line.
+- **Reviewed**: r3 at the merge of main: turns and admission held in 13 stress runs; 1 Should-fix (the count in "in line behind N" took the pool as frozen), 1 nit
+  (every poll read up to 120 ended runs; now one per agent), both fixed.
+- **Reviewed**: r4 at edbffb88: clean; whose turn it is never differed from before in 6,000 random lines. 3 nits left: the count can be one off with two slots or more
+  (the docs say so), and a clock set back can lose when an agent last had a slot until its next one.
+- **Next**: `make pre-push`, PR ("Closes #1065."), merge.
+- **Verify**: `make test-heavy-lock`.
+
 ## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
 - **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside
   another (`watch-panes.sh` names one pane and ends), was never GONE. A screen or a pane list that failed to read dropped a reported pane the same way.
@@ -904,3 +922,23 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - Verify: local test-guard in parts: cases 2091/0, differential 5 seeds 0 let through, paths 0,
   sed 3 seeds 0, mutants 931 of 931 killed, superset 0 let through.
 - Next: an independent Opus review round of the diff since b0213dc, CI green, then squash-merge.
+
+## Branch browser-ci-659 (#659, #669, #1058): the wall, phone and rooms browser suites in CI
+- **Slice**: `.github/workflows/browser.yml` runs what `scripts/ci-gate-browser.sh --plan` lists: the wall in parts, phone, rooms. `scripts/browser_suite.py`
+  picks a part's cases at run time by `scripts/wall-case-seconds.json` (no case is moved or renamed: cards-968 has open branches on that file), and leaves
+  a picture of each open page when a check fails. An unknown case name, or a case that checks nothing, now fails.
+- **Done**: 14 red wall cases mended, each with its cause (#669's Start panel, a list a later name replaced, a light check on a dark wall, the runner's
+  missing Inter, #1058's race and the same one in `pick_density`: rows still gliding when a slow frame outlasted a fixed wait); `ci.yml` calls `browser.yml`,
+  which the required gate does not wait on yet.
+- **Broken on purpose** (a scratch branch, gone): a phone button of 30 px turned the phone job red; a first wall break, the size observer, passed every wall job, since the
+  next data update mends it (#1086); a row 6 px too tall turned `settings_over_today` red, one check, 60 px against 54 (run 51646986041).
+- **Five clean runs** on b660548b, 2,102 checks each, longest job 574 s.
+- **Next**: merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
+- **Reviewed** (PR #1081): r1 (fresh Opus, on 31a1dd5c): 0 Blocking, 3 Should-fix (the jobs' wiring was untested; two comments named a check that is not there; the
+  pull request path had not run yet), 5 nits; all fixed. r2 (fresh Opus, on a40269ec): 0 Blocking, 1 Should-fix (two lines of browser.yml
+  that could turn the gate green were held by no test), 5 nits; all fixed. r3 (fresh Opus, on e46654e7): clean, 3 nits, fixed. r4 (fresh Opus, on a777f617): 2 Should-fix (the new diagnostic named causes it had not measured; no test held that it speaks), 2 nits; rewritten. r5 (fresh Opus, on b660548b): 1 Should-fix (it blamed the page for frames the case plays itself), 3 nits, fixed. Verify pass on 324db584: clean, 1 nit, fixed. 67 mutants of the script, the workflow and the suites' ends are all caught.
+- **First pull request run** (51629062551): one flip, `settings_text_and_reset`: `calm_flow` left up to half a minute of drawing queued in the one GPU process, so the next
+  page got no frame (measured here: 27.2 s once in 3; 0.5 to 0.7 s with a pixel read back each played second). One job's Ubuntu packages took 18 minutes: each try now has 120 s.
+- **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
+  again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
+- **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.

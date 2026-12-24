@@ -325,6 +325,13 @@ paths = ["**"]
 run = "python3 -I fleet/test_ci_gate.py"
 
 [[check]]
+id = "browser-split"
+class = "tests"
+ci = ["ci.yml/test/Browser suite split tests"]
+paths = ["**"]
+run = "python3 -I scripts/test_browser_suite.py"
+
+[[check]]
 id = "sync-mirror"
 class = "tests"
 ci = ["ci.yml/test/Briefing mirror refusal tests"]
@@ -434,3 +441,10 @@ why = "arms auto-merge on Dependabot's own pull requests; checks nothing"
 [[skip]]
 ci = ["workflow-lint.yml/lint/zizmor", "workflow-lint.yml/lint/actionlint"]
 why = "lints the workflow files on GitHub; its job is not one main's required checks wait on, as a [[check]]'s must be"
+
+[[skip]]
+ci = ["ci.yml/browser/./.github/workflows/browser.yml"]
+why = "the wall, phone and rooms pages in a real browser, about 48 min in one go: CI runs them in parallel jobs; not a required check until they have been steady on main (#659)"
+
+[skip_workflows]
+"browser.yml" = "ci.yml calls it as one job, named above; by hand it runs the browser suites on any branch"

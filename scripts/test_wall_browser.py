@@ -16,8 +16,8 @@ or any shorter run of them. Wrapping up: the confirm's groups, each card's line
 in both densities, the bar's count, Stop wrap-up and Safe to restart, and End
 all ready sessions… under the same rule as End. With no sessions, or only
 ended ones, the empty state stands in the wall's place, in view and
-unscrolled, and its buttons send only launch_session and clear_session for
-the ended ids; set $KLEPSYDRA_EMPTY_SHOT to a path for a 1920x1000
+unscrolled, and its buttons send only recover_fleet, launch_session and
+clear_session for the ended ids; set $KLEPSYDRA_EMPTY_SHOT to a path for a 1920x1000
 screenshot of it.
 The Queue panel docks beside the wall at 1920 and is a modal dialog at 945,
 resizes from the keyboard, renders the sample file as text only, copies code
@@ -45,14 +45,13 @@ import time
 import traceback
 import zlib
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
-# Today's lock and orchestrator stand where the layout has them: a day's queue makes the lock's row taller, and the
-# rows glide there for longer than SETTLE_MS (clock.js GLIDE_MS), on a busy machine by whole frames.
-AT_REST = """(() => { const pinned = [...document.querySelectorAll('#wc-stage > .src')];
-  return pinned.length > 0 && pinned.every((e, i) => Math.abs(parseFloat(e.style.top) - window.__clockLayout.rows[i + 1].y) < .1); })()"""
 FIT = [  # (width, height, cards, columns)
     (1920, 1000, 16, 4),
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
@@ -73,6 +72,13 @@ STATE = """() => {
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def handle(self):
+        """A page closed while a file is on its way is no error: its traceback would bury a real one."""
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
 
 def choose(page, row, value):
@@ -122,7 +128,7 @@ def watch(page):
 def painted(page, expression):
     """Wait for `expression`; on a timeout, print what the page still waited on, then fail as before."""
     try:
-        page.wait_for_function(expression)
+        return page.wait_for_function(expression)
     except Exception:
         seen = getattr(page, "seen", None)
         if seen:
@@ -192,6 +198,8 @@ class Wall:
         self.passed += bool(ok)
         self.failed += not ok
         print(f"{'ok' if ok else 'FAIL'} {what}: {got}")
+        if not ok:
+            browser_suite.failed(self.browser, what, got)
 
     def resize(self, page, width, height):
         page.set_viewport_size({"width": width, "height": height})
@@ -2230,12 +2238,17 @@ def idle_loop(wall):
     want = [stand[1] * h["vid"][0], stand[2] * h["vid"][1]]  # the waves ride the stand's head
     # Within the band's 2 px rule, as a still figure's waves are.
     wall.check(all(abs(a - b) <= 2.5 for a, b in zip(h["head"], want)), "the speaking waves sit on his head in the loop", [h["head"], want])
-    # No box: a clear corner of the loop, over the wall above the card, is the wall's own colour.
+    # No box: a clear corner of the loop, over the wall above the card, is the wall's own colour. The wall is dark until
+    # a light palette is chosen, so this half wears Paper.
+    wear_scheme(page, "light")
+    page.wait_for_function("getComputedStyle(document.documentElement).colorScheme === 'light'")
+    page.wait_for_timeout(SETTLE_MS)
     box = page.evaluate("""() => { const v = document.querySelector('video.loop').getBoundingClientRect();
       return { x: Math.round(v.right - 6), y: Math.round(v.top + 4), far: 3 }; }""")
     near = lambda a, b: max(abs(p - q) for p, q in zip(a, b)) <= 6  # noqa: E731
     corner, wall_bg = pixel(page, box["x"], box["y"]), pixel(page, box["far"], box["y"])
     wall.check(near(corner, wall_bg) and sum(wall_bg) > 600, "light: no box around him, the light wall shows through", [corner, wall_bg])
+    wear_scheme(page, "dark")
     # Past the loop point it keeps going: the clock wraps back and the video never stalls.
     seen = page.evaluate("""() => new Promise((done) => { const v = document.querySelector('video.loop'); let last = v.currentTime, wraps = 0, frames = 0;
       const step = () => { frames++; if (v.currentTime < last) wraps++; last = v.currentTime; if (performance.now() - t0 > 6000) done({ wraps, frames, paused: v.paused }); else v.requestVideoFrameCallback(step); };
@@ -2780,7 +2793,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'engines_status') { window.__calls.push([cmd, args]); return new Promise((r) => setTimeout(() => r(window.__engines ?? { claude: [], agy: false, copilot: false }), window.__enginesDelay ?? 0)); }
     if (cmd === 'launch_session' && window.__launchHold) { window.__calls.push([cmd, args]); return window.__launchHold; }
     if (cmd === 'new_session_prefs') { window.__calls.push([cmd, args]); return Promise.resolve(window.__nsprefs ?? { default: null, last: null }); }
-    if (cmd === 'get_launch_dir') { window.__calls.push([cmd, args]); return window.__dirAnswer ? window.__dirAnswer() : Promise.resolve('/home/aj/ajsoftworks'); }
+    if (cmd === 'recover_fleet' && window.__recover) { window.__calls.push([cmd, args ?? null]); return window.__recover; }
     if (cmd === 'set_theme' && window.__setThemeFails) { window.__calls.push([cmd, args]); return Promise.reject(window.__setThemeFails); }
     if (window.__fails && window.__fails[cmd]) { window.__calls.push([cmd, args]); return Promise.reject(window.__fails[cmd]); }
     if (cmd === 'end_session' && window.__hold) { window.__calls.push([cmd, args]); return window.__hold; }
@@ -2793,11 +2806,12 @@ window.__TAURI__ = { core: {
 """
 ENDS = "window.__calls.filter(([c]) => c === 'end_session')"
 # The wall's read-only queries on load; any other recorded call is an action.
-READS = ["get_launch_dir", "get_split_mode", "agy_models", "read_usage", "engines_status", "new_session_prefs", "covered_subscribe", "signins_check"]
+QUERIES = ["agy_models", "read_usage", "engines_status", "new_session_prefs", "signins_check"]
+ACTIONS = f"window.__calls.filter(([c]) => !c.startsWith('get_') && !c.endsWith('_subscribe') && !{json.dumps(QUERIES)}.includes(c))"
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
-def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", launch_dir="/home/aj/ajsoftworks", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html", touch=False):
+def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html", touch=False):
     """The demo wall as the app would feed it, with invokes recorded; `keep`
     picks which demo sessions the snapshot carries, `theme` the saved theme."""
     import time
@@ -2815,9 +2829,8 @@ def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", l
         page.add_init_script("window.__savedPalette ??= 'paper';")
     page.snapshot = snapshot
     page.snapshot_all = shifted(json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text()), int(time.time()) - at)["sessions"]
-    stub = TAURI_STUB.replace("'/home/aj/ajsoftworks'", json.dumps(launch_dir))
     watch(page)
-    page.add_init_script(stub % json.dumps(snapshot))
+    page.add_init_script(TAURI_STUB % json.dumps(snapshot))
     if theme is not None:
         page.add_init_script(f"window.__savedTheme = {json.dumps(theme)};")
     if init is not None:
@@ -2868,9 +2881,10 @@ def send(page, snapshot):
 
 
 def empty_state(wall):
-    """No sessions: Hesychia, the title and the start button in place of the
+    """No sessions: Hesychia, the title and Ignite the forge in place of the
     wall, in view and unscrolled at 1920x1000 and 945x1000; the button runs
-    the same launch as + New session; the fade is off under reduced motion."""
+    fleet recover and + New session a launch (#626); the fade is off under
+    reduced motion."""
     for width, height in ((1920, 1000), (945, 1000)):
         page = open_app(wall, width, height, keep=lambda s: False)
         got = page.evaluate(EMPTY)
@@ -2882,8 +2896,8 @@ def empty_state(wall):
         )
         if width == 1920:
             wall.check(
-                got["start"] == "Start a session in /home/aj/ajsoftworks" and got["clear"] is None and got["alt"] == "",
-                "it names the launch folder, offers nothing to clear and its portrait is decoration",
+                got["start"] == IGNITE and got["clear"] is None and got["alt"] == "",
+                "it offers to ignite the forge and nothing to clear, and its portrait is decoration",
                 [got["start"], got["clear"], got["alt"]],
             )
             wall.check(got["animation"] == "empty-fade", "it fades in", got["animation"])
@@ -2891,17 +2905,19 @@ def empty_state(wall):
             if shot:
                 page.wait_for_timeout(500)
                 page.screenshot(path=shot)
+            page.evaluate("window.__recover = Promise.resolve('would start: orchestrator (no Heph on record)')")
             page.locator("#start-session").click()
             page.wait_for_timeout(200)
+            lit = [page.evaluate(ACTIONS), page.locator("#room-toast .rt-text").all_inner_texts()]
+            wall.check(
+                lit == [[["recover_fleet", None]], ["The forge is lit: Heph starts fresh."]],
+                "Ignite the forge runs fleet recover once and nothing else, and its note says what it does",
+                lit,
+            )
             page.locator("#new-session").click()
             page.wait_for_timeout(200)
-            sent = calls(page, "launch_session")
-            note = page.locator("#room-toast .rt-text").first.inner_text()
-            wall.check(
-                sent == [["launch_session", {}], ["launch_session", {}]] and note == "ok",
-                "Start a session and + New session send the same launch, and its note shows the answer",
-                [sent, note],
-            )
+            sent = [page.evaluate(ACTIONS)[1:], page.locator("#room-toast .rt-text").all_inner_texts()]
+            wall.check(sent[0] == [["launch_session", {}]] and "ok" in sent[1], "+ New session sends one launch, and its note shows the answer", sent)
         page.close()
     page = open_app(wall, keep=lambda s: False, motion="reduce")
     got = page.evaluate(EMPTY)
@@ -2909,26 +2925,24 @@ def empty_state(wall):
     page.close()
 
 
-SHORT_DIR = "/home/ajbar/ajsoftworks/klepsydra/.claude/worktrees/empty-state"  # 63 characters
-LONG_DIR = "/home/aj/" + "very-long-folder-name/" * 30  # 669 characters
+IGNITE = "Ignite the forge"
 
 
 def long_folder_fits(wall):
-    """A long launch folder in a narrow window: the start button and the clear
-    link stay in view and the page never scrolls sideways."""
+    """In a narrow window and at half a screen the start button and the clear link stay inside its width and the
+    page never scrolls sideways. (The button named the launch folder, long ones too, until #626.)"""
     for width, height in ((420, 320), (945, 1000)):
-        for folder in (SHORT_DIR, LONG_DIR):
-            page = open_app(wall, width, height, keep=lambda s: s["status"] == "ended", launch_dir=folder)
-            got = page.evaluate(EMPTY)
-            link = page.evaluate("(() => { const r = document.getElementById('clear-ended').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; })()")
-            row = page.evaluate("Math.round(document.querySelector('.empty-actions').getBoundingClientRect().width)")
-            fits = not got["wide"] and got["button"] and got["button"][0] >= 0 and got["button"][2] <= width and link[0] >= 0 and link[1] <= width
-            wall.check(
-                fits and got["start"] == f"Start a session in {folder}",
-                f"a {len(folder)}-character folder at {width}x{height}: Start and Clear in view, no sideways scroll",
-                {"button": got["button"], "link": link, "row": row, "wide": got["wide"]},
-            )
-            page.close()
+        page = open_app(wall, width, height, keep=lambda s: s["status"] == "ended")
+        got = page.evaluate(EMPTY)
+        link = page.evaluate("(() => { const r = document.getElementById('clear-ended').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; })()")
+        row = page.evaluate("Math.round(document.querySelector('.empty-actions').getBoundingClientRect().width)")
+        fits = not got["wide"] and got["button"] and got["button"][0] >= 0 and got["button"][2] <= width and 0 <= link[0] < link[1] <= width
+        wall.check(
+            fits and got["start"] == IGNITE,
+            f"at {width}x{height}: Start and Clear inside the window's width, no sideways scroll",
+            {"start": got["start"], "button": got["button"], "link": link, "row": row, "wide": got["wide"]},
+        )
+        page.close()
 
 
 def reveal_density(wall):
@@ -2971,7 +2985,7 @@ def separate_notes(wall):
     page = open_app(wall, keep=lambda s: s["status"] == "ended")
     page.evaluate(
         """() => { const inv = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => {
-          if (c === 'launch_session') return new Promise((r, j) => setTimeout(() => j('no distro'), 300));
+          if (c === 'recover_fleet') return new Promise((r, j) => setTimeout(() => j('no distro'), 300));
           if (c === 'clear_session') return Promise.reject('running again');
           return inv(c, a); }; }"""
     )
@@ -2988,7 +3002,7 @@ def launch_note_outlives_empty_state(wall):
     page = open_app(wall, keep=lambda s: False)
     page.evaluate(
         """() => { const inv = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => {
-          if (c === 'launch_session') return new Promise((r, j) => { window.__fail = j; });
+          if (c === 'recover_fleet') return new Promise((r, j) => { window.__fail = j; });
           return inv(c, a); }; }"""
     )
     page.locator("#start-session").click()
@@ -3004,24 +3018,26 @@ def launch_note_outlives_empty_state(wall):
 
 
 def one_launch_at_a_time(wall):
-    """While one start button's launch runs, the other is off and sends nothing."""
-    page = open_app(wall, keep=lambda s: False)
-    page.evaluate(
-        """() => { const inv = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => {
-          if (c === 'launch_session') { window.__calls.push([c, a ?? null]); return new Promise((r) => { window.__done = r; }); }
-          return inv(c, a); }; }"""
-    )
-    page.locator("#start-session").click()
-    page.wait_for_timeout(100)
-    off = page.evaluate("document.getElementById('new-session').getAttribute('aria-disabled')")
-    page.locator("#new-session").click(force=True)
-    page.wait_for_timeout(100)
-    sent = len(calls(page, "launch_session"))
-    page.evaluate("window.__done('ok')")
-    page.wait_for_timeout(100)
-    back = page.evaluate("document.getElementById('new-session').getAttribute('aria-disabled')")
-    wall.check([off, sent, back] == ["true", 1, None], "one launch at a time across both start buttons", [off, sent, back])
-    page.close()
+    """While one start button's launch runs, the other is off and sends nothing, whichever was first."""
+    for first, second in (("start-session", "new-session"), ("new-session", "start-session")):
+        page = open_app(wall, keep=lambda s: False)
+        page.evaluate(
+            """() => { const inv = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => {
+              if (c === 'launch_session' || c === 'recover_fleet') { window.__calls.push([c, a ?? null]); return new Promise((r) => { window.__done = r; }); }
+              return inv(c, a); }; }"""
+        )
+        off = f"document.getElementById('{second}').getAttribute('aria-disabled')"
+        page.locator(f"#{first}").click()
+        page.wait_for_timeout(100)
+        held = page.evaluate(off)
+        page.locator(f"#{second}").click(force=True)
+        page.wait_for_timeout(100)
+        sent = len(calls(page, "launch_session")) + len(calls(page, "recover_fleet"))
+        page.evaluate("window.__done('ok')")
+        page.wait_for_timeout(100)
+        back = page.evaluate(off)
+        wall.check([held, sent, back] == ["true", 1, None], f"one launch at a time across both start buttons, {first} first", [held, sent, back])
+        page.close()
 
 
 def cleared_link_waits(wall):
@@ -3133,27 +3149,13 @@ def bar_follows_empty_state(wall):
 
 
 def launch_dir_follows_prefs(wall):
-    """The window only hides and shows, so the start label reads the folder
-    again when the window regains focus, and keeps only the latest answer."""
+    """The start button names no folder since #626, so a window that regains focus reads none and the label stays."""
     page = open_app(wall, keep=lambda s: False)
-    page.evaluate("window.__dirAnswer = () => Promise.resolve('/home/aj/new-place')")
-    page.evaluate("dispatchEvent(new Event('focus'))")
-    page.wait_for_timeout(200)
-    label = page.locator("#start-session").inner_text()
-    wall.check(label == "Start a session in /home/aj/new-place", "the start label follows a prefs edit when the window regains focus", label)
-    page.evaluate(
-        """() => { let n = 0; window.__dirAnswer = () => { n++; const mine = n;
-          return new Promise((r) => setTimeout(() => r(mine === 1 ? '/old' : '/new'), mine === 1 ? 400 : 20)); }; }"""
-    )
+    before = page.evaluate(ACTIONS)
     page.evaluate("dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))")
-    page.wait_for_timeout(700)
-    label = page.locator("#start-session").inner_text()
-    wall.check(label == "Start a session in /new", "a slower, older answer does not overwrite the latest", label)
-    send(page, {"sessions": [next(s for s in page.snapshot_all if s["status"] == "working")], "speaking": None})
-    before = len(calls(page, "get_launch_dir"))
-    page.evaluate("dispatchEvent(new Event('focus'))")
-    page.wait_for_timeout(100)
-    wall.check(len(calls(page, "get_launch_dir")) == before, "with cards on the wall, focus reads nothing", before)
+    page.wait_for_timeout(200)
+    got = [page.locator("#start-session").inner_text(), calls(page, "get_launch_dir"), page.evaluate(ACTIONS) == before]
+    wall.check(got == [IGNITE, [], True], "a window that regains focus reads no launch folder, and the start label stays", got)
     page.close()
 
 
@@ -3349,7 +3351,7 @@ def ended_only_at(wall, width, height):
     wall.check(focus == "empty-title", "focus in a card that gives way goes to the empty state's title" + at, focus)
     page.locator("#clear-ended").click()
     page.wait_for_timeout(200)
-    sent = page.evaluate(f"window.__calls.filter(([c]) => !{json.dumps(READS)}.includes(c))")
+    sent = page.evaluate(ACTIONS)
     wall.check(
         sent == [["clear_session", {"id": ended["session_id"]}], ["clear_session", {"id": "demo-ended-2"}]],
         "the link clears each ended session and nothing else" + at,
@@ -6498,7 +6500,7 @@ def water_clock_orchestrator(wall):
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     # The first draw comes from the cards alone; the day log's holders follow.
     painted(page, "(window.__clockOrch?.holders?.length ?? 0) >= 2")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     o = page.evaluate("""() => { const s = document.querySelector('#water-clock .src[data-key="r:orchestrator"]');
       const i = s?.querySelector('img.face');
       return { label: s?.querySelector('.nm')?.textContent, sub: s?.querySelector('.sub')?.textContent ?? '', framed: s?.classList.contains('is-orch'),
@@ -6534,8 +6536,7 @@ def water_clock_orchestrator(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     hw = page.evaluate("""() => { const key = [...document.querySelectorAll('#water-clock .src')].find((e) => e.dataset.key?.startsWith('r:') && e.querySelector('.nm')?.textContent === 'Metis')?.dataset.key;
       const w = window.__clockHW(key); return w ? w.filter((v) => v > 0.12) : null; }""")
     wall.check(hw and len(hw) >= 3 and max(hw) - min(hw) < 1e-6, "a river 14 minutes old draws one even width", hw)
@@ -6631,8 +6632,7 @@ def water_clock_fits(wall):
     page = wall.open(1920, 1080, 16, query="&perf")
     page.evaluate("localStorage.removeItem('klepsydra.clockLegend')")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     geo = """() => { const L = window.__clockLayout, sc = document.getElementById('wc-scroll'), seen = (id) => document.getElementById(id).checkVisibility();
       return { page: document.scrollingElement.scrollHeight - innerHeight,
         legend: seen('wc-legend'), totals: seen('wc-totals'), line: seen('wc-newcomer'), toggle: document.getElementById('wc-legend-toggle').getAttribute('aria-expanded'),
@@ -6650,8 +6650,7 @@ def water_clock_fits(wall):
                "What the shapes mean opens Details for good, the focus on its button, and the page still fits", [wide, held])
     page.reload()
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     wall.check(page.evaluate(geo)["legend"], "Details stays open after a reload", None)
     # Its figures never clip: at any width they fit or wrap whole.
     for w in (700, 958, 1500, 1920):
@@ -6663,8 +6662,7 @@ def water_clock_fits(wall):
     page.click("#wc-legend-toggle")
     page.reload()
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     shut = page.evaluate(geo)
     wall.check(not shut["legend"] and not shut["totals"] and not shut["line"] and shut["band"] <= 0, "and shut after a reload once it is folded, the first visit's line gone", shut)
     # Pinning a river opens its detail under the rows: the rows give it room.
@@ -6691,8 +6689,7 @@ def water_clock_fits(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     # The first draw comes from the cards alone; wait for the day log's runs.
     painted(page, "window.__clockRunLabels().length >= 4")
     labels = page.evaluate("window.__clockRunLabels()")
@@ -6726,8 +6723,7 @@ def water_clock_fits(wall):
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     painted(page, "document.querySelector('#water-clock .src.is-gate').getBoundingClientRect().height > 40")  # the day has come, and its queue
-    page.wait_for_timeout(SETTLE_MS)
-    painted(page, AT_REST)
+    day_drawn(page)
     g = page.evaluate(geo)
     wall.check(g["page"] <= 0 and g["band"] > 0 and g["stageBottom"] <= g["inner"], "1920x720: the river band scrolls inside the window, the page does not", g)
     pins = """() => ({ gate: document.querySelector('#water-clock .src.is-gate').getBoundingClientRect().top,
@@ -6756,8 +6752,7 @@ def water_clock_fits(wall):
     # The hatch before the record: none of its lines cross right of the record's start.
     page = wall.open(1920, 1080, 16, query="&perf")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     box = page.locator("#wc-plot").bounding_box()
     page.mouse.move(box["x"] + 40, box["y"] + 200)
     page.keyboard.down("Shift")
@@ -6765,7 +6760,9 @@ def water_clock_fits(wall):
         page.mouse.wheel(0, -300)
     page.keyboard.up("Shift")
     page.wait_for_timeout(600)
-    leak = page.evaluate("""() => { const L = window.__clockLayout, xs = L.xs(), c = document.getElementById('wc-ov');
+    # Read in a frame of the page, after its own drawing: a new layout (the page's minute, new data) wipes the
+    # canvas and draws it again in the next frame, and between the two it is blank (#659).
+    leak = page.evaluate("""() => new Promise((done) => requestAnimationFrame(() => done((() => { const L = window.__clockLayout, xs = L.xs(), c = document.getElementById('wc-ov');
       const dpr = c.width / L.plotW, gap = L.rows.find((r, i) => r.kind === 'gap' && i > 1);
       if (!(xs > 40 && xs < L.plotW - 200)) return { xs, skipped: true };
       const ctx = c.getContext('2d'), y = Math.round((gap.y + 2) * dpr), h = Math.max(1, Math.round((gap.h - 4) * dpr));
@@ -6773,12 +6770,38 @@ def water_clock_fits(wall):
       let lit = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
       const before = ctx.getImageData(Math.max(0, Math.round((xs - 120) * dpr)), y, Math.round(100 * dpr), h).data;
       let hatch = 0; for (let i = 3; i < before.length; i += 4) if (before[i] > 0) hatch++;
-      return { xs, lit, hatch, w, h }; }""")
+      return { xs, lit, hatch, w, h }; })())))""")
     # A wedge lights hundreds of pixels here (446 measured without the clip); the
     # tick lines and the Orchestrator row's marks above the gap light a few dozen.
     wall.check(not leak.get("skipped") and leak["hatch"] > 0 and leak["lit"] < leak["h"] * 12,
                "the hatch before the record ends at its edge (#699's wedge)", leak)
     page.close()
+
+
+def rows_rest(page):
+    """Wait until Today's rows have glided to their places: every one in the same place for three frames in a row.
+    The glide takes 420 ms, but a wide window drawn without a GPU takes most of a second a frame (#659)."""
+    rest = page.evaluate("""async () => {
+      const at = () => JSON.stringify([...document.querySelectorAll('#water-clock .src')].map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.key, r.top, r.height]; }));
+      const until = performance.now() + 20000;
+      for (let last = at(), same = 0; performance.now() < until;) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const now = at();
+        same = now === last ? same + 1 : 0;
+        last = now;
+        if (same === 3) return true;
+      }
+      return false;
+    }""")
+    assert rest, "Today's rows never came to rest"
+
+
+def day_drawn(page):
+    """Wait until Today shows the day: its first draw comes from the cards alone, then the day's file moves the rows."""
+    painted(page, """document.querySelectorAll('#water-clock .src').length > 3 && performance.getEntriesByType('resource')
+      .some((e) => /\\/day(-demo)?\\.json/.test(e.name) && e.responseEnd > 0)""")
+    page.wait_for_timeout(SETTLE_MS)
+    rows_rest(page)
 
 
 def open_today(wall, width, height, day=None, scheme="dark"):
@@ -6794,7 +6817,7 @@ def open_today(wall, width, height, day=None, scheme="dark"):
     page.keyboard.press("t")
     # The first draw comes from the cards alone; the day log's holders follow.
     painted(page, "(window.__clockOrch?.holders?.length ?? 0) >= 2")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     return page
 
 
@@ -6803,6 +6826,7 @@ def pick_density(page, value):
     page.click("#more-open")
     page.click(f"#more-menu [data-density={value}]")
     page.wait_for_timeout(700)
+    rows_rest(page)
 
 
 def water_clock_line_under_mouse(wall):
@@ -6849,7 +6873,6 @@ def water_clock_labels(wall):
             "held": [[s, w + by, h + by, k] for s, w, h, k in v["held"]], "size": v["size"], "live": v["live"]}}
         day["sessions"] = {**base["sessions"], asker: {"states": states, "tools": [], "ships": []}}
         page = open_today(wall, 1920, 1080, day)
-        painted(page, AT_REST)
         got = page.evaluate(lock)
         said = page.evaluate("document.querySelector('#water-clock .src.is-gate').getAttribute('aria-label')")
         full = {"took": "Heavy test lock: 2 of 2 in use, 1 queued", "ends_only": "Heavy test lock: Unknown, 2 queued or running"}[name]
@@ -6905,7 +6928,7 @@ def open_calm(wall, width, height, data, query="", motion="no-preference", init=
       Object.assign(document.querySelector('#new-session .mono'), { hidden: false, textContent: 'RIT' }); }""")
     page.keyboard.press("t")
     painted(page, f"document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === {len(fleet['sessions'])}")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     return page
 
 
@@ -7004,6 +7027,10 @@ PLAYED = """() => { let due = new Map(), id = 1e9, ts = performance.now();
   window.cancelAnimationFrame = (i) => { drop(i); due.delete(i); };
   window.__second = (hz, look) => { const had = window.__frames.length, looks = [];
     for (let i = 0; i < hz; i++) { ts += 1000 / hz; const now = [...due.values()]; due = new Map(); for (const f of now) f(ts); if (look) looks.push(look()); }
+    // Every page draws through one process. A pixel read back waits until it has drawn these frames; left queued,
+    // a slow machine draws them for half a minute more, and the next page gets no frame until then (#659).
+    const gl = document.getElementById('wc-gl').getContext('webgl2');
+    gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     return look ? looks : window.__frames.length - had; };
   // The frames already asked of the real screen come first, and the played clock starts after them.
   return new Promise((done) => ask(() => { ts = real(); done(); }));
@@ -7331,8 +7358,7 @@ def calm_bar(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.click("#day-pill")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     served = page.evaluate("[!!document.querySelector('#water-clock > #day-ctl .ranges'), document.body.classList.contains('streams-calm'), window.__clockLayout.labelW, document.getElementById('wc-scroll').classList.contains('is-scrolling')]")
     wall.check(served == [True, False, 56, False], "the phone wall has the same streams, the range over them, its bar as it was, one page scroll", served)
     page.close()
@@ -7389,8 +7415,7 @@ def water_clock_wheel(wall):
     sideways wheel pan it and leave the page where it is."""
     page = wall.open(1920, 800, 16, query="&perf")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     # Fitted, the page never scrolls; past the rows' minimum the river band does.
     state = """() => ({ y: scrollY + document.getElementById('wc-scroll').scrollTop, page: scrollY, day: document.querySelector('.ranges button[data-range="day"]').getAttribute('aria-pressed'),
       hint: !document.getElementById('wc-zoomhint').hidden, w: innerWidth, dpr: devicePixelRatio,
@@ -7447,8 +7472,7 @@ def water_clock_wheel(wall):
                    f"{how} over the clock pans it later, keeps its span and leaves the page put", [a, b])
     page.reload()
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     box = page.locator("#wc-plot").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 200)
     page.mouse.wheel(0, 300)
@@ -7474,8 +7498,7 @@ def water_clock(wall):
     page.reload()
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     s = page.evaluate(
         """() => ({
           shown: !document.getElementById('water-clock').hidden,
@@ -7529,8 +7552,7 @@ def water_clock(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     a = page.evaluate("window.__raf")
     page.wait_for_timeout(1000)
     wall.check(page.evaluate("window.__raf") - a < 3, "reduced motion: a still frame, no loop", page.evaluate("window.__raf") - a)
@@ -7544,8 +7566,7 @@ def water_clock(wall):
     page.reload()
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     page.focus("#wc-plot")
     a = page.evaluate("[window.__raf, window.__ticks]")
     page.keyboard.down("d")
@@ -7569,8 +7590,7 @@ def water_clock(wall):
     page.reload()
     painted(page, "document.querySelectorAll('#wall > .card').length === 8")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     page.click("#needs-tab")
     page.wait_for_timeout(SETTLE_MS)
     stands = "[document.getElementById('water-clock').hidden, document.body.dataset.view, 'drawer' in document.body.dataset]"
@@ -7617,8 +7637,7 @@ def water_clock(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     shared = page.evaluate(
         """() => ({ heph: document.querySelectorAll('#water-clock .src[data-key^="r:Metis"]').length,
           more: document.querySelector('#wc-needs .more-ask')?.textContent ?? '' })"""
@@ -7638,8 +7657,7 @@ def water_clock(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     paneless = page.evaluate("document.querySelector('#wc-needs .more-ask')?.textContent ?? ''")
     wall.check(paneless == base["more"], "a session with no pane: its ask still reaches the pool", {"paneless": paneless, "base": base["more"]})
     page.close()
@@ -7659,8 +7677,7 @@ def water_clock(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     run_more = page.evaluate("document.querySelector('#wc-needs .more-ask')?.textContent ?? ''")
     page.click("#wc-needs button.answer")
     page.wait_for_timeout(SETTLE_MS)
@@ -7683,8 +7700,7 @@ def water_clock(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     errors = [x for x in page.seen["said"] if x.startswith("pageerror")]
     first = page.evaluate("document.querySelector('#wc-needs .more-ask')?.textContent ?? ''")
     wall.check(not errors and first == "and 3 more asking", "an ask from its first second: in the pool, no error", {"more": first, "errors": errors[:2]})
@@ -7771,8 +7787,7 @@ def water_clock(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.click('#phone-tabs [data-view="day"]')
-    painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     p = page.evaluate(
         """() => ({
           sideways: document.documentElement.scrollWidth - innerWidth,
@@ -7799,8 +7814,7 @@ def water_clock(wall):
         else:
             tabs = {v: page.evaluate(shown, f"#{v}-pill") for v in ("needs", "agents", "day")}
             page.click("#day-pill")
-        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-        page.wait_for_timeout(SETTLE_MS)
+        day_drawn(page)
         got = {
             "tabs": tabs,
             # Both counts in one read: the day log can add a river between two.
@@ -7836,8 +7850,7 @@ def water_clock(wall):
             page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16" + ("&at=22:00" if state == "replay" else ""))
             painted(page, "document.querySelectorAll('#wall > .card').length === 16")
             page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
-            painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-            page.wait_for_timeout(SETTLE_MS)
+            day_drawn(page)
             if state == "pinned":
                 page.evaluate("""document.querySelector('#water-clock .src[data-key^="r:"]').click()""")
             if state == "runs":
@@ -7857,8 +7870,7 @@ def water_clock(wall):
         page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
         painted(page, "document.querySelectorAll('#wall > .card').length === 16")
         page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
-        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-        page.wait_for_timeout(SETTLE_MS)
+        day_drawn(page)
         got = page.evaluate("Math.round(document.querySelector('#water-clock .src[data-key=\"h\"]').getBoundingClientRect().height)")
         page.close()
         return got
@@ -9164,8 +9176,7 @@ def settings_over_today(wall):
     def today(width, height):
         page = wall.open(width, height, 16, query="&perf")
         page.keyboard.press("t")
-        painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-        page.wait_for_timeout(SETTLE_MS)
+        day_drawn(page)
         return page
 
     page = today(1600, 900)
@@ -9176,6 +9187,7 @@ def settings_over_today(wall):
     page.wait_for_timeout(SETTLE_MS)
     page.click("#settings-back")
     page.wait_for_timeout(SETTLE_MS)
+    day_drawn(page)
     back = [page.evaluate(drawn), page.evaluate(size)]
     page.close()
     page = today(1200, 700)
@@ -9444,26 +9456,24 @@ def palette_streams(wall):
     reduced motion too, and when picked before it opens; Paper has a gold
     of its own, deep enough to read."""
     gold = "getComputedStyle(document.getElementById('water-clock')).getPropertyValue('--band-gold').trim()"
-    drawn = lambda hex_: painted(page, f"({INK})('{hex_}') > 500")  # noqa: E731, a frame in that ink, however busy the PC
+    # Once a frame in that ink is drawn, however busy the PC: how much of it there is, and of each other ink, in one read.
+    drawn = lambda *inks: painted(page, f"((n) => n[0] > 500 && n)({json.dumps(inks)}.map((hex) => ({INK})(hex)))").json_value()  # noqa: E731
     for motion in ("no-preference", "reduce"):
         page = open_app(wall, 1920, 1000, scheme="dark", motion=motion)
         page.keyboard.press("t")
         painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
         house = page.evaluate(gold)
-        drawn(house)
-        was = page.evaluate(INK, house)
+        was = drawn(house)[0]
         page.evaluate("window.__palette.onmessage('ocean')")
         sea = page.evaluate(gold)
-        drawn(sea)
-        now = [page.evaluate(INK, house), page.evaluate(INK, sea)]
+        now = drawn(sea, house)[::-1]
         wall.check(sea != house and was > 500 and now[0] == 0 and now[1] > 500, f"{motion}: the now line and its label turn with the accent", [house, was, sea, now])
         page.keyboard.press("t")
         page.wait_for_timeout(SETTLE_MS)
         page.evaluate("window.__palette.onmessage('paper')")
         page.keyboard.press("t")
         ink = page.evaluate(gold)
-        drawn(ink)
-        back = [ink, page.evaluate(INK, house), page.evaluate(INK, ink)]
+        back = [ink, *drawn(ink, house)[::-1]]
         wall.check(ink != house and back[1] == 0 and back[2] > 500, f"{motion}: picked while it was closed, it opens in it; Paper's gold is its own", back)
         page.close()
 
@@ -9726,7 +9736,6 @@ def main() -> int:
 
         browser.new_page = new_page
         wall = Wall(browser, server.server_address[1])
-        only = sys.argv[1:]
         cases = (
             fit,
             queue_file_renders_as_text_and_copies,
@@ -9898,22 +9907,26 @@ def main() -> int:
             palette_light,
             gauge_palette,
         )
+        only = browser_suite.chosen([case.__name__ for case in cases], sys.argv[1:])
         for case in cases:
-            if not only or case.__name__ in only:
+            if case.__name__ in only:
+                checked, began = wall.passed + wall.failed, time.monotonic()
                 try:
                     case(wall)
+                    if wall.passed + wall.failed == checked:
+                        wall.check(False, f"{case.__name__} checks something", "no check ran")
                 except Exception as exc:
                     traceback.print_exc(file=sys.stderr)
                     wall.check(False, f"{case.__name__} raised {type(exc).__name__}", str(exc))
                 finally:
+                    print(f"case {case.__name__} took {time.monotonic() - began:.1f} s", flush=True)
                     for ctx in list(browser.contexts):
                         for pg in list(ctx.pages):
                             if not pg.is_closed():
                                 pg.close()
         browser.close()
     server.shutdown()
-    print(f"{wall.passed} passed, {wall.failed} failed")
-    return 1 if wall.failed else 0
+    return browser_suite.verdict(wall.passed, wall.failed)
 
 
 if __name__ == "__main__":

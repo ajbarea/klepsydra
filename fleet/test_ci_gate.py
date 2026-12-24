@@ -1414,7 +1414,7 @@ class Harness(unittest.TestCase):
         that reads one takes the worktree's own changes, uncommitted ones too. A list that
         cannot be made or read fails, never passes as "nothing changed"."""
         root = HERE.parent
-        scripts = {"ci-gate-shellcheck.sh": (), "ci-gate-guard.sh": ("--fast",), "ci-gate-shards.sh": ()}
+        scripts = {"ci-gate-shellcheck.sh": (), "ci-gate-guard.sh": ("--fast",), "ci-gate-shards.sh": (), "ci-gate-browser.sh": ()}
         for f in (root / "scripts").glob("ci-gate-*.sh"):
             if "$CI_GATE_CHANGED_FILE" in f.read_text() and f.name != "ci-gate-changed.sh":
                 self.assertIn(f.name, scripts)
@@ -1432,18 +1432,25 @@ class Harness(unittest.TestCase):
             (r / "fleet/guard/test_guard.py").write_text("print('REACHED')\n")
             (r / "fleet/guard/test_agent_card.py").write_text("")
             (r / "fleet/lib.sh").write_text("a\n")
+            (r / "fleet/voices.sh").write_text("a\n")  # the browser suites read this one, not lib.sh
             (r / "scripts/shellcheck.sh").write_text('echo "REACHED $*"\n')
             (r / "scripts/split-fleet-suite.sh").write_text("grep -qx fleet/lib.sh && echo '[\"x\"]' || echo '[]'\n")
             (r / "Makefile").write_text("shell-files:\n\t@echo fleet/lib.sh\ntest-fleet:\n\t@echo REACHED\n")
             (r / "ci-gate.toml").write_text('base = "main"\n')
+            (t / "bin").mkdir()
+            (t / "bin/uv").write_text("#!/bin/sh\necho REACHED\n")
+            (t / "bin/uv").chmod(0o755)
+            env["PATH"] = f"{t / 'bin'}:{env['PATH']}"
             for a in (["init", "-qb", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
                 sh("git", *a, cwd=r, env=env)
             for name, args in scripts.items():
                 run = ["bash", f"scripts/{name}", *args]
-                (r / "fleet/lib.sh").write_text("a\n")
+                for f in ("lib.sh", "voices.sh"):
+                    (r / "fleet" / f).write_text("a\n")
                 p = sh(*run, cwd=r, env=env)
                 self.assertNotIn("REACHED", p.stdout, name)
-                (r / "fleet/lib.sh").write_text("changed, not committed\n")
+                for f in ("lib.sh", "voices.sh"):
+                    (r / "fleet" / f).write_text("changed, not committed\n")
                 p = sh(*run, cwd=r, env=env)
                 self.assertIn("REACHED", p.stdout, name)
                 p = sh(*run, cwd=r, env={**env, "CI_GATE_CHANGED_FILE": str(t / "gone")}, check=False)
