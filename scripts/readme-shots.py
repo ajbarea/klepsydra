@@ -8,6 +8,8 @@ prints each one's size. Run it after a change to what a screenshot shows:
     uv run -q --no-project --with playwright --with pillow --with pyoxipng \
       python -I scripts/readme-shots.py
 
+With `phone-wall` after it, only the phone's picture is taken.
+
 Needs Playwright's Chromium (`uvx playwright install chromium`), or a Chrome
 at $KLEPSYDRA_CHROME, and cargo, which builds the phone wall's server.
 """
@@ -191,6 +193,37 @@ def today(browser, port):
     return shot
 
 
+def phone_wall(browser):
+    """The phone wall, served by the real phone server, at iPhone size: the
+    one-row header with a red CI run, the usage gauges and the first cards."""
+    with tempfile.TemporaryDirectory(prefix="klepsydra-shots-") as tmp:
+        snapshot = pathlib.Path(tmp) / "fleet.json"
+        phone.snapshot_file(snapshot, app_order)
+        proc, addr = phone.start_server(snapshot)
+        try:
+            # After the build, so the countdowns read as written.
+            phone.demo_usage(pathlib.Path(tmp) / "klepsydra")
+            now = int(time.time())
+            (pathlib.Path(tmp) / "klepsydra/ci.json").write_text(json.dumps({"v": 1, "observed_at": now, "repos": 14, "dependabot": [], "errors": [], "red": [phone.RED]}))
+            (pathlib.Path(tmp) / "klepsydra/fleet-health.json").write_text(json.dumps({"v": 1, "observed_at": now, "failed": 1, "checks": [
+                {"status": "FAIL", "check": "pane watcher", "detail": "stopped"}, {"status": "ok", "check": "hooks", "detail": "current"}]}))
+            ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, color_scheme=SCHEME,
+                                      is_mobile=True, has_touch=True)
+            page = ctx.new_page()
+            page.goto(f"http://{addr}/")
+            for ready in ("document.getElementById('wall').children.length > 0",
+                          "document.querySelectorAll('.limits .limit-rows > li').length > 0",
+                          "document.getElementById('status-open').textContent"):
+                if not phone.wait_until(page, ready, 15):
+                    raise SystemExit(f"the phone wall never showed: {ready}")
+            page.wait_for_timeout(SETTLE_MS)
+            save(page.screenshot(), "phone-wall")
+            ctx.close()
+        finally:
+            proc.kill()
+            proc.wait()
+
+
 def main():
     handler = functools.partial(Quiet, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -200,6 +233,10 @@ def main():
     chrome = os.environ.get("KLEPSYDRA_CHROME")
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=chrome) if chrome else p.chromium.launch()
+        if sys.argv[1:] == ["phone-wall"]:
+            phone_wall(browser)
+            browser.close()
+            return
 
         # The bar as it sits on the taskbar: a chip per account, each with its portraits.
         save(bar(browser, port, 1600, 48, "&layout=compact", fleet), "compact-taskbar")
@@ -246,30 +283,7 @@ def main():
         save(page.screenshot(clip=page.evaluate(CARDS)), "wrap-up")
         page.close()
 
-        # The phone wall, served by the real phone server, at iPhone size:
-        # the usage gauges, the tally and the first cards.
-        with tempfile.TemporaryDirectory(prefix="klepsydra-shots-") as tmp:
-            snapshot = pathlib.Path(tmp) / "fleet.json"
-            phone.snapshot_file(snapshot, app_order)
-            proc, addr = phone.start_server(snapshot)
-            try:
-                # After the build, so the countdowns read as written.
-                phone.demo_usage(pathlib.Path(tmp) / "klepsydra")
-                ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, color_scheme=SCHEME,
-                                          is_mobile=True, has_touch=True)
-                page = ctx.new_page()
-                page.goto(f"http://{addr}/")
-                for ready in ("document.getElementById('wall').children.length > 0",
-                              "document.querySelectorAll('.limits .limit-rows > li').length > 0"):
-                    if not phone.wait_until(page, ready, 15):
-                        raise SystemExit(f"the phone wall never showed: {ready}")
-                page.wait_for_timeout(SETTLE_MS)
-                save(page.screenshot(), "phone-wall")
-                ctx.close()
-            finally:
-                proc.kill()
-                proc.wait()
-
+        phone_wall(browser)
         browser.close()
     server.shutdown()
 

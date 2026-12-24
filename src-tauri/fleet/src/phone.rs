@@ -7,6 +7,7 @@
 //! fleet and, from a usage source, the statusLine hook's readings for the
 //! wall's usage-limit gauges.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::pin::Pin;
@@ -455,8 +456,35 @@ struct Shared {
     heartbeat: Duration,
 }
 
+/// Name each session's account as the readings name it (`usage::phone_names`),
+/// so the page can match the two; one with no reading gets `x1`, `x2`, ...
+/// No account id leaves the PC.
+fn name_accounts(view: &mut Value, names: &BTreeMap<String, String>) {
+    let Some(sessions) = view.get_mut("sessions").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let id = |s: &Value| Some(s.get("account")?.get("id")?.as_str()?.to_owned());
+    let unread: BTreeSet<String> = sessions
+        .iter()
+        .filter_map(id)
+        .filter(|i| !names.contains_key(i))
+        .collect();
+    for s in sessions {
+        let name = id(s).map(|i| match names.get(&i) {
+            Some(name) => name.clone(),
+            None => format!("x{}", unread.iter().take_while(|u| **u < i).count() + 1),
+        });
+        if let Some(account) = s.get_mut("account").and_then(Value::as_object_mut) {
+            match name {
+                Some(name) => account.insert("id".into(), Value::from(name)),
+                None => account.remove("id"),
+            };
+        }
+    }
+}
+
 /// The parts of the phone's snapshot: the fleet's phone view, the usage
-/// readings' once a usage source has been read, the character theme, the
+/// readings' (and what each account is called there) once a usage source has been read, the character theme, the
 /// palette and the density once the app has named one, the CI watch's view once `ci.json` was read,
 /// the fleet's health once `fleet-health.json` was read, and how much is new once
 /// `whatsnew.json` was.
@@ -464,6 +492,7 @@ struct Shared {
 struct Parts {
     fleet: Option<Value>,
     usage: Option<Value>,
+    accounts: BTreeMap<String, String>,
     theme: Option<&'static str>,
     palette: Option<Value>,
     density: Option<String>,
@@ -487,6 +516,7 @@ impl Feed {
         let Some(mut view) = parts.fleet.clone() else {
             return;
         };
+        name_accounts(&mut view, &parts.accounts);
         if let Some(map) = view.as_object_mut() {
             if let Some(usage) = &parts.usage {
                 map.insert("usage".into(), usage.clone());
@@ -533,7 +563,11 @@ async fn follow_usage(read: Usage, feed: Arc<Feed>, every: Duration) {
         let r = read.clone();
         if let Ok(readings) = tokio::task::spawn_blocking(move || r()).await {
             let view = crate::usage::phone_view(&readings);
-            feed.update(|p| p.usage = Some(view));
+            let names = crate::usage::phone_names(&readings);
+            feed.update(|p| {
+                p.usage = Some(view);
+                p.accounts = names;
+            });
         }
         tokio::time::sleep(every).await;
     }
@@ -2051,6 +2085,32 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(5), "{what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn a_sessions_account_is_named_as_its_readings_are_and_its_id_stays_home() {
+        let other = "00000000-0000-4000-8000-00000000eeee";
+        let p = serve_usage(QUICK, Some(source(vec![reading(57)]).usage));
+        let addr = p.server.addr();
+        p.server.publish(&json!({"sessions": [
+            {"session_id": "s1", "status": "working", "account": {"id": ACCOUNT, "label": "Personal"}},
+            {"session_id": "s2", "status": "working", "account": {"id": other, "label": "Personal"}},
+            {"session_id": "s3", "status": "working", "account": {"id": 7, "label": "Odd"}},
+            {"session_id": "s4", "status": "working", "account": null},
+            {"session_id": "s5", "status": "working"}
+        ]}));
+        let v = wait_for("the readings never reached fleet.json", || {
+            let (code, _, body) = get(addr, "GET", "/fleet.json", "");
+            let v: Value = serde_json::from_slice(&body).ok()?;
+            (code == 200 && v.get("usage").is_some()).then_some(v)
+        });
+        let of = |i: usize| v["sessions"][i]["account"].clone();
+        assert_eq!(of(0)["id"], v["usage"][0]["account"], "the same name");
+        assert_eq!(of(1), json!({"id": "x1", "label": "Personal"}));
+        assert_eq!(of(2), json!({"label": "Odd"}));
+        assert_eq!([of(3), of(4)], [Value::Null, Value::Null]);
+        let text = v.to_string();
+        assert!(!text.contains(ACCOUNT) && !text.contains(other), "{text}");
     }
 
     #[test]

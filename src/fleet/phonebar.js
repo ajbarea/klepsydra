@@ -49,6 +49,7 @@ export function statusView({ ci = null, health = null, backlog = null, news = fa
 /**
  * The account to show on the page: the one the orchestrator runs on (`holder`), else the one read last.
  * Accounts can share a label ("Personal"), so the label counts only for a session that names no id.
+ * The phone server gives a session's account and its readings one name (phone.rs name_accounts).
  * Rows come most recently read first (gauge.js toRows); a polled engine's reading is not a use of it.
  */
 export function accountInUse(rows, holder = null) {

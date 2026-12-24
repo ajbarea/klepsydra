@@ -39,6 +39,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -547,6 +548,25 @@ def check_header(run, browser, addr, folder, snapshot, shot):
     state(unread=14)
     ok = wait_until(page, "document.getElementById('status-open').textContent === 'CI 14 not read'", 15)
     run.check(ok, "CI that could not be read is named, not passed as well", page.evaluate(said))
+    # Two accounts of one label: the page shows the one the orchestrator runs on, not the one read last.
+    mine, last = "00000000-0000-4000-8000-0000000000d4", "00000000-0000-4000-8000-0000000000e5"
+    write_reading(folder, mine, "Personal", {"five_hour": (83, 9000), "seven_day": (84, 400_000)}, ago=600)
+    write_reading(folder, last, "Personal", {"five_hour": (11, 9000), "seven_day": (12, 400_000)})
+
+    def on_mine(f):
+        for x in f["sessions"]:
+            x["account"] = {"id": mine if x.get("orchestrator") else last, "label": "Personal"}
+
+    snapshot_file(snapshot, on_mine)
+    shows = "[...document.querySelectorAll('#main > .limits .pct')].map((e) => e.textContent).join(' ')"
+    ok = wait_until(page, f"{shows} === '83% 84%'", 20)
+    run.check(ok, "of two accounts with one label, the page shows the orchestrator's", page.evaluate(shows))
+    raw = page.evaluate("fetch('/fleet.json').then((r) => r.text())")
+    run.check(mine not in raw and last not in raw, "no account id reaches the phone", None)
+    for account in (mine, last):
+        shutil.rmtree(folder / "accounts" / account)
+    state(unread=14)
+
     # The last brief is the title, the session's name and its last prompt under Full text.
     card = page.locator("#wall > .card", has_text="the brief given last")
     shut = card.evaluate("(c) => c.querySelector('.named').checkVisibility()")

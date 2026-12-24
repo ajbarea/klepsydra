@@ -328,7 +328,10 @@ mod tests {
 
         assert_eq!(backlog["unread"], 1);
         assert_eq!(backlog["complete"], false);
-        assert!(backlog["repos"][0]["issues_change"].is_null(), "a repo's own too");
+        assert!(
+            backlog["repos"][0]["issues_change"].is_null(),
+            "a repo's own too"
+        );
         assert_eq!(backlog["repos"][0]["issues"], 2);
         assert!(backlog["issues"].is_null());
         assert!(backlog["prs"].is_null());

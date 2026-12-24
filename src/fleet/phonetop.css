@@ -42,6 +42,9 @@ html:has(.sheet[open]) { overflow: hidden; }
 .served .card .said p.named { display: none; }
 #wall .open-text .said p.named:not(:empty) { display: block; color: var(--text-dim); }
 
+#usage-open { -webkit-tap-highlight-color: transparent; }
+#usage-open:active { background: color-mix(in oklab, var(--text) 8%, transparent); }
+
 .sheet::after {
   content: ""; position: absolute; inset: auto 0 0; height: 56px; pointer-events: none; opacity: 0; transition: opacity 150ms;
   background: linear-gradient(transparent, var(--card-bg));
