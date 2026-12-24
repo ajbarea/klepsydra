@@ -545,7 +545,8 @@ for p in $orch $panes; do
     pref=${FLEET_ACCOUNTS%% *} c=$(pane_config "$p") who=$(reg_field "$p" 2)
   fi
   pref_id=$(account_of "$pref") || continue
-  [[ $c != "$pref" && $(account_id_of "$c") != "$pref_id" ]] && back_room "$pref_id" "$now" || continue
+  [[ $c != "$pref" && $(account_id_of "$c") != "$pref_id" ]] || continue
+  back_room "$pref_id" "$now" || continue
   # Its account may run no more workers just now: it stays where it is, as asked.
   [[ $p == "$orch" ]] || cap_check "$pref" "$who" "$p" || continue
   away+="$p ($who, prefers $(account_label "$pref_id")) "
