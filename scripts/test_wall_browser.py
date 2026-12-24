@@ -1410,6 +1410,12 @@ def session_view(wall):
     page.mouse.up(click_count=2)
     back = page.evaluate("document.getElementById('portrait').open")
     wall.check(back, "a click right after Escape opens the view again", back)
+    page.mouse.move(jump["x"] + jump["width"] / 2, jump["y"] + jump["height"] / 2)
+    page.evaluate("window.__calls.length = 0")
+    page.mouse.down(click_count=3)
+    page.mouse.up(click_count=3)
+    third = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal')]")
+    wall.check(third == [True, False], "and the click that makes it a double one presses nothing in it", third)
     # A double click outside shuts the view, and its second click does nothing beneath: not on the figure, Open terminal or the
     # menu, and not on a card's words, which would open a view again. Each at a place the view leaves clear.
     first = page.evaluate("(() => { const t = document.querySelector('#wall > .card .task').getBoundingClientRect(), v = document.getElementById('portrait').getBoundingClientRect(); return [t.x, t.y, v.x, v.y, v.right, v.bottom].map(Math.round); })()")
@@ -1426,6 +1432,32 @@ def session_view(wall):
             page.mouse.dblclick(*at)
         done = at and page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal'), document.querySelector('.menu[aria-expanded=true]') !== null]")
         wall.check(done == [False, False, False], f"a double click outside, over {control}, only shuts the view", [at, done])
+    page.evaluate("getSelection().removeAllRanges()")
+    # Nor does one that shuts something else: a double click on Cancel, whose second click falls on the card its dialog covered.
+    page.set_viewport_size({"width": 960, "height": 1000})
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", crowd(8))
+    page.wait_for_function("document.querySelectorAll('#wall > .card').length === 8")
+    page.wait_for_timeout(SETTLE_MS)
+    page.locator("#wall > .card:not(.orchestrator) .menu:visible").first.click()
+    page.get_by_role("menuitem", name="End session…").click()
+    page.wait_for_function("document.getElementById('end-dialog').open")
+    page.wait_for_timeout(600)
+    spots = page.evaluate("""() => { const d = document.getElementById('end-dialog'), r = d.querySelector('.end-cancel').getBoundingClientRect(), found = [];
+      d.style.display = 'none'; d.close(); d.style.display = '';
+      for (let x = r.left + 4; x < r.right - 4; x += 4) for (let y = r.top + 4; y < r.bottom - 4; y += 4) {
+        const at = document.elementFromPoint(x, y);
+        if (at?.closest('#wall > .card') && !at.closest('a, button, [role]:not(article, [role=img])')) found.push([x, y]);
+      }
+      return found; }""")
+    wall.check(len(spots) > 0, "Cancel lies over a card's words here", len(spots))
+    if spots:
+        page.locator("#wall > .card:not(.orchestrator) .menu:visible").first.click()
+        page.get_by_role("menuitem", name="End session…").click()
+        page.wait_for_function("document.getElementById('end-dialog').open")
+        page.wait_for_timeout(600)
+        page.mouse.dblclick(*spots[len(spots) // 2])
+        left = page.evaluate("[document.getElementById('end-dialog').open, document.getElementById('portrait').open]")
+        wall.check(left == [False, False], "a double click on Cancel shuts its dialog and opens no session beneath", left)
     page.evaluate("getSelection().removeAllRanges()")
     # A mark is no control: a click on it opens the session as one beside it does.
     page.evaluate("() => { const m = document.querySelector('#wall > .card .partial'); m.hidden = false; m.closest('.ledger-line').hidden = false; m.textContent = 'partial'; }")

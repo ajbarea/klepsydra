@@ -1736,14 +1736,15 @@ main() {
     brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
     brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
   fi
-  new=$(printf '%s' "$input" | jq -c --arg old "$old" --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
+  # The old file holds what was said: it goes in through a file descriptor, since any user may read a command line.
+  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
     --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
     --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --arg remote "$remote" --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
     --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" \
     --arg call_tokens "$call_tokens" \
-    "$APPLY" 2>/dev/null) || new=""
+    "$APPLY" 3<<<"$old" 2>/dev/null) || new=""
   # A cast newer than this session's file: the theme changed under it. The
   # file's time is moved past the cast's, so one switch recolours it once.
   local recolour=0

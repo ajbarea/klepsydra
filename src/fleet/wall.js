@@ -1316,13 +1316,16 @@ const portrait = document.getElementById("portrait");
 let openedFrom = null;
 let pressedOn = null; // what the last press landed on: a click names only where it ended
 document.addEventListener("pointerdown", (e) => { pressedOn = e.target; }, true);
-// A double click is one click: where its first opened or shut the session view, its second, landing on what that
-// brought under the pointer, does nothing. How fast a double click is, is the system's to say (`detail` counts it).
-let viewAtFirst = null; // whether the view was open at the last single click; null once a key has been pressed since
+// A double click is one click: only its first may open a session view, and where that opened or shut one, the second,
+// landing on what it brought under the pointer, does nothing. How fast a double click is, is the system's to say
+// (`detail` counts it), but a key pressed between two clicks makes the later one a first again.
+let viewAtFirst = null; // whether the view was open at the last first click; null once a key has been pressed since
+let firstClick = true; // whether the click under way is a first one, or a key's
 document.addEventListener("keydown", () => { viewAtFirst = null; }, true);
 document.addEventListener("click", (e) => {
-  if (e.detail === 1) viewAtFirst = portrait.open;
-  if (e.detail < 2 || viewAtFirst === null || viewAtFirst === portrait.open) return;
+  firstClick = e.detail < 2 || viewAtFirst === null;
+  if (e.detail && firstClick) viewAtFirst = portrait.open;
+  if (firstClick || viewAtFirst === portrait.open) return;
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
@@ -1853,11 +1856,12 @@ wall.addEventListener("click", (e) => {
   const button = e.target.closest(".jump, .clear");
   if (!button) {
     // Anywhere else on a card opens its session's view, unless the click ended a selection of its words,
-    // or the press began on a control and was let go off it, which takes it back. A second quick click selects
-    // the word under it by itself: here it follows a view shut by a key, and opens it again.
+    // or the press began on a control and was let go off it, which takes it back. A double click's second click opens
+    // nothing: its first may have shut a dialog that lay over the card. One made a first by a key does, though the
+    // system counts it a second and so selects the word under it.
     const card = e.target.closest(".card");
     const control = (el) => el?.closest?.("a, button, [role]:not(article, [role=img])");
-    if (card && !control(e.target) && !(e.detail && control(pressedOn)) && (e.detail > 1 || getSelection()?.isCollapsed !== false)) showPortrait(card.dataset.key);
+    if (card && !control(e.target) && !(e.detail && control(pressedOn)) && firstClick && (e.detail > 1 || getSelection()?.isCollapsed !== false)) showPortrait(card.dataset.key);
     return;
   }
   if (!inTauri) return;

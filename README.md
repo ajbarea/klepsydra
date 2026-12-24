@@ -1372,7 +1372,7 @@ snapshot at `/fleet.json`, the stream at `/events`, the day at `/day.json`,
 What's new at `/whatsnew.json`, and the reply clips and the whole latest message (at `/message/<id>`) of the cards it shows. It sends each session without its tmux pane, process or full
 folder path, and each usage reading with only its label, times and session,
 week and spend windows, its account as `a1`, `a2`. Card previews (prompts
-and replies), the spoken replies, errors and the cost estimate are visible to any tailnet device your Tailscale ACLs
+and replies), each card's whole latest message (up to 8,000 characters), the spoken replies, errors and the cost estimate are visible to any tailnet device your Tailscale ACLs
 let reach this PC. The page's service worker keeps only the page and its
 files, never the fleet or a clip.
 

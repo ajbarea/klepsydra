@@ -498,6 +498,14 @@ fire stop.json ".last_assistant_message = \"${long_msg:0:300}\""
 check "a message exactly as long as the card's cut is kept beside it too, so the view knows it is whole" "$(field '[(.reply.text | length), .reply.whole == .reply.text]')" '[300,true]'
 fire stop.json ".last_assistant_message = \"${long_msg:0:299}\""
 check "one character shorter is not" "$(field '[(.reply.text | length), .reply.whole]')" '[299,null]'
+# Any user may read a command line: no words of a session's file, nor of the event, are ever in one.
+mkdir -p "$work/jq-args"
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/jq-args.log"\nexec "%s" "$@"\n' "$work" "$(command -v jq)" >"$work/jq-args/jq"
+chmod +x "$work/jq-args/jq"
+fire stop.json '.last_assistant_message = "said in private"'
+fire stop.json '.last_assistant_message = "and this too"' PATH="$work/jq-args:$PATH"
+check "#968: what was said never shows on a command line" \
+  "$(field '.reply.text') $(grep -c . "$work/jq-args.log" | sed 's/^[1-9][0-9]*$/seen/') $(grep -c 'said in private\|and this too' "$work/jq-args.log")" '"and this too" seen 0'
 # A reply keeps its own whole text, through the narration and the prompt that come after it.
 now=1792353084
 fire stop.json ".last_assistant_message = \"$long_msg\""
