@@ -28,8 +28,9 @@ OUT=$FLEET_STATE/.watch-loop.out
 SINCE=$FLEET_STATE/watch-since       # each pane's idle start, kept across restarts of the watch
 DONE_RE='done [0-9]{1,2}:[0-9][0-9] [AP]M'
 wpid=""
-trap '[[ -n $wpid ]] && kill "$wpid" 2>/dev/null; exit 143' TERM
-trap '[[ -n $wpid ]] && kill "$wpid" 2>/dev/null; exit 130' INT
+# No trap for TERM: one that arrives while bash 5.2 reads a $(...) can leave the trap's own
+# text unparsed, and the loop outlives its stop (#1059). TERM ends it by default, and
+# setpriv's --pdeathsig ends watch-panes with it, however it ends.
 
 # The panes to watch now: registered, live, not the orchestrator's, and not one
 # reported (forget_reported drops a pane from that list once it works again).
@@ -54,8 +55,6 @@ declare -A DEAD_AT=() # when a reported pane first showed a death to look at aga
 forget_reported() { # [PANE]
   local tmp p key kind s now l keep="" panes orch dead st sig pid cmd mark
   [[ -s $REPORTED ]] || return 0
-  # One $(...) a command: a TERM that comes in the first of two can make bash 5.2 fail
-  # to parse the second, and the loop outlives its stop (#1059).
   panes=$'\n'$(t list-panes -s -t "$FLEET_SESSION" -F "#{pane_id}"$'\t'"$PANE_DEAD_FMT" 2>/dev/null)
   orch=$(orchestrator)
   while IFS=$'\t' read -r p key kind; do
@@ -63,39 +62,40 @@ forget_reported() { # [PANE]
     grep -q "^$p"$'\t' "$REGISTRY" 2>/dev/null || continue
     if [[ $panes != *$'\n'"$p"$'\t'* ]]; then
       # Gone with its session still open (a crash after its turn): GONE too, but for the orchestrator.
-      [[ $p == "$orch" && $panes != $'\n' ]] && continue
-      queue_gone "$p" || keep+="$p"$'\t'"$key"$'\t'"$kind"$'\n'
-      continue
-    fi
-    if [[ $p == "$orch" ]]; then
-      keep+="$p"$'\t'"$key"$'\t'"$kind"$'\n'; continue # not watched, and known again once he is not
-    fi
-    l=${panes#*$'\n'"$p"$'\t'}
-    IFS=$'\t' read -r dead st sig pid cmd mark <<<"${l%%$'\n'*}"
-    if pane_dead_reason "$dead" "$st" "$sig" "$pid" "$cmd" "$mark"; then
-      # Told once, whatever its last screen still shows. A shell in front (a command that starts), or a
-      # status tmux has not collected yet, counts after a tick.
-      if [[ $kind != DEAD ]] && { [[ $DEAD_WHY != *@(prompt|unknown)* ]] || (( SECONDS - ${DEAD_AT[$p]:=$SECONDS} >= TICK_S )); }; then
-        wake DEAD "$p" "($DEAD_WHY)"
-        kind=DEAD
+      if [[ $p == "$orch" ]]; then [[ $panes == $'\n' ]] || continue
+      elif queue_gone "$p"; then continue; fi
+    elif [[ $p != "$orch" ]]; then # his row waits, for when he is not the orchestrator
+      s=$(screen "$p" 2>/dev/null)
+      screen_parse "$s"
+      now=""
+      if [[ -n $SCR_PLAIN ]]; then
+        now=$(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1)
+        now=${now:--}
+        [[ $key == '?' ]] && key=$now
       fi
-      keep+="$p"$'\t'"$key"$'\t'"$kind"$'\n'; continue
-    fi
-    unset "DEAD_AT[$p]"
-    s=$(screen "$p" 2>/dev/null)
-    screen_parse "$s"
-    if [[ -n $SCR_PLAIN ]]; then
-      now=$(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1)
-      now=${now:--}
-      [[ $key == '?' ]] && key=$now
-      if [[ $kind == IDLE ]] && l=$(pane_limited "$p" "$s"); then
-        # Idle, then limited in a turn no look saw. Told here: a new watch holds a limit it starts with.
-        wake LIMIT "$p" "$(reset_label "${l%%$'\t'*}" "${l#*$'\t'}")"
-        key=$now kind=LIMIT
-      elif [[ $kind == LIMIT && $now == - ]] && pane_limited "$p" "$s" >/dev/null; then
-        : # the same limit, its done line only scrolled away
-      elif busy "$s" || [[ $now != "${key:--}" ]]; then
-        OWED+="$p "; continue
+      l=${panes#*$'\n'"$p"$'\t'}
+      IFS=$'\t' read -r dead st sig pid cmd mark <<<"${l%%$'\n'*}"
+      if pane_dead_reason "$dead" "$st" "$sig" "$pid" "$cmd" "$mark"; then
+        # Told once, whatever its last screen still shows. A shell in front (a command that starts), or a
+        # status tmux has not collected yet, counts after a tick.
+        if [[ $kind != DEAD ]] && { [[ $DEAD_WHY != *@(prompt|unknown)* ]] || (( SECONDS - ${DEAD_AT[$p]:=$SECONDS} >= TICK_S )); }; then
+          wake DEAD "$p" "($DEAD_WHY)"
+          kind=DEAD
+        fi
+      else
+        unset "DEAD_AT[$p]"
+        [[ $kind == DEAD ]] && kind=IDLE # started again: its next limit or death is told
+        if [[ -z $now ]]; then
+          :
+        elif [[ $kind == IDLE ]] && l=$(pane_limited "$p" "$s"); then
+          # Idle, then limited in a turn no look saw. Told here: a new watch holds a limit it starts with.
+          wake LIMIT "$p" "$(reset_label "${l%%$'\t'*}" "${l#*$'\t'}")"
+          key=$now kind=LIMIT
+        elif [[ $kind == LIMIT && $now == - ]] && pane_limited "$p" "$s" >/dev/null; then
+          : # the same limit, its done line only scrolled away
+        elif busy "$s" || [[ $now != "${key:--}" ]]; then
+          OWED+="$p "; continue
+        fi
       fi
     fi
     keep+="$p"$'\t'"$key"$'\t'"$kind"$'\n'
@@ -210,7 +210,7 @@ while :; do
   # Those in the set are watch-panes' from here.
   for p in $set; do unowe "$p"; done
   # shellcheck disable=SC2086 # the set is pane ids, split on purpose
-  IDLE_S=$IDLE_S WATCH_TICK=$TICK_S WATCH_SINCE_FILE=$SINCE bash "$here/watch-panes.sh" $set >"$OUT" 2>/dev/null &
+  IDLE_S=$IDLE_S WATCH_TICK=$TICK_S WATCH_SINCE_FILE=$SINCE setpriv --pdeathsig TERM bash "$here/watch-panes.sh" $set >"$OUT" 2>/dev/null &
   wpid=$!
   changed=0 now=$set
   while kill -0 "$wpid" 2>/dev/null; do

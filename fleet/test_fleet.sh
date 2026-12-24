@@ -5967,6 +5967,7 @@ named() { [[ " \$* " == *" capture-pane "* && \$pane == "\$(cat "$work/wl-\$when
 met() { echo "\$1" >>"$work/wl-met"; }
 if [[ " \$* " == *" list-panes "* ]]; then
   if [[ -e "$work/wl-nolist" ]]; then [[ \$by == *watch-loop.sh* ]] && met nolist; exit 1; fi
+  [[ \$by == *watch-loop.sh* ]] && met look
   if read -r p n 2>/dev/null <"$work/wl-dies-seen" && tail -n "+\$n" "$FLEET_LOG" | grep -q "the agents changed"; then
     "\$real" "\$1" "\$2" kill-pane -t "\$p"; rm -f -- "$work/wl-dies-seen"; met seen
   fi
@@ -6081,6 +6082,8 @@ wl_met() { # WORD TIMES: waits for that many looks; else a failed check, since w
   for i in $(seq 300); do (( $(grep -cx -- "$1" "$work/wl-met") >= $2 )) && return 0; sleep 0.1; done
   check "#1059: the stand-in tmux met $1" "not $2 times in 30 s" yes
 }
+# Ten of the loop's own lists are more than two of its looks.
+wl_looks() { local n; n=$(grep -cx look "$work/wl-met"); wl_met look "$((n + 10))"; }
 wl_said() { grep -c "^SUBMIT fleet-watch: $1 $2 " "$work/wlorch2.log"; } # KIND PANE: how often he was told
 for wl_when in before after; do
   wl_idle "$wl_when" "${#wl_when}"
@@ -6131,7 +6134,7 @@ state wlorch2 "$rot_idle"
 state wlunread '{"above":["⏺ Done. done 11:52 AM","  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'
 until_in "$work/wlorch2.log" "SUBMIT fleet-watch: LIMIT $wl_i (unread-one) resets 1:10pm" 30; state wlorch2 "$rot_idle"; sleep 3
 check "#1059: an idle agent whose next turn stops at a limit between two looks wakes him LIMIT, once" "$(wl_said LIMIT "$wl_i")" "1"
-state wlunread '{"above":["  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'; sleep 3
+state wlunread '{"above":["  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'; wl_looks
 check "#1059: and stays reported while the limit lasts, its done line scrolled away" \
   "$(wl_said LIMIT "$wl_i") $(grep -c "^$wl_i"$'\t.*\tLIMIT$' "$FLEET_STATE/watch-reported")" "1 1"
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
@@ -6150,7 +6153,7 @@ wl_met seen 1; until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (see
 check "#1059: a new agent that goes before its first watch starts wakes him GONE, once" "$(wl_said GONE "$wl_i")" "1"
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
 wl_idle dead 5
-printf '%s\n' "$wl_i" >"$FLEET_STATE/orchestrator.pane"; sleep 3; printf '%s\n' "$wl_o2" >"$FLEET_STATE/orchestrator.pane"; sleep 3
+printf '%s\n' "$wl_i" >"$FLEET_STATE/orchestrator.pane"; wl_looks; printf '%s\n' "$wl_o2" >"$FLEET_STATE/orchestrator.pane"; wl_looks; sleep 2
 check "#1059: a reported agent that was the orchestrator for a while is not told twice" "$(wl_said IDLE "$wl_i")" "1"
 t set -p -t "$wl_i" remain-on-exit failed
 kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
@@ -6163,6 +6166,13 @@ printf '%s\tmid-one\t/i.src\t%s\n' "$wl_i" "$WC4" >>"$REGISTRY"; until_in "$FLEE
 kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
 until_in "$work/wlorch2.log" "SUBMIT fleet-watch: DEAD $wl_i (mid-one)" 30; state wlorch2 "$rot_idle"; sleep 5
 check "#1059: one that dies in its turn, its screen still at work, wakes him DEAD, once" "$(wl_said DEAD "$wl_i")" "1"
+printf '%s' '{"above":["⏺ Done. done 11:55 AM"]}' >"$work/wlmid.json"
+t respawn-pane -t "$wl_i" "python3 -I $fake $work/wlmid.json $work/wlmid.log"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i (mid-one) done 11:55 AM" 30; state wlorch2 "$rot_idle"
+check "#1059: started again in that pane, its next finish wakes him" "$(wl_said IDLE "$wl_i")" "1"
+kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
+for _ in $(seq 300); do (( $(wl_said DEAD "$wl_i") >= 2 )) && break; sleep 0.1; done; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: and its next death, once" "$(wl_said DEAD "$wl_i")" "2"
 t kill-window -t "$wl_i"
 (( fail > wl_fails )) && { echo "  the watcher's own log, for the failures above:"; tail -n 60 -- "$FLEET_LOG" "$work/wl.err" | cut -c1-300; }
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"

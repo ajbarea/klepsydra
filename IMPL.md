@@ -16,8 +16,10 @@
   (an empty read there told IDLE twice), 4 nits; all fixed but the second limit. r3 at bcb9c3bc: 0 Blocking, 3 Should-fix (a new
   agent lost before its first watch, a limit after IDLE, a finish as IDLE is told), 4 nits; all fixed. r4 at 42a93b44: 2 Blocking (a TERM lost
   in a command with two `$(...)`; DEAD told each tick for an agent killed in its turn, as on main), 3 Should-fix (IDLE again after
-  a time as orchestrator, no DEAD after IDLE, LIMIT again once its done line scrolled away), 2 nits; all fixed.
-- **Next**: r5, CI, merge, restart `fleet-watch`.
+  a time as orchestrator, no DEAD after IDLE, LIMIT again once its done line scrolled away), 2 nits; all fixed. r5 at 7239800a: 1 Blocking (a dead
+  agent started again: its next finish lost), 2 Should-fix, 3 nits; all fixed, that part of `forget_reported` rewritten with one way out. My own replay then lost 1 TERM of 90 with
+  one `$(...)` a command, so the loop has no TERM trap now: TERM ends it by default, and `setpriv --pdeathsig` ends watch-panes with it.
+- **Next**: a verify pass, CI, merge, restart `fleet-watch`.
 - **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
