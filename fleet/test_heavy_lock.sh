@@ -508,7 +508,9 @@ started() { local i; for i in $(seq 200); do grep -qx "$1" "$work/turns" && retu
 : >"$work/turns"; rm -f -- "$pl.d/turns"
 mkdir -p "$work/kd/history"
 turn "$agA" a1 6; started a1
-turn "$agA" a2 0.2; waiting 1; turn "$agA" a3 0.2; waiting 2; turn "$agB" b1 0.2; waiting 3; turn "$agB" b2 0.2; wait
+turn "$agA" a2 0.2; waiting 1; turn "$agA" a3 0.2
+for _ in $(seq 100); do grep -q 'in line' "$work/turn.a3" 2>/dev/null && break; sleep 0.05; done
+turn "$agB" b1 0.2; waiting 3; turn "$agB" b2 0.2; wait
 check "the other agent goes before the first one's second run, and then they alternate" "$(tr '\n' ' ' <"$work/turns")" "a1 b1 a2 b2 a3 "
 check "a waiter says who goes first, and why" \
   "$(grep -c "in line behind 1 (first: pid [0-9]*, this agent's own, queued before)" "$work/turn.a3") $(grep -c 'in line' "$work/turn.b1")" "1 0"
@@ -537,8 +539,31 @@ printf '%s %s repo: old\n' $((EPOCHSECONDS + 100)) "$(readlink /proc/self/ns/pid
 turn "$agA" a2 0.2; waiting 2; turn "$agB" b1 0.2; waiting 3; started a2; started b1
 rm -f -- "$pl.d/w.9000000000000000.$old_w"; kill "$old_w"; wait
 check "beside a ticket of the version before, all go by arrival" "$(tr '\n' ' ' <"$work/turns")" "a1 a2 b1 "
+# A has had a turn and waits; an agent never seen comes after it. Junk lines and a time still to come count for nothing.
+agC=cccccccc-3e4f-4a5b-8c6d-7e8f9a0b1c2d
+: >"$work/turns"; turn "$agA" a0 0.1; wait
+turn "$agC" c0 4; started c0
+printf 'x\n%s 1 2\n%s 9999999999999999 0 0 1\n- 12 0 0\n' "$agA" "$agA" >>"$pl.d/turns"
+turn "$agA" a1 0.2; waiting 1; turn "$agB" b1 0.2; wait
+check "an agent never seen before does not pass one that has waited longer" "$(tr '\n' ' ' <"$work/turns")" "a0 c0 a1 b1 "
+# A run whose heavy.sh is not seen alive from here (another pid namespace, or killed) counts while its slot is held.
+gone() { # NAME: C holds slot 1; A, with such a run in slot 2, queues before B
+  : >"$work/turns"; turn "$agC" c0 4; started c0
+  printf '999999999 1 0 0 0 x\n' >"$pl.d/run.2"
+  printf '%s 1000000000000001 999999999 2 %s\n' "$agA" "$1" >>"$pl.d/turns"
+  turn "$agA" a1 0.2; waiting 1; turn "$agB" b1 0.2; wait
+  tr '\n' ' ' <"$work/turns"
+}
+myns=$(readlink /proc/self/ns/pid | tr -dc 0-9)
+check "a killed run whose slot is free counts for nothing, in this pid namespace and another" "$(gone "$myns")$(gone 7)" "c0 a1 b1 c0 a1 b1 "
+flock "$pl.2" sleep 60 & held=$!
+check "and counts in both while its slot is held" "$(gone "$myns")$(gone 7)" "c0 b1 a1 c0 b1 a1 "
+pkill -P "$held"; wait "$held"; rm -f -- "$pl.d/run.2"
 printf 'x\n%s 1 2\n- 12 0 0\n' "$agA" >"$pl.d/turns"
-check "a broken turns file holds no one up, and is put right" "$(pv echo ok 2>&1) $(grep -c '^- [0-9]\{16\} [0-9]* [0-9]* [0-9]*$' "$pl.d/turns")" "ok 1"
+check "a broken turns file holds no one up, and is put right" "$(pv echo ok 2>&1) $(grep -c '^- [0-9]\{16\} [0-9]* [0-9]* [0-9]*$' "$pl.d/turns")" "ok 2"
+rm -f -- "$pl.d/turns"; mkdir "$pl.d/turns"
+check "a folder in its place stops no run and gathers no files" "$(pv echo ok 2>&1) $(find "$pl.d" -name 'turns.*' | wc -l)" "ok 0"
+rmdir "$pl.d/turns"
 
 # A waiter that died (SIGKILL: no trap ran) keeps no place in the line, even
 # when its pid now belongs to another live process: its heartbeat went stale.

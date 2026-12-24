@@ -52,8 +52,8 @@ at its floor.
 
 Waiters hold tickets in `/tmp/fleet-heavy.lock.d`, and agents (Claude Code
 sessions) take turns. First goes the agent with the fewest runs in the pool,
-then the one whose latest run started longest ago, then the oldest ticket. So
-an agent alone gets every slot, and one with ten tickets holds up no other. One
+then the one that has waited longest: since its ticket came, or since its agent
+last had a slot when that is later. So an agent alone gets every slot, and one with ten tickets holds up no other. One
 that keeps a slot while it waits for room keeps its turn. Give
 each job its own `fleet heavy`: a script of ten keeps its slot for all ten. Each waiter rewrites its ticket's expiry every poll (five of its own
 polls, at least 30 s ahead), so a waiter killed outright loses its place at
