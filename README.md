@@ -560,8 +560,8 @@ overrides.
 
 **Animated characters** off stands everyone still, on the cards and in the large
 portrait, at once and with no restart. It is on to begin with; when the system asks
-for reduced motion they stand still either way, and the row says so. Phones follow
-their own reduced motion setting. Kept in `prefs.json` (`"character_motion"`).
+for reduced motion they stand still either way, and the row says so. A phone
+follows this too until it has a choice of its own, and its own reduced motion setting always wins. Kept in `prefs.json` (`"character_motion"`).
 
 **Accounts** shows who your tools are signed in as and what your meter shows. Each account the meter knows has one switch, **Show on
 the meter**. A hidden account's part and its portraits leave, the rest close up in the same
@@ -1312,8 +1312,9 @@ Never use `tailscale funnel` for this: Funnel puts the wall on the open
 internet. The server refuses any request Funnel forwards, and any request
 whose Host is not loopback or a `*.ts.net` name.
 
-On the phone the wall is one column of compact cards, the orchestrator's first
-and then needs-you, under a one-row header that stays at the top; on its side the cards stand in
+On the phone the wall is one column of cards, the orchestrator's first
+and then needs-you. It opens in Comfortable: each character's whole figure stands down the left of
+their card, every worker's at one size, the orchestrator's larger and moving. The cards sit under a one-row header that stays at the top; on its side the cards stand in
 two columns where they fit and the header scrolls away. It updates as the desktop's does, over one
 event stream.
 
@@ -1323,6 +1324,11 @@ the button is a check mark; when something needs a look it says what, as in **CI
 fail or warn, open issues and PRs per repo with each one's change over a day, and What's new. Close
 it with its button, a tap outside, Escape or a pull down. A card's title is the heading of the
 last brief its session was given, else the session's name.
+
+The gear beside the tabs opens this phone's own **Settings**: Palette, Density (Comfortable or
+Compact), Character set and Animated characters, with the desktop's names and choices. The sheet is
+low, so each change shows on the cards above it. All but Density start as the PC's, and **Same as
+PC** gives any row back. The choices stay in that phone's browser; the page tells the PC nothing.
 
 Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count

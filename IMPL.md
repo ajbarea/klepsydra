@@ -1,5 +1,16 @@
 # IMPL: klepsydra main
 
+## Branch feat/phone-comfy-1061 (#1061, on top of feat/cards-pick-968): the phone in Comfortable, with its own Settings
+- **Slice**: `src/fleet/phonelook.js` holds this phone's choices (localStorage `klepsydra.phone.look`) over what the PC sends, and its sheet; the rows are
+  `src/settings/registry.js`'s own (`phone`), drawn by `src/settings/choices.js`, lifted out of `settings.js`. `phonelook.css` sizes the figures and the sheet.
+  The server now says whether characters move (`motion`). `wall.js` `wearLook` puts a row on the page. Today wears the same Density.
+- **Checks**: `src/fleet-phonelook.test.js`; `check_look` in `scripts/test_phone_browser.py` (five sizes, dark and light, the sheet, storage blocked, reduced motion).
+- **First browser run (12-24)**: five sizes, dark and light, hold (nothing sideways, every control 44 px, choices kept); 577 Rust tests pass. Two faults are open:
+  1. About 130 px stand empty between the orchestrator's task and his repo line at 390 px. His figure is not the cause (it asks for 152 px in all): measure the rows of his card's grid first.
+  2. `check_streams`: the tap on a stream opened no sheet. Suspect the check: it reads the rows' places right after saving `auto`, before the streams have moved to that size. Wait for them, then tap.
+- **After the cards that grow (#968)**: rebase onto them, since they set the figure sizes.
+- **Next**: those two, load size and battery cost, `assets/phone-wall.png`, a clip, a look on a real iPhone, review, PR.
+
 ## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
 - **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons
   with a tip; Wrap up's button and its confirm are gone from the wall (the rest is #1092's). `src/fleet/barfit.js` picks the bar's layout: one row from 1360 px, else one or two; what does not fit goes
