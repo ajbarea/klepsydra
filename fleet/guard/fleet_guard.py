@@ -295,7 +295,7 @@ READ_SETTING = way("read", "claude has no config command now, so its words would
 ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
-END_OWN = way("end-own", "To end processes you started, write their numbers out, in a call of its own", "kill PID")
+END_OWN = way("end-own", "To end processes you started, type their numbers out, in a call of its own", "kill PID")
 SETTLE = way("settle", "A choice the fleet can settle, settle: search, decide on the evidence, do the reversible step, and record it in queue.md.")
 TELL_AJ = way(
     "tell-aj", "A step only AJ can do (sign, pay, log in, submit graded work, send to a person) is one line that says which of those it is",
@@ -401,9 +401,6 @@ class Ctx:
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
         self.heavy = None  # check_heavy's: (folders, reason, ways)
         self.sets = {}  # NAME ("@": the positionals) -> an Origin per place the command sets it (collect_sets)
-        self.names_built = False  # a setter given names the text does not hold
-        self.summed = set()  # names arithmetic changes: ((p--)), let n+=1
-        self.written = {}  # values_of's answers
         self.texts = {}  # NAME -> the texts, as written, the command sets it to (None: one not read)
         self.any_set = False  # something may set a name unseen (eval, declare -n, read "$n")
         self.option_file = False  # a file named -i, or a trap that sets a name
@@ -883,8 +880,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.sources = bool(re.search(r"(^|[\s;&|({'\"`])(source|\.)\s|\bBASH_ENV\b|--(rcfile|init-file)\b", cmd))
     lx = Lexer(cmd, arith=not ctx.posix)
     segs = shellpath.keep(lx.run())  # the walk reads what the dropped commands carried
-    if not lx.ok:
-        check_kills(cmd, ctx)  # (a split command's are judged once its values are read, below)
+    check_kills(cmd, ctx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
     stdin_progs = r"((ba|da|z|k|rba)?sh|source|\.|python[0-9.]*|node|perl|ruby|ed|ex)"
     if real and (
         re.search(r"(^|[\s;&|(])" + stdin_progs + r"(\s+[^|;&\n<]*)?\s*<\s*<\(", cmd)
@@ -988,7 +984,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.functions |= defined_functions(lx.segs)
         for m in OPTION_SET.finditer(cmd):  # (one in a quoted text too, which is read later)
             ctx.sets.setdefault(m[1], [UNREAD])
-    ctx.summed |= changed_by_arithmetic(cmd)
     collect_sets(ctx, segs, where, real and not lx.ok, real)
     ctx.option_file = ctx.option_file or OPTION_FILE.search(cmd) is not None
     for rule, why in walked.notes:
@@ -1000,8 +995,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     ctx.oldpwd = list(dict.fromkeys((ctx.oldpwd if depth else []) + walked.oldpwd))
     for k, v in walked.maybe.items():
         ctx.maybe[k] = list(dict.fromkeys(ctx.maybe.get(k, []) + v))[:16]
-    if lx.ok:
-        check_kills(cmd, ctx, {id(s.words): walked.env_at.get(id(s), {}) for s in lx.segs}, lx)  # at every level: bash -c 'pkill claude', os.system("pkill tmux")
     if walked.too_many:
         ctx.deny("malformed", f"this command can stand in more than {MAX_DIRS} folders, too many to check.", SPLIT)
     ctx.seen = list(dict.fromkeys(ctx.seen + seen))
@@ -1047,7 +1040,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 check_claude(built, ctx, env_s)
             # An option's attached value can name the program it runs (git grep -Oclaude).
             check_claude([w[k:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w) for k in range(2, len(w))], ctx, env_s)
-            check_tmux(s, pi, ctx, real, env_s)
+            check_tmux(s, pi, ctx, real)
             if real:
                 check_named_program(words, pi, ctx, env_s)
                 check_pattern_program(s, pi, ctx)
@@ -1615,7 +1608,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
                  for a in re.split(r",|=>", m)]  # fmt: skip
     kill_args += [a.strip() for m in re.findall(r"\bkill\s+([^;(\n][^;\n]*)", bare_code) for a in re.split(r",|=>", m)]
     if kill_call and (
-        re.search(r"\b(getppid|ppid|CLAUDE_PID|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
+        re.search(r"\b(getppid|ppid|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
         or any(re.fullmatch(r"-\s*[\w$].*|0|\$\$", a) or a.lstrip("$") in low for a in kill_args[1:] + kill_args[:1] if a)
     ):
         ctx.deny("send", "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude.", END_OWN, CLOSE)
@@ -2217,7 +2210,7 @@ def tmux_resolve(word):
     return hits[0] if len(hits) == 1 else None
 
 
-def check_tmux(seg, pi, ctx, real=True, env=None):
+def check_tmux(seg, pi, ctx, real=True):
     """The tmux commands of SEG. REAL: something runs it (see analyze). fleet/lib.sh's t is
     tmux on the fleet's server only where the command read that file, or nothing else
     defines t."""
@@ -2249,11 +2242,10 @@ def check_tmux(seg, pi, ctx, real=True, env=None):
                         v = args[k] if k < len(args) else ""
                     if c == "L":
                         socket_named = True
-                        named = values_of(ctx, v, env) or {v}
-                        if not own_server(named) and FLEET_SOCKET not in named:
-                            server = "a tmux server whose name the guard cannot read, so it may be the fleet's"
-                        other = other or named != {FLEET_SOCKET}
-                        if not own_server(named):
+                        other = other or v != FLEET_SOCKET
+                        if "$" in v:
+                            server = "a tmux server whose name is not typed out, so it may be the fleet's"
+                        if not own_server([v]):
                             fleet_server = own_fleet = True
                     elif c in "Sf":
                         fleet_server = True  # a socket path or config file: not one the guard can read
@@ -2996,11 +2988,6 @@ def collect_sets(ctx, segs, where, unread, real):
             got.append(origin)
         ctx.texts.setdefault(name, set()).add(text)
 
-    for s in segs:
-        if "let" in s.words:
-            ctx.summed |= {n for t in s.words if re.search(r"\+\+|--|=", t) for n in re.findall(r"[A-Za-z_]\w*", t)}
-        # (export $(cat .env), declare "$X": the names it sets are not in the text)
-        ctx.names_built = ctx.names_built or bool(s.words and base(s.words[0]) in SETTERS and any(x.startswith(("$", "`")) for x in s.words[1:]))
     functions = ctx.functions | defined_functions(segs)
     for n, s in enumerate(segs):
         w, pi, here = s.words, program_index(s.words), where.get(id(s), ())
@@ -3113,54 +3100,6 @@ def settled(ctx, s, i, env, here):
         if any(re.search(r"\s|[*?\[]" if i in s.split_words else r"\n", v) for v in vals):
             return False
     return True
-
-
-ARITH = re.compile(r"\(\(((?:(?!\)\)).){1,300})|[\w$]\[([^\]\n]{1,300})", re.S)  # ((..)), $((..)), a[..] and $[..]
-STEPS = re.compile(r"(?<![\w$-])([A-Za-z_]\w*)(?:\+\+|--(?!\w)|(?:[-*/%&|^]|<<|>>)=)")  # p--, p-=1 wherever they stand (let, declare -i)
-
-
-def changed_by_arithmetic(cmd):
-    """The names CMD may count up or down, or set in arithmetic."""
-    names = set(STEPS.findall(cmd))
-    for m in ARITH.finditer(cmd):
-        if re.search(r"\+\+|--|=", m[0]):
-            names |= set(re.findall(r"[A-Za-z_]\w*", m[0]))
-    return names
-
-
-EXPORTED = re.compile(r"[A-Z]+_\w*")  # the form of a name programs export: an agent's pane may hold one (CLAUDE_PID, FLEET_SOCK)
-
-
-def values_of(ctx, w, env):
-    """Every text word W can hold with the command's own values written in (a loop's list, S=smoke,
-    p=$!), or None when one comes from elsewhere: a program, a read, arithmetic, a name it never
-    sets. One in the form of an exported name counts only where the shell surely set it (ENV: what
-    it knows there), as the pane's own value stands where [ -f x ] && SERVER_PID=42 is skipped."""
-    names = list(dict.fromkeys(m[1] or m[2] or "" for m in SED_VAR.finditer(w.replace("$$", "").replace("$!", ""))))
-    key = (w, ctx.any_set or ctx.sourced or ctx.names_built, *((n, (env or {}).get(n), n in ctx.summed, len(ctx.texts.get(n, ())), len(ctx.maybe.get(n, ()))) for n in names))
-    if key not in ctx.written:
-        ctx.written[key] = written_values(ctx, w, names, env or {})
-    return ctx.written[key]
-
-
-def written_values(ctx, w, names, env):
-    """values_of's answer for W, which holds NAMES."""
-
-    def own(x):  # (a shell's own number, no process it may end, and that of its last background job)
-        return x.replace("$$", "-0").replace("$!", "1")
-
-    texts = {own(w)}
-    for name in names:
-        vals = ctx.texts.get(name)
-        if not vals or None in vals or ctx.any_set or ctx.sourced or ctx.names_built or name in ctx.summed or CHANGING.fullmatch(name):
-            return None
-        if EXPORTED.fullmatch(name) and (name not in env or "" in ctx.maybe.get(name, ())):
-            return None
-        vals = {own(v) for v in [*vals, *ctx.maybe.get(name, ())]}
-        if len(texts) * len(vals) > 256 or any(re.search(r"[^\w.% -]", v) for v in vals):
-            return None
-        texts = {re.sub(r"\$(?:\{" + name + r"\}|" + name + r"(?!\w))", lambda _, v=v: v, x) for x in texts for v in vals}
-    return texts
 
 
 def is_number(ctx, name):
@@ -4879,11 +4818,10 @@ def lists_all(parts):
     return listing and not narrowed
 
 
-def kill_parts(cmd, lx=None):
-    """(ok, [(program, its words after the program, all words)]) for CMD, which LX has read."""
-    if lx is None:
-        lx = Lexer(cmd)
-        lx.run()
+def kill_parts(cmd):
+    """(ok, [(program, its words after the program, all words)]) for CMD."""
+    lx = Lexer(cmd)
+    lx.run()
     out = []
     for sg in lx.segs:
         pi = program_index(sg.words)
@@ -4908,7 +4846,7 @@ def kill_pids(rest):
     return rest[i:]
 
 
-def kills_broad(parts, ctx, envs):
+def kills_broad(parts):
     """A kill of a whole set: a negative pid (-1 is every process), killall5,
     skill, fuser -k. (pkill or killall by user alone has no pattern: kills()
     counts that as naming every target.)"""
@@ -4932,36 +4870,40 @@ def kills_broad(parts, ctx, envs):
     parent = any(
         (p == "ps" and any("ppid" in x for x in r)) or any(re.search(r"/proc/(\$\$|\$\{?BASHPID\}?|self)/(stat|status)\b", x) for x in r)
         for p, r, _ in parts
-    )  # fmt: skip
-    for prog, rest, words in parts:
+    ) and not all(says_what(*x) for x in parts)  # fmt: skip
+    for prog, rest, _ in parts:
         if prog in ("killall5", "skill") or (prog == "fuser" and has_opt(rest, ("-k", "--kill"))):
             return True
-        if prog == "kill" and ((parent and not says_what(prog, rest, words, ctx, envs.get(id(words)))) or any(
-            v.startswith("-") or v == "0" or re.fullmatch(r"\$\{?(?:PPID|CLAUDE_PID)(:?[-=].*)?\}?", v) for x in kill_pids(rest) for v in values(x)
+        if prog == "kill" and (parent or any(
+            v.startswith("-") or v == "0" or re.fullmatch(r"\$\{?PPID(:?[-=].*)?\}?", v) for x in kill_pids(rest) for v in values(x)
         )):
-            return True  # -N and 0: a process group (the caller's own for 0); $PPID, $CLAUDE_PID: the agent's own claude
+            return True  # -N and 0: a process group (the caller's own for 0); $PPID: the agent's own claude
     return False
 
 
-def says_what(prog, rest, words, ctx, env):
-    """Whether a part that may end processes says itself which: a kill of numbers written in the
-    command, or a pkill or killall whose pattern is. (Any other part: it holds no kill.)"""
+KILL_WORD = re.compile(r"(?<![\w-])(p?kill|killall5?|skill|fuser)(?![\w-])")  # in any program's words: system("kill "$2), os.kill(p, 9)
+
+
+def says_what(prog, rest, words):
+    """Whether a part that may end processes says itself which: a kill of numbers typed out ($! and
+    %1 are the shell's own jobs), or a pkill or killall whose pattern is. (Any other: it holds no kill.)
+    A name that holds the number does not count: what it holds here is not sure (#1032)."""
     if prog == "kill":
-        pids = [values_of(ctx, x, env) for x in kill_pids(rest)]
-        return bool(pids) and all(vals and all(re.fullmatch(r"(?: *%?[1-9][0-9]*)+ *", v) for v in vals) for vals in pids)
+        pids = kill_pids(rest)
+        return bool(pids) and all(re.fullmatch(r"%?[1-9][0-9]*|\$!", x) for x in pids)
     if prog in ("pkill", "killall"):
         return not any("$" in w for w in rest)
-    return not any(KILLERS.search(re.sub(r"[\"',\[\]]", " ", w)) for w in words)  # (awk's system("kill "$2), ["kill", p])
+    return not any(KILL_WORD.search(w) for w in words)
 
 
-def kills(parts, target, ctx, envs):
+def kills(parts, target):
     """Whether the command runs kill, pkill or killall (itself or through
     xargs) with TARGET (claude, tmux) named by it or by a part that feeds it
     (pgrep claude | xargs kill, kill $(pidof tmux), tmux's #{pane_pid}). Nothing
-    feeds a kill that says itself what it ends (kill 4242; ps aux | grep x)."""
+    feeds kills that all say themselves what they end (kill 4242; ps aux | grep x)."""
     if not any(p in ("kill", "pkill", "killall") or (p == "xargs" and "kill" in w) for p, _, w in parts):
         return False
-    if all(says_what(p, rest, w, ctx, envs.get(id(w))) for p, rest, w in parts):
+    if all(says_what(*x) for x in parts):
         parts = [x for x in parts if x[0] in ("pkill", "killall")]
     return lists_all(parts) or any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)
 
@@ -4980,19 +4922,17 @@ def killed_by(parts):
     return own or fed
 
 
-def check_kills(cmd, ctx, envs=None, lx=None):
-    """ENVS: what the shell knows at each part, by its words' id; LX: CMD as read. (Neither for one that cannot be split.)"""
+def check_kills(cmd, ctx):
     if not KILLERS.search(cmd):
         return
-    ok, parts = kill_parts(cmd, lx)
-    envs = envs or {}
+    ok, parts = kill_parts(cmd)
     if not ok:
         hit = re.search(r"claude|tmux", cmd)
-    if kills_broad(parts, ctx, envs):
+    if kills_broad(parts):
         ctx.deny(
             "send",
             "this kills every process of a user, group or session (every process with pid -1, your own group with "
-            "0, your own claude with $PPID or $CLAUDE_PID), the fleet's agents among them.",
+            "0, your own claude with $PPID), the fleet's agents among them.",
             END_OWN,
             CLOSE,
         )
@@ -5003,9 +4943,9 @@ def check_kills(cmd, ctx, envs=None, lx=None):
         low = "claude"  # (a pane's process is its agent)
     found = []
     unsure = "the guard cannot tell which processes this ends, and the fleet's agents or their tmux server may be among them."
-    if kills(parts, "tmux", ctx, envs) or (not ok and hit and hit.group(0) == "tmux"):
+    if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
         found.append(("this kills the tmux server the fleet's agents run in." if "tmux" in low else unsure, [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
-    if kills(parts, "claude", ctx, envs) or (not ok and hit and hit.group(0) == "claude"):
+    if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):
         found.append(("this kills Claude Code processes, the fleet's agents, past fleet close's checks." if "claude" in low else unsure, [CLOSE, END_OWN] if "claude" in low else [END_OWN, CLOSE]))
     for why, ways in found[::-1] if "claude" in low and "tmux" not in low else found:
         ctx.deny("send", why, *ways)

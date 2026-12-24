@@ -1,15 +1,12 @@
 # IMPL: klepsydra main
 
-## Branch fix/guard-kills (#1032): a kill or a private tmux server the command names itself
-- **Slice**: stacked on fix/guard-1009 (#1029). `says_what`: a kill of numbers written in the command, or a pkill whose pattern is, is fed by nothing beside it. `values_of`: the texts a word can
-  hold, from what the command writes (a loop's list, `S=smoke`, `p=$!`); `tmux -L "$S"` uses it too. `check_kills` runs after the walk. The messages say what the guard cannot tell.
-- **Decided**: a name in the form programs export (`SERVER_PID`) counts only where the walk is sure of it; `$CLAUDE_PID` is judged like `$PPID`; a name arithmetic changes is unknown.
-- **Reviewed**: r1 (1177ba9d): 1 Blocking (a name set only on some path, `CLAUDE_PID` in every agent's pane), 1 Should-fix (`((p--))`), nits. All fixed with rows and copies, but for three nits:
-  `kill {42,43}` and `N=1; S=t-$N` stay refused; `pkill node` says the guard cannot tell, which is true.
-  r2 (4ec037fa): 0 Blocking, 5 Should-fix (arithmetic beside a `sh` word or in a subscript; `export $(cat .env)`; a kill quoted in awk or python beside a typed one; `CLAUDE_PID` in code; a typed
-  kill beside a `ppid` listing still refused), 4 nits. All fixed with rows and copies.
-- **Known gaps, as before**: `for p in -1; do kill -9 $p; done`, `pkill "$X"`, a program held in a variable (#812).
-- **Next**: r3, the case table and copies in the pool (scratch `mutk.sh`), the week's replay, gate, PR after #1029. Also misfire bbd2f7ae3fb3 if small.
+## Branch fix/guard-kills (#1032): a kill whose numbers are typed out
+- **Slice**: stacked on fix/guard-1009 (#1029). `says_what`: when every part that may end processes says itself which (numbers typed out, `$!`, `%1`, a written pkill pattern), nothing beside it
+  feeds it. The messages say when the guard cannot tell which processes a kill ends, or which server a `tmux -L "$S"` reaches.
+- **Decided**: no variables. A first version worked out what `$p` or `$S` may hold; three reviews found 2 Blocking and 7 Should-fix there (a name set on only some path, arithmetic,
+  `export $(cat .env)`), and on the week's calls it freed 5 of 24. Without it: 19 freed of 746 calls with a kill or tmux, none newly refused. A loop over typed numbers beside a `ps` stays refused.
+- **Known gaps, as on main**: `kill $CLAUDE_PID` (the pane's own claude; to #926), `for p in -1; do kill -9 $p; done`, `pkill "$X"`, a program held in a variable (#812).
+- **Next**: r4 on the rewrite, the case table and copies in the pool (scratch `mutk.sh`), the week's replay, gate, PR after #1029. Also misfire bbd2f7ae3fb3 if small.
 
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served
