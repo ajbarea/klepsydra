@@ -114,7 +114,7 @@
   font-weight: 600;
   line-height: 1.28;
 }
-.wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator, .has-loop) .look { bottom: var(--bar-h); }
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator, .has-loop) .look { bottom: var(--bar-h); clip-path: inset(-140px -40px 0); } /* cut on the base's straight line, not round the card's corner */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .open-text, .asking, .tone-error, [data-tight]) .said p.reply { -webkit-line-clamp: 3; }
 
 /* A resting card, slim: the same sizes, its band and half figure as before. */
