@@ -4,7 +4,7 @@
 Heavy commands (test suites, builds, browser runs, measurements, shellcheck
 over the tree) run through `fleet heavy <command>`, or a klepsydra `make`
 target that calls `fleet/heavy.sh` itself. The pool lets two or more of them
-run at once when memory allows, and makes the rest wait in arrival order.
+run at once when memory allows, and makes the rest wait, the agents in turns.
 
 ## Slots
 
@@ -50,8 +50,11 @@ at its floor.
 
 ## The line
 
-Waiters hold tickets in `/tmp/fleet-heavy.lock.d` and start in the order they
-came. Each waiter rewrites its ticket's expiry every poll (five of its own
+Waiters hold tickets in `/tmp/fleet-heavy.lock.d`, and agents (Claude Code
+sessions) take turns. First goes the agent with the fewest runs in the pool,
+then the one whose latest run started longest ago, then the oldest ticket. So
+an agent alone gets every slot, and one with ten tickets holds up no other. Give
+each job its own `fleet heavy`: a script of ten keeps its slot for all ten. Each waiter rewrites its ticket's expiry every poll (five of its own
 polls, at least 30 s ahead), so a waiter killed outright loses its place at
 once when its pid is gone, and at its expiry when the pid was reused. Only the
 first in line takes slots. It waits for slot 1 outside the door
