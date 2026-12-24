@@ -581,6 +581,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
     wait_until(page, "document.querySelector('.tally').textContent.startsWith('12 working')", 15)
 
     # A press on the usage row shows, as the browser's own tap mark is off there.
+    wait_until(page, "!document.activeViewTransition", 10)  # a press while the cards slide goes nowhere
     box = page.locator("#usage-open").bounding_box()
     look = "getComputedStyle(document.getElementById('usage-open')).backgroundColor"
     rest = page.evaluate(look)
