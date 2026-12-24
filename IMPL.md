@@ -1,13 +1,12 @@
 # IMPL: klepsydra main
 
-## Branch feat/fleet-log-lines-654 (techne#654 step 2, the shell half): the fleet log's lines follow the shared schema
-- `flog` in `fleet/lib.sh` starts one jq with `fleet/flog.jq`: the line, then the same as plain text for stderr. Time, version and folder check are bash's own
-  (`fleet_version` reads `.git` with no git). `flog.jq`'s patterns are techne's `applog.py`, one for one.
-- The schema and samples in `src-tauri/fleet/tests/fixtures/log/` are techne's own (`sync_logger.py`), shared with the app's tests.
-- Readers changed: `fleet log`, `fleet close --why`, `fleet trace`. `tokens` is given with `:=`, or it would be masked.
-- Open in the app (#1031): page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
-- Open: most calls give no `event=`; the Python writers (`ci_gate.py`, `ci_watch.py`, `prune_shots.py`, `whatsnew.py`, the guard) write their own lines.
-- Verify: `python3 -I fleet/test_flog.py`, `bash fleet/test_forks_flog.sh`, `python3 -I fleet/test_trace.py`, `make test-fleet`.
+## Branch fix/mask-cut-665 (techne#665): both log writers mask cut-off JSON as the shared Python one does
+- `mask.rs` and `flog.jq`: a value whose end is not certain (an escaped line end, or a closing bracket in a body that is not whole JSON) is masked to the end of the text.
+- Both now go on from a name's separator, not past the gap after it: `login:\\token=x` was read as `oken`, so its value showed.
+- The schema and samples in `src-tauri/fleet/tests/fixtures/log/` are techne's own (`sync_logger.py`), as merged in its PR 666.
+- Open in the logs (techne#654): page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts;
+  most `flog` calls give no `event=`; the Python writers (`ci_gate.py`, `ci_watch.py`, `prune_shots.py`, `whatsnew.py`, the guard) write their own lines.
+- Verify: `cargo test --lib` in `src-tauri/fleet`, `python3 -I fleet/test_flog.py`.
 
 ## Branch feat/agent-card-1011 (#1011): agents are told the forms that pass before their first command
 - **Slice**: `fleet/guard/agent_card.py` holds the card as a table: what each line says (with the guard's own `way()` commands), examples that must pass, some that must be refused.

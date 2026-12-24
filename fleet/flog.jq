@@ -34,11 +34,11 @@ def named: "(?:(?<![\(wordy).-])([\(wordy).-]+)(\\\\*[\"'])?|([\"'])([\(wordy) .
 def unset: "None|null|[Tt]rue|[Ff]alse|(\\\\*[\"'])\\1";
 def shown($kind): test("^(?:\(unset)\(if $kind == "many" then "|-?[0-9]+(?:\\.[0-9]+)?" else "" end))\(ends)");
 def quoted: "^(?:[bBuUrR]{0,2}(?:(?:'(?:[^'\\\\]|\\\\[^\\\\]|\\\\{2,}(?![\\\\\"']))*(?:'|\\\\?\\z)|\"(?:[^\"\\\\]|\\\\[^\\\\]|\\\\{2,}(?![\\\\\"']))*(?:\"|\\\\?\\z))\(ends)|\\\\*[\"'][\\s\\S]*))";
-def rest: "(?:[(\\[{][\\s\\S]*)?";
+def rest: "(?:(?:[(\\[{]|\\\\[nr])[\\s\\S]*)?"; # an open bracket or an escaped line end: where the value ends is not certain
 def bare($mark):
-  if $mark == "=" then "^(?:(?!,\(space)*[\(wordy).-]+\(space)*=)[^)\\]}(\\[{\\n])*\(rest)"
+  if $mark == "=" then "^(?:(?!,\(space)*[\(wordy).-]+\(space)*=|\\\\[nr])[^)\\]}(\\[{\\n])*\(rest)"
   elif $mark == ":" then "^[^\\n(\\[{]*\(rest)"
-  else "^[^,)\\]}(\\[{\\n]*\(rest)" end;
+  else "^(?:(?!\\\\[nr])[^,)\\]}(\\[{\\n])*\(rest)" end;
 def upto($re): (match($re) | .length) // 0;
 
 # $t from $at on, with what follows a secret-looking name masked. In a JSON text ($valid)
@@ -49,6 +49,7 @@ def scrubbed($t; $at; $valid):
   | (first($r | match(named)) // null) as $m
   | if $m == null then $r else
       ($m.offset + $m.length) as $end | $r[$end:] as $v
+      | ($m.captures | if .[4].string != null then .[4] else .[7] end | .offset + .length) as $after
       | [$m.captures[].string] as [$bare, $quote, $_q, $quoted, $mark, $_f, $first]
       | $t[:$at + $m.offset] as $before
       | (($bare // $quoted // $first) | secret) as $kind
@@ -58,7 +59,10 @@ def scrubbed($t; $at; $valid):
       | (if $kind == "" or ($v | shown($kind))
            or ($inside and $mark == ":" and ($before | test("(?:[\"'{\\r\\n\\\\]|\\\\[nrt])[ \\t]*\\z") | not)) then 0
          else
-           ($v | if test(quoted) then upto(quoted) else upto(bare($mark // ",")) end) as $len
+           ($v | test(quoted)) as $q
+           | ($v | if $q then upto(quoted) else upto(bare($mark // ",")) end) as $len
+           # Cut short: a closing bracket may be the secret's own.
+           | (if $q or $mark != "=" or $valid or ($v[$len:$len + 1] | IN(")", "]", "}") | not) then $len else $v | length end) as $len
            | if $inside then
                ($v | upto("^(?:[^\"\\\\]|\\\\[\\s\\S])*")) as $string
                | if $valid == null then $v | length
@@ -66,7 +70,9 @@ def scrubbed($t; $at; $valid):
                  elif $v[:$string] | shown($kind) then 0 else $string end
              else $len end
          end) as $len
-      | if $len == 0 or ($v[:$len] | test("^\(space)*\\z")) then $r[:$end] + scrubbed($t; $at + $end; $valid)
+      # After a plain name go on from its separator: the gap may hold the line end that the next
+      # name is read by, or its first letter (login:\\token=).
+      | if $len == 0 or ($v[:$len] | test("^\(space)*\\z")) then $r[:$after] + scrubbed($t; $at + $after; $valid)
         else $r[:$end] + "[masked]" + scrubbed($t; $at + $end + $len; $valid) end
     end;
 
