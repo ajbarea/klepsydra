@@ -39,7 +39,7 @@ here=$PWD
 # of is refused there, as it should be; then the guard comes from the pull request's own commits,
 # through the same installed file with only its branch changed.
 git fetch -q --depth 1 origin main
-list() { git show "$1:fleet/root/fleet-guard-update" 2>/dev/null | grep '^CODE = ' || true; }
+list() { git show "$1:fleet/root/fleet-guard-update" 2>/dev/null | grep -E '^(CODE|ENTRY) = ' || true; }
 other=no
 [[ -z $(list FETCH_HEAD) || $(list FETCH_HEAD) == "$(list HEAD)" ]] || other=yes
 main_at() { git ls-remote origin refs/heads/main; }

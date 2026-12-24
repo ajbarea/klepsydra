@@ -151,11 +151,11 @@ def check_list(updater, paste):
     if updater is None:
         return  # main from before this command
     try:
-        found = [ast.literal_eval(n.value) for n in ast.parse(updater).body
-                 if isinstance(n, ast.Assign) and [getattr(t, "id", "") for t in n.targets] == ["CODE"]]
+        found = [(n.targets[0].id, ast.literal_eval(n.value)) for n in ast.parse(updater).body
+                 if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("CODE", "ENTRY")]
     except (SyntaxError, ValueError, TypeError, RecursionError, MemoryError) as e:
         raise Refused(f"cannot read main's fleet-guard-update: {e}") from None
-    if found != [CODE]:
+    if sorted(found) != [("CODE", CODE), ("ENTRY", ENTRY)]:
         raise Refused(f"main's guard is made of other files than this command installs: {paste}")
 
 

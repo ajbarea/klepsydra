@@ -18,7 +18,7 @@ SUMS="\
 98a96ba9c9f99dac10a1c00b164dd0605e867bb0f0fc4e11ccc1df42b79a6e3f  wsl-defrag
 98b8e96d656f11614574419acc63857c023005c5fc7de08989803d3908c005ba  wsl-defrag.service
 f44390ae4082f25446795fd9b0d0733d3c87bb8aee2e1b61a449094d387d7f6d  wsl-defrag.timer
-9607a013b537364f3fe88b87ddee6d1e4ef6edbbdffc0b86bd6e943900792edc  fleet-guard-update
+f5b463984d315d97fe236c80817a48a8ad9b2c1b8f1f46b5ca51c59b34c132dd  fleet-guard-update
 00e3de1bf6cfbf29c0580d487a15afb4c2b6cfa65ce1b63004675bfff160af53  update-line.txt
 "
 
@@ -98,6 +98,8 @@ main() {
   service daemon-reload
   service enable --quiet wsl-defrag.timer
   service restart wsl-defrag.timer
+  # A pass that was stopped makes the next ones wait, and fail meanwhile: this run starts afresh.
+  rm -f -- "$PREFIX/run/wsl-defrag/last"
   service start wsl-defrag.service || stop "the memory check does not run: journalctl -u wsl-defrag.service says why"
   service is-active --quiet wsl-defrag.timer || stop "the memory timer is not running"
   echo "OK: the memory timer is running"

@@ -1185,8 +1185,9 @@ guard_check() {
 guard_check
 # The code root itself runs: only a new paste changes it, so when main moves on this is what says so.
 helpers_check() {
-  local f p owner=$helpers_owner above=0 missing="" stale="" newer="" loose="" linked="" unread="" result="" n=0
+  local f p owner=$helpers_owner above=0 missing="" stale="" newer="" loose="" linked="" unread="" result="" from n=0
   [[ -z $helpers_at ]] || above=${FLEET_GUARD_ABOVE_OWNER:-0}
+  from=$(cat -- "$guard_lib/COMMIT" 2>/dev/null)
   for f in fleet-guard-update:usr/local/sbin wsl-defrag:usr/local/sbin wsl-defrag.service:etc/systemd/system wsl-defrag.timer:etc/systemd/system; do
     p=$helpers_at/${f#*:}/${f%%:*}
     [[ -e $p || -L $p ]] || { missing+="${f%%:*} "; continue; }
@@ -1194,15 +1195,18 @@ helpers_check() {
     [[ -f $p ]] || loose+="$p "
     root_only "$p"
     cmp -s -- "$root/fleet/root/${f%%:*}" "$p" && continue
-    # The paste takes origin/main, so it can be ahead of a checkout nobody has pulled.
-    if git -C "$root" show "origin/main:fleet/root/${f%%:*}" 2>/dev/null | cmp -s -- - "$p"; then newer+="${f%%:*} "; else stale+="${f%%:*} "; fi
+    # The paste takes GitHub's main, so it can be ahead of a checkout nobody has pulled, or fetched
+    # into: then the commit the last update left is one this checkout does not hold.
+    if [[ $from =~ ^[0-9a-f]{40}$ ]] && ! git -C "$root" merge-base --is-ancestor "$from" HEAD 2>/dev/null; then newer+="${f%%:*} "
+    elif git -C "$root" show "origin/main:fleet/root/${f%%:*}" 2>/dev/null | cmp -s -- - "$p"; then newer+="${f%%:*} "; else stale+="${f%%:*} "; fi
   done
   # Not WSL and nothing installed: nothing to keep.
   (( n )) || [[ -n $helpers_at ]] || grep -qi microsoft /proc/version 2>/dev/null || return 0
   # The timer alone is a whole install where there is no guard to update.
   [[ $missing == "fleet-guard-update " && ! -e ${guard_lib:?} ]] && missing=""
-  if [[ -n $linked$loose ]]; then
-    report FAIL "root helpers" "root runs them, and they are not root's alone: $(tilde "${linked}${loose% }")" loose="${linked}${loose% }"
+  loose=$linked$loose
+  if [[ -n $loose ]]; then
+    report FAIL "root helpers" "root runs them, and they are not root's alone: $(tilde "${loose% }")" loose="${loose% }"
   elif [[ -e $helpers_at/etc/systemd/system/wsl-defrag.timer ]] && ! $SYSTEMCTL is-active --quiet wsl-defrag.timer 2>/dev/null; then
     report FAIL "root helpers" "the memory timer is not running, so Windows programs may stop starting: $first_paste"
   elif [[ -e $helpers_at/etc/systemd/system/wsl-defrag.timer ]] && result=$($SYSTEMCTL show -P Result wsl-defrag.service 2>/dev/null); [[ ${result:-success} != success ]]; then
@@ -1214,7 +1218,7 @@ helpers_check() {
   elif [[ -n $stale ]]; then
     report warn "root helpers" "the code root runs differs from $(tilde "$root"): ${stale% }: $new_paste" stale="${stale% }"
   elif [[ -n $newer ]]; then
-    report warn "root helpers" "the installed ${newer% } is origin/main's, which $(tilde "$root") does not hold yet: git pull --ff-only origin main there" newer="${newer% }"
+    report warn "root helpers" "the installed ${newer% } differs from $(tilde "$root"), which is behind main: git pull --ff-only origin main there, then look again" newer="${newer% }"
   else
     report ok "root helpers" "installed, root-owned, the same as $(tilde "$root")/fleet/root; the memory timer runs"
   fi

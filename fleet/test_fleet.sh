@@ -2310,6 +2310,10 @@ check "#830: code root runs that is behind the checkout asks for a new paste, wh
   "warn root helpers: the code root runs differs from $(tilde "$root"): wsl-defrag: $next"
 check "#830: a memory check that fails on each pass fails, though its timer runs" "$(DOC_DEFRAG=exit-code helpers)" \
   "FAIL root helpers: the memory check fails (exit-code), so Windows programs may stop starting: journalctl -u wsl-defrag.service says why"
+printf '%040d\n' 7 >"$FLEET_GUARD_LIB/COMMIT"
+check "#830: when the last update came from a commit this checkout lacks, it asks for a pull first" "$(helpers)" \
+  "warn root helpers: the installed wsl-defrag differs from $(tilde "$root"), which is behind main: git pull --ff-only origin main there, then look again"
+rm -f -- "$FLEET_GUARD_LIB/COMMIT"
 chmod 775 "$rsbin/wsl-defrag"
 check "#830: a helper others can write fails" "$(helpers | grep -c "^FAIL root helpers: root runs them, and they are not root's alone: .*/wsl-defrag$")" "1"
 install -m 755 "$root/fleet/root/wsl-defrag" "$rsbin/"

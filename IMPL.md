@@ -12,6 +12,8 @@
   write, so its commit is compared with GitHub's page and later pastes are printed by the root-owned updater; a guard made of other files than the updater knows is refused; the reserve's bound comes from the kernel's rule.
   r2 (fresh Opus, on e9add4cd): 1 Blocking (the updater still stopped at a missing file before it saw the list had changed, so CI could not pass such a PR), 2 Should-fix (doctor read well between failing
   passes; a 4 MiB block counted as one of 512 KiB), 4 nits, fixed but one: a repeat paste stopped before `daemon-reload` reads as current (it did not end in ALL DONE, and the same paste mends it).
+  r3 (fresh Opus, on fabddf9c): no Blocking, 3 Should-fix (the managed entry's name was not in the compared list; after a stopped pass the paste failed for 10 minutes; doctor's hint could not be followed in an
+  unfetched checkout), 2 nits, fixed.
 - **Next**: review until a round is clean, PR 1, merge, report. Then PR 2: can Windows Hello make a signature root can check? Answer on #830 before building.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens

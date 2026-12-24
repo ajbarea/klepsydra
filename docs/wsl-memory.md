@@ -65,7 +65,8 @@ Measured on one 10 GB WSL machine that runs several coding agents, 2026-12-14 to
 | How fast blocks run out, read each second for 75 minutes | 42 times, 34 or more of them already under 48 ten seconds before | A look every 10 seconds, not every few minutes |
 | Cache drop and compaction by hand, 28 times | Usually from 0 to hundreds within 30 seconds; back to 0 after one minute to half an hour | It has to repeat by itself |
 
-The test suite replays 2026-10-31, when WSL had to be restarted, and all 384 failures.
+The test suite replays 2026-10-31, when WSL had to be restarted, and all 384 failures. The other
+readings are not kept in the repository.
 
 <details><summary>Beside WSL's own setting, and what was left out</summary>
 

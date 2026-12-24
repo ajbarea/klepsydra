@@ -184,7 +184,7 @@ done
 """
 
     def test_replay_of_10_31(self):
-        # The day's fault: the last large blocks went at about 12:45 and WSL was restarted at 13:51.
+        # The readings are blocks, not room: the least there was. The day's fault: the last large blocks went at about 12:45 and WSL was restarted at 13:51.
         read = [tuple(map(int, ln.split("\t"))) for ln in (FIXTURES / "wsl-blocks-2026-10-31.tsv").read_text().splitlines() if ln[0] != "#"]
         rows, at = [], 0  # the timer's passes, each seeing the last reading before it
         for t in range(read[0][0], read[-1][0], 10):
@@ -414,6 +414,14 @@ main "$@"
         r = self.run_it()
         self.assertIn("systemd=true", r.stderr)
         self.assertEqual((r.returncode, self.did), (1, []))
+
+    def test_a_pass_stopped_before_does_not_hold_up_the_paste(self):
+        last = self.root / "run/wsl-defrag/last"
+        last.parent.mkdir()
+        last.write_text("99999999999 0 1\n")
+        look = 'service() { echo "$*" >>"$log"; [[ $1 != start || ! -e $PREFIX/run/wsl-defrag/last ]]; }'
+        r = self.run_it(extra=look)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1:]), (0, ["ALL DONE"]), r.stderr)
 
     def test_a_timer_that_does_not_run_is_not_ok(self):
         for verb in ("start wsl-defrag.service", "is-active --quiet wsl-defrag.timer", "enable --quiet wsl-defrag.timer"):
@@ -825,6 +833,13 @@ os.lstat = lstat
         self.refused(self.run_it(), "it needs a new paste. This line, in PowerShell:\n$env:WSLENV=''; ", "Nothing changed.")
         self.assertEqual(tree(self.root), before)
         shutil.copy(GUARD / "shellpath.py", self.up / "fleet/guard/shellpath.py")
+        # And one whose managed entry has another name.
+        p.write_text(good.replace("/50-fleet-guard.json", "/40-fleet-guard.json"))
+        (self.up / "fleet/guard/50-fleet-guard.json").rename(self.up / "fleet/guard/40-fleet-guard.json")
+        self.commit("another entry")
+        self.refused(self.run_it(), "it needs a new paste. This line, in PowerShell:\n$env:WSLENV=''; ", "Nothing changed.")
+        self.assertEqual(tree(self.root), before)
+        (self.up / "fleet/guard/40-fleet-guard.json").rename(self.up / "fleet/guard/50-fleet-guard.json")
         p.unlink()
         sha = self.commit("from before this command")
         self.ok(self.run_it(), sha)
@@ -903,6 +918,7 @@ MUTANTS = (
     ("fleet-guard-update", ' or "system.posix_acl_access" in os.listxattr(path, follow_symlinks=False)', "", "Update.test_links_owners_and_open_modes_are_refused"),
     ("bootstrap.sh", " && ${m: -1} != [2367] ]]", " ]]", "Bootstrap.test_links_owners_and_open_modes_are_refused"),
     ("bootstrap.sh", 'install -m "$3" -T -- "$1" "$new"', 'head -c 9 "$1" >"$PREFIX$2"; install -m "$3" -T -- "$1" "$new"', "Bootstrap.test_stopped_anywhere_then_run_again_ends_the_same"),
+    ("bootstrap.sh", 'rm -f -- "$PREFIX/run/wsl-defrag/last"', ":", "Bootstrap.test_a_pass_stopped_before_does_not_hold_up_the_paste"),
     ("bootstrap.sh", ' || stop "the memory timer is not running"', " || true", "Bootstrap.test_a_timer_that_does_not_run_is_not_ok"),
     ("bootstrap.sh", ' || stop "the memory timer is in, the guard update is not"', " || true", "Bootstrap.test_a_failed_guard_update_is_not_ok"),
     ("fleet-guard-update", "| sha256sum -c --quiet;", "| cat;", "Paste.test_the_line_runs_the_file_only_when_its_hash_is_right"),
