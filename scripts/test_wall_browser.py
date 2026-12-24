@@ -3462,11 +3462,18 @@ def narrow_window_keeps_cards_inside(wall):
     page.close()
     # The phone wall (.served) keeps its own one-line compact header: none of the stacking reaches it.
     for engine, before in (("", None), (" without calc-size()", without_calc_size)):
-        page = open_app(wall, width=390, height=900, before=before)
-        pick(page, "compact")
-        page.evaluate("document.documentElement.classList.add('served')")
+        page = wall.browser.new_page(viewport={"width": 390, "height": 900})
+        watch(page)
+        if before:
+            before(page)
+        as_served(page)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 8")
         page.wait_for_timeout(1500)
         phone = page.evaluate("""() => {
+          // Served from this path the page is not the phone's to wall.js, so its fit comes off by hand.
+          const w = document.getElementById('wall');
+          for (const a of ['data-cols', 'data-fit', 'data-fold']) w.removeAttribute(a);
           const c = [...document.querySelectorAll('#wall > .card')].find((e) => e.checkVisibility() && e.querySelector('.pill'));
           const p = c.querySelector('.pill'), n = c.querySelector('.name');
           const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };

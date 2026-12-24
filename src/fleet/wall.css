@@ -1374,6 +1374,11 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall[data-fit="brief"] > .card.orchestrator { grid-column: span min(2, var(--cols)); min-height: 0; }
 .wall[data-fit="brief"] .name { font-size: 15px; align-self: center; }
 .wall[data-fit="brief"] .pill { justify-self: start; max-width: calc(100% - var(--head-gap)); margin-left: var(--head-gap); padding-block: 2px; }
+/* One line of the pill shows: a time that does not fit beside its state wraps out of sight, whole, never cut to a sliver. */
+.wall[data-fit="brief"] .pill { flex-wrap: wrap; row-gap: 4px; max-height: calc(1.2em + 4px); overflow: hidden; }
+.wall[data-fit="brief"] .pill .label { max-width: calc(100% - 20px); } /* beside the mark, always */
+.wall[data-fit="brief"] .pill .when { flex-shrink: 0; }
+.wall[data-fit="brief"] .label-why { display: none; } /* "error", its words are under it; the card's session view says "error · overloaded" */
 .wall[data-fit="brief"] .task { grid-area: task; margin: var(--space-1) 0 0; font-size: 12.5px; }
 .wall[data-fit="brief"] .ask { margin-top: var(--space-1); padding: 2px var(--space-2); font-size: 12px; }
 .wall[data-fit="brief"] .said { margin-top: 2px; font-size: 12.5px; line-height: 18px; }

@@ -737,7 +737,14 @@ function paint(el, c) {
     el.dataset.badge = badgeKey;
     for (const mark of el.querySelectorAll(".mark")) mark.innerHTML = c.badge;
   }
-  setText(el.querySelector(".pill .label"), c.pill.label);
+  const label = el.querySelector(".pill .label");
+  if (label.textContent !== c.pill.label) {
+    const [state, ...reason] = c.pill.label.split(" \u00b7 ");
+    const why = document.createElement("span");
+    why.className = "label-why"; // the smallest card shows the state alone
+    why.textContent = reason.length ? ` \u00b7 ${reason.join(" \u00b7 ")}` : "";
+    label.replaceChildren(state, why);
+  }
   setText(el.querySelector(".pill .age"), c.pill.age);
   setText(el.querySelector(".pill .when"), c.pill.when);
   const crewLine = el.querySelector(".crew-line");
