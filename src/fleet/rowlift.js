@@ -5,6 +5,8 @@
 // their tops stay level. A lane's name (rooms.css) sits close over its own first row and leaves
 // above it what that row's figures need: --lane-above on the name, the row's lift under it.
 
+import { tighten } from "./tight.js";
+
 export const CLEAR = 8;
 
 /** The rows of `cards` ({ track, rise }): a card's row is its grid track's top, within 1 px; each row's tallest rise. */
@@ -86,13 +88,14 @@ function leadRow(grid, kids) {
 }
 
 /**
- * Sets --row-lift on every card of a comfortable `grid`, --lane-above on each lane's name
- * (rooms.css) and --worker-h on the orchestrator's card; a compact one keeps only the last. A
+ * Fits each worker's card to its figure (tight.js), then sets --row-lift on every card of a
+ * comfortable `grid`, --lane-above on each lane's name (rooms.css) and --worker-h on the orchestrator's card; a compact one keeps only the last. A
  * grid not laid out (hidden) keeps what it has. Reads every box before writing any, and writes
  * only a value that changed, so the wall lays out once.
  */
 export function liftRows(grid) {
   const kids = [...grid.children];
+  tighten(grid);
   if (grid.dataset.density === "compact") {
     for (const el of kids) put(el, el.classList.contains("card") ? "--row-lift" : "--lane-above", null);
     leadRow(grid, kids);
