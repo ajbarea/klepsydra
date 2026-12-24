@@ -1277,8 +1277,17 @@ internet. The server refuses any request Funnel forwards, and any request
 whose Host is not loopback or a `*.ts.net` name.
 
 On the phone the wall is one column of compact cards, the orchestrator's first
-and then needs-you, under a tally that stays at the top. It updates as the desktop's does, over one
-event stream. Nothing on it acts on a session: every session action and the
+and then needs-you, under a one-row header that stays at the top; on its side the cards stand in
+two columns and the header scrolls away. It updates as the desktop's does, over one
+event stream.
+
+The header has the counts, the most urgent first, and one button. While CI and the fleet are well
+the button is a check mark; when something needs a look it says what, as in **CI 1 red** or
+**Fleet 2 warnings**, with **+1** when both do. It opens a sheet with the red runs, the checks that
+fail or warn, open issues and PRs per repo with each one's change over a day, and What's new. Close
+it with its button, a tap outside, Escape or a pull down. A card's title is the heading of the
+last brief its session was given, else the session's name.
+ Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
 show. Touch has no hover, so a card that cuts text short shows **Full text**,
 which unfolds it in place and asks the server nothing. A card's play button
@@ -1290,15 +1299,16 @@ the session's next hook event after Remote Control connects, survives
 drops, the wall says the cards may be out of date until it reconnects, and
 keeps trying while klepsydra restarts.
 
-The usage-limit gauges open the page: a ring per account and window with
-its percent, time to reset and label (`57% 8m Personal · session`), except a
-session whose week is spent, which waits for the week to reset; drawn by
+The usage of the account in use opens the page (the orchestrator's, or the one read last): a ring
+per window with its percent, time to reset and label (`57% 8m Personal · session`). A tap opens every
+account's, except a session whose week is spent, which waits for the week to reset. A reading over
+3 hours old is faded, with a clock mark and its age. They are drawn by
 the gauge's own code from the same readings, read every 5 seconds. They
-scroll away under the tally, and say so while no reading exists. The wall
+scroll away under the header, and say so while no reading exists. The wall
 stays dark when the phone is in light mode.
 
 <p align="center">
-  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: rings for the Personal and Team accounts' usage, the tally (3 needs you, 8 working, 2 done, 1 error, 2 idle or ended), then the needs-you cards, each with its portrait, task, repo and branch, the ask, the last exchange and a play button" width="300">
+  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the needs-you cards, each with its portrait, task, repo and branch, the ask, the last exchange and a play button" width="300">
 </p>
 
 The server answers only GET and HEAD, serves only the wall's own files, its
@@ -1624,7 +1634,7 @@ one plain line per change since you last looked, newest first, each linking its
 pull request; dependency updates share one line, and the days before, up to 30, are folded
 below. Opening it counts as looking, so the button then goes until the next
 update. To hide the button for good, turn off **What's new** in Settings;
-**Past updates** there still opens the list. The phone wall shows the same list
+**Past updates** there still opens the list. The phone wall shows the same list, behind a dot on its status button,
 and keeps its own note of what you have seen. [Watch it for 13 seconds](assets/whats-new.mp4).
 
 <p align="center">
@@ -1727,7 +1737,7 @@ only when it is a GitHub Actions run, so a local path never reaches the phone.
 Beside it, an **Open** line counts open issues and PRs across the active repos,
 the briefing's 📋 queue items and AJ's 📋 to-dos, each with its change over
 about 24 hours, from hourly samples kept 90 days in `backlog.jsonl`; it opens a
-table per repo (docs/ci-watch.md).
+table per repo (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
 
 `make install-fleet` installs the watcher as the `fleet-ci-watch.service` user
 unit, and `fleet cutover` starts it. It logs one JSON line per decision to

@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch feat/phone-927 (#927): the phone wall's one-row header
+- **Slice**: `src/fleet/phonebar.js` (pure: counts, the status button's words, the account in use, Open work's rows, a card's task), `phonetop.js` and `phonetop.css`
+  (the button and two bottom sheets, made only on the served page; the app's CI, Fleet and Open popovers move into the first), the phone part of `wall.css`.
+  `ci_watch.py` samples each repo's counts for its own change; the hook keeps `task`, the heading of the last brief, for a card's title.
+- **Measured** (demo data, 390x844 with a notch): header 18 to 33% of the screen, now 12% in every state (7% without the notch); first card from 40 to 56% down, now 20%.
+  On its side (844x390): 33% now 16%, first card from 71% down to 33%.
+- **Desktop unchanged**: every box in the bar, main and cards is the same as origin/main's at 420, 480, 640, 700, 954, 1200, 1280 and 1920 px.
+- **Done already by #1016**: Today's cut "Headless runs", keyboard help, ended agents twice, long legend.
+- **Verify**: `node --test src/*.test.js`; `python3 -m unittest fleet.test_ci_watch`; `bash hooks/test_fleet.sh`; `cargo test -p klepsydra-fleet`;
+  `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`.
+- **Next**: the browser suite on the real server, mutation checks, shots, independent Opus review, `make pre-push`, PR.
+
 ## Branch feat/agent-card-1011 (#1011): agents are told the forms that pass before their first command
 - **Slice**: `fleet/guard/agent_card.py` holds the card as a table: what each line says (with the guard's own `way()` commands), examples that must pass, some that must be refused.
   `--write` builds `hooks/klepsydra-agent-card.md`; `hooks/klepsydra-agent-card.sh` prints it at SessionStart and SubagentStart; `fleet install` copies both and registers the hook

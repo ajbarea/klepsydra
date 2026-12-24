@@ -152,7 +152,7 @@ export function createStatus({ lead, panels, news }) {
         return td;
       };
       backlog.querySelector(".backlog-title").textContent = "Open work";
-      totals.textContent = view.label;
+      totals.textContent = view.label.replace(/^Open: /, "");
       note.textContent = known || view.tone !== "ok" ? view.title : "Each repository's own change shows once a day of samples is in.";
       backlog.querySelector("tbody").replaceChildren(
         ...rows.map((r) => {

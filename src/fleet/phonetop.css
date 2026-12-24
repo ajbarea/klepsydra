@@ -59,13 +59,13 @@ html:has(.sheet[open]) { overflow: hidden; }
 .sheet .health-checks + details { margin-top: var(--space-3); }
 .sheet [hidden] { display: none; }
 .sheet #backlog .backlog-table { font-size: 15px; }
-.sheet .backlog-table :is(th, td) { padding: 8px 0 8px var(--space-5); border-top: 1px solid var(--card-line); }
-.sheet .backlog-table thead th { border-top: 0; }
-.sheet .backlog-table th:first-child { padding-left: 0; overflow-wrap: anywhere; }
-.sheet .backlog-table thead th:not(:first-child) { text-align: right; }
-.sheet .backlog-table tbody th { color: var(--text); font-weight: 500; }
+.sheet #backlog .backlog-table :is(th, td) { padding: 8px 0 8px var(--space-5); border-top: 1px solid var(--card-line); }
+.sheet #backlog .backlog-table thead th { border-top: 0; }
+.sheet #backlog .backlog-table th:first-child { padding-left: 0; overflow-wrap: anywhere; }
+.sheet #backlog .backlog-table thead th:not(:first-child) { text-align: right; }
+.sheet #backlog .backlog-table tbody th { color: var(--text); font-weight: 500; }
 .sheet .backlog-table .by { color: var(--text-dim); font-size: 13px; }
 .sheet #whatsnew-open { display: flex; min-height: 44px; margin-top: var(--space-6); padding: 0 var(--space-6) 0 var(--space-3); border-top: 1px solid var(--button-line); font-size: 14px; }
 .sheet #whatsnew-open[hidden] { display: none; }
 .sheet .limits { padding: 0; }
-.sheet .limit-rows { gap: var(--space-6); }
+.sheet .limit-rows { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-5) var(--space-6); }

@@ -45,8 +45,8 @@ kept for the morning or repos not read, red with a count when a run is red, and 
 has not reported for 15 minutes. It opens a list of the red runs: repo,
 workflow, branch or PR, the failing step, the triaged cause with its
 file:line, and the run on GitHub: a link on the phone, its address as a
-tooltip on the desktop until the app can open links (#149). On the phone the
-button is a full 44 px touch target. The app reads the file capped, cuts a longer text at its last
+tooltip on the desktop until the app can open links (#149). The phone
+has one status button for this and the fleet's checks (README, Fleet on your phone). The app reads the file capped, cuts a longer text at its last
 word before 300 characters, ending it in "…", and keeps a link only when it is a GitHub Actions run, so a
 local path never reaches the phone.
 
@@ -54,9 +54,9 @@ Beside it, the **Open** line counts the fleet's open work (#642): open issues
 and open PRs across the active repos (a repo's `open_issues_count` less its
 open PRs), the 📋 items in the briefing's queue.md, and AJ's 📋 to-dos in
 needs-you.md, each with its change over about 24 hours. It opens a table of
-issues and PRs per repo. The watcher keeps one complete sample an hour in
+issues and PRs per repo; the phone's lists the most first, leaves out a repo with nothing, and gives each its own change. The watcher keeps one complete sample an hour in
 `backlog.jsonl` in the app data folder, 90 days' worth by count (a forward clock step never empties it; one back by over an hour drops the samples it left ahead, so the change reads `?` for up to a day); the change compares
-with the newest sample 24 to 26 hours old. A pass that could not read every
+with the newest sample 24 to 26 hours old. A sample keeps its counts per repo for those 26 hours, its totals for the 90 days. A pass that could not read every
 repo or both briefing files shows `?` for what it lacks and withholds every
 change, as does a stale reading.
 

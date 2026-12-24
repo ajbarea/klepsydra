@@ -4,16 +4,20 @@ Builds and runs the fleet crate's `phone` example (src-tauri/fleet/src/phone.rs
 serving src/ from disk, as the app serves its bundle) on a free loopback port,
 with the sixteen-session demo fleet, and opens it as an iPhone would (390x844,
 touch, 3x). Checks: one column of compact cards, needs-you cards first, the
-tally sticky at the top, no horizontal scroll, every visible control at least
+one-row header sticky at the top, no horizontal scroll, every visible control at least
 44 px, no desktop action anywhere, a card's Remote Control link (and a tap on
 the card) opening claude.ai, a second snapshot arriving over /events, the
 service worker and manifest installing, fleet.json cut to the wall's fields, a
 write refused, a wrap-up request and the empty state shown with none of their
 buttons, /wall.html sent to the root, and a stream refused at the cap opened
-again. The character theme saved in the server's prefs.json, and a switch
+again. The header in every state (all well, warnings, a blocked agent beside a
+red run), upright and on its side, in dark and in light: one row and its share
+of the screen, no label cut, its one status button naming what needs a look,
+and the sheet that opens: closed by its button, a tap outside and Escape, its
+page out of reach, a fade while more is below. The character theme saved in the server's prefs.json, and a switch
 followed live. The usage-limit gauges, from readings in the server's accounts folder:
-one per account and window in the gauge's order and words, opening the page
-and scrolling away under a sticky bar that six leave no taller than three, a
+the account in use on the page and, in the sheet it opens, one per account and window
+in the gauge's order and words, old ones faded; scrolling away under a sticky bar that six leave no taller than three, a
 new reading over /events, a stale one saying its age, none at all reading as
 waiting, and AA contrast with the system in light and in dark. A card's
 Full text: shown on each card that cuts text short and no other, unfolding
@@ -315,7 +319,7 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
         page = ctx.new_page()
         ctx.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": inset})
         page.goto(f"http://{addr}/?perf")
-        wait_until(page, "document.querySelectorAll('#wall > .card').length === 16 && !document.getElementById('ci-open').hidden", 15)
+        wait_until(page, "document.querySelectorAll('#wall > .card').length === 16 && document.getElementById('status-open')?.textContent === 'CI 1 red'", 15)
         page.locator('#phone-tabs [data-view="day"]' if width < 600 else "#day-pill").tap()
         wait_until(page, "/[1-9][0-9]*\\s*commits/.test(document.getElementById('wc-shipped').textContent)", 15)
         page.wait_for_timeout(400)
@@ -408,6 +412,144 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
     (folder / "ci.json").unlink()
 
 
+def check_header(run, browser, addr, folder, snapshot, shot):
+    """#927: the header is one row whatever it has to say, in both orientations
+    and both schemes, and its button opens the one sheet that says it all."""
+    kept = {f: (folder / f).read_text() if (folder / f).exists() else None for f in ("prefs.json", "ci.json")}
+
+    def put(name, value):
+        tmp = folder / f"{name}.tmp"
+        tmp.write_text(json.dumps(value))
+        tmp.replace(folder / name)
+
+    def state(red=0, checks=(), blocked=False):
+        now = int(time.time())
+        put("ci.json", {"v": 1, "observed_at": now, "repos": 14, "dependabot": [], "errors": [], "red": [RED] * red,
+                        "backlog": {"issues": 388, "prs": 45, "queue": 16, "yours": 19, "unread": 0, "complete": True,
+                                    "changes": {"issues": -2, "prs": 1, "queue": 0, "yours": 0, "window_s": 86460}, "repos": REPOS}})
+        put("fleet-health.json", {"v": 1, "observed_at": now, "failed": 0, "checks": [
+            *({"status": st, "check": f"check {i}", "detail": "a detail long enough to take a second line on a phone held upright"} for i, st in enumerate(checks)),
+            *({"status": "ok", "check": f"well {i}", "detail": "active"} for i in range(9))]})
+
+        def calm(f):
+            for x in f["sessions"]:
+                if x["status"] in ("needs_you", "error"):
+                    x.update(status="working", reason=None, error=None)
+            f["sessions"][3]["task"] = "the brief given last"
+
+        snapshot_file(snapshot, None if blocked else calm)
+
+    for way, (width, height), inset, most, start in (
+        ("upright", (390, 844), {"top": 47, "bottom": 34, "left": 0, "right": 0}, .08, .22),
+        ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, .17, .36),
+    ):
+        ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, reduced_motion="reduce", service_workers="block")
+        page = ctx.new_page()
+        ctx.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": inset})
+        opened = []
+        ctx.route("https://github.com/**", lambda route: (opened.append(route.request.url), route.fulfill(status=200, body="run"))[1])
+        put("prefs.json", {"theme": "kourai"})
+        state()
+        page.goto(f"http://{addr}/")
+        tap = lambda: (page.locator("#status-open").tap(), page.wait_for_timeout(250), page.evaluate(SHEET))[2]  # noqa: E731
+        for palette in ("gray", "paper"):
+            put("prefs.json", {"theme": "kourai", "palette": palette})
+            wait_until(page, f"document.documentElement.dataset.palette === '{palette}'", 10)
+            heights = []
+            for name, kw, text, counts in (
+                ("all well", {}, "", ["12 working"]),
+                ("warnings", {"checks": ("warn", "warn")}, "Fleet 2 warnings", ["12 working"]),
+                ("blocked", {"checks": ("FAIL", "warn"), "red": 1, "blocked": True}, "CI 1 red +1", ["3 blocked", "1 error", "8 working"]),
+            ):
+                state(**kw)
+                want = json.dumps(text)
+                wait_until(page, f"document.querySelectorAll('#wall > .card').length === 16 && document.getElementById('status-open').textContent === {want} && document.querySelector('.tally').textContent.startsWith('{counts[0]}')", 15)
+                page.wait_for_timeout(150)
+                h = page.evaluate(HEADER)
+                at = f"{way}, {palette}, {name}"
+                heights.append(h["height"])
+                run.check(h["share"] <= most and h["oneRow"] and h["first"] <= start, f"{at}: the header is one row, {h['share']:.0%} of the screen, and the first card starts at {h['first']:.0%}", h)
+                run.check(h["clipped"] == [] and h["small"] == [] and h["hscroll"] <= 0, f"{at}: no label cut, every control 44 px", h)
+                run.check(all(c["whole"] or c["out"] for c in h["counts"]) and [c["text"] for c in h["counts"] if c["whole"]][:len(counts)] == counts, f"{at}: the counts that show, show whole, the most urgent first", h["counts"])
+                run.check(text in h["name"] and (text or "well" in h["name"]), f"{at}: the button names what needs a look", [h["text"], h["name"]])
+                ground = h["page"] if "0)" in h["ground"].replace(" ", "") and h["ground"].startswith("rgba") else h["ground"]
+                run.check(contrast(h["ink"], ground) >= 4.5, f"{at}: the button reads at AA", [h["ink"], ground])
+                run.check(h["left"] >= inset["left"] and h["right"] <= width - inset["right"], f"{at}: clear of the notch", h)
+                page.screenshot(path=str(shot.with_name(f"{shot.stem}-header-{name.replace(' ', '-')}-{palette}-{width}{shot.suffix}")))
+            run.check(len(set(heights)) == 1, f"{way}, {palette}: the header is as tall whatever it says", heights)
+        run.check(h["sticky"] == (width < 600) and h["tabs"] == (width < 600), f"{way}: the header stays only where the screen has the height for it", h)
+        run.check(h["columns"] == (1 if width < 600 else 2), f"{way}: the cards fill the screen's width", h["columns"])
+        run.check(not h["tabs"] or h["tab"] == str(h["cards"]), f"{way}: the Agents tab counts the cards under it", [h["tab"], h["cards"]])
+
+        # The sheet, with a red run, a failing check and open work.
+        sheet = tap()
+        run.check(sheet and sheet["modal"] and sheet["reach"] == "page" and sheet["below"] and sheet["share"] <= .86 and sheet["focus"] == "Close" and sheet["contain"] == "contain", f"{way}: the button opens a sheet on the screen's foot, the page still in sight above it", sheet)
+        run.check(sheet["dim"] == "rgba(0, 0, 0, 0.6)", f"{way}: the page behind it is dimmed", sheet["dim"])
+        run.check(len(sheet["runs"]) == 1 and "tests/test_a.py:3" in sheet["runs"][0] and sheet["link"] == RED["url"], f"{way}: it holds the red run, its cause and its link", sheet)
+        run.check([c.split()[0] for c in sheet["checks"]] == ["Failing", "Warning"] and sheet["folded"] == ["9 checks OK"], f"{way}: the checks that need a look, the rest folded", sheet)
+        run.check(sheet["open"] == ["klepsydra 385 \u22122 44 +1", f"{LONG} 3 1"] and sheet["sum"].startswith("388 issues (\u22122)"), f"{way}: open work, the most first, each repo's change, none with nothing", [sheet["open"], sheet["sum"]])
+        run.check(sheet["small"] == [] and sheet["sideways"] <= 0, f"{way}: the sheet's controls are 44 px and nothing scrolls sideways", sheet)
+        run.check(sheet["hidden"] > 4 and sheet["more"] and sheet["fade"] == "1", f"{way}: a fade says there is more below", sheet)
+        page.evaluate("document.querySelector('.sheet[open] .sheet-body').scrollTop = 1e6")
+        end = wait_until(page, "!document.querySelector('.sheet[open]').hasAttribute('data-more')", 3)
+        run.check(end, f"{way}: and goes at the end", page.evaluate(SHEET))
+        page.screenshot(path=str(shot.with_name(f"{shot.stem}-status-{width}{shot.suffix}")))
+        shut = lambda: (page.wait_for_timeout(200), page.evaluate("[!document.querySelector('.sheet[open]'), document.activeElement.id]"))[1]  # noqa: E731
+        for how, close in (
+            ("its button", lambda: page.locator(".sheet[open] .sheet-close").tap()),
+            ("a tap outside", lambda: page.touchscreen.tap(width / 2, 4)),
+            ("Escape", lambda: page.keyboard.press("Escape")),
+        ):
+            if not page.evaluate(SHEET):
+                tap()
+            close()
+            got = shut()
+            run.check(got == [True, "status-open"], f"{way}: {how} closes it, and the button has the focus again", got)
+
+        # A pull on its head: a short one springs back, a long one closes it.
+        for far, want in ((40, False), (200, True)):
+            if not page.evaluate(SHEET):
+                tap()
+            page.evaluate("""(far) => { const h = document.querySelector('.sheet[open] .sheet-head'), y = h.getBoundingClientRect().top + 10;
+              h.setPointerCapture = () => {};
+              for (const [type, dy] of [['pointerdown', 0], ['pointermove', far], ['pointerup', far]]) h.querySelector('h2').dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, clientX: 100, clientY: y + dy })); }""", far)
+            got = shut()[0]
+            run.check(got == want, f"{way}: a pull of {far} px {'closes' if want else 'leaves'} the sheet", got)
+            page.keyboard.press("Escape")
+
+        # A card's title is the last brief, the orchestrator's his job; Full text keeps the session's name.
+        state()
+        wait_until(page, "document.querySelector('.tally').textContent.startsWith('12 working')", 10)
+        titles = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => [c.classList.contains('orchestrator'), c.querySelector('.task').textContent, c.querySelector('.said .prompt').textContent])")
+        run.check([True, "Running the fleet", "Session: Fleet terminal visibility"] in titles and any(t == "the brief given last" and said.startswith("Session: ") for _, t, said in titles), f"{way}: a card's title is its task now", titles)
+
+        # What's new waits in the sheet, a dot on the button; opening it closes the sheet.
+        put("whatsnew.json", json.loads((ROOT / "scripts/fixtures/whatsnew-demo.json").read_text()))
+        dot = wait_until(page, "document.getElementById('status-open').hasAttribute('data-news')", 10)
+        run.check(dot and "Something new" in page.evaluate(HEADER)["name"], f"{way}: something new puts a dot on the button, and says so", dot)
+        tap()
+        page.locator("#whatsnew-open").tap()
+        page.wait_for_timeout(500)
+        got = page.evaluate("""() => { const w = document.getElementById('whatsnew'); return [w.matches(':popover-open'), !document.querySelector('.sheet[open]'), w.contains(document.activeElement) || document.activeElement === w, document.getElementById('status-open').hasAttribute('data-news')]; }""")
+        run.check(got == [True, True, True, False], f"{way}: it opens What's new in the sheet's place, and the dot goes", got)
+        page.keyboard.press("Escape")
+        (folder / "whatsnew.json").unlink()
+        ctx.close()
+
+    # Nothing read at all: no button, and nothing claims to be well.
+    for f in ("ci.json", "fleet-health.json"):
+        (folder / f).unlink()
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.goto(f"http://{addr}/")
+    wait_until(page, "document.querySelectorAll('#wall > .card').length === 16", 15)
+    gone = wait_until(page, "document.getElementById('status-open').hidden", 15)
+    run.check(gone, "with no reading there is no status button", page.evaluate(HEADER))
+    page.close()
+    for f, text in kept.items():
+        if text is not None:
+            (folder / f).write_text(text)
+
+
 def start_server(snapshot):
     subprocess.run(
         ["cargo", "build", "-q", "-p", "klepsydra-fleet", "--example", "phone"],
@@ -470,11 +612,62 @@ LAYOUT = """() => {
   };
 }""" % json.dumps(DESKTOP)
 
+RED = {"repo": "pharos", "workflow": "CI", "branch": "main", "pr": None, "conclusion": "failure",
+       "url": "https://github.com/ajbarea/pharos/actions/runs/5", "failing": {"job": "test", "step": "pytest"},
+       "triage": {"state": "done", "cause": "a test fails", "location": "tests/test_a.py:3"}}
+LONG = "a-repository-name-long-enough-to-need-breaking-somewhere"
+# Most first; one with nothing open is no row; a change only where one is known.
+REPOS = [{"repo": "quiet", "issues": 0, "prs": 0, "issues_change": 0, "prs_change": 0},
+         {"repo": LONG, "issues": 3, "prs": 1},
+         {"repo": "klepsydra", "issues": 385, "prs": 44, "issues_change": -2, "prs_change": 1}]
+
+# The one-row header: what shows whole, what wrapped out of it, and where the page starts under it.
+HEADER = """() => {
+  const r = (e) => e.getBoundingClientRect(), css = (e, p) => getComputedStyle(e)[p];
+  const bar = document.querySelector('.bar'), tally = document.querySelector('.tally'), open = document.getElementById('status-open');
+  const inset = parseFloat(css(bar, 'paddingTop')) - parseFloat(css(bar, 'paddingBottom'));
+  const row = r(tally), counts = [...tally.children].map((e) => ({ text: e.textContent, whole: r(e).top >= row.top - .5 && r(e).bottom <= row.bottom + .5 && r(e).right <= row.right + .5, out: r(e).top >= row.bottom - .5 }));
+  const controls = [...bar.querySelectorAll('button')].filter((b) => b.checkVisibility());
+  return {
+    text: open.textContent, name: open.getAttribute('aria-label'), tone: open.dataset.tone, news: open.hasAttribute('data-news'),
+    height: Math.round(r(bar).height - inset), share: (r(bar).height - inset) / innerHeight, sticky: css(bar, 'position') === 'sticky',
+    counts, clipped: controls.filter((b) => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight).map((b) => b.id),
+    small: controls.concat(document.getElementById('usage-open')).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.id),
+    oneRow: controls.every((b) => r(b).top < row.bottom && r(b).bottom > row.top),
+    first: r(document.querySelector('#wall > .card')).top / innerHeight,
+    left: Math.min(r(tally).left, r(document.querySelector('.limits .entry')).left, r(document.querySelector('#wall > .card')).left),
+    right: Math.max(...controls.map((b) => r(b).right), ...[...document.querySelectorAll('#wall > .card')].map((c) => r(c).right)),
+    ink: css(open, 'color'), ground: css(open, 'backgroundColor'), page: css(document.body, 'backgroundColor'),
+    hscroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    columns: css(document.getElementById('wall'), 'gridTemplateColumns').split(' ').length,
+    tab: document.querySelector('#phone-tabs [data-view="agents"] .pt-count').textContent,
+    cards: document.querySelectorAll('#wall > .card').length,
+    tabs: document.getElementById('phone-tabs').checkVisibility(),
+  };
+}"""
+SHEET = """() => {
+  const r = (e) => e.getBoundingClientRect(), d = document.querySelector('.sheet[open]');
+  if (!d) return null;
+  const body = d.querySelector('.sheet-body'), shown = (e) => e.checkVisibility(), text = (q) => [...d.querySelectorAll(q)].filter(shown).map((e) => e.innerText.replace(/\\s+/g, ' ').trim());
+  const x = innerWidth / 2;
+  return {
+    modal: d.matches(':modal'), dim: getComputedStyle(d, '::backdrop').backgroundColor, focus: document.activeElement.getAttribute('aria-label'),
+    below: r(d).bottom === innerHeight, share: r(d).height / innerHeight, title: d.querySelector('h2').textContent,
+    more: d.hasAttribute('data-more'), hidden: Math.round(body.scrollHeight - body.clientHeight - body.scrollTop), fade: getComputedStyle(d, '::after').opacity,
+    contain: getComputedStyle(body).overscrollBehaviorY, sideways: body.scrollWidth - body.clientWidth,
+    reach: document.elementFromPoint(x, 4)?.closest('.sheet') ? 'sheet' : 'page',
+    small: [...d.querySelectorAll('button, a, summary')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.className || b.tagName),
+    runs: text('.ci-runs li'), link: d.querySelector('.ci-head')?.getAttribute('href'),
+    checks: text('.sheet-body #health > .health-checks li'), folded: text('summary'), open: text('.backlog-table tbody tr'), sum: text('.open-sum')[0],
+  };
+}"""
+
 # What the gauges show: each row's words, its ring, and the colours to judge.
 GAUGES = """() => {
-  const limits = document.querySelector('.limits');
+  const limits = document.querySelector('#main > .limits');
+  const sheet = document.getElementById('usage-sheet');
   const css = (el, p) => el && getComputedStyle(el)[p];
-  const rows = [...limits.querySelectorAll('.limit-rows > li')].map((li) => {
+  const rows = [...sheet.querySelectorAll('.limit-rows > li')].map((li) => {
     const fill = li.querySelector('.ring-fill');
     const r = li.getBoundingClientRect();
     return {
@@ -489,6 +682,7 @@ GAUGES = """() => {
       sub: css(li.querySelector('.sub'), 'color'),
       label: css(li.querySelector('.label'), 'color'),
       box: [r.left, r.right, r.top, r.bottom].map(Math.round),
+      old: li.hasAttribute('data-old'),
     };
   });
   const bar = document.querySelector('.bar');
@@ -498,12 +692,25 @@ GAUGES = """() => {
     region: [limits.tagName, limits.getAttribute('aria-label')],
     wait: limits.querySelector('.limit-wait').checkVisibility() ? limits.querySelector('.limit-wait').textContent : null,
     rows,
-    ground: css(document.body, 'backgroundColor'),
+    page: [...limits.querySelectorAll('.limit-rows > li')].map((li) => li.querySelector('.label').textContent),
+    ground: css(sheet, 'backgroundColor'),
     barHeight: Math.round(bar.getBoundingClientRect().height),
     scheme: css(document.documentElement, 'colorScheme'),
     width: innerWidth,
   };
 }"""
+
+
+def gauges(page):
+    """GAUGES, read with the Usage sheet open: every account's rows are there. With none to open, as the page is."""
+    opened = page.locator("#usage-open").is_visible()
+    if opened:
+        page.locator("#usage-open").tap()
+        page.wait_for_timeout(300)
+    g = page.evaluate(GAUGES)
+    if opened:
+        page.keyboard.press("Escape")
+    return g
 
 
 def rgb(c):
@@ -523,7 +730,7 @@ def check_gauges(run, page, scheme, worn="dark"):
     """The demo gauges with the phone set to `scheme`, on a `worn` palette: words at 4.5:1, the ring's fill at 3:1 on the page and its track."""
     page.emulate_media(color_scheme=scheme)
     page.wait_for_timeout(100)
-    g = page.evaluate(GAUGES)
+    g = gauges(page)
     run.check(g["scheme"] == worn, f"{scheme}: the wall stays {worn}, and says so to the browser", g["scheme"])
     low = []
     for row in g["rows"]:
@@ -578,48 +785,12 @@ def main() -> int:
                 run.check(tools == "none", "the desktop tool group takes no room on the phone", tools)
                 run.check(s["remotes"] == [REMOTE], "only the claude.ai link is a link", s["remotes"])
 
-                # The CI watch: its button shows on the phone, a full touch target, and opens the red runs.
-                (pathlib.Path(tmp) / "klepsydra" / "ci.json").write_text(json.dumps({
-                    "v": 1, "observed_at": int(time.time()), "repos": 14, "dependabot": [], "errors": [],
-                    "red": [{"repo": "pharos", "workflow": "CI", "branch": "main", "pr": None, "conclusion": "failure",
-                             "url": "https://github.com/ajbarea/pharos/actions/runs/5",
-                             "failing": {"job": "test", "step": "pytest"},
-                             "triage": {"state": "done", "cause": "a test fails", "location": "tests/test_a.py:3"}}],
-                }))
-                shown = wait_until(page, "!document.getElementById('ci-open').hidden", 10)
-                ci = page.evaluate("""() => { const b = document.getElementById('ci-open'), r = b.getBoundingClientRect();
-                  return { label: b.textContent, h: r.height, w: r.width }; }""")
-                run.check(shown and ci["label"] == "CI 1 red" and ci["h"] >= 44 and ci["w"] >= 44,
-                          "the CI button shows on the phone, red, at least 44 px", ci)
-                page.click("#ci-open")
-                page.wait_for_timeout(150)
-                rows = page.evaluate("[...document.querySelectorAll('#ci .ci-runs li')].map((li) => li.innerText)")
-                run.check(len(rows) == 1 and "tests/test_a.py:3" in rows[0], "it opens the red run with its cause", rows)
-                href = page.evaluate("document.querySelector('#ci .ci-head')?.getAttribute('href')")
-                run.check(href == "https://github.com/ajbarea/pharos/actions/runs/5", "on the phone the run is a link", href)
-                page.keyboard.press("Escape")
-                # The backlog line: its longest label wraps inside the phone's width.
-                (pathlib.Path(tmp) / "klepsydra" / "ci.json").write_text(json.dumps({
-                    "v": 1, "observed_at": int(time.time()), "repos": 14, "dependabot": [], "errors": [], "red": [],
-                    "backlog": {"issues": 388, "prs": 45, "queue": 16, "yours": 19, "unread": 0, "complete": True,
-                                "changes": {"issues": -2, "prs": 1, "queue": None, "yours": 0, "window_s": 86460},
-                                "repos": [{"repo": "a-repository-name-long-enough-to-need-breaking-somewhere", "issues": 3, "prs": 1}]},
-                }))
-                shown = wait_until(page, "!document.getElementById('backlog-open').hidden", 10)
-                bl = page.evaluate("""() => { const b = document.getElementById('backlog-open'), r = b.getBoundingClientRect();
-                  return { right: Math.round(r.right), vw: document.documentElement.clientWidth, h: r.height,
-                    hscroll: document.documentElement.scrollWidth - document.documentElement.clientWidth }; }""")
-                run.check(shown and bl["right"] <= bl["vw"] and bl["hscroll"] <= 0 and bl["h"] >= 44,
-                          "the backlog line fits the phone's width, at least 44 px tall", bl)
-                (pathlib.Path(tmp) / "klepsydra" / "ci.json").unlink()
-                # The backlog's ci.json has no red run, so the CI button is hidden already: wait on the backlog line too.
-                gone = wait_until(page, "document.getElementById('ci-open').hidden && document.getElementById('backlog-open').hidden", 15)
-                run.check(gone, "once ci.json is gone the phone hides the CI button and the backlog line", gone)
-
                 # The usage-limit gauges: every account and window, in the gauge's words and order.
-                wait_until(page, "document.querySelectorAll('.limit-rows > li').length === 3", 10)
-                g = page.evaluate(GAUGES)
+                wait_until(page, "document.querySelectorAll('#usage-sheet .limit-rows > li').length === 3", 10)
+                g = gauges(page)
                 run.check(g["shown"] and not g["inBar"] and g["region"] == ["SECTION", "Usage limits"], "the gauges open the page, a named region outside the sticky bar", g)
+                run.check(g["page"] == ["Personal \u00b7 session", "Personal \u00b7 week"], "the page shows the account in use alone", g["page"])
+                run.check([r["old"] for r in g["rows"]] == [False, False, True], "a window that ended is marked old", [r["old"] for r in g["rows"]])
                 bar_height = g["barHeight"]
                 texts = [r["text"] for r in g["rows"]]
                 want = [r"57% [78]m Personal \u00b7 session", r"27% 6d 6h Personal \u00b7 week", r"0% reset 7h ago Team \u00b7 session"]
@@ -867,30 +1038,32 @@ def main() -> int:
                 write_reading(klepsydra, PERSONAL, "Personal", {"five_hour": (91, 8 * 60 + 50), "seven_day": (27, (6 * 24 + 6) * 3600 + 1800)})
                 write_reading(klepsydra, TEAM, "Team", {"five_hour": (12, 2 * 3600 + 600)}, ago=3 * 3600, session="00000000-0000-4000-8000-000000000002")
                 write_reading(klepsydra, LAB, "Lab", {"five_hour": (5, 3600), "seven_day": (40, 86400), "spend_limit": (10, 86400)}, ago=4 * 3600, session="00000000-0000-4000-8000-000000000003")
-                wait_until(page, "document.querySelector('.limit-rows > li .pct').textContent === '91%' && document.querySelectorAll('.limit-rows > li .ring-fill')[2].style.visibility !== 'hidden' && document.querySelectorAll('.limit-rows > li').length === 6", 15)
-                g = page.evaluate(GAUGES)
+                wait_until(page, "document.querySelector('#usage-sheet .limit-rows > li .pct').textContent === '91%' && document.querySelectorAll('#usage-sheet .limit-rows > li .ring-fill')[2].style.visibility !== 'hidden' && document.querySelectorAll('#usage-sheet .limit-rows > li').length === 6", 15)
+                g = gauges(page)
                 texts = [r["text"] for r in g["rows"]]
                 run.check(re.fullmatch(r"91% [78]m Personal \u00b7 session", texts[0]) and g["rows"][0]["stroke"] == "rgb(239, 68, 68)", "a new reading arrives over the stream, red past 85%", [texts[0], g["rows"][0]["stroke"]])
                 run.check(re.fullmatch(r"12% 2h (10|9)m \u00b7 3h old Team \u00b7 session", texts[2]), "a reading hours old says how old", texts[2])
+                old = [(r["old"], r["stroke"] == r["sub"], r["pct"] == r["sub"]) for r in g["rows"]]
+                run.check(old == [(False, False, False)] * 2 + [(True, True, True)] * 4, "and is faded to the colour of its words, ring and number both", old)
                 run.check(g["barHeight"] == bar_height, "six gauges leave the sticky bar as tall as three did", [bar_height, g["barHeight"]])
                 s = page.evaluate(LAYOUT)
                 run.check(s["hscroll"] <= 0 and s["small"] == [], "no horizontal scroll, every control 44 px, with the gauges", [s["hscroll"], s["small"]])
 
                 # A spent week hides its account's session ring until the week resets.
                 write_reading(klepsydra, TEAM, "Team", {"five_hour": (12, 2 * 3600 + 600), "seven_day": (100, 2 * 86400)}, session="00000000-0000-4000-8000-000000000002")
-                wait_until(page, "[...document.querySelectorAll('.limit-rows > li')].some((li) => /Team \u00b7 week/.test(li.textContent))", 15)
-                texts = [r["text"] for r in page.evaluate(GAUGES)["rows"]]
+                wait_until(page, "[...document.querySelectorAll('#usage-sheet .limit-rows > li')].some((li) => /Team \u00b7 week/.test(li.textContent))", 15)
+                texts = [r["text"] for r in gauges(page)["rows"]]
                 team = [t for t in texts if "Team" in t]
                 run.check(len(team) == 1 and re.match(r"100% ", team[0]) and "week" in team[0], "a spent week hides its session ring", texts)
 
                 # No reading left: the gauges wait, as the strip does.
                 for f in (klepsydra / "accounts").glob("*/*.json"):
                     f.unlink()
-                wait_until(page, "document.querySelectorAll('.limit-rows > li').length === 0", 15)
-                g = page.evaluate(GAUGES)
+                wait_until(page, "document.querySelectorAll('#usage-sheet .limit-rows > li').length === 0", 15)
+                g = gauges(page)
                 run.check(g["shown"] and g["rows"] == [] and g["wait"] == "waiting for Claude Code", "with no reading the gauges wait", g)
                 demo_usage(klepsydra)
-                wait_until(page, "document.querySelectorAll('.limit-rows > li').length === 3", 15)
+                wait_until(page, "document.querySelectorAll('#usage-sheet .limit-rows > li').length === 3", 15)
 
                 # Install: the service worker controls the page's scope, the manifest loads.
                 scope = page.evaluate("navigator.serviceWorker.ready.then((r) => r.scope)")
@@ -981,6 +1154,7 @@ def main() -> int:
                 back = wait_until(page, "document.getElementById('wall').checkVisibility()", 5)
                 run.check(back, "the Agents tab brings the wall back", back)
                 check_streams(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
+                check_header(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 snapshot_file(snapshot)
 
                 # Opened in Chrome on a wide screen, Hephaestus's card plays his idle loop: the
