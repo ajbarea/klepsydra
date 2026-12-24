@@ -24,8 +24,9 @@ test("a cut message says so until the whole one is read", () => {
   assert.equal(messageText({ message: "short", messageCut: false }, null), "short");
   assert.equal(messageText({ message: "long", messageCut: true }, null), "long…");
   assert.equal(messageText({ message: "long", messageCut: true }, "long and whole"), "long and whole");
-  assert.equal(messageText({ message: "just 300", messageCut: true }, ""), "just 300", "the hook kept no more: it ends there");
+  assert.equal(messageText({ message: "just 300", messageCut: true }, ""), "just 300…", "a file with no more to give may hold a cut message, so the mark stays");
   assert.ok(isWholeOf({ message: "long" }, "long and whole"));
+  assert.ok(isWholeOf({ message: "\uFEFFlong" }, "long and whole"), "a fetch drops the byte order mark");
   for (const other of ["short", "a long", "", null, undefined]) assert.equal(isWholeOf({ message: "long" }, other), false, "another message is never shown as this one");
   assert.ok(messageText({ message: "x", messageCut: true }, "y".repeat(VIEW_CHARS)).endsWith("y…"), "the hook cut this one too");
 });

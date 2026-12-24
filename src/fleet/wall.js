@@ -1347,7 +1347,7 @@ function showPortrait(id) {
   if (first) portrait.animate([first, { transform: "none", clipPath: "inset(0 round 14px)" }], { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
 }
 // The whole of the latest message, read when its card cuts it: once for each message, while its view is open.
-// "" says the hook kept no more of it. A read that failed is asked again by the next snapshot, one that
+// "" says the session's file holds no more of it. A read that failed is asked again by the next snapshot, one that
 // brought another message by the next opening (that message's own snapshot is on its way).
 let whole = { key: null, text: null };
 const wholeKey = (c) => `${c.id}\n${c.messageAt}\n${c.message}`;
@@ -1442,7 +1442,8 @@ portrait.addEventListener("close", () => {
 portrait.addEventListener("click", (e) => {
   if (e.target === portrait) {
     // A selection dragged out of the view ends on the backdrop too: only a press that began there shuts it.
-    if (!e.detail || pressedOn === portrait) portrait.close();
+    // So does the second click of a double click whose first opened the view.
+    if (!e.detail || (e.detail === 1 && pressedOn === portrait)) portrait.close();
     return;
   }
   const c = cardOf.get(openedFrom);
@@ -1845,7 +1846,7 @@ wall.addEventListener("click", (e) => {
     // Anywhere else on a card opens its session's view, unless the click ended a selection of its words,
     // or the press began on a control and was let go off it, which takes it back.
     const card = e.target.closest(".card");
-    const control = (el) => el?.closest?.("a, button, [role]:not(article)");
+    const control = (el) => el?.closest?.("a, button, [role]:not(article, [role=img])");
     if (card && !control(e.target) && !(e.detail && control(pressedOn)) && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
     return;
   }

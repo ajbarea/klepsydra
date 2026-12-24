@@ -237,8 +237,9 @@ wearing() { # ID FACE [jq object to add]
     state_at: $now, written_at: $now} + (if $f == "" then {} else {face: $f} end) + $more' >"$dir/fleet/$1.json"
 }
 
-out=$(fire session-start.json); rc=$?
+out=$(umask 022; fire session-start.json); rc=$?
 check "start: exit 0" "$rc" "0"
+check "#968: a session's file, which holds what was said, is its owner's alone" "$(stat -c %a "$file")" "600"
 check "start: prints nothing" "$out" ""
 check "start: not started" "$(field '[.v, .state, .reason, .state_at, .started_at]')" "[1,\"new\",null,$now,$now]"
 check "start: launch dir" "$(field .launch_dir)" "\"$wt\""

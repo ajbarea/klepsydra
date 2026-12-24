@@ -1253,10 +1253,10 @@ FIELDS=$FIELD_DEFS$'\n'$FIELD_ROW
 FIELDS_LITE='def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end; def raw: ""; def simple_cmds: []; def tool_note: "";'$'\n'$FIELD_ROW
 
 # Replace the file with `text` through a temp file in the same directory, so a
-# reader never sees half of it.
+# reader never sees half of it. Its owner's alone: a session's file holds what was said.
 write_atomic() { # file text
   local tmp="$1.$$.tmp"
-  if printf '%s\n' "$2" >"$tmp" 2>/dev/null; then
+  if (umask 077 && printf '%s\n' "$2" >"$tmp") 2>/dev/null; then
     mv -f "$tmp" "$1" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   else
     rm -f "$tmp" 2>/dev/null

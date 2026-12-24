@@ -1377,6 +1377,22 @@ def session_view(wall):
         page.evaluate("(q) => [...document.querySelectorAll('#wall > .card ' + q)].find((b) => b.checkVisibility()).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))", control)
         wall.check(not page.evaluate("document.getElementById('portrait').open"), f"{control} opens no view", control)
         page.keyboard.press("Escape")
+    # A press on Open terminal that slides off it before it is let go is taken back: it does nothing at all.
+    page.evaluate("window.__calls.length = 0")
+    at = [page.locator(f"#wall > .card:nth-of-type(2) {q}").bounding_box() for q in (".jump", ".task")]
+    page.mouse.move(at[0]["x"] + 8, at[0]["y"] + 8)
+    page.mouse.down()
+    page.mouse.move(at[1]["x"] + 8, at[1]["y"] + 8, steps=4)
+    page.mouse.up()
+    slid = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal'), getSelection().isCollapsed]")
+    wall.check(slid == [False, False, True], "a press on Open terminal let go over the task opens nothing", slid)
+    # A double click by the card's outer edge, where the view leaves its backdrop, opens the view and keeps it.
+    edge = page.locator("#wall > .card").nth(1).bounding_box()
+    page.mouse.dblclick(edge["x"] + edge["width"] - 6, edge["y"] + 6)
+    twice = page.evaluate("document.getElementById('portrait').open")
+    wall.check(twice, "a double click opens the view once and leaves it open", twice)
+    page.keyboard.press("Escape")
+    page.evaluate("getSelection().removeAllRanges()")
     page.locator(OPENER).first.focus()
     page.keyboard.press("Enter")
     # A selection dragged past the view's edge leaves it open; a press on the backdrop shuts it.
@@ -1413,7 +1429,7 @@ def session_view(wall):
     page.evaluate("document.querySelector('.view-text').scrollTop = 400")
     page.keyboard.press("Escape")
     card["reply"]["at"] += 30
-    page.evaluate("(t) => { window.__whole = () => t; }", words + "Second ending.")
+    page.evaluate("(t) => { window.__whole = () => t; }", words + "Second ending. " + "More of it. " * 300)  # long enough to scroll
     page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
     page.locator("#wall > .card .task").nth(1).click()
     page.wait_for_function(f"{says}.includes('Second ending.')")

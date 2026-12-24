@@ -30,12 +30,14 @@ export function readable(md) {
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** The message the view shows: the whole one once it is `read`, until then the card's, marked as cut where it is. One the hook kept no more of (`read` is "") ends there. */
+/** The message the view shows: the whole one once it is `read`, else the card's, marked as cut where it may be: a session file of an older hook holds no more, and says nothing of it. */
 export const messageText = (c, read) =>
-  read ? readable(cutAt(read, VIEW_CHARS)) : readable(c.messageCut && read !== "" ? `${c.message}…` : c.message);
+  readable(read ? cutAt(read, VIEW_CHARS) : c.messageCut ? `${c.message}…` : c.message);
+
+const noMark = (text) => text.replace(/^\uFEFF/, ""); // a byte order mark: a page's fetch drops it, a snapshot keeps it
 
 /** Whether `read` is the whole of the message card `c` shows, and not one before or after it. */
-export const isWholeOf = (c, read) => typeof read === "string" && read.startsWith(c.message);
+export const isWholeOf = (c, read) => typeof read === "string" && noMark(read).startsWith(noMark(c.message));
 
 /** The card's facts as rows of a name and a value; one with nothing to say is left out. */
 export function factsOf(c) {
