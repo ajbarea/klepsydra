@@ -21,7 +21,8 @@
 # The heavy lock's holders (pid, command, age, scope, headless job) and the
 # runs queued on it, with a warning when a holder is a bare sleep or outlived
 # its headless job. The heavy pool: its size, the holders of slots 2..N,
-# the line, and the last 24 hours of waits, warning on a wait past an hour.
+# the line, and the last 24 hours of waits, warning on a wait past an hour, or
+# when a worker and the orchestrator count different numbers of slots.
 # Open Playwright MCP browsers (pid, owning session, idle time), with a warning
 # past FLEET_BROWSER_IDLE_MIN or for one whose MCP server is gone.
 # agy's and Copilot's model lists, kept in models-<engine>.txt: a change is a
@@ -1041,6 +1042,14 @@ else
   [[ -n $heph_peak ]] && of_heph=", the orchestrator's peak $heph_peak MiB"
   report ok "memory cap" "$FLEET_SLICE $fleet_cap MiB, $FLEET_WORKER_SLICE $worker_cap MiB$of_heph" \
     fleet_mb="$fleet_cap" workers_mb="$worker_cap" peak_mb="${heph_peak:-}"
+fi
+# A worker counts the heavy pool's slots from its slice's cap and the orchestrator
+# from its scope's: with fewer, the workers' runs queue beside an empty slot (#1013).
+if [[ -n $worker_cap && $hcg =~ /fleet-${FLEET_ORCH_NAME}-[0-9]+[.]scope$ ]]; then
+  slots_of() { FLEET_HEAVY_PROBE=1 FLEET_HEAVY_CGROUP=$1 bash "$here/heavy.sh" 2>/dev/null </dev/null | sed -nE 's/^slots=([0-9]+) cap_mib=([0-9]+) .*/\1 (\2 MiB cap)/p'; } # CG
+  ws=$(slots_of "${hcg%/*}/$FLEET_WORKER_SLICE") os=$(slots_of "$hcg")
+  [[ -n $ws && -n $os && ${ws%% *} != "${os%% *}" ]] &&
+    report warn "heavy slots" "a worker counts $ws, the orchestrator $os: the MemoryMax of $FLEET_WORKER_SLICE and of the orchestrator's scope should hold the same number of slots" workers="$ws" orchestrator="$os"
 fi
 # A hook or cast copy older than the checkout gives every session old behaviour.
 root=${here%/fleet} differ="" missing=""

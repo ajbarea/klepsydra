@@ -1833,7 +1833,7 @@ for ht in $heavy_targets; do
   # shellcheck disable=SC2016 # the workflow's own text
   [[ $ht == test-guard ]] && in_ci='run: bash scripts/ci-gate-guard.sh "$PART"'
   check "#291 review 4: make $ht takes the lock unless held, runs its own suite, and the tail, skill context and CI name it" \
-    "$(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD= SHELLCHECK=sc | grep -cxF "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh ${heavy_runs[$ht]:-?}") $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=0 | grep -c 'fleet/heavy.sh') | $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=1 SHELLCHECK=sc) | $(grep -c "make $ht" "$here/brief-tail.md") $(grep -c "make $ht" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c -- "$in_ci" "$here/../.github/workflows/ci.yml")" \
+    "$(make -s -n -C "$here/.." "$ht" FLEET_ALL=1 FLEET_HEAVY_HELD= SHELLCHECK=sc | grep -cxF "FLEET_HEAVY_HELD=1 bash fleet/heavy.sh ${heavy_runs[$ht]:-?}") $(make -s -n -C "$here/.." "$ht" FLEET_HEAVY_HELD=0 | grep -c 'fleet/heavy.sh') | $(make -s -n -C "$here/.." "$ht" FLEET_ALL=1 FLEET_HEAVY_HELD=1 SHELLCHECK=sc) | $(grep -c "make $ht" "$here/brief-tail.md") $(grep -c "make $ht" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c -- "$in_ci" "$here/../.github/workflows/ci.yml")" \
     "1 1 | ${heavy_runs[$ht]:-?} | 1 1 1"
 done
 # Four gates at once put 24 processes in line for 6 cores (12-23): the fast tier takes one slot.
@@ -2044,6 +2044,18 @@ check "#353: a scope that ended between the listing and the read is not called a
 printf '0::/user.slice/user-1.slice/user@1.service/fleet.slice/fleet-heph-9.scope\n' >"$work/dproc/4242/cgroup"
 printf 'fleet-heph-9.scope 10 8745 fleet.slice\nfleet-b-2.scope 100 8745\n' >"$work/scopes"
 check "#353: the orchestrator's scope belongs in the fleet's slice" "$(DOC_SLICES="$work/slices" DOC_SCOPES="$work/scopes" doctor | grep -c '^ok   memory cap')" "1"
+# The heavy pool's slots as each side counts them (#1013): the orchestrator's scope at 5,120 MiB.
+dcg=/user.slice/user-1.slice/user@1.service/fleet.slice
+mkdir -p "$work/dcg$dcg/fleet-heph-9.scope" "$work/dcg$dcg/fleet-workers.slice"
+echo $((5120 * 1048576)) >"$work/dcg$dcg/fleet-heph-9.scope/memory.max"
+printf 'MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n' >"$work/dmi"
+pool_slots() { # WORKERS_MIB: doctor's heavy slots line at that workers' cap
+  echo $(($1 * 1048576)) >"$work/dcg$dcg/fleet-workers.slice/memory.max"
+  DOC_SLICES="$work/slices" DOC_SCOPES="$work/scopes" FLEET_CGROUP_ROOT="$work/dcg" FLEET_HEAVY_MEMINFO="$work/dmi" FLEET_HEAVY_CPUS=8 doctor | grep 'heavy slots'
+}
+check "#1013: a worker counting fewer slots than the orchestrator warns, naming both" "$(pool_slots 3900 | cut -d: -f1-2)" \
+  "warn heavy slots: a worker counts 1 (3900 MiB cap), the orchestrator 2 (5120 MiB cap)"
+check "#1013: the same count from different caps says nothing" "$(pool_slots 4070)" ""
 printf 'fleet-heph-9.scope 10 8745 fleet-workers.slice\n' >"$work/scopes"
 check "#353: and fails in the workers'" "$(DOC_SLICES="$work/slices" DOC_SCOPES="$work/scopes" doctor | grep 'memory cap')" \
   "FAIL memory cap: outside their slice: fleet-heph-9 in fleet-workers.slice"

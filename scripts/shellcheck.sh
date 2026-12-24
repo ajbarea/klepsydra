@@ -37,7 +37,7 @@ need_mib=${FLEET_SHELLCHECK_NEED_MIB:-8800}
 # Without dataflow the big files peaked at 348 MiB on their own (heavy-runs.tsv, 12-15),
 # and the whole tree at 348 MiB in one run with neither class using it (12-09), so the
 # rest take no more: that and a tenth serves both classes. An unlearned target is
-# estimated at the pool's default (1536 MiB) when that is more.
+# estimated at the pool's default (1024 MiB) when that is more.
 reduced_need_mib=${FLEET_SHELLCHECK_REDUCED_NEED_MIB:-385}
 # The rest of the tree peaked at 2588 MiB in full on its own (heavy-runs.tsv, 12-15),
 # and at 2712 MiB in full in a whole-tree run with the big files reduced (12-14):
