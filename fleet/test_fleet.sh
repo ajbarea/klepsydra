@@ -190,7 +190,7 @@ while_held() { # LOCK COMMAND...
   local fd rc free _
   exec {fd}>>"$1"; flock "$fd"
   rm -f -- "$work/held-done"
-  { for _ in $(seq 1500); do [[ -e $work/held-done ]] && exit; sleep 0.2; done
+  { for _ in $(seq 1500); do [[ -d $work && ! -e $work/held-done ]] || exit; sleep 0.2; done
     echo "let go after 5 min: ${*:2} still ran with $1 held"; flock -u "$fd"; } & free=$!
   "${@:2}"; rc=$?
   : >"$work/held-done"; wait "$free"
@@ -202,7 +202,11 @@ while_held() { # LOCK COMMAND...
 mkdir -p "$work/askbin"
 cat >"$work/askbin/flock" <<EOF
 #!/usr/bin/env bash
-[[ "\${*:1:\$#-1}" == \$ASK_OPTS && "/proc/\$\$/fd/\${!#}" -ef "\$ASK_LOCK" ]] && echo >>"$work/asked"
+if [[ "\${*:1:\$#-1}" == \$ASK_OPTS ]]; then
+  for a; do # the lock as a descriptor, or as a file
+    [[ "/proc/\$\$/fd/\$a" -ef "\$ASK_LOCK" || \$a -ef "\$ASK_LOCK" ]] && { echo >>"$work/asked"; break; }
+  done
+fi
 exec $(command -v flock) "\$@"
 EOF
 chmod +x "$work/askbin/flock"
@@ -210,6 +214,7 @@ asked() { # N: wait until the lock was asked for N times
   local _
   for _ in $(seq 1200); do
     (( $(cat "$work/asked" 2>/dev/null | wc -l) >= $1 )) && return
+    [[ -d $work ]] || return 1 # the suite was ended
     sleep 0.1
   done
   return 1
@@ -220,7 +225,7 @@ changed_at_lock() { # CHANGE OPTIONS LOCK COMMAND...
   local fd rc change
   rm -f -- "$work/asked"
   exec {fd}>>"$3"; flock "$fd"
-  { asked 1; "$1"; flock -u "$fd"; } & change=$!
+  { asked 1; [[ -d $work ]] || exit; "$1"; flock -u "$fd"; } & change=$!
   ASK_OPTS=$2 ASK_LOCK=$3 PATH="$work/askbin:$PATH" "${@:4}"; rc=$?
   [[ -s $work/asked ]] || check "$1: the command asked for ${3##*/} with flock $2" "never" "asked"
   echo >>"$work/asked" # ends the wait of one that never asked

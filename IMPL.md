@@ -95,6 +95,7 @@
 - **Not in it** (out of scope): the other `sleep`s of the fleet suite, #517's 2 s for a refused recover, `held()` and the `sleep 0.3` waits in `fleet/test_headless.sh`.
 - **Reviewed**: r1 (fresh Opus): 0 Blocking, 2 Should-fix (the voices check missed a pass that waits and then exits 0; a service that waits with no limit
   hung the suite instead of failing), 3 nits. All fixed but one: #667's stand-in `flock` (`lockbin`) is a second one beside `askbin`'s.
+  The verify pass on those fixes (fresh Opus): 0 Blocking, 0 Should-fix, 2 nits, both fixed.
 - **Verify**: `python3 -I fleet/test_trace.py`; `make test-fleet FLEET_SHARD=` resume, accounts, brief, watcher, recover, misc.
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
