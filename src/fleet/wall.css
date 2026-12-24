@@ -469,8 +469,6 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 .wall:not([data-density="compact"]) .card.slim header { --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pill" "task task"; column-gap: var(--space-3); }
 /* The slim band puts the name in the pill's row, so the pill joins the grid
    there (a long name ellipsizes before it) at the corner it rides elsewhere. */
-.wall:not([data-density="compact"]) .card.slim .pill { position: static; grid-area: pill; align-self: center; margin-right: calc(var(--space-6) - var(--space-8)); }
-.wall:not([data-density="compact"]) .card.has-menu.slim .pill { margin-right: calc(var(--space-3) + 24px + var(--space-2) - var(--space-8)); }
 .wall:not([data-density="compact"]) .card.slim :is(.epithet, .marks) { display: none; }
 .wall:not([data-density="compact"]) .card.slim .stage { background: var(--grain); }
 
@@ -809,10 +807,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks svg { width: 15px; height: 9px; flex: none; }
 /* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
-.wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.slim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill :is(.label, .age) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill .age { flex-shrink: 100000; } /* the time gives way before the label */
 /* A needs-you line beside the figure wraps when it must: the tool's own name takes a line of its
    own, the line's whole width, once it and eight characters of lead no longer fit beside the mark.
    The lead keeps the ellipsis. */

@@ -1,0 +1,164 @@
+/* The cards' two looks (#968), over wall.css's layout. Comfortable is a relief: the character stands at the left, the
+   card is theirs, and its whole base is the state. Compact is a signal: the card itself is the state. */
+
+/* A state's own surface and the ink on it: amber needs you, red is an error. The rest stay near the card's own ground,
+   where the text's ink holds. */
+.card {
+  --sign: color-mix(in oklab, var(--tone) 20%, var(--card-bg));
+  --sign-ink: var(--text);
+}
+.card.tone-needs { --sign: var(--fill-needs); --sign-ink: var(--needs-ink); }
+.card.tone-error { --sign: var(--danger-bg); --sign-ink: var(--danger-ink); }
+.card:is(.tone-needs, .tone-error) .pill .badge .shape { fill: var(--sign-ink); stroke: none; }
+.card:is(.tone-needs, .tone-error) .pill .badge .ink { fill: var(--sign); }
+
+/* ---- Comfortable: the relief ---- */
+
+.wall:not([data-density="compact"]) > .card {
+  --bar-h: 42px;
+  padding-bottom: 0;
+}
+.wall:not([data-density="compact"]) > .card::before { display: none; } /* the base says whose state it is */
+.wall:not([data-density="compact"]) > .card.tone-needs { box-shadow: none; }
+.wall:not([data-density="compact"]) > .card.tone-error { border-color: var(--sign); }
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions { border-top-color: var(--sign); }
+/* A whole figure stands on the base: across a row of his own the orchestrator's grows with the row's height. */
+.wall:not([data-density="compact"])[data-lanes] > .card.orchestrator.has-stand:not(.slim) {
+  --stand-w: min(350px, 100cqi - 200px, max(220px, (var(--worker-h, 0px) - var(--bar-h) + 48px) * var(--stand-a, 1)));
+}
+.wall:not([data-density="compact"]) > .card.has-stand:is(.orchestrator, .has-loop):not(.slim) {
+  min-height: max(var(--stand-h) - var(--stand-over) + var(--bar-h) + 4px, var(--least-h, 0px));
+}
+/* The base: the state at its left, what the card can do at its right. It lies over the figure, whose feet it cuts. */
+.wall:not([data-density="compact"]) > .card > .actions {
+  position: relative;
+  z-index: 2;
+  min-height: var(--bar-h);
+  margin: auto calc(-1 * var(--space-8)) 0;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4);
+  gap: var(--space-3);
+  border-top: 3px solid var(--tone);
+  border-radius: 0 0 12px 12px;
+  background: var(--sign);
+  color: var(--sign-ink);
+}
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim) > .actions { margin-left: calc(-1 * var(--text-from)); }
+.wall:not([data-density="compact"]) > .card > .actions .pill {
+  position: static;
+  flex: 1 1 auto; /* what is left of the base, so the buttons keep its right end */
+  align-self: center;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.wall:not([data-density="compact"]) > .card > .actions :is(.pill .age, .pill .when, .note, .why, .ending, .ledger-line, .partial, .chip) { color: inherit; }
+.wall:not([data-density="compact"]) > .card > .actions .pill .age { display: none; }
+.wall:not([data-density="compact"]) > .card > .actions .pill .when { display: inline; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* the short time, Compact's */
+.wall:not([data-density="compact"]) > .card > .actions :is(.note, .ending) { margin-right: 0; }
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions { --card-focus: var(--sign-ink); --badge-ring: var(--sign); }
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions button:not(.chip) { background: var(--sign-ink); color: var(--sign); border-color: transparent; box-shadow: none; }
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions button:not(.chip):hover:not([aria-disabled="true"]) { background: color-mix(in oklab, var(--sign-ink) 86%, var(--sign)); }
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions button[aria-disabled="true"] { background: transparent; color: inherit; border-color: currentColor; }
+.wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions :is(.chip, .partial) { border-color: currentColor; }
+
+/* A full card: the character's light fades out before the words, and the name is no louder than the task. */
+.wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) header { --task-lines: 2; border: 0; background: none; padding-bottom: 0; }
+.wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) :is(.stage, .epithet) { display: none; }
+.wall:not([data-density="compact"]) > .card:not(.slim) {
+  --text-from: 176px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--on-card, var(--light)) 30%, var(--card-bg)), var(--card-bg) var(--text-from)) var(--card-bg);
+}
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header {
+  height: auto;
+  min-height: 0;
+  padding-top: var(--space-5);
+  padding-bottom: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name marks" "epithet epithet" "task task";
+  border: 0;
+  background: none;
+}
+/* A long crew takes a line of its own rather than cut the name. */
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header:has(.marks > :nth-child(4)) { grid-template-areas: "name name" "marks marks" "epithet epithet" "task task"; }
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header:has(.marks > :nth-child(4)) .marks { justify-self: start; margin-left: 0; }
+.wall:not([data-density="compact"]) > .card.has-stand.has-menu:not(.slim) header { padding-right: calc(var(--space-3) + 24px + var(--space-2)); }
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim) .stage { display: none; }
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator) .epithet { display: none; } /* the session view says it */
+.wall:not([data-density="compact"]) > .card:not(.slim, .orchestrator) .name { font-size: 17px; line-height: 1.2; }
+.wall:not([data-density="compact"]) > .card:not(.slim) .name { color: var(--accent-ink, var(--ivory)); }
+.wall:not([data-density="compact"]) > .card:not(.slim) .task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--task-lines, 4);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.28;
+}
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator, .has-loop) .look { bottom: var(--bar-h); }
+.wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .open-text, .asking, .tone-error, [data-tight]) .said p.reply { -webkit-line-clamp: 3; }
+
+/* A resting card, slim: the same sizes, its band and half figure as before. */
+.wall:not([data-density="compact"]) > .card.slim .name { font-size: 17px; line-height: 1.2; }
+.wall:not([data-density="compact"]) > .card.slim:not(.dim) .name { color: var(--accent-ink, var(--ivory)); }
+.wall:not([data-density="compact"]) > .card.slim .task { font-size: 15px; font-weight: 600; }
+.wall:not([data-density="compact"]) > .card.slim:not(.dim) .task { color: var(--text); }
+
+/* ---- Compact: the signal (the app's window; the phone keeps its own) ---- */
+
+:root:not(.served) .wall[data-density="compact"] > .card {
+  border: 0;
+  border-left: 6px solid var(--tone);
+  border-radius: 6px;
+  background: var(--sign);
+  box-shadow: none;
+}
+:root:not(.served) .wall[data-density="compact"] > .card::before { display: none; }
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) {
+  border-left-color: var(--sign-ink);
+  color: var(--sign-ink);
+  --text: var(--sign-ink);
+  --text-dim: var(--sign-ink);
+  --text-quiet: var(--sign-ink);
+  --text-error: var(--sign-ink);
+  --pill-age: var(--sign-ink);
+  --card-focus: var(--sign-ink);
+}
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-done, .dim) { background: var(--card-quiet); box-shadow: inset 0 0 0 1px var(--card-line); }
+:root:not(.served) .wall[data-density="compact"] > .card .pill { background: none; box-shadow: none; color: inherit; padding-inline: 0; }
+:root:not(.served) .wall[data-density="compact"] > .card .ask { background: none; padding-inline: 0; color: inherit; }
+:root:not(.served) .wall[data-density="compact"] > .card .name { align-self: center; font-size: 13.5px; font-weight: 600; color: var(--text-dim); letter-spacing: 0; }
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) .jump { background: var(--sign-ink); color: var(--sign); border-color: transparent; box-shadow: none; }
+:root:not(.served) .wall[data-density="compact"] > .card .task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 16.5px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+:root:not(.served) .wall[data-fit="brief"] > .card .task { font-size: 14.5px; }
+:root:not(.served) .wall[data-fit="brief"] > .card .jump { box-shadow: none; } /* its icon alone, no room for the character's mark */
+
+/* The orchestrator's card is the wall's widest, so his state is a tint and an edge, and his figure, larger and moving,
+   the sign of him. */
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator { --lead-w: 176px; }
+:root:not(.served) .wall[data-fit="brief"] > .card.orchestrator { --lead-w: 132px; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.tone-needs { --sign: color-mix(in oklab, var(--fill-needs) 24%, var(--card-bg)); --sign-ink: var(--text); }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.tone-error { --sign: color-mix(in oklab, var(--danger-bg) 24%, var(--card-bg)); --sign-ink: var(--text); }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) { padding-left: calc(var(--lead-w) + var(--space-3)); --wall-face: 0px; --head-gap: 0px; min-height: calc(var(--lead-w) * 0.72); }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .portrait { display: none; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .look { position: absolute; grid-area: 1 / 1 / -1 / -1; inset: 0 auto 0 calc(-1 * var(--lead-w)); width: var(--lead-w); height: auto; border-radius: 0; overflow: clip; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) video.loop { display: block; width: 100%; height: auto; pointer-events: none; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator .pill :is(.age, .when) { color: var(--text-dim); }

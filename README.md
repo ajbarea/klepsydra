@@ -922,11 +922,13 @@ button can still make a forced Comfortable wall scroll; Auto takes a smaller
 card then.
 Both give way as Auto does while the wall would scroll: Comfortable drops the names of the status lanes, and Compact goes on
 to the brief card and the line of finished ones described below.
-Compact keeps three short rows: the header, with a 64 px portrait (crew ring
-and speaking waves included), the name and session name, the pill and a
-smaller **Open terminal**; one line for where it works, the crew and a "+N" chip
+In Compact the card itself is the state: a card that needs you is amber all over, one that stopped on an error is red,
+a working one is tinted with a lit edge, and a finished or resting one is dark with only its edge. The task is
+the largest line, beside a 64 px portrait (crew ring and speaking waves included) and the smaller name;
+then one line for where it works, the crew and a "+N" chip
 for the other repos it touched (hover it for their names); and the exchange,
-the reply on two lines. "updated 7m ago" joins the pill's time ("30m · 7m
+the reply on two lines. The orchestrator's card, the widest, is only tinted, and its figure moves there as it does in Comfortable.
+"updated 7m ago" joins the state's time ("30m · 7m
 ago"), and Clear sits beside Open terminal and takes
 its place when it is off. A line at the foot of each compact card is kept for
 a button's note, or the reason Open terminal is off, so neither covers the
@@ -1126,23 +1128,21 @@ the visitors (Hermes, Chronos, Argos, Elpis, Hesychia, Aletheia, Cupid, Puck) as
 themselves. `docs/characters/portrait-briefs.md` holds a paste-ready kit for
 each painted character.
 
-On a Comfortable card the character arrives in a header band. Their cut-out
-half-figure stands on the band's foot and breaks the card's frame, rising 52 px
-over its top edge into the wall's taller row gap, lit from behind in their
-colour: a glow and rays over a dark, grained stage, with a wash of their colour
-behind the figure and a rule in it under the band. Beside it
-sits the nameplate: the name in classical capitals (Cinzel, bundled under the
-SIL Open Font License), their epithet ("Master of the Forge") in their colour
-with a laurel sprig, then the task; the status pill rides the corner. Only 15%
-of the light reaches past the figure, so the band's text keeps 4.5:1 in every
-light a card can wear. A test checks each character's own light, the needs-you
-amber, and a quiet card's dim light. A card that needs you is lit amber; a quiet or
-ended one dims its light and greys its figure. On a figure the crew ring would
-cross the face, so its arcs ride a plinth at the figure's foot instead, the
+On a Comfortable card the character stands at the left, over the card's top edge, lit from behind in their
+colour, which fades out before the words. The whole base of the card is its state: amber when it needs you, red
+on an error, a quiet tint otherwise, with the state and its time at the left and **Open terminal** at the right.
+The base cuts the figure at one height for every worker. Beside the figure
+sit the name in classical capitals (Cinzel, bundled under the
+SIL Open Font License) in the character's colour, the task at the same size on up to four lines, where it works, and the
+last message. The orchestrator's card also shows its epithet ("Master of the Forge"); a worker's is in the
+whole session, one click away. Tests check that every name, and every word on a state's
+colour, keeps 4.5:1 on every palette, dark and light. A resting card is slim: a
+half-figure in a short band, dimmed and grey when it is quiet or ended. On a figure the crew ring would
+cross the face, so its arcs ride a small plinth beside the name instead (on a slim card, at the figure's foot), the
 same thick and thin arcs in the same order, and the speaking waves rise behind
-the head. A medallion keeps its round portrait and ring on the band. A new
+the head. A medallion keeps its round portrait and ring. A new
 card's figure steps in and its light rises, once, unless the system asks for
-reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait (64 px) and its ring.
+reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait and its ring, but for the orchestrator.
 
 A character with an idle loop (Hephaestus, and Athena, the orchestrator's other
 face) breathes in their figure's place: a muted cut-out video of 2.6 s (his) or
@@ -1152,7 +1152,7 @@ her threads shimmer between her floating plans) and returns to its first frame. 
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
 motion or with **Animated characters** off, where it never loads. A slim (done or dim) card and a wall under 500 px
-(one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
+(one column) keep the still figure; the phone wall and engines that do not draw
 VP9's alpha (WebKit) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the
 figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
