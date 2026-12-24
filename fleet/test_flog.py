@@ -229,13 +229,11 @@ class Flog(unittest.TestCase):
 
     def test_a_secret_in_a_text_the_samples_do_not_cover(self) -> None:
         """Bodies jq reads as other parsers do not, or as no JSON at all."""
-        deep = "[" * 300 + '"token=hun)ter2 x"' + "]" * 300
         for body, want in (
             (
                 r'{"said": "login password=hun)ter2 failed", "icon": "\ud83d"}',
                 r'{"said": "login password=[masked]", "icon": "\ud83d"}',
             ),
-            (deep, "[" * 300 + '"token=[masked]'),
             ('\ufeff{"a": "token=hun)ter2 x"}', '\ufeff{"a": "token=[masked])ter2 x"}'),
             (r'["GET /\ncookie: hunter2; b"]', r'["GET /\ncookie: [masked]"]'),
             (r'["GET /\\ncookie: hunter2; b"]', r'["GET /\\ncookie: [masked]"]'),
@@ -260,6 +258,13 @@ class Flog(unittest.TestCase):
                 [got] = self.flog("INFO", "m", f"body={body}")
                 self.assertEqual(got["body"], want)
                 self.assertNotIn("hun", got["body"] + self.said)
+
+    def test_a_secret_deeper_than_jq_reads_is_masked(self) -> None:
+        deep = "[" * 300 + '"token=hun)ter2 x"' + "]" * 300
+        [got] = self.flog("INFO", "m", f"body={deep}")
+        masked = "[" * 300 + '"token=[masked]'
+        # jq before 1.8 reads 256 levels, and what it cannot read is masked to the end.
+        self.assertIn(got["body"], (masked, masked + '"' + "]" * 300))
 
     def test_a_secret_is_found_in_every_form_a_name_and_value_take(self) -> None:
         """As the shared Python writer masks each. Each row shows hunter2 when one rule of flog.jq breaks."""

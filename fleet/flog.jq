@@ -76,8 +76,9 @@ def json_like:
   and test("^\ufeff?[ \\t\\r\\n]*[{\\[]\(gap)(?:[bBuU]?\\\\*[\"']|[{\\[(\\]}]|-?[0-9]|(?:null|true|false|None|True|False)\\b)");
 
 # Whether the text is JSON as other parsers read it: they take half a surrogate pair (a cut
-# emoji) and refuse a byte order mark. Null when it nests deeper than jq goes. jq also takes
-# numbers JSON has no form for (01, .5): there a value ends with its string as well.
+# emoji) and refuse a byte order mark. Null when it nests deeper than jq goes (256 levels
+# before 1.8). jq also takes numbers JSON has no form for (01, .5): there a value ends with its
+# string as well.
 def valid:
   if startswith("\ufeff") then false else
     if test("\\\\u[dD][89a-fA-F]") then gsub("\\\\(?:\\\\|u[dD][89a-fA-F][0-9a-fA-F]{2})"; "x") else . end
