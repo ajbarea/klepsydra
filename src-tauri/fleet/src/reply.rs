@@ -77,7 +77,7 @@ pub fn message(dir: &Path, session: &str) -> Option<String> {
     let at = |of: &str| {
         let field = file.get(of)?;
         field.get("text")?.as_str().filter(|t| !t.is_empty())?;
-        Some(field.get("at")?.as_i64()?)
+        field.get("at")?.as_i64()
     };
     let shown = if at("said") > at("reply") {
         "said"
