@@ -1,4 +1,4 @@
-.PHONY: pre-push install-hooks install-fleet test-fleet test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck shell-files test-shellcheck
+.PHONY: pre-push install-hooks install-fleet test-fleet fleet-ask test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck shell-files test-shellcheck
 
 # The push gate (#739): the fast tier of the CI checks this change reaches (ci-gate.toml), then
 # a stamp on the tree; git's pre-push hook (fleet ci-gate install) refuses a branch push without
@@ -33,15 +33,19 @@ SHELLCHECK ?= bash scripts/shellcheck.sh
 SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet
 
 # make test-fleet FLEET_SHARD=<area> runs one shard of it, as CI runs a pull request (#547);
-# a FLEET_SHARD exported in the shell runs the whole suite. The shards a change reaches:
+# a FLEET_SHARD exported in the shell is ignored. The shards a change reaches:
 # git diff --name-only main... | bash scripts/split-fleet-suite.sh --select
 FLEET_PICK = $(if $(filter command line,$(origin FLEET_SHARD)),$(FLEET_SHARD))
 ifneq ($(filter environment%,$(origin FLEET_SHARD)),)
 ifneq ($(filter test-fleet,$(MAKECMDGOALS)),)
-$(warning FLEET_SHARD from the environment is ignored, so the whole suite runs; for one shard run make test-fleet FLEET_SHARD=$(FLEET_SHARD))
+$(warning FLEET_SHARD from the environment is ignored; for one shard run make test-fleet FLEET_SHARD=$(FLEET_SHARD))
 endif
 endif
-test-fleet:
+# The whole suite cannot finish in a slot's hour on a busy PC (#1013), so outside CI it
+# runs only with FLEET_ALL=1.
+fleet-ask:
+	@echo 'make test-fleet: not run. CI runs the whole suite in shards on every pull request. One shard: make test-fleet FLEET_SHARD=AREA (areas: bash scripts/split-fleet-suite.sh --list). All of it here: make test-fleet FLEET_ALL=1' >&2; exit 2
+test-fleet: $(if $(or $(FLEET_PICK),$(CI),$(GITHUB_ACTIONS),$(filter 1,$(FLEET_ALL))),,fleet-ask)
 	$(HEAVY) bash $(if $(FLEET_PICK),-c 'bash scripts/split-fleet-suite.sh && exec bash fleet/tests/shards/$(FLEET_PICK).sh',fleet/test_fleet.sh)
 
 test-launch:

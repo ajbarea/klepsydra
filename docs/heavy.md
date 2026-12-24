@@ -12,9 +12,11 @@ Slot 1 is `/tmp/fleet-heavy.lock`, the file a bare `flock -o` takes, so older
 scripts and other repos' Makefiles still count as a run. Slots 2 to N are
 `/tmp/fleet-heavy.lock.2` and up. N is the tightest memory cap over the caller
 (MemTotal and every enclosing cgroup's `memory.max`) divided by
-`FLEET_HEAVY_SLOT_MIB`, at most half the CPUs it may use and at most
-`FLEET_HEAVY_SLOTS`, at least 1. A caller with a smaller N still counts a slot
-past it as busy when another caller holds it. `fleet doctor` shows the size.
+`FLEET_HEAVY_SLOT_MIB` (a cap up to a twentieth of a slot short of one more still
+gets it), at most half the CPUs it may use and at most `FLEET_HEAVY_SLOTS`, at
+least 1. A caller with a smaller N still counts a slot
+past it as busy when another caller holds it. `fleet doctor` shows the size, and warns
+when a worker and the orchestrator count different numbers.
 
 ## Admission
 
@@ -62,7 +64,9 @@ when it cannot, it goes on with no line, trying each poll and keeping no
 slot between tries. A first in line waiting for memory keeps each slot that
 frees, so no later heavy.sh run overtakes it; on slot 1 it waits in the
 kernel's queue beside bare flocks. It says what it waits for (a slot, memory,
-pressure, or its place in line) and says again when the reason changes.
+pressure, or its place in line) and says again when the reason changes. A wait
+for memory is also said again every `FLEET_HEAVY_SAY_S`, or after a tenth of that
+once the room moved 256 MiB.
 
 ## The log
 
@@ -95,7 +99,7 @@ on record: 13), after any wait for a slot` before anything else, when its longes
 run was a minute or more (the last 20 on record; one the pool's own limit ended
 is left out, as its length is not known); `heavy.sh: waiting for LOCK: REASON`
 when it must wait, then
-`heavy.sh: still waiting: REASON` when the reason changes; `heavy.sh: running
+`heavy.sh: still waiting: REASON` when the reason or its numbers change; `heavy.sh: running
 in slot K of N after W s` after any wait in line; `heavy.sh: running alone in
 slot K of N after W s: ...` whenever it runs exclusive, waited or not;
 `heavy.sh: not run (FLEET_HEAVY_TRY=1): REASON` when a try is refused (exit 75).
@@ -127,11 +131,12 @@ shorter than the command's longest run plus its usual wait, and names
 |---|---|---|
 | `FLEET_HEAVY_SLOTS` | 4 | most slots |
 | `FLEET_HEAVY_SLOT_MIB` | 2048 | memory cap per slot, for sizing |
-| `FLEET_HEAVY_DEFAULT_MIB` | 1536 | estimate of an unknown target or a bare flock |
+| `FLEET_HEAVY_DEFAULT_MIB` | 1024 | estimate of an unknown target or a bare flock (95% of 1,837 logged runs peaked under 964 MiB) |
 | `FLEET_HEAVY_MARGIN_PCT` | 10 | memory left free under each cap |
 | `FLEET_HEAVY_MEM_PSI`, `FLEET_HEAVY_CPU_PSI` | 10, 80 | pressure thresholds, 0 to switch off |
 | `FLEET_HEAVY_TIMEOUT`, `FLEET_HEAVY_KILL_S` | 3600, 30 | seconds a run may take, then seconds from TERM to KILL |
 | `FLEET_HEAVY_POLL_S`, `FLEET_HEAVY_SAMPLE_S` | 2, 2 | seconds between admission tries, and between memory samples |
+| `FLEET_HEAVY_SAY_S` | 300 | seconds until a wait for memory is said again |
 | `FLEET_HEAVY_CPUS` | | the CPUs to size from, in place of the affinity mask |
 | `FLEET_HEAVY_PROBE=1` | | print the sizing and exit |
 | `FLEET_HEAVY_MIN_MIB` | | floor of the estimate, never lowering it |
