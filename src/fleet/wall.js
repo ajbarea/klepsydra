@@ -1332,9 +1332,9 @@ const portraitMoves = () => {
 still.addEventListener("change", portraitMoves);
 document.addEventListener("restchange", portraitMoves);
 // The second click of the double click that opened the view, which may land on any of its buttons, does nothing.
-let openedAt = 0;
+let viewOpenedAt = 0;
 portrait.addEventListener("click", (e) => {
-  if (e.detail < 2 || performance.now() - openedAt > 500) return; // 500 ms: the longest double click, as systems set it
+  if (e.detail < 2 || performance.now() - viewOpenedAt > 500) return; // 500 ms: the longest double click, as systems set it
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
@@ -1346,7 +1346,7 @@ function showPortrait(id) {
   const card = cardEl(id);
   if (card && !card.contains(document.activeElement)) card.querySelector(".look").focus({ preventScroll: true });
   portrait.showModal();
-  openedAt = performance.now();
+  viewOpenedAt = performance.now();
   setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
   portrait.querySelector(".view-text").scrollTop = 0;
