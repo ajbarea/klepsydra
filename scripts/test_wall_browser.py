@@ -49,6 +49,10 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwrig
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
+# Today's lock and orchestrator stand where the layout has them: a day's queue makes the lock's row taller, and the
+# rows glide there for longer than SETTLE_MS (clock.js GLIDE_MS), on a busy machine by whole frames.
+AT_REST = """(() => { const pinned = [...document.querySelectorAll('#wc-stage > .src')];
+  return pinned.length > 0 && pinned.every((e, i) => Math.abs(parseFloat(e.style.top) - window.__clockLayout.rows[i + 1].y) < .1); })()"""
 FIT = [  # (width, height, cards, columns)
     (1920, 1000, 16, 4),
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
@@ -6716,6 +6720,7 @@ def water_clock_fits(wall):
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
     painted(page, "document.querySelector('#water-clock .src.is-gate').getBoundingClientRect().height > 40")  # the day has come, and its queue
     page.wait_for_timeout(SETTLE_MS)
+    painted(page, AT_REST)
     g = page.evaluate(geo)
     wall.check(g["page"] <= 0 and g["band"] > 0 and g["stageBottom"] <= g["inner"], "1920x720: the river band scrolls inside the window, the page does not", g)
     pins = """() => ({ gate: document.querySelector('#water-clock .src.is-gate').getBoundingClientRect().top,
@@ -6837,6 +6842,7 @@ def water_clock_labels(wall):
             "held": [[s, w + by, h + by, k] for s, w, h, k in v["held"]], "size": v["size"], "live": v["live"]}}
         day["sessions"] = {**base["sessions"], asker: {"states": states, "tools": [], "ships": []}}
         page = open_today(wall, 1920, 1080, day)
+        painted(page, AT_REST)
         got = page.evaluate(lock)
         said = page.evaluate("document.querySelector('#water-clock .src.is-gate').getAttribute('aria-label')")
         full = {"took": "Heavy test lock: 2 of 2 in use, 1 queued", "ends_only": "Heavy test lock: Unknown, 2 queued or running"}[name]
