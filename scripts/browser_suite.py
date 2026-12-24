@@ -61,10 +61,50 @@ def chosen(names, argv, seconds=None):
 
 _shots = 0
 
+# Two seconds of the page: how many frames it drew, and in how many of them the element moved.
+# Asked for every 100 ms by the clock, not by the frame, since there may be none.
+WATCH = """(sel) => {
+  const box = () => { const r = sel && document.querySelector(sel)?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 10) / 10) : null; };
+  const w = window.__watch ??= { from: Date.now(), frames: 0, moved: 0, first: box(), last: box(), own: !/native code/.test(requestAnimationFrame) };
+  if (!w.on) {
+    w.on = true;
+    const step = () => { const now = box(); w.frames++; w.moved += String(now) !== String(w.last); w.last = now; if (window.__watch === w) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+  if (Date.now() - w.from <= 2000) return false;
+  delete window.__watch;  // the next failure on this page is measured afresh
+  return w;
+}"""
+
+
+def never_still(page, got):
+    """Why Playwright found an element but never found it at rest (it waits for two frames with the
+    element in one place), or None when `got` is no such error."""
+    if "visible, enabled and stable" not in str(got):
+        return None
+    sel = re.search(r'waiting for locator\("(.+?)"\)', str(got))
+    sel = sel[1] if sel else None
+    try:
+        w = page.wait_for_function(WATCH, arg=sel, polling=100, timeout=5000).json_value()
+    except Exception as exc:  # a help, as the picture is
+        return f"the page's own script did not answer for 5 s ({type(exc).__name__})"
+    if not w["frames"]:
+        return ("the page drew no frame in 2 s, so nothing on it can come to rest: its drawing waits, perhaps behind another page's"
+                + (" (or the case plays the frames itself: requestAnimationFrame is its own)" if w["own"] else ""))
+    if not w["last"]:
+        return f"the page drew {w['frames']} frames in 2 s, and {sel} is not in it now"
+    if w["moved"]:
+        return f"{sel} moved in {w['moved']} of {w['frames']} frames in 2 s, from {w['first']} to {w['last']} (x, y, width, height)"
+    return f"{sel} is at rest now ({w['frames']} frames in 2 s, at {w['last']}), so what kept it from resting is over"
+
 
 def failed(browser, what, got):
     """A check failed: an annotation on GitHub, and a picture of each open page where asked for."""
     global _shots
+    for page in [p for ctx in browser.contexts for p in ctx.pages if not p.is_closed()] if browser else []:
+        if why := never_still(page, got):
+            print(f"  {why}")
+            what = f"{what} ({why})"
     if os.environ.get("GITHUB_ACTIONS") == "true":
         text = f"{what}: {got}"[:900].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::error title=Browser check failed::{text}")

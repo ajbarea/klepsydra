@@ -279,6 +279,28 @@ echo "${{0##*/}} $*" >>"{t}/log"
                 del os.environ["KLEPSYDRA_FAIL_SHOTS"]
             self.assertIn("RuntimeError", said.getvalue())
 
+    def test_an_element_that_never_rests_says_why(self):
+        """A click that timed out names its cause: no frames, a moving element, or one at rest since."""
+        got = 'Timeout 30000ms exceeded.\\n  - waiting for locator("#gear")\\n    - waiting for element to be visible, enabled and stable'
+        box = [10, 20, 30, 40]
+
+        def why(answer, got=got):
+            asked = []
+
+            def wait_for_function(script, arg, polling, timeout):
+                asked.append((arg, polling, timeout))
+                if isinstance(answer, Exception):
+                    raise answer
+                return types.SimpleNamespace(json_value=lambda: answer)
+            return browser_suite.never_still(types.SimpleNamespace(wait_for_function=wait_for_function), got), asked
+        for answer, want in (({"frames": 0, "moved": 0, "first": box, "last": box, "own": False}, "drew no frame in 2 s"), ({"frames": 120, "moved": 119, "first": box, "last": [11, 20, 30, 40], "own": False}, "#gear moved in 119 of 120 frames"),
+                             ({"frames": 120, "moved": 0, "first": box, "last": box, "own": False}, "#gear is at rest now"), ({"frames": 9, "moved": 1, "first": box, "last": None, "own": False}, "#gear is not in it now"),
+                             (TimeoutError(), "did not answer for 5 s")):
+            said, asked = why(answer)
+            self.assertIn(want, said)
+            self.assertEqual(asked, [("#gear", 100, 5000)], "it is asked by the clock, with a limit")
+        self.assertEqual(why({}, "[1, 2]"), (None, []), "any other failure asks nothing")
+
     def test_the_workflow_runs_what_the_plan_lists(self):
         """The plan step itself: a pull request gets what it reaches, all if that cannot be told; any
         other event gets all. Nothing else in the workflow, or in ci.yml's call, skips a job or a step."""
