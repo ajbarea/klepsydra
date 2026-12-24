@@ -716,6 +716,10 @@ SECONDS=0
 dots=$(head -c 100000 /dev/zero | tr '\0' .)
 now=1792353535 fire user-prompt.json ".prompt = \"Read your brief at /x$dots\""
 check "a path with 100,000 dots after it takes no time" "$((SECONDS < 10)) $(field .prompt.at)" '1 1792353535'
+SECONDS=0
+blanks=$(head -c 100000 /dev/zero | tr '\0' ' ')
+now=1792353535 fire user-prompt.json ".prompt = \"# Task: far${blanks}off\""
+check "a heading with 100,000 spaces in it takes no time" "$((SECONDS < 10)) $(field .task)" '1 "far"'
 { printf '# Long '; head -c 5000000 /dev/zero | tr '\0' x; } >"$work/briefs/long.md"
 SECONDS=0
 now=1792353536 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/long.md\""

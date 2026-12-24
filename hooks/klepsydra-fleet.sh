@@ -1157,7 +1157,7 @@ def assistant_text($line):
           # A brief gives the task until the next one: the heading of the file the prompt points to, or the one it
           # opens with. A pasted script opens with a "# comment" too, but its next line follows at once.
           | ([$ev.prompt // "" | capture("\\A\\s*(?<hash>#{1,3} +)?(?<task>Task: *)?(?<title>[^\\r\\n]*)(?<gap>\\r?\\n[ \\t]*(\\r?\\n|\\z)|\\z)?")][0]) as $head
-          | (if $brief_here != "" then $brief_title elif $head.task or ($head.hash and $head.gap) then $head.title else null end) as $title
+          | (if $brief_here != "" then $brief_title elif $head.task or ($head.hash and $head.gap) then ($head.title[:1000] | sub("\\s+\\z"; "")) else null end) as $title
           | .task = (($title | clip) // .task) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
       ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
