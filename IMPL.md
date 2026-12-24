@@ -6,7 +6,15 @@
   (`src/wall.html`). The phone's page keeps its own compact card (`:root:not(.served)`). Picked 12-24 by a blind panel (three judges and a chair), recorded on #968.
 - **Checks**: `src/fleet-cards.test.js` (every name and every word on a state's colour at 4.5:1 on every palette, dark and light), the wall suite, the phone suite.
 - **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`; `scripts/test_phone_browser.py`.
-- **Next**: CPU before and after (the method of #718 and #730), the clip, independent review, PR. Then #1061 (Comfortable on the phone) and #1062.
+- **Next**: CPU before and after (the method of #718 and #730), the clip, independent review, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
+
+## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
+- **Rule**: a full grid, no hole; the orchestrator top left over `1 + c * r - n` cells. The column count with the largest worker figure wins, never under two where two cards fit
+  (else two sessions at 945 px would stack, not stand side by side as drawn). One session: he fills the wall.
+- **His marks, none by colour or movement alone**: first place, a crest with the word "Orchestrator", a neutral double frame (never amber), a violet backdrop. They replace the
+  larger moving figure as his sign in Compact too (#734 may move every figure, or none).
+- **The placing is one pure function** in `src/fleet/cardfit.js`, no DOM: the shape is an input beside the count, the room and the gaps; it returns the cells
+  (place, size, span, which is his), and `wall.js` only draws them. Now it knows one shape, `auto`. #1089 adds `even`, `focus` and `columns` and draws its little pictures from the same cells.
 
 ## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
 - **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each
