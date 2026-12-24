@@ -2280,9 +2280,26 @@ function wallProbe() {
    */
   const farOver = (f) => {
     if (f.size !== "comfortable" || wall.dataset.density !== "compact") return false;
+    pare(true);
+    return height() > innerHeight + 24 * (Math.ceil(grid.querySelectorAll(":scope > .card").length / f.columns) + grid.querySelectorAll(":scope > .lane-head").length);
+  };
+  // The copy at its very least, or as it was: written once for the full sizes in a row, since each writing restyles every card.
+  let kept = null; // while pared, the cards whose repo line holds the focus
+  const pare = (on) => {
+    if (on === (kept !== null)) return;
     const cards = [...grid.querySelectorAll(":scope > .card")];
     const names = [...grid.querySelectorAll(":scope > .lane-head")];
-    const kept = cards.filter((el) => el.hasAttribute("data-keeps-where"));
+    if (!on) {
+      for (const el of cards) {
+        delete el.dataset.tight;
+        el.style.removeProperty("--row-lift");
+      }
+      for (const el of names) el.style.removeProperty("--lane-above");
+      for (const el of kept) el.setAttribute("data-keeps-where", "");
+      kept = null;
+      return;
+    }
+    kept = cards.filter((el) => el.hasAttribute("data-keeps-where"));
     const style = getComputedStyle(grid);
     const lift = Math.min(0, parseFloat(style.getPropertyValue("--space-6")) - parseFloat(style.rowGap));
     for (const el of cards) {
@@ -2292,20 +2309,13 @@ function wallProbe() {
       el.style.setProperty("--row-lift", `${lift}px`);
     }
     for (const el of names) el.style.setProperty("--lane-above", el === grid.firstElementChild ? "0px" : "var(--space-5)");
-    const tall = height();
-    for (const el of cards) {
-      delete el.dataset.tight;
-      el.style.removeProperty("--row-lift");
-    }
-    for (const el of names) el.style.removeProperty("--lane-above");
-    for (const el of kept) el.setAttribute("data-keeps-where", "");
-    return tall > innerHeight + 24 * (Math.ceil(cards.length / f.columns) + names.length);
   };
   return {
     /** Whether fit `f` holds with `extra` more cards, as tall as its tallest worker's: one role, one card, so the next to come is a worker. */
     fits(f, extra = 0, hero = "short") {
       lay(f, hero);
       if (farOver(f)) return false;
+      pare(false);
       const spare = [];
       if (extra) {
         const cards = seen();
@@ -2335,6 +2345,7 @@ function wallProbe() {
     /** The lines each card's message may add at fit `f`, by key: the room left over, shared among the rows that have more to say. */
     lines(f, hero) {
       lay(f, hero);
+      pare(false);
       liftRows(grid);
       const cards = seen();
       const spare = innerHeight - height();
