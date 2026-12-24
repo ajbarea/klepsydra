@@ -102,6 +102,8 @@ jobs:
         run: python3 -I fleet/test_ci_watch.py
       - name: Fleet trace tests
         run: python3 -I fleet/test_trace.py
+      - name: Fleet log line tests
+        run: python3 -I fleet/test_flog.py
       - name: Screenshot prune tests
         run: python3 -I fleet/test_prune_shots.py
       - name: Guard log tests

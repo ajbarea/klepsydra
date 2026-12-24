@@ -219,7 +219,9 @@ enum Mark {
 /// A name in a text and what stands between it and its value.
 struct Found<'a> {
     start: usize,
-    /// Where the value starts.
+    /// Past the `=`, `:` or `,`.
+    after: usize,
+    /// Where the value starts, past the gap that follows.
     end: usize,
     name: &'a str,
     /// Without quotes: `password=x`.
@@ -236,8 +238,8 @@ fn mark_at(t: &str, i: usize) -> Option<Mark> {
 }
 
 /// The first name at or after `from`: `name=`, `"name":`, or the first of a
-/// list, `["name",`. `from` stands where a value starts or ended, so a name
-/// may start there even after the letter of an escaped line end.
+/// list, `["name",`. `from` stands past a separator or where a value ended, so
+/// a name may start right there; `scrubbed` steps over an escaped line end's letter.
 fn next_name(t: &str, from: usize) -> Option<Found<'_>> {
     let mut i = from;
     while let Some(c) = t[i..].chars().next() {
@@ -251,6 +253,7 @@ fn next_name(t: &str, from: usize) -> Option<Found<'_>> {
                 if let Some(mark) = mark_at(t, at) {
                     return Some(Found {
                         start: i,
+                        after: at + 1,
                         end: gap(t, at + 1),
                         name: &t[i..to],
                         bare: !quoted,
@@ -270,6 +273,7 @@ fn next_name(t: &str, from: usize) -> Option<Found<'_>> {
                 if let Some(mark) = mark_at(t, at) {
                     return Some(Found {
                         start: i,
+                        after: at + 1,
                         end: gap(t, at + 1),
                         name: &t[next..to],
                         bare: false,
@@ -291,6 +295,7 @@ fn next_name(t: &str, from: usize) -> Option<Found<'_>> {
                     if byte(t, at) == Some(b',') {
                         return Some(Found {
                             start: i,
+                            after: at + 1,
                             end: gap(t, at + 1),
                             name: &t[from..to],
                             bare: false,
@@ -393,12 +398,14 @@ fn quoted_end(t: &str, i: usize) -> Option<usize> {
     }
 }
 
-/// Where a value without quotes ends. One that opens a bracket takes the rest of
-/// the text, since where it closes is not certain.
+/// Where a value without quotes ends. One that opens a bracket takes the rest of the text,
+/// since where it closes is not certain; after `=` or a comma, so does one that meets an
+/// escaped line end.
 fn bare_end(t: &str, i: usize, mark: Mark) -> usize {
     let stops = |at: usize, c: char| match (c, mark) {
         ('(' | '[' | '{' | '\n', _) => true,
         (')' | ']' | '}', Mark::Equals | Mark::Comma) => true,
+        ('\\', Mark::Equals | Mark::Comma) => matches!(byte(t, at + 1), Some(b'n' | b'r')),
         (',', Mark::Comma) => true,
         (',', Mark::Equals) => {
             let from = past(t, at + 1, space);
@@ -412,7 +419,7 @@ fn bare_end(t: &str, i: usize, mark: Mark) -> usize {
         .find(|(n, c)| stops(i + n, *c))
         .map_or(t.len(), |(n, _)| i + n);
     match byte(t, at) {
-        Some(b'(' | b'[' | b'{') => t.len(),
+        Some(b'(' | b'[' | b'{' | b'\\') => t.len(),
         _ => at,
     }
 }
@@ -456,7 +463,10 @@ pub fn scrubbed(t: &str, body: bool) -> String {
     let mut out = String::with_capacity(t.len());
     let (mut done, mut at, mut whole) = (0, 0, None);
     while let Some(found) = next_name(t, at) {
-        at = found.end; // after a plain name, go on inside its value
+        // After a plain name go on from its separator: the gap may hold the line end that the
+        // next name is read by, or its first letter (`login:\\token=`).
+        at = found.after;
+        let start = found.end;
         let mut kind = secret_name(found.name);
         if kind == Secret::No
             && t[found.start..].starts_with(['n', 'r', 't'])
@@ -464,28 +474,38 @@ pub fn scrubbed(t: &str, body: bool) -> String {
         {
             kind = secret_name(&found.name[1..]); // its first letter ends an escaped line end
         }
-        if kind == Secret::No || shown(t, at, kind) {
+        if kind == Secret::No || shown(t, start, kind) {
             continue;
         }
-        let end = || quoted_end(t, at).unwrap_or_else(|| bare_end(t, at, found.mark));
-        let end = if body && found.bare {
-            if found.mark == Mark::Colon && !starts(&t[..found.start]) {
-                continue;
+        let mut json = || *whole.get_or_insert_with(|| is_json(t));
+        let inside = body && found.bare;
+        if inside && found.mark == Mark::Colon && !starts(&t[..found.start]) {
+            continue;
+        }
+        let end = match if inside { json() } else { Some(false) } {
+            Some(true) => {
+                let string = string_end(t, start);
+                if shown(&t[..string], start, kind) {
+                    continue;
+                }
+                string
             }
-            let string = string_end(t, at);
-            match *whole.get_or_insert_with(|| is_json(t)) {
-                Some(true) if shown(&t[..string], at, kind) => continue,
-                Some(true) => string,
-                Some(false) => end(),
-                None => t.len(),
-            }
-        } else {
-            end()
+            None => t.len(),
+            Some(false) => quoted_end(t, start).unwrap_or_else(|| {
+                let to = bare_end(t, start, found.mark);
+                let closes = matches!(byte(t, to), Some(b')' | b']' | b'}'));
+                // Cut short: the bracket may be the secret's own.
+                if body && found.mark == Mark::Equals && closes && json() != Some(true) {
+                    t.len()
+                } else {
+                    to
+                }
+            }),
         };
-        if t[at..end].chars().all(space) {
+        if t[start..end].chars().all(space) {
             continue;
         }
-        out.push_str(&t[done..at]);
+        out.push_str(&t[done..start]);
         out.push_str(MASK);
         (done, at) = (end, end);
     }
@@ -647,8 +667,11 @@ mod tests {
             "{\"a\": \"token=[masked]"
         );
         // One that is no JSON to any keeps what follows the value.
-        let cut = r#"{"a": "token=x) z", "n": 1"#;
-        assert_eq!(scrubbed(cut, true), r#"{"a": "token=[masked]) z", "n": 1"#);
+        let cut = r#"{"a": "token=x, b=y) z", "n": 1"#;
+        assert_eq!(
+            scrubbed(cut, true),
+            r#"{"a": "token=[masked], b=y) z", "n": 1"#
+        );
         // In one that is, the value is the rest of its string.
         let body = r#"{"a": "token=x) z", "n": 1}"#;
         assert_eq!(scrubbed(body, true), r#"{"a": "token=[masked]", "n": 1}"#);

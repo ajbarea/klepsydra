@@ -510,6 +510,8 @@ CORE = {
     "message",
     "msg",
     "event",
+    "service",
+    "version",
     "run_id",
     "trace_id",
     "span_id",

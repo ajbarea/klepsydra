@@ -10,7 +10,16 @@
 - **Done already by #1016**: Today's cut "Headless runs", keyboard help, ended agents twice, long legend.
 - **Verify**: `node --test src/*.test.js`; `python3 -m unittest fleet.test_ci_watch`; `bash hooks/test_fleet.sh`; `cargo test -p klepsydra-fleet`;
   `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`.
-- **Next**: the browser suite on the real server, mutation checks, shots, independent Opus review, `make pre-push`, PR.
+- **Reviewed**: r1 (fresh Opus, on 2d5f5dee): 1 Blocking (CI not read showed as well), 5 Should-fix, 7 nits, all fixed.
+- **Next**: suites and mutants on the merged tree, r2, shots and clip, `make pre-push`, PR.
+
+## Branch fix/mask-cut-665 (techne#665): both log writers mask cut-off JSON as the shared Python one does
+- `mask.rs` and `flog.jq`: a value whose end is not certain (an escaped line end, or a closing bracket in a body that is not whole JSON) is masked to the end of the text.
+- Both now go on from a name's separator, not past the gap after it: `login:\\token=x` was read as `oken`, so its value showed.
+- The schema and samples in `src-tauri/fleet/tests/fixtures/log/` are techne's own (`sync_logger.py`), as merged in its PR 666.
+- Open in the logs (techne#654): page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts;
+  most `flog` calls give no `event=`; the Python writers (`ci_gate.py`, `ci_watch.py`, `prune_shots.py`, `whatsnew.py`, the guard) write their own lines.
+- Verify: `cargo test --lib` in `src-tauri/fleet`, `python3 -I fleet/test_flog.py`.
 
 ## Branch feat/agent-card-1011 (#1011): agents are told the forms that pass before their first command
 - **Slice**: `fleet/guard/agent_card.py` holds the card as a table: what each line says (with the guard's own `way()` commands), examples that must pass, some that must be refused.
@@ -25,21 +34,6 @@
 - **Next**: gate (its first run found three lists that must name the new files, fixed); after #1029 (#1009) is merged, merge main, gate in the pool (`FLEET_CI_GATE_JOBS=2 fleet heavy make pre-push`), PR ("Part of #1011": the weekly
   report stays open). After the install, remove the hand-made `agent-card.sh` and `.md` from the state folder. Then #1010.
 - **Found on the way**: a quoted heredoc for `cat`, then `python3 FILE; bash -n OTHER` in one call, is still refused as malformed (misfire bbd2f7ae3fb3).
-
-## Branch feat/shared-log-lines-1017 (#1017, techne#654 step 2): the app's log lines follow the shared schema
-- `src-tauri/fleet/src/logfmt.rs` writes the line, `mask.rs` hides secrets (techne's `applog.py` is the reference; the schema and samples in
-  `fleet/tests/fixtures/log/` are techne's own, brought in by its `sync_logger.py`: never edit them here).
-- `last_run.rs` reads how the last run ended before this one writes; `logging.rs` writes `process.start`, `process.stop` (the doctor needs it last) and panics.
-- A call: `launch.rs` `Call` and `said.rs` `Failure`. Split: `split.rs` `went`, one line a change. Pages: `log.js` sends one JSON text, `fields`.
-- Review r1 (fresh Opus, on 8d627f14): 4 Blocking (one cause each: source tests in `src/*.test.js` the change had not updated), 5 Should-fix, 6 nits,
-  all fixed. A line cut to fit is masked first; WSL's error is told by its code (`Wsl/...`, `MessageErrorCode` in microsoft/WSL), with or without advice.
-- Review r2 (fresh Opus, on bfa82ebf): 0 Blocking, 1 Should-fix, 4 nits, all fixed: WSL's warnings go to stderr and its errors to stdout, and
-  with no distro it gives no code (its exit code, below 0, tells it instead).
-- Review r3 (fresh Opus, on the r2 fixes): clean, two nits. Fixed: a WSL warning of several lines was read as the reason. Left: `docs/fleet.md`
-  still names four fields for `fleet.log`, which the shell writer's PR brings up to the schema.
-- Next: the shell writer (`flog` in `fleet/lib.sh`, the hooks) on its own branch, after this one is up.
-- Open: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
-- Verify: `cargo test -p klepsydra-fleet`, `bash scripts/build-windows.sh --check`, `node --test src/log.test.js`.
 
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served
