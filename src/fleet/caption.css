@@ -1,0 +1,66 @@
+/* The app's window on Windows has no title bar of its own (#1051): the page's one bar is it.
+   Sizes and looks are Windows 11's (https://learn.microsoft.com/windows/apps/design/basics/titlebar-design);
+   caption.rs lays its window over the buttons at the size they have here. */
+.caption-buttons, .caption-grip { display: none; }
+
+.own-bar {
+  --cap-w: 138px;
+  --cap-h: 32px;
+  scroll-padding-top: 56px; /* a card brought into view stops under the bar */
+}
+.own-bar .caption-grip { display: block; position: fixed; inset: 0 0 auto; height: var(--cap-h); app-region: drag; }
+.own-bar .caption-buttons { display: flex; position: fixed; z-index: 50; top: 0; right: 0; height: var(--cap-h); app-region: no-drag; }
+.caption-buttons button { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 46px; height: 100%; color: var(--text); }
+.caption-buttons svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
+.caption-buttons .res, .caption-buttons.maximized .max { display: none; }
+.caption-buttons.maximized .res { display: inline; }
+.caption-buttons button:is(:hover, .over) { background: var(--button-hover); }
+.caption-buttons button.down { background: var(--button-bg); }
+.caption-buttons [data-caption="close"]:is(:hover, .over) { background: #c42b1c; color: #fff; } /* Windows' own */
+.caption-buttons [data-caption="close"].down { background: #b3271a; }
+/* Only the buttons fade with the window in the background: the counts are read from the terminal beside it. */
+.caption-buttons.asleep button:not(:hover, .over) { color: var(--text-faint); }
+
+/* The bar: one row at the window's top, which it is moved by wherever nothing else takes the press. It stays as the wall scrolls. */
+.own-bar .bar { position: sticky; top: 0; z-index: 20; padding-block: 6px 4px; padding-right: calc(var(--cap-w) + var(--space-5)); app-region: drag; }
+.own-bar :is(.bar :is(button, a, input, kbd, .wrapup-bar, [role="menu"]), dialog, [popover], .ledger, .needs-room, #session-menu, #more-menu) { app-region: no-drag; }
+@supports (animation-timeline: scroll()) {
+  /* Clear over the wall's own light; once cards pass under it, solid. */
+  .own-bar .bar { animation: bar-ground linear both; animation-timeline: scroll(); animation-range: 0 16px; }
+  @keyframes bar-ground { to { background: var(--wall-bg); } }
+}
+
+@media (prefers-reduced-motion: reduce) { .own-bar .bar { animation: none; background: var(--wall-bg); } }
+
+/* One row, the buttons as tall as the bar, as Windows' own tall title bars have them. */
+@media (width >= 1360px) { .own-bar { --cap-h: 46px; } }
+/* Two rows: only the first keeps clear of the buttons (wall.css's layout, up to where one row holds everything). */
+@media (480px < width < 1360px) {
+  .own-bar body:not(.streams-calm) .bar:has(#new-session:not([hidden])) { padding-right: var(--wall-pad); }
+  .own-bar body:not(.streams-calm) .bar-right:has(#new-session:not([hidden])) { display: grid; grid-template-columns: 1fr auto; align-content: space-between; align-self: stretch; flex: none; gap: var(--space-3) var(--space-5); }
+  .own-bar body:not(.streams-calm) .bar-right:has(#new-session:not([hidden])) .tools { grid-column: 1 / -1; flex-wrap: nowrap; justify-content: flex-end; margin-right: calc(var(--cap-w) + var(--space-5) - var(--wall-pad)); }
+  .own-bar body:not(.streams-calm) .bar-right .new-split { justify-self: end; }
+}
+@media (width <= 480px) {
+  .own-bar body:not(.streams-calm) .bar { padding-right: var(--wall-pad); }
+  .own-bar body:not(.streams-calm) .lead { margin-right: calc(var(--cap-w) + var(--space-5) - var(--wall-pad)); }
+}
+
+/* What stands at the right edge starts under the buttons. */
+.own-bar .ledger { top: var(--bar-foot, var(--cap-h)); height: auto; }
+.own-bar .ledger:is([data-mode="full"], [data-snap="full"], [data-mode="modal"]) { top: var(--cap-h); }
+.own-bar body[data-layout="E"] .needs-room:is([data-mode="full"], [data-snap="full"]) { top: var(--cap-h); }
+.own-bar #whatsnew { top: var(--cap-h); height: calc(100dvh - var(--cap-h)); }
+.own-bar #portrait { max-height: calc(100vh - 2 * var(--cap-h) - 8px); }
+
+/* Settings has its own top: it starts under the strip, and so do its sticky parts, which the strip hides as they pass. */
+.own-bar.settings-open .caption-grip { z-index: 4; background: var(--wall-bg); }
+.own-bar .settings-view { padding-top: var(--cap-h); }
+.own-bar .set-page { padding-top: 8px; }
+.own-bar .settings-nav { top: var(--cap-h); }
+
+@media (forced-colors: active) {
+  .caption-buttons button { color: ButtonText; }
+  .caption-buttons button:is(:hover, .over), .caption-buttons [data-caption="close"]:is(:hover, .over) { background: Highlight; color: HighlightText; }
+  .caption-buttons.asleep button { color: GrayText; }
+}

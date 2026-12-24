@@ -663,6 +663,9 @@ fn show_wall(app: &AppHandle, focus: &str, page: Option<Page>) -> Result<(), Str
         .title("klepsydra fleet")
         .inner_size(1280.0, 800.0)
         .min_inner_size(420.0, 320.0);
+    // The page's one bar is the title bar (caption.rs). The name stays on the taskbar and in Alt+Tab.
+    #[cfg(windows)]
+    let made = made.decorations(false);
     let dir = crate::klepsydra_dir(app);
     let wall = klepsydra_fleet::start::make_wall(dir.as_deref(), |script| match script {
         Some(s) => made.initialization_script(s).build(),
@@ -677,9 +680,17 @@ fn show_wall(app: &AppHandle, focus: &str, page: Option<Page>) -> Result<(), Str
             hide(&handle);
         }
         // Minimized and restored, by hand, by the taskbar or by Split.
-        tauri::WindowEvent::Resized(size) => refresh(&handle, (size.width, size.height)),
+        tauri::WindowEvent::Resized(size) => {
+            #[cfg(windows)]
+            crate::caption::resized();
+            refresh(&handle, (size.width, size.height));
+        }
+        #[cfg(windows)]
+        tauri::WindowEvent::ScaleFactorChanged { .. } => crate::caption::resized(),
         _ => {}
     });
+    #[cfg(windows)]
+    crate::caption::attach(&wall);
     // Buried under other windows, it rests its loops (the page keeps painting).
     #[cfg(windows)]
     if let Ok(hwnd) = wall.hwnd() {

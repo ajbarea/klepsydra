@@ -1,0 +1,97 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { looks, wireCaption } from "./fleet/caption.js";
+
+const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+const rust = read("src-tauri/src/caption.rs");
+const css = read("src/fleet/caption.css");
+const html = read("src/wall.html");
+
+test("only the button under the pointer lights, and only while it is held is it down", () => {
+  const plain = { over: false, down: false };
+  assert.deepEqual(looks(), { minimize: plain, maximize: plain, close: plain, words: "Maximize", maximized: false });
+  const got = looks({ over: "close", down: true, maximized: true });
+  assert.deepEqual([got.close, got.maximize, got.words], [{ over: true, down: true }, plain, "Restore"]);
+  assert.deepEqual(looks({ over: null, down: true }).close, plain);
+});
+
+test("the page draws the buttons where the app's window lies: same sizes, same names, same order", () => {
+  const of = (name) => Number(rust.match(new RegExp(`const ${name}: f64 = ([\\d.]+);`))[1]);
+  assert.equal(Number(css.match(/\.caption-buttons button \{[^}]*width: (\d+)px/)[1]), of("WIDTH"));
+  assert.equal(Number(css.match(/--cap-h: (\d+)px/)[1]), of("HEIGHT"));
+  assert.equal(Number(css.match(/--cap-w: (\d+)px/)[1]), 3 * of("WIDTH"));
+  const drawn = [...html.matchAll(/data-caption="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(drawn, [...rust.matchAll(/Button::\w+ => "(\w+)"/g)].map((m) => m[1]));
+});
+
+test("the one bar is the app's on Windows alone: not a browser, a phone, or the app elsewhere", () => {
+  const src = read("src/fleet/scheme.js");
+  const own = (app, userAgent) => {
+    const classes = new Set();
+    const window = { navigator: { userAgent }, ...(app ? { __TAURI_INTERNALS__: {} } : {}) };
+    const document = { documentElement: { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } } };
+    vm.runInNewContext(src, { window, document, location: { search: "", pathname: "/wall.html" }, URLSearchParams });
+    return classes.has("own-bar");
+  };
+  const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0";
+  const linux = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+  assert.deepEqual([own(true, windows), own(true, linux), own(false, windows)], [true, false, false]);
+  assert.match(read("src-tauri/src/fleet.rs"), /#\[cfg\(windows\)\]\s*let made = made\.decorations\(false\);/, "and the window has no other there");
+});
+
+/** A stand-in for the page: enough of an element for wireCaption. */
+function page() {
+  const el = (dataset = {}) => {
+    const set = new Set();
+    const heard = {};
+    return {
+      dataset,
+      heard,
+      attrs: {},
+      classList: { toggle: (c, on) => (on ? set.add(c) : set.delete(c)), contains: (c) => set.has(c) },
+      setAttribute(k, v) {
+        this.attrs[k] = v;
+      },
+      addEventListener: (type, f) => (heard[type] = f),
+      closest() {
+        return dataset.caption ? this : null;
+      },
+    };
+  };
+  const buttons = ["minimize", "maximize", "close"].map((caption) => el({ caption }));
+  const box = Object.assign(el(), { offsetHeight: 32, querySelectorAll: () => buttons });
+  const win = Object.assign(el(), { devicePixelRatio: 1.5, document: { hasFocus: () => win.lit }, lit: true });
+  return { box, win, buttons };
+}
+
+test("a press is sent by name, the buttons' place once for each change, and a window in the background says so", async () => {
+  const { box, win, buttons } = page();
+  const calls = [];
+  let hear;
+  const invoke = (...a) => {
+    calls.push(a);
+    return Promise.resolve();
+  };
+  const follow = (command, f) => {
+    calls.push([command]);
+    hear = f;
+    return Promise.resolve();
+  };
+  await wireCaption({ box, win, invoke, follow, failed: assert.fail });
+  assert.deepEqual(calls, [["caption_subscribe"], ["caption_place", { scale: 1.5, height: 32 }]], "their place after the app has the buttons");
+  win.heard.resize();
+  win.devicePixelRatio = 2;
+  win.heard.resize();
+  box.offsetHeight = 46;
+  win.heard.resize();
+  box.heard.click({ target: buttons[2] });
+  box.heard.click({ target: { closest: () => null } });
+  assert.deepEqual(calls.slice(2), [["caption_place", { scale: 2, height: 32 }], ["caption_place", { scale: 2, height: 46 }], ["caption_press", { button: "close" }]]);
+  hear({ over: "maximize", down: false, maximized: true });
+  assert.deepEqual([buttons[1].classList.contains("over"), buttons[1].attrs["aria-label"], box.classList.contains("maximized")], [true, "Restore", true]);
+  win.lit = false;
+  win.heard.blur();
+  assert.ok(box.classList.contains("asleep"));
+});

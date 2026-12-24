@@ -16,8 +16,11 @@
 <link rel="stylesheet" href="fleet/settings.css" />
 <link rel="stylesheet" href="fleet/whatsnew.css" />
 <link rel="stylesheet" href="fleet/phonetop.css" />
+<link rel="stylesheet" href="fleet/caption.css" />
 </head>
 <body>
+  <!-- Windows' own title bar is this page's to draw (caption.js): the strip the window is dragged by, first so what lies over it is taken back out of it. -->
+  <div class="caption-grip" aria-hidden="true"></div>
   <header class="bar">
     <div class="lead">
       <div class="tally" role="group" aria-label="Session counts"></div>
@@ -62,6 +65,11 @@
       <button type="button" id="settings-open" class="gear" aria-label="Settings" aria-keyshortcuts="Control+Comma" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
     </div>
   </header>
+  <div class="caption-buttons" role="group" aria-label="Window">
+    <button type="button" data-caption="minimize" tabindex="-1" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button>
+    <button type="button" data-caption="maximize" tabindex="-1" aria-label="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><rect class="max" x="0.5" y="0.5" width="9" height="9" rx="1.5"/><path class="res" d="M0.5 3.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1zM2.8 0.5h5a1.7 1.7 0 0 1 1.7 1.7v5"/></svg></button>
+    <button type="button" data-caption="close" tabindex="-1" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg></button>
+  </div>
   <div id="wall-backdrop" class="wall-backdrop" aria-hidden="true" data-motif="forge">
     <span class="glow-orb orb-1"></span>
     <span class="glow-orb orb-2"></span>
