@@ -234,7 +234,7 @@ class Flog(unittest.TestCase):
                 r'{"said": "login password=hun)ter2 failed", "icon": "\ud83d"}',
                 r'{"said": "login password=[masked]", "icon": "\ud83d"}',
             ),
-            ('\ufeff{"a": "token=hun)ter2 x"}', '\ufeff{"a": "token=[masked])ter2 x"}'),
+            ('\ufeff{"a": "token=hun)ter2 x"}', '\ufeff{"a": "token=[masked]'),
             (r'["GET /\ncookie: hunter2; b"]', r'["GET /\ncookie: [masked]"]'),
             (r'["GET /\\ncookie: hunter2; b"]', r'["GET /\\ncookie: [masked]"]'),
             (
@@ -244,14 +244,16 @@ class Flog(unittest.TestCase):
             ("{'password=hunter2, user=bob'}", "{'password=[masked], user=bob'}"),
             ("{'token': None, 'x': 1}", "{'token': None, 'x': 1}"),
             ('{"x": "npwd=1"}', '{"x": "npwd=1"}'),
-            ("['x password=hun ter2, more', 1]", "['x password=[masked]]"),
+            ("['x password=hun ter2, more', 1]", "['x password=[masked]"),
             ('{"password²": "hunter2", "x": 1}', '{"password²": [masked], "x": 1}'),
             ('{"db pass": "hunter2", "x": 1}', '{"db pass": [masked], "x": 1}'),
             (r'["\\ud83d token=a)hunter2 x"]', r'["\\ud83d token=[masked]"]'),
-            ("{'password=ab, e\u0301=hunter2'}", "{'password=[masked]}"),
+            ("{'password=ab, e\u0301=hunter2'}", "{'password=[masked]"),
+            # An escaped carriage return hides the rest as an escaped line feed does.
+            ('{"out": "token=ab\\rc, user=hunter2', '{"out": "token=[masked]'),
             (
-                '{"depth": 1, \'password=hunter2\', "x"}',
-                '{"depth": 1, \'password=[masked]}',
+                "{\"depth\": 1, 'password=hunter2, x=1'}",
+                "{\"depth\": 1, 'password=[masked], x=1'}",
             ),
         ):
             with self.subTest(body[:60]):
@@ -283,7 +285,7 @@ class Flog(unittest.TestCase):
             ("[('token', (a, hunter2))]", "[('token', [masked]"),
             (r"{'password': 'a\', hunter2'}", "{'password': [masked]}"),
             ("{'password': null e\u0301=hunter2}", "{'password': [masked]"),
-            ('["token\x1c=hunter2"]', '["token\x1c=[masked]]'),
+            ('["token\x1c=hunter2"]', '["token\x1c=[masked]'),
             (r'{"x": "token\t=hunter2"}', r'{"x": "token\t=[masked]"}'),
             (r'{"x": "token\n\n=hunter2"}', r'{"x": "token\n\n=[masked]"}'),
             ("{'password': null hunter2==}", "{'password': [masked]"),
