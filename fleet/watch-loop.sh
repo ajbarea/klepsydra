@@ -92,6 +92,7 @@ forget_reported() { # [PANE]
         # another finish: a command in the shell it left (clear too) is not its return.
         if [[ $kind == *DEAD ]] && pane_claude "$p" >/dev/null; then
           kind=${kind%DEAD} kind=${kind%-} kind=${kind:-IDLE}
+          flog INFO "watch: Claude Code runs again in a pane told DEAD" event=fleet.watch.back pane="$p" kind="$kind" told="$key" shown="$now"
         fi
         if [[ -z $now ]]; then
           :
@@ -102,6 +103,8 @@ forget_reported() { # [PANE]
         elif [[ $kind == LIMIT && $now == - ]] && pane_limited "$p" "$s" >/dev/null; then
           : # the same limit, its done line only scrolled away
         elif busy "$s" || [[ $now != "$key" && $kind$now != *DEAD- ]]; then
+          # What it lets go is logged with what it saw: a finish or a death that is never told shows here.
+          flog INFO "watch: a reported pane works again; watching it" event=fleet.watch.again pane="$p" kind="$kind" told="$key" shown="$now"
           OWED+="$p "; continue
         fi
       fi
@@ -124,9 +127,15 @@ queue_gone() { # PANE
   live=$(fleet_panes) && [[ -n $live ]] || return 1
   grep -qx -- "$1" <<<"$live" && return 1
   sid=$(awk -F'\t' -v p="$1" '$1 == p { print $4; exit }' "$REGISTRY" 2>/dev/null)
-  [[ -n $sid ]] || return 0
+  if [[ -z $sid ]]; then
+    flog INFO "watch: a pane is gone, not told: no session on record for it" event=fleet.watch.gone_untold pane="$1" reason=no_session
+    return 0
+  fi
   # A session that ended (its SessionEnd stamped the card: fleet close, /exit) left as asked.
-  jq -e '.ended == null' "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1 || return 0
+  if ! jq -e '.ended == null' "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1; then
+    flog INFO "watch: a pane is gone, not told: its session ended as asked, or has no card" event=fleet.watch.gone_untold pane="$1" reason=ended session="$sid"
+    return 0
+  fi
   wake GONE "$1"
 }
 # The owed panes against SET, just read: OWED keeps those in it, and those not in it
