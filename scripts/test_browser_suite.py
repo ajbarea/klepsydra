@@ -37,16 +37,14 @@ def wall_cases():
 
 
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/browser.yml").read_text())
-# Stands in for `uv run ... python -u -I SUITE ARGS`: runs the suite's own main() with no browser,
-# and with each wall case replaced by one that prints its name and passes, or fails for $RED.
+# Stands in for `uv run ... python -u -I SUITE ARGS`: runs the wall suite's own main() with no browser,
+# and with each case replaced by one that prints its name and passes, or fails for $RED. The phone
+# and rooms suites have no list of cases, so there it is one check of theirs that passes or fails.
 FAKE_UV = """#!/usr/bin/env python3
 import importlib.util, os, pathlib, sys, types
 at = next(i for i, a in enumerate(sys.argv) if a.endswith("_browser.py"))
 path, sys.argv = pathlib.Path(sys.argv[at]).resolve(), sys.argv[at:]
 red = os.environ.get("RED", "")
-if path.name != "test_wall_browser.py":
-    print("case", path.name)
-    sys.exit(path.name == red)
 class Browser:
     contexts = ()
     def launch(self, **_): return self
@@ -64,6 +62,12 @@ sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location("wall_suite", path)
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
+if path.name != "test_wall_browser.py":
+    run = suite.Run()
+    print("case", path.name)
+    run.check(True, "another")
+    run.check(path.name != red, "stand-in")
+    sys.exit(suite.browser_suite.verdict(run.passed, run.failed))
 def stand_in(name):
     def case(wall):
         print("case", name)
@@ -185,6 +189,8 @@ class Job(unittest.TestCase):
         job = WORKFLOW["jobs"]["suite"]
         step = next(s for s in job["steps"] if s.get("name") == "Run the suite")
         self.assertEqual(step["shell"], "bash")
+        self.assertEqual(step["env"], {"SUITE": "${{ matrix.suite }}", "KLEPSYDRA_FAIL_SHOTS": "${{ runner.temp }}/browser"})
+        self.assertIn({"name": "Install headless Chromium", "run": "bash scripts/ci-gate-browser.sh --install"}, job["steps"])
         self.assertFalse([s for s in job["steps"] if s.get("continue-on-error")] or job.get("continue-on-error"))
         with tempfile.TemporaryDirectory() as tmp:
             t = pathlib.Path(tmp)
@@ -197,17 +203,28 @@ class Job(unittest.TestCase):
                 self.assertEqual((p.returncode, p.stdout), (rc, "ran wall 1/2\n"))
                 self.assertEqual((t / "out/run.log").read_text(), "ran wall 1/2\n")
 
-    def test_a_failed_install_is_tried_three_times_and_then_red(self):
-        """On stand-ins for sudo and uv: the packages fail `red` times, then come."""
-        for red, tries, rc in ((0, 1, 0), (2, 3, 0), (9, 3, 1)):
+    def test_a_failed_install_is_tried_again_and_then_red(self):
+        """The install command itself, on stand-ins for sudo, dpkg, apt-get and uv. `fails` names a
+        part and how often it fails; dpkg failing is its lock still held by the try before."""
+        packages, font, browser = "install-deps chromium", "install -y fonts-inter", "install --only-shell chromium"
+        for fails, times, tries, rc in (("", 0, 1, 0), ("dpkg", 1, 1, 0), (packages, 2, 3, 0), (packages, 9, 3, 1), (font, 1, 2, 0), (font, 9, 3, 1), (browser, 9, 1, 1)):
             with tempfile.TemporaryDirectory() as tmp:
                 t = pathlib.Path(tmp)
-                for name, body in (("sudo", f'echo x >>"{t}/tries"; [ "$(wc -l <"{t}/tries")" -gt {red} ]'), ("uv", f'echo "$*" >>"{t}/uv.log"')):
-                    (t / name).write_text(f"#!/bin/bash\n{body}\n")
-                    (t / name).chmod(0o755)
+                fake = f"""#!/bin/bash
+echo "${{0##*/}} $*" >>"{t}/log"
+[[ -z "{fails}" || "${{0##*/}} $*" != *"{fails}"* ]] || [ "$(grep -c -- "{fails}" "{t}/log")" -gt {times} ]
+"""
+                for name in ("dpkg", "apt-get", "uv"):
+                    (t / name).write_text(fake)
+                (t / "sudo").write_text('#!/bin/bash\nexec "$@"\n')
+                for f in ("dpkg", "apt-get", "uv", "sudo"):
+                    (t / f).chmod(0o755)
                 p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh"), "--install"], capture_output=True, text=True, env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}"})
-                browser = (t / "uv.log").read_text() if (t / "uv.log").exists() else ""
-                self.assertEqual(((t / "tries").read_text().count("x"), p.returncode, "install --only-shell chromium" in browser), (tries, rc, rc == 0), red)
+                log = (t / "log").read_text()
+                self.assertEqual((log.count(packages), p.stdout.count("::warning::") + 1 - (rc and fails != browser), p.returncode), (tries, tries, rc), (fails, times, log))
+                if not rc:
+                    self.assertEqual([part for line in log.splitlines()[-4:] for part in ("--configure -a", packages, font, browser) if part in line],
+                                     ["--configure -a", packages, font, browser], fails)
 
     def test_an_unknown_suite_is_refused(self):
         for name in ("wal", "wall", "walls 1/2", "accounts", "--part"):
@@ -288,6 +305,11 @@ class Job(unittest.TestCase):
                 subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=t, check=True, capture_output=True,
                                env={**env, "EVENT": event, "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out")})
                 self.assertEqual((t / "out").read_text(), f"suites={want}", (event, change, rc))
+            (t / "scripts/ci-gate-browser.sh").write_text("echo '[]'\nexit 2\n")
+            (t / "out").write_text("")
+            p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=t, capture_output=True,
+                               env={**env, "EVENT": "push", "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out")})
+            self.assertEqual((p.returncode, (t / "out").read_text()), (2, ""), "a plan that fails is a red step, not an empty plan")
 
 
 class Times(unittest.TestCase):
