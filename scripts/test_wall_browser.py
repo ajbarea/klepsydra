@@ -1895,7 +1895,7 @@ WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.s
   const r = c.getBoundingClientRect(), f = c.querySelector('.figure').getBoundingClientRect(), look = c.querySelector('.look').getBoundingClientRect();
   const base = c.querySelector('.actions').getBoundingClientRect(); // the state's base, which cuts the figure (#968)
   return { name: c.querySelector('.name').textContent, w: +f.width.toFixed(2), rise: +(r.top - f.top).toFixed(1), tall: Math.round(r.height), past: Math.round(f.bottom - base.top),
-    foot: +(base.top - look.bottom).toFixed(1), clipped: getComputedStyle(c.querySelector('.look')).clipPath !== 'none',
+    foot: +(base.top - look.bottom).toFixed(1), base: base.height, clipped: getComputedStyle(c.querySelector('.look')).clipPath !== 'none',
     faded: getComputedStyle(c.querySelector('.figure')).maskImage !== 'none' };
 })"""
 
@@ -1903,6 +1903,7 @@ WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.s
 PLAY_ON_LINE = """() => [...document.querySelectorAll('#wall > .card.has-stand:is(.asking, .tone-error):not(.slim, .orchestrator)')].map((c) => {
   const play = c.querySelector('.play'), line = c.querySelector(c.classList.contains('asking') ? '.ask' : '.error');
   if (!c.dataset.tight || play.hidden) return null;
+  play.scrollIntoView({ block: 'center' }); // clear of the narrow wall's own tabs, fixed at its foot
   const p = play.getBoundingClientRect(), l = line.getBoundingClientRect(), hit = document.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2);
   const words = [...line.querySelectorAll('.ask-lead, .ask-keep')].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
   const on = p.top >= l.top - 4 && p.bottom <= l.bottom + 4 && p.right <= l.right + 1 && words.every((r) => r.right <= p.left + 1 || r.bottom <= p.top + 1);
@@ -1962,7 +1963,7 @@ def workers_at_one_scale(wall):
             got = page.evaluate(WORKERS)
             sizes, rises = {g["w"] for g in got}, {g["rise"] for g in got}
             ok = len(got) >= 9 and len(sizes) == 1 and max(rises) - min(rises) <= 1.1  # a needs-you border is a pixel wider
-            ok = ok and all(g["past"] >= 0 and g["clipped"] and abs(g["foot"]) <= 1 and (g["past"] <= 3 or not g["faded"]) for g in got)
+            ok = ok and all(g["past"] >= 0 and g["clipped"] and -g["base"] <= g["foot"] <= 1 and (g["past"] <= 3 or not g["faded"]) for g in got)
             # What the foot cuts off adds no height: the page is as tall with every figure as without.
             past = page.evaluate("""() => { const tall = () => document.documentElement.scrollHeight; const looks = [...document.querySelectorAll('#wall .look, #wall .aura')];
               const full = tall(); for (const el of looks) el.style.display = 'none';
@@ -3265,7 +3266,7 @@ def band_clear(wall):
 COMFORTABLE_FIT = [  # (width, height, cards, columns, rows); split, the orchestrator's row comes first (#951)
     (945, 1000, 3, 2, 2),
     (958, 1000, 3, 2, 2),
-    (1920, 1000, 8, 4, 2),
+    (1920, 1000, 8, 3, 3),
 ]
 
 
@@ -5534,9 +5535,9 @@ def ledger_docks_wide_and_is_a_dialog_narrow(wall):
 
 def ledger_gives_auto_its_room(wall):
     """Docked, the Ledger narrows the wall and Auto measures the narrower wall:
-    eight comfortable cards fit 1920 but not 1440, so it turns compact and
+    twelve comfortable cards fit 1920 but not 1440, so it turns compact and
     never scrolls. A drag of its separator measures once, on release."""
-    page = wall.open(1920, 1000, 8)
+    page = wall.open(1920, 1000, 12)
     before = page.evaluate(STATE)
     page.click("#ledger-open")
     page.wait_for_selector(LEDGER_READ)
@@ -9089,7 +9090,7 @@ def theme_renames_the_queue_file_keeper(wall):
 def amber_door_sidepanel(wall):
     """Amber Door (#600) shares sidepanel.js with the Ledger: docked push at
     1920, Auto density re-measures, double-click resets width, overlay at 945."""
-    page = wall.open(1920, 1000, 8, query="&layout=E")
+    page = wall.open(1920, 1000, 12, query="&layout=E")
     before = page.evaluate(STATE)
     page.click("#needs-tab")
     page.wait_for_timeout(SETTLE_MS)
