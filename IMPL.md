@@ -1,11 +1,16 @@
 # IMPL: klepsydra main
 
 ## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
-- **Cause**: `forget_reported` dropped a reported pane that works again, and the watch set was read later. A pane that died between the two was in neither, so no GONE.
-- **Fix**: `watch-loop.sh` keeps each dropped pane in `RELEASED` until a `watch-panes.sh` that has it starts; one that left tmux first is reported GONE.
-- **Tests**: a stand-in `tmux` ends the pane just before, or just after, its screen is read. Both checks fail on the old code (87 passed, 2 failed) and pass on this (89).
-- Also: `test_heavy_lock.sh` writes its memory reading in one step, and its repeat check no longer comes near the time limit. That failure was seen once in CI (run 51566312819) and not reproduced.
-- **Next**: review, rebase on main once #1060 is in, PR.
+- **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside
+  another (`watch-panes.sh` names one pane and ends), was never GONE. A screen or a pane list that failed to read dropped a reported pane the same way.
+- **Fix**: `watch-loop.sh` keeps such panes in `OWED` until a watch on them starts or they are GONE (`settle_owed`). `queue_gone` says nothing while tmux does not answer.
+- **Tests** (`test_fleet.sh`, watcher shard): a stand-in `tmux` ends a pane just before or after its screen is read, blanks a screen, or lists nothing; two panes end at
+  once. A failure prints the watcher's own log.
+- Also: `test_heavy_lock.sh` writes its memory reading in one step and holds each level longer than a tenth of its time limit. That failure was seen once in CI (run
+  51566312819) and not reproduced.
+- **Known limit**: `OWED` is in memory, so a restart of the service between two watches still forgets a pane.
+- **Reviewed**: r1 at 7c401dac: 5 Should-fix, 3 nits; all fixed but the limit above.
+- **Next**: r2, CI, merge, restart `fleet-watch`.
 - **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
