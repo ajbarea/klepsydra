@@ -5,6 +5,8 @@ that checks nothing fails, and a red suite makes a red job. Starts no browser.
 """
 
 import ast
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -13,7 +15,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+
+import yaml
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -29,6 +34,59 @@ def wall_cases():
     main = next(n for n in WALL.body if isinstance(n, ast.FunctionDef) and n.name == "main")
     listed = next(n for n in ast.walk(main) if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "cases")
     return [e.id for e in listed.value.elts]
+
+
+WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/browser.yml").read_text())
+# Stands in for `uv run ... python -u -I SUITE ARGS`: runs the suite's own main() with no browser,
+# and with each wall case replaced by one that prints its name and passes, or fails for $RED.
+FAKE_UV = """#!/usr/bin/env python3
+import importlib.util, os, pathlib, sys, types
+at = next(i for i, a in enumerate(sys.argv) if a.endswith("_browser.py"))
+path, sys.argv = pathlib.Path(sys.argv[at]).resolve(), sys.argv[at:]
+red = os.environ.get("RED", "")
+if path.name != "test_wall_browser.py":
+    print("case", path.name)
+    sys.exit(path.name == red)
+class Browser:
+    contexts = ()
+    def launch(self, **_): return self
+    def new_page(self, *a, **k): raise AssertionError("no case opens a page here")
+    def close(self): pass
+class Playwright:
+    chromium = Browser()
+    def __enter__(self): return self
+    def __exit__(self, *_): return False
+api = types.ModuleType("playwright.sync_api")
+api.sync_playwright, api.TimeoutError, api.Error = Playwright, TimeoutError, Exception
+api.__getattr__ = lambda name: object
+sys.modules["playwright"], sys.modules["playwright.sync_api"] = types.ModuleType("playwright"), api
+sys.path.insert(0, str(path.parent))
+spec = importlib.util.spec_from_file_location("wall_suite", path)
+suite = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(suite)
+def stand_in(name):
+    def case(wall):
+        print("case", name)
+        if red == name + " raises": raise ValueError(name)
+        if red != name + " is empty": wall.check(red != name, name, "")
+    case.__name__ = name
+    return case
+for name in os.environ["CASES"].split():
+    setattr(suite, name, stand_in(name))
+sys.exit(suite.main())
+"""
+
+
+def ci_job(suite, red=""):
+    """Run `suite` as its CI job does, through the script, on FAKE_UV: (exit code, the cases it ran)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        uv = pathlib.Path(tmp) / "uv"
+        uv.write_text(FAKE_UV)
+        uv.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "KLEPSYDRA_FAIL_SHOTS")}
+        p = subprocess.run(["bash", str(ROOT / "scripts/ci-gate-browser.sh"), suite], capture_output=True, text=True,
+                           env={**env, "PATH": f"{tmp}:{env['PATH']}", "CASES": " ".join(wall_cases()), "RED": red})
+        return p.returncode, re.findall(r"^case (\S+)$", p.stdout, re.M)
 
 
 def script(*args, changed=None, cwd=ROOT):
@@ -100,7 +158,7 @@ class Job(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             changed = pathlib.Path(tmp) / "changed"
             for f, want in (("src/wall.html", every), ("scripts/fixtures/day-demo.json", every), ("src-tauri/fleet/src/phone.rs", every),
-                            (".github/workflows/browser.yml", every), ("README.md", []), ("fleet/lib.sh", []), ("docs/src/x.md", [])):
+                            (".github/workflows/browser.yml", every), ("fleet/ci_gate.py", every), ("README.md", []), ("fleet/lib.sh", []), ("docs/src/x.md", [])):
                 changed.write_text(f"IMPL.md\n{f}\n")
                 self.assertEqual(json.loads(script("--plan", changed=changed).stdout), want, f)
             gone = script("--plan", changed=pathlib.Path(tmp) / "gone")
@@ -124,9 +182,7 @@ class Job(unittest.TestCase):
 
     def test_a_red_suite_makes_a_red_step(self):
         """The workflow's own step, on a runner script that fails, passes or is missing its suite."""
-        import yaml
-
-        job = yaml.safe_load((ROOT / ".github/workflows/browser.yml").read_text())["jobs"]["suite"]
+        job = WORKFLOW["jobs"]["suite"]
         step = next(s for s in job["steps"] if s.get("name") == "Run the suite")
         self.assertEqual(step["shell"], "bash")
         self.assertFalse([s for s in job["steps"] if s.get("continue-on-error")] or job.get("continue-on-error"))
@@ -159,6 +215,67 @@ class Job(unittest.TestCase):
                 p = subprocess.run(["bash", str(t / "scripts/ci-gate-browser.sh")], capture_output=True, text=True,
                                    env={**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "CI_GATE_CHANGED_FILE": str(t / "changed")})
                 self.assertEqual((p.returncode, p.stdout.count("_browser.py")), (red != "none", 3), red)
+
+
+    def test_ci_runs_every_case_once_and_a_red_one_reddens_its_job(self):
+        """Every job of the plan, through the script and the suite's own main()."""
+        plan = json.loads(script("--plan").stdout)
+        ran = {suite: ci_job(suite) for suite in plan}
+        self.assertEqual({rc for rc, _ in ran.values()}, {0})
+        self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", "test_rooms_browser.py"]))
+        for suite, (_, cases) in ran.items():
+            for how in ("", " raises", " is empty") if suite == plan[0] else ("",):
+                self.assertEqual(ci_job(suite, cases[-1] + how), (1, cases), f"{suite}: {cases[-1]}{how}")
+
+    def test_a_suite_ends_on_its_verdict(self):
+        """Red when a check failed, and when none ran; each suite's main() hands that to the shell."""
+        with open(os.devnull, "w") as null, contextlib.redirect_stdout(null), contextlib.redirect_stderr(null):
+            got = [browser_suite.verdict(*n) for n in ((3, 0), (3, 1), (0, 1), (0, 0))]
+        self.assertEqual(got, [0, 1, 1, 1])
+        for name in ("wall", "phone", "rooms"):
+            tree = ast.parse((HERE / f"test_{name}_browser.py").read_text())
+            main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+            self.assertRegex(ast.unparse(main.body[-1]), r"^return browser_suite\.verdict\((wall|run)\.passed, \1\.failed\)$", name)
+            self.assertEqual(ast.unparse(tree.body[-1].body[0]), "sys.exit(main())", name)
+        with tempfile.TemporaryDirectory() as tmp:  # nor does a picture that cannot be taken end a suite
+            page = types.SimpleNamespace(is_closed=lambda: False, screenshot=lambda **_: (_ for _ in ()).throw(RuntimeError()))
+            os.environ["KLEPSYDRA_FAIL_SHOTS"] = tmp
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as said, contextlib.redirect_stdout(io.StringIO()):
+                    browser_suite.failed(types.SimpleNamespace(contexts=[types.SimpleNamespace(pages=[page])]), "x", 1)
+            finally:
+                del os.environ["KLEPSYDRA_FAIL_SHOTS"]
+            self.assertIn("RuntimeError", said.getvalue())
+
+    def test_the_workflow_runs_what_the_plan_lists(self):
+        """The plan step itself: a pull request gets what it reaches, all if that cannot be told; any
+        other event gets all. Nothing else in the workflow, or in ci.yml's call, skips a job or a step."""
+        plan, suite = WORKFLOW["jobs"]["plan"], WORKFLOW["jobs"]["suite"]
+        self.assertEqual(suite["strategy"]["matrix"], {"suite": "${{ fromJSON(needs.plan.outputs.suites) }}"})
+        self.assertEqual(plan["outputs"], {"suites": "${{ steps.pick.outputs.suites }}"})
+        self.assertEqual((plan.get("if"), suite["if"], suite["needs"]), (None, "needs.plan.outputs.suites != '[]'", "plan"))
+        conditions = {s.get("name"): s["if"] for s in plan["steps"] + suite["steps"] if "if" in s}
+        self.assertEqual(conditions, {"Cache cargo registry and build output": "matrix.suite == 'phone'", "Name the evidence": "failure()",
+                                      "Keep the log and pictures of a failed run": "failure()"})
+        call = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["browser"]
+        self.assertEqual(sorted(call), ["name", "uses"])
+        step = next(s for s in plan["steps"] if s.get("id") == "pick")
+        self.assertEqual((step["shell"], step["env"]), ("bash", {"EVENT": "${{ github.event_name }}"}))
+        every = script("--plan").stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            (t / "fleet").mkdir()
+            (t / "scripts").mkdir()
+            for f in ("ci-gate-browser.sh", "ci-gate-changed.sh"):
+                shutil.copy(HERE / f, t / "scripts")
+            for event, change, rc, want in (("pull_request", "README.md", 0, "[]\n"), ("pull_request", "src/wall.html", 0, every),
+                                            ("pull_request", "README.md", 1, every), ("push", "README.md", 0, every), ("workflow_dispatch", "README.md", 0, every)):
+                (t / "fleet/ci_gate.py").write_text(f"import sys\nassert sys.argv[1:] == ['changed', 'HEAD^1', 'HEAD']\nprint({change!r})\nsys.exit({rc})\n")
+                (t / "out").write_text("")
+                env = {k: v for k, v in os.environ.items() if k != "CI_GATE_CHANGED_FILE"}
+                subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=t, check=True, capture_output=True,
+                               env={**env, "EVENT": event, "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out")})
+                self.assertEqual((t / "out").read_text(), f"suites={want}", (event, change, rc))
 
 
 class Times(unittest.TestCase):

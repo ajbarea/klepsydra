@@ -16,8 +16,8 @@ or any shorter run of them. Wrapping up: the confirm's groups, each card's line
 in both densities, the bar's count, Stop wrap-up and Safe to restart, and End
 all ready sessions… under the same rule as End. With no sessions, or only
 ended ones, the empty state stands in the wall's place, in view and
-unscrolled, and its buttons send only launch_session and clear_session for
-the ended ids; set $KLEPSYDRA_EMPTY_SHOT to a path for a 1920x1000
+unscrolled, and its buttons send only recover_fleet, launch_session and
+clear_session for the ended ids; set $KLEPSYDRA_EMPTY_SHOT to a path for a 1920x1000
 screenshot of it.
 The Queue panel docks beside the wall at 1920 and is a modal dialog at 945,
 resizes from the keyboard, renders the sample file as text only, copies code
@@ -2638,8 +2638,8 @@ IGNITE = "Ignite the forge"
 
 
 def long_folder_fits(wall):
-    """In a narrow window and at half a screen the start button and the clear link stay in view and the page
-    never scrolls sideways. (The button named the launch folder, long ones too, until #626.)"""
+    """In a narrow window and at half a screen the start button and the clear link stay inside its width and the
+    page never scrolls sideways. (The button named the launch folder, long ones too, until #626.)"""
     for width, height in ((420, 320), (945, 1000)):
         page = open_app(wall, width, height, keep=lambda s: s["status"] == "ended")
         got = page.evaluate(EMPTY)
@@ -2648,7 +2648,7 @@ def long_folder_fits(wall):
         fits = not got["wide"] and got["button"] and got["button"][0] >= 0 and got["button"][2] <= width and 0 <= link[0] < link[1] <= width
         wall.check(
             fits and got["start"] == IGNITE,
-            f"at {width}x{height}: Start and Clear in view, no sideways scroll",
+            f"at {width}x{height}: Start and Clear inside the window's width, no sideways scroll",
             {"start": got["start"], "button": got["button"], "link": link, "row": row, "wide": got["wide"]},
         )
         page.close()
@@ -9626,8 +9626,7 @@ def main() -> int:
                                 pg.close()
         browser.close()
     server.shutdown()
-    print(f"{wall.passed} passed, {wall.failed} failed")
-    return 1 if wall.failed else 0
+    return browser_suite.verdict(wall.passed, wall.failed)
 
 
 if __name__ == "__main__":

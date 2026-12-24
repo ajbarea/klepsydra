@@ -9,6 +9,8 @@
   which the required gate does not wait on yet.
 - **Next**: five clean runs (`gh workflow run browser.yml --ref browser-ci-659`); one wall and one phone case broken on purpose on a scratch branch; PR;
   Opus review; merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
+- **Reviewed** (PR #1081): r1 (fresh Opus, on 31a1dd5c): 0 Blocking, 3 Should-fix (the jobs' wiring was untested; two comments named a check that is not there; the
+  pull request path had not run yet), 5 nits; all fixed. 29 mutants of the script, the workflow and the suites' ends are all caught.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
 
 ## Branch fix/news-tables-1062 (#1062): a table in a session's news shows its words

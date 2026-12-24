@@ -1329,8 +1329,7 @@ def main() -> int:
         finally:
             proc.kill()
             proc.wait()
-    print(f"{run.passed} passed, {run.failed} failed")
-    return 1 if run.failed else 0
+    return browser_suite.verdict(run.passed, run.failed)
 
 
 if __name__ == "__main__":

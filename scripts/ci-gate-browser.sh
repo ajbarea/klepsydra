@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/ci-gate-browser.sh [--plan | --install | SUITE]: the wall, phone and rooms pages in a
 # real browser (#659), as CI's Browser suites workflow runs them.
-#   (none)      every suite, one after another, when the change reaches them (make pre-push FULL=1)
+#   (none)      every suite, one after another, when the change reaches them
 #   --plan      the suites as a JSON list, for CI's job matrix: all of them, or none when
 #               CI_GATE_CHANGED_FILE (the list `ci_gate.py changed` prints) reaches no file they
 #               read; with no list, all of them
@@ -17,9 +17,9 @@ for i in $(seq "$wall_parts"); do suites+=("wall $i/$wall_parts"); done
 suites+=(phone rooms)
 
 # What the suites read: the pages, their fixtures and themselves, the phone server's crate and
-# the two scripts it compiles in, and the workflows that run them. ci-gate.toml's
-# browser-suites check names the same paths (test_browser_suite.py holds it).
-reach='^(src/|scripts/|src-tauri/|fleet/voices\.sh$|hooks/klepsydra-launch\.sh$|\.github/workflows/(ci|browser)\.yml$)'
+# the two scripts it compiles in; and what runs them: the workflows, and ci_gate.py, which lists
+# the changed files. test_browser_suite.py looks each file up in the suites and the crate.
+reach='^(src/|scripts/|src-tauri/|fleet/(voices\.sh|ci_gate\.py)$|hooks/klepsydra-launch\.sh$|\.github/workflows/(ci|browser)\.yml$)'
 
 reached() {
   local rc=0

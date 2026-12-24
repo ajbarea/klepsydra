@@ -1376,9 +1376,10 @@ def main():
             browser.close()
     finally:
         httpd.shutdown()
-    print(f"\n{run.passed} passed, {run.failed} failed")
-    sys.exit(1 if run.failed else 0)
+    if args.issue_shots or args.amber_shots:
+        return 0  # pictures only, no checks
+    return browser_suite.verdict(run.passed, run.failed)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

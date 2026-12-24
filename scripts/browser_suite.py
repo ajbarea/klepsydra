@@ -80,7 +80,15 @@ def failed(browser, what, got):
         try:
             page.screenshot(path=str(pathlib.Path(folder) / f"{_shots:02}-{slug}.png"), timeout=5000)
         except Exception as exc:  # the picture is a help, the failure is already counted
-            print(f"  no picture of {what}: {str(exc).splitlines()[0]}", file=sys.stderr)
+            print(f"  no picture of {what}: {(str(exc).splitlines() or [type(exc).__name__])[0]}", file=sys.stderr)
+
+
+def verdict(passed, failed):
+    """A suite's last line and its exit code: red when a check failed, and when none ran at all."""
+    print(f"{passed} passed, {failed} failed")
+    if not passed and not failed:
+        print("no check ran, so nothing was tested", file=sys.stderr)
+    return 0 if passed and not failed else 1
 
 
 def main(argv):
