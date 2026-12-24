@@ -504,31 +504,41 @@ waiting() { # N: until N tickets are in line
   local i
   for i in $(seq 100); do (( $(find "$pl.d" -name 'w.*' -size +0 | wc -l) >= $1 )) && return 0; sleep 0.05; done
 }
-started() { local i; for i in $(seq 100); do grep -qx "$1" "$work/turns" && return 0; sleep 0.05; done; } # NAME
+started() { local i; for i in $(seq 200); do grep -qx "$1" "$work/turns" && return 0; sleep 0.05; done; } # NAME
 : >"$work/turns"; rm -f -- "$pl.d/turns"
-turn "$agA" a1 3; started a1
+mkdir -p "$work/kd/history"
+turn "$agA" a1 6; started a1
 turn "$agA" a2 0.2; waiting 1; turn "$agA" a3 0.2; waiting 2; turn "$agB" b1 0.2; waiting 3; turn "$agB" b2 0.2; wait
 check "the other agent goes before the first one's second run, and then they alternate" "$(tr '\n' ' ' <"$work/turns")" "a1 b1 a2 b2 a3 "
 check "a waiter says who goes first, and why" \
   "$(grep -c "in line behind 1 (first: pid [0-9]*, this agent's own, queued before)" "$work/turn.a3") $(grep -c 'in line' "$work/turn.b1")" "1 0"
+check "the wall's history keeps when it waited its turn, behind how many, and why" \
+  "$(cat "$work"/kd/history/*.jsonl | jq -r --arg s "$agA" 'select(.e == "took" and .sid == $s and .line) | .line[0] | "\(.[0] > 1e9) \(.[1]) \(.[2])"' | tail -n 1)" "true 1 this agent's own, queued before"
+rm -rf -- "$work/kd/history"
 : >"$work/turns"
-turn "$agA" a1 1.5 2; started a1; turn "$agA" a2 0.2 2; started a2
+turn "$agA" a1 3 2; started a1; turn "$agA" a2 3 2; started a2
 check "an agent alone in the pool gets both slots" "$(tr '\n' ' ' <"$work/turns")$(jobs -pr | wc -l)" "a1 a2 2"
 wait
 # A run in the pool counts, whichever agent started last: B's finished run is newer than A's, which still runs.
 : >"$work/turns"
-turn "$agA" a1 6 2; started a1; turn "$agB" b1 1.5 2; started b1
+turn "$agA" a1 9 2; started a1; turn "$agB" b1 5 2; started b1
 turn "$agA" a2 0.2 2; waiting 1; turn "$agB" b2 1 2; wait
 check "an agent with a run in the pool waits for one with none, though that one had a later turn" "$(tr '\n' ' ' <"$work/turns")" "a1 b1 b2 a2 "
+# A's big run keeps the free slot until it fits; an agent that never had a turn does not pass it.
+: >"$work/turns"
+turn "$agB" b1 6 2; started b1; FLEET_HEAVY_MIN_MIB=9800 turn "$agA" big 0.2 2; waiting 1
+for _ in $(seq 100); do grep -q ' 1 ' "$pl.d"/w.* && break; sleep 0.05; done
+turn cccccccc-3e4f-4a5b-8c6d-7e8f9a0b1c2d c1 0.2 2; wait
+check "a run that holds a slot until it fits keeps its turn" "$(tr '\n' ' ' <"$work/turns")$(grep -c 'behind 1 (first: pid [0-9]*, it keeps a slot until it fits)' "$work/turn.c1")" "b1 big c1 1"
 # A ticket of the version before (no agent in it) keeps arrival order for all while it waits.
 : >"$work/turns"; sleep 60 & old_w=$!
-turn "$agA" a1 2; started a1
+turn "$agA" a1 5; started a1
 printf '%s %s repo: old\n' $((EPOCHSECONDS + 100)) "$(readlink /proc/self/ns/pid | tr -dc 0-9)" >"$pl.d/w.9000000000000000.$old_w"
-turn "$agA" a2 0.2; waiting 2; turn "$agB" b1 0.2; waiting 3; sleep 4
+turn "$agA" a2 0.2; waiting 2; turn "$agB" b1 0.2; waiting 3; started a2; started b1
 rm -f -- "$pl.d/w.9000000000000000.$old_w"; kill "$old_w"; wait
 check "beside a ticket of the version before, all go by arrival" "$(tr '\n' ' ' <"$work/turns")" "a1 a2 b1 "
 printf 'x\n%s 1 2\n- 12 0 0\n' "$agA" >"$pl.d/turns"
-check "a broken turns file holds no one up, and is put right" "$(pv echo ok 2>&1) $(grep -c '^- [0-9]\{16\} [0-9]* [0-9]*$' "$pl.d/turns")" "ok 1"
+check "a broken turns file holds no one up, and is put right" "$(pv echo ok 2>&1) $(grep -c '^- [0-9]\{16\} [0-9]* [0-9]* [0-9]*$' "$pl.d/turns")" "ok 1"
 
 # A waiter that died (SIGKILL: no trap ran) keeps no place in the line, even
 # when its pid now belongs to another live process: its heartbeat went stale.

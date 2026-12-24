@@ -53,7 +53,8 @@ at its floor.
 Waiters hold tickets in `/tmp/fleet-heavy.lock.d`, and agents (Claude Code
 sessions) take turns. First goes the agent with the fewest runs in the pool,
 then the one whose latest run started longest ago, then the oldest ticket. So
-an agent alone gets every slot, and one with ten tickets holds up no other. Give
+an agent alone gets every slot, and one with ten tickets holds up no other. One
+that keeps a slot while it waits for room keeps its turn. Give
 each job its own `fleet heavy`: a script of ten keeps its slot for all ten. Each waiter rewrites its ticket's expiry every poll (five of its own
 polls, at least 30 s ahead), so a waiter killed outright loses its place at
 once when its pid is gone, and at its expiry when the pid was reused. Only the
@@ -84,7 +85,8 @@ sampled every `FLEET_HEAVY_SAMPLE_S` seconds; a daemon that detaches (a tmux
 server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`
 (the older `.1` is dropped), decided under a lock on the log; the estimate reads both. The wall reads the same runs from JSON lines in
 `$KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl` (#656): `queued` when a run must wait,
-`took` when it has its slot, `ran` when it ends, `left` when a waiter is stopped
+`took` when it has its slot (`line`: when it waited its turn, behind how many
+and why, the first six times), `ran` when it ends, `left` when a waiter is stopped
 in line. `took` names the slots it keeps, the pool's size as it saw it and
 `until`, when its time limit ends it, so the wall counts a run in progress and
 lets go of one that was killed without a `ran` (#974), at that time or when the

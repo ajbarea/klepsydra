@@ -3,10 +3,12 @@
 ## Branch feat/fair-1065 (#1065): agents take turns in the heavy pool's line
 - **Slice**: `heavy.sh`: a ticket names its agent (the Claude Code session, "-" outside one). `first_in_line` picks the agent with the fewest runs in the pool,
   then the one whose latest run started longest ago, then the oldest ticket. `LOCK.d/turns` keeps each start, written with the door held.
-- A waiter reads the line again once it holds the door: a run may have started since. One that lost its turn to a newer ticket gives its slots back.
+- A waiter reads the line again once it holds the door: a run may have started since. One that keeps a slot while it waits for room says so in its ticket and keeps its turn.
 - **Upgrade**: waiters of the version before go by arrival alone. While one of their tickets (no agent in it) waits, all do, or two could each wait for the other.
 - **Left as it was**: a script of many jobs under one `fleet heavy` keeps its slot for all of them; `docs/heavy.md` says to give each its own.
-- **Next**: fresh review, CI, merge.
+- **Reviewed**: r1 at c68f3e1e: 0 Blocking, 2 Should-fix (a big run passed by every new agent; waiters in two pid namespaces that counted
+  each other's runs differently), 4 nits; all fixed but one: no test covers the second reading under the door (its window is microseconds).
+- **Next**: CI, merge.
 - **Verify**: `make test-heavy-lock`.
 
 ## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
