@@ -174,10 +174,7 @@ pub fn move_meter(
             all.find(|d| (d.bounds.x, d.bounds.y) == (x, y))
         })
         .unwrap_or_else(|| here.clone());
-    let stand = Stand {
-        rect: from,
-        on: crate::stood(&window).unwrap_or(here.bounds),
-    };
+    let stand = crate::stand(&window, from).unwrap_or(Stand::new(from, here.bounds));
     // Windows sizes it for a monitor of another scale as it lands there, so its
     // place is worked out at that size and it is moved at this one (`crate::enter`).
     crate::send(&window, from, geometry::landed(stand, &here, &there, x, y))?;

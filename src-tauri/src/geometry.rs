@@ -92,20 +92,51 @@ pub fn grow_from_edges(old: Rect, w: i32, h: i32, monitor: Rect) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// Where a window stands, and the bounds of the screen it was put there on.
-/// That screen may have changed or gone since, with the window left behind.
+/// Where a window stands (`rect`), where it was put (`put`), and the bounds of
+/// the screen it was put on. The two rects differ once the system has scaled
+/// the window, and that screen may have changed or gone, with the window left
+/// behind.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stand {
     pub rect: Rect,
+    pub put: Rect,
     pub on: Rect,
 }
 
 impl Stand {
+    /// A window put at `rect` on a screen at `on`.
+    pub fn new(rect: Rect, on: Rect) -> Stand {
+        let put = rect;
+        Stand { rect, put, on }
+    }
+
+    /// A window asked to go to `rect`: its screen is the one most of `rect` is
+    /// on, whether or not it has arrived. `None` with no monitors.
+    pub fn sent(rect: Rect, displays: &[Display]) -> Option<Stand> {
+        nearest(&rect, displays).map(|d| Stand::new(rect, d.bounds))
+    }
+
+    /// The same window, now at `rect`. At another size the system has scaled
+    /// it, and where it was put still says what it hangs past; only moved, it
+    /// was put where it is.
+    pub fn now_at(self, rect: Rect) -> Stand {
+        let scaled = (rect.w, rect.h) != (self.put.w, self.put.h);
+        let put = if scaled { self.put } else { rect };
+        Stand { rect, put, ..self }
+    }
+
+    /// Where it belongs on `monitor`: as it stands, but past an edge only as
+    /// [`Stand::past`] says. What "Set home here" saves.
+    pub fn settled(self, monitor: Rect) -> Rect {
+        keep_past(self.rect, monitor, self.past(monitor))
+    }
+
     /// How far past an edge it hangs, across and down ([`share`]). Only past an
-    /// edge it hung past on its own screen, and is past on `monitor` now: a
-    /// screen that shrank or went away pushes nothing past an edge.
+    /// edge it was put past on its own screen, and is past on `monitor` now: a
+    /// larger scale, or a screen that shrank or went away, pushes nothing past
+    /// an edge.
     fn past(self, monitor: Rect) -> (Option<f64>, Option<f64>) {
-        let (then, now) = (shares(self.rect, self.on), shares(self.rect, monitor));
+        let (then, now) = (shares(self.put, self.on), shares(self.rect, monitor));
         let both = |then: Option<f64>, now: Option<f64>| {
             past(then).filter(|t| past(now).is_some_and(|n| (n < 0.0) == (*t < 0.0)))
         };
@@ -126,8 +157,7 @@ impl Stand {
         };
         let (x, w) = span(rect.x, rect.w, monitor.x, monitor.w);
         let (y, h) = span(rect.y, rect.h, monitor.y, monitor.h);
-        let on = Rect::new(x, y, w, h);
-        Stand { rect, on }
+        Stand::new(rect, Rect::new(x, y, w, h))
     }
 }
 
@@ -653,7 +683,7 @@ mod tests {
 
     /// A window put at `rect` on SCREEN.
     fn stand(rect: Rect) -> Stand {
-        Stand { rect, on: SCREEN }
+        Stand::new(rect, SCREEN)
     }
 
     /// How far `r` hangs past the left, right, top and bottom of `m`.
@@ -735,7 +765,7 @@ mod tests {
             for (x, y) in PLACES {
                 let from = at_shares(Rect::new(m.x, m.y, 420, 100), m, x, y);
                 let (mut at, mut last) = (from, None);
-                let on = |rect| Stand { rect, on: m };
+                let on = |rect| Stand::new(rect, m);
                 for (w, h) in [(462, 110), (990, 236), (640, 32), (315, 75), (420, 100)] {
                     let grown = regrow(on(at), last, w, h, m);
                     (at, last) = (grown.1, Some(grown));
@@ -826,7 +856,7 @@ mod tests {
             let from = Rect::new(-2000, 300, 420, 58);
             for (x, y) in PLACES {
                 let on = here.bounds;
-                let to = landed(Stand { rect: from, on }, &here, &there, x, y);
+                let to = landed(Stand::new(from, on), &here, &there, x, y);
                 assert_eq!(shares(to, SCREEN).0.map(|s| s < 0.0), x.map(|s| s < 0.0));
                 let first = way_in(from, to, SCREEN);
                 assert_eq!((first.w, first.h), (from.w, from.h));
@@ -891,14 +921,14 @@ mod tests {
             (Rect::new(-315, 500, 420, 100), left, (0, 500)),
             (Rect::new(1815, 1200, 420, 100), right, (1500, 980)),
         ] {
-            for (how, to) in placed_again(Stand { rect, on }) {
+            for (how, to) in placed_again(Stand::new(rect, on)) {
                 assert_eq!(over(to, SCREEN), [0; 4], "{rect:?} {how}");
                 let (x, y) = (how != "slid across", how != "slid down");
                 assert!(!x || to.x == back.0, "{rect:?} {how} {to:?}");
                 assert!(!y || to.y == back.1, "{rect:?} {how} {to:?}");
             }
             // The next resizes grow from there and end there.
-            let first = regrow(Stand { rect, on }, None, 420, 100, SCREEN);
+            let first = regrow(Stand::new(rect, on), None, 420, 100, SCREEN);
             let next = regrow(stand(first.1), Some(first), 840, 200, SCREEN);
             assert_eq!(over(next.1, SCREEN), [0; 4]);
             let last = regrow(stand(next.1), Some(next), 420, 100, SCREEN);
@@ -910,10 +940,7 @@ mod tests {
     fn past_an_edge_of_a_screen_that_changed_it_is_as_far_past_the_new_one() {
         let large = Rect::new(0, 0, 2560, 1440);
         // 42 of 420 off the right, 10 of 100 off the bottom.
-        let from = Stand {
-            rect: Rect::new(2182, 1350, 420, 100),
-            on: large,
-        };
+        let from = Stand::new(Rect::new(2182, 1350, 420, 100), large);
         for (how, to) in placed_again(from) {
             let off = [0, 42, 0, 10];
             let want = match how {
@@ -931,6 +958,84 @@ mod tests {
         assert_eq!(regrow(stand(rect), None, 420, 100, large).1, rect);
         assert_eq!(keep_docked(stand(rect), rect, large), rect);
         assert_eq!(landed(stand(rect), &own, &own, Some(0.0), None).y, 1005);
+    }
+
+    /// `put` as the system leaves it at another scale: its corner kept.
+    fn scaled(put: Rect, scale: f64) -> Stand {
+        let sized = |v: i32| (f64::from(v) * scale).round() as i32;
+        let (w, h) = (sized(put.w), sized(put.h));
+        stand(put).now_at(Rect { w, h, ..put })
+    }
+
+    #[test]
+    fn a_larger_scale_alone_pushes_nothing_past_an_edge() {
+        // Over the taskbar, in the corner, and a pixel short of both edges.
+        for (x, y) in [(300, 1016), (1500, 1016), (1499, 1015)] {
+            for scale in [1.25, 1.5] {
+                let from = scaled(Rect::new(x, y, 420, 64), scale);
+                assert!(over(from.rect, SCREEN)[3] > 0);
+                for (how, to) in placed_again(from) {
+                    assert_eq!(over(to, SCREEN), [0; 4], "{x} at {scale}: {how}");
+                    assert_eq!((to.w, to.h), (from.rect.w, from.rect.h));
+                }
+                assert_eq!(over(from.settled(SCREEN), SCREEN), [0; 4]);
+            }
+        }
+        // Put 42 of 420 past the right and 16 of 64 past the bottom, it still is.
+        let from = scaled(Rect::new(1542, 1032, 420, 64), 1.5);
+        let to = regrow(from, None, 630, 96, SCREEN).1;
+        assert_eq!(over(to, SCREEN), [0, 63, 0, 24]);
+        assert_eq!(from.settled(SCREEN), to);
+    }
+
+    #[test]
+    fn only_another_size_is_the_systems_doing() {
+        let from = stand(Rect::new(1500, 980, 420, 100));
+        // Moved past an edge at its size, by a window manager's own drag: put there.
+        let moved = Rect::new(1542, 980, 420, 100);
+        assert_eq!(from.now_at(moved), stand(moved));
+        // At another size, its place is still the one it was put at.
+        for (w, h) in [(420, 125), (525, 100)] {
+            let now = from.now_at(Rect::new(1500, 980, w, h));
+            assert_eq!((now.put, now.on), (from.put, SCREEN));
+        }
+        assert_eq!(
+            from.now_at(Rect::new(1500, 980, 525, 125)).now_at(from.put),
+            from
+        );
+    }
+
+    #[test]
+    fn sent_to_another_screen_it_stands_on_that_one_before_it_arrives() {
+        let left = Rect::new(-1920, 0, 1920, 1080);
+        let all = [display("A", left), display("B", SCREEN)];
+        // Past the right screen's far edge, and past the edge the two share.
+        for (x, off) in [(1510, [0, 10, 0, 0]), (-105, [105, 0, 0, 0])] {
+            let to = Rect::new(x, 500, 420, 100);
+            let there = Stand::sent(to, &all).unwrap();
+            assert_eq!(there, stand(to));
+            let next = regrow(there, None, 420, 100, SCREEN).1;
+            assert_eq!((next, over(next, SCREEN)), (to, off));
+        }
+        assert_eq!(Stand::sent(SCREEN, &[]), None);
+    }
+
+    #[test]
+    fn home_set_outside_a_shrunken_screen_is_wholly_on_it() {
+        let large = Rect::new(0, 0, 2560, 1440);
+        let own = [display("A", SCREEN)];
+        let saved = |at: Stand| {
+            let h = home(at.settled(SCREEN), own[0].clone());
+            home_rect(&h, 420.0, 100.0, &own).unwrap()
+        };
+        let low = Rect::new(300, 1340, 420, 100);
+        assert_eq!(saved(Stand::new(low, large)), Rect::new(300, 980, 420, 100));
+        // Anywhere it was put on its own screen, home is that very place.
+        for (x, y) in PLACES {
+            let at = at_shares(Rect::new(0, 0, 420, 100), SCREEN, x, y);
+            assert_eq!(stand(at).settled(SCREEN), at);
+            assert_eq!(saved(stand(at)), at);
+        }
     }
 
     #[test]
@@ -992,7 +1097,7 @@ mod tests {
         };
         let was = Rect::new(-1500, 300, 420, 58);
         let (x, y) = shares(was, small.bounds);
-        let on = |rect, d: &Display| Stand { rect, on: d.bounds };
+        let on = |rect, d: &Display| Stand::new(rect, d.bounds);
         let there = landed(on(was, &small), &small, &large, Some(1.0), Some(1.0));
         assert_eq!(there, Rect::new(2880 - 630, 1620 - 87, 630, 87));
         assert_eq!(landed(on(there, &large), &large, &small, x, y), was);

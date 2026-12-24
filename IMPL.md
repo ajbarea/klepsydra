@@ -3,8 +3,9 @@
 ## Branch feat/meter-edge (#1050): the meter may go a little past the screen's edge
 - **Slice**: `geometry.rs` holds the one allowance (`PAST`, `most_off`): Settings' place sliders run from -10% to 110%, and past an edge they count the
   meter's own size, a quarter of it at the ends, each way on its own. `keep_past` carries it through a resize, a pinned zoom, a restart and a home saved there;
-  an axis that did not hang stays wholly on. `Stand` is a place with the bounds of the screen it was put there on (`Stood` in main.rs, `on` in pref `last`): past an
-  edge counts only if it hung past the same edge there, so a screen that shrank or went away pushes nothing out. An older `last` has no bounds: a quarter off or
+  an axis that did not hang stays wholly on. `Stand` is where the meter is, where it was put and the bounds of the screen it was put on (`Stood` in main.rs, `on` in pref
+  `last`): past an edge counts only if it was put past the same edge there, so a larger scale or a screen that shrank or went away pushes nothing out. A move at the
+  same size counts as put there; only another size is the system's doing (`now_at`). The screen comes from the rect asked for, since X11 moves later (`sent`). An older `last` has no bounds: a quarter off or
   less hung there, more was a larger screen (`Stand::guess`). `meterhand.js` `pixels` is the page's copy of the sum for the drawing and the words;
   `src-tauri/src/meter_shares.txt` holds both to one answer.
 - **Found on the way**: the window-state plugin restores a corner only when it lies on some monitor, so a meter past the left or top edge reopened at its default
@@ -12,8 +13,9 @@
 - **Verify**: `node --test src/*.test.js`; `fleet heavy bash scripts/build-windows.sh --check`; `fleet heavy uv run -q --no-project --with playwright
   python -I scripts/test_meter_sliders_browser.py`.
 - **Checked live** at fcaf85c3: all four ends, a resize in a corner, home from the tray, Reset, restarts past two corners. **Not live**: a screen that shrinks or
-  goes away, a second monitor beside the edge, one of another scale.
-- **Reviewed** once at fcaf85c3: one Should-fix (the old place was judged against the new screen) and one nit (Reset's words), both fixed.
+  goes away, another scale, a second monitor beside the edge, Linux.
+- **Reviewed**: r1 at fcaf85c3: 1 Should-fix (the old place was judged against the new screen), 1 nit (Reset's words); r2 at 4e2e89cc: 2 Should-fix (a larger scale
+  alone, X11's late move), 1 nit (home set outside a shrunken screen). All fixed.
 - **Next**: a fresh reader for the fix, merge.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens

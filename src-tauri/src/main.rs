@@ -68,12 +68,12 @@ const SETTLE: Duration = Duration::from_millis(500);
 #[derive(Default)]
 struct Resized(Mutex<Option<(Stand, Rect)>>);
 
-/// The bounds of the screen the gauge was last put on, by the app or by a drag
-/// (none while one moves it). Kept when that screen changes or goes away: the
-/// gauge may be left outside what is there now, and that is not a place past
-/// an edge that anyone gave it.
+/// Where the gauge was last put, by the app or by a drag (none while one moves
+/// it), and on which screen. Kept when the system scales the gauge, or when that
+/// screen changes or goes away: the gauge may then lie past an edge, and that is
+/// not a place anyone gave it.
 #[derive(Default)]
-struct Stood(Mutex<Option<Rect>>);
+struct Stood(Mutex<Option<Stand>>);
 
 /// Where the statusLine hook publishes: Tauri's app-local-data dir, not the
 /// install dir, which a per-machine install puts under Program Files where the
@@ -392,14 +392,13 @@ fn display_of(m: &tauri::Monitor) -> Display {
     }
 }
 
-/// Put the gauge at `to`, and keep the screen it stands on now ([`Stood`]).
+/// Put the gauge at `to`, and keep where that is ([`Stood`]). Its screen is
+/// worked out from the rect: X11 moves the window only later.
 fn place(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<(), String> {
-    if to != from {
-        shift(window, to)?;
-    }
-    let on = monitor_under(window);
+    let at = if to == from { to } else { shift(window, to)? };
+    let put = Stand::sent(at, &displays(window));
     if let Ok(mut stood) = window.state::<Stood>().0.lock() {
-        *stood = on;
+        *stood = put;
     }
     Ok(())
 }
@@ -410,31 +409,36 @@ fn monitor_under(window: &tauri::WebviewWindow) -> Option<Rect> {
     on.map(|m| monitor_rect(&m))
 }
 
-/// The bounds of the screen the gauge was put on ([`Stood`]).
-fn stood(window: &tauri::WebviewWindow) -> Option<Rect> {
+/// The gauge at `at`, where it is now, with where it was put ([`Stood`]).
+fn stand(window: &tauri::WebviewWindow, at: Rect) -> Option<Stand> {
     let known = window.state::<Stood>().0.lock().ok().and_then(|s| *s);
-    known.or_else(|| monitor_under(window))
+    known
+        .map(|s| s.now_at(at))
+        .or_else(|| Stand::sent(at, &displays(window)))
 }
 
 /// Move and resize to `to`, and tell the grip watcher, which also saves the
 /// spot once the moves settle. A window that lands on a monitor of another scale
-/// is resized for it before this returns, so its rect is read back.
-fn shift(window: &tauri::WebviewWindow, to: Rect) -> Result<(), String> {
+/// is resized for it before this returns, so its rect is read back. Returns
+/// where the gauge is then, or will be once the move has landed.
+fn shift(window: &tauri::WebviewWindow, to: Rect) -> Result<Rect, String> {
     let request = |at: Rect| {
         if let Ok(mut r) = window.state::<Requested>().0.lock() {
             *r = Some((at, Instant::now()));
         }
     };
     let scale = window.scale_factor().ok();
-    request(to);
-    move_resize(window, to)?;
+    let mut at = to;
+    request(at);
+    move_resize(window, at)?;
     if window.scale_factor().ok() != scale {
         if let Some(landed) = placement(window) {
-            request(landed);
+            at = landed;
+            request(at);
         }
     }
     window.state::<Moved>().0.store(true, Ordering::Relaxed);
-    Ok(())
+    Ok(at)
 }
 
 /// Bring the gauge onto the monitor `to` lies on, when it is not on it yet
@@ -551,14 +555,11 @@ fn set_size(
     } else {
         None
     };
-    let stand = |on: Rect| Stand {
-        rect: from,
-        on: stood(&window).unwrap_or(on),
-    };
+    let stand = |on: Rect| stand(&window, from).unwrap_or(Stand::new(from, on));
     let mut base = None; // what an unpinned resize grew from
     let to = match (first, last, cursor, monitor) {
         (true, Some((rect, on)), _, Some(m)) => {
-            let last = on.map_or_else(|| Stand::guess(rect, m), |on| Stand { rect, on });
+            let last = on.map_or_else(|| Stand::guess(rect, m), |on| Stand::new(rect, on));
             let (grown, to) = geometry::regrow(last, None, w, h, m);
             base = Some(grown);
             to
@@ -661,12 +662,17 @@ fn displays(window: &tauri::WebviewWindow) -> Vec<Display> {
         .collect()
 }
 
-/// Remember where the gauge sits now, at its size, and on which monitor.
+/// Remember where the gauge sits now, at its size, and on which monitor; wholly
+/// on it if only a changed screen or scale left it past an edge.
 fn set_home(window: &tauri::WebviewWindow) {
-    let (Some(at), Ok(Some(monitor))) = (current(window), window.current_monitor()) else {
+    let all = displays(window);
+    let Some(stand) = current(window).and_then(|at| stand(window, at)) else {
         return;
     };
-    let d = display_of(&monitor);
+    let Some(d) = geometry::nearest(&stand.rect, &all) else {
+        return;
+    };
+    let at = stand.settled(d.bounds);
     let home = serde_json::json!({
         "rect": rect_json(at),
         "monitor": { "name": d.name, "bounds": rect_json(d.bounds), "scale": d.scale },
@@ -691,21 +697,20 @@ fn saved_home(app: &tauri::AppHandle) -> Option<Home> {
 }
 
 /// Save where the window is, for the next launch: the plugin keeps its
-/// corner, and the full rect lets the first sizing keep the edge it sat on. Its
-/// screen's bounds go with it, since another may be there by then.
+/// corner, and the full rect lets the first sizing keep the edge it sat on. It
+/// is the rect the gauge was put at, with its screen's bounds, since the scale
+/// and the screen may be others by then.
 fn remember(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
     let _ = app.save_window_state(tauri_plugin_window_state::StateFlags::POSITION);
-    let on = stood(window);
-    if let (Some(on), Ok(mut stood)) = (on, window.state::<Stood>().0.lock()) {
-        stood.get_or_insert(on);
+    let Some(stand) = current(window).and_then(|at| stand(window, at)) else {
+        return;
+    };
+    if let Ok(mut stood) = window.state::<Stood>().0.lock() {
+        stood.get_or_insert(stand);
     }
-    if let Some(r) = current(window) {
-        let mut last = rect_json(r);
-        if let Some(on) = on {
-            last["on"] = rect_json(on);
-        }
-        write_pref(app, "last", last);
-    }
+    let mut last = rect_json(stand.put);
+    last["on"] = rect_json(stand.on);
+    write_pref(app, "last", last);
 }
 
 /// Where the gauge at `from` goes home to: where the tray's "Set the meter's
