@@ -18,9 +18,9 @@ needs nothing else from klepsydra.
 
 ## Install
 
-In a clone of this repository, print the line, compare its commit with
-[the newest one on GitHub](https://github.com/ajbarea/klepsydra/commits/main), and paste it into
-Windows PowerShell:
+In a clone of this repository, print the line, compare it with
+[the one on GitHub](https://github.com/ajbarea/klepsydra/blob/main/docs/fleet-guard.md#install), and
+paste it into Windows PowerShell:
 
 ```bash
 bash fleet/root/paste.sh --memory-only

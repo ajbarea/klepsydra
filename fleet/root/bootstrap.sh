@@ -15,7 +15,7 @@ SBIN=/usr/local/sbin
 UNITS=/etc/systemd/system
 # test_root.py holds these to the files beside this one; `test_root.py --write` updates them.
 SUMS="\
-98a96ba9c9f99dac10a1c00b164dd0605e867bb0f0fc4e11ccc1df42b79a6e3f  wsl-defrag
+7ab8cd794ea9ffa17388e26d43a1cd3e4c748d24c16dc1911e2d12a62226a050  wsl-defrag
 98b8e96d656f11614574419acc63857c023005c5fc7de08989803d3908c005ba  wsl-defrag.service
 f44390ae4082f25446795fd9b0d0733d3c87bb8aee2e1b61a449094d387d7f6d  wsl-defrag.timer
 f5b463984d315d97fe236c80817a48a8ad9b2c1b8f1f46b5ca51c59b34c132dd  fleet-guard-update

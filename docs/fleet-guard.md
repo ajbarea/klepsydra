@@ -175,7 +175,12 @@ place is whole and the line can be run again. Sessions pick a change up at their
 The first time, a longer line installs that command and the [memory timer](wsl-memory.md).
 `bash fleet/root/paste.sh` prints it; it ends with `ALL DONE`. A stop half way, or a WSL timeout, is
 answered by pasting it again. Any session can change what prints that first line, so before pasting,
-compare its commit with [the newest one on GitHub](https://github.com/ajbarea/klepsydra/commits/main).
+compare it with this one, read on GitHub's own page: only `COMMIT` and `HASH` may differ, and both
+`COMMIT`s are [the newest one there](https://github.com/ajbarea/klepsydra/commits/main).
+
+```powershell
+$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; t=$(mktemp -d); curl -q -fsSL --proto =https --retry 4 --max-time 60 --max-filesize 1000000 -o $t/b https://raw.githubusercontent.com/ajbarea/klepsydra/COMMIT/fleet/root/bootstrap.sh; echo HASH $t/b | sha256sum -c --quiet; /bin/bash --noprofile --norc $t/b COMMIT; rm -r $t'
+```
 
 | `fleet-guard-update` | Why |
 |---|---|

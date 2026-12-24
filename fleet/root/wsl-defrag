@@ -8,6 +8,7 @@
 # file cache and the names cached with it, which gives compaction room. docs/wsl-memory.md has the measurements.
 # No option or variable changes what it does: it runs as root.
 
+PATH=/usr/sbin:/usr/bin:/sbin:/bin # systemd's own begins with /usr/local, which some machines let a user write
 PROC=/proc
 STATE=/run/wsl-defrag # what the last pass that acted left; root-owned, gone at a restart
 

@@ -18,4 +18,4 @@ up = {"__name__": "up"}
 exec(compile(show("fleet-guard-update"), "fleet-guard-update", "exec"), up)
 print(up["paste_line"](sha, show("bootstrap.sh"), only))
 EOF
-echo "Before you paste it: $commit must be the newest commit on https://github.com/ajbarea/klepsydra/commits/main" >&2
+echo "Before you paste it: $commit must be the newest commit on https://github.com/ajbarea/klepsydra/commits/main, and the rest the line in https://github.com/ajbarea/klepsydra/blob/main/docs/fleet-guard.md" >&2

@@ -413,7 +413,10 @@ jobs:
           # The commit as pushed, which GitHub serves by its SHA, not the merge a pull request gets.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: The paste, as root
-        run: bash fleet/root/ci-root.sh
+        run: |
+          # A branch from before the root helpers has none to install (the merge's own tests need the file).
+          [[ -e fleet/root/ci-root.sh ]] || { echo "::notice::no root helpers on this branch yet"; exit 0; }
+          bash fleet/root/ci-root.sh
 
   # Branch protection requires this check by name: it passes only when every half did.
   # always(), not !cancelled(): a skipped job reports success, even as a required check.

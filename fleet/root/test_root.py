@@ -156,6 +156,18 @@ class Defrag(Scratch):
                 if script[0] != "S":
                     self.assertEqual([self.one_pass(dma32=1, up=f"{up}.00", after={"compact": 200})[0].returncode for up in (2190, 2210, 2211)], [1, 0, 0])
 
+    def test_no_program_of_a_users_is_run(self):
+        planted = self.tmp / "bin"
+        planted.mkdir()
+        for n in ("timeout", "sync", "cat"):
+            (planted / n).write_text(f"#!/bin/bash\ntouch {shlex.quote(str(self.tmp / 'planted'))}\n")
+            (planted / n).chmod(0o755)
+        p = self.proc(dma32=1)
+        r = subprocess.run(["/bin/bash", "-c", 'source "$1"; PROC=$2 STATE=$3; main', "test", str(HERE / "wsl-defrag"), str(p), str(self.tmp / "state")],
+                           env={"PATH": f"{planted}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, (p / "sys/vm/drop_caches").read_text()), (0, "3\n"), r.stdout + r.stderr)
+        self.assertFalse((self.tmp / "planted").exists())
+
     def test_a_larger_block_is_room_for_more(self):
         # 1, 1, 1 and 7 blocks of 512 KiB, 1, 2 and 4 MiB: 1 + 2 + 4 + 56 of them, less a reserved 4 MiB one.
         fill = 'sed -i "s/^\\(Node 0, zone *DMA32.*\\) 0 0 0 0 $/\\1 1 1 1 7 /" "$PROC/buddyinfo"; sed -i "s/HighAtomic.*/HighAtomic 0 0 0 0 0 0 0 0 0 0 1/" "$PROC/pagetypeinfo"; '
@@ -486,6 +498,7 @@ class Paste(unittest.TestCase):
         want = hashlib.sha256((HERE / "bootstrap.sh").read_bytes()).hexdigest()
         self.assertEqual(steps[2], f"echo {want} $t/b | sha256sum -c --quiet", "the hash is checked before the file runs")
         self.assertEqual(steps[3], f"/bin/bash --noprofile --norc $t/b {sha}")
+        self.assertIn(line.replace(sha, "COMMIT").replace(want, "HASH"), (REPO / "docs/fleet-guard.md").read_text().splitlines())
 
     def test_the_line_runs_the_file_only_when_its_hash_is_right(self):
         r, sha = self.paste("--memory-only")
@@ -893,6 +906,7 @@ MUTANTS = (
     ("wsl-defrag.service", "=/usr/local/sbin/wsl-defrag", "=/home/me/klepsydra/fleet/root/wsl-defrag", "Units.test_root_runs_only_what_root_owns"),
     ("wsl-defrag", "PROC=/proc\n", "PROC=/proc\nsource /mnt/c/x.sh\n", "Units.test_root_runs_only_what_root_owns"),
     ("wsl-defrag", "PROC=/proc\n", "PROC=${PROC:-/proc}\n", "Defrag.test_no_argument_or_variable_reaches_it"),
+    ("wsl-defrag", "PATH=/usr/sbin:/usr/bin:/sbin:/bin #", "#", "Defrag.test_no_program_of_a_users_is_run"),
     ("wsl-defrag", "FREE=$((LISTED - HELD))", "FREE=$LISTED", "Defrag.test_the_reserve_is_not_free"),
     ("wsl-defrag", "COMPACT_BELOW + HOLD", "COMPACT_BELOW", "Defrag.test_the_reserve_is_not_free"),
     ("wsl-defrag", "(hundredth + 511) / 512", "hundredth / 512", "Defrag.test_the_reserve_is_not_free"),
@@ -938,6 +952,8 @@ MUTANTS = (
     ("fleet-guard-update", 'mode not in ("100644", "100755")', "False", "Update.test_what_does_not_read_as_it_should"),
     ("fleet-guard-update", "        check_guard(files)\n", "", "Update.test_what_does_not_read_as_it_should"),
     ("fleet-guard-update", '        check_list(got["fleet/root/fleet-guard-update"], paste)', "", "Update.test_a_guard_of_other_files_needs_a_new_paste"),
+    ("fleet-guard-update", 'sorted(found) != [("CODE", CODE), ("ENTRY", ENTRY)]', 'sorted(found)[:1] != [("CODE", CODE)]',
+     "Update.test_a_guard_of_other_files_needs_a_new_paste"),
     ("fleet-guard-update", 'and old not in git(repo, "rev-list", sha).decode().split()', "and False", "Update.test_older_than_the_installed_one"),
     ("fleet-guard-update", "int(size) > MAX_FILE", "False", "Update.test_a_file_past_the_limit"),
     ("fleet-guard-update", "resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FETCH, MAX_FETCH))", "None", "Update.test_a_file_past_the_limit"),
