@@ -192,75 +192,75 @@
     "license": "CC0-1.0"
   },
   "kourai/aidos-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aidos_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aidos.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aidos-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aidos_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aidos.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aidos-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aidos_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aidos.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aidos-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aidos_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aidos.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aidos-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aidos_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aidos.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aidos-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aidos_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aidos.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aletheia-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aletheia_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aletheia.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aletheia-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aletheia_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aletheia.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aletheia-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aletheia_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aletheia.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aletheia-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aletheia_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aletheia.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aletheia-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aletheia_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aletheia.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/aletheia-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/aletheia_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/aletheia.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/argos-192.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/argos.jpg), head cropped and scaled to 192 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/argos.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/argos-96.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/argos.jpg), head cropped and scaled to 96 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/argos.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/argos-figure.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/argos-cutout.webp, scaled to 384 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/argos.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/argos-full.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/argos.jpg), whole, 768 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/argos.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/argos-stand-1x.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/argos-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/argos.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/argos-stand.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/argos-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/argos.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/athena-192.webp": {
@@ -304,99 +304,99 @@
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/chronos-192.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/chronos.jpg), head cropped and scaled to 192 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/chronos.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/chronos-96.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/chronos.jpg), head cropped and scaled to 96 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/chronos.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/chronos-figure.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/chronos-cutout.webp, scaled to 384 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/chronos.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/chronos-full.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/chronos.jpg), whole, 768 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/chronos.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/chronos-stand-1x.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/chronos-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/chronos.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/chronos-stand.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/chronos-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/chronos.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/cupid-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/cupid_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/cupid.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/cupid-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/cupid_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/cupid.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/cupid-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/cupid_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/cupid.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/cupid-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/cupid_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/cupid.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/cupid-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/cupid_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/cupid.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/cupid-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/cupid_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/cupid.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/dokimasia-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/dokimasia_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/dokimasia.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/dokimasia-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/dokimasia_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/dokimasia.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/dokimasia-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/dokimasia_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/dokimasia.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/dokimasia-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/dokimasia_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/dokimasia.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/dokimasia-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/dokimasia_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/dokimasia.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/dokimasia-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/dokimasia_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/dokimasia.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/elpis-192.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/elpis.jpg), head cropped and scaled to 192 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/elpis.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/elpis-96.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/elpis.jpg), head cropped and scaled to 96 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/elpis.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/elpis-figure.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/elpis-cutout.webp, scaled to 384 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/elpis.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/elpis-full.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/elpis.jpg), whole, 768 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/elpis.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/elpis-stand-1x.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/elpis-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/elpis.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/elpis-stand.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/elpis-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/elpis.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hephaestus-192.webp": {
@@ -440,172 +440,172 @@
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hermes-192.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hermes.jpg), head cropped and scaled to 192 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hermes.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hermes-96.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hermes.jpg), head cropped and scaled to 96 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hermes.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hermes-figure.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hermes-cutout.webp, scaled to 384 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hermes.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hermes-full.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hermes.jpg), whole, 768 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hermes.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hermes-stand-1x.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hermes-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hermes.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hermes-stand.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hermes-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hermes.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hesychia-192.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hesychia.jpg), head cropped and scaled to 192 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hesychia.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hesychia-96.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hesychia.jpg), head cropped and scaled to 96 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hesychia.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hesychia-figure.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hesychia-cutout.webp, scaled to 384 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hesychia.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hesychia-full.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md (assets/portraits/hesychia.jpg), whole, 768 px",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hesychia.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hesychia-stand-1x.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hesychia-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hesychia.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hesychia-stand.webp": {
-    "source": "AJ Barea, generated from the prompts in kourai-khryseai assets/avatars/originals/portrait-prompts.md; cut out of its backdrop by scripts/cutout-portraits.py (rembg isnet-anime, Apache-2.0) as assets/portraits/hesychia-cutout.webp, the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/hesychia.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
     "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/kallos-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/kallos_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/kallos.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/kallos-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/kallos_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/kallos.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/kallos-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/kallos_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/kallos.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/kallos-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/kallos_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/kallos.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/kallos-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/kallos_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/kallos.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/kallos-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/kallos_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/kallos.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/metis-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/metis_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/metis.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/metis-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/metis_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/metis.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/metis-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/metis_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/metis.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/metis-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/metis_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/metis.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/metis-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/metis_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/metis.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/metis-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/metis_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/metis.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/mneme-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/mneme_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/mneme.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/mneme-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/mneme_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/mneme.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/mneme-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/mneme_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/mneme.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/mneme-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/mneme_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/mneme.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/mneme-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/mneme_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/mneme.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/mneme-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/mneme_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/mneme.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/puck-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/puck_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/puck.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/puck-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/puck_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/puck.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/puck-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/puck_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/puck.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/puck-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/puck_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/puck.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/puck-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/puck_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/puck.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/puck-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/puck_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/puck.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/techne-192.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/techne_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 192 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/techne.webp, its prompt in PROMPTS.md there), head cropped and scaled to 192 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/techne-96.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/techne_neutral.png (https://github.com/ajbarea/kourai-khryseai), head cropped and scaled to 96 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/techne.webp, its prompt in PROMPTS.md there), head cropped and scaled to 96 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/techne-figure.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/techne_transparent.png (https://github.com/ajbarea/kourai-khryseai), half-figure cropped and scaled to 384 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/techne.webp, its prompt in PROMPTS.md there), head to waist, 384 px",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/techne-full.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/techne_neutral.png (https://github.com/ajbarea/kourai-khryseai), whole, 640 px",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/techne.webp, its prompt in PROMPTS.md there), on the shared canvas, 864 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/techne-stand-1x.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/techne_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 220 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/techne.webp, its prompt in PROMPTS.md there), on the shared canvas, 220 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "kourai/techne-stand.webp": {
-    "source": "kourai-khryseai assets/avatars/vn/techne_transparent.png (https://github.com/ajbarea/kourai-khryseai), the whole figure cropped to itself, its cut edges faded, scaled to 440 px wide",
-    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+    "source": "AJ Barea, generated with Nano Banana 3 in the Gemini app (assets/portraits/workers/techne.webp, its prompt in PROMPTS.md there), on the shared canvas, 440 px wide",
+    "license": "MIT (Copyright (c) 2026 AJ Barea)"
   },
   "professions/LICENSE-lucide.txt": {
     "source": "lucide-static@1.55.0 LICENSE",
