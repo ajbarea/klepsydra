@@ -71,6 +71,13 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def handle(self):
+        """A page closed while a file is on its way is no error: its traceback would bury a real one."""
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
 
 def choose(page, row, value):
     """Choose `value` on the settings page's `row`, then go back to the wall, as a user would."""
@@ -6734,6 +6741,10 @@ PLAYED = """() => { let due = new Map(), id = 1e9, ts = performance.now();
   window.cancelAnimationFrame = (i) => { drop(i); due.delete(i); };
   window.__second = (hz, look) => { const had = window.__frames.length, looks = [];
     for (let i = 0; i < hz; i++) { ts += 1000 / hz; const now = [...due.values()]; due = new Map(); for (const f of now) f(ts); if (look) looks.push(look()); }
+    // Every page draws through one process. A pixel read back waits until it has drawn these frames; left queued,
+    // a slow machine draws them for half a minute more, and the next page gets no frame until then (#659).
+    const gl = document.getElementById('wc-gl').getContext('webgl2');
+    gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     return look ? looks : window.__frames.length - had; };
   // The frames already asked of the real screen come first, and the played clock starts after them.
   return new Promise((done) => ask(() => { ts = real(); done(); }));

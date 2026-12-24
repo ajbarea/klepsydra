@@ -197,6 +197,18 @@ class Job(unittest.TestCase):
                 self.assertEqual((p.returncode, p.stdout), (rc, "ran wall 1/2\n"))
                 self.assertEqual((t / "out/run.log").read_text(), "ran wall 1/2\n")
 
+    def test_a_failed_install_is_tried_three_times_and_then_red(self):
+        """On stand-ins for sudo and uv: the packages fail `red` times, then come."""
+        for red, tries, rc in ((0, 1, 0), (2, 3, 0), (9, 3, 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                t = pathlib.Path(tmp)
+                for name, body in (("sudo", f'echo x >>"{t}/tries"; [ "$(wc -l <"{t}/tries")" -gt {red} ]'), ("uv", f'echo "$*" >>"{t}/uv.log"')):
+                    (t / name).write_text(f"#!/bin/bash\n{body}\n")
+                    (t / name).chmod(0o755)
+                p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh"), "--install"], capture_output=True, text=True, env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}"})
+                browser = (t / "uv.log").read_text() if (t / "uv.log").exists() else ""
+                self.assertEqual(((t / "tries").read_text().count("x"), p.returncode, "install --only-shell chromium" in browser), (tries, rc, rc == 0), red)
+
     def test_an_unknown_suite_is_refused(self):
         for name in ("wal", "wall", "walls 1/2", "accounts", "--part"):
             self.assertEqual(script(name).returncode, 2, name)

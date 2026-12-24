@@ -49,10 +49,19 @@ case ${1:-} in
     fi
     ;;
   --install)
-    py -m playwright install --with-deps --only-shell chromium
     # The pages' type is Segoe UI, then Inter: without either, a runner lays them out in a wider
     # face no wall is measured in.
-    sudo apt-get install -y fonts-inter
+    # A slow Ubuntu mirror once made these packages take 18 minutes instead of 20 s, so each try
+    # has a limit. timeout runs as root, so a stopped try's apt-get goes with it.
+    for try in 1 2 3; do
+      if sudo env "PATH=$PATH" timeout -k 15 120 bash -c 'dpkg --configure -a && "$@" && apt-get install -y fonts-inter' \
+        install-deps uv run -q --no-project --with "$playwright" python -I -m playwright install-deps chromium; then
+        break
+      fi
+      echo "::warning::the browser's system packages: try $try of 3 failed or took over 120 s"
+      if [ "$try" = 3 ]; then exit 1; fi
+    done
+    py -m playwright install --only-shell chromium
     ;;
   "wall "[0-9]*) py scripts/test_wall_browser.py --part "${1#wall }" ;;
   phone | rooms) py "scripts/test_$1_browser.py" ;;
