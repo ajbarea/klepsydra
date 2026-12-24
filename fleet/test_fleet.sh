@@ -6020,8 +6020,63 @@ wl_o=$(pane wlorch "$rot_idle"); wl_w=$(pane wlwork '{"above":["⏺ working"],"b
 printf '%s\n' "$wl_o" >"$FLEET_STATE/orchestrator.pane"
 printf '%s\tkv-larger\t/b.src\n' "$wl_w" >"$REGISTRY"
 mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; echo 0 >"$FLEET_STATE/ci/alerts.seen"
-ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
-wl=$!
+# A tmux for the watcher (#1059): a pane named in wl-dies-before goes just before its screen is read,
+# one in wl-dies-after just after a screen with no done line was, the two gaps a crash can fall in once
+# it was reported. The screen of one in wl-blank reads empty, and no list comes while wl-nolist is there.
+# One in wl-dies-told goes right after the look that finds it idle, and one in wl-works-told shows the
+# state in wl-next (its mark: next) before that look returns: a look of a watch that logged it is watching
+# it, since a new watch looks at each pane once before that. The loop's first own look at one in
+# wl-blank-told reads empty, once. Those in wl-dies-two go together, just before watch-panes lists them.
+# The one in wl-dies-seen goes once the loop said the agents changed, before it lists them again. Each
+# look a file changed leaves a line in wl-met.
+mkdir -p "$work/wlbin"
+cat >"$work/wlbin/tmux" <<EOF
+#!/usr/bin/env bash
+real=$(command -v tmux)
+pane=\${!#}
+by=\$(tr '\\0' ' ' <"/proc/\$PPID/cmdline")
+named() { [[ " \$* " == *" capture-pane "* && \$pane == "\$(cat "$work/wl-\$when" 2>/dev/null)" ]]; }
+met() { echo "\$1" >>"$work/wl-met"; }
+if [[ " \$* " == *" list-panes "* ]]; then
+  if [[ -e "$work/wl-nolist" ]]; then [[ \$by == *watch-loop.sh* ]] && met nolist; exit 1; fi
+  [[ \$by == *watch-loop.sh* ]] && met look
+  if read -r p n 2>/dev/null <"$work/wl-dies-seen" && tail -n "+\$n" "$FLEET_LOG" | grep -q "the agents changed"; then
+    "\$real" "\$1" "\$2" kill-pane -t "\$p"; rm -f -- "$work/wl-dies-seen"; met seen
+  fi
+  if [[ \$by == *watch-panes.sh* ]] && mv -- "$work/wl-dies-two" "$work/wl-two" 2>/dev/null; then
+    for p in \$(cat "$work/wl-two"); do "\$real" "\$1" "\$2" kill-pane -t "\$p"; done; met two
+  fi
+fi
+when=blank; if named "\$@"; then met blank; exit 0; fi
+if [[ \$by == *watch-loop.sh* ]]; then
+  when=blank-told; if named "\$@"; then rm -f -- "$work/wl-blank-told"; met blank-told; exit 0; fi
+else
+  for when in dies-told works-told; do
+    named "\$@" || continue
+    out=\$("\$real" "\$@")
+    if [[ \$out == *"done 1"* ]] && grep '"watching"' "$FLEET_LOG" | tail -1 | grep -qw -- "\$pane"; then
+      if [[ \$when == dies-told ]]; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; else
+        mv -f -- "$work/wl-next" "$work/wlnext.json"
+        for _ in {1..200}; do read -r got 2>/dev/null <"$work/wlnext.json.drawn"; [[ \$got == next ]] && break; sleep 0.05; done
+      fi
+      rm -f -- "$work/wl-\$when"; met "\$when"
+    fi
+    printf '%s\n' "\$out"; exit 0
+  done
+fi
+when=dies-before; if named "\$@"; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; fi
+when=dies-after
+if named "\$@"; then
+  out=\$("\$real" "\$@"); rc=\$?
+  [[ \$out == *"done 1"* ]] || "\$real" "\$1" "\$2" kill-pane -t "\$pane"
+  printf '%s\n' "\$out"
+  exit "\$rc"
+fi
+exec "\$real" "\$@"
+EOF
+chmod +x "$work/wlbin/tmux"
+ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/wlbin:$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>"$work/wl.err" &
+wl=$! wl_fails=$fail
 sleep 1
 printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "main", "text": "CI Pipeline failed", "run_id": 1}' >>"$FLEET_STATE/ci/alerts.jsonl"
 until_in "$work/wlorch.log" "SUBMIT fleet-watch: CI RED klepsydra main" 30
@@ -6083,10 +6138,125 @@ t kill-window -t "$wl_i"
 until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (idle-one)" 30
 check "#558 (review 2): an agent reported idle that then crashes still wakes him GONE" \
   "$(grep -c "^SUBMIT fleet-watch: GONE $wl_i (idle-one)" "$work/wlorch2.log")" "1"
+wl_idle() { # NAME DIGIT [FILE]: a registered agent he was told is idle, in wl_i, its card in WC4; its pane in FILE first
+  state wlorch2 "$rot_idle"
+  wl_i=$(pane "wl$1" '{"above":["⏺ Done. done 11:41 AM"]}'); settle
+  WC4=44444444-2222-4333-8444-00000000001$2
+  jq -cn --arg p "$wl_i" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC4.json"
+  [[ -z ${3:-} ]] || printf '%s\n' "$wl_i" >"$work/$3"
+  printf '%s\t%s-one\t/i.src\t%s\n' "$wl_i" "$1" "$WC4" >>"$REGISTRY"
+  until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i ($1-one)" 40
+  state wlorch2 "$rot_idle"
+}
+: >"$work/wl-met"
+wl_met() { # WORD TIMES: waits for that many looks; else a failed check, since what follows shows nothing
+  local i
+  for i in $(seq 300); do (( $(grep -cx -- "$1" "$work/wl-met") >= $2 )) && return 0; sleep 0.1; done
+  check "#1059: the stand-in tmux met $1" "not $2 times in 30 s" yes
+}
+# Ten of the loop's own lists are more than two of its looks.
+wl_looks() { local n; n=$(grep -cx look "$work/wl-met"); wl_met look "$((n + 10))"; }
+wl_said() { grep -c "^SUBMIT fleet-watch: $1 $2 " "$work/wlorch2.log"; } # KIND PANE: how often he was told
+for wl_when in before after; do
+  wl_idle "$wl_when" "${#wl_when}"
+  printf '%s\n' "$wl_i" >"$work/wl-dies.new"; mv -f -- "$work/wl-dies.new" "$work/wl-dies-$wl_when"
+  # Only a screen at work again drops a pane from the reported list while it still lives.
+  [[ $wl_when == before ]] || state wlafter '{"above":["⏺ working again"],"busy":true}'
+  until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i ($wl_when-one)" 30; sleep 2
+  check "#1059: a reported agent that crashes $wl_when the watcher reads its screen wakes him GONE, once" \
+    "$(wl_said GONE "$wl_i")" "1"
+  rm -f -- "$work/wl-dies-$wl_when" "$KLEPSYDRA_DIR/fleet/$WC4.json"
+done
+wl_idle blank 1
+printf '%s\n' "$wl_i" >"$work/wl-blank"; wl_met blank 2; rm -f -- "$work/wl-blank"; sleep 3
+check "#1059: a reported agent whose screen reads empty for a moment is not told twice" \
+  "$(wl_said IDLE "$wl_i") $(wl_said GONE "$wl_i")" "1 0"
+# Twenty of the loop's own asks are more than two of its looks.
+: >"$work/wl-nolist"; wl_met nolist 20; rm -f -- "$work/wl-nolist"; sleep 3
+check "#1059: nor is one while tmux lists no panes, and no one is called GONE" \
+  "$(wl_said IDLE "$wl_i") $(grep -c '^SUBMIT fleet-watch: GONE' "$work/wlorch2.log")" "1 4"
+state wlorch2 "$rot_idle"
+t kill-window -t "$wl_i"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (blank-one)" 30
+check "#1059: and its crash after both still wakes him" "$(wl_said GONE "$wl_i")" "1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+state wlorch2 "$rot_idle"
+wl_c=$(pane wltwo1 '{"above":["⏺ working"],"busy":true}'); wl_e=$(pane wltwo2 '{"above":["⏺ working"],"busy":true}'); settle
+jq -cn --arg p "$wl_c" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC1.json"
+jq -cn --arg p "$wl_e" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC2.json"
+sed -i '/crash-one\|ended-one/d' "$REGISTRY"
+printf '%s\ttwo-a\t/c.src\t%s\n%s\ttwo-b\t/e.src\t%s\n' "$wl_c" "$WC1" "$wl_e" "$WC2" >>"$REGISTRY"
+until_in "$FLEET_LOG" "watching.*$wl_c $wl_e" 30
+printf '%s %s\n' "$wl_c" "$wl_e" >"$work/wl-dies.new"; mv -f -- "$work/wl-dies.new" "$work/wl-dies-two"; wl_met two 1
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_c (two-a)" 30; state wlorch2 "$rot_idle"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_e (two-b)" 30; sleep 2
+check "#1059: two agents that crash at once each wake him GONE, once" "$(wl_said GONE "$wl_c") $(wl_said GONE "$wl_e")" "1 1"
+wl_idle told 2 wl-dies-told; wl_met dies-told 1
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (told-one)" 30; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: an agent that crashes as it is reported idle wakes him GONE, once" \
+  "$(wl_said IDLE "$wl_i") $(wl_said GONE "$wl_i")" "1 1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+wl_idle unread 3 wl-blank-told; wl_met blank-told 1; sleep 3
+check "#1059: one whose screen reads empty as it is reported is not told twice" \
+  "$(wl_said IDLE "$wl_i") $(wl_said GONE "$wl_i")" "1 0"
+state wlunread '{"above":["⏺ Done. done 11:52 AM"]}'
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i (unread-one) done 11:52 AM" 30
+check "#1059: and its next finish still wakes him" "$(wl_said IDLE "$wl_i")" "2"
+state wlorch2 "$rot_idle"
+state wlunread '{"above":["⏺ Done. done 11:52 AM","  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: LIMIT $wl_i (unread-one) resets 1:10pm" 30; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: an idle agent whose next turn stops at a limit between two looks wakes him LIMIT, once" "$(wl_said LIMIT "$wl_i")" "1"
+state wlunread '{"above":["  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'; wl_looks
+check "#1059: and stays reported while the limit lasts, its done line scrolled away" \
+  "$(wl_said LIMIT "$wl_i") $(grep -c "^$wl_i"$'\t.*\tLIMIT$' "$FLEET_STATE/watch-reported")" "1 1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+printf '%s' '{"mark":"next","above":["⏺ Done. done 11:47 AM"]}' >"$work/wl-next"
+wl_idle next 4 wl-works-told; wl_met works-told 1
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i (next-one) done 11:47 AM" 30
+check "#1059: a finish between the look that found it idle and the wake is told too" \
+  "$(grep -c "^SUBMIT fleet-watch: IDLE $wl_i (next-one) done 11:4[17] AM" "$work/wlorch2.log")" "2"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+state wlorch2 "$rot_idle"; sleep 3 # the set is at rest, so the next change of it is the new agent
+wl_i=$(pane wlseen '{"above":["⏺ working"],"busy":true}'); settle
+jq -cn --arg p "$wl_i" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC4.json"
+printf '%s %s\n' "$wl_i" "$(( $(wc -l <"$FLEET_LOG") + 1 ))" >"$work/wl-dies.new"; mv -f -- "$work/wl-dies.new" "$work/wl-dies-seen"
+printf '%s\tseen-one\t/i.src\t%s\n' "$wl_i" "$WC4" >>"$REGISTRY"
+wl_met seen 1; until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (seen-one)" 30; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: a new agent that goes before its first watch starts wakes him GONE, once" "$(wl_said GONE "$wl_i")" "1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+wl_idle dead 5
+printf '%s\n' "$wl_i" >"$FLEET_STATE/orchestrator.pane"; wl_looks; printf '%s\n' "$wl_o2" >"$FLEET_STATE/orchestrator.pane"; wl_looks; sleep 2
+check "#1059: a reported agent that was the orchestrator for a while is not told twice" "$(wl_said IDLE "$wl_i")" "1"
+t set -p -t "$wl_i" remain-on-exit failed
+kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: DEAD $wl_i (dead-one)" 30; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: a reported agent that dies in its open pane wakes him DEAD, once" "$(wl_said DEAD "$wl_i")" "1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"; t kill-window -t "$wl_i"
+wl_i=$(pane wlmid '{"above":["⏺ working"],"busy":true}'); settle
+t set -p -t "$wl_i" remain-on-exit failed
+printf '%s\tmid-one\t/i.src\t%s\n' "$wl_i" "$WC4" >>"$REGISTRY"; until_in "$FLEET_LOG" "watching.*$wl_i" 30
+kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: DEAD $wl_i (mid-one)" 30; state wlorch2 "$rot_idle"; sleep 5
+check "#1059: one that dies in its turn, its screen still at work, wakes him DEAD, once" "$(wl_said DEAD "$wl_i")" "1"
+printf '%s' '{"above":["⏺ Done. done 11:55 AM"]}' >"$work/wlmid.json"
+t respawn-pane -t "$wl_i" "python3 -I $fake $work/wlmid.json $work/wlmid.log"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i (mid-one) done 11:55 AM" 30; state wlorch2 "$rot_idle"
+check "#1059: started again in that pane, its next finish wakes him" "$(wl_said IDLE "$wl_i")" "1"
+kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
+for _ in $(seq 300); do (( $(wl_said DEAD "$wl_i") >= 2 )) && break; sleep 0.1; done; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: and its next death, once" "$(wl_said DEAD "$wl_i")" "2"
+t respawn-pane -t "$wl_i" "bash --norc -i"; t send-keys -t "$wl_i" "sleep 3; clear; sleep 3" Enter; wl_looks; sleep 8; state wlorch2 "$rot_idle"; sleep 2
+check "#1059: commands in a shell opened there are not its return" "$(wl_said DEAD "$wl_i")" "2"
+t kill-window -t "$wl_i"
+(( fail > wl_fails )) && { echo "  the watcher's own log, for the failures above:"; tail -n 60 -- "$FLEET_LOG" "$work/wl.err" | cut -c1-300; }
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"
+# This suite's own: a live fleet's watch-panes.sh %57 matches %5 too (#937).
+wl_watchers() { for p in $(pgrep -f "watch-panes.sh .*$wl_w"); do grep -qzx "FLEET_STATE=$FLEET_STATE" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | grep -c .; }
+state wlwork '{"above":["⏺ working"],"busy":true}' # watched again, so there is one to leave behind
+for _ in $(seq 300); do [[ $(wl_watchers) == 0 ]] || break; sleep 0.1; done
+wl_before=$(wl_watchers)
 kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
-check "#558: a TERM (systemd's stop) leaves no watch-panes behind" \
-  "$(sleep 1; for p in $(pgrep -f "watch-panes.sh $wl_w"); do grep -qzx "FLEET_STATE=$FLEET_STATE" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | grep -c .)" "0" # this suite's own: a live fleet's watch-panes.sh %57 matches %5 too (#937)
+check "#558: a TERM (systemd's stop) leaves no watch-panes behind" "$((wl_before > 0)) $(for _ in $(seq 100); do [[ $(wl_watchers) == 0 ]] && break; sleep 0.1; done; wl_watchers)" "1 0"
 wl_s=$(pane wlsince '{"above":["⏺ Done. done 11:50 AM"]}'); settle
 printf '%s %s\n' "$wl_s" "$(( $(date +%s) - 100 ))" >"$work/wsince"
 check "#558: the idle time carried over a restart of the watch counts (no fresh 30 min wait)" \
