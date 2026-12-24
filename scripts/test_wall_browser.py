@@ -3460,6 +3460,71 @@ ACTIONS = f"window.__calls.filter(([c]) => !c.startsWith('get_') && !c.endsWith(
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
+ON_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0"
+
+BAR = """() => { const bar = document.querySelector('.bar'), box = document.querySelector('.caption-buttons'), cap = box.getBoundingClientRect(), b = bar.getBoundingClientRect();
+  const region = (e) => getComputedStyle(e).getPropertyValue('app-region') || getComputedStyle(e).getPropertyValue('-webkit-app-region');
+  const parts = [...bar.querySelectorAll('button, a, .tally > *')].filter((e) => e.checkVisibility()).map((e) => ({ id: e.id || e.textContent.trim().slice(0, 16), press: e.matches('button, a'), region: region(e), r: e.getBoundingClientRect() }));
+  const mids = parts.map((p) => (p.r.top + p.r.bottom) / 2).sort((x, y) => x - y);
+  let rows = 1; for (let i = 1; i < mids.length; i++) if (mids[i] - mids[i - 1] > 12) rows++;
+  // What a press can hold the window by, along the middle of the strip.
+  let free = 0; for (let x = 1; x < cap.left; x += 2) { const e = document.elementFromPoint(x, 16); if (e && region(e) === 'drag') free += 2; }
+  const over = (p) => p.r.right > cap.left && p.r.top < cap.bottom;
+  return { rows, tall: Math.round(b.height), free, under: parts.filter(over).map((p) => p.id), out: parts.filter((p) => p.r.right > innerWidth || p.r.left < 0).map((p) => p.id),
+    held: parts.filter((p) => p.press && p.region !== 'no-drag').map((p) => p.id), cap: [Math.round(innerWidth - cap.right), cap.top, cap.width, cap.height],
+    named: [...box.children].map((e) => e.getAttribute('aria-label')), sideways: document.documentElement.scrollWidth > innerWidth }; }"""
+
+
+def one_bar(wall):
+    """#1051: the app on Windows has one bar, its own title bar. Its counts and buttons take one row
+    from 1440 px and two at 960 and 1280, none of them lies under the window's buttons or takes the
+    drag, and at every width part of the strip is free to move the window by. The page draws the
+    window's buttons as caption.rs says they look."""
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    try:
+        for width in (420, 480, 600, 760, 960, 1080, 1280, 1359, 1360, 1440, 1920, 2560):
+            page = open_app(wall, width, 1000, motion="reduce")
+            page.wait_for_timeout(200)
+            for view in ("agents", "day") if width >= 760 else ("agents",):
+                if view == "day":
+                    page.click("#day-pill")
+                    page.wait_for_timeout(400)
+                got = page.evaluate(BAR)
+                most = 1 if width >= 1440 else 2 if width >= 960 else 9
+                wall.check(got["rows"] <= most, f"{width}, {view}: the bar takes at most {most} rows", got)
+                wall.check(not got["under"] and not got["out"] and not got["sideways"], f"{width}, {view}: nothing of the bar lies under the window's buttons or past the window", got)
+                wall.check(got["free"] >= 60 and not got["held"], f"{width}, {view}: the window has a place to drag it by, and no control is one", [got["free"], got["held"]])
+                tall = 46 if width >= 1360 else 32
+                wall.check(got["cap"] == [0, 0, 138, tall] and got["named"] == ["Minimize", "Maximize", "Close"], f"{width}, {view}: the window's three buttons stand whole in the corner", [got["cap"], got["named"]])
+            page.close()
+        page = open_app(wall, 960, 700)
+        placed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_place').map(([, a]) => a)")
+        wall.check(placed == [{"scale": 1, "height": 32}], "the app hears where the buttons are, once", placed)
+        page.set_viewport_size({"width": 1500, "height": 700})
+        page.wait_for_timeout(200)
+        placed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_place').map(([, a]) => a)")
+        wall.check(placed[1:] == [{"scale": 1, "height": 46}], "and again as they grow with the bar", placed)
+        page.evaluate("document.querySelector('[data-caption=close]').click()")
+        pressed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_press').map(([, a]) => a)")
+        wall.check(pressed == [{"button": "close"}], "a screen reader's press on Close reaches the app", pressed)
+        # The cards scroll under the bar, which stays and is solid once they do.
+        page.set_viewport_size({"width": 700, "height": 500})
+        page.evaluate("scrollTo(0, 400)")
+        page.wait_for_timeout(200)
+        stays = page.evaluate("""() => { const b = document.querySelector('.bar'), r = b.getBoundingClientRect(); const c = document.elementFromPoint(20, r.bottom - 2);
+          return { y: scrollY, top: r.top, ground: getComputedStyle(b).backgroundColor, on: b.contains(c) || c === b }; }""")
+        wall.check(stays["y"] > 100 and stays["top"] == 0 and stays["on"] and not stays["ground"].endswith(", 0)"), "the bar stays at the top as the cards scroll, and hides what passes under it", stays)
+        page.close()
+    finally:
+        wall.browser.new_page = plain
+    # Anywhere else the page draws no window buttons.
+    page = open_app(wall, 1280, 800)
+    off = page.evaluate("[document.documentElement.classList.contains('own-bar'), document.querySelector('.caption-buttons').checkVisibility(), document.querySelector('.caption-grip').checkVisibility()]")
+    wall.check(off == [False, False, False], "off Windows the window keeps the system's title bar", off)
+    page.close()
+
+
 def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html", touch=False):
     """The demo wall as the app would feed it, with invokes recorded; `keep`
     picks which demo sessions the snapshot carries, `theme` the saved theme."""
@@ -10424,6 +10489,7 @@ def main() -> int:
         wall = Wall(browser, server.server_address[1])
         cases = (
             fit,
+            one_bar,
             queue_file_renders_as_text_and_copies,
             queue_file_copy_labels_and_failures,
             queue_file_says_when_it_cannot_follow,
