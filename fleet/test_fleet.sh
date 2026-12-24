@@ -1737,7 +1737,7 @@ check "--refresh brings the rules up to date, keeping the body and a line added 
 # the history is there however shallow this checkout is.
 hist=$work/briefhist
 mkdir -p "$hist/fleet"
-cp "$here/brief.sh" "$here/lib.sh" "$hist/fleet/"
+cp "$here/brief.sh" "$here/lib.sh" "$here/flog.jq" "$hist/fleet/"
 git -C "$hist" init -q && git -C "$hist" config user.email t@t && git -C "$hist" config user.name t
 { printf 'Resources: old wording.\n'; printf 'Keep AJ'"'"'s to-do list current: the old label.\n'; printf 'Engage full auto mode (memory x). Stop when done.\n'; } >"$hist/fleet/brief-tail.md"
 git -C "$hist" add fleet && git -C "$hist" commit -qm old

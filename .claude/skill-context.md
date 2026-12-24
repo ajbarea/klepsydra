@@ -94,6 +94,8 @@ files belong to: the JS guards scan hooks and scripts too.
 - `python3 -I scripts/test_split_fleet_suite.py`: the suite's split into shards
   (deterministic, every check in one shard, drift stops the split, path selection).
 - `python3 -I fleet/test_ci_watch.py`: the CI watch against a fake GitHub.
+- `python3 -I fleet/test_flog.py`: the fleet log's writer against the shared schema and samples.
+- `python3 -I fleet/test_trace.py`: the trace reader.
 - `python3 -I fleet/test_prune_shots.py`: the briefing's screenshot prune against a fake gh.
 - `python3 -I fleet/test_whatsnew.py`: What's new's record and list, against a fake gh and repo.
 - `bash fleet/test_sync_mirror.sh`: the briefing sync's Drive mirror refusals (no tmux, no lock).

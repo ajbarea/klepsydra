@@ -10,6 +10,10 @@ FLEET_LOG=${FLEET_LOG:-$FLEET_STATE/log/fleet.log}
 FLEET_LOG_MAX=${FLEET_LOG_MAX:-1048576} # bytes before the log is renamed and a new one starts
 FLEET_LOG_KEEP=4                        # renamed logs kept
 FLEET_TARGET=${FLEET_TARGET:-fleet::$(basename "${0%.sh}")}
+FLEET_LIB_DIR=$PWD # this file's folder, from / on: a script may change folder before it logs
+[[ ${BASH_SOURCE[0]} != */* ]] || FLEET_LIB_DIR=${BASH_SOURCE[0]%/*}
+[[ $FLEET_LIB_DIR == /* ]] || FLEET_LIB_DIR=$PWD/$FLEET_LIB_DIR
+FLEET_VERSION="" FLOG_JQ="" # read at the first line, kept for the next: a service outlives a pull
 
 # The W3C trace context in TRACEPARENT (OpenTelemetry's environment carrier):
 # a unit of work (a worker, a headless job, a delegate) gets one trace id, its
@@ -160,37 +164,69 @@ fleet_guard_positional() { # USAGE ALLOW_DASH [ARG...]
 # tilde TEXT: TEXT with the home folder read as ~, as doctor prints it and as
 # the phone's report shows it.
 tilde() { local s=${1//"$HOME/"/\~/}; [[ $s == "$HOME" ]] && s="~"; printf '%s' "$s"; }
-# flog LEVEL MESSAGE [KEY=VALUE...]: one JSON line in the fleet log (the
-# klepsydra log's fields: ts, level, target, message, then the event's own),
-# and the same as a plain line on stderr. Each line carries this process's
-# trace and span ids and, run from a Claude Code session, that session's id
-# as caller_session (the session a line is about stays session_id).
+# The checkout's version and commit, as the app's lines give theirs (0.1.0+0123456789ab), in
+# FLEET_VERSION. Read once a process, by the shell alone: a log line starts no git.
+fleet_version() {
+  local root=$FLEET_LIB_DIR/.. git common line head="" ref packed=""
+  FLEET_VERSION=0
+  while IFS= read -r line; do
+    [[ $line == version\ =\ \"*\" ]] && { line=${line#*\"} FLEET_VERSION=${line%\"*}; break; }
+  done 2>/dev/null <"$root/src-tauri/Cargo.toml"
+  git=$root/.git
+  if [[ -f $git ]] && IFS= read -r line <"$git" && [[ $line == "gitdir: "* ]]; then # a worktree
+    git=${line#gitdir: }
+    [[ $git == /* ]] || git=$root/$git
+  fi
+  common=$git
+  if IFS= read -r line; then common=$line; [[ $common == /* ]] || common=$git/$common; fi 2>/dev/null <"$git/commondir"
+  IFS= read -r head 2>/dev/null <"$git/HEAD"
+  if [[ $head == "ref: "* ]]; then
+    ref=${head#ref: } head=""
+    if ! IFS= read -r head 2>/dev/null <"$common/$ref"; then
+      IFS= read -r -d '' packed 2>/dev/null <"$common/packed-refs"
+      [[ $packed == *" $ref"$'\n'* ]] && head=${packed%%" $ref"$'\n'*} head=${head##*$'\n'}
+    fi
+  fi
+  [[ $head =~ ^[0-9a-f]{40,64}$ ]] && FLEET_VERSION+=+${head:0:12}
+  return 0
+}
+# flog LEVEL MESSAGE [KEY=VALUE...]: one line in the fleet log, in the log schema our repos
+# share (flog.jq writes it, with values under secret-looking names masked), and the same as
+# plain text on stderr. KEY:=VALUE gives a number or a true/false as one, not as text. Each line
+# carries this process's trace and span ids and, run from a Claude Code session, that session's
+# id as caller_session (the session a line is about stays session_id).
 flog() {
-  local level=$1 message=$2 kv
+  local level=$1 message=$2 kv now=$EPOCHREALTIME ts out
   shift 2
-  local -a named=()
-  for kv in "$@"; do named+=(--arg "${kv%%=*}" "${kv#*=}"); done
-  local line
-  line=$(jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" --arg level "$level" \
-    --arg target "$FLEET_TARGET" --arg message "$message" --arg run_id "$FLEET_RUN_ID" \
+  local -a own=()
+  for kv in "$@"; do own+=("${kv%%=*}" "${kv#*=}"); done
+  [[ -n $FLEET_VERSION ]] || fleet_version || :
+  [[ -n $FLOG_JQ ]] || IFS= read -r -d '' FLOG_JQ 2>/dev/null <"$FLEET_LIB_DIR/flog.jq" || :
+  TZ=UTC0 printf -v ts '%(%Y-%m-%dT%H:%M:%S)T.%sZ' "${now%[.,]*}" "${now: -6:3}"
+  if [[ -z $FLOG_JQ ]] || ! out=$(jq -rnc "$FLOG_JQ" --arg ts "$ts" --arg level "$level" --arg target "$FLEET_TARGET" \
+    --arg message "$message" --arg service fleet --arg version "$FLEET_VERSION" --arg run_id "$FLEET_RUN_ID" \
     --arg trace_id "$FLEET_TRACE_ID" --arg span_id "$FLEET_SPAN_ID" --arg parent_span_id "$FLEET_PARENT_SPAN" \
-    --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}" "${named[@]}" \
-    '{ts: $ts, level: $level, target: $target, message: $message}
-     + ($ARGS.named | del(.ts, .level, .target, .message)
-        | with_entries(select(.value != "" or (.key | IN("parent_span_id", "caller_session", "parent_trace") | not))))') || return 0
-  printf '%s %s %s %s\n' "$(date '+%F %T')" "$level" "$message" "$*" >&2
-  mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null
+    --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}" \
+    --args -- "${own[@]}"); then
+    printf '%s a line is missing from the fleet log: jq could not write %q\n' "$level" "$message" >&2 || :
+    return 0
+  fi
+  [[ -d ${FLEET_LOG%/*} ]] || mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null || :
+  # A subshell, so a trap that logs too cannot wait for the lock its own shell holds.
   (
     flock 9
-    local size
-    size=$(stat -c %s -- "$FLEET_LOG" 2>/dev/null || echo 0)
+    exec 8>>"$FLEET_LOG" || exit 0 # bash has said why; fd 8 may still be the caller's
+    printf '%s\n' "${out%%$'\n'*}" >&8
+    local size=0 old
+    IFS=$'\t' read -r _ size </proc/self/fdinfo/8 # where that write ended, so the log's size
     if (( size > FLEET_LOG_MAX )); then
       mv -- "$FLEET_LOG" "${FLEET_LOG%.log}_$(date -u +%Y%m%dT%H%M%S.%NZ).log"
-      local old
+      : >>"$FLEET_LOG"
       while IFS= read -r old; do rm -f -- "${old:?}"; done < <(find "${FLEET_LOG%/*}" -maxdepth 1 -name "$(basename "${FLEET_LOG%.log}")_*.log" -printf '%T@ %p\n' | sort -rn | tail -n +$((FLEET_LOG_KEEP + 1)) | cut -d' ' -f2-)
     fi
-    printf '%s\n' "$line" >>"$FLEET_LOG"
-  ) 9>>"${FLEET_LOG%/*}/.lock"
+  ) 9>>"${FLEET_LOG%/*}/.lock" || : # bash has said why; a script under set -e goes on
+  # After the log, which keeps the line when a closed pipe ends the script here.
+  printf '%(%F %T)T %s\n' "${now%[.,]*}" "${out#*$'\n'}" >&2 || :
 }
 
 # Claude Code's screen as capture-pane shows it, with its escapes.

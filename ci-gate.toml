@@ -275,6 +275,13 @@ paths = ["**"]
 run = "python3 -I fleet/test_trace.py"
 
 [[check]]
+id = "flog"
+class = "tests"
+ci = ["ci.yml/test/Fleet log line tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_flog.py"
+
+[[check]]
 id = "guard-log"
 class = "tests"
 ci = ["ci.yml/test/Guard log tests"]
