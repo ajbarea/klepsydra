@@ -4,8 +4,9 @@
 # Slots. Slot 1 is FLEET_HEAVY_LOCK itself, so a bare `flock -o` on that file
 # (briefs, other repos' Makefiles) still takes a slot; slots 2..N are LOCK.2 ..
 # LOCK.N. N comes from the machine: the tightest memory cap over this process
-# (MemTotal and every enclosing cgroup's memory.max) per FLEET_HEAVY_SLOT_MIB,
-# at most half the CPUs it may use and FLEET_HEAVY_SLOTS, at least 1.
+# (MemTotal and every enclosing cgroup's memory.max) per FLEET_HEAVY_SLOT_MIB (a
+# cap up to a twentieth of a slot short of one more still gets it, #1013), at
+# most half the CPUs it may use and FLEET_HEAVY_SLOTS, at least 1.
 #
 # Admission. A run alone in the pool always starts. Beside others it starts
 # only when the room left covers its estimate: the least of MemAvailable and,
@@ -32,7 +33,8 @@
 # holding the door (LOCK.door) for one admission try at a time. It keeps
 # each slot that frees until its run fits or runs alone, so later heavy.sh runs
 # never overtake it; on slot 1 it waits in the kernel's queue beside bare
-# flocks. It says what it waits for, again whenever that changes.
+# flocks. It says what it waits for, again whenever that changes; a wait for memory
+# also when the room moved 256 MiB or FLEET_HEAVY_SAY_S passed since it last said so.
 #
 # The log. Each run appends one line to FLEET_HEAVY_LOG (moved to LOG.1 past
 # 2000 lines), tab-separated: end
@@ -73,14 +75,17 @@ num() { # VALUE DEFAULT: REPLY is VALUE when it is a whole number, else DEFAULT
 }
 num "${FLEET_HEAVY_SLOTS:-}" 4; slots_max=$REPLY
 num "${FLEET_HEAVY_SLOT_MIB:-}" 2048; slot_mib=$REPLY
-num "${FLEET_HEAVY_DEFAULT_MIB:-}" 1536; default_mib=$REPLY
+# 1,837 logged runs (2026-12-23): median 299 MiB, 95% under 964, 4.6% over 1,024. At
+# 1,536 a second unknown run rarely fitted beside the workers (#1013).
+num "${FLEET_HEAVY_DEFAULT_MIB:-}" 1024; default_mib=$REPLY
 num "${FLEET_HEAVY_MARGIN_PCT:-}" 10; margin_pct=$REPLY
 num "${FLEET_HEAVY_MEM_PSI:-}" 10; mem_psi=$REPLY
 num "${FLEET_HEAVY_CPU_PSI:-}" 80; cpu_psi=$REPLY
 num "${FLEET_HEAVY_POLL_S:-}" 2; poll=$REPLY
 num "${FLEET_HEAVY_SAMPLE_S:-}" 2; sample=$REPLY
-(( slots_max >= 1 && slot_mib >= 1 && poll >= 1 && sample >= 1 )) ||
-  { echo "heavy.sh: FLEET_HEAVY_SLOTS, _SLOT_MIB, _POLL_S and _SAMPLE_S must be 1 or more" >&2; exit 2; }
+num "${FLEET_HEAVY_SAY_S:-}" 300; say_s=$REPLY
+(( slots_max >= 1 && slot_mib >= 1 && poll >= 1 && sample >= 1 && say_s >= 1 )) ||
+  { echo "heavy.sh: FLEET_HEAVY_SLOTS, _SLOT_MIB, _POLL_S, _SAMPLE_S and _SAY_S must be 1 or more" >&2; exit 2; }
 # Unlike the knobs above, a caller's floor or try that is malformed is refused, not
 # defaulted: a mistyped need would admit a run the caller sized too small.
 floor=0
@@ -253,7 +258,9 @@ read_meminfo; read_caps
 cap=$mem_total
 for c in "${caps[@]}"; do c=${c#* }; c=${c%% *}; (( cap == 0 || c < cap )) && cap=$c; done
 if [[ ${FLEET_HEAVY_CPUS:-} =~ ^[1-9][0-9]*$ ]]; then ncpu=$FLEET_HEAVY_CPUS; else count_cpus; ncpu=$REPLY; fi
-n=$(( cap / slot_mib ))
+# A cap moves by some MiB with MemTotal and the orchestrator's peak: 26 MiB short of
+# two slots cost every worker the second (#1013). Not rounding: 5,120 MiB stays 2.
+n=$(( (cap + slot_mib / 20) / slot_mib ))
 (( n > ncpu / 2 )) && n=$(( ncpu / 2 ))
 (( n > slots_max )) && n=$slots_max
 (( n < 1 )) && n=1
@@ -443,7 +450,7 @@ holder() { # K: REPLY, who holds slot K, for a message
     REPLY="slot $1 held by pid ${REPLY:-unknown}"
   fi
 }
-mine=0 exclusive=0 fence=0 waited_for="" said=""
+mine=0 exclusive=0 fence=0 waited_for="" said="" said_at=0 said_mib=0
 # shellcheck disable=SC2329 # run by the traps below
 leave() { # RC: out of the line, its "queued" history line closed by a "left" one
   [[ -n $mytk ]] && rm -f -- "${mytk:?}"
@@ -453,12 +460,16 @@ leave() { # RC: out of the line, its "queued" history line closed by a "left" on
   fi
   exit "$1"
 }
-say() { # CLASS TEXT: print TEXT when the reason's class has changed
-  [[ $1 == "$said" ]] && return
+say() { # CLASS TEXT [MIB]: print TEXT when the reason's class has changed or, given MIB
+  # (the room it names), again after say_s, or a tenth of it once MIB moved 256
+  local since=$(( EPOCHSECONDS - said_at )) moved=$(( ${3:-0} - said_mib ))
+  if [[ $1 == "$said" ]]; then
+    [[ -n ${3:-} ]] && (( since >= say_s || (${moved#-} >= 256 && since * 10 >= say_s) )) || return
+  fi
   if (( try )); then echo "heavy.sh: not run (FLEET_HEAVY_TRY=1): $2" >&2
   elif [[ -z $said ]]; then echo "heavy.sh: waiting for $lock: $2" >&2
   else echo "heavy.sh: still waiting: $2" >&2; fi
-  said=$1
+  said=$1 said_at=$EPOCHSECONDS said_mib=${3:-0}
   [[ ",$waited_for," == *",$1,"* ]] || waited_for="${waited_for:+$waited_for,}$1"
 }
 take() { # FD [WAIT_S]: 0 taken, 1 held by another; any other flock failure ends heavy.sh
@@ -518,7 +529,7 @@ attempt() {
   if (( room - out < est )); then
     c="memory: this run needs ~$est MiB, room $(( room - out )) MiB ($room MiB at $name less $out MiB the other runs may still take)"
     (( try )) || c+=${dir:+"; holding the slots that free until it fits or runs alone"}
-    say memory "$c"
+    say memory "$c" $(( room - out ))
     return 1
   fi
   psi10 "$psidir/memory"

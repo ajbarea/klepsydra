@@ -322,7 +322,7 @@ def main() -> None:
             [
                 "bash",
                 "-c",
-                head + 'make -s -n -C "$1" test-fleet FLEET_HEAVY_HELD=1',
+                head + 'make -s -n -C "$1" test-fleet FLEET_ALL=1 FLEET_HEAVY_HELD=1',
                 "x",
                 str(repo),
             ],
@@ -336,7 +336,7 @@ def main() -> None:
             "bash fleet/test_fleet.sh",
         )
 
-        # Only FLEET_SHARD= given to make picks a shard; one exported in the shell runs it all.
+        # Only FLEET_SHARD= given to make picks a shard; one exported in the shell is ignored.
         def make_n(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
             clean = {
                 k: v
@@ -359,9 +359,9 @@ def main() -> None:
                 env={**clean, **env},
             )
 
-        exported = make_n(FLEET_SHARD="misc")
+        exported = make_n("FLEET_ALL=1", FLEET_SHARD="misc")
         check(
-            "an exported FLEET_SHARD runs the whole suite, and make says it ignored it",
+            "an exported FLEET_SHARD picks no shard, and make says it ignored it",
             (
                 exported.stdout.strip(),
                 "FLEET_SHARD from the environment is ignored" in exported.stderr,
@@ -374,6 +374,39 @@ def main() -> None:
             .stdout.strip()
             .endswith("exec bash fleet/tests/shards/misc.sh'"),
             True,
+        )
+
+        # The whole suite (a stub here) runs in CI or when asked for by name, else make stops (#1013).
+        (repo / "fleet" / "test_fleet.sh").write_text("echo WHOLE\n")
+
+        def make_all(*args: str, **env: str) -> tuple[int, str, bool]:
+            drop = ("FLEET_SHARD", "MAKEFLAGS", "CI", "GITHUB_ACTIONS", "FLEET_ALL")
+            r = subprocess.run(
+                [
+                    "make",
+                    "-s",
+                    "-C",
+                    str(repo),
+                    "test-fleet",
+                    "FLEET_HEAVY_HELD=1",
+                    *args,
+                ],
+                capture_output=True,
+                text=True,
+                env={**{k: v for k, v in os.environ.items() if k not in drop}, **env},
+            )
+            says = "CI runs the whole suite" in r.stderr and "FLEET_SHARD=" in r.stderr
+            return r.returncode, r.stdout.strip(), says
+
+        check(
+            "make test-fleet with no shard outside CI stops, naming CI and one shard's command",
+            [make_all(), make_all(FLEET_SHARD="misc"), make_all("FLEET_ALL=0")],
+            [(2, "", True)] * 3,
+        )
+        check(
+            "and runs the whole suite in CI, or with FLEET_ALL=1",
+            [make_all(CI="true"), make_all("FLEET_ALL=1")],
+            [(0, "WHOLE", False)] * 2,
         )
 
     print(f"\n{'all passed' if not failures else f'{failures} failed'}")
