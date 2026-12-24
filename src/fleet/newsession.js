@@ -11,6 +11,22 @@ export const CLAUDE_MODELS = [
   { id: "fable", label: "Fable" },
 ];
 
+/** Claude Code's effort levels (`claude --effort`), lowest first; launch.rs and the launcher check against the same. */
+export const EFFORTS = [
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+  { id: "xhigh", label: "XHigh" },
+  { id: "max", label: "Max" },
+];
+const rank = (level) => EFFORTS.findIndex((e) => e.id === level);
+
+// Claude Code's own default, which sends no flag. Every model an alias names takes all five levels, and
+// Claude Code runs a level the model lacks at the nearest lower one.
+// research(2026-12): https://code.claude.com/docs/en/model-config#adjust-effort-level
+const OWN_DEFAULT = { id: "", label: "Default" };
+const claudeModels = () => [OWN_DEFAULT, ...CLAUDE_MODELS].map((m) => ({ ...m, disabled: false, why: "", efforts: [OWN_DEFAULT, ...EFFORTS] }));
+
 /**
  * agy's quota groups (the launcher's `models`, from agy's /quota) and the
  * windows the statusLine hook files each under: gemini-5h and gemini-weekly
@@ -76,12 +92,45 @@ export function roomWords(room) {
   return { bold: `${room.pct}%`, detail: room.back ? `${room.word} · ${when} ${room.back}` : room.word };
 }
 
+const FAMILY_ID = /^(.+)-(low|medium|high|xhigh|max)$/;
+const FAMILY_LABEL = /^(.*\S) \(([^()]+)\)$/;
+
+/**
+ * agy's list with its levels gathered: "Gemini Helium (High)" and "(Low)" are
+ * one model with two efforts, each naming the id agy listed. Only where the
+ * id's ending and the label's bracket name the same level; any other model
+ * keeps its own line and has no efforts, so a new naming hides nothing.
+ */
+export function agyFamilies(models) {
+  const out = [];
+  const byBase = new Map();
+  for (const { id, label, group } of models) {
+    const [, base, level] = FAMILY_ID.exec(id) ?? [];
+    const [, name, word] = FAMILY_LABEL.exec(label) ?? [];
+    if (level && word?.toLowerCase() === level) {
+      let family = byBase.get(base);
+      if (!family) {
+        family = { id: `${base}-*`, label: name, group, efforts: [] }; // no id agy lists holds a *
+        byBase.set(base, family);
+        out.push(family);
+      }
+      if (family.label === name && family.group === group) {
+        if (!family.efforts.some((e) => e.id === level)) family.efforts.push({ ...EFFORTS[rank(level)], model: id });
+        continue;
+      }
+    }
+    out.push({ id, label, group, efforts: [] });
+  }
+  for (const m of out) m.efforts.sort((a, b) => rank(a.id) - rank(b.id));
+  return out;
+}
+
 /** agy's models in their quota groups, Gemini first, each group's room from its windows' rows. */
 export function agyGroups(models, agyRows, nowMs = Date.now()) {
   const keys = [...Object.keys(AGY_GROUPS), ""];
   const groups = [];
   for (const key of keys) {
-    const ms = models.filter((m) => (AGY_GROUPS[key] ? m.group === key : !AGY_GROUPS[m.group]));
+    const ms = agyFamilies(models.filter((m) => (AGY_GROUPS[key] ? m.group === key : !AGY_GROUPS[m.group])));
     if (ms.length === 0) continue;
     const def = AGY_GROUPS[key];
     const rows = def ? agyRows.filter((r) => def.windows.includes(r.window)) : [];
@@ -96,7 +145,7 @@ export function agyGroups(models, agyRows, nowMs = Date.now()) {
       key: key || "other",
       label,
       spent: Boolean(room?.spent),
-      models: ms.map((m) => ({ id: m.id, label: m.label, disabled: Boolean(room?.spent), why: room?.spent ? "spent" : "" })),
+      models: ms.map((m) => ({ id: m.id, label: m.label, efforts: m.efforts, disabled: Boolean(room?.spent), why: room?.spent ? "spent" : "" })),
     });
   }
   return groups;
@@ -139,7 +188,7 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
       recommended: mine.some((r) => r.isBestRoute),
       installed: true,
       signedIn,
-      models: CLAUDE_MODELS.map((m) => ({ ...m, disabled: false, why: "" })),
+      models: claudeModels(),
       groups: null,
     });
   }
@@ -147,7 +196,7 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
     entries.push({
       id: "claude", engine: "claude", account: null, shortName: "Claude", name: "Claude", badge: "",
       accountLabel: "Claude Code's own account", room: null, recommended: false, installed: true, signedIn: true,
-      models: CLAUDE_MODELS.map((m) => ({ ...m, disabled: false, why: "" })), groups: null,
+      models: [], groups: null, // the launch takes a model only with an account
     });
   }
 
@@ -173,7 +222,9 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
     groups,
   });
 
-  // Copilot: one GitHub account, one pool of AI credits.
+  // Copilot: one GitHub account, one pool of AI credits. No models and so no efforts: it starts on
+  // Auto, which picks a model for each task and ignores an effort.
+  // research(2026-12): https://github.com/github/copilot-cli/blob/main/changelog.md (1.0.122)
   const copilotRows = byHarness("copilot");
   entries.push({
     id: "copilot",
@@ -221,32 +272,62 @@ export function pickDefault(entries, { userDefault = null, lastUsed = null } = {
   return { entry: entries[0], reason: "the only engine klepsydra knows" };
 }
 
-/** The menu: every entry but the default, the free-first Recommended one first, then the gauge's engine order. */
+/**
+ * The menu: the free-first Recommended engine first, then the gauge's engine
+ * order, and last the default, which the button beside it starts: its row is
+ * where its model and effort are picked.
+ */
 export function menuEntries(entries, defaultId) {
-  return entries
-    .filter((e) => e.id !== defaultId)
-    .sort((a, b) => Number(b.recommended) - Number(a.recommended) || ORDER(a) - ORDER(b));
+  const last = (e) => Number(e.id === defaultId);
+  return [...entries].sort((a, b) => last(a) - last(b) || Number(b.recommended) - Number(a.recommended) || ORDER(a) - ORDER(b));
 }
 
-/** launch_session's arguments for an entry and its picked model; null is plain `claude`. */
-export function launchArgs(entry, model = null) {
+/** The level a model runs `want` at: that one, else the nearest lower it has, else its first; null with none. */
+function levelOf(efforts, want) {
+  const have = efforts.find((e) => e.id === want) ?? efforts.findLast((e) => rank(e.id) < rank(want));
+  return (have ?? efforts[0])?.id ?? null;
+}
+
+/**
+ * What an entry starts on, `{ model, effort }`, from `want`: a pick in the
+ * menu, or the last launch as saved, where agy's model is a whole id that
+ * holds its level. A model that is gone or spent gives way to the first one
+ * that can start. With nothing wanted, agy starts on High and Claude on its
+ * own default.
+ */
+export function choiceOf(entry, want = null) {
+  const on = entry.models.filter((m) => !m.disabled);
+  const [, base, level] = (entry.engine === "agy" && FAMILY_ID.exec(want?.model ?? "")) || [];
+  const model = on.find((m) => m.id === want?.model) ?? on.find((m) => base && m.id === `${base}-*`) ?? on[0];
+  if (!model) return { model: null, effort: null };
+  return { model: model.id, effort: levelOf(model.efforts, level ?? want?.effort ?? (entry.engine === "agy" ? "high" : "")) };
+}
+
+/** The picked model of `entry`, and its picked effort. */
+function pickedOf(entry, choice) {
+  const model = entry.models?.find((m) => m.id === choice?.model);
+  return { model, effort: model?.efforts.find((e) => e.id === choice.effort) };
+}
+
+/** launch_session's arguments for an entry and its choice (choiceOf); null is plain `claude`. */
+export function launchArgs(entry, choice = null) {
   if (entry.engine === "claude") {
     if (!entry.account) return null;
-    return model ? { engine: "claude", account: entry.account, model } : { engine: "claude", account: entry.account };
+    const args = { engine: "claude", account: entry.account };
+    if (choice?.model) args.model = choice.model;
+    if (choice?.effort) args.effort = choice.effort;
+    return args;
   }
-  if (entry.engine === "agy") return { engine: "agy", model };
-  return model ? { engine: "copilot", model } : { engine: "copilot" };
+  // agy's id names the level too, so no effort goes beside it.
+  if (entry.engine === "agy") return { engine: "agy", model: pickedOf(entry, choice).effort?.model ?? choice?.model ?? null };
+  return { engine: "copilot" };
 }
 
-/** The first model an entry would start on: agy's first usable, Gemini first; Claude and Copilot their own default. */
-export function firstModel(entry) {
-  if (entry.engine !== "agy") return null;
-  return entry.models.find((m) => !m.disabled)?.id ?? null;
-}
-
-/** The split button's tooltip: the engine and its room. */
-export function buttonTitle(entry) {
+/** The split button's tooltip: the engine, the model and effort picked for it, and its room. */
+export function buttonTitle(entry, choice = null) {
+  const { model, effort } = pickedOf(entry, choice);
+  const what = [entry.name, model?.id && model.label, effort?.id && `${effort.label} effort`].filter(Boolean).join(", ");
   const w = roomWords(entry.room);
-  if (!entry.room) return `Start a ${entry.name} session`;
-  return entry.room.spent ? `${entry.name}: out ${w.detail}` : `${entry.name}: ${entry.room.pct}% of the ${entry.room.word} left`;
+  if (!entry.room) return what === entry.name ? `Start a ${entry.name} session` : `Start a session: ${what}`;
+  return entry.room.spent ? `${what}: out ${w.detail}` : `${what}: ${entry.room.pct}% of the ${entry.room.word} left`;
 }

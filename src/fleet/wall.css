@@ -268,13 +268,24 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 #new-menu .eng-fixrow { margin-left: 38px; display: grid; gap: 6px; justify-items: start; }
 #new-menu .eng-step { margin: 0; font-size: 12.5px; color: var(--text-dim); }
 #new-menu .eng-step code { color: var(--text); user-select: all; overflow-wrap: anywhere; }
-#new-menu .models { border: 0; margin: 0 0 0 38px; padding: 0; display: grid; gap: 1px; min-width: 0; }
+#new-menu .models, #new-menu .efforts { border: 0; margin: 0 0 0 38px; padding: 0; display: grid; gap: 1px; min-width: 0; }
+#new-menu .models legend, #new-menu .efforts legend { padding: 0 0 4px; font-size: 12.5px; font-weight: 650; }
 #new-menu .mgrp { font-size: 12px; color: var(--text-dim); padding: 6px 0 2px; }
 #new-menu .model { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; font-size: 13px; cursor: pointer; }
 #new-menu .model:has(input:checked) { background: var(--button-bg); }
 #new-menu .model input { margin: 0; accent-color: var(--text); }
 #new-menu .model:has(input:disabled) { color: var(--text-faint); cursor: default; }
 #new-menu .model .why { font-size: 12px; color: var(--text-faint); }
+/* Effort: one row of joined buttons, lowest first, worn as Settings' own segments. */
+#new-menu .efforts { padding-top: 4px; }
+#new-menu .levels { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--tone-quiet); border-radius: 10px; }
+#new-menu .level { position: relative; flex: 1 1 auto; padding: 6px 8px; border-radius: 7px; font: 600 12.5px/16px var(--font); text-align: center; white-space: nowrap; color: var(--text-dim); cursor: pointer; }
+#new-menu .level input { position: absolute; inset: 0; margin: 0; appearance: none; outline: none; cursor: pointer; }
+#new-menu .level:hover { color: var(--text); }
+#new-menu .level:has(input:checked) { background: var(--text); color: var(--wall-bg); }
+#new-menu .level:has(input:focus-visible) { outline: 2px solid var(--card-focus); outline-offset: 2px; }
+#new-menu .effort-hint { margin: 0; padding-top: 5px; font-size: 12px; color: var(--text-dim); }
+@media (forced-colors: active) { #new-menu .level:has(input:checked) { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
 #new-menu .eng-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: 38px; padding-top: 4px; }
 #new-menu .mfoot { border-top: 1px solid var(--card-line); margin-top: 4px; padding: 10px 10px 6px; font-size: 12.5px; color: var(--text-dim); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; }
 
@@ -284,7 +295,7 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
   .bar-right:has(#new-session:not([hidden])) .tools { flex: 1 1 100%; max-width: none; }
   .gear { align-self: center; }
   #new-menu { left: 8px; right: 8px; width: auto; }
-  #new-menu .eng-fixrow, #new-menu .models, #new-menu .eng-actions { margin-left: 0; }
+  #new-menu .eng-fixrow, #new-menu .models, #new-menu .efforts, #new-menu .eng-actions { margin-left: 0; }
   #new-menu .room { grid-column: 2 / -1; grid-row: auto; text-align: left; }
   #new-menu .room b { display: inline; margin-right: 6px; }
 }

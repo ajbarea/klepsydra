@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync
 import { tmpdir } from "node:os";
 import { extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CLAUDE_MODELS, EFFORTS } from "./fleet/newsession.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -235,6 +236,17 @@ test("the script, the app and the wall name the fleet socket alike", () => {
   assert.ok(rust && sh && js, "socket name constants not found");
   assert.equal(rust[1], sh[1]);
   assert.equal(js[1], rust[1], "end.js's FLEET_SOCKET decides who gets a menu, so it must match launch.rs");
+});
+
+test("the menu, the app and the script take the same Claude models and effort levels", () => {
+  const quoted = (s) => [...s.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const [rust, sh] = [read(LAUNCHER), read("hooks/klepsydra-launch.sh")];
+  for (const [ids, constant, name] of [[CLAUDE_MODELS, "CLAUDE_MODELS", "CLAUDE_MODEL_RE"], [EFFORTS, "EFFORTS", "EFFORT_RE"]]) {
+    const want = ids.map((x) => x.id);
+    assert.ok(want.length >= 3 && want.every((id) => /^[a-z]+$/.test(id)), `${constant}: plain words only`);
+    assert.deepEqual(quoted(rust.match(new RegExp(`const ${constant}: [^=]+= &?\\[([^\\]]+)\\];`))[1]), want, `launch.rs ${constant}`);
+    assert.deepEqual(sh.match(new RegExp(`^${name}='\\^\\(([a-z|]+)\\)\\$'`, "m"))[1].split("|"), want, `the script's ${name}`);
+  }
 });
 
 test("Wrap up refuses a busy pane in its own words, the same from the app and the script", () => {

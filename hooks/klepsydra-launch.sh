@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # klepsydra's launcher, run by the overlay as
-#   wsl.exe -e bash -l .claude/klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]
+#   wsl.exe -e bash -l .claude/klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]]
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh models|engines
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh signins | signin|signin-name|signin-tab KEY | signout KEY WHO
 #   wsl.exe -e bash .claude/klepsydra-launch.sh jump|end|interrupt|wrapup SOCKET PANE PID START
@@ -8,9 +8,9 @@
 # "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL, locked
 # (read-only, no shell) and once the helper rules are in agy's rules folder, refused while
 # the model's quota group is spent; `claude ACCOUNT` starts claude on the config folder logged
-# in to ACCOUNT, `copilot` Copilot's CLI locked as `fleet delegate` runs it; `models`
-# lists agy's models with their quota group; `engines` says which engines and Claude accounts
-# can start here; `jump` brings PANE's window to the front of its session, once
+# in to ACCOUNT, on MODEL ("default" for its own) and at EFFORT when given, `copilot`
+# Copilot's CLI locked as `fleet delegate` runs it; `models` lists agy's models with
+# their quota group; `engines` says which engines and Claude accounts can start here; `jump` brings PANE's window to the front of its session, once
 # PANE still hosts Claude process PID (START = /proc/PID/stat field 22).
 # `end` types /exit into that Claude Code, `wrapup` types /klepsydra-wrapup
 # and `interrupt` presses Esc there, on klepsydra's own tmux server only. `new` and `jump` open a Windows Terminal tab (window "fleet", titled TAB_TITLE) only when no
@@ -142,6 +142,10 @@ PENDING=${LOCK_DIR:+$LOCK_DIR/klepsydra-tab-pending-$UID}
 PENDING_FOR=30
 # A socket path safe to hand wt.exe, which splits its arguments at ";".
 SOCKET_RE='^/[A-Za-z0-9._/-]{1,255}$'
+# What a Claude session is started on: launch.rs's CLAUDE_MODELS and EFFORTS,
+# which a guard test holds these to. Only a word matched here reaches a command.
+CLAUDE_MODEL_RE='^(opus|sonnet|fable)$'
+EFFORT_RE='^(low|medium|high|xhigh|max)$'
 ATTACHED=1 # cleared by open_tab until the tab's client shows up
 END_WAIT=${KLEPSYDRA_END_WAIT:-10} # seconds `end` waits for Claude to exit
 [[ $END_WAIT =~ ^[1-9][0-9]{0,2}$ ]] || END_WAIT=10 # it reaches $(( )), which would run a crafted value
@@ -474,21 +478,23 @@ locked_workspace() { # dir engine-name: prints the real path
   printf '%s' "${real:-/}"
 }
 
-# Refuse an agy model whose quota group is spent, by agy's own quota asked now,
+# Refuse an agy model that agy does not list, since its CLI would start another
+# in its place, or whose quota group is spent, by agy's own quota asked now,
 # so a menu drawn before the group ran out starts nothing. When agy does not say
 # (no answer, no group for the model) the launch goes ahead: agy reports a spent
 # quota itself.
-agy_spent() { # model
+agy_startable() { # model
   local got back
   need jq "jq is not installed in this distro."
   # Short asks, so the launch stays inside the app's 45 s wait.
   got=$(AGY_ASK=10 agy_models_json 2>/dev/null) || return 0
+  jq -e --arg m "$1" 'any(.[]; .id == $m)' >/dev/null 2>&1 <<<"$got" || fail "Not started: Antigravity does not list the model $1."
   back=$(jq -r --arg m "$1" '.[] | select(.id == $m) | .spent // empty' <<<"$got" 2>/dev/null)
   [[ -z $back ]] || fail "Not started: Antigravity's quota for $1 is spent until $back."
 }
 
-new() { # dir [agy model | claude account [model] | copilot [model]]
-  local dir=$1 tool=${2:-claude} arg=${3:-} cmodel=${4:-} cmd=$CLAUDE what="a session" keycheck=0 cfg_set=0 cfg_dir=""
+new() { # dir [agy model | claude account [model [effort]] | copilot [model]]
+  local dir=$1 tool=${2:-claude} arg=${3:-} cmodel=${4:-default} effort=${5:-} cmd=$CLAUDE what="a session" keycheck=0 cfg_set=0 cfg_dir=""
   # shellcheck disable=SC2088 # a literal ~/ from the overlay
   case $dir in
     "~") dir=$HOME ;;
@@ -504,7 +510,7 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     # from four folder names (a bare hooks.json elsewhere in the tree is loaded by nothing, tested).
     no_engine_config "$real" agy "${AGY_CONFIG[@]}"
     need "$AGY" "agy (Antigravity CLI) was not found on PATH."
-    agy_spent "$model"
+    agy_startable "$model"
     agy_rules
     local settings
     settings=$(agy_settings) || exit 1
@@ -525,7 +531,8 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     need "${CLAUDE%% *}" "claude was not found on PATH."
     if [[ $tool == claude && -n $arg ]]; then
       [[ $arg =~ $ACCOUNT_RE ]] || fail "That is not a Claude account id: $arg"
-      [[ -z $cmodel || $cmodel =~ $MODEL_RE ]] || fail "That is not a Claude model: $cmodel"
+      [[ $cmodel == default || $cmodel =~ $CLAUDE_MODEL_RE ]] || fail "That is not a Claude model: $cmodel"
+      [[ -z $effort || $effort =~ $EFFORT_RE ]] || fail "That is not an effort level: $effort"
       need jq "jq is not installed in this distro."
       cfg_dir=$(folder_of "$arg") || fail "No Claude Code folder here is logged in to that account; sign in with claude /login under its CLAUDE_CONFIG_DIR."
       cfg_set=1
@@ -534,7 +541,10 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
       else
         printf -v cmd 'env CLAUDE_CONFIG_DIR=%q %s' "$cfg_dir" "$cmd"
       fi
-      [[ -n $cmodel ]] && cmd="$cmd --model $cmodel"
+      [[ $cmodel == default ]] || cmd="$cmd --model $cmodel"
+      # The variable outranks the flag, so an effort picked for this session drops it.
+      # research(2026-12): https://code.claude.com/docs/en/model-config#adjust-effort-level
+      [[ -z $effort ]] || cmd="env -u CLAUDE_CODE_EFFORT_LEVEL $cmd --effort $effort"
     fi
     # Subscription only: no API key, token or named profile from this
     # shell or the tmux server reaches an interactive session. The same list
@@ -1074,9 +1084,9 @@ case ${1:-} in
   serve) (( $# == 1 )) || fail "usage: klepsydra-launch.sh serve"; serve; exit ;;
   new)
     if (( $# == 4 )) && [[ $3 == agy ]]; then new "$2" agy "$4"
-    elif (( $# == 4 || $# == 5 )) && [[ $3 == claude ]]; then new "$2" claude "$4" "${5:-}"
+    elif (( $# >= 4 && $# <= 6 )) && [[ $3 == claude ]]; then new "$2" claude "$4" "${5:-}" "${6:-}"
     elif (( $# == 3 || $# == 4 )) && [[ $3 == copilot ]]; then new "$2" copilot "${4:-}"
-    else (( $# == 2 )) || fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]"; new "$2"; fi ;;
+    else (( $# == 2 )) || fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]]"; new "$2"; fi ;;
   models) (( $# == 1 )) || fail "usage: klepsydra-launch.sh models"; models ;;
   engines) (( $# == 1 )) || fail "usage: klepsydra-launch.sh engines"; engines ;;
   signins | signin | signin-name | signout) signin_ready; exec bash -- "$SIGNIN" "$@" ;;
@@ -1090,5 +1100,5 @@ case ${1:-} in
   end) (( $# == 5 )) || fail "usage: klepsydra-launch.sh end SOCKET PANE PID START"; end_session "$2" "$3" "$4" "$5" ;;
   wrapup) (( $# == 5 )) || fail "usage: klepsydra-launch.sh wrapup SOCKET PANE PID START"; wrapup "$2" "$3" "$4" "$5" ;;
   interrupt) (( $# == 5 )) || fail "usage: klepsydra-launch.sh interrupt SOCKET PANE PID START"; interrupt "$2" "$3" "$4" "$5" ;;
-  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
+  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
 esac

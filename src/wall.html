@@ -316,7 +316,8 @@
         <button type="button" class="btn eng-fix" aria-expanded="false"></button>
         <p class="eng-step" hidden>Run <code></code> in a terminal.</p>
       </div>
-      <fieldset class="models" hidden><legend class="visually-hidden"></legend></fieldset>
+      <fieldset class="models" hidden><legend>Model</legend></fieldset>
+      <fieldset class="efforts" hidden><legend>Effort</legend><div class="levels"></div><p class="effort-hint">Higher thinks longer and uses more of your limit.</p></fieldset>
       <div class="eng-actions" hidden>
         <button type="button" class="primary eng-start"></button>
       </div>
@@ -325,10 +326,13 @@
   <template id="model-tpl">
     <label class="model"><input type="radio" /><span class="model-name"></span><span class="why"></span></label>
   </template>
+  <template id="level-tpl">
+    <label class="level"><input type="radio" /><span></span></label>
+  </template>
 
   <script type="module" src="fleet/wall.js"></script>
-  <section id="new-menu" popover aria-label="Other engines">
-    <div class="mhead" aria-hidden="true"><span>Other engines</span><span>room left now</span></div>
+  <section id="new-menu" popover aria-label="Engines">
+    <div class="mhead" aria-hidden="true"><span>Engines</span><span>room left now</span></div>
     <div class="eng-list"></div>
     <div class="mfoot"><span class="mfoot-why"></span><button type="button" class="link eng-settings">Change the default</button></div>
   </section>

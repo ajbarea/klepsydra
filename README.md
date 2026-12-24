@@ -725,7 +725,7 @@ window, made on the first click and only hidden after that. The bar keeps
 status on the left: the counts of sessions that need you, work, are done, and
 are idle or ended (an error count only when one exists), then **CI** and
 **Fleet** only while something there needs a look. Split, Ledger and Wrap up,
-**+ New session** with its ▾ menu of the other engines and the gear that opens
+**+ New session** with its ▾ menu of the engines and the gear that opens
 [Settings](#settings) sit on the right. Each card shows:
 
 - the session's face in a ring showing its background crew (a Comfortable card
@@ -988,19 +988,34 @@ its logo and, when you have more than one Claude account, the account's short
 name ("New Claude session RIT"); its tooltip gives the room left. That default
 is the one you set, else the engine you last started from the wall, else the
 first one set up here (Claude, then Antigravity, then Copilot). prefs.json
-keeps both (`new_session_default`, `new_session_last`). It starts in
+keeps both (`new_session_default`, `new_session_last`), and the model and effort
+each engine last started on (`new_session_choices`), which the next start uses
+and the tooltip names. It starts in
 `launch_dir` as a window of the tmux session `fleet` on the socket `klepsydra`. The first
 click opens a Windows Terminal window named `fleet` with one tab. Each later
 click adds a tmux window to that tab. Closing the tab leaves the sessions
 running, and the next **+** or Jump reattaches. The tab attaches to the tmux
 server by its socket path.
 
-The ▾ beside it lists every other engine, the one the free-first route
-recommends first: each Claude account (found by its login, whatever its folder
-is called) with Opus, Sonnet or Fable; Antigravity (agy) with its models under
-their quota groups, as agy's `/quota` names them, a spent group's models off;
-and Copilot. Each row shows the room left from the gauge's readings: the
-window with the least room, or when a spent one comes back. Start opens the row's
+The ▾ beside it lists every engine, the one the free-first route recommends
+first and the one the button starts last: each Claude account (found by its
+login, whatever its folder is called), Antigravity (agy) and Copilot. An open
+row picks a **Model**, then its **Effort**, in Claude Code's words and lowest
+first; changing the model keeps the effort, or takes the nearest lower one it
+has.
+
+| Engine | Model | Effort | What is sent |
+| --- | --- | --- | --- |
+| Claude Code | Default, Opus, Sonnet, Fable | Default, Low, Medium, High, XHigh, Max | `--model` and `--effort`; Default sends neither |
+| Antigravity | what `agy models` lists, one line a model, under its quota group as `/quota` names it (a spent group's are off) | the levels listed for that model; High the first time | `--model` with the id agy lists, which names the level (`gemini-helium-high`) |
+| Copilot | none: it starts on Auto | none: Auto ignores one | `--model auto` |
+
+An agy model whose id and label do not name the same level keeps a line of its
+own and shows no Effort. An effort picked for Claude also drops
+`CLAUDE_CODE_EFFORT_LEVEL` from that session, which would outrank it.
+
+Each row shows the room left from the gauge's readings: the window with the
+least room, or when a spent one comes back. Start opens the row's
 engine on its account (off while it is spent); **New button starts** in Settings picks the default. An
 engine not installed or not signed in stays listed, off, with the one command
 that fixes it. agy and Copilot start locked: read-only, no shell, in
