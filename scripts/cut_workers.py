@@ -73,12 +73,16 @@ def fit(source: Image.Image, mark: dict) -> tuple[Image.Image, dict]:
         raise ValueError(f"expected {w} x {h}, got {source.size[0]} x {source.size[1]}")
     if missing := {"eyes", "chin", "middle"} - mark.keys():
         raise ValueError(f"its line in marks.json has no {', '.join(sorted(missing))}")
+    if words := [k for k in ("eyes", "chin", "middle") if isinstance(mark[k], bool) or not isinstance(mark[k], (int, float))]:
+        raise ValueError(f"its line in marks.json has no number for {', '.join(words)}")
     eyes, chin, middle = mark["eyes"] / 100, mark["chin"] / 100, mark["middle"] / 100
     if chin <= eyes:
         raise ValueError(f"its chin ({mark['chin']}) is not under its eyes ({mark['eyes']})")
     if not (box := painted(source.getchannel("A")).getbbox()):
         raise ValueError("nothing is painted on it")
     left, top, right, low = box
+    if not top < eyes * h < low - 1:
+        raise ValueError(f"its eyes ({mark['eyes']}) are not on what is painted")
     want = FACE / (chin - eyes)
     widest = (1 - 2 * EDGE) * w / (right - left)
     roof = (EYES - 0.005) * h / (eyes * h - top)
@@ -189,6 +193,10 @@ def main(argv: list[str]) -> int:
     sheet, bad, cut = [], [], {}
     bad += [f"{p.stem}: its picture has no line in marks.json" for p in sorted(SOURCES.glob("*.webp")) if p.stem not in marks]
     for name, mark in sorted(marks.items()):
+        if name not in accents:
+            bad.append(f"{name}: no character in {THEME.name} has this face")
+            continue
+        mark = mark if isinstance(mark, dict) else {}
         path = SOURCES / f"{name}.webp"
         if not path.exists():
             bad.append(f"{name}: marks.json has a line for it, and there is no picture")
@@ -218,7 +226,7 @@ def main(argv: list[str]) -> int:
             cut |= {file: image for file, (image, _) in files.items()}
             licenses |= lines
             print(f"{name}: face {at['face']:.2%} of the height, head {at['middle']:.1%} across")
-    if args.sheet:
+    if args.sheet and sheet:
         step = SIZE[0] // 4
         page = Image.new("RGB", (step * len(sheet), SIZE[1] // 4 + 24), (40, 37, 34))
         pen = ImageDraw.Draw(page)

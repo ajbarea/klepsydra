@@ -74,6 +74,9 @@ class Range(unittest.TestCase):
             (Image.new("RGBA", cut.SIZE), MARK, "nothing is painted"),
             (person(), {**MARK, "chin": MARK["eyes"]}, "not under its eyes"),
             (person(), {"eyes": 18.3, "middle": 48.0}, "has no chin"),
+            (person(), {**MARK, "eyes": "18.3", "middle": None}, "no number for eyes, middle"),
+            (person(), {**MARK, "eyes": 5.0}, "are not on what is painted"),
+            (person(low=0.5), {**MARK, "eyes": 50.0, "chin": 60.0}, "are not on what is painted"),
         ):
             with self.assertRaisesRegex(ValueError, word):
                 cut.fit(image, mark)
@@ -85,7 +88,8 @@ class Committed(unittest.TestCase):
             sources, faces, theme = Path(folder) / "workers", Path(folder) / "faces", Path(folder) / "kourai.json"
             sources.mkdir()
             (faces / "kourai").mkdir(parents=True)
-            theme.write_text(cut.THEME.read_text())
+            shipped = cut.THEME.read_text()  # read before cut.THEME is the copy
+            theme.write_text(shipped)
             (faces / "LICENSES.json").write_text("{}")
             # The first by name is good and the last is not, so a cut that wrote as it went would leave the first.
             marks = {}
@@ -99,7 +103,14 @@ class Committed(unittest.TestCase):
                 self.assertEqual(cut.main([]), 1)
                 self.assertIn("techne: the face is", err.getvalue())
                 self.assertEqual([p.name for p in (faces / "kourai").iterdir()], [])
-                self.assertEqual((theme.read_text(), (faces / "LICENSES.json").read_text()), (cut.THEME.read_text(), "{}"))
+                self.assertEqual((theme.read_text(), (faces / "LICENSES.json").read_text()), (shipped, "{}"))
+                # Lines nothing can be cut by: each is told of, and nothing is written.
+                (sources / "marks.json").write_text(json.dumps({"aidos": {**marks["aidos"], "eyes": "high"}, "techne": None, "nobody": marks["aidos"]}))
+                sheet = Path(folder) / "sheet.png"
+                self.assertEqual((cut.main([]), cut.main(["--sheet", str(sheet)]), sheet.exists()), (1, 1, False))
+                for told in ("aidos: its line in marks.json has no number for eyes", "techne: the picture is not the one", "nobody: no character in kourai.json"):
+                    self.assertIn(told, err.getvalue())
+                self.assertEqual((theme.read_text(), [*(faces / "kourai").iterdir()]), (shipped, []))
                 # A picture whose line is gone is told of, and so is a line whose picture is.
                 (sources / "marks.json").write_text(json.dumps({"aidos": marks["aidos"], "metis": marks["aidos"]}))
                 self.assertEqual(cut.main([]), 1)
