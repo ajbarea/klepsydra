@@ -10,19 +10,14 @@
   once; one ends, finishes again or reads empty as it is reported; one ends before its first watch. A failure prints the watcher's own log.
 - Also: `test_heavy_lock.sh` writes its memory reading in one step and holds each level longer than a tenth of its time limit. That failure was seen once in CI (run
   51566312819) and not reproduced.
-- **Known limit**: `OWED` is in memory, so a restart of the service between two watches still forgets a pane. One registered and
-  lost before the loop's next look (at most a tick) is never GONE, and a limit hit between two watches is held as one that was there from the start, both as before.
-- **Reviewed**: r1 at 7c401dac: 5 Should-fix, 3 nits; all fixed but the first limit. r2 at 692fad2d: 1 Blocking (a crash right after IDLE was GONE twice), 1 Should-fix
-  (an empty read there told IDLE twice), 4 nits; all fixed but the second limit. r3 at bcb9c3bc: 0 Blocking, 3 Should-fix (a new
-  agent lost before its first watch, a limit after IDLE, a finish as IDLE is told), 4 nits; all fixed. r4 at 42a93b44: 2 Blocking (a TERM lost
-  in a command with two `$(...)`; DEAD told each tick for an agent killed in its turn, as on main), 3 Should-fix (IDLE again after
-  a time as orchestrator, no DEAD after IDLE, LIMIT again once its done line scrolled away), 2 nits; all fixed. r5 at 7239800a: 1 Blocking (a dead
-  agent started again: its next finish lost), 2 Should-fix, 3 nits; all fixed, that part of `forget_reported` rewritten with one way out. My own replay then lost 1 TERM of 90 with
-  one `$(...)` a command, so the loop has no TERM trap now: TERM ends it by default, and `setpriv --pdeathsig` ends watch-panes with it.
-  Verify pass at cd5112ab: 1 Blocking (DEAD again for each command run in a dead agent's shell), 2 Should-fix, 2 nits; all fixed but one:
-  an agent that dies, starts again and finishes inside one tick never has that finish told, as before.
-  Check of 414a2ea6: 1 Blocking (an agent restarted in the shell it left: its limit lost), 2 Should-fix, 2 nits; all fixed:
-  `pane_claude` now says whether Claude Code runs there again, in place of the screen alone.
+- **A dead pane** stays told until `pane_claude` finds Claude Code in it again, or its screen shows work or another finish: a command typed in
+  the shell it left is not its return.
+- **No TERM trap in the loop**: bash 5.2 can lose a trapped TERM that arrives while it reads a `$(...)` (1 of 90 here). TERM ends the loop by default, and `setpriv --pdeathsig` ends watch-panes with it.
+- **Known limits**, as before this branch: `OWED` is in memory, so a restart of the service between two watches forgets a pane; one registered and lost, or dead,
+  started again and finished, within one tick is not told; a limit hit between two watches is held as one there from the start.
+- **Known limits**, new: in the shell a dead agent left, a fresh `claude` beside a background job (or in a nested shell) counts as back only once a look sees it
+  work or finish; a `claude` subcommand running there at a look counts as its return, so DEAD is told again after it. A pane told DEAD before the upgrade is told once more.
+- **Reviewed**: 8 fresh rounds, the last at bfb9dd26: 0 Blocking, 2 Should-fix, 1 nit, all three kept as the new known limits.
 - **Next**: CI, merge, restart `fleet-watch`.
 - **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
 
