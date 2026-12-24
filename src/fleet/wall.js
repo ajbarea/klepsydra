@@ -1497,7 +1497,17 @@ function showBacklog(backlog, stale, ageMinutes) {
     }),
   );
 }
+// The phone's CI and Fleet views come whole with every snapshot: one that says the same is not drawn
+// again, so a link or a fold in the sheet keeps the focus.
+const drawnViews = new Map();
+function drawnAlready(key, view) {
+  const text = JSON.stringify(view ?? null);
+  if (drawnViews.get(key) === text) return true;
+  drawnViews.set(key, text);
+  return false;
+}
 function showCi(view) {
+  if (served && drawnAlready("ci", view)) return;
   const v = ciView(view);
   showBacklog(view?.backlog, view?.stale, view?.age_minutes);
   showButton(ciButton, ciPanel, v.hidden);
@@ -1531,6 +1541,7 @@ if (inTauri) follow("ci_subscribe", showCi).catch(() => {});
 const healthButton = document.getElementById("health-open");
 const healthPanel = document.getElementById("health");
 function showHealth(view) {
+  if (served && drawnAlready("health", view)) return;
   const v = healthView(view);
   showButton(healthButton, healthPanel, v.hidden);
   healthButton.textContent = v.label;
