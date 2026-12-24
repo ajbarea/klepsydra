@@ -38,10 +38,12 @@ import json
 import re
 import os
 import pathlib
+import struct
 import sys
 import threading
 import time
 import traceback
+import zlib
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
@@ -1190,6 +1192,110 @@ def figure_stands_on_its_card(wall):
             wall.check(ok, f"{got['name']} at {width}x{height} ({cards} cards{', Full text' if full else ''}): as tall as its content{', one text column past the figure' if got['stand'] else ''}", got)
         page.close()
     wall.check(columns >= 30, "the column checks ran on every run's stand cards", columns)
+
+
+# The shared canvas every worker is drawn on (#824): 9:16, the head at 48% across and 18% down, painted to its foot.
+CANVAS = [0.5625, 0.48, 0.18]
+
+
+def flat_png(width, height, rgba):
+    """A `width` x `height` PNG of one colour, for a stand-in picture."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = (b"\0" + bytes(rgba) * width) * height
+    head = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def on_canvas(wall, body):
+    """The wall at 1920 with sixteen cards, every still figure a stand-in painted over the whole shared canvas."""
+    theme = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())
+    for c in theme["characters"].values():
+        if "idle" not in c:
+            c["stand"] = CANVAS
+    art, theme = flat_png(220, 391, (176, 128, 64, 255)), json.dumps(theme)
+    plain = wall.browser.new_page
+
+    def new_page(*args, **kwargs):
+        page = plain(*args, **kwargs)
+        page.route("**/*-stand*.webp", lambda r: r.fulfill(status=200, content_type="image/png", body=art))
+        page.route("**/themes/kourai.json", lambda r: r.fulfill(status=200, content_type="application/json", body=theme))
+        return page
+
+    wall.browser.new_page = new_page
+    try:
+        page = wall.open(1920, 1000, 16, body)
+    finally:
+        wall.browser.new_page = plain
+    pick(page, "comfortable")
+    return page
+
+
+WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')].map((c) => {
+  const r = c.getBoundingClientRect(), f = c.querySelector('.figure').getBoundingClientRect(), look = c.querySelector('.look').getBoundingClientRect();
+  return { name: c.querySelector('.name').textContent, w: +f.width.toFixed(2), rise: +(r.top - f.top).toFixed(1), tall: Math.round(r.height), past: Math.round(f.bottom - r.bottom),
+    foot: +(r.bottom - c.clientTop - look.bottom).toFixed(1), clipped: getComputedStyle(c.querySelector('.look')).clipPath !== 'none',
+    faded: getComputedStyle(c.querySelector('.figure')).maskImage !== 'none' };
+})"""
+
+
+def workers_at_one_scale(wall):
+    """#824 (AJ, 12-23): every worker's figure is one size, whatever its card's
+    width, height or words, and reaches the card's foot, which cuts it. With
+    pictures on the shared canvas no figure stops short in any window from 420
+    to 2560 px: as the demo is, all asking, all in error, with a wrap-up's line
+    on each, or a note. The figure's size follows the window's edge with no
+    step while it is dragged. A card taller than its figure (Full text open)
+    fades the figure's foot rather than show a straight cut."""
+    widths = (420, 450, 500, 700, 855, 960, 1280, 1920, 2560)
+    wrapup = "Not ready: the sweep is still running and two pull requests wait for a review that has not started yet"
+    states = (
+        ("demo", None, None),
+        ("asking", busy(16), None),
+        ("error", busy(16, "error"), None),
+        ("asking, wrapping up", busy(16), "wrapup"),
+        ("error, wrapping up", busy(16, "error"), "wrapup"),
+        ("error, with a note", busy(16, "error"), "note"),
+    )
+    for name, body, extra in states:
+        page = on_canvas(wall, body)
+        page.evaluate("""([extra, wrapup]) => { for (const c of document.querySelectorAll('#wall > .card')) {
+          if (extra === 'wrapup') Object.assign(c.querySelector('.wrapup'), { hidden: false, textContent: wrapup });
+          if (extra === 'note') c.querySelector('.note').textContent = 'That terminal is on another desktop.';
+        } }""", [extra, wrapup])
+        for width in widths:
+            page.set_viewport_size({"width": width, "height": 1000})
+            laid(page)
+            got = page.evaluate(WORKERS)
+            sizes, rises = {g["w"] for g in got}, {g["rise"] for g in got}
+            ok = len(got) >= 9 and len(sizes) == 1 and max(rises) - min(rises) <= 1.1  # a needs-you border is a pixel wider
+            ok = ok and all(g["past"] >= 0 and g["clipped"] and abs(g["foot"]) <= 1 and (g["past"] <= 3 or not g["faded"]) for g in got)
+            wall.check(ok, f"{name} at {width}: {len(got)} workers at one size ({sorted(sizes)}), each cut by its card's foot",
+                       min(got, key=lambda g: g["past"], default=None))
+        page.close()
+    page = on_canvas(wall, None)
+    page.set_viewport_size({"width": 420, "height": 1000})
+    laid(page)
+    bad, last = [], None
+    for width in range(420, 1000, 4):  # the window's edge dragged, one frame a step, no settle
+        page.set_viewport_size({"width": width, "height": 1000})
+        got = page.evaluate(WORKERS)
+        sizes, short = {g["w"] for g in got}, min(g["past"] for g in got)
+        size = max(sizes)
+        if len(sizes) != 1 or short < 0 or (last is not None and not -0.01 <= size - last <= 2.2):
+            bad.append([width, sorted(sizes), last, short])
+        last = size
+    wall.check(not bad, "the figures follow a dragged window edge with no step back and no jump, each reaching its card's foot", bad[:5])
+    page.set_viewport_size({"width": 1920, "height": 1000})
+    laid(page)
+    page.evaluate("""() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')) {
+      c.querySelector('.reply').textContent = 'A reply long enough to run well past the figure. '.repeat(12); c.querySelector('.unfold').click(); } }""")
+    laid(page)
+    got = page.evaluate(WORKERS)
+    tall = [g for g in got if g["past"] < 0]
+    wall.check(bool(tall) and all(g["faded"] for g in tall), "a card taller than its figure fades the figure's foot", got[:3])
+    page.close()
 
 
 def twins(width, chip=163, partial=False, why=False, base="demo-2-af_bella"):
@@ -9472,6 +9578,7 @@ def main() -> int:
             hero_arrives_scaled,
             portrait_outlives_card,
             hero_takes_the_room,
+            workers_at_one_scale,
             figure_stands_on_its_card,
             chip_costs_no_row,
             row_gap_by_its_figures,

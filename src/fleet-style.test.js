@@ -483,7 +483,14 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   const px = (text, name) => Number(text.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
   const vars = block('.wall:not([data-density="compact"]) > *');
   // Over the top edge 8 px short of the row gap above, past the left border 4 px short of the gap between columns.
-  assert.equal(px(vars, "--stand-over") + 8, px(css, "--fig-over"), "8 px clear of the row above");
+  const orchestrator = block('.wall:not([data-density="compact"]) > .card.orchestrator');
+  assert.equal(px(orchestrator, "--stand-over") + 8, px(css, "--fig-over"), "8 px clear of the row above");
+  // #824: every worker's size comes from the wall's width alone, as a length worked out on the card, and its rise with it.
+  const [, most, share, text] = vars.match(/--stand-w: min\((\d+)px, (\d+)cqi, 100cqi - (\d+)px\);/).map(Number);
+  assert.deepEqual([most, share, text], [220, 53, 186]);
+  assert.match(vars, /--stand-over: calc\(var\(--stand-w\) \* 13 \/ 55\);/);
+  assert.equal((most * 13) / 55, 52, "a full worker rises as far as the orchestrator");
+  assert.match(css, /@property --stand-w \{ syntax: "<length>"; inherits: true;/, "its cqi is the wall's wherever it is read");
   assert.equal(px(vars, "--stand-out") + 2 + 4, px(css, "--space-7"), "past a 2 px border, 4 px clear of the next card (--card-gap is --space-7)");
   assert.match(css, /--card-gap: var\(--space-7\);/);
   // The art: the figure or the loop, in the stand's box, a target for nothing.
@@ -495,10 +502,15 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   for (const decl of ["left: 0;", "top: 0;", "width: var(--stand-in);", "height: calc(var(--stand-h) - var(--stand-over));"]) assert.ok(look.includes(decl), decl);
   // The card holds the figure's part inside it, and its text starts past it (a cast card's text then wraps the figure, #821).
   const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)');
-  assert.match(card, /min-height: max\(var\(--stand-h\) - var\(--stand-over\) \+ 4px, var\(--least-h, 0px\)\);/, "and its widest borders: min-height is the border box");
+  assert.doesNotMatch(card, /min-height/, "a worker's figure never sets its card's height (#824)");
+  const whole = block('.wall:not([data-density="compact"]) > .card.has-stand:is(.orchestrator, .has-loop):not(.slim)');
+  assert.match(whole, /min-height: max\(var\(--stand-h\) - var\(--stand-over\) \+ 4px, var\(--least-h, 0px\)\);/, "and its widest borders: min-height is the border box");
   assert.match(card, /padding-left: var\(--text-from\);/);
   assert.match(block(`${FULL} header`), /margin-left: calc\(-1 \* var\(--text-from\)\);\s*padding-left: var\(--text-from\);/, "the band spans the card, its nameplate past the figure");
   assert.match(block(`${FULL} .marks:not(:empty)`), /position: static;[\s\S]*grid-area: marks;/, "the crew marks off the portrait, at the epithet's end");
+  // A worker's art hangs from the card's top, and the card's foot cuts it.
+  const worker = block('.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look');
+  assert.match(worker, /bottom: 0;\s*height: auto;\s*container: look \/ size;\s*clip-path: inset\(-80px -20px 0 -24px round/);
   // The loop's box keeps its stand's aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
   const kourai = JSON.parse(read("./fleet/themes/kourai.json"));
   const moving = Object.values(kourai.characters).filter((c) => c.idle);
@@ -510,11 +522,12 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   }
   assert.match(block(`.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) .figure`), /display: none;/, "the still gives way, on a full card only");
   const rules = [...standCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)];
-  for (const [, sel, body] of rules) if (/video|figure/.test(sel)) assert.doesNotMatch(body, /mask|clip-path|filter/, `${sel.trim()}: alpha in the frames, not a mask or a per-frame filter`);
+  // A still on a card taller than itself fades at its foot; nothing masks a loop.
+  for (const [, sel, body] of rules) if (/video|figure/.test(sel) && !/:not\(\.slim, \.orchestrator, \.has-loop\) \.figure/.test(sel)) assert.doesNotMatch(body, /mask|clip-path|filter/, `${sel.trim()}: alpha in the frames, not a mask or a per-frame filter`);
   // Every stand and loop rule is for a full comfortable card (or the lane name or row beside one).
   for (const [, sel] of rules) {
     if (!/has-(stand|loop)/.test(sel)) continue;
-    assert.match(sel, /^\s*\.wall(\[data-hero="tall"\])?:not\(\[data-density="compact"\](, \[data-lanes\])?\)[\s\S]*:not\(\.slim\)/, sel.trim());
+    assert.match(sel, /^\s*\.wall(\[data-hero="tall"\])?:not\(\[data-density="compact"\](, \[data-lanes\])?\)[\s\S]*:not\(\.slim[),]/, sel.trim());
   }
   // The waves ride the stand's head, in a box that is the figure's.
   assert.match(block(`${FULL} .portrait`), /left: calc\(var\(--stand-hx\) \* var\(--stand-w\) - var\(--wall-face\) \/ 2\);\s*top: calc\(var\(--stand-hy\) \* var\(--stand-h\) - var\(--wall-face\) \/ 2\);/);
@@ -596,7 +609,7 @@ test("#817: the light comes from behind every figure's middle, and is down to --
     assert.match(stage, new RegExp(`\\n\\s*${prop}: linear-gradient\\(90deg, #000 var\\(--fade-from\\), rgb\\(0 0 0 \\/ var\\(--under-text\\)\\) var\\(--fade-to\\)\\);`), `${prop} fades on the tokens`);
   }
   const seatedBody = block(".card header");
-  const seated = decls(seatedBody);
+  const seated = { ...Object.fromEntries(Object.entries(decls(block(".card"))).filter(([k]) => k.startsWith("--fig"))), ...decls(seatedBody) };
   const header = { ...seated, "padding-left": seatedBody.match(/\n\s*padding: \S+ \S+ \S+ ([^;]+);/)[1] };
   const glowMiddle = (env, cqi) => px(glowAt, env, cqi) + px(glowW, env, cqi) / 2;
   // The seated figure: the rays 2 px right of its middle, as before; the glow's middle 18 px right of the rays.
@@ -613,23 +626,23 @@ test("#817: the light comes from behind every figure's middle, and is down to --
   const art = decls(block(`${FULL} :is(.figure, video.loop)`));
   const narrow = css.slice(css.indexOf("@container wall (max-width: 855.98px)"));
   const hero = css.match(/\.wall\[data-hero="tall"\][^{]*\{ --stand-w: (\d+px); \}/)[1];
-  const narrowCast = narrow.match(/> \* \{ --stand-w: ([^;]+); \}/)[1];
+  const cast = vars["--stand-w"];
   const narrowHero = narrow.match(/orchestrator\.has-stand:not\(\.slim\) \{ --stand-w: ([^;]+); \}/)[1];
   const cases = [
-    ["cast", vars["--stand-w"], 1920, 100],
+    ["cast", cast, 1920, 100],
     ["Heph, the tall hero, at 1920 or in the split view", hero, 1920, 165],
-    ["cast, one column at 600", narrowCast, 600, 100],
+    ["cast, one column at 600", cast, 600, 100],
     ["hero, one column at 500", narrowHero, 500, 140],
-    ["cast, a 360 px wall", narrowCast, 360, 70],
-    ["cast, a 320 px phone (its wall 264 px)", narrowCast, 264, 22],
+    ["cast, the app's narrowest wall (396 px)", cast, 396, 94.94],
+    ["cast, a 360 px wall", cast, 360, 77],
   ];
   for (const [what, w, cqi, middle, own = {}] of cases) {
     const env = { ...vars, ...card, ...seated, ...stand, ...own, "--stand-w": w }; // inherited first, the header's own rules last
     const figMiddle = px(art.left, env, cqi) + px(art.width, env, cqi) / 2;
     const rays = px("var(--rays-x)", env, cqi);
-    assert.equal(figMiddle, middle, `${what}: the figure's middle`);
+    assert.ok(Math.abs(figMiddle - middle) < 1e-6, `${what}: the figure's middle (${figMiddle})`);
     assert.equal(rays, figMiddle, `${what}: rays from the figure's middle (${rays} px)`);
-    assert.equal(glowMiddle(env, cqi) - rays, 18, `${what}: the glow keeps its place beside the rays`);
+    assert.ok(Math.abs(glowMiddle(env, cqi) - rays - 18) < 1e-6, `${what}: the glow keeps its place beside the rays`);
     const from = px("var(--fade-from)", env, cqi), to = px("var(--fade-to)", env, cqi), text = px(card["padding-left"], env, cqi);
     assert.ok(from >= rays, `${what}: full light at the rays' origin (fade from ${from} px)`);
     assert.ok(text - Math.max(from, to) >= 21, `${what}: light down to --under-text ${text - Math.max(from, to)} px before the text at ${text} px`);

@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/card-fit-824 (#824, then #968): every worker's figure at one scale
+- **Slice** (layout only, today's art): `--stand-w` in `wall.css` is one length from the wall's width, shared by every worker's card; the figure hangs from the
+  card's top and the card's foot cuts it (`clip-path` on `.look`, now the card's own child, so the glow and outline stay whole). No `min-height` from a worker's
+  figure. The orchestrator's card is unchanged. A card taller than its figure (Full text) fades the figure's foot.
+- **Narrow**: under 500 px the app's wall has 12 px sides; under 444 px an asking card leaves its reply out.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_wall_browser.py` with `workers_at_one_scale figure_stands_on_its_card narrow_window_keeps_cards_inside`.
+- **Next**: the 14 new portraits and their check (branch feat/card-art-824), the wall that never scrolls in Auto, then #968's mockups for AJ's pick.
+  Art and its notes: `~/.local/state/fleet-orchestrator/avatars-824/` (KIT.md, cast/README.md).
+
 ## Branch fix/news-tables-1062 (#1062): a table in a session's news shows its words
 - **Slice**: `plainText` in `src/fleet/model.js`, the one cleaner behind a card's prompt, reply and narration on the desktop wall and the phone. A table's rows read "name: cell, cell; ...", its marks go; a pipe in prose
   or code stays. A message at the hook's length (`KEPT_CHARS` = `PROMPT_CHARS`) may have lost its end, so there alone headings with no rule yet, or half a rule, count as a table, and an opening `**` left alone goes.
