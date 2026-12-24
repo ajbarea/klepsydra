@@ -4,6 +4,7 @@ Run: python3 -I fleet/test_trace.py"""
 import contextlib
 import io
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -89,9 +91,33 @@ def events(*argv: str) -> list[dict]:
     return [json.loads(x) for x in run(*argv, "--json").splitlines() if x.strip()]
 
 
+def cpu_s(v: str | dict) -> float:
+    """The CPU time of one scrub: other programs' work is not in it."""
+    fleet_trace.secret_key.cache_clear()
+    start = time.process_time()
+    fleet_trace.scrub(v)
+    return time.process_time() - start
+
+
 class Readers(unittest.TestCase):
     def setUp(self) -> None:
         reset()
+
+    def check_linear(
+        self, make: Callable[[int], str | dict], n: int, broken: float = 2
+    ) -> None:
+        """scrub's CPU time, from make(n / 8) to make(n), grows as a power of the size:
+        1 is linear, BROKEN what a rescan would give; the bound is halfway. A time over it
+        is taken again, twice at the most, since a busy machine can slow one."""
+        small, big = make(n // 8), make(n)
+        base = min(cpu_s(small) for _ in range(3))
+        grown = math.log(len(big) / len(small))
+        power = math.inf
+        for _ in range(3):
+            power = min(power, math.log(cpu_s(big) / base) / grown)
+            if power < (1 + broken) / 2:
+                return
+        self.fail(f"grows as size to the {power:.2f}: {str(make(3))[:40]!r}")
 
     def test_a_fleet_line_keeps_its_ids_and_redacts_secret_keys(self) -> None:
         write_jsonl(
@@ -335,8 +361,6 @@ class Readers(unittest.TestCase):
     def test_every_shape_the_redaction_reviews_found_is_hidden_in_linear_time(
         self,
     ) -> None:
-        import time as _t
-
         hidden = [
             "1aws_secret_access_key=" + LEAK + "",
             "2AWS_SECRET_ACCESS_KEY: " + LEAK + "",
@@ -367,19 +391,12 @@ class Readers(unittest.TestCase):
             "PASSWORD='\r\n",
         ):
             fleet_trace.scrub(text)  # a blank value never raises
-        for line in (
-            "a.-" * 70000,
-            "-".join(f"w{i}" for i in range(30000)),
-            "token=a,password:" * 12000,
-            "a:" * 100000,
-        ):
-            start = _t.perf_counter()
-            fleet_trace.scrub(line)
-            self.assertLess(_t.perf_counter() - start, 1.5, line[:20])
+        self.check_linear(lambda n: "a.-" * n, 70000)
+        self.check_linear(lambda n: "-".join(f"w{i}" for i in range(n)), 30000)
+        self.check_linear(lambda n: "token=a,password:" * n, 12000)
+        self.check_linear(lambda n: "a:" * n, 100000)
 
     def test_mixed_case_glued_and_aligned_keys_and_yaml_blocks(self) -> None:
-        import time as _t
-
         for text in (
             "passWord=" + LEAK + "",
             "user.passWord=" + LEAK + "",
@@ -410,15 +427,11 @@ class Readers(unittest.TestCase):
         out = fleet_trace.scrub(yaml)
         self.assertNotIn("" + LEAK + "", out)
         self.assertIn("host: example.com", out)
-        start = _t.perf_counter()
-        fleet_trace.scrub("  pwd: |\n" * 20000)
-        self.assertLess(_t.perf_counter() - start, 1.5)
+        self.check_linear(lambda n: "  pwd: |\n" * n, 20000)
 
     def test_compound_separators_flags_yaml_headers_brackets_and_adversarial_runs(
         self,
     ) -> None:
-        import time as _t
-
         for text in (
             "aws_secret_access_key" + " " * 129 + "= " + LEAK + "",
             '--password "two ' + LEAK + '"',
@@ -438,20 +451,16 @@ class Readers(unittest.TestCase):
         self.assertNotIn(
             "" + LEAK + "", fleet_trace.scrub(bytearray(b"password=" + LEAK_B + b""))
         )
-        for line in (
-            ("%3D" * 66667)[:200000],
-            "".join(" " * i + "pwd: |\n" for i in range(600)),
-            "eyJ" * 66667,
-            "eyJaaaaaaaaaaa" * 14000,
-            "glpat-" * 33000,
-        ):
-            start = _t.perf_counter()
-            fleet_trace.scrub(line)
-            self.assertLess(_t.perf_counter() - start, 1.0, line[:12])
+        self.check_linear(lambda n: "%3D" * n, 66667)
+        # n lines of up to n characters: each walked to the end again is size to the 1.5
+        self.check_linear(
+            lambda n: "".join(" " * i + "pwd: |\n" for i in range(n)), 600, 1.5
+        )
+        self.check_linear(lambda n: "eyJ" * n, 66667)
+        self.check_linear(lambda n: "eyJaaaaaaaaaaa" * n, 14000)
+        self.check_linear(lambda n: "glpat-" * n, 33000)
 
     def test_a_token_after_any_prefix_and_flag_yaml_stairs_stay_linear(self) -> None:
-        import time as _t
-
         # token shapes built at run time, so no secret scanner reads the fixture as one
         jwt = ".".join(
             ["eyJ" + "hbGciOiJIUzI1NiJ9", "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0", "c2ln"]
@@ -479,14 +488,11 @@ class Readers(unittest.TestCase):
         self.assertEqual(
             fleet_trace.scrub({"password=" + LEAK + ""}), ["password=<redacted>"]
         )
-        for line in (
-            "eyJa_" * 40000,
-            "eyJ_" * 50000,
-            "".join(" " * i + "--password |\n" for i in range(600)),
-        ):
-            start = _t.perf_counter()
-            fleet_trace.scrub(line)
-            self.assertLess(_t.perf_counter() - start, 1.0, line[:12])
+        self.check_linear(lambda n: "eyJa_" * n, 40000)
+        self.check_linear(lambda n: "eyJ_" * n, 50000)
+        self.check_linear(
+            lambda n: "".join(" " * i + "--password |\n" for i in range(n)), 600, 1.5
+        )
 
     def test_a_jwt_of_any_length_is_hidden_and_dict_keys_are_scrubbed(self) -> None:
         h = (
@@ -536,8 +542,6 @@ class Readers(unittest.TestCase):
     def test_a_scheme_credential_holding_a_jwt_is_hidden_whole_and_key_dups_stay_linear(
         self,
     ) -> None:
-        import time as _t
-
         jwt = ".".join(
             ["ey" + "JhbGciOiJIUzI1NiJ9", "ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0", "c2ln"]
         )
@@ -565,10 +569,12 @@ class Readers(unittest.TestCase):
         )  # touching spans merge: idempotent
         tok = "gh" + "p_" + "A" * 36
         self.assertNotIn("" + LEAK + "", fleet_trace.scrub(f"{tok}--password {LEAK}"))
-        start = _t.perf_counter()
-        got = fleet_trace.scrub({f"password={i:06d}": 1 for i in range(10000)})
-        self.assertEqual(len(got), 10000)
-        self.assertLess(_t.perf_counter() - start, 1.0)
+
+        def keys(n: int) -> dict[str, int]:
+            return {f"password={i:06d}": 1 for i in range(n)}
+
+        self.assertEqual(len(fleet_trace.scrub(keys(10000))), 10000)
+        self.check_linear(keys, 10000)
 
     def test_a_generated_sweep_of_secret_pairs_leaks_nothing(self) -> None:
         import itertools
