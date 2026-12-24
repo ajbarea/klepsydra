@@ -559,10 +559,11 @@ turn "$agA" a1 0.2; waiting 1; turn "$agB" b1 0.2; wait
 check "an agent never seen before does not pass one that has waited longer" "$(tr '\n' ' ' <"$work/turns")" "a0 c0 a1 b1 "
 # A run whose heavy.sh is not seen alive from here (another pid namespace, or killed) counts while its slot is held.
 gone() { # NAME: C holds slot 1; A, with such a run in slot 2, queues before B
-  : >"$work/turns"; turn "$agC" c0 4; started c0
+  local runs=() # named: in a $( ), bash 5.3's bare wait can loop without end on a job of the shell outside
+  : >"$work/turns"; turn "$agC" c0 4; runs+=($!); started c0
   printf '999999999 1 0 0 0 x\n' >"$pl.d/run.2"
   printf '%s 1000000000000001 999999999 2 %s\n' "$agA" "$1" >>"$pl.d/turns"
-  turn "$agA" a1 0.2; waiting 1; turn "$agB" b1 0.2; wait
+  turn "$agA" a1 0.2; runs+=($!); waiting 1; turn "$agB" b1 0.2; runs+=($!); wait "${runs[@]}"
   tr '\n' ' ' <"$work/turns"
 }
 myns=$(readlink /proc/self/ns/pid | tr -dc 0-9)
