@@ -1,0 +1,411 @@
+"""The browser suites' split and their CI job (#659): every case runs in exactly one part, a run
+that checks nothing fails, and a red suite makes a red job. Starts no browser.
+
+    python3 -I scripts/test_browser_suite.py
+"""
+
+import ast
+import contextlib
+import io
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+import yaml
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import browser_suite  # noqa: E402
+
+WALL = ast.parse((HERE / "test_wall_browser.py").read_text())
+SECONDS = json.loads(browser_suite.SECONDS.read_text())
+
+
+def wall_cases():
+    """The names in main()'s `cases`, in order."""
+    main = next(n for n in WALL.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    listed = next(n for n in ast.walk(main) if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "cases")
+    return [e.id for e in listed.value.elts]
+
+
+WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/browser.yml").read_text())
+# Stands in for `uv run ... python -u -I SUITE ARGS`: runs the wall suite's own main() with no browser,
+# and with each case replaced by one that prints its name and passes, or fails for $RED. The phone
+# and rooms suites have no list of cases, so there it is one check of theirs that passes or fails.
+FAKE_UV = """#!/usr/bin/env python3
+import importlib.util, os, pathlib, sys, types
+at = next(i for i, a in enumerate(sys.argv) if a.endswith("_browser.py"))
+path, sys.argv = pathlib.Path(sys.argv[at]).resolve(), sys.argv[at:]
+red = os.environ.get("RED", "")
+class Browser:
+    contexts = ()
+    def launch(self, **_): return self
+    def new_page(self, *a, **k): raise AssertionError("no case opens a page here")
+    def close(self): pass
+class Playwright:
+    chromium = Browser()
+    def __enter__(self): return self
+    def __exit__(self, *_): return False
+api = types.ModuleType("playwright.sync_api")
+api.sync_playwright, api.TimeoutError, api.Error = Playwright, TimeoutError, Exception
+api.__getattr__ = lambda name: object
+sys.modules["playwright"], sys.modules["playwright.sync_api"] = types.ModuleType("playwright"), api
+sys.path.insert(0, str(path.parent))
+spec = importlib.util.spec_from_file_location("wall_suite", path)
+suite = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(suite)
+if path.name != "test_wall_browser.py":
+    run = suite.Run()
+    print("case", path.name)
+    run.check(True, "another")
+    run.check(path.name != red, "stand-in")
+    sys.exit(suite.browser_suite.verdict(run.passed, run.failed))
+def stand_in(name):
+    def case(wall):
+        print("case", name)
+        if red == name + " raises": raise ValueError(name)
+        if red != name + " is empty": wall.check(red != name, name, "")
+    case.__name__ = name
+    return case
+for name in os.environ["CASES"].split():
+    setattr(suite, name, stand_in(name))
+sys.exit(suite.main())
+"""
+
+
+def ci_job(suite, red=""):
+    """Run `suite` as its CI job does, through the script, on FAKE_UV: (exit code, the cases it ran)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        uv = pathlib.Path(tmp) / "uv"
+        uv.write_text(FAKE_UV)
+        uv.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "KLEPSYDRA_FAIL_SHOTS")}
+        p = subprocess.run(["bash", str(ROOT / "scripts/ci-gate-browser.sh"), suite], capture_output=True, text=True,
+                           env={**env, "PATH": f"{tmp}:{env['PATH']}", "CASES": " ".join(wall_cases()), "RED": red})
+        return p.returncode, re.findall(r"^case (\S+)$", p.stdout, re.M)
+
+
+def script(*args, changed=None, cwd=ROOT):
+    env = {k: v for k, v in os.environ.items() if k != "CI_GATE_CHANGED_FILE"}
+    if changed is not None:
+        env["CI_GATE_CHANGED_FILE"] = str(changed)
+    return subprocess.run(["bash", str(cwd / "scripts/ci-gate-browser.sh"), *args], env=env, capture_output=True, text=True)
+
+
+class Split(unittest.TestCase):
+    def test_every_case_runs_in_exactly_one_part(self):
+        names = wall_cases()
+        self.assertGreater(len(names), 100)
+        for seconds in (SECONDS, {}, {names[0]: 500.0, "gone": 3.0}):
+            for parts in (1, 2, 3, 8, 13, len(names) + 5):
+                got = [browser_suite.chosen(names, ["--part", f"{k}/{parts}"], seconds) for k in range(1, parts + 1)]
+                self.assertEqual(sorted(sum(got, [])), sorted(names), f"{parts} parts")
+                for part in got:
+                    self.assertEqual(part, [n for n in names if n in part], "a part keeps the list's order")
+
+    def test_the_parts_ci_runs_are_even(self):
+        """By the times on file, no part is far over the mean: past that, write the times again."""
+        names = wall_cases()
+        plan = [s for s in json.loads(script("--plan").stdout) if s.startswith("wall ")]
+        usual = sorted(SECONDS.values())[len(SECONDS) // 2]
+        load = [sum(SECONDS.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan), SECONDS)]
+        self.assertLess(max(load), 1.25 * sum(load) / len(load), load)
+
+    def test_a_case_nobody_lists_is_found(self):
+        """A test function main() does not list would never run: each one is listed, or called."""
+        listed = set(wall_cases())
+        called = {n.id for n in ast.walk(WALL) if isinstance(n, ast.Name)}
+        for f in WALL.body:
+            if isinstance(f, ast.FunctionDef) and [a.arg for a in f.args.args] == ["wall"]:
+                self.assertTrue(f.name in listed or f.name in called, f"{f.name} is in no list of cases")
+
+    def test_no_name_is_defined_twice(self):
+        """A second definition replaces the first for every case, wherever it stands: a list of
+        calls became a script this way, and its check failed for weeks (#659)."""
+        for name in ("wall", "phone", "rooms"):
+            seen = set()
+            for n in ast.parse((HERE / f"test_{name}_browser.py").read_text()).body:
+                names = [n.name] if isinstance(n, ast.FunctionDef | ast.ClassDef) else [x.id for x in getattr(n, "targets", []) if isinstance(x, ast.Name)]
+                for d in names:
+                    self.assertNotIn(d, seen, f"test_{name}_browser.py:{n.lineno}")
+                    seen.add(d)
+
+    def test_an_argument_that_names_nothing_ends_the_run(self):
+        for argv in (["gone"], ["a", "gone"], ["--part"], ["--part", "3/2"], ["--part", "0/2"], ["--part", "1"], ["--part", "1/2", "a"]):
+            with self.assertRaises(SystemExit) as end, open(os.devnull, "w") as null:
+                old, sys.stderr = sys.stderr, null
+                try:
+                    browser_suite.chosen(["a", "b"], argv, {})
+                finally:
+                    sys.stderr = old
+            self.assertEqual(end.exception.code, 2, argv)
+        self.assertEqual(browser_suite.chosen(["a", "b"], ["b"], {}), ["b"])
+        self.assertEqual(browser_suite.chosen(["a", "b"], [], {}), ["a", "b"])
+        with self.assertRaises(SystemExit):
+            browser_suite.chosen(["a", "a"], [], {})
+
+
+class Job(unittest.TestCase):
+    def test_the_plan_is_every_suite_or_none(self):
+        every = json.loads(script("--plan").stdout)
+        parts = [s.removeprefix("wall ") for s in every if s.startswith("wall ")]
+        self.assertEqual(parts, [f"{k}/{len(parts)}" for k in range(1, len(parts) + 1)])
+        self.assertEqual([s for s in every if not s.startswith("wall ")], ["phone", "rooms"])
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = pathlib.Path(tmp) / "changed"
+            for f, want in (("src/wall.html", every), ("scripts/fixtures/day-demo.json", every), ("src-tauri/fleet/src/phone.rs", every),
+                            (".github/workflows/browser.yml", every), ("fleet/ci_gate.py", every), ("README.md", []), ("fleet/lib.sh", []), ("docs/src/x.md", [])):
+                changed.write_text(f"IMPL.md\n{f}\n")
+                self.assertEqual(json.loads(script("--plan", changed=changed).stdout), want, f)
+            gone = script("--plan", changed=pathlib.Path(tmp) / "gone")
+            self.assertEqual((gone.returncode, gone.stdout), (2, ""), "a list that cannot be read is no empty list")
+
+    def test_a_change_to_a_file_the_suites_read_runs_them(self):
+        """What the suites and the phone server's crate read by name is inside the script's reach."""
+        read = set()
+        for name in ("wall", "phone", "rooms"):
+            read |= set(re.findall(r'ROOT / f?"([^"{]+)', (HERE / f"test_{name}_browser.py").read_text()))
+        for rs in (ROOT / "src-tauri/fleet").glob("src/**/*.rs"):
+            for rel in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', rs.read_text()):
+                read.add(os.path.relpath(os.path.normpath(rs.parent / rel), ROOT))
+        read.discard("shots")  # where a case writes its pictures
+        self.assertIn("fleet/voices.sh", read)
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = pathlib.Path(tmp) / "changed"
+            for f in sorted(read):
+                changed.write_text(f + ("/x" if (ROOT / f).is_dir() and not f.endswith("/") else "") + "\n")
+                self.assertNotEqual(json.loads(script("--plan", changed=changed).stdout), [], f)
+
+    def test_a_red_suite_makes_a_red_step(self):
+        """The workflow's own step, on a runner script that fails, passes or is missing its suite."""
+        job = WORKFLOW["jobs"]["suite"]
+        step = next(s for s in job["steps"] if s.get("name") == "Run the suite")
+        self.assertEqual(step["shell"], "bash")
+        self.assertEqual(step["env"], {"SUITE": "${{ matrix.suite }}", "KLEPSYDRA_FAIL_SHOTS": "${{ runner.temp }}/browser"})
+        self.assertIn({"name": "Install headless Chromium", "run": "bash scripts/ci-gate-browser.sh --install"}, job["steps"])
+        self.assertFalse([s for s in job["steps"] if s.get("continue-on-error")] or job.get("continue-on-error"))
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            (t / "scripts").mkdir()
+            for rc in (0, 1, 2):
+                (t / "scripts/ci-gate-browser.sh").write_text(f'echo "ran $1"\nexit {rc}\n')
+                # GitHub's `shell: bash`: bash --noprofile --norc -eo pipefail {0}
+                p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=t, capture_output=True,
+                                   text=True, env={**os.environ, "SUITE": "wall 1/2", "KLEPSYDRA_FAIL_SHOTS": str(t / "out")})
+                self.assertEqual((p.returncode, p.stdout), (rc, "ran wall 1/2\n"))
+                self.assertEqual((t / "out/run.log").read_text(), "ran wall 1/2\n")
+
+    def test_a_failed_install_is_tried_again_and_then_red(self):
+        """The install command itself, on stand-ins for sudo, dpkg, apt-get and uv. `fails` names a
+        part and how often it fails; dpkg failing is its lock still held by the try before."""
+        packages, font, browser = "install-deps chromium", "install -y fonts-inter", "install --only-shell chromium"
+        for fails, times, tries, rc in (("", 0, 1, 0), ("dpkg", 1, 1, 0), (packages, 2, 3, 0), (packages, 9, 3, 1), (font, 1, 2, 0), (font, 9, 3, 1), (browser, 9, 1, 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                t = pathlib.Path(tmp)
+                fake = f"""#!/bin/bash
+echo "${{0##*/}} $*" >>"{t}/log"
+[[ -z "{fails}" || "${{0##*/}} $*" != *"{fails}"* ]] || [ "$(grep -c -- "{fails}" "{t}/log")" -gt {times} ]
+"""
+                for name in ("dpkg", "apt-get", "uv"):
+                    (t / name).write_text(fake)
+                (t / "sudo").write_text(f'#!/bin/bash\necho "$*" >>"{t}/sudo.log"\nexec "$@"\n')
+                for f in ("dpkg", "apt-get", "uv", "sudo"):
+                    (t / f).chmod(0o755)
+                p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh"), "--install"], capture_output=True, text=True, env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}"})
+                log = (t / "log").read_text()
+                self.assertEqual((t / "sudo.log").read_text().count(" timeout -k 15 120 bash -c "), tries, "each try has its limit")
+                if fails == "dpkg":  # the try waits for the lock before it asks apt for anything
+                    self.assertRegex(log, r"(dpkg --configure -a\n){2}uv ")
+                self.assertEqual((log.count(packages), p.stdout.count("::warning::") + 1 - (rc and fails != browser), p.returncode), (tries, tries, rc), (fails, times, log))
+                if not rc:
+                    self.assertEqual([part for line in log.splitlines()[-4:] for part in ("--configure -a", packages, font, browser) if part in line],
+                                     ["--configure -a", packages, font, browser], fails)
+
+    def test_an_unknown_suite_is_refused(self):
+        for name in ("wal", "wall", "walls 1/2", "accounts", "--part"):
+            self.assertEqual(script(name).returncode, 2, name)
+
+    def test_the_whole_run_goes_on_past_a_red_suite_and_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            (t / "scripts").mkdir()
+            (t / "bin").mkdir()
+            for f in ("ci-gate-browser.sh", "ci-gate-changed.sh"):
+                shutil.copy(HERE / f, t / "scripts")
+            (t / "changed").write_text("src/wall.html\n")
+            for red in ("wall", "rooms", "phone", "none"):
+                (t / "bin/uv").write_text(f'#!/bin/sh\necho "$*"\ncase "$*" in *test_{red}_browser.py*) exit 1 ;; esac\n')
+                (t / "bin/uv").chmod(0o755)
+                p = subprocess.run(["bash", str(t / "scripts/ci-gate-browser.sh")], capture_output=True, text=True,
+                                   env={**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "CI_GATE_CHANGED_FILE": str(t / "changed")})
+                self.assertEqual((p.returncode, p.stdout.count("_browser.py")), (red != "none", 3), red)
+
+
+    def test_ci_runs_every_case_once_and_a_red_one_reddens_its_job(self):
+        """Every job of the plan, through the script and the suite's own main()."""
+        plan = json.loads(script("--plan").stdout)
+        ran = {suite: ci_job(suite) for suite in plan}
+        self.assertEqual({rc for rc, _ in ran.values()}, {0})
+        self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", "test_rooms_browser.py"]))
+        for suite, (_, cases) in ran.items():
+            for how in ("", " raises", " is empty") if suite == plan[0] else ("",):
+                self.assertEqual(ci_job(suite, cases[-1] + how), (1, cases), f"{suite}: {cases[-1]}{how}")
+
+    def test_a_suite_ends_on_its_verdict(self):
+        """Red when a check failed, and when none ran; each suite's main() hands that to the shell."""
+        with open(os.devnull, "w") as null, contextlib.redirect_stdout(null), contextlib.redirect_stderr(null):
+            got = [browser_suite.verdict(*n) for n in ((3, 0), (3, 1), (0, 1), (0, 0))]
+        self.assertEqual(got, [0, 1, 1, 1])
+        for name in ("wall", "phone", "rooms"):
+            tree = ast.parse((HERE / f"test_{name}_browser.py").read_text())
+            main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+            self.assertRegex(ast.unparse(main.body[-1]), r"^return browser_suite\.verdict\((wall|run)\.passed, \1\.failed\)$", name)
+            self.assertEqual(ast.unparse(tree.body[-1].body[0]), "sys.exit(main())", name)
+        with tempfile.TemporaryDirectory() as tmp:  # nor does a picture that cannot be taken end a suite
+            page = types.SimpleNamespace(is_closed=lambda: False, screenshot=lambda **_: (_ for _ in ()).throw(RuntimeError()))
+            os.environ["KLEPSYDRA_FAIL_SHOTS"] = tmp
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as said, contextlib.redirect_stdout(io.StringIO()):
+                    browser_suite.failed(types.SimpleNamespace(contexts=[types.SimpleNamespace(pages=[page])]), "x", 1)
+            finally:
+                del os.environ["KLEPSYDRA_FAIL_SHOTS"]
+            self.assertIn("RuntimeError", said.getvalue())
+
+    def test_a_failed_check_names_its_case_file_and_line(self):
+        """GitHub's annotation lands on the check itself, and a long value keeps its end, where the cause is."""
+        code = compile("def check(got):\n    failed(None, 'what', got)\n\ndef a_case(got):\n    check(got)\n\ndef helper():\n    int('x')\n\ndef raises():\n    helper()\n\n"
+                       "def main():\n    try:\n        raises()\n    except ValueError:\n        check('50%\\r')\n    check('plain')\n\n"
+                       "def catches():\n    try:\n        helper()\n    except ValueError:\n        check('caught')\n", "/runner/scripts/test_wall_browser.py", "exec")
+        suite = {"failed": browser_suite.failed}
+        exec(code, suite)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(out):
+            os.environ.pop("KLEPSYDRA_FAIL_SHOTS", None)
+            suite["a_case"]("x" * 2000 + "\nthe cause")
+            suite["main"]()
+            suite["catches"]()
+        said = out.getvalue().splitlines()
+        self.assertEqual(said[0], "  at scripts/test_wall_browser.py:5 in a_case")
+        self.assertTrue(said[1].startswith("::error file=scripts/test_wall_browser.py,line=5,title=Browser check failed in a_case::what: xxx"), said[1][:200])
+        self.assertTrue(said[1].endswith("%0Athe cause"), said[1][-80:])
+        self.assertLess(len(said[1]), 1100)
+        self.assertEqual(said[4::2], ["  at scripts/test_wall_browser.py:18 in main", "  at scripts/test_wall_browser.py:24 in catches"], "no case raised out to main()")
+        self.assertEqual(said[2:4], ["  at scripts/test_wall_browser.py:11 in raises", "::error file=scripts/test_wall_browser.py,line=11,title=Browser check failed in raises::what: 50%25%0D"], "a case that raised")
+
+    def test_an_element_that_never_rests_says_why(self):
+        """Such a failure prints and annotates what the page did; any other failure watches nothing."""
+        rest = "Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"#gear\")\n  - attempting click action\n    - waiting for element to be visible, enabled and stable\n"
+        box = [10, 20, 30, 40]
+
+        def said(answer, got=rest):
+            asked = []
+
+            def wait_for_function(script, arg=None, polling=None, timeout=None):
+                asked.append((script, arg, polling, timeout))
+                if isinstance(answer, Exception):
+                    raise answer
+                return types.SimpleNamespace(json_value=lambda: {"first": box, "last": box, "own": False, "moved": 0, **answer})
+            page = types.SimpleNamespace(url="http://wall", is_closed=lambda: False, wait_for_function=wait_for_function, wait_for_timeout=lambda ms: asked.append(ms))
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(out):
+                os.environ.pop("KLEPSYDRA_FAIL_SHOTS", None)
+                browser_suite.failed(types.SimpleNamespace(contexts=[types.SimpleNamespace(pages=[page])]), "what", got)
+            return out.getvalue(), asked
+        frozen, moving, still, gone = {"frames": 0}, {"frames": 120, "moved": 119, "last": [11, 20, 30, 40]}, {"frames": 120}, {"frames": 9, "moved": 1, "last": None}
+        for answer, want in ((frozen, "drew 0 frames in 2 s, and nothing is seen at rest without two"), (moving, "drew 120 frames in 2 s; #gear moved in 119 of them, from [10, 20, 30, 40] to [11,"),
+                             (still, "drew 120 frames in 2 s; #gear did not move in them"), (gone, "drew 9 frames in 2 s\n"), ({**still, "own": True}, "that the case replaced"), ({"frames": 1}, "drew 1 frames in 2 s, and nothing"),
+                             (ValueError("no such page"), "could not be watched: no such page")):
+            out, asked = said(answer)
+            self.assertIn(f"http://wall {want}" if answer is not still and "replaced" not in want else want, out)
+            self.assertIn(want.strip(), out.splitlines()[-1], "the annotation says it too")
+            if not isinstance(answer, Exception):
+                self.assertEqual(asked, [(browser_suite.WATCH, "#gear", 100, 5000), 2000, (browser_suite.WATCHED, None, 100, 5000)])
+        self.assertNotIn("nothing is seen at rest", said({**frozen, "own": True})[0], "the case's own frames are not the page's")
+        unstable = rest + "      - element is not stable\n    - retrying click action\n"
+        self.assertIn("moved in 119", said(moving, unstable)[0])
+        self.assertIn("moved in 119", said(moving, rest.replace(", enabled", ""))[0], "a hover's words")
+        for other in ('get_by_role(\"button\")', 'locator(\"#gear\").first', 'locator(\".b\")', 'locator(\"[a=\\\"b\\\"]\")'):
+            out, asked = said({**frozen, "first": None, "last": None}, rest.replace('locator("#gear")', other))
+            self.assertEqual(asked[0][1], None, f"{other}: no element is named that may be another one")
+            self.assertIn("drew 0 frames", out)
+        covered = unstable + rest.split("action\n")[1] + "    - element is visible, enabled and stable\n    - <div></div> intercepts pointer events\n"
+        for got in (covered, rest + "      - element is not enabled\n", rest + "      - element is not visible\n", "[1, 2]", None):
+            self.assertEqual(said(moving, got)[1], [], got)
+
+    def test_the_page_is_watched_frame_by_frame(self):
+        """The two scripts themselves, in node: frames and moves are counted, afresh each time, and the count stops."""
+        js = """let due = [], x = 0; globalThis.window = globalThis;
+globalThis.requestAnimationFrame = (f) => { due.push(f); };
+globalThis.document = { querySelector: (s) => s === '#gear' ? { getBoundingClientRect: () => ({ x, y: 1.26, width: 2, height: 3 }) } : null };
+const frames = (n, by) => { for (let i = 0; i < n; i++) { x += by; const now = due; due = []; for (const f of now) f(); } };
+const watch = eval(WATCH), watched = eval(WATCHED), out = [];
+watch('#gear'); frames(5, 1); out.push(watched());
+watch('#gear'); frames(3, 0); out.push(watched()); frames(2, 0); out.push(due.length);
+watch(null); out.push(watched()); out.push(watched() === undefined);
+console.log(JSON.stringify(out));"""
+        p = subprocess.run(["node", "-e", f"const WATCH = {json.dumps(browser_suite.WATCH)}, WATCHED = {json.dumps(browser_suite.WATCHED)};\n{js}"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout), [
+            {"frames": 5, "moved": 5, "first": [0, 1.3, 2, 3], "last": [5, 1.3, 2, 3], "own": True}, {"frames": 3, "moved": 0, "first": [5, 1.3, 2, 3], "last": [5, 1.3, 2, 3], "own": True}, 0,
+            {"frames": 0, "moved": 0, "first": None, "last": None, "own": True}, True])
+
+    def test_the_workflow_runs_what_the_plan_lists(self):
+        """The plan step itself: a pull request gets what it reaches, all if that cannot be told; any
+        other event gets all. Nothing else in the workflow, or in ci.yml's call, skips a job or a step."""
+        plan, suite = WORKFLOW["jobs"]["plan"], WORKFLOW["jobs"]["suite"]
+        self.assertEqual(suite["strategy"]["matrix"], {"suite": "${{ fromJSON(needs.plan.outputs.suites) }}"})
+        self.assertEqual(plan["outputs"], {"suites": "${{ steps.pick.outputs.suites }}"})
+        self.assertEqual((plan.get("if"), suite["if"], suite["needs"]), (None, "needs.plan.outputs.suites != '[]'", "plan"))
+        conditions = {s.get("name"): s["if"] for s in plan["steps"] + suite["steps"] if "if" in s}
+        self.assertEqual(conditions, {"Cache cargo registry and build output": "matrix.suite == 'phone'", "Name the evidence": "failure()",
+                                      "Keep the log and pictures of a failed run": "failure()"})
+        call = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["browser"]
+        self.assertEqual(sorted(call), ["name", "uses"])
+        step = next(s for s in plan["steps"] if s.get("id") == "pick")
+        self.assertEqual((step["shell"], step["env"]), ("bash", {"EVENT": "${{ github.event_name }}"}))
+        every = script("--plan").stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            (t / "fleet").mkdir()
+            (t / "scripts").mkdir()
+            for f in ("ci-gate-browser.sh", "ci-gate-changed.sh"):
+                shutil.copy(HERE / f, t / "scripts")
+            for event, change, rc, want in (("pull_request", "README.md", 0, "[]\n"), ("pull_request", "src/wall.html", 0, every),
+                                            ("pull_request", "README.md", 1, every), ("push", "README.md", 0, every), ("workflow_dispatch", "README.md", 0, every)):
+                (t / "fleet/ci_gate.py").write_text(f"import sys\nassert sys.argv[1:] == ['changed', 'HEAD^1', 'HEAD']\nprint({change!r})\nsys.exit({rc})\n")
+                (t / "out").write_text("")
+                env = {k: v for k, v in os.environ.items() if k != "CI_GATE_CHANGED_FILE"}
+                subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=t, check=True, capture_output=True,
+                               env={**env, "EVENT": event, "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out")})
+                self.assertEqual((t / "out").read_text(), f"suites={want}", (event, change, rc))
+            (t / "scripts/ci-gate-browser.sh").write_text("echo '[]'\nexit 2\n")
+            (t / "out").write_text("")
+            p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=t, capture_output=True,
+                               env={**env, "EVENT": "push", "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out")})
+            self.assertEqual((p.returncode, (t / "out").read_text()), (2, ""), "a plan that fails is a red step, not an empty plan")
+
+
+class Times(unittest.TestCase):
+    def test_times_are_read_from_githubs_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "log"
+            log.write_text("Browser (wall 1/8)\tRun the suite\t2026-12-24T13:00:00Z case fit took 2.0 s\n"
+                           "x case grows took 11.4 s\ny case fit took 4.0 s\n")
+            p = subprocess.run([sys.executable, "-I", str(HERE / "browser_suite.py"), "seconds", str(log)], capture_output=True, text=True)
+            self.assertEqual(json.loads(p.stdout), {"fit": 3.0, "grows": 11.4})
+            log.write_text("nothing\n")
+            p = subprocess.run([sys.executable, "-I", str(HERE / "browser_suite.py"), "seconds", str(log)], capture_output=True, text=True)
+            self.assertEqual((p.returncode, p.stdout), (1, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
