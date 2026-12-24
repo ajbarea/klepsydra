@@ -239,7 +239,7 @@
   background: var(--text); border: 3px solid var(--wall-bg); box-shadow: 0 0 0 1px var(--edge);
 }
 .spot-says { grid-area: 3 / 1 / auto / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font: 600 12.5px/1.4 var(--font); font-variant-numeric: tabular-nums; color: var(--text-dim); }
-.range-value { min-width: 4ch; text-align: right; font: 600 13px/1 var(--font); font-variant-numeric: tabular-nums; }
+.range-value { min-width: 5ch; text-align: right; font: 600 13px/1 var(--font); font-variant-numeric: tabular-nums; }
 
 /* A path keeps its end, the file's name, in view. */
 .path-box { min-width: 0; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; font-size: 13px; color: var(--text-dim); }

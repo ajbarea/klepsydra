@@ -140,7 +140,7 @@ function syncSize(pin = false) {
   const r = frame.getBoundingClientRect();
   const w = Math.ceil(r.width);
   const h = Math.ceil(r.height);
-  const size = `${w}x${h}`;
+  const size = `${w}x${h} at ${zoomLevel} ${layout}`; // Settings waits to hear the last two
   if (w < 1 || h < 1 || (size === lastSize && !pin)) return;
   lastSize = size;
   const g = gripRect();
@@ -313,7 +313,6 @@ function zoomTo(next, pin) {
   zoomLevel = level;
   applyZoom();
   showZoom();
-  lastSize = ""; // sent even at the same size: Settings waits to hear the level
   render(pin);
   // Saved under the layout it was set in; a layout switch saves it at once.
   pendingZoom = { level: zoomLevel, layout };
