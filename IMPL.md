@@ -9,12 +9,14 @@
 - **Next**: CPU before and after (the method of #718 and #730), the clip, independent review, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
 
 ## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
-- **Rule**: a full grid, no hole; the orchestrator top left over `1 + c * r - n` cells. The column count with the largest worker figure wins, never under two where two cards fit
-  (else two sessions at 945 px would stack, not stand side by side as drawn). One session: he fills the wall.
+- **Rule** (step 0, Windows 11's snap shapes): the cleanest shape wins (equal workers, straight edges, no holes), then the orchestrator is obvious in it. He is top left and takes every
+  spare cell as one block, across the top row or down the left column. The left column only where the wall is at least 1.4 times as wide as high: by his figure's size alone a
+  half-width window would take it too, against the sketch. Never under two columns where two cards fit. Two sessions in a wide window: 3 to 2. Else the largest worker figure picks the columns.
+- **Check**: every wall as a small thumbnail, in colour and in grey: he is picked out at once, with four and six equal cards too.
 - **His marks, none by colour or movement alone**: first place, a crest with the word "Orchestrator", a neutral double frame (never amber), a violet backdrop. They replace the
   larger moving figure as his sign in Compact too (#734 may move every figure, or none).
 - **The placing is one pure function** in `src/fleet/cardfit.js`, no DOM: the shape is an input beside the count, the room and the gaps; it returns the cells
-  (place, size, span, which is his), and `wall.js` only draws them. Now it knows one shape, `auto`. #1089 adds `even`, `focus` and `columns` and draws its little pictures from the same cells.
+  (place, size, span, which is his), and `wall.js` only draws them. It knows one shape, `auto`; #1089 (picking a shape by hand) is set aside.
 
 ## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
 - **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each
