@@ -451,6 +451,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         put("prefs.json", {"theme": "kourai"})
         state()
         page.goto(f"http://{addr}/")
+        page.wait_for_selector("#main > .limits .entry")  # the readings come on their own, up to 5 s after the page
         tap = lambda: (page.locator("#status-open").tap(), page.wait_for_timeout(250), page.evaluate(SHEET))[2]  # noqa: E731
         for palette in ("gray", "paper"):
             put("prefs.json", {"theme": "kourai", "palette": palette})
