@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch feat/effort-1053 (#1053): + New session picks a model, then an effort
+- **How it goes**: `newsession.js` `agyFamilies` gathers agy's list into models with levels, `choiceOf` turns a pick or the last launch into what a row starts on,
+  `launchArgs` sends it. `launch.rs` checks model and effort against `CLAUDE_MODELS` and `EFFORTS` and keeps each engine's last choice in `new_session_choices`;
+  `klepsydra-launch.sh` checks them again (`CLAUDE_MODEL_RE`, `EFFORT_RE`). A guard test holds the three lists together.
+- **Decided**: agy gets the id it lists, never `--effort`. Copilot has no Effort row, since Auto ignores one (its changelog, 1.0.122). The default engine is in the menu too, last:
+  its choice is remembered, so it needs a place to change it.
+- **Verify**: `node --test src/*.test.js`; `make test-launch`; `KLEPSYDRA_STAGE=klepsydra-build-effort1053 fleet heavy bash scripts/build-windows.sh --check`;
+  `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_menu new_session_effort`.
+- **Next**: the whole list once, one push, PR, CI. Never merged from here.
+
 ## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
 - **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 48, drops the clean cache under 8),
   `fleet-guard-update` (installs the guard from GitHub's main at one commit, whole or not at all), `bootstrap.sh` (the one paste, printed by `paste.sh`), `update-line.txt`

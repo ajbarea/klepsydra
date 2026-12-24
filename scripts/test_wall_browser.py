@@ -984,6 +984,12 @@ def luminance(rgb):
     return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
 
+def contrast_of(ink, ground):
+    """WCAG contrast of two solid colours as getComputedStyle writes them."""
+    lo, hi = sorted(luminance([int(x) for x in re.findall(r"\d+", c)[:3]]) for c in (ink, ground))
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def text_reads(wall, page, lane):
     """The text around a loop card reads with him there. His smoke drifts on
     behind the nameplate (AJ, 12-03), so the name, epithet and task hold their
@@ -5288,7 +5294,8 @@ def new_session_menu(wall):
     """+ New session (#440, Variant A) on the desktop snapshot, which carries no
     readings: room comes from read_usage, accounts from the launcher's engine
     list, the default and last used from prefs.json. The main button names the
-    default engine; the caret lists the others, Recommended first; focus stays
+    default engine; the caret lists the others, Recommended first, then the
+    default; each open row picks a model, then an effort (#1053); focus stays
     on what the keyboard pressed through every redraw, and Escape returns it to
     the caret. Set $KLEPSYDRA_NS_SHOTS=1 for shots under shots/<date>/."""
     # The desktop snapshot has no usage; the menu's room is read_usage's.
@@ -5309,8 +5316,8 @@ def new_session_menu(wall):
     page.keyboard.press("Enter")
     page.wait_for_timeout(300)
     rows = page.evaluate(MENU_ROWS)
-    wall.check(rows == ["Antigravity", "Claude on Personal", "Copilot"],
-               "the menu lists the other engines, the free-first Recommended one first, never the default", rows)
+    wall.check(rows == ["Antigravity", "Claude on Personal", "Copilot", "Claude on RIT"],
+               "the menu lists the free-first Recommended engine first and the default last", rows)
     wall.check(page.evaluate(FOCUS_KEY) == "h:agy", "opening puts focus on the first row", page.evaluate(FOCUS_KEY))
     personal = page.locator("#new-menu .eng", has_text="Claude on Personal")
     wall.check(personal.locator(".room b").inner_text() == "43%" and personal.locator(".room-detail").inner_text().startswith("week · resets "),
@@ -5323,7 +5330,7 @@ def new_session_menu(wall):
     send(page, page.snapshot)
     wall.check(page.evaluate(FOCUS_KEY) == f"h:claude:{PERSONAL}", "a snapshot arriving while the menu is open keeps focus", page.evaluate(FOCUS_KEY))
     models = page.evaluate("[...document.querySelectorAll('#new-menu .eng.open .model-name')].map((e) => e.textContent)")
-    wall.check(models == ["Opus", "Sonnet", "Fable"], "Claude's row offers its models", models)
+    wall.check(models == ["Default", "Opus", "Sonnet", "Fable"], "Claude's row offers its own default, then its models", models)
     page.focus(f"#new-menu [data-fk='m:claude:{PERSONAL}:sonnet']")
     page.keyboard.press("Space")
     page.wait_for_timeout(150)
@@ -5341,14 +5348,15 @@ def new_session_menu(wall):
     groups = page.evaluate("[...document.querySelectorAll('#new-menu .eng.open .mgrp')].map((e) => e.textContent)")
     wall.check(len(groups) == 2 and groups[0] == "Gemini · 74% of the session, 68% of the week" and groups[1].startswith("Claude & GPT · spent, back "),
                "agy's models sit under their quota groups, each with its room", groups)
-    off = page.evaluate("[...document.querySelectorAll('#new-menu .eng.open .model input')].map((i) => i.disabled)")
-    wall.check(off == [False, False, False, True, True, True], "only the spent group's models are off", off)
+    off = page.evaluate("[...document.querySelectorAll('#new-menu .eng.open .model')].map((m) => [m.querySelector('.model-name').textContent, m.querySelector('input').disabled])")
+    wall.check(off == [["Gemini 3.8 Flash", False], ["Claude Sonnet 4.6 (Thinking)", True], ["Claude Opus 4.6 (Thinking)", True], ["GPT-OSS 120B", True]],
+               "one line per model, and only the spent group's are off", off)
     wall.check("leaving agy" not in page.locator("#new-menu").inner_text(), "no stale 'leaving agy today' note", None)
-    page.click("#new-menu .model:has(input[value='gemini-3.8-flash-low'])")
+    page.click("#new-menu .level:has(input[value='low'])")
     page.click("#new-menu .eng.open .eng-start")
     page.wait_for_timeout(200)
     wall.check(calls(page, "launch_session") == [["launch_session", {"engine": "agy", "model": "gemini-3.8-flash-low"}]] and page.locator("#new-menu").is_hidden(),
-               "Start sends one launch of agy on the model picked and closes the menu", calls(page, "launch_session"))
+               "Start sends one launch of agy on the id of the model and effort picked, and closes the menu", calls(page, "launch_session"))
     # The default is a setting: the menu names it and leads to its row, which changes the button.
     page.click("#new-kind")
     page.wait_for_timeout(250)
@@ -5445,6 +5453,125 @@ def new_session_menu(wall):
                        f"{width} {scheme}: the menu opens just under the caret, on screen", menu)
             if os.environ.get("KLEPSYDRA_NS_SHOTS"):
                 page.screenshot(path=str(out / f"new-session-{width}-{scheme}-open.png"))
+            page.close()
+
+
+LEVELS = """() => [...document.querySelectorAll('#new-menu .eng.open .level')].map((l) => l.textContent + (l.querySelector('input').checked ? '*' : ''))"""
+MODELS = """() => [...document.querySelectorAll('#new-menu .eng.open .model')].map((l) => l.querySelector('.model-name').textContent + (l.querySelector('input').checked ? '*' : ''))"""
+HELIUM = [{"id": f"{b}-{w.lower()}", "label": f"{n} ({w})", "group": "gemini"}
+          for b, n, ws in (("gemini-helium", "Gemini Helium", ("High", "XHigh", "Medium", "Low")), ("gemini-carbon", "Gemini Carbon", ("Medium", "Low")))
+          for w in ws] + [{"id": "orchestrator", "label": "Orchestrator", "group": "gemini"}]
+
+
+def new_session_effort(wall):
+    """+ New session picks a model, then an effort (#1053), with the keyboard
+    alone: a tab stop each, arrows inside, names and roles a screen reader
+    gets. Start sends what is shown; the last launch's choice, as the app saved
+    it, is what each row and the button start on; the row fits a small window
+    and is seen in both schemes."""
+    start = lambda page: calls(page, "launch_session")[-1][1]  # noqa: E731
+    press = lambda page, *keys: [(page.keyboard.press(k), page.wait_for_timeout(80)) for k in keys]  # noqa: E731
+    rit = {"default": None, "last": f"claude:{RIT}"}
+
+    # Nothing changed: one click, no model, no effort; two clicks for the first other engine, on High as before.
+    page = ns_open(wall, agy=HELIUM, prefs=rit)  # an app from before choices were saved sends none
+    page.click("#new-session")
+    page.wait_for_timeout(150)
+    wall.check(start(page) == {"engine": "claude", "account": RIT}, "the button alone sends no model and no effort", start(page))
+    page.click("#new-kind")
+    page.wait_for_timeout(200)
+    wall.check(page.evaluate(MODELS) == ["Gemini Helium*", "Gemini Carbon", "Orchestrator"] and page.evaluate(LEVELS) == ["Low", "Medium", "High*", "XHigh"],
+               "agy's list is a line per model and one row of its levels, lowest first, on High", [page.evaluate(MODELS), page.evaluate(LEVELS)])
+    page.click("#new-menu .eng.open .eng-start")
+    page.wait_for_timeout(150)
+    wall.check(start(page) == {"engine": "agy", "model": "gemini-helium-high"}, "and Start with nothing changed is still two clicks, on High", start(page))
+
+    # The keyboard: the row's header, the models (one stop), the levels (one stop), Start.
+    page.focus("#new-kind")
+    press(page, "Enter")
+    page.wait_for_timeout(200)
+    stops = []
+    for _ in range(4):
+        stops.append(page.evaluate(FOCUS_KEY))
+        press(page, "Tab")
+    wall.check(stops == ["h:agy", "m:agy:gemini-helium-*", "e:agy:high", "s:agy"], "one tab stop for the models and one for the levels", stops)
+    page.focus("#new-menu [data-fk='e:agy:high']")
+    press(page, "ArrowRight")
+    wall.check(page.evaluate(FOCUS_KEY) == "e:agy:xhigh" and page.evaluate(LEVELS)[3] == "XHigh*", "an arrow moves the effort and keeps focus on it", page.evaluate(LEVELS))
+    ring = page.evaluate("getComputedStyle(document.activeElement.closest('.level')).outlineStyle")
+    wall.check(ring == "solid", "the level with keyboard focus is ringed", ring)
+    press(page, "Shift+Tab", "ArrowDown")
+    wall.check(page.evaluate(MODELS)[1] == "Gemini Carbon*" and page.evaluate(LEVELS) == ["Low", "Medium*"],
+               "a model without the level takes its nearest lower one", [page.evaluate(MODELS), page.evaluate(LEVELS)])
+    press(page, "ArrowDown")
+    wall.check(page.evaluate(MODELS)[2] == "Orchestrator*" and page.locator("#new-menu .eng.open .efforts").is_hidden(), "a model with no levels shows no Effort row", page.evaluate(LEVELS))
+    press(page, "Tab", "Enter")
+    page.wait_for_timeout(150)
+    wall.check(start(page) == {"engine": "agy", "model": "orchestrator"}, "and starts on its own id", start(page))
+
+    # The default's own row, last: its pick is the button's too, which says so.
+    page.click("#new-kind")
+    page.wait_for_timeout(200)
+    page.click(f"#new-menu [data-fk='h:claude:{RIT}']")
+    page.wait_for_timeout(150)
+    wall.check(page.evaluate(MODELS) == ["Default*", "Opus", "Sonnet", "Fable"] and page.evaluate(LEVELS) == ["Default*", "Low", "Medium", "High", "XHigh", "Max"],
+               "Claude's row starts on Default for both", [page.evaluate(MODELS), page.evaluate(LEVELS)])
+    tree = page.locator("#new-menu .eng.open").aria_snapshot()
+    wall.check('group "Model"' in tree and 'group "Effort"' in tree and 'radio "Max"' in tree and 'radio "Default" [checked]' in tree, "a screen reader gets two named groups of radio buttons", tree)
+    hint = page.evaluate("document.getElementById(document.querySelector('#new-menu .eng.open .efforts').getAttribute('aria-describedby'))?.textContent")
+    wall.check(hint == "Higher thinks longer and uses more of your limit.", "and the group's hint", hint)
+    page.click("#new-menu .level:has(input[value='max'])")
+    page.wait_for_timeout(100)
+    title = page.get_attribute("#new-session", "title")
+    wall.check(title == "Claude on RIT, Max effort: 72% of the week left", "the button's title follows the pick", title)
+    press(page, "Escape")
+    page.click("#new-session")
+    page.wait_for_timeout(150)
+    wall.check(start(page) == {"engine": "claude", "account": RIT, "effort": "max"}, "the button starts what its title says", start(page))
+    page.click("#new-kind")
+    page.wait_for_timeout(200)
+    page.click("#new-menu .model:has(input[value='opus'])")  # its row is still the open one
+    page.click("#new-menu .level:has(input[value=''])")
+    page.click("#new-menu .eng.open .eng-start")
+    page.wait_for_timeout(150)
+    wall.check(start(page) == {"engine": "claude", "account": RIT, "model": "opus"}, "back on Default no effort is sent", start(page))
+    page.close()
+
+    # After a restart: each engine's last choice, agy's as the whole id it always sent.
+    saved = {**rit, "choices": {"agy": {"model": "gemini-carbon-low"}, f"claude:{RIT}": {"model": "fable", "effort": "xhigh"}, f"claude:{PERSONAL}": {"effort": "low"}}}
+    page = ns_open(wall, agy=HELIUM, prefs=saved)
+    page.click("#new-session")
+    page.wait_for_timeout(150)
+    wall.check(start(page) == {"engine": "claude", "account": RIT, "model": "fable", "effort": "xhigh"}, "one click starts the last choice of that account", start(page))
+    page.click("#new-kind")
+    page.wait_for_timeout(200)
+    wall.check(page.evaluate(MODELS)[1] == "Gemini Carbon*" and page.evaluate(LEVELS) == ["Low*", "Medium"], "agy's row is on its last id's model and level", [page.evaluate(MODELS), page.evaluate(LEVELS)])
+    page.click(f"#new-menu [data-fk='h:claude:{PERSONAL}']")
+    page.wait_for_timeout(100)
+    wall.check(page.evaluate(LEVELS)[1] == "Low*", "the other account keeps its own", page.evaluate(LEVELS))
+    page.close()
+
+    # The row in small windows and both schemes: inside the menu, on one line from 420 up, its words readable.
+    for width, height in ((1920, 1000), (954, 700), (420, 844), (390, 600), (320, 560)):
+        for scheme in ("dark", "light"):
+            page = ns_open(wall, width=width, height=height, agy=HELIUM, prefs=rit, scheme=scheme)
+            page.click("#new-kind")
+            page.click(f"#new-menu [data-fk='h:claude:{RIT}']")
+            page.click("#new-menu .level:has(input[value='high'])")
+            page.wait_for_timeout(150)
+            got = page.evaluate("""() => {
+              const menu = document.getElementById('new-menu'), m = menu.getBoundingClientRect();
+              const ls = [...menu.querySelectorAll('.eng.open .level')], bs = ls.map((l) => l.getBoundingClientRect());
+              const start = menu.querySelector('.eng.open .eng-start');
+              start.scrollIntoView({ block: 'nearest' });
+              const s = start.getBoundingClientRect(), v = menu.getBoundingClientRect();
+              const ink = (el) => getComputedStyle(el).color, bg = (el) => { for (let n = el; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (!/, 0\\)$|transparent/.test(c)) return c; } };
+              return { rows: new Set(bs.map((b) => Math.round(b.top))).size, inside: bs.every((b) => b.left >= m.left && b.right <= m.right && b.height >= 24),
+                       cut: ls.filter((l) => l.scrollWidth > l.clientWidth).length, side: menu.scrollWidth > menu.clientWidth, start: s.top >= v.top && s.bottom <= v.bottom + 0.5,
+                       pairs: [ls.find((l) => l.querySelector(':checked')), ls.find((l) => !l.querySelector(':checked'))].map((l) => [ink(l), bg(l)]) }; }""")
+            ratios = [round(contrast_of(*p), 2) for p in got["pairs"]]
+            wall.check(got["inside"] and not got["cut"] and not got["side"] and got["start"] and (width < 390 or got["rows"] == 1) and min(ratios) >= 4.5,
+                       f"{width} {scheme}: Effort fits the menu, Start can be reached, every level reads at 4.5:1", [got, ratios])
             page.close()
 
 
@@ -9511,6 +9638,7 @@ def main() -> int:
             fleet_health,
             one_line_toolbar,
             new_session_menu,
+            new_session_effort,
             ended_only,
             narrow_window_keeps_cards_inside,
             long_folder_fits,

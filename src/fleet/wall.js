@@ -40,7 +40,7 @@ import { subscribeOpacity } from "../opacity.js";
 import { createMeterHand } from "./meterhand.js";
 import { readMode, readStops, syncEntries } from "../gaugeview.js";
 import { createLog } from "../log.js";
-import { FIX_STEPS, buildEntries, buttonTitle, firstModel, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
+import { FIX_STEPS, buildEntries, buttonTitle, choiceOf, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
 import { mountSettings, watchKeys } from "./settings.js";
 import { loginsDue, sessionsOn, withSignins } from "./signin.js";
 import { WORKERS } from "./stage.js";
@@ -98,10 +98,10 @@ const limitRows = limits.querySelector(".limit-rows");
 const limitWait = limits.querySelector(".limit-wait");
 const usageSheet = served ? createUsage({ limits }) : null;
 // + New session: the split button names the engine it
-// starts; its caret opens one row per other engine with its account, room and
-// models. Room comes from read_usage through the gauge's own toRows (the
-// desktop snapshot carries no readings), engines and accounts from the
-// launcher, the default and the last used from prefs.json.
+// starts; its caret opens one row per engine with its account, room, models
+// and effort levels. Room comes from read_usage through the gauge's own toRows
+// (the desktop snapshot carries no readings), engines and accounts from the
+// launcher, the default, the last used and what each last ran on from prefs.json.
 let sessions = [];
 // The settings page, once it has been opened; what it mirrors tells it of a change.
 let settingsController = null;
@@ -113,17 +113,18 @@ const footWhy = newMenu.querySelector(".mfoot-why");
 const footSettings = newMenu.querySelector(".eng-settings");
 const engTpl = document.getElementById("eng-tpl");
 const modelTpl = document.getElementById("model-tpl");
+const levelTpl = document.getElementById("level-tpl");
 const USAGE_MS = 60_000; // readings change only as sessions reply; the menu reads again on opening
 const ENGINES_MS = 60_000; // a newly installed engine shows by the next opening after this
 const ns = {
   rows: [],
   engines: null,
   agy: { state: inTauri ? "waiting" : "missing", models: [] },
-  prefs: { default: null, last: null },
+  prefs: { default: null, last: null, choices: {} },
   enginesError: null,
   ready: !inTauri, // the saved default can be judged: prefs, engines and (when it names agy) agy answered
   open: null, // the menu row shown open
-  picked: new Map(), // entry id -> model id the user picked
+  picked: new Map(), // entry id -> the { model, effort } the user picked; else its last launch's
   fixShown: new Set(), // entry ids whose fix step is shown
   enginesAt: 0,
 };
@@ -145,7 +146,7 @@ function nsState() {
   return { entries, pick };
 }
 
-const modelOf = (entry) => (ns.picked.has(entry.id) ? ns.picked.get(entry.id) : firstModel(entry));
+const choiceFor = (entry) => choiceOf(entry, ns.picked.get(entry.id) ?? ns.prefs.choices?.[entry.id]);
 
 async function startSession(button, note, args) {
   if (button.getAttribute("aria-disabled") === "true") return;
@@ -161,7 +162,7 @@ async function startSession(button, note, args) {
 const startDefault = (button) => {
   if (!ns.ready) return; // a click before the saved default is known would start the wrong engine
   const { entry } = nsState().pick;
-  startSession(button, newNote, launchArgs(entry, modelOf(entry)));
+  startSession(button, newNote, launchArgs(entry, choiceFor(entry)));
 };
 newButton.hidden = !inTauri;
 newButton.addEventListener("click", () => startDefault(newButton));
@@ -174,7 +175,7 @@ function paintButton() {
   const mono = newButton.querySelector(".mono");
   mono.hidden = !entry.badge;
   mono.textContent = entry.badge;
-  newButton.title = buttonTitle(entry);
+  newButton.title = buttonTitle(entry, choiceFor(entry));
   setWaiting(newButton, !ns.ready);
   newButton.setAttribute("aria-label", `New ${entry.name} session`);
   newKind.hidden = !inTauri;
@@ -228,11 +229,10 @@ function engRow(e, openId) {
   if (!open) return row;
   row.classList.add("open");
   const models = row.querySelector(".models");
-  const picked = modelOf(e);
+  const picked = choiceFor(e);
   if (e.models.length) {
     models.hidden = false;
-    models.querySelector("legend").textContent = `${e.name} model`;
-    const groups = e.groups ?? [{ key: "all", label: e.engine === "claude" ? "Model · Claude Code's default unless you pick one" : "", models: e.models }];
+    const groups = e.groups ?? [{ key: "all", label: "", models: e.models }];
     for (const g of groups) {
       if (g.label) models.append(Object.assign(document.createElement("div"), { className: "mgrp", textContent: g.label }));
       for (const m of g.models) {
@@ -240,7 +240,7 @@ function engRow(e, openId) {
         const input = lab.querySelector("input");
         input.name = `model-${e.id}`;
         input.value = m.id;
-        input.checked = m.id === picked;
+        input.checked = m.id === picked.model;
         input.disabled = m.disabled; // a spent model: arrow keys pass over it
         input.dataset.fk = `m:${e.id}:${m.id}`;
         lab.querySelector(".model-name").textContent = m.label;
@@ -249,11 +249,31 @@ function engRow(e, openId) {
       }
     }
   }
+  const levels = e.models.find((m) => m.id === picked.model)?.efforts ?? [];
+  if (levels.length) {
+    const efforts = row.querySelector(".efforts");
+    const hint = efforts.querySelector(".effort-hint");
+    efforts.hidden = false;
+    hint.id = "effort-hint"; // one row is open at a time
+    efforts.setAttribute("aria-describedby", hint.id);
+    efforts.querySelector(".levels").append(
+      ...levels.map((l) => {
+        const lab = levelTpl.content.firstElementChild.cloneNode(true);
+        const input = lab.querySelector("input");
+        input.name = `effort-${e.id}`;
+        input.value = l.id;
+        input.checked = l.id === picked.effort;
+        input.dataset.fk = `e:${e.id}:${l.id}`;
+        lab.querySelector("span").textContent = l.label;
+        return lab;
+      }),
+    );
+  }
   row.querySelector(".eng-actions").hidden = false;
   const start = row.querySelector(".eng-start");
   start.textContent = `Start ${e.shortName} session`;
   start.dataset.fk = `s:${e.id}`;
-  if ((e.engine === "agy" && !picked) || e.spent) start.setAttribute("aria-disabled", "true");
+  if ((e.engine === "agy" && picked.model === null) || e.spent) start.setAttribute("aria-disabled", "true");
   return row;
 }
 
@@ -369,7 +389,7 @@ newMenu.addEventListener("click", async (e) => {
   if (start) {
     const entry = nsState().entries.find((x) => x.id === start.closest(".eng").dataset.id);
     newMenu.hidePopover();
-    if (entry) startSession(newKind, newNote, launchArgs(entry, modelOf(entry)));
+    if (entry) startSession(newKind, newNote, launchArgs(entry, choiceFor(entry)));
     return;
   }
   if (e.target.closest(".eng-settings")) {
@@ -378,9 +398,14 @@ newMenu.addEventListener("click", async (e) => {
   }
 });
 newMenu.addEventListener("change", (e) => {
-  const input = e.target.closest(".model input");
+  const input = e.target.closest(".model input, .level input");
   if (!input) return;
-  ns.picked.set(input.closest(".eng").dataset.id, input.value);
+  const id = input.closest(".eng").dataset.id;
+  const entry = nsState().entries.find((x) => x.id === id);
+  if (!entry) return;
+  // The other of the two stays as shown; choiceOf fits it to a new model's levels.
+  ns.picked.set(id, { ...choiceFor(entry), [input.closest(".level") ? "effort" : "model"]: input.value });
+  paintButton(); // the default's row is in the menu too, and its button says what it starts on
   paintMenu();
 });
 

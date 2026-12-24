@@ -166,6 +166,9 @@ check "#440: a model whose group is spent starts nothing, even from a menu drawn
   "1 0 Not started: Antigravity's quota for claude-opus-4-6-thinking is spent until 2026-11-19T13:24:14Z."
 out=$(AGY_3P_LEFT=0 bash "$launch" new "$work/repos" agy gemini-3.8-flash-high 2>&1); rc=$?
 check "#440: the other group's model still starts" "$rc $(( $(windows) - before ))" "0 1"
+out=$(bash "$launch" new "$work/repos" agy gemini-gone-high 2>&1); rc=$?
+check "#1053: a model agy does not list starts nothing: agy would start another in its place" "$rc $(( $(windows) - before )) $out" \
+  "1 1 Not started: Antigravity does not list the model gemini-gone-high."
 out=$(AGY_3P_LEFT=0 AGY_QUOTA=none bash "$launch" new "$work/repos" agy claude-opus-4-6-thinking 2>&1); rc=$?
 check "#440: with no quota answer the launch goes ahead (agy reports a spent quota itself)" "$rc $(( $(windows) - before ))" "0 2"
 # The cases after count agy's windows from here.
@@ -310,6 +313,29 @@ out=$(KLEPSYDRA_CLAUDE="$work/bin/claude" bash "$launch" new "$work/repos" claud
 check "#440: an account that is no id starts nothing" "$rc $(( $(windows) - before )) $out" "1 0 That is not a Claude account id: ../x;id"
 out=$(KLEPSYDRA_CLAUDE="$work/bin/claude" bash "$launch" new "$work/repos" claude bbbb2222-0000-0000-0000-000000000002 'opus;id' 2>&1); rc=$?
 check "#440: a model that is no alias or name starts nothing" "$rc $(( $(windows) - before )) $out" "1 0 That is not a Claude model: opus;id"
+L() { KLEPSYDRA_CLAUDE="$work/bin/claude" bash "$launch" new "$work/repos" claude bbbb2222-0000-0000-0000-000000000002 "$@" 2>&1; }
+cmds() { t list-panes -a -F '#{pane_start_command}' | grep -c -- "$1"; }
+for m in -p --model=opus claude-opus-4-6 Opus $'opus\nid' "opus sonnet"; do
+  out=$(L "$m"); rc=$?
+  check "#1053: only a model of the fixed list starts: $(printf %q "$m")" "$rc $(( $(windows) - before )) $out" "1 0 That is not a Claude model: $m"
+done
+# shellcheck disable=SC2016 # the words themselves, unexpanded
+for e in ultracode none auto High -high --help 'high;id' '$(id)' "high low" $'high\nid' ' high'; do
+  out=$(L opus "$e"); rc=$?
+  check "#1053: only an effort of the fixed list starts: $(printf %q "$e")" "$rc $(( $(windows) - before )) $out" "1 0 That is not an effort level: $e"
+done
+out=$(L opus high low); rc=$?
+check "#1053: a word past the effort is refused" "$rc $(( $(windows) - before )) ${out%% new*}" "1 0 usage: klepsydra-launch.sh"
+for e in low medium high xhigh max; do L opus "$e" >/dev/null; done
+check "#1053: each effort level reaches claude as --effort, after the model, past the variable that would outrank it" \
+  "$(for e in low medium high xhigh max; do cmds "env -u CLAUDE_CODE_EFFORT_LEVEL env CLAUDE_CONFIG_DIR=$HOME/.claude-rit $work/bin/claude --model opus --effort $e\"\$"; done | tr '\n' ' ')" "1 1 1 1 1 "
+L default max >/dev/null
+check "#1053: an effort without a model sends no --model" "$(cmds "$work/bin/claude --effort max\"\$")" "1"
+b1=$(cmds "$work/bin/claude\"\$"); L default >/dev/null
+check "#1053: neither picked: claude runs on its own defaults, the variable left alone" \
+  "$(( $(cmds "$work/bin/claude\"\$") - b1 )) $(cmds "EFFORT_LEVEL.*$work/bin/claude\"\$")" "1 0"
+unset -f L cmds
+before=$(windows)
 printf '{"apiKeyHelper": "x"}\n' >"$HOME/.claude-rit/settings.json"
 out=$(KLEPSYDRA_CLAUDE="$work/bin/claude" bash "$launch" new "$work/repos" claude bbbb2222-0000-0000-0000-000000000002 2>&1); rc=$?
 check "#440: the key check reads the chosen account's folder, not the server's" "$rc $(( $(windows) - before )) $(grep -c 'sets an API key or key helper' <<<"$out")" "1 0 1"
@@ -721,7 +747,7 @@ t kill-pane -t "$p"
 
 out=$(bash "$launch" bogus 2>&1); rc=$?
 check "unknown command: exit 1" "$rc" "1"
-check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START"
+check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START"
 check "unknown command: no tab" "$(tabs)" "1"
 
 # A change of Who speaks in Settings runs the installed fleet voices at once, with

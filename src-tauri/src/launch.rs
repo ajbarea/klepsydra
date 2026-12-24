@@ -112,6 +112,20 @@ fn distro_words(distro: Option<&str>, native: bool) -> Option<Vec<String>> {
     }
 }
 
+/// The Claude models + New session offers, as `claude --model` takes them.
+const CLAUDE_MODELS: [&str; 3] = ["opus", "sonnet", "fable"];
+/// The effort levels it offers, as `claude --effort` takes them. The menu and
+/// the launcher hold the same two lists, which a guard test asserts.
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// The launcher's word for no model picked, sent only to hold its place
+/// before an effort.
+const NO_MODEL: &str = "default";
+
+/// `v` when it is one of `list`, whose own text is what goes on.
+fn one_of(list: &[&'static str], v: &str) -> Option<&'static str> {
+    list.iter().copied().find(|x| *x == v)
+}
+
 /// An agy model id as `agy models` names them: the launcher checks it again
 /// before it reaches a shell.
 fn model_ok(m: &str) -> bool {
@@ -1182,13 +1196,15 @@ fn launch_dir_of(prefs: Option<&Prefs>) -> Option<String> {
     launch_plan(prefs?).ok().map(|(dir, _)| dir.to_owned())
 }
 
-/// What + New session starts: Claude on an account (on a model, or its
-/// own default), agy on a model, or Copilot (on a model, or auto).
+/// What + New session starts: Claude on an account (on a model and an effort,
+/// or its own defaults), agy on a model, whose id names its effort, or Copilot
+/// (on a model, or auto).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Engine {
     Claude {
         account: String,
-        model: Option<String>,
+        model: Option<&'static str>,
+        effort: Option<&'static str>,
     },
     Agy(String),
     Copilot(Option<String>),
@@ -1216,9 +1232,14 @@ impl Engine {
     /// The launcher's arguments after `new DIR`.
     fn args(&self) -> Vec<String> {
         match self {
-            Engine::Claude { account, model } => {
+            Engine::Claude {
+                account,
+                model,
+                effort,
+            } => {
                 let mut a = vec!["claude".to_owned(), account.clone()];
-                a.extend(model.clone());
+                a.extend(model.or(effort.map(|_| NO_MODEL)).map(String::from));
+                a.extend(effort.map(String::from));
                 a
             }
             Engine::Agy(m) => vec!["agy".into(), m.clone()],
@@ -1229,6 +1250,59 @@ impl Engine {
             }
         }
     }
+
+    /// The model and effort it starts on, as prefs.json keeps them.
+    fn choice(&self) -> Option<Value> {
+        match self {
+            Engine::Claude { model, effort, .. } => choice(*model, *effort),
+            Engine::Agy(m) => choice(Some(m), None),
+            Engine::Copilot(m) => choice(m.as_deref(), None),
+        }
+    }
+}
+
+/// A model and effort as prefs.json keeps them; None for an engine's own defaults.
+fn choice(model: Option<&str>, effort: Option<&str>) -> Option<Value> {
+    let kept: Prefs = [("model", model), ("effort", effort)]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k.to_owned(), Value::from(v?))))
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
+}
+
+/// What prefs.json keeps under `CHOICES` once `engine` has started: its own
+/// choice changed, the other engines' as they were.
+fn with_choice(saved: Option<&Value>, engine: &Engine) -> Value {
+    let mut all = saved
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    match engine.choice() {
+        Some(choice) => all.insert(engine.pref_id(), choice),
+        None => all.remove(&engine.pref_id()),
+    };
+    Value::Object(all)
+}
+
+/// The saved choices the wall may start on: by engine id, each word one a
+/// launch would take. Anything else in the file is passed over.
+fn choices_of(saved: Option<&Value>) -> Value {
+    let kept = saved
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(id, _)| pref_id_ok(id))
+        .filter_map(|(id, c)| {
+            let word = |k: &str| c.get(k).and_then(Value::as_str);
+            let claude = id.starts_with("claude:");
+            let model = word("model").filter(|m| match claude {
+                true => one_of(&CLAUDE_MODELS, m).is_some(),
+                false => model_ok(m),
+            });
+            let effort = word("effort").filter(|e| claude && one_of(&EFFORTS, e).is_some());
+            Some((id.clone(), choice(model, effort)?))
+        });
+    Value::Object(kept.collect())
 }
 
 /// Whether `id` names an engine as the wall saves it.
@@ -1236,14 +1310,16 @@ pub fn pref_id_ok(id: &str) -> bool {
     matches!(id, "agy" | "copilot") || id.strip_prefix("claude:").is_some_and(account_ok)
 }
 
-/// The engine a launch names, checked: `engine` with its `account` and `model`,
-/// or the older call's `agy_model` alone; `None` is plain `claude` on the
+/// The engine a launch names, checked: `engine` with its `account`, `model` and
+/// `effort` (Claude's alone: agy's model id names its level, and Copilot's Auto
+/// ignores one), or the older call's `agy_model` alone; `None` is plain `claude` on the
 /// server's account.
 fn engine_of(
     engine: Option<&str>,
     agy_model: Option<&str>,
     account: Option<&str>,
     model: Option<&str>,
+    effort: Option<&str>,
 ) -> Result<Option<Engine>, String> {
     let checked = |m: &str, what: &str| {
         if model_ok(m) {
@@ -1258,6 +1334,9 @@ fn engine_of(
     if agy_model.is_some() && name != "agy" {
         return Err(format!("An agy model does not start {name}."));
     }
+    if effort.is_some() && name != "claude" {
+        return Err(format!("klepsydra sends no effort to {name}."));
+    }
     match name {
         "agy" => {
             let m = agy_model.or(model).ok_or("Antigravity needs a model.")?;
@@ -1270,7 +1349,18 @@ fn engine_of(
             }
             Ok(Some(Engine::Claude {
                 account: a.to_owned(),
-                model: model.map(|m| checked(m, "a Claude model")).transpose()?,
+                model: model
+                    .map(|m| {
+                        one_of(&CLAUDE_MODELS, m)
+                            .ok_or_else(|| format!("That is not a Claude model: {m}"))
+                    })
+                    .transpose()?,
+                effort: effort
+                    .map(|e| {
+                        one_of(&EFFORTS, e)
+                            .ok_or_else(|| format!("That is not an effort level: {e}"))
+                    })
+                    .transpose()?,
             }))
         }
         "copilot" => Ok(Some(Engine::Copilot(
@@ -1328,15 +1418,37 @@ fn refuse_spent(readings: &[Value], engine: Option<&Engine>, now: i64) -> Result
     Ok(())
 }
 
+/// The refusal for an agy model that agy, asked in this run, did not list:
+/// its CLI would start another model in its place.
+fn refuse_unlisted(listed: Option<&[AgyModel]>, engine: Option<&Engine>) -> Result<(), String> {
+    match (listed, engine) {
+        (Some(all), Some(Engine::Agy(m))) if !all.iter().any(|x| x.id == *m) => Err(format!(
+            "Not started: Antigravity does not list the model {m}."
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The launch's error for the wall: a launcher from before Effort answers a
+/// launch that names one with its usage.
+fn launch_failed(mut f: Failure) -> Failure {
+    if f.card.starts_with("usage: klepsydra-launch.sh") {
+        f.card = "Not started: the launcher is older than this app. Run: fleet install".into();
+    }
+    f
+}
+
+/// prefs.json's key for the model and effort each engine last started on.
+pub const CHOICES: &str = "new_session_choices";
 /// prefs.json's key for the engine + New session last started.
 pub const LAST_ENGINE: &str = "new_session_last";
 /// prefs.json's key for the engine the user set as + New session's default.
 pub const DEFAULT_ENGINE: &str = "new_session_default";
 
-/// Start `claude`, or `engine` (Claude on `account` and `model`, agy on
-/// `model` or the older `agy_model`, Copilot on `model`), in the `launch_dir`
-/// pref as a window of the fleet session. A launch the wall names its engine
-/// for is remembered as the last used.
+/// Start `claude`, or `engine` (Claude on `account`, `model` and `effort`, agy
+/// on `model` or the older `agy_model`, Copilot on `model`), in the
+/// `launch_dir` pref as a window of the fleet session. A launch the wall names
+/// its engine for is remembered as the last used, with its model and effort.
 #[tauri::command]
 pub async fn launch_session(
     app: tauri::AppHandle,
@@ -1345,6 +1457,7 @@ pub async fn launch_session(
     engine: Option<String>,
     account: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
 ) -> Result<String, String> {
     let prefs = crate::read_prefs(&app)
         .ok_or("prefs.json could not be read, so the launch folder is unknown.")?;
@@ -1353,7 +1466,9 @@ pub async fn launch_session(
         agy_model.as_deref(),
         account.as_deref(),
         model.as_deref(),
+        effort.as_deref(),
     )?;
+    refuse_unlisted(kept_models(&app).as_deref(), engine.as_ref())?;
     let args = session_args(&prefs, engine.as_ref(), keryx_voice.as_deref())?;
     if matches!(engine, Some(Engine::Claude { .. })) {
         let readings = klepsydra_fleet::usage::read(crate::usage_dirs(&app));
@@ -1368,7 +1483,7 @@ pub async fn launch_session(
         move || {
             gated(&app.state::<InFlight>(), || {
                 logged(Call::new("klepsydra.launch.finished", "launch"), || {
-                    run(&args, TIMEOUT, timed_out)
+                    run(&args, TIMEOUT, timed_out).map_err(launch_failed)
                 })
             })
         }
@@ -1376,13 +1491,15 @@ pub async fn launch_session(
     .await
     .map_err(|e| format!("Could not run the launch: {e}"))??;
     if let Some(e) = &engine {
+        crate::change_pref(&app, CHOICES, |now| with_choice(now, e));
         crate::write_pref(&app, LAST_ENGINE, Value::String(e.pref_id()));
     }
     Ok(started)
 }
 
 /// + New session's saved choices: the user's default and the engine last
-/// started from the wall, each an engine id or null.
+/// started from the wall, each an engine id or null, and the model and effort
+/// each engine last started on.
 #[tauri::command]
 pub fn new_session_prefs(app: tauri::AppHandle) -> Value {
     let prefs = crate::read_prefs(&app).unwrap_or_default();
@@ -1394,7 +1511,11 @@ pub fn new_session_prefs(app: tauri::AppHandle) -> Value {
             .map(|id| Value::String(id.to_owned()))
             .unwrap_or(Value::Null)
     };
-    serde_json::json!({ "default": id(DEFAULT_ENGINE), "last": id(LAST_ENGINE) })
+    serde_json::json!({
+        "default": id(DEFAULT_ENGINE),
+        "last": id(LAST_ENGINE),
+        "choices": choices_of(prefs.get(CHOICES)),
+    })
 }
 
 /// Ok when prefs.json took the write, else the words the wall shows.
@@ -1586,16 +1707,15 @@ fn models_args(prefs: Option<&Prefs>) -> Vec<String> {
     list_args(prefs, "models")
 }
 
+/// agy's models as it listed them in this run, when it has.
+fn kept_models(app: &tauri::AppHandle) -> Option<Vec<AgyModel>> {
+    app.state::<AgyModels>().0.lock().ok()?.clone()
+}
+
 /// agy's models (a failure is not kept, so the next ask tries again).
 #[tauri::command]
 pub async fn agy_models(app: tauri::AppHandle) -> Result<Vec<AgyModel>, String> {
-    if let Some(kept) = app
-        .state::<AgyModels>()
-        .0
-        .lock()
-        .ok()
-        .and_then(|k| k.clone())
-    {
+    if let Some(kept) = kept_models(&app) {
         return Ok(kept);
     }
     let args = models_args(crate::read_prefs(&app).as_ref());
@@ -1801,7 +1921,7 @@ mod tests {
             .as_object()
             .cloned()
             .unwrap();
-        let agy = engine_of(None, Some("gemini-3.8-flash-high"), None, None).unwrap();
+        let agy = engine_of(None, Some("gemini-3.8-flash-high"), None, None, None).unwrap();
         let a = session_args(&prefs, agy.as_ref(), None).unwrap();
         assert_eq!(
             &a[a.len() - 4..],
@@ -1815,7 +1935,10 @@ mod tests {
             Some("/home/aj")
         );
         for bad in ["", "Gemini", "x;rm", "-x", "a b", &"a".repeat(65)] {
-            assert!(engine_of(None, Some(bad), None, None).is_err(), "{bad:?}");
+            assert!(
+                engine_of(None, Some(bad), None, None, None).is_err(),
+                "{bad:?}"
+            );
         }
     }
 
@@ -1893,27 +2016,27 @@ mod tests {
         };
         let acct = "96130a18-106b-49a2-9b8e-a0b4d52aa214";
         assert_eq!(
-            tail(engine_of(Some("claude"), None, Some(acct), Some("opus")).unwrap()),
+            tail(engine_of(Some("claude"), None, Some(acct), Some("opus"), None).unwrap()),
             ["claude", acct, "opus"]
         );
         assert_eq!(
-            tail(engine_of(Some("claude"), None, Some(acct), None).unwrap()),
+            tail(engine_of(Some("claude"), None, Some(acct), None, None).unwrap()),
             ["claude", acct]
         );
         assert_eq!(
-            tail(engine_of(Some("copilot"), None, None, None).unwrap()),
+            tail(engine_of(Some("copilot"), None, None, None, None).unwrap()),
             ["copilot"]
         );
         assert_eq!(
-            tail(engine_of(Some("copilot"), None, None, Some("gpt-5.6-sol")).unwrap()),
+            tail(engine_of(Some("copilot"), None, None, Some("gpt-5.6-sol"), None).unwrap()),
             ["copilot", "gpt-5.6-sol"]
         );
         assert_eq!(
-            tail(engine_of(Some("agy"), None, None, Some("gemini-3.8-flash-low")).unwrap()),
+            tail(engine_of(Some("agy"), None, None, Some("gemini-3.8-flash-low"), None).unwrap()),
             ["agy", "gemini-3.8-flash-low"]
         );
         assert!(
-            tail(engine_of(None, None, None, None).unwrap()).is_empty(),
+            tail(engine_of(None, None, None, None, None).unwrap()).is_empty(),
             "plain claude, as before"
         );
         for (engine, agy, account, model) in [
@@ -1932,15 +2055,171 @@ mod tests {
             ),
         ] {
             assert!(
-                engine_of(engine, agy, account, model).is_err(),
+                engine_of(engine, agy, account, model, None).is_err(),
                 "{engine:?} {agy:?} {account:?} {model:?}"
             );
         }
     }
 
+    const ACCT: &str = "96130a18-106b-49a2-9b8e-a0b4d52aa214";
+    fn claude(model: Option<&str>, effort: Option<&str>) -> Result<Option<Engine>, String> {
+        engine_of(Some("claude"), None, Some(ACCT), model, effort)
+    }
+
+    #[test]
+    fn claudes_model_and_effort_reach_the_launcher_from_their_fixed_lists() {
+        let args = |m, e| claude(m, e).unwrap().unwrap().args();
+        assert_eq!(
+            args(Some("opus"), Some("xhigh")),
+            ["claude", ACCT, "opus", "xhigh"]
+        );
+        assert_eq!(
+            args(None, Some("max")),
+            ["claude", ACCT, "default", "max"],
+            "an effort without a model"
+        );
+        assert_eq!(args(Some("fable"), None), ["claude", ACCT, "fable"]);
+        assert_eq!(
+            args(None, None),
+            ["claude", ACCT],
+            "nothing picked: as before"
+        );
+        for e in EFFORTS {
+            assert_eq!(args(None, Some(e)).last().map(String::as_str), Some(e));
+        }
+        for bad in [
+            "",
+            "High",
+            "ultracode",
+            "none",
+            "auto",
+            "-high",
+            "--effort",
+            "high;id",
+            "$(id)",
+            "high low",
+            "high\n",
+            "\u{ff48}igh",
+        ] {
+            assert!(claude(None, Some(bad)).is_err(), "effort {bad:?}");
+            assert!(claude(Some(bad), None).is_err(), "model {bad:?}");
+        }
+        assert!(
+            claude(Some("default"), None).is_err(),
+            "the page leaves it out"
+        );
+    }
+
+    #[test]
+    fn only_claude_takes_an_effort() {
+        for (engine, model) in [("agy", Some("gemini-3.8-flash-low")), ("copilot", None)] {
+            assert!(engine_of(Some(engine), None, None, model, None).is_ok());
+            let e = engine_of(Some(engine), None, None, model, Some("high"));
+            assert_eq!(e, Err(format!("klepsydra sends no effort to {engine}.")));
+        }
+        assert!(
+            engine_of(None, Some("gemini-3.8-flash-low"), None, None, Some("high")).is_err(),
+            "nor the older call"
+        );
+        assert_eq!(engine_of(None, None, None, None, None), Ok(None));
+    }
+
+    #[test]
+    fn an_agy_model_that_agy_did_not_list_is_refused_once_it_has_listed_any() {
+        let agy = |m| engine_of(Some("agy"), None, None, Some(m), None).unwrap();
+        let listed = [AgyModel {
+            id: "gemini-helium-high".into(),
+            label: "Gemini Helium (High)".into(),
+            group: None,
+        }];
+        assert_eq!(
+            refuse_unlisted(Some(&listed), agy("gemini-helium-high").as_ref()),
+            Ok(())
+        );
+        assert_eq!(
+            refuse_unlisted(Some(&listed), agy("gemini-gone-high").as_ref()),
+            Err("Not started: Antigravity does not list the model gemini-gone-high.".into())
+        );
+        assert_eq!(
+            refuse_unlisted(None, agy("gemini-gone-high").as_ref()),
+            Ok(()),
+            "not asked yet: the launcher asks"
+        );
+        let opus = claude(Some("opus"), None).unwrap();
+        assert_eq!(refuse_unlisted(Some(&listed), opus.as_ref()), Ok(()));
+    }
+
+    #[test]
+    fn a_launch_saves_its_engines_model_and_effort_and_leaves_the_others() {
+        let id = format!("claude:{ACCT}");
+        let e = |m, l| claude(m, l).unwrap().unwrap();
+        let one = with_choice(None, &e(Some("opus"), Some("max")));
+        assert_eq!(one, json!({ &id: {"model": "opus", "effort": "max"} }));
+        let agy = engine_of(Some("agy"), None, None, Some("gemini-helium-low"), None);
+        let two = with_choice(Some(&one), &agy.unwrap().unwrap());
+        assert_eq!(two["agy"], json!({"model": "gemini-helium-low"}));
+        assert_eq!(two[&id], one[&id]);
+        assert_eq!(choices_of(Some(&two)), two, "what is saved is read back");
+        let back = with_choice(Some(&two), &e(None, None));
+        assert_eq!(
+            back,
+            json!({"agy": {"model": "gemini-helium-low"}}),
+            "back on Default"
+        );
+        assert_eq!(
+            with_choice(Some(&json!("junk")), &e(None, Some("low"))),
+            json!({ &id: {"effort": "low"} })
+        );
+    }
+
+    #[test]
+    fn saved_choices_give_the_wall_only_words_a_launch_takes() {
+        assert_eq!(choices_of(None), json!({}), "a file from before choices");
+        for junk in [json!(null), json!("agy"), json!([1]), json!(3)] {
+            assert_eq!(choices_of(Some(&junk)), json!({}), "{junk}");
+        }
+        let saved = json!({
+            "agy": {"model": "gemini-helium-xhigh", "effort": "high"},
+            "copilot": {"model": "-x"},
+            "claude:abc": {"model": "opus;id", "effort": "low"},
+            "claude:abd": {"model": "sonnet", "effort": "ultracode"},
+            "claude:abe": {"model": 3, "effort": ["max"]},
+            "claude:abf": "opus",
+            "codex": {"model": "opus"},
+            "claude:../x": {"model": "opus"},
+        });
+        assert_eq!(
+            choices_of(Some(&saved)),
+            json!({
+                "agy": {"model": "gemini-helium-xhigh"},
+                "claude:abc": {"effort": "low"},
+                "claude:abd": {"model": "sonnet"},
+            })
+        );
+    }
+
+    #[test]
+    fn a_launcher_from_before_effort_is_named_with_its_fix() {
+        let say = |card: &str| {
+            let f = Failure {
+                card: card.into(),
+                exit_code: Some(1),
+                ..Failure::default()
+            };
+            launch_failed(f)
+        };
+        let old = say("usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL]]");
+        assert!(old.card.ends_with("Run: fleet install"), "{}", old.card);
+        assert_eq!(old.exit_code, Some(1));
+        assert_eq!(
+            say("The folder x does not exist.").card,
+            "The folder x does not exist."
+        );
+    }
+
     #[test]
     fn the_wall_saves_only_an_engine_id() {
-        let e = engine_of(Some("claude"), None, Some("6f5fe38b-9f23"), None)
+        let e = engine_of(Some("claude"), None, Some("6f5fe38b-9f23"), None, None)
             .unwrap()
             .unwrap();
         assert_eq!(e.pref_id(), "claude:6f5fe38b-9f23");
@@ -1978,7 +2257,7 @@ mod tests {
         let acct = "96130a18";
         let readings = [json!({"account": acct, "observed_at": 100, "windows": {
             "five_hour": {"used_percentage": 100, "resets_at": 1_000 + 2 * 3600 + 14 * 60}}})];
-        let claude = engine_of(Some("claude"), None, Some(acct), None).unwrap();
+        let claude = engine_of(Some("claude"), None, Some(acct), None, None).unwrap();
         assert_eq!(
             refuse_spent(&readings, claude.as_ref(), 1_000),
             Err("Not started: that Claude account is out of its limit; it comes back in 2 h 14 min.".into())
@@ -1988,9 +2267,9 @@ mod tests {
             Ok(()),
             "reset since"
         );
-        let other = engine_of(Some("claude"), None, Some("6f5fe38b"), None).unwrap();
+        let other = engine_of(Some("claude"), None, Some("6f5fe38b"), None, None).unwrap();
         assert_eq!(refuse_spent(&readings, other.as_ref(), 1_000), Ok(()));
-        let agy = engine_of(Some("agy"), None, None, Some("gemini-3.8-flash-low")).unwrap();
+        let agy = engine_of(Some("agy"), None, None, Some("gemini-3.8-flash-low"), None).unwrap();
         assert_eq!(
             refuse_spent(&readings, agy.as_ref(), 1_000),
             Ok(()),
