@@ -69,11 +69,11 @@ const SETTLE: Duration = Duration::from_millis(500);
 struct Resized(Mutex<Option<(Stand, Rect)>>);
 
 /// Where the gauge was last put, by the app or by a drag (none while one moves
-/// it), and on which screen. Kept when the system scales the gauge, or when that
-/// screen changes or goes away: the gauge may then lie past an edge, and that is
-/// not a place anyone gave it.
+/// it), and on which screen, with all the monitors there were. Kept when the
+/// system scales the gauge, or when the monitors change: the gauge may then lie
+/// past an edge, and that is not a place anyone gave it.
 #[derive(Default)]
-struct Stood(Mutex<Option<Stand>>);
+struct Stood(Mutex<Option<(Stand, Vec<Display>)>>);
 
 /// Where the statusLine hook publishes: Tauri's app-local-data dir, not the
 /// install dir, which a per-machine install puts under Program Files where the
@@ -396,7 +396,8 @@ fn display_of(m: &tauri::Monitor) -> Display {
 /// worked out from the rect: X11 moves the window only later.
 fn place(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<(), String> {
     let at = if to == from { to } else { shift(window, to)? };
-    let put = Stand::sent(at, &displays(window));
+    let all = displays(window);
+    let put = Stand::sent(at, &all).map(|s| (s, all));
     if let Ok(mut stood) = window.state::<Stood>().0.lock() {
         *stood = put;
     }
@@ -411,10 +412,16 @@ fn monitor_under(window: &tauri::WebviewWindow) -> Option<Rect> {
 
 /// The gauge at `at`, where it is now, with where it was put ([`Stood`]).
 fn stand(window: &tauri::WebviewWindow, at: Rect) -> Option<Stand> {
-    let known = window.state::<Stood>().0.lock().ok().and_then(|s| *s);
+    let known = window
+        .state::<Stood>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|s| s.clone());
+    let all = displays(window);
     known
-        .map(|s| s.now_at(at))
-        .or_else(|| Stand::sent(at, &displays(window)))
+        .map(|(s, then)| s.now_at(at, &then, &all))
+        .or_else(|| Stand::sent(at, &all))
 }
 
 /// Move and resize to `to`, and tell the grip watcher, which also saves the
@@ -705,8 +712,9 @@ fn remember(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
     let Some(stand) = current(window).and_then(|at| stand(window, at)) else {
         return;
     };
+    let all = displays(window);
     if let Ok(mut stood) = window.state::<Stood>().0.lock() {
-        stood.get_or_insert(stand);
+        stood.get_or_insert_with(|| (stand, all));
     }
     let mut last = rect_json(stand.put);
     last["on"] = rect_json(stand.on);

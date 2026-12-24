@@ -5,7 +5,7 @@
   meter's own size, a quarter of it at the ends, each way on its own. `keep_past` carries it through a resize, a pinned zoom, a restart and a home saved there;
   an axis that did not hang stays wholly on. `Stand` is where the meter is, where it was put and the bounds of the screen it was put on (`Stood` in main.rs, `on` in pref
   `last`): past an edge counts only if it was put past the same edge there, so a larger scale or a screen that shrank or went away pushes nothing out. A move at the
-  same size counts as put there; only another size is the system's doing (`now_at`). The screen comes from the rect asked for, since X11 moves later (`sent`). An older `last` has no bounds: a quarter off or
+  same size counts as put there only among the same monitors (`Stood` keeps the list); once they changed, or at another size, it is the system's doing (`now_at`). The screen comes from the rect asked for, since X11 moves later (`sent`). An older `last` has no bounds: a quarter off or
   less hung there, more was a larger screen (`Stand::guess`). `meterhand.js` `pixels` is the page's copy of the sum for the drawing and the words;
   `src-tauri/src/meter_shares.txt` holds both to one answer.
 - **Found on the way**: the window-state plugin restores a corner only when it lies on some monitor, so a meter past the left or top edge reopened at its default
@@ -15,8 +15,9 @@
 - **Checked live** at fcaf85c3: all four ends, a resize in a corner, home from the tray, Reset, restarts past two corners. **Not live**: a screen that shrinks or
   goes away, another scale, a second monitor beside the edge, Linux.
 - **Reviewed**: r1 at fcaf85c3: 1 Should-fix (the old place was judged against the new screen), 1 nit (Reset's words); r2 at 4e2e89cc: 2 Should-fix (a larger scale
-  alone, X11's late move), 1 nit (home set outside a shrunken screen). All fixed.
-- **Next**: a fresh reader for the fix, merge.
+  alone, X11's late move), 1 nit (home set outside a shrunken screen); r3 at 77c9c193: 1 Should-fix (the system moves the meter as the monitors change), 1 nit (a smaller
+  scale lost the place). All fixed. Known limits, in the PR: a meter straddling two screens of different scale; a window manager's drag after a monitor change, before the next resize.
+- **Next**: CI, merge.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
 - **Done**: `mask.rs` (`tokens`, `cut_token`), `logfmt.rs` and `flog.jq` mask Anthropic, GitHub, AWS and Slack tokens in any text of a line, on the
