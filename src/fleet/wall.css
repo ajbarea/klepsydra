@@ -466,14 +466,12 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 .card.slim:not(.open-text) .ask { display: none; }
 .card.slim:not(.open-text) .said p.reply { -webkit-line-clamp: 1; }
 .wall:not([data-density="compact"]) .card.slim { --band-h: 72px; --fig: 84px; --fig-left: 4px; }
-.wall:not([data-density="compact"]) .card.slim header { --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pill" "task task"; column-gap: var(--space-3); }
-/* The slim band puts the name in the pill's row, so the pill joins the grid
-   there (a long name ellipsizes before it) at the corner it rides elsewhere. */
+.wall:not([data-density="compact"]) .card.slim header { --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-areas: "name" "task"; }
 .wall:not([data-density="compact"]) .card.slim :is(.epithet, .marks) { display: none; }
 .wall:not([data-density="compact"]) .card.slim .stage { background: var(--grain); }
 
 /* The actions menu button: three dots in the band's top right corner, a 24 px
-   target on the pill's row, so it adds no height. The pill steps left of it. */
+   target on the name's row, so it adds no height. */
 button.menu {
   grid-area: menu;
   position: absolute;
@@ -494,12 +492,10 @@ button.menu {
 }
 button.menu:hover:not([aria-disabled="true"]), button.menu[aria-expanded="true"] { background: var(--button-bg); color: var(--text); }
 button.menu svg { width: 16px; height: 16px; fill: currentColor; }
-.card.has-menu .pill { right: calc(var(--space-3) + 24px + var(--space-2)); }
 
 /* The header band: the character arriving. Their figure stands on the band's
    foot and breaks its top edge, lit from behind in their colour over a dark,
-   grained stage; the name, the epithet and the task make the nameplate, and
-   the pill rides the corner. Past the figure only --under-text of the light
+   grained stage; the name, the epithet and the task make the nameplate. Past the figure only --under-text of the light
    reaches the text, so it reads at 4.5:1 in every light (fleet-style test). */
 .card header {
   --rays-x: 82px; /* where the light comes from: behind the figure's middle (a stand sets its own) */
@@ -932,10 +928,6 @@ video.loop { display: none; }
 .task { grid-area: task; align-self: start; min-width: 0; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 
 .pill {
-  position: absolute;
-  z-index: 3;
-  top: var(--space-4);
-  right: var(--space-6);
   display: inline-flex;
   align-items: center;
   gap: 7px;

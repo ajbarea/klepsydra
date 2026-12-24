@@ -1651,14 +1651,14 @@ def text_reads(wall, page, lane):
     contrast over the brightest of what lies behind them, halo included, in
     frames across the loop: 3:1 for the large name, 4.5:1 for the rest
     (WCAG 2.2, 1.4.3), each glyph ringed so what touches it is the plate; and
-    the smoke is really there behind the name. The pill, and the lane's name and count above the card,
+    the smoke is really there behind the name. The lane's name and count above the card,
     which step aside for him, lie over none of the loop: the decoded alpha
-    under each stays near 0."""
+    under each stays near 0. The state's base is solid, and lies over his foot (#968)."""
     got = page.evaluate("""async (lane) => {
       const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
       const top = card.getBoundingClientRect().top;
       const head = lane ? [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; }) : null;
-      const boxes = [...card.querySelectorAll('header .pill'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
+      const boxes = head ? [...head.querySelectorAll('.lane-name, .lane-count')] : [];
       // The smoke beside the nameplate: the loop's 48 px left of the name, down the nameplate's lines.
       const [n, t] = ['header .name', 'header .task'].map((q) => card.querySelector(q).getBoundingClientRect());
       const beside = { className: 'beside', getBoundingClientRect: () => ({ left: n.left - 48, right: n.left, top: n.top, bottom: t.bottom }) };
@@ -1681,9 +1681,8 @@ def text_reads(wall, page, lane):
       }
       return out; }""", lane)
     plate = got.pop("beside", None)
-    want = 3 if lane else 1
-    what = "the lane's name and count or " if lane else ""
-    wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke under {what}the pill (alpha under each, of 255)", got)
+    if lane:
+        wall.check(len(got) == 2 and max(got.values()) <= 24, "nothing of him or his smoke under the lane's name and count (alpha under each, of 255)", got)
     # The smoke is not cut off at the nameplate; it rises on behind the name.
     wall.check(plate is not None and plate >= 64, "his smoke rises beside the nameplate's lines, not cut off at them (alpha, of 255)", plate)
     # The nameplate: where each box's glyphs lie (drawn magenta, with no shadow and no loop), then
@@ -1803,15 +1802,15 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const stand = c.matches('.has-stand:not(.slim)');
   const got = { name: c.querySelector('header .name').textContent.trim(), stand,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap),
-    byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
+    byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(foot.top - art.bottom),
     tail: Math.round(r.bottom - foot.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth)),
     band: Math.round(c.querySelector('header').getBoundingClientRect().left - r.left - c.clientLeft), steps };
   // The play button stays in its reply's row, never hanging into the row below.
   const play = c.querySelector('.said .play'), line = c.querySelector('.reply-line');
   got.playOver = play.getClientRects().length ? Math.round(play.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom) : 0;
   if (!stand) return got;
-  // The text's one column, past the figure from the band to the card's foot (#877, undoing #821's wrap).
-  return { ...got, artRight: Math.round(art.right - r.left), from: [...text, foot].map((t) => Math.round(t.left - r.left)) };
+  // The text's one column, past the figure from the card's top to its base (#877, undoing #821's wrap), which spans the card (#968).
+  return { ...got, artRight: Math.round(art.right - r.left), from: text.map((t) => Math.round(t.left - r.left)), base: Math.round(Math.max(foot.left - r.left, r.right - foot.right)) };
 })"""
 
 
@@ -1821,8 +1820,9 @@ def figure_stands_on_its_card(wall):
     1280 and 1920, every card is as tall as its own content (a slim done card
     beside a stand stays slim), unless its figure sets its height and fills it.
     A full stand card's text keeps one column past its figure, from the band to
-    the card's foot: every row and the footer start at one left edge, the
-    figure's right or past it (the #821 wrap under the figure's feet is gone).
+    the card's base: every row starts at one left edge, the figure's right or
+    past it (the #821 wrap under the figure's feet is gone), and the base, the
+    card's state (#968), spans the card.
     On every card the band spans the card and each row sits a row's gap under
     the last. Eight cards all asking (the tallest), the 16-card demo (its short
     texts) and Full text opened on long replies hold the same."""
@@ -1847,7 +1847,7 @@ def figure_stands_on_its_card(wall):
             ok = rows and got["tail"] <= 1 and (0 <= got["gap"] <= got["rows"] + 1 or (got["byFigure"] and got["under"] <= 4))
             if got["stand"]:
                 columns += 1
-                ok = ok and max(got["from"]) - min(got["from"]) <= 1 and min(got["from"]) >= got["artRight"] - 1
+                ok = ok and max(got["from"]) - min(got["from"]) <= 1 and min(got["from"]) >= got["artRight"] - 1 and got["base"] <= 2
             wall.check(ok, f"{got['name']} at {width}x{height} ({cards} cards{', Full text' if full else ''}): as tall as its content{', one text column past the figure' if got['stand'] else ''}", got)
         page.close()
     wall.check(columns >= 30, "the column checks ran on every run's stand cards", columns)
@@ -1893,8 +1893,9 @@ def on_canvas(wall, body):
 
 WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')].map((c) => {
   const r = c.getBoundingClientRect(), f = c.querySelector('.figure').getBoundingClientRect(), look = c.querySelector('.look').getBoundingClientRect();
-  return { name: c.querySelector('.name').textContent, w: +f.width.toFixed(2), rise: +(r.top - f.top).toFixed(1), tall: Math.round(r.height), past: Math.round(f.bottom - r.bottom),
-    foot: +(r.bottom - c.clientTop - look.bottom).toFixed(1), clipped: getComputedStyle(c.querySelector('.look')).clipPath !== 'none',
+  const base = c.querySelector('.actions').getBoundingClientRect(); // the state's base, which cuts the figure (#968)
+  return { name: c.querySelector('.name').textContent, w: +f.width.toFixed(2), rise: +(r.top - f.top).toFixed(1), tall: Math.round(r.height), past: Math.round(f.bottom - base.top),
+    foot: +(base.top - look.bottom).toFixed(1), clipped: getComputedStyle(c.querySelector('.look')).clipPath !== 'none',
     faded: getComputedStyle(c.querySelector('.figure')).maskImage !== 'none' };
 })"""
 
@@ -2767,7 +2768,7 @@ ROLE = """() => { const w = document.getElementById('wall'), cards = [...w.query
   return { density: w.dataset.density, hero: w.dataset.hero, cols: style.gridTemplateColumns.split(' ').length, first: cards.indexOf(c), roles: w.querySelectorAll('.orchestrator').length,
     corner: workers.every((o) => r.top < o.top + 1 && (r.left < o.left || r.bottom <= o.top)), row: Math.round(r.width) === Math.round(w.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
     size: [Math.round(r.width), Math.round(r.height)], workers: [Math.round(Math.max(...workers.map((o) => o.width))), Math.round(Math.max(...workers.map((o) => o.height)))],
-    beside: workers.filter((o) => o.top < r.bottom - 1).length, under: Math.round(r.bottom - art.bottom), art: Math.round(art.width), cut }; }"""
+    beside: workers.filter((o) => o.top < r.bottom - 1).length, under: Math.round((w.dataset.density === 'compact' ? r.bottom : c.querySelector('.actions').getBoundingClientRect().top) - art.bottom), art: Math.round(art.width), cut }; }"""
 
 
 def orchestrator_pinned(wall):
@@ -3094,10 +3095,11 @@ def dialog_backdrop_only(wall):
 
 
 def compact_look_on_face(wall):
-    """In Compact the portrait button covers the round face exactly."""
+    """In Compact the portrait button covers the round face exactly; the orchestrator's, his moving figure."""
     page = wall.open(945, 1000, 8)
     off = page.evaluate(
         """() => [...document.querySelectorAll('.card')].filter((c) => !c.querySelector('.look').hidden).map((c) => {
+          if (c.matches('.orchestrator.has-loop')) return c.querySelector('.look').getBoundingClientRect().width - c.querySelector('video.loop').getBoundingClientRect().width;
           const [l, f] = [c.querySelector('.look'), c.querySelector('.portrait')].map((e) => e.getBoundingClientRect());
           return Math.max(...['left', 'top', 'width', 'height'].map((k) => Math.abs(l[k] - f[k])));
         }).filter((d) => d > 0.5)"""
@@ -3213,7 +3215,7 @@ def dialog_caption_fits(wall):
 
 
 def band_clear(wall):
-    """On the band nothing covers the nameplate or the pill, and nothing but
+    """At a card's top nothing covers the nameplate, and nothing but
     the figure (and its clipped aura) leaves the card's top edge, by no more
     than the figure's overshoot."""
     for width in (1920, 945):
@@ -3226,7 +3228,7 @@ def band_clear(wall):
           for (const card of document.querySelectorAll('.card')) {
             const name = card.querySelector('.name').textContent;
             const c = card.getBoundingClientRect();
-            const text = [...card.querySelectorAll('header .name, header .epithet, header .task, header .pill')].filter(shown);
+            const text = [...card.querySelectorAll('header .name, header .epithet, header .task')].filter(shown);
             // The portrait's waves reach 12/80 of it past its edge; the aura only clips them.
             const grow = (r, by) => ({ left: r.left - by, right: r.right + by, top: r.top - by, bottom: r.bottom + by });
             for (const el of ['.look', '.marks', '.portrait']) {
@@ -3238,7 +3240,8 @@ def band_clear(wall):
               const top = el === '.portrait' && card.classList.contains('has-figure') ? card.querySelector('.aura').getBoundingClientRect().top : r.top;
               // The figure breaks the frame by its overshoot (#247): --fig less the band's height.
               const head = card.querySelector('header');
-              const allow = Math.max(14.5, parseFloat(getComputedStyle(head).getPropertyValue('--fig')) - head.getBoundingClientRect().height + 2.5);
+              const allow = card.matches('.has-stand:not(.slim)') ? card.querySelector('.figure, video.loop').offsetWidth * 13 / 55 + 6 // --stand-over, and the waves' reach
+                : Math.max(14.5, parseFloat(getComputedStyle(head).getPropertyValue('--fig')) - head.getBoundingClientRect().height + 2.5);
               if (top < c.top - allow) out.push(`${name}: ${el} ${(c.top - top).toFixed(1)} px over the top`);
             }
             const [n, pill] = [card.querySelector('.name'), card.querySelector('.pill')].map((e) => e.getBoundingClientRect());
