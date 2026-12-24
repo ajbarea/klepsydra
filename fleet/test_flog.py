@@ -4,6 +4,7 @@ repos share (src-tauri/fleet/tests/fixtures/log/, techne's own files), its versi
 plain copy on stderr, and what happens when no line can be written.
 Run: python3 -I fleet/test_flog.py"""
 
+import datetime as dt
 import http.server
 import json
 import os
@@ -232,6 +233,46 @@ class Flog(unittest.TestCase):
         )
         self.assertEqual(re.findall(r"[^\x20-\x7e]", self.said), ["\n"])
 
+    def test_a_token_of_every_kind_is_masked_at_its_real_length(self) -> None:
+        """The schema's forms are the filter's. In two pieces, so no scanner reads a token here."""
+        x = SCHEMA["x-tokens"]
+        jq = (HERE / "flog.jq").read_text()
+        for pattern in ("|".join(x["forms"]), x["start"], f"[^{x['characters']}]"):
+            self.assertIn(json.dumps(pattern), jq)
+        for start, rest in {
+            "sk-ant-": "api03-" + "EXAMPLE_" * 11 + "EXAMPLEAA",
+            "ghs_": "12345_eyJEXAMPLE1" + ".eyJEXAMPLE2EXAMPLE3.EXAMPLE_4-EXAMPLE5",
+            "github_pat_": "EXAMPLE1EXAMPLE1EXAMPL_" + "EXAMPLE2" * 7 + "abc",
+            "xoxp-": "111-222-333-" + "EXAMPLE1" * 4,
+            "xoxe.xoxp-": "1-" + "EXAMPLE1" * 20,
+            "xapp-": "1-A111-222-" + "EXAMPLE1" * 8,
+            "ASIA": "IOSFODNN7EXAMPLE",
+        }.items():
+            with self.subTest(start):
+                token = start + rest
+                room = 4096 - 12  # characters before a token that the cut goes through
+                [got] = self.flog(
+                    "WARN",
+                    f"refused {token}, stop",
+                    f"cut={'x ' * (room // 2)}{token}",
+                    "name=highs_and_lows_by_city",
+                    f'body={{"a": "{"x " * (room // 2 - 4)}{token}"}}',
+                    f"saw_{token}=1",
+                    f"saw_{start}{rest[::-1] if start == 'ASIA' else rest + 'abc'}=2",
+                )
+                self.assertEqual(got["message"], "refused [masked], stop")
+                self.assertEqual(got["name"], "highs_and_lows_by_city")
+                self.assertRegex(
+                    got["cut"], r" \[masked\]\[cut, 4096 of \d+ characters\]$"
+                )
+                self.assertRegex(
+                    got["body"], r" \[masked\]\[cut, 4096 of \d+ characters\]$"
+                )
+                self.assertEqual(
+                    (got["saw_[masked]"], got["field.saw_[masked]"]), ("1", "2")
+                )
+                self.assertNotRegex(json.dumps(got) + self.said, "EXA|MPLE")
+
     def test_a_secret_in_a_text_the_samples_do_not_cover(self) -> None:
         """Bodies jq reads as other parsers do not, or as no JSON at all."""
         for body, want in (
@@ -330,15 +371,11 @@ class Flog(unittest.TestCase):
         )
 
     def test_the_time_is_now_in_utc(self) -> None:
-        before = subprocess.run(
-            ["date", "-u", "+%FT%T.%3NZ"], capture_output=True, text=True
-        ).stdout.strip()
         [got] = self.flog("INFO", "m", TZ="America/New_York")
-        after = subprocess.run(
-            ["date", "-u", "+%FT%T.%3NZ"], capture_output=True, text=True
-        ).stdout.strip()
-        self.assertLessEqual(before, got["ts"])
-        self.assertLessEqual(got["ts"], after)
+        at = dt.datetime.strptime(got["ts"], "%Y-%m-%dT%H:%M:%S.%f%z")
+        off = abs((dt.datetime.now(dt.timezone.utc) - at).total_seconds())
+        # New York is hours away. A minute leaves room for a clock that steps back.
+        self.assertLess(off, 60, got["ts"])
 
     def test_a_line_holds_no_other_line_end(self) -> None:
         said = "a\u0085b\u2028c\u2029d\ne\rf"
@@ -384,9 +421,57 @@ class Flog(unittest.TestCase):
             [],
         )
         self.assertIn(
-            r"ERROR a line is missing from the fleet log: jq could not write $'the disk is full\n\E[31m'",
+            "ERROR a line of fleet::x is missing from the fleet log: jq could not write its 22 characters\n",
             self.said,
         )
+        self.assertNotIn("disk", self.said, "only jq masks what is secret in it")
+
+    def test_a_text_too_long_for_a_command_line_is_logged(self) -> None:
+        """Linux takes no argument over 128 KiB."""
+        token = "ghp_" + "EXAMPLE1" * 4 + "abcd"
+        script = (
+            'long=$(head -c "$SIZE" /dev/zero | sed "s/./$CHAR/g"); '
+            'flog WARN "refused $SAID é" "out=$long" n:=3 last=; flog WARN "$long"'
+        )
+        for char, size in (("x", 200_000), ("😀", 33_000), ("x", 5000)):
+            with self.subTest(char=char, size=size):
+                (self.tmp / "log/fleet.log").unlink(missing_ok=True)
+                got, long, _ = self.flog(
+                    "INFO", "m", set_=script, SAID=token, CHAR=char, SIZE=str(size)
+                )
+                cut = char * 4096 + f"[cut, 4096 of {size} characters]"
+                self.assertEqual(got["message"], "refused [masked] é")
+                self.assertEqual((got["out"], got["n"], got["last"]), (cut, 3, ""))
+                self.assertEqual(long["message"], cut)
+                self.assertNotIn("", got)
+                self.assertNotIn("EXAMPLE1", self.said)
+
+    def test_half_a_character_in_a_long_text_takes_no_other_value(self) -> None:
+        """jq reads a file 4096 bytes at a time, and lost what followed one at such an end."""
+        script = (
+            "x=$(printf '%4096s' | tr ' ' x); long=$(printf '%30000s' | tr ' ' x); "
+            r"for half in $'\xf0\x9f\x98' $'\xf0\x9f' $'\xf0' $'\xe2\x82' $'\xe2' $'\xc3'; do "
+            "for ((n = 4080; n < 4092; n++)); do "
+            'flog WARN m "said=${x:0:n}$half" password=hunter2 n:=3 "out=$long"; done; done'
+        )
+        *lines, _ = self.flog("INFO", "m", set_=script)
+        self.assertEqual(len(lines), 6 * 12)
+        for at, line in enumerate(lines):
+            with self.subTest(half=at // 12, at=4080 + at % 12):
+                self.assertEqual((line["password"], line["n"]), ("[masked]", 3))
+                self.assertEqual(line["said"].rstrip("\ufffd"), "x" * (4080 + at % 12))
+        self.assertNotIn("hunter2", self.said)
+
+    def test_a_message_is_cut_before_its_tokens_are_looked_for(self) -> None:
+        """Each token costs jq a walk from the text's start: 820 KB of them took over 40 s."""
+        token = "ghp_" + "EXAMPLE1" * 4 + "abcd "
+        script = 'long=$(printf "$SAID%.0s" {1..5000}); flog WARN "$long"'
+        line, _ = self.flog("INFO", "m", set_=script, SAID=token)
+        cut = "[masked] " * 111 + "[masked][cut, 4096 of 205000 characters]"
+        self.assertEqual(line["message"][-60:], cut[-60:])
+        self.assertIn(line["message"], self.said)
+        self.assertLess(len(self.said), 5000)
+        self.assertNotIn("EXAMPLE1", self.said)
 
     def test_a_line_waits_for_the_lock(self) -> None:
         held = (

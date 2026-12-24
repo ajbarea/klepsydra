@@ -195,13 +195,13 @@ fn escape(out: &mut String, s: &str) {
 }
 
 /// The first `limit` characters of `s` and how many it has, or None when it
-/// has no more than those.
-fn cut(s: &str, limit: usize) -> Option<(&str, usize)> {
+/// has no more than those. A token the cut goes through is masked.
+fn cut(s: &str, limit: usize) -> Option<(Cow<'_, str>, usize)> {
     if s.len() <= limit {
         return None; // no fewer bytes than characters
     }
     let (at, _) = s.char_indices().nth(limit)?;
-    Some((&s[..at], s.chars().count()))
+    Some((mask::cut_token(&s[..at]), s.chars().count()))
 }
 
 /// `s` as a JSON string of at most `limit` characters.
@@ -210,7 +210,7 @@ fn text(out: &mut String, s: &str, limit: usize) {
     match cut(s, limit) {
         None => escape(out, s),
         Some((head, of)) => {
-            escape(out, head);
+            escape(out, &head);
             let _ = write!(out, "[cut, {limit} of {of} characters]");
         }
     }
@@ -219,6 +219,8 @@ fn text(out: &mut String, s: &str, limit: usize) {
 
 /// A stack trace as a JSON string: its last `limit` characters.
 fn stack(out: &mut String, s: &str, limit: usize) {
+    // First: the end of a token has no prefix to know it by.
+    let s = mask::tokens(s);
     let of = s.chars().count();
     out.push('"');
     if of > limit {
@@ -226,7 +228,7 @@ fn stack(out: &mut String, s: &str, limit: usize) {
         let at = s.char_indices().nth(of - limit).map_or(0, |(at, _)| at);
         escape(out, &s[at..]);
     } else {
-        escape(out, s);
+        escape(out, &s);
     }
     out.push('"');
 }
@@ -235,7 +237,7 @@ fn stack(out: &mut String, s: &str, limit: usize) {
 /// in it masked.
 fn searched(out: &mut String, s: &str, body: bool) {
     let whole = cut(s, MAX_TEXT);
-    let clean = mask::scrubbed(whole.map_or(s, |(head, _)| head), body);
+    let clean = mask::scrubbed(whole.as_ref().map_or(s, |(head, _)| head), body);
     text(out, &clean, 2 * MAX_TEXT);
     if let Some((_, of)) = whole {
         out.pop(); // the closing quote
@@ -715,6 +717,10 @@ fn line(ts: jiff::Timestamp, by: &Program, message: &str, record: &Record, fit: 
             None => key,
             Some((head, of)) => Cow::Owned(format!("{head}[cut, {MAX_TEXT} of {of} characters]")),
         };
+        // Here, so that two such names do not become one.
+        if let Cow::Owned(clean) = mask::tokens(&name) {
+            name = Cow::Owned(clean);
+        }
         if fits == Some(false) {
             name = Cow::Owned(format!("field.{name}"));
         }
@@ -739,7 +745,16 @@ fn line(ts: jiff::Timestamp, by: &Program, message: &str, record: &Record, fit: 
         );
     }
     out.push('}');
-    out
+    masked(out)
+}
+
+/// `line`, finished, with each published token in it masked: here no text,
+/// name or message is missed.
+fn masked(line: String) -> String {
+    match mask::tokens(&line) {
+        Cow::Borrowed(_) => line,
+        Cow::Owned(clean) => clean,
+    }
 }
 
 fn fitted(ts: jiff::Timestamp, by: &Program, message: &Arguments, record: &Record) -> String {
@@ -825,7 +840,7 @@ pub fn plain_line(message: &Arguments, record: &Record) -> String {
             .filter(|v| !v.is_empty() && !v.contains(['\\', '=', ' ']));
         shown(&mut line, word.unwrap_or(&value));
     }
-    line
+    masked(line)
 }
 
 /// Plain lines on stderr: the logger of the crate's examples.
@@ -1372,6 +1387,22 @@ mod tests {
             "INFO  klepsydra::phone: phone: wall serving on 127.0.0.1:8318\\nINFO  forged \
              event=klepsydra.phone.serving session_id=abc why=\"two words\" n=3"
         );
+    }
+
+    #[test]
+    fn a_terminal_line_hides_a_token_in_its_message_and_values() {
+        let token = concat!("ghp", "_EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1abcd");
+        let kv: &[(&str, Kv)] = &[("why", Kv::from(token))];
+        let msg = format_args!("refused {token}, stop");
+        let record = Record::builder()
+            .level(Level::Warn)
+            .target("klepsydra::phone")
+            .key_values(&kv)
+            .args(msg)
+            .build();
+        let line = plain_line(&msg, &record);
+        assert!(line.contains("refused [masked], stop"), "{line}");
+        assert!(line.ends_with("why=[masked]"), "{line}");
     }
 
     #[test]
