@@ -2770,9 +2770,9 @@ ROLE = """() => { const w = document.getElementById('wall'), cards = [...w.query
   const cut = [['epithet', '.epithet > span'], ['name', '.name'], ['task', '.task'], ['repo', '.repo'], ['branch', '.branch span'], ['account', '.acct span:last-child'], ['summary', '.said .reply']].filter(([, sel]) => {
     const e = c.querySelector(sel), b = e.getBoundingClientRect();
     return !e.checkVisibility() || !b.width || e.scrollWidth > e.clientWidth || (sel === '.said .reply' && e.scrollHeight > e.clientHeight + 1) || b.right > r.right;
-  }).map(([what]) => what);
+  }).map(([what, sel]) => (c.querySelector(sel).checkVisibility() ? what : `no ${what}`));
   const art = [c.querySelector('video.loop'), c.querySelector('.figure'), c.querySelector('.face')].find((e) => e?.checkVisibility()).getBoundingClientRect();
-  return { density: w.dataset.density, hero: w.dataset.hero, cols: style.gridTemplateColumns.split(' ').length, first: cards.indexOf(c), roles: w.querySelectorAll('.orchestrator').length,
+  return { density: w.dataset.density, shrunk: w.dataset.fit === 'brief' || Number(w.dataset.fold) >= 2, hero: w.dataset.hero, cols: style.gridTemplateColumns.split(' ').length, first: cards.indexOf(c), roles: w.querySelectorAll('.orchestrator').length,
     corner: workers.every((o) => r.top < o.top + 1 && (r.left < o.left || r.bottom <= o.top)), row: Math.round(r.width) === Math.round(w.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
     size: [Math.round(r.width), Math.round(r.height)], workers: [Math.round(Math.max(...workers.map((o) => o.width))), Math.round(Math.max(...workers.map((o) => o.height)))],
     beside: workers.filter((o) => o.top < r.bottom - 1).length, under: Math.round((w.dataset.density === 'compact' ? r.bottom : c.querySelector('.actions').getBoundingClientRect().top) - art.bottom), art: Math.round(art.width), cut }; }"""
@@ -2795,6 +2795,8 @@ def orchestrator_pinned(wall):
         ok = got["first"] == 0 and got["roles"] == 1 and got["corner"] and got["density"] == density
         if width == 960 and got["cols"] == 3:  # Compact with every worker at its tallest: its smallest cards, three across
             ok = ok and body is not None and density == "compact" and page.evaluate(HOLES)["holes"] == 0
+        elif width == 960 and got["shrunk"]:  # Compact on a crowded wall: a resting card keeps fewer rows, each whole
+            ok = ok and body is not None and got["row"] and got["beside"] == 0 and all(c.startswith("no ") and c not in ("no name", "no task") for c in got["cut"])
         elif width == 960:
             ok = ok and got["cols"] == 2 and got["row"] and got["beside"] == 0 and not got["cut"]
             ok = ok and got["size"][0] >= got["workers"][0] and got["size"][1] >= got["workers"][1]
@@ -3020,12 +3022,12 @@ def idle_loop(wall):
         page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
         text_reads(wall, page, lane=True)
         page.close()
-    # Compact: the round portrait, the loop at rest.
+    # Compact: his figure, smaller, at the card's side.
     page = wall.open(1920, 1000, 16)
     pick(page, "compact")
     page.wait_for_timeout(SETTLE_MS)
     c = page.evaluate(LOOPS)[0]
-    wall.check(not c["shown"] and c["paused"], "compact keeps the round portrait; the loop rests", c)
+    wall.check(c["shown"] and not c["paused"], "in Compact the orchestrator still moves (#968)", c)
     page.close()
     # Reduced motion: the poster, and nothing loaded.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 2400}, reduced_motion="reduce")
@@ -3269,10 +3271,10 @@ def band_clear(wall):
 
 # Split mode on a 1920x1080 screen leaves the wall about 945 to 958 px wide;
 # maximised, 1920. Either way about 1000 px tall under the taskbar.
-COMFORTABLE_FIT = [  # (width, height, cards, columns, rows); split, the orchestrator's row comes first (#951)
-    (945, 1000, 3, 2, 2),
-    (958, 1000, 3, 2, 2),
-    (1920, 1000, 8, 3, 3),
+COMFORTABLE_FIT = [  # (width, height, cards, the columns and rows it may take); split, the orchestrator's row comes first (#951)
+    (945, 1000, 3, {(2, 2)}),
+    (958, 1000, 3, {(2, 2)}),
+    (1920, 1000, 8, {(3, 3), (4, 2)}),  # the widest cards, unless their asks need the height
 ]
 
 
@@ -3363,8 +3365,8 @@ def comfortable_fits(wall):
         return json.dumps({**demo, "sessions": [{**s, "orchestrator": False} for s in demo["sessions"]]})
 
     runs = [(*row, "", lambda body: body) for row in COMFORTABLE_FIT]
-    runs += [(width, 1000, 4, 2, 2, ", no orchestrator", nobody_leads) for width in (945, 958)]
-    for width, height, cards, columns, rows, who, led in runs:
+    runs += [(width, 1000, 4, {(2, 2)}, ", no orchestrator", nobody_leads) for width in (945, 958)]
+    for width, height, cards, grids, who, led in runs:
         for fleet, body in (("demo", led(None)), ("asking", led(busy(cards))), ("error", led(busy(cards, "error")))):
             for density in ("comfortable", "auto"):
                 page = wall.open(width, height, cards, body)
@@ -3375,7 +3377,7 @@ def comfortable_fits(wall):
                 ok = (
                     got["density"] == "comfortable"
                     and got["scrollHeight"] <= got["clientHeight"]
-                    and (got["columns"], got["rows"]) == (columns, rows)
+                    and (got["columns"], got["rows"]) in grids
                     and over >= 4
                     and clear >= 4
                     and all(24 <= h <= 28 for h in got["jump"])  # the 24 px minimum (WCAG 2.2, 2.5.8), no taller than compact's
@@ -6848,13 +6850,13 @@ def themes_fit(wall):
     """Each theme's comfortable wall still fits: three cards at 945x1000 and
     eight at 1920x1000, unscrolled, with the picker in the bar."""
     for theme in THEMES:
-        for width, height, cards, columns, rows in COMFORTABLE_FIT:
+        for width, height, cards, grids in COMFORTABLE_FIT:
             page = wall.open(width, height, cards, query=f"&theme={theme}")
             pick(page, "comfortable")
             page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(STATE)
             faces = page.evaluate("[...document.querySelectorAll('#wall .face')].map((f) => f.getAttribute('src'))")
-            ok = got["density"] == "comfortable" and not got["scrolls"] and got["bottom"] <= height and got["columns"] in (columns, columns - 1)  # fewer and larger where they fit
+            ok = got["density"] == "comfortable" and not got["scrolls"] and got["bottom"] <= height and min(c for c, _ in grids) - 1 <= got["columns"] <= max(c for c, _ in grids)  # fewer and larger where they fit
             wall.check(ok and any(f.startswith(f"fleet/faces/{theme}/") for f in faces), f"{theme}: {cards} comfortable cards fit {width}x{height}", got)
             page.close()
 
