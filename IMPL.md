@@ -931,11 +931,14 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
 
 ## Branch slice-race-471 (#471): the live memory test, and whether an agent can die beside its runaway job
-- **Cause**: a Linux bug, not the slices. a72f73c4dd9b (6.19.9, 7.0) hides a process from the memory cap's OOM scan once it starts to exit, all its memory still
-  counted, so the kernel sees no kill under way and takes the next process. ff056011e9f7 mends it (7.3.10, 7.4; CVE-2026-157470). GitHub's runners boot 7.0.0-azure. This PC's
-  6.18.58.1 has the old code (`cgroup.c` and `oom_kill.c` in Microsoft's tag equal v6.18.58; v6.18.71 has it too), so the kernel waits for the dying job.
-- **Decided**: no shipped slice setting changes. `fleet doctor` warns on a kernel with the bug, since a WSL update can bring one.
-- **Test**: `forced` makes the case happen on purpose (a child with disk reads in flight when it is killed, stand-ins reading their swap back). It is judged on a good kernel and only
-  printed on one with the bug. A live run is run again, at most 4 tries, only when the kernel is a bad one and its log has the bug's shape (`kernel_lost_victim`); a killed stand-in never passes.
-- **Next**: rates on this PC and on GitHub, mutations (ranks, cap), Opus review until clean, merge.
+- **Answer**: yes, an agent could. When a job killed at the memory cap leaves the slice before its memory does, the kernel sees no kill under way and takes the next process. Two causes:
+  1. **Ours, on this PC**: `fleet heavy` read each job's memory from `smaps_rollup` every 2 s, which holds that memory while it is read (19 to 282 ms for a live claude or node here,
+     0.05 ms for `status`). It reads `status` now; a browser run reads about a quarter higher (299 MiB against 375), the rest the same.
+  2. **Linux's, on GitHub's runners**: a72f73c4dd9b (6.19.9, 7.0) hides an exiting process from the cap's OOM scan; ff056011e9f7 mends it (7.3.10, 7.4; CVE-2026-157470). This PC's 6.18.58.1
+     never had it (17 files of Microsoft's tag equal v6.18.58).
+- **Decided**: no slice setting changes. `fleet doctor` warns on a kernel with the bug, since a WSL update can bring one.
+- **Ruled out**: multi-gen LRU (not in this kernel), `ps` readers (1 of 15 with and without), any Microsoft change to the exit path.
+- **Test**: `forced` makes the case happen on purpose (a child at the lowest priority on a busy processor, stand-ins reading their swap back). It is judged on a good kernel and only
+  printed on one with the bug. A live run is run again, at most 4 tries, only on a bad kernel whose log has the bug's shape (`kernel_lost_victim`); a killed stand-in never passes.
+- **Next**: rates before and after, mutants (ranks, cap), 100 live repeats on GitHub, Opus review until clean, merge.
 - **Verify**: `make test-slice`; `gh workflow run ci.yml --ref fix/slice-race-471 -f slice_live_repeat=50`.

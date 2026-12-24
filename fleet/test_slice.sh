@@ -181,7 +181,12 @@ check "run as a wrapper, it ranks the command it execs" "$(bash "$FLEET_OOM_TOOL
 floor_cmd="$(fleet_oom_floor)bash -c 'cat /proc/self/oom_score_adj'"
 check "the floor takes claude back to 0 from an inherited 1000" "$(bash -c "echo 1000 >/proc/self/oom_score_adj; $floor_cmd")" "0"
 
-echo "the kernel's own bug (#471)"
+echo "what lets the kernel kill an agent beside a dying job (#471)"
+# A process killed while its memory map is read leaves the slice, but its memory stays counted
+# until the read ends; the kernel sees no kill under way and takes an agent. The forced
+# case below lost a stand-in in 9 of 12 runs with a reader of the child's map, in 0 of 12 without.
+check "no fleet program reads a process's memory map" \
+  "$(cd "$here/.." && grep -rnE --include='*.sh' --include='*.py' --include='*.js' --include='*.mjs' --include='*.rs' 'sma[p]s|numa_ma[p]s|pagema[p]' fleet hooks scripts statusline src src-tauri/src | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)')" ""
 kernels() { local k; for k in "$@"; do kernel_loses_oom_victims "$k" && printf 'bug ' || printf 'ok '; done; }
 check "the kernels that lose a dying job, and the ones before and after" \
   "$(kernels 6.18.58.1-microsoft-standard-WSL2 6.18.99 6.19.8 6.19.9 7.0.0-1024-azure 7.0.0 7.1.12 7.3.9 7.3.10-1 7.4.0 7.4 8.0.1)" \
@@ -352,42 +357,54 @@ live() {
     kernel_kills | tail -60 | sed 's/^/    /'
   fi
   slices_down
+  return 0
 }
 
-# The same end made slow on purpose (#471): the one child dies with disk reads in flight, so
-# the kernel cannot take its memory back at once, while both stand-ins, part of them in
-# swap, read their memory back without a pause. An agent whose runaway command was just
-# killed is in this place. The kernel must make the stand-ins wait for the child's memory.
-# On a kernel with the bug the result is printed, not judged: no setting of ours decides it.
+# The same end made slow on purpose (#471): the one child dies at the lowest priority on a
+# busy processor, so its memory comes back slowly, while both stand-ins, most of them in
+# swap, read their memory back and ask for a little more. An agent whose runaway command was
+# just killed on a busy PC is in this place. The kernel must make the stand-ins wait.
+# It fails too when something of ours holds the dying child's memory, as heavy.sh's sampler
+# did. On a kernel with the bug the result is printed, not judged: no setting of ours decides it.
+# Returns 3, with nothing judged, when no stand-in asked in time.
 forced_runs=0 forced_lived=0 forced_waited=0
 forced() {
-  local fail_before=$fail i pids=() end cg asked killed got
-  [[ -s $work/reads ]] || dd if=/dev/urandom of="$work/reads" bs=1M count=64 conv=fsync status=none
+  local fail_before=$fail pids=() busy end cg asked killed got
   slices_up
-  standin 1 "$work/reader.py $work/standin1.log $work/stop $work/readygrown $work/ready1 $work/ready2 $work/slow.py $work/reads $work/readygrown"
+  python3 "$work/busy.py" "$work/readygrown" "$work/stop" &
+  busy=$!
+  standin 1 "$work/reader.py $work/standin1.log $work/stop $work/readygrown $work/ready1 $work/ready2 $work/slow.py $work/readygrown"
   standin 2 "$work/reader.py $work/standin2.log $work/stop $work/readygrown $work/ready2 $work/ready1"
   end=$((SECONDS + 60))
   while (( SECONDS < end )) && kill -0 "${pids[0]}" 2>/dev/null && ! grep -q '^child' "$work/standin1.log" 2>/dev/null; do sleep 0.1; done
   standins_down
+  wait "$busy"
   cg=$(systemctl --user show -p ControlGroup --value "$sub")
   asked=$(slice_event memory.events.local oom) killed=$(slice_event memory.events oom_kill)
   got="$(said 1) | $(said 2)"
   forced_runs=$((forced_runs + 1))
   [[ $got == "ready child -9 lived | ready lived" ]] && forced_lived=$((forced_lived + 1))
   # More calls for a kill than kills: a stand-in did ask while the child was still dying.
-  (( ${asked:-0} > ${killed:-0} )) && forced_waited=$((forced_waited + 1))
+  # Without one the child was gone too soon (2 runs of 60) and the run shows nothing.
+  if (( ${asked:-0} > ${killed:-0} )); then
+    forced_waited=$((forced_waited + 1))
+  elif (( ! kernel_bug )) && [[ $got == "ready child -9 lived | ready lived" ]]; then
+    slices_down
+    return 3
+  fi
   if (( kernel_bug )); then
     echo "  not judged on this kernel: $got (asked for a kill ${asked:-?} times, ${killed:-?} killed)"
     kernel_kills | kernel_lost_victim "$top" 1 && echo "       the kernel lost sight of the dying child, its known bug"
   else
-    check "a slow end: both stand-ins outlive the child the cap killed" "$got" "ready child -9 lived | ready lived"
-    check "a slow end: and asked for memory while it was dying (${asked:-?} times, ${killed:-?} killed)" "$(( ${asked:-0} > ${killed:-0} ))" "1"
+    check "a slow end: both stand-ins outlive the child the cap killed, asking for memory meanwhile (${asked:-?} times, ${killed:-?} killed)" \
+      "$got" "ready child -9 lived | ready lived"
     if (( fail > fail_before )); then
       echo "  the kernel's own account of this run:"
       kernel_kills | tail -60 | sed 's/^/    /'
     fi
   fi
   slices_down
+  return 0
 }
 
 live_files() {
@@ -430,64 +447,59 @@ for _ in range(25):
     blocks.append(b)
     time.sleep(0.05)
 EOF
-  # The forced case's stand-in: holds 110M, sits idle while the child's growth pushes it to
-  # swap, then (GROWN exists) reads it back without a pause, the child's last moment included.
+  # The forced case's stand-in: holds 90M, sits idle while the child's growth pushes it to
+  # swap, then (GROWN exists) takes 20M more and reads all of it over and over, the child's
+  # last moment included. It keeps off the child's processor.
   cat >"$work/reader.py" <<'EOF'
 import os, subprocess, sys, time
 log, stop, grown, mine, other = sys.argv[1:6]
-held = bytearray(110 << 20)
-def use():
+def use(held):
     for i in range(0, len(held), 4096):
         held[i] = 1
-use()
+held = bytearray(90 << 20)
+use(held)
 open(log, "w").write("ready\n")
 open(mine, "w").close()
 until = time.monotonic() + 60
 while not os.path.exists(other) and time.monotonic() < until:
     time.sleep(0.01)
 child = subprocess.Popen(["/bin/bash", "-c", "exec python3 " + " ".join(sys.argv[6:])]) if sys.argv[6:] else None
+cpus = os.sched_getaffinity(0)
+os.sched_setaffinity(0, cpus - {max(cpus)} or cpus)
+while not os.path.exists(grown) and time.monotonic() < until:
+    time.sleep(0.01)
+more = bytearray(20 << 20)
 while not os.path.exists(stop) and time.monotonic() < until:
-    use() if os.path.exists(grown) else time.sleep(0.01)
+    use(more)
+    use(held)
     if child and child.poll() is not None:
         open(log, "a").write(f"child {child.returncode}\n")
         child = None
 open(log, "a").write("lived\n")
 EOF
-  # Its child: grows to 170M, says so, then grows on with up to 1G of direct reads in flight
-  # (Linux's own asynchronous reads, which a dying process must wait for before its memory
-  # is freed: exit_aio in fs/aio.c). Reads of one file, all into one 4M buffer.
+  # Its child: holds 230M, which leaves the slice no room for 40M more, in memory or in the
+  # scopes' swap; then waits, on the processor busy.py fills, to be killed. SCHED_IDLE gives
+  # it about 3 parts in 1,000 of that. The kernel's own reaper takes the memory after 2 s.
   cat >"$work/slow.py" <<'EOF'
-import ctypes, mmap, os, struct, sys, time
-SETUP, SUBMIT, GETEVENTS = {"x86_64": (206, 209, 208), "aarch64": (0, 2, 4)}[os.uname().machine]
-libc = ctypes.CDLL(None, use_errno=True)
-READS, SIZE = 256, 4 << 20
-buf = mmap.mmap(-1, SIZE)
-at = ctypes.addressof(ctypes.c_char.from_buffer(buf))
-fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECT)
-ctx = ctypes.c_ulong(0)
-def call(*args):
-    n = libc.syscall(*args)
-    if n < 0:
-        raise OSError(ctypes.get_errno(), "aio")
-    return n
-call(SETUP, READS, ctypes.byref(ctx))
-def read(n):
-    for k in range(n):
-        # struct iocb: data, key, rw_flags, opcode (0 is pread), priority, fd, buffer, bytes, offset
-        cb = ctypes.create_string_buffer(struct.pack("<QIIHhIQQq", 0, 0, 0, 0, 0, fd, at, SIZE, k % 16 * SIZE), 64)
-        call(SUBMIT, ctx, ctypes.c_long(1), ctypes.byref(ctypes.pointer(cb)))
-events = ctypes.create_string_buffer(32 * READS)
-blocks = [bytearray(b"1") * (170 << 20)]
-read(READS)
-open(sys.argv[2], "w").close()
-for _ in range(16):
-    b = bytearray(5 << 20)
-    for i in range(0, len(b), 4096):
-        b[i] = 1
-        if i % (1 << 20) == 0:
-            read(call(GETEVENTS, ctx, ctypes.c_long(0), ctypes.c_long(READS), events, ctypes.byref((ctypes.c_long * 2)(0, 0))))
-    blocks.append(b)
-    time.sleep(0.02)
+import os, sys, time
+os.sched_setaffinity(0, {max(os.sched_getaffinity(0))})
+held = bytearray(230 << 20)
+for i in range(0, len(held), 4096):
+    held[i] = 1
+os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+open(sys.argv[1], "w").close()
+time.sleep(60)
+EOF
+  # Fills the child's processor from GROWN for 4 s at most, outside the slices.
+  cat >"$work/busy.py" <<'EOF'
+import os, sys, time
+os.sched_setaffinity(0, {max(os.sched_getaffinity(0))})
+until = time.monotonic() + 60
+while not os.path.exists(sys.argv[1]) and not os.path.exists(sys.argv[2]) and time.monotonic() < until:
+    time.sleep(0.005)
+until = min(until, time.monotonic() + 4)
+while not os.path.exists(sys.argv[2]) and time.monotonic() < until:
+    pass
 EOF
 }
 
@@ -515,7 +527,9 @@ else
     (( rc == 3 )) && check "a run the kernel's bug did not spoil, in 4 tries" "none" "one"
     live_runs=$((live_runs + 1))
     (( fail == fail_before )) && live_passed_runs=$((live_passed_runs + 1))
-    forced
+    rc=3
+    for (( try = 1; try <= 4 && rc == 3; try++ )); do forced; rc=$?; done
+    (( rc == 3 )) && check "a slow end: a stand-in asks for memory while the child is dying, in 4 tries" "none" "one"
   done
   if (( repeat > 1 || ${SLICE_LIVE_ONLY:-0} == 1 )); then
     echo "live runs: $live_passed_runs/$live_runs passed, $live_spoiled more spoiled by the kernel's bug"

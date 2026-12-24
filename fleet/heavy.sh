@@ -42,7 +42,7 @@
 #
 # The log. Each run appends one line to FLEET_HEAVY_LOG (moved to LOG.1 past
 # 2000 lines), tab-separated: end
-# time, slot, seconds waited, seconds run, peak MiB of its processes (PSS anon
+# time, slot, seconds waited, seconds run, peak MiB of its processes (resident anon
 # plus shmem over its process group and descendants, sampled every
 # FLEET_HEAVY_SAMPLE_S), samples taken, exit code, what it waited for, and its
 # target (repo: command, its arguments quoted). Readings come from files: no process is started to take one.
@@ -800,10 +800,13 @@ me=$BASHPID
 job=$!
 (( stopping )) && kill -TERM -- "$job" 2>/dev/null
 
-# The sampler: the run's memory (PSS anon plus shmem, else RSS anon plus shmem)
-# over its process group and every process descended from it, written to the
-# ticket (current and peak) every $sample s. It holds no slot, and ends with
-# the run or with this script.
+# The sampler: the run's memory (resident anon plus shmem) over its process
+# group and every process descended from it, written to the ticket (current and
+# peak) every $sample s. It holds no slot, and ends with the run or with this script.
+# Never from smaps_rollup, whose PSS would count shared memory once: a process killed
+# at the memory cap while its map is read keeps its memory until the read ends, out of
+# the kernel's sight, and the kernel then kills an agent too (#471). One such read took up to
+# 280 ms here, one of status under 0.1 ms.
 tree_mib() { # ROOT: REPLY, in MiB
   local f l p a i s=0
   local -A par=() grp=()
@@ -820,7 +823,7 @@ tree_mib() { # ROOT: REPLY, in MiB
       for (( i = 0; i < 64 && a > 1; i++ )); do [[ $a == "$1" ]] && break; a=${par[$a]:-0}; done
       [[ $a == "$1" ]] || continue
     fi
-    sum_keys "/proc/$p/smaps_rollup" Pss_Anon Pss_Shmem || sum_keys "/proc/$p/status" RssAnon RssShmem || REPLY=0
+    sum_keys "/proc/$p/status" RssAnon RssShmem || REPLY=0
     s=$((s + REPLY))
   done
   REPLY=$(( s >> 10 ))
