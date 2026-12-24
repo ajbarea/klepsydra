@@ -1359,7 +1359,6 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   --wall-face: 42px;
   --face-inset: 5px;
 }
-.wall[data-fit="brief"] > .lane-head { display: none; } /* the cards keep the lanes' order */
 .wall[data-fit="brief"] .card {
   position: relative;
   grid-template-columns: var(--wall-face) minmax(0, 1fr) auto;

@@ -30,9 +30,10 @@ test("three cards fill a wide wall, one does not stretch across it", () => {
 });
 
 test("the choice of density bounds the steps", () => {
-  assert.deepEqual(stepsFor("comfortable").map((s) => s.size), ["comfortable"]);
-  assert.equal(stepsFor("compact")[0].size, "compact");
-  assert.equal(stepsFor("auto"), STEPS);
+  assert.deepEqual(stepsFor("comfortable").map((s) => [s.size, s.packed]), [["comfortable", false], ["comfortable", true]]);
+  assert.deepEqual(stepsFor("compact"), STEPS.slice(2));
+  assert.deepEqual(stepsFor("auto"), STEPS);
+  assert.deepEqual(stepsFor("auto", false).filter((s) => s.size !== "brief").map((s) => [s.size, s.packed]), [["comfortable", false], ["compact", false]], "a wall without groups has none to pack");
 });
 
 // A wall whose height follows from its cards: `n` cards of each size's height, in rows.
@@ -75,13 +76,25 @@ test("a wall at the edge between two sizes keeps the one it has", () => {
 });
 
 test("what is shown changes to a larger size only with room for one card more", () => {
-  const shown = { size: "compact", fold: 0, columns: 4 };
+  const shown = { size: "compact", packed: true, fold: 0, columns: 4 };
   const asked = [];
   pickFit(STEPS, () => [3, 4], shown, (c, extra) => {
-    asked.push([c.size, c.columns, extra]);
-    return c.size === "compact";
+    asked.push([c.size, c.packed, c.columns, extra]);
+    return c.size === "compact" && c.packed;
   });
-  assert.deepEqual(asked, [["comfortable", 4, 1], ["compact", 4, 0], ["compact", 3, 1]]);
+  assert.deepEqual(asked, [["comfortable", false, 4, 1], ["comfortable", true, 4, 1], ["compact", false, 4, 1], ["compact", true, 4, 0], ["compact", true, 3, 1]]);
+});
+
+test("the groups pack before the cards shrink", () => {
+  // Five groups of cards, each starting a row: named they take five rows, packed two.
+  const fits = (rows) => (c) => (c.packed ? Math.ceil(8 / c.columns) : rows) * (HEIGHT[c.size] + GAP) <= 880;
+  assert.deepEqual(pickFit(STEPS, at(8, 1864), null, fits(5)), { size: "comfortable", packed: true, fold: 0, columns: 4, fits: true });
+  assert.deepEqual(pickFit(STEPS, at(8, 1864), null, fits(2)).packed, false, "with room they keep their names");
+});
+
+test("a Comfortable wall too full for its window scrolls with its groups named", () => {
+  const got = pickFit(stepsFor("comfortable"), at(24, 1864), null, () => false);
+  assert.deepEqual([got.size, got.packed, got.fits], ["comfortable", false, false]);
 });
 
 test("nothing fits: the last step, and the page may scroll", () => {

@@ -208,6 +208,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--space-3); margin: 0;
   font: 650 12px/1.2 var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim);
 }
+.wall:not([data-lanes]) > .lane-head { display: none; } /* packed (cardfit.js): the cards keep the groups' order */
 .wall > .lane-head + .lane-head, .wall > .card + .lane-head { margin-top: var(--space-5); }
 /* Comfortable (#877): a lane's name sits --space-6 over its first card (clear of that card's own
    art; a standing figure stands beside the name, which is padded past it), and leaves above it

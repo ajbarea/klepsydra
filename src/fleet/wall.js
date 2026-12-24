@@ -1229,7 +1229,7 @@ function render(snapshot) {
     // Status lanes: a head before each lane's cards, as the layout groups them;
     // the phone keeps its one column, the orchestrator then needs-you, with no heads to cost it height.
     const laid = lanes(visible, wallLayout());
-    wall.toggleAttribute("data-lanes", laid.length !== visible.length);
+    wall.toggleAttribute("data-lanes", laid.length !== visible.length && !shownFit?.packed);
     syncChildren(
       wall,
       laid,
@@ -2192,7 +2192,7 @@ function paintWrapup(cards, now) {
 let choice = "auto";
 let shown = "comfortable";
 let shownRoom = ""; // the window's room the last fit was made for: its width less a docked panel, and its height
-let shownFit = null; // the last fit: { size, fold, columns, fits }; none before the first look, or on a phone
+let shownFit = null; // the last fit: { size, packed, fold, columns, fits }; none before the first look, or on a phone
 let foldOpen = false; // the finished cards' line was opened: they show again
 let lastIds = "";
 let cardOf = new Map(); // the last painted card by id, to redraw rings for a new density
@@ -2202,13 +2202,17 @@ const SPARE_LINES = 8; // the most lines of a message a card takes from the room
 /** The width the wall has when shown: the window's, less the docked panel (Queue or Ledger). */
 const probeWidth = () => innerWidth - edge.dockedWidth();
 
-/** Lay `grid` out at fit `f`: its cards' size, columns and what has folded; null is the phone's own column. */
+/** Whether `grid` holds the names of its groups, shown or not. */
+const hasGroups = (grid) => Boolean(grid.querySelector(":scope > .lane-head"));
+
+/** Lay `grid` out at fit `f`: its cards' size, columns, whether its groups are named and what has folded; null is the phone's own column. */
 function wearFit(grid, f) {
   const set = (name, value) => (value === null ? grid.removeAttribute(name) : grid.getAttribute(name) !== value && grid.setAttribute(name, value));
   grid.dataset.density = f?.size === "comfortable" ? "comfortable" : "compact";
   set("data-fit", f?.size === "brief" ? "brief" : null);
   set("data-fold", f?.fold ? String(f.fold) : null);
   set("data-cols", f ? String(f.columns) : null);
+  grid.toggleAttribute("data-lanes", !f?.packed && hasGroups(grid));
   if (f) grid.style.setProperty("--cols", f.columns);
   else grid.style.removeProperty("--cols");
   grid.toggleAttribute("data-fold-open", Boolean(f?.fold) && foldOpen);
@@ -2278,7 +2282,7 @@ function wallProbe() {
     },
     /** The column counts to try at `size` for `n` cards. */
     columns(size, n) {
-      wearFit(grid, { size, fold: 0, columns: 1 });
+      wearFit(grid, { size, packed: true, fold: 0, columns: 1 });
       const style = getComputedStyle(grid);
       return columnsFor(size, n, grid.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), parseFloat(style.columnGap));
     },
@@ -2346,10 +2350,11 @@ function showDensity({ settled = false } = {}) {
     const held = room === shownRoom ? shownFit : null;
     shownRoom = room;
     const probe = n ? wallProbe() : null;
+    const steps = stepsFor(choice, hasGroups(wall));
     try {
       const columns = new Map(); // by size: the width does not change under one look
       const at = (size) => columns.get(size) ?? columns.set(size, probe.columns(size, n)).get(size);
-      shownFit = probe ? pickFit(stepsFor(choice), at, held, (f, extra) => probe.fits(f, extra)) : { ...stepsFor(choice)[0], columns: 1, fits: true };
+      shownFit = probe ? pickFit(steps, at, held, (f, extra) => probe.fits(f, extra)) : { ...steps[0], columns: 1, fits: true };
       shown = shownFit.size === "comfortable" ? "comfortable" : "compact";
       if (!shownFit.fold) foldOpen = false;
       // Then the hero, the orchestrator's card, stands tall (wall.css: 350 px wide, across two columns where
@@ -2360,7 +2365,7 @@ function showDensity({ settled = false } = {}) {
       const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       const tallMayShow = shown === "comfortable" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
       wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
-      const same = before && ["size", "fold", "columns"].every((k) => before[k] === shownFit[k]);
+      const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
       wearFit(wall, shownFit);
       if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
         const more = n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();

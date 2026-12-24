@@ -114,7 +114,7 @@ export function liftRows(grid) {
   const above = new Map();
   for (const head of kids) {
     const first = head.nextElementSibling;
-    if (index.has(head) || !index.has(first)) continue;
+    if (index.has(head) || !index.has(first) || !head.offsetHeight) continue; // a card, a name over no card, or one not shown (a packed wall)
     const at = rowOf[index.get(first)];
     const lane = laneSpacing({ stand: first.matches(STAND), firstRise: read[index.get(first)].rise, rowRise: rows[at].rise, line: head.getBoundingClientRect().height, first: head === kids[0] }, sizes);
     lifts[at] = lane.lift;
