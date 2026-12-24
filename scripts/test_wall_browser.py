@@ -1410,8 +1410,11 @@ def session_view(wall):
     page.mouse.up(click_count=2)
     back = page.evaluate("document.getElementById('portrait').open")
     wall.check(back, "a click right after Escape opens the view again", back)
-    # A double click outside presses no control beneath: not the figure, Open terminal or the menu.
-    for control in (".look", ".jump", ".menu"):
+    # A double click outside shuts the view, and its second click does nothing beneath: not on the figure, Open terminal or the
+    # menu, and not on a card's words, which would open a view again. Each at a place the view leaves clear.
+    first = page.evaluate("(() => { const t = document.querySelector('#wall > .card .task').getBoundingClientRect(), v = document.getElementById('portrait').getBoundingClientRect(); return [t.x, t.y, v.x, v.y, v.right, v.bottom].map(Math.round); })()")
+    print("where the first card's task lies, and the view:", first, flush=True)
+    for control in (".look", ".jump", ".menu", ":is(.task, .name, .reply, .where)"):
         if not page.evaluate("document.getElementById('portrait').open"):
             page.locator("#wall > .card .task").first.click()
         page.wait_for_timeout(350)  # it has grown to its place
@@ -1423,15 +1426,6 @@ def session_view(wall):
             page.mouse.dblclick(*at)
         done = at and page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal'), document.querySelector('.menu[aria-expanded=true]') !== null]")
         wall.check(done == [False, False, False], f"a double click outside, over {control}, only shuts the view", [at, done])
-    page.evaluate("getSelection().removeAllRanges()")
-    page.locator("#wall > .card .task").first.click()
-    page.wait_for_timeout(350)
-    # One on the backdrop shuts it, and its second click opens nothing beneath.
-    over = page.locator("#wall > .card .task").first.bounding_box()
-    spot = [over["x"] + 4, over["y"] + over["height"] / 2]
-    page.mouse.dblclick(*spot)
-    shut = [page.evaluate("document.getElementById('portrait').open"), page.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('.card') !== null", spot)]
-    wall.check(shut == [False, True], "a double click outside shuts the view and opens no other", shut)
     page.evaluate("getSelection().removeAllRanges()")
     # A mark is no control: a click on it opens the session as one beside it does.
     page.evaluate("() => { const m = document.querySelector('#wall > .card .partial'); m.hidden = false; m.closest('.ledger-line').hidden = false; m.textContent = 'partial'; }")
