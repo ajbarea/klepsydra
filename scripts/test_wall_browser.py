@@ -990,7 +990,7 @@ def drawer_states(wall):
 
 def drawer_follows_snapshots(wall):
     """Each snapshot reads the ledger again while the drawer is open, and not once it is shut."""
-    page = wall.open(960, 1000, 8)
+    page = wall.open(960, 1600, 8)  # tall enough that no card folds or hides its ledger line
     open_drawer(page)
     seen = wall.ledger_requests
     deadline = 20000
@@ -4845,6 +4845,8 @@ def ledger_gives_auto_its_room(wall):
         "with the Ledger docked Auto measures the narrower wall: compact, no scroll",
         [before, docked],
     )
+    page.route("**/fleet-demo.json", lambda _: None)  # no new snapshot from here: only the drag may ask for a measure
+    page.wait_for_timeout(SETTLE_MS)
     page.evaluate("""() => {
       window.__measures = 0;
       new MutationObserver((m) => { window.__measures += m.length; })
