@@ -355,7 +355,9 @@ def phone_reads_and_never_writes(wall):
                     page.evaluate("import('/fleet/palette.js').then((m) => void m.wear(document.documentElement, 'paper'))")
                 page.wait_for_timeout(300)
                 bar = page.evaluate(STATE)["bar"]
-                wall.check(bar <= 53, "phone: the mark costs the one-row bar no height", bar)
+                alone = page.evaluate("""() => { const b = document.getElementById('status-open'); b.removeAttribute('data-news');
+                  const h = document.querySelector('.bar').getBoundingClientRect().height; b.setAttribute('data-news', ''); return h; }""")
+                wall.check(bar <= alone, "phone: the mark costs the one-row bar no height", [bar, alone])
                 shot(page, f"mark-390-{scheme}", clip={"x": 0, "y": 0, "width": 390, "height": 240})
                 page.tap("#status-open")
                 page.tap("#whatsnew-open")

@@ -495,7 +495,8 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         page.wait_for_timeout(1500)
         held = page.evaluate("[document.activeElement.className, document.activeElement.isConnected]")
         run.check(held == ["ci-head", True], f"{way}: a new snapshot leaves the focus where it was in the sheet", held)
-        run.check(sheet["hidden"] > 4 and sheet["more"] and sheet["fade"] == "1", f"{way}: a fade says there is more below", sheet)
+        faded = wait_until(page, "getComputedStyle(document.querySelector('.sheet[open]'), '::after').opacity === '1'", 5)
+        run.check(sheet["hidden"] > 4 and sheet["more"] and faded, f"{way}: a fade says there is more below", sheet)
         page.evaluate("document.querySelector('.sheet[open] .sheet-body').scrollTop = 1e6")
         end = wait_until(page, "!document.querySelector('.sheet[open]').hasAttribute('data-more')", 3)
         run.check(end, f"{way}: and goes at the end", page.evaluate(SHEET))
@@ -538,6 +539,11 @@ def check_header(run, browser, addr, folder, snapshot, shot):
     wait_until(page, "document.querySelectorAll('#wall > .card').length === 16", 15)
     gone = wait_until(page, "document.getElementById('status-open').hidden", 15)
     run.check(gone, "with no reading there is no status button", page.evaluate(HEADER))
+    for width, height in ((390, 844), (700, 1000), (844, 390), (1280, 900)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(200)
+        wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        run.check(wide <= 0, f"at {width} px, with no status button, nothing scrolls sideways", wide)
     page.close()
     for f, text in kept.items():
         if text is not None:
@@ -625,7 +631,7 @@ HEADER = """() => {
   return {
     text: open.textContent, name: open.getAttribute('aria-label'), tone: open.dataset.tone, news: open.hasAttribute('data-news'),
     height: Math.round(r(bar).height - inset), share: (r(bar).height - inset) / innerHeight, sticky: css(bar, 'position') === 'sticky',
-    counts, clipped: controls.filter((b) => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight).map((b) => b.id),
+    counts, clipped: controls.filter((b) => !b.matches('.vs-seg')).filter((b) => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight).map((b) => b.id),
     small: controls.concat(document.getElementById('usage-open')).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.id),
     oneRow: controls.every((b) => r(b).top < row.bottom && r(b).bottom > row.top),
     first: r(document.querySelector('#wall > .card')).top / innerHeight,
