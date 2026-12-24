@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1829,6 +1830,101 @@ class Failures(unittest.TestCase):
     def test_sources_lists_a_missing_source_as_missing(self) -> None:
         out = run("--sources")
         self.assertRegex(out, r"hooks\s+missing")
+
+    def test_source_reads_only_the_sources_it_names(self) -> None:
+        shot = {
+            "ts": iso(T0),
+            "level": "ERROR",
+            "target": "fleet::shots",
+            "message": "no space for the shot",
+        }
+        write_jsonl(STATE / "log" / "shots.log", [shot])
+        limit = {
+            "timestamp": iso(T0 + 1),
+            "type": "assistant",
+            "isApiErrorMessage": True,
+            "message": {"content": [{"type": "text", "text": "the usage limit"}]},
+        }
+        turn = {"type": "user", "timestamp": iso(T0 + 2), "turnOrigin": "human"}
+        write_jsonl(TMP / "claude" / "projects" / "p" / f"{SID_H}.jsonl", [limit, turn])
+        stop = f"stop reply 90 chars session={SID_H}"
+        write_jsonl(
+            TMP / "keryx" / "daemon.log",
+            [{"ts": iso(T0 + 3), "level": "INFO", "message": stop}],
+        )
+        since = ("--since", iso(T0 - 60))
+        both = run(*since)
+        self.assertIn("no space for the shot", both)
+        self.assertIn("the usage limit", both)
+        shots = run(*since, "--source", "shots")
+        self.assertIn("no space for the shot", shots)
+        self.assertNotIn("the usage limit", shots)
+        self.assertNotIn(
+            "the usage limit", run(*since, "--source", "shots", "--session", SID_H)
+        )
+        record = run(*since, "--source", "transcripts")
+        self.assertNotIn("no space for the shot", record)
+        self.assertIn("the usage limit", record)
+        voice = run(*since, "--source", "keryx", "--all")
+        self.assertIn("stop reply 90 chars", voice)
+        self.assertNotIn("turn started by human", voice)
+        self.assertIn("turn started by human", run(*since, "--all"))
+        named = run(*since, "--source", "shots", "--source", "transcripts")
+        self.assertIn("no space for the shot", named)
+        self.assertIn("the usage limit", named)
+
+    def test_a_cut_clip_names_no_cause_when_the_transcripts_were_not_read(self) -> None:
+        turn = {"type": "user", "timestamp": iso(T0 + 2), "turnOrigin": "human"}
+        write_jsonl(TMP / "claude" / "projects" / "p" / f"{SID_H}.jsonl", [turn])
+        said = [("say reply 900 chars", 1), ("stop reply 900 chars", 2.5)]
+        write_jsonl(
+            TMP / "keryx" / "daemon.log",
+            [
+                {"ts": iso(T0 + at), "level": "INFO", "message": f"{m} session={SID_H}"}
+                for m, at in said
+            ],
+        )
+        since = ("--since", iso(T0 - 60), "--failures")
+        for sources in ((), ("--source", "keryx", "--source", "transcripts")):
+            self.assertIn("stopped by a human turn 0.50 s", run(*since, *sources))
+        voice = run(*since, "--source", "keryx")
+        self.assertIn("cause: unknown: the transcripts were not read", voice)
+        self.assertNotIn("stopped by", voice)
+
+    def test_the_logs_find_a_subjects_transcripts_and_are_not_shown(self) -> None:
+        limit = {
+            "timestamp": iso(T0 + 1),
+            "type": "assistant",
+            "isApiErrorMessage": True,
+            "message": {"content": [{"type": "text", "text": "the usage limit"}]},
+        }
+        write_jsonl(TMP / "claude" / "projects" / "p" / f"{SID_H}.jsonl", [limit])
+        own = {"session_id": SID_H, "caller_session": SID_H, "agent": "euler"}
+        own["trace_id"] = "ab" * 16
+        write_jsonl(
+            STATE / "log" / "fleet.log",
+            [{"ts": iso(T0), "level": "WARN", "message": "a line of the log"} | own],
+        )
+        since = ("--since", iso(T0 - 60))
+        for subject in (("--name", "euler"), ("--run", "ab" * 16)):
+            with self.subTest(subject=subject):
+                self.assertIn("a line of the log", run(*since, *subject))
+                record = run(*since, *subject, "--source", "transcripts")
+                self.assertIn("the usage limit", record)
+                self.assertNotIn("a line of the log", record)
+        launched = {"session_id": SID_H, "agent": "gauss", "message": "launched"}
+        write_jsonl(STATE / "log" / "fleet.log", [{"ts": iso(T0)} | launched])
+        record = run(*since, "--name", "gauss", "--source", "transcripts")
+        self.assertIn("the usage limit", record)
+
+    def test_sources_lists_the_transcripts_and_what_was_not_read(self) -> None:
+        write_jsonl(TMP / "claude" / "projects" / "p" / f"{SID_H}.jsonl", [{}])
+        self.assertRegex(run("--sources"), r"transcripts +1 files +/.*/projects")
+        stop = {"ts": iso(T0), "level": "INFO", "message": f"stop session={SID_H}"}
+        write_jsonl(TMP / "keryx" / "daemon.log", [stop])
+        self.assertRegex(run("--sources", "--source", "heph"), r"keryx +not read")
+        shutil.rmtree(TMP / "claude")
+        self.assertRegex(run("--sources"), r"transcripts +missing")
 
 
 class TraceContext(unittest.TestCase):

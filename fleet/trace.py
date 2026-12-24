@@ -10,7 +10,7 @@ launched worker's or a caller's whole life.
 
   fleet trace [SUBJECT FILTERS] [--since T] [--until T] [--json]
   fleet trace --failures [--hours N]   what went wrong, one incident per cause, repeats folded
-  fleet trace --sources                every source, its path, and how many events it gave
+  fleet trace --sources                every source, its path, and how much it holds
 
 Run: python3 -I fleet/trace.py --help
 """
@@ -1665,9 +1665,10 @@ def dedupe(events: list[dict]) -> list[dict]:
     return out
 
 
-def keryx_cuts(events: list[dict]) -> list[dict]:
+def keryx_cuts(events: list[dict], read: bool = True) -> list[dict]:
     """A keryx clip stopped before it could have finished, and the transcript entry that
-    stopped it (keryx#115: a notification turn's prompt hook stops the voice)."""
+    stopped it (keryx#115: a notification turn's prompt hook stops the voice). READ: whether
+    the transcripts were."""
     says: dict[str, dict] = {}
     causes = sorted(
         (
@@ -1717,7 +1718,9 @@ def keryx_cuts(events: list[dict]) -> list[dict]:
                     f"clip of {s['attrs']['chars']} chars cut after {spoke:.1f} s of ~{needed:.0f} s",
                     "WARN",
                     sid=e["sid"],
-                    reason=f"stopped by {why}",
+                    reason=f"stopped by {why}"
+                    if read
+                    else "unknown: the transcripts were not read",
                 )
             )
     return out
@@ -1914,8 +1917,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--source",
         action="append",
-        choices=sorted(SOURCES),
-        help="read only these sources",
+        choices=[*sorted(SOURCES), "transcripts"],
+        help="read only these sources (transcripts: Claude Code's own record of a session, "
+        "which also says why a turn failed or a clip was cut)",
     )
     p.add_argument(
         "--gh",
@@ -1934,7 +1938,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--sources",
         action="store_true",
-        help="list each source, its path and event count",
+        help="list each source, its path and how many events or files it holds",
     )
     a = p.parse_args(argv)
     for sid in a.session or []:
@@ -1951,9 +1955,14 @@ def main(argv: list[str] | None = None) -> int:
         p.error(str(e))
     counts: dict[str, int] = {}
     names = a.source or list(SOURCES)
-    events = collect(names, counts)
+    transcripts = not a.source or "transcripts" in a.source
+    events = collect([n for n in names if n in SOURCES], counts)
+    # A transcript knows its session alone; the logs say which sessions a name or a run has.
+    known = events
+    if a.source and transcripts and (a.name or a.run):
+        known = collect(SOURCES, {})
     idx = names_index()
-    for e in events:  # launch and delivery lines pair a name with its session
+    for e in known:  # launch and delivery lines pair a name with its session
         if e.get("agent") and e.get("sid") and not e.get("unit"):
             idx.setdefault(e["agent"], set()).add(e["sid"])
     SESSION_NAMES.update({sid: n for n, sids in idx.items() for sid in sids})
@@ -1966,15 +1975,20 @@ def main(argv: list[str] | None = None) -> int:
     if a.sources:
         for n in SOURCES:
             path = SOURCE_PATHS[n]
-            state = "missing" if not path.exists() else f"{counts.get(n, 0)} events"
-            print(f"{n:<9} {state:<14} {path}")
+            state = f"{counts[n]} events" if n in counts else "not read"
+            print(f"{n:<11} {state if path.exists() else 'missing':<14} {path}")
+        for root in CLAUDE_DIRS:
+            path = root / "projects"
+            found = len(list(path.glob("*/*.jsonl")))
+            state = f"{found} files" if path.is_dir() else "missing"
+            print(f"{'transcripts':<11} {state:<14} {path}")
         return 0
 
     sids_in_view: set[str] | None = None
     if not subj.empty:
-        subj.grow(events)
+        subj.grow(known)
         sids_in_view = set(subj.sids)
-        for e in events:
+        for e in known:
             if subj.match(e) and e.get("sid"):
                 sids_in_view.add(e["sid"])
         if a.repo and a.gh:
@@ -1991,9 +2005,10 @@ def main(argv: list[str] | None = None) -> int:
         events.extend(src_github(a.repo, a.branch, a.commit))
 
     turns = sids_in_view is not None
-    for path in transcript_files(sids_in_view, since):
+    for path in transcript_files(sids_in_view, since) if transcripts else []:
         events.extend(src_transcript(path, since, until, turns))
-    if not turns:  # what started each turn, for the sessions whose voice was stopped
+    # What started each turn, for the sessions whose voice was stopped.
+    if transcripts and not turns:
         spoken = {
             e["sid"]
             for e in events
@@ -2008,7 +2023,7 @@ def main(argv: list[str] | None = None) -> int:
                 for x in src_transcript(path, since, until, True)
                 if x["level"] == "DEBUG"
             )
-    events.extend(keryx_cuts(events))
+    events.extend(keryx_cuts(events, transcripts))
     events = dedupe(sorted(events, key=lambda e: e["t"]))
     enrich_session_errors(events)
 
