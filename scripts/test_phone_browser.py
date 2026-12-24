@@ -483,7 +483,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
 
         # The sheet, with a red run, a failing check and open work.
         sheet = tap()
-        run.check(sheet and sheet["modal"] and sheet["reach"] == "page" and sheet["below"] and sheet["share"] <= .86 and sheet["focus"] == "Close" and sheet["contain"] == "contain", f"{way}: the button opens a sheet on the screen's foot, the page still in sight above it", sheet)
+        run.check(sheet and sheet["modal"] and sheet["reach"] == "sheet" and sheet["below"] and sheet["share"] <= .86 and sheet["focus"] == "Close" and sheet["contain"] == "contain", f"{way}: the button opens a sheet on the screen's foot, the page still in sight above it", sheet)
         run.check(sheet["dim"] == "rgba(0, 0, 0, 0.6)", f"{way}: the page behind it is dimmed", sheet["dim"])
         run.check(len(sheet["runs"]) == 1 and "tests/test_a.py:3" in sheet["runs"][0] and sheet["link"] == RED["url"], f"{way}: it holds the red run, its cause and its link", sheet)
         run.check([c.split()[0] for c in sheet["checks"]] == ["Failing", "Warning"] and sheet["folded"] == ["9 checks OK"], f"{way}: the checks that need a look, the rest folded", sheet)
@@ -527,18 +527,6 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         wait_until(page, "document.querySelector('.tally').textContent.startsWith('12 working')", 10)
         titles = page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => [c.classList.contains('orchestrator'), c.querySelector('.task').textContent, c.querySelector('.said .prompt').textContent])")
         run.check([True, "Running the fleet", "Session: Fleet terminal visibility"] in titles and any(t == "the brief given last" and said.startswith("Session: ") for _, t, said in titles), f"{way}: a card's title is its task now", titles)
-
-        # What's new waits in the sheet, a dot on the button; opening it closes the sheet.
-        put("whatsnew.json", json.loads((ROOT / "scripts/fixtures/whatsnew-demo.json").read_text()))
-        dot = wait_until(page, "document.getElementById('status-open').hasAttribute('data-news')", 10)
-        run.check(dot and "Something new" in page.evaluate(HEADER)["name"], f"{way}: something new puts a dot on the button, and says so", dot)
-        tap()
-        page.locator("#whatsnew-open").tap()
-        page.wait_for_timeout(500)
-        got = page.evaluate("""() => { const w = document.getElementById('whatsnew'); return [w.matches(':popover-open'), !document.querySelector('.sheet[open]'), w.contains(document.activeElement) || document.activeElement === w, document.getElementById('status-open').hasAttribute('data-news')]; }""")
-        run.check(got == [True, True, True, False], f"{way}: it opens What's new in the sheet's place, and the dot goes", got)
-        page.keyboard.press("Escape")
-        (folder / "whatsnew.json").unlink()
         ctx.close()
 
     # Nothing read at all: no button, and nothing claims to be well.
@@ -676,7 +664,7 @@ GAUGES = """() => {
     const fill = li.querySelector('.ring-fill');
     const r = li.getBoundingClientRect();
     return {
-      text: ['pct', 'sub', 'label'].map((k) => li.querySelector('.' + k).textContent).join(' '),
+      text: ['pct', 'sub', 'label'].map((k) => li.querySelector('.' + k).firstChild.textContent).join(' '), // less the Route badge
       said: li.querySelector('.spoken').textContent,
       hidden: li.querySelector('.row').getAttribute('aria-hidden'),
       ring: fill.style.visibility !== 'hidden' && li.querySelector('.ring').checkVisibility(),

@@ -349,18 +349,19 @@ def phone_reads_and_never_writes(wall):
                 sent = []
                 page.on("request", lambda r: r.method != "GET" and sent.append(r.url))
                 page.goto(f"http://{addr}/")
-                page.wait_for_selector("#whatsnew-open:not([hidden])")
+                page.wait_for_selector("#status-open[data-news]")
+                wall.check("Something new" in page.get_attribute("#status-open", "aria-label"), "phone: a dot on the status button, said in its name too", page.get_attribute("#status-open", "aria-label"))
                 if scheme == "light":
                     page.evaluate("import('/fleet/palette.js').then((m) => void m.wear(document.documentElement, 'paper'))")
                 page.wait_for_timeout(300)
                 bar = page.evaluate(STATE)["bar"]
-                alone = page.evaluate("""() => { const b = document.getElementById('whatsnew-open'); b.hidden = true;
-                  const h = document.querySelector('.bar').getBoundingClientRect().height; b.hidden = false; return h; }""")
-                wall.check(bar <= alone, "phone: the mark costs the bar no height", [bar, alone])
+                wall.check(bar <= 53, "phone: the mark costs the one-row bar no height", bar)
                 shot(page, f"mark-390-{scheme}", clip={"x": 0, "y": 0, "width": 390, "height": 240})
+                page.tap("#status-open")
                 page.tap("#whatsnew-open")
                 page.wait_for_selector(".wn-run")
                 page.wait_for_timeout(1600)
+                wall.check(page.evaluate("!document.querySelector('.sheet[open]') && document.getElementById('whatsnew').contains(document.activeElement)"), "phone: it opens in the status sheet's place, with the focus", None)
                 got = page.evaluate(STATE)
                 wall.check(got["fresh"] == [c["line"] for c in FRESH] and "since you last looked on the PC" in got["sum"], "phone: the same list", [len(got["fresh"]), got["sum"]])
                 box = page.evaluate("(({ width, height }) => [width, height])(document.getElementById('whatsnew').getBoundingClientRect())")
@@ -374,7 +375,7 @@ def phone_reads_and_never_writes(wall):
                 shot(page, f"sheet-390-{scheme}")
                 page.tap(".wn-close")
                 page.wait_for_timeout(350)
-                wall.check(not page.evaluate(STATE)["mark"], "phone: looked at, its mark goes", None)
+                wall.check(not page.evaluate(STATE)["mark"] and not page.locator("#status-open[data-news]").count(), "phone: looked at, its mark goes, and the dot", None)
                 page.reload()
                 page.wait_for_selector("#whatsnew-past:not([hidden])")
                 page.wait_for_timeout(300)

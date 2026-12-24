@@ -544,12 +544,12 @@ def phone_leaves_them_out(wall):
                 page = wall.browser.new_page(viewport={"width": 390, "height": 844}, color_scheme=scheme)
                 page.goto(f"http://{addr}/")
                 page.wait_for_selector(".limit-rows > *")
-                text = page.locator(".limits").inner_text()
+                text = page.evaluate("[...document.querySelectorAll('.limits')].map((l) => l.textContent).join()")  # the page's and its Usage sheet's
                 wall.check("Personal" in text and "Team" not in text, f"phone {scheme}: a hidden account is left out", text)
                 shot(page, f"phone-{scheme}")
                 if scheme == "light":
                     prefs.write_text(json.dumps({"meter_hidden": [phone_suite.TEAM, phone_suite.PERSONAL]}))
-                    page.wait_for_selector(".limits", state="hidden", timeout=20_000)  # the page's own rules refuse wait_for_function
+                    page.wait_for_selector("#main > .limits", state="hidden", timeout=20_000)  # the page's own rules refuse wait_for_function
                     wall.check(True, "phone: with all hidden the block goes", None)
                 page.close()
         finally:
