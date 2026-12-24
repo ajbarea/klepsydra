@@ -92,7 +92,9 @@
 - **Reviewed**: r1 (fresh Opus): 1 Blocking (the suite's clean-up, with no work folder, would have ended every process of the user's), 3 Should-fix, 6 nits. All
   fixed but one nit: `fake_pane.py`'s `save()` can still write over a state moved in between its look and its write; `state` then fails by name.
   r2 (fresh Opus): 1 Blocking (the wait compared a time printed by two programs, which differ on GitHub's Ubuntu 26.04), 3 nits. All fixed.
-- **Next, a PR of its own**: `fleet/test_trace.py`'s `test_a_scheme_credential_holding_a_jwt_...stay_linear` took 1.27 s against 1.0 s of wall clock with both
+  r3 (fresh Opus): clean, 2 nits. One fixed (a long `TMPDIR` cut the holder's name in `test_headless.sh`); the other is on main too: `held()` there gives up
+  after 5 s without a word.
+- **Next, a PR of its own**: #1046 (fixed lock holds in the fleet suite, a cause shown on main), `held()` above, and `fleet/test_trace.py`: `test_a_scheme_credential_holding_a_jwt_...stay_linear` took 1.27 s against 1.0 s of wall clock with both
   heavy slots full (12-23). It should prove linear time: compare two sizes by CPU time, best of a few. Check the file's other timed tests for the same.
 - **Verify**: `make test-fleet FLEET_SHARD=resume` and `=watcher`, `make test-headless`, `make test-keepalive`, `bash hooks/test_signin.sh`, `make shellcheck`.
 

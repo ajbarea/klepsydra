@@ -581,7 +581,9 @@ rm -f -- "$lock"
 check "an untaken lock: free" "$(doclock)" "ok   heavy lock: free"
 flock -o "$lock" "${stay[@]}" & h=$!; held
 out=$(doclock)
-check "a per-command holder is named, with its age and scope" "$(has "$out" "^ok   heavy lock: held by pid $h (flock -o $lock ${stay[*]}), [0-9]* s, [^,]*")" "yes"
+# doctor cuts a command at 80 characters, which a long TMPDIR reaches.
+cmd="flock -o $lock ${stay[*]}"; cmd=${cmd:0:80}
+check "a per-command holder is named, with its age and scope" "$(has "$out" "^ok   heavy lock: held by pid $h (${cmd% }), [0-9]* s, [^,]*")" "yes"
 flock -o -w 600 "$lock" true & w=$!; sleep 0.3
 check "a run queued on it is counted, not named a holder" "$(doclock | grep -o '; 1 queued$') $(has "$(doclock)" "pid $w ")" "; 1 queued no"
 kill "$h" "$w" 2>/dev/null; wait "$h" "$w" 2>/dev/null
