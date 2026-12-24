@@ -405,6 +405,156 @@ def never_scrolls(wall, width, height, docked=24):
         page.close()
 
 
+FOCUS = "(() => { const a = document.activeElement; return [a.closest('.card')?.dataset.key ?? null, a.id || a.className || a.tagName, a.checkVisibility()]; })()"
+OVER = "document.documentElement.scrollHeight - innerHeight"
+
+
+def with_done(n):
+    """`n` sessions, the first worker finished."""
+    snap = crowd(n)
+    snap["sessions"][1] |= {"status": "done", "reason": None}
+    return snap
+
+
+def refill(page, snapshot):
+    page.evaluate("(s) => window.__channel.onmessage(s)", snapshot)
+    page.wait_for_function(f"document.querySelectorAll('#wall > .card').length === {len(snapshot['sessions'])}")
+    drawn(page)
+    page.wait_for_timeout(300)
+
+
+def fold_spares_the_busy(wall):
+    """A finished card folds away only when nothing on it is under way: its open menu and its End with Undo stay in
+    sight, the line under the wall counts only what it holds, and focus never falls to the page."""
+    page = app_wall(wall, 958, 700, with_done(4), "B")
+    key = with_done(4)["sessions"][1]["session_id"]
+    card = page.locator(f'#wall > .card[data-key="{key}"]')
+    card.locator(".menu").click()
+    refill(page, with_done(24))
+    held = [card.is_visible(), page.locator("#session-menu").is_visible(), page.locator("#done-strip .fold-count").inner_text()]
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    after = [card.is_visible(), page.evaluate(FOCUS), page.locator("#done-strip .fold-count").inner_text()]
+    wall.check(held[:2] == [True, True] and not after[0] and after[1][2] and held[2] != after[2], "a finished card folds only once its menu is shut, and the focus goes to the line", [held, after])
+    refill(page, with_done(4))
+    card.locator(".menu").click()
+    page.locator('#session-menu [data-act="end"]').click()
+    page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
+    page.wait_for_timeout(600)
+    page.locator(".end-confirm").click()
+    page.wait_for_timeout(200)
+    refill(page, with_done(24))
+    undo = card.locator(".undo")
+    seen = undo.is_visible()
+    if seen:
+        undo.click()
+    page.wait_for_timeout(5600)
+    sent = page.evaluate("window.__calls.filter(([c]) => c === 'end_session').length")
+    wall.check(seen and sent == 0, "an End under way keeps its card and its Undo in sight as the wall fills", [seen, sent])
+    page.close()
+
+
+def fold_opens_and_shuts(wall):
+    """The finished cards' line gives back what opening it took, on the PC and on a tablet's page."""
+    page = app_wall(wall, 1280, 720, crowd(24), "B")
+    look = "(() => { const w = document.getElementById('wall'); return [w.dataset.density, w.dataset.fit ?? '', w.dataset.cols, w.dataset.fold ?? '0', [...w.querySelectorAll(':scope > .card .said')].filter((e) => e.checkVisibility()).length].join(' '); })()"
+    was = page.evaluate(look)
+    page.click("#done-strip")
+    page.wait_for_timeout(300)
+    opened = page.evaluate(look)
+    page.click("#done-strip")
+    page.wait_for_timeout(300)
+    shut = page.evaluate(look)
+    wall.check(shut == was and opened != was, "the finished cards' line, opened and shut, leaves the wall as it was", [was, opened, shut])
+    page.close()
+    page = wall.browser.new_page(viewport={"width": 820, "height": 700})
+    watch(page)
+    as_served(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=20")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 20")
+    page.wait_for_timeout(500)
+    got = page.evaluate("(() => { const w = document.getElementById('wall'), s = document.getElementById('done-strip'); return [w.dataset.fold ?? '0', [...w.querySelectorAll(':scope > .card')].filter((e) => !e.checkVisibility()).length, s.checkVisibility()]; })()")
+    wall.check(got[1] == 0 or got[2], "on a tablet's page the folded cards leave their line in sight", got)
+    page.close()
+
+
+def fit_keeps_focus_and_stop(wall):
+    """A card that turns smaller keeps the focus that was in it, and the Stop of the reply it is reading."""
+    page = app_wall(wall, 1280, 800, crowd(5), "B")
+    for sel in (".gh", ".chip", ".menu", ".jump"):
+        refill(page, crowd(5))
+        at = page.locator(f"#wall > .card:not(.orchestrator, .tone-done) {sel}:visible").first
+        if not at.count():
+            continue
+        at.evaluate("(e) => { e.tabIndex = 0; e.focus(); }")
+        refill(page, crowd(20))
+        got = page.evaluate(FOCUS)
+        wall.check(got[0] is not None and got[2], f"focus on a card's {sel} stays with the card as it shrinks", got)
+    refill(page, crowd(20))
+    page.evaluate("() => { const p = document.querySelector('#wall > .card:not(.orchestrator, .tone-done, .tone-error, .dim) .play'); p.hidden = false; p.classList.add('playing'); }")
+    page.wait_for_timeout(100)
+    wall.check(page.locator("#wall .play.playing").first.is_visible(), "a reply being read keeps its Stop on the smallest card")
+    page.close()
+
+
+def fit_with_scrollbars(wall):
+    """With the scrollbars Windows shows, which a headless browser hides: a wall that fits lets go of the bar an
+    earlier, shorter window left, and the narrow page fits over its tabs."""
+    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    beside = Wall(seen, wall.port)
+    try:
+        page = app_wall(beside, 880, 400, crowd(16), "B")
+        stuck = []
+        for width in (880, 1316):
+            for height in range(400, 801, 80):
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_timeout(260)
+                fits, over = page.evaluate(f"[document.documentElement.hasAttribute('data-wall-fits'), {OVER}]")
+                if fits and over > 0:
+                    stuck.append([width, height, over])
+        wall.check(not stuck, "a wall that fits keeps no scrollbar", stuck)
+        page.close()
+        page = app_wall(beside, 600, 1000, crowd(6), "B")
+        fits, over = page.evaluate(f"[document.documentElement.hasAttribute('data-wall-fits'), {OVER}]")
+        wall.check(not fits or over <= 0, "the narrow page counts the room its tabs take", [fits, over])
+        page.close()
+    finally:
+        seen.close()
+
+
+def arrival_shows_no_scrollbar(wall):
+    """A card arriving with its whole show of light never makes a wall that fits scroll."""
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})
+    watch(page)
+    page.add_init_script("window.__layout = 'B';")
+    page.add_init_script(TAURI_STUB % json.dumps(crowd(6)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+    painted(page, "document.querySelectorAll('#wall > .card').length > 0")
+    page.wait_for_timeout(3600)
+    page.evaluate("() => { window.__bars = []; const t0 = performance.now(); (function look() { const o = getComputedStyle(document.documentElement).overflowY; if (document.documentElement.scrollHeight > innerHeight && o !== 'hidden') window.__bars.push(Math.round(performance.now() - t0)); requestAnimationFrame(look); })(); }")
+    for n in (7, 9):
+        page.evaluate("() => { window.__bars.length = 0; }")
+        page.evaluate("(s) => window.__channel.onmessage(s)", crowd(n))
+        page.wait_for_timeout(3900)
+        bars = page.evaluate("[window.__bars.length, window.__bars.slice(0, 3), document.querySelectorAll('.card.arriving').length]")
+        wall.check(bars[0] == 0 and bars[2] == 0, f"card {n} arrives with no scrollbar flashing", bars)
+    page.close()
+
+
+def auto_names_what_it_measured(wall):
+    """In Settings, from Compact back to Auto: it names the size Auto last measured, never Compact's own."""
+    page = app_wall(wall, 1920, 1000, crowd(4), "B")
+    page.click("#settings-open")
+    auto = page.locator('#row-card_density [data-value="auto"]')
+    first = auto.inner_text()
+    page.click('#row-card_density [data-value="compact"]')
+    auto.click()
+    page.wait_for_timeout(200)
+    then = auto.inner_text()
+    wall.check(first == then == "Auto (Comfortable)", "Auto in Settings names the size it measured", [first, then])
+    page.close()
+
+
 def served_lead_card_spans(wall):
     """The phone server's page at tablet widths (#967): the orchestrator's text runs the card's inner width, with no
     empty column at its right, and his epithet sits between his name and his task."""
@@ -9971,6 +10121,12 @@ def main() -> int:
             grows,
             never_scrolls_comfortable,
             groups_pack_before_cards_shrink,
+            fold_spares_the_busy,
+            fold_opens_and_shuts,
+            fit_keeps_focus_and_stop,
+            fit_with_scrollbars,
+            arrival_shows_no_scrollbar,
+            auto_names_what_it_measured,
             wall_never_scrolls_700,
             wall_never_scrolls_960,
             wall_never_scrolls_1280,

@@ -912,6 +912,8 @@ name, place and branch, twelve other repos, a crew, a long prompt and reply,
 and a guardrail chip. A wrap-up line or a long note under a
 button can still make a forced Comfortable wall scroll; Auto takes a smaller
 card then.
+Both give way as Auto does while the wall would scroll: Comfortable drops the names of the status lanes, and Compact goes on
+to the brief card and the line of finished ones described below.
 Compact keeps three short rows: the header, with a 64 px portrait (crew ring
 and speaking waves included), the name and session name, the pill and a
 smaller **Open terminal**; one line for where it works, the crew and a "+N" chip
@@ -931,7 +933,7 @@ then a brief card with the name, the state, the task and one line of the message
 card it drops the names of the status lanes and packs the cards, still in the lanes' order: each lane starts a
 row of its own, which costs more room than a card does. Room left over goes to the messages, as more lines. When even brief cards do not fit, the finished ones fold into one line under the wall
 ("6 done", with their names), which opens on a click; then the resting ones keep only their name and state;
-then the working ones leave their message to a click, and at last the resting ones join the line. A card that is working, asks you something or stopped on an error never folds,
+then the working ones leave their message out, and at last the resting ones join the line. A card that is working, asks you something or stopped on an error never folds,
 so a small window with more of those than it has room for still scrolls.
 It measures again when a card arrives, leaves or grows and when the window or a docked panel is resized. In a
 window that keeps its size it turns to a larger card only once one more would still fit, so a session ending and

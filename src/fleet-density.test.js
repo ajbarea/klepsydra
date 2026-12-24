@@ -66,4 +66,5 @@ test("Auto says what it picked, and only while it is the choice", () => {
   assert.equal(autoWords("auto", "comfortable"), "Auto (Comfortable)");
   assert.equal(autoWords("auto", "compact"), "Auto (Compact)");
   for (const choice of ["comfortable", "compact"]) assert.equal(autoWords(choice, "compact"), "Auto");
+  assert.equal(autoWords("auto", null), "Auto", "it names no size it has not measured");
 });

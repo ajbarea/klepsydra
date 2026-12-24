@@ -1812,12 +1812,13 @@ const syncMenu = () => setOff(interruptItem, !cardOf.get(menuFor.id).actions.int
 
 function closeMenu(refocus) {
   if (!menuFor) return;
-  const { button } = menuFor;
+  const { id, button } = menuFor;
   menuFor = null;
   menu.hidden = true;
   button.setAttribute("aria-expanded", "false");
   button.removeAttribute("aria-controls");
-  if (refocus && usable(button)) button.focus({ preventScroll: true });
+  paintFold(); // a finished card kept on the wall by its menu may fold now
+  if (refocus && button.isConnected) settleFocus(id, button);
 }
 
 function openMenu(button, last = false) {
@@ -2043,13 +2044,15 @@ dialog.addEventListener("close", () => {
 
 // Focus back to `first`, else the card (Enter or Space on it does nothing), else the wall or the empty state.
 function settleFocus(id, first = null) {
-  [first, cardEl(id), wall, moreButton, emptyTitle].find(usable)?.focus({ preventScroll: true });
+  const card = cardEl(id);
+  [first, card, card && foldLine, wall, moreButton, emptyTitle].find(usable)?.focus({ preventScroll: true });
 }
 
 function hideEnding(el, menuOff = false) {
   el.querySelector(".ending").hidden = true;
   el.querySelector(".ending-live").textContent = "";
   setOff(el.querySelector(".menu"), menuOff);
+  paintFold();
 }
 
 // Whether session `id` still counts as ready for the request shown.
@@ -2092,6 +2095,7 @@ function beginEnd(id, bulk, free) {
   ending.hidden = false;
   setOff(el.querySelector(".menu"), true);
   el.querySelector(".ending-live").textContent = endingAnnouncement(c.name);
+  paintFold(); // out of the line, if it was in it: Undo is on the card
   if (free) el.querySelector(".undo").focus({ preventScroll: true }); // a stray Enter undoes
   paintEndReady();
 }
@@ -2192,6 +2196,8 @@ function paintWrapup(cards, now) {
 let choice = "auto";
 let shown = "comfortable";
 let shownRoom = ""; // the window's room the last fit was made for: its width less a docked panel, and its height
+let measured = null; // the size Auto last measured for that room, for Settings to name; none before it has
+let laidHeight = -1; // the wall's height as the last look left it
 let shownFit = null; // the last fit: { size, packed, fold, columns, fits }; none before the first look, or on a phone
 let foldOpen = false; // the finished cards' line was opened: they show again
 let lastIds = "";
@@ -2258,8 +2264,9 @@ function wallProbe() {
     grid.dataset.hero = hero;
     line.hidden = !f.fold;
   };
-  // Fractional heights round up: a wall 0.4 px over still scrolls.
-  const height = () => Math.ceil(probe.getBoundingClientRect().height);
+  // Fractional heights round up: a wall 0.4 px over still scrolls. The narrow page keeps its foot clear for its tabs.
+  const foot = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
+  const height = () => Math.ceil(probe.getBoundingClientRect().height + foot);
   return {
     /** Whether fit `f` holds with `extra` more cards, as tall as its tallest worker's: one role, one card, so the next to come is a worker. */
     fits(f, extra = 0, hero = "short") {
@@ -2330,10 +2337,13 @@ function wallProbe() {
 // decides, so the bar follows it.
 // `settled`: only the wall's own height changed (a message came in). The lines shared out stay as
 // they are while the wall still holds, so a card's words never resize its neighbours.
-function showDensity({ settled = false } = {}) {
+// `afresh`: as if nothing were shown, for the finished cards' line opened or shut by hand.
+function showDensity({ settled = false, afresh = false } = {}) {
   const was = shown;
   const phone = phoneNarrow();
   const away = !wall.hidden && !wall.offsetWidth;
+  const room = `${probeWidth()} ${innerHeight}`;
+  if (away && room !== shownRoom) measured = null; // another window than the one it measured
   if (away && !phone && choice === "auto") return;
   if (away || phone) {
     shownFit = null;
@@ -2346,16 +2356,16 @@ function showDensity({ settled = false } = {}) {
     const n = wall.querySelectorAll(":scope > .card").length;
     // Room for one card more is asked while sessions come and go in the same room. The window's own
     // size decides afresh, so a panel opened and shut leaves the cards as large as it found them.
-    const room = `${probeWidth()} ${innerHeight}`;
-    const held = room === shownRoom ? shownFit : null;
+    const held = room === shownRoom && !afresh ? shownFit : null;
     shownRoom = room;
     const probe = n ? wallProbe() : null;
     const steps = stepsFor(choice, hasGroups(wall));
     try {
       const columns = new Map(); // by size: the width does not change under one look
       const at = (size) => columns.get(size) ?? columns.set(size, probe.columns(size, n)).get(size);
-      shownFit = probe ? pickFit(steps, at, held, (f, extra) => probe.fits(f, extra)) : { ...steps[0], columns: 1, fits: true };
+      shownFit = probe ? pickFit(steps, at, held, (f, extra) => probe.fits(f, extra), settled) : { ...steps[0], columns: 1, fits: true };
       shown = shownFit.size === "comfortable" ? "comfortable" : "compact";
+      if (choice === "auto") measured = shown;
       if (!shownFit.fold) foldOpen = false;
       // Then the hero, the orchestrator's card, stands tall (wall.css: 350 px wide, across two columns where
       // there are three or more) when the comfortable wall still fits so; first on the wall, he leaves no cell
@@ -2367,6 +2377,7 @@ function showDensity({ settled = false } = {}) {
       wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
       const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
       wearFit(wall, shownFit);
+      dropBar();
       if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
         const more = n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();
         for (const el of wall.children) {
@@ -2384,10 +2395,21 @@ function showDensity({ settled = false } = {}) {
   bar.dataset.density = shown;
   liftRows(wall);
   if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
+  document.documentElement.toggleAttribute("data-wall-fits", Boolean(shownFit?.fits));
   paintFold();
   syncNames();
   syncFullText();
   sizeLoops();
+  laidHeight = wall.offsetHeight;
+}
+
+/** A classic scrollbar narrows the wall, which can then be too tall for want of the bar's own width, and so keeps the bar: a wall that fits lays out once without it. */
+function dropBar() {
+  const root = document.documentElement;
+  if (!shownFit.fits || root.clientWidth === innerWidth) return;
+  root.style.overflow = "hidden";
+  void root.scrollHeight;
+  root.style.overflow = "";
 }
 
 /** The line the finished cards fold into, and past the last size the resting ones too: how many, and who. A card folded with focus in it hands that to the line. */
@@ -2395,25 +2417,28 @@ function paintFold() {
   const all = [...cardOf.values()].filter((c) => !c.orchestrator);
   const done = all.filter((c) => c.tone === "done");
   const idle = shownFit?.fold >= 4 ? all.filter((c) => c.dim) : [];
-  const cards = [...done, ...idle];
+  const out = (c) => foldOpen || !cardEl(c.id)?.checkVisibility(); // one in the middle of something stays on the wall
+  const [ends, rests] = [done.filter(out), idle.filter(out)];
+  const cards = [...ends, ...rests];
   const folded = Boolean(shownFit?.fold) && cards.length > 0;
   if (!folded && foldLine.contains(document.activeElement)) wall.focus({ preventScroll: true });
   foldLine.hidden = !folded;
+  // Focus on what a smaller or folded card no longer shows goes to the card, else to the line, never to the page.
+  const at = document.activeElement?.closest?.("#wall > .card");
+  if (at && !document.activeElement.checkVisibility()) [at, foldLine, wall].find(usable)?.focus({ preventScroll: true });
   if (!folded) return;
   const mark = foldLine.querySelector(".mark");
   if (mark.dataset.tone !== cards[0].tone) {
     mark.dataset.tone = cards[0].tone; // done's badge, or the resting ones' when none is done
     mark.innerHTML = cards[0].badge;
   }
-  setText(foldLine.querySelector(".fold-count"), [done.length && `${done.length} done`, idle.length && `${idle.length} idle`].filter(Boolean).join(", "));
+  setText(foldLine.querySelector(".fold-count"), [ends.length && `${ends.length} done`, rests.length && `${rests.length} idle`].filter(Boolean).join(", "));
   setText(foldLine.querySelector(".fold-names"), cards.map((c) => c.name).join(", "));
   foldLine.setAttribute("aria-expanded", String(foldOpen));
-  const inside = document.activeElement?.closest?.("#wall > .card");
-  if (inside && !inside.checkVisibility()) foldLine.focus({ preventScroll: true });
 }
 foldLine.addEventListener("click", () => {
   foldOpen = !foldOpen;
-  showDensity();
+  showDensity({ afresh: true });
 });
 
 // Each card loop plays the copy for the size it is drawn at, measured once the hero and
@@ -2493,6 +2518,7 @@ addEventListener("resize", () => {
 let densityFrame = 0;
 new ResizeObserver(() => {
   if (edge.resizing) return; // a drag of a panel's separator measures once, on release
+  if (wall.offsetHeight === laidHeight) return; // the last look's own doing
   cancelAnimationFrame(densityFrame);
   densityFrame = requestAnimationFrame(() => showDensity({ settled: true }));
 }).observe(wall);
@@ -2902,7 +2928,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
     using: (a) => sessionsOn(a, latest.cards, signins?.rows ?? []),
   },
   bindings: {
-    density: { view: () => ({ value: choice, labels: { auto: autoWords(choice, shown) } }), write: pickDensity },
+    density: { view: () => ({ value: choice, labels: { auto: autoWords(choice, measured) } }), write: pickDensity },
     layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
     theme: {
       view: () => ({

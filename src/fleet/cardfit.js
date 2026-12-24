@@ -56,9 +56,19 @@ export const larger = (a, b) => rank(a) < rank(b) || (rank(a) === rank(b) && a.c
  * what is `shown` must have room for one card more, so a wall at the edge between two sizes keeps the
  * one it has. When nothing fits (a tiny window, or enlarged text) it is the last step, and the page scrolls,
  * with its groups named if that size has them: a long page is read by its headings.
+ * `near`: the same cards in the same room, one of them taller or shorter. While what is shown still
+ * holds, only the sizes next above it are tried, since each try lays the whole wall out.
  */
-export function pickFit(steps, columns, shown, fits) {
+export function pickFit(steps, columns, shown, fits, near = false) {
   const ok = (c) => fits(c, shown && larger(c, shown) ? 1 : 0);
+  if (near && shown?.fits) {
+    const all = steps.flatMap((step) => columns(step.size).map((n) => ({ ...step, columns: n })));
+    const at = all.findIndex((c) => rank(c) === rank(shown) && c.columns === shown.columns);
+    // The next above, and the narrowest of the size above that one: groups that pack may hold where named ones do not.
+    const next = all[at - 1];
+    const past = next && all.findLast((c) => rank(c) < rank(next));
+    if (at >= 0 && ok(shown) && ![next, past].some((c) => c && ok(c))) return shown;
+  }
   let last = null;
   for (const step of steps) {
     const all = columns(step.size).map((n) => ({ ...step, columns: n }));

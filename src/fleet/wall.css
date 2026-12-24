@@ -1382,7 +1382,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall[data-fit="brief"] .ask { margin-top: var(--space-1); padding: 2px var(--space-2); font-size: 12px; }
 .wall[data-fit="brief"] .said { margin-top: 2px; font-size: 12.5px; line-height: 18px; }
 .wall[data-fit="brief"] :is(.meta, .prompt, .ledger-line, .why, .epithet, .to-needs, .updated) { display: none; }
-.wall[data-fit="brief"] :is(.play, .note:empty) { display: none; } /* an empty note would hold a row */
+.wall[data-fit="brief"] :is(.play:not(.playing), .note:empty) { display: none; } /* a reply being read keeps its Stop; an empty note would hold a row */
 .wall[data-fit="brief"] .jump { width: 28px; min-height: 24px; margin-left: var(--space-2); padding: 0; font-size: 0; }
 .wall[data-fit="brief"] .jump::before {
   content: "";
@@ -1408,11 +1408,16 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall[data-fit="brief"] .herald { position: absolute; inset: 0; } /* over its rows, never part of their height: an arrival moves no card */
 .wall[data-fit="brief"] .herald-name { font-size: 16px; }
 .wall[data-fit="brief"] .herald-epithet { display: none; }
-/* The wall is still too full: the finished cards fold into the line under it, then the resting ones keep their name and state. */
-.wall[data-fold]:not([data-fold-open]) > .card.tone-done:not(.orchestrator) { display: none; }
-.wall:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) > .card.dim:not(.orchestrator) :is(.task, .said, .ask) { display: none; }
-.wall:is([data-fold="3"], [data-fold="4"]) > .card:not(.tone-error) .said { display: none; } /* its message is one click away; an error says itself */
-.wall[data-fold="4"]:not([data-fold-open]) > .card.dim:not(.orchestrator) { display: none; } /* the resting ones join the line */
+/* The wall is still too full: the finished cards fold into the line under it, then the resting ones keep their name and state.
+   A card in the middle of something never folds: its End may still be undone, its menu is open, or it is answering a press. */
+.wall[data-fold]:not([data-fold-open]) > .card.tone-done:not(.orchestrator, :has(.ending:not([hidden]), .note:not(:empty), .menu[aria-expanded="true"])) { display: none; }
+.wall:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) > .card.dim:not(.orchestrator, .open-text) :is(.task, .said:not(:has(.playing)), .ask) { display: none; }
+/* A working card's message waits; an error says itself, and a message opened or being read stays. */
+.wall:is([data-fold="3"], [data-fold="4"]) > .card:not(.tone-error, .open-text) .said:not(:has(.playing)) { display: none; }
+/* The resting ones join the line. */
+.wall[data-fold="4"]:not([data-fold-open]) > .card.dim:not(.orchestrator, :has(.ending:not([hidden]), .note:not(:empty), .menu[aria-expanded="true"])) { display: none; }
+/* An arriving figure's rays reach past the last row: a wall that fits shows no scrollbar for them. */
+html[data-wall-fits]:not(.settings-open):has(> body[data-view="agents"] > #main .card.arriving) { overflow: hidden; }
 .done-strip {
   position: relative;
   z-index: 1;

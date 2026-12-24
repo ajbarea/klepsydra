@@ -85,6 +85,22 @@ test("what is shown changes to a larger size only with room for one card more", 
   assert.deepEqual(asked, [["comfortable", false, 4, 1], ["comfortable", true, 4, 1], ["compact", false, 4, 1], ["compact", true, 4, 0], ["compact", true, 3, 1]]);
 });
 
+test("a card that grew or shrank in place is looked at near the size it had, and lands where a whole look would", () => {
+  const wall = 1864;
+  for (let n = 1; n <= 40; n += 3) {
+    for (let h = 200; h <= 1200; h += 9) {
+      const shown = pickFit(STEPS, at(n, wall), null, room(n, h, 3));
+      for (const by of [-260, -40, 0, 40, 260]) {
+        assert.deepEqual(pickFit(STEPS, at(n, wall), shown, room(n, h + by, 3), true), pickFit(STEPS, at(n, wall), shown, room(n, h + by, 3)), `${n} cards, ${h} by ${by}`);
+      }
+    }
+  }
+  const shown = { size: "brief", packed: true, fold: 0, columns: 4, fits: true };
+  let looks = 0;
+  assert.equal(pickFit(STEPS, () => [3, 4], shown, (c) => (looks++, c.size === "brief" && c.columns === 4), true), shown);
+  assert.equal(looks, 3, "what is shown and the two above it");
+});
+
 test("the groups pack before the cards shrink", () => {
   // Five groups of cards, each starting a row: named they take five rows, packed two.
   const fits = (rows) => (c) => (c.packed ? Math.ceil(8 / c.columns) : rows) * (HEIGHT[c.size] + GAP) <= 880;
