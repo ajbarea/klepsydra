@@ -369,6 +369,8 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 .empty .keeper {
   width: clamp(160px, 30vh, 280px);
   aspect-ratio: 1;
+  object-fit: cover; /* a portrait on the workers' tall canvas shows head to waist */
+  object-position: top;
   -webkit-mask-image: radial-gradient(closest-side, #000 72%, transparent);
   mask-image: radial-gradient(closest-side, #000 72%, transparent);
 }
@@ -825,6 +827,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   bottom: 0;
   height: auto;
   clip-path: inset(-140px -40px 0); /* the room an arriving figure leaps into (figure-arrive) */
+  /* The same, round the card's own corner: what stands out past its left side tapers in to it. */
+  clip-path: shape(from -40px -140px, hline to calc(100% + 40px), vline to 100%, hline to 13px, arc to 0 calc(100% - 13px) of 13px cw, line to -40px calc(100% - 73px), close);
   contain: layout; /* the cut part of the figure is ink, not height: the page never scrolls for it */
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look:focus-visible { outline-offset: -2px; } /* inside the cut */
@@ -1154,7 +1158,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   display: block;
   width: 100%;
   aspect-ratio: 1;
-  object-fit: contain;
+  object-fit: cover; /* a square portrait whole; one on the workers' tall canvas from the head down */
+  object-position: top;
   background: var(--wall-bg);
 }
 #portrait .caption { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-7); padding: var(--space-6) var(--space-8); border-top: 1px solid var(--band-line); }
