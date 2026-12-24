@@ -2367,16 +2367,22 @@ function showDensity({ settled = false } = {}) {
   sizeLoops();
 }
 
-/** The line the finished cards fold into: how many, and their faces. A card folded with focus in it hands that to the line. */
+/** The line the finished cards fold into, and past the last size the resting ones too: how many, and who. A card folded with focus in it hands that to the line. */
 function paintFold() {
-  const cards = [...cardOf.values()].filter((c) => !c.orchestrator && c.tone === "done");
+  const all = [...cardOf.values()].filter((c) => !c.orchestrator);
+  const done = all.filter((c) => c.tone === "done");
+  const idle = shownFit?.fold >= 4 ? all.filter((c) => c.dim) : [];
+  const cards = [...done, ...idle];
   const folded = Boolean(shownFit?.fold) && cards.length > 0;
   if (!folded && foldLine.contains(document.activeElement)) wall.focus({ preventScroll: true });
   foldLine.hidden = !folded;
   if (!folded) return;
   const mark = foldLine.querySelector(".mark");
-  if (!mark.firstChild) mark.innerHTML = cards[0].badge; // the done badge, every time
-  setText(foldLine.querySelector(".fold-count"), `${cards.length} done`);
+  if (mark.dataset.tone !== cards[0].tone) {
+    mark.dataset.tone = cards[0].tone; // done's badge, or the resting ones' when none is done
+    mark.innerHTML = cards[0].badge;
+  }
+  setText(foldLine.querySelector(".fold-count"), [done.length && `${done.length} done`, idle.length && `${idle.length} idle`].filter(Boolean).join(", "));
   setText(foldLine.querySelector(".fold-names"), cards.map((c) => c.name).join(", "));
   foldLine.setAttribute("aria-expanded", String(foldOpen));
   const inside = document.activeElement?.closest?.("#wall > .card");

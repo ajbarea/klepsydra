@@ -86,5 +86,5 @@ test("what is shown changes to a larger size only with room for one card more", 
 
 test("nothing fits: the last step, and the page may scroll", () => {
   const got = pickFit(STEPS, at(24, 300), null, () => false);
-  assert.deepEqual([got.size, got.fold, got.fits], ["brief", 3, false]);
+  assert.deepEqual([got.size, got.fold, got.fits], ["brief", 4, false]);
 });

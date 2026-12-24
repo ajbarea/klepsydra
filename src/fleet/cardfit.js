@@ -2,7 +2,7 @@
 // scrolls. The sizes run from the full card to the smallest one that still reads; each is tried at
 // every column count its cards allow, fewest columns first, since fewer are wider. Past the smallest,
 // finished cards fold into one line, then resting ones keep only their name and state, then a working
-// card's message waits for its click. A card that is working, asking or in error never folds. Kept free of the DOM: `fits` measures (wall.js).
+// card's message waits for its click, then the resting ones join the line. A card that is working, asking or in error never folds. Kept free of the DOM: `fits` measures (wall.js).
 
 /** Each size's narrowest card, and the width past which another column is better than a wider card. */
 export const SIZES = {
@@ -13,7 +13,7 @@ export const SIZES = {
 /** A few cards may grow this much past `most`, so three fill a wide wall. */
 export const STRETCH = 1.35;
 
-/** The steps, largest first: the card's size, and how much has folded (1: the finished; 2: the resting too; 3: and the working cards' messages). */
+/** The steps, largest first: the card's size, and how much has folded (1: the finished; 2: the resting too; 3: and the working cards' messages; 4: the resting ones whole). */
 export const STEPS = [
   { size: "comfortable", fold: 0 },
   { size: "compact", fold: 0 },
@@ -21,6 +21,7 @@ export const STEPS = [
   { size: "brief", fold: 1 },
   { size: "brief", fold: 2 },
   { size: "brief", fold: 3 },
+  { size: "brief", fold: 4 },
 ];
 
 /** The steps a saved `choice` of density may take: Comfortable never shrinks, Compact starts there. */

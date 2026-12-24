@@ -1494,7 +1494,7 @@ def flow_e(run, browser, port, needs):
     # A click on a dimmed card's control shuts the overlay and does nothing else.
     # Auto's small cards keep Open terminal, not the repo's link; the overlay covers those on its side.
     boxes = [b.bounding_box() for b in page945.locator("#wall > .card :is(.gh, .jump):visible").all()]
-    box = next((b for b in boxes if b["x"] + b["width"] <= overlay["panelLeft"]), None)
+    box = next((b for b in boxes if b["x"] + b["width"] <= ov["panelLeft"]), None)
     if box:
         before = page945.evaluate("window.__calls.length")
         page945.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)

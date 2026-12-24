@@ -344,10 +344,11 @@ def app_wall(wall, width, height, snapshot, layout):
     return page
 
 
-def never_scrolls(wall, width, height):
+def never_scrolls(wall, width, height, docked=24):
     """Auto sizes 1 to 24 cards so the wall never scrolls (#968), with short text and with long text under status
     lanes, cards arriving one at a time and leaving again. A name, a state or the smallest size of its words is
-    never the price, and only finished cards ever fold."""
+    never the price, and only finished and resting cards ever fold. With short text the Needs you panel is docked
+    where the window has room for it; `docked` is the most cards that then fit, past which every fold is used first."""
     for long in (False, True):
         page = app_wall(wall, width, height, crowd(1, long), "B" if long else "E")
         bad, sizes = [], []
@@ -359,10 +360,13 @@ def never_scrolls(wall, width, height):
             got = page.evaluate(FITTED)
             sizes.append((n, got["fit"], got["columns"], got["width"], got["folded"]))
             wrong = {k: got[k] for k in ("scrolls", "wide", "spill", "cut", "small", "live") if got[k]}
+            if not long and n > docked and page.evaluate("document.getElementById('wall').dataset.fold") == "4":
+                wrong.pop("scrolls", None)
+                got["under"] = 0
             if wrong or got["under"] > 0:
                 bad.append((n, got["fit"], got["columns"], wrong or got["under"]))
         words = "long" if long else "short"
-        wall.check(not bad, f"{width}x{height}, {words} text: 1 to 24 cards never scroll", bad[:6] or sizes[::4])
+        wall.check(not bad, f"{width}x{height}, {words} text: 1 to {24 if long else docked} cards never scroll", bad[:6] or sizes[::4])
         wall.check(sizes[0][3] >= sizes[23][3], f"{width}x{height}, {words} text: fewer cards are never smaller cards", [sizes[0], sizes[23]])
         page.close()
 
@@ -397,7 +401,7 @@ def wall_never_scrolls_960(wall):
 
 
 def wall_never_scrolls_1280(wall):
-    never_scrolls(wall, 1280, 800)
+    never_scrolls(wall, 1280, 800, docked=21)  # the panel leaves the cards 790 by 670 px
 
 
 def wall_never_scrolls_1920(wall):
