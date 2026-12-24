@@ -1902,7 +1902,7 @@ check "the tail, skill context, README and AGENTS.md say make pre-push takes its
 # by the mode it picks (#841), and the tail, skill context and CI still name it.
 check "#841: make shellcheck runs its runner bare, which takes its own slots, and the tail, skill context and CI name it" \
   "$(make -s -n -C "$here/.." shellcheck FLEET_HEAVY_HELD= SHELLCHECK=sc) | $(grep -c 'fleet/heavy.sh' "$here/../scripts/shellcheck.sh" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make shellcheck" "$here/brief-tail.md") $(grep -c "make shellcheck" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make shellcheck .*FLEET_HEAVY_HELD=1" "$here/../.github/workflows/ci.yml")" \
-  "sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/fleet | 1 1 1 1"
+  "sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/root/*.sh fleet/root/wsl-defrag fleet/fleet | 1 1 1 1"
 # Any doc, anywhere on a line: a heavy suite or the tree's shellcheck run by
 # hand, or the heavy lock taken without -o. Plans are
 # history, so they are left out. A sweep with no docs to read says so.
@@ -1950,6 +1950,7 @@ cat >"$work/bin/systemctl" <<'EOF'
 # DOC_SHOW_FAILS: show answers nothing (a user manager that does not answer).
 # show prints one block per unit asked for, as systemctl does, with Id last.
 case $* in
+  "show -P Result wsl-defrag.service") echo "${DOC_DEFRAG:-success}"; exit 0 ;;
   *list-units*) [[ -n ${DOC_SCOPES:-} ]] && awk '{ print $1 " loaded active running x" }' "$DOC_SCOPES"; exit 0 ;;
   *" show "*)
     [[ -n ${DOC_SHOW_FAILS:-} ]] && exit 1
@@ -2192,6 +2193,13 @@ export FLEET_GUARD_MANAGED="$work/guard-m" FLEET_GUARD_LIB="$work/guard-l" FLEET
 mkdir -p "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"; chmod 755 "$FLEET_GUARD_MANAGED" "$FLEET_GUARD_LIB"
 install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
 install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/fleet_guard.py" "$root/fleet/guard/shellpath.py" "$FLEET_GUARD_LIB/"
+# The root helpers beside it (#830), and the two ways doctor names to fix either.
+export FLEET_ROOT_PREFIX="$work/rootfs"; rsbin=$FLEET_ROOT_PREFIX/usr/local/sbin runits=$FLEET_ROOT_PREFIX/etc/systemd/system
+mkdir -p "$rsbin" "$runits"
+install -m 755 "$root/fleet/root/fleet-guard-update" "$root/fleet/root/wsl-defrag" "$rsbin/"
+install -m 644 "$root/fleet/root/wsl-defrag.service" "$root/fleet/root/wsl-defrag.timer" "$runits/"
+short="AJ runs, in PowerShell: $(<"$root/fleet/root/update-line.txt")" paste="it needs AJ's root paste, printed by: bash fleet/root/paste.sh"
+next="$short : it prints the root paste to run next"
 out=$(DOC_UP=http DOC_SERVE="https://desk.tail1.ts.net (tailnet only)" doctor); code=$?
 # Which rows are not ok, not how many are: a new check that passes here breaks no case.
 notok() { grep -v '^ok ' | cut -d: -f1 | paste -sd'|'; }
@@ -2296,7 +2304,7 @@ mv "$FLEET_GUARD_LIB/shellpath.py" "$work/shellpath.away"
 check "#776: a guard that imports shellpath.py, installed without it, fails: the hook cannot start" "$(doctor | grep -c "^FAIL fleet guard: the managed settings entry is installed but .*shellpath.py is missing: the hook cannot start")" "1"
 cp "$FLEET_GUARD_LIB/fleet_guard.py" "$work/guard-new.py"; printf 'x = 1\n' >"$FLEET_GUARD_LIB/fleet_guard.py"
 check "#776: an install from before the module (its guard imports none) is stale, not broken" "$(doctor | grep '^warn fleet guard')" \
-  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py shellpath.py: rerun the root install in docs/fleet-guard.md"
+  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py shellpath.py: $short"
 mv "$work/guard-new.py" "$FLEET_GUARD_LIB/fleet_guard.py"; mv "$work/shellpath.away" "$FLEET_GUARD_LIB/shellpath.py"
 # The bytecode cache the root install writes: the hook loads it.
 gpyc="$FLEET_GUARD_LIB/__pycache__/fleet_guard.$(/usr/bin/python3 -I -S -c 'import sys; print(sys.implementation.cache_tag)').pyc"
@@ -2333,7 +2341,48 @@ check "#726 review 23: another interpreter's cache, which the hook never loads, 
 rm -r -- "${FLEET_GUARD_LIB:?}/__pycache__"
 printf '#\n' >>"$FLEET_GUARD_LIB/fleet_guard.py"
 check "#709: a guard older than the checkout is a warning naming the file" "$(doctor | grep '^warn fleet guard')" \
-  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py: rerun the root install in docs/fleet-guard.md"
+  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py: $short"
+git -C "$root" rev-parse HEAD >"$FLEET_GUARD_LIB/COMMIT"
+check "#830: the same when it came from a commit this checkout holds" "$(doctor | grep '^warn fleet guard')" \
+  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py: $short"
+printf '%040d\n' 7 >"$FLEET_GUARD_LIB/COMMIT"
+check "#830: a guard newer than the checkout asks for a pull, not another update" "$(doctor | grep '^warn fleet guard')" \
+  "warn fleet guard: the installed copy is main's 000000000000, which $(tilde "$root") does not hold yet: git pull --ff-only origin main there"
+rm -f -- "$FLEET_GUARD_LIB/COMMIT"
+helpers() { doctor | grep '^[A-Za-z]* *root helpers'; }
+check "#830: the root helpers installed, owned and current are ok" "$(helpers | grep -c '^ok   root helpers: installed, root-owned, the same as .*; the memory timer runs$')" "1"
+printf '#\n' >>"$rsbin/wsl-defrag"
+check "#830: code root runs that is behind the checkout asks for a new paste, which root's own command prints" "$(helpers)" \
+  "warn root helpers: the code root runs differs from $(tilde "$root"): wsl-defrag: $next"
+check "#830: a memory check that fails on each pass fails, though its timer runs" "$(DOC_DEFRAG=exit-code helpers)" \
+  "FAIL root helpers: the memory check fails (exit-code), so Windows programs may stop starting: journalctl -u wsl-defrag.service says why"
+printf '%040d\n' 7 >"$FLEET_GUARD_LIB/COMMIT"
+check "#830: when the last update came from a commit this checkout lacks, it asks for a pull first" "$(helpers)" \
+  "warn root helpers: the installed wsl-defrag differs from $(tilde "$root"), which is behind main: git pull --ff-only origin main there, then look again"
+rm -f -- "$FLEET_GUARD_LIB/COMMIT"
+chmod 775 "$rsbin/wsl-defrag"
+check "#830: a helper others can write fails" "$(helpers | grep -c "^FAIL root helpers: root runs them, and they are not root's alone: .*/wsl-defrag$")" "1"
+install -m 755 "$root/fleet/root/wsl-defrag" "$rsbin/"
+check "#830: so does one another user owns" "$(FLEET_GUARD_OWNER=0 helpers | grep -c "^FAIL root helpers: root runs them")" "1"
+mv "$runits/wsl-defrag.timer" "$work/timer.away"; ln -s "$work/timer.away" "$runits/wsl-defrag.timer"
+check "#830: and one that is a link" "$(helpers | grep -c "^FAIL root helpers: root runs them, and they are not root's alone: .*/wsl-defrag.timer$")" "1"
+rm -f -- "$runits/wsl-defrag.timer"; mv "$work/timer.away" "$runits/wsl-defrag.timer"; chmod 777 "$rsbin"
+check "#830: and a folder others can write, since a session could swap what is in it" "$(helpers | grep -c "^FAIL root helpers: root runs them, and they are not root's alone: .*/usr/local/sbin$")" "1"
+chmod 755 "$rsbin"; mv "$runits/wsl-defrag.timer" "$work/timer.away"
+check "#830: a missing one is a warning naming the paste" "$(helpers)" \
+  "warn root helpers: not installed (wsl-defrag.timer): the guard's short update and the memory timer (docs/wsl-memory.md): $next"
+mv "$work/timer.away" "$runits/wsl-defrag.timer"; mv "$work/active" "$work/active.away"
+check "#830: a stopped memory timer fails" "$(helpers)" "FAIL root helpers: the memory timer is not running, so Windows programs may stop starting: $paste"
+mv "$work/active.away" "$work/active"
+mv "$rsbin/fleet-guard-update" "$work/update.away"
+check "#830: beside a guard, a missing short update is a warning" "$(helpers | grep -c '^warn root helpers: not installed (fleet-guard-update)')" "1"
+mv "$work/active" "$work/active.away"
+check "#830: which does not hide a stopped memory timer" "$(helpers | grep -c '^FAIL root helpers: the memory timer is not running')" "1"
+mv "$work/active.away" "$work/active"
+check "#830: with no guard, the memory timer alone is a whole install" "$(FLEET_GUARD_LIB="$work/none" helpers | grep -c '^ok   root helpers')" "1"
+check "#830: with no short command installed, a stale guard names the paste" "$(doctor | grep '^warn fleet guard')" \
+  "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py: $paste"
+mv "$work/update.away" "$rsbin/fleet-guard-update"
 cp "$root/fleet/guard/fleet_guard.py" "$FLEET_GUARD_LIB/"; chmod 664 "$FLEET_GUARD_LIB/fleet_guard.py"
 check "#709: a guard file others can write fails" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*fleet_guard.py: a session could change it")" "1"
 chmod 755 "$FLEET_GUARD_LIB/fleet_guard.py"; chmod 777 "$FLEET_GUARD_MANAGED"
@@ -2361,7 +2410,7 @@ chmod 666 "$FLEET_GUARD_LIB/fleet_guard.py"
 check "#726 review 13: a writable guard file fails even while another is missing" "$(doctor | grep -c "^FAIL fleet guard: not root-owned or writable by others: .*fleet_guard.py")" "1"
 chmod 755 "$FLEET_GUARD_LIB/fleet_guard.py"
 mv "$FLEET_GUARD_LIB" "$work/guard-l.away"; mkdir -m 755 "$FLEET_GUARD_LIB"
-check "#709: nothing installed is a warning naming the install" "$(doctor | grep -c "^warn fleet guard: not installed (.*): AJ's one root install in docs/fleet-guard.md")" "1"
+check "#709: nothing installed is a warning naming the install" "$(doctor | grep -c "^warn fleet guard: not installed (.*): AJ runs, in PowerShell: ")" "1"
 install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
 check "#726 review 16: a managed entry with the guard's files missing fails: every call is refused" "$(doctor | grep -c "^FAIL fleet guard: the managed settings entry is installed but .*fleet-guard.sh.* is missing: the hook cannot start")" "1"
 rmdir "$FLEET_GUARD_LIB"; mv "$work/guard-l.away" "$FLEET_GUARD_LIB"

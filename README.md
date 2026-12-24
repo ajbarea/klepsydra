@@ -478,7 +478,8 @@ Scroll on the handle to resize the whole gauge, text and bars together, from
 for each layout apart. The point under the pointer stays put, so the handle
 stays under it. When rows come or go, the gauge grows away from the screen
 edges it sits nearest: parked over the taskbar, it grows upward. Either way it
-stays wholly on its monitor. Scrolling relies on Windows' "Scroll inactive
+stays on its monitor; one you put a little past an edge stays as far past it, up
+to a quarter of its size. Scrolling relies on Windows' "Scroll inactive
 windows when I hover over them", which is on by default.
 
 Settings has sliders for both, for when you would rather not aim at the handle:
@@ -507,7 +508,8 @@ notification-area overflow.
 Under Troubleshooting, **Set the meter's home here** saves where the gauge sits
 now, and **Reset the meter's position** returns it there, keeping the corner
 nearest the screen edges: a gauge homed on the taskbar returns to the taskbar at
-any size. Its monitor is found by position, then by name, then by nearness, and a
+any size, and one homed a little past an edge returns past it, a quarter of its
+size at most. Its monitor is found by position, then by name, then by nearness, and a
 changed resolution moves home to the same relative spot. With no home saved, it
 goes over the primary monitor's taskbar, 220px in from the right. **Reload** loads
 both windows' pages again and keeps every setting. On Windows, **Turn GPU
@@ -616,15 +618,24 @@ drag them:
 | Slider | What it does |
 |---|---|
 | Size | the same steps as a scroll on the handle, 75% to 236%; each layout keeps its own |
-| Left and right | 0% is flush with the left edge of the screen, 100% with the right |
-| Up and down | 0% is flush with the top, 100% with the bottom |
+| Left and right | 0% is flush with the left edge of the screen, 100% with the right; -10% and 110% are a little past them |
+| Up and down | 0% is flush with the top, 100% with the bottom; -10% and 110% are a little past them |
 
 The two position sliders run along the edges of a small drawing of the screen the
-meter is on, with the meter in it. The ends are flush at any size, and the meter
-never leaves the screen; drag it by its handle to take it to another one. Move or
+meter is on, with the meter in it. 0% and 100% are flush at any size, and a slider
+dragged close to one rests on it. Past an edge the slider counts the meter's own size:
+at -10% and 110% a quarter of its width or height is off the screen, and never more. A
+resize or a restart keeps it as far past the edge. A meter left past an
+edge by a larger display scale, or by a screen that shrank or was unplugged, comes back
+wholly on at its next resize, move or start, unless it hung past that edge before. A
+smaller display scale can draw one past the right or bottom edge back in. The dotted handle is at the meter's
+left end, so far past the left edge it is off the screen too: move the meter back with
+the slider or a reset. Drag it by its handle to take it to another screen. Move or
 scroll the meter itself and the sliders follow. The arrow keys move it one pixel, or
-one size, at a time; Page Up and Page Down go a tenth of the way, or three sizes.
-**Reset** puts the size back to 100% and the meter back at its home. With the meter
+one size, at a time, through an edge too; Page Up and Page Down go a tenth of the way,
+stopping at an edge, or three sizes; Home and End go to the sliders' ends.
+**Reset** puts the size back to 100% and the meter back at its home, past an edge if
+you set it there (**Set the meter's home here**, in the tray). With the meter
 hidden the sliders are off, and say so.
 
 ### Background opacity

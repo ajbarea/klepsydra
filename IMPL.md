@@ -21,6 +21,43 @@
 - **Next**: CI, merge, restart `fleet-watch`.
 - **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
 
+## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
+- **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 48, drops the clean cache under 8),
+  `fleet-guard-update` (installs the guard from GitHub's main at one commit, whole or not at all), `bootstrap.sh` (the one paste, printed by `paste.sh`), `update-line.txt`
+  (the short line's one place), `ci-root.sh` (the real root run, GitHub's runner only). `fleet doctor` has a "root helpers" row. Docs: `docs/wsl-memory.md`, `docs/fleet-guard.md` Install.
+- **Decided** (Athena, 12-24): the updater never changes code root runs; it and doctor say when a new paste is needed. The updater reads main through git, not the checkout.
+- **After changing a file in `fleet/root/`**: `python3 -I fleet/root/test_root.py --write` (the hashes in `bootstrap.sh`).
+- **Verify**: `python3 -I fleet/root/test_root.py`, the same with `--mutate`, `make test-fleet FLEET_SHARD=doctor`, `python3 -I fleet/guard/test_guard.py`; CI's "Root helpers, installed for real".
+- **Never** run anything here as root on this PC. The first real run is AJ's paste: report it to the orchestrator with `fleet send`, after the merge (it pins main's commit).
+- **Reviewed**: r1 (`/code-review medium` and a fresh Opus, on d7a69103): 1 Blocking (doctor tests), 9 Should-fix, 7 nits, all fixed. The main ones: the first paste is printed from files a session can
+  write, so its commit is compared with GitHub's page and later pastes are printed by the root-owned updater; a guard made of other files than the updater knows is refused; the reserve's bound comes from the kernel's rule.
+  r2 (fresh Opus, on e9add4cd): 1 Blocking (the updater still stopped at a missing file before it saw the list had changed, so CI could not pass such a PR), 2 Should-fix (doctor read well between failing
+  passes; a 4 MiB block counted as one of 512 KiB), 4 nits, fixed but one: a repeat paste stopped before `daemon-reload` reads as current (it did not end in ALL DONE, and the same paste mends it).
+  r3 (fresh Opus, on fabddf9c): no Blocking, 3 Should-fix (the managed entry's name was not in the compared list; after a stopped pass the paste failed for 10 minutes; doctor's hint could not be followed in an
+  unfetched checkout), 2 nits, fixed. r4 (fresh Opus, on a3dbfd7b): no Blocking, 1 Should-fix (the timer's script took systemd's PATH, which begins in /usr/local), 3 nits, fixed.
+  r5 (fresh Opus, on fada7260): clean, 2 nits, fixed.
+- **Next**: PR 1: CI (its "Root helpers, installed for real" job is the first run as root), merge, report. Then PR 2: can Windows Hello make a signature root can check? Answer on #830 before building.
+
+## Branch feat/meter-edge (#1050): the meter may go a little past the screen's edge
+- **Slice**: `geometry.rs` holds the one allowance (`PAST`, `most_off`): Settings' place sliders run from -10% to 110%, and past an edge they count the
+  meter's own size, a quarter of it at the ends, each way on its own. `keep_past` carries it through a resize, a pinned zoom, a restart and a home saved there;
+  an axis that did not hang stays wholly on. `Stand` is where the meter is, where it was put and the bounds of the screen it was put on (`Stood` in main.rs, `on` in pref
+  `last`): past an edge counts only if it was put past the same edge there, so a larger scale or a screen that shrank or went away pushes nothing out. A move at the
+  same size counts as put there only on the same screen among the same monitors (`Stood` keeps the list); else it may be the system's doing (`now_at`). The screen comes from the rect asked for, since X11 moves later (`sent`). An older `last` has no bounds: a quarter off or
+  less hung there, more was a larger screen (`Stand::guess`). `meterhand.js` `pixels` is the page's copy of the sum for the drawing and the words;
+  `src-tauri/src/meter_shares.txt` holds both to one answer.
+- **Found on the way**: the window-state plugin restores a corner only when it lies on some monitor, so a meter past the left or top edge reopened at its default
+  place (`reopens_at`). A move to another monitor now first stands wholly on it (`way_in`, `enter`), so one past an edge there takes its scale, not the next one's.
+- **Verify**: `node --test src/*.test.js`; `fleet heavy bash scripts/build-windows.sh --check`; `fleet heavy uv run -q --no-project --with playwright
+  python -I scripts/test_meter_sliders_browser.py`.
+- **Checked live** at fcaf85c3: all four ends, a resize in a corner, home from the tray, Reset, restarts past two corners. **Not live**: a screen that shrinks or
+  goes away, another scale, a second monitor beside the edge, Linux.
+- **Reviewed**: r1 at fcaf85c3: 1 Should-fix (the old place was judged against the new screen), 1 nit (Reset's words); r2 at 4e2e89cc: 2 Should-fix (a larger scale
+  alone, X11's late move), 1 nit (home set outside a shrunken screen); r3 at 77c9c193: 1 Should-fix (the system moves the meter as the monitors change), 1 nit (a smaller
+  scale lost the place), fixed; r4 at eafa515f: 2 Should-fix (a monitor that sleeps and wakes; the nit's fix made home and Reset jump, so it is taken out again), 2 nits. All
+  settled. Known limits, in the PR: a meter straddling two screens of different scale; a window manager's own drag past another monitor's edge; a smaller scale draws a place in.
+- **Next**: CI, merge.
+
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
 - **Done**: `mask.rs` (`tokens`, `cut_token`), `logfmt.rs` and `flog.jq` mask Anthropic, GitHub, AWS and Slack tokens in any text of a line, on the
   finished line and on stderr. A token that a cut goes through is masked before it, and a stack trace before it is measured and cut.
