@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch feat/card-art-824 (#824, on top of feat/card-fit-824): the fourteen workers redrawn on one canvas
+- **Slice**: `assets/portraits/workers/` holds the pictures AJ's cast round kept, their prompts and `marks.json` (where each face sits, and the picture's SHA-256);
+  `scripts/cut_workers.py` puts each on the shared 9:16 canvas, cuts six sizes, writes the theme's `head` and `stand` and the licences, and refuses a face
+  off the shared lines or a body that stops short of, or fades at, the bottom edge. CI runs `scripts/test_cut_workers.py`.
+- **Back out one picture**: take its line out of `marks.json`, run `scripts/cut-portraits.py` (it then cuts that name again) and put the theme line back.
+- **Verify**: `uv run scripts/test_cut_workers.py`; `node --test src/*.test.js`; the wall suite's `workers_at_one_scale portrait_dialog figure_stands_on_its_card`.
+
 ## Branch feat/card-fit-824 (#824, then #968): every worker's figure at one scale
 - **Slice** (layout only, today's art): `--stand-w` in `wall.css` is one length from the wall's width, shared by every worker's card; the figure hangs from the
   card's top and the card's foot cuts it (`clip-path` on `.look`, now the card's own child, so the glow and outline stay whole). No `min-height` from a worker's

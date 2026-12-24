@@ -370,6 +370,14 @@ heavy = true
 requires = ["cargo"]
 
 [[check]]
+id = "portraits"
+class = "tests"
+ci = ["ci.yml/test/The workers' portraits"]
+paths = ["scripts/cut_workers.py", "scripts/test_cut_workers.py", "assets/portraits/workers/**", "src/fleet/faces/**", "src/fleet/themes/kourai.json"]
+run = "uv run -q scripts/test_cut_workers.py"
+requires = ["uv"]
+
+[[check]]
 id = "idle-loops"
 class = "tests"
 ci = ["ci.yml/idle-loops/Backdrop check"]

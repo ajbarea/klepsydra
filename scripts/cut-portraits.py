@@ -1,5 +1,7 @@
-"""Cut the sixteen kourai portraits to the fleet's faces, as 96 px and 192 px
-WebP, with a LICENSES.json entry for each file. Ten come from the head of the
+"""Cut the orchestrators' portraits to the fleet's faces, as 96 px and 192 px
+WebP, with a LICENSES.json entry for each file. The workers' come from
+scripts/cut_workers.py; a name taken out of its marks.json
+(assets/portraits/workers/) is cut here again. Ten come from the head of the
 kourai-khryseai 640 px neutral portraits; six (chronos, argos, hermes, elpis, hesychia,
 athena) come from this repo's assets/portraits/<name>.jpg.
 
@@ -26,7 +28,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 KOURAI = ("aidos", "aletheia", "cupid", "dokimasia", "hephaestus", "kallos", "metis", "mneme", "puck", "techne")
 NEW = ("argos", "athena", "chronos", "elpis", "hermes", "hesychia")
-NAMES = tuple(sorted(KOURAI + NEW))
+ON_CANVAS = json.loads((ROOT / "assets" / "portraits" / "workers" / "marks.json").read_text())
+NAMES = tuple(sorted({*KOURAI, *NEW} - {*ON_CANVAS}))
 # (left, top, right, bottom) of the head in the source portrait. Hephaestus
 # stands right of centre at his anvil. The NEW boxes are in the 1024 px
 # JPEGs, framed like Hephaestus: head and beard in the upper middle, one
