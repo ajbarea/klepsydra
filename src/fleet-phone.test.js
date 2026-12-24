@@ -150,7 +150,7 @@ test("on the phone only the intended data-phone actions show", () => {
   };
   assert.deepEqual(
     phone.map(label).sort(),
-    ["backlog-open", "ci-open", "close", "done-strip", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "whatsnew-open", "whatsnew-past"].concat(["agents-pill", "day-pill"]).sort(),
+    ["backlog-open", "ci-open", "close", "done-strip", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "view-play", "whatsnew-open", "whatsnew-past"].concat(["agents-pill", "day-pill"]).sort(),
     "only the portrait, close, the finished cards' line, reply, full-text, CI, backlog, fleet-health, what's-new and view controls (the header's view switch, Today's ranges, Details and first-visit line, the phone's tabs) act on the phone",
   );
   // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
@@ -187,7 +187,8 @@ test("a card's Remote Control link is a plain new-tab link, set only on the phon
   const wall = read("src/fleet/wall.js");
   assert.match(wall, /remote\.hidden = !\(served && c\.remote\);/);
   assert.match(wall, /if \(served && c\.remote\) \{\s*remote\.href = c\.remote;/);
-  assert.match(wall, /if \(served && !e\.target\.closest\("a, button"\)\)/, "a tap on the card, not on its controls, opens the link");
+  assert.match(html, /<a class="view-remote" target="_blank" rel="noopener noreferrer" data-phone hidden>Open in Claude<\/a>/, "the session's view offers it too");
+  assert.match(wall, /const control = \(el\) => el\?\.closest\?\.\("a, button, \[role\]:not\(article, \[role=img\]\)"\);\s*if \(card && .*!control\(e\.target\) && .*\) showPortrait\(card\.dataset\.key\);/, "a tap on the card, not on its controls, opens its view");
 });
 
 test("the phone wall installs: manifest, Home Screen icon, and a shell-only service worker", () => {
@@ -210,8 +211,8 @@ test("the phone wall installs: manifest, Home Screen icon, and a shell-only serv
   assert.equal(`${touch.readUInt32BE(16)}x${touch.readUInt32BE(20)}`, "180x180");
   assert.equal(touch[25], 2, "opaque RGB: iOS fills a transparent icon with black");
   const sw = read("src/sw.js");
-  assert.match(sw, /const LIVE = new Set\(\["\/fleet\.json", "\/events"\]\);/);
-  assert.match(sw, /LIVE\.has\(url\.pathname\) \|\| url\.pathname\.startsWith\("\/audio\/"\) \|\| e\.request\.headers\.has\("range"\)\) return;/, "the fleet, its clips and any range (an idle loop's video) are never answered from the cache");
+  assert.match(sw, /const LIVE = new Set\(\["\/fleet\.json", "\/events", "\/day\.json"\]\);\nconst OWN = \/\^\\\/\(audio\|message\)\\\/\/;/);
+  assert.match(sw, /LIVE\.has\(url\.pathname\) \|\| OWN\.test\(url\.pathname\) \|\| e\.request\.headers\.has\("range"\)\) return;/, "the fleet, its clips and messages, and any range (an idle loop's video) are never answered from the cache");
   assert.match(read("src/fleet/wall.js"), /if \(served\) navigator\.serviceWorker\?\.register\("\/sw\.js"\)/);
 });
 

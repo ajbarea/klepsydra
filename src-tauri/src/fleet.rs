@@ -419,6 +419,14 @@ pub async fn reply_clip(app: AppHandle, id: String) -> Result<tauri::ipc::Respon
         .ok_or_else(|| "No reply to play.".into())
 }
 
+/// The whole of session `id`'s latest message, for its view; None when its
+/// card already shows all of it. Off the main thread, as `reply_clip` is.
+#[tauri::command]
+pub async fn session_message(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
+    Ok(klepsydra_fleet::reply::message(&dir, &id))
+}
+
 /// The ledger the receiver writes, managed as app state once it is open.
 pub struct LedgerState(Shared);
 

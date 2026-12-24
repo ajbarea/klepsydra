@@ -169,6 +169,8 @@ lock_trace() { # WHY
 lock_dir || lock_trace "$LOCK_WHY"
 LOCK=${LOCK_DIR:+$LOCK_DIR/klepsydra-fleet-$UID.lock}
 PROMPT_CHARS=300
+# A message longer than that is also kept nearly whole, for the wall's session view: a snapshot never carries it.
+MESSAGE_CHARS=8000
 # The events README.md registers this hook on; any other is ignored.
 EVENTS="SessionStart UserPromptSubmit PermissionRequest PreToolUse Notification PostToolUse PostToolUseFailure SubagentStart SubagentStop Stop StopFailure SessionEnd"
 # Remote Control: the hook reads this much of the transcript's end for the
@@ -850,6 +852,9 @@ face_now() { # sid [succeeds]
 read -r -d '' APPLY <<'JQ' || true
 def clip: if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
+# A message as the card shows it, and beside it the whole of one that fills the card's cut, so the view knows where it ends: each
+# field keeps its own, so the two never disagree.
+def told($full): {text: ($full | clip), at: $now} + (if ($full | length) >= $chars then {whole: $full[:$whole]} else {} end);
 def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
 def ended_as: {clear: "cleared", resume: "resumed elsewhere", logout: "logged out",
@@ -1160,13 +1165,14 @@ def assistant_text($line):
           | (if $brief_here != "" then $brief_title elif $head.task or ($head.hash and $head.gap) then ($head.title[:1000] | sub("\\s+\\z"; "")) else null end) as $title
           | .task = (($title | clip) // .task) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
-      ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
+      (assistant_text($said_line) // $ev.last_assistant_message) as $full
+      | ($full | clip) as $narration
       | if $narration then
-          if .said.text == $narration then .
-          else .said = {text: $narration, at: $now} end
+          if .said.text == $narration and (($full | length) < $chars or .said.whole == $full[:$whole]) then .
+          else .said = told($full) end
         else . end
     elif $event == "Stop" then
-      (($ev.last_assistant_message | clip) as $r | if $r then .reply = {text: $r, at: $now} else . end)
+      (if $ev.last_assistant_message | clip then .reply = told($ev.last_assistant_message) else . end)
       # Turns ended so far; Stop is the only event that ends one.
       | .turns += 1
     elif $event == "StopFailure" then
@@ -1248,10 +1254,10 @@ FIELDS=$FIELD_DEFS$'\n'$FIELD_ROW
 FIELDS_LITE='def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end; def raw: ""; def simple_cmds: []; def tool_note: "";'$'\n'$FIELD_ROW
 
 # Replace the file with `text` through a temp file in the same directory, so a
-# reader never sees half of it.
+# reader never sees half of it. Its owner's alone: a session's file holds what was said.
 write_atomic() { # file text
   local tmp="$1.$$.tmp"
-  if printf '%s\n' "$2" >"$tmp" 2>/dev/null; then
+  if (umask 077 && printf '%s\n' "$2" >"$tmp") 2>/dev/null; then
     mv -f "$tmp" "$1" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   else
     rm -f "$tmp" 2>/dev/null
@@ -1730,14 +1736,16 @@ main() {
     brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
     brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
   fi
-  new=$(printf '%s' "$input" | jq -c --arg old "$old" --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
+  # The old file and the transcript's lines hold what was said: they go in through file descriptors, since any user
+  # may read a command line.
+  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
     --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
-    --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --arg remote "$remote" --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
+    --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --rawfile remote /dev/fd/4 --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
     --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" \
     --arg call_tokens "$call_tokens" \
-    "$APPLY" 2>/dev/null) || new=""
+    "$APPLY" 3<<<"$old" 4<<<"$remote" 2>/dev/null) || new=""
   # A cast newer than this session's file: the theme changed under it. The
   # file's time is moved past the cast's, so one switch recolours it once.
   local recolour=0

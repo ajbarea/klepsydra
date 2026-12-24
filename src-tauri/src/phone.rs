@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use klepsydra_fleet::phone::{exact_assets, Assets, Clips, Server, Usage, ADDR};
+use klepsydra_fleet::phone::{exact_assets, Assets, Clips, Messages, Server, Usage, ADDR};
 use tauri::{AppHandle, Manager};
 
 /// prefs.json's key for the box.
@@ -116,7 +116,10 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
             .map(|a| a.bytes)
     });
     let dir = crate::klepsydra_dir(app);
+    let of_message = dir.clone();
     let clips: Clips = Arc::new(move |id: &str| klepsydra_fleet::reply::read(dir.as_deref()?, id));
+    let messages: Messages =
+        Arc::new(move |id: &str| klepsydra_fleet::reply::message(of_message.as_deref()?, id));
     let dirs = crate::usage_dirs(app);
     let of = app.clone();
     let usage: Usage = Arc::new(move || {
@@ -124,7 +127,7 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
         klepsydra_fleet::hidden::mark(&mut readings, &crate::accounts::now(&of));
         readings
     });
-    match Server::spawn(ADDR, assets, clips, Some(usage)) {
+    match Server::spawn(ADDR, assets, clips, messages, Some(usage)) {
         Ok(server) => {
             server.set_theme(crate::theme::saved(app));
             server.set_palette(crate::palette::saved(app));

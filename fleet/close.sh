@@ -100,7 +100,7 @@ owns_process() { # PANE_PID PID START
 }
 
 write_session_ended() { # SID REASON FILE NOW
-  local sid=$1 reason=$2 f=$3 now=$4 old="" new tmp
+  local sid=$1 reason=$2 f=$3 now=$4 old="" new
   [[ -f $f && ! -L $f ]] || return 0
   { old=$(<"$f"); } 2>/dev/null
   new=$(jq -c --arg reason "$reason" --argjson now "$now" '
@@ -109,10 +109,7 @@ write_session_ended() { # SID REASON FILE NOW
     | .ended = {reason: $reason, at: $now} | .state_at = $now | .written_at = $now
     | del(.browser)' "$f" 2>/dev/null)
   [[ -n $new ]] || return 0
-  tmp=$f.$$.tmp
-  if printf '%s\n' "$new" >"$tmp" 2>/dev/null; then
-    mv -f -- "$tmp" "$f" 2>/dev/null || rm -f -- "$tmp"
-  fi
+  put_session "$f" "$new"
   history_state "$KLEPSYDRA_DIR" "$now" "$sid" "$old" "$new"
 }
 

@@ -1299,6 +1299,229 @@ def comfortable(wall, width, cards):
     return page
 
 
+# What the open session view shows and whether any of it is cut or off the page.
+VIEW = """() => {
+  const v = document.getElementById('portrait');
+  const box = (el) => el.getBoundingClientRect();
+  const shown = (el) => el.checkVisibility() && box(el).width > 0;
+  const text = (q) => { const el = v.querySelector(q); return el && shown(el) ? el.textContent : null; };
+  const pane = v.querySelector('.view-text');
+  const parts = [...v.querySelectorAll('.view-text *, .view-acts button, .view-acts a')].filter(shown);
+  const art = [...v.querySelectorAll('.full')].find((el) => shown(el));
+  return { open: v.open, name: text('#portrait-name'), state: text('.view-state .words'), task: text('.view-task'), ask: text('.view-ask'),
+    message: text('.view-message'), prompt: text('.view-prompt'), facts: [...v.querySelectorAll('.view-facts dt')].map((d) => d.textContent),
+    // Cut: words past their own box, or a box past the view's side.
+    cut: parts.filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible' || box(el).right > box(v).right + 0.5 || box(el).left < box(v).left - 0.5).map((el) => el.className || el.tagName),
+    side: pane.scrollWidth > pane.clientWidth + 1,
+    acts: [...v.querySelectorAll('.view-acts button, .view-acts a')].filter(shown).every((el) => box(el).bottom <= box(v).bottom + 0.5 && box(el).top >= box(pane).bottom - 1),
+    art: art ? { left: box(art).right <= box(pane).left + 1, above: box(art).bottom <= box(pane).top + 1, wide: +(box(art).width / box(v).width).toFixed(2) } : null,
+    inside: box(v).left >= 0 && box(v).top >= 0 && box(v).right <= innerWidth && box(v).bottom <= innerHeight,
+    moving: v.getAnimations().length, focus: document.activeElement.className || document.activeElement.id }; }"""
+
+
+def session_view(wall):
+    """A click on a card opens its session (#968): the figure beside every text the card holds, uncut, its whole message
+    read from the app, repainted by each snapshot; Escape gives focus back. A card's own controls open nothing else."""
+    whole = "First paragraph of a long answer. " * 40 + "\n\n- the **last** item"
+    for width, height in ((1920, 1000), (960, 1000), (420, 900), (900, 420)):
+        snap = crowd(8, long=True)
+        snap["sessions"][0] |= {"reply": {"text": LINE * 6, "at": int(time.time()) - 60}, "said": None}  # crowd leaves the orchestrator's words short
+        page = app_wall(wall, width, height, snap, "E")
+        shown = {s["session_id"]: max((s.get("reply"), s.get("said")), key=lambda m: m["at"] if m else -1) for s in snap["sessions"]}
+        page.evaluate("([shown, t]) => { window.__answers = { ...window.__answers, session_message: ({ id }) => (shown[id]?.text ?? '') + t }; }", [shown, whole])
+        ids = page.evaluate("[...document.querySelectorAll('#wall > .card')].filter((c) => c.checkVisibility()).map((c) => c.dataset.key)")
+        bad = []
+        for key in ids:
+            page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", key)
+            page.wait_for_function("document.querySelector('.view-message').textContent.includes('the last item') || !document.getElementById('portrait').open", timeout=5000)
+            got = page.evaluate(VIEW)
+            card = page.evaluate("(k) => { const c = [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k); return { name: c.querySelector('.name').textContent, task: c.querySelector('.task').textContent, asking: c.classList.contains('asking') }; }", key)
+            placed = got["art"] is None or height < 520 or (got["art"]["above"] if width <= 760 else got["art"]["left"])
+            if not (got["open"] and got["name"] == card["name"] and got["task"] == card["task"] and bool(got["ask"]) == card["asking"] and "• the last item" in got["message"]
+                    and {"Repo", "Branch"} <= set(got["facts"]) and not got["cut"] and not got["side"] and got["acts"] and got["inside"] and placed and got["moving"] == 0):
+                bad.append((key, {**got, "message": got["message"][-30:]}))
+            page.keyboard.press("Escape")
+            page.wait_for_function("!document.getElementById('portrait').open && !document.getElementById('portrait').contains(document.activeElement)")
+            back = page.evaluate("[document.activeElement.className, document.activeElement.closest('.card')?.dataset.key]")
+            if back != ["look", key]:
+                bad.append((key, back))
+        wall.check(len(ids) >= 5 and not bad, f"{width}x{height}: each card opens whole, nothing cut, and gives focus back", bad[:2])
+        page.close()
+
+    page = app_wall(wall, 1920, 1000, crowd(4), "E")
+    page.locator("#wall > .card .task").nth(1).click()
+    snap = crowd(4)
+    snap["sessions"][1] |= {"name": "A new task came in", "reply": {"text": "The newest words", "at": int(time.time()) + 5}, "said": None}
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function("document.querySelector('.view-task').textContent === 'A new task came in'")
+    live = page.evaluate(VIEW)
+    asked = page.evaluate("window.__calls.filter(([c]) => c === 'session_message').length")
+    wall.check(live["message"] == "The newest words" and asked == 0, "an open view follows its session; a message the card holds whole is never asked for", [live["message"], asked])
+    snap["sessions"].pop(1)
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function("document.querySelectorAll('#wall > .card').length === 3")
+    left = page.evaluate(VIEW)
+    gone = page.evaluate("[document.querySelector('.view-state .words').textContent, document.querySelector('.view-jump').getAttribute('aria-disabled')]")
+    wall.check(left["open"] and left["message"] == "The newest words" and gone == ["left the wall", "true"], "its card gone, the view keeps its last words, says so and has nothing left to press", [left["message"], gone])
+    page.keyboard.press("Escape")
+
+    page.evaluate("window.__calls.length = 0")
+    page.locator("#wall > .card .jump:visible").first.click()
+    wall.check(not page.evaluate("document.getElementById('portrait').open") and page.evaluate("window.__calls.some(([c]) => c === 'jump_to_terminal')"),
+               "a card's own button does its own work and opens no view", page.evaluate("window.__calls"))
+    page.evaluate("getSelection().selectAllChildren(document.querySelector('#wall > .card .reply'))")
+    page.evaluate("document.querySelector('#wall > .card .reply').click()")
+    wall.check(not page.evaluate("document.getElementById('portrait').open"), "a click that ends a selection opens nothing", page.evaluate("getSelection().toString().length"))
+    page.evaluate("getSelection().removeAllRanges()")
+    for control in (".menu", ".jump"):
+        page.evaluate("(q) => [...document.querySelectorAll('#wall > .card ' + q)].find((b) => b.checkVisibility()).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))", control)
+        wall.check(not page.evaluate("document.getElementById('portrait').open"), f"{control} opens no view", control)
+        page.keyboard.press("Escape")
+    # A press on Open terminal that slides off it before it is let go is taken back: it does nothing at all.
+    page.evaluate("window.__calls.length = 0")
+    at = [page.locator(f"#wall > .card:nth-of-type(2) {q}").bounding_box() for q in (".jump", ".task")]
+    page.mouse.move(at[0]["x"] + 8, at[0]["y"] + 8)
+    page.mouse.down()
+    page.mouse.move(at[1]["x"] + 8, at[1]["y"] + 8, steps=4)
+    page.mouse.up()
+    slid = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal'), getSelection().isCollapsed]")
+    wall.check(slid == [False, False, True], "a press on Open terminal let go over the task opens nothing", slid)
+    # A double click by the card's outer edge, where the view leaves its backdrop, opens the view and keeps it.
+    edge = page.locator("#wall > .card").nth(1).bounding_box()
+    page.mouse.dblclick(edge["x"] + edge["width"] - 6, edge["y"] + 6)
+    twice = page.evaluate("document.getElementById('portrait').open")
+    wall.check(twice, "a double click opens the view once and leaves it open", twice)
+    page.keyboard.press("Escape")
+    # However slow its second click: here on Open terminal, where the view has put it.
+    page.locator("#wall > .card .task").first.click()
+    jump = page.locator("#portrait .view-jump").bounding_box()
+    page.evaluate("window.__calls.length = 0")
+    page.wait_for_timeout(700)
+    page.mouse.move(jump["x"] + jump["width"] / 2, jump["y"] + jump["height"] / 2)
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+    late = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal')]")
+    wall.check(late == [True, False], "a slow second click presses nothing in the view it opened", late)
+    for _ in range(2):  # Shift, held until it repeats
+        page.keyboard.down("Shift")
+    page.mouse.down(click_count=3)
+    page.mouse.up(click_count=3)
+    page.keyboard.up("Shift")
+    held = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal')]")
+    wall.check(held == [True, False], "nor does one with a modifier key held: only a key that does something ends a double click", held)
+    # A key between two clicks makes them two: the view shut by Escape opens again at once.
+    page.keyboard.press("Escape")
+    again = page.locator("#wall > .card .task").first.bounding_box()
+    page.mouse.move(again["x"] + 4, again["y"] + 4)
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+    back = page.evaluate("document.getElementById('portrait').open")
+    wall.check(back, "a click right after Escape opens the view again", back)
+    page.mouse.move(jump["x"] + jump["width"] / 2, jump["y"] + jump["height"] / 2)
+    page.evaluate("window.__calls.length = 0")
+    page.mouse.down(click_count=3)
+    page.mouse.up(click_count=3)
+    third = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal')]")
+    wall.check(third == [True, False], "and the click that makes it a double one presses nothing in it", third)
+    # A double click outside shuts the view, and its second click does nothing beneath: not on the figure, Open terminal or the
+    # menu, and not on a card's words, which would open a view again. Each at a place the view leaves clear.
+    for control in (".look", ".jump", ".menu", ":is(.task, .name, .reply, .where)"):
+        if not page.evaluate("document.getElementById('portrait').open"):
+            page.locator("#wall > .card .task").first.click()
+        page.wait_for_timeout(350)  # it has grown to its place
+        at = page.evaluate("""(q) => { const v = document.getElementById('portrait').getBoundingClientRect();
+          return [...document.querySelectorAll('#wall > .card ' + q)].filter((b) => b.checkVisibility()).map((b) => b.getBoundingClientRect())
+            .map((r) => [r.x + r.width / 2, r.y + r.height / 2]).find(([x, y]) => (x < v.left - 4 || x > v.right + 4 || y < v.top - 4 || y > v.bottom + 4) && x > 0 && y > 0 && x < innerWidth && y < innerHeight) ?? null; }""", control)
+        page.evaluate("window.__calls.length = 0")
+        if at:
+            page.mouse.dblclick(*at)
+        done = at and page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal'), document.querySelector('.menu[aria-expanded=true]') !== null]")
+        wall.check(done == [False, False, False], f"a double click outside, over {control}, only shuts the view", [at, done])
+    page.evaluate("getSelection().removeAllRanges()")
+    # Nor does one that shuts something else: a double click on Cancel, whose second click falls on what its dialog
+    # covered, a card's words and then its figure.
+    for under in (".task", ".look"):
+        page.evaluate("getSelection().removeAllRanges()")
+        page.locator("#wall > .card:not(.orchestrator) .menu:visible").first.click()
+        page.get_by_role("menuitem", name="End session…").click()
+        page.wait_for_function("document.getElementById('end-dialog').open")
+        at = page.evaluate("""(q) => { const mid = (el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+          const d = document.getElementById('end-dialog'), to = mid(document.querySelector('#wall > .card ' + q)), from = mid(d.querySelector('.end-cancel'));
+          d.style.translate = `${to[0] - from[0]}px ${to[1] - from[1]}px`;
+          return to; }""", under)
+        page.mouse.dblclick(*at)
+        left = page.evaluate("([x, y, q]) => [document.getElementById('end-dialog').open, document.getElementById('portrait').open, document.elementFromPoint(x, y)?.closest('#wall > .card ' + q) !== null]", [*at, under])
+        page.evaluate("document.getElementById('end-dialog').style.translate = ''")
+        wall.check(left == [False, False, True], f"a double click on Cancel over a card's {under} shuts its dialog and opens no session", left)
+        page.evaluate("document.getElementById('portrait').close()")
+    page.evaluate("getSelection().removeAllRanges()")
+    # A mark is no control: a click on it opens the session as one beside it does.
+    page.evaluate("() => { const m = document.querySelector('#wall > .card .partial'); m.hidden = false; m.closest('.ledger-line').hidden = false; m.textContent = 'partial'; }")
+    page.locator("#wall > .card .partial").first.click()
+    marked = page.evaluate("document.getElementById('portrait').open")
+    wall.check(marked, "a click on a card's mark opens its session", marked)
+    page.keyboard.press("Escape")
+    page.evaluate("getSelection().removeAllRanges()")
+    page.locator(OPENER).first.focus()
+    page.keyboard.press("Enter")
+    # A selection dragged past the view's edge leaves it open; a press on the backdrop shuts it.
+    box = page.locator("#portrait .view-task").bounding_box()
+    page.mouse.move(box["x"] + 5, box["y"] + 5)
+    page.mouse.down()
+    page.mouse.move(4, 4, steps=4)
+    page.mouse.up()
+    still = page.evaluate("document.getElementById('portrait').open")
+    page.mouse.click(4, 4)
+    wall.check(still and not page.evaluate("document.getElementById('portrait').open"), "a selection dragged out of the view keeps it, a click outside shuts it", still)
+    page.locator(OPENER).first.focus()
+    page.keyboard.press("Enter")
+    page.evaluate("window.__calls.length = 0")
+    page.click("#portrait .view-jump")
+    wall.check(page.evaluate("window.__calls.some(([c]) => c === 'jump_to_terminal')"), "Enter on the figure opens the view, whose Open terminal reaches the session", page.evaluate("window.__calls"))
+    page.close()
+
+    # The whole message: a read that failed is asked again, another message's is never shown, a view opens at its top.
+    snap = crowd(4, long=True)
+    card = snap["sessions"][1]
+    words = "The same first words. " * 20
+    card |= {"reply": {"text": words[:300], "at": int(time.time()) - 60}, "said": None}
+    page = app_wall(wall, 1920, 1000, snap, "E")
+    page.evaluate("() => { window.__whole = () => Promise.reject('gone'); window.__answers = { ...window.__answers, session_message: () => window.__whole() }; }")
+    says = "document.querySelector('.view-message').textContent"
+    page.locator("#wall > .card .task").nth(1).click()
+    page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
+    page.wait_for_timeout(50)
+    failed = page.evaluate(says)
+    page.evaluate("(t) => { window.__whole = () => t; }", words + "First ending. " + "More of it. " * 300)
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function(f"{says}.includes('First ending.')")
+    page.evaluate("document.querySelector('.view-text').scrollTop = 400")
+    page.keyboard.press("Escape")
+    card["reply"]["at"] += 30
+    page.evaluate("(t) => { window.__whole = () => t; }", words + "Second ending. " + "More of it. " * 300)  # long enough to scroll
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.locator("#wall > .card .task").nth(1).click()
+    page.wait_for_function(f"{says}.includes('Second ending.')")
+    top = page.evaluate("document.querySelector('.view-text').scrollTop")
+    page.keyboard.press("Escape")
+    card["reply"]["at"] += 30
+    page.evaluate("() => { window.__whole = () => 'Words of another message altogether'; window.__calls.length = 0; }")
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.locator("#wall > .card .task").nth(1).click()
+    page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
+    page.wait_for_timeout(50)
+    other = page.evaluate(says)
+    wall.check(failed.endswith("\u2026") and top == 0 and other.startswith("The same first words.") and "another" not in other,
+               "a failed read is asked again, a newer message with the same start shows its own end, and another message's words never show", [failed[-20:], top, other[-40:]])
+    page.close()
+
+    page = wall.open(1920, 1000, 8)
+    page.locator("#wall > .card .task").nth(1).click()
+    grows = page.evaluate("document.getElementById('portrait').getAnimations().map((a) => [a.effect.getTiming().duration, a.effect.getKeyframes()[0].transform !== 'none'])")
+    wall.check(grows == [[240, True]], "with motion allowed the view grows out of its card, once", grows)
+    page.close()
+
+
 def portrait_dialog(wall):
     """The figure opens the full portrait: Enter, Space and a click open it;
     Escape, Close and the backdrop close it; focus goes back to the figure,
@@ -1328,7 +1551,7 @@ def portrait_dialog(wall):
         page.wait_for_function("!document.getElementById('portrait').open && !document.getElementById('portrait').contains(document.activeElement)")
         closed = page.evaluate(state)
         wall.check(
-            opened["open"] and who == f"View {opened['name']}'s portrait" and not closed["open"] and closed["focus"] == opener,
+            opened["open"] and who == f"Open {opened['name']}'s session" and not closed["open"] and closed["focus"] == opener,
             f"{key} opens, {closer} closes, focus returns",
             [opened, closed],
         )
@@ -10237,6 +10460,7 @@ def main() -> int:
             faces_in_the_ledger,
             drawer_follows_snapshots,
             portrait_dialog,
+            session_view,
             idle_loop,
             idle_loop_beside,
             orchestrator_pinned,

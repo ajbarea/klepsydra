@@ -1,5 +1,25 @@
 # IMPL: klepsydra main
 
+## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
+- **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each
+  snapshot. The hook keeps a message longer than the card's 300 characters (8,000 at most) in the session's file; `session_message` (app) and `/message/<id>` (phone
+  server, only for a card the phone shows) read it when a view opens, so no snapshot carries it. On the phone a tap opens the view, with Open in Claude in it.
+- **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet`; `bash hooks/test_fleet.sh`; the wall suite's `session_view portrait_dialog portrait_moves dialog_backdrop_only`; the phone suite.
+- **Reviewed**: r2 (fresh Opus), no Blocking, 3 Should-fix (a cut message could look whole; a press let go off its button had no test; the session's file was readable by other
+  users of a native Linux) and 4 nits, all fixed. The route has no pairing of its own: loopback or a `*.ts.net` Host, and Tailscale's rules.
+- **Reviewed**: r3 (fresh Opus, on the fixes alone), 1 Should-fix (the resume service and `fleet close` rewrote the session's file readable by all: both now go through
+  `put_session` in `fleet/lib.sh`) and 4 nits, all fixed.
+- **Reviewed**: r4 (fresh Opus, on r3's fixes), 1 Blocking (`put_session` sat inside the day-log block two files must share) and 3 Should-fix (the browser hook wrote the
+  session's file readable by all; a double click over a card's control, or a slow one, still pressed what the view uncovered): fixed. A double click is now one click by the view's state at its first, no clock.
+- **Reviewed**: r5 (fresh Opus, on r4's fixes), no Blocking, 2 Should-fix: the second click of a double click on a dialog's Cancel opened the session beneath (only a first click opens one now, `firstClick`);
+  `scripts-parse.test.js` read classic scripts as modules and skipped `.mjs`. Nits fixed: the README names the whole message, the hook hands the old file to jq by descriptor, never on its command line.
+- **Reviewed**: r6 (fresh Opus, on r5's fixes), no Blocking, 2 Should-fix, both the same fault beside the one fixed: a figure under Cancel still opened (the rule sits in `showPortrait` now), and the transcript's
+  newest words went to jq as an argument (by descriptor now, the other engines' reply too). A held modifier key no longer makes a second click a first.
+- **Reviewed**: r7 (fresh Opus, on r6's fixes): clean.
+- **Known limits**: a phone that counts each tap as a first click may act on a double tap's second one; `wrapup/<id>.json` keeps the default umask, as before.
+- **Checked** on the no-scroll wall's code: the wall suite's view, dialog, fold and group cases (40), the phone suite (296), the hook suite (812).
+- **Next**: #1097 (the no-scroll wall) merges first; then move this branch onto main, the push checks, the PR (its clip is on `pr-assets` in `968/`). Then the picked cards, on feat/cards-pick-968.
+
 ## Branch feat/wall-fit-968 (#968, closes #967): in Auto the wall never scrolls
 - **Slice**: `src/fleet/cardfit.js` (pure: the sizes, the columns each allows, `pickFit`) and `wall.js`'s `wallProbe`, one unseen copy laid out for each try.
   `wearFit` writes the pick on the wall as `data-density`, `data-fit`, `data-fold`, `data-cols`; `wall.css` draws it. Spare height goes to the messages through

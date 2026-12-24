@@ -702,6 +702,9 @@ export function engineInfo(engine, model) {
   };
 }
 
+/** Whether the hook cut `text` at its 300 characters (PROMPT_CHARS): the rest is one question away. */
+const hookCut = (text) => [...(text ?? "")].length >= 300;
+
 /** One card on the wall; `request` is the snapshot's wrap-up, when one is shown, and `native` its flag for a native Linux app, which reaches tmux itself. */
 export function card(s, cast, nowMs, request = null, native = false) {
   const who = identity(s, cast);
@@ -771,6 +774,10 @@ export function card(s, cast, nowMs, request = null, native = false) {
     prompt: plainText(s.prompt?.text ?? null),
     reply: plainText(nowReply),
     said: plainText(s.said?.text ?? null),
+    message: nowReply, // as the hook sent it, for the session view (sessionview.js)
+    messageAt: Math.max(saidAt, replyAt),
+    messageCut: hookCut(nowReply),
+    promptCut: hookCut(s.prompt?.text),
     error: s.status === "error" ? s.error ?? null : null,
     ledger: ledgerLine(s.ledger, s.ledger_partial === true, s.call_tokens),
     updated: s.status === "ended" ? null : updatedText(s, nowMs), // the pill's age says it

@@ -237,8 +237,9 @@ wearing() { # ID FACE [jq object to add]
     state_at: $now, written_at: $now} + (if $f == "" then {} else {face: $f} end) + $more' >"$dir/fleet/$1.json"
 }
 
-out=$(fire session-start.json); rc=$?
+out=$(umask 022; fire session-start.json); rc=$?
 check "start: exit 0" "$rc" "0"
+check "#968: a session's file, which holds what was said, is its owner's alone" "$(stat -c %a "$file")" "600"
 check "start: prints nothing" "$out" ""
 check "start: not started" "$(field '[.v, .state, .reason, .state_at, .started_at]')" "[1,\"new\",null,$now,$now]"
 check "start: launch dir" "$(field .launch_dir)" "\"$wt\""
@@ -476,6 +477,58 @@ now=1792353084
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "changed PostToolUse rewrites file with new said and updated at" \
   "$(field '[.said.text, .said.at, .written_at]')" '["Narration updated",1792353084,1792353084]'
+
+# A message past the card's cut is kept nearly whole beside it, for the session view (#968).
+long_msg=$(printf 'm%.0s' {1..8100})
+jq -cn --arg t "$long_msg" '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:$t}]}}' >>"$unchanged_transcript"
+now=1792353085
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a long message: cut on the card, kept to 8000 characters beside it" \
+  "$(field '[(.said.text | length), (.said.whole | length), .said.at]')" '[300,8000,1792353085]'
+now=1792353086
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "the same long message again rewrites nothing" "$(field '[.said.at, (.said.whole | length)]')" '[1792353085,8000]'
+cat >>"$unchanged_transcript" <<'EOF'
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Narration updated"}]}}
+EOF
+now=1792353084
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a short message after it leaves no long one behind" "$(field '[.said.text, .said.whole]')" '["Narration updated",null]'''
+fire stop.json ".last_assistant_message = \"${long_msg:0:300}\""
+check "a message exactly as long as the card's cut is kept beside it too, so the view knows it is whole" "$(field '[(.reply.text | length), .reply.whole == .reply.text]')" '[300,true]'
+fire stop.json ".last_assistant_message = \"${long_msg:0:299}\""
+check "one character shorter is not" "$(field '[(.reply.text | length), .reply.whole]')" '[299,null]'
+# Any user may read a command line: no words of a session's file, nor of the event, are ever in one.
+mkdir -p "$work/jq-args"
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/jq-args.log"\nexec "%s" "$@"\n' "$work" "$(command -v jq)" >"$work/jq-args/jq"
+chmod +x "$work/jq-args/jq"
+fire stop.json '.last_assistant_message = "said in private"'
+jq -cn '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:"said in private, on the way"}]}}' >"$work/private.jsonl"
+for event in user-prompt pre-tool-question post-tool-bash stop; do
+  now=$((now + 1))
+  fire "$event.json" ".transcript_path = \"$work/private.jsonl\" | if .hook_event_name == \"Stop\" then .last_assistant_message = \"said in private too\" else . end" PATH="$work/jq-args:$PATH"
+  [[ $event == post-tool-bash ]] && private_said=$(field .said.text)
+done
+check "#968: what was said never shows on a command line" \
+  "$private_said $(field .reply.text) $(($(grep -c -- --rawfile "$work/jq-args.log") >= 4)) $(grep -c 'said in private' "$work/jq-args.log")" \
+  '"said in private, on the way" "said in private too" 1 0'
+# A reply keeps its own whole text, through the narration and the prompt that come after it.
+now=1792353084
+fire stop.json ".last_assistant_message = \"$long_msg\""
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a long reply is kept whole, and a short narration after it leaves it be" \
+  "$(field '[(.reply.text | length), (.reply.whole | length), .said.whole]')" '[300,8000,null]'
+fire user-prompt.json
+check "a new prompt drops the narration and keeps the reply's whole text" "$(field '[.said, (.reply.whole | length)]')" '[null,8000]'
+# Both at their longest, in characters JSON writes as six: the file still reaches jq whole.
+esc_msg=$(printf '\\u0001%.0s' {1..8100})
+fire stop.json ".last_assistant_message = \"$esc_msg\""
+fire post-tool-bash.json "del(.transcript_path) | .last_assistant_message = \"$esc_msg\""
+now=1792353085
+fire stop.json '.last_assistant_message = "Short again"'
+check "a session file with both at their longest is still read and written" "$(field '[.reply.text, .reply.whole, (.said.whole | length)]')" '["Short again",null,8000]'
+now=1792353084
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 
 now=1792353086
 empty_transcript="$work/empty-transcript.jsonl"

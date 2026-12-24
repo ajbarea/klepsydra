@@ -313,7 +313,9 @@ test("only Ping and a card's reply button make a sound", () => {
   assert.ok(phone.includes("audio.src = clipUrl(id, at);") && !/\bawait\b/.test(phone.replace(/\/\/.*$/gm, "")), "on the phone play() runs inside the press, no await before it");
   const wall = read("src/fleet/wall.js");
   assert.equal(wall.match(/replayer\.toggle\(/g).length, 1, "it plays only from a press of a card's play button");
-  assert.match(wall, /const play = e\.target\.closest\("\.play"\);\n\s*if \(play\) \{\n[^}]*replayer\.toggle\(/);
+  assert.match(wall, /const play = e\.target\.closest\("\.play"\);\n\s*if \(play\) \{\n[^}]*playReply\(/);
+  assert.match(wall, /if \(c && e\.target\.closest\("\.view-play"\)\) playReply\(/, "and the session view's own button");
+  assert.equal(wall.match(/\bplayReply\(/g).length, 3, "the function and its two presses");
   for (const f of RUST.filter((f) => f !== PING)) assert.deepEqual(makesNativeSound(read(f)), [], f);
   // The one audio feature Ping needs, and no audio crate.
   for (const f of CARGO) {

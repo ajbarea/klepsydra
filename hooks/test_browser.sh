@@ -154,6 +154,7 @@ sessions() { rm -rf -- "${K:?}/fleet"; sess $S1 100 1000; sess $S2 700 7000; ses
 tree; sessions
 bash "$script" --sync
 check "a sync marks each live session whose claude holds a browser open" "$(mark $S1),$(mark $S2)" "open,open"
+check "a written session's file is its owner's alone" "$(stat -c %a "$K/fleet/$S1.json")" "600"
 check "an earlier claude on a reused pid (another start time) died: its mark goes" "$(mark $S3)" "-"
 before=$(stat -c '%i %Y' "$K/fleet/$S1.json"); touch -d @1 "$K/fleet/$S1.json"; before=$(stat -c '%i %Y' "$K/fleet/$S1.json")
 bash "$script" --sync

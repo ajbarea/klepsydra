@@ -934,7 +934,7 @@ def main() -> int:
                 run.check(gone, "the gauges scroll away under the tally", gone)
                 page.evaluate("window.scrollTo(0, 0)")
 
-                # A tap on the card, off its controls, opens its Remote Control link.
+                # A tap on the card, off its controls, opens its session (#968), with its Remote Control link in it.
                 card = page.locator(".card.has-remote")
                 run.check(card.count() == 1, "one card has a link", card.count())
                 clash = card.evaluate("""(c) => {
@@ -946,18 +946,30 @@ def main() -> int:
                   return {covers: texts.filter((e) => hit(r(e))).map((e) => e.className), nameCut: name.scrollWidth > name.clientWidth};
                 }""")
                 run.check(clash == {"covers": [], "nameCut": False}, "the link covers no text and leaves the name whole", clash)
+                card.locator(".task").tap()
+                page.wait_for_selector("#portrait[open]")
+                page.wait_for_timeout(400)  # past its growing out of the card
+                view = page.evaluate("""() => { const v = document.getElementById('portrait'), r = v.getBoundingClientRect(), a = v.querySelector('.view-remote').getBoundingClientRect();
+                  return { inside: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, link: Math.round(a.height), jump: v.querySelector('.view-jump').checkVisibility(),
+                    side: v.querySelector('.view-text').scrollWidth > v.querySelector('.view-text').clientWidth }; }""")
+                run.check(view["inside"] and view["link"] >= 44 and not view["jump"] and not view["side"], "a tap on the card opens its session in the page, no terminal button", view)
                 with ctx.expect_page() as popup:
-                    card.locator(".task").tap()
+                    page.locator("#portrait .view-remote").tap()
                 tab = popup.value
                 tab.wait_for_load_state()
-                run.check(tab.url == REMOTE, "a tap on the card opens its session", tab.url)
+                run.check(tab.url == REMOTE, "Open in Claude there opens it on claude.ai", tab.url)
                 tab.close()
                 page.bring_to_front()
+                page.locator("#portrait button.close").tap()
+                page.wait_for_selector("#portrait[open]", state="detached")
                 plain = page.locator(".card:not(.has-remote)").first
                 before = len(ctx.pages)
                 plain.locator(".task").tap()
                 page.wait_for_timeout(300)
-                run.check(len(ctx.pages) == before, "a card without a link is no link", len(ctx.pages))
+                linked = page.evaluate("[document.getElementById('portrait').open, document.querySelector('#portrait .view-remote').checkVisibility()]")
+                run.check(len(ctx.pages) == before and linked == [True, False], "a card without a link opens its session, which offers none", [len(ctx.pages), linked])
+                page.keyboard.press("Escape")
+                page.wait_for_selector("#portrait[open]", state="detached")
 
                 # Full text: on each card that cuts text short and on no other; a
                 # press unfolds it in place, opens nothing and asks the server nothing.
@@ -1257,15 +1269,17 @@ def main() -> int:
                 # server sends the video in the ranges Chromium asks for, past the service worker.
                 desk = browser.new_context(viewport={"width": 1920, "height": 2400})
                 big = desk.new_page()
-                ranges = []
+                ranges, wrong = [], []
+                big.on("pageerror", lambda e: wrong.append(str(e)[:200]))
                 big.on("response", lambda r: r.url.endswith(".webm") and ranges.append([r.status, r.headers.get("content-type")]))
                 big.goto(f"http://{addr}/")
                 playing = wait_until(big, "document.querySelector('.card.has-loop video.loop')?.currentTime > 0.3", 20)
                 loop = big.evaluate("""() => { const v = document.querySelector('video.loop');
                   return v && { src: v.currentSrc.split('/').pop(), paused: v.paused, shown: v.checkVisibility(), density: document.getElementById('wall').dataset.density }; }""")
-                run.check(playing and loop["shown"] and not loop["paused"] and loop["src"] == "hephaestus-idle-1x.webm"
+                held = big.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.className).concat(document.getElementById('link')?.textContent ?? '')")
+                run.check(playing and loop and loop["shown"] and not loop["paused"] and loop["src"] == "hephaestus-idle-1x.webm"
                           and ranges and all(r == [206, "video/webm"] for r in ranges),
-                          "on a wide screen in Chrome his loop plays from the server, sent in ranges as video/webm", [loop, ranges])
+                          "on a wide screen in Chrome his loop plays from the server, sent in ranges as video/webm", [loop, ranges, wrong, held])
                 desk.close()
                 # On the phone (390 px, one column) his card keeps the still figure.
                 still = page.evaluate("(() => { const v = document.querySelector('.card.has-loop video.loop'); return v && [v.checkVisibility(), v.paused]; })()")

@@ -1,11 +1,12 @@
 // The phone wall's service worker: keeps the app shell (the page and its
 // files) so the Home Screen app opens without the network. The fleet itself,
-// /fleet.json, /events and the reply clips under /audio/, is never cached or
-// answered from here: a stale wall must never pass for a live one. A request
+// /fleet.json, /events, its day, the reply clips under /audio/ and the
+// messages under /message/, is never cached or answered from here: a stale wall must never pass for a live one. A request
 // for a range (a video asks its file in parts) goes to the network untouched:
 // the cache keeps whole responses only.
-const SHELL = "klepsydra-shell-v1";
-const LIVE = new Set(["/fleet.json", "/events"]);
+const SHELL = "klepsydra-shell-v2";
+const LIVE = new Set(["/fleet.json", "/events", "/day.json"]);
+const OWN = /^\/(audio|message)\//;
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.add("/")).then(() => self.skipWaiting()));
@@ -24,7 +25,7 @@ self.addEventListener("activate", (e) => {
 // copy only when the network fails.
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== self.location.origin || LIVE.has(url.pathname) || url.pathname.startsWith("/audio/") || e.request.headers.has("range")) return;
+  if (e.request.method !== "GET" || url.origin !== self.location.origin || LIVE.has(url.pathname) || OWN.test(url.pathname) || e.request.headers.has("range")) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

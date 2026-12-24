@@ -65,6 +65,8 @@ pub type Assets = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
 /// keryx's latest reply clip for a session id (`reply::read`).
 pub type Clips = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+/// The whole of a session's latest message, by session id, when its card cuts it.
+pub type Messages = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Every usage reading, as `read_usage` gives the gauge (`usage::read`).
 pub type Usage = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
@@ -196,6 +198,8 @@ enum Route {
     WhatsNew,
     /// A session's latest spoken reply, by its id.
     Clip(String),
+    /// The whole of the message a session's card cuts, by its id.
+    Message(String),
 }
 
 /// The parts of a request that decide its answer.
@@ -306,6 +310,10 @@ fn route(path: &str) -> Option<Route> {
         _ if path.starts_with("/audio/") => {
             let id = &path["/audio/".len()..];
             crate::session::is_session_id(id).then(|| Route::Clip(id.into()))
+        }
+        _ if path.starts_with("/message/") => {
+            let id = &path["/message/".len()..];
+            crate::session::is_session_id(id).then(|| Route::Message(id.into()))
         }
         _ => {
             let file = path.strip_prefix('/')?;
@@ -447,6 +455,7 @@ struct Shared {
     bound: SocketAddr,
     assets: Assets,
     clips: Clips,
+    messages: Messages,
     snapshots: watch::Receiver<Option<Bytes>>,
     /// The fleet's day as JSON, once the app has read it.
     day: Arc<std::sync::Mutex<Option<Bytes>>>,
@@ -643,6 +652,20 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
         },
         Route::Day => latest(&s.day, only_head),
         Route::WhatsNew => latest(&s.whatsnew, only_head),
+        // Only for a card the phone shows, and only its latest message: more of what the card says.
+        Route::Message(id) => match s.snapshots.borrow().clone() {
+            Some(json) if shows(&json, &id) => match (s.messages)(&id) {
+                Some(text) => answer(
+                    StatusCode::OK,
+                    Some("text/plain; charset=utf-8"),
+                    "no-store",
+                    Some(Bytes::from(text)),
+                    only_head,
+                ),
+                None => refuse(StatusCode::NOT_FOUND),
+            },
+            _ => refuse(StatusCode::NOT_FOUND),
+        },
         // Only a card the phone shows with a clip: what its wall would offer.
         Route::Clip(id) => match s.snapshots.borrow().clone() {
             Some(json) if offers_clip(&json, &id, req.uri().query()) => match (s.clips)(&id) {
@@ -763,6 +786,18 @@ fn ranged(
     r
 }
 
+/// Whether the phone's snapshot `json` shows session `id`.
+fn shows(json: &[u8], id: &str) -> bool {
+    serde_json::from_slice::<Value>(json).is_ok_and(|v| {
+        v.get("sessions")
+            .and_then(Value::as_array)
+            .is_some_and(|all| {
+                all.iter()
+                    .any(|s| s.get("session_id").and_then(Value::as_str) == Some(id))
+            })
+    })
+}
+
 /// Whether the phone's snapshot `json` shows session `id` with a reply clip.
 /// With `at=` in `query`, only that clip: Safari fetches a clip in several
 /// ranges, and a newer reply must not splice into the one already playing.
@@ -802,9 +837,10 @@ impl Server {
         addr: SocketAddrV4,
         assets: Assets,
         clips: Clips,
+        messages: Messages,
         usage: Option<Usage>,
     ) -> std::io::Result<Server> {
-        Self::spawn_with(addr, LIMITS, assets, clips, usage)
+        Self::spawn_with(addr, LIMITS, assets, clips, messages, usage)
     }
 
     pub fn spawn_with(
@@ -812,6 +848,7 @@ impl Server {
         limits: Limits,
         assets: Assets,
         clips: Clips,
+        messages: Messages,
         usage: Option<Usage>,
     ) -> std::io::Result<Server> {
         let std_listener = bind(addr)?;
@@ -833,6 +870,7 @@ impl Server {
             bound,
             assets,
             clips,
+            messages,
             snapshots: watcher,
             day: day.clone(),
             whatsnew: whatsnew.clone(),
@@ -1340,6 +1378,7 @@ mod tests {
 
     /// The one session the stub clip store has a clip for, and the clip.
     const CLIP_ID: &str = "cb9fa591-1514-44d1-a31c-eba4a7cb41ed";
+    const MESSAGE: &str = "the whole message";
     const CLIP: &[u8] = b"RIFF....WAVEfmt  a clip";
 
     /// The stub bundle: the wall, one of its files, and the gauge's page.
@@ -1406,11 +1445,13 @@ mod tests {
             exact(p)
         });
         let clips: Clips = Arc::new(|id: &str| (id == CLIP_ID).then(|| CLIP.to_vec()));
+        let messages: Messages = Arc::new(|id: &str| (id == CLIP_ID).then(|| MESSAGE.into()));
         let server = Server::spawn_with(
             SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
             limits,
             assets,
             clips,
+            messages,
             usage,
         )
         .unwrap();
@@ -1461,7 +1502,13 @@ mod tests {
         let SocketAddr::V4(taken) = p.server.addr() else {
             unreachable!()
         };
-        let again = Server::spawn(taken, Arc::new(tauri_get), Arc::new(|_| None), None);
+        let again = Server::spawn(
+            taken,
+            Arc::new(tauri_get),
+            Arc::new(|_| None),
+            Arc::new(|_| None),
+            None,
+        );
         assert!(again.is_err());
     }
 
@@ -1731,6 +1778,42 @@ mod tests {
             "/audio/x",
             &format!("/audio/{CLIP_ID}.wav"),
         ] {
+            assert_eq!(get(addr, "GET", bad, "").0, 404, "{bad}");
+        }
+        p.server.publish(&json!({"sessions": []}));
+        assert_eq!(
+            get(addr, "GET", &path, "").0,
+            404,
+            "its card has left the wall"
+        );
+    }
+
+    #[test]
+    fn a_message_is_served_only_for_a_card_the_phone_shows() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        let path = format!("/message/{CLIP_ID}");
+        assert_eq!(get(addr, "GET", &path, "").0, 404, "no snapshot yet");
+        let other = "0b6e1c5a-1111-4222-8333-444455556666";
+        p.server.publish(&json!({"sessions": [
+            {"session_id": CLIP_ID, "status": "done", "status_at": 1},
+            {"session_id": other, "status": "done", "status_at": 1},
+        ]}));
+        let (code, headers, body) = get(addr, "GET", &path, "");
+        let lower = headers.to_ascii_lowercase();
+        assert_eq!((code, body.as_slice()), (200, MESSAGE.as_bytes()));
+        assert!(
+            lower.contains("content-type: text/plain; charset=utf-8"),
+            "{headers}"
+        );
+        assert!(lower.contains("cache-control: no-store"), "{headers}");
+        assert_eq!(
+            get(addr, "GET", &format!("/message/{other}"), "").0,
+            404,
+            "its card already holds it whole"
+        );
+        assert_eq!(get(addr, "POST", &path, "").0, 405, "read-only");
+        for bad in ["/message/", "/message/../wall.html", "/message/x"] {
             assert_eq!(get(addr, "GET", bad, "").0, 404, "{bad}");
         }
         p.server.publish(&json!({"sessions": []}));
