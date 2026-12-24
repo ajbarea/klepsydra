@@ -1400,6 +1400,30 @@ def tight_cards_give_and_take(wall):
       return [pressed, lost];
     }""")
     wall.check(held[0] >= 3 and not held[1], "a pressed repo name keeps the focus while its answer shows", held)
+    # The mouse goes from that name to Open terminal: the button is still under the pointer as it is let go.
+    lost, tried = [], 0
+    page.evaluate("""() => { window.__opened = []; addEventListener('click', (e) => { const j = e.target.closest?.('.jump');
+      if (j) { window.__opened.push(j.closest('.card').dataset.key); e.preventDefault(); e.stopImmediatePropagation(); } }, true); }""")
+    for key in page.evaluate("[...document.querySelectorAll('#wall > .card.has-stand:not(.orchestrator, .slim)')].slice(0, 6).map((c) => c.dataset.key)"):
+        card = page.locator(f"#wall > .card[data-key='{key}']")
+        if not card.locator(".where .repo").is_visible():
+            continue
+        tried += 1
+        card.scroll_into_view_if_needed()
+        card.locator(".where .repo").evaluate("(n) => { n.tabIndex = 0; n.focus({ preventScroll: true }); }")
+        card.locator(".note").evaluate("(n) => { n.textContent = 'The folder /home/aj/ajsoftworks/klepsydra is not there any more. Open it from the terminal, or end the session.'; }")
+        laid(page)
+        card.locator(".jump").scroll_into_view_if_needed()
+        box = card.locator(".jump").bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(80)
+        page.mouse.up()
+        if key not in page.evaluate("window.__opened"):
+            lost.append(key)
+        card.locator(".note").evaluate("(n) => { n.textContent = ''; }")
+        laid(page)
+    wall.check(tried >= 3 and not lost, "a click on Open terminal lands after a pressed repo name's answer", [tried, lost])
     page.close()
     # A long note, on every card at once: no figure ends above its card's foot.
     for width, kind in [(w, k) for w in (420, 454, 930, 1348, 1784, 1920) for k in ("asking", "error")]:
@@ -1418,6 +1442,15 @@ def tight_cards_give_and_take(wall):
     pick(page, "auto")
     laid(page)
     tall = page.evaluate(TIGHT)
+    # With nothing changed, a look measures no tight card again, on the wall or on Auto's unseen copy of it.
+    page.evaluate("""() => { window.__fits = []; new MutationObserver((m) => window.__fits.push(...m.map((x) => x.target.dataset.key)))
+      .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-tight'] });
+      window.__copies = 0; new MutationObserver(() => { window.__copies++; }).observe(document.body, { childList: true });
+      dispatchEvent(new Event('resize')); }""")
+    page.wait_for_function("window.__copies > 0")
+    laid(page)
+    again = page.evaluate("[window.__copies, window.__fits]")
+    wall.check(any(tall) and not again[1], "an unchanged wall fits no card again", [again[0], again[1][:4]])
     page.set_viewport_size({"width": 930, "height": 1000})
     painted(page, "document.getElementById('wall').dataset.density === 'compact'")
     laid(page)

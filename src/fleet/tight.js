@@ -53,10 +53,17 @@ function wear(card, n) {
 const looksOf = (card) => [card.offsetWidth, card.offsetHeight, card.querySelector(".figure").offsetWidth, card.className, card.textContent].join("|");
 const fitted = new WeakMap(); // each tight card's looks once fitted: with the same ones, its steps stand unmeasured
 
+/** `copy` is a clone of `card`: it stands as fitted as `card` does, so an unseen copy of the wall is measured only where it differs. */
+export function carryFit(card, copy) {
+  if (fitted.has(card)) fitted.set(copy, fitted.get(card));
+}
+
 /**
  * Fits the comfortable cards of `grid` (all, or those in `only`) to their figures; a compact card
  * wears no step. The phone's page cuts no card to a figure, so its cards keep every row. A card
- * still past its art's foot is marked `data-past`, and wall.css fades the foot.
+ * still past its art's foot is marked `data-past`, and wall.css fades the foot. The card whose repo or
+ * branch holds the focus is marked `data-keeps-where`, and keeps that row until it is fitted again: decided
+ * here, not by :focus-within, or a press on Open terminal would move the button from under the pointer.
  */
 export function tighten(grid, only = [...grid.children]) {
   const full = grid.dataset.density === "compact" ? [] : only.filter((el) => el.matches(FULL));
@@ -65,7 +72,11 @@ export function tighten(grid, only = [...grid.children]) {
   else {
     const kept = new Set(full);
     for (const card of only) if (card.dataset.tight && !kept.has(card)) wear(card, 0);
-    const changed = full.filter((card) => !card.dataset.tight || fitted.get(card) !== looksOf(card));
+    const focused = document.activeElement?.closest?.(".where")?.closest(".card");
+    const freed = full.filter((card) => card.hasAttribute("data-keeps-where") && card !== focused);
+    for (const card of freed) card.removeAttribute("data-keeps-where");
+    if (full.includes(focused)) focused.setAttribute("data-keeps-where", "");
+    const changed = full.filter((card) => !card.dataset.tight || freed.includes(card) || fitted.get(card) !== looksOf(card));
     for (const card of full) if (card.hasAttribute("data-past") && !changed.includes(card)) past.add(card);
     for (const card of fitCards(changed, over, wear)) past.add(card);
     for (const card of changed) if (card.dataset.tight) fitted.set(card, looksOf(card));

@@ -668,7 +668,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    included. No mask or filter runs on a loop's frames. A slim (done or
    dim) card and Compact keep the half figure or the round portrait, and the loop rests there
    (idle.js plays only a loop on screen). */
-/* A length, not text: its cqi is the wall's, worked out on the card, wherever below it is read (.look is a container too). */
+/* A length, not text: its cqi is the wall's, worked out on the card, wherever below it is read. */
 @property --stand-w { syntax: "<length>"; inherits: true; initial-value: 220px; }
 .wall:not([data-density="compact"]) > * {
   /* The column: a --card-min card (420 px) keeps 180 px for its text, a narrower wall gives the figure
@@ -749,8 +749,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* 2: the wrap-up's line keeps to one row (its title holds it all), and gives way to a note, which soon goes. */
 .card[data-tight~="2"] .wrapup { -webkit-line-clamp: 1; }
 .card[data-tight~="2"]:has(.note:not(:empty), .ending:not([hidden])) .wrapup { display: none; }
-/* 3: the repo and branch, but never from under the keyboard: a pressed name answers with a note. */
-.card[data-tight~="3"] .where:not(:focus-within) { display: none; }
+/* 3: the repo and branch, but never while one holds the focus (tight.js): a pressed name answers with a note. */
+.card[data-tight~="3"]:not([data-keeps-where]) .where { display: none; }
 /* 4: one line of the ask or the error; the pill still says which it is, and the title holds it all. "In Needs you" (layout D) keeps a line of its own. */
 .card[data-tight~="4"] .said .error { -webkit-line-clamp: 1; }
 .wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-lead { flex: 1 1 4ch; }
@@ -1103,6 +1103,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall:not([data-density="compact"]) .actions:has(.ledger-line:not([hidden]) :is(.chip, .partial):not([hidden])) .why { display: none; }
 .wall:not([data-density="compact"]) .actions:has(.note:not(:empty), .ending:not([hidden])) .ledger-line { display: none; }
 .wall:not([data-density="compact"]) .actions .ending { flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; } /* Undo under the count, never over Open terminal */
+.wall:not([data-density="compact"]) .actions .ending-text { min-width: 0; overflow-wrap: anywhere; }
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
 /* A character's mark on Open terminal: the button keeps an unmarked one's width (the 944 column has
    no more), its left padding 4 px wider than its right, so the label sits 6 px past a 4 px mark

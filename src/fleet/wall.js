@@ -21,7 +21,7 @@ import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js
 import { parseDensity, resolveDensity } from "./density.js";
 import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
-import { tighten } from "./tight.js";
+import { carryFit, tighten } from "./tight.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
@@ -2204,6 +2204,7 @@ function comfortableFits(extra, hero) {
     return c;
   };
   const grid = copy(wall);
+  [...wall.children].forEach((el, i) => carryFit(el, grid.children[i]));
   grid.dataset.hero = hero;
   // Without the id, wall.css's #wall .open-text rules miss the copy: Auto
   // judges every card shut, so opening Full text never turns the wall compact.
@@ -2215,7 +2216,11 @@ function comfortableFits(extra, hero) {
   const cards = [...grid.children];
   const workers = cards.filter((el) => !el.classList.contains("orchestrator")); // one role, one card: the next to come is a worker
   const tallest = (workers.length ? workers : cards).reduce((a, b) => (b.offsetHeight > (a?.offsetHeight ?? -1) ? b : a), null);
-  for (let i = 0; i < extra && tallest; i++) grid.append(tallest.cloneNode(true));
+  for (let i = 0; i < extra && tallest; i++) {
+    const spare = tallest.cloneNode(true);
+    carryFit(tallest, spare);
+    grid.append(spare);
+  }
   liftRows(grid); // its rows as the wall would space them, the clones' included
   // Fractional heights round up: a wall 0.4 px over still scrolls.
   const fits = Math.ceil(probe.getBoundingClientRect().height) <= innerHeight;
