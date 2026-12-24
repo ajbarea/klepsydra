@@ -7119,9 +7119,16 @@ def calm_moves(wall):
     page.evaluate(PLAYED)
     page.wait_for_timeout(SETTLE_MS)
     was = page.evaluate(where)
-    page.evaluate("document.getElementById('wc-legend-toggle').click()")
-    gaps = page.evaluate(f"window.__second(60, {where})")
+    # Each row, where it stands and where the layout puts it: the pinned ones on the stage, the rest in the band.
+    places = """() => { const L = window.__clockLayout; return L.rows.filter((r) => r.key).map((r) => { const e = document.querySelector(`#wc-stage .src[data-focus="src:${r.key}"]`);
+      return [r.key, parseFloat(e.style.top), e.closest('#wc-band') ? r.y - L.pinH : r.y]; }); }"""
+    start = page.evaluate(f"(() => {{ document.getElementById('wc-legend-toggle').click(); return ({places})(); }})()")
+    # Read with the last frame: data that comes after it starts another glide, on a clock that stands still.
+    gaps, rest = page.evaluate(f"(() => {{ const gaps = window.__second(60, {where}); return [gaps, ({places})()]; }})()")
     end = page.evaluate(where)
+    off = [f"{key} stands at {at:g}, the layout puts it at {to:g}" for key, at, to in rest if abs(at - to) >= .1]
+    glides = max(abs(at - to) for _, at, to in start)
+    wall.check(glides > 20 and not off, "a glide ends with every row where the layout puts it", off or f"{len(rest)} rows, the longest glide {glides:g} px")
     wall.check(was["open"] and was["gap"] == 0 and end["who"] == was["who"] and all(g["open"] and g["gap"] <= 1 for g in gaps), "the focused stream's card goes with its row as the rows glide", [was, end, max(g["gap"] or 0 for g in gaps)])
     page.mouse.move(500, 62)
     page.mouse.move(520, 64)
