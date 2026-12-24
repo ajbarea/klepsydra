@@ -272,6 +272,15 @@ def a_home_past_an_edge(wall):
     page.evaluate("window.__m.at = [-105, 700]; window.__tell()")
     st = rest(page)
     wall.check(st["rows"]["spot"]["changed"], "elsewhere past the edge it is not", st["rows"])
+    page.evaluate("window.__m.at = [-3, 700]; window.__tell()")
+    st = rest(page)
+    page.click(".settings-foot .bulk-reset")
+    page.wait_for_selector(".reset-dialog[open]")
+    asked = [a for a in page.evaluate("[...document.querySelectorAll('.reset-dialog li')].map((li) => li.textContent)") if a.startswith("Position")]
+    slid = [st["x"][1], st["y"][1]]
+    wall.check(slid[0] == "3 pixels past the left edge" and asked == [f"Position {'; '.join(slid)} \u2192  to its home"], "the question before a reset says its place in the sliders' own words", [asked, slid])
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".reset-dialog", state="hidden")
     page.click("#row-meter_spot .row-reset")
     st = rest(page)
     wall.check(meter(page)["at"] == [-42, 1290] and not st["rows"]["spot"]["changed"], "Reset goes back to it, past the edge", meter(page)["at"])

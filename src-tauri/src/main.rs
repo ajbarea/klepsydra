@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use geometry::{Display, Home, Rect};
+use geometry::{Display, Home, Rect, Stand};
 use klepsydra_fleet::prefs::{
     read_at as read_prefs_at, save_at as save_prefs_at, FILE as PREFS_FILE,
 };
@@ -63,10 +63,17 @@ struct Requested(Mutex<Option<(Rect, Instant)>>);
 
 const SETTLE: Duration = Duration::from_millis(500);
 
-/// Where the window sat before its last resizes, and what the last one made of
+/// Where the window stood before its last resizes, and what the last one made of
 /// it (`geometry::resize_base`), so sizing up and back down ends where it began.
 #[derive(Default)]
-struct Resized(Mutex<Option<(Rect, Rect)>>);
+struct Resized(Mutex<Option<(Stand, Rect)>>);
+
+/// The bounds of the screen the gauge was last put on, by the app or by a drag
+/// (none while one moves it). Kept when that screen changes or goes away: the
+/// gauge may be left outside what is there now, and that is not a place past
+/// an edge that anyone gave it.
+#[derive(Default)]
+struct Stood(Mutex<Option<Rect>>);
 
 /// Where the statusLine hook publishes: Tauri's app-local-data dir, not the
 /// install dir, which a per-machine install puts under Program Files where the
@@ -385,13 +392,34 @@ fn display_of(m: &tauri::Monitor) -> Display {
     }
 }
 
+/// Put the gauge at `to`, and keep the screen it stands on now ([`Stood`]).
+fn place(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<(), String> {
+    if to != from {
+        shift(window, to)?;
+    }
+    let on = monitor_under(window);
+    if let Ok(mut stood) = window.state::<Stood>().0.lock() {
+        *stood = on;
+    }
+    Ok(())
+}
+
+/// The bounds of the monitor most of the gauge lies on now.
+fn monitor_under(window: &tauri::WebviewWindow) -> Option<Rect> {
+    let on = window.current_monitor().ok().flatten();
+    on.map(|m| monitor_rect(&m))
+}
+
+/// The bounds of the screen the gauge was put on ([`Stood`]).
+fn stood(window: &tauri::WebviewWindow) -> Option<Rect> {
+    let known = window.state::<Stood>().0.lock().ok().and_then(|s| *s);
+    known.or_else(|| monitor_under(window))
+}
+
 /// Move and resize to `to`, and tell the grip watcher, which also saves the
 /// spot once the moves settle. A window that lands on a monitor of another scale
 /// is resized for it before this returns, so its rect is read back.
-fn place(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<(), String> {
-    if to == from {
-        return Ok(());
-    }
+fn shift(window: &tauri::WebviewWindow, to: Rect) -> Result<(), String> {
     let request = |at: Rect| {
         if let Ok(mut r) = window.state::<Requested>().0.lock() {
             *r = Some((at, Instant::now()));
@@ -417,8 +445,7 @@ fn enter(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<Rect, St
     let Some(there) = geometry::nearest(&to, &all) else {
         return Ok(from);
     };
-    let here = window.current_monitor().ok().flatten();
-    if here.is_some_and(|m| monitor_rect(&m) == there.bounds) {
+    if monitor_under(window) == Some(there.bounds) {
         return Ok(from);
     }
     place(window, from, geometry::way_in(from, to, there.bounds))?;
@@ -500,18 +527,20 @@ fn set_size(
     // edge stays past it.
     let last = if first {
         read_prefs(window.app_handle())
-            .and_then(|p| json_rect(p.get("last")?))
-            .filter(|r| geometry::reopens_at(*r, from, &displays(&window)))
+            .and_then(|p| {
+                let last = p.get("last")?;
+                Some((json_rect(last)?, last.get("on").and_then(json_rect)))
+            })
+            .filter(|(r, _)| geometry::reopens_at(*r, from, &displays(&window)))
     } else {
         None
     };
-    let monitor = if let Some(last) = last {
+    let monitor = if let Some((last, _)) = last {
         // At the size it opened with it may lie mostly on another monitor.
         from = enter(&window, from, last)?;
         geometry::nearest(&last, &displays(&window)).map(|d| d.bounds)
     } else {
-        let on = window.current_monitor().ok().flatten();
-        on.map(|m| monitor_rect(&m))
+        monitor_under(&window)
     };
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let w = (width.max(1.0) * scale).round() as i32;
@@ -522,9 +551,14 @@ fn set_size(
     } else {
         None
     };
+    let stand = |on: Rect| Stand {
+        rect: from,
+        on: stood(&window).unwrap_or(on),
+    };
     let mut base = None; // what an unpinned resize grew from
     let to = match (first, last, cursor, monitor) {
-        (true, Some(last), _, Some(m)) => {
+        (true, Some((rect, on)), _, Some(m)) => {
+            let last = on.map_or_else(|| Stand::guess(rect, m), |on| Stand { rect, on });
             let (grown, to) = geometry::regrow(last, None, w, h, m);
             base = Some(grown);
             to
@@ -536,11 +570,11 @@ fn set_size(
             let ratio = w as f64 / from.w.max(1) as f64;
             let (px, py) = (p.x.round() as i32, p.y.round() as i32);
             let zoomed = geometry::grow_from_point(from, w, h, px, py, ratio);
-            monitor.map_or(zoomed, |m| geometry::keep_docked(from, zoomed, m))
+            monitor.map_or(zoomed, |m| geometry::keep_docked(stand(m), zoomed, m))
         }
         (false, _, None, Some(m)) => {
             let last = window.state::<Resized>().0.lock().ok().and_then(|r| *r);
-            let (grown, to) = geometry::regrow(from, last, w, h, m);
+            let (grown, to) = geometry::regrow(stand(m), last, w, h, m);
             base = Some(grown);
             to
         }
@@ -657,11 +691,20 @@ fn saved_home(app: &tauri::AppHandle) -> Option<Home> {
 }
 
 /// Save where the window is, for the next launch: the plugin keeps its
-/// corner, and the full rect lets the first sizing keep the edge it sat on.
+/// corner, and the full rect lets the first sizing keep the edge it sat on. Its
+/// screen's bounds go with it, since another may be there by then.
 fn remember(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
     let _ = app.save_window_state(tauri_plugin_window_state::StateFlags::POSITION);
+    let on = stood(window);
+    if let (Some(on), Ok(mut stood)) = (on, window.state::<Stood>().0.lock()) {
+        stood.get_or_insert(on);
+    }
     if let Some(r) = current(window) {
-        write_pref(app, "last", rect_json(r));
+        let mut last = rect_json(r);
+        if let Some(on) = on {
+            last["on"] = rect_json(on);
+        }
+        write_pref(app, "last", last);
     }
 }
 
@@ -978,6 +1021,9 @@ fn watch_grip(app: tauri::AppHandle) {
                 (g.x, g.y) = ((cursor.x - ox).round(), (cursor.y - oy).round());
                 let _ = window.set_position(PhysicalPosition::new(g.x as i32, g.y as i32));
                 if was != (g.x, g.y) {
+                    if let Ok(mut stood) = app.state::<Stood>().0.lock() {
+                        *stood = None;
+                    }
                     told = None; // told again once it rests, should this one come before the move
                     spot::tell_soon(&app);
                 }
@@ -1018,6 +1064,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(Sized::default())
         .manage(Requested::default())
         .manage(Resized::default())
+        .manage(Stood::default())
         .manage(spot::Spots::default())
         .manage(Layouts::default())
         .manage(accounts::Hidden::default())

@@ -94,6 +94,12 @@ function percent(share, px, room) {
 /** A place as one value, for a reset and its Undo: "home", or its two shares ("" where it cannot move) and where its screen starts. */
 const placeValue = ({ x, y, on, home }) => (home ? "home" : `${x ?? ""},${y ?? ""},${on}`);
 const shareOf = (text) => (text === "" || text === undefined ? undefined : Number(text));
+/** Such a value as a reset's question says it: each slider's own words, for a meter `size` large on `screen`. Nothing for "home". */
+export function placeSaid(value, size, screen) {
+  if (value === "home") return undefined;
+  const said = String(value).split(",").slice(0, 2).map((share, i) => share !== "" && placeWords("xy"[i], Number(share), size[i], screen[i]).replace(/^At/, "at"));
+  return said.filter(Boolean).join("; ") || undefined;
+}
 
 /** The next frame, or FRAME_MS where none is drawn. */
 const nextFrame = (win) => () =>
@@ -314,6 +320,7 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
       return { ...(heard && { value: placeValue(heard) }), disabled: Boolean(off("move")), note: off("move") || stuck };
     },
     idle,
+    said: (value) => (heard ? placeSaid(value, heard.size, heard.screen) : undefined),
     /** The place row's two sliders and the drawing between them; returns what picks a place. */
     wire({ box, x, y, says, note, shown }) {
       const inputs = { x, y };

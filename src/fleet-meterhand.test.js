@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PAGE_LEVELS, PAST, createLane, createMeterHand, keyed, pixels, placeLine, placeSteps, placeWords, shareAt, travel } from "./fleet/meterhand.js";
+import { PAGE_LEVELS, PAST, createLane, createMeterHand, keyed, pixels, placeLine, placeSaid, placeSteps, placeWords, shareAt, travel } from "./fleet/meterhand.js";
 import { ROWS } from "./settings/registry.js";
 import { ZOOM_MAX_LEVEL, ZOOM_MIN_LEVEL, clampLevel, scaleAt } from "./zoom.js";
 
@@ -88,8 +88,15 @@ test("a place reads as a person would say it, and only an edge is an edge", () =
 
 test("a place is said in a reset's question, a missing way left out", () => {
   const { words } = row("meter_spot").control;
-  assert.deepEqual([words("home"), words("0.142,1,-1920,0"), words(",0.5,0,0"), words(",,0,0")], ["its home", "14% across, 100% down", "50% down", "where it is"]);
-  assert.equal(words("-0.04,1.1,0,0"), "-4% across, 110% down");
+  const said = (value) => placeSaid(value, [420, 80], [1920, 1080]) ?? words(value);
+  assert.deepEqual(["home", "0.142,1,-1920,0", ",0.5,0,0", ",,0,0"].map(said), ["its home", "14% from the left, 213 pixels; at the bottom edge", "50% from the top, 500 pixels", "where it is"]);
+  // A few pixels past an edge are never "0%": the slider's words, whole.
+  assert.equal(said(`${shareAt(-5, 420, 1920)},${shareAt(1001, 80, 1080)},0,0`), "5 pixels past the left edge; 1 pixel past the bottom edge");
+  // The row has them for the meter as it is now, and none before it is heard.
+  const s = setup();
+  assert.equal(s.hand.spot.said("0,0,0,0"), undefined);
+  s.push();
+  assert.equal(s.hand.spot.said("0,1.1,0,0"), "at the left edge; 20 pixels past the bottom edge");
 });
 
 test("a lane sends one ask at a time, the newest of each key, at most one a frame", async () => {
