@@ -2109,9 +2109,9 @@ def tight_cards_give_and_take(wall):
         short = [g for g in page.evaluate(WORKERS) if g["past"] < 0]
         wall.check(not short, f"{width}, {kind}: a long note leaves no figure short", short[:3])
         page.close()
-    # Auto turns the wall compact with tight cards on it: compact cards wear no step.
+    # Auto turns the wall compact with tight cards on it: compact cards wear no step. A figure this small has every full card over it.
     page = on_canvas(wall, busy(16))
-    page.add_style_tag(content=small)
+    page.add_style_tag(content=small.replace("144px", "104px"))
     page.set_viewport_size({"width": 930, "height": 5200})
     pick(page, "auto")
     laid(page)
