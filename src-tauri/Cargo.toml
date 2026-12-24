@@ -55,6 +55,8 @@ windows = { version = "0.101", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
+webview2-com = "0.39" # tauri's own version: its webview is handed over in these types
+
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.14"
 

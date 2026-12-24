@@ -34,8 +34,12 @@ export function wireCaption({ box, follow, invoke, failed, win = window }) {
     const height = box.offsetHeight;
     const right = win.innerWidth - win.document.documentElement.clientWidth;
     if (`${scale} ${height} ${right}` === told) return;
-    told = `${scale} ${height} ${right}`;
-    invoke("caption_place", { scale, height, right }).catch(failed);
+    const now = `${scale} ${height} ${right}`;
+    told = now;
+    invoke("caption_place", { scale, height, right }).catch((err) => {
+      if (told === now) told = ""; // not taken: said again with the next resize
+      failed(err);
+    });
   };
   win.addEventListener("resize", place);
   const lit = () => box.classList.toggle("asleep", !win.document.hasFocus());

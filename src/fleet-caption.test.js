@@ -138,11 +138,31 @@ test("a window opened in the background says so, and an app that cannot be follo
   assert.deepEqual(calls, [["caption_place", { scale: 1.5, height: 32, right: 0 }]]);
 });
 
+test("a place the app did not take is said again with the next resize", async () => {
+  const { box, win } = page();
+  const said = [];
+  let refuse = true;
+  const invoke = (cmd, args) => {
+    said.push(args);
+    return refuse ? Promise.reject(new Error("no place")) : Promise.resolve();
+  };
+  const errors = [];
+  await wireCaption({ box, win, invoke, follow: () => Promise.resolve(), failed: (e) => errors.push(e.message) });
+  await new Promise((r) => setTimeout(r, 0));
+  refuse = false;
+  win.heard.resize();
+  await new Promise((r) => setTimeout(r, 0));
+  win.heard.resize();
+  assert.deepEqual([said.length, errors], [2, ["no place"]], "again once, and no more once it is taken");
+});
+
 test("the app lays its window over the buttons as the wall opens, follows its size, and starts again with each page", () => {
   const fleet = read("src-tauri/src/fleet.rs");
   assert.match(fleet, /WindowEvent::Resized\(size\) => \{\s*#\[cfg\(windows\)\]\s*crate::caption::resized\(\);/);
   assert.match(fleet, /ScaleFactorChanged \{ \.\. \} => crate::caption::resized\(\)/);
   assert.match(fleet, /\}\);\s*#\[cfg\(windows\)\]\s*crate::caption::attach\(&wall\);/);
   assert.match(fleet, /PageLoadEvent::Started \{\s*crate::caption::page_starts\(&wall\);/);
+  assert.match(rust, /BROWSER_PROCESS_EXITED\s*\|\| kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED/);
+  assert.doesNotMatch(rust, /RENDER_PROCESS_UNRESPONSIVE/, "a page that only hangs may answer again, and keeps its strip");
   assert.equal((rust.match(/window\.label\(\) != crate::fleet::WALL/g) ?? []).length, 2, "both commands are the wall's alone");
 });

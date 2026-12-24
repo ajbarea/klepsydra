@@ -175,13 +175,22 @@ pub fn caption_subscribe(
 /// in it beside the monitor's own scale) and its buttons are `height` CSS
 /// pixels high and `right` from the window's edge: the strip lies over them.
 #[tauri::command]
-pub fn caption_place(window: tauri::WebviewWindow, scale: f64, height: f64, right: f64) {
-    if window.label() != crate::fleet::WALL
-        || !(0.25..=16.0).contains(&scale)
+pub fn caption_place(
+    window: tauri::WebviewWindow,
+    scale: f64,
+    height: f64,
+    right: f64,
+) -> Result<(), String> {
+    if window.label() != crate::fleet::WALL {
+        return Err("this window has no buttons of its own".into());
+    }
+    if !(0.25..=16.0).contains(&scale)
         || !(16.0..=96.0).contains(&height)
         || !(0.0..=64.0).contains(&right)
     {
-        return;
+        return Err(format!(
+            "no place for the buttons: scale {scale}, height {height}, {right} from the edge"
+        ));
     }
     #[cfg(windows)]
     win32::drawn_at(
@@ -194,6 +203,7 @@ pub fn caption_place(window: tauri::WebviewWindow, scale: f64, height: f64, righ
     );
     #[cfg(not(windows))]
     let _ = window;
+    Ok(())
 }
 
 /// A caption button pressed by keyboard or a screen reader, on the page's own button.
@@ -218,8 +228,13 @@ pub use win32::{attach, page_starts, resized};
 #[cfg(windows)]
 mod win32 {
     use super::{hit, place_in, strip, undrawn, Button, CaptionFeed, Drawn, Look, Spot};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use tauri::{AppHandle, Manager};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    };
+    use webview2_com::ProcessFailedEventHandler;
     use windows::core::w;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{ScreenToClient, HBRUSH};
@@ -239,14 +254,14 @@ mod win32 {
     struct Strip {
         app: AppHandle,
         child: isize,
-        /// Where the page draws the buttons, once it said so.
-        page: Option<Drawn>,
         look: Look,
     }
 
     thread_local! {
         /// The fleet window's strip, on the thread that owns both windows.
         static STRIP: RefCell<Option<Strip>> = const { RefCell::new(None) };
+        /// Where the page draws the buttons, once it said so. Not the strip's own: a page may say it first.
+        static PAGE: Cell<Option<Drawn>> = const { Cell::new(None) };
     }
 
     fn hwnd(h: isize) -> HWND {
@@ -289,7 +304,6 @@ mod win32 {
                         *s = Some(Strip {
                             app,
                             child: child.0 as isize,
-                            page: None,
                             look: Look::default(),
                         });
                     });
@@ -302,6 +316,44 @@ mod win32 {
                 ),
             }
         });
+        watch(wall);
+    }
+
+    /// WebView2 says when a process of the wall's has ended. Without its page
+    /// nothing draws the buttons or moves the window, and once the browser's own
+    /// process is gone no other page ever loads to say so. A page that only
+    /// hangs keeps its strip: it may answer again, and would not say its place twice.
+    fn watch(wall: &tauri::WebviewWindow) {
+        let told = wall.with_webview(|view| {
+            let handler = ProcessFailedEventHandler::create(Box::new(|_, failed| {
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                if let Some(failed) = failed {
+                    // SAFETY: the event's arguments live through this call, and `kind` outlives it.
+                    unsafe { failed.ProcessFailedKind(&mut kind) }?;
+                    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                        || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                    {
+                        log::warn!(event = "klepsydra.caption.page_gone"; "the fleet window's page ended (kind {}): its top strip moves the window", kind.0);
+                        PAGE.set(None); // this is the windows' own thread
+                        place();
+                    }
+                }
+                Ok(())
+            }));
+            let mut token = 0;
+            // SAFETY: the controller is alive for this call; the webview keeps the handler.
+            let heard = unsafe {
+                view.controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.add_ProcessFailed(&handler, &mut token))
+            };
+            if let Err(e) = heard {
+                log::warn!(event = "klepsydra.caption.unwatched"; "the fleet window will not hear its page end: {e}");
+            }
+        });
+        if let Err(e) = told {
+            log::warn!(event = "klepsydra.caption.unwatched"; "the fleet window will not hear its page end: {e}");
+        }
     }
 
     /// The window changed its size, its scale or whether it is maximized. On its own thread.
@@ -322,11 +374,7 @@ mod win32 {
 
     fn page_is(wall: &tauri::WebviewWindow, page: Option<Drawn>) {
         let _ = wall.run_on_main_thread(move || {
-            STRIP.with_borrow_mut(|s| {
-                if let Some(s) = s {
-                    s.page = page;
-                }
-            });
+            PAGE.set(page);
             place();
         });
     }
@@ -338,9 +386,7 @@ mod win32 {
 
     /// Put the strip at the top right, over every sibling, and say whether the window is maximized.
     fn place() {
-        let Some((child, page)) =
-            STRIP.with_borrow(|s| s.as_ref().map(|s| (hwnd(s.child), s.page)))
-        else {
+        let Some(child) = STRIP.with_borrow(|s| s.as_ref().map(|s| hwnd(s.child))) else {
             return;
         };
         let Ok(parent) = (unsafe { GetParent(child) }) else {
@@ -350,7 +396,7 @@ mod win32 {
         if unsafe { GetClientRect(parent, &mut client) }.is_err() || client.right == 0 {
             return; // minimized
         }
-        let (x, width, height) = match page {
+        let (x, width, height) = match PAGE.get() {
             Some(drawn) => strip(client.right, drawn),
             None => (
                 0,
@@ -411,9 +457,8 @@ mod win32 {
                     && unsafe { GetClientRect(h, &mut own) }.is_ok();
                 let zoomed =
                     unsafe { GetParent(h) }.is_ok_and(|p| unsafe { IsZoomed(p) }.as_bool());
-                let page = STRIP.with_borrow(|s| s.as_ref().and_then(|s| s.page));
                 let on = known
-                    .then(|| hit((at.x, at.y), own.right, zoomed, page, own_scale(h)))
+                    .then(|| hit((at.x, at.y), own.right, zoomed, PAGE.get(), own_scale(h)))
                     .flatten();
                 let code = match on {
                     None => HTTRANSPARENT, // on to the window under this one
@@ -465,7 +510,12 @@ mod win32 {
                     s.as_ref()
                         .is_some_and(|s| s.look.down && s.look.over == button_of(w.0))
                 });
-                show(|look| look.down = false);
+                // Unlit too: Close and Minimize take the window from under the pointer, which then leaves nothing.
+                // Where it stays, the next move lights the button again.
+                show(|look| {
+                    look.down = false;
+                    look.over = if pressed { None } else { look.over };
+                });
                 if let (true, Some(button), Ok(parent)) =
                     (pressed, button_of(w.0), unsafe { GetParent(h) })
                 {
