@@ -1414,6 +1414,7 @@ def session_view(wall):
     for control in (".look", ".jump", ".menu"):
         if not page.evaluate("document.getElementById('portrait').open"):
             page.locator("#wall > .card .task").first.click()
+        page.wait_for_timeout(350)  # it has grown to its place
         at = page.evaluate("""(q) => { const v = document.getElementById('portrait').getBoundingClientRect();
           return [...document.querySelectorAll('#wall > .card ' + q)].filter((b) => b.checkVisibility()).map((b) => b.getBoundingClientRect())
             .map((r) => [r.x + r.width / 2, r.y + r.height / 2]).find(([x, y]) => (x < v.left - 4 || x > v.right + 4 || y < v.top - 4 || y > v.bottom + 4) && x > 0 && y > 0 && x < innerWidth && y < innerHeight) ?? null; }""", control)
@@ -1422,7 +1423,9 @@ def session_view(wall):
             page.mouse.dblclick(*at)
         done = at and page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal'), document.querySelector('.menu[aria-expanded=true]') !== null]")
         wall.check(done == [False, False, False], f"a double click outside, over {control}, only shuts the view", [at, done])
+    page.evaluate("getSelection().removeAllRanges()")
     page.locator("#wall > .card .task").first.click()
+    page.wait_for_timeout(350)
     # One on the backdrop shuts it, and its second click opens nothing beneath.
     over = page.locator("#wall > .card .task").first.bounding_box()
     spot = [over["x"] + 4, over["y"] + over["height"] / 2]

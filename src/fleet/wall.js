@@ -1853,10 +1853,11 @@ wall.addEventListener("click", (e) => {
   const button = e.target.closest(".jump, .clear");
   if (!button) {
     // Anywhere else on a card opens its session's view, unless the click ended a selection of its words,
-    // or the press began on a control and was let go off it, which takes it back.
+    // or the press began on a control and was let go off it, which takes it back. A second quick click selects
+    // the word under it by itself: here it follows a view shut by a key, and opens it again.
     const card = e.target.closest(".card");
     const control = (el) => el?.closest?.("a, button, [role]:not(article, [role=img])");
-    if (card && !control(e.target) && !(e.detail && control(pressedOn)) && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
+    if (card && !control(e.target) && !(e.detail && control(pressedOn)) && (e.detail > 1 || getSelection()?.isCollapsed !== false)) showPortrait(card.dataset.key);
     return;
   }
   if (!inTauri) return;
