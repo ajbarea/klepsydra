@@ -288,8 +288,8 @@ EOF
   # Which process the kernel ended, what every process held then and what asked for the
   # memory: a stand-in ended instead of its child (#471) is not explained by this log.
   if (( fail > fail_before )); then
-    echo "  the kernel's own account:"
-    { dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null; } |
+    echo "  the kernel's own account of this run:"
+    kernel_log | awk -F'[][]' -v since="$kernel_at" '$2 + 0 > since + 0' |
       grep -E 'invoked oom-killer|memory: usage|swap: usage|oom-kill:|oom_reaper|Killed process|\] \[ *[0-9]+\]|total_vm' | tail -60 | sed 's/^/    /'
   fi
 
@@ -306,12 +306,14 @@ if [[ ! "$repeat" =~ ^[1-9][0-9]*$ ]]; then
   echo "SLICE_LIVE_REPEAT must be a positive integer, got '$repeat'" >&2
   exit 2
 fi
+kernel_log() { dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null; }
 live_runs=0
 live_passed_runs=0
 live_skipped=0
 for (( r = 1; r <= repeat; r++ )); do
   (( repeat > 1 )) && echo "  run $r/$repeat:"
   fail_before=$fail
+  kernel_at=$(kernel_log | tail -1 | awk -F'[][]' '{ print $2 }')
   if ! live "$r"; then
     live_skipped=1
     break

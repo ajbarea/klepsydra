@@ -6,7 +6,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 launch="$here/klepsydra-launch.sh"
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 # Every process this suite started that still runs, however it was detached: each has this
 # run's own T. A suite cut short, or a launcher broken on purpose, leaves its logins to this.
 started() { env -u T grep -lsxzF -- "T=$work/t" /proc/[0-9]*/environ | cut -d/ -f3; }
@@ -577,8 +577,12 @@ check "copilot cannot from here" "$(L signout copilot - 2>&1)" "Copilot signs ou
 check "without its script the launcher says what to run" "$(cp "$launch" "$work/alone.sh"; bash "$work/alone.sh" signins 2>&1)" "The sign-in script is not installed. Run: fleet install"
 
 # Named with its age in seconds, which says which case it is from. No grep here: it would find itself.
-check "no login this suite started is still running" \
-  "$(for p in $(started); do a=$(ps -o etimes=,args= -p "$p"); [[ $a != *"$work/bin/"*" login"* ]] || echo "$a"; done)" ""
+logins() { local p a; for p in $(started); do a=$(ps -o etimes=,args= -p "$p"); [[ $a != *"$work/bin/"*" login"* ]] || echo "$a"; done; }
+check "no login this suite started is still running" "$(logins)" ""
+(exec -a "$work/bin/seen login" sleep 60) & seen=$!
+for _ in {1..50}; do [[ -n $(logins) ]] && break; sleep 0.1; done
+check "and one that is would be named" "$(logins | sed 's/^ *[0-9]* //')" "$work/bin/seen login 60"
+kill "$seen"; wait "$seen" 2>/dev/null
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

@@ -192,6 +192,8 @@ only = os.environ.get("KEEPALIVE_MUTATE_ONLY")
 if only:
     M = [m for m in M if re.search(only, m[0])]
     print(f"{len(M)} mutants match {only!r}")
+    if not M:
+        sys.exit(1)
 killed = survived = 0
 with ThreadPoolExecutor(max_workers=int(os.environ.get("KEEPALIVE_MUTATE_JOBS", "4"))) as pool:
     for name, dead in pool.map(run, M):
@@ -1049,7 +1051,7 @@ exec 7>&-
 
 # Not inside a mutant, whose text is changed on purpose: every one would read as killed.
 [[ -n ${KEEPALIVE_SH:-} ]] ||
-  check "every mutant's text is in the code, once (--mutate)" "$(mutants texts)" ""
+  check "every mutant's text is in the code, once (--mutate)" "$(mutants texts 2>&1; echo "exit $?")" "exit 0"
 
 echo
 echo "$pass passed, $fail failed"

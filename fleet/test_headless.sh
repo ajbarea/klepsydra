@@ -9,7 +9,11 @@ unset KERYX_VOICE
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-cleanup() { rm -rf -- "${work:?}"; }
+cleanup() {
+  local p # the lock holders still running, and what each runs: one may be stopped
+  for p in $(jobs -p); do { ps -o pid= --ppid "$p"; echo "$p"; } | xargs kill -KILL 2>/dev/null; done
+  rm -rf -- "${work:?}"
+}
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
@@ -564,7 +568,7 @@ check "a keyed worker settings file fails" "$(FLEET_SETTINGS="$work/keyed.json" 
 
 echo "doctor: the heavy lock's holder (#260, 11-13)"
 lock=$work/heavy.lock
-# The stand-in holders run until they are ended, or this suite is (--pid): one that slept
+# The stand-in holders run until they are ended, or this suite is (--pid, cleanup): one that slept
 # 30 s was gone before the third doctor on a busy machine, which takes 6 s a run (#913).
 stay=(tail "--pid=$$" -f /dev/null)
 doclock() { FLEET_HEAVY_LOCK="$lock" FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>/dev/null | grep '^[a-zA-Z]* *heavy lock:'; }
@@ -584,11 +588,11 @@ kill "$h" "$w" 2>/dev/null; wait "$h" "$w" 2>/dev/null
 # heavy.sh's shape: a flock(1) on an inherited file takes it and exits, so
 # /proc/locks hides the lock; and a second one queues through its own flock.
 # shellcheck disable=SC2016 # the inner shells' own code
-bash -c 'exec 9>>"$1"; flock 9; tail -f /dev/null' _ "$lock" & h=$!; held
+bash -c 'exec 9>>"$1"; flock 9; exec tail "--pid=$2" -f /dev/null' _ "$lock" "$$" & h=$!; held
 # shellcheck disable=SC2016
 bash -c 'exec 9>>"$1"; flock -w 600 9; true' _ "$lock" & w=$!; sleep 0.3
 out=$(doclock)
-check "a lock whose taker exited still reads held, by the shell that holds it" "$(has "$out" "^ok   heavy lock: held by pid $h (tail -f /dev/null)")" "yes"
+check "a lock whose taker exited still reads held, by the shell that holds it" "$(has "$out" "^ok   heavy lock: held by pid $h (${stay[*]})")" "yes"
 check "a run queued through a child flock is neither holder nor free" "$(has "$out" "pid $w ") $(grep -o '; 1 queued$' <<<"$out")" "no ; 1 queued"
 kill "$h" "$w" 2>/dev/null; wait "$h" "$w" 2>/dev/null
 # A real shape: the lock wrapped around a sleep, held across commands.

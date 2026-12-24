@@ -9,7 +9,7 @@ unset COPILOT_HOME
 
 here=$(cd "$(dirname "$0")" && pwd)
 fake="$here/tests/fake_pane.py"
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 export TZ=America/New_York # the fixtures' times are AJ's
 export FLEET_SOCK="fleet-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
@@ -76,9 +76,9 @@ logout() { rm -f -- "$work/cfg-${1:?}/.credentials.json"; }
 cleanup() {
   tmux -L "$FLEET_SOCK" kill-server 2>/dev/null
   # What outlives the server, above all a fake told to linger, which ignores the hangup:
-  # each has this run's own folder on its command line.
+  # each has this run's own folder on its command line. With no folder, "/" would name everyone's.
   local -a left
-  mapfile -t left < <(grep -lszF -- "$work/" /proc/[0-9]*/cmdline | cut -d/ -f3)
+  mapfile -t left < <(grep -lszF -- "${work:?}/" /proc/[0-9]*/cmdline | cut -d/ -f3)
   (( ${#left[@]} )) && kill -KILL "${left[@]}" 2>/dev/null
   chmod -R u+w -- "${work:?}" 2>/dev/null
   rm -rf -- "${work:?}"
@@ -172,12 +172,12 @@ pane() { # NAME STATE-JSON
 # Gives a fake pane a new state and waits until it is on the screen (#674: a fixed 0.4 s
 # was too short on a busy runner, and what followed read the old screen).
 state() { # NAME STATE-JSON
-  local ino got="" end=$((SECONDS + 30))
+  local mark got="" end=$((SECONDS + 30))
   printf '%s' "$2" >"$work/$1.json.new"
-  ino=$(stat -c %i "$work/$1.json.new")
+  mark=$(stat -c '%i %.9Y' "$work/$1.json.new")
   mv -f -- "$work/$1.json.new" "$work/$1.json"
-  until { read -r got <"$work/$1.json.drawn"; } 2>/dev/null; [[ $got == "$ino" ]]; do
-    (( SECONDS < end )) || { echo "state: $1 never drew its new state" >&2; return 0; }
+  until { read -r got <"$work/$1.json.drawn"; } 2>/dev/null; [[ $got == "$mark" ]]; do
+    (( SECONDS < end )) || { check "state: $1 drew its new state" "not in 30 s" yes; return 0; }
     sleep 0.02
   done
 }

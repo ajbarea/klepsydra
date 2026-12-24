@@ -6,9 +6,9 @@ two rules with its dim placeholder, the status lines, the limit banners and
 the Remote Control menu. It takes keys as a terminal would and appends what
 happened to a log, one event per line (SUBMIT <text>, INTERRUPTED, RC ...).
 
-A test steers it through a JSON state file, re-read on every tick. Once a new
-state file (a new inode: written beside it, then moved over it) is on tmux's
-screen, its inode number is written to STATE.drawn, so a test can wait for it.
+A test steers it through a JSON state file, re-read on every tick. Once a state
+the test put there is on tmux's screen, that file's inode and time of writing
+(stat -c '%i %.9Y') are written to STATE.drawn, so a test can wait for them.
   above      transcript lines above the input box
   below      status lines below it
   busy       a turn is running (the spinner shows)
@@ -169,6 +169,11 @@ LOGIN_TEXT = "Login expired · Run /login to sign in again, or re-authenticate y
 LOGIN_BANNER = "  ⎿  " + LOGIN_TEXT
 
 
+def mark(st):
+    """Which writing of a file this is: an inode alone is given out again once its file is gone."""
+    return f"{st.st_ino} {st.st_mtime_ns // 10**9}.{st.st_mtime_ns % 10**9:09d}"
+
+
 class Pane:
     def __init__(self, state_path, log_path):
         self.state_path = state_path
@@ -195,8 +200,9 @@ class Pane:
         self.rc_name = None
         self.first_prompt = None
         self.typed = [(0.0, "")]  # (when, the box's text from then on), for echo_delay
-        self.seen = None  # the state file last read (its inode), and the last one drawn
-        self.drawn = None
+        self.file = None  # the state file as last read or written here (its mark)
+        self.fresh = None  # the mark of a state the test put there, not yet asked about
+        self.asked = []  # and of those drawn, whose cursor report is still to come
 
     def args(self, argv):
         """Claude Code's arguments: the session id, Remote Control's name, the prompt."""
@@ -249,9 +255,11 @@ class Pane:
         try:
             with open(self.state_path, encoding="utf-8") as f:
                 state = json.load(f)
-                self.seen = os.fstat(f.fileno()).st_ino
+                read = mark(os.fstat(f.fileno()))
         except (OSError, ValueError):
             return
+        if read != self.file:
+            self.file = self.fresh = read
         changed = False
         if "input" in state:
             self.input = state.pop("input")
@@ -267,12 +275,13 @@ class Pane:
 
     def save(self):
         try:  # a state the test put there since the last read is not written over
-            if os.stat(self.state_path).st_ino != self.seen:
+            if mark(os.stat(self.state_path)) != self.file:
                 return
         except OSError:
             pass
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(self.state, f)
+        self.file = mark(os.stat(self.state_path))
 
     def submit(self):
         delay = float(self.state.get("submit_delay", 0))
@@ -359,11 +368,15 @@ class Pane:
 
     def key(self, data):
         if self.state.get("deaf"):
-            self.log("DEAF " + data.decode("utf-8", "replace"))
+            data = re.sub(rb"\x1b\[\d+;\d+R", self.on_screen, data)
+            if data:
+                self.log("DEAF " + data.decode("utf-8", "replace"))
             return
         self.buf += data
         while self.buf:
             b = self.buf
+            if b == b"\x1b" and self.asked:
+                return  # it may be a report's first byte, and one is coming
             if b.startswith(b"\x1b[200~"):
                 end = b.find(b"\x1b[201~")
                 if end < 0:
@@ -385,6 +398,8 @@ class Pane:
                     i += 1
                 if i >= len(b):
                     return
+                if b[i : i + 1] == b"R":
+                    self.on_screen()
                 self.buf = b[i + 1 :]
                 continue
             self.buf = b[1:]
@@ -584,31 +599,21 @@ class Pane:
         sys.stdout.write("\x1b[H\x1b[2J" + "\r\n".join(lines))
         sys.stdout.flush()
 
-    def confirm(self, fd):
-        """Say that a new state file is on the screen: tmux answers a cursor report only
-        once it has read all that was drawn before it. Returns any keys read meanwhile."""
-        if self.seen == self.drawn:
-            return b""
-        self.drawn = self.seen
-        sys.stdout.write("\x1b[6n")
-        sys.stdout.flush()
-        keys, end = b"", time.time() + 10
-        while time.time() < end:
-            if not select.select([fd], [], [], 0.5)[0]:
-                continue
-            try:
-                data = os.read(fd, 4096)
-            except OSError:
-                data = b""
-            if not data:
-                break
-            keys += data
-            answer = re.search(rb"\x1b\[\d+;\d+R", keys)
-            if answer:
-                with open(self.state_path + ".drawn", "w", encoding="utf-8") as f:
-                    f.write(f"{self.drawn}\n")
-                return keys[: answer.start()] + keys[answer.end() :]
-        return keys
+    def ask(self):
+        """Ask tmux for a cursor report once a state the test put there is drawn: tmux
+        answers in order, so only once it has read all that was drawn before it."""
+        if self.fresh is not None:
+            self.asked.append(self.fresh)
+            self.fresh = None
+            sys.stdout.write("\x1b[6n")
+            sys.stdout.flush()
+
+    def on_screen(self, _=None):
+        """A cursor report came, among the keys: the oldest state asked about is on the screen."""
+        if self.asked:
+            with open(self.state_path + ".drawn", "w", encoding="utf-8") as f:
+                f.write(self.asked.pop(0) + "\n")
+        return b""
 
 
 def main():
@@ -630,12 +635,7 @@ def main():
             pane.load()
             pane.tick()
             pane.draw()
-            early = pane.confirm(fd)
-            if early:
-                pane.key(early)
-                if pane.input != pane.typed[-1][1]:
-                    pane.typed.append((time.time(), pane.input))
-                pane.draw()
+            pane.ask()
             ready, _, _ = select.select([fd], [], [], 0.05)
             if ready:
                 try:
