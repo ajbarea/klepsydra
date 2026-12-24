@@ -7,11 +7,12 @@
 - **Done**: 14 red wall cases mended, each with its cause (#669's Start panel, a list a later name replaced, a light check on a dark wall, the runner's
   missing Inter, #1058's race and the same one in `pick_density`: rows still gliding when a slow frame outlasted a fixed wait); `ci.yml` calls `browser.yml`,
   which the required gate does not wait on yet.
-- **Next**: five clean runs (`gh workflow run browser.yml --ref browser-ci-659`); one wall and one phone case broken on purpose on a scratch branch; PR;
-  Opus review; merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
+- **Broken on purpose** (a scratch branch, gone): a phone button of 30 px turned the phone job red; a first wall break, the size observer, passed every wall job, since the
+  next data update mends it (#1086); a row 6 px too tall turned `settings_over_today` red, one check, 60 px against 54 (run 51646986041).
+- **Next**: five clean runs (`gh workflow run browser.yml --ref browser-ci-659`); merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
 - **Reviewed** (PR #1081): r1 (fresh Opus, on 31a1dd5c): 0 Blocking, 3 Should-fix (the jobs' wiring was untested; two comments named a check that is not there; the
   pull request path had not run yet), 5 nits; all fixed. r2 (fresh Opus, on a40269ec): 0 Blocking, 1 Should-fix (two lines of browser.yml
-  that could turn the gate green were held by no test), 5 nits; all fixed. 43 mutants of the script, the workflow and the suites' ends are all caught.
+  that could turn the gate green were held by no test), 5 nits; all fixed. r3 (fresh Opus, on e46654e7): clean, 3 nits, fixed. 45 mutants of the script, the workflow and the suites' ends are all caught.
 - **First pull request run** (51629062551): one flip, `settings_text_and_reset`: `calm_flow` left up to half a minute of drawing queued in the one GPU process, so the next
   page got no frame (measured here: 27.2 s once in 3; 0.5 to 0.7 s with a pixel read back each played second). One job's Ubuntu packages took 18 minutes: each try now has 120 s.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.

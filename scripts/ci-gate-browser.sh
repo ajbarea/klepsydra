@@ -16,8 +16,8 @@ suites=()
 for i in $(seq "$wall_parts"); do suites+=("wall $i/$wall_parts"); done
 suites+=(phone rooms)
 
-# What the suites read: the pages, their fixtures and themselves, the phone server's crate and
-# the two scripts src-tauri compiles in; and what runs them: the workflows, and ci_gate.py, which lists
+# What the suites read: the pages, their fixtures and themselves, and the phone server's crate; the
+# two scripts src-tauri compiles into its unit tests; and what runs them: the workflows, and ci_gate.py, which lists
 # the changed files. test_browser_suite.py looks each file up in the suites and the crate.
 reach='^(src/|scripts/|src-tauri/|fleet/(voices\.sh|ci_gate\.py)$|hooks/klepsydra-launch\.sh$|\.github/workflows/(ci|browser)\.yml$)'
 

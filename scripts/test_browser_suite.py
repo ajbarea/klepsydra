@@ -216,11 +216,14 @@ echo "${{0##*/}} $*" >>"{t}/log"
 """
                 for name in ("dpkg", "apt-get", "uv"):
                     (t / name).write_text(fake)
-                (t / "sudo").write_text('#!/bin/bash\nexec "$@"\n')
+                (t / "sudo").write_text(f'#!/bin/bash\necho "$*" >>"{t}/sudo.log"\nexec "$@"\n')
                 for f in ("dpkg", "apt-get", "uv", "sudo"):
                     (t / f).chmod(0o755)
                 p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh"), "--install"], capture_output=True, text=True, env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}"})
                 log = (t / "log").read_text()
+                self.assertEqual((t / "sudo.log").read_text().count(" timeout -k 15 120 bash -c "), tries, "each try has its limit")
+                if fails == "dpkg":  # the try waits for the lock before it asks apt for anything
+                    self.assertRegex(log, r"(dpkg --configure -a\n){2}uv ")
                 self.assertEqual((log.count(packages), p.stdout.count("::warning::") + 1 - (rc and fails != browser), p.returncode), (tries, tries, rc), (fails, times, log))
                 if not rc:
                     self.assertEqual([part for line in log.splitlines()[-4:] for part in ("--configure -a", packages, font, browser) if part in line],
