@@ -23,6 +23,7 @@ here=$(dirname "$(readlink -f "$0")")
 IDLE_S=$(num_env FLEET_WATCH_IDLE_S 1800 0 86400) || exit 2
 TICK_S=$(num_env FLEET_WATCH_TICK_S 30 1 3600) || exit 2
 REPORTED=$FLEET_STATE/watch-reported # PANE<TAB>its last done line, - for none, ? for not read yet<TAB>KIND reported
+# KIND: IDLE, LIMIT or DEAD; one found dead later adds -DEAD, or -SHELL for a shell in front.
 PENDING=$FLEET_STATE/watch-pending   # wakes not yet delivered, one a line
 OUT=$FLEET_STATE/.watch-loop.out
 SINCE=$FLEET_STATE/watch-since       # each pane's idle start, kept across restarts of the watch
@@ -30,7 +31,8 @@ DONE_RE='done [0-9]{1,2}:[0-9][0-9] [AP]M'
 wpid=""
 # No trap for TERM: one that arrives while bash 5.2 reads a $(...) can leave the trap's own
 # text unparsed, and the loop outlives its stop (#1059). TERM ends it by default, and
-# setpriv's --pdeathsig ends watch-panes with it, however it ends.
+# setpriv's --pdeathsig ends watch-panes with it, however it ends (its parent checked once
+# that is set, as in heavy.sh: a loop gone before then sends nothing).
 
 # The panes to watch now: registered, live, not the orchestrator's, and not one
 # reported (forget_reported drops a pane from that list once it works again).
@@ -78,13 +80,16 @@ forget_reported() { # [PANE]
       if pane_dead_reason "$dead" "$st" "$sig" "$pid" "$cmd" "$mark"; then
         # Told once, whatever its last screen still shows. A shell in front (a command that starts), or a
         # status tmux has not collected yet, counts after a tick.
-        if [[ $kind != DEAD ]] && { [[ $DEAD_WHY != *@(prompt|unknown)* ]] || (( SECONDS - ${DEAD_AT[$p]:=$SECONDS} >= TICK_S )); }; then
+        if [[ $kind != *@(DEAD|SHELL) ]] && { [[ $DEAD_WHY != *@(prompt|unknown)* ]] || (( SECONDS - ${DEAD_AT[$p]:=$SECONDS} >= TICK_S )); }; then
           wake DEAD "$p" "($DEAD_WHY)"
-          kind=DEAD
+          if [[ $DEAD_WHY == *prompt* ]]; then kind+=-SHELL; else kind+=-DEAD; fi
         fi
       else
         unset "DEAD_AT[$p]"
-        [[ $kind == DEAD ]] && kind=IDLE # started again: its next limit or death is told
+        # Started again: its next limit or death is told. Not after a shell in front: what runs there
+        # may be anyone's command (clear too), so only a screen at work, or another finish, says it is back.
+        kind=${kind%-DEAD}
+        [[ $kind == DEAD ]] && kind=IDLE
         if [[ -z $now ]]; then
           :
         elif [[ $kind == IDLE ]] && l=$(pane_limited "$p" "$s"); then
@@ -93,7 +98,7 @@ forget_reported() { # [PANE]
           key=$now kind=LIMIT
         elif [[ $kind == LIMIT && $now == - ]] && pane_limited "$p" "$s" >/dev/null; then
           : # the same limit, its done line only scrolled away
-        elif busy "$s" || [[ $now != "${key:--}" ]]; then
+        elif busy "$s" || [[ $now != "${key:--}" && $kind$now != *-SHELL- ]]; then
           OWED+="$p "; continue
         fi
       fi
@@ -140,11 +145,12 @@ settle_owed() { # SET
   OWED=$kept
 }
 reported() { # KIND PANE REST
-  local key='?'
+  local key='?' kind=$1
   forget_reported "$2"
+  [[ $1 == DEAD && $3 == *prompt* ]] && kind=DEAD-SHELL
   # The finish he is told of, not the one on the screen by now: a later one is told too.
   [[ $1 == IDLE && $3 =~ $DONE_RE ]] && key=${BASH_REMATCH[0]}
-  printf '%s\t%s\t%s\n' "$2" "$key" "$1" >>"$REPORTED"
+  printf '%s\t%s\t%s\n' "$2" "$key" "$kind" >>"$REPORTED"
   unowe "$2" # its row answers for it: in both, one crash would be GONE twice
 }
 # Send each pending wake to the orchestrator on record, oldest first; stop at the
@@ -209,8 +215,9 @@ while :; do
   deliver_pending # may wait: a pane of the set that goes meanwhile is GONE to watch-panes
   # Those in the set are watch-panes' from here.
   for p in $set; do unowe "$p"; done
-  # shellcheck disable=SC2086 # the set is pane ids, split on purpose
-  IDLE_S=$IDLE_S WATCH_TICK=$TICK_S WATCH_SINCE_FILE=$SINCE setpriv --pdeathsig TERM bash "$here/watch-panes.sh" $set >"$OUT" 2>/dev/null &
+  # shellcheck disable=SC2086,SC2016 # the set is pane ids, split on purpose; sh expands the rest
+  IDLE_S=$IDLE_S WATCH_TICK=$TICK_S WATCH_SINCE_FILE=$SINCE setpriv --pdeathsig TERM \
+    sh -c '[ "$PPID" = "$1" ] || exit 1; shift; exec bash "$@"' _ "$$" "$here/watch-panes.sh" $set >"$OUT" 2>/dev/null &
   wpid=$!
   changed=0 now=$set
   while kill -0 "$wpid" 2>/dev/null; do

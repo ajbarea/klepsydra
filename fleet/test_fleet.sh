@@ -6176,9 +6176,13 @@ check "#1059: and its next death, once" "$(wl_said DEAD "$wl_i")" "2"
 t kill-window -t "$wl_i"
 (( fail > wl_fails )) && { echo "  the watcher's own log, for the failures above:"; tail -n 60 -- "$FLEET_LOG" "$work/wl.err" | cut -c1-300; }
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"
+# This suite's own: a live fleet's watch-panes.sh %57 matches %5 too (#937).
+wl_watchers() { for p in $(pgrep -f "watch-panes.sh .*$wl_w"); do grep -qzx "FLEET_STATE=$FLEET_STATE" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | grep -c .; }
+state wlwork '{"above":["⏺ working"],"busy":true}' # watched again, so there is one to leave behind
+for _ in $(seq 300); do [[ $(wl_watchers) == 0 ]] || break; sleep 0.1; done
+wl_before=$(wl_watchers)
 kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
-check "#558: a TERM (systemd's stop) leaves no watch-panes behind" \
-  "$(sleep 1; for p in $(pgrep -f "watch-panes.sh $wl_w"); do grep -qzx "FLEET_STATE=$FLEET_STATE" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | grep -c .)" "0" # this suite's own: a live fleet's watch-panes.sh %57 matches %5 too (#937)
+check "#558: a TERM (systemd's stop) leaves no watch-panes behind" "$((wl_before > 0)) $(sleep 1; wl_watchers)" "1 0"
 wl_s=$(pane wlsince '{"above":["⏺ Done. done 11:50 AM"]}'); settle
 printf '%s %s\n' "$wl_s" "$(( $(date +%s) - 100 ))" >"$work/wsince"
 check "#558: the idle time carried over a restart of the watch counts (no fresh 30 min wait)" \

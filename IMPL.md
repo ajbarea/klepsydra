@@ -19,7 +19,9 @@
   a time as orchestrator, no DEAD after IDLE, LIMIT again once its done line scrolled away), 2 nits; all fixed. r5 at 7239800a: 1 Blocking (a dead
   agent started again: its next finish lost), 2 Should-fix, 3 nits; all fixed, that part of `forget_reported` rewritten with one way out. My own replay then lost 1 TERM of 90 with
   one `$(...)` a command, so the loop has no TERM trap now: TERM ends it by default, and `setpriv --pdeathsig` ends watch-panes with it.
-- **Next**: a verify pass, CI, merge, restart `fleet-watch`.
+  Verify pass at cd5112ab: 1 Blocking (DEAD again for each command run in a dead agent's shell), 2 Should-fix, 2 nits; all fixed but one:
+  an agent that dies, starts again and finishes inside one tick never has that finish told, as before.
+- **Next**: CI, merge, restart `fleet-watch`.
 - **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
