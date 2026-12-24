@@ -1375,7 +1375,7 @@ def session_view(wall):
     page.evaluate("getSelection().removeAllRanges()")
     for control in (".menu", ".jump"):
         page.evaluate("(q) => [...document.querySelectorAll('#wall > .card ' + q)].find((b) => b.checkVisibility()).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))", control)
-        wall.check(not page.evaluate("document.getElementById('portrait').open"), f"{control} opens no view")
+        wall.check(not page.evaluate("document.getElementById('portrait').open"), f"{control} opens no view", control)
         page.keyboard.press("Escape")
     page.locator(OPENER).first.focus()
     page.keyboard.press("Enter")
