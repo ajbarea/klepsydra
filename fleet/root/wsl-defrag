@@ -11,9 +11,9 @@
 PROC=/proc
 STATE=/run/wsl-defrag # what the last pass that acted left; root-owned, gone at a restart
 
-# Measured 2026-12-14 to 12-24 (docs/wsl-memory.md): in 383 of 384 failed channels at most 3
-# blocks were listed free. One Windows program opens about 5 channels.
-COMPACT_BELOW=32 # six program starts
+# Measured 2026-12-14 to 12-24 (docs/wsl-memory.md): 378 of 384 failed channels had no
+# room but the kernel's reserve, and the others at most 14. One Windows program opens about 5 channels.
+COMPACT_BELOW=48 # nine program starts
 DROP_BELOW=8     # not two
 DROP_EVERY=120   # seconds between cache drops; under load blocks last a minute or two after one
 DROP_RETRY=600   # and after a drop that did not help
@@ -23,23 +23,25 @@ now() { # centiseconds since boot, which a clock change does not move
   local up
   read -r up _ <"$PROC/uptime" && NOW=${up/./} && NOW=$((10#$NOW))
 }
-listed() { # LISTED: free blocks of order 7 and up, the reserve included
-  local w n zones=0
+# Room is counted in blocks of 512 KiB: a free block of 1, 2 or 4 MiB is 2, 4 or 8 of them.
+listed() { # LISTED: the free room in blocks of that size and up, the reserve included
+  local w zones=0
   LISTED=0
   while read -ra w; do
-    [[ ${w[0]:-} == Node && ${#w[@]} -ge 12 ]] || continue
+    [[ ${w[0]:-} == Node && ${#w[@]} -eq 15 ]] || continue
     zones=$((zones + 1))
-    for n in "${w[@]:11}"; do LISTED=$((LISTED + n)); done # Node 0, zone NAME, then orders 0 to 10
+    LISTED=$((LISTED + w[11] + 2 * w[12] + 4 * w[13] + 8 * w[14])) # Node 0, zone NAME, then orders 0 to 10
   done <"$PROC/buddyinfo"
   ((zones > 0)) # nothing read is not nothing free
 }
-reserved() { # HELD: how many of those are the kernel's reserve for urgent requests
-  local w line n
+reserved() { # HELD: how much of that is the kernel's reserve for urgent requests
+  local w line
   HELD=0
   while read -r line; do
     [[ $line == Node*' type '*HighAtomic* ]] || continue
     read -ra w <<<"$line"
-    for n in "${w[@]:13}"; do HELD=$((HELD + ${n#>})); done # Node 0, zone NAME, type HighAtomic, orders
+    w=("${w[@]#>}") # Node 0, zone NAME, type HighAtomic, then orders 0 to 10; a long count reads >100000
+    HELD=$((HELD + w[13] + 2 * w[14] + 4 * w[15] + 8 * w[16]))
   done <"$PROC/pagetypeinfo"
 }
 could_hold() { # HOLD: the most that reserve can be: the kernel stops at a hundredth of each zone, in 2 MiB steps
@@ -67,39 +69,40 @@ drop() {
   timeout 20 sync # only written-back pages can be dropped
   echo 3 >"$PROC/sys/vm/drop_caches"
 }
-save() { # main's rest_until and drop_after, for the next pass
-  { echo "$rest_until $drop_after" >"$STATE/last"; } 2>/dev/null || { echo "<3>cannot write $STATE/last, so nothing more is done"; return 1; }
+err() { echo "<3>$*"; }
+save() { # main's rest_until, drop_after and unfinished, for the next pass
+  { echo "$rest_until $drop_after $unfinished" >"$STATE/last"; } 2>/dev/null || { err "cannot write $STATE/last, so nothing more is done"; return 1; }
 }
 say() { echo "<5>$*"; } # notice: the unit's LogLevelMax hides systemd's own line per pass
 
 main() {
-  local t0 before after dropped=no rest_until=0 drop_after=0 took
-  usable || { echo "<3>cannot read the free blocks under $PROC"; return 1; }
+  local t0 before after dropped=no rest_until=0 drop_after=0 unfinished=0 took
+  usable || { err "cannot read the free blocks under $PROC"; return 1; }
   ((FREE >= COMPACT_BELOW)) && return 0
-  now || return 1
+  now || { err "cannot read $PROC/uptime"; return 1; }
   t0=$NOW before=$FREE
-  [[ -r $STATE/last ]] && read -r rest_until drop_after <"$STATE/last"
-  [[ $rest_until =~ ^[0-9]+$ && $drop_after =~ ^[0-9]+$ ]] || rest_until=0 drop_after=0
-  ((t0 >= rest_until)) || return 0
-  # Written before anything is done: after a pass that is stopped half way, the next one waits, and a
-  # pass that cannot write this does nothing. So the cache never goes twice in a row.
-  rest_until=$((t0 + DROP_RETRY * 100))
+  [[ -r $STATE/last ]] && read -r rest_until drop_after unfinished <"$STATE/last"
+  [[ $rest_until =~ ^[0-9]+$ && $drop_after =~ ^[0-9]+$ && $unfinished =~ ^[01]$ ]] || rest_until=0 drop_after=0 unfinished=0
+  # Resting. After a pass that did not finish each look fails too, or the unit would read well meanwhile.
+  ((t0 >= rest_until)) || return "$unfinished"
+  # Written before anything is done, and put right at the end: after a pass that is stopped or refused
+  # the next one waits, and a pass that cannot write this does nothing. So nothing repeats at once.
+  rest_until=$((t0 + DROP_RETRY * 100)) unfinished=1
   save || return 1
-  compact || { rest_until=0; save; echo "<3>compaction refused"; return 1; }
-  usable || return 1
+  compact || { err "compaction was refused"; return 1; }
+  usable || { err "cannot read the free blocks under $PROC"; return 1; }
   after=$FREE
   if ((FREE < DROP_BELOW && t0 >= drop_after)); then
-    drop_after=$((t0 + DROP_RETRY * 100))
-    if ! drop || ! compact; then rest_until=0; save; echo "<3>the cache drop was refused"; return 1; fi
+    if ! drop || ! compact; then err "the cache drop was refused"; return 1; fi
     dropped=yes
-    usable || return 1
+    usable || { err "cannot read the free blocks under $PROC"; return 1; }
   fi
-  now || return 1
+  now || { err "cannot read $PROC/uptime"; return 1; }
   took=$((NOW - t0))
   if [[ $dropped == yes ]]; then
     if ((FREE >= COMPACT_BELOW)); then drop_after=$((NOW + DROP_EVERY * 100)); else drop_after=$((NOW + DROP_RETRY * 100)); fi
   fi
-  rest_until=$((NOW + took * DUTY))
+  rest_until=$((NOW + took * DUTY)) unfinished=0
   save || return 1
   say "free 512 KiB blocks: $before before, $after after compaction$([[ $dropped == yes ]] && echo ", $FREE after a cache drop") (${took}0 ms)"
 }

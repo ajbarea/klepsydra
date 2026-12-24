@@ -1,7 +1,7 @@
 # IMPL: klepsydra main
 
 ## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
-- **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 32, drops the clean cache under 8),
+- **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 48, drops the clean cache under 8),
   `fleet-guard-update` (installs the guard from GitHub's main at one commit, whole or not at all), `bootstrap.sh` (the one paste, printed by `paste.sh`), `update-line.txt`
   (the short line's one place), `ci-root.sh` (the real root run, GitHub's runner only). `fleet doctor` has a "root helpers" row. Docs: `docs/wsl-memory.md`, `docs/fleet-guard.md` Install.
 - **Decided** (Athena, 12-24): the updater never changes code root runs; it and doctor say when a new paste is needed. The updater reads main through git, not the checkout.
@@ -10,6 +10,8 @@
 - **Never** run anything here as root on this PC. The first real run is AJ's paste: report it to the orchestrator with `fleet send`, after the merge (it pins main's commit).
 - **Reviewed**: r1 (`/code-review medium` and a fresh Opus, on d7a69103): 1 Blocking (doctor tests), 9 Should-fix, 7 nits, all fixed. The main ones: the first paste is printed from files a session can
   write, so its commit is compared with GitHub's page and later pastes are printed by the root-owned updater; a guard made of other files than the updater knows is refused; the reserve's bound comes from the kernel's rule.
+  r2 (fresh Opus, on e9add4cd): 1 Blocking (the updater still stopped at a missing file before it saw the list had changed, so CI could not pass such a PR), 2 Should-fix (doctor read well between failing
+  passes; a 4 MiB block counted as one of 512 KiB), 4 nits, fixed but one: a repeat paste stopped before `daemon-reload` reads as current (it did not end in ALL DONE, and the same paste mends it).
 - **Next**: review until a round is clean, PR 1, merge, report. Then PR 2: can Windows Hello make a signature root can check? Answer on #830 before building.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens

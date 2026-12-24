@@ -33,17 +33,17 @@ under `[boot]` in `/etc/wsl.conf`).
 
 ## What the timer does
 
-Every 10 seconds it counts the free blocks of 512 KiB and up. Reading them takes about 4 to 15 ms.
+Every 10 seconds it counts how many blocks of 512 KiB the free memory has room for. Reading them takes about 4 to 15 ms.
 
 | Free blocks | What it does |
 |---|---|
-| 32 or more | Nothing |
-| Fewer than 32 | Asks the kernel to compact memory: small free pieces are joined |
+| 48 or more | Nothing |
+| Fewer than 48 | Asks the kernel to compact memory: small free pieces are joined |
 | Fewer than 8 even then | Also drops the clean file cache and the file names cached with it, which gives compaction room, and compacts again |
 
 A cache drop loses no data, but files are read from disk again. So it waits 2 minutes before the
 next one, or 10 when the last did not help. After any pass it rests nine times as long as the pass
-took.
+took. A pass that is stopped or refused is an error, and the next one waits 10 minutes.
 
 Each pass that acted leaves one line with the counts before and after:
 
@@ -60,10 +60,9 @@ Measured on one 10 GB WSL machine that runs several coding agents, 2026-12-14 to
 
 | Measured | Result | So |
 |---|---|---|
-| Blocks listed free at 384 failed links | 3 or fewer in 383 | The count to watch |
-| Of those blocks, the kernel's own reserve | All of them, in 378 of 384 | The reserve is subtracted: these requests may not use it |
-| Links one Windows program opens | About 5 | 32 blocks are six program starts; 8 are fewer than two |
-| How fast blocks run out, read each second for half an hour | 30 times, 28 of them already under 32 ten seconds before | A look every 10 seconds, not every few minutes |
+| Blocks free at 384 failed links, beside the kernel's own reserve | None in 378, at most 14 in the rest | The count to watch; the reserve is subtracted, since these requests may not use it |
+| Links one Windows program opens | About 5 | 48 blocks are nine program starts; 8 are fewer than two |
+| How fast blocks run out, read each second for 75 minutes | 42 times, 34 or more of them already under 48 ten seconds before | A look every 10 seconds, not every few minutes |
 | Cache drop and compaction by hand, 28 times | Usually from 0 to hundreds within 30 seconds; back to 0 after one minute to half an hour | It has to repeat by itself |
 
 The test suite replays 2026-10-31, when WSL had to be restarted, and all 384 failures.

@@ -1,5 +1,6 @@
 # Free blocks of 512 KiB and up through 2026-10-31, the day WSL had to be restarted at 13:50: second of the day,
 # zone DMA32 (read every 30 min), zone Normal (read every 20 s). A row is left out while both stay the same.
+# Blocks, whatever their size, so the room was at least this much.
 10	11	0
 51	11	57
 72	11	54

@@ -71,7 +71,7 @@ class Defrag(Scratch):
     """wsl-defrag: when it acts, and what it writes."""
 
     def proc(self, dma32=0, normal=0, reserve=0, up="1000.00"):
-        """A stand-in /proc whose two zones hold these many free blocks of order 7."""
+        """A stand-in /proc whose zones hold this much free: DMA32 in blocks of 512 KiB, Normal in blocks of 1 MiB."""
         p = self.tmp / "proc"
         (p / "sys/vm").mkdir(parents=True, exist_ok=True)
         (p / "uptime").write_text(f"{up} 5.00\n")
@@ -107,7 +107,7 @@ class Defrag(Scratch):
         return r, did, {f: (p / "sys/vm" / f).read_text().strip() for f in ("compact_memory", "drop_caches")}
 
     def test_enough_blocks_touches_nothing(self):
-        r, did, wrote = self.one_pass(dma32=20, normal=216, after={"compact": 99}, script="reserved() { exit 9; }")
+        r, did, wrote = self.one_pass(dma32=20, normal=116, after={"compact": 99}, script="reserved() { exit 9; }")
         self.assertEqual((r.returncode, r.stdout, r.stderr, did), (0, "", "", []))
         self.assertEqual(wrote, {"compact_memory": "", "drop_caches": ""})
 
@@ -115,7 +115,7 @@ class Defrag(Scratch):
         r, did, wrote = self.one_pass(dma32=10, normal=10, after={"compact": 200, "drop": 1})
         self.assertEqual((r.returncode, did), (0, ["compact"]), r.stderr)
         self.assertEqual(wrote, {"compact_memory": "1", "drop_caches": ""})
-        self.assertRegex(r.stdout, r"^<5>free 512 KiB blocks: 20 before, 210 after compaction \(\d+0 ms\)\n$")
+        self.assertRegex(r.stdout, r"^<5>free 512 KiB blocks: 30 before, 220 after compaction \(\d+0 ms\)\n$")
 
     def test_a_compaction_that_helps_a_little_keeps_the_cache(self):
         _, did, _ = self.one_pass(dma32=1, after={"compact": 8, "drop": 500})
@@ -129,8 +129,8 @@ class Defrag(Scratch):
 
     def test_the_reserve_is_not_free(self):
         # 40 listed, 30 of them reserved: 10 usable. Without the reserve read, 40 would look enough.
-        # And 235 listed, 204 reserved, the most this machine's zones allow: 31 usable.
-        for listed, held, free in ((40, 30, 10), (235, 204, 31)):
+        # And 251 listed, 204 reserved, the most this machine's zones allow: 47 usable.
+        for listed, held, free in ((40, 30, 10), (251, 204, 47)):
             r, did, _ = self.one_pass(dma32=listed, reserve=held, after={"compact": 300})
             self.assertEqual(did, ["compact"], r.stderr)
             self.assertIn(f"{free} before", r.stdout)
@@ -138,19 +138,29 @@ class Defrag(Scratch):
     def test_a_pass_stopped_half_way_does_not_drop_again_at_once(self):
         r, did, _ = self.one_pass(dma32=1, after={"compact": 2, "drop": 2}, script='eval "was_$(declare -f drop)"; drop() { was_drop; kill -9 $$; }')
         self.assertEqual((r.returncode, did), (-9, ["compact", "drop"]))
-        for up, want in ((1010, []), (1590, []), (1610, ["compact", "drop", "compact"])):
-            _, did, _ = self.one_pass(dma32=1, up=f"{up}.00", after={"compact": 2, "drop": 2})
-            self.assertEqual(did, want, up)
+        for up, want, rc in ((1010, [], 1), (1590, [], 1), (1610, ["compact", "drop", "compact"], 0), (1620, ["compact"], 0)):
+            r, did, _ = self.one_pass(dma32=1, up=f"{up}.00", after={"compact": 2, "drop": 2})
+            self.assertEqual((did, r.returncode), (want, rc), up)
 
     def test_what_it_cannot_do_is_an_error_each_time(self):
-        for script in ("STATE=/nonexistent", "compact() { return 1; }", "drop() { return 1; }"):
+        lost = 'eval "was_$(declare -f compact)"; compact() { was_compact; rm "$PROC/buddyinfo"; }'
+        for script in ("STATE=/nonexistent", "compact() { return 1; }", "drop() { return 1; }", lost):
             with self.subTest(script=script):
                 shutil.rmtree(self.tmp / "state", ignore_errors=True)
-                for up in (1000, 1010, 1020) if "drop" not in script else (1000,):
+                for up in range(1000, 1700, 50):  # until it works again, every look fails, resting or not
                     r, did, _ = self.one_pass(dma32=1, up=f"{up}.00", after={"compact": 2, "drop": 2}, script=script)
                     self.assertEqual(r.returncode, 1, r.stdout)
-                    self.assertIn("<3>", r.stdout)
                     self.assertNotIn("drop", did)
+                    if up in (1000, 1600):
+                        self.assertIn("<3>", r.stdout)
+                if script[0] != "S":
+                    self.assertEqual([self.one_pass(dma32=1, up=f"{up}.00", after={"compact": 200})[0].returncode for up in (2190, 2210, 2211)], [1, 0, 0])
+
+    def test_a_larger_block_is_room_for_more(self):
+        # 1, 1, 1 and 7 blocks of 512 KiB, 1, 2 and 4 MiB: 1 + 2 + 4 + 56 of them, less a reserved 4 MiB one.
+        fill = 'sed -i "s/^\\(Node 0, zone *DMA32.*\\) 0 0 0 0 $/\\1 1 1 1 7 /" "$PROC/buddyinfo"; sed -i "s/HighAtomic.*/HighAtomic 0 0 0 0 0 0 0 0 0 0 1/" "$PROC/pagetypeinfo"; '
+        r = self.bash(f'source "$1"; PROC=$2; {fill} listed; reserved; usable; echo "$LISTED $HELD $FREE"', HERE / "wsl-defrag", self.proc())
+        self.assertEqual(r.stdout, "63 8 55\n", r.stderr)
 
     def test_every_failed_channel_would_have_been_acted_on(self):
         rows = [tuple(map(int, ln.split("\t"))) for ln in (FIXTURES / "wsl-failed-channels.tsv").read_text().splitlines() if ln[0] != "#"]
@@ -188,7 +198,7 @@ done
         fault = [t for t, d, n in rows if 13 * 3600 + 60 <= t < 13 * 3600 + 51 * 60]
         self.assertEqual(len(fault), 300)
         self.assertEqual([t for t in fault if t not in times], [], "a low reading in the fault went without a pass")
-        self.assertEqual([t for t, d, n in rows if d + n >= 32 and t in times], [], "it acted with enough free")
+        self.assertEqual([t for t, d, n in rows if d + n >= 48 and t in times], [], "it acted with enough free")
 
     def test_a_drop_is_not_repeated_at_once(self):
         # A drop that helped: not again for 120 s. One that did not: not for 600 s.
@@ -212,7 +222,7 @@ done
             self.assertEqual(did, want, up)
 
     def test_a_damaged_state_file_does_not_stop_it(self):
-        for text in ("", "x y\n", "99999999999\n", "$(touch /nope) 1\n"):
+        for text in ("", "x y\n", "99999999999\n", "99999999999 0\n", "99999999999 0 7\n", "$(touch /nope) 1\n"):
             with self.subTest(text=text):
                 self.proc()
                 (self.tmp / "state/last").write_text(text)
@@ -226,7 +236,7 @@ done
                     continue  # a kernel with no reserve lists none
                 with self.subTest(gone=gone, how=how):
                     cut = f'rm "$PROC/{gone}"' if how == "rm" else f': >"$PROC/{gone}"'
-                    r, did, wrote = self.one_pass(dma32=40 if gone == "zoneinfo" else 1, script=cut)
+                    r, did, wrote = self.one_pass(dma32=60 if gone == "zoneinfo" else 1, script=cut)
                     self.assertNotEqual(r.returncode, 0)
                     self.assertIn("<3>", r.stdout)
                     self.assertEqual(wrote["compact_memory"], "")
@@ -808,6 +818,13 @@ os.lstat = lstat
                 self.commit("more files")
                 self.refused(self.run_it(), "fleet-guard-update" if "x" in new or new.endswith("(") else "it needs a new paste", "Nothing changed.")
                 self.assertEqual(tree(self.root), before)
+        # And a guard with a file fewer, which main no longer has.
+        p.write_text(good.replace(line, 'CODE = ("fleet-guard.sh", "fleet_guard.py")'))
+        (self.up / "fleet/guard/shellpath.py").unlink()
+        self.commit("fewer files")
+        self.refused(self.run_it(), "it needs a new paste. This line, in PowerShell:\n$env:WSLENV=''; ", "Nothing changed.")
+        self.assertEqual(tree(self.root), before)
+        shutil.copy(GUARD / "shellpath.py", self.up / "fleet/guard/shellpath.py")
         p.unlink()
         sha = self.commit("from before this command")
         self.ok(self.run_it(), sha)
@@ -835,6 +852,12 @@ os.lstat = lstat
         self.assertEqual((r.returncode, r.stdout, mark.exists()), (2, "", False), r.stderr)
         self.assertIn("run it as root", r.stderr)
 
+    def test_a_damaged_commit_file_names_the_way_out(self):
+        self.ok(self.run_it(), self.first)
+        (self.lib() / "COMMIT").write_text("x\n")
+        self.refused(self.run_it(), "COMMIT names no commit", "--allow-rollback installs main anyway", "Nothing changed.")
+        self.ok(self.run_it("--allow-rollback"), self.first)
+
     def test_no_variable_is_left(self):
         seen = "real = up.git\ndef git(*a):\n    print('ENV', dict(os.environ))\n    return real(*a)\nup.git = git"
         out = self.run_it(extra=seen, env={"SSL_CERT_FILE": "/x", "LD_LIBRARY_PATH": "/x"}).stdout
@@ -858,18 +881,20 @@ MUTANTS = (
     ("wsl-defrag", "FREE=$((LISTED - HELD))", "FREE=$LISTED", "Defrag.test_the_reserve_is_not_free"),
     ("wsl-defrag", "COMPACT_BELOW + HOLD", "COMPACT_BELOW", "Defrag.test_the_reserve_is_not_free"),
     ("wsl-defrag", "(hundredth + 511) / 512", "hundredth / 512", "Defrag.test_the_reserve_is_not_free"),
-    ("wsl-defrag", "DROP_RETRY * 100))\n  save || return 1\n", "DROP_RETRY * 100))\n", "Defrag.test_a_pass_stopped_half_way_does_not_drop_again_at_once"),
+    ("wsl-defrag", "unfinished=1\n  save || return 1\n", "unfinished=1\n", "Defrag.test_a_pass_stopped_half_way_does_not_drop_again_at_once"),
     ("wsl-defrag", "so nothing more is done\"; return 1;", "so\"; return 0;", "Defrag.test_what_it_cannot_do_is_an_error_each_time"),
-    ("wsl-defrag", "compact || { rest_until=0; ", "compact || { ", "Defrag.test_what_it_cannot_do_is_an_error_each_time"),
-    ("wsl-defrag", "COMPACT_BELOW=32 ", "COMPACT_BELOW=8 ", "Defrag.test_every_failed_channel_would_have_been_acted_on"),
-    ("wsl-defrag", "COMPACT_BELOW=32 ", "COMPACT_BELOW=3 ", "Defrag.test_replay_of_10_31"),
+    ("wsl-defrag", '|| return "$unfinished"', "|| return 0", "Defrag.test_what_it_cannot_do_is_an_error_each_time"),
+    ("wsl-defrag", " + 8 * w[14]", " + w[14]", "Defrag.test_a_larger_block_is_room_for_more"),
+    ("wsl-defrag", " + 8 * w[16]", " + w[16]", "Defrag.test_a_larger_block_is_room_for_more"),
+    ("wsl-defrag", "COMPACT_BELOW=48 ", "COMPACT_BELOW=8 ", "Defrag.test_every_failed_channel_would_have_been_acted_on"),
+    ("wsl-defrag", "COMPACT_BELOW=48 ", "COMPACT_BELOW=3 ", "Defrag.test_replay_of_10_31"),
     ("wsl-defrag", "FREE < DROP_BELOW && ", "", "Defrag.test_a_compaction_that_helps_a_little_keeps_the_cache"),
     ("wsl-defrag", "! drop || ! compact;", "! drop;", "Defrag.test_the_cache_goes_only_when_compaction_was_not_enough"),
     ("wsl-defrag", " && t0 >= drop_after", "", "Defrag.test_a_drop_is_not_repeated_at_once"),
     ("wsl-defrag", "drop_after=$((NOW + DROP_RETRY * 100))", "drop_after=$((NOW + DROP_EVERY * 100))", "Defrag.test_a_drop_is_not_repeated_at_once"),
-    ("wsl-defrag", "((t0 >= rest_until)) || return 0", "", "Defrag.test_it_rests_after_a_long_pass"),
+    ("wsl-defrag", '((t0 >= rest_until)) || return "$unfinished"', "", "Defrag.test_it_rests_after_a_long_pass"),
     ("wsl-defrag", "((zones > 0)) # nothing", "true # nothing", "Defrag.test_what_it_cannot_read_is_an_error_not_zero"),
-    ("wsl-defrag", "|| rest_until=0 drop_after=0", "|| true", "Defrag.test_a_damaged_state_file_does_not_stop_it"),
+    ("wsl-defrag", "|| rest_until=0 drop_after=0 unfinished=0", "|| true", "Defrag.test_a_damaged_state_file_does_not_stop_it"),
     ("bootstrap.sh", "| sha256sum -c --quiet --strict -) ||", "| cat >/dev/null) ||", "Bootstrap.test_a_changed_download_is_refused_whole"),
     ("bootstrap.sh", '[[ -L $1 ]] && stop "$1 is a link"', "", "Bootstrap.test_links_owners_and_open_modes_are_refused"),
     ("bootstrap.sh", '[[ $o == "$OWNER" ]] ||', "true ||", "Bootstrap.test_links_owners_and_open_modes_are_refused"),
@@ -896,7 +921,7 @@ MUTANTS = (
     ("fleet-guard-update", "s.st_mode & 0o022 or", "s.st_mode & 0o020 or", "Update.test_links_owners_and_open_modes_are_refused"),
     ("fleet-guard-update", 'mode not in ("100644", "100755")', "False", "Update.test_what_does_not_read_as_it_should"),
     ("fleet-guard-update", "        check_guard(files)\n", "", "Update.test_what_does_not_read_as_it_should"),
-    ("fleet-guard-update", '        check_list(got["fleet/root/fleet-guard-update"], paste)\n', "", "Update.test_a_guard_of_other_files_needs_a_new_paste"),
+    ("fleet-guard-update", '        check_list(got["fleet/root/fleet-guard-update"], paste)', "", "Update.test_a_guard_of_other_files_needs_a_new_paste"),
     ("fleet-guard-update", 'and old not in git(repo, "rev-list", sha).decode().split()', "and False", "Update.test_older_than_the_installed_one"),
     ("fleet-guard-update", "int(size) > MAX_FILE", "False", "Update.test_a_file_past_the_limit"),
     ("fleet-guard-update", "resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FETCH, MAX_FETCH))", "None", "Update.test_a_file_past_the_limit"),

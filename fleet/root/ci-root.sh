@@ -16,12 +16,13 @@ bad() { echo "::error::$*"; exit 1; }
 files=(/usr/local/sbin/wsl-defrag /usr/local/sbin/fleet-guard-update /etc/systemd/system/wsl-defrag.service /etc/systemd/system/wsl-defrag.timer
   /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json)
 state() { sudo find "${files[@]}" -printf '%p %y %U:%G %m\n' -type f -exec sha256sum '{}' ';'; }
-refused() { # WHAT COMMAND..: it fails and changes no file
-  local what=$1 was rc=0
-  shift
+refused() { # WHAT WHY COMMAND..: it fails for that reason and changes no file
+  local what=$1 why=$2 was rc=0
+  shift 2
   was=$(state)
-  "$@" || rc=$?
+  "$@" 2>&1 | tee "$RUNNER_TEMP/refused" || rc=$?
   ((rc != 0)) || bad "$what was not refused"
+  grep -q -- "$why" "$RUNNER_TEMP/refused" || bad "$what was refused for something else"
   [[ $(state) == "$was" ]] || bad "$what: refused, but files changed"
 }
 
@@ -102,6 +103,7 @@ printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/bin/bash -c "source /usr/loca
 sudo rm -f /run/wsl-defrag/last
 sudo systemctl daemon-reload
 sudo systemctl start wsl-defrag.service || bad "the forced pass failed"
+sudo journalctl --sync
 sudo journalctl -u wsl-defrag.service -o cat --no-pager | tee "$RUNNER_TEMP/pass"
 grep -q 'after a cache drop' "$RUNNER_TEMP/pass" || bad "a pass that found too little did not compact and drop"
 sudo rm /etc/systemd/system/wsl-defrag.service.d/ci.conf
@@ -111,25 +113,25 @@ sudo systemctl start wsl-defrag.timer
 
 step "a changed file"
 # shellcheck disable=SC2016 # root's own shell expands it
-refused "a changed file" root -c 'source "$1/fleet/root/bootstrap.sh"; eval "real_$(declare -f fetch)"; fetch() { real_fetch "$@" && echo "# x" >>"$2"; }; main "$0"' "$commit" "$here"
+refused "a changed file" "is not the file this paste names" root -c 'source "$1/fleet/root/bootstrap.sh"; eval "real_$(declare -f fetch)"; fetch() { real_fetch "$@" && echo "# x" >>"$2"; }; main "$0"' "$commit" "$here"
 
 step "a link"
 sudo mv /usr/local/sbin/wsl-defrag /usr/local/sbin/kept
 sudo ln -s kept /usr/local/sbin/wsl-defrag
-refused "a link" root -euc "$body"
+refused "a link" "wsl-defrag is a link" root -euc "$body"
 sudo mv -fT /usr/local/sbin/kept /usr/local/sbin/wsl-defrag
 sudo mv /usr/local/lib/fleet-guard /usr/local/lib/kept
 sudo ln -s kept /usr/local/lib/fleet-guard
-refused "a link to the guard" sudo /usr/local/sbin/fleet-guard-update
+refused "a link to the guard" "fleet-guard is a link" update
 sudo rm /usr/local/lib/fleet-guard
 sudo mv -T /usr/local/lib/kept /usr/local/lib/fleet-guard
 
 step "a wrong owner"
 sudo chown nobody /etc/systemd/system/wsl-defrag.service
-refused "a wrong owner" root -euc "$body"
+refused "a wrong owner" "wsl-defrag.service belongs to user" root -euc "$body"
 sudo chown root /etc/systemd/system/wsl-defrag.service
 sudo chown nobody /usr/local/lib/fleet-guard/fleet_guard.py
-refused "a wrong owner in the guard" sudo /usr/local/sbin/fleet-guard-update
+refused "a wrong owner in the guard" "fleet_guard.py belongs to user" update
 sudo chown root /usr/local/lib/fleet-guard/fleet_guard.py
 [[ $(state) == "$first" ]] || bad "the refusals left something else"
 

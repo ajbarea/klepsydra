@@ -284,7 +284,7 @@ def installed_commit():
     with open(f"{PREFIX}{LIB}/COMMIT", encoding="ascii", errors="replace") as f:
         sha = f.read(64).strip()
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise Refused(f"{LIB}/COMMIT names no commit")
+        raise Refused(f"{LIB}/COMMIT names no commit, so what main follows is unknown; --allow-rollback installs main anyway")
     return sha
 
 
@@ -326,7 +326,12 @@ def main(argv):
             shutil.rmtree(repo)
         os.mkdir(repo, 0o700)
         try:
-            old = installed_commit()
+            try:
+                old = installed_commit()
+            except Refused:
+                if not argv:
+                    raise
+                old = None
             sha, date = fetch(repo)
             print(f"main is at {sha} ({date})")
             if old and not argv and old not in git(repo, "rev-list", sha).decode().split():
@@ -336,10 +341,10 @@ def main(argv):
         finally:
             shutil.rmtree(repo)
         files = {p.rsplit("/", 1)[1]: got[p] for p in guard}
-        check_guard(files)
         boot = got["fleet/root/bootstrap.sh"]
         paste = "it needs a new paste" + (f". This line, in PowerShell:\n{paste_line(sha, boot)}" if boot else "")
-        check_list(got["fleet/root/fleet-guard-update"], paste)
+        check_list(got["fleet/root/fleet-guard-update"], paste)  # first: a file main dropped is no broken one
+        check_guard(files)
         there = stage(files, sha)
         started = True
         install(files, there)
