@@ -6,16 +6,16 @@ import { CANVAS, STEPS, fitCards } from "./fleet/tight.js";
 test("a card gives up only the rows it must, and gets them back", () => {
   const depth = 300;
   // Each card's height with no step, then with each one more.
-  const heights = { short: [280, 0, 0, 0, 0], reply: [320, 296, 0, 0, 0], wrap: [360, 330, 300, 0, 0], all: [420, 390, 370, 350, 310] };
+  const heights = { short: [280], reply: [320, 296], wrap: [360, 330, 300], all: [420, 390, 370, 350, 330, 310] };
   const worn = {};
   let reads = 0;
   const over = (c) => { reads++; return heights[c][worn[c]] > depth; };
   const wear = (c, n) => { worn[c] = n; };
-  fitCards(Object.keys(heights), over, wear);
+  assert.deepEqual(fitCards(Object.keys(heights), over, wear), ["all"], "a card no step could fit is named");
   assert.deepEqual(worn, { short: 0, reply: 1, wrap: 2, all: STEPS.length }, "a card at the figure's own depth fits");
-  assert.equal(reads, 4 + 3 + 2 + 1, "a card that fits is read no more");
-  heights.all = [290, 0, 0, 0, 0];
-  fitCards(["all"], over, wear);
+  assert.equal(reads, 4 + 3 + 2 + 1 + 1 + 1, "a card that fits is read no more");
+  heights.all = [290];
+  assert.deepEqual(fitCards(["all"], over, wear), []);
   assert.equal(worn.all, 0, "its rows are back once they fit");
 });
 

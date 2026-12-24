@@ -12,22 +12,25 @@ export const STEPS = [
   "the wrap-up's second line, and the whole of it while a note speaks",
   "the repo and branch",
   "an ask's or an error's lines past the first",
+  "a note's lines past the second",
 ];
 
-const FULL = ".card.has-stand:not(.slim, .orchestrator, .has-loop, .open-text)";
+const FULL = ".card.has-stand:not(.slim, .orchestrator, .has-loop)";
 
 /**
  * Give each card in `cards` the fewest steps that make it fit. `over(card)` measures, and
  * `wear(card, n)` puts on its first `n` steps. Every card is read before any is changed, so a
  * wall lays out once more for each step some card needs, and only cards that are over pay for it.
+ * Returns the cards no step could fit.
  */
 export function fitCards(cards, over, wear) {
-  let left = cards;
-  for (const card of left) wear(card, 0);
+  for (const card of cards) wear(card, 0);
+  let left = cards.filter(over);
   for (let n = 1; n <= STEPS.length && left.length; n++) {
-    left = left.filter(over);
     for (const card of left) wear(card, n);
+    left = left.filter(over);
   }
+  return left;
 }
 
 /** Whether `card` runs past the foot of its figure, as the shared canvas draws it. */
@@ -46,9 +49,26 @@ function wear(card, n) {
   else delete card.dataset.tight;
 }
 
-/** Fits the comfortable cards of `grid` (all, or those in `only`) to their figures. The phone's page has no such cards. */
+/** All that a card's height comes from: its words, seen or not, its kind, and the widths of card and figure. */
+const looksOf = (card) => [card.offsetWidth, card.offsetHeight, card.querySelector(".figure").offsetWidth, card.className, card.textContent].join("|");
+const fitted = new WeakMap(); // each tight card's looks once fitted: with the same ones, its steps stand unmeasured
+
+/**
+ * Fits the comfortable cards of `grid` (all, or those in `only`) to their figures; a compact card
+ * wears no step. The phone's page cuts no card to a figure, so its cards keep every row. A card
+ * still past its art's foot is marked `data-past`, and wall.css fades the foot.
+ */
 export function tighten(grid, only = [...grid.children]) {
-  if (document.documentElement.classList.contains("served")) return;
-  for (const card of only) if (card.dataset.tight && !card.matches(FULL)) wear(card, 0);
-  if (grid.dataset.density !== "compact") fitCards(only.filter((el) => el.matches(FULL)), over, wear);
+  const full = grid.dataset.density === "compact" ? [] : only.filter((el) => el.matches(FULL));
+  const past = new Set();
+  if (document.documentElement.classList.contains("served")) for (const card of full.filter(over)) past.add(card);
+  else {
+    const kept = new Set(full);
+    for (const card of only) if (card.dataset.tight && !kept.has(card)) wear(card, 0);
+    const changed = full.filter((card) => !card.dataset.tight || fitted.get(card) !== looksOf(card));
+    for (const card of full) if (card.hasAttribute("data-past") && !changed.includes(card)) past.add(card);
+    for (const card of fitCards(changed, over, wear)) past.add(card);
+    for (const card of changed) if (card.dataset.tight) fitted.set(card, looksOf(card));
+  }
+  for (const card of only) if (card.hasAttribute("data-past") !== past.has(card)) card.toggleAttribute("data-past", past.has(card));
 }

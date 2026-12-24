@@ -510,7 +510,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   assert.match(block(`${FULL} .marks:not(:empty)`), /position: static;[\s\S]*grid-area: marks;/, "the crew marks off the portrait, at the epithet's end");
   // A worker's art hangs from the card's top, and the card's foot cuts it.
   const worker = block('.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look');
-  assert.match(worker, /bottom: 0;\s*height: auto;\s*container: look \/ size;\s*clip-path: inset\(-140px -40px 0\);/);
+  assert.match(worker, /bottom: 0;\s*height: auto;\s*clip-path: inset\(-140px -40px 0\);/);
   // The loop's box keeps its stand's aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
   const kourai = JSON.parse(read("./fleet/themes/kourai.json"));
   const moving = Object.values(kourai.characters).filter((c) => c.idle);

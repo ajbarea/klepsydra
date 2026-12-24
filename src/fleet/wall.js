@@ -84,8 +84,8 @@ const empty = document.getElementById("empty");
 const live = document.getElementById("live");
 const announce = announcer(live);
 const tpl = document.getElementById("card-tpl");
-// A note speaks and falls silent with no paint of its card: its row is made room for in the same frame.
-const noteSizes = new ResizeObserver((notes) => tighten(wall, notes.map((n) => n.target.closest(".card")).filter((c) => c?.parentElement === wall)));
+// A note and the Undo window come and go with no paint of their card: it is fitted again in the same frame.
+const noteSizes = new ResizeObserver((notes) => tighten(wall, [...new Set(notes.map((n) => n.target.closest(".card")))].filter((c) => c?.parentElement === wall)));
 const counts = document.querySelector(".tally");
 const toast = createToast(document.getElementById("room-toast"));
 const newButton = document.getElementById("new-session");
@@ -1206,7 +1206,7 @@ function render(snapshot) {
     const make = (c) => {
       const el = tpl.content.firstElementChild.cloneNode(true);
       el.dataset.motif = c.motif || "burst";
-      noteSizes.observe(el.querySelector(".note"));
+      for (const said of el.querySelectorAll(".actions :is(.note, .ending)")) noteSizes.observe(said);
       if (arriving.delete(c.id) && !(c.orchestrator && pinned)) {
         el.style.setProperty("--arrive-at", `${ARRIVE_STAGGER_MS * turn++}ms`);
         if (document.hidden) heldArrivals.add(c.id);
@@ -1737,6 +1737,7 @@ wall.addEventListener("click", (e) => {
     if (!openText.delete(id)) openText.add(id);
     card.classList.toggle("open-text", openText.has(id));
     unfold.setAttribute("aria-expanded", String(openText.has(id)));
+    tighten(wall, [card]);
     syncFullText();
     return;
   }

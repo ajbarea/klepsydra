@@ -1253,7 +1253,7 @@ PLAY_ON_LINE = """() => [...document.querySelectorAll('#wall > .card.has-stand:i
 # The rows of each worker's card that run into the row above them. An ask's own Play sits on its line.
 ROWS_APART = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')].flatMap((c) => {
   const boxes = ['header', '.where', '.ask', '.said .reply', '.said .error', '.wrapup', '.actions'].map((q) => c.querySelector(q))
-    .filter((e) => e && e.checkVisibility() && e.getBoundingClientRect().height > 0).map((e) => [e.className || e.tagName, e.getBoundingClientRect()]);
+    .filter((e) => e && e.checkVisibility() && e.offsetWidth > 1).map((e) => [e.className || e.tagName, e.getBoundingClientRect()]);
   const apart = boxes.slice(1).filter(([, r], i) => r.top < boxes[i][1].bottom - 0.5).map(([q]) => `${c.querySelector('.name').textContent}: ${q}`);
   const lead = c.querySelector('.ask-lead'); // an ask keeps some of its words, however tight the card
   return lead?.checkVisibility() && lead.textContent && lead.getBoundingClientRect().width < 24 ? [...apart, `${c.querySelector('.name').textContent}: no words of the ask`] : apart;
@@ -1361,8 +1361,8 @@ def tight_cards_give_and_take(wall):
     page.set_viewport_size({"width": 930, "height": 1000})
     laid(page)
     TIGHT = "() => [...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.tight ?? '')"
-    # One card's note, beside a taller row-mate (its Full text open), so the wall's own size never changes.
-    page.evaluate("() => document.querySelectorAll('#wall > .card')[1].querySelector('.unfold').click()")
+    # One card's note, beside a taller row-mate, so the wall's own size never changes.
+    page.evaluate("() => { document.querySelectorAll('#wall > .card')[1].style.minHeight = '560px'; }")
     laid(page)
     say = "(text) => { document.querySelectorAll('#wall > .card')[2].querySelector('.note').textContent = text; }"
     before = page.evaluate(TIGHT)
@@ -1373,6 +1373,55 @@ def tight_cards_give_and_take(wall):
     laid(page)
     wall.check(spoke != before and not short, "a card makes room for a note as it appears", [before, spoke, short[:2]])
     wall.check(page.evaluate(TIGHT) == before, "and has its rows back when the note goes", [before, page.evaluate(TIGHT)])
+    # So does the Undo window, which no paint announces either.
+    page.evaluate("""() => { const e = document.querySelectorAll('#wall > .card')[2].querySelector('.ending');
+      e.querySelector('.ending-text').textContent = 'Ending the session in 5 s'; e.hidden = false; }""")
+    laid(page)
+    ending, short = page.evaluate(TIGHT), [g for g in page.evaluate(WORKERS)[1:2] if g["past"] < 0]
+    wall.check(ending != before and not short, "a card makes room for the Undo window", [before, ending, short[:2]])
+    page.evaluate("() => { document.querySelectorAll('#wall > .card')[2].querySelector('.ending').hidden = true; }")
+    laid(page)
+    wall.check(page.evaluate(TIGHT) == before, "and has its rows back when it shuts", [before, page.evaluate(TIGHT)])
+    # The repo's name, pressed by keyboard, is answered by a long note: it keeps the focus and its place.
+    held = page.evaluate("""async () => {
+      const cards = [...document.querySelectorAll('#wall > .card.has-stand:not(.orchestrator, .slim)')].slice(0, 6), lost = [];
+      let pressed = 0;
+      for (const c of cards) {
+        const name = c.querySelector('.where .repo');
+        if (!name.checkVisibility()) continue; // a card already as tight as that shows none to press
+        pressed++;
+        name.tabIndex = 0;
+        name.focus();
+        c.querySelector('.note').textContent = 'The folder /home/aj/ajsoftworks/klepsydra is not there any more. Open it from the terminal, or end the session.';
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+        if (document.activeElement !== name || !name.checkVisibility()) lost.push(c.dataset.key);
+        c.querySelector('.note').textContent = '';
+      }
+      return [pressed, lost];
+    }""")
+    wall.check(held[0] >= 3 and not held[1], "a pressed repo name keeps the focus while its answer shows", held)
+    page.close()
+    # A long note, on every card at once: no figure ends above its card's foot.
+    for width, kind in [(w, k) for w in (420, 454, 930, 1348, 1784, 1920) for k in ("asking", "error")]:
+        page = on_canvas(wall, busy(16, kind))
+        page.set_viewport_size({"width": width, "height": 1000})
+        laid(page)
+        page.evaluate("""() => { for (const n of document.querySelectorAll('#wall > .card .note'))
+          n.textContent = 'WSL did not answer within 15 seconds. The window may still come forward; if it does not, try again.'; }""")
+        laid(page)
+        short = [g for g in page.evaluate(WORKERS) if g["past"] < 0]
+        wall.check(not short, f"{width}, {kind}: a long note leaves no figure short", short[:3])
+        page.close()
+    # Auto turns the wall compact with tight cards on it: compact cards wear no step.
+    page = on_canvas(wall, busy(16))
+    page.set_viewport_size({"width": 930, "height": 5200})
+    pick(page, "auto")
+    laid(page)
+    tall = page.evaluate(TIGHT)
+    page.set_viewport_size({"width": 930, "height": 1000})
+    painted(page, "document.getElementById('wall').dataset.density === 'compact'")
+    laid(page)
+    wall.check(any(tall) and not any(page.evaluate(TIGHT)), "a card that turns compact has every row back", [tall, page.evaluate(TIGHT)])
     page.close()
     page = wall.browser.new_page(viewport={"width": 1280, "height": 900}, has_touch=True)
     watch(page)

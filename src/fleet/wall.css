@@ -735,11 +735,11 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   .wall[data-density="compact"] .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
 }
 /* A card with more to show than its figure is deep gives up rows until it fits (tight.js, by measure).
-   1: the reply. An ask or an error drops its words, and its Play button, if it has one, sits on their own line. */
+   1: the reply. An ask or an error drops its words, which a screen reader still reads, and its Play button, if it has one, sits on their own line. */
 .card[data-tight] .said p.reply { -webkit-line-clamp: 1; }
 .card[data-tight]:is(.asking, .tone-error) .reply,
 .card[data-tight].asking .said:not(:has(.play:not([hidden]))),
-.card[data-tight].tone-error .reply-line:not(:has(.play:not([hidden]))) { display: none; }
+.card[data-tight].tone-error .reply-line:not(:has(.play:not([hidden]))) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .wall:not([data-density="compact"]) > .card[data-tight].asking:has(.play:not([hidden])) .ask { padding-right: 36px; }
 .card[data-tight].asking .said { flex: none; justify-items: end; margin: calc(-28px - var(--card-rows)) 4px 4px 0; pointer-events: none; }
 .card[data-tight].asking .play { pointer-events: auto; }
@@ -748,14 +748,16 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .card[data-tight].tone-error:not(.asking) .reply-line { z-index: 1; justify-self: end; }
 /* 2: the wrap-up's line keeps to one row (its title holds it all), and gives way to a note, which soon goes. */
 .card[data-tight~="2"] .wrapup { -webkit-line-clamp: 1; }
-.card[data-tight~="2"]:has(.note:not(:empty)) .wrapup { display: none; }
-/* 3: the repo and branch. */
-.card[data-tight~="3"] .where { display: none; }
+.card[data-tight~="2"]:has(.note:not(:empty), .ending:not([hidden])) .wrapup { display: none; }
+/* 3: the repo and branch, but never from under the keyboard: a pressed name answers with a note. */
+.card[data-tight~="3"] .where:not(:focus-within) { display: none; }
 /* 4: one line of the ask or the error; the pill still says which it is, and the title holds it all. "In Needs you" (layout D) keeps a line of its own. */
 .card[data-tight~="4"] .said .error { -webkit-line-clamp: 1; }
 .wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-lead { flex: 1 1 4ch; }
 .wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep { max-width: calc(100% - 4ch - 18px - 2 * var(--space-3)); white-space: nowrap; }
 .wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep wbr { display: none; }
+/* 5: two lines of the note; its title holds it all. */
+.card[data-tight~="5"] .note:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* The card's text starts past the figure; the band still spans the card. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) {
   --text-from: calc(var(--stand-in) + var(--space-3));
@@ -822,17 +824,14 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look {
   bottom: 0;
   height: auto;
-  container: look / size;
   clip-path: inset(-140px -40px 0); /* the room an arriving figure leaps into (figure-arrive) */
   contain: layout; /* the cut part of the figure is ink, not height: the page never scrolls for it */
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look:focus-visible { outline-offset: -2px; } /* inside the cut */
-/* A card taller than its figure (Full text open, a long note) shows the art's foot: it fades there, never a straight cut. */
-@container look (max-aspect-ratio: 62 / 100) { /* --stand-in over the figure's depth in the card, at any --stand-w */
-  .wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .figure {
-    -webkit-mask-image: linear-gradient(#000 86%, transparent);
-    mask-image: linear-gradient(#000 86%, transparent);
-  }
+/* A card taller than its figure (Full text open; no step made it fit) shows the art's foot: it fades there, never a straight cut (tight.js marks it). */
+.wall:not([data-density="compact"]) .card.has-stand[data-past]:not(.slim, .orchestrator, .has-loop) .figure {
+  -webkit-mask-image: linear-gradient(#000 86%, transparent);
+  mask-image: linear-gradient(#000 86%, transparent);
 }
 .wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) .figure { display: none; }
 .wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) video.loop { display: block; }
@@ -1103,6 +1102,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall:not([data-density="compact"]) .actions .why { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wall:not([data-density="compact"]) .actions:has(.ledger-line:not([hidden]) :is(.chip, .partial):not([hidden])) .why { display: none; }
 .wall:not([data-density="compact"]) .actions:has(.note:not(:empty), .ending:not([hidden])) .ledger-line { display: none; }
+.wall:not([data-density="compact"]) .actions .ending { flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; } /* Undo under the count, never over Open terminal */
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
 /* A character's mark on Open terminal: the button keeps an unmarked one's width (the 944 column has
    no more), its left padding 4 px wider than its right, so the label sits 6 px past a 4 px mark
