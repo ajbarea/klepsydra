@@ -2677,7 +2677,9 @@ mod tests {
             );
             let line = v.to_string();
             // "ada@", not "ada": the line's random run id is hex and can spell that by chance.
-            assert!(!line.contains("ada@") && !line.contains("sk-ant"), "{line}");
+            for secret in ["ada@", "sk-ant"] {
+                assert!(!line.contains(secret), "{secret} is in {line}");
+            }
             assert_eq!(v.get("exit_code").is_some(), said.is_err(), "{line}");
         }
         assert!(!stderr_note(who, false).contains("ada"));
