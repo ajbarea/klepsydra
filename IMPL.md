@@ -929,3 +929,13 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
   again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
+
+## Branch slice-race-471 (#471): the live memory test, and whether an agent can die beside its runaway job
+- **Cause**: a Linux bug, not the slices. a72f73c4dd9b (6.19.9, 7.0) hides a process from the memory cap's OOM scan once it starts to exit, all its memory still
+  counted, so the kernel sees no kill under way and takes the next process. ff056011e9f7 mends it (7.3.10, 7.4; CVE-2026-157470). GitHub's runners boot 7.0.0-azure. This PC's
+  6.18.58.1 has the old code (`cgroup.c` and `oom_kill.c` in Microsoft's tag equal v6.18.58; v6.18.71 has it too), so the kernel waits for the dying job.
+- **Decided**: no shipped slice setting changes. `fleet doctor` warns on a kernel with the bug, since a WSL update can bring one.
+- **Test**: `forced` makes the case happen on purpose (a child with disk reads in flight when it is killed, stand-ins reading their swap back). It is judged on a good kernel and only
+  printed on one with the bug. A live run is run again, at most 4 tries, only when the kernel is a bad one and its log has the bug's shape (`kernel_lost_victim`); a killed stand-in never passes.
+- **Next**: rates on this PC and on GitHub, mutations (ranks, cap), Opus review until clean, merge.
+- **Verify**: `make test-slice`; `gh workflow run ci.yml --ref fix/slice-race-471 -f slice_live_repeat=50`.

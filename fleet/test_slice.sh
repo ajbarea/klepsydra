@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Tests for the fleet's memory slices and OOM ranks. The first part needs
-# nothing; the live part runs only where a systemd user manager answers (not
-# CI): it starts two scopes the way launch.sh does, in a private pair of slices
-# capped at a few hundred MB, each holding a claude stand-in that starts a
-# memory-hungry child through a shell, and checks that the cap's OOM kills the
-# children while both stand-ins live and WSL keeps its margin.
+# nothing; the live part runs only where a systemd user manager answers: it
+# starts two scopes the way launch.sh does, in a private pair of slices
+# capped at a few hundred MB, each holding a claude stand-in, and checks that
+# the cap's OOM kills their memory-hungry child while both stand-ins live and
+# WSL keeps its margin; then the same with a child that is slow to die (#471).
 # Run: make test-slice (it takes the heavy lock); SLICE_LIVE=0 runs only the first part, bare.
 set -uo pipefail
+# A fleet agent's own shell carries it, and it would rank the shells below that check for 0.
+unset BASH_ENV
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
@@ -45,6 +47,26 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+
+# Whether the kills in slice TOP (kernel_kills on stdin) are the kernel bug that
+# kernel_loses_oom_victims names, and nothing of ours: every one of the KIDS ranked
+# children was killed first, no ranked process was left, and at each stand-in's kill at
+# least half of the last child's memory was still charged to the slice while no process
+# in the kernel's list held it. Any other order (a rank swapped or missing) is not it.
+kernel_lost_victim() { # TOP KIDS
+  awk -v top="/$1/" -v kids="$2" -v page="$(($(getconf PAGESIZE) / 1024))" '
+    /invoked oom-killer/ { held = used = ranked = mine = 0; next }
+    match($0, /memory: usage [0-9]+kB/) { used = substr($0, RSTART + 14, RLENGTH - 16) + 0; next }
+    /\] \[ *[0-9]+\]/ { sub(/^.*\] \[ *[0-9]+\] */, ""); held += $4 * page; if ($10 == 1000) ranked++; next }
+    /oom-kill:/ { mine = index($0, top) > 0; next }
+    /Killed process/ && mine {
+      match($0, /anon-rss:[0-9]+/); anon = substr($0, RSTART + 9, RLENGTH - 9) + 0
+      if ($0 ~ /oom_score_adj:1000$/) { killed++; last = anon; next }
+      agents++
+      if (killed < kids || ranked || used - held < last / 2) other = 1
+    }
+    END { exit !(agents && !other) }'
+}
 
 if [[ ${SLICE_LIVE_ONLY:-0} != 1 ]]; then
 echo "sizes"
@@ -158,40 +180,217 @@ check "run as a wrapper, it ranks the command it execs" "$(bash "$FLEET_OOM_TOOL
 # The floor's shell drops a rank it inherited back to 0 (a tmux server started from a ranked shell).
 floor_cmd="$(fleet_oom_floor)bash -c 'cat /proc/self/oom_score_adj'"
 check "the floor takes claude back to 0 from an inherited 1000" "$(bash -c "echo 1000 >/proc/self/oom_score_adj; $floor_cmd")" "0"
+
+echo "the kernel's own bug (#471)"
+kernels() { local k; for k in "$@"; do kernel_loses_oom_victims "$k" && printf 'bug ' || printf 'ok '; done; }
+check "the kernels that lose a dying job, and the ones before and after" \
+  "$(kernels 6.18.58.1-microsoft-standard-WSL2 6.18.99 6.19.8 6.19.9 7.0.0-1024-azure 7.0.0 7.1.12 7.3.9 7.3.10-1 7.4.0 7.4 8.0.1)" \
+  "ok ok ok bug bug bug bug bug ok ok ok ok "
+check "a release it cannot read is not called broken" "$(kernels junk 7)" "ok ok "
+# What the kernel said in a run that failed so (CI run 51661395357, cut to the lines and fields read).
+cat >"$work/kills" <<'EOF'
+[  665.857379] python3 invoked oom-killer: oom_score_adj=1000
+[  665.857516] memory: usage 307200kB, limit 307200kB, failcnt 766
+[  665.857690] [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name
+[  665.857793] [ 116979]  1001 116979    33298    10757     8971     1786         0   303104    20453             0 python3
+[  665.857801] [ 116989]  1001 116989    32915    30564    28960     1604         0   294912        0          1000 python3
+[  665.857812] [ 116983]  1001 116983    33298    10759     8982     1777         0   303104    20442             0 python3
+[  665.857818] [ 116988]  1001 116988    35476    30965    29342     1623         0   315392        0          1000 python3
+[  665.857823] oom-kill:oom_memcg=/u/k353test116404_1.slice/k353test116404_1-workers.slice
+[  665.857854] Memory cgroup out of memory: Killed process 116988 (python3) total-vm:141904kB, anon-rss:117368kB, file-rss:6492kB, shmem-rss:0kB, UID:1001 pgtables:308kB oom_score_adj:1000
+[  666.508090] python3 invoked oom-killer: oom_score_adj=1000
+[  666.508229] memory: usage 307200kB, limit 307200kB, failcnt 827
+[  666.508405] [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name
+[  666.508408] [ 116979]  1001 116979    33298    10757     8971     1786         0   303104    20453             0 python3
+[  666.508414] [ 116989]  1001 116989    63647    60028    58424     1604         0   536576        0          1000 python3
+[  666.508419] [ 116983]  1001 116983    33298    10721     8944     1777         0   303104    20480             0 python3
+[  666.508423] oom-kill:oom_memcg=/u/k353test116404_1.slice/k353test116404_1-workers.slice
+[  666.508444] Memory cgroup out of memory: Killed process 116989 (python3) total-vm:254588kB, anon-rss:233696kB, file-rss:6416kB, shmem-rss:0kB, UID:1001 pgtables:524kB oom_score_adj:1000
+[  666.514739] python3 invoked oom-killer: oom_score_adj=0
+[  666.514936] memory: usage 307200kB, limit 307200kB, failcnt 1065
+[  666.515156] [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name
+[  666.515161] [ 116979]  1001 116979    33298    10757     8971     1786         0   303104    20453             0 python3
+[  666.515168] [ 116983]  1001 116983    33298    10721     8944     1777         0   303104    20480             0 python3
+[  666.515174] oom-kill:oom_memcg=/u/k353test116404_1.slice/k353test116404_1-workers.slice
+[  666.515205] Memory cgroup out of memory: Killed process 116979 (python3) total-vm:133192kB, anon-rss:35884kB, file-rss:7144kB, shmem-rss:0kB, UID:1001 pgtables:296kB oom_score_adj:0
+[  666.515885] python3 invoked oom-killer: oom_score_adj=0
+[  666.516060] memory: usage 307200kB, limit 307200kB, failcnt 1100
+[  666.516272] [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name
+[  666.516276] [ 116983]  1001 116983    33298    10721     8944     1777         0   303104    20480             0 python3
+[  666.516282] oom-kill:oom_memcg=/u/k353test116404_1.slice/k353test116404_1-workers.slice
+[  666.516304] Memory cgroup out of memory: Killed process 116983 (python3) total-vm:133192kB, anon-rss:35776kB, file-rss:7108kB, shmem-rss:0kB, UID:1001 pgtables:296kB oom_score_adj:0
+EOF
+lost() { kernel_lost_victim k353test116404_1.slice "${1:-2}" && echo bug || echo no; }
+check "a real failed run reads as the kernel's bug" "$(lost <"$work/kills")" "bug"
+check "not when a child had not been killed yet" "$(lost 3 <"$work/kills")" "no"
+check "not when the kills were in another slice" "$(sed 's/k353test116404_1/k353test9_1/g' "$work/kills" | lost)" "no"
+check "not when no stand-in was killed" "$(sed '/python3 invoked oom-killer: oom_score_adj=0$/,$d' "$work/kills" | lost)" "no"
+check "not with the ranks removed (every process at 0)" "$(sed -E 's/(oom_score_adj[:=])1000$/\10/; s/ 1000 python3$/ 0 python3/' "$work/kills" | lost)" "no"
+check "not with the ranks swapped" "$(sed -E 's/adj:1000$/adj:x/; s/adj:0$/adj:1000/; s/adj:x$/adj:0/; s/ 1000 python3$/ x python3/; s/ 0 python3$/ 1000 python3/; s/ x python3$/ 0 python3/' "$work/kills" | lost)" "no"
+check "not when the child's memory had been given back (the slice held what its processes did)" \
+  "$(awk '/invoked/ { n++ } n > 2 { sub(/usage 307200kB/, "usage 95000kB") } 1' "$work/kills" | lost)" "no"
+check "not when a ranked process was still there to take" \
+  "$(awk '/invoked/ { n++ } { print } n > 2 && /total_vm/ { print "[  666.5] [ 116990]  1001 116990 100 100 100 0 0 1 0 1000 python3" }' "$work/kills" | lost)" "no"
 fi
 
 echo "live: two scopes in a capped slice"
-live() {
-  local r=${1:-1} why
+kernel_log() { dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null; }
+# The kernel's log since KERNEL_AT, only the lines about memory kills.
+kernel_kills() {
+  kernel_log | awk -F'[][]' -v since="$kernel_at" '$2 + 0 > since + 0' |
+    grep -E 'invoked oom-killer|memory: usage|swap: usage|oom-kill:|oom_reaper|Killed process|\] \[ *[0-9]+\]|total_vm'
+}
+# Why the live part cannot run here, or nothing.
+live_blocked() {
   if [[ ${SLICE_LIVE:-1} == 0 ]]; then
-    why="SLICE_LIVE=0"
+    echo "SLICE_LIVE=0"
   elif ! command -v systemd-run >/dev/null || ! systemctl --user show-environment >/dev/null 2>&1; then
-    why="no systemd user manager"
+    echo "no systemd user manager"
   elif [[ -z ${XDG_RUNTIME_DIR:-} || ! -d $XDG_RUNTIME_DIR ]]; then
-    why="no XDG_RUNTIME_DIR for a runtime unit"
+    echo "no XDG_RUNTIME_DIR for a runtime unit"
   elif ! command -v python3 >/dev/null; then
-    why="no python3"
+    echo "no python3"
   elif (( $(awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo) < live_margin + 1024 )); then
-    why="under $((live_margin + 1024)) MiB available"
+    echo "under $((live_margin + 1024)) MiB available"
   fi
-  if [[ -n ${why:-} ]]; then
-    echo "  skip the live part: $why"
-    return 2
-  fi
-  # Clean files from any prior iteration.
-  rm -f -- "$work/standin"* "$work/scope"* "$work/stop" "$work/ready"*
+}
 
+# A pair of slices of this run's own (TOP and SUB), and its files, clean.
+live_n=0
+slices_up() {
+  live_n=$((live_n + 1))
+  rm -f -- "$work/standin"*.log "$work/scope"* "$work/stop" "$work/ready"*
   # Slice names without a dash of their own, so the pair nests only in each other.
-  local top=k353test${$}_${r}.slice
-  local sub=${top%.slice}-workers.slice dir=$XDG_RUNTIME_DIR/systemd/user
+  top=k353test${$}_${live_n}.slice sub=k353test${$}_${live_n}-workers.slice
   units="$sub $top"
-  mkdir -p -- "$dir"
+  mkdir -p -- "$XDG_RUNTIME_DIR/systemd/user"
   # The workers' cap is tight on purpose: 2 stand-ins of 110M fill most of it.
-  fleet_slice_unit "fleet test #353" 360 >"$dir/$top"
-  fleet_slice_unit "fleet test #353 workers" 300 >"$dir/$sub"
+  fleet_slice_unit "fleet test #353" 360 >"$XDG_RUNTIME_DIR/systemd/user/$top"
+  fleet_slice_unit "fleet test #353 workers" 300 >"$XDG_RUNTIME_DIR/systemd/user/$sub"
   systemctl --user daemon-reload
+  kernel_at=$(kernel_log | tail -1 | awk -F'[][]' '{ print $2 }')
+}
+slices_down() {
+  local s
+  for s in $units; do systemctl --user stop "$s" 2>/dev/null || :; done
+  for s in $units; do rm -f -- "${XDG_RUNTIME_DIR:?}/systemd/user/${s:?}"; done
+  systemctl --user daemon-reload 2>/dev/null || :
+  units=""
+}
+# Starts stand-in I (python3 ARGS...) the way launch.sh starts a worker, and adds its pid to PIDS.
+# Each scope's own cap (400M) is above what one scope can hold (110M + 250M),
+# so only the slice's cap can kill: with it removed, the children finish.
+# Started from a shell at rank 1000, as a tmux server started from a ranked shell would start them.
+# Each scope may swap a fifth of its cap, the shipped ratio (MEM_SWAP 1G to MEM_MAX 5G):
+# the slice's cap still kills before the deadline rather than swapping on.
+standin() { # I ARGS...
+  local i=$1 cmd; shift
+  cmd="systemd-run --user --scope --quiet --collect --unit=k353test$$-$live_n-$i $(FLEET_SLICE=$top FLEET_WORKER_SLICE=$sub fleet_slice_opts worker) -p MemoryMax=400M -p MemorySwapMax=80M $(fleet_oom_floor)env $(fleet_oom_env)python3 $*"
+  bash -c "echo 1000 >/proc/self/oom_score_adj; exec $cmd" >"$work/scope$i.out" 2>&1 &
+  pids+=($!)
+}
+# Asks both stand-ins to end; a scope still running then (a throttled one
+# stalls rather than dies) is stopped, so the wait ends.
+standins_down() {
+  local i
+  : >"$work/stop"
+  sleep 1
+  for i in 1 2; do systemctl --user stop "k353test$$-$live_n-$i.scope" 2>/dev/null; done
+  for i in "${pids[@]}"; do wait "$i" 2>/dev/null; done
+}
+# A field of the workers' slice's memory.events (or .local, which counts only the slice's own
+# limit and OOM, not a scope's below it; memory.events counts kills anywhere in the slice).
+# Never the root's, which an empty ControlGroup would name.
+slice_event() { # FILE FIELD
+  [[ $cg == */${top}/${sub} ]] && awk -v f="$2" '$1 == f { print $2 }' "/sys/fs/cgroup$cg/$1" 2>/dev/null
+}
+said() { sed 's/^ready .*/ready/' "$work/standin$1.log" 2>/dev/null | paste -sd' '; } # I
+
+# Two children that grow past the cap: the kernel kills them, never a stand-in.
+# Returns 3, with nothing judged, when the kernel's own bug spoiled the run.
+live() {
+  local fail_before=$fail i pids=() low=999999 a end alive=1 cg
+  slices_up
   check "the slices load with the caps their units hold" \
     "$(systemctl --user show -p MemoryMax --value "$sub" "$top" | grep . | paste -sd' ')" "314572800 377487360"
+  # A barrier synchronizes the stand-ins so both reach ready before either child
+  # starts allocating, keeping both alive at rank 0 while the cap kills
+  # only a rank-1000 child.
+  for i in 1 2; do
+    standin "$i" "$work/standin.py $work/standin$i.log $work/hungry.py $work/stop $work/ready$i $work/ready$((3 - i))"
+  done
+  # WSL's available memory, sampled while they run. A stand-in that was killed says nothing more.
+  end=$((SECONDS + 60))
+  while (( SECONDS < end )); do
+    a=$(awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+    (( a < low )) && low=$a
+    alive=0
+    for i in 1 2; do grep -q '^child' "$work/standin$i.log" 2>/dev/null || ! kill -0 "${pids[$((i - 1))]}" 2>/dev/null || alive=1; done
+    (( alive )) || break
+    sleep 0.2
+  done
+  standins_down
+  cg=$(systemctl --user show -p ControlGroup --value "$sub")
+  if (( kernel_bug )) && kernel_kills | kernel_lost_victim "$top" 2; then
+    slices_down
+    return 3
+  fi
+  check "both children ended before the deadline (none stalled)" "$alive" "0"
+  for i in 1 2; do
+    check "stand-in $i ran in the workers' slice, inside the fleet's" "$(sed -n 's/^ready //p' "$work/standin$i.log" 2>/dev/null)" "${cg:-(no cgroup for $sub)}/k353test$$-$live_n-$i.scope"
+  done
+  check "the workers' slice hit its own cap (memory.events.local max)" "$(( $(slice_event memory.events.local max) + 0 > 0 ))" "1"
+  check "and went OOM itself (memory.events.local oom)" "$(( $(slice_event memory.events.local oom) + 0 > 0 ))" "1"
+  check "which killed in the slice (memory.events oom_kill)" "$(( $(slice_event memory.events oom_kill) + 0 > 0 ))" "1"
+  for i in 1 2; do
+    check "stand-in $i outlived its child, which the cap killed (SIGKILL: -9)" "$(said "$i")" "ready child -9"
+  done
+  check "WSL's MemAvailable stayed above the margin (lowest ${low} MiB)" "$(( low > live_margin ))" "1"
+  # Which process the kernel ended, what every process held then and what asked for the memory.
+  if (( fail > fail_before )); then
+    echo "  the kernel's own account of this run:"
+    kernel_kills | tail -60 | sed 's/^/    /'
+  fi
+  slices_down
+}
+
+# The same end made slow on purpose (#471): the one child dies with disk reads in flight, so
+# the kernel cannot take its memory back at once, while both stand-ins, part of them in
+# swap, read their memory back without a pause. An agent whose runaway command was just
+# killed is in this place. The kernel must make the stand-ins wait for the child's memory.
+# On a kernel with the bug the result is printed, not judged: no setting of ours decides it.
+forced_runs=0 forced_lived=0 forced_waited=0
+forced() {
+  local fail_before=$fail i pids=() end cg asked killed got
+  [[ -s $work/reads ]] || dd if=/dev/urandom of="$work/reads" bs=1M count=64 conv=fsync status=none
+  slices_up
+  standin 1 "$work/reader.py $work/standin1.log $work/stop $work/readygrown $work/ready1 $work/ready2 $work/slow.py $work/reads $work/readygrown"
+  standin 2 "$work/reader.py $work/standin2.log $work/stop $work/readygrown $work/ready2 $work/ready1"
+  end=$((SECONDS + 60))
+  while (( SECONDS < end )) && kill -0 "${pids[0]}" 2>/dev/null && ! grep -q '^child' "$work/standin1.log" 2>/dev/null; do sleep 0.1; done
+  standins_down
+  cg=$(systemctl --user show -p ControlGroup --value "$sub")
+  asked=$(slice_event memory.events.local oom) killed=$(slice_event memory.events oom_kill)
+  got="$(said 1) | $(said 2)"
+  forced_runs=$((forced_runs + 1))
+  [[ $got == "ready child -9 lived | ready lived" ]] && forced_lived=$((forced_lived + 1))
+  # More calls for a kill than kills: a stand-in did ask while the child was still dying.
+  (( ${asked:-0} > ${killed:-0} )) && forced_waited=$((forced_waited + 1))
+  if (( kernel_bug )); then
+    echo "  not judged on this kernel: $got (asked for a kill ${asked:-?} times, ${killed:-?} killed)"
+    kernel_kills | kernel_lost_victim "$top" 1 && echo "       the kernel lost sight of the dying child, its known bug"
+  else
+    check "a slow end: both stand-ins outlive the child the cap killed" "$got" "ready child -9 lived | ready lived"
+    check "a slow end: and asked for memory while it was dying (${asked:-?} times, ${killed:-?} killed)" "$(( ${asked:-0} > ${killed:-0} ))" "1"
+    if (( fail > fail_before )); then
+      echo "  the kernel's own account of this run:"
+      kernel_kills | tail -60 | sed 's/^/    /'
+    fi
+  fi
+  slices_down
+}
+
+live_files() {
   # The stand-in: holds 110M (more than the child will at the cap), then starts the
   # hungry child through a shell, as claude's Bash tool does, and waits on it.
   cat >"$work/standin.py" <<'EOF'
@@ -201,16 +400,12 @@ for i in range(0, len(held), 4096):
     held[i] = 1
 cg = open("/proc/self/cgroup").read().strip().split("::", 1)[-1]
 open(sys.argv[1], "w").write(f"ready {cg}\n")
-if len(sys.argv) > 5:
-    open(sys.argv[4], "w").close()
-    for _ in range(600):
-        if os.path.exists(sys.argv[5]):
-            break
-        time.sleep(0.05)
-    extra = " " + sys.argv[4] + ".child " + sys.argv[5] + ".child"
-else:
-    extra = ""
-rc = subprocess.call(["/bin/bash", "-c", "exec python3 " + sys.argv[2] + extra])
+open(sys.argv[4], "w").close()
+for _ in range(600):
+    if os.path.exists(sys.argv[5]):
+        break
+    time.sleep(0.05)
+rc = subprocess.call(["/bin/bash", "-c", "exec python3 " + " ".join([sys.argv[2], sys.argv[4] + ".child", sys.argv[5] + ".child"])])
 open(sys.argv[1], "a").write(f"child {rc}\n")
 # A claude outlives its tool call: stay until the test says stop (at most a minute).
 for _ in range(600):
@@ -222,12 +417,11 @@ EOF
   # (the slice flag removed) the test still never holds more than about 720M.
   cat >"$work/hungry.py" <<'EOF'
 import os, sys, time
-if len(sys.argv) > 2:
-    open(sys.argv[1], "w").close()
-    for _ in range(600):
-        if os.path.exists(sys.argv[2]):
-            break
-        time.sleep(0.01)
+open(sys.argv[1], "w").close()
+for _ in range(600):
+    if os.path.exists(sys.argv[2]):
+        break
+    time.sleep(0.01)
 blocks = []
 for _ in range(25):
     b = bytearray(10 << 20)
@@ -236,69 +430,65 @@ for _ in range(25):
     blocks.append(b)
     time.sleep(0.05)
 EOF
-  # Each scope's own cap (400M) is above what one scope can hold (110M + 250M),
-  # so only the slice's cap can kill: with it removed, both children finish.
-  # A barrier synchronizes the stand-ins so both reach ready before either child
-  # starts allocating, keeping both alive at rank 0 while the cap kills
-  # only a rank-1000 child.
-  # Started from a shell at rank 1000, as a tmux server started from a ranked shell would start them.
-  # Each scope may swap a fifth of its cap, the shipped ratio (MEM_SWAP 1G to MEM_MAX 5G):
-  # the slice's cap still kills before the deadline rather than swapping on.
-  local i pids=() cmd
-  for i in 1 2; do
-    cmd="systemd-run --user --scope --quiet --collect --unit=k353test$$-$r-$i $(FLEET_SLICE=$top FLEET_WORKER_SLICE=$sub fleet_slice_opts worker) -p MemoryMax=400M -p MemorySwapMax=80M $(fleet_oom_floor)env $(fleet_oom_env)python3 $work/standin.py $work/standin$i.log $work/hungry.py $work/stop $work/ready$i $work/ready$(( 3 - i ))"
-    bash -c "echo 1000 >/proc/self/oom_score_adj; exec $cmd" >"$work/scope$i.out" 2>&1 &
-    pids+=($!)
-  done
-  # WSL's available memory, sampled while they run.
-  local low=999999 a end=$((SECONDS + 60)) alive=1
-  while (( SECONDS < end )); do
-    a=$(awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo)
-    (( a < low )) && low=$a
-    alive=0
-    for i in 1 2; do grep -q '^child' "$work/standin$i.log" 2>/dev/null || alive=1; done
-    (( alive )) || break
-    sleep 0.2
-  done
-  # Both stand-ins are asked to end; a scope still running then (a throttled one
-  # stalls rather than dies) is stopped, so the wait ends.
-  check "both children ended before the deadline (none stalled)" "$alive" "0"
-  : >"$work/stop"
-  sleep 1
-  for i in 1 2; do systemctl --user stop "k353test$$-$r-$i.scope" 2>/dev/null; done
-  for i in 0 1; do wait "${pids[$i]}" 2>/dev/null; done
-  local cg events
-  cg=$(systemctl --user show -p ControlGroup --value "$sub")
-  for i in 1 2; do
-    check "stand-in $i ran in the workers' slice, inside the fleet's" "$(sed -n 's/^ready //p' "$work/standin$i.log" 2>/dev/null)" "${cg:-(no cgroup for $sub)}/k353test$$-$r-$i.scope"
-  done
-  # Never the root's memory.events, which an empty ControlGroup would name.
-  # memory.events.local counts only the slice's own limit and OOM, not a scope's
-  # below it; memory.events counts kills anywhere in the slice.
-  local own=""
-  events=""
-  [[ $cg == */${top}/${sub} ]] && events=$(cat "/sys/fs/cgroup$cg/memory.events" 2>/dev/null) own=$(cat "/sys/fs/cgroup$cg/memory.events.local" 2>/dev/null)
-  check "the workers' slice hit its own cap (memory.events.local max)" "$(awk '$1 == "max" { print ($2 > 0) ? "yes" : "no" }' <<<"$own")" "yes"
-  check "and went OOM itself (memory.events.local oom)" "$(awk '$1 == "oom" { print ($2 > 0) ? "yes" : "no" }' <<<"$own")" "yes"
-  check "which killed in the slice (memory.events oom_kill)" "$(awk '$1 == "oom_kill" { print ($2 > 0) ? "yes" : "no" }' <<<"$events")" "yes"
-  for i in 1 2; do
-    check "stand-in $i outlived its child, which the cap killed (SIGKILL: -9)" "$(sed 's/^ready .*/ready/' "$work/standin$i.log" 2>/dev/null | paste -sd' ')" "ready child -9"
-  done
-  check "WSL's MemAvailable stayed above the margin (lowest ${low} MiB)" "$(( low > live_margin ))" "1"
-  # Which process the kernel ended, what every process held then and what asked for the
-  # memory: a stand-in ended instead of its child (#471) is not explained by this log.
-  if (( fail > fail_before )); then
-    echo "  the kernel's own account of this run:"
-    kernel_log | awk -F'[][]' -v since="$kernel_at" '$2 + 0 > since + 0' |
-      grep -E 'invoked oom-killer|memory: usage|swap: usage|oom-kill:|oom_reaper|Killed process|\] \[ *[0-9]+\]|total_vm' | tail -60 | sed 's/^/    /'
-  fi
-
-  # Clean slice units and files for this iteration.
-  for s in "$sub" "$top"; do systemctl --user stop "$s" 2>/dev/null || :; done
-  rm -f -- "$dir/$sub" "$dir/$top"
-  systemctl --user daemon-reload 2>/dev/null || :
-  units=""
-  rm -f -- "$work/standin"* "$work/scope"* "$work/stop" "$work/ready"*
+  # The forced case's stand-in: holds 110M, sits idle while the child's growth pushes it to
+  # swap, then (GROWN exists) reads it back without a pause, the child's last moment included.
+  cat >"$work/reader.py" <<'EOF'
+import os, subprocess, sys, time
+log, stop, grown, mine, other = sys.argv[1:6]
+held = bytearray(110 << 20)
+def use():
+    for i in range(0, len(held), 4096):
+        held[i] = 1
+use()
+open(log, "w").write("ready\n")
+open(mine, "w").close()
+until = time.monotonic() + 60
+while not os.path.exists(other) and time.monotonic() < until:
+    time.sleep(0.01)
+child = subprocess.Popen(["/bin/bash", "-c", "exec python3 " + " ".join(sys.argv[6:])]) if sys.argv[6:] else None
+while not os.path.exists(stop) and time.monotonic() < until:
+    use() if os.path.exists(grown) else time.sleep(0.01)
+    if child and child.poll() is not None:
+        open(log, "a").write(f"child {child.returncode}\n")
+        child = None
+open(log, "a").write("lived\n")
+EOF
+  # Its child: grows to 170M, says so, then grows on with up to 1G of direct reads in flight
+  # (Linux's own asynchronous reads, which a dying process must wait for before its memory
+  # is freed: exit_aio in fs/aio.c). Reads of one file, all into one 4M buffer.
+  cat >"$work/slow.py" <<'EOF'
+import ctypes, mmap, os, struct, sys, time
+SETUP, SUBMIT, GETEVENTS = {"x86_64": (206, 209, 208), "aarch64": (0, 2, 4)}[os.uname().machine]
+libc = ctypes.CDLL(None, use_errno=True)
+READS, SIZE = 256, 4 << 20
+buf = mmap.mmap(-1, SIZE)
+at = ctypes.addressof(ctypes.c_char.from_buffer(buf))
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECT)
+ctx = ctypes.c_ulong(0)
+def call(*args):
+    n = libc.syscall(*args)
+    if n < 0:
+        raise OSError(ctypes.get_errno(), "aio")
+    return n
+call(SETUP, READS, ctypes.byref(ctx))
+def read(n):
+    for k in range(n):
+        # struct iocb: data, key, rw_flags, opcode (0 is pread), priority, fd, buffer, bytes, offset
+        cb = ctypes.create_string_buffer(struct.pack("<QIIHhIQQq", 0, 0, 0, 0, 0, fd, at, SIZE, k % 16 * SIZE), 64)
+        call(SUBMIT, ctx, ctypes.c_long(1), ctypes.byref(ctypes.pointer(cb)))
+events = ctypes.create_string_buffer(32 * READS)
+blocks = [bytearray(b"1") * (170 << 20)]
+read(READS)
+open(sys.argv[2], "w").close()
+for _ in range(16):
+    b = bytearray(5 << 20)
+    for i in range(0, len(b), 4096):
+        b[i] = 1
+        if i % (1 << 20) == 0:
+            read(call(GETEVENTS, ctx, ctypes.c_long(0), ctypes.c_long(READS), events, ctypes.byref((ctypes.c_long * 2)(0, 0))))
+    blocks.append(b)
+    time.sleep(0.02)
+EOF
 }
 
 repeat=${SLICE_LIVE_REPEAT:-1}
@@ -306,27 +496,31 @@ if [[ ! "$repeat" =~ ^[1-9][0-9]*$ ]]; then
   echo "SLICE_LIVE_REPEAT must be a positive integer, got '$repeat'" >&2
   exit 2
 fi
-kernel_log() { dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null; }
-live_runs=0
-live_passed_runs=0
-live_skipped=0
-for (( r = 1; r <= repeat; r++ )); do
-  (( repeat > 1 )) && echo "  run $r/$repeat:"
-  fail_before=$fail
-  kernel_at=$(kernel_log | tail -1 | awk -F'[][]' '{ print $2 }')
-  if ! live "$r"; then
-    live_skipped=1
-    break
-  fi
-  live_runs=$((live_runs + 1))
-  if (( fail == fail_before )); then
-    live_passed_runs=$((live_passed_runs + 1))
-  fi
-done
-if (( live_skipped )); then
+live_runs=0 live_passed_runs=0 live_spoiled=0 kernel_bug=0
+kernel_loses_oom_victims && kernel_bug=1
+if why=$(live_blocked) && [[ -n $why ]]; then
+  echo "  skip the live part: $why"
   echo "live runs: skipped"
-elif (( repeat > 1 || ${SLICE_LIVE_ONLY:-0} == 1 )); then
-  echo "live runs: $live_passed_runs/$live_runs passed"
+else
+  live_files
+  (( kernel_bug )) && echo "  this kernel ($(uname -r)) can kill an agent beside a dying job (#471); a run it spoils so is run again"
+  for (( r = 1; r <= repeat; r++ )); do
+    (( repeat > 1 )) && echo "  run $r/$repeat:"
+    fail_before=$fail rc=3
+    for (( try = 1; try <= 4 && rc == 3; try++ )); do
+      live; rc=$?
+      (( rc == 3 )) && live_spoiled=$((live_spoiled + 1)) &&
+        echo "       spoiled by the kernel's bug: it killed a stand-in while the dead child's memory was still counted"
+    done
+    (( rc == 3 )) && check "a run the kernel's bug did not spoil, in 4 tries" "none" "one"
+    live_runs=$((live_runs + 1))
+    (( fail == fail_before )) && live_passed_runs=$((live_passed_runs + 1))
+    forced
+  done
+  if (( repeat > 1 || ${SLICE_LIVE_ONLY:-0} == 1 )); then
+    echo "live runs: $live_passed_runs/$live_runs passed, $live_spoiled more spoiled by the kernel's bug"
+    echo "slow-end runs: both stand-ins lived in $forced_lived/$forced_runs; one asked for memory meanwhile in $forced_waited"
+  fi
 fi
 
 echo

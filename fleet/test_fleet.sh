@@ -2093,6 +2093,9 @@ check "#289: a scope past 80% of its task cap warns, naming it" "$(DOC_SCOPES="$
 printf 'fleet-a-1.scope 6900 8745\nfleet-b-2.scope 100 8745\nfleet-c-3.scope 50 infinity\n' >"$work/scopes"
 check "#289: under the line: ok, the fullest named, and a scope from before the cap listed" "$(DOC_SCOPES="$work/scopes" doctor | grep 'task caps')" \
   "ok   task caps: fullest scope: fleet-a-1 6900/8745; no task cap: fleet-c-3"
+check "#471: a kernel that kills an agent beside a dying job warns, and one that does not gives no line" \
+  "$(FLEET_KERNEL=7.0.0-1024-azure doctor | grep '^[a-zA-Z]* *kernel:' | cut -d';' -f1) | $(FLEET_KERNEL=6.18.58.1-microsoft-standard-WSL2 doctor | grep -c '^[a-zA-Z]* *kernel:')" \
+  "warn kernel: 7.0.0-1024-azure can kill an agent right after its runaway command at the memory cap | 0"
 check "#353: slices with no cap fail, both named" "$(grep 'memory cap' <<<"$out")" \
   "FAIL memory cap: no MemoryMax on fleet.slice fleet-workers.slice (fleet install writes it)"
 printf 'fleet.slice 8820621312\nfleet-workers.slice 7970226176\n' >"$work/slices"
