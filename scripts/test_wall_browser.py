@@ -1417,10 +1417,16 @@ def tight_cards_give_and_take(wall):
         box = card.locator(".jump").bounding_box()
         page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         page.mouse.down()
-        page.wait_for_timeout(80)
+        page.evaluate("dispatchEvent(new Event('resize'))")  # a refit inside the press moves nothing
+        page.wait_for_timeout(250)
         page.mouse.up()
         if key not in page.evaluate("window.__opened"):
             lost.append(key)
+        page.evaluate("() => { document.activeElement.blur(); dispatchEvent(new Event('resize')); }")
+        page.wait_for_timeout(250)
+        laid(page)
+        if page.evaluate("document.querySelector('[data-keeps-where]') !== null"):
+            lost.append(f"{key} keeps its row for good")
         card.locator(".note").evaluate("(n) => { n.textContent = ''; }")
         laid(page)
     wall.check(tried >= 3 and not lost, "a click on Open terminal lands after a pressed repo name's answer", [tried, lost])
