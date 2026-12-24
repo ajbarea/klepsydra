@@ -3465,8 +3465,8 @@ ON_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 WINDOW_BAR = """() => { const bar = document.querySelector('.bar'), box = document.querySelector('.caption-buttons'), cap = box.getBoundingClientRect(), b = bar.getBoundingClientRect();
   const region = (e) => getComputedStyle(e).getPropertyValue('app-region') || getComputedStyle(e).getPropertyValue('-webkit-app-region');
   const parts = [...bar.querySelectorAll('button, a, .tally > *')].filter((e) => e.checkVisibility()).map((e) => ({ id: e.id || e.textContent.trim().slice(0, 16), press: e.matches('button, a'), region: region(e), r: e.getBoundingClientRect() }));
-  const mids = parts.map((p) => (p.r.top + p.r.bottom) / 2).sort((x, y) => x - y);
-  let rows = 1; for (let i = 1; i < mids.length; i++) if (mids[i] - mids[i - 1] > 12) rows++;
+  // Rows are parts clear of one another, one under the next: what stands centred beside two rows is no third.
+  let rows = 0, foot = -Infinity; for (const { r } of [...parts].sort((x, y) => x.r.bottom - y.r.bottom)) if (r.top >= foot - 2) { rows++; foot = r.bottom; }
   // What a press can hold the window by, along the middle of the strip.
   let free = 0; for (let x = 1; x < cap.left; x += 2) { const e = document.elementFromPoint(x, 16); if (e && region(e) === 'drag') free += 2; }
   const over = (p) => p.r.right > cap.left && p.r.top < cap.bottom;
