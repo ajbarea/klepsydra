@@ -5,7 +5,7 @@
 # Windows programs stop starting from WSL ("UtilAcceptVsock: accept4 failed 110") and new WSL
 # sessions time out (WSAETIMEDOUT), however much smaller memory is free.
 # One pass: enough blocks: leave. Few: compact memory. Almost none even then: also drop the clean
-# file cache, which gives compaction room. docs/wsl-memory.md has the measurements.
+# file cache and the names cached with it, which gives compaction room. docs/wsl-memory.md has the measurements.
 # No option or variable changes what it does: it runs as root.
 
 PROC=/proc
@@ -15,7 +15,6 @@ STATE=/run/wsl-defrag # what the last pass that acted left; root-owned, gone at 
 # blocks were listed free. One Windows program opens about 5 channels.
 COMPACT_BELOW=32 # six program starts
 DROP_BELOW=8     # not two
-RESERVE=32       # the kernel's own reserve counts as free but no channel may use it: at most 28 seen
 DROP_EVERY=120   # seconds between cache drops; under load blocks last a minute or two after one
 DROP_RETRY=600   # and after a drop that did not help
 DUTY=9           # rest this many times as long as the last pass took: at most a tenth of a core
@@ -43,10 +42,23 @@ reserved() { # HELD: how many of those are the kernel's reserve for urgent reque
     for n in "${w[@]:13}"; do HELD=$((HELD + ${n#>})); done # Node 0, zone NAME, type HighAtomic, orders
   done <"$PROC/pagetypeinfo"
 }
+could_hold() { # HOLD: the most that reserve can be: the kernel stops at a hundredth of each zone, in 2 MiB steps
+  local w hundredth zones=0
+  HOLD=0
+  while read -ra w; do
+    [[ ${w[0]:-} == managed ]] || continue
+    zones=$((zones + 1)) hundredth=$((w[1] / 100)) # in pages of 4 KiB
+    ((hundredth < 512)) || HOLD=$((HOLD + 4 * ((hundredth + 511) / 512)))
+  done <"$PROC/zoneinfo"
+  ((zones > 0))
+}
 usable() { # FREE: blocks a channel can use; the reserve is read only when it could matter
   listed || return 1
   FREE=$LISTED
-  ((LISTED >= COMPACT_BELOW + RESERVE)) && return 0
+  if ((LISTED >= COMPACT_BELOW)); then
+    could_hold || return 1
+    ((LISTED >= COMPACT_BELOW + HOLD)) && return 0
+  fi
   reserved || return 1
   FREE=$((LISTED - HELD))
 }
@@ -54,6 +66,9 @@ compact() { echo 1 >"$PROC/sys/vm/compact_memory"; }
 drop() {
   timeout 20 sync # only written-back pages can be dropped
   echo 3 >"$PROC/sys/vm/drop_caches"
+}
+save() { # main's rest_until and drop_after, for the next pass
+  { echo "$rest_until $drop_after" >"$STATE/last"; } 2>/dev/null || { echo "<3>cannot write $STATE/last, so nothing more is done"; return 1; }
 }
 say() { echo "<5>$*"; } # notice: the unit's LogLevelMax hides systemd's own line per pass
 
@@ -66,11 +81,17 @@ main() {
   [[ -r $STATE/last ]] && read -r rest_until drop_after <"$STATE/last"
   [[ $rest_until =~ ^[0-9]+$ && $drop_after =~ ^[0-9]+$ ]] || rest_until=0 drop_after=0
   ((t0 >= rest_until)) || return 0
-  compact || { echo "<3>compaction refused"; return 1; }
+  # Written before anything is done: after a pass that is stopped half way, the next one waits, and a
+  # pass that cannot write this does nothing. So the cache never goes twice in a row.
+  rest_until=$((t0 + DROP_RETRY * 100))
+  save || return 1
+  compact || { rest_until=0; save; echo "<3>compaction refused"; return 1; }
   usable || return 1
   after=$FREE
   if ((FREE < DROP_BELOW && t0 >= drop_after)); then
-    drop && compact && dropped=yes
+    drop_after=$((t0 + DROP_RETRY * 100))
+    if ! drop || ! compact; then rest_until=0; save; echo "<3>the cache drop was refused"; return 1; fi
+    dropped=yes
     usable || return 1
   fi
   now || return 1
@@ -78,7 +99,8 @@ main() {
   if [[ $dropped == yes ]]; then
     if ((FREE >= COMPACT_BELOW)); then drop_after=$((NOW + DROP_EVERY * 100)); else drop_after=$((NOW + DROP_RETRY * 100)); fi
   fi
-  echo "$((NOW + took * DUTY)) $drop_after" >"$STATE/last"
+  rest_until=$((NOW + took * DUTY))
+  save || return 1
   say "free 512 KiB blocks: $before before, $after after compaction$([[ $dropped == yes ]] && echo ", $FREE after a cache drop") (${took}0 ms)"
 }
 [[ ${BASH_SOURCE[0]} != "$0" ]] || main

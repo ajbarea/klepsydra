@@ -174,7 +174,8 @@ place is whole and the line can be run again. Sessions pick a change up at their
 
 The first time, a longer line installs that command and the [memory timer](wsl-memory.md).
 `bash fleet/root/paste.sh` prints it; it ends with `ALL DONE`. A stop half way, or a WSL timeout, is
-answered by pasting it again.
+answered by pasting it again. Any session can change what prints that first line, so before pasting,
+compare its commit with [the newest one on GitHub](https://github.com/ajbarea/klepsydra/commits/main).
 
 | `fleet-guard-update` | Why |
 |---|---|
@@ -185,7 +186,8 @@ answered by pasting it again.
 | runs nothing it fetched, and never updates the code root runs | otherwise whoever can merge to `main` could become root |
 
 When its own code on `main` has changed, it says so, and so does `fleet doctor`: that needs the
-longer line again. The line pins `bootstrap.sh` by commit and hash, and that file pins the others.
+longer line again, which the installed command then prints itself, out of any session's reach. When `main`'s guard is made of other files than it knows, it installs nothing
+until then. The line pins `bootstrap.sh` by commit and hash, and that file pins the others.
 Clearing `WSLENV` and naming `wsl.exe` by its path keep what a session set on the Windows side out
 of the root process.
 

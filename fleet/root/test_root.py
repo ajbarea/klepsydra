@@ -77,6 +77,9 @@ class Defrag(Scratch):
         (p / "uptime").write_text(f"{up} 5.00\n")
         small = " 9999" * 7
         (p / "buddyinfo").write_text(f"Node 0, zone    DMA32{small} {dma32} 0 0 0 \nNode 0, zone   Normal{small} 0 {normal} 0 0 \n")
+        # Zones of this PC's size: the kernel may hold back up to 80 and 124 blocks of them.
+        (p / "zoneinfo").write_text("Node 0, zone    DMA32\n  pages free     9\n        managed  989352\nNode 0, zone   Normal\n"
+                                    "        managed  1557361\nNode 0, zone  Movable\n        managed  0\n")
         big = " >100000" + " 9" * 6
         (p / "pagetypeinfo").write_text(
             "Page block order: 9\nPages per block:  512\n\n"
@@ -104,7 +107,7 @@ class Defrag(Scratch):
         return r, did, {f: (p / "sys/vm" / f).read_text().strip() for f in ("compact_memory", "drop_caches")}
 
     def test_enough_blocks_touches_nothing(self):
-        r, did, wrote = self.one_pass(dma32=20, normal=60, after={"compact": 99})
+        r, did, wrote = self.one_pass(dma32=20, normal=216, after={"compact": 99}, script="reserved() { exit 9; }")
         self.assertEqual((r.returncode, r.stdout, r.stderr, did), (0, "", "", []))
         self.assertEqual(wrote, {"compact_memory": "", "drop_caches": ""})
 
@@ -126,9 +129,28 @@ class Defrag(Scratch):
 
     def test_the_reserve_is_not_free(self):
         # 40 listed, 30 of them reserved: 10 usable. Without the reserve read, 40 would look enough.
-        r, did, _ = self.one_pass(dma32=40, reserve=30, after={"compact": 200})
-        self.assertEqual(did, ["compact"], r.stderr)
-        self.assertIn("10 before", r.stdout)
+        # And 235 listed, 204 reserved, the most this machine's zones allow: 31 usable.
+        for listed, held, free in ((40, 30, 10), (235, 204, 31)):
+            r, did, _ = self.one_pass(dma32=listed, reserve=held, after={"compact": 300})
+            self.assertEqual(did, ["compact"], r.stderr)
+            self.assertIn(f"{free} before", r.stdout)
+
+    def test_a_pass_stopped_half_way_does_not_drop_again_at_once(self):
+        r, did, _ = self.one_pass(dma32=1, after={"compact": 2, "drop": 2}, script='eval "was_$(declare -f drop)"; drop() { was_drop; kill -9 $$; }')
+        self.assertEqual((r.returncode, did), (-9, ["compact", "drop"]))
+        for up, want in ((1010, []), (1590, []), (1610, ["compact", "drop", "compact"])):
+            _, did, _ = self.one_pass(dma32=1, up=f"{up}.00", after={"compact": 2, "drop": 2})
+            self.assertEqual(did, want, up)
+
+    def test_what_it_cannot_do_is_an_error_each_time(self):
+        for script in ("STATE=/nonexistent", "compact() { return 1; }", "drop() { return 1; }"):
+            with self.subTest(script=script):
+                shutil.rmtree(self.tmp / "state", ignore_errors=True)
+                for up in (1000, 1010, 1020) if "drop" not in script else (1000,):
+                    r, did, _ = self.one_pass(dma32=1, up=f"{up}.00", after={"compact": 2, "drop": 2}, script=script)
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertIn("<3>", r.stdout)
+                    self.assertNotIn("drop", did)
 
     def test_every_failed_channel_would_have_been_acted_on(self):
         rows = [tuple(map(int, ln.split("\t"))) for ln in (FIXTURES / "wsl-failed-channels.tsv").read_text().splitlines() if ln[0] != "#"]
@@ -198,13 +220,13 @@ done
                 self.assertEqual((r.returncode, did), (0, ["compact"]), r.stderr)
 
     def test_what_it_cannot_read_is_an_error_not_zero(self):
-        for gone in ("buddyinfo", "pagetypeinfo"):
+        for gone in ("buddyinfo", "pagetypeinfo", "zoneinfo"):
             for how in ("rm", "empty"):
                 if (gone, how) == ("pagetypeinfo", "empty"):
                     continue  # a kernel with no reserve lists none
                 with self.subTest(gone=gone, how=how):
                     cut = f'rm "$PROC/{gone}"' if how == "rm" else f': >"$PROC/{gone}"'
-                    r, did, wrote = self.one_pass(dma32=1, script=cut)
+                    r, did, wrote = self.one_pass(dma32=40 if gone == "zoneinfo" else 1, script=cut)
                     self.assertNotEqual(r.returncode, 0)
                     self.assertIn("<3>", r.stdout)
                     self.assertEqual(wrote["compact_memory"], "")
@@ -349,7 +371,7 @@ main "$@"
         for place in places:
             p = self.root / place
             mode = p.stat().st_mode & 0o7777
-            for how in ("link", "dangling", "group", "others", "owner"):
+            for how in ("link", "dangling", "group", "others", "owner", "acl"):
                 with self.subTest(place=place, how=how):
                     extra = ""
                     if how in ("link", "dangling"):
@@ -357,6 +379,8 @@ main "$@"
                         p.symlink_to(self.tmp / ("kept" if how == "link" else "nowhere"))
                     elif how == "owner":  # as stat would say it: this user cannot give a file away
                         extra = f'stat() {{ if [[ ${{*: -1}} == "$PREFIX/{place}" ]]; then echo "{NOBODY} 755"; else command stat "$@"; fi; }}'
+                    elif how == "acl":  # as ls would say it
+                        extra = f'ls() {{ if [[ ${{*: -1}} == "$PREFIX/{place}" ]]; then echo "-rwxr-xr-x+ 1 x"; else command ls "$@"; fi; }}'
                     else:
                         p.chmod(mode | (0o020 if how == "group" else 0o002))
                     before = tree(self.root)
@@ -364,6 +388,8 @@ main "$@"
                     self.assertEqual((r.returncode, self.did, tree(self.root)), (1, [], before), r.stderr)
                     self.assertIn(f"{p}", r.stderr)
                     self.assertIn("Nothing was changed.", r.stderr)
+                    if how == "acl":
+                        self.assertIn("an ACL", r.stderr)
                     if how in ("link", "dangling"):
                         self.assertIn(f"{p} is a link", r.stderr)
                         p.unlink()
@@ -384,6 +410,12 @@ main "$@"
             r = self.run_it(extra=f'service() {{ echo "$*" >>"$log"; [[ "$*" != "{verb}" ]]; }}')
             self.assertNotEqual(r.returncode, 0, verb)
             self.assertNotIn("ALL DONE", r.stdout)
+
+    def test_a_step_that_fails_by_itself_says_so(self):
+        for step in ("install() { return 1; }", "mv() { return 1; }", 'service() { [[ $1 != daemon-reload ]]; }'):
+            r = self.run_it(extra=step)
+            self.assertNotEqual(r.returncode, 0, step)
+            self.assertRegex(r.stderr, r"FAILED: a step did not finish \(exit \d+\)\. Each file in place is whole\. The same paste can be run again\.\n$")
 
     def test_a_failed_guard_update_is_not_ok(self):
         (self.src / "fleet-guard-update").write_text("#!/bin/bash\nexit 1\n")
@@ -411,18 +443,20 @@ class Paste(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d, "repo/fleet/root")
             root.mkdir(parents=True)
-            for n in ("paste.sh", "bootstrap.sh"):
+            for n in ("paste.sh", "bootstrap.sh", "fleet-guard-update"):
                 shutil.copy(HERE / n, root / n)
             for cmd in (("init", "-q", "-b", "main"), ("add", "-A"), ("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x")):
                 subprocess.run(["git", "-C", f"{d}/repo", *cmd], check=True, capture_output=True)
             sha = subprocess.run(["git", "-C", f"{d}/repo", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-            (root / "bootstrap.sh").write_text("changed after the commit\n")
+            for n in ("bootstrap.sh", "fleet-guard-update"):
+                (root / n).write_text("changed after the commit\n")
             r = subprocess.run(["bash", str(root / "paste.sh"), *args], capture_output=True, text=True, env={**ENV, "PASTE_REF": "main"})
         return r, sha
 
     def test_the_line(self):
         r, sha = self.paste()
         self.assertEqual((r.returncode, r.stdout.count("\n")), (0, 1), r.stderr)
+        self.assertIn(f"{sha} must be the newest commit on https://github.com/ajbarea/klepsydra/commits/main", r.stderr)
         line = r.stdout.rstrip("\n")
         self.assertTrue(line.startswith(self.PREFIX), line)
         body = line[len(self.PREFIX):-1]
@@ -523,6 +557,7 @@ class Update(Scratch):
             shutil.copy(HERE / n, self.root / dest / n)
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.up)], check=True, env={**ENV, "HOME": str(self.tmp)})
         self.git("config", "uploadpack.allowFilter", "true")
+        shutil.copy(HERE / "bootstrap.sh", self.up / "fleet/root/bootstrap.sh")
         self.git("config", "uploadpack.allowAnySHA1InWant", "true")
         self.first = self.commit("first")
 
@@ -714,12 +749,14 @@ sys.addaudithook(hook)
                       "etc/claude-code/managed-settings.d", entry, "run"):
             p = self.root / place
             mode = p.stat().st_mode & 0o7777
-            for how in ("link", "dangling", "group", "others", "owner"):
+            for how in ("link", "dangling", "group", "others", "owner", "acl"):
                 with self.subTest(place=place, how=how):
                     extra = ""
                     if how in ("link", "dangling"):
                         p.rename(self.tmp / "kept")
                         p.symlink_to(self.tmp / ("kept" if how == "link" else "nowhere"))
+                    elif how == "acl":
+                        extra = f"real = os.listxattr\nos.listxattr = lambda p, **k: ['system.posix_acl_access'] if str(p) == {str(p)!r} else real(p, **k)"
                     elif how == "owner":
                         extra = f"""
 real = os.lstat
@@ -734,6 +771,8 @@ os.lstat = lstat
                     r = self.run_it(extra=extra)
                     self.refused(r, str(p), "Nothing changed.")
                     self.assertEqual(tree(self.root), before)
+                    if how == "acl":
+                        self.assertIn("an ACL", r.stderr)
                     if how in ("link", "dangling"):
                         self.assertIn(f"{p} is a link", r.stderr)
                         p.unlink()
@@ -752,8 +791,26 @@ os.lstat = lstat
                 r = self.run_it()
                 self.ok(r, sha)
                 self.assertIn(f"NOTE: the code root runs is not main's ({name}): it needs a new paste", r.stdout)
+                digest = hashlib.sha256((HERE / "bootstrap.sh").read_bytes()).hexdigest()
+                self.assertRegex(r.stdout, rf"(?m)^\$env:WSLENV=''; .*/{sha}/fleet/root/bootstrap.sh; echo {digest} .* \$t/b {sha}; rm -r \$t'$")
                 self.assertEqual({k: v for k, v in tree(self.root).items() if "fleet-guard/" not in k}, before)
                 p.write_bytes(good)
+
+    def test_a_guard_of_other_files_needs_a_new_paste(self):
+        self.ok(self.run_it(), self.first)
+        before = tree(self.root)
+        p = self.up / "fleet/root/fleet-guard-update"
+        good = p.read_text()
+        line = re.search(r"^CODE = .*$", good, re.M)[0]
+        for new in ('CODE = ("fleet-guard.sh", "fleet_guard.py", "shellpath.py", "more.py")', "CODE = tuple(x)", "", "CODE = ("):
+            with self.subTest(new=new):
+                p.write_text(good.replace(line, new))
+                self.commit("more files")
+                self.refused(self.run_it(), "fleet-guard-update" if "x" in new or new.endswith("(") else "it needs a new paste", "Nothing changed.")
+                self.assertEqual(tree(self.root), before)
+        p.unlink()
+        sha = self.commit("from before this command")
+        self.ok(self.run_it(), sha)
 
     def test_nothing_fetched_or_near_is_run(self):
         # A session's checkout, its folder, its variables and the fetched files all hold a trap.
@@ -799,27 +856,33 @@ MUTANTS = (
     ("wsl-defrag", "PROC=/proc\n", "PROC=/proc\nsource /mnt/c/x.sh\n", "Units.test_root_runs_only_what_root_owns"),
     ("wsl-defrag", "PROC=/proc\n", "PROC=${PROC:-/proc}\n", "Defrag.test_no_argument_or_variable_reaches_it"),
     ("wsl-defrag", "FREE=$((LISTED - HELD))", "FREE=$LISTED", "Defrag.test_the_reserve_is_not_free"),
-    ("wsl-defrag", "COMPACT_BELOW + RESERVE", "COMPACT_BELOW", "Defrag.test_the_reserve_is_not_free"),
+    ("wsl-defrag", "COMPACT_BELOW + HOLD", "COMPACT_BELOW", "Defrag.test_the_reserve_is_not_free"),
+    ("wsl-defrag", "(hundredth + 511) / 512", "hundredth / 512", "Defrag.test_the_reserve_is_not_free"),
+    ("wsl-defrag", "DROP_RETRY * 100))\n  save || return 1\n", "DROP_RETRY * 100))\n", "Defrag.test_a_pass_stopped_half_way_does_not_drop_again_at_once"),
+    ("wsl-defrag", "so nothing more is done\"; return 1;", "so\"; return 0;", "Defrag.test_what_it_cannot_do_is_an_error_each_time"),
+    ("wsl-defrag", "compact || { rest_until=0; ", "compact || { ", "Defrag.test_what_it_cannot_do_is_an_error_each_time"),
     ("wsl-defrag", "COMPACT_BELOW=32 ", "COMPACT_BELOW=8 ", "Defrag.test_every_failed_channel_would_have_been_acted_on"),
     ("wsl-defrag", "COMPACT_BELOW=32 ", "COMPACT_BELOW=3 ", "Defrag.test_replay_of_10_31"),
     ("wsl-defrag", "FREE < DROP_BELOW && ", "", "Defrag.test_a_compaction_that_helps_a_little_keeps_the_cache"),
-    ("wsl-defrag", "drop && compact && ", "drop && ", "Defrag.test_the_cache_goes_only_when_compaction_was_not_enough"),
+    ("wsl-defrag", "! drop || ! compact;", "! drop;", "Defrag.test_the_cache_goes_only_when_compaction_was_not_enough"),
     ("wsl-defrag", " && t0 >= drop_after", "", "Defrag.test_a_drop_is_not_repeated_at_once"),
-    ("wsl-defrag", "DROP_RETRY * 100", "DROP_EVERY * 100", "Defrag.test_a_drop_is_not_repeated_at_once"),
+    ("wsl-defrag", "drop_after=$((NOW + DROP_RETRY * 100))", "drop_after=$((NOW + DROP_EVERY * 100))", "Defrag.test_a_drop_is_not_repeated_at_once"),
     ("wsl-defrag", "((t0 >= rest_until)) || return 0", "", "Defrag.test_it_rests_after_a_long_pass"),
-    ("wsl-defrag", "((zones > 0))", "true", "Defrag.test_what_it_cannot_read_is_an_error_not_zero"),
+    ("wsl-defrag", "((zones > 0)) # nothing", "true # nothing", "Defrag.test_what_it_cannot_read_is_an_error_not_zero"),
     ("wsl-defrag", "|| rest_until=0 drop_after=0", "|| true", "Defrag.test_a_damaged_state_file_does_not_stop_it"),
     ("bootstrap.sh", "| sha256sum -c --quiet --strict -) ||", "| cat >/dev/null) ||", "Bootstrap.test_a_changed_download_is_refused_whole"),
     ("bootstrap.sh", '[[ -L $1 ]] && stop "$1 is a link"', "", "Bootstrap.test_links_owners_and_open_modes_are_refused"),
     ("bootstrap.sh", '[[ $o == "$OWNER" ]] ||', "true ||", "Bootstrap.test_links_owners_and_open_modes_are_refused"),
     ("bootstrap.sh", "[[ ${m: -2:1} != [2367] && ", "[[ ", "Bootstrap.test_links_owners_and_open_modes_are_refused"),
+    ("bootstrap.sh", '!= ??????????+* ]] ||', "!= x ]] ||", "Bootstrap.test_links_owners_and_open_modes_are_refused"),
+    ("fleet-guard-update", ' or "system.posix_acl_access" in os.listxattr(path, follow_symlinks=False)', "", "Update.test_links_owners_and_open_modes_are_refused"),
     ("bootstrap.sh", " && ${m: -1} != [2367] ]]", " ]]", "Bootstrap.test_links_owners_and_open_modes_are_refused"),
     ("bootstrap.sh", 'install -m "$3" -T -- "$1" "$new"', 'head -c 9 "$1" >"$PREFIX$2"; install -m "$3" -T -- "$1" "$new"', "Bootstrap.test_stopped_anywhere_then_run_again_ends_the_same"),
     ("bootstrap.sh", ' || stop "the memory timer is not running"', " || true", "Bootstrap.test_a_timer_that_does_not_run_is_not_ok"),
     ("bootstrap.sh", ' || stop "the memory timer is in, the guard update is not"', " || true", "Bootstrap.test_a_failed_guard_update_is_not_ok"),
-    ("paste.sh", "| sha256sum -c --quiet;", "| cat;", "Paste.test_the_line_runs_the_file_only_when_its_hash_is_right"),
-    ("paste.sh", 'git -C "$repo" show "$commit:fleet/root/bootstrap.sh"', 'cat "$repo/fleet/root/bootstrap.sh"', "Paste.test_the_line"),
-    ("paste.sh", "\\$env:WSLENV=''; ", "", "Paste.test_the_line"),
+    ("fleet-guard-update", "| sha256sum -c --quiet;", "| cat;", "Paste.test_the_line_runs_the_file_only_when_its_hash_is_right"),
+    ("paste.sh", 'show("bootstrap.sh")', 'open(f"{repo}/fleet/root/bootstrap.sh", "rb").read()', "Paste.test_the_line"),
+    ("fleet-guard-update", "$env:WSLENV=''; ", "", "Paste.test_the_line"),
     ("ci-root.sh", "${GITHUB_ACTIONS:-} != true || ", "", "CiOnly.test_it_refuses_a_persons_machine"),
     ("ci-root.sh", " || ${RUNNER_ENVIRONMENT:-} != github-hosted", "", "CiOnly.test_it_refuses_a_persons_machine"),
     ("ci-root.sh", " || grep -qi microsoft /proc/version", "", "CiOnly.test_it_refuses_a_persons_machine"),
@@ -833,6 +896,7 @@ MUTANTS = (
     ("fleet-guard-update", "s.st_mode & 0o022 or", "s.st_mode & 0o020 or", "Update.test_links_owners_and_open_modes_are_refused"),
     ("fleet-guard-update", 'mode not in ("100644", "100755")', "False", "Update.test_what_does_not_read_as_it_should"),
     ("fleet-guard-update", "        check_guard(files)\n", "", "Update.test_what_does_not_read_as_it_should"),
+    ("fleet-guard-update", '        check_list(got["fleet/root/fleet-guard-update"], paste)\n', "", "Update.test_a_guard_of_other_files_needs_a_new_paste"),
     ("fleet-guard-update", 'and old not in git(repo, "rev-list", sha).decode().split()', "and False", "Update.test_older_than_the_installed_one"),
     ("fleet-guard-update", "int(size) > MAX_FILE", "False", "Update.test_a_file_past_the_limit"),
     ("fleet-guard-update", "resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FETCH, MAX_FETCH))", "None", "Update.test_a_file_past_the_limit"),

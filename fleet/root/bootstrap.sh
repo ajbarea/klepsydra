@@ -15,15 +15,20 @@ SBIN=/usr/local/sbin
 UNITS=/etc/systemd/system
 # test_root.py holds these to the files beside this one; `test_root.py --write` updates them.
 SUMS="\
-04e7fa05e01279532a53b676dc58af4bdfde3d5b75272fe30323b280c7dd6aa0  wsl-defrag
+4a4ffc9df2cc4bb36232e211af479ca5d771dbd7f0a9997b070af93aff3276db  wsl-defrag
 98b8e96d656f11614574419acc63857c023005c5fc7de08989803d3908c005ba  wsl-defrag.service
 f44390ae4082f25446795fd9b0d0733d3c87bb8aee2e1b61a449094d387d7f6d  wsl-defrag.timer
-f4327f91f98dc4f590794ac85b339e8410a76b88957d02b41dc9ac34a8920669  fleet-guard-update
+416a38e8d2d312138770849bf6d20e41d2995b02a8c1063980c3adc5b1d598e2  fleet-guard-update
 00e3de1bf6cfbf29c0580d487a15afb4c2b6cfa65ce1b63004675bfff160af53  update-line.txt
 "
 
-LEFT="Nothing was changed."
-stop() { echo "FAILED: $*. $LEFT The same paste can be run again." >&2; exit 1; }
+LEFT="Nothing was changed." TOLD="" T=""
+stop() { TOLD=1; echo "FAILED: $*. $LEFT The same paste can be run again." >&2; exit 1; }
+ended() { # however it ends: a step that failed on its own is named too
+  local rc=$?
+  if [[ -n $T ]]; then rm -rf -- "${T:?}"; fi
+  if ((rc != 0)) && [[ -z $TOLD ]]; then echo "FAILED: a step did not finish (exit $rc). $LEFT The same paste can be run again." >&2; fi
+}
 fetch() { # URL FILE
   /usr/bin/curl -q -fsSL --proto '=https' --retry 4 --retry-all-errors --max-time 60 --max-filesize 1000000 -o "$2" -- "$1"
 }
@@ -60,6 +65,7 @@ service() { systemctl "$@"; }
 
 main() {
   local commit=${1:-} only=${2:-} t f
+  trap ended EXIT
   umask 022
   cd /
   [[ $commit =~ ^[0-9a-f]{40}$ && ($# == 1 || ($# == 2 && $only == --memory-only)) ]] ||
@@ -68,9 +74,7 @@ main() {
   [[ -d $PREFIX/run/systemd/system ]] ||
     stop "systemd is not running here: put systemd=true under [boot] in /etc/wsl.conf, then run wsl --shutdown"
 
-  t=$(mktemp -d)
-  # shellcheck disable=SC2064 # the folder's name now, not at the end
-  trap "rm -rf -- '${t:?}'" EXIT
+  T=$(mktemp -d) t=$T
   local files=(wsl-defrag wsl-defrag.service wsl-defrag.timer)
   [[ -n $only ]] || files+=(fleet-guard-update update-line.txt)
   for f in "${files[@]}"; do

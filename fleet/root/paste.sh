@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
-# paste.sh [--memory-only]: print the one line that installs the root helpers (#830), to paste into
-# Windows PowerShell. It pins bootstrap.sh by commit and hash, both read from origin/main, so
-# fetch first; it installs nothing itself. Clearing WSLENV and starting from an empty
-# environment keep what a session set on the Windows side out of the root shell.
+# paste.sh [--memory-only]: print the one line that installs the root helpers (#830) the first time,
+# to paste into Windows PowerShell. It pins origin/main's bootstrap.sh by commit and hash, in the
+# words fleet-guard-update has for it, and installs nothing itself. Any session can change this file
+# or what origin/main names, so whoever pastes compares the commit with GitHub's own page first;
+# once fleet-guard-update is installed, that root-owned command prints the line instead.
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-ref=${PASTE_REF:-origin/main}
 [[ $# == 0 || ($# == 1 && $1 == --memory-only) ]] || { echo "usage: paste.sh [--memory-only]" >&2; exit 2; }
-commit=$(git -C "$repo" rev-parse --verify "$ref^{commit}")
-sum=$(git -C "$repo" show "$commit:fleet/root/bootstrap.sh" | sha256sum)
-sum=${sum%% *}
-url=https://raw.githubusercontent.com/ajbarea/klepsydra/$commit/fleet/root/bootstrap.sh
-printf '%s\n' "\$env:WSLENV=''; C:\\Windows\\System32\\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc -euc 'cd /; umask 022; t=\$(mktemp -d); curl -q -fsSL --proto =https --retry 4 --max-time 60 --max-filesize 1000000 -o \$t/b $url; echo $sum \$t/b | sha256sum -c --quiet; /bin/bash --noprofile --norc \$t/b $commit${1:+ $1}; rm -r \$t'"
+[[ -n ${PASTE_REF:-} ]] || git -C "$repo" fetch -q origin main
+commit=$(git -C "$repo" rev-parse --verify "${PASTE_REF:-origin/main}^{commit}")
+python3 -I - "$repo" "$commit" "${1:-}" <<'EOF'
+import subprocess, sys
+repo, sha, only = sys.argv[1:]
+def show(name):
+    return subprocess.run(["git", "-C", repo, "show", f"{sha}:fleet/root/{name}"], check=True, stdout=subprocess.PIPE).stdout
+up = {"__name__": "up"}
+exec(compile(show("fleet-guard-update"), "fleet-guard-update", "exec"), up)
+print(up["paste_line"](sha, show("bootstrap.sh"), only))
+EOF
+echo "Before you paste it: $commit must be the newest commit on https://github.com/ajbarea/klepsydra/commits/main" >&2

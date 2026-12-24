@@ -12,8 +12,10 @@ Nothing it fetches is run. A change to the code root itself runs (ROOT_CODE) is 
 that needs a new paste, since whoever can merge to main could otherwise become root.
 """
 
+import ast
 import ctypes
 import fcntl
+import hashlib
 import json
 import os
 import py_compile
@@ -42,6 +44,14 @@ ROOT_CODE = {
     "wsl-defrag.service": "/etc/systemd/system/wsl-defrag.service",
     "wsl-defrag.timer": "/etc/systemd/system/wsl-defrag.timer",
 }
+# What a person pastes into PowerShell to change ROOT_CODE: bootstrap.sh by commit and hash, run from
+# an empty environment. paste.sh prints it too, for the first install.
+PASTE = (
+    "$env:WSLENV=''; C:\\Windows\\System32\\wsl.exe -u root -e /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin "
+    "/bin/bash --noprofile --norc -euc 'cd /; umask 022; t=$(mktemp -d); curl -q -fsSL --proto =https --retry 4 --max-time 60 "
+    "--max-filesize 1000000 -o $t/b https://raw.githubusercontent.com/ajbarea/klepsydra/{sha}/fleet/root/bootstrap.sh; "
+    "echo {digest} $t/b | sha256sum -c --quiet; /bin/bash --noprofile --norc $t/b {sha}{only}; rm -r $t'"
+)
 MAX_FILE = 4 << 20
 MAX_FETCH = 64 << 20
 TIMEOUT = 60
@@ -50,6 +60,11 @@ AT_FDCWD, RENAME_EXCHANGE = -100, 2
 
 class Refused(Exception):
     """A check failed. The message says which, and what is still in place."""
+
+
+def paste_line(sha, bootstrap, only=""):
+    """The root paste for the bootstrap.sh that SHA holds."""
+    return PASTE.format(sha=sha, digest=hashlib.sha256(bootstrap).hexdigest(), only=f" {only}" if only else "")
 
 
 def git(repo, *args):
@@ -126,8 +141,22 @@ def check_guard(files):
                     raise ValueError("no PreToolUse hook")
             elif not data.startswith(b"#!/bin/bash\n"):
                 raise ValueError("not a bash script")
-        except (SyntaxError, ValueError, KeyError, TypeError) as e:
+        except (SyntaxError, ValueError, KeyError, TypeError, RecursionError, MemoryError) as e:
             raise Refused(f"fleet/guard/{name} on main does not read as it should: {e}") from None
+
+
+def check_list(updater, paste):
+    """Whether main's guard is made of the files this command installs, from main's own copy of
+    this command, read as text. With one file short the guard could not start and would refuse every call."""
+    if updater is None:
+        return  # main from before this command
+    try:
+        found = [ast.literal_eval(n.value) for n in ast.parse(updater).body
+                 if isinstance(n, ast.Assign) and [getattr(t, "id", "") for t in n.targets] == ["CODE"]]
+    except (SyntaxError, ValueError, TypeError, RecursionError, MemoryError) as e:
+        raise Refused(f"cannot read main's fleet-guard-update: {e}") from None
+    if found != [CODE]:
+        raise Refused(f"main's guard is made of other files than this command installs: {paste}")
 
 
 def own(path, kind=stat.S_ISREG):
@@ -303,11 +332,14 @@ def main(argv):
             if old and not argv and old not in git(repo, "rev-list", sha).decode().split():
                 raise Refused(f"main does not follow the installed commit {old}; --allow-rollback installs it anyway")
             guard = [f"fleet/guard/{n}" for n in (*CODE, "50-fleet-guard.json")]
-            got = read(repo, sha, [*guard, *(f"fleet/root/{n}" for n in ROOT_CODE)])
+            got = read(repo, sha, [*guard, *(f"fleet/root/{n}" for n in (*ROOT_CODE, "bootstrap.sh"))])
         finally:
             shutil.rmtree(repo)
         files = {p.rsplit("/", 1)[1]: got[p] for p in guard}
         check_guard(files)
+        boot = got["fleet/root/bootstrap.sh"]
+        paste = "it needs a new paste" + (f". This line, in PowerShell:\n{paste_line(sha, boot)}" if boot else "")
+        check_list(got["fleet/root/fleet-guard-update"], paste)
         there = stage(files, sha)
         started = True
         install(files, there)
@@ -319,7 +351,7 @@ def main(argv):
     print(f"was {old or 'not recorded'}")
     stale = behind(got)
     if stale:
-        print(f"NOTE: the code root runs is not main's ({', '.join(stale)}): it needs a new paste, printed by bash fleet/root/paste.sh")
+        print(f"NOTE: the code root runs is not main's ({', '.join(stale)}): {paste}")
     print(f"OK: the installed fleet guard is main's, {sha[:12]} ({date})")
     return 0
 

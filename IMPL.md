@@ -8,6 +8,8 @@
 - **After changing a file in `fleet/root/`**: `python3 -I fleet/root/test_root.py --write` (the hashes in `bootstrap.sh`).
 - **Verify**: `python3 -I fleet/root/test_root.py`, the same with `--mutate`, `make test-fleet FLEET_SHARD=doctor`, `python3 -I fleet/guard/test_guard.py`; CI's "Root helpers, installed for real".
 - **Never** run anything here as root on this PC. The first real run is AJ's paste: report it to the orchestrator with `fleet send`, after the merge (it pins main's commit).
+- **Reviewed**: r1 (`/code-review medium` and a fresh Opus, on d7a69103): 1 Blocking (doctor tests), 9 Should-fix, 7 nits, all fixed. The main ones: the first paste is printed from files a session can
+  write, so its commit is compared with GitHub's page and later pastes are printed by the root-owned updater; a guard made of other files than the updater knows is refused; the reserve's bound comes from the kernel's rule.
 - **Next**: review until a round is clean, PR 1, merge, report. Then PR 2: can Windows Hello make a signature root can check? Answer on #830 before building.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens

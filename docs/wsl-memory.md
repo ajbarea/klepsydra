@@ -18,7 +18,9 @@ needs nothing else from klepsydra.
 
 ## Install
 
-In a clone of this repository, print the line and paste it into Windows PowerShell:
+In a clone of this repository, print the line, compare its commit with
+[the newest one on GitHub](https://github.com/ajbarea/klepsydra/commits/main), and paste it into
+Windows PowerShell:
 
 ```bash
 bash fleet/root/paste.sh --memory-only
@@ -31,13 +33,13 @@ under `[boot]` in `/etc/wsl.conf`).
 
 ## What the timer does
 
-Every 10 seconds it counts the free blocks of 512 KiB and up. Reading them takes about 4 ms.
+Every 10 seconds it counts the free blocks of 512 KiB and up. Reading them takes about 4 to 15 ms.
 
 | Free blocks | What it does |
 |---|---|
 | 32 or more | Nothing |
 | Fewer than 32 | Asks the kernel to compact memory: small free pieces are joined |
-| Fewer than 8 even then | Also drops the clean file cache, which gives compaction room, and compacts again |
+| Fewer than 8 even then | Also drops the clean file cache and the file names cached with it, which gives compaction room, and compacts again |
 
 A cache drop loses no data, but files are read from disk again. So it waits 2 minutes before the
 next one, or 10 when the last did not help. After any pass it rests nine times as long as the pass
@@ -83,8 +85,10 @@ the same page warns that setting it too high "will OOM your machine instantly".
 `vm.compaction_proactiveness` was already 50 (default 20) through every failure above.
 
 **The count has a cheap first step.** `/proc/buddyinfo` is read on each look. The reserve is only in
-`/proc/pagetypeinfo`, which walks the kernel's free lists, so that is read only below 64 blocks. The
-largest reserve seen was 28 blocks.
+`/proc/pagetypeinfo`, which walks the kernel's free lists, so that is read only when it could change
+the answer: the kernel stops it at a hundredth of each memory zone
+([source](https://github.com/torvalds/linux/blob/v6.18/mm/page_alloc.c#L3361)), 204 blocks on this
+machine. The largest seen was 28.
 
 **Root runs only root's files.** The script and its units are root-owned and take no option or
 variable. A change to them reaches a machine only through a new paste
