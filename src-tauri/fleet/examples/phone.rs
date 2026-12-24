@@ -7,7 +7,7 @@
 //! to stderr at `KLEPSYDRA_LOG`'s level (info by default). With
 //! `KLEPSYDRA_DIR` set, reply clips come from its `replies/`, the usage
 //! gauges from its `accounts/`, the character theme, palette and density from its `prefs.json`,
-//! the CI watch from its `ci.json`, what's new from its `whatsnew.json` and
+//! the CI watch from its `ci.json`, fleet health from its `fleet-health.json`, what's new from its `whatsnew.json` and
 //! `installed.json` (as an app that holds main as of `KLEPSYDRA_BUILT_AT`) and Today from its `day.json` (the app's
 //! day view, served as is), read again each time they change, as the app
 //! reads them.
@@ -89,6 +89,10 @@ fn main() {
     let day = dir.as_ref().map(|d| d.join("day.json"));
     let ci_dir = dir.clone();
     let mut ci = klepsydra_fleet::ci::Follower::default();
+    let mut health = klepsydra_fleet::ci::Follower::of(
+        klepsydra_fleet::health::FILE,
+        klepsydra_fleet::health::view,
+    );
     let mut whatsnew = {
         use klepsydra_fleet::whatsnew::{Follower, Parts};
         let saved: Value = prefs
@@ -157,6 +161,9 @@ fn main() {
         }
         if let Some(view) = ci_dir.as_ref().and_then(|d| ci.step(d, unix_now())) {
             server.set_ci(&view);
+        }
+        if let Some(view) = ci_dir.as_ref().and_then(|d| health.step(d, unix_now())) {
+            server.set_health(&view);
         }
         if let Some(view) = ci_dir.as_ref().and_then(|d| whatsnew.step(d)) {
             server.set_whatsnew(&view);

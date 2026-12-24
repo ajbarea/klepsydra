@@ -12,7 +12,7 @@ export const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
 // them: `fleet accounts` writes Copilot's, and keepalive runs it every 10 minutes
 // (#849). A stale one says nothing of the room left, so it is never the route
 // and its chip shows "?" instead of a number.
-const POLLED_HARNESSES = new Set(["copilot"]);
+export const POLLED_HARNESSES = new Set(["copilot"]);
 /** Whether a row's room is unknown: a polled engine's reading past STALE_AFTER_MS, or of no known age. */
 export const unknownRoom = (row, nowMs) =>
   POLLED_HARNESSES.has(row?.harness) && !(nowMs - num(row.readAt) * 1000 <= STALE_AFTER_MS);

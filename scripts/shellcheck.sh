@@ -29,9 +29,9 @@
 # The exit status is the checker's own: no file is skipped.
 set -uo pipefail
 
-# The release CI's runner image ships (Ubuntu 26.04: 0.11.0): a newer one's checks
-# would fail the local gate on lines CI passes.
-read -r -a sc <<<"${SHELLCHECK_BIN:-uvx --from shellcheck-py==0.11.0.1 shellcheck}"
+# CI runs this same release, not its image's older one (Ubuntu 26.04: 0.11.0), which
+# lacks SC2337: a pipe into grep -q under pipefail (#1019). research(2026-12)
+read -r -a sc <<<"${SHELLCHECK_BIN:-uvx --from shellcheck-py==0.12.0.1 shellcheck}"
 # The big files peaked at 8004 MiB in full (earlyoom's kill log, 12-14): that and a tenth.
 need_mib=${FLEET_SHELLCHECK_NEED_MIB:-8800}
 # Without dataflow the big files peaked at 348 MiB on their own (heavy-runs.tsv, 12-15),

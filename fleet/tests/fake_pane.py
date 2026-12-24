@@ -6,7 +6,9 @@ two rules with its dim placeholder, the status lines, the limit banners and
 the Remote Control menu. It takes keys as a terminal would and appends what
 happened to a log, one event per line (SUBMIT <text>, INTERRUPTED, RC ...).
 
-A test steers it through a JSON state file, re-read on every tick:
+A test steers it through a JSON state file, re-read on every tick. Once a state
+with a new "mark" is on tmux's screen, that mark is written to STATE.drawn, so a
+test can wait for it.
   above      transcript lines above the input box
   below      status lines below it
   busy       a turn is running (the spinner shows)
@@ -87,6 +89,7 @@ Run: python3 -I fake_pane.py STATE LOG [claude args...]
 
 import json
 import os
+import re
 import select
 import signal
 import subprocess
@@ -166,6 +169,12 @@ LOGIN_TEXT = "Login expired · Run /login to sign in again, or re-authenticate y
 LOGIN_BANNER = "  ⎿  " + LOGIN_TEXT
 
 
+def writing(f):
+    """Which writing of a file this is: an inode alone is given out again once its file is gone."""
+    st = os.stat(f)
+    return st.st_ino, st.st_mtime_ns
+
+
 class Pane:
     def __init__(self, state_path, log_path):
         self.state_path = state_path
@@ -192,6 +201,9 @@ class Pane:
         self.rc_name = None
         self.first_prompt = None
         self.typed = [(0.0, "")]  # (when, the box's text from then on), for echo_delay
+        self.file = None  # which writing of the state file was last read or made here
+        self.mark = None  # the last mark asked about
+        self.asked = []  # the marks drawn, whose cursor report is still to come
 
     def args(self, argv):
         """Claude Code's arguments: the session id, Remote Control's name, the prompt."""
@@ -244,6 +256,7 @@ class Pane:
         try:
             with open(self.state_path, encoding="utf-8") as f:
                 state = json.load(f)
+                self.file = writing(f.fileno())
         except (OSError, ValueError):
             return
         changed = False
@@ -253,16 +266,22 @@ class Pane:
         if state.pop("clear", False):
             self.input = ""
             changed = True
-        if changed:
-            with open(self.state_path, "w", encoding="utf-8") as f:
-                json.dump(state, f)
         self.state = state
+        if changed:
+            self.save()
         if state.get("menu") == "limit":
             self.menu = "limit"
 
     def save(self):
+        try:  # a state the test put there since the last read is not written over
+            if writing(self.state_path) != self.file:
+                return
+        except OSError:
+            pass
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(self.state, f)
+            f.flush()
+            self.file = writing(f.fileno())
 
     def submit(self):
         delay = float(self.state.get("submit_delay", 0))
@@ -349,11 +368,18 @@ class Pane:
 
     def key(self, data):
         if self.state.get("deaf"):
-            self.log("DEAF " + data.decode("utf-8", "replace"))
+            data = re.sub(rb"\x1b\[\d+;\d+R", self.on_screen, self.buf + data)
+            part = re.search(rb"\x1b(\[[\d;]*)?$", data) if self.asked else None
+            at = part.start() if part else len(data)  # a report still coming in
+            data, self.buf = data[:at], data[at:]
+            if data:
+                self.log("DEAF " + data.decode("utf-8", "replace"))
             return
         self.buf += data
         while self.buf:
             b = self.buf
+            if b == b"\x1b" and self.asked:
+                return  # it may be a report's first byte, and one is coming
             if b.startswith(b"\x1b[200~"):
                 end = b.find(b"\x1b[201~")
                 if end < 0:
@@ -375,6 +401,8 @@ class Pane:
                     i += 1
                 if i >= len(b):
                     return
+                if b[i : i + 1] == b"R":
+                    self.on_screen()
                 self.buf = b[i + 1 :]
                 continue
             self.buf = b[1:]
@@ -574,6 +602,23 @@ class Pane:
         sys.stdout.write("\x1b[H\x1b[2J" + "\r\n".join(lines))
         sys.stdout.flush()
 
+    def ask(self):
+        """Ask tmux for a cursor report once a state with a new mark is drawn: tmux
+        answers in order, so only once it has read all that was drawn before it."""
+        mark = self.state.get("mark")
+        if mark is not None and mark != self.mark:
+            self.mark = mark
+            self.asked.append(mark)
+            sys.stdout.write("\x1b[6n")
+            sys.stdout.flush()
+
+    def on_screen(self, _=None):
+        """A cursor report came, among the keys: the oldest state asked about is on the screen."""
+        if self.asked:
+            with open(self.state_path + ".drawn", "w", encoding="utf-8") as f:
+                f.write(self.asked.pop(0) + "\n")
+        return b""
+
 
 def main():
     pane = Pane(sys.argv[1], sys.argv[2])
@@ -594,6 +639,7 @@ def main():
             pane.load()
             pane.tick()
             pane.draw()
+            pane.ask()
             ready, _, _ = select.select([fd], [], [], 0.05)
             if ready:
                 try:

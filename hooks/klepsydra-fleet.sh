@@ -1153,7 +1153,12 @@ def assistant_text($line):
       # Every prompt starts a turn, a background task's notification too.
       .error = null | .turn_at = $now | del(.said)
       | if ($ev.prompt // "" | test("^\\s*<task-notification>")) then .
-        else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end) end
+        else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end)
+          # A brief gives the task until the next one: the heading of the file the prompt points to, or the one it
+          # opens with. A pasted script opens with a "# comment" too, but its next line follows at once.
+          | ([$ev.prompt // "" | capture("\\A\\s*(?<hash>#{1,3} +)?(?<task>Task: *)?(?<title>[^\\r\\n]*)(?<gap>\\r?\\n[ \\t]*(\\r?\\n|\\z)|\\z)?")][0]) as $head
+          | (if $brief_here != "" then $brief_title elif $head.task or ($head.hash and $head.gap) then ($head.title[:1000] | sub("\\s+\\z"; "")) else null end) as $title
+          | .task = (($title | clip) // .task) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
       ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
       | if $narration then
@@ -1693,28 +1698,40 @@ main() {
   [[ -n $old_git && ! -e $old_git ]] && where_gone=true
   # A session with no name yet is named after its brief's first line (or,
   # in jq below, its worktree's branch), never a number.
-  local brief_title="" brief_file="" reg reg_p
+  local brief_title="" brief_file="" brief_here="" reg reg_p
   reg=${REGISTRY:-${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/panes.tsv}
-  if [[ $old == *'"name":"'* ]]; then :
+  if [[ $prompt =~ ^[[:space:]]*Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
+    brief_file=${BASH_REMATCH[1]} brief_here=1
+  elif [[ $old == *'"name":"'* ]]; then :
   elif [[ $prompt =~ Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
     brief_file=${BASH_REMATCH[1]}
-    [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
   elif [[ -n $tmux_pane && -r $reg ]]; then
     while IFS=$'\t' read -r reg_p _ brief_file _; do
       [[ $reg_p == "$tmux_pane" ]] && break
       brief_file=""
     done <"$reg" 2>/dev/null
   fi
+  ((${#brief_file} > 4096)) && brief_file="" # no path (PATH_MAX), and the trims below are slow on a long word
+  brief_file=${brief_file#[\`\"\']}
+  [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
+  # A path at a sentence's end or in quotes: a few characters at most, as the fleet's lock is held.
+  local _trim
+  for _trim in 1 2 3 4; do
+    [[ $brief_file == *[.,\;:\`\"\'\)] && ! -e $brief_file ]] || break
+    brief_file=${brief_file%?}
+  done
   if [[ -n $brief_file && -f $brief_file ]]; then
-    { IFS= read -r brief_title <"$brief_file"; } 2>/dev/null
-    brief_title=${brief_title#\# }
-    brief_title=${brief_title#\#}
+    # Its first line, never more: a title is short, and the fleet's lock is held.
+    { IFS= read -r -n 1000 brief_title <"$brief_file"; } 2>/dev/null
+    [[ $brief_title =~ ^---[[:space:]]*$ ]] && brief_title="" # front matter
+    brief_title=${brief_title#"${brief_title%%[!#]*}"}
+    brief_title=${brief_title# }
     brief_title=${brief_title#Task: }
     brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
     brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
   fi
   new=$(printf '%s' "$input" | jq -c --arg old "$old" --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
-    --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" \
+    --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
     --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --arg remote "$remote" --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \

@@ -251,7 +251,7 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
   (cd "$snap" && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
   rc=$?
   RUN_TEXT=$(head -c "${FLEET_DELEGATE_OUT_MAX:-1048576}" "$dir/$engine.out" 2>/dev/null)
-  if (( rc == 124 || rc == 137 )); then RUN_STATUS=timeout; return; fi
+  if (( rc == 124 || rc == 137 )); then RUN_STATUS="timeout"; return; fi
   RUN_STATUS=$(eng_classify "$rc" "$RUN_TEXT" "$(head -c 4000 "$dir/$engine.err" 2>/dev/null)")
   [[ $engine == copilot ]] || return 0
   # Copilot's monthly refusal (a failed run's own line; live, exit 1) marks it

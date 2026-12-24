@@ -680,6 +680,54 @@ fire session-start.json ".cwd = \"$repos/klepsydra\""
 now=1792353510 fire user-prompt.json ".cwd = \"$repos/klepsydra\" | .prompt = \"Read your brief at $work/briefs/brief.md\""
 check "brief first line fallback names it" "$(field .name)" '"Fix agy cards"'
 
+# The name stays the first task; `task` follows each new brief, and nothing else a prompt says.
+rm -f "$file"
+fire session-start.json '.session_title = "first-work"'
+check "no brief yet, no task" "$(field .task)" null
+now=1792353512 fire user-prompt.json '.prompt = "# Task: second work (Opus)  \n\nDo it"'
+check "a brief's heading is the task" "$(field '[.name, .task]')" '["first-work","second work (Opus)"]'
+now=1792353514 fire user-prompt.json '.prompt = "yes, go on\n# not a brief"'
+check "an answer keeps the task" "$(field .task)" '"second work (Opus)"'
+now=1792353516 fire user-prompt.json '.prompt = "## third work"'
+check "the next brief replaces it" "$(field .task)" '"third work"'
+now=1792353518 fire user-prompt.json '.prompt = "# install the deps\napt install x\n\n# then\n"'
+check "a pasted script's comment is no brief" "$(field .task)" '"third work"'
+now=1792353520 fire user-prompt.json '.prompt = "# Task:"'
+check "an empty heading is no brief" "$(field .task)" '"third work"'
+now=1792353522 fire user-prompt.json '.prompt = "# Task: with its text at once\r\nDo it"'
+check "a heading that says Task is a brief whatever follows" "$(field .task)" '"with its text at once"'
+now=1792353524 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/brief.md\""
+check "a brief in a file gives its heading, and the name stays" "$(field '[.name, .task]')" '["first-work","Fix agy cards"]'
+now=1792353526 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/gone.md\""
+check "a brief that cannot be read keeps the task" "$(field .task)" '"Fix agy cards"'
+now=1792353528 fire user-prompt.json '.prompt = "Task: no hash\nDo it"'
+check "a Task line is a brief without a hash too" "$(field .task)" '"no hash"'
+now=1792353530 fire user-prompt.json ".prompt = \"The log says Read your brief at $work/briefs/brief.md and stops\""
+check "a mention of a brief is no brief" "$(field .task)" '"no hash"'
+now=1792353532 fire user-prompt.json ".prompt = \"Read your brief at \`$work/briefs/brief.md\`.\""
+check "a brief's path in quotes, at a sentence's end" "$(field .task)" '"Fix agy cards"'
+printf -- '---\nowner: x\n---\n# Late title\n' >"$work/briefs/front.md"
+now=1792353534 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/front.md\""
+check "front matter is no title" "$(field .task)" '"Fix agy cards"'
+brief_at=1792353540
+printf '## Task: Deep heading\n' >"$work/briefs/deep.md"
+now=1792353535 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/deep.md\""
+check "a deeper heading is a title too" "$(field .task)" '"Deep heading"'
+for long in '"/x" + "." * 1000000' '"/x" + "a" * 1000000' '"~" + "a" * 1000000'; do
+  SECONDS=0
+  now=$((++brief_at)) fire user-prompt.json ".prompt = (\"Read your brief at \" + $long)"
+  check "a word of 1 MB for a path takes no time ($long)" "$((SECONDS < 10)) $(field .prompt.at)" "1 $brief_at"
+done
+SECONDS=0
+blanks=$(head -c 100000 /dev/zero | tr '\0' ' ')
+now=1792353545 fire user-prompt.json ".prompt = \"# Task: far${blanks}off\""
+check "a heading with 100,000 spaces in it takes no time" "$((SECONDS < 10)) $(field .task)" '1 "far"'
+{ printf '# Long '; head -c 5000000 /dev/zero | tr '\0' x; } >"$work/briefs/long.md"
+SECONDS=0
+now=1792353546 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/long.md\""
+check "a brief with one line of 5 MB is read in part, at once" "$(field '.task[0:8]') $((SECONDS < 10)) $(field .prompt.at)" '"Long xxx" 1 1792353546'
+rm -f "$work/briefs/long.md"
+
 rm -f "$file"
 fire session-start.json '.engine = "agy" | .session_title = "custom-agy"'
 check "agy engine title names it" "$(field .name)" '"custom-agy"'

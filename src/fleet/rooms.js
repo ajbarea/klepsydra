@@ -287,6 +287,7 @@ export function createRooms({
   onLayout = () => {},
   onView = () => {},
   poolShows = () => false,
+  countAll = null, // how many cards are under the tab, where it counts them all and not only the working ones
   now = () => new Date(),
 }) {
   const { needsPill, agentsPill, dayPill = null, tabs, room, tab, toast } = nodes;
@@ -323,7 +324,7 @@ export function createRooms({
 
   function paintPills() {
     const n = count();
-    const working = cards().filter((c) => c.status === "working").length;
+    const agents = countAll ? countAll() : cards().filter((c) => c.status === "working").length;
     needsPill.querySelector(".rp-count").textContent = String(n);
     needsPill.classList.toggle("is-amber", n > 0);
     needsPill.setAttribute("aria-label", `Needs you, ${n === 0 ? "all clear" : n}`);
@@ -339,7 +340,7 @@ export function createRooms({
       t.setAttribute("aria-pressed", String(t.dataset.view === view));
       t.classList.toggle("is-amber", t.dataset.view === "needs" && n > 0);
       const badge = t.querySelector(".pt-count");
-      if (badge) badge.textContent = t.dataset.view === "needs" ? String(n) : String(working);
+      if (badge) badge.textContent = t.dataset.view === "needs" ? String(n) : String(agents);
     }
   }
 

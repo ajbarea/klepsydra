@@ -1,5 +1,23 @@
 # IMPL: klepsydra main
 
+## Branch feat/phone-927 (#927): the phone wall's one-row header
+- **Slice**: `src/fleet/phonebar.js` (pure: counts, the status button's words, the account in use, Open work's rows, a card's task), `phonetop.js` and `phonetop.css`
+  (the button and two bottom sheets, made only on the served page; the app's CI, Fleet and Open popovers move into the first), the phone part of `wall.css`.
+  `ci_watch.py` samples each repo's counts for its own change; the hook keeps `task`, the heading of the last brief, for a card's title.
+- **Measured** (demo data, 390x844 with a notch): header 18 to 33% of the screen, now 12% in every state (7% without the notch); first card from 40 to 56% down, now 20%.
+  On its side (844x390): 33% now 16%, first card from 71% down to 33%.
+- **Desktop unchanged**: every box in the bar, main and cards is the same as origin/main's at 420, 480, 640, 700, 954, 1200, 1280 and 1920 px.
+- **Done already by #1016**: Today's cut "Headless runs", keyboard help, ended agents twice, long legend.
+- **Verify**: `node --test src/*.test.js`; `python3 -m unittest fleet.test_ci_watch`; `bash hooks/test_fleet.sh`; `cargo test -p klepsydra-fleet`;
+  `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`.
+- **Reviewed**: r1 (fresh Opus, on 2d5f5dee): 1 Blocking (CI not read showed as well), 5 Should-fix, 7 nits, all fixed. r2 (on d3de73ff): 1 Blocking (crashed sessions read as still water), 2 Should-fix, 5 nits, fixed.
+  r3 (on 60d50161): 2 Blocking (the sheet's heading said well under a `?` button; a path with many dots held the hook), 2 Should-fix, 4 nits, fixed.
+  r4 (on 1bb0e59b): 1 Blocking (any word of 1 MB for a path held the lock), fixed by a cap; 2 nits, one fixed (left: a first line with 1,000 blanks before its title gives no name).
+  Found on the way: the server gives the phone an ordinal for an account, so `phone.rs` `name_accounts` names a session's account the same.
+  r5 (on b7926a4a, the hook): clean, one optional nit, taken.
+- **Checked** on the final page: page tests 882, phone suite 295 on the real server, 41 of 41 broken copies caught (12 of them on the final page), rooms 458. WebKit not run here: the sheet's pull and focus want a real iPhone.
+- **Next**: PR #1043 is open. Athena watches CI, merges and installs (app, hook and ci_watch together); then check the live phone wall with Athena and `fleet done`.
+
 ## Branch feat/python-logger-654 (techne#654 step 3): the fleet's Python scripts log through techne's shared logger
 - **Slice**: `fleet/applog.py` (techne's file, a copy) replaces three formatters in `ci_watch.py`, `prune_shots.py` and `whatsnew.py`. `fleet_version.py` gives their lines
   `flog`'s version. Every line names its event. In `ci.log`, `ci_run` is GitHub's run and `run_id` the watcher's process; `trace.py` reads both that and older lines.
@@ -56,23 +74,29 @@
 - **Fails on main too** (#935, and `never_scrolls_comfortable`, `grows`, `idle_loop` in `scripts/test_wall_browser.py`): not this branch's.
 - **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
 
-## Branch fix/gate-flakes-1019 (#1019): a busy PC never fails a good branch (PR 1 of 2)
-- **Done**: no pipe into `grep -q` where pipefail can be on (launcher, lib.sh with `pane_listed`, cap.sh, close.sh, test_launch.sh); the wrap-up and
-  push-guard suites hand a hook that may not read its input a here-string; the four clock checks in `fleet/test_accounts.sh` ask whether a hung
-  stand-in was waited out, and the "stop" check has the hung gh send the stop; the hung-tmux check in `hooks/test_fleet.sh` holds the hang until
-  the second session is written; `ci_gate.py` starts every check with SIGPIPE ignored, as GitHub's runner does.
-- **Not a fault**: `fleet/sync-briefing.sh:162`. Neither it nor lib.sh sets pipefail, so grep's own answer counts (0 of 1500 missed).
-- **Next (PR 2, once this has merged)**: shellcheck 0.12 for SC2337 (techne#655 shows how), then #913, #134, #667, #674, #471 where the cause is known.
-- **Verify**: `bash fleet/test_accounts.sh`, `bash hooks/test_fleet.sh`, `bash hooks/test_wrapup.sh`, `bash fleet/test_push_guard.sh`,
-  `python3 -I fleet/test_ci_gate.py`, `make test-launch`, `make test-forks`.
-- Review r1 (fresh Opus, on 7b401fff): 1 Blocking, 2 Should-fix, 4 nits, all fixed. The Blocking: the hung-tmux case could start on the case
-  before's log lines, before any hook hung; now the stand-in writes `tmux.held`. Also: ant's 2 s and the 3 s deadline are proved again (a noted
-  `timeout`, a 10 s run beside), and two `fleet done | head -1` cases read the pipe's exit code.
-- Review r2 (fresh Opus, on 0022a254): 0 Blocking, 2 Should-fix, 3 nits, all fixed but one nit. A deadline that ignored its setting passed
-  half the time, so the 10 s run now starts 2 s ahead; a missing shellcheck note. Left (nit): the billing stand-in must answer within 1 s (it takes 0.1 s).
-- Found by the check itself (12-23, load 40): `fleet/test_forks_screen.sh` gave one parse 500 ms by the clock and the watch loop 6 s for two ticks. Now the
-  parse counts processor time and the loop ends at its fifth sleep. Its process budget of 23 a tick has 4 to spare (19 counted here, on main too): not changed.
-- Review r3 (fresh Opus, on 31bc900b): clean. One nit, on main too: `fleet/test_keepalive.sh --mutate` stops on three stale mutant texts (for PR 2).
+## Branch fix/old-flakes-1019 (#1019): the older flake reports (PR 2 of 2; PR 1 was #1026)
+- **#674**: `state` in `fleet/test_fleet.sh` slept 0.4 s and hoped. `fleet/tests/fake_pane.py` now repeats the mark `state` puts in the file
+  to `STATE.drawn` once tmux has answered a cursor report, which comes in among the keys, and `state` waits for it (30 s, then it is a failure). With the pane held 1 s: main gives CI's `not-pasted []` 5 of 5, the branch 0 of 5.
+  (No file time is compared: Ubuntu 26.04's `stat` is uutils, which rounds nanoseconds.)
+- **#667**: "the service waits on the lock" read true at once, since the service inherited the test's own descriptor on the lock. A stand-in `flock` now says
+  when the service gets there, and waits as long as the test holds the lock. The case runs with no hook, whose `mark-gone` takes the same lock first in every
+  pass. Lock held 15 s: main gives CI's `["from-hook","done",null]`, the branch passes. A service that reads before the lock, or takes none, fails it.
+- **#913**: the pool's stand-in holder slept 30.6 s, and one doctor takes 5 to 6 s at a load of 8. Holders now live as long as the suite (`tail --pid`).
+- **#134**: nothing left. The fixed waits went in #139, `fleet close`'s and the killed viewer's in #868, Enter's in #870.
+- **#471, cause not known**: 52 more live runs here (12 as shipped, 40 with no swap) and 100 on GitHub ended no stand-in, and every kill's table here held a
+  rank-1000 child. A failed run now prints the kernel's own account. Loop it: `gh workflow run ci.yml --ref BRANCH -f slice_live_repeat=100`.
+- `hooks/test_signin.sh` ends every process it started, found by its own `T` in `/proc/*/environ`. The 27 left on 12-23 fit a launcher broken on purpose:
+  that leaves 11 logins on main, 0 now. An interrupted fleet suite ends its lingering fakes too (1 left on main, 0 now).
+- shellcheck 0.12.0.1 in `scripts/shellcheck.sh`, `workflow-lint.yml` and CI's Shell lint (through uv, not the image's 0.11).
+- `fleet/test_keepalive.sh`: three stale mutants match again, and a normal run checks that all do.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (the suite's clean-up, with no work folder, would have ended every process of the user's), 3 Should-fix, 6 nits. All
+  fixed but one nit: `fake_pane.py`'s `save()` can still write over a state moved in between its look and its write; `state` then fails by name.
+  r2 (fresh Opus): 1 Blocking (the wait compared a time printed by two programs, which differ on GitHub's Ubuntu 26.04), 3 nits. All fixed.
+  r3 (fresh Opus): clean, 2 nits. One fixed (a long `TMPDIR` cut the holder's name in `test_headless.sh`); the other is on main too: `held()` there gives up
+  after 5 s without a word.
+- **Next, a PR of its own**: #1046 (fixed lock holds in the fleet suite, a cause shown on main), `held()` above, and `fleet/test_trace.py`: `test_a_scheme_credential_holding_a_jwt_...stay_linear` took 1.27 s against 1.0 s of wall clock with both
+  heavy slots full (12-23). It should prove linear time: compare two sizes by CPU time, best of a few. Check the file's other timed tests for the same.
+- **Verify**: `make test-fleet FLEET_SHARD=resume` and `=watcher`, `make test-headless`, `make test-keepalive`, `bash hooks/test_signin.sh`, `make shellcheck`.
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
 - `hooks/klepsydra-signin.sh`, a script of its own that the launcher starts (it sources nothing, #517): `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,
