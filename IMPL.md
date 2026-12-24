@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch feat/needs-streams (#1067): Needs you opens beside Streams
+- **Slice**: `rooms.js` keeps the view in the wall's place (`base`) and whether Needs you is open as two states (`go`, `viewOf`). `body[data-view]` is the view in the
+  wall's place; `body[data-drawer]` is Amber Door's drawer beside it. In Two rooms, Inbox and Floor and at phone width Needs you still covers the view, and shutting it goes back there.
+  `clock.js` refits in the frame a panel moves (`ruler`, a line of no height it watches), and leaves the drawer its own keys and Escape (`keyTaken`).
+- **Also** (AJ, 12-24): midnight on the hours says "00:00 Thu 24 Dec" in the text ink, the date alone where that does not fit (`calm.js` `axisLabels`); the lock's card says what its gold bands are.
+- **Kept**: `poolShows()`: over live Streams a new ask raises the pool and no drawer; in a replay the drawer opens beside them.
+- **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py` (`--only streams` for this part,
+  `--streams-shots DIR` for pictures); `scripts/test_wall_browser.py` `water_clock`, `calm_*`, `amber_door_sidepanel`.
+- **Next**: CI, an independent review, merge.
+
 ## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
 - **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 48, drops the clean cache under 8),
   `fleet-guard-update` (installs the guard from GitHub's main at one commit, whole or not at all), `bootstrap.sh` (the one paste, printed by `paste.sh`), `update-line.txt`

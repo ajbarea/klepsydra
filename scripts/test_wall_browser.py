@@ -7272,8 +7272,8 @@ def water_clock(wall):
     wall.check(page.evaluate("window.__raf") - c < 3, "and after a held key, Esc still stops the loop", page.evaluate("window.__raf") - c)
     page.close()
 
-    # Layout E: the Amber Door tab opens Needs you over Today; the clock goes
-    # with it, and stays gone after Esc.
+    # Layout E: the Amber Door tab opens Needs you beside Today (#1067): one loop runs on, and
+    # stops once Today is left, the drawer still open.
     page = wall.open(1920, 1000, 8, query="&layout=E")
     page.add_init_script(count_frames)
     page.reload()
@@ -7283,13 +7283,16 @@ def water_clock(wall):
     page.wait_for_timeout(SETTLE_MS)
     page.click("#needs-tab")
     page.wait_for_timeout(SETTLE_MS)
-    tab = page.evaluate("[document.getElementById('water-clock').hidden, document.body.dataset.view]")
-    page.keyboard.press("Escape")
+    stands = "[document.getElementById('water-clock').hidden, document.body.dataset.view, 'drawer' in document.body.dataset]"
+    c = page.evaluate("window.__raf")
+    page.wait_for_timeout(2500)
+    tab = [*page.evaluate(stands), page.evaluate("window.__raf") - c >= 3]
+    page.click("#agents-pill")
     page.wait_for_timeout(SETTLE_MS)
     c = page.evaluate("window.__raf")
     page.wait_for_timeout(800)
-    esc = page.evaluate("[document.getElementById('water-clock').hidden, document.body.dataset.view]")
-    wall.check(tab[0] and esc[0] and page.evaluate("window.__raf") - c < 3, "layout E: the door's tab closes Today and its loop", {"tab": tab, "esc": esc})
+    left = [*page.evaluate(stands), page.evaluate("window.__raf") - c < 3]
+    wall.check(tab == [False, "day", True, True] and left == [True, "agents", True, True], "layout E: the door's tab opens beside Today, whose loop runs on until Today is left", {"tab": tab, "left": left})
     page.close()
 
     # An ended session in a pane with no live span in the day: a dry bed, never

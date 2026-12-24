@@ -87,6 +87,20 @@ export function transitions(before, sessions) {
 /** E opens its panel on a new block, once, and never while the user types or a dialog is open. */
 export const autoOpens = ({ layout, typing, modal }) => layout === "E" && !typing && !modal;
 
+/**
+ * Where the rooms stand: `base` is the view in the wall's place (agents or
+ * day), `open` whether Needs you is. Needs you either `covers` that view (Two
+ * rooms, Inbox and Floor, and every layout on a phone-width page) or is Amber
+ * Door's drawer beside it. `go` is the state after a move `to` needs, agents,
+ * day or back; `viewOf` the view that then shows.
+ */
+export function go({ base, open }, to, covers) {
+  if (to === "needs") return { base, open: true };
+  if (to === "back") return open ? { base, open: false } : { base: "agents", open };
+  return { base: to === "day" ? "day" : "agents", open: open && !covers };
+}
+export const viewOf = ({ base, open }, covers) => (open && covers ? "needs" : base);
+
 /** Focus sits in a text field, whose keys are its own. */
 export const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
 
@@ -102,7 +116,7 @@ export function pageKey(e, ctx) {
 
 /**
  * The room's action for a key press, or null to leave it alone. `ctx`:
- * `view` ("needs" or "agents"), `typing` (focus in a text field), `modal` (a
+ * `view` ("needs" while Needs you is open, else "agents" or "day"), `typing` (focus in a text field), `modal` (a
  * dialog, popover or menu is open), `control` (focus on a button, link or
  * summary, whose Enter and Space are its own) and `jump` (a jump toast is up).
  */
@@ -264,7 +278,9 @@ export function wireTips(segs, doc = document) {
  * `showAccount(id)` its row in Settings;
  * `invoke` the app's command call (null outside the app); `openLink(url)`
  * opens an https link; `canWrite` whether Done can write the file; `copy`
- * puts text on the clipboard; `onLayout(layout)` runs after each switch;
+ * puts text on the clipboard; `onLayout(layout)` runs after each switch,
+ * `onView(view)` after the view in the wall's place changes, which Amber
+ * Door's drawer opening or shutting beside it does not;
  * `poolShows()` whether Today is on screen with its amber pool, which then
  * answers a new ask itself.
  */
@@ -301,7 +317,11 @@ export function createRooms({
   const writer = invoke ? createDone(invoke) : null;
 
   let layout = parseLayout(savedLayout);
-  let view = "agents";
+  let at = { base: "agents", open: false }; // go()'s state
+  let told = "agents"; // the view onView last heard of
+  const phone = matchMedia("(max-width: 640px)"); // rooms.css: there the tabs pick, and each view is the page
+  const covers = () => layout !== "E" || phone.matches;
+  const shown = () => viewOf(at, covers());
   let needs = { items: [], count: 0, next: null };
   let fileState = { text: null, problem: null, calm: false };
   let hidden = new Set(); // items whose Done is on its way to the file
@@ -332,9 +352,10 @@ export function createRooms({
     // Needs you is a drawer in Amber Door (the side panel sets aria-expanded)
     // and an on/off room otherwise; never both states on one button.
     if (layout === "E") needsPill.removeAttribute("aria-pressed");
-    else needsPill.setAttribute("aria-pressed", String(view === "needs"));
-    // The view switch says what the wall shows: the agents stay under Amber Door's drawer.
-    agentsPill.setAttribute("aria-pressed", String(view === "agents" || (view === "needs" && layout === "E")));
+    else needsPill.setAttribute("aria-pressed", String(at.open));
+    // The view switch says what the wall shows, beside an open drawer too.
+    const view = shown();
+    agentsPill.setAttribute("aria-pressed", String(view === "agents"));
     dayPill?.setAttribute("aria-pressed", String(view === "day"));
     for (const t of tabs.querySelectorAll("button")) {
       t.setAttribute("aria-pressed", String(t.dataset.view === view));
@@ -346,12 +367,13 @@ export function createRooms({
 
   function paintBody() {
     body.dataset.layout = layout;
-    body.dataset.view = view;
+    body.dataset.view = shown();
+    body.toggleAttribute("data-drawer", at.open && !covers());
     const isE = layout === "E";
     if (isE) room.setAttribute("role", "complementary");
     else room.removeAttribute("role");
     if (closeButton) closeButton.hidden = !isE;
-    if (!panel || !isE) room.hidden = view !== "needs";
+    if (!panel || !isE) room.hidden = !at.open;
   }
 
   /** A row's due chip, or nothing. */
@@ -548,27 +570,32 @@ export function createRooms({
   function paint() {
     paintPills();
     paintBody();
-    if (view === "needs") paintRoom();
+    if (at.open) paintRoom();
   }
 
-  // Every change of view goes through here, the side panel's own open and
-  // shut too, so the caller always hears of it (Today's loop stops on leaving).
-  function moveTo(next) {
-    const was = view;
-    view = next === "needs" || next === "day" ? next : "agents";
+  // Every change of state, layout or width ends here, the side panel's own
+  // open and shut too, so the caller always hears of a new view in the wall's
+  // place (Today's loop stops on leaving, and never for a drawer beside it).
+  function settle() {
     paint();
-    if (view !== was) onView(view);
+    if (shown() === told) return;
+    told = shown();
+    onView(told);
   }
+  phone.addEventListener("change", settle);
 
-  function setView(next, { focus = true, focusTo = null } = {}) {
+  /** Move `to` needs, agents, day or back. */
+  function setView(to, { focus = true, focusTo = null } = {}) {
     const inRoom = room.contains(doc.activeElement);
-    moveTo(next);
+    at = go(at, to, covers());
+    settle();
     if (panel && layout === "E") {
-      if (view === "needs") panel.open(false);
-      else panel.close(focusTo ?? needsPill);
-    } else if (view !== "needs" && inRoom) (focusTo || needsPill).focus({ preventScroll: true }); // the room hid its focus
-    if (view === "needs" && focus && !focusRow(focusKey)) ((layout === "E" && panel?.title) || room).focus({ preventScroll: true });
+      if (to === "needs") panel.open(false);
+      else if (!at.open) panel.close(focusTo ?? needsPill);
+    } else if (!at.open && inRoom) (focusTo || needsPill).focus({ preventScroll: true }); // the room hid its focus
+    if (to === "needs" && focus && !focusRow(focusKey)) ((layout === "E" && panel?.title) || room).focus({ preventScroll: true });
   }
+  const toggleNeeds = () => setView(at.open ? "back" : "needs", { focusTo: needsPill });
 
   function focusRow(key) {
     const row = rows().find((r) => r.dataset.key === key);
@@ -656,7 +683,7 @@ export function createRooms({
     hidden.add(item.key);
     focusKey = nextKey;
     paint();
-    if (view === "needs" && nextKey) focusRow(nextKey);
+    if (at.open && nextKey) focusRow(nextKey);
     const r = await writer.done(item, fileState.text ?? "");
     hidden.delete(item.key);
     if (r.ok) written(r.text);
@@ -696,10 +723,8 @@ export function createRooms({
     focusCard(id);
   }
 
-  /** Back to the wall from a view in its place; E's Needs you is a panel, which `edge` shuts if it covers the wall. */
-  function showWall() {
-    if (layout !== "E" || view === "day") setView("agents", { focus: false });
-  }
+  /** The agents in the wall's place; Amber Door's drawer stays, and `edge` shuts it if it lies over them. */
+  const showWall = () => setView("agents", { focus: false });
 
   room.addEventListener("click", (e) => {
     const t = e.target;
@@ -727,7 +752,7 @@ export function createRooms({
   room.addEventListener(
     "keydown",
     (e) => {
-      if (e.key !== "Escape" || layout !== "E" || view !== "needs" || modalOpen() || !expandedKey) return;
+      if (e.key !== "Escape" || layout !== "E" || !at.open || modalOpen() || !expandedKey) return;
       e.preventDefault();
       e.stopPropagation();
       const key = expandedKey;
@@ -771,7 +796,7 @@ export function createRooms({
     if (swipeDone(dx, dy)) markDone(shownItems().find((i) => i.key === t.row.dataset.key));
   });
 
-  needsPill.addEventListener("click", () => setView(view === "needs" ? "agents" : "needs", { focusTo: needsPill }));
+  needsPill.addEventListener("click", toggleNeeds);
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
   if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill].filter(Boolean), doc);
@@ -780,10 +805,10 @@ export function createRooms({
   function setLayout(next) {
     layout = parseLayout(next);
     if (panel) {
-      if (layout === "E" && view === "needs") panel.open(false);
+      if (layout === "E" && at.open) panel.open(false);
       else panel.sync();
     }
-    paint();
+    settle();
     onLayout(layout);
   }
 
@@ -799,20 +824,20 @@ export function createRooms({
   doc.addEventListener("keydown", (e) => {
     const a = doc.activeElement;
     // A message's Show card has Enter first, as in the other layouts.
-    if (layout === "E" && view === "needs" && !modalOpen() && !(e.key === "Enter" && toastCtl.jumpId())) {
+    if (layout === "E" && at.open && !modalOpen() && !(e.key === "Enter" && toastCtl.jumpId())) {
       if (a?.classList?.contains("ny-row") && !e.ctrlKey && !e.metaKey && !e.altKey && ["Enter", " "].includes(e.key)) {
         e.preventDefault();
         if (!e.repeat && a.classList.contains("ny-item")) toggleDetails(a.dataset.key);
         return;
       }
     }
-    const act = keyAction(e, { view, typing: typingIn(a), modal: modalOpen(), control: onControl(a), jump: Boolean(toastCtl.jumpId()) });
+    const act = keyAction(e, { view: at.open ? "needs" : at.base, typing: typingIn(a), modal: modalOpen(), control: onControl(a), jump: Boolean(toastCtl.jumpId()) });
     if (!act) return;
     e.preventDefault();
-    if (act === "needs") setView(view === "needs" ? "agents" : "needs", { focusTo: needsPill });
+    if (act === "needs") toggleNeeds();
     else if (act === "agents") setView("agents", { focusTo: room.contains(a) ? agentsPill : false });
-    else if (act === "back") setView("agents", { focusTo: needsPill });
-    else if (act === "day") setView(view === "day" ? "agents" : "day", { focusTo: false });
+    else if (act === "back") setView("back", { focusTo: needsPill });
+    else if (act === "day") setView(shown() === "day" ? "agents" : "day", { focusTo: false });
     else if (act === "jump") jumpTo(toastCtl.jumpId());
     else if (act === "down") step(1);
     else if (act === "up") step(-1);
@@ -840,17 +865,21 @@ export function createRooms({
       edge: edge ?? undefined,
       active: () => layout === "E",
       // At phone width Needs you is the whole page, not an overlay: a tap on it never shuts it.
-      dismissOutside: () => matchMedia("(min-width: 641px)").matches,
+      dismissOutside: () => !phone.matches,
       persistView: false,
       wireButton: false,
       saveWidth: savePanelWidth,
       returnTo: () => needsPill,
       onOpen: () => {
-        if (view !== "needs") moveTo("needs");
+        at = go(at, "needs", covers());
+        settle();
       },
       onShut: (forGood) => {
-        // Shut for Settings, the view is kept: another layout may show it in the wall's place on the way back.
-        if (forGood && view === "needs") moveTo("agents");
+        // Shut for Settings, it stays open: another layout may show it in the wall's place on the way back.
+        if (!forGood) return;
+        at = { ...at, open: false };
+        settle();
+        onPanelResized();
       },
       onResized: onPanelResized,
     });
@@ -892,7 +921,7 @@ export function createRooms({
         focusRow(`s:${first.id}`);
         return;
       }
-      if (view === "needs" || layout === "E")
+      if (at.open || layout === "E")
         showToast(first.kind === "blocked" ? `${name} needs you.` : `${name} finished.`, {
           action: "Show card",
           onAction: () => jumpTo(first.id),
@@ -913,9 +942,12 @@ export function createRooms({
     get layout() {
       return layout;
     },
+    /** The view in the wall's place: agents, day, or needs where Needs you covers them. */
     get view() {
-      return view;
+      return shown();
     },
+    /** Whether key press `e` is the open drawer's and not the streams' beside it: any in the drawer, and Escape anywhere. */
+    takesKey: (e) => at.open && (room.contains(e.target) || e.key === "Escape"),
     /** The header's count, as the pills show it. */
     count,
   };

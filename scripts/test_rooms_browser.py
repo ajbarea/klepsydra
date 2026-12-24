@@ -9,6 +9,8 @@ app's needs.rs does, then sends the new text back as the file watcher would.
     ... --shots DIR    save one screenshot per layout and width (needs view) to DIR
     ... --needs FILE   show FILE's shape, its words swapped for placeholders (dates kept)
     ... --issue-shots DIR  save collapsed and expanded Amber Door screenshots for #586
+    ... --streams-shots DIR  save Today's streams with Amber Door's drawer shut and open for #1067
+    ... --only streams     the drawer beside Streams alone
 
 Needs Playwright's Chromium (`uvx playwright install chromium`).
 """
@@ -57,6 +59,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'fleet_subscribe') { window.__channel = args.onMessage; send(args.onMessage, %(snapshot)s); return Promise.resolve(); }
     if (cmd === 'needs_subscribe') { window.__needs = args.onMessage; window.__republish(); return Promise.resolve(); }
     if (cmd === 'queue_subscribe') { send(args.onMessage, { path: 'C:/demo/queue.md', text: %(queue)s, problem: null }); return Promise.resolve(); }
+    if (cmd === 'day_subscribe') { window.__day = args.onMessage; if (window.__dayView) send(window.__day, window.__dayView); return Promise.resolve(); }
     if (cmd === 'palette_subscribe') { send(args.onMessage, window.__savedPalette ?? null); return Promise.resolve(); }
     if (cmd.endsWith('_subscribe')) return Promise.resolve();
     if (cmd === 'plugin:log|log') return Promise.resolve();
@@ -133,6 +136,7 @@ STATE = """() => {
   const rows = [...room.querySelectorAll('.ny-row')].filter((r) => r.checkVisibility());
   return {
     layout: document.body.dataset.layout, view: document.body.dataset.view,
+    open: document.body.dataset.view === 'needs' || 'drawer' in document.body.dataset,
     pill: document.querySelector('#needs-pill .rp-count').textContent,
     tab: document.querySelector('#phone-tabs [data-view=needs] .pt-count').textContent,
     rows: rows.length, items: rows.filter((r) => r.classList.contains('ny-item')).length,
@@ -159,7 +163,7 @@ def calmed(v):
     return v
 
 
-def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False, motion="reduce"):
+def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False, motion="reduce", query="", init=None):
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
     snapshot = shifted(fixture, int(time.time()) - at)
@@ -180,7 +184,9 @@ def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_
             "queue": json.dumps((ROOT / "scripts/fixtures/queue-demo.md").read_text()),
         }
     )
-    page.goto(f"http://127.0.0.1:{port}/src/wall.html")
+    if init:
+        page.add_init_script(init)
+    page.goto(f"http://127.0.0.1:{port}/src/wall.html{query}")
     page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
     if not calm:
         page.wait_for_function("document.querySelector('#needs-pill .rp-count').textContent !== '0'")
@@ -217,7 +223,7 @@ def checks(run, browser, port, needs, shots):
             page.wait_for_timeout(150)
             s = state(page)
             n = int(s["pill"])
-            run.check(s["view"] == "needs" and s["room"], f"{tag}: Needs you opens", s["view"])
+            run.check(s["open"] and s["room"] and s["view"] == ("agents" if layout == "E" and width > 640 else "needs"), f"{tag}: Needs you opens, beside the agents in Amber Door and in their place elsewhere", [s["open"], s["view"]])
             if layout != "E" or width <= 640:
                 run.check(not page.locator("#needs-room .needs-full").is_visible(), f"{tag}: the side-panel Fill control is hidden outside Amber Door desktop", None)
             run.check(n == s["rows"] == int(s["tab"]) and s["sub"].startswith(f"{n} open"), f"{tag}: pill, tab, list and subtitle show one number", [s["pill"], s["tab"], s["rows"], s["sub"]])
@@ -251,6 +257,8 @@ def checks(run, browser, port, needs, shots):
             page.close()
     view_switch(run, browser, port, needs)
     show_card(run, browser, port, needs)
+    beside_streams(run, browser, port, needs)
+    streams_words(run, browser, port, needs)
     return blocks
 
 
@@ -311,12 +319,15 @@ def view_switch(run, browser, port, needs):
         page.wait_for_timeout(150)
         s = page.evaluate(SWITCH)
         run.check(s["view"] == "agents" and s["agents"] == "true", f"{tag}: A from Needs you shows the agents", s["view"])
+        if layout == "E":
+            run.check(s["needsExpanded"] == "true", f"{tag}: and leaves the drawer open", s["needsExpanded"])
+            page.keyboard.press("Escape")
         # Needs you: a drawer over the agents in Amber Door, a room of its own in Two rooms; a toggle in both.
         page.click("#needs-pill")
         page.wait_for_timeout(150)
         s = page.evaluate(SWITCH)
         if layout == "E":
-            run.check(s["view"] == "needs" and s["needsExpanded"] == "true" and s["needsPressed"] is None, f"{tag}: Needs you opens its drawer, announced expanded and never pressed too", s)
+            run.check(s["view"] == "agents" and s["needsExpanded"] == "true" and s["needsPressed"] is None, f"{tag}: Needs you opens its drawer, announced expanded and never pressed too", s)
             run.check(s["agents"] == "true" and s["day"] == "false", f"{tag}: the agents stay the shown view under the drawer", s)
         else:
             run.check(s["view"] == "needs" and s["needsPressed"] == "true" and s["needsExpanded"] is None, f"{tag}: Needs you opens its room, announced pressed", s)
@@ -465,9 +476,9 @@ def view_switch(run, browser, port, needs):
             run.check(compact[0] == "compact" and compact[1] == seg and v == "day", f"{tag}: compact density keeps the switch as it was and working", [compact, seg, v])
         run.check(page.errors == [], f"{tag}: no page error", page.errors)
         page.close()
-    # A key that shuts Needs you from one of its rows puts focus on a control, never the page, in every layout:
-    # A on the Agents segment, N and T on Needs you.
-    for layout in ("B", "D", "E"):
+    # A key that shuts Needs you from one of its rows puts focus on a control, never the page:
+    # A on the Agents segment, N and T on Needs you. Amber Door's drawer: beside_streams.
+    for layout in ("B", "D"):
         page = open_wall(browser, port, layout, 960, 1080, needs)
         for key, view, lands in (("n", "agents", "needs-pill"), ("t", "day", "needs-pill"), ("a", "agents", "agents-pill")):
             page.focus("#needs-pill")
@@ -759,6 +770,348 @@ def show_card(run, browser, port, needs, part=0, parts=1):
     page.close()
 
 
+# #1067, Needs you beside Streams. What the page showed after each paint, and Streams as it stands.
+BESIDE_INIT = """
+localStorage.setItem('klepsydra.clockLegend', 'shut');
+window.__paints = [];
+// What a frame is about to paint: a new observer's first call comes after the page's own observers and before the
+// paint. A task after the paint would also see the day's next update, which empties the canvas until the next frame.
+window.__painted = () => new Promise((done) => requestAnimationFrame(() => {
+  const o = new ResizeObserver(() => { o.disconnect(); done(window.__seen()); }); o.observe(document.body); }));
+window.__watch = async (n) => { window.__paints = []; while (n--) window.__paints.push(await window.__painted()); };
+window.__seen = () => {
+  const root = document.getElementById('water-clock'), cs = getComputedStyle(root), ov = document.getElementById('wc-ov'), room = document.getElementById('needs-room');
+  if (root.hidden) return null;
+  const px = ov.getContext('2d').getImageData(0, 0, ov.width, Math.min(ov.height, 60)).data;
+  let drawn = false; for (let i = 3; i < px.length && !drawn; i += 4) drawn = px[i] > 0;
+  return { room: root.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), streams: ov.offsetLeft + ov.offsetWidth, drawn,
+    gap: room.checkVisibility() ? Math.round(room.getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) : 0 };
+};
+"""
+BESIDE = """async () => {
+  const seen = await window.__painted();
+  const seg = (id) => document.getElementById(id).getAttribute('aria-pressed'), room = document.getElementById('needs-room'), root = document.getElementById('water-clock');
+  const box = (e) => { const r = e.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) }; };
+  return {
+    view: document.body.dataset.view, drawer: 'drawer' in document.body.dataset, panel: room.checkVisibility(), mode: room.dataset.mode ?? null,
+    streams: root.checkVisibility(), wall: document.getElementById('wall').checkVisibility(),
+    agents: seg('agents-pill'), day: seg('day-pill'), expanded: document.getElementById('needs-pill').getAttribute('aria-expanded'), pressed: document.getElementById('needs-pill').getAttribute('aria-pressed'),
+    pinned: document.querySelector('#water-clock .src[aria-pressed=true]')?.dataset.key ?? null,
+    t0: window.__clockView?.t0, t1: window.__clockView?.t1, plot: window.__clockLayout?.plotW, seen,
+    stage: box(document.getElementById('wc-stage')), room: box(room), frames: window.__frames.length, now: Date.now(),
+    active: document.activeElement?.dataset?.key ?? document.activeElement?.id ?? null, inside: room.contains(document.activeElement),
+    hscroll: document.documentElement.scrollWidth > innerWidth, filter: getComputedStyle(root).filter,
+  };
+}"""
+
+
+def open_streams(browser, port, layout, width, height, needs, motion="reduce", scheme="dark", zoom=True):
+    """Today's streams in the app on the sample day; `zoom`: a stream pinned and the view on an hour or two of it."""
+    page = open_wall(browser, port, layout, width, height, needs, scheme=scheme, motion=motion, query="?perf", init=BESIDE_INIT)
+    page.evaluate("""async () => { const { shiftDay } = await import('/src/fleet/day.js');
+      const day = await (await fetch('/scripts/fixtures/day-demo.json')).json();
+      window.__dayView = shiftDay(day, Math.floor(Date.now() / 1000) - day.end); }""")
+    press_day(page, width)
+    page.wait_for_function("document.querySelectorAll('#water-clock .src').length > 3 && window.__clockView && window.__clockLayout")
+    page.wait_for_timeout(400)
+    if zoom:
+        page.evaluate("document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')[1].click()")
+        plot = page.locator("#wc-plot").bounding_box()
+        page.mouse.move(plot["x"] + plot["width"] * 0.5, plot["y"] + 90)
+        page.keyboard.down("Control")
+        for _ in range(4):
+            page.mouse.wheel(0, -300)
+            page.wait_for_timeout(50)
+        page.keyboard.up("Control")
+        page.mouse.move(3, 3)
+        page.evaluate("document.activeElement.blur()")
+        page.wait_for_timeout(600)
+    return page
+
+
+def press_day(page, width):
+    page.click("#day-pill" if width > 640 else "#phone-tabs [data-view=day]")
+
+
+def beside_streams(run, browser, port, needs):
+    """#1067: Amber Door's drawer is a state of its own, beside Agents or Streams. Streams keep their hours, zoom,
+    pin and motion as it opens, resizes and shuts; elsewhere Needs you takes the wall's place and gives it back."""
+
+    def kept(a, b):
+        return a["pinned"] == b["pinned"] is not None and abs(a["t0"] - b["t0"]) < 1 and abs(a["t1"] - b["t1"]) < 1
+
+    def fits(p):
+        return p is not None and abs(p["room"] - p["streams"]) <= 1 and p["drawn"] and p["gap"] == 0
+
+    for width, height, motion in ((1920, 1000, "reduce"), (1280, 800, "no-preference"), (945, 1000, "reduce")):
+        docks = width >= 1200
+        tag = f"E at {width}, Streams"
+        page = open_streams(browser, port, "E", width, height, needs, motion=motion)
+        was = page.evaluate(BESIDE)
+        run.check(was["view"] == "day" and was["pinned"] and was["t1"] - was["t0"] < 80000, f"{tag}: the start is Streams, zoomed, a stream pinned", was)
+        ways = [("the button", "document.getElementById('needs-pill').click()"), ("N", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true }))")]
+        if docks:
+            ways.append(("the edge tab", "document.getElementById('needs-tab').click()"))
+        for way, act in ways:
+            page.evaluate(f"() => {{ window.__watch(6); {act}; }}")
+            page.wait_for_function("window.__paints.length === 6")
+            on, paints = page.evaluate(BESIDE), page.evaluate("window.__paints")
+            run.check(on["panel"] and on["drawer"] and on["view"] == "day" and on["streams"] and not on["wall"], f"{tag}: {way} opens the drawer with Streams still there", on)
+            run.check(on["day"] == "true" and on["agents"] == "false" and on["expanded"] == "true" and on["pressed"] is None, f"{tag}: {way}: the switch still says Today, the button expanded", on)
+            run.check(kept(was, on), f"{tag}: {way}: the same hours and the same pin", [was, on])
+            run.check(on["inside"], f"{tag}: {way}: the keyboard is in the drawer", on["active"])
+            if docks:
+                run.check(on["mode"] == "docked" and on["stage"]["right"] <= on["room"]["left"] and on["plot"] < was["plot"] - 300 and not on["hscroll"],
+                          f"{tag}: {way}: the streams narrow to end at the drawer", on)
+            else:
+                run.check(on["mode"] == "overlay" and on["plot"] == was["plot"] and on["filter"] != "none", f"{tag}: {way}: the drawer covers part of the dimmed streams", on)
+            run.check(all(fits(p) for p in paints), f"{tag}: {way}: every frame painted is drawn, at the width it has, the drawer under the bar", paints)
+            page.evaluate("() => { window.__watch(6); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }")
+            page.wait_for_function("window.__paints.length === 6")
+            off, paints = page.evaluate(BESIDE), page.evaluate("window.__paints")
+            run.check(not off["panel"] and not off["drawer"] and off["view"] == "day" and kept(was, off) and off["plot"] == was["plot"], f"{tag}: {way}, then Escape: back as it was, the pin too", off)
+            run.check(off["active"] == "needs-pill", f"{tag}: {way}, then Escape: the focus is on the button", off["active"])
+            run.check(all(fits(p) for p in paints), f"{tag}: {way}, then Escape: every frame painted is drawn, at the width it has", paints)
+        if motion == "no-preference":
+            page.keyboard.press("n")
+            page.wait_for_timeout(200)
+            a = page.evaluate("window.__frames.length")
+            page.wait_for_timeout(2500)
+            run.check(page.evaluate("window.__frames.length") - a >= 3, f"{tag}: the water flows on beside the drawer", page.evaluate("window.__frames.length") - a)
+            page.keyboard.press("n")
+        else:
+            a = page.evaluate("window.__frames.length")
+            page.wait_for_timeout(800)
+            run.check(page.evaluate("window.__frames.length") - a < 3, f"{tag}: reduced motion: no loop starts", page.evaluate("window.__frames.length") - a)
+        # Escape from the streams' side: the drawer first, then the pin, then Agents.
+        page.keyboard.press("n")
+        page.evaluate("document.activeElement.blur()")
+        steps = []
+        for _ in range(3):
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(100)
+            s = page.evaluate(BESIDE)
+            steps.append([s["drawer"], s["pinned"] is not None, s["view"]])
+        run.check(steps == [[False, True, "day"], [False, False, "day"], [False, False, "agents"]], f"{tag}: Escape shuts the drawer, then unpins, then goes to Agents", steps)
+        # Switching views leaves the drawer open, by the pills and by the keys.
+        page.click("#needs-pill")
+        views = []
+        for do in (lambda: page.click("#day-pill"), lambda: page.click("#agents-pill"), lambda: page.keyboard.press("t"), lambda: page.keyboard.press("t")):
+            do()
+            page.wait_for_timeout(150)
+            s = page.evaluate(BESIDE)
+            views.append([s["view"], s["drawer"] and s["panel"], s["day"], s["agents"]])
+        run.check(views == [["day", True, "true", "false"], ["agents", True, "false", "true"]] * 2, f"{tag}: the switch and T change the view under an open drawer", views)
+        # Show card: the card is on Agents. The drawer stays where it docks, and gives way where it covers.
+        page.click("#day-pill")
+        page.click("#needs-room .ny-blocked .ny-card >> nth=0")
+        page.wait_for_timeout(300)
+        s = page.evaluate(BESIDE)
+        run.check(s["view"] == "agents" and s["wall"] and s["drawer"] == docks and not s["inside"], f"{tag}: Show card goes to the card on Agents", s)
+        # The button from Agents, as before.
+        if s["drawer"]:
+            page.click("#needs-pill")
+        page.click("#needs-pill")
+        page.click("#needs-pill")
+        s = page.evaluate(BESIDE)
+        run.check(s["view"] == "agents" and not s["drawer"] and s["active"] == "needs-pill", f"{tag}: from Agents it opens and shuts there", s)
+        run.check(page.errors == [], f"{tag}: no page error", page.errors)
+        page.close()
+
+    # The drawer's own keys are its own: Home on its separator, A on a row; and a drag of it.
+    page = open_streams(browser, port, "E", 1920, 1000, needs)
+    was = page.evaluate(BESIDE)
+    page.click("#needs-pill")
+    page.focus("#needs-room .needs-resize")
+    page.keyboard.press("Home")
+    s = page.evaluate(BESIDE)
+    run.check(s["room"]["width"] == 320 and kept(was, s) and s["seen"]["room"] == s["seen"]["streams"], "E, Streams: Home on the separator narrows the drawer and leaves the hours be", s)
+    grip = page.locator("#needs-room .needs-resize").bounding_box()
+    page.evaluate("void window.__watch(40)")
+    page.mouse.move(grip["x"] + 6, grip["y"] + 250)
+    page.mouse.down()
+    page.mouse.move(1920 - 700, grip["y"] + 250, steps=14)
+    page.mouse.up()
+    page.wait_for_function("window.__paints.length === 40")
+    s, paints = page.evaluate(BESIDE), page.evaluate("window.__paints")
+    run.check(abs(s["room"]["width"] - 700) <= 6 and s["stage"]["right"] <= s["room"]["left"] and kept(was, s), "E, Streams: a drag of the separator moves both, the hours stay", s)
+    run.check(len({p["room"] for p in paints}) > 2 and all(fits(p) for p in paints), "E, Streams: the streams keep to the separator in every frame of the drag", [p for p in paints if not fits(p)][:3])
+    page.click("#needs-room .needs-full")
+    page.keyboard.press("Escape")
+    s = page.evaluate(BESIDE)
+    run.check(s["mode"] == "docked" and s["view"] == "day" and kept(was, s), "E, Streams: filled and back, the same hours", s)
+    # The Ledger takes the edge: one panel at a time, and Streams stay.
+    page.click("#more-open")
+    page.click("#more-menu [role^=menuitem]:has-text('Ledger')")
+    page.wait_for_timeout(300)
+    s = page.evaluate(BESIDE)
+    led = page.evaluate("[document.getElementById('ledger').open, document.getElementById('ledger').dataset.mode, Math.round(document.getElementById('ledger').getBoundingClientRect().left)]")
+    run.check(led[:2] == [True, "docked"] and not s["drawer"] and s["expanded"] == "false" and s["view"] == "day" and kept(was, s) and s["stage"]["right"] <= led[2], "E, Streams: the Ledger takes the drawer's place beside them", [led, s])
+    page.click("#needs-pill")
+    page.wait_for_timeout(200)
+    s = page.evaluate(BESIDE)
+    run.check(s["drawer"] and s["panel"] and not page.evaluate("document.getElementById('ledger').open") and s["view"] == "day" and kept(was, s), "E, Streams: and the drawer takes it back", s)
+    # Settings over it, and another layout picked there: the same state, shown that layout's way, and back.
+    def pick(value):
+        page.keyboard.press("Control+,")
+        page.wait_for_selector("#row-needs_layout [data-value]")
+        page.click(f"#row-needs_layout [data-value={value}]")
+        page.wait_for_timeout(100)
+        hidden = page.evaluate("document.getElementById('water-clock').hidden")
+        page.click("#settings-back")
+        page.wait_for_timeout(300)
+        return page.evaluate(BESIDE), hidden
+    s, _ = pick("E")
+    run.check(s["drawer"] and s["mode"] == "docked" and s["view"] == "day" and s["streams"] and kept(was, s), "E, Streams: Settings and back leaves both", s)
+    s, _ = pick("B")
+    run.check(s["view"] == "needs" and s["panel"] and not s["drawer"] and not s["streams"] and s["pressed"] == "true" and s["expanded"] is None, "to Two rooms with the drawer open: Needs you in the wall's place", s)
+    s, hidden = pick("E")
+    run.check(hidden and s["view"] == "day" and s["drawer"] and s["mode"] == "docked" and s["streams"] and kept(was, s), "and back to Amber Door: the drawer beside the same streams, which rested under Settings", [hidden, s])
+    run.check(page.errors == [], "E, Streams: no page error through keys, drags, the Ledger and Settings", page.errors)
+    page.close()
+
+    # A block: Streams' own pool says it; in a replay, which has no pool for it, the drawer opens beside them.
+    page = open_streams(browser, port, "E", 1920, 1000, needs, zoom=False)
+    snap = json.loads(json.dumps(page.snapshot))
+    working = [x for x in snap["sessions"] if x["status"] == "working"]
+    working[0].update(status="needs_you", status_at=int(time.time()))
+    page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+    page.wait_for_timeout(300)
+    s = page.evaluate(BESIDE)
+    run.check(s["view"] == "day" and not s["drawer"] and page.locator("#wc-needs").is_visible(), "E, Streams: a new block raises the pool and opens no drawer", s)
+    plot = page.locator("#wc-plot").bounding_box()
+    page.mouse.click(plot["x"] + plot["width"] * 0.6, plot["y"] + 6)
+    page.wait_for_function("!document.getElementById('wc-replay').hidden")
+    working[1].update(status="needs_you", status_at=int(time.time()))
+    page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+    page.wait_for_timeout(300)
+    s = page.evaluate(BESIDE)
+    run.check(s["view"] == "day" and s["drawer"] and s["mode"] == "docked" and s["active"] == f"s:{working[1]['session_id']}" and page.locator("#wc-replay").is_visible(), "E, Streams in a replay: a new block opens the drawer on its row, the replay still there", s)
+    page.close()
+
+    # Narrow: a click on the dimmed streams shuts the drawer, pins nothing and moves nothing.
+    page = open_streams(browser, port, "E", 945, 1000, needs, zoom=False)
+    page.click("#needs-pill")
+    page.wait_for_timeout(200)
+    row = page.evaluate("(() => { const r = window.__clockLayout.rows.filter((x) => x.kind === 'river')[2], p = document.getElementById('wc-plot').getBoundingClientRect(); return [p.left + 120, p.top + r.y + r.h / 2]; })()")
+    before = page.evaluate(BESIDE)
+    page.mouse.move(*row)
+    page.mouse.down()
+    page.mouse.up()
+    page.wait_for_timeout(150)
+    s = page.evaluate(BESIDE)
+    run.check(before["drawer"] and not s["drawer"] and s["pinned"] is None and s["view"] == "day" and s["filter"] == "none", "E at 945: a click on the dimmed streams shuts the drawer and pins no stream", [before["drawer"], s])
+    page.close()
+
+    # Phone width: a page of its own, as on Agents, and the streams at rest under it; as the window narrows, too.
+    page = open_streams(browser, port, "E", 450, 900, needs)
+    was = page.evaluate(BESIDE)
+    page.click("#phone-tabs [data-view=needs]")
+    page.wait_for_timeout(200)
+    s = page.evaluate(BESIDE)
+    run.check(s["view"] == "needs" and s["panel"] and not s["streams"] and not s["wall"] and s["room"]["width"] <= 450 and not s["hscroll"], "E at 450: Needs you is the page", s)
+    page.click("#phone-tabs [data-view=day]")
+    page.wait_for_timeout(200)
+    s = page.evaluate(BESIDE)
+    run.check(s["view"] == "day" and not s["panel"] and s["streams"] and kept(was, s), "E at 450: and Today is where it was", s)
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.wait_for_timeout(200)
+    page.click("#needs-pill")
+    page.wait_for_timeout(200)
+    seen = []
+    for w in (1280, 450, 1000, 1280):
+        page.set_viewport_size({"width": w, "height": 800})
+        page.wait_for_timeout(250)
+        s = page.evaluate(BESIDE)
+        seen.append([s["view"], s["streams"], s["panel"], s["mode"], kept(was, s) and (s["seen"] is None or fits(s["seen"]))])
+    run.check(seen == [["day", True, True, "docked", True], ["needs", False, True, "overlay", True], ["day", True, True, "overlay", True], ["day", True, True, "docked", True]],
+              "E: the window narrows to a phone's width and back with the drawer open", seen)
+    run.check(page.errors == [], "E at 450 and back: no page error", page.errors)
+    page.close()
+
+    # Two rooms, Inbox and Floor: in the wall's place, and closing it goes back to the streams.
+    for layout in ("B", "D"):
+        page = open_streams(browser, port, layout, 1920, 1000, needs)
+        was = page.evaluate(BESIDE)
+        for way, shut in (("N", lambda: page.keyboard.press("n")), ("Escape", lambda: page.keyboard.press("Escape")), ("the button", lambda: page.click("#needs-pill"))):
+            page.click("#needs-pill")
+            page.wait_for_timeout(200)
+            on = page.evaluate(BESIDE)
+            shut()
+            page.wait_for_timeout(200)
+            off = page.evaluate(BESIDE)
+            run.check(on["view"] == "needs" and on["panel"] and not on["streams"] and not on["drawer"] and on["day"] == on["agents"] == "false" and on["pressed"] == "true", f"{layout}: over Streams, Needs you takes their place", on)
+            run.check(off["view"] == "day" and off["streams"] and not off["panel"] and off["day"] == "true" and kept(was, off) and off["active"] == "needs-pill", f"{layout}: {way} goes back to the same streams, the focus on the button", off)
+        run.check(page.errors == [], f"{layout}, Streams: no page error", page.errors)
+        page.close()
+
+
+AXIS = """() => {
+  const { labels, now } = window.__clockAxis, ov = document.getElementById('wc-ov'), ctx = ov.getContext('2d'), dpr = ov.width / ov.offsetWidth;
+  const root = getComputedStyle(document.getElementById('water-clock'));
+  ctx.save(); ctx.font = `500 12px ${root.getPropertyValue('--font')}`;
+  const boxes = labels.map((l) => { const w = ctx.measureText(l.text).width; return { ...l, left: l.x - w / 2, right: l.x + w / 2 }; });
+  ctx.restore();
+  // The fullest pixel's ink between two edges and two lines of the plot.
+  const ink = (x0, x1, y0, y1) => { const d = ctx.getImageData(x0 * dpr, y0 * dpr, Math.max(1, (x1 - x0) * dpr), (y1 - y0) * dpr).data; let best = 0, at = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > best) { best = d[i]; at = i - 3; } return [d[at], d[at + 1], d[at + 2], best]; };
+  const night = boxes.find((l) => l.midnight) ?? null, hour = boxes.find((l) => !l.midnight);
+  const rgb = (name) => { const h = root.getPropertyValue(name).trim(); return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+  return { boxes, now, plot: ov.offsetWidth, night, text: rgb('--text'), gold: rgb('--band-gold'),
+    word: night && ink(night.left, night.right, 10, 22), line: night && ink(Math.floor(night.x), Math.ceil(night.x), 25, 29), hourLine: hour && ink(Math.floor(hour.x), Math.ceil(hour.x), 25, 29) };
+}"""
+
+
+def streams_words(run, browser, port, needs):
+    """#1067: along the hours the accent is now's alone, midnight says its time and date in the plain ink, clear of
+    its neighbours; and the lock's card says what its gold bands are."""
+    near = lambda a, b: all(abs(x - y) <= 12 for x, y in zip(a, b))  # noqa: E731
+    for scheme in ("dark", "light"):
+        for width in (1920, 1280, 960):
+            tag = f"the hours at {width}, {scheme}"
+            page = open_streams(browser, port, "E", width, 1000, needs, scheme=scheme, zoom=False)
+            for drawer in (False, True):
+                if drawer:
+                    page.click("#needs-pill")
+                    page.wait_for_timeout(150)
+                a = page.evaluate(AXIS)
+                edges = sorted([[b["left"], b["right"]] for b in a["boxes"]] + ([a["now"]] if a["now"] else []))
+                run.check(all(x[1] <= y[0] for x, y in zip(edges, edges[1:])) and edges[0][0] >= 0 and edges[-1][1] <= a["plot"], f"{tag}, drawer {drawer}: no word overlaps another or the ends", edges)
+                night = a["night"]
+                # Near either end of the last 24 hours it may give way: the demo's day ends when the suite runs.
+                if time.localtime().tm_hour in range(3, 21):
+                    run.check(night is not None and night["text"].startswith("00:00 "), f"{tag}, drawer {drawer}: midnight says 00:00 and its date", a["boxes"])
+                if night:
+                    run.check(near(a["word"], a["text"]) and not near(a["word"], a["gold"]), f"{tag}, drawer {drawer}: in the plain ink, not now's", [a["word"], a["text"], a["gold"]])
+                    run.check(a["hourLine"][3] < a["line"][3] < 90 and not near(a["line"], a["gold"]), f"{tag}, drawer {drawer}: its line neutral, a little stronger than an hour's", [a["line"], a["hourLine"]])
+            page.close()
+    page = open_streams(browser, port, "E", 1280, 800, needs, zoom=False)
+    page.hover("#water-clock .src.is-gate")
+    page.wait_for_timeout(200)
+    said = page.inner_text("#wc-tip")
+    bands = page.evaluate("(() => { const c = document.getElementById('wc-un'), d = c.getContext('2d').getImageData(0, c.height / 2, c.width, 1).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; })()")
+    run.check("gold bands down the page" in said and bands > 0, "the lock's card says what its gold bands are, and they are there", [said, bands])
+    page.close()
+
+
+def capture_streams_shots(browser, port, needs, out_dir):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for width, height in [(1920, 1000), (1280, 800), (945, 1000), (450, 900)]:
+        for theme in ("dark", "light"):
+            page = open_streams(browser, port, "E", width, height, needs, scheme=theme, zoom=False)
+            page.mouse.move(3, 3)
+            page.screenshot(path=str(out_dir / f"klepsydra-1067-{width}-{theme}-shut.png"))
+            if width > 640:
+                page.hover("#water-clock .src.is-gate")
+                page.wait_for_timeout(300)
+                page.screenshot(path=str(out_dir / f"klepsydra-1067-{width}-{theme}-lock.png"))
+            page.click("#needs-pill" if width > 640 else "#phone-tabs [data-view=needs]")
+            page.mouse.move(3, 3)
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(out_dir / f"klepsydra-1067-{width}-{theme}-open.png"))
+            page.close()
+
+
 def flow_e(run, browser, port, needs):
     page = open_wall(browser, port, "E", 1920, 1080, needs)
     # 1. Right-edge tabs stacked when shut, clear of cards.
@@ -956,11 +1309,11 @@ def flow_e(run, browser, port, needs):
     run.check(esc["view"] == "agents" and esc["active"] == "needs-pill" and not esc["docked"], "E: Escape closes panel and returns focus to toggle", esc)
     page.click("#needs-pill")
     page.wait_for_timeout(100)
-    toggled_on = page.evaluate("document.body.dataset.view")
+    toggled_on = state(page)["open"]
     page.click("#needs-pill")
     page.wait_for_timeout(100)
     toggled_off = page.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id })")
-    run.check(toggled_on == "needs" and toggled_off["view"] == "agents" and toggled_off["active"] == "needs-pill", "E: header pill toggles panel open and shut", [toggled_on, toggled_off])
+    run.check(toggled_on and toggled_off["view"] == "agents" and toggled_off["active"] == "needs-pill", "E: header pill toggles panel open and shut", [toggled_on, toggled_off])
     # 5. Edge exclusivity with Ledger.
     page.click("#needs-pill")
     page.wait_for_timeout(100)
@@ -995,7 +1348,7 @@ def flow_e(run, browser, port, needs):
     page.evaluate("(s) => window.__channel.onmessage(s)", snap)
     page.wait_for_timeout(300)
     s = state(page)
-    run.check(s["view"] == "needs" and s["active"] == f"s:{victim['session_id']}", "E: a block opens the panel on that session's row", [s["view"], s["active"]])
+    run.check(s["open"] and s["view"] == "agents" and s["active"] == f"s:{victim['session_id']}", "E: a block opens the panel on that session's row", [s["open"], s["active"]])
     # Never while typing.
     page.keyboard.press("Escape")
     page.evaluate("document.body.append(Object.assign(document.createElement('input'), {id: 'typing'}))")
@@ -1007,7 +1360,7 @@ def flow_e(run, browser, port, needs):
     page.evaluate("(s) => window.__channel.onmessage(s)", snap2)
     page.wait_for_timeout(300)
     s = state(page)
-    run.check(s["view"] == "agents" and s["active"] == "typing", "E: never while typing (a toast says it instead)", [s["view"], s["active"], s["toast"]])
+    run.check(not s["open"] and s["active"] == "typing", "E: never while typing (a toast says it instead)", [s["view"], s["active"], s["toast"]])
     page.close()
 
     # 7. Saved width from prefs.json loads on startup + 1280 push limit (580 max leaving 700 for wall).
@@ -1046,16 +1399,15 @@ def flow_e(run, browser, port, needs):
         before = page945.evaluate("window.__calls.length")
         page945.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         page945.wait_for_timeout(150)
-        hit = page945.evaluate(f"({{ view: document.body.dataset.view, calls: window.__calls.slice({before}).map(([c]) => c).filter((c) => c !== 'read_usage') }})")
-        run.check(hit["view"] == "agents" and not any(c.startswith("open_") for c in hit["calls"]),
+        hit = page945.evaluate(f"({{ open: 'drawer' in document.body.dataset, calls: window.__calls.slice({before}).map(([c]) => c).filter((c) => c !== 'read_usage') }})")
+        run.check(not hit["open"] and not any(c.startswith("open_") for c in hit["calls"]),
                   "E at 945: a click on a dimmed card's link shuts Needs you and opens nothing", hit)
         page945.click("#needs-pill")
         page945.wait_for_timeout(200)
         # A right-click is no backdrop click: the overlay stays, and arms nothing.
         page945.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, button="right")
         page945.wait_for_timeout(100)
-        run.check(page945.evaluate("document.body.dataset.view") == "needs",
-                  "E at 945: a right-click on the dimmed wall leaves Needs you open", page945.evaluate("document.body.dataset.view"))
+        run.check(state(page945)["open"], "E at 945: a right-click on the dimmed wall leaves Needs you open", state(page945)["open"])
     else:
         run.check(False, "E at 945: the demo wall has a card link to click", box)
     page945.keyboard.press("Escape")
@@ -1157,7 +1509,7 @@ def flow_e_expansion(run, browser, port, needs):
     page.keyboard.press("Enter")
     run.check(detail.is_visible() and title.get_attribute("aria-expanded") == "true", "E: Enter on the focused row expands details", [detail.is_visible(), title.get_attribute("aria-expanded")])
     page.keyboard.press("Escape")
-    run.check(not detail.is_visible() and title.get_attribute("aria-expanded") == "false" and state(page)["view"] == "needs", "E: Escape collapses details without closing the panel", [detail.is_visible(), title.get_attribute("aria-expanded"), state(page)["view"]])
+    run.check(not detail.is_visible() and title.get_attribute("aria-expanded") == "false" and state(page)["open"], "E: Escape collapses details without closing the panel", [detail.is_visible(), title.get_attribute("aria-expanded"), state(page)["open"]])
     page.keyboard.press("Space")
     run.check(detail.is_visible() and title.get_attribute("aria-expanded") == "true", "E: Space on the focused row expands details", [detail.is_visible(), title.get_attribute("aria-expanded")])
 
@@ -1353,10 +1705,12 @@ def main():
     ap.add_argument("--shots", type=pathlib.Path)
     ap.add_argument("--amber-shots", type=pathlib.Path)
     ap.add_argument("--issue-shots", type=pathlib.Path)
+    ap.add_argument("--streams-shots", type=pathlib.Path)
+    ap.add_argument("--only", choices=["streams"], help="run one part of the suite")
     ap.add_argument("--needs", type=pathlib.Path)
     args = ap.parse_args()
     base = scrub(args.needs.read_text()) if args.needs else (ROOT / "scripts/fixtures/needs-demo.md").read_text()
-    needs = base.replace("## When convenient\n", "## When convenient\n\n" + HOSTILE, 1) if not (args.shots or args.amber_shots or args.issue_shots) else base
+    needs = base.replace("## When convenient\n", "## When convenient\n\n" + HOSTILE, 1) if not (args.shots or args.amber_shots or args.issue_shots or args.streams_shots) else base
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     run = Run()
@@ -1368,6 +1722,11 @@ def main():
                 capture_issue_shots(browser, port, needs, args.issue_shots)
             elif args.amber_shots:
                 capture_amber_shots(browser, port, needs, args.amber_shots)
+            elif args.streams_shots:
+                capture_streams_shots(browser, port, needs, args.streams_shots)
+            elif args.only == "streams":
+                beside_streams(run, browser, port, needs)
+                streams_words(run, browser, port, needs)
             else:
                 checks(run, browser, port, needs, args.shots)
             browser.close()

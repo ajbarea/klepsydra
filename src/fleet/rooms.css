@@ -57,9 +57,12 @@
 .vs-seg.tip-on .vs-tip { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 120ms ease; }
 @media (prefers-reduced-motion: reduce) { .vs-seg.tip-on .vs-tip { transition: none; } }
 
-/* Which room shows. B and D: one at a time. E: wide screens dock and push the wall; narrow screens dim under the overlay. */
-body[data-view="needs"]:not([data-layout="E"]) :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
-body[data-layout="E"][data-view="needs"]:not(.needs-docked) :is(#wall, #empty, .limits, #queue-file) { filter: brightness(0.55) saturate(0.8); transition: filter 160ms ease; }
+/* Which room shows. data-view is the one in the wall's place; data-drawer is E's Needs you beside it:
+   docked, it pushes the wall or the streams; on narrow screens it lies over them, dimmed. */
+body[data-view="needs"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
+body[data-drawer]:not(.needs-docked) :is(#wall, #empty, .limits, #queue-file, #water-clock) { filter: brightness(0.55) saturate(0.8); transition: filter 160ms ease; }
+/* The streams answer a press, not a click: under the drawer it only shuts the drawer (sidepanel.js). */
+body[data-drawer]:not(.needs-docked) #water-clock { pointer-events: none; }
 
 .needs-room { position: relative; z-index: 1; max-width: 920px; margin: 0 auto; padding: var(--space-7) var(--wall-pad) 96px; outline: none; }
 .needs-room[hidden] { display: none; }
@@ -265,7 +268,6 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   .phone-tabs button[data-view="needs"].is-amber { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); }
   .phone-tabs button[data-view="needs"].is-amber .pt-count { color: var(--needs-ink); }
   body { padding-bottom: 72px; }
-  body[data-view="needs"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
   body[data-layout="E"] :is(.needs-room, .needs-room[data-mode="overlay"]) { position: relative; inset: auto; width: auto; border-left: 0; box-shadow: none; padding: var(--space-5) var(--space-5) 96px; background: transparent; }
   body[data-layout="E"] .needs-body { height: auto; overflow: visible; padding: 0; }
   .needs-resize, .needs-full, .needs-close, .needs-tab { display: none !important; }

@@ -9,7 +9,7 @@ globalThis.window ??= {};
 const { needsModel, dueOf, dueLabel, itemParts, dueNow } = await import("./fleet/needs.js");
 const { asksCount, parse, sections, toTree } = await import("./fleet/queue.js");
 const rooms = await import("./fleet/rooms.js");
-const { LAYOUTS, DEFAULT_LAYOUT, parseLayout, keyAction, transitions, lanes, pinFirst, createDone, autoOpens, swipeDone } = rooms;
+const { LAYOUTS, DEFAULT_LAYOUT, parseLayout, keyAction, transitions, lanes, pinFirst, createDone, autoOpens, swipeDone, go, viewOf } = rooms;
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const TODAY = new Date(2026, 10, 25, 9, 30); // Wed 11-25
@@ -312,6 +312,28 @@ test("keys: T opens Today and Esc leaves it; W A S D are the clock's there, not 
   for (const key of ["o", "e", "u", "c", "j"]) assert.equal(keyAction(k(key), day), null, `${key} is the Needs room's alone`);
   assert.equal(keyAction(k("t", { repeat: true }), agents), null);
   assert.equal(keyAction(k("t"), { ...agents, typing: true }), null);
+});
+
+test("#1067: Needs you is an on/off state beside the view it was opened from, in the wall's place or as a drawer", () => {
+  const walk = (covers, ...steps) => {
+    let at = { base: "agents", open: false };
+    return steps.map((to) => {
+      at = go(at, to, covers);
+      return `${viewOf(at, covers)}${at.open && !covers ? "+drawer" : ""}`;
+    });
+  };
+  // Amber Door on a desktop: a drawer beside either view.
+  assert.deepEqual(walk(false, "day", "needs", "back", "back"), ["day", "day+drawer", "day", "agents"], "Escape shuts the drawer, then leaves Streams");
+  assert.deepEqual(walk(false, "needs", "day", "agents", "back"), ["agents+drawer", "day+drawer", "agents+drawer", "agents"], "switching views leaves the drawer open");
+  assert.deepEqual(walk(false, "day", "needs", "needs"), ["day", "day+drawer", "day+drawer"], "opened again, nothing moves");
+  // Two rooms, Inbox and Floor, and every layout on a phone-width page: a view of its own.
+  assert.deepEqual(walk(true, "day", "needs", "back", "back"), ["day", "needs", "day", "agents"], "closing it goes back to the view it came from");
+  assert.deepEqual(walk(true, "day", "needs", "agents"), ["day", "needs", "agents"], "picking a view shuts it");
+  assert.deepEqual(walk(true, "needs", "day", "back"), ["needs", "day", "agents"]);
+  // The layout or the width changes while it is open: the same state, shown the other way.
+  const open = go(go({ base: "agents", open: false }, "day", false), "needs", false);
+  assert.equal(viewOf(open, true), "needs");
+  assert.equal(viewOf(open, false), "day");
 });
 
 test("a Done swipe is rightward, long and level; a diagonal scroll is not one", () => {

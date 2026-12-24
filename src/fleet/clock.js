@@ -6,7 +6,7 @@
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
 import { resting } from "./rest.js";
-import { axisSize, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
+import { axisLabels, axisSize, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
 import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
@@ -30,8 +30,9 @@ const MARK = {
  * rows (calm.js). In the app `controls` sits in the page's bar and the rows
  * share the window. The phone wall has it over the streams, scrolls the page
  * where they need more, and says on a tap what a pointer's card does.
+ * `keyTaken(e)` says a key press belongs to a panel open beside the clock.
  */
-export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto" }) {
+export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto", keyTaken = () => false }) {
 let replaying = false;
 let started = false;
 
@@ -1388,19 +1389,18 @@ function drawOverlay() {
   ctx.font = `600 12px ${FONT}`;
   const nowW = ctx.measureText(nowLabel).width + 14, nowX = clamp(nx - nowW / 2, 2, W - nowW - 2);
   ctx.font = `500 12px ${FONT}`;
-  let lastDay = null;
+  const ticks = [];
   for (; tk <= t1; tk += step) {
     const x = Math.round(xOf(tk)) + .5;
-    const local = (tk + off) % 86400;
-    const midnight = local === 0;
-    ctx.strokeStyle = midnight ? see(inks.gold, .35) : see(inks.text, .07);
+    const midnight = (tk + off) % 86400 === 0;
+    ticks.push({ x, midnight, time: hm(tk), day: fmtDay.format(new Date(tk * 1000)) });
+    ctx.strokeStyle = see(inks.text, midnight ? .2 : .07);
     ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
-    ctx.fillStyle = midnight ? inks.gold : inks.quiet;
-    const lbl = midnight ? fmtDay.format(new Date(tk * 1000)) : hm(tk);
-    const half = ctx.measureText(lbl).width / 2 + 4;
-    if (x > 24 && x + half < W && !(nowShows && x + half > nowX && x - half < nowX + nowW)) ctx.fillText(lbl, x, 21);
-    lastDay = midnight ? tk : lastDay;
   }
+  // Midnight in the plain bright ink: the accent along the hours is now's alone.
+  const labels = axisLabels(ticks, W, nowShows ? { left: nowX, right: nowX + nowW } : null, (t) => ctx.measureText(t).width);
+  for (const l of labels) { ctx.fillStyle = l.midnight ? inks.text : inks.quiet; ctx.fillText(l.text, l.x, 21); }
+  if (perf) window.__clockAxis = { labels, now: nowShows ? [nowX, nowX + nowW] : null, ticks: ticks.length };
   ctx.strokeStyle = inks.line; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
 
   for (const row of L.rows) {
@@ -2095,7 +2095,7 @@ function tell(row, t, box = tip) {
     } else box.append(el("div", "st", g.known ? "No run logged" : "No run logged yet: one shows once it ends"));
     box.append(el("div", null, queued ? `${queued} queued${g.known ? "" : " or running"}` : "Nobody queued"));
     if (g.peakAt) box.append(el("div", null, `Busiest at ${hm(g.peakAt)}: ${g.maxD} queued`));
-    box.append(el("div", null, "Heavy runs share a few slots. Each line in the flood is one run queued."));
+    box.append(el("div", null, "Tests and builds share a few slots. The gold bands down the page show when runs waited for one: the stronger the gold, the more runs waited. In the lock's own row, each line is one run waiting."));
     box.append(el("div", null, "Runs by agy and Copilot show without a name; a plain flock is not logged."));
     return true;
   }
@@ -2248,7 +2248,7 @@ const typing = (e) => e.target instanceof Element && e.target.closest("input, te
 // Capture, so W A S D pan and zoom here before the wall reads A as its Agents key.
 document.addEventListener("keydown", (e) => {
   // The same open overlays the rooms' keys yield to.
-  if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typing(e) || document.querySelector(OVERLAYS)) return;
+  if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typing(e) || keyTaken(e) || document.querySelector(OVERLAYS)) return;
   const k = e.key.toLowerCase();
   if ("wasd".includes(k) && k.length === 1) { held.add(k); kick(); e.preventDefault(); }
   else if (k === "escape" && card) { shutKey = card.key; shutFocus = focusedRow(); hang(null); tip.hidden = true; e.preventDefault(); }
@@ -2312,20 +2312,22 @@ reduceMQ.addEventListener("change", kick);
 // Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
 touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
 let rz = 0, wide = innerWidth;
-const relayout = () => { if (!S.win || root.hidden) return; cancelAnimationFrame(rz); rz = requestAnimationFrame((ts) => {
+function refit(ts) {
+  if (!S.win || root.hidden) return;
   layout();
   if (served && wide !== innerWidth) clearSheet(); // a turned phone, not the browser's bar sliding away
   wide = innerWidth;
   if (!resting()) draw(ts, !reduceMQ.matches); // in this same frame: a canvas just resized is empty, and would blink while the window is dragged
   kick();
-}); };
-addEventListener("resize", relayout);
-// A panel docked beside the streams (Ledger, Needs you) narrows them with no resize of the window.
-let sawW = 0;
+}
+addEventListener("resize", () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(refit); });
+// A panel docked beside the streams (Ledger, Needs you) narrows them with no resize of the window. An observer runs
+// just before the paint, so they fit in the very frame the panel moves. It watches a line of no height: the streams'
+// own height, which a refit changes, would call it again.
+const ruler = root.appendChild(el("div"));
 new ResizeObserver(([e]) => {
-  const w = Math.round(e.contentRect.width);
-  if (w && w !== sawW) { sawW = w; relayout(); }
-}).observe(root);
+  if (e.contentRect.width && Math.abs(e.contentRect.width - L.W) >= 1) refit(document.timeline.currentTime);
+}).observe(ruler);
 
 
 /** Draw `fd` (day.js fleetDay, or at() for a replay), keeping the viewer's zoom, pin and fold. */
