@@ -13,17 +13,24 @@
   `--streams-shots DIR` for pictures); `scripts/test_wall_browser.py` `water_clock`, `calm_*`, `amber_door_sidepanel`.
 - **Next**: CI, an independent review, merge.
 
-## Branch feat/card-fit-824 (#824, then #968): every worker's figure at one scale
-- **Slice** (layout only, today's art): `--stand-w` in `wall.css` is one length from the wall's width, shared by every worker's card; the figure hangs from the
-  card's top and the card's foot cuts it (`clip-path` on `.look`, now the card's own child, so the glow and outline stay whole). No `min-height` from a worker's
-  figure. The orchestrator's card is unchanged. A card taller than its figure (Full text) fades the figure's foot.
-- **Narrow**: the wall keeps 396 px for its cards from 404 to 452 px and gives them its sides (no step at a width, a scrollbar included). A worker's card with more to show than its figure is
-  deep gives up rows by measure (`src/fleet/tight.js`, the steps in `wall.css`): the reply's words (Play stays), the wrap-up's second line, the repo, then the ask's
-  or error's extra lines, and last a note's lines past two. Reviewed (fresh Opus each): r1 on 54c9eecc, 4 Should-fix; r2 on 00dcb79d, 1 Blocking and 3 Should-fix, which the measure replaced; r3 on 74a51e62, 1 Blocking (steps kept on a card Auto turned compact) and 4 Should-fix, fixed; r4 on af5c842e, no Blocking, 2 Should-fix (a click lost as a focused repo row went; Auto's unseen copy measured every tight card afresh), 3 nits, fixed. Known cost: when every tight card's words change in one snapshot the wall lays out 5 times, not 2. The orchestrator's card
-  is the same as before from 452 px up; under it, up to 32 px wider.
-- **Verify**: `node --test src/*.test.js`; `scripts/test_wall_browser.py` with `workers_at_one_scale tight_cards_give_and_take figure_stands_on_its_card narrow_window_keeps_cards_inside`.
-- **Next**: the 14 new portraits and their check (branch feat/card-art-824), the wall that never scrolls in Auto, then #968's mockups for AJ's pick.
-  Art and its notes: `~/.local/state/fleet-orchestrator/avatars-824/` (KIT.md, cast/README.md).
+## Branch fix/install-path-1021 (#1021): the services' PATH holds nothing of one session
+- **Slice**: `services_path` (lib.sh) cleans a PATH: no plugin, guard, temp, worktree or virtual environment folder, no repeat, and nvm's newest Node of the same major
+  that has the same `claude` and `copilot`. `fleet install` writes it into every unit. `fleet doctor` has a "service paths" row: a unit whose PATH it would change.
+- A list of kept folders was the issue's idea; a filter keeps the Windows folders, which differ per PC, and any tool folder of one's own.
+- Also: doctor's "preferred accounts" no longer warns of a worker whose own account already runs all the workers it may (the mover leaves it there too).
+- Also: `fleet send` left its own message unsent ("mixed") when it had one line break: Claude Code shows "+1 line", and `msg_in_box` knew only "lines".
+- Also (#780, first step): the day logs stay 90 days, not 2, so longer Streams spans have something to show. The app reads files by day, so Today costs the same.
+- **Next**: CI, merge, a full `fleet install` at a quiet moment (it also resizes the memory slices, doctor's other warning).
+- **Verify**: `make test-fleet FLEET_SHARD=doctor` (install and doctor checks), the shard with "back to the preferred account", and `python3 -I fleet/test_trace.py`.
+
+## Branch feat/card-art-824 (#824): the fourteen workers redrawn on one canvas
+- **Slice**: `assets/portraits/workers/` holds the pictures AJ's cast round kept, their prompts and `marks.json` (where each face sits, and the picture's SHA-256);
+  `scripts/cut_workers.py` puts each on the shared 9:16 canvas, cuts six sizes, writes the theme's `head` and `stand` and the licences, and refuses a face
+  off the shared lines or a body that stops short of, or fades at, the bottom edge. CI runs `scripts/test_cut_workers.py`.
+- **Back out one picture**: take its line out of `marks.json` and its source out of the folder, run `scripts/cut-portraits.py` (it then cuts that name again) and put the theme's old line back by git.
+- **Reviewed**: r1 (fresh Opus), no Blocking, 2 Should-fix (a refused cut wrote its faces; Argos's cloak squared the card's corner) and 4 nits, fixed. The verify pass: clean, two gaps in the tests and the script's crashes on a broken line, closed.
+- **Next**: merge PR #1085, then the stack on it: feat/wall-fit-968, feat/session-view-968, feat/cards-pick-968; and feat/titlebar-1051.
+- **Verify**: `uv run scripts/test_cut_workers.py`; `node --test src/*.test.js`; the wall suite's `workers_at_one_scale portrait_dialog figure_stands_on_its_card`.
 
 ## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
 - **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside

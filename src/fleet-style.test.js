@@ -511,6 +511,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   // A worker's art hangs from the card's top, and the card's foot cuts it.
   const worker = block('.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look');
   assert.match(worker, /bottom: 0;\s*height: auto;\s*clip-path: inset\(-140px -40px 0\);/);
+  assert.match(worker, /clip-path: shape\([^;]*arc to 0 calc\(100% - 13px\) of 13px cw/, "and round the card's own corner where the engine can");
   // The loop's box keeps its stand's aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
   const kourai = JSON.parse(read("./fleet/themes/kourai.json"));
   const moving = Object.values(kourai.characters).filter((c) => c.idle);

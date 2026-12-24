@@ -272,8 +272,8 @@ and branch, whether it ran in a pane and whether it was the orchestrator, when
 it first shows or that changes, and again each UTC day. So a session keeps its
 river, character and portrait on Today all day after it leaves the wall (#678).
 agy and Copilot report no tool durations, so their long calls are not
-logged. The hook's hourly prune keeps today and the two days before, and a file
-past 16 MiB takes no more lines.
+logged. The hook's hourly prune keeps today and the 90 days before, and a file past
+16 MiB takes no more lines.
 
 For Wrap up (see [Wrapping up](#wrapping-up)), step 1 installs its script and
 skill; register the script as a second `Stop` hook. Unlike the fleet
@@ -1137,16 +1137,20 @@ its crop and any embers; it keys the backdrop once for the whole loop and runs
 frame, for the speaking waves.
 
 Click a character's figure (in Compact, their face), or press Enter or Space
-on it, to open their whole portrait with their name, epithet and voice.
+on it, to open their portrait large, with their name, epithet and voice.
 Escape, Close or a click outside closes it, and focus goes back to the figure,
 or to the wall if the card has left.
 
-The portraits are files in `src/fleet/faces`, each listed in `LICENSES.json`,
-and `scripts/cut-portraits.py` cuts them: ten from kourai-khryseai, six from
-`assets/portraits/`. Each character has a round face at 96 and 192 px, a
-half-figure (`-figure.webp`) and the whole portrait (`-full.webp`). The six
-newer figures are cut from their painted backdrops by `scripts/cutout-portraits.py`
-(rembg's `isnet-anime` model, Apache-2.0), run once; its output is committed. The medallion is
+The portraits are files in `src/fleet/faces`, each with its licence in
+`LICENSES.json`. The fourteen workers stand on one shared canvas at one scale: their
+pictures, prompts and marks are in `assets/portraits/workers/`, and
+`uv run scripts/cut_workers.py` cuts them and refuses one whose face is off the
+shared lines or whose body stops short of the bottom edge (CI runs its check).
+`scripts/cut-portraits.py` cuts the two orchestrators, Hephaestus from
+kourai-khryseai and Athena from `assets/portraits/`. Each character has a round
+face at 96 and 192 px, a half-figure (`-figure.webp`) and the whole portrait
+(`-full.webp`). Athena's figure is cut from its painted backdrop by
+`scripts/cutout-portraits.py`, run once; its output is committed. The medallion is
 an SVG drawn in `src/fleet/medallion.js`. The overlay loads no library and
 fetches nothing.
 

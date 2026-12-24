@@ -204,7 +204,8 @@ done
 do_ ln -sfn -- "$here/fleet" "$BIN/fleet"
 
 
-# The PATH the services run with: this shell's, as `systemd-run -E PATH` gave them.
+# The PATH the services run with: this shell's, without what belongs to one session.
+service_path=$(services_path "$PATH")
 # A unit already as written is left alone, and one that changed is rewritten in
 # place (never a temp file and mv), so its birth says when it was first written:
 # doctor dates the slices by it, and a test holds it.
@@ -216,7 +217,7 @@ unit fleet-resume-at-reset.service "[Unit]
 Description=klepsydra fleet: resume panes stopped on a usage limit
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/resume-at-reset.sh
 Restart=always
 RestartSec=30
@@ -246,7 +247,7 @@ Description=klepsydra fleet: keep the second Claude Code config folder like ~/.c
 
 [Service]
 Type=oneshot
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"
 ExecStart=/usr/bin/bash $FLEET_STATE/accounts-sync.sh"
 # Each second folder's remote-settings.json too: what its login's organization sends
 # decides whether the folder needs the guard's own hook (#988).
@@ -279,7 +280,7 @@ Description=klepsydra fleet: commit and push the fleet-briefing repo
 [Service]
 Type=oneshot
 TimeoutStartSec=480
-Environment=\"PATH=$PATH\" \"HOME=$HOME\" \"FLEET_BRIEFING_DRIVE=gdrive:fleet-briefing\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_BRIEFING_DRIVE=gdrive:fleet-briefing\"
 ExecStart=/usr/bin/bash $FLEET_STATE/sync-briefing.sh"
 unit fleet-sync-briefing.timer "[Unit]
 Description=klepsydra fleet: sync the fleet-briefing repo every 5 min
@@ -301,7 +302,7 @@ TimeoutStartSec=120
 SuccessExitStatus=1
 # What it prints is in the report; the journal would keep a Remote Control link each run.
 StandardOutput=null
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/doctor.sh --json \"$KLEPSYDRA_DIR/fleet-health.json\""
 unit fleet-doctor.timer "[Unit]
 Description=klepsydra fleet: fleet doctor every 5 min
@@ -320,7 +321,7 @@ Description=klepsydra fleet: fleet recover when the fleet's tmux server crashes
 Type=oneshot
 # A recover staggers its launches a minute apart, so a fleet takes a while.
 TimeoutStartSec=3600
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/tmux-watch.sh"
 unit fleet-tmux-watch.timer "[Unit]
 Description=klepsydra fleet: check the fleet's tmux server every minute
@@ -341,7 +342,7 @@ Description=klepsydra fleet: keep the fleet working while any engine has room
 Type=oneshot
 # A recover staggers its launches a minute apart, so a fleet takes a while.
 TimeoutStartSec=3600
-Environment=\"PATH=$PATH\" \"HOME=$HOME\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/keepalive.sh"
 unit fleet-keepalive.timer "[Unit]
 Description=klepsydra fleet: fleet keepalive every 10 min
@@ -360,7 +361,7 @@ Description=klepsydra fleet: send the orchestrator's scheduled jobs
 [Service]
 Type=oneshot
 TimeoutStartSec=600
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/python3 -I $FLEET_STATE/schedule.py tick"
 unit fleet-schedule.timer "[Unit]
 Description=klepsydra fleet: fleet schedule every minute
@@ -378,7 +379,7 @@ unit fleet-watch.service "[Unit]
 Description=klepsydra fleet: watch the agents' panes and wake the orchestrator
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/watch-loop.sh
 Restart=always
 RestartSec=10
@@ -390,7 +391,7 @@ unit fleet-ci-watch.service "[Unit]
 Description=klepsydra fleet: watch the sisters' CI for red runs
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\" \"TECHNE_CI_REPORT=${TECHNE_CI_REPORT:-$HOME/ajsoftworks/techne/plugins/techne/skills/ci-audit/scripts/report.sh}\" \"CI_SWEEP_HOUR=${CI_SWEEP_HOUR:-99}\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"TECHNE_CI_REPORT=${TECHNE_CI_REPORT:-$HOME/ajsoftworks/techne/plugins/techne/skills/ci-audit/scripts/report.sh}\" \"CI_SWEEP_HOUR=${CI_SWEEP_HOUR:-99}\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"
 ExecStart=/usr/bin/python3 -I $FLEET_STATE/ci_watch.py
 Restart=always
 RestartSec=60
@@ -403,7 +404,7 @@ if [[ -r $mem_watch ]]; then
 Description=WSL memory watch
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"
 ExecStart=/usr/bin/bash $mem_watch
 Restart=always
 RestartSec=30

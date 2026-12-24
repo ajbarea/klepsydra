@@ -562,7 +562,7 @@ class Pane:
             # Claude Code collapses a long paste in place, typed text around it
             # kept; " +N lines" only when it has newlines.
             lines = pasted.count(chr(10))
-            more = f" +{lines} lines" if lines else ""
+            more = f" +{lines} line{'s' * (lines > 1)}" if lines else ""
             rest = text[:at] + f"[Pasted text #{self.pastes}{more}]" + text[at + n :]
             box = [PROMPT + rest.replace(chr(10), " ")]
         elif text:

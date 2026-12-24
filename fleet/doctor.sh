@@ -545,12 +545,16 @@ for p in $orch $panes; do
     pref=${FLEET_ACCOUNTS%% *} c=$(pane_config "$p") who=$(reg_field "$p" 2)
   fi
   pref_id=$(account_of "$pref") || continue
-  [[ $c != "$pref" && $(account_id_of "$c") != "$pref_id" ]] && back_room "$pref_id" "$now" && away+="$p ($who, prefers $(account_label "$pref_id")) "
+  [[ $c != "$pref" && $(account_id_of "$c") != "$pref_id" ]] || continue
+  back_room "$pref_id" "$now" || continue
+  # Its account may run no more workers just now: it stays where it is, as asked.
+  [[ $p == "$orch" ]] || cap_check "$pref" "$who" "$p" || continue
+  away+="$p ($who, prefers $(account_label "$pref_id")) "
 done
 if [[ -n $away ]]; then
   report warn "preferred accounts" "on another account while their own has room: ${away% } (each moves back at its next finished turn)"
 else
-  report ok "preferred accounts" "every pane on its role's preferred account, or that one is short of room"
+  report ok "preferred accounts" "every pane on its role's preferred account, or that one is short of room or runs all the workers it may"
 fi
 
 # Each live card's face and its terminal's voice: keryx speaks in the face (docs/faces.md).
@@ -1050,6 +1054,21 @@ if [[ -n $worker_cap && $hcg =~ /fleet-${FLEET_ORCH_NAME}-[0-9]+[.]scope$ ]]; th
   ws=$(slots_of "${hcg%/*}/$FLEET_WORKER_SLICE") os=$(slots_of "$hcg")
   [[ -n $ws && -n $os && ${ws%% *} != "${os%% *}" ]] &&
     report warn "heavy slots" "a worker counts $ws, the orchestrator $os: the MemoryMax of $FLEET_WORKER_SLICE and of the orchestrator's scope should hold the same number of slots" workers="$ws" orchestrator="$os"
+fi
+# A service keeps the PATH its install wrote: one with an older Node, or the folders of a
+# session or a plugin since updated, runs old programs (#1021).
+stale="" units=0
+for f in "$FLEET_UNIT_DIR"/fleet-*.service; do
+  [[ -f $f ]] || continue
+  unit_path=$(sed -nE 's/^Environment="PATH=([^"]*)".*/\1/p' "$f" | head -1)
+  [[ -n $unit_path ]] || continue
+  units=$((units + 1))
+  [[ $(services_path "$unit_path") == "$unit_path" ]] || stale+="$(basename "$f" .service) "
+done
+if [[ -n $stale ]]; then
+  report warn "service paths" "an older Node, or folders of one session, in the PATH of: ${stale% } (fleet install writes it again)" services="${stale% }"
+elif (( units )); then
+  report ok "service paths" "$units services on the newest Node, with no folder of one session"
 fi
 # A hook or cast copy older than the checkout gives every session old behaviour.
 root=${here%/fleet} differ="" missing=""

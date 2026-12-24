@@ -6,7 +6,10 @@ import { PAGE_LEVELS, PAST, createLane, createMeterHand, keyed, pixels, placeLin
 import { ROWS } from "./settings/registry.js";
 import { ZOOM_MAX_LEVEL, ZOOM_MIN_LEVEL, clampLevel, scaleAt } from "./zoom.js";
 
-const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+/** `turns` timers one after another, so a chain of the fake app's own is done first however slow the PC is. */
+const tick = async (turns = 1) => {
+  for (let i = 0; i < turns; i++) await new Promise((done) => setTimeout(done, 1));
+};
 const row = (id) => ROWS.find((r) => r.id === id);
 
 test("the size slider has the wheel's own levels, in words, and 100% is its default", () => {
