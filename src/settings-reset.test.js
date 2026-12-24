@@ -192,4 +192,5 @@ test("a row the others move is reset by what it holds after them", async () => {
   const [c2, s2] = [entry(compact.row, true), entry(size.row, 3)];
   s2.idle = async () => c2.shown.value || (s2.shown = { value: 0 });
   assert.deepEqual((await resetEntries([c2, s2])).undo.map((p) => p.e), [c2], "nothing left to reset there");
+  assert.deepEqual(s2.asked, []);
 });

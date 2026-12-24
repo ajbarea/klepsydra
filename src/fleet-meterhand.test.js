@@ -177,6 +177,13 @@ test("while a slider is held the hand wins, and let go it shows what the app tol
   assert.equal(s.x.value, "30", "let go");
   s.push({ x: 0.4 });
   assert.equal(s.x.value, "40", "and it follows again");
+  s.x.fire("pointerdown");
+  s.drag(s.x, 90);
+  s.win.fire("pointerup");
+  s.push({ x: 0.41 }); // told before the last ask was answered
+  assert.equal(s.x.value, "90", "let go, it waits for its answer");
+  await tick(20);
+  assert.deepEqual([s.x.value, s.meter.x], ["90", 0.9]);
 });
 
 test("an older word that comes late changes nothing", () => {
