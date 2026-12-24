@@ -7,7 +7,7 @@
 //! to stderr at `KLEPSYDRA_LOG`'s level (info by default). With
 //! `KLEPSYDRA_DIR` set, reply clips come from its `replies/`, the usage
 //! gauges from its `accounts/`, the character theme, palette and density from its `prefs.json`,
-//! the CI watch from its `ci.json`, what's new from its `whatsnew.json` and
+//! the CI watch from its `ci.json`, fleet health from its `fleet-health.json`, what's new from its `whatsnew.json` and
 //! `installed.json` (as an app that holds main as of `KLEPSYDRA_BUILT_AT`) and Today from its `day.json` (the app's
 //! day view, served as is), read again each time they change, as the app
 //! reads them.
