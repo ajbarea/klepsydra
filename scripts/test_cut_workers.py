@@ -13,7 +13,7 @@ import json
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -68,12 +68,52 @@ class Range(unittest.TestCase):
         self.assertIn("cut at the top", " | ".join(cut.faults(person(top=0.0), {"face": cut.FACE, "middle": 0.48})))
         self.assertIn("of the left side", " | ".join(cut.faults(person(wide=(0.0, 0.8)), {"face": cut.FACE, "middle": 0.48})))
 
-    def test_a_source_of_another_size_is_refused(self):
-        with self.assertRaises(ValueError):
-            cut.fit(Image.new("RGBA", (640, 640)), MARK)
+    def test_a_picture_or_line_that_cannot_be_fitted_says_why(self):
+        for image, mark, word in (
+            (Image.new("RGBA", (640, 640)), MARK, "got 640 x 640"),
+            (Image.new("RGBA", cut.SIZE), MARK, "nothing is painted"),
+            (person(), {**MARK, "chin": MARK["eyes"]}, "not under its eyes"),
+            (person(), {"eyes": 18.3, "middle": 48.0}, "has no chin"),
+        ):
+            with self.assertRaisesRegex(ValueError, word):
+                cut.fit(image, mark)
 
 
 class Committed(unittest.TestCase):
+    def test_a_refused_cut_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sources, faces, theme = Path(folder) / "workers", Path(folder) / "faces", Path(folder) / "kourai.json"
+            sources.mkdir()
+            (faces / "kourai").mkdir(parents=True)
+            theme.write_text(cut.THEME.read_text())
+            (faces / "LICENSES.json").write_text("{}")
+            # The first by name is good and the last is not, so a cut that wrote as it went would leave the first.
+            marks = {}
+            for name in ("aidos", "techne"):
+                person().save(sources / f"{name}.webp", "WEBP", quality=50, method=0)
+                marks[name] = {**MARK, "sha256": hashlib.sha256((sources / f"{name}.webp").read_bytes()).hexdigest()}
+            marks["techne"]["chin"] = 24.0
+            (sources / "marks.json").write_text(json.dumps(marks))
+            err = StringIO()
+            with mock.patch.multiple(cut, SOURCES=sources, FACES=faces, THEME=theme), redirect_stderr(err), redirect_stdout(StringIO()):
+                self.assertEqual(cut.main([]), 1)
+                self.assertIn("techne: the face is", err.getvalue())
+                self.assertEqual([p.name for p in (faces / "kourai").iterdir()], [])
+                self.assertEqual((theme.read_text(), (faces / "LICENSES.json").read_text()), (cut.THEME.read_text(), "{}"))
+                # A picture whose line is gone is told of, and so is a line whose picture is.
+                (sources / "marks.json").write_text(json.dumps({"aidos": marks["aidos"], "metis": marks["aidos"]}))
+                self.assertEqual(cut.main([]), 1)
+                self.assertIn("techne: its picture has no line", err.getvalue())
+                self.assertIn("metis: marks.json has a line", err.getvalue())
+                # In range, all of it is written, and the check then finds nothing.
+                (sources / "techne.webp").unlink()
+                (sources / "marks.json").write_text(json.dumps({"aidos": marks["aidos"]}))
+                self.assertEqual((cut.main([]), len(list((faces / "kourai").iterdir()))), (0, 6))
+                self.assertEqual(cut.main(["--check"]), 0)
+                (faces / "LICENSES.json").write_text("{}")
+                self.assertEqual(cut.main(["--check"]), 1)
+                self.assertIn("aidos-stand.webp: LICENSES.json does not say", err.getvalue())
+
     def test_every_portrait_is_in_range_and_cut_from_its_source(self):
         err = StringIO()
         with redirect_stderr(err):

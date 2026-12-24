@@ -13,8 +13,10 @@ needs new marks. From those the picture is moved and scaled onto the shared canv
 - the body running off the bottom edge: no fade, no gap.
 
 `check` says what puts a picture out of that range. The cut writes every size the wall uses, the
-theme's "head" and "stand", and LICENSES.json. A character with no line in marks.json keeps the
-picture scripts/cut-portraits.py cuts, so taking the line out (and running that script) goes back.
+theme's "head" and "stand", and LICENSES.json, or nothing when any picture is out of range. A
+character with no line in marks.json keeps the picture scripts/cut-portraits.py cuts: to go back,
+take the line and the source out, run that script, and put the theme's old line back by git (the
+"stand" it prints is not the one the theme held).
 
     uv run scripts/cut_workers.py              cut them all
     uv run scripts/cut_workers.py --check      change nothing, exit 1 if one is out of range or stale
@@ -69,8 +71,14 @@ def fit(source: Image.Image, mark: dict) -> tuple[Image.Image, dict]:
     w, h = SIZE
     if source.size != SIZE:
         raise ValueError(f"expected {w} x {h}, got {source.size[0]} x {source.size[1]}")
+    if missing := {"eyes", "chin", "middle"} - mark.keys():
+        raise ValueError(f"its line in marks.json has no {', '.join(sorted(missing))}")
     eyes, chin, middle = mark["eyes"] / 100, mark["chin"] / 100, mark["middle"] / 100
-    left, top, right, low = painted(source.getchannel("A")).getbbox()
+    if chin <= eyes:
+        raise ValueError(f"its chin ({mark['chin']}) is not under its eyes ({mark['eyes']})")
+    if not (box := painted(source.getchannel("A")).getbbox()):
+        raise ValueError("nothing is painted on it")
+    left, top, right, low = box
     want = FACE / (chin - eyes)
     widest = (1 - 2 * EDGE) * w / (right - left)
     roof = (EYES - 0.005) * h / (eyes * h - top)
@@ -178,27 +186,37 @@ def main(argv: list[str]) -> int:
     theme = THEME.read_text()
     accents = {c["face"]: c["accent"] for c in json.loads(theme)["characters"].values()}
     licenses = json.loads((FACES / "LICENSES.json").read_text())
-    sheet, bad = [], []
+    sheet, bad, cut = [], [], {}
+    bad += [f"{p.stem}: its picture has no line in marks.json" for p in sorted(SOURCES.glob("*.webp")) if p.stem not in marks]
     for name, mark in sorted(marks.items()):
         path = SOURCES / f"{name}.webp"
-        if hashlib.sha256(path.read_bytes()).hexdigest() != mark["sha256"]:
+        if not path.exists():
+            bad.append(f"{name}: marks.json has a line for it, and there is no picture")
+            continue
+        if hashlib.sha256(path.read_bytes()).hexdigest() != mark.get("sha256"):
             bad.append(f"{name}: the picture is not the one its marks were read from; read them again off --sheet")
             continue
-        canvas, at = fit(Image.open(path).convert("RGBA"), mark)
+        try:
+            canvas, at = fit(Image.open(path).convert("RGBA"), mark)
+        except ValueError as fault:
+            bad.append(f"{name}: {fault}")
+            continue
         bad += [f"{name}: {fault}" for fault in faults(canvas, at)]
         sheet.append((name, canvas))
-        files = {f"kourai/{name}-{kind}.webp": cut for kind, cut in cuts(canvas, at, accents[name]).items()}
+        files = {f"kourai/{name}-{kind}.webp": made for kind, made in cuts(canvas, at, accents[name]).items()}
+        lines = {file: {"source": SOURCE.format(name=name, what=what), "license": LICENSE} for file, (_, what) in files.items()}
         if args.check:
             if put_frame(theme, name, frame(at)) != theme:
                 bad.append(f"{name}: {THEME.name} does not hold this picture's head and stand")
             for file, (image, _) in files.items():
                 if not (FACES / file).exists() or apart(Image.open(FACES / file), image) > (STALE_SMALLEST if image.width == 96 else STALE):
                     bad.append(f"{file}: not cut from this picture")
+                if licenses.get(file) != lines[file]:
+                    bad.append(f"{file}: LICENSES.json does not say where it is from")
         elif not args.sheet:
             theme = put_frame(theme, name, frame(at))
-            for file, (image, what) in files.items():
-                image.save(FACES / file, "WEBP", quality=84 if image.width >= STAND_PX else 93, alpha_quality=92, method=6)  # a small file loses more, and costs little
-                licenses[file] = {"source": SOURCE.format(name=name, what=what), "license": LICENSE}
+            cut |= {file: image for file, (image, _) in files.items()}
+            licenses |= lines
             print(f"{name}: face {at['face']:.2%} of the height, head {at['middle']:.1%} across")
     if args.sheet:
         step = SIZE[0] // 4
@@ -215,6 +233,8 @@ def main(argv: list[str]) -> int:
         print("\n".join(bad), file=sys.stderr)
         return 1
     if not args.check and not args.sheet:
+        for file, image in cut.items():
+            image.save(FACES / file, "WEBP", quality=84 if image.width >= STAND_PX else 93, alpha_quality=92, method=6)  # a small file loses more, and costs little
         THEME.write_text(theme)
         (FACES / "LICENSES.json").write_text(json.dumps(dict(sorted(licenses.items())), indent=2) + "\n")
     print(f"{len(marks)} workers in range" + (", every file cut from its picture" if args.check else ""))
