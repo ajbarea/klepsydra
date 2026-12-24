@@ -11,7 +11,8 @@
 - **Verify**: `node --test src/*.test.js`; `python3 -m unittest fleet.test_ci_watch`; `bash hooks/test_fleet.sh`; `cargo test -p klepsydra-fleet`;
   `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`.
 - **Reviewed**: r1 (fresh Opus, on 2d5f5dee): 1 Blocking (CI not read showed as well), 5 Should-fix, 7 nits, all fixed.
-- **Next**: suites and mutants on the merged tree, r2, shots and clip, `make pre-push`, PR.
+- **Checked** on the merged tree: page tests 882, phone suite 283 on the real server, rooms 458; 34 of 34 broken copies caught. WebKit not run here: the sheet's pull and focus want a real iPhone.
+- **Next**: r2 (running), `make pre-push`, PR with shots and clip, merge when r2 is clean and CI is green, install, check the live phone wall.
 
 ## Branch fix/mask-cut-665 (techne#665): both log writers mask cut-off JSON as the shared Python one does
 - `mask.rs` and `flog.jq`: a value whose end is not certain (an escaped line end, or a closing bracket in a body that is not whole JSON) is masked to the end of the text.
