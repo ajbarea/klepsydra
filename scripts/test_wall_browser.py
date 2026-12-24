@@ -7239,6 +7239,12 @@ def day_drawn(page):
     rows_rest(page)
 
 
+def replay_time():
+    """HH:MM three hours ago, for ?at=. A fixed hour fails for 27 minutes a day: it names the last time the clock said it,
+    and at nearly 24 hours back no demo session has started, so Streams has no row (#1096)."""
+    return time.strftime("%H:%M", time.localtime(time.time() - 3 * 3600))
+
+
 def open_today(wall, width, height, day=None, scheme="dark"):
     """Today at `width`, on `day` (else the demo day), once the day log has drawn. A light scheme wears Paper."""
     page = wall.browser.new_page(viewport={"width": width, "height": height})
@@ -8166,7 +8172,7 @@ def water_clock(wall):
     # The page's timers are the fake clock's from the start (so the 60 s redraw
     # is one fast_forward can fire), flowing as real time until it jumps.
     page.clock.install()
-    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at=22:00")
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at={replay_time()}")
     page.clock.resume()
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
@@ -8208,7 +8214,7 @@ def water_clock(wall):
 
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
     watch(page)
-    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at=06:00")
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at={replay_time()}")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
     painted(page, "!document.getElementById('wc-replay').hidden")
@@ -8225,12 +8231,13 @@ def water_clock(wall):
 
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
     watch(page)
-    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at=22:00")
+    at = replay_time()
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&at={at}")
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
     painted(page, "!document.getElementById('wc-replay').hidden")
     said = page.inner_text("#wc-replay")
-    wall.check("Replaying" in said and "22:00" in said, "?at= replays that moment", said)
+    wall.check("Replaying" in said and at in said, "?at= replays that moment", said)
     page.click("#wc-replay button")
     page.wait_for_timeout(SETTLE_MS)
     wall.check(page.evaluate("document.getElementById('wc-replay').hidden"), "Return to now ends the replay", "")
@@ -8301,7 +8308,7 @@ def water_clock(wall):
             page = wall.browser.new_page(viewport={"width": width, "height": height}, has_touch=touch, is_mobile=touch and width < 600)
             watch(page)
             as_served(page)
-            page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16" + ("&at=22:00" if state == "replay" else ""))
+            page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16" + (f"&at={replay_time()}" if state == "replay" else ""))
             painted(page, "document.querySelectorAll('#wall > .card').length === 16")
             page.evaluate("(document.querySelector('#phone-tabs [data-view=day]').offsetParent ? document.querySelector('#phone-tabs [data-view=day]') : document.getElementById('day-pill')).click()")
             day_drawn(page)
