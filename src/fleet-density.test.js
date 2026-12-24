@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DENSITIES, RETURN_SPARE_CARDS, autoDensity, parseDensity, resolveDensity } from "./fleet/density.js";
+import { DENSITIES, RETURN_SPARE_CARDS, autoDensity, autoWords, parseDensity, resolveDensity } from "./fleet/density.js";
 
 // The comfortable grid at 960x1000 holds four cards (two rows); `room` cards fit.
 const fitsWith = (cards, room = 4) => (extra) => cards + extra <= room;
@@ -60,4 +60,10 @@ test("the wall and the app keep the same choices under the same key", () => {
   const wall = readFileSync(new URL("./fleet/wall.js", import.meta.url), "utf8");
   assert.match(wall, /invoke\("get_wall_density"\)\.then\(choose,/);
   assert.match(wall, /tauri\("set_wall_density", \{ density: choice \}\)/);
+});
+
+test("Auto says what it picked, and only while it is the choice", () => {
+  assert.equal(autoWords("auto", "comfortable"), "Auto (Comfortable)");
+  assert.equal(autoWords("auto", "compact"), "Auto (Compact)");
+  for (const choice of ["comfortable", "compact"]) assert.equal(autoWords(choice, "compact"), "Auto");
 });

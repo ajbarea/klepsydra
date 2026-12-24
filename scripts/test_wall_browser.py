@@ -7438,7 +7438,7 @@ def calm_more(wall):
     wrapped = page.evaluate(here)
     wall.check(first == ["Split with terminal", "menuitemcheckbox", "true"] and last[:2] == ["Compact", "menuitemradio"] and wrapped == first, "Down opens More on its first item; End and the arrows walk it and wrap", [first, last, wrapped])
     words = page.evaluate("[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => !i.hidden).map((i) => i.textContent.trim())")
-    wall.check(words == ["Split with terminal", "Ledger", "Wrap up\u2026", "Auto (comfortable now)", "Comfortable", "Compact"], "it holds Split, Ledger, Wrap up and the density, Auto saying which it picked", words)
+    wall.check(words == ["Split with terminal", "Ledger", "Wrap up\u2026", "Auto (Comfortable)", "Comfortable", "Compact"], "it holds Split, Ledger, Wrap up and the density, Auto saying which it picked", words)
     page.keyboard.press("Escape")
     got = page.evaluate("[document.getElementById('more-menu').hidden, document.activeElement.id, document.body.dataset.view]")
     wall.check(got == [True, "more-open", "day"], "Escape shuts it, the focus back on More, Today still open", got)
@@ -7460,6 +7460,16 @@ def calm_more(wall):
     page.keyboard.press("Escape")
     page.keyboard.press("Control+,")
     row = page.evaluate("[document.querySelector('#row-card_density [aria-checked=true]').dataset.value, document.getElementById('row-card_density').innerText]")
+    auto = "document.querySelector('#row-card_density [data-value=auto]').textContent"
+    plain = page.evaluate(auto)
+    page.click("#row-card_density [data-value=auto]")
+    says = [page.evaluate(auto)]
+    for height in (420, 2400):
+        page.set_viewport_size({"width": 958, "height": height})
+        page.wait_for_timeout(SETTLE_MS)
+        says.append(page.evaluate(auto))
+    wall.check(plain == "Auto" and set(says) <= {"Auto (Comfortable)", "Auto (Compact)"} and says[1:] == ["Auto (Compact)", "Auto (Comfortable)"],
+               "Auto says in Settings what it picked, and says it again as the window changes that", [plain, says])
     wall.check(kept == ["compact", "more-open"] and row[0] == "compact" and "Today" in row[1], "it is the cards' setting too, and Settings shows it and says so", [kept, row])
     page.close()
 

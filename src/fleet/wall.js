@@ -20,7 +20,7 @@ import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js"
 import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js";
 import { shareRoom } from "./calm.js";
 import { columnsFor, pickFit, stepsFor } from "./cardfit.js";
-import { parseDensity } from "./density.js";
+import { autoWords, parseDensity } from "./density.js";
 import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
 import { carryFit, tighten } from "./tight.js";
@@ -1914,7 +1914,7 @@ function openMore(last = false) {
   }
   for (const item of moreMenu.querySelectorAll("[data-density]")) {
     item.setAttribute("aria-checked", String(item.dataset.density === choice));
-    if (item.dataset.density === "auto") item.textContent = choice === "auto" ? `Auto (${clock.density} now)` : "Auto";
+    if (item.dataset.density === "auto") item.textContent = autoWords(choice, clock.density);
   }
   moreMenu.hidden = false;
   moreButton.setAttribute("aria-expanded", "true");
@@ -2383,6 +2383,7 @@ function showDensity({ settled = false } = {}) {
   wall.dataset.density = shown;
   bar.dataset.density = shown;
   liftRows(wall);
+  if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
   paintFold();
   syncNames();
   syncFullText();
@@ -2901,7 +2902,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
     using: (a) => sessionsOn(a, latest.cards, signins?.rows ?? []),
   },
   bindings: {
-    density: { view: () => ({ value: choice }), write: pickDensity },
+    density: { view: () => ({ value: choice, labels: { auto: autoWords(choice, shown) } }), write: pickDensity },
     layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
     theme: {
       view: () => ({

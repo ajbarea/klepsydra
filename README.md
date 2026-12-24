@@ -903,7 +903,7 @@ klepsydra's tmux, which you end yourself.
 ### Density
 
 **Density** in Settings is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
-[Today's streams](#today-the-water-clock). For the cards, Comfortable is the wall at the top of this page:
+[Today's streams](#today-the-water-clock). Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
 the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
 content), four cards while no orchestrator runs, and eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
