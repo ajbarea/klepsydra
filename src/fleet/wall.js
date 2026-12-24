@@ -1765,6 +1765,8 @@ function take(message) {
   }
 }
 
+let pressedOn = null; // what the last press landed on: a click names only where it ended
+wall.addEventListener("pointerdown", (e) => { pressedOn = e.target; });
 wall.addEventListener("click", (e) => {
   // The desktop webview opens no new window: the app opens the page it has on record.
   const ghLink = inTauri && !served ? e.target.closest(".gh[href], .branch[href]") : null;
@@ -1824,9 +1826,11 @@ wall.addEventListener("click", (e) => {
   }
   const button = e.target.closest(".jump, .clear");
   if (!button) {
-    // Anywhere else on a card opens its session's view, unless the click ended a selection of its words.
+    // Anywhere else on a card opens its session's view, unless the click ended a selection of its words,
+    // or the press began on a control and was let go off it, which takes it back.
     const card = e.target.closest(".card");
-    if (card && !e.target.closest("a, button, [role]:not(article)") && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
+    const control = (el) => el?.closest?.("a, button, [role]:not(article)");
+    if (card && !control(e.target) && !(e.detail && control(pressedOn)) && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
     return;
   }
   if (!inTauri) return;
