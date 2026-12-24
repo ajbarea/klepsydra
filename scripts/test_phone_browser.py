@@ -1297,7 +1297,7 @@ def main() -> int:
                 run.check(ok, "open, every line on both cards reads whole and each names its six other repos", cards)
                 s = tablet.evaluate(LAYOUT)
                 after = tablet.evaluate("(() => { const w = document.getElementById('wall'); return [w.dataset.density, w.dataset.hero]; })()")
-                # Auto judges every card shut (wall.js comfortableFits): Full text changes neither density nor hero.
+                # Auto judges every card shut (wall.js wallProbe): Full text changes neither density nor hero.
                 run.check(after == before and after[0] == "comfortable" and s["hscroll"] <= 0,
                           "opening Full text leaves the wall comfortable, its hero as it was, with no sideways scroll", [before, after, s["hscroll"]])
                 wide_shot = shot.with_name(f"{shot.stem}-700-full-text{shot.suffix}")

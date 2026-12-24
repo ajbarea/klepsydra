@@ -942,6 +942,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         pick,
         show(view) {
           if (view.options && !dark) list(view.options);
+          // A choice's words can say more as the wall changes (Auto, what it picked): the same button, new words.
+          for (const b of group.children) if (view.labels?.[b.dataset.value] && b.textContent !== view.labels[b.dataset.value]) b.textContent = view.labels[b.dataset.value];
           if (!("value" in view)) return;
           const now = String(view.shows ?? view.value);
           if (scheme) {

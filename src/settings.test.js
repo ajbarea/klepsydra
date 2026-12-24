@@ -349,7 +349,7 @@ test("each bound row's binding is the wall's own function, and the wall tells th
   const wall = read("src/fleet/wall.js");
   const bindings = wall.match(/bindings: \{([\s\S]*?)\n {2}\},\n {2}preview/)[1];
   for (const { bind } of ROWS.filter((r) => r.bind)) assert.match(bindings, new RegExp(`\\n {4}${bind}: \\{`), `the wall binds ${bind}`);
-  assert.match(bindings, /density: \{ view: \(\) => \(\{ value: choice \}\), write: pickDensity \}/);
+  assert.match(bindings, /density: \{ view: \(\) => \(\{ value: choice, labels: \{ auto: autoWords\(choice, measured\) \} \}\), write: pickDensity \}/);
   assert.match(bindings, /layout: \{ view: \(\) => \(\{ value: rooms\.layout \}\), write: rooms\.pickLayout \}/);
   assert.match(bindings, /write: chooseTheme,\s*latest: true,\s*flush: \(\) => \{\s*flushTheme\(\);\s*return themeKept;\s*\},/);
   assert.match(wall, /function chooseTheme\(id\) \{[\s\S]*?saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/);

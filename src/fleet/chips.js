@@ -5,6 +5,7 @@
 import {
   ROUTE_ORDER,
   STALE_AFTER_MS,
+  ageWords,
   formatAgeShort,
   formatCountdownShort,
   routeGroup,
@@ -19,9 +20,9 @@ export { STALE_AFTER_MS };
 // stacked layout and the hover. The linear row names it only once stale.
 export const AGE_TEXT_AFTER_MS = 30 * 60 * 1000;
 
-/** "50m old", "2h old" from AGE_TEXT_AFTER_MS on, else null (also for an unknown age). */
-export function ageText(ms) {
-  return Number.isFinite(ms) && ms >= AGE_TEXT_AFTER_MS ? `${formatAgeShort(ms)} old` : null;
+/** "50m old", "2h old" (agy: "ran 2h ago") from AGE_TEXT_AFTER_MS on, else null (also for an unknown age). */
+export function ageText(ms, harness) {
+  return Number.isFinite(ms) && ms >= AGE_TEXT_AFTER_MS ? ageWords(ms, harness) : null;
 }
 
 // A window's place in the fleet's free-first order (gauge.js ROUTE_ORDER).
@@ -188,6 +189,7 @@ function detailLines(chip, nowMs) {
     return on ? `${windowLabel(r.window)}: hidden until ${WAITS_ON[on.window] ?? windowLabel(on.window)} resets` : windowLine(r, chip, nowMs);
   })];
   lines.push(age === null ? "read at an unknown time" : age === "now" ? "read just now" : `read ${age} ago`);
+  if (chip.harness === "agy" && chip.stale) lines.push("Antigravity reports its usage only while it runs");
   if (chip.unknown) lines.push("Room unknown: too old to say; fleet accounts reads it again");
   if (chip.route) lines.push(`Route: the fleet's next pick (${windowLabel(chip.route.window)})`);
   return lines;
@@ -260,7 +262,7 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
       placeholder: false,
     };
     // The linear row names the age once stale; stacked from AGE_TEXT_AFTER_MS.
-    const named = Number.isFinite(ageMs) ? ageText(ageMs) : "age unknown";
+    const named = Number.isFinite(ageMs) ? ageText(ageMs, harness) : "age unknown";
     chip.age = chip.stale ? named : null;
     chip.ageText = named;
     chip.detail = detailLines(chip, nowMs);

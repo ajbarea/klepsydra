@@ -179,7 +179,7 @@ const store = (key, value) => {
  * `persistView` keeps the view across loads; `wireButton` wires clicks on
  * `button`; `saveWidth(w)` persists width to `prefs.json`; `dismissOutside()`
  * says whether a pointerdown outside a region overlay shuts it; `returnTo()` is
- * where focus goes when closed (Close, Esc, the button); `onOpen()`, `onShut(forGood)`
+ * where focus goes when closed (Close, Esc, the button); `onOpen()`, `onShut(forGood, byButton)`
  * (false when shut for a while, as Settings does),
  * `onLayout()`, and `onResized()` run at those lifecycle points.
  */
@@ -297,7 +297,7 @@ export function createSidePanel({
    * returnTo(). Opening shuts the edge's other panels. `quiet` (a shut by
    * another panel) moves no focus: the panel opening takes it.
    */
-  function setView(next, focus = next !== "shut", quiet = false, remember = true) {
+  function setView(next, focus = next !== "shut", { quiet = false, remember = true, byButton = false } = {}) {
     const had = dialog.contains(document.activeElement);
     const was = view;
     const to = !allowFull && next === "full" ? "docked" : next;
@@ -310,11 +310,11 @@ export function createSidePanel({
     if (view !== "shut") return;
     if (focus instanceof HTMLElement) focus.focus();
     else if (had && !quiet) (tab.hidden ? returnTo() : tab).focus();
-    if (was !== "shut") onShut(remember);
+    if (was !== "shut") onShut(remember, byButton);
   }
 
   /** The button's toggle: shut opens docked; open shuts, focus staying on the button. */
-  const toggle = () => (view === "shut" ? setView("docked") : setView("shut", button));
+  const toggle = () => (view === "shut" ? setView("docked") : setView("shut", button, { byButton: true }));
 
   if (wireButton) button.addEventListener("click", toggle);
   tab.addEventListener("click", () => setView("docked"));
@@ -527,9 +527,9 @@ export function createSidePanel({
     toggle,
     layout,
     /** Shut by another panel opening, or for a while (`remember` false: kept as it was for the next start): no focus moves. */
-    shut: (remember = true) => setView("shut", false, true, remember),
+    shut: (remember = true) => setView("shut", false, { quiet: true, remember }),
     /** Back to `view` after a shut that was not remembered, moving no focus. */
-    restore: (to) => setView(to, false, true, false),
+    restore: (to) => setView(to, false, { quiet: true, remember: false }),
     /** shut, docked or full. */
     get view() {
       return view;

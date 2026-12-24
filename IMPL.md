@@ -1,5 +1,28 @@
 # IMPL: klepsydra main
 
+## Branch feat/wall-fit-968 (#968, closes #967): in Auto the wall never scrolls
+- **Slice**: `src/fleet/cardfit.js` (pure: the sizes, the columns each allows, `pickFit`) and `wall.js`'s `wallProbe`, one unseen copy laid out for each try.
+  `wearFit` writes the pick on the wall as `data-density`, `data-fit`, `data-fold`, `data-cols`; `wall.css` draws it. Spare height goes to the messages through
+  `shareRoom` (`--more` lines on each card), laid out once more before it shows, since the orchestrator's card is never shorter than a worker's.
+- **Packing**: before a size gives way to a smaller one the lanes' names go (`packed`, the wall without `data-lanes`) and the cards run on: with names, eight cards take six rows and fell to the smallest size in a
+  half-empty 1920x1000 window. The wall suite wears layout E, which has no lanes; `groups_pack_before_cards_shrink` and the rooms suite wear them.
+- **Folding**: 1 the finished cards become the `#done-strip` line, 2 the resting ones keep name and state, 3 a working one's message waits for its click, 4 the resting ones join the line.
+- **Also here**: #967 (the served orchestrator card's empty column), Antigravity's old reading says when it last ran.
+- **Verify**: `node --test src/*.test.js`; the wall suite's `wall_never_scrolls_700` to `_2560`, `wall_fits_while_dragged`, `served_lead_card_spans`,
+  `never_scrolls_comfortable`, `comfortable_fits`; the phone and rooms suites.
+- **Reviewed**: r1 (fresh Opus): a card could fold away with its menu, sign-in or focus in it, a working wall grew a scrollbar it could not lose, and a look cost too much: fixed. Its nit,
+  that the smallest cards may leave half the window empty, is what the growing cards answer (planned on feat/cards-pick-968).
+- **Cost** of a status change that moves a card, main-thread time at 1920x1000 (Chromium, this PC, trees measured in turn, median of 24): 8 cards 100 ms (main 40), 12 cards 144 (55),
+  16 cards 185 (68), 24 cards 245 (79). Each size tried restyles every card. Tried and dropped, each inside the noise: starting from the size shown (246 to 220), a copy with empty icons (246 to 230).
+  `farOver` rules a hopeless size out in one layout. It must stay a lower bound on the true height, or the pick hangs on what showed before: `picks_alike_1280` and `_1920` hold it to that.
+- **Reviewed**: r2 (fresh Opus), no Blocking, 1 Should-fix: `farOver` measured rows at their widest spacing, so a wall whose groups have names could be passed over though it fitted; the 50 walls
+  compared before were in layout E, which has no names. Fixed, with five of its six nits. Left: a finished cards' line opened on a very full wall takes room from the messages of others; the growing cards redo that sum.
+- **Reviewed**: the verify pass of r2's fixes (fresh Opus): clean; 600,000 random walls through `rowlift.js` never put `farOver` above the true height, the nearest 22 px under.
+- **Known limit**, older than this branch: with the keyboard on the repo line of a full card, a wall that only just fits can be about 30 px taller than measured, and scrolls until the focus leaves.
+- **Reviewed**: the least height laid out once for both full sizes (fresh Opus): clean, 20,000 random cases the same.
+- **Tests that wait**: a test that resizes the wall must wait for its look (`resized`), never a time near its own 100 ms: `picks_alike_1280` once read the size of the window before.
+- **Next**: merge once CI is green. Then the session view, on feat/session-view-968.
+
 ## Branch feat/needs-streams (#1067): Needs you opens beside Streams
 - **Slice**: `rooms.js` keeps the view in the wall's place (`base`) and whether Needs you is open as two states (`go`, `viewOf`). `body[data-view]` is the view in the
   wall's place; `body[data-drawer]` is Amber Door's drawer beside it. In Two rooms, Inbox and Floor and at phone width Needs you still covers the view, and shutting it goes back there.

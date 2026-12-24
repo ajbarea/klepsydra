@@ -1492,15 +1492,16 @@ def flow_e(run, browser, port, needs):
       };
     }""")
     # A click on a dimmed card's control shuts the overlay and does nothing else.
-    gh = page945.locator(".card .gh").first
-    box = gh.bounding_box() if gh.count() else None
+    # Auto's small cards keep Open terminal, not the repo's link; the overlay covers those on its side.
+    boxes = [b.bounding_box() for b in page945.locator("#wall > .card :is(.gh, .jump):visible").all()]
+    box = next((b for b in boxes if b["x"] + b["width"] <= ov["panelLeft"]), None)
     if box:
         before = page945.evaluate("window.__calls.length")
         page945.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         page945.wait_for_timeout(150)
         hit = page945.evaluate(f"({{ open: 'drawer' in document.body.dataset, calls: window.__calls.slice({before}).map(([c]) => c).filter((c) => c !== 'read_usage') }})")
-        run.check(not hit["open"] and not any(c.startswith("open_") for c in hit["calls"]),
-                  "E at 945: a click on a dimmed card's link shuts Needs you and opens nothing", hit)
+        run.check(not hit["open"] and not any(c.startswith(("open_", "jump_")) for c in hit["calls"]),
+                  "E at 945: a click on a dimmed card's control shuts Needs you and opens nothing", hit)
         page945.click("#needs-pill")
         page945.wait_for_timeout(200)
         # A right-click is no backdrop click: the overlay stays, and arms nothing.
@@ -1508,7 +1509,7 @@ def flow_e(run, browser, port, needs):
         page945.wait_for_timeout(100)
         run.check(state(page945)["open"], "E at 945: a right-click on the dimmed wall leaves Needs you open", state(page945)["open"])
     else:
-        run.check(False, "E at 945: the demo wall has a card link to click", box)
+        run.check(False, "E at 945: the demo wall has a card control to click", box)
     page945.keyboard.press("Escape")
     page945.wait_for_timeout(100)
     ov_esc = page945.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id })")

@@ -377,13 +377,19 @@ export function createDrawer({ dialog, button, standIn = null, tab, edge, sessio
     // Focus goes back to what opened it, or to the Ledger button once that is gone.
     returnTo: () => [opener, button, standIn].find(usable) ?? button,
     onOpen: () => (resuming ? resume() : start()),
-    onShut: (forGood) => {
+    onShut: (forGood, byButton) => {
       clearTimeout(later);
       clearTimeout(midnight);
       later = 0;
       turn++; // an answer still on its way has nowhere to go
       resuming = !forGood;
       if (resuming) return; // back from Settings: the same session, the same opener
+      // A card's chip the narrower wall had no room for: the wall takes its room back now, and the chip the focus,
+      // unless the Ledger button shut it, which keeps the focus it was pressed with.
+      if (!byButton && opener && !usable(opener) && [button, standIn].includes(document.activeElement)) {
+        onResized();
+        if (usable(opener)) opener.focus({ preventScroll: true });
+      }
       filter = null;
       opener = null;
     },

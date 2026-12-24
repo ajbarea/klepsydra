@@ -37,7 +37,7 @@ export function stillness(on = null, reduce = matchMedia("(prefers-reduced-motio
 /**
  * A muted, looping video with no controls or picture-in-picture, which never
  * loads before it is played: a copy the wall measures (wall.js
- * comfortableFits) fetches and decodes nothing.
+ * wallProbe) fetches and decodes nothing.
  */
 export function loopVideo(doc = document) {
   const v = doc.createElement("video");

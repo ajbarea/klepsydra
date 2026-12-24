@@ -8,7 +8,10 @@ export const DENSITIES = ["auto", "comfortable", "compact"];
 /** A saved choice, or Auto for anything else (no file yet, an old or hand-edited value). */
 export const parseDensity = (value) => (DENSITIES.includes(value) ? value : "auto");
 
-// Auto turns compact as soon as the comfortable grid would scroll, so no card
+/** Auto's own words: while it is the choice, the density it `shows` too, as in "Auto (Compact)"; none while it has not measured. */
+export const autoWords = (choice, shows) => (choice === "auto" && shows ? `Auto (${shows === "compact" ? "Compact" : "Comfortable"})` : "Auto");
+
+// Today's streams (the wall's own cards are fitted by cardfit.js): Auto turns compact as soon as the comfortable grid would scroll, so no card
 // is ever below the fold. It turns back only once the comfortable grid would
 // still fit with this many more cards, as tall as its tallest. Rows hold
 // whole cards, so a margin in pixels would not help: one card ending and the
