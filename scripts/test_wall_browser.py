@@ -2021,7 +2021,7 @@ def tight_cards_give_and_take(wall):
     cards are not cut to a figure, keeps every row."""
     # The picked cards (#968) fit their figures at every width but with the longest notes on the narrowest wall, so
     # the figures are made this small, where a card gives up its first row and still shows its repo.
-    small = ".wall > .card:not(.orchestrator) { --stand-w: 140px !important; }"
+    small = ".wall > .card:not(.orchestrator) { --stand-w: 144px !important; }"
     # A note speaks and falls silent with no paint of its card.
     page = on_canvas(wall, busy(16))
     page.add_style_tag(content=small)

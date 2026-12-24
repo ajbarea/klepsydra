@@ -172,4 +172,5 @@
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .portrait { display: none; }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .look { position: absolute; grid-area: auto; inset: 0 auto 0 0; width: var(--lead-w); height: auto; border-radius: 0; overflow: clip; }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) video.loop { display: block; width: 100%; height: auto; pointer-events: none; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .where { flex-wrap: wrap; } /* beside his figure the chips take a second line, none cut */
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator .pill :is(.age, .when) { color: var(--text-dim); }
