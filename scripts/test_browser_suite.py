@@ -282,18 +282,21 @@ echo "${{0##*/}} $*" >>"{t}/log"
 
     def test_a_failed_check_names_its_case_file_and_line(self):
         """GitHub's annotation lands on the check itself, and a long value keeps its end, where the cause is."""
-        code = compile("def check(got):\n    failed(None, 'what', got)\n\ndef a_case(got):\n    check(got)\n", "/runner/scripts/test_wall_browser.py", "exec")
+        code = compile("def check(got):\n    failed(None, 'what', got)\n\ndef a_case(got):\n    check(got)\n\ndef raises():\n    int('x')\n\n"
+                       "def main():\n    try:\n        raises()\n    except ValueError:\n        check('50%\\r')\n", "/runner/scripts/test_wall_browser.py", "exec")
         suite = {"failed": browser_suite.failed}
         exec(code, suite)
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(out):
             os.environ.pop("KLEPSYDRA_FAIL_SHOTS", None)
             suite["a_case"]("x" * 2000 + "\nthe cause")
+            suite["main"]()
         said = out.getvalue().splitlines()
         self.assertEqual(said[0], "  at scripts/test_wall_browser.py:5 in a_case")
         self.assertTrue(said[1].startswith("::error file=scripts/test_wall_browser.py,line=5,title=Browser check failed in a_case::what: xxx"), said[1][:200])
         self.assertTrue(said[1].endswith("%0Athe cause"), said[1][-80:])
         self.assertLess(len(said[1]), 1100)
+        self.assertEqual(said[2:], ["  at scripts/test_wall_browser.py:8 in raises", "::error file=scripts/test_wall_browser.py,line=8,title=Browser check failed in raises::what: 50%25%0D"], "a case that raised")
 
     def test_an_element_that_never_rests_says_why(self):
         """Such a failure prints and annotates what the page did; any other failure watches nothing."""
@@ -316,13 +319,14 @@ echo "${{0##*/}} $*" >>"{t}/log"
             return out.getvalue(), asked
         frozen, moving, still, gone = {"frames": 0}, {"frames": 120, "moved": 119, "last": [11, 20, 30, 40]}, {"frames": 120}, {"frames": 9, "moved": 1, "last": None}
         for answer, want in ((frozen, "drew 0 frames in 2 s, and nothing is seen at rest without two"), (moving, "drew 120 frames in 2 s; #gear moved in 119 of them, from [10, 20, 30, 40] to [11,"),
-                             (still, "drew 120 frames in 2 s; #gear did not move in them"), (gone, "drew 9 frames in 2 s\n"), ({**still, "own": True}, "that the case replaced"),
+                             (still, "drew 120 frames in 2 s; #gear did not move in them"), (gone, "drew 9 frames in 2 s\n"), ({**still, "own": True}, "that the case replaced"), ({"frames": 1}, "drew 1 frames in 2 s, and nothing"),
                              (ValueError("no such page"), "could not be watched: no such page")):
             out, asked = said(answer)
             self.assertIn(f"http://wall {want}" if answer is not still and "replaced" not in want else want, out)
             self.assertIn(want.strip(), out.splitlines()[-1], "the annotation says it too")
             if not isinstance(answer, Exception):
                 self.assertEqual(asked, [(browser_suite.WATCH, "#gear", 100, 5000), 2000, (browser_suite.WATCHED, None, 100, 5000)])
+        self.assertNotIn("nothing is seen at rest", said({**frozen, "own": True})[0], "the case's own frames are not the page's")
         unstable = rest + "      - element is not stable\n    - retrying click action\n"
         self.assertIn("moved in 119", said(moving, unstable)[0])
         self.assertIn("moved in 119", said(moving, rest.replace(", enabled", ""))[0], "a hover's words")

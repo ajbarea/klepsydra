@@ -128,7 +128,7 @@ def watch(page):
 def painted(page, expression):
     """Wait for `expression`; on a timeout, print what the page still waited on, then fail as before."""
     try:
-        page.wait_for_function(expression)
+        return page.wait_for_function(expression)
     except Exception:
         seen = getattr(page, "seen", None)
         if seen:
@@ -9453,26 +9453,24 @@ def palette_streams(wall):
     reduced motion too, and when picked before it opens; Paper has a gold
     of its own, deep enough to read."""
     gold = "getComputedStyle(document.getElementById('water-clock')).getPropertyValue('--band-gold').trim()"
-    drawn = lambda hex_: painted(page, f"({INK})('{hex_}') > 500")  # noqa: E731, a frame in that ink, however busy the PC
+    # Once a frame in that ink is drawn, however busy the PC: how much of it there is, and of each other ink, in one read.
+    drawn = lambda *inks: painted(page, f"((n) => n[0] > 500 && n)({json.dumps(inks)}.map((hex) => ({INK})(hex)))").json_value()  # noqa: E731
     for motion in ("no-preference", "reduce"):
         page = open_app(wall, 1920, 1000, scheme="dark", motion=motion)
         page.keyboard.press("t")
         painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
         house = page.evaluate(gold)
-        drawn(house)
-        was = page.evaluate(INK, house)
+        was = drawn(house)[0]
         page.evaluate("window.__palette.onmessage('ocean')")
         sea = page.evaluate(gold)
-        drawn(sea)
-        now = [page.evaluate(INK, house), page.evaluate(INK, sea)]
+        now = drawn(sea, house)[::-1]
         wall.check(sea != house and was > 500 and now[0] == 0 and now[1] > 500, f"{motion}: the now line and its label turn with the accent", [house, was, sea, now])
         page.keyboard.press("t")
         page.wait_for_timeout(SETTLE_MS)
         page.evaluate("window.__palette.onmessage('paper')")
         page.keyboard.press("t")
         ink = page.evaluate(gold)
-        drawn(ink)
-        back = [ink, page.evaluate(INK, house), page.evaluate(INK, ink)]
+        back = [ink, *drawn(ink, house)[::-1]]
         wall.check(ink != house and back[1] == 0 and back[2] > 500, f"{motion}: picked while it was closed, it opens in it; Paper's gold is its own", back)
         page.close()
 

@@ -17,6 +17,7 @@ import pathlib
 import re
 import statistics
 import sys
+import traceback
 
 # Chromium can refuse a page's first screenshot ("Unable to capture screenshot") while a feature
 # Playwright turns on is on; this turns it off (microsoft/playwright#44327, their workaround).
@@ -92,7 +93,7 @@ def never_still(page, got):
         return f"{page.url} could not be watched: {(str(exc).splitlines() or [type(exc).__name__])[0]}"
     said = f"{page.url} drew {w['frames']} frames in 2 s"
     if w["own"]:
-        said += " (counted by a requestAnimationFrame that the case replaced)"
+        return f"{said}, by a requestAnimationFrame that the case replaced: that says nothing of the page's own drawing"
     if w["frames"] < 2:
         return f"{said}, and nothing is seen at rest without two: its drawing waits, perhaps behind another page's"
     if w["first"] and w["last"]:
@@ -101,14 +102,16 @@ def never_still(page, got):
 
 
 def asked_at():
-    """The check under way: its suite's file, line and case, or None outside a suite."""
-    frame = sys._getframe()
-    while frame:
+    """The check under way: its suite's file, line and function (the case's own, when main() reports that it raised), or
+    None outside a suite."""
+    def place(frame, line):
         name = pathlib.Path(frame.f_code.co_filename).name
-        if re.fullmatch(r"test_\w+_browser\.py", name) and frame.f_code.co_name != "check":
-            return f"scripts/{name}", frame.f_lineno, frame.f_code.co_name
-        frame = frame.f_back
-    return None
+        return re.fullmatch(r"test_\w+_browser\.py", name) and frame.f_code.co_name != "check" and (f"scripts/{name}", line, frame.f_code.co_name)
+    at = next((p for f, line in traceback.walk_stack(sys._getframe()) if (p := place(f, line))), None)
+    if at and at[2] == "main":
+        raised = [p for f, line in traceback.walk_tb(sys.exc_info()[2]) if (p := place(f, line)) and p[2] != "main"]
+        at = raised[0] if raised else at
+    return at
 
 
 def failed(browser, what, got):
