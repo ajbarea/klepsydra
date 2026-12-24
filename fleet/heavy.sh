@@ -419,6 +419,7 @@ beat() { [[ -n $mytk ]] && { printf '%s %s %s %s %s\n' $(( EPOCHSECONDS + ttl ))
 # and one with SLOT 0 as it ends (lost when a start is written at that moment: its start then
 # counts). PID and SLOT are 0 once another run has had that slot.
 declare -A ran=() last=() served=()
+pool=() # the agents of the runs in the pool, oldest start first
 slot_held() { # K: whether any process holds its flock, seen alike from every pid namespace
   local fd rc
   slotfile "$1"
@@ -430,7 +431,7 @@ slot_held() { # K: whether any process holds its flock, seen alike from every pi
 read_turns() { # ran, last: per agent, its runs in the pool now and when it last had a slot
   local a at pid k ns p now=${EPOCHREALTIME//[!0-9]/}
   pidns
-  ran=() last=()
+  ran=() last=() pool=()
   { while read -r a at pid k ns; do
       [[ -n $a && $at =~ ^[1-9][0-9]{15}$ && $pid =~ ^[0-9]+$ && $k =~ ^[0-9]{1,4}$ ]] || continue
       # One still to come is from before the clock went back.
@@ -440,18 +441,22 @@ read_turns() { # ran, last: per agent, its runs in the pool now and when it last
       read -r p _ <"$dir/run.$k"
       # Waiters in every pid namespace must count a run alike, or two could each wait for the
       # other: one whose heavy.sh is not seen alive from here counts while its slot is held.
-      [[ $p == "$pid" ]] && { { [[ $ns == "$myns" ]] && runs_heavy "$pid"; } || slot_held "$k"; } && ran[$a]=$(( ${ran[$a]:-0} + 1 ))
+      [[ $p == "$pid" ]] && { { [[ $ns == "$myns" ]] && runs_heavy "$pid"; } || slot_held "$k"; } && ran[$a]=$(( ${ran[$a]:-0} + 1 )) && pool+=("$a")
     done <"$dir/turns"; } 2>/dev/null
 }
-took_turn() { # this run, in slot $mine, into turns
-  local i a at pid k ns out="" past=0 old=()
+took_turn() { # this run, in slot $mine, into turns; of the ended ones only each agent's newest stays
+  local i a at pid k ns out="" past=0 old=() now=${t1//[!0-9]/}
+  local -A newer=([$agent]=1)
   pidns
   { mapfile -t old <"$dir/turns"; } 2>/dev/null
   for (( i = ${#old[@]} - 1; i >= 0; i-- )); do
     read -r a at pid k ns <<<"${old[i]}"
     [[ $k =~ ^[0-9]{1,4}$ ]] || continue
     [[ $k == "$mine" ]] && pid=0 k=0
-    [[ $k == 0 ]] && (( ++past > 120 )) && continue
+    if [[ $k == 0 ]]; then
+      [[ -n ${newer[$a]-} ]] || (( ++past > 120 )) && continue
+    fi
+    [[ $at =~ ^[1-9][0-9]{15}$ ]] && (( at <= now )) && newer[$a]=1
     out="$a $at $pid $k $ns"$'\n'$out
   done
   { printf '%s%s %s %s %s %s\n' "$out" "$agent" "${t1//[!0-9]/}" "$$" "$mine" "$myns" >"$dir/turns.$$" && mv -fT -- "$dir/turns.$$" "$dir/turns"; } 2>/dev/null && return 0
@@ -501,8 +506,10 @@ first_in_line() { # head: the live ticket whose turn it is ("" when none); stale
   next_turn
   head=${tks[REPLY]}
 }
+# As if no one else came and the runs in the pool ended in the order they started.
 behind() { # after first_in_line: REPLY, how many go before mine as the line stands; why, the first one's reason
-  local i c=0 h="" now=${EPOCHREALTIME//[!0-9]/}
+  local i c=0 h="" now=${EPOCHREALTIME//[!0-9]/} full=${#pool[@]}
+  (( full )) || full=1
   why="it came first"
   if (( by_arrival )); then
     for i in "${!tks[@]}"; do [[ ${tks[i]} == "$mytk" ]] && break; c=$((c + 1)); done
@@ -518,7 +525,11 @@ behind() { # after first_in_line: REPLY, how many go before mine as the line sta
       elif (( ${ran[$h]:-0} < ${ran[$agent]:-0} )); then why="its agent has ${ran[$h]:-0} running, this one ${ran[$agent]}"
       elif [[ ! ${tks[i]} < $mytk ]]; then why="its agent has waited longer for a turn"; fi
     fi
-    served[$i]=1 last[${whose[i]}]=$(( now + c )) c=$((c + 1))
+    h=${whose[i]} served[$i]=1 c=$((c + 1))
+    last[$h]=$(( now + 2 * c )) ran[$h]=$(( ${ran[$h]:-0} + 1 )) pool+=("$h")
+    (( ${#pool[@]} > full )) || continue
+    h=${pool[0]} pool=("${pool[@]:1}") # its slot is free: that agent had its turn
+    ran[$h]=$(( ${ran[$h]} - 1 )) last[$h]=$(( now + 2 * c + 1 ))
   done
   REPLY=$c
 }

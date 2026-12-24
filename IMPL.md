@@ -11,8 +11,11 @@
 - **Reviewed**: r2 at d99035f1: 2 Should-fix, both fixed: agents never seen before passed one that had waited longer, without end; a run
   killed with SIGKILL counted as running in another pid namespace, so two waiters waited for each other. 4 nits, fixed (tests, a folder in place of `turns`).
 - Kept on purpose: a big run that has its turn keeps it until it fits, so a small older one waits, as behind any first in line.
-- **Next**: one more fresh review, `make pre-push`, PR ("Closes #1065."), merge.
+- **Reviewed**: r3 at the merge of main: turns and admission held in 13 stress runs; 1 Should-fix (the count in "in line behind N" took the pool as frozen), 1 nit
+  (every poll read up to 120 ended runs; now one per agent), both fixed.
+- **Next**: a check of that last fix, `make pre-push`, PR ("Closes #1065."), merge.
 - **Verify**: `make test-heavy-lock`.
+
 ## Branch feat/card-fit-824 (#824, then #968): every worker's figure at one scale
 - **Slice** (layout only, today's art): `--stand-w` in `wall.css` is one length from the wall's width, shared by every worker's card; the figure hangs from the
   card's top and the card's foot cuts it (`clip-path` on `.look`, now the card's own child, so the glow and outline stay whole). No `min-height` from a worker's

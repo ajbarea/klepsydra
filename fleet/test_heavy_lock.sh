@@ -529,6 +529,14 @@ wait
 turn "$agA" a1 9 2; started a1; turn "$agB" b1 5 2; started b1
 turn "$agA" a2 0.2 2; waiting 1; turn "$agB" b2 1 2; wait
 check "an agent with a run in the pool waits for one with none, though that one had a later turn" "$(tr '\n' ' ' <"$work/turns")" "a1 b1 b2 a2 "
+# The count is of the turns before it: A's run ends before its second, and B's agent has its turn between.
+: >"$work/turns"; rm -f -- "$pl.d/turns"
+turn "$agA" a1 5; started a1
+for n in 1 2 3; do turn "$agB" "b$n" 0.2; waiting "$n"; done
+turn "$agA" a2 0.2; waiting 4; turn "$agA" a3 0.2; wait
+check "a waiter counts the turns before it, not every ticket of an agent that has fewer runs" \
+  "$(tr '\n' ' ' <"$work/turns")$(grep -ho 'in line behind [0-9]*' "$work/turn.b2" "$work/turn.b3" "$work/turn.a2" "$work/turn.a3" | tr -dc '0-9\n' | tr '\n' ' ')" "a1 b1 a2 b2 a3 b3 1 2 1 3 "
+check "and of the runs that ended only each agent's last stays on record" "$(grep -c ' 0 0 ' "$pl.d/turns")" "2"
 # A's big run keeps the free slot until it fits; an agent that never had a turn does not pass it.
 : >"$work/turns"
 turn "$agB" b1 6 2; started b1; FLEET_HEAVY_MIN_MIB=9800 turn "$agA" big 0.2 2; waiting 1

@@ -53,10 +53,13 @@ at its floor.
 Waiters hold tickets in `/tmp/fleet-heavy.lock.d`, and agents (Claude Code
 sessions) take turns. First goes the agent with the fewest runs in the pool,
 then the one that has waited longest: since its ticket came, or since its agent
-last had a slot when that is later. So an agent alone gets every slot, and one with ten tickets holds up no other. One
-that keeps a slot while it waits for room keeps its turn. Give
-each job its own `fleet heavy`: a script of ten keeps its slot for all ten. Each waiter rewrites its ticket's expiry every poll (five of its own
-polls, at least 30 s ahead), so a waiter killed outright loses its place at
+last had a slot when that is later. So an agent alone gets every slot, and one
+with ten tickets holds up no other. One that keeps a slot while it waits for
+room keeps its turn. Give each job its own `fleet heavy`: a script of ten keeps
+its slot for all ten. "In line behind N" counts the turns before this one, as
+if no one else came and the runs ended in the order they started. Each waiter
+rewrites its ticket's expiry every poll (five of its own polls, at least 30 s
+ahead), so a waiter killed outright loses its place at
 once when its pid is gone, and at its expiry when the pid was reused. Only the
 first in line takes slots. It waits for slot 1 outside the door
 (`/tmp/fleet-heavy.lock.door`) and holds the door only for one admission try,
@@ -86,7 +89,7 @@ server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`
 (the older `.1` is dropped), decided under a lock on the log; the estimate reads both. The wall reads the same runs from JSON lines in
 `$KLEPSYDRA_DIR/history/YYYY-MM-DD.jsonl` (#656): `queued` when a run must wait,
 `took` when it has its slot (`line`: when it waited its turn, behind how many
-and why, the first six times), `ran` when it ends, `left` when a waiter is stopped
+as counted then and why, the first six times), `ran` when it ends, `left` when a waiter is stopped
 in line. `took` names the slots it keeps, the pool's size as it saw it and
 `until`, when its time limit ends it, so the wall counts a run in progress and
 lets go of one that was killed without a `ran` (#974), at that time or when the
