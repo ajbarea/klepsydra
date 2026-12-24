@@ -3118,10 +3118,10 @@ echo "day log: prune and bounds (#656)"
 pd2="$work/hprune/dev.ajsoftworks.klepsydra"
 mkdir -p "$pd2/history" "$pd2/fleet"
 pn=1792400000
-for d in 0 1 2 3 5; do
+for d in 0 1 90 91 95; do
   for w in hook- ''; do : >"$pd2/history/$w$(hday $((pn - d * 86400))).jsonl"; done
 done
-: >"$pd2/history/hook-$(hday $((pn - 4 * 86400))).jsonl.full"
+: >"$pd2/history/hook-$(hday $((pn - 94 * 86400))).jsonl.full"
 : >"$pd2/history/notes.txt"
 : >"$pd2/history/Hook-1999-01-01.jsonl"
 head -c $((HISTORY_MAX_BYTES + 1)) /dev/zero >"$pd2/history/$(hday $pn).jsonl"
@@ -3131,9 +3131,9 @@ prune_fleet "$pd2" "$pn"
 check "a full mark that is a dangling link is never written through" "$([[ -e $work/dangling-full ]] && echo written || echo untouched)" "untouched"
 rm -f -- "$pd2/history/hook-$(hday $((pn - 86400))).jsonl.full"
 : >"$pd2/history/hook-$(hday $((pn - 86400))).jsonl"
-check "the prune keeps today and two days before it, for every writer, and only names it knows" \
+check "the prune keeps today and 90 days before it, for every writer, and only names it knows" \
   "$(cd "$pd2/history" && export LC_ALL=C && printf '%s ' *)" \
-  "$(hday $((pn - 2 * 86400))).jsonl $(hday $((pn - 86400))).jsonl $(hday $pn).jsonl $(hday $pn).jsonl.full Hook-1999-01-01.jsonl hook-$(hday $((pn - 2 * 86400))).jsonl hook-$(hday $((pn - 86400))).jsonl hook-$(hday $pn).jsonl notes.txt "
+  "$(hday $((pn - 90 * 86400))).jsonl $(hday $((pn - 86400))).jsonl $(hday $pn).jsonl $(hday $pn).jsonl.full Hook-1999-01-01.jsonl hook-$(hday $((pn - 90 * 86400))).jsonl hook-$(hday $((pn - 86400))).jsonl hook-$(hday $pn).jsonl notes.txt "
 : >"$pd2/history/hook-$(hday $pn).jsonl.full"
 history_append "$pd2" "$pn" $'{"x":1}\n'
 check "a file marked full takes no more lines" "$(wc -c <"$pd2/history/hook-$(hday $pn).jsonl")" "0"
