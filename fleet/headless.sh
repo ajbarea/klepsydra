@@ -220,7 +220,7 @@ run_job() { # NAME
   now_cs; t0_cs=$NOW_CS deadline_cs=$((t0_cs + timeout_s * 100))
   local max_resumes=${FLEET_HEADLESS_RESUMES:-4}
   [[ $max_resumes =~ ^[0-9]{1,3}$ ]] && max_resumes=$((10#$max_resumes)) || max_resumes=4
-  local rc=0 resumes=0 waits=0 spent=null sid="" outcome="" res="" last_res="" partial=false lines left rem input text why=""
+  local rc=0 resumes=0 waits=0 spent=null sid="" outcome="" res="" last_res="" partial=false lines left rem input text said why=""
   local reset="" reset_known=""
   local -a args
   stopping=0 cpid=""
@@ -315,8 +315,14 @@ run_job() { # NAME
     resumes=$((resumes + 1))
     jq -c --argjson n "$resumes" '. + {resumes: $n}' "$dir/job.json" >"$dir/job.json.tmp" && mv -f -- "$dir/job.json.tmp" "$dir/job.json"
     job_day spend "$spent"
+    said=$text
+    if (( ${#text} > 200 )); then
+      # Less the word the cut goes through: the end of a token has no form to mask it by.
+      said=${text: -200}
+      if [[ $said == *[[:space:]]* ]]; then said=${said#*[[:space:]]}; else said=""; fi
+    fi
     flog WARN "headless job resumed: $why" name="$name" resume="$resumes/$max_resumes" \
-      cost_usd="$spent" budget_left_usd="$rem" said="$(tail -c 200 <<<"$text" | tr '\n' ' ')"
+      cost_usd="$spent" budget_left_usd="$rem" said="${said//$'\n'/ }"
   done
   trap - TERM INT HUP
   now_cs

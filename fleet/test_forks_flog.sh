@@ -33,9 +33,22 @@ counts() {
   printf '%s: %s' "$(<"$work/n")" "$(sort "$work/programs" | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }')"
 }
 
+# The processes counts traced, one a line: what each ran, and what the one that started it was running.
+started() {
+  awk '/execve\(.*"mark"\]/ { on = 1 }
+    /execve\("/ && !/ENOENT/ { split($0, p, "\""); sub(/.*\//, "", p[2]); ran[$1] = ran[$1] " " p[2]; now[$1] = p[2] }
+    / (clone|clone3|fork|vfork)(\(| resumed).* = [0-9]+$/ {
+      now[$NF] = now[$1] " subshell"
+      if (on) { kid[++n] = $NF; by[$NF] = now[$1] } }
+    END { for (i = 1; i <= n; i++) print by[kid[i]] " started:" (ran[kid[i]] == "" ? " a subshell that runs no program" : ran[kid[i]]) }' "$work/trace"
+}
+
 got=$(counts 3) want="9: 3 flock, 3 jq"
 if [[ $got != "$want" ]]; then
   printf '  FAIL a line in the fleet log starts more than it needs\n       want: %s\n       got:  %s\n' "$want" "$got"
+  names=$(started)
+  printf '       %s\n' "${names//$'\n'/$'\n'       }"
+  [[ -z ${GITHUB_ACTIONS:-} ]] || printf '::error file=fleet/test_forks_flog.sh,title=a log line starts more than it needs::want %s%%0Agot %s%%0A%s\n' "$want" "$got" "${names//$'\n'/%0A}"
   exit 1
 fi
 [[ $(wc -l <"$FLEET_STATE/log/fleet.log") == 4 ]] || { echo "  FAIL the four lines are not in the log"; exit 1; }
