@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/card-art-824 (#824): the fourteen workers redrawn on one canvas
+- **Slice**: `assets/portraits/workers/` holds the pictures AJ's cast round kept, their prompts and `marks.json` (where each face sits, and the picture's SHA-256);
+  `scripts/cut_workers.py` puts each on the shared 9:16 canvas, cuts six sizes, writes the theme's `head` and `stand` and the licences, and refuses a face
+  off the shared lines or a body that stops short of, or fades at, the bottom edge. CI runs `scripts/test_cut_workers.py`.
+- **Back out one picture**: take its line out of `marks.json` and its source out of the folder, run `scripts/cut-portraits.py` (it then cuts that name again) and put the theme's old line back by git.
+- **Reviewed**: r1 (fresh Opus), no Blocking, 2 Should-fix (a refused cut wrote its faces; Argos's cloak squared the card's corner) and 4 nits, fixed. The verify pass: clean, two gaps in the tests and the script's crashes on a broken line, closed.
+- **Next**: merge PR #1085, then the stack on it: feat/wall-fit-968, feat/session-view-968, feat/cards-pick-968; and feat/titlebar-1051.
+- **Verify**: `uv run scripts/test_cut_workers.py`; `node --test src/*.test.js`; the wall suite's `workers_at_one_scale portrait_dialog figure_stands_on_its_card`.
+
 ## Branch feat/fair-1065 (#1065): agents take turns in the heavy pool's line
 - **Slice**: `heavy.sh`: a ticket names its agent (the Claude Code session, "-" outside one). `first_in_line` picks the agent with the fewest runs in the pool,
   then the one that has waited longest: since its ticket came, or since that agent last had a slot when that is later. `LOCK.d/turns` keeps each start and end.
@@ -17,15 +26,6 @@
   (the docs say so), and a clock set back can lose when an agent last had a slot until its next one.
 - **Next**: `make pre-push`, PR ("Closes #1065."), merge.
 - **Verify**: `make test-heavy-lock`.
-
-## Branch feat/card-art-824 (#824): the fourteen workers redrawn on one canvas
-- **Slice**: `assets/portraits/workers/` holds the pictures AJ's cast round kept, their prompts and `marks.json` (where each face sits, and the picture's SHA-256);
-  `scripts/cut_workers.py` puts each on the shared 9:16 canvas, cuts six sizes, writes the theme's `head` and `stand` and the licences, and refuses a face
-  off the shared lines or a body that stops short of, or fades at, the bottom edge. CI runs `scripts/test_cut_workers.py`.
-- **Back out one picture**: take its line out of `marks.json` and its source out of the folder, run `scripts/cut-portraits.py` (it then cuts that name again) and put the theme's old line back by git.
-- **Reviewed**: r1 (fresh Opus), no Blocking, 2 Should-fix (a refused cut wrote its faces; Argos's cloak squared the card's corner) and 4 nits, fixed. The verify pass: clean, two gaps in the tests and the script's crashes on a broken line, closed.
-- **Next**: merge PR #1085, then the stack on it: feat/wall-fit-968, feat/session-view-968, feat/cards-pick-968; and feat/titlebar-1051.
-- **Verify**: `uv run scripts/test_cut_workers.py`; `node --test src/*.test.js`; the wall suite's `workers_at_one_scale portrait_dialog figure_stands_on_its_card`.
 
 ## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
 - **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside
