@@ -10,7 +10,7 @@
 - **Next**: gate, the second fresh reader, CI, merge.
 - **Open in the logs**: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts;
   most `flog` calls give no `event=`; `ci_gate.py` and the guard keep their own lines.
-- **Verify**: `cargo test --lib -- mask:: logfmt::` in `src-tauri/fleet` (heavy pool), `python3 -I fleet/test_flog.py`.
+- **Verify**: `cargo test --lib -- mask:: logfmt::` in `src-tauri/fleet` (heavy pool), `python3 -I fleet/test_flog.py`, `bash fleet/test_forks_flog.sh`.
 
 ## Branch feat/phone-927 (#927): the phone wall's one-row header
 - **Slice**: `src/fleet/phonebar.js` (pure: counts, the status button's words, the account in use, Open work's rows, a card's task), `phonetop.js` and `phonetop.css`

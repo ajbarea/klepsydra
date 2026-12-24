@@ -199,20 +199,21 @@ fleet_version() {
 flog() {
   local level=$1 message=$2 kv now=$EPOCHREALTIME ts out chars=${#2}
   shift 2
-  local -a own=() by
+  local -a own=() keys
   for kv in "$@"; do own+=("${kv%%=*}" "${kv#*=}") chars=$((chars + ${#kv})); done
   [[ -n $FLEET_VERSION ]] || fleet_version || :
   [[ -n $FLOG_JQ ]] || IFS= read -r -d '' FLOG_JQ 2>/dev/null <"$FLEET_LIB_DIR/flog.jq" || :
   TZ=UTC0 printf -v ts '%(%Y-%m-%dT%H:%M:%S)T.%sZ' "${now%[.,]*}" "${now: -6:3}"
-  by=(--arg ts "$ts" --arg level "$level" --arg target "$FLEET_TARGET" --arg service fleet
+  keys=(--arg ts "$ts" --arg level "$level" --arg target "$FLEET_TARGET" --arg service fleet
     --arg version "$FLEET_VERSION" --arg run_id "$FLEET_RUN_ID" --arg trace_id "$FLEET_TRACE_ID"
     --arg span_id "$FLEET_SPAN_ID" --arg parent_span_id "$FLEET_PARENT_SPAN"
     --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}")
+  # exec: the process of the substitution becomes jq, so a line starts one less.
   if [[ -z $FLOG_JQ ]] || ! out=$(
     if (( chars > 30000 )); then
-      jq -rnc "$FLOG_JQ" "${by[@]}" --rawfile long <(printf '%s\0' "$message" "${own[@]}")
+      exec jq -rnc "$FLOG_JQ" "${keys[@]}" --rawfile long <(printf '%s\0' "$message" "${own[@]}")
     else
-      jq -rnc "$FLOG_JQ" "${by[@]}" --args -- "$message" "${own[@]}"
+      exec jq -rnc "$FLOG_JQ" "${keys[@]}" --args -- "$message" "${own[@]}"
     fi
   ); then
     # Not the message itself: only jq masks what is secret in it.
