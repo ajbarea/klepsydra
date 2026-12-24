@@ -43,8 +43,10 @@ fn token(t: &[u8]) -> Option<usize> {
     let len = match t[0] {
         b's' => run(rest, |b| in_token(b) && !matches!(b, b'.' | b'%')),
         b'A' => {
-            return (run(rest, |b| b.is_ascii_digit() || b.is_ascii_uppercase()) >= 16)
-                .then_some(20)
+            // No more than it takes: a long run of capitals would be read again from each key in it.
+            let key = &rest[..rest.len().min(16)];
+            return (run(key, |b| b.is_ascii_digit() || b.is_ascii_uppercase()) == 16)
+                .then_some(20);
         }
         b'x' => run(rest, in_token),
         _ => {
@@ -686,6 +688,16 @@ mod tests {
                 assert_eq!(cut_token(&head), "highs_ é [masked]", "{start} {end}");
             }
         }
+    }
+
+    /// Reading a run again from each key in it takes seconds here.
+    #[test]
+    fn a_long_run_of_keys_takes_no_time() {
+        let began = std::time::Instant::now();
+        for start in ["AKIA", "sk-ant-", "ghp_", "ghs_eyJ", "xoxb-", "github_pat_"] {
+            tokens(&start.repeat((128 << 10) / start.len()));
+        }
+        assert!(began.elapsed().as_secs() < 2, "{:?}", began.elapsed());
     }
 
     #[test]

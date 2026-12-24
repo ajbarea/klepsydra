@@ -421,9 +421,30 @@ class Flog(unittest.TestCase):
             [],
         )
         self.assertIn(
-            r"ERROR a line is missing from the fleet log: jq could not write $'the disk is full\n\E[31m'",
+            "ERROR a line of fleet::x is missing from the fleet log: jq could not write its 22 characters\n",
             self.said,
         )
+        self.assertNotIn("disk", self.said, "only jq masks what is secret in it")
+
+    def test_a_text_too_long_for_a_command_line_is_logged(self) -> None:
+        """Linux takes no argument over 128 KiB."""
+        token = "ghp_" + "EXAMPLE1" * 4 + "abcd"
+        script = (
+            'long=$(head -c "$SIZE" /dev/zero | sed "s/./$CHAR/g"); '
+            'flog WARN "refused $SAID é" "out=$long" n:=3 last=; flog WARN "$long"'
+        )
+        for char, size in (("x", 200_000), ("😀", 33_000), ("x", 5000)):
+            with self.subTest(char=char, size=size):
+                (self.tmp / "log/fleet.log").unlink(missing_ok=True)
+                got, long, _ = self.flog(
+                    "INFO", "m", set_=script, SAID=token, CHAR=char, SIZE=str(size)
+                )
+                cut = char * 4096 + f"[cut, 4096 of {size} characters]"
+                self.assertEqual(got["message"], "refused [masked] é")
+                self.assertEqual((got["out"], got["n"], got["last"]), (cut, 3, ""))
+                self.assertEqual(long["message"], cut)
+                self.assertNotIn("", got)
+                self.assertNotIn("EXAMPLE1", self.said)
 
     def test_a_line_waits_for_the_lock(self) -> None:
         held = (

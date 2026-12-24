@@ -194,21 +194,30 @@ fleet_version() {
 # share (flog.jq writes it, with values under secret-looking names masked), and the same as
 # plain text on stderr. KEY:=VALUE gives a number or a true/false as one, not as text. Each line
 # carries this process's trace and span ids and, run from a Claude Code session, that session's
-# id as caller_session (the session a line is about stays session_id).
+# id as caller_session (the session a line is about stays session_id). A long text reaches jq
+# in a file: Linux takes no argument over 128 KiB, and 30,000 characters are at most 120,000 bytes.
 flog() {
-  local level=$1 message=$2 kv now=$EPOCHREALTIME ts out
+  local level=$1 message=$2 kv now=$EPOCHREALTIME ts out chars=${#2}
   shift 2
-  local -a own=()
-  for kv in "$@"; do own+=("${kv%%=*}" "${kv#*=}"); done
+  local -a own=() by
+  for kv in "$@"; do own+=("${kv%%=*}" "${kv#*=}") chars=$((chars + ${#kv})); done
   [[ -n $FLEET_VERSION ]] || fleet_version || :
   [[ -n $FLOG_JQ ]] || IFS= read -r -d '' FLOG_JQ 2>/dev/null <"$FLEET_LIB_DIR/flog.jq" || :
   TZ=UTC0 printf -v ts '%(%Y-%m-%dT%H:%M:%S)T.%sZ' "${now%[.,]*}" "${now: -6:3}"
-  if [[ -z $FLOG_JQ ]] || ! out=$(jq -rnc "$FLOG_JQ" --arg ts "$ts" --arg level "$level" --arg target "$FLEET_TARGET" \
-    --arg message "$message" --arg service fleet --arg version "$FLEET_VERSION" --arg run_id "$FLEET_RUN_ID" \
-    --arg trace_id "$FLEET_TRACE_ID" --arg span_id "$FLEET_SPAN_ID" --arg parent_span_id "$FLEET_PARENT_SPAN" \
-    --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}" \
-    --args -- "${own[@]}"); then
-    printf '%s a line is missing from the fleet log: jq could not write %q\n' "$level" "$message" >&2 || :
+  by=(--arg ts "$ts" --arg level "$level" --arg target "$FLEET_TARGET" --arg service fleet
+    --arg version "$FLEET_VERSION" --arg run_id "$FLEET_RUN_ID" --arg trace_id "$FLEET_TRACE_ID"
+    --arg span_id "$FLEET_SPAN_ID" --arg parent_span_id "$FLEET_PARENT_SPAN"
+    --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}")
+  if [[ -z $FLOG_JQ ]] || ! out=$(
+    if (( chars > 30000 )); then
+      jq -rnc "$FLOG_JQ" "${by[@]}" --rawfile long <(printf '%s\0' "$message" "${own[@]}")
+    else
+      jq -rnc "$FLOG_JQ" "${by[@]}" --args -- "$message" "${own[@]}"
+    fi
+  ); then
+    # Not the message itself: only jq masks what is secret in it.
+    printf '%s a line of %s is missing from the fleet log: jq could not write its %s characters\n' \
+      "$level" "$FLEET_TARGET" "$chars" >&2 || :
     return 0
   fi
   [[ -d ${FLEET_LOG%/*} ]] || mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null || :

@@ -1,5 +1,5 @@
 # The fleet log's lines (flog in lib.sh): techne's shared log schema, written by
-# the one jq each line starts. $ARGS.positional is the event's own fields, NAME
+# the one jq each line starts. It gets the message and the event's own fields, NAME
 # then VALUE, in turn; every value is text, but a NAME ending in ":" takes a
 # JSON scalar (duration_ms: 12).
 
@@ -199,4 +199,6 @@ def plain($by; $own):
   [$by.level, $by.message, ($own | to_entries[] | "\(.key)=\(.value)")] | join(" ") | tokens
   | if test("[\\x00-\\x1f\u007f-\u009f\u2028\u2029]") then text[1:-1] | gsub("[\u007f-\u009f]"; "?") else . end;
 
-$ARGS.named as $by | own($ARGS.positional) as $own | line($by; $own) | fitted, plain($by; $own)
+# The message, then the event's own fields: as arguments, or in a file with a NUL after each.
+($ARGS.named.long | if . then split("\u0000")[:-1] else $ARGS.positional end) as $args
+| ($ARGS.named | .message = $args[0]) as $by | own($args[1:]) as $own | line($by; $own) | fitted, plain($by; $own)

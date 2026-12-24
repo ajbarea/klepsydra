@@ -5,7 +5,9 @@
   finished line and on stderr. A token that a cut goes through is masked before it, and a stack trace before it is measured and cut.
 - The rules are the shared schema's `x-tokens`; tests in both languages hold their patterns to it, and build each kind at its real length from pieces
   (a scanner refuses a commit that holds one). `fleet/applog.py`, the schema and the samples are techne's files (`sync_logger.py --check`).
-- **Next**: gate, PR, review, CI, merge.
+- A text over 30,000 characters reaches `jq` in a file (Linux takes no longer argument), so its line is no longer lost or shown raw on stderr.
+- **Reviewed** (PR #1044): r1 1 Blocking, 3 Should-fix; all fixed but `ci_gate.py`'s own unmasked lines, which are techne#654's next step.
+- **Next**: gate, the second fresh reader, CI, merge.
 - **Open in the logs**: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts;
   most `flog` calls give no `event=`; `ci_gate.py` and the guard keep their own lines.
 - **Verify**: `cargo test --lib -- mask:: logfmt::` in `src-tauri/fleet` (heavy pool), `python3 -I fleet/test_flog.py`.
