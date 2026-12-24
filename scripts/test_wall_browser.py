@@ -1343,7 +1343,8 @@ def workers_at_one_scale(wall):
     cut = page.evaluate("""() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator, .has-loop)')].map((c) => {
       c.classList.add('arriving');
       for (const a of c.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 396; }
-      const [top, side] = getComputedStyle(c.querySelector('.look')).clipPath.match(/-?[\\d.]+px/g).map(parseFloat);
+      const clip = getComputedStyle(c.querySelector('.look')).clipPath, px = clip.match(/-?[\\d.]+px/g).map(parseFloat);
+      const [top, side] = clip.startsWith('shape') ? [px[1], px[0]] : px; // shape(from x y, ...) or inset(top side bottom)
       const look = c.querySelector('.look').getBoundingClientRect(), art = c.querySelector('.figure').getBoundingClientRect();
       c.classList.remove('arriving');
       return { name: c.querySelector('.name').textContent, over: Math.round(look.top - art.top), left: Math.round(look.left - art.left), top, side };
