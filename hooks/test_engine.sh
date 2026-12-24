@@ -68,6 +68,14 @@ check "$(run agy "{\"conversationId\":\"11111111-2222-4333-8444-555555555555\",\
 { printf '%s\n' '{"type":"PLANNER_RESPONSE","content":"far back"}'; head -c 1100000 /dev/zero | tr '\0' x; echo; } >"$work/logs2/transcript.jsonl"
 check "$(run agy "{\"conversationId\":\"11111111-2222-4333-8444-555555555555\",\"transcriptPath\":\"$work/logs2/transcript.jsonl\"}" Stop | jq -r .last_assistant_message)" ""
 
+# Any user may read a command line: the reply is never in one (#968).
+mkdir -p "$work/jq-args"
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/jq-args.log"\nexec "%s" "$@"\n' "$work" "$(command -v jq)" >"$work/jq-args/jq"
+chmod +x "$work/jq-args/jq"
+printf '%s\n' '{"type":"PLANNER_RESPONSE","content":"said in private"}' >"$work/logs2/transcript.jsonl"
+check "$(PATH="$work/jq-args:$PATH" run agy "{\"conversationId\":\"11111111-2222-4333-8444-555555555555\",\"transcriptPath\":\"$work/logs2/transcript.jsonl\"}" Stop | jq -r .last_assistant_message)" "said in private"
+check "$(grep -c -- --rawfile "$work/jq-args.log") $(grep -c 'said in private' "$work/jq-args.log")" "1 0"
+
 # Turn boundary stops the search: turn one reply does not leak into turn two narration
 mkdir -p "$work/logs3"
 cat >"$work/logs3/transcript.jsonl" <<'EOF'

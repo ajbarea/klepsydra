@@ -60,10 +60,11 @@ if [[ "$engine" == "agy" && ( "$target_event" == "Stop" || "$target_event" == "P
   fi
 fi
 
+# The reply goes in through a file descriptor: any user may read a command line.
 printf '%s' "$input" | jq -c \
   --arg engine "$engine" \
   --arg event "$target_event" \
-  --arg last_msg "$last_msg" '
+  --rawfile last_msg <(printf '%s' "$last_msg") '
   def text: if type == "string" then . else "" end;
   {
     session_id: ((.conversationId // .sessionId // .session_id) | text),

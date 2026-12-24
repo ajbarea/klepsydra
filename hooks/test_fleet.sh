@@ -503,9 +503,15 @@ mkdir -p "$work/jq-args"
 printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/jq-args.log"\nexec "%s" "$@"\n' "$work" "$(command -v jq)" >"$work/jq-args/jq"
 chmod +x "$work/jq-args/jq"
 fire stop.json '.last_assistant_message = "said in private"'
-fire stop.json '.last_assistant_message = "and this too"' PATH="$work/jq-args:$PATH"
+jq -cn '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:"said in private, on the way"}]}}' >"$work/private.jsonl"
+for event in user-prompt pre-tool-question post-tool-bash stop; do
+  now=$((now + 1))
+  fire "$event.json" ".transcript_path = \"$work/private.jsonl\" | if .hook_event_name == \"Stop\" then .last_assistant_message = \"said in private too\" else . end" PATH="$work/jq-args:$PATH"
+  [[ $event == post-tool-bash ]] && private_said=$(field .said.text)
+done
 check "#968: what was said never shows on a command line" \
-  "$(field '.reply.text') $(grep -c . "$work/jq-args.log" | sed 's/^[1-9][0-9]*$/seen/') $(grep -c 'said in private\|and this too' "$work/jq-args.log")" '"and this too" seen 0'
+  "$private_said $(field .reply.text) $(($(grep -c -- --rawfile "$work/jq-args.log") >= 4)) $(grep -c 'said in private' "$work/jq-args.log")" \
+  '"said in private, on the way" "said in private too" 1 0'
 # A reply keeps its own whole text, through the narration and the prompt that come after it.
 now=1792353084
 fire stop.json ".last_assistant_message = \"$long_msg\""
