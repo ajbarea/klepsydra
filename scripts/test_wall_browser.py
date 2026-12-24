@@ -987,7 +987,7 @@ def browser_chip(wall):
 def drawer_opens_and_returns_focus(wall):
     """The header button and a chip open the Ledger; Esc and Close shut it
     and focus goes back to the opener."""
-    page = wall.open(1920, 1000, 16)
+    page = comfortable(wall, 1920, 16)  # the smallest cards have no chip
     page.focus("#ledger-open")
     page.keyboard.press("Enter")
     page.wait_for_selector("#ledger .ledger-content table")
@@ -1234,7 +1234,7 @@ def drawer_states(wall):
     page.close()
 
     # A read that fails after Show all keeps focus in the dialog too.
-    page = wall.open(1920, 1000, 16)
+    page = comfortable(wall, 1920, 16)  # the smallest cards have no chip
     page.locator(".card[data-key='demo-2-af_bella'] .chip").click()
     page.wait_for_selector("#ledger-show-all")
     page.unroute("**/ledger-demo.json")
@@ -5484,7 +5484,7 @@ def ledger_button_keeps_focus(wall):
     """The Ledger button toggles: shutting a Ledger a chip opened keeps focus
     on the button; Close and Esc give it back to the chip, docked or as the
     narrow dialog."""
-    page = wall.open(1920, 1000, 16)
+    page = comfortable(wall, 1920, 16)  # the smallest cards have no chip
     chip = page.locator(".card[data-key='demo-2-af_bella'] .chip")
     chip.click()
     page.wait_for_selector("#ledger .scope")
