@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
+- **Cause**: `forget_reported` dropped a reported pane that works again, and the watch set was read later. A pane that died between the two was in neither, so no GONE.
+- **Fix**: `watch-loop.sh` keeps each dropped pane in `RELEASED` until a `watch-panes.sh` that has it starts; one that left tmux first is reported GONE.
+- **Tests**: a stand-in `tmux` ends the pane just before, or just after, its screen is read. Both checks fail on the old code (87 passed, 2 failed) and pass on this (89).
+- Also: `test_heavy_lock.sh` writes its memory reading in one step, and its repeat check no longer comes near the time limit. That failure was seen once in CI (run 51566312819) and not reproduced.
+- **Next**: review, rebase on main once #1060 is in, PR.
+- **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
+
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
 - **Done**: `mask.rs` (`tokens`, `cut_token`), `logfmt.rs` and `flog.jq` mask Anthropic, GitHub, AWS and Slack tokens in any text of a line, on the
   finished line and on stderr. A token that a cut goes through is masked before it, and a stack trace before it is measured and cut.

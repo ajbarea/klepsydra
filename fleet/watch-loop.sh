@@ -48,7 +48,9 @@ watched() {
 }
 # Keep only the reported panes still registered, minus PANE and each one that
 # works again (busy, or another done line), which is watched again: a limit or
-# a death in its next turn still wakes him.
+# a death in its next turn still wakes him. Each one dropped so waits in RELEASED
+# until a watch-panes has it: it may be gone before the set is read (#1059).
+RELEASED=""
 forget_reported() { # [PANE]
   local tmp p key s keep="" live
   [[ -s $REPORTED ]] || return 0
@@ -59,9 +61,10 @@ forget_reported() { # [PANE]
     # Reported, then gone with its session still open (a crash after its turn): GONE too.
     if [[ $live != *" $p "* ]]; then queue_gone "$p"; continue; fi
     s=$(screen "$p" 2>/dev/null)
-    busy "$s" && continue
     screen_parse "$s"
-    [[ $(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1) == "$key" ]] || continue
+    if busy "$s" || [[ $(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1) != "$key" ]]; then
+      RELEASED+="$p "; continue
+    fi
     keep+="$p"$'\t'"$key"$'\n'
   done <"$REPORTED"
   tmp=$REPORTED.$$
@@ -82,6 +85,15 @@ queue_gone() { # SET [SAID]: SAID, a pane already reported GONE
     printf '%s\n' "fleet-watch: GONE $p${n:+ ($n)}" >>"$PENDING"
     flog INFO "watch: reported" event=fleet.watch.report kind=GONE line="GONE $p"
   done
+}
+# The released panes SET, just read, does not hold: one that left tmux is GONE. Those
+# it holds stay in RELEASED until a watch-panes on it starts.
+settle_released() { # SET
+  local p kept=""
+  for p in $RELEASED; do
+    if [[ " $1 " == *" $p "* ]]; then kept+="$p "; else queue_gone "$p"; fi
+  done
+  RELEASED=$kept
 }
 reported() { # PANE
   forget_reported "$1"
@@ -146,6 +158,7 @@ while :; do
   deliver_pending
   forget_reported
   set=$(watched)
+  settle_released "$set"; RELEASED="" # the rest are in the set watched from here
   # shellcheck disable=SC2086 # the set is pane ids, split on purpose
   IDLE_S=$IDLE_S WATCH_TICK=$TICK_S WATCH_SINCE_FILE=$SINCE bash "$here/watch-panes.sh" $set >"$OUT" 2>/dev/null &
   wpid=$!
@@ -156,7 +169,9 @@ while :; do
     kill -0 "$wpid" 2>/dev/null || break
     deliver_pending
     forget_reported
-    if [[ $(watched) != "$set" ]]; then
+    now=$(watched)
+    settle_released "$now"
+    if [[ $now != "$set" ]]; then
       kill "$wpid" 2>/dev/null
       changed=1
       break

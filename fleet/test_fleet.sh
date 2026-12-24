@@ -5950,7 +5950,21 @@ wl_o=$(pane wlorch "$rot_idle"); wl_w=$(pane wlwork '{"above":["⏺ working"],"b
 printf '%s\n' "$wl_o" >"$FLEET_STATE/orchestrator.pane"
 printf '%s\tkv-larger\t/b.src\n' "$wl_w" >"$REGISTRY"
 mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; echo 0 >"$FLEET_STATE/ci/alerts.seen"
-ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
+# A tmux for the watcher: a pane named in wl-dies-before or wl-dies-after goes just before, or just
+# after, its screen is read, the two gaps a crash can fall in once it was reported (#1059).
+mkdir -p "$work/wlbin"
+cat >"$work/wlbin/tmux" <<EOF
+#!/usr/bin/env bash
+real=$(command -v tmux)
+pane=\${!#}
+goes() { [[ " \$* " == *" capture-pane "* && \$pane == "\$(cat "$work/wl-dies-\$when" 2>/dev/null)" ]]; }
+when=before; if goes "\$@"; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; fi
+"\$real" "\$@"; rc=\$?
+when=after; if goes "\$@"; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; fi
+exit "\$rc"
+EOF
+chmod +x "$work/wlbin/tmux"
+ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/wlbin:$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
 wl=$!
 sleep 1
 printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "main", "text": "CI Pipeline failed", "run_id": 1}' >>"$FLEET_STATE/ci/alerts.jsonl"
@@ -6013,6 +6027,22 @@ t kill-window -t "$wl_i"
 until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (idle-one)" 30
 check "#558 (review 2): an agent reported idle that then crashes still wakes him GONE" \
   "$(grep -c "^SUBMIT fleet-watch: GONE $wl_i (idle-one)" "$work/wlorch2.log")" "1"
+for wl_when in before after; do
+  state wlorch2 "$rot_idle"
+  wl_i=$(pane "wl$wl_when" '{"above":["⏺ Done. done 11:41 AM"]}'); settle
+  WC4=44444444-2222-4333-8444-00000000001${#wl_when}
+  jq -cn --arg p "$wl_i" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC4.json"
+  printf '%s\t%s-one\t/i.src\t%s\n' "$wl_i" "$wl_when" "$WC4" >>"$REGISTRY"
+  until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i ($wl_when-one)" 40
+  state wlorch2 "$rot_idle"
+  # Only a screen at work again drops a pane from the reported list while it still lives.
+  [[ $wl_when == before ]] || state wlafter '{"above":["⏺ working again"],"busy":true}'
+  printf '%s\n' "$wl_i" >"$work/wl-dies.new"; mv -f -- "$work/wl-dies.new" "$work/wl-dies-$wl_when"
+  until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i ($wl_when-one)" 30; sleep 2
+  check "#1059: a reported agent that crashes $wl_when the watcher reads its screen wakes him GONE, once" \
+    "$(grep -c "^SUBMIT fleet-watch: GONE $wl_i ($wl_when-one)" "$work/wlorch2.log")" "1"
+  rm -f -- "$work/wl-dies-$wl_when" "$KLEPSYDRA_DIR/fleet/$WC4.json"
+done
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"
 kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
 check "#558: a TERM (systemd's stop) leaves no watch-panes behind" \

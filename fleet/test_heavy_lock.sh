@@ -199,7 +199,8 @@ unset FLEET_HEAVY_SLOTS FLEET_HEAVY_MEMINFO FLEET_HEAVY_CGROUP
 # reads what each case writes, never this machine's memory.
 pl="$work/pool/heavy.lock" plog="$work/pool/runs.tsv" cgr="$work/cg"
 mkdir -p "$work/pool" "$cgr" "$work/psi"
-mi() { printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' $(($1 << 10)) $(($2 << 10)) >"$work/mi"; } # TOTAL_MIB AVAIL_MIB
+# TOTAL_MIB AVAIL_MIB, whole or not at all: a waiter that reads it half written sees another room (#1059).
+mi() { printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' $(($1 << 10)) $(($2 << 10)) >"$work/mi.new" && mv -f -- "$work/mi.new" "$work/mi"; }
 psi() { printf 'some avg10=%s avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "$2" >"$work/psi/$1"; } # memory|cpu AVG10
 mi 16384 12000; psi memory 0.00; psi cpu 0.00
 pv() { # heavy.sh on the private pool, 8 CPUs, no cgroup over it; a case that hangs fails at PT s (40)
@@ -307,8 +308,9 @@ said_while() { # SAY_S AVAIL_MIB...: the waiter's memory lines, with that MemAva
   wait "$h" "$w"
   grep -c 'waiting.*: memory: ' "$work/say.err"
 }
+# 30 s: a slow PC must not reach the time limit, which says it again too.
 check "a wait for memory is said again when its room moved, not when it moved a little" \
-  "$(said_while 10 8000 8000 8600 8650) $(grep -c 'still waiting: memory: this run needs ~9000 MiB, room 696[0-9] MiB (6962 MiB at' "$work/say.err")" "2 1"
+  "$(said_while 30 8000 8000 8600 8650) $(grep -c 'still waiting: memory: this run needs ~9000 MiB, room 696[0-9] MiB (6962 MiB at' "$work/say.err")" "2 1"
 check "and unmoved, once when its time has not come" "$(said_while 300 8000 8100 8000)" "1"
 n=$(said_while 2 8000 8000 8000)
 check "and unmoved, again after its time, not every poll" "$(( n >= 2 && n <= 4 ))" "1"
