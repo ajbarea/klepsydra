@@ -4,7 +4,7 @@
 - **Slice**: `plainText` in `src/fleet/model.js`, the one cleaner behind a card's prompt, reply and narration on the desktop wall and the phone. A table's rows read "name: cell, cell; ...", its marks go; a pipe in prose
   or code stays. A message at the hook's length (`KEPT_CHARS` = `PROMPT_CHARS`) may have lost its end, so there alone headings with no rule yet, or half a rule, count as a table, and an opening `**` left alone goes.
 - **Checked**: about 24,700 of this PC's own messages, cut at 300, leave no `|---|` outside a code block (the reviewer's run). keryx cleans the spoken text itself and already drops tables.
-- **Reviewed**: r1 (fresh Opus, on 5f8b0fde): 2 Should-fix (whole messages were treated as cut; a cut after an alignment colon showed the rule), 4 nits; fixed but a quoted table (`> | a |`), which shows as on main.
+- **Reviewed**: r1 (fresh Opus, on 5f8b0fde): 2 Should-fix (whole messages were treated as cut; a cut after an alignment colon showed the rule), 4 nits; fixed but a quoted table (`> | a |`), which shows as on main. r2 (on 0b4bba6b): clean, 5 nits, fixed but one (a quote right under a table reads as a row).
 - **Verify**: `node --test src/fleet-model.test.js`. **Next**: CI, merge.
 
 ## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2

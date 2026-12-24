@@ -584,19 +584,19 @@ export function plainText(md) {
   const endTable = (more) => {
     if (!table) return;
     const words = table.filter(Boolean).join("; ");
-    lines.push(more && words && !/[.!?:;]\**$/.test(words) ? `${words}.` : words);
+    lines.push(more && words && !/[.!?:;][*_`]*$/.test(words) ? `${words}.` : words);
     table = null;
   };
   const all = String(md).split(/\r?\n/);
   const cut = [...String(md)].length >= KEPT_CHARS;
   for (const [i, raw] of all.entries()) {
-    if (!fenced && raw.includes("|")) {
+    if (!fenced && raw.includes("|") && !/^\s*(```|~~~)/.test(raw)) {
       if (table && !blank) { table.push(rowText(raw)); continue; }
       endTable(true); // a blank line ends a table
       // Headings: the rule is the next line, or a cut message ends before it could be.
       const next = all[i + 1];
       const last = cut && i + 2 >= all.length;
-      if (last && !next?.trim() ? /^\s*\|.*\|/.test(raw) : next?.includes("|") && isRule(next, last)) {
+      if (last && !next?.trim() ? /^\s*\|(?!\|).*\|/.test(raw) : next?.includes("|") && isRule(next, last)) {
         table = [rowText(raw)];
         blank = false;
         all[i + 1] = "|"; // the rule says nothing
@@ -624,7 +624,7 @@ export function plainText(md) {
     .replace(/~~(.+?)~~/g, "$1")
     .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1")
     .replace(/(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])/g, "$1");
-  if (cut) t = t.replace(/(^|\s)\*\*(?=[^\s*])/g, "$1");
+  if (cut) t = t.replace(/(^|\s)\*\*(?=[^\s*/])(?!.*\*\*)/, "$1");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[i]).replace(/\s+/g, " ").trim();
 }
 

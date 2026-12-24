@@ -779,6 +779,9 @@ test("plainText: a table keeps its words, not its marks (#1062)", () => {
   assert.equal(plainText("Name | Size\n--- | ---\na | 1\nb | 2\n\nDone."), "Name: Size; a: 1; b: 2. Done.", "no outer pipes, and prose after it");
   assert.equal(plainText("| A | B |\n|-|-|\n| 1 | 2 |\n\n| C | D |\n|-|-|\n| 3 | 4 |"), "A: B; 1: 2. C: D; 3: 4", "two tables");
   assert.equal(plainText("| A | B |\n|---|---|\n| 1 | **All passed.** |\n\nNext."), "A: B; 1: All passed. Next.", "a row that ends its own sentence");
+  assert.equal(plainText("| A | B |\n|---|---|\n| 1 | _All passed._ |\n\nNext."), "A: B; 1: All passed. Next.");
+  assert.equal(plainText("| | |\n|---|---|\n| | |\n\nNext."), "Next.", "an empty table says nothing");
+  assert.equal(plainText("| A | B |\n|---|---|\n| 1 | 2 |\n```a|b\nx\n```"), "A: B; 1: 2. x", "a code block right under a table");
   // Cut at the hook's length, anywhere in or before the rule.
   const cut = (end) => { const tail = `\n| Lane | Open |${end}`; return `${"x".repeat(KEPT_CHARS - tail.length)}${tail}`; };
   for (const end of ["", "\n", "\n|", "\n|:", "\n|--", "\n|:--|", "\n|:--|:", "\n|---|---|"]) assert.match(plainText(cut(end)), /^x+ Lane: Open$/, `cut after ${JSON.stringify(end)}`);
@@ -797,8 +800,11 @@ test("plainText: a pipe that is no table stays", () => {
 test("plainText: a marker whose other half was cut off goes", () => {
   assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS}$`, "m"), "the hook's own length");
   const cut = (s) => plainText(`${"x".repeat(KEPT_CHARS - s.length)}${s}`).replace(/^x+/, "");
+  for (const shell of ["\ncat a | grep b", "\n|| exit 1 || true"]) assert.equal(cut(shell), shell.replace("\n", " "), "no table to guess at");
+  const emoji = `${"\u2705".repeat(8)}${"\ud83d\ude80".repeat(150)}\n| a | b |`;
+  assert.ok(emoji.length > KEPT_CHARS && plainText(emoji).endsWith("| a | b |"), "the hook counts characters, not UTF-16 halves");
   assert.equal(cut(" Merged. **What is left for yo"), " Merged. What is left for yo");
-  for (const kept of [" 2**3", " f(**kwargs)", " a ** b"]) assert.equal(cut(kept), kept);
+  for (const kept of [" 2**3", " f(**kwargs)", " a ** b", " open **/*.ts then"]) assert.equal(cut(kept), kept);
   for (const s of ["2**3", "a ** b", "open **/*.ts", "f(*args, **kwargs)"]) assert.equal(plainText(s), s, "a whole message lost nothing");
 });
 
