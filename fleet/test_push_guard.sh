@@ -144,7 +144,7 @@ printf '#!/bin/sh\necho repo-pre-push "$1"; cat >"%s/pp-stdin"; exit "$(cat "%s/
 printf '#!/bin/sh\necho repo-pre-commit\n' >"$r/.githooks/pre-commit"
 chmod +x "$r/.githooks/pre-push" "$r/.githooks/pre-commit"
 git -C "$r" config core.hooksPath .githooks
-cp -r "$r/.githooks" "$wt/.githooks"
+cp -R "$r/.githooks" "$wt/.githooks"
 bash "$PG" install "$wt" >/dev/null 2>&1
 check "a relative core.hooksPath is followed" "$(head -n 1 "$(git -C "$wt" rev-parse --absolute-git-dir)/fleet-hooks/.prev")" "$wt/.githooks"
 check "its pre-commit is linked in" "$(git -C "$wt" commit --allow-empty -m c 2>&1 | grep -c repo-pre-commit)" "1"

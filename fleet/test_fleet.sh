@@ -9,7 +9,7 @@ unset COPILOT_HOME
 
 here=$(cd "$(dirname "$0")" && pwd)
 fake="$here/tests/fake_pane.py"
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 export TZ=America/New_York # the fixtures' times are AJ's
 export FLEET_SOCK="fleet-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
@@ -75,6 +75,11 @@ login() { # a|b
 logout() { rm -f -- "$work/cfg-${1:?}/.credentials.json"; }
 cleanup() {
   tmux -L "$FLEET_SOCK" kill-server 2>/dev/null
+  # What outlives the server, above all a fake told to linger, which ignores the hangup:
+  # each has this run's own folder on its command line. With no folder, "/" would name everyone's.
+  local -a left
+  mapfile -t left < <(grep -lszF -- "${work:?}/" /proc/[0-9]*/cmdline | cut -d/ -f3)
+  (( ${#left[@]} )) && kill -KILL "${left[@]}" 2>/dev/null
   chmod -R u+w -- "${work:?}" 2>/dev/null
   rm -rf -- "${work:?}"
 }
@@ -164,7 +169,18 @@ pane() { # NAME STATE-JSON
   : >"$work/$1.log"
   t new-window -d -P -F '#{pane_id}' -t fleet: "python3 -I $fake $work/$1.json $work/$1.log"
 }
-state() { printf '%s' "$2" >"$work/$1.json"; sleep 0.4; } # NAME STATE-JSON
+# Gives a fake pane a new state and waits until it is on the screen (#674: a fixed 0.4 s
+# was too short on a busy runner, and what followed read the old screen).
+state() { # NAME STATE-JSON
+  local mark=$BASHPID.$EPOCHREALTIME got="" end=$((SECONDS + 30)) rest=${2#"{"}
+  [[ $rest == "}" ]] || rest=,$rest
+  printf '{"mark":"%s"%s' "$mark" "$rest" >"$work/$1.json.new"
+  mv -f -- "$work/$1.json.new" "$work/$1.json"
+  until { read -r got <"$work/$1.json.drawn"; } 2>/dev/null; [[ $got == "$mark" ]]; do
+    (( SECONDS < end )) || { check "state: $1 drew its new state" "not in 30 s" yes; return 0; }
+    sleep 0.02
+  done
+}
 events() { cat "$work/$1.log"; }
 settle() { sleep 0.6; }
 # Wait until tmux has collected the end of a pane's process: its status or signal
@@ -748,31 +764,24 @@ lockf=$KLEPSYDRA_STATE/run-testhost-$(</proc/sys/kernel/random/boot_id)/klepsydr
 mkdir -p -- "${lockf%/*}" && chmod 700 -- "${lockf%/*}"
 exec {hold}>>"$lockf"
 flock "$hold"
-aresume "$((noon + 280))" &
+# Its flock says when the service reaches this lock (the day log has one it waits on the
+# same way), and waits there as long as this test holds it (#667: past 5 s on a slow
+# runner the service gave up, as it should). With no hook to run: its mark-gone takes
+# this lock first in every pass, and that wait says nothing of the write's.
+mkdir -p "$work/lockbin"
+cat >"$work/lockbin/flock" <<EOF
+#!/bin/sh
+[ "\$1 \$2 \$(readlink "/proc/\$\$/fd/\$3")" = "-w 5 $lockf" ] || exec $(command -v flock) "\$@"
+echo >"$work/at-lock"; shift 2; exec $(command -v flock) -w 120 "\$@"
+EOF
+chmod +x "$work/lockbin/flock"
+PATH="$work/lockbin:$PATH" FLEET_HOOK=$work/no-hook aresume "$((noon + 280))" &
 rpid=$!
-# Wait until the service holds the lock file open (it is then waiting on it),
-# 10 s at most. Only its own process tree is searched: a scan of every
-# process's fds on a busy host outlasts the service's 5 s wait on the lock.
-holds_lock() { # PID: PID or a process under it has $lockf open
-  local -a q=("$1")
-  local x c
-  local -a kids
-  while (( ${#q[@]} )); do
-    x=${q[0]} q=("${q[@]:1}")
-    for c in /proc/"$x"/fd/*; do [[ $(readlink -- "$c" 2>/dev/null) == "$lockf" ]] && return 0; done
-    for c in /proc/"$x"/task/*/children; do
-      kids=()
-      { read -r -a kids <"$c"; } 2>/dev/null
-      q+=("${kids[@]}")
-    done
-  done
-  return 1
-}
-for _ in $(seq 200); do
-  holds_lock "$rpid" && break
+for _ in $(seq 600); do
+  [[ -e $work/at-lock ]] && break
   sleep 0.05
 done
-check "#416 review 7: the service waits on the hook's lock" "$(holds_lock "$rpid" && echo waiting)" waiting
+check "#416 review 7: the service waits on the hook's lock" "$([[ -e $work/at-lock ]] && echo waiting)" waiting
 agyfile '.state = "done" | .name = "from-hook"'
 flock -u "$hold"
 exec {hold}>&-
@@ -2847,7 +2856,7 @@ rm -rf -- "${inst:?}/cfg" "${inst:?}/dotfiles"
 before=$(find "$inst/state/archive" -type f | wc -l)
 check "#244 nit: an install with nothing changed copies and archives nothing" \
   "$(FLEET_LOG="$work/instlog/same.log" hinst) $(( $(find "$inst/state/archive" -type f | wc -l) - before )) $(cat "$work/instlog/same.log" 2>/dev/null | grep -c 'installed a copy')" "0 0 0"
-mkdir -p "$work/dryfail" && cp -r "$here" "$work/dryfail/fleet"
+mkdir -p "$work/dryfail" && cp -R "$here" "$work/dryfail/fleet"
 check "#244 nit: a dry run that meets an error writes no log, and says it on stderr" \
   "$(FLEET_STATE="$inst/dl" FLEET_HOOK_DIR="$inst/dc" bash "$work/dryfail/fleet/install.sh" --dry-run --hooks --force 2>&1 >/dev/null | grep -c "ERROR a copy's source is missing") $(find "$inst/dl" "$inst/dc" -mindepth 1 2>/dev/null | wc -l)" "${#HOOK_COPIES[@]} 0"
 rm -rf -- "${work:?}/dryfail" "${inst:?}/dl" "${inst:?}/dc"
@@ -2923,14 +2932,14 @@ check "#263: and a cut-over that cannot confirm the service's start fails the in
 check "#263: --no-cutover installs only" "$(inst2 --no-cutover | tail -1) $(grep -c 'enable --now' "$work/sc.calls")" "rc=0 0"
 
 repo=$work/repo
-git init -q "$repo" && cp -r "$here" "$repo/fleet"
+git init -q "$repo" && cp -R "$here" "$repo/fleet"
 for c in "${HOOK_COPIES[@]}"; do mkdir -p "$(dirname "$repo/${c%% *}")"; cp "${here%/fleet}/${c%% *}" "$repo/${c%% *}"; done
 git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm x
 git -C "$repo" worktree add -q "$work/wt" 2>/dev/null
 guard() { FLEET_STATE="$inst/g" FLEET_UNITS="$inst/gu" FLEET_BIN="$inst/gb" bash "$1/fleet/install.sh" --dry-run >/dev/null 2>&1; echo $?; }
 check "the main checkout installs (10-29: from fleet/ git named its common dir relatively, so main read as a worktree)" "$(guard "$repo")" "0"
 check "a worktree is refused" "$(guard "$work/wt")" "2"
-mkdir -p "$work/onlyfleet" && cp -r "$here" "$work/onlyfleet/fleet"
+mkdir -p "$work/onlyfleet" && cp -R "$here" "$work/onlyfleet/fleet"
 check "#244 review: a copy missing from the checkout fails the doctor, never an ok over nothing" \
   "$(bash "$work/onlyfleet/fleet/doctor.sh" 2>/dev/null | grep -c "^FAIL installed copies: missing from $(tilde "$work/onlyfleet"): hooks/klepsydra-fleet.sh ")" "1"
 

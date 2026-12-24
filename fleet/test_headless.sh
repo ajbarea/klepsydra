@@ -9,7 +9,11 @@ unset KERYX_VOICE
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-cleanup() { rm -rf -- "${work:?}"; }
+cleanup() {
+  local p # the lock holders still running, and what each runs: one may be stopped
+  for p in $(jobs -p); do { ps -o pid= --ppid "$p"; echo "$p"; } | xargs kill -KILL 2>/dev/null; done
+  rm -rf -- "${work:?}"
+}
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
@@ -564,6 +568,9 @@ check "a keyed worker settings file fails" "$(FLEET_SETTINGS="$work/keyed.json" 
 
 echo "doctor: the heavy lock's holder (#260, 11-13)"
 lock=$work/heavy.lock
+# The stand-in holders run until they are ended, or this suite is (--pid, cleanup): one that slept
+# 30 s was gone before the third doctor on a busy machine, which takes 6 s a run (#913).
+stay=(tail "--pid=$$" -f /dev/null)
 doclock() { FLEET_HEAVY_LOCK="$lock" FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>/dev/null | grep '^[a-zA-Z]* *heavy lock:'; }
 held() { for _ in $(seq 50); do flock -n "$lock" true || return 0; sleep 0.1; done; } # wait until it is taken
 check "no lock file: free" "$(doclock)" "ok   heavy lock: free"
@@ -572,31 +579,33 @@ check "a lock file it cannot open is said, not read as held" "$(doclock | grep -
 rm -f -- "$lock"
 : >"$lock"
 check "an untaken lock: free" "$(doclock)" "ok   heavy lock: free"
-flock -o "$lock" timeout 30 tail -f /dev/null & h=$!; held
+flock -o "$lock" "${stay[@]}" & h=$!; held
 out=$(doclock)
-check "a per-command holder is named, with its age and scope" "$(has "$out" "^ok   heavy lock: held by pid $h (flock -o $lock timeout 30 tail -f /dev/null), [0-9]* s, [^,]*")" "yes"
-flock -o -w 20 "$lock" true & w=$!; sleep 0.3
+# doctor cuts a command at 80 characters, which a long TMPDIR reaches.
+cmd="flock -o $lock ${stay[*]}"; cmd=${cmd:0:80}
+check "a per-command holder is named, with its age and scope" "$(has "$out" "^ok   heavy lock: held by pid $h (${cmd% }), [0-9]* s, [^,]*")" "yes"
+flock -o -w 600 "$lock" true & w=$!; sleep 0.3
 check "a run queued on it is counted, not named a holder" "$(doclock | grep -o '; 1 queued$') $(has "$(doclock)" "pid $w ")" "; 1 queued no"
 kill "$h" "$w" 2>/dev/null; wait "$h" "$w" 2>/dev/null
 # heavy.sh's shape: a flock(1) on an inherited file takes it and exits, so
 # /proc/locks hides the lock; and a second one queues through its own flock.
 # shellcheck disable=SC2016 # the inner shells' own code
-bash -c 'exec 9>>"$1"; flock 9; tail -f /dev/null' _ "$lock" & h=$!; held
+bash -c 'exec 9>>"$1"; flock 9; exec tail "--pid=$2" -f /dev/null' _ "$lock" "$$" & h=$!; held
 # shellcheck disable=SC2016
-bash -c 'exec 9>>"$1"; flock -w 20 9; true' _ "$lock" & w=$!; sleep 0.3
+bash -c 'exec 9>>"$1"; flock -w 600 9; true' _ "$lock" & w=$!; sleep 0.3
 out=$(doclock)
-check "a lock whose taker exited still reads held, by the shell that holds it" "$(has "$out" "^ok   heavy lock: held by pid $h (tail -f /dev/null)")" "yes"
+check "a lock whose taker exited still reads held, by the shell that holds it" "$(has "$out" "^ok   heavy lock: held by pid $h (${stay[*]})")" "yes"
 check "a run queued through a child flock is neither holder nor free" "$(has "$out" "pid $w ") $(grep -o '; 1 queued$' <<<"$out")" "no ; 1 queued"
 kill "$h" "$w" 2>/dev/null; wait "$h" "$w" 2>/dev/null
 # A real shape: the lock wrapped around a sleep, held across commands.
-flock "$lock" -c "exec sleep 30" & h=$!; held
+flock "$lock" -c "exec sleep 600" & h=$!; held
 s=""; for _ in $(seq 20); do s=$(pgrep -P "$h" -x sleep) && break; sleep 0.1; done
 out=$(doclock)
-check "a bare sleep holding it warns, naming the pid to stop" "$(cut -c1-37 <<<"$out") $(has "$out" "pid $s is a bare sleep (sleep 30, [0-9]* s[^)]*): kill $s")" "warn heavy lock: held for nobody: pid yes"
+check "a bare sleep holding it warns, naming the pid to stop" "$(cut -c1-37 <<<"$out") $(has "$out" "pid $s is a bare sleep (sleep 600, [0-9]* s[^)]*): kill $s")" "warn heavy lock: held for nobody: pid yes"
 kill "$s" "$h" 2>/dev/null; wait "$h" 2>/dev/null
 mkdir -p "$work/state/headless/oldjob"
 echo '{"name":"oldjob","state":"finished"}' >"$work/state/headless/oldjob/job.json"
-KLEPSYDRA_HEADLESS=1 KLEPSYDRA_AGENT=oldjob flock -o "$lock" timeout 30 tail -f /dev/null & h=$!; held
+KLEPSYDRA_HEADLESS=1 KLEPSYDRA_AGENT=oldjob flock -o "$lock" "${stay[@]}" & h=$!; held
 check "a holder whose headless job has ended warns" "$(has "$(doclock)" "^warn heavy lock: held for nobody: pid $h outlived its job oldjob (finished; ")" "yes"
 echo '{"name":"oldjob","state":"running"}' >"$work/state/headless/oldjob/job.json"; echo "$$" >"$work/state/headless/oldjob/pid"
 check "one whose job still runs is named with its job" "$(has "$(doclock)" "^ok   heavy lock: held by pid $h .*, job oldjob$")" "yes"
@@ -611,7 +620,7 @@ printf '%s\t2\t0\t60\t300\t30\t0\t-\tklepsydra: a\n%s\t2\t600\t60\t300\t30\t0\tm
   "$now" "$now" $((now - 90000)) >"$plog"
 check "the last 24 hours of waits, from the run log" "$(has "$(docpool)" 'last 24 h: 2 runs, 1 waited 10 min in all [(]longest 10 min, for memory[)]$')" "yes"
 mkdir -p "$lock.d"; : >"$lock.2"
-FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_CPUS=8 FLEET_HEAVY_LOCK="$lock" FLEET_HEAVY_LOG="$plog" FLEET_HEAVY_CGROUP=/none bash "$here/heavy.sh" sleep 30.6 2>/dev/null & h=$!
+FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_CPUS=8 FLEET_HEAVY_LOCK="$lock" FLEET_HEAVY_LOG="$plog" FLEET_HEAVY_CGROUP=/none bash "$here/heavy.sh" "${stay[@]}" 2>/dev/null & h=$!
 for _ in $(seq 50); do [[ -s $lock.d/run.2 ]] && break; sleep 0.1; done
 printf '%s 0 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 3700) * 1000000 )).$$"
 printf '%s 0 x\n' $((EPOCHSECONDS - 1)) >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).$$"
@@ -619,11 +628,12 @@ myns=$(readlink /proc/self/ns/pid); myns=${myns//[!0-9]/}
 printf '%s %s x\n' $((EPOCHSECONDS + 60)) "$myns" >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).999999999"
 printf '%s 1 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 60) * 1000000 )).999999998"
 out=$(docpool)
-check "a pool slot's holder is named with its target, age and memory" "$(has "$out" "slot 2 pid $h ([^:]*: sleep 30.6, 0 min, [0-9]* of ~[0-9]* MiB)")" "yes"
+check "a pool slot's holder is named with its target, age and memory" "$(has "$out" "slot 2 pid $h ([^:]*: ${stay[*]}, [0-9]* min, [0-9]* of ~[0-9]* MiB)")" "yes"
 check "a waiter in line past an hour warns; an expired ticket, or a dead pid's here, is not in line; one from another pid namespace is" "$(has "$out" '^warn heavy pool: .*; 2 in line [(]first waiting 61 min[)]')" "yes"
 rm -f -- "$lock.d/w."*
 check "a running pool warns on nothing" "$(has "$(docpool)" '^ok   heavy pool: ')" "yes"
 kill -STOP "$h"
+for _ in $(seq 100); do st=$(cat "/proc/$h/stat") st=${st##*) }; [[ ${st:0:1} == T ]] && break; sleep 0.1; done # it stops when it next runs
 check "a stopped holder of a pool slot warns, naming the pid to continue or stop" "$(has "$(docpool)" "^warn heavy pool: [^;]*; pid $h holds ${lock##*/}.2 stopped: kill -CONT $h or kill $h; ")" "yes"
 kill -CONT "$h"
 kill "$h" 2>/dev/null; wait "$h" 2>/dev/null

@@ -199,10 +199,11 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y strace mawk
           make test-forks
+      # The release scripts/shellcheck.sh pins, through uv.
       - name: Shell lint
-        env:
-          SHELLCHECK_BIN: shellcheck
-        run: make shellcheck FLEET_HEAVY_HELD=1
+        run: |
+          pipx install uv==0.13.6
+          make shellcheck FLEET_HEAVY_HELD=1
 
   # The whole fleet engine suite in one run (38 min on 11-19): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.

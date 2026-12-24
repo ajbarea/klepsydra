@@ -74,23 +74,29 @@
 - **Fails on main too** (#935, and `never_scrolls_comfortable`, `grows`, `idle_loop` in `scripts/test_wall_browser.py`): not this branch's.
 - **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
 
-## Branch fix/gate-flakes-1019 (#1019): a busy PC never fails a good branch (PR 1 of 2)
-- **Done**: no pipe into `grep -q` where pipefail can be on (launcher, lib.sh with `pane_listed`, cap.sh, close.sh, test_launch.sh); the wrap-up and
-  push-guard suites hand a hook that may not read its input a here-string; the four clock checks in `fleet/test_accounts.sh` ask whether a hung
-  stand-in was waited out, and the "stop" check has the hung gh send the stop; the hung-tmux check in `hooks/test_fleet.sh` holds the hang until
-  the second session is written; `ci_gate.py` starts every check with SIGPIPE ignored, as GitHub's runner does.
-- **Not a fault**: `fleet/sync-briefing.sh:162`. Neither it nor lib.sh sets pipefail, so grep's own answer counts (0 of 1500 missed).
-- **Next (PR 2, once this has merged)**: shellcheck 0.12 for SC2337 (techne#655 shows how), then #913, #134, #667, #674, #471 where the cause is known.
-- **Verify**: `bash fleet/test_accounts.sh`, `bash hooks/test_fleet.sh`, `bash hooks/test_wrapup.sh`, `bash fleet/test_push_guard.sh`,
-  `python3 -I fleet/test_ci_gate.py`, `make test-launch`, `make test-forks`.
-- Review r1 (fresh Opus, on 7b401fff): 1 Blocking, 2 Should-fix, 4 nits, all fixed. The Blocking: the hung-tmux case could start on the case
-  before's log lines, before any hook hung; now the stand-in writes `tmux.held`. Also: ant's 2 s and the 3 s deadline are proved again (a noted
-  `timeout`, a 10 s run beside), and two `fleet done | head -1` cases read the pipe's exit code.
-- Review r2 (fresh Opus, on 0022a254): 0 Blocking, 2 Should-fix, 3 nits, all fixed but one nit. A deadline that ignored its setting passed
-  half the time, so the 10 s run now starts 2 s ahead; a missing shellcheck note. Left (nit): the billing stand-in must answer within 1 s (it takes 0.1 s).
-- Found by the check itself (12-23, load 40): `fleet/test_forks_screen.sh` gave one parse 500 ms by the clock and the watch loop 6 s for two ticks. Now the
-  parse counts processor time and the loop ends at its fifth sleep. Its process budget of 23 a tick has 4 to spare (19 counted here, on main too): not changed.
-- Review r3 (fresh Opus, on 31bc900b): clean. One nit, on main too: `fleet/test_keepalive.sh --mutate` stops on three stale mutant texts (for PR 2).
+## Branch fix/old-flakes-1019 (#1019): the older flake reports (PR 2 of 2; PR 1 was #1026)
+- **#674**: `state` in `fleet/test_fleet.sh` slept 0.4 s and hoped. `fleet/tests/fake_pane.py` now repeats the mark `state` puts in the file
+  to `STATE.drawn` once tmux has answered a cursor report, which comes in among the keys, and `state` waits for it (30 s, then it is a failure). With the pane held 1 s: main gives CI's `not-pasted []` 5 of 5, the branch 0 of 5.
+  (No file time is compared: Ubuntu 26.04's `stat` is uutils, which rounds nanoseconds.)
+- **#667**: "the service waits on the lock" read true at once, since the service inherited the test's own descriptor on the lock. A stand-in `flock` now says
+  when the service gets there, and waits as long as the test holds the lock. The case runs with no hook, whose `mark-gone` takes the same lock first in every
+  pass. Lock held 15 s: main gives CI's `["from-hook","done",null]`, the branch passes. A service that reads before the lock, or takes none, fails it.
+- **#913**: the pool's stand-in holder slept 30.6 s, and one doctor takes 5 to 6 s at a load of 8. Holders now live as long as the suite (`tail --pid`).
+- **#134**: nothing left. The fixed waits went in #139, `fleet close`'s and the killed viewer's in #868, Enter's in #870.
+- **#471, cause not known**: 52 more live runs here (12 as shipped, 40 with no swap) and 100 on GitHub ended no stand-in, and every kill's table here held a
+  rank-1000 child. A failed run now prints the kernel's own account. Loop it: `gh workflow run ci.yml --ref BRANCH -f slice_live_repeat=100`.
+- `hooks/test_signin.sh` ends every process it started, found by its own `T` in `/proc/*/environ`. The 27 left on 12-23 fit a launcher broken on purpose:
+  that leaves 11 logins on main, 0 now. An interrupted fleet suite ends its lingering fakes too (1 left on main, 0 now).
+- shellcheck 0.12.0.1 in `scripts/shellcheck.sh`, `workflow-lint.yml` and CI's Shell lint (through uv, not the image's 0.11).
+- `fleet/test_keepalive.sh`: three stale mutants match again, and a normal run checks that all do.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (the suite's clean-up, with no work folder, would have ended every process of the user's), 3 Should-fix, 6 nits. All
+  fixed but one nit: `fake_pane.py`'s `save()` can still write over a state moved in between its look and its write; `state` then fails by name.
+  r2 (fresh Opus): 1 Blocking (the wait compared a time printed by two programs, which differ on GitHub's Ubuntu 26.04), 3 nits. All fixed.
+  r3 (fresh Opus): clean, 2 nits. One fixed (a long `TMPDIR` cut the holder's name in `test_headless.sh`); the other is on main too: `held()` there gives up
+  after 5 s without a word.
+- **Next, a PR of its own**: #1046 (fixed lock holds in the fleet suite, a cause shown on main), `held()` above, and `fleet/test_trace.py`: `test_a_scheme_credential_holding_a_jwt_...stay_linear` took 1.27 s against 1.0 s of wall clock with both
+  heavy slots full (12-23). It should prove linear time: compare two sizes by CPU time, best of a few. Check the file's other timed tests for the same.
+- **Verify**: `make test-fleet FLEET_SHARD=resume` and `=watcher`, `make test-headless`, `make test-keepalive`, `bash hooks/test_signin.sh`, `make shellcheck`.
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
 - `hooks/klepsydra-signin.sh`, a script of its own that the launcher starts (it sources nothing, #517): `signins` (one JSON line, a row a login), `signin KEY` (lines `open`, `url`, `code`,
