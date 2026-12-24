@@ -459,7 +459,7 @@ signin_run() {
       signin_stop gone # before its last lines are read: a child still printing would never let them end
       while IFS= read -r -t 0.1 -u "$out" line; do signin_say "$line"; done
       word=ended
-    elif (( SECONDS >= until )); then word=timeout; fi
+    elif (( SECONDS >= until )); then word="timeout"; fi
   done
   exec {out}>&-
   signin_end
