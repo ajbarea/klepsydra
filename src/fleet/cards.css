@@ -9,8 +9,8 @@
 }
 .card.tone-needs { --sign: var(--fill-needs); --sign-ink: var(--needs-ink); }
 .card.tone-error { --sign: var(--danger-bg); --sign-ink: var(--danger-ink); }
-.card:is(.tone-needs, .tone-error) .pill .badge .shape { fill: var(--sign-ink); stroke: none; }
-.card:is(.tone-needs, .tone-error) .pill .badge .ink { fill: var(--sign); }
+:is(.wall:not([data-density="compact"]) > .card, :root:not(.served) .wall[data-density="compact"] > .card):is(.tone-needs, .tone-error) .pill .badge .shape { fill: var(--sign-ink); stroke: none; }
+:is(.wall:not([data-density="compact"]) > .card, :root:not(.served) .wall[data-density="compact"] > .card):is(.tone-needs, .tone-error) .pill .badge .ink { fill: var(--sign); }
 /* What lies on a state's own surface (Comfortable's base, the whole Compact card) is written, lined and filled from its two
    colours alone: its words, its buttons, and the note or the undo that covers its rows. */
 .wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions,
@@ -100,7 +100,7 @@
   border: 0;
   padding-bottom: 0;
   /* Behind the portrait alone: the rows under it start at the card's edge. */
-  background: radial-gradient(circle calc(var(--wall-face) / 2 + 18px) at calc(29px + var(--wall-face) / 2) calc(20px + var(--wall-face) / 2), color-mix(in oklab, var(--on-card, var(--light)) 45%, transparent) 50%, transparent);
+  background: radial-gradient(circle calc(var(--wall-face) / 2 + 12px) at calc(var(--face-x, 29px) + var(--wall-face) / 2) calc(var(--face-y, 20px) + var(--wall-face) / 2), color-mix(in oklab, var(--on-card, var(--light)) 45%, transparent) 50%, transparent);
 }
 .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) .stage,
 .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim, .orchestrator) .epithet { display: none; }
@@ -116,6 +116,7 @@
   border: 0;
   background: none;
 }
+@container wall (min-width: 856px) and (max-width: 1291.98px) { .wall:not([data-density="compact"]) > .card.orchestrator:not(.has-figure) { --face-x: 24px; --face-y: 10px; } } /* his larger portrait's place (wall.css) */
 /* A long crew takes a line of its own rather than cut the name. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header:has(.marks > :nth-child(4)) { grid-template-areas: "name name" "marks marks" "epithet epithet" "task task"; }
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header:has(.marks > :nth-child(4)) .marks { justify-self: start; margin-left: 0; }
@@ -165,8 +166,9 @@
   border-left-color: var(--sign-ink);
   color: var(--sign-ink);
 }
+:root:not(.served) .wall[data-density="compact"] > .card .herald-name { color: var(--text); } /* on a state's colour the character's own is lost */
 /* An agent's own colour, or the voice's gold, is lost on amber and red: the ring and the waves are in the ink. */
-:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) :is(.ring .seg:not(.leave), .waves circle) { stroke: var(--sign-ink); }
+:root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) :is(.ring .seg:not(.leave), .waves circle) { stroke: currentColor; } /* the card's ink, or the system's in forced colours */
 :root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) .ask .badge .shape { fill: var(--sign-ink); stroke: none; }
 :root:not(.served) .wall[data-density="compact"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) .ask .badge .ink { fill: var(--sign); }
 :root:not(.served) .wall[data-density="compact"] > .card:is(.tone-done, .dim) { background: var(--card-quiet); box-shadow: inset 0 0 0 1px var(--card-line); }
@@ -212,3 +214,11 @@
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) video.loop { display: block; width: 100%; height: auto; pointer-events: none; }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .where { flex-wrap: wrap; } /* beside his figure the chips take a second line, none cut */
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator .pill :is(.age, .when) { color: var(--text-dim); }
+/* His portrait's column is gone, and the actions menu with it had the foot row's start: what else is on that row starts past it. */
+:root:not(.served) .wall[data-density="compact"]:not([data-fit="brief"]) > .card.orchestrator.has-loop.has-menu:not(.dim) :is(.note, .why, .ending, .wrapup, .ledger-line) { margin-left: 28px; max-width: calc(100% - 28px); }
+/* On the smallest card a line that covers its rows starts past his figure. */
+:root:not(.served) .wall[data-fit="brief"] > .card.orchestrator.has-loop:not(.dim) :is(.note:not(:empty), .ending:not([hidden]), .wrapup:not([hidden])) { left: var(--lead-w); }
+
+@media (forced-colors: active) { /* no surface shows there: each card keeps a frame, its state the thick edge and its words */
+  :root:not(.served) .wall[data-density="compact"] > .card { border: 1px solid; border-left-width: 6px; }
+}

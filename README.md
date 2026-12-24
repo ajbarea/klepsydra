@@ -729,7 +729,7 @@ are idle or ended (an error count only when one exists), then **CI** and
 [Settings](#settings) sit on the right. Each card shows:
 
 - the session's face in a ring showing its background crew (a Comfortable card
-  with a figure shows the same arcs in a row at its foot): one solid arc per
+  with a figure shows the same arcs in a row beside the name): one solid arc per
   piece of work, agents first, clockwise from 12 o'clock, in the character's
   colour (gold for a medallion). A subagent's arc is thick and a background
   shell's or other task's thin, so the kind rests on width, not colour. Arcs
@@ -772,8 +772,8 @@ a click outside shuts it, and focus goes back to the card. The view grows out of
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
 
-Each card wears its character's colour: its edge, the light behind the figure, its name in Comfortable
-and its chips (#247). Status is the card's base in Comfortable, and the whole card in Compact
+Each card wears its character's colour: in Comfortable its edge (until it asks or errs), the light behind
+the figure and its name; in both looks its chips (#247). Status is the card's base in Comfortable, and the whole card in Compact
 ([Density](#density)). Only the exceptions are loud: amber when a card needs you, red on an error. A done, not-started, silent
 or ended card shrinks to a slim row (its name, where it worked, its latest
 reply on one line and its buttons), and ended, silent and not-started ones are
@@ -1135,9 +1135,9 @@ sit the name in classical capitals (Cinzel, bundled under the
 SIL Open Font License) in the character's colour, the task at the same size on up to four lines, where it works, and the
 last message. The orchestrator's card also shows its epithet ("Master of the Forge"); a worker's is in the
 whole session, one click away. Tests check that every name, and the ink on each state's colour, keeps 4.5:1 on every
-palette, and measure every word on every kind of card against the pixels under it, dark and light. A resting card is slim: a
+palette, and measure the words on nine kinds of card against the pixels under them, dark and light. A resting card is slim: a
 half-figure in a short band, dimmed and grey when it is quiet or ended. On a figure the crew ring would
-cross the face, so its arcs ride a small plinth beside the name instead (on a slim card, at the figure's foot), the
+cross the face, so its arcs ride a small plinth beside the name instead (a slim card leaves them out), the
 same thick and thin arcs in the same order, and the speaking waves rise behind
 the head. A medallion keeps its round portrait and ring. A new
 card's figure steps in and its light rises, once, unless the system asks for

@@ -62,6 +62,16 @@ test("a character's name reads at 4.5:1 in its own colour on the card", () => {
 
 test("the phone's page keeps its own compact card", () => {
   for (const [, sel] of cards.matchAll(/\n([^\n@{}]*\[data-(?:density="compact"|fit="brief")\][^{]*)\{/g)) {
-    if (!sel.includes(':not([data-density="compact"])')) assert.ok(sel.startsWith(":root:not(.served) "), sel);
+    if (!sel.includes(':not([data-density="compact"])')) assert.ok(sel.trim().startsWith(":root:not(.served) "), sel);
   }
+  // A rule that names neither look reaches the phone's compact card too: it may only set tokens.
+  const plain = cards.replace(/\/\*[\s\S]*?\*\//g, "");
+  let seen = 0;
+  for (const [, sels, body] of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const looks = (sel) => sel.includes(':not([data-density="compact"])') || sel.includes(":root:not(.served)");
+    if (looks(sels)) continue;
+    seen++;
+    for (const line of body.split(";").map((x) => x.trim()).filter(Boolean)) assert.match(line, /^--/, `${sels.trim()} { ${line} }`);
+  }
+  assert.ok(seen >= 3, "the rules for both looks were read");
 });

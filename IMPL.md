@@ -8,6 +8,8 @@
 - **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`; `scripts/test_phone_browser.py`.
 - **Reviewed**: r1 (fresh Opus): 2 Blocking (in Compact, parts of an amber or red card kept their own ground under the state's ink; the card's own focus ring was drawn in that ink on the wall), 9 Should-fix, 6 nits.
   Fixed: one rule gives everything on a state's surface that state's colours. In Compact the orchestrator keeps his crew marks and his voice's ring, and stands on the card's foot.
+- **Reviewed**: r2 (fresh Opus, on r1's fixes), no Blocking, 5 Should-fix: an arrival's name on amber or red; in Compact the orchestrator's menu button over his foot line, and on the smallest card his figure
+  over it; the phone's compact badge had changed; the test missed covered words, later lines and some kinds. 5 nits. All fixed.
 - **Held by** `cards_read_comfortable`, `_compact`, `_brief`: every word on nine kinds of card against the pixels under it, three themes, dark and light, with hover, Undo and a note; each fault above, put back, fails there.
 - **Left as it is**: above status lanes the orchestrator's figure grows with his row, so his text starts further right as it does (the growing cards replace that rule).
 - **Next**: CPU before and after (the method of #718 and #730), the clip, independent review, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
