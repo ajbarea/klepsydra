@@ -117,14 +117,15 @@ impl Stand {
     }
 
     /// The same window, now at `rect`, with the monitors as they were when it
-    /// was put (`then`) and as they are `now`. Moved at its size among the same
-    /// monitors, it was put where it is. At another size the system has scaled
-    /// it, and once the monitors changed the system may have moved it: where it
-    /// was put still says what it hangs past.
+    /// was put (`then`) and as they are `now`. Moved at its size on the screen it
+    /// was put on, among the same monitors, it was put where it is. Else the
+    /// system may have scaled or moved it (a monitor that went and came back
+    /// leaves the list the same), and where it was put still says what it hangs
+    /// past.
     pub fn now_at(self, rect: Rect, then: &[Display], now: &[Display]) -> Stand {
         let by_hand = (rect.w, rect.h) == (self.put.w, self.put.h) && then == now;
         Stand::sent(rect, now)
-            .filter(|_| by_hand)
+            .filter(|s| by_hand && s.on == self.on)
             .unwrap_or(Stand { rect, ..self })
     }
 
@@ -137,13 +138,11 @@ impl Stand {
     /// How far past an edge it hangs, across and down ([`share`]). Only past an
     /// edge it was put past on its own screen, and is past on `monitor` now: a
     /// larger scale, or a screen that shrank or went away, pushes nothing past
-    /// an edge. Where it was put, on that screen, it hangs as it was put: a
-    /// smaller scale only draws its far side back in.
+    /// an edge.
     fn past(self, monitor: Rect) -> (Option<f64>, Option<f64>) {
         let (then, now) = (shares(self.put, self.on), shares(self.rect, monitor));
-        let stayed = monitor == self.on && (self.rect.x, self.rect.y) == (self.put.x, self.put.y);
         let both = |then: Option<f64>, now: Option<f64>| {
-            past(then).filter(|t| stayed || past(now).is_some_and(|n| (n < 0.0) == (*t < 0.0)))
+            past(then).filter(|t| past(now).is_some_and(|n| (n < 0.0) == (*t < 0.0)))
         };
         (both(then.0, now.0), both(then.1, now.1))
     }
@@ -1017,6 +1016,7 @@ mod tests {
         let two = |a, b| vec![display("A", a), display("B", b)];
         let (a_first, b_first) = (two(SCREEN, right), two(left, SCREEN));
         let b_alone = vec![display("B", SCREEN)];
+        let swapped = two(right, SCREEN);
         for (then, on, put, now, moved, back) in [
             // B, right of A, becomes the primary one, so both move left: the
             // meter hangs 10 px past A's outer edge, then past B's.
@@ -1026,6 +1026,8 @@ mod tests {
             // which was beside A or takes its very place.
             (&b_first, left, -420, &b_alone, 1605, 1500),
             (&a_first, SCREEN, 300, &b_alone, 1605, 1500),
+            // The two change places.
+            (&a_first, SCREEN, 300, &swapped, 1605, 1500),
         ] {
             let at = |x| Rect::new(x, 500, 420, 64);
             let from = Stand::new(at(put), on).now_at(at(moved), then, now);
@@ -1036,37 +1038,18 @@ mod tests {
     }
 
     #[test]
-    fn moved_to_another_monitor_by_hand_it_was_put_there() {
+    fn left_on_another_monitor_it_comes_back_wholly_on() {
         let right = Rect::new(1920, 0, 1920, 1080);
         let two = [display("A", SCREEN), display("B", right)];
-        // By a window manager's own drag, 10 px past the other one's far edge.
-        let moved = Rect::new(3430, 500, 420, 64);
-        let from = stand(Rect::new(300, 500, 420, 64)).now_at(moved, &two, &two);
-        assert_eq!(from, Stand::new(moved, right));
-        assert_eq!(regrow(from, None, 420, 64, right).1, moved);
-    }
-
-    #[test]
-    fn a_smaller_scale_keeps_the_share_that_is_off() {
-        for (x, y) in PLACES {
-            let put = at_shares(Rect::new(0, 0, 640, 96), SCREEN, x, y);
-            let from = scaled(put, 0.5);
-            let to = regrow(from, None, 320, 48, SCREEN).1;
-            assert_eq!(
-                over(to, SCREEN),
-                over(put, SCREEN).map(|v| v / 2),
-                "{put:?}"
-            );
-            assert_eq!(over(from.settled(SCREEN), SCREEN), over(to, SCREEN));
-        }
-        // Moved away from there at that size, either way, it is not brought back.
-        let from = scaled(Rect::new(1440, 1008, 640, 96), 0.5);
-        let own = [display("A", SCREEN)];
-        for (x, y) in [(800, 500), (800, 1008), (1440, 500)] {
-            let rect = Rect::new(x, y, 320, 48);
-            let away = from.now_at(rect, &own, &own);
-            assert_eq!(regrow(away, None, 320, 48, SCREEN).1, rect);
-        }
+        let at = |x| Rect::new(x, 500, 420, 64);
+        // B slept, the system left the meter past A's edge, and B woke.
+        let from = Stand::new(at(2200), right)
+            .now_at(at(1605), &two, &two[..1])
+            .now_at(at(1605), &two, &two);
+        assert_eq!(regrow(from, None, 420, 64, SCREEN).1, at(1500));
+        // A window manager's own drag past the other one's far edge looks the same.
+        let from = Stand::new(at(300), SCREEN).now_at(at(3430), &two, &two);
+        assert_eq!(regrow(from, None, 420, 64, right).1, at(3420));
     }
 
     #[test]

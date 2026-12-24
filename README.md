@@ -627,7 +627,8 @@ dragged close to one rests on it. Past an edge the slider counts the meter's own
 at -10% and 110% a quarter of its width or height is off the screen, and never more. A
 resize or a restart keeps it as far past the edge. A meter left past an
 edge by a larger display scale, or by a screen that shrank or was unplugged, comes back
-wholly on at its next resize, move or start, unless it hung past that edge before. The dotted handle is at the meter's
+wholly on at its next resize, move or start, unless it hung past that edge before. A
+smaller display scale can draw one past the right or bottom edge back in. The dotted handle is at the meter's
 left end, so far past the left edge it is off the screen too: move the meter back with
 the slider or a reset. Drag it by its handle to take it to another screen. Move or
 scroll the meter itself and the sliders follow. The arrow keys move it one pixel, or
