@@ -1425,8 +1425,6 @@ def session_view(wall):
     wall.check(third == [True, False], "and the click that makes it a double one presses nothing in it", third)
     # A double click outside shuts the view, and its second click does nothing beneath: not on the figure, Open terminal or the
     # menu, and not on a card's words, which would open a view again. Each at a place the view leaves clear.
-    first = page.evaluate("(() => { const t = document.querySelector('#wall > .card .task').getBoundingClientRect(), v = document.getElementById('portrait').getBoundingClientRect(); return [t.x, t.y, v.x, v.y, v.right, v.bottom].map(Math.round); })()")
-    print("where the first card's task lies, and the view:", first, flush=True)
     for control in (".look", ".jump", ".menu", ":is(.task, .name, .reply, .where)"):
         if not page.evaluate("document.getElementById('portrait').open"):
             page.locator("#wall > .card .task").first.click()
