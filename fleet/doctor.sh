@@ -1067,7 +1067,7 @@ fi
 # The fleet guard: its managed settings entry and its two files, each
 # root-owned and writable by root alone (else a session could rewrite it), and
 # each the same as this checkout's fleet/guard/ (else a merged change awaits
-# AJ's root install, docs/fleet-guard.md).
+# AJ's update, docs/fleet-guard.md).
 acl_writes() { # PATH: whether its ACL lets someone beside the owner write
   command -v getfacl >/dev/null || return 0
   getfacl -cp -- "$1" 2>/dev/null | awk -F: '
@@ -1081,9 +1081,54 @@ d, src = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
 code = compile(src, sys.argv[2], "exec", dont_inherit=True)
 sys.exit(0 if int.from_bytes(d[4:8], "little") == 3 and marshal.loads(d[16:]) == code else 1)' "$1" "$2" 2>/dev/null
 }
+root_only() { # PATH: adds what is not its owner's alone to the caller's loose, linked and unread (owner, above: the caller's)
+  local dst=$1 top topdir st o m own want
+  # The file and every folder above it up to /: a writable one anywhere lets a
+  # session rename the guard away and put its own in place.
+  # A link could point outside root's folders: the guard's files are plain files.
+  [[ -L $dst ]] && linked+="$dst "
+  top=$(readlink -f -- "$dst"); topdir=$(readlink -f -- "${dst%/*}")
+  # The folders above the file as installed and above where it resolves: a
+  # link in a writable folder can be swapped though its target is root's.
+  for st in "$top" "$dst"; do
+  while :; do
+    # owner uid, then the mode's group and other digits (padded): neither may write.
+    o="" m=""
+    read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
+    # A folder doctor cannot stat: its owner and mode are unknown, not loose.
+    [[ -n $o ]] || { [[ " $unread " == *" $st "* ]] || unread+="$st "; }
+    # An ACL (ls shows a +) can grant a write the mode bits do not show: an
+    # access entry beyond the owner with w that the mask lets through (a
+    # default entry only shapes new files). No getfacl: any ACL counts.
+    [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && acl_writes "$st" && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
+    m=000$m
+    own=0; [[ $st == "$top" || $st == "$topdir" || $st == "$dst" || $st == "${dst%/*}" ]] && own=1
+    if (( own )); then want=$owner; else want=$above; fi
+    # Above the guard's own folder, a sticky one (/tmp) lets no one rename
+    # another's entry; the guard's files and folder get no such pass.
+    [[ (-z $o || $o == "$want" || ($o == 0 && own -eq 0)) &&
+      ( (own -eq 0 && ${m: -4:1} == [1357]) || (${m: -2:1} != [2367] && ${m: -1} != [2367]) ) ]] ||
+      [[ " $loose " == *" $st "* ]] || loose+="$st "
+    [[ $st == / || -z $st ]] && break
+    st=${st%/*}; st=${st:-/}
+  done
+  done
+}
+# The root helpers (#830): what brings the guard here, and the memory timer. The line AJ types is
+# read from the one file that holds it.
+helpers_at="" helpers_owner=0 guard_lib=/usr/local/lib/fleet-guard
+if [[ $(readlink -m -- "$FLEET_STATE") != "$(readlink -m -- "$HOME/.local/state/fleet-orchestrator")" ]]; then
+  helpers_at=${FLEET_ROOT_PREFIX:-} helpers_owner=${FLEET_GUARD_OWNER:-0} guard_lib=${FLEET_GUARD_LIB:-$guard_lib} # the tests' own
+fi
+first_paste="it needs AJ's root paste, printed by: bash fleet/root/paste.sh"
+guard_update=$first_paste new_paste=$first_paste
+if [[ -f $helpers_at/usr/local/sbin/fleet-guard-update ]]; then
+  guard_update="AJ runs, in PowerShell: $(<"$here/root/update-line.txt")"
+  new_paste="$guard_update : it prints the root paste to run next" # from root's own copy, which no session can write
+fi
 guard_check() {
-  local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard} top topdir
-  local owner=${FLEET_GUARD_OWNER:-0} above=${FLEET_GUARD_ABOVE_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" st o m want own
+  local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}
+  local owner=${FLEET_GUARD_OWNER:-0} above=${FLEET_GUARD_ABOVE_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" from
   # The tests' install folders and owners, only beside a state folder of their
   # own: against the fleet's real state, a session cannot point the line elsewhere.
   if [[ $(readlink -m -- "$FLEET_STATE") == "$(readlink -m -- "$HOME/.local/state/fleet-orchestrator")" ]]; then
@@ -1110,59 +1155,75 @@ guard_check() {
     elif [[ ! -f $dst && $f == lib:shellpath.py ]] && ! grep -qs shellpath -- "$lib/fleet_guard.py"; then
       stale+="${dst##*/} "; continue # an install from before #776: its guard imports none, so it runs
     elif [[ ! -f $dst ]]; then missing+="$dst "; continue; fi
-    # The file and every folder above it up to /: a writable one anywhere lets a
-    # session rename the guard away and put its own in place.
-    # A link could point outside root's folders: the guard's files are plain files.
-    [[ -L $dst ]] && linked+="$dst "
-    top=$(readlink -f -- "$dst"); topdir=$(readlink -f -- "${dst%/*}")
-    # The folders above the file as installed and above where it resolves: a
-    # link in a writable folder can be swapped though its target is root's.
-    for st in "$top" "$dst"; do
-    while :; do
-      # owner uid, then the mode's group and other digits (padded): neither may write.
-      o="" m=""
-      read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
-      # A folder doctor cannot stat: its owner and mode are unknown, not loose.
-      [[ -n $o ]] || { [[ " $unread " == *" $st "* ]] || unread+="$st "; }
-      # An ACL (ls shows a +) can grant a write the mode bits do not show: an
-      # access entry beyond the owner with w that the mask lets through (a
-      # default entry only shapes new files). No getfacl: any ACL counts.
-      [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && acl_writes "$st" && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
-      m=000$m
-      own=0; [[ $st == "$top" || $st == "$topdir" || $st == "$dst" || $st == "${dst%/*}" ]] && own=1
-      if (( own )); then want=$owner; else want=$above; fi
-      # Above the guard's own folder, a sticky one (/tmp) lets no one rename
-      # another's entry; the guard's files and folder get no such pass.
-      [[ (-z $o || $o == "$want" || ($o == 0 && own -eq 0)) &&
-        ( (own -eq 0 && ${m: -4:1} == [1357]) || (${m: -2:1} != [2367] && ${m: -1} != [2367]) ) ]] ||
-        [[ " $loose " == *" $st "* ]] || loose+="$st "
-      [[ $st == / || -z $st ]] && break
-      st=${st%/*}; st=${st:-/}
-    done
-    done
+    root_only "$dst"
     [[ ${f%%:*} == cache* ]] || cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
   done
   if [[ -n $linked ]]; then
-    report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): reinstall with the root install in docs/fleet-guard.md" linked="${linked% }"
+    report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): take the link out as root, then $guard_update" linked="${linked% }"
   elif [[ -n $loose ]]; then
     report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
   elif [[ -n $unbound ]]; then
-    report FAIL "fleet guard" "a bytecode cache that is not the installed source compiled checked-hash: $(tilde "${unbound% }"): rerun the root install in docs/fleet-guard.md" unbound="${unbound% }"
+    report FAIL "fleet guard" "a bytecode cache that is not the installed source compiled checked-hash: $(tilde "${unbound% }"): $guard_update" unbound="${unbound% }"
   elif [[ -n $missing && $missing != *50-fleet-guard.json* ]]; then
-    report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
+    report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: $guard_update" missing="${missing% }"
   elif [[ $missing == *50-fleet-guard.json* && ($missing != *fleet_guard.py* || $missing != *fleet-guard.sh*) ]]; then
-    report FAIL "fleet guard" "the managed settings entry is missing (${missing% }), so no session is guarded: AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
+    report FAIL "fleet guard" "the managed settings entry is missing (${missing% }), so no session is guarded: $guard_update" missing="${missing% }"
   elif [[ -n $missing ]]; then
-    report warn "fleet guard" "not installed (${missing% }): AJ's one root install in docs/fleet-guard.md" missing="${missing% }"
+    report warn "fleet guard" "not installed (${missing% }): $guard_update" missing="${missing% }"
   elif [[ -n $unread ]]; then
     report warn "fleet guard" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
+  elif [[ -n $stale ]] && from=$(cat -- "$lib/COMMIT" 2>/dev/null) && [[ $from =~ ^[0-9a-f]{40}$ ]] &&
+    ! git -C "$root" merge-base --is-ancestor "$from" HEAD 2>/dev/null; then
+    # The update takes GitHub's main, so it can be ahead of a checkout nobody has pulled.
+    report warn "fleet guard" "the installed copy is main's ${from:0:12}, which $(tilde "$root") does not hold yet: git pull --ff-only origin main there" stale="${stale% }"
   elif [[ -n $stale ]]; then
-    report warn "fleet guard" "the installed copy differs from $(tilde "$root"): ${stale% }: rerun the root install in docs/fleet-guard.md" stale="${stale% }"
+    report warn "fleet guard" "the installed copy differs from $(tilde "$root"): ${stale% }: $guard_update" stale="${stale% }"
   else
     report ok "fleet guard" "installed, root-owned, the same as $(tilde "$root")/fleet/guard"
   fi
 }
 guard_check
+# The code root itself runs: only a new paste changes it, so when main moves on this is what says so.
+helpers_check() {
+  local f p owner=$helpers_owner above=0 missing="" stale="" newer="" loose="" linked="" unread="" result="" from n=0
+  [[ -z $helpers_at ]] || above=${FLEET_GUARD_ABOVE_OWNER:-0}
+  from=$(cat -- "$guard_lib/COMMIT" 2>/dev/null)
+  for f in fleet-guard-update:usr/local/sbin wsl-defrag:usr/local/sbin wsl-defrag.service:etc/systemd/system wsl-defrag.timer:etc/systemd/system; do
+    p=$helpers_at/${f#*:}/${f%%:*}
+    [[ -e $p || -L $p ]] || { missing+="${f%%:*} "; continue; }
+    n=$((n + 1))
+    [[ -f $p ]] || loose+="$p "
+    root_only "$p"
+    cmp -s -- "$root/fleet/root/${f%%:*}" "$p" && continue
+    # The paste takes GitHub's main, so it can be ahead of a checkout nobody has pulled, or fetched
+    # into: then the commit the last update left is one this checkout does not hold.
+    if [[ $from =~ ^[0-9a-f]{40}$ ]] && ! git -C "$root" merge-base --is-ancestor "$from" HEAD 2>/dev/null; then newer+="${f%%:*} "
+    elif git -C "$root" show "origin/main:fleet/root/${f%%:*}" 2>/dev/null | cmp -s -- - "$p"; then newer+="${f%%:*} "; else stale+="${f%%:*} "; fi
+  done
+  # Not WSL and nothing installed: nothing to keep.
+  (( n )) || [[ -n $helpers_at ]] || grep -qi microsoft /proc/version 2>/dev/null || return 0
+  # The timer alone is a whole install where there is no guard to update.
+  [[ $missing == "fleet-guard-update " && ! -e ${guard_lib:?} ]] && missing=""
+  loose=$linked$loose
+  if [[ -n $loose ]]; then
+    report FAIL "root helpers" "root runs them, and they are not root's alone: $(tilde "${loose% }")" loose="${loose% }"
+  elif [[ -e $helpers_at/etc/systemd/system/wsl-defrag.timer ]] && ! $SYSTEMCTL is-active --quiet wsl-defrag.timer 2>/dev/null; then
+    report FAIL "root helpers" "the memory timer is not running, so Windows programs may stop starting: $first_paste"
+  elif [[ -e $helpers_at/etc/systemd/system/wsl-defrag.timer ]] && result=$($SYSTEMCTL show -P Result wsl-defrag.service 2>/dev/null); [[ ${result:-success} != success ]]; then
+    report FAIL "root helpers" "the memory check fails (${result}), so Windows programs may stop starting: journalctl -u wsl-defrag.service says why" result="$result"
+  elif [[ -n $missing ]]; then
+    report warn "root helpers" "not installed (${missing% }): the guard's short update and the memory timer (docs/wsl-memory.md): $new_paste" missing="${missing% }"
+  elif [[ -n $unread ]]; then
+    report warn "root helpers" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
+  elif [[ -n $stale ]]; then
+    report warn "root helpers" "the code root runs differs from $(tilde "$root"): ${stale% }: $new_paste" stale="${stale% }"
+  elif [[ -n $newer ]]; then
+    report warn "root helpers" "the installed ${newer% } differs from $(tilde "$root"), which is behind main: git pull --ff-only origin main there, then look again" newer="${newer% }"
+  else
+    report ok "root helpers" "installed, root-owned, the same as $(tilde "$root")/fleet/root; the memory timer runs"
+  fi
+}
+helpers_check
 # The lock folder: without one the fleet hook records no session
 # and the launcher refuses every click. The installed hook's own lock_dir block
 # says whether it can lock now and why not; the line the hook leaves when it

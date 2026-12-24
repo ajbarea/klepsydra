@@ -43,7 +43,7 @@ requires = ["uvx"]
 id = "shellcheck"
 class = "shellcheck"
 ci = ["ci.yml/forks/Shell lint"]
-paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "scripts/idle/*.sh", "fleet/*.sh", "fleet/guard/*.sh", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
+paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "scripts/idle/*.sh", "fleet/*.sh", "fleet/guard/*.sh", "fleet/root/*.sh", "fleet/root/wsl-defrag", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
 # CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
 # reaches files the change never touched. It takes a heavy slot itself.
 run = "make --no-print-directory shellcheck"
@@ -310,6 +310,14 @@ paths = ["**"]
 run = "python3 -I fleet/test_whatsnew.py"
 
 [[check]]
+id = "root-helpers"
+class = "tests"
+ci = ["ci.yml/test/Root helper tests"]
+paths = ["**"]
+run = "python3 -I fleet/root/test_root.py && python3 -I fleet/root/test_root.py --mutate"
+fast = "python3 -I fleet/root/test_root.py"  # CI also breaks each guard in turn
+
+[[check]]
 id = "ci-gate"
 class = "tests"
 ci = ["ci.yml/test/CI gate tests"]
@@ -403,6 +411,10 @@ why = "CI's shard selection; the fleet-shards check selects the same shards with
 [[skip]]
 ci = ["ci.yml/test/CI gate parity"]
 why = "make pre-push checks parity itself before any check, so every gate run has passed it"
+
+[[skip]]
+ci = ["ci.yml/root-helpers/The paste, as root"]
+why = "installs as root: on GitHub's throwaway runner only, never on a person's machine (fleet/root/ci-root.sh refuses)"
 
 [[skip]]
 ci = ["ci.yml/gate/Every half passed"]

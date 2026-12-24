@@ -110,6 +110,8 @@ jobs:
         run: python3 -I fleet/test_guard_log.py
       - name: What's new tests
         run: python3 -I fleet/test_whatsnew.py
+      - name: Root helper tests
+        run: python3 -I fleet/root/test_root.py && python3 -I fleet/root/test_root.py --mutate
       - name: Schedule and rotation cost tests
         run: python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py
       # The push gate (#739): make pre-push, its stamp and the pre-push hook; then every
@@ -403,11 +405,33 @@ jobs:
     # GitHub's newer form is $/.github/..., which actionlint 1.7.12 refuses.
     uses: ./.github/workflows/browser.yml # zizmor: ignore[self-repository]
 
+  # The root helpers' paste (#830), run as root on this throwaway machine and nowhere else: the
+  # script refuses any other, and ci-gate.toml skips the step. It holds no secret, and only
+  # downloads. A fork's commit is served under this repo's name too, so its pull request runs the same.
+  root-helpers:
+    name: Root helpers, installed for real
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The commit as pushed, which GitHub serves by its SHA, not the merge a pull request gets.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: The paste, as root
+        run: |
+          # A branch from before the root helpers has none to install (the merge's own tests need the file).
+          [[ -e fleet/root/ci-root.sh ]] || { echo "::notice::no root helpers on this branch yet"; exit 0; }
+          bash fleet/root/ci-root.sh
+
   # Branch protection requires this check by name: it passes only when every half did.
   # always(), not !cancelled(): a skipped job reports success, even as a required check.
   gate:
     name: Gauge logic + statusLine hook
-    needs: [test, lanes, forks, guard, fleet, shards, fleet-shard, idle-loops]
+    needs: [test, lanes, forks, guard, fleet, shards, fleet-shard, idle-loops, root-helpers]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -422,14 +446,15 @@ jobs:
           PICK: ${{ needs.shards.result }}
           SHARDS: ${{ needs.fleet-shard.result }}
           IDLE: ${{ needs.idle-loops.result }}
+          ROOT: ${{ needs.root-helpers.result }}
           IS_PR: ${{ github.event_name == 'pull_request' }}
           FULL: ${{ needs.shards.outputs.full }}
         run: |
           # A pull request runs the shards instead of the whole suite, so there it is skipped,
           # unless ci:full asked for the whole suite too.
           want_fleet=success; [[ $IS_PR == true && $FULL != true ]] && want_fleet=skipped
-          if [[ $SUITES != success || $LANES != success || $FORKS != success || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success ]]; then
-            echo "::error::other suites: $SUITES; lanes: $LANES; fork budgets and shell lint: $FORKS; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE"
+          if [[ $SUITES != success || $LANES != success || $FORKS != success || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success || $ROOT != success ]]; then
+            echo "::error::other suites: $SUITES; lanes: $LANES; fork budgets and shell lint: $FORKS; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE; root helpers: $ROOT"
             exit 1
           fi
 

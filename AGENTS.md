@@ -10,6 +10,7 @@ klepsydra is an always-on-top desktop gauge (Tauri 2 shell, plain JavaScript fro
 - `bash statusline/test_statusline.sh`, `bash hooks/test_fleet.sh`, `bash hooks/test_signin.sh`, `bash scripts/test_measure_memory.sh`, `bash scripts/test_build_windows.sh`
 - `make test-headless` (`fleet headless` and the subscription-only launch rule; no tmux, no lock)
 - `make test-engine` (`hooks/test_engine.sh`: the agy and Copilot hook adapters; no tmux, no lock)
+- `python3 -I fleet/root/test_root.py` (the root helpers, never as root; `--write` after changing a file in `fleet/root/`). Never run `fleet/root/ci-root.sh`: it is GitHub's runner's
 - `make test-fleet` (one shard with `FLEET_SHARD=<area>`; CI runs them all), `make test-launch`, `make test-delegate`, `make test-cap`, `make test-heavy-lock` (all start tmux servers), `make test-guard`, `make test-slice`, `make shellcheck` (CI's files, `-x`) and `make pre-push` (the gate before a push): each takes a slot of the fleet's heavy pool itself, so run them bare; any other heavy command runs as `fleet heavy <command>`
 - `npm run lint` (Biome's `noConsole`: pages log through `src/log.js`) and `uvx ruff check` (the Python scripts, with ruff's `G` and `LOG` logging rules)
 - `(cd src-tauri && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings)`

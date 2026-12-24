@@ -1,0 +1,17 @@
+[Unit]
+Description=Keep large free memory blocks available in WSL (klepsydra, docs/wsl-memory.md)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wsl-defrag
+RuntimeDirectory=wsl-defrag
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=120
+# One line per pass that acted, none for the 8,000 a day that only looked.
+LogLevelMax=notice
+Nice=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
