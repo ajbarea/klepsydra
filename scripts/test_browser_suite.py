@@ -282,8 +282,9 @@ echo "${{0##*/}} $*" >>"{t}/log"
 
     def test_a_failed_check_names_its_case_file_and_line(self):
         """GitHub's annotation lands on the check itself, and a long value keeps its end, where the cause is."""
-        code = compile("def check(got):\n    failed(None, 'what', got)\n\ndef a_case(got):\n    check(got)\n\ndef raises():\n    int('x')\n\n"
-                       "def main():\n    try:\n        raises()\n    except ValueError:\n        check('50%\\r')\n", "/runner/scripts/test_wall_browser.py", "exec")
+        code = compile("def check(got):\n    failed(None, 'what', got)\n\ndef a_case(got):\n    check(got)\n\ndef helper():\n    int('x')\n\ndef raises():\n    helper()\n\n"
+                       "def main():\n    try:\n        raises()\n    except ValueError:\n        check('50%\\r')\n    check('plain')\n\n"
+                       "def catches():\n    try:\n        helper()\n    except ValueError:\n        check('caught')\n", "/runner/scripts/test_wall_browser.py", "exec")
         suite = {"failed": browser_suite.failed}
         exec(code, suite)
         out = io.StringIO()
@@ -291,12 +292,14 @@ echo "${{0##*/}} $*" >>"{t}/log"
             os.environ.pop("KLEPSYDRA_FAIL_SHOTS", None)
             suite["a_case"]("x" * 2000 + "\nthe cause")
             suite["main"]()
+            suite["catches"]()
         said = out.getvalue().splitlines()
         self.assertEqual(said[0], "  at scripts/test_wall_browser.py:5 in a_case")
         self.assertTrue(said[1].startswith("::error file=scripts/test_wall_browser.py,line=5,title=Browser check failed in a_case::what: xxx"), said[1][:200])
         self.assertTrue(said[1].endswith("%0Athe cause"), said[1][-80:])
         self.assertLess(len(said[1]), 1100)
-        self.assertEqual(said[2:], ["  at scripts/test_wall_browser.py:8 in raises", "::error file=scripts/test_wall_browser.py,line=8,title=Browser check failed in raises::what: 50%25%0D"], "a case that raised")
+        self.assertEqual(said[4::2], ["  at scripts/test_wall_browser.py:18 in main", "  at scripts/test_wall_browser.py:24 in catches"], "no case raised out to main()")
+        self.assertEqual(said[2:4], ["  at scripts/test_wall_browser.py:11 in raises", "::error file=scripts/test_wall_browser.py,line=11,title=Browser check failed in raises::what: 50%25%0D"], "a case that raised")
 
     def test_an_element_that_never_rests_says_why(self):
         """Such a failure prints and annotates what the page did; any other failure watches nothing."""

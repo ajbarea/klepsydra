@@ -1,23 +1,14 @@
 # IMPL: klepsydra main
 
-## Branch browser-ci-659 (#659, #669, #1058): the wall, phone and rooms browser suites in CI
-- **Slice**: `.github/workflows/browser.yml` runs what `scripts/ci-gate-browser.sh --plan` lists: the wall in parts, phone, rooms. `scripts/browser_suite.py`
-  picks a part's cases at run time by `scripts/wall-case-seconds.json` (no case is moved or renamed: cards-968 has open branches on that file), and leaves
-  a picture of each open page when a check fails. An unknown case name, or a case that checks nothing, now fails.
-- **Done**: 14 red wall cases mended, each with its cause (#669's Start panel, a list a later name replaced, a light check on a dark wall, the runner's
-  missing Inter, #1058's race and the same one in `pick_density`: rows still gliding when a slow frame outlasted a fixed wait); `ci.yml` calls `browser.yml`,
-  which the required gate does not wait on yet.
-- **Broken on purpose** (a scratch branch, gone): a phone button of 30 px turned the phone job red; a first wall break, the size observer, passed every wall job, since the
-  next data update mends it (#1086); a row 6 px too tall turned `settings_over_today` red, one check, 60 px against 54 (run 51646986041).
-- **Next**: five clean runs (`gh workflow run browser.yml --ref browser-ci-659`); merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
-- **Reviewed** (PR #1081): r1 (fresh Opus, on 31a1dd5c): 0 Blocking, 3 Should-fix (the jobs' wiring was untested; two comments named a check that is not there; the
-  pull request path had not run yet), 5 nits; all fixed. r2 (fresh Opus, on a40269ec): 0 Blocking, 1 Should-fix (two lines of browser.yml
-  that could turn the gate green were held by no test), 5 nits; all fixed. r3 (fresh Opus, on e46654e7): clean, 3 nits, fixed. r4 (fresh Opus, on a777f617): 2 Should-fix (the new diagnostic named causes it had not measured; no test held that it speaks), 2 nits; rewritten. r5 (fresh Opus, on b660548b): 1 Should-fix (it blamed the page for frames the case plays itself), 3 nits, fixed. 64 mutants of the script, the workflow and the suites' ends are all caught.
-- **First pull request run** (51629062551): one flip, `settings_text_and_reset`: `calm_flow` left up to half a minute of drawing queued in the one GPU process, so the next
-  page got no frame (measured here: 27.2 s once in 3; 0.5 to 0.7 s with a pixel read back each played second). One job's Ubuntu packages took 18 minutes: each try now has 120 s.
-- **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
-  again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
-- **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
+## Branch fix/install-path-1021 (#1021): the services' PATH holds nothing of one session
+- **Slice**: `services_path` (lib.sh) cleans a PATH: no plugin, guard, temp, worktree or virtual environment folder, no repeat, and nvm's newest Node of the same major
+  that has the same `claude` and `copilot`. `fleet install` writes it into every unit. `fleet doctor` has a "service paths" row: a unit whose PATH it would change.
+- A list of kept folders was the issue's idea; a filter keeps the Windows folders, which differ per PC, and any tool folder of one's own.
+- Also: doctor's "preferred accounts" no longer warns of a worker whose own account already runs all the workers it may (the mover leaves it there too).
+- Also: `fleet send` left its own message unsent ("mixed") when it had one line break: Claude Code shows "+1 line", and `msg_in_box` knew only "lines".
+- Also (#780, first step): the day logs stay 90 days, not 2, so longer Streams spans have something to show. The app reads files by day, so Today costs the same.
+- **Next**: CI, merge, a full `fleet install` at a quiet moment (it also resizes the memory slices, doctor's other warning).
+- **Verify**: `make test-fleet FLEET_SHARD=doctor` (install and doctor checks), the shard with "back to the preferred account", and `python3 -I fleet/test_trace.py`.
 
 ## Branch feat/card-art-824 (#824): the fourteen workers redrawn on one canvas
 - **Slice**: `assets/portraits/workers/` holds the pictures AJ's cast round kept, their prompts and `marks.json` (where each face sits, and the picture's SHA-256);
@@ -900,3 +891,23 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - Verify: local test-guard in parts: cases 2091/0, differential 5 seeds 0 let through, paths 0,
   sed 3 seeds 0, mutants 931 of 931 killed, superset 0 let through.
 - Next: an independent Opus review round of the diff since b0213dc, CI green, then squash-merge.
+
+## Branch browser-ci-659 (#659, #669, #1058): the wall, phone and rooms browser suites in CI
+- **Slice**: `.github/workflows/browser.yml` runs what `scripts/ci-gate-browser.sh --plan` lists: the wall in parts, phone, rooms. `scripts/browser_suite.py`
+  picks a part's cases at run time by `scripts/wall-case-seconds.json` (no case is moved or renamed: cards-968 has open branches on that file), and leaves
+  a picture of each open page when a check fails. An unknown case name, or a case that checks nothing, now fails.
+- **Done**: 14 red wall cases mended, each with its cause (#669's Start panel, a list a later name replaced, a light check on a dark wall, the runner's
+  missing Inter, #1058's race and the same one in `pick_density`: rows still gliding when a slow frame outlasted a fixed wait); `ci.yml` calls `browser.yml`,
+  which the required gate does not wait on yet.
+- **Broken on purpose** (a scratch branch, gone): a phone button of 30 px turned the phone job red; a first wall break, the size observer, passed every wall job, since the
+  next data update mends it (#1086); a row 6 px too tall turned `settings_over_today` red, one check, 60 px against 54 (run 51646986041).
+- **Five clean runs** on b660548b, 2,102 checks each, longest job 574 s.
+- **Next**: merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
+- **Reviewed** (PR #1081): r1 (fresh Opus, on 31a1dd5c): 0 Blocking, 3 Should-fix (the jobs' wiring was untested; two comments named a check that is not there; the
+  pull request path had not run yet), 5 nits; all fixed. r2 (fresh Opus, on a40269ec): 0 Blocking, 1 Should-fix (two lines of browser.yml
+  that could turn the gate green were held by no test), 5 nits; all fixed. r3 (fresh Opus, on e46654e7): clean, 3 nits, fixed. r4 (fresh Opus, on a777f617): 2 Should-fix (the new diagnostic named causes it had not measured; no test held that it speaks), 2 nits; rewritten. r5 (fresh Opus, on b660548b): 1 Should-fix (it blamed the page for frames the case plays itself), 3 nits, fixed. Verify pass on 324db584: clean, 1 nit, fixed. 67 mutants of the script, the workflow and the suites' ends are all caught.
+- **First pull request run** (51629062551): one flip, `settings_text_and_reset`: `calm_flow` left up to half a minute of drawing queued in the one GPU process, so the next
+  page got no frame (measured here: 27.2 s once in 3; 0.5 to 0.7 s with a pixel read back each played second). One job's Ubuntu packages took 18 minutes: each try now has 120 s.
+- **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
+  again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
+- **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.

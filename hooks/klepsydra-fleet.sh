@@ -189,7 +189,7 @@ STOPPED_TTL=60
 # written under the fleet lock. The hourly prune keeps HISTORY_DAYS days before
 # today, and marks a file past HISTORY_MAX_BYTES full, which ends its appends.
 TOOL_WAIT_MS=120000
-HISTORY_DAYS=2
+HISTORY_DAYS=90 # under 1 MB a day in December 2026 (#780)
 HISTORY_MAX_BYTES=$((16 * 1024 * 1024))
 
 # Sets where_repo, where_worktree and where_branch for `path` (empty when
