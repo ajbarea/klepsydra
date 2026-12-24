@@ -42,6 +42,8 @@ pub fn view(raw: &str, now: i64) -> Option<Value> {
             })
         })
         .collect();
+    // A check of a status or shape this version does not know is not shown, and not known to be well.
+    let odd = v["checks"].as_array()?.len() - checks.len();
     // Sorted before the cap, so a failing check is never the one cut.
     let rank = |c: &Value| STATUSES.iter().position(|s| c["status"] == *s);
     checks.sort_by_key(rank);
@@ -52,6 +54,7 @@ pub fn view(raw: &str, now: i64) -> Option<Value> {
         "stale": now - observed > crate::ci::STALE_S,
         "failed": count("FAIL"),
         "warned": count("warn"),
+        "odd": odd,
         "checks": checks,
     }))
 }
@@ -61,6 +64,19 @@ mod tests {
     use super::*;
     use crate::ci::Follower;
     use crate::scan::tests::Scratch;
+
+    #[test]
+    fn a_check_this_version_cannot_read_is_counted_not_passed_as_well() {
+        let raw = json!({"observed_at": 1000, "checks": [
+            {"status": "ok", "check": "hooks"}, {"status": "unknown", "check": "pane watcher"}, {"status": "ok"}, 7
+        ]});
+        let v = view(&raw.to_string(), 1000).unwrap();
+        assert_eq!(
+            (v["odd"].clone(), v["checks"].as_array().unwrap().len()),
+            (json!(3), 1)
+        );
+        assert_eq!(view(&report(1000), 1000).unwrap()["odd"], 0);
+    }
 
     fn report(at: i64) -> String {
         json!({"v": 1, "observed_at": at, "failed": 1, "checks": [

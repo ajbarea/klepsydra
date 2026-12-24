@@ -951,10 +951,25 @@ def write_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
+def repo_counts(rows: object) -> dict:
+    """{repo: [issues, prs]} of a history sample's `repos`, less what is damaged."""
+    if not isinstance(rows, dict):
+        return {}
+    return {
+        repo: pair
+        for repo, pair in rows.items()
+        if isinstance(pair, list)
+        and len(pair) == 2
+        and all(type(n) is int and n >= 0 for n in pair)
+    }
+
+
 def record_backlog_history(
     path: Path, backlog: dict, now: int, *, complete: bool = True
 ) -> dict:
-    """Keep 90 days of hourly totals and return changes plus their sample interval."""
+    """Keep 90 days of hourly totals and return changes plus their sample interval.
+    Each row of BACKLOG's `repos` that the older sample also counted gains its own
+    `issues_change` and `prs_change`; a sample keeps its repos only while a trend can use them."""
     metrics = ("issues", "prs", "queue", "yours")
     if not complete:
         return {key: None for key in (*metrics, "window_s")}
@@ -989,7 +1004,10 @@ def record_backlog_history(
             )
             rewrite = True
             continue
-        rows.append({key: row[key] for key in ("ts", *metrics)})
+        sample = {key: row[key] for key in ("ts", *metrics)}
+        if by_repo := repo_counts(row.get("repos")):
+            sample["repos"] = by_repo
+        rows.append(sample)
     # A sample more than one interval ahead of the clock came from a clock that
     # ran ahead, and goes; a nearer one (a small step back) is kept, unused,
     # until the clock passes it. A fast clock and a slow one look alike, so a
@@ -1019,12 +1037,30 @@ def record_backlog_history(
         for key in metrics
     }
     changes["window_s"] = now - baseline["ts"] if baseline else None
+    was = baseline.get("repos", {}) if baseline else {}
+    for row in backlog.get("repos", []):
+        if row["repo"] in was:
+            issues, prs = was[row["repo"]]
+            row["issues_change"] = row["issues"] - issues
+            row["prs_change"] = row["prs"] - prs
 
     if all(type(backlog.get(key)) is int and backlog[key] >= 0 for key in metrics) and (
         not (past := [row for row in history if row["ts"] <= now])
         or now - past[-1]["ts"] >= BACKLOG_SAMPLE_S
     ):
-        history.append({"ts": now} | {key: backlog[key] for key in metrics})
+        history.append(
+            {"ts": now}
+            | {key: backlog[key] for key in metrics}
+            | {
+                "repos": {
+                    row["repo"]: [row["issues"], row["prs"]]
+                    for row in backlog.get("repos", [])
+                }
+            }
+        )
+        for row in history:
+            if row["ts"] < trend_start or not row.get("repos"):
+                row.pop("repos", None)
         rewrite = True
     if len(history) > BACKLOG_KEEP_S // BACKLOG_SAMPLE_S:
         history.sort(key=lambda row: row["ts"])

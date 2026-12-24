@@ -3,18 +3,15 @@
 /* The mark: the faces of whoever made what came in. Laid out no taller than the bar's other buttons.
    Never amber, which means needs you. */
 #whatsnew-open { display: inline-flex; align-items: center; gap: var(--space-3); align-self: center; padding: 3px var(--space-5) 3px var(--space-2); border-radius: 999px; font-size: 12.5px; line-height: 16px; white-space: nowrap; }
-/* A finger's 44 px, laid out as the 28 it shows. */
-.served #whatsnew-open { position: relative; }
-.served #whatsnew-open::after { content: ""; position: absolute; inset: -9px 0; }
 /* Where the bar's left takes more than one line, the mark ends the counts' last one, which has room:
    it costs the bar no height and moves nothing else. */
 @media (width < 1200px) {
   #whatsnew-open { order: 1; margin-block: -2px; }
-  .lead > :not(.tally, #whatsnew-open) { order: 2; }
+  :root:not(.served) .lead > :not(.tally, #whatsnew-open) { order: 2; }
 }
 @media (max-width: 600px) {
-  .lead:has(#whatsnew-open:not([hidden])) { row-gap: var(--space-1); }
-  .lead:has(#whatsnew-open:not([hidden])) .tally { display: contents; }
+  :root:not(.served) .lead:has(#whatsnew-open:not([hidden])) { row-gap: var(--space-1); }
+  :root:not(.served) .lead:has(#whatsnew-open:not([hidden])) .tally { display: contents; }
 }
 .wn-stack { display: inline-flex; }
 .wn-stack:empty { display: none; }
@@ -23,8 +20,8 @@
 #whatsnew-open:has(.wn-stack:empty) { padding-left: var(--space-5); }
 /* Beside the terminal the faces speak for themselves; the name stays for a screen reader and the tooltip. */
 @media (480px < width < 1200px) {
-  #whatsnew-open { padding-right: var(--space-2); }
-  #whatsnew-open:has(.wn-stack:not(:empty)) .wn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lead > #whatsnew-open { padding-right: var(--space-2); }
+  .lead > #whatsnew-open:has(.wn-stack:not(:empty)) .wn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 /* The phone's way to past updates: its header shows the mark only for something new. */

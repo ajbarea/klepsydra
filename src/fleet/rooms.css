@@ -50,6 +50,8 @@
   background: var(--text); color: var(--wall-bg); font: 600 12px/1 var(--font); cursor: default;
   visibility: hidden; opacity: 0; pointer-events: none;
 }
+/* The served bar can end at Today: its name keeps inside the screen, where a hidden one would still widen the page. */
+.served #day-pill .vs-tip { left: auto; right: 0; transform: none; }
 .vs-tip::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 10px; }
 .vs-tip kbd { font: 600 10.5px/1 var(--font); padding: 2px 4px; border-radius: 4px; border: 1px solid color-mix(in oklab, var(--wall-bg) 45%, transparent); }
 .vs-seg.tip-on .vs-tip { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 120ms ease; }

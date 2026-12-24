@@ -65,6 +65,8 @@ pub struct Entry {
 pub struct View {
     pub session_id: String,
     pub name: Option<String>,
+    /// What it was last given to do; `name` is what it was first given.
+    pub task: Option<String>,
     pub launch_dir: Option<String>,
     /// The face its record names (docs/faces.md); none draws a medallion.
     pub face: Option<String>,
@@ -307,6 +309,7 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
     Some(View {
         session_id: f.session_id.clone(),
         name: beat_name,
+        task: f.task.clone(),
         launch_dir: f.launch_dir.clone(),
         face: f.face.clone(),
         status,
@@ -424,6 +427,7 @@ mod tests {
         SessionFile {
             session_id: id.into(),
             name: None,
+            task: None,
             launch_dir: Some("/home/aj/ajsoftworks".into()),
             started_at: Some(state_at),
             face: Some("am_fenrir".into()),

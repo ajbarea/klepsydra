@@ -214,6 +214,9 @@ pub struct SessionFile {
     pub session_id: String,
     #[serde(default)]
     pub name: Option<String>,
+    /// The heading of the last brief it was given; none before one, or from an older hook.
+    #[serde(default)]
+    pub task: Option<String>,
     #[serde(default)]
     pub launch_dir: Option<String>,
     #[serde(default)]
