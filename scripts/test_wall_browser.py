@@ -280,6 +280,40 @@ def never_scrolls_comfortable(wall):
         page.close()
 
 
+def groups_pack_before_cards_shrink(wall):
+    """#968: where the wall groups its cards by state, each group starts a row. Before Auto takes a smaller card it drops
+    the groups' names and packs the cards, in the same order; a tall window shows the names, and so does a Comfortable
+    wall that must scroll."""
+    look = """() => { const w = document.getElementById('wall'), cards = [...w.querySelectorAll(':scope > .card')].filter((c) => c.offsetHeight);
+      return { density: w.dataset.density, brief: w.dataset.fit === 'brief', order: cards.map((c) => c.dataset.key), scrolls: document.documentElement.scrollHeight > innerHeight,
+        heads: [...w.querySelectorAll(':scope > .lane-head')].filter((h) => h.offsetHeight).length, named: w.hasAttribute('data-lanes'),
+        empty: innerHeight - Math.max(...cards.map((c) => c.getBoundingClientRect().bottom)) }; }"""
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 3000}, reduced_motion="reduce")
+    page.add_init_script("localStorage.setItem('klepsydra.needs.layout', 'B')")
+    watch(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 8")
+    page.wait_for_timeout(SETTLE_MS)
+    tall = page.evaluate(look)
+    wall.check(tall["heads"] >= 3 and tall["named"] and tall["density"] == "comfortable" and not tall["scrolls"], "a tall window shows the groups' names", tall)
+    page.set_viewport_size({"width": 1920, "height": 1000})
+    page.wait_for_timeout(SETTLE_MS)
+    packed = page.evaluate(look)
+    wall.check(not packed["heads"] and not packed["named"] and not packed["brief"] and not packed["scrolls"] and packed["order"] == tall["order"] and packed["empty"] < 400,
+               "eight cards at 1920x1000 pack, in the groups' order, and none is shown at its smallest", packed)
+    pick(page, "comfortable")
+    page.set_viewport_size({"width": 960, "height": 700})
+    page.wait_for_timeout(SETTLE_MS)
+    long = page.evaluate(look)
+    wall.check(long["scrolls"] and long["heads"] >= 3 and long["density"] == "comfortable", "a Comfortable wall that must scroll is read by its groups' names", long)
+    pick(page, "auto")
+    page.set_viewport_size({"width": 1920, "height": 3000})
+    page.wait_for_timeout(SETTLE_MS)
+    back = page.evaluate(look)
+    wall.check(back == tall, "and the names come back with the room", [back, tall])
+    page.close()
+
+
 # What the wall never does in Auto (#968): scroll, cut a card, or leave one that needs AJ out.
 FITTED = """() => {
   const wall = document.getElementById('wall');
@@ -9924,6 +9958,7 @@ def main() -> int:
             theme_renames_the_queue_file_keeper,
             grows,
             never_scrolls_comfortable,
+            groups_pack_before_cards_shrink,
             wall_never_scrolls_700,
             wall_never_scrolls_960,
             wall_never_scrolls_1280,

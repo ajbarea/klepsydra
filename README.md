@@ -927,14 +927,15 @@ Seven compact cards, the orchestrator's row among them, fit the wall snapped to 
 
 In Auto the wall never scrolls. It tries the largest card first, at every number of columns the window has
 room for, on an unseen copy of the wall and its bar, and keeps the first that fits: Comfortable, then Compact,
-then a brief card with the name, the state, the task and one line of the message. Room left over goes to the
-messages, as more lines. When even brief cards do not fit, the finished ones fold into one line under the wall
+then a brief card with the name, the state, the task and one line of the message. Before it takes a smaller
+card it drops the names of the status lanes and packs the cards, still in the lanes' order: each lane starts a
+row of its own, which costs more room than a card does. Room left over goes to the messages, as more lines. When even brief cards do not fit, the finished ones fold into one line under the wall
 ("6 done", with their names), which opens on a click; then the resting ones keep only their name and state;
 then the working ones leave their message to a click, and at last the resting ones join the line. A card that is working, asks you something or stopped on an error never folds,
 so a small window with more of those than it has room for still scrolls.
-It measures again when a card arrives, leaves or grows and when the window is resized, and turns to a larger
-size only once one more card would still fit, so a session ending and another starting at the boundary leaves
-the wall as it is. A window too small for the last step, or text enlarged past it, scrolls. The phone's page
+It measures again when a card arrives, leaves or grows and when the window or a docked panel is resized. In a
+window that keeps its size it turns to a larger card only once one more would still fit, so a session ending and
+another starting at the boundary leaves the wall as it is. A window too small for the last step, or text enlarged past it, scrolls. The phone's page
 keeps one column and scrolls. The choice is saved as `wall_density` in `prefs.json`.
 
 <p align="center">
