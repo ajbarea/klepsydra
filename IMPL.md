@@ -75,8 +75,8 @@
 - **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
 
 ## Branch fix/old-flakes-1019 (#1019): the older flake reports (PR 2 of 2; PR 1 was #1026)
-- **#674**: `state` in `fleet/test_fleet.sh` slept 0.4 s and hoped. `fleet/tests/fake_pane.py` now writes the state file's inode to `STATE.drawn` once tmux has
-  answered a cursor report, and `state` waits for it. With the pane held 1 s: main gives CI's `not-pasted []` 5 of 5, the branch 0 of 5.
+- **#674**: `state` in `fleet/test_fleet.sh` slept 0.4 s and hoped. `fleet/tests/fake_pane.py` now writes the state file's mark (inode and time of
+  writing) to `STATE.drawn` once tmux has answered a cursor report, which comes in among the keys, and `state` waits for it (30 s, then it is a failure). With the pane held 1 s: main gives CI's `not-pasted []` 5 of 5, the branch 0 of 5.
 - **#667**: "the service waits on the lock" read true at once, since the service inherited the test's own descriptor on the lock. A stand-in `flock` now says
   when the service gets there, and waits as long as the test holds the lock. The case runs with no hook, whose `mark-gone` takes the same lock first in every
   pass. Lock held 15 s: main gives CI's `["from-hook","done",null]`, the branch passes. A service that reads before the lock, or takes none, fails it.
@@ -88,6 +88,8 @@
   that leaves 11 logins on main, 0 now. An interrupted fleet suite ends its lingering fakes too (1 left on main, 0 now).
 - shellcheck 0.12.0.1 in `scripts/shellcheck.sh`, `workflow-lint.yml` and CI's Shell lint (through uv, not the image's 0.11).
 - `fleet/test_keepalive.sh`: three stale mutants match again, and a normal run checks that all do.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (the suite's clean-up, with no work folder, would have ended every process of the user's), 3 Should-fix, 6 nits. All
+  fixed but one nit: `fake_pane.py`'s `save()` can still write over a state moved in between its look and its write; `state` then fails by name.
 - **Next, a PR of its own**: `fleet/test_trace.py`'s `test_a_scheme_credential_holding_a_jwt_...stay_linear` took 1.27 s against 1.0 s of wall clock with both
   heavy slots full (12-23). It should prove linear time: compare two sizes by CPU time, best of a few. Check the file's other timed tests for the same.
 - **Verify**: `make test-fleet FLEET_SHARD=resume` and `=watcher`, `make test-headless`, `make test-keepalive`, `bash hooks/test_signin.sh`, `make shellcheck`.

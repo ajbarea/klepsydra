@@ -163,6 +163,14 @@ if todo == "texts":
     sys.exit()
 if bad:
     sys.exit("mutant texts out of date: fix them before any mutant runs")
+import re
+# KEEPALIVE_MUTATE_ONLY=REGEX runs only the mutants whose name matches (a change's own guards).
+only = os.environ.get("KEEPALIVE_MUTATE_ONLY")
+if only:
+    M = [m for m in M if re.search(only, m[0])]
+    print(f"{len(M)} mutants match {only!r}")
+    if not M:
+        sys.exit(1)
 
 
 # Each mutant in a folder of its own (the suite makes its own work dir and tmux
@@ -186,14 +194,6 @@ name, dead = run(("baseline", "", "", "keepalive.sh"))
 if dead:
     sys.exit("the unmutated copy fails: fix the harness (FILES) before any mutant runs")
 from concurrent.futures import ThreadPoolExecutor
-import re
-# KEEPALIVE_MUTATE_ONLY=REGEX runs only the mutants whose name matches (a change's own guards).
-only = os.environ.get("KEEPALIVE_MUTATE_ONLY")
-if only:
-    M = [m for m in M if re.search(only, m[0])]
-    print(f"{len(M)} mutants match {only!r}")
-    if not M:
-        sys.exit(1)
 killed = survived = 0
 with ThreadPoolExecutor(max_workers=int(os.environ.get("KEEPALIVE_MUTATE_JOBS", "4"))) as pool:
     for name, dead in pool.map(run, M):
