@@ -42,7 +42,8 @@ export function createSheet({ id, title }) {
   dialog.addEventListener("click", (e) => e.target === dialog && shut()); // its box is all head and body: this is the backdrop
   dialog.addEventListener("close", () => {
     dialog.style.translate = "";
-    if (focusLost()) from?.focus({ preventScroll: true }); // Safari focuses no tapped button, so it has none to give back
+    // Safari focuses no tapped button, so it has none to give back; and an opener with nothing left to open is gone.
+    if (focusLost()) (from?.checkVisibility() ? from : document.querySelector("#wall > .card"))?.focus({ preventScroll: true });
   });
 
   let pull = null;

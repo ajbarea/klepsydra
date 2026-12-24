@@ -225,6 +225,8 @@ def phone_wall(browser):
 
 
 def main():
+    if sys.argv[1:] not in ([], ["phone-wall"]):
+        raise SystemExit("usage: readme-shots.py [phone-wall]")
     handler = functools.partial(Quiet, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     port = server.server_address[1]

@@ -580,6 +580,19 @@ def check_header(run, browser, addr, folder, snapshot, shot):
     state(unread=14)
     wait_until(page, "document.querySelector('.tally').textContent.startsWith('12 working')", 15)
 
+    # A press on the usage row shows, as the browser's own tap mark is off there.
+    box = page.locator("#usage-open").bounding_box()
+    look = "getComputedStyle(document.getElementById('usage-open')).backgroundColor"
+    rest = page.evaluate(look)
+    page.mouse.move(box["x"] + 40, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(300)
+    pressed = page.evaluate(look)
+    page.mouse.up()
+    run.check(pressed != rest, "a press on the usage row shows", [rest, pressed])
+    page.wait_for_selector("#usage-sheet[open]")
+    page.keyboard.press("Escape")
+
     # The last brief is the title, the session's name and its last prompt under Full text.
     card = page.locator("#wall > .card", has_text="the brief given last")
     shut = card.evaluate("(c) => c.querySelector('.named').checkVisibility()")
