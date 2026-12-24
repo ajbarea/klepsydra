@@ -34,7 +34,7 @@ import { healthView } from "./health.js";
 import { isOld, phoneCounts, taskNow, usageSplit } from "./phonebar.js";
 import { createStatus, createUsage } from "./phonetop.js";
 import { createWhatsNew, later } from "./whatsnew.js";
-import { fillLeft, fillTold, growFrom, isWholeOf } from "./sessionview.js";
+import { decoded, fillLeft, fillTold, growFrom, isWholeOf } from "./sessionview.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
@@ -1331,6 +1331,13 @@ const portraitMoves = () => {
 };
 still.addEventListener("change", portraitMoves);
 document.addEventListener("restchange", portraitMoves);
+// The second click of the double click that opened the view, which may land on any of its buttons, does nothing.
+let openedAt = 0;
+portrait.addEventListener("click", (e) => {
+  if (e.detail < 2 || performance.now() - openedAt > 500) return; // 500 ms: the longest double click, as systems set it
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
 function showPortrait(id) {
   const c = cardOf.get(id);
   if (!c || portrait.open) return;
@@ -1339,6 +1346,7 @@ function showPortrait(id) {
   const card = cardEl(id);
   if (card && !card.contains(document.activeElement)) card.querySelector(".look").focus({ preventScroll: true });
   portrait.showModal();
+  openedAt = performance.now();
   setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
   portrait.querySelector(".view-text").scrollTop = 0;
@@ -1357,7 +1365,7 @@ function readWhole(c) {
   whole = { key, text: null };
   const mine = whole;
   const asked = served
-    ? fetch(`/message/${encodeURIComponent(c.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.text() : r.status === 404 ? null : Promise.reject(new Error(`HTTP ${r.status}`))))
+    ? fetch(`/message/${encodeURIComponent(c.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.arrayBuffer().then(decoded) : r.status === 404 ? null : Promise.reject(new Error(`HTTP ${r.status}`))))
     : inTauri ? tauri("session_message", { id: c.id }) : Promise.resolve(null);
   asked.then((text) => {
     mine.text = !text ? "" : isWholeOf(c, text) ? text : null;
@@ -1442,8 +1450,7 @@ portrait.addEventListener("close", () => {
 portrait.addEventListener("click", (e) => {
   if (e.target === portrait) {
     // A selection dragged out of the view ends on the backdrop too: only a press that began there shuts it.
-    // So does the second click of a double click whose first opened the view.
-    if (!e.detail || (e.detail === 1 && pressedOn === portrait)) portrait.close();
+    if (!e.detail || pressedOn === portrait) portrait.close();
     return;
   }
   const c = cardOf.get(openedFrom);
@@ -1844,10 +1851,11 @@ wall.addEventListener("click", (e) => {
   const button = e.target.closest(".jump, .clear");
   if (!button) {
     // Anywhere else on a card opens its session's view, unless the click ended a selection of its words,
-    // or the press began on a control and was let go off it, which takes it back.
+    // or the press began on a control and was let go off it, which takes it back, or it is the second of a
+    // double click whose first shut the view that lay here.
     const card = e.target.closest(".card");
     const control = (el) => el?.closest?.("a, button, [role]:not(article, [role=img])");
-    if (card && !control(e.target) && !(e.detail && control(pressedOn)) && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
+    if (card && e.detail < 2 && !control(e.target) && !(e.detail && control(pressedOn)) && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
     return;
   }
   if (!inTauri) return;

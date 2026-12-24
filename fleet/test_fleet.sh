@@ -786,6 +786,7 @@ state agybeat '{"above":["Done! Everything resolved."],"below":["? for shortcuts
 aresume "$((noon + 260))"
 check "#416: idle, no live call: done, its listed task cleared, state_at moved" \
   "$(afield '[.state, .reason, .shells_live, (.background | length), .state_at]')" "[\"done\",null,0,0,$((noon + 260))]"
+check "#968: the file it rewrote, which holds what was said, is its owner's alone" "$(stat -c %a "$KLEPSYDRA_DIR/fleet/$AGY_SID.json")" 600
 check "#416 review 1: and turn_done frees the pane" \
   "$(bash -c '. "$1/lib.sh"; turn_done "$2" >/dev/null && echo free || echo held' _ "$here" "$p_agy")" free
 # agy 1.5.17 with a status line: that line is the footer, and with no spinner
@@ -2654,6 +2655,7 @@ check "#895: doctor flags stale done agy and copilot sessions" \
 c_agy=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c01cc82b 2>&1); rc_agy=$?
 c_cop=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c02cc82b 2>&1); rc_cop=$?
 sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#968: a closed session's file is its owner's alone" "$(stat -c %a "$sd/fleet/$SD_AGY.json")" 600
 check "#895: fleet close <id> marks gone agy and copilot records ended and clears doctor" \
   "$rc_agy:$rc_cop|$(grep -c 'closed: c01cc82b' <<<"$c_agy"):$(grep -c 'closed: c02cc82b' <<<"$c_cop")|$(jq -r '[.state, .ended.reason] | join("/")' "$sd/fleet/$SD_AGY.json")|$(jq -r '[.state, .ended.reason] | join("/")' "$sd/fleet/$SD_COP.json")|$(grep -c '^ok   done sessions:' <<<"$sd_out")" \
   "0:0|1:1|ended/gone|ended/gone|1"

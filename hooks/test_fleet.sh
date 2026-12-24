@@ -494,6 +494,10 @@ EOF
 now=1792353084
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "a short message after it leaves no long one behind" "$(field '[.said.text, .said.whole]')" '["Narration updated",null]'''
+fire stop.json ".last_assistant_message = \"${long_msg:0:300}\""
+check "a message exactly as long as the card's cut is kept beside it too, so the view knows it is whole" "$(field '[(.reply.text | length), .reply.whole == .reply.text]')" '[300,true]'
+fire stop.json ".last_assistant_message = \"${long_msg:0:299}\""
+check "one character shorter is not" "$(field '[(.reply.text | length), .reply.whole]')" '[299,null]'
 # A reply keeps its own whole text, through the narration and the prompt that come after it.
 now=1792353084
 fire stop.json ".last_assistant_message = \"$long_msg\""

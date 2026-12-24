@@ -1391,6 +1391,19 @@ def session_view(wall):
     page.mouse.dblclick(edge["x"] + edge["width"] - 6, edge["y"] + 6)
     twice = page.evaluate("document.getElementById('portrait').open")
     wall.check(twice, "a double click opens the view once and leaves it open", twice)
+    page.wait_for_timeout(600)
+    # One on the backdrop shuts it, and its second click opens nothing beneath.
+    over = page.locator("#wall > .card .task").first.bounding_box()
+    spot = [over["x"] + 4, over["y"] + over["height"] / 2]
+    page.mouse.dblclick(*spot)
+    shut = [page.evaluate("document.getElementById('portrait').open"), page.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('.card') !== null", spot)]
+    wall.check(shut == [False, True], "a double click outside shuts the view and opens no other", shut)
+    page.evaluate("getSelection().removeAllRanges()")
+    # A mark is no control: a click on it opens the session as one beside it does.
+    page.evaluate("() => { const m = document.querySelector('#wall > .card .partial'); m.hidden = false; m.closest('.ledger-line').hidden = false; m.textContent = 'partial'; }")
+    page.locator("#wall > .card .partial").first.click()
+    marked = page.evaluate("document.getElementById('portrait').open")
+    wall.check(marked, "a click on a card's mark opens its session", marked)
     page.keyboard.press("Escape")
     page.evaluate("getSelection().removeAllRanges()")
     page.locator(OPENER).first.focus()

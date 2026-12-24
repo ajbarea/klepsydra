@@ -34,10 +34,11 @@ export function readable(md) {
 export const messageText = (c, read) =>
   readable(read ? cutAt(read, VIEW_CHARS) : c.messageCut ? `${c.message}…` : c.message);
 
-const noMark = (text) => text.replace(/^\uFEFF/, ""); // a byte order mark: a page's fetch drops it, a snapshot keeps it
+/** A fetched message as it was sent: a response's own text() drops a byte order mark that the snapshot keeps. */
+export const decoded = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 
 /** Whether `read` is the whole of the message card `c` shows, and not one before or after it. */
-export const isWholeOf = (c, read) => typeof read === "string" && noMark(read).startsWith(noMark(c.message));
+export const isWholeOf = (c, read) => typeof read === "string" && read.startsWith(c.message);
 
 /** The card's facts as rows of a name and a value; one with nothing to say is left out. */
 export function factsOf(c) {

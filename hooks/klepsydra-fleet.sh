@@ -852,8 +852,9 @@ face_now() { # sid [succeeds]
 read -r -d '' APPLY <<'JQ' || true
 def clip: if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
-# A message as the card shows it, and beside it the whole of one the card cuts: each field keeps its own, so the two never disagree.
-def told($full): {text: ($full | clip), at: $now} + (if ($full | length) > $chars then {whole: $full[:$whole]} else {} end);
+# A message as the card shows it, and beside it the whole of one that fills the card's cut, so the view knows where it ends: each
+# field keeps its own, so the two never disagree.
+def told($full): {text: ($full | clip), at: $now} + (if ($full | length) >= $chars then {whole: $full[:$whole]} else {} end);
 def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
 def ended_as: {clear: "cleared", resume: "resumed elsewhere", logout: "logged out",
@@ -1167,7 +1168,7 @@ def assistant_text($line):
       (assistant_text($said_line) // $ev.last_assistant_message) as $full
       | ($full | clip) as $narration
       | if $narration then
-          if .said.text == $narration and ($narration == $full or .said.whole == $full[:$whole]) then .
+          if .said.text == $narration and (($full | length) < $chars or .said.whole == $full[:$whole]) then .
           else .said = told($full) end
         else . end
     elif $event == "Stop" then

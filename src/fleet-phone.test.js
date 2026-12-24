@@ -188,7 +188,7 @@ test("a card's Remote Control link is a plain new-tab link, set only on the phon
   assert.match(wall, /remote\.hidden = !\(served && c\.remote\);/);
   assert.match(wall, /if \(served && c\.remote\) \{\s*remote\.href = c\.remote;/);
   assert.match(html, /<a class="view-remote" target="_blank" rel="noopener noreferrer" data-phone hidden>Open in Claude<\/a>/, "the session's view offers it too");
-  assert.match(wall, /const control = \(el\) => el\?\.closest\?\.\("a, button, \[role\]:not\(article\)"\);\s*if \(card && !control\(e\.target\) && .*\) showPortrait\(card\.dataset\.key\);/, "a tap on the card, not on its controls, opens its view");
+  assert.match(wall, /const control = \(el\) => el\?\.closest\?\.\("a, button, \[role\]:not\(article, \[role=img\]\)"\);\s*if \(card && .*!control\(e\.target\) && .*\) showPortrait\(card\.dataset\.key\);/, "a tap on the card, not on its controls, opens its view");
 });
 
 test("the phone wall installs: manifest, Home Screen icon, and a shell-only service worker", () => {
