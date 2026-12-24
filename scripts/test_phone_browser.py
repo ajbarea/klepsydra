@@ -1269,15 +1269,17 @@ def main() -> int:
                 # server sends the video in the ranges Chromium asks for, past the service worker.
                 desk = browser.new_context(viewport={"width": 1920, "height": 2400})
                 big = desk.new_page()
-                ranges = []
+                ranges, wrong = [], []
+                big.on("pageerror", lambda e: wrong.append(str(e)[:200]))
                 big.on("response", lambda r: r.url.endswith(".webm") and ranges.append([r.status, r.headers.get("content-type")]))
                 big.goto(f"http://{addr}/")
                 playing = wait_until(big, "document.querySelector('.card.has-loop video.loop')?.currentTime > 0.3", 20)
                 loop = big.evaluate("""() => { const v = document.querySelector('video.loop');
                   return v && { src: v.currentSrc.split('/').pop(), paused: v.paused, shown: v.checkVisibility(), density: document.getElementById('wall').dataset.density }; }""")
-                run.check(playing and loop["shown"] and not loop["paused"] and loop["src"] == "hephaestus-idle-1x.webm"
+                held = big.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.className).concat(document.getElementById('link')?.textContent ?? '')")
+                run.check(playing and loop and loop["shown"] and not loop["paused"] and loop["src"] == "hephaestus-idle-1x.webm"
                           and ranges and all(r == [206, "video/webm"] for r in ranges),
-                          "on a wide screen in Chrome his loop plays from the server, sent in ranges as video/webm", [loop, ranges])
+                          "on a wide screen in Chrome his loop plays from the server, sent in ranges as video/webm", [loop, ranges, wrong, held])
                 desk.close()
                 # On the phone (390 px, one column) his card keeps the still figure.
                 still = page.evaluate("(() => { const v = document.querySelector('.card.has-loop video.loop'); return v && [v.checkVisibility(), v.paused]; })()")
