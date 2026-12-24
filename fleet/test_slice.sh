@@ -482,8 +482,9 @@ for _ in range(25):
     time.sleep(0.05)
 EOF
   # The forced case's stand-in: holds 90M, sits idle while the child's growth pushes it to
-  # swap, then (GROWN exists) takes 20M more and reads all of it over and over, the child's
-  # last moment included. It keeps off the child's processor.
+  # swap, then (GROWN exists) takes 40M more and reads all of it over and over, the child's
+  # last moment included. It keeps off the child's processor. A child killed before it had
+  # grown (7 runs of 12 on GitHub, when it held 230M) is told at once: that run shows nothing.
   cat >"$work/reader.py" <<'EOF'
 import os, subprocess, sys, time
 log, stop, grown, mine, other = sys.argv[1:6]
@@ -500,9 +501,11 @@ while not os.path.exists(other) and time.monotonic() < until:
 child = subprocess.Popen(["/bin/bash", "-c", "exec python3 " + " ".join(sys.argv[6:])]) if sys.argv[6:] else None
 cpus = os.sched_getaffinity(0)
 os.sched_setaffinity(0, cpus - {max(cpus)} or cpus)
-while not os.path.exists(grown) and time.monotonic() < until:
+while not os.path.exists(grown) and not os.path.exists(stop) and time.monotonic() < until:
+    if child and child.poll() is not None:
+        break
     time.sleep(0.01)
-more = bytearray(20 << 20)
+more = bytearray(40 << 20)
 while not os.path.exists(stop) and time.monotonic() < until:
     use(more)
     use(held)
@@ -511,13 +514,13 @@ while not os.path.exists(stop) and time.monotonic() < until:
         child = None
 open(log, "a").write("lived\n")
 EOF
-  # Its child: holds 230M, which leaves the slice no room for 40M more, in memory or in the
+  # Its child: holds 210M, which leaves the slice no room for 80M more, in memory or in the
   # scopes' swap; then waits, on the processor busy.py fills, to be killed. SCHED_IDLE gives
   # it about 3 parts in 1,000 of that. The kernel's own reaper takes the memory after 2 s.
   cat >"$work/slow.py" <<'EOF'
 import os, sys, time
 os.sched_setaffinity(0, {max(os.sched_getaffinity(0))})
-held = bytearray(230 << 20)
+held = bytearray(210 << 20)
 for i in range(0, len(held), 4096):
     held[i] = 1
 os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))

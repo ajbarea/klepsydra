@@ -54,6 +54,7 @@ export FLEET_MEMINFO="$work/meminfo"
 # and earlyoom's line, as AJ's PC sets it, never the runner's (none on CI).
 printf 'EARLYOOM_ARGS="-m 5 -s 100,100 -r 3600"\n' >"$work/earlyoom"
 export FLEET_EARLYOOM_CONF="$work/earlyoom"
+export FLEET_KERNEL=6.18.58 # doctor's kernel line shows on GitHub's own (7.0), never here
 # Never the host's WSL: the doctor reads .wslconfig only on WSL.
 unset WSL_DISTRO_NAME FLEET_WSLCONFIG
 # Never the host's Drive: no briefing sync here mirrors unless a case sets both,
@@ -2095,7 +2096,7 @@ check "#289: under the line: ok, the fullest named, and a scope from before the 
   "ok   task caps: fullest scope: fleet-a-1 6900/8745; no task cap: fleet-c-3"
 check "#471: a kernel that kills an agent beside a dying job warns, and one that does not gives no line" \
   "$(FLEET_KERNEL=7.0.0-1024-azure doctor | grep '^[a-zA-Z]* *kernel:' | cut -d';' -f1) | $(FLEET_KERNEL=6.18.58.1-microsoft-standard-WSL2 doctor | grep -c '^[a-zA-Z]* *kernel:')" \
-  "warn kernel: 7.0.0-1024-azure can kill an agent right after its runaway command at the memory cap | 0"
+  "warn kernel: 7.0.0-1024-azure can kill an agent right after a command of its own that filled the fleet's memory | 0"
 check "#353: slices with no cap fail, both named" "$(grep 'memory cap' <<<"$out")" \
   "FAIL memory cap: no MemoryMax on fleet.slice fleet-workers.slice (fleet install writes it)"
 printf 'fleet.slice 8820621312\nfleet-workers.slice 7970226176\n' >"$work/slices"
