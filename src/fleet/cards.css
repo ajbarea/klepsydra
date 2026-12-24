@@ -78,6 +78,7 @@
   --text-from: 176px;
   background: linear-gradient(90deg, color-mix(in oklab, var(--on-card, var(--light)) 30%, var(--card-bg)), var(--card-bg) var(--text-from)) var(--card-bg);
 }
+.wall:not([data-density="compact"]) > .card.has-menu:not(.slim, .orchestrator) { min-height: 204px; } /* the open actions menu ends 48 px clear of Open terminal */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header {
   height: auto;
   min-height: 0;
@@ -163,12 +164,12 @@
 
 /* The orchestrator's card is the wall's widest, so his state is a tint and an edge, and his figure, larger and moving,
    the sign of him. */
-:root:not(.served) .wall[data-density="compact"] > .card.orchestrator { --lead-w: 176px; }
-:root:not(.served) .wall[data-fit="brief"] > .card.orchestrator { --lead-w: 132px; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator { --lead-w: clamp(96px, 24%, 176px); } /* of his card's width */
+:root:not(.served) .wall[data-fit="brief"] > .card.orchestrator { --lead-w: clamp(80px, 24%, 132px); }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.tone-needs { --sign: color-mix(in oklab, var(--fill-needs) 24%, var(--card-bg)); --sign-ink: var(--text); }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.tone-error { --sign: color-mix(in oklab, var(--danger-bg) 24%, var(--card-bg)); --sign-ink: var(--text); }
-:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) { padding-left: calc(var(--lead-w) + var(--space-3)); --wall-face: 0px; --head-gap: 0px; min-height: max(var(--lead-w) * 0.72, var(--worker-h, 0px)); }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) { padding-left: calc(var(--lead-w) + var(--space-3)); --wall-face: 0px; --head-gap: 0px; min-height: max(128px, var(--worker-h, 0px)); }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .portrait { display: none; }
-:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .look { position: absolute; grid-area: 1 / 1 / -1 / -1; inset: 0 auto 0 calc(-1 * var(--lead-w)); width: var(--lead-w); height: auto; border-radius: 0; overflow: clip; }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) .look { position: absolute; grid-area: auto; inset: 0 auto 0 0; width: var(--lead-w); height: auto; border-radius: 0; overflow: clip; }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator.has-loop:not(.dim) video.loop { display: block; width: 100%; height: auto; pointer-events: none; }
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator .pill :is(.age, .when) { color: var(--text-dim); }
