@@ -4,10 +4,11 @@
 - **Slice** (layout only, today's art): `--stand-w` in `wall.css` is one length from the wall's width, shared by every worker's card; the figure hangs from the
   card's top and the card's foot cuts it (`clip-path` on `.look`, now the card's own child, so the glow and outline stay whole). No `min-height` from a worker's
   figure. The orchestrator's card is unchanged. A card taller than its figure (Full text) fades the figure's foot.
-- **Narrow**: the wall keeps 396 px for its cards from 404 to 452 px and gives them its sides (no step at a width, a scrollbar included). An ask or an error
-  that shares its card with a wrap-up's line, and any ask on a wall under 444 px, leaves its reply out and keeps Play on its own line. The orchestrator's card
+- **Narrow**: the wall keeps 396 px for its cards from 404 to 452 px and gives them its sides (no step at a width, a scrollbar included). A worker's card with more to show than its figure is
+  deep gives up rows by measure (`src/fleet/tight.js`, the steps in `wall.css`): the reply's words (Play stays), the wrap-up's second line, the repo, then the ask's
+  or error's extra lines. Reviewed twice (fresh Opus): r1 on 54c9eecc, 4 Should-fix; r2 on 00dcb79d, 1 Blocking and 3 Should-fix, which the measure replaced. The orchestrator's card
   is the same as before from 452 px up; under it, up to 32 px wider.
-- **Verify**: `node --test src/*.test.js`; `scripts/test_wall_browser.py` with `workers_at_one_scale figure_stands_on_its_card narrow_window_keeps_cards_inside`.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_wall_browser.py` with `workers_at_one_scale tight_cards_give_and_take figure_stands_on_its_card narrow_window_keeps_cards_inside`.
 - **Next**: the 14 new portraits and their check (branch feat/card-art-824), the wall that never scrolls in Auto, then #968's mockups for AJ's pick.
   Art and its notes: `~/.local/state/fleet-orchestrator/avatars-824/` (KIT.md, cast/README.md).
 

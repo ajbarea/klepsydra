@@ -734,34 +734,28 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   .wall[data-density="compact"] .card.orchestrator .herald { grid-row: 1 / 4; }
   .wall[data-density="compact"] .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
 }
-/* Where an ask or an error shares the column with a wrap-up's line, the reply gives way so the figure still
-   reaches the foot, and its Play button sits on the ask's or the error's own line. The narrowest wall, whose
-   ask wraps, does the same for any ask and for an error with a note. A note, which soon goes, stands in for the
-   wrap-up's line, and that line keeps to one row where the repo's is there too (its title holds it all). */
-.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .reply,
-.wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .reply { display: none; }
-.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .ask { padding-right: 36px; }
-.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .said { flex: none; justify-items: end; margin: calc(-28px - var(--card-rows)) 4px 4px 0; pointer-events: none; }
-.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .play { pointer-events: auto; }
-.wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .error { padding-right: 32px; }
-.wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) :is(.error, .reply-line) { grid-row: 2; grid-column: 1; }
-.wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .reply-line { z-index: 1; justify-self: end; }
-.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .wrapup { -webkit-line-clamp: 1; }
-.wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) .wrapup { display: none; }
-@container wall (max-width: 443.98px) {
-  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .wrapup { -webkit-line-clamp: 2; }
-  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator) .wrapup { -webkit-line-clamp: 1; }
-  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .reply,
-  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) .reply { display: none; }
-  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .ask { padding-right: 36px; }
-  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .said { flex: none; justify-items: end; margin: calc(-28px - var(--card-rows)) 4px 4px 0; pointer-events: none; }
-  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator) .play { pointer-events: auto; }
-  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) .error { padding-right: 32px; }
-  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) :is(.error, .reply-line) { grid-row: 2; grid-column: 1; }
-  .wall:not([data-density="compact"]) > .card.has-stand.tone-error:not(.asking):not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) .reply-line { z-index: 1; justify-self: end; }
-  .wall:not([data-density="compact"]) > .card.has-stand.asking:not(.slim, .open-text, .orchestrator):has(> .wrapup:not([hidden])) .where,
-  .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .open-text, .orchestrator):has(.note:not(:empty)) :is(.where, .wrapup) { display: none; }
-}
+/* A card with more to show than its figure is deep gives up rows until it fits (tight.js, by measure).
+   1: the reply. An ask or an error drops its words, and its Play button, if it has one, sits on their own line. */
+.card[data-tight] .said p.reply { -webkit-line-clamp: 1; }
+.card[data-tight]:is(.asking, .tone-error) .reply,
+.card[data-tight].asking .said:not(:has(.play:not([hidden]))),
+.card[data-tight].tone-error .reply-line:not(:has(.play:not([hidden]))) { display: none; }
+.wall:not([data-density="compact"]) > .card[data-tight].asking:has(.play:not([hidden])) .ask { padding-right: 36px; }
+.card[data-tight].asking .said { flex: none; justify-items: end; margin: calc(-28px - var(--card-rows)) 4px 4px 0; pointer-events: none; }
+.card[data-tight].asking .play { pointer-events: auto; }
+.card[data-tight].tone-error:not(.asking):has(.play:not([hidden])) .error { padding-right: 32px; }
+.card[data-tight].tone-error:not(.asking) :is(.error, .reply-line) { grid-row: 2; grid-column: 1; }
+.card[data-tight].tone-error:not(.asking) .reply-line { z-index: 1; justify-self: end; }
+/* 2: the wrap-up's line keeps to one row (its title holds it all), and gives way to a note, which soon goes. */
+.card[data-tight~="2"] .wrapup { -webkit-line-clamp: 1; }
+.card[data-tight~="2"]:has(.note:not(:empty)) .wrapup { display: none; }
+/* 3: the repo and branch. */
+.card[data-tight~="3"] .where { display: none; }
+/* 4: one line of the ask or the error; the pill still says which it is, and the title holds it all. "In Needs you" (layout D) keeps a line of its own. */
+.card[data-tight~="4"] .said .error { -webkit-line-clamp: 1; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-lead { flex: 1 1 4ch; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep { max-width: calc(100% - 4ch - 18px - 2 * var(--space-3)); white-space: nowrap; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep wbr { display: none; }
 /* The card's text starts past the figure; the band still spans the card. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) {
   --text-from: calc(var(--stand-in) + var(--space-3));

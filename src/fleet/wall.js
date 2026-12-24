@@ -21,6 +21,7 @@ import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js
 import { parseDensity, resolveDensity } from "./density.js";
 import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
+import { tighten } from "./tight.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
@@ -83,6 +84,8 @@ const empty = document.getElementById("empty");
 const live = document.getElementById("live");
 const announce = announcer(live);
 const tpl = document.getElementById("card-tpl");
+// A note speaks and falls silent with no paint of its card: its row is made room for in the same frame.
+const noteSizes = new ResizeObserver((notes) => tighten(wall, notes.map((n) => n.target.closest(".card")).filter((c) => c?.parentElement === wall)));
 const counts = document.querySelector(".tally");
 const toast = createToast(document.getElementById("room-toast"));
 const newButton = document.getElementById("new-session");
@@ -1203,6 +1206,7 @@ function render(snapshot) {
     const make = (c) => {
       const el = tpl.content.firstElementChild.cloneNode(true);
       el.dataset.motif = c.motif || "burst";
+      noteSizes.observe(el.querySelector(".note"));
       if (arriving.delete(c.id) && !(c.orchestrator && pinned)) {
         el.style.setProperty("--arrive-at", `${ARRIVE_STAGGER_MS * turn++}ms`);
         if (document.hidden) heldArrivals.add(c.id);

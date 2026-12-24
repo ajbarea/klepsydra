@@ -1242,12 +1242,22 @@ WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.s
 
 PLAY_ON_LINE = """() => [...document.querySelectorAll('#wall > .card.has-stand:is(.asking, .tone-error):not(.slim, .orchestrator)')].map((c) => {
   const play = c.querySelector('.play'), line = c.querySelector(c.classList.contains('asking') ? '.ask' : '.error');
-  if (play.hidden) return null;
+  if (!c.dataset.tight || play.hidden) return null;
   const p = play.getBoundingClientRect(), l = line.getBoundingClientRect(), hit = document.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2);
   const words = [...line.querySelectorAll('.ask-lead, .ask-keep')].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
   const on = p.top >= l.top - 4 && p.bottom <= l.bottom + 4 && p.right <= l.right + 1 && words.every((r) => r.right <= p.left + 1 || r.bottom <= p.top + 1);
   return on && (play.contains(hit) || p.bottom > innerHeight) ? null : { name: c.querySelector('.name').textContent, play: [p.left, p.top, p.right, p.bottom], line: [l.left, l.top, l.right, l.bottom], hit: hit?.className };
 }).filter(Boolean)"""
+
+
+# The rows of each worker's card that run into the row above them. An ask's own Play sits on its line.
+ROWS_APART = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')].flatMap((c) => {
+  const boxes = ['header', '.where', '.ask', '.said .reply', '.said .error', '.wrapup', '.actions'].map((q) => c.querySelector(q))
+    .filter((e) => e && e.checkVisibility() && e.getBoundingClientRect().height > 0).map((e) => [e.className || e.tagName, e.getBoundingClientRect()]);
+  const apart = boxes.slice(1).filter(([, r], i) => r.top < boxes[i][1].bottom - 0.5).map(([q]) => `${c.querySelector('.name').textContent}: ${q}`);
+  const lead = c.querySelector('.ask-lead'); // an ask keeps some of its words, however tight the card
+  return lead?.checkVisibility() && lead.textContent && lead.getBoundingClientRect().width < 24 ? [...apart, `${c.querySelector('.name').textContent}: no words of the ask`] : apart;
+})"""
 
 
 def workers_at_one_scale(wall):
@@ -1258,8 +1268,12 @@ def workers_at_one_scale(wall):
     on each, or a note. The figure's size follows the window's edge with no
     step while it is dragged. A card taller than its figure (Full text open)
     fades the figure's foot rather than show a straight cut."""
-    widths = (405, 420, 450, 500, 700, 855, 960, 1280, 1920, 2560)  # 405: the narrowest window less a scrollbar
+    widths = (405, 420, 450, 500, 700, 855, 912, 930, 960, 1280, 1348, 1800, 1920, 2560)  # 405: the narrowest window less a scrollbar
     wrapup = "Not ready: the sweep is still running and two pull requests wait for a review that has not started yet"
+    silent = json.loads(busy(16))
+    for s in silent["sessions"]:
+        s.pop("reply_at", None)  # no spoken reply kept: no Play button
+    silent = json.dumps(silent)
     states = (
         ("demo", None, None),
         ("asking", busy(16), None),
@@ -1270,10 +1284,15 @@ def workers_at_one_scale(wall):
         ("error, with a note", busy(16, "error"), "note"),
         ("demo, wrapping up, with a note", None, "wrapup note"),
         ("asking, wrapping up, with a note", busy(16), "wrapup note"),
+        ("error, wrapping up, with a note", busy(16, "error"), "wrapup note"),
+        ("asking with no clip", silent, None),
+        ("asking with no clip, wrapping up", silent, "wrapup"),
+        ("asking in layout D, with a note", busy(16), "D wrapup note"),
     )
     for name, body, extra in states:
         page = on_canvas(wall, body)
-        page.evaluate("""([extra, wrapup]) => { for (const c of document.querySelectorAll('#wall > .card')) {
+        page.evaluate("""([extra, wrapup]) => {
+          if (extra?.includes('D')) for (const b of document.querySelectorAll('#wall > .card .to-needs')) b.hidden = false; for (const c of document.querySelectorAll('#wall > .card')) {
           if (extra?.includes('wrapup')) Object.assign(c.querySelector('.wrapup'), { hidden: false, textContent: wrapup });
           if (extra?.includes('note')) c.querySelector('.note').textContent = 'That terminal is on another desktop.';
         } }""", [extra, wrapup])
@@ -1291,9 +1310,9 @@ def workers_at_one_scale(wall):
             ok = ok and past <= 1
             wall.check(ok, f"{name} at {width}: {len(got)} workers at one size ({sorted(sizes)}), each cut by its card's foot",
                        min(got, key=lambda g: g["past"], default=None))
-            if name in ("asking, wrapping up", "error, wrapping up") and width in (420, 1920):
-                lost = page.evaluate(PLAY_ON_LINE)
-                wall.check(not lost, f"{name} at {width}: a card whose reply gives way keeps Play on its ask's or error's line", lost[:3])
+            if name != "demo" and width in (420, 930, 1920):
+                lost = page.evaluate(PLAY_ON_LINE) + page.evaluate(ROWS_APART)
+                wall.check(not lost, f"{name} at {width}: no row runs into another, and a reply that gave way left Play on its card's own line", lost[:3])
         page.close()
     page = on_canvas(wall, None)
     page.set_viewport_size({"width": 420, "height": 1000})
@@ -1330,6 +1349,41 @@ def workers_at_one_scale(wall):
       return { name: c.querySelector('.name').textContent, over: Math.round(look.top - art.top), left: Math.round(look.left - art.left), top, side };
     }).filter((g) => g.over < 1 || g.over > -g.top || g.left > -g.side)""")
     wall.check(not cut, "an arriving figure is whole at the top of its leap", cut[:3])
+    page.close()
+
+
+def tight_cards_give_and_take(wall):
+    """#824: a card too tall for its figure gives up rows as its words change,
+    with no resize, and has them back after. A phone or tablet's page, whose
+    cards are not cut to a figure, keeps every row."""
+    # A note speaks and falls silent with no paint of its card.
+    page = on_canvas(wall, busy(16))
+    page.set_viewport_size({"width": 930, "height": 1000})
+    laid(page)
+    TIGHT = "() => [...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.tight ?? '')"
+    # One card's note, beside a taller row-mate (its Full text open), so the wall's own size never changes.
+    page.evaluate("() => document.querySelectorAll('#wall > .card')[1].querySelector('.unfold').click()")
+    laid(page)
+    say = "(text) => { document.querySelectorAll('#wall > .card')[2].querySelector('.note').textContent = text; }"
+    before = page.evaluate(TIGHT)
+    page.evaluate(say, "That terminal is on another desktop. Bring it here, or open the session in a new one.")
+    laid(page)
+    spoke, short = page.evaluate(TIGHT), [g for g in page.evaluate(WORKERS)[1:2] if g["past"] < 0]
+    page.evaluate(say, "")
+    laid(page)
+    wall.check(spoke != before and not short, "a card makes room for a note as it appears", [before, spoke, short[:2]])
+    wall.check(page.evaluate(TIGHT) == before, "and has its rows back when the note goes", [before, page.evaluate(TIGHT)])
+    page.close()
+    page = wall.browser.new_page(viewport={"width": 1280, "height": 900}, has_touch=True)
+    watch(page)
+    as_served(page)
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=busy(16)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.evaluate("document.getElementById('wall').dataset.density = 'comfortable'")
+    page.set_viewport_size({"width": 940, "height": 900})
+    laid(page)
+    wall.check(not any(page.evaluate(TIGHT)), "a served page's cards give up no row", page.evaluate(TIGHT))
     page.close()
 
 
@@ -9614,6 +9668,7 @@ def main() -> int:
             portrait_outlives_card,
             hero_takes_the_room,
             workers_at_one_scale,
+            tight_cards_give_and_take,
             figure_stands_on_its_card,
             chip_costs_no_row,
             row_gap_by_its_figures,
