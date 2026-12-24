@@ -640,12 +640,8 @@ def day_log_in_view(name: str) -> bool:
     m = re.search(r"\d{4}-\d{2}-\d{2}", name)
     if DAY_LOGS_SINCE is None or not m:
         return True
-    try:
-        at = dt.datetime.fromtimestamp(DAY_LOGS_SINCE, dt.UTC)
-        first = at.date() - dt.timedelta(days=DAY_LOGS_BEFORE)
-    except (OverflowError, ValueError, OSError):  # a moment before any calendar
-        return True
-    return m[0] >= first.isoformat()
+    first = dt.datetime.fromtimestamp(DAY_LOGS_SINCE, dt.UTC).date()
+    return m[0] >= (first - dt.timedelta(days=DAY_LOGS_BEFORE)).isoformat()
 
 
 def src_day_logs() -> Iterator[dict]:
@@ -1978,6 +1974,8 @@ def main(argv: list[str] | None = None) -> int:
         since = now - a.hours * 3600
     if since is None and not a.sources and Subject(a, {}).empty:
         since = now - 86400
+    # No log is older than 1970, and a year before 1 has no date to print.
+    since, until = (t if t is None else max(t, 0.0) for t in (since, until))
     global DAY_LOGS_SINCE
     DAY_LOGS_SINCE = None if a.sources else since
     counts: dict[str, int] = {}

@@ -1167,6 +1167,13 @@ class Readers(unittest.TestCase):
         self.assertEqual(some, ["hook-2026-11-30.jsonl", "hook-2026-12-02.jsonl"])
         self.assertEqual(len(every), 3)
         self.assertEqual(len(events("--since", "999999d")), 1)
+        for old in (
+            ["--since", "999999d"],
+            ["--since", "999999d", "--utc"],
+            ["--until", "999999d"],
+            ["--failures", "--hours", "99999999"],
+        ):
+            self.assertIn("fleet trace: ", run(*old))
 
     def test_phylax_and_hook_log_lines_are_read(self) -> None:
         write_jsonl(
