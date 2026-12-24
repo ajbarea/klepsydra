@@ -244,6 +244,8 @@ class Flog(unittest.TestCase):
                 '{"a": "the token: is a word", "b": 1}',
             ),
             ("{'password=hunter2, user=bob'}", "{'password=[masked], user=bob'}"),
+            ("{'token': None, 'x': 1}", "{'token': None, 'x': 1}"),
+            ('{"x": "npwd=1"}', '{"x": "npwd=1"}'),
             ("['x password=hun ter2, more', 1]", "['x password=[masked]]"),
             ('{"password²": "hunter2", "x": 1}', '{"password²": [masked], "x": 1}'),
             ('{"db pass": "hunter2", "x": 1}', '{"db pass": [masked], "x": 1}'),
@@ -260,7 +262,7 @@ class Flog(unittest.TestCase):
                 self.assertNotIn("hun", got["body"] + self.said)
 
     def test_a_secret_is_found_in_every_form_a_name_and_value_take(self) -> None:
-        """As the shared Python writer masks each; a rule of flog.jq left out shows hunter2 in one."""
+        """As the shared Python writer masks each. Each row shows hunter2 when one rule of flog.jq breaks."""
         forms = (
             ("['token=(hunter2)'", "['token=[masked]"),
             ("[(b'token', b'hunter2')]", "[(b'token', [masked])]"),
@@ -276,6 +278,21 @@ class Flog(unittest.TestCase):
             ("[('token', (a, hunter2))]", "[('token', [masked]"),
             (r"{'password': 'a\', hunter2'}", "{'password': [masked]}"),
             ("{'password': null e\u0301=hunter2}", "{'password': [masked]"),
+            ('["token\x1c=hunter2"]', '["token\x1c=[masked]]'),
+            (r'{"x": "token\t=hunter2"}', r'{"x": "token\t=[masked]"}'),
+            (r'{"x": "token\n\n=hunter2"}', r'{"x": "token\n\n=[masked]"}'),
+            ("{'password': null hunter2==}", "{'password': [masked]"),
+            (
+                r"""{"x": "{'a': 1, token\": \"hunter2\"}"}""",
+                r"""{"x": "{'a': 1, token\": [masked]""",
+            ),
+            (r'{"x": "{\"db pass\": \"hunter2\"}"}', r'{"x": "{\"db pass\": [masked]'),
+            ("[('token', b'a, hunter2')]", "[('token', [masked])]"),
+            (
+                r'{"a": "password=x)hunter2", "i": "\uD83D"}',
+                r'{"a": "password=[masked]", "i": "\uD83D"}',
+            ),
+            (r'{"token":\n"a}hunter2", 1}', r'{"token":\n[masked], 1}'),
         )
         [got] = self.flog("INFO", "m", *(f"b{i}={x}" for i, (x, _) in enumerate(forms)))
         for i, (body, want) in enumerate(forms):
@@ -456,6 +473,24 @@ class Flog(unittest.TestCase):
                     FLEET_LOG=str(self.tmp / log),
                 )
 
+    def test_the_log_gets_the_line_when_nobody_reads_stderr(self) -> None:
+        env = os.environ | {
+            "FLEET_STATE": str(self.tmp),
+            "KLEPSYDRA_DIR": str(self.tmp / "k"),
+        }
+        env["FLEET_LOG"] = str(self.tmp / "piped.log")
+        read, write = os.pipe()
+        os.close(read)
+        script = '. "$1"; trap - PIPE; flog INFO kept; flog INFO after'
+        subprocess.run(
+            ["bash", "-c", script, "x", str(HERE / "lib.sh")],
+            env=env,
+            cwd=self.tmp,
+            stderr=write,
+        )
+        os.close(write)
+        self.assertIn('"message":"kept"', (self.tmp / "piped.log").read_text())
+
     def test_a_log_that_cannot_be_opened_is_not_the_callers_file(self) -> None:
         (self.tmp / "held").mkdir()
         self.flog(
@@ -466,6 +501,14 @@ class Flog(unittest.TestCase):
         )
         self.assertEqual((self.tmp / "mine").read_text(), "")
         self.assertIn("held", self.said)
+
+    def test_a_line_that_misses_the_log_is_still_on_stderr(self) -> None:
+        for log in ("file/x/fleet.log", "held"):
+            (self.tmp / "file").touch()
+            (self.tmp / "held").mkdir(exist_ok=True)
+            with self.subTest(log):
+                self.flog("INFO", "still said", FLEET_LOG=str(self.tmp / log))
+                self.assertIn("INFO still said", self.said)
 
     def test_the_version_names_the_commit_however_git_keeps_it(self) -> None:
         self.assertTrue(self.flog("INFO", "m")[0]["version"].startswith(CRATE))
