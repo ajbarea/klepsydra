@@ -5954,9 +5954,11 @@ mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; echo 0 >"$FLEET_S
 # one in wl-dies-after just after a screen with no done line was, the two gaps a crash can fall in once
 # it was reported. The screen of one in wl-blank reads empty, and no list comes while wl-nolist is there.
 # One in wl-dies-told goes right after the look that finds it idle, and one in wl-works-told shows the
-# state in wl-next (its mark: next) before that look returns. The loop's first own look at one in wl-blank-told reads empty, once. Those in
-# wl-dies-two go together, just before watch-panes lists them. The one in wl-dies-seen goes once the loop
-# said the agents changed, before it lists them again. Each look a file changed leaves a line in wl-met.
+# state in wl-next (its mark: next) before that look returns: a look of a watch that logged it is watching
+# it, since a new watch looks at each pane once before that. The loop's first own look at one in
+# wl-blank-told reads empty, once. Those in wl-dies-two go together, just before watch-panes lists them.
+# The one in wl-dies-seen goes once the loop said the agents changed, before it lists them again. Each
+# look a file changed leaves a line in wl-met.
 mkdir -p "$work/wlbin"
 cat >"$work/wlbin/tmux" <<EOF
 #!/usr/bin/env bash
@@ -5982,7 +5984,7 @@ else
   for when in dies-told works-told; do
     named "\$@" || continue
     out=\$("\$real" "\$@")
-    if [[ \$out == *"done 1"* ]]; then
+    if [[ \$out == *"done 1"* ]] && grep '"watching"' "$FLEET_LOG" | tail -1 | grep -qw -- "\$pane"; then
       if [[ \$when == dies-told ]]; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; else
         mv -f -- "$work/wl-next" "$work/wlnext.json"
         for _ in {1..200}; do read -r got 2>/dev/null <"$work/wlnext.json.drawn"; [[ \$got == next ]] && break; sleep 0.05; done
@@ -6173,6 +6175,8 @@ check "#1059: started again in that pane, its next finish wakes him" "$(wl_said 
 kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
 for _ in $(seq 300); do (( $(wl_said DEAD "$wl_i") >= 2 )) && break; sleep 0.1; done; state wlorch2 "$rot_idle"; sleep 3
 check "#1059: and its next death, once" "$(wl_said DEAD "$wl_i")" "2"
+t respawn-pane -t "$wl_i" "bash --norc -i"; t send-keys -t "$wl_i" "sleep 3; clear; sleep 3" Enter; wl_looks; sleep 8; state wlorch2 "$rot_idle"; sleep 2
+check "#1059: commands in a shell opened there are not its return" "$(wl_said DEAD "$wl_i")" "2"
 t kill-window -t "$wl_i"
 (( fail > wl_fails )) && { echo "  the watcher's own log, for the failures above:"; tail -n 60 -- "$FLEET_LOG" "$work/wl.err" | cut -c1-300; }
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"
@@ -6182,7 +6186,7 @@ state wlwork '{"above":["⏺ working"],"busy":true}' # watched again, so there i
 for _ in $(seq 300); do [[ $(wl_watchers) == 0 ]] || break; sleep 0.1; done
 wl_before=$(wl_watchers)
 kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
-check "#558: a TERM (systemd's stop) leaves no watch-panes behind" "$((wl_before > 0)) $(sleep 1; wl_watchers)" "1 0"
+check "#558: a TERM (systemd's stop) leaves no watch-panes behind" "$((wl_before > 0)) $(for _ in $(seq 100); do [[ $(wl_watchers) == 0 ]] && break; sleep 0.1; done; wl_watchers)" "1 0"
 wl_s=$(pane wlsince '{"above":["⏺ Done. done 11:50 AM"]}'); settle
 printf '%s %s\n' "$wl_s" "$(( $(date +%s) - 100 ))" >"$work/wsince"
 check "#558: the idle time carried over a restart of the watch counts (no fresh 30 min wait)" \

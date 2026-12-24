@@ -23,7 +23,7 @@ here=$(dirname "$(readlink -f "$0")")
 IDLE_S=$(num_env FLEET_WATCH_IDLE_S 1800 0 86400) || exit 2
 TICK_S=$(num_env FLEET_WATCH_TICK_S 30 1 3600) || exit 2
 REPORTED=$FLEET_STATE/watch-reported # PANE<TAB>its last done line, - for none, ? for not read yet<TAB>KIND reported
-# KIND: IDLE, LIMIT or DEAD; one found dead later adds -DEAD, or -SHELL for a shell in front.
+# KIND: IDLE, LIMIT or DEAD; one found dead later adds -DEAD.
 PENDING=$FLEET_STATE/watch-pending   # wakes not yet delivered, one a line
 OUT=$FLEET_STATE/.watch-loop.out
 SINCE=$FLEET_STATE/watch-since       # each pane's idle start, kept across restarts of the watch
@@ -61,6 +61,7 @@ forget_reported() { # [PANE]
   orch=$(orchestrator)
   while IFS=$'\t' read -r p key kind; do
     [[ $p =~ ^%[0-9]+$ && $p != "${1:-}" ]] || continue
+    key=${key:--} # empty in a row of the version before; an empty field would shift the next read
     grep -q "^$p"$'\t' "$REGISTRY" 2>/dev/null || continue
     if [[ $panes != *$'\n'"$p"$'\t'* ]]; then
       # Gone with its session still open (a crash after its turn): GONE too, but for the orchestrator.
@@ -80,16 +81,18 @@ forget_reported() { # [PANE]
       if pane_dead_reason "$dead" "$st" "$sig" "$pid" "$cmd" "$mark"; then
         # Told once, whatever its last screen still shows. A shell in front (a command that starts), or a
         # status tmux has not collected yet, counts after a tick.
-        if [[ $kind != *@(DEAD|SHELL) ]] && { [[ $DEAD_WHY != *@(prompt|unknown)* ]] || (( SECONDS - ${DEAD_AT[$p]:=$SECONDS} >= TICK_S )); }; then
+        if [[ $kind != *DEAD ]] && { [[ $DEAD_WHY != *@(prompt|unknown)* ]] || (( SECONDS - ${DEAD_AT[$p]:=$SECONDS} >= TICK_S )); }; then
           wake DEAD "$p" "($DEAD_WHY)"
-          if [[ $DEAD_WHY == *prompt* ]]; then kind+=-SHELL; else kind+=-DEAD; fi
+          kind+=-DEAD
+          [[ $now == done* ]] && key=$now # a last screen can be blank: the finish he knows stays
         fi
       else
         unset "DEAD_AT[$p]"
-        # Started again: its next limit or death is told. Not after a shell in front: what runs there
-        # may be anyone's command (clear too), so only a screen at work, or another finish, says it is back.
-        kind=${kind%-DEAD}
-        [[ $kind == DEAD ]] && kind=IDLE
+        # Its next limit or death is told once Claude Code runs there again, or its screen shows work or
+        # another finish: a command in the shell it left (clear too) is not its return.
+        if [[ $kind == *DEAD ]] && pane_claude "$p" >/dev/null; then
+          kind=${kind%DEAD} kind=${kind%-} kind=${kind:-IDLE}
+        fi
         if [[ -z $now ]]; then
           :
         elif [[ $kind == IDLE ]] && l=$(pane_limited "$p" "$s"); then
@@ -98,7 +101,7 @@ forget_reported() { # [PANE]
           key=$now kind=LIMIT
         elif [[ $kind == LIMIT && $now == - ]] && pane_limited "$p" "$s" >/dev/null; then
           : # the same limit, its done line only scrolled away
-        elif busy "$s" || [[ $now != "${key:--}" && $kind$now != *-SHELL- ]]; then
+        elif busy "$s" || [[ $now != "$key" && $kind$now != *DEAD- ]]; then
           OWED+="$p "; continue
         fi
       fi
@@ -145,12 +148,11 @@ settle_owed() { # SET
   OWED=$kept
 }
 reported() { # KIND PANE REST
-  local key='?' kind=$1
+  local key='?'
   forget_reported "$2"
-  [[ $1 == DEAD && $3 == *prompt* ]] && kind=DEAD-SHELL
   # The finish he is told of, not the one on the screen by now: a later one is told too.
   [[ $1 == IDLE && $3 =~ $DONE_RE ]] && key=${BASH_REMATCH[0]}
-  printf '%s\t%s\t%s\n' "$2" "$key" "$kind" >>"$REPORTED"
+  printf '%s\t%s\t%s\n' "$2" "$key" "$1" >>"$REPORTED"
   unowe "$2" # its row answers for it: in both, one crash would be GONE twice
 }
 # Send each pending wake to the orchestrator on record, oldest first; stop at the

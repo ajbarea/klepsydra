@@ -21,6 +21,8 @@
   one `$(...)` a command, so the loop has no TERM trap now: TERM ends it by default, and `setpriv --pdeathsig` ends watch-panes with it.
   Verify pass at cd5112ab: 1 Blocking (DEAD again for each command run in a dead agent's shell), 2 Should-fix, 2 nits; all fixed but one:
   an agent that dies, starts again and finishes inside one tick never has that finish told, as before.
+  Check of 414a2ea6: 1 Blocking (an agent restarted in the shell it left: its limit lost), 2 Should-fix, 2 nits; all fixed:
+  `pane_claude` now says whether Claude Code runs there again, in place of the screen alone.
 - **Next**: CI, merge, restart `fleet-watch`.
 - **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
 
