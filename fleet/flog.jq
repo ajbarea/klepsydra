@@ -196,9 +196,11 @@ def fitted:
 
 # The same for a terminal: the event's own fields as name=value, no control character raw.
 def plain($by; $own):
-  [$by.level, $by.message, ($own | to_entries[] | "\(.key)=\(.value)")] | join(" ") | tokens
+  # The message is cut before its tokens are looked for: jq counts from the text's start for each.
+  [$by.level, ($by.message | cut(4096)), ($own | to_entries[] | "\(.key)=\(.value)")] | join(" ") | tokens
   | if test("[\\x00-\\x1f\u007f-\u009f\u2028\u2029]") then text[1:-1] | gsub("[\u007f-\u009f]"; "?") else . end;
 
-# The message, then the event's own fields: as arguments, or in a file with a NUL after each.
-($ARGS.named.long | if . then split("\u0000")[:-1] else $ARGS.positional end) as $args
+# The message, then the event's own fields: as arguments, or in a file with two dots and a NUL after
+# each. A half character at a value's end can take what follows it (jq 1.7): a dot or both, not the NUL.
+($ARGS.named.long | if . then split("\u0000")[:-1] | map(if endswith("..") then .[:-2] else rtrimstr(".") end) else $ARGS.positional end) as $args
 | ($ARGS.named | .message = $args[0]) as $by | own($args[1:]) as $own | line($by; $own) | fitted, plain($by; $own)

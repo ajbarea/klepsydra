@@ -446,6 +446,33 @@ class Flog(unittest.TestCase):
                 self.assertNotIn("", got)
                 self.assertNotIn("EXAMPLE1", self.said)
 
+    def test_half_a_character_in_a_long_text_takes_no_other_value(self) -> None:
+        """jq reads a file 4096 bytes at a time, and lost what followed one at such an end."""
+        script = (
+            "x=$(printf '%4096s' | tr ' ' x); long=$(printf '%30000s' | tr ' ' x); "
+            r"for half in $'\xf0\x9f\x98' $'\xf0\x9f' $'\xf0' $'\xe2\x82' $'\xe2' $'\xc3'; do "
+            "for ((n = 4080; n < 4092; n++)); do "
+            'flog WARN m "said=${x:0:n}$half" password=hunter2 n:=3 "out=$long"; done; done'
+        )
+        *lines, _ = self.flog("INFO", "m", set_=script)
+        self.assertEqual(len(lines), 6 * 12)
+        for at, line in enumerate(lines):
+            with self.subTest(half=at // 12, at=4080 + at % 12):
+                self.assertEqual((line["password"], line["n"]), ("[masked]", 3))
+                self.assertEqual(line["said"].rstrip("\ufffd"), "x" * (4080 + at % 12))
+        self.assertNotIn("hunter2", self.said)
+
+    def test_a_message_is_cut_before_its_tokens_are_looked_for(self) -> None:
+        """Each token costs jq a walk from the text's start: 820 KB of them took over 40 s."""
+        token = "ghp_" + "EXAMPLE1" * 4 + "abcd "
+        script = 'long=$(printf "$SAID%.0s" {1..5000}); flog WARN "$long"'
+        line, _ = self.flog("INFO", "m", set_=script, SAID=token)
+        cut = "[masked] " * 111 + "[masked][cut, 4096 of 205000 characters]"
+        self.assertEqual(line["message"][-60:], cut[-60:])
+        self.assertIn(line["message"], self.said)
+        self.assertLess(len(self.said), 5000)
+        self.assertNotIn("EXAMPLE1", self.said)
+
     def test_a_line_waits_for_the_lock(self) -> None:
         held = (
             'mkdir -p "$FLEET_STATE/log"; exec 7>>"$FLEET_STATE/log/.lock"; flock 7; flog INFO waits & '

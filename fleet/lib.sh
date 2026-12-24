@@ -211,7 +211,7 @@ flog() {
   # exec: the process of the substitution becomes jq, so a line starts one less.
   if [[ -z $FLOG_JQ ]] || ! out=$(
     if (( chars > 30000 )); then
-      exec jq -rnc "$FLOG_JQ" "${keys[@]}" --rawfile long <(printf '%s\0' "$message" "${own[@]}")
+      exec jq -rnc "$FLOG_JQ" "${keys[@]}" --rawfile long <(printf '%s..\0' "$message" "${own[@]}" 2>/dev/null)
     else
       exec jq -rnc "$FLOG_JQ" "${keys[@]}" --args -- "$message" "${own[@]}"
     fi
