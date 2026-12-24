@@ -186,9 +186,13 @@ echo "what lets the kernel kill an agent beside a dying job (#471)"
 # until the read ends; the kernel sees no kill under way and takes an agent. The forced
 # case below lost a stand-in in 9 of 12 runs beside a program that read the child's map
 # without a pause, in 0 of 12 without it.
+# The names we know such a read by: the /proc files, psutil's calls, pmap, and ps asked for PSS
+# or USS (it reads smaps_rollup). A list, so a read by another name would pass.
+map_words="smaps|numa_maps|pagemap|memory_(full_info|footprint|maps)|/maps\\b|[\"'](maps|pmap)[\"']"
+map_words+='|\bpmap +[-0-9$"]|\bps\b.*\b(pss|uss)\b'
 map_readers() { # DIR: the lines of its programs that read a memory map, comments and this test left out
   (cd "$1" && grep -rnIE --exclude-dir=target --exclude-dir=node_modules --exclude-dir=gen --exclude='*.md' --exclude='*.json' --exclude=test_slice.sh \
-    'smaps|numa_maps|pagemap|memory_full_info|memory_maps|/maps\b|\bpmap +[-0-9$"]' \
+    "$map_words" \
     fleet hooks scripts statusline src src-tauri 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)')
 }
 mkdir -p "$work/maps/fleet" "$work/maps/src-tauri/fleet/src"
@@ -196,16 +200,19 @@ mkdir -p "$work/maps/fleet" "$work/maps/src-tauri/fleet/src"
 printf '# smaps in a comment\ncat "/proc/$p/%s"\n' smaps_rollup >"$work/maps/fleet/fleet"
 # shellcheck disable=SC2016
 printf 'cat /proc/$p/%s\n%s -x "$p"\n' maps pmap >"$work/maps/fleet/a.sh"
-printf 'p.%s()\np.%s()\n' memory_full_info memory_maps >"$work/maps/fleet/b.py"
+printf 'p.%s()\n' memory_full_info memory_maps memory_footprint >"$work/maps/fleet/b.py"
+printf 'run(["%s", "-x", pid])\nPath("/proc", pid, "%s")\n' pmap maps >"$work/maps/fleet/c.py"
+printf 'ps -eo pid,%s,args\nps -o %s= -p 1\nps -eo pid,rss,args\n' pss uss >"$work/maps/fleet/d.sh"
 printf 'read("/proc/1/%s")\n' smaps >"$work/maps/src-tauri/fleet/src/scan.rs"
-check "a memory map reader is found in any program, by any of its names" "$(map_readers "$work/maps" | cut -d: -f1,2 | sort | paste -sd' ')" \
-  "fleet/a.sh:1 fleet/a.sh:2 fleet/b.py:1 fleet/b.py:2 fleet/fleet:2 src-tauri/fleet/src/scan.rs:1"
+check "a memory map reader is found in any kind of program, by each name we know; ps asked for RSS is not one" "$(map_readers "$work/maps" | cut -d: -f1,2 | sort | paste -sd' ')" \
+  "fleet/a.sh:1 fleet/a.sh:2 fleet/b.py:1 fleet/b.py:2 fleet/b.py:3 fleet/c.py:1 fleet/c.py:2 fleet/d.sh:1 fleet/d.sh:2 fleet/fleet:2 src-tauri/fleet/src/scan.rs:1"
 check "no fleet program reads a process's memory map" "$(map_readers "$here/..")" ""
 kernels() { local k; for k in "$@"; do kernel_loses_oom_victims "$k" && printf 'bug ' || printf 'ok '; done; }
 check "the kernels that lose a dying job, and the ones before and after" \
   "$(kernels 6.18.58.1-microsoft-standard-WSL2 6.18.99 6.19.8 6.19.9 7.0.0-1024-azure 7.0.0 7.1.12 7.3.9 7.3.10-1 7.4.0 7.4 8.0.1)" \
   "ok ok ok bug bug bug bug bug ok ok ok ok "
-check "7.4's release candidates: the fix came with the fifth" "$(kernels 7.4.0-rc1 7.4.0-rc4-next 7.4.0-rc5 7.4.0-rc10)" "bug bug ok ok "
+check "7.4's release candidates: the fix came with the fifth" \
+  "$(kernels 7.4.0-rc1 7.4.0-rc4-next 7.4.0-070400rc3-generic 7.4.0-0.rc3.20.fc45.x86_64 7.4.0-rc5 7.4.0-rc10 7.4.0-070400rc5-generic)" "bug bug bug bug ok ok ok "
 check "a release it cannot read is not called broken" "$(kernels junk 7)" "ok ok "
 # What the kernel said in a run that failed so (CI run 51661395357, cut to the lines and fields read).
 cat >"$work/kills" <<'EOF'
@@ -388,6 +395,10 @@ live() {
 # It fails too when something of ours holds the dying child's memory, as heavy.sh's sampler
 # did. On a kernel with the bug the result is printed, not judged: no setting of ours decides it.
 # Returns 3, with nothing judged, when no stand-in asked in time.
+# Without swap the child reaches the cap before the stand-ins are ready to ask: no such case.
+forced_blocked() {
+  (( $(awk '/^SwapFree:/ { printf "%d", $2 / 1024 }' /proc/meminfo) < 256 )) && echo "under 256 MiB of swap free"
+}
 forced_runs=0 forced_lived=0 forced_waited=0
 forced() {
   local fail_before=$fail pids=() busy end cg asked killed got want="ready rank 0 child -9 lived | ready rank 0 lived"
@@ -550,6 +561,8 @@ else
     (( rc == 3 )) && check "a run the kernel's bug did not spoil, in 4 tries" "none" "one"
     live_runs=$((live_runs + 1))
     (( fail == fail_before )) && live_passed_runs=$((live_passed_runs + 1))
+    why=$(forced_blocked)
+    [[ -n $why ]] && { echo "  a slow end: skipped ($why)"; continue; }
     rc=3
     for (( try = 1; try <= 4 && rc == 3; try++ )); do forced; rc=$?; done
     (( rc == 3 )) && check "a slow end: a stand-in asks for memory while the child is dying, in 4 tries" "none" "one"

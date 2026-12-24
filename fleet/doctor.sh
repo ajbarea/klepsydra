@@ -1051,7 +1051,7 @@ fi
 # brings a new kernel with an update, so the day it brings one that does not, this says so.
 kernel=${FLEET_KERNEL:-$(uname -r)}
 kernel_loses_oom_victims "$kernel" &&
-  report warn "kernel" "$kernel can kill an agent right after its runaway command at the memory cap; Linux 7.3.10 and 7.4 have the fix, 6.18 never had the bug" kernel="$kernel"
+  report warn "kernel" "$kernel can kill an agent right after its runaway command at the memory cap; update to Linux 7.3.10, 7.4 or later, which have the fix (on WSL: wsl --update, once it offers one)" kernel="$kernel"
 # A worker counts the heavy pool's slots from its slice's cap and the orchestrator
 # from its scope's: with fewer, the workers' runs queue beside an empty slot (#1013).
 if [[ -n $worker_cap && $hcg =~ /fleet-${FLEET_ORCH_NAME}-[0-9]+[.]scope$ ]]; then

@@ -1721,7 +1721,7 @@ fleet_slice_opts() { # orchestrator|worker
 # kernel still counts as having the bug here.
 kernel_loses_oom_victims() { # [RELEASE]
   local v rc
-  [[ ${1:-${FLEET_KERNEL:-$(uname -r)}} =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))?(-rc([0-9]+))? ]] || return 1
+  [[ ${1:-${FLEET_KERNEL:-$(uname -r)}} =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))?(.*[^a-z]rc([0-9]+))? ]] || return 1
   v=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[4]:-0})) rc=$((10#${BASH_REMATCH[6]:-99}))
   (( (v >= 6019009 && v < 6020000) || (v >= 7000000 && v < 7003010) || (v == 7004000 && rc < 5) ))
 }
