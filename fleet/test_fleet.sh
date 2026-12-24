@@ -5950,22 +5950,30 @@ wl_o=$(pane wlorch "$rot_idle"); wl_w=$(pane wlwork '{"above":["⏺ working"],"b
 printf '%s\n' "$wl_o" >"$FLEET_STATE/orchestrator.pane"
 printf '%s\tkv-larger\t/b.src\n' "$wl_w" >"$REGISTRY"
 mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; echo 0 >"$FLEET_STATE/ci/alerts.seen"
-# A tmux for the watcher: a pane named in wl-dies-before or wl-dies-after goes just before, or just
-# after, its screen is read, the two gaps a crash can fall in once it was reported (#1059).
+# A tmux for the watcher (#1059): a pane named in wl-dies-before goes just before its screen is read,
+# one in wl-dies-after just after a screen with no done line was, the two gaps a crash can fall in once
+# it was reported. The screen of one in wl-blank reads empty, and no list comes while wl-nolist is there.
 mkdir -p "$work/wlbin"
 cat >"$work/wlbin/tmux" <<EOF
 #!/usr/bin/env bash
 real=$(command -v tmux)
 pane=\${!#}
-goes() { [[ " \$* " == *" capture-pane "* && \$pane == "\$(cat "$work/wl-dies-\$when" 2>/dev/null)" ]]; }
-when=before; if goes "\$@"; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; fi
-"\$real" "\$@"; rc=\$?
-when=after; if goes "\$@"; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; fi
-exit "\$rc"
+named() { [[ " \$* " == *" capture-pane "* && \$pane == "\$(cat "$work/wl-\$when" 2>/dev/null)" ]]; }
+[[ " \$* " == *" list-panes "* && -e "$work/wl-nolist" ]] && exit 1
+when=blank; if named "\$@"; then exit 0; fi
+when=dies-before; if named "\$@"; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; fi
+when=dies-after
+if named "\$@"; then
+  out=\$("\$real" "\$@"); rc=\$?
+  [[ \$out == *"done 1"* ]] || "\$real" "\$1" "\$2" kill-pane -t "\$pane"
+  printf '%s\n' "\$out"
+  exit "\$rc"
+fi
+exec "\$real" "\$@"
 EOF
 chmod +x "$work/wlbin/tmux"
-ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/wlbin:$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
-wl=$!
+ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/wlbin:$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>"$work/wl.err" &
+wl=$! wl_fails=$fail
 sleep 1
 printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "main", "text": "CI Pipeline failed", "run_id": 1}' >>"$FLEET_STATE/ci/alerts.jsonl"
 until_in "$work/wlorch.log" "SUBMIT fleet-watch: CI RED klepsydra main" 30
@@ -6027,22 +6035,50 @@ t kill-window -t "$wl_i"
 until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (idle-one)" 30
 check "#558 (review 2): an agent reported idle that then crashes still wakes him GONE" \
   "$(grep -c "^SUBMIT fleet-watch: GONE $wl_i (idle-one)" "$work/wlorch2.log")" "1"
-for wl_when in before after; do
+wl_idle() { # NAME DIGIT: a registered agent he was told is idle, in wl_i, its card in WC4
   state wlorch2 "$rot_idle"
-  wl_i=$(pane "wl$wl_when" '{"above":["⏺ Done. done 11:41 AM"]}'); settle
-  WC4=44444444-2222-4333-8444-00000000001${#wl_when}
+  wl_i=$(pane "wl$1" '{"above":["⏺ Done. done 11:41 AM"]}'); settle
+  WC4=44444444-2222-4333-8444-00000000001$2
   jq -cn --arg p "$wl_i" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC4.json"
-  printf '%s\t%s-one\t/i.src\t%s\n' "$wl_i" "$wl_when" "$WC4" >>"$REGISTRY"
-  until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i ($wl_when-one)" 40
+  printf '%s\t%s-one\t/i.src\t%s\n' "$wl_i" "$1" "$WC4" >>"$REGISTRY"
+  until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i ($1-one)" 40
   state wlorch2 "$rot_idle"
+}
+wl_said() { grep -c "^SUBMIT fleet-watch: $1 $2 " "$work/wlorch2.log"; } # KIND PANE: how often he was told
+for wl_when in before after; do
+  wl_idle "$wl_when" "${#wl_when}"
   # Only a screen at work again drops a pane from the reported list while it still lives.
   [[ $wl_when == before ]] || state wlafter '{"above":["⏺ working again"],"busy":true}'
   printf '%s\n' "$wl_i" >"$work/wl-dies.new"; mv -f -- "$work/wl-dies.new" "$work/wl-dies-$wl_when"
   until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i ($wl_when-one)" 30; sleep 2
   check "#1059: a reported agent that crashes $wl_when the watcher reads its screen wakes him GONE, once" \
-    "$(grep -c "^SUBMIT fleet-watch: GONE $wl_i ($wl_when-one)" "$work/wlorch2.log")" "1"
+    "$(wl_said GONE "$wl_i")" "1"
   rm -f -- "$work/wl-dies-$wl_when" "$KLEPSYDRA_DIR/fleet/$WC4.json"
 done
+wl_idle blank 1
+printf '%s\n' "$wl_i" >"$work/wl-blank"; sleep 3; rm -f -- "$work/wl-blank"; sleep 3
+check "#1059: a reported agent whose screen reads empty for a moment is not told twice" \
+  "$(wl_said IDLE "$wl_i") $(wl_said GONE "$wl_i")" "1 0"
+: >"$work/wl-nolist"; sleep 3; rm -f -- "$work/wl-nolist"; sleep 3
+check "#1059: nor is one while tmux lists no panes, and no one is called GONE" \
+  "$(wl_said IDLE "$wl_i") $(grep -c '^SUBMIT fleet-watch: GONE' "$work/wlorch2.log")" "1 4"
+state wlorch2 "$rot_idle"
+t kill-window -t "$wl_i"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (blank-one)" 30
+check "#1059: and its crash after both still wakes him" "$(wl_said GONE "$wl_i")" "1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+state wlorch2 "$rot_idle"
+wl_c=$(pane wltwo1 '{"above":["⏺ working"],"busy":true}'); wl_e=$(pane wltwo2 '{"above":["⏺ working"],"busy":true}'); settle
+jq -cn --arg p "$wl_c" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC1.json"
+jq -cn --arg p "$wl_e" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC2.json"
+sed -i '/crash-one\|ended-one/d' "$REGISTRY"
+printf '%s\ttwo-a\t/c.src\t%s\n%s\ttwo-b\t/e.src\t%s\n' "$wl_c" "$WC1" "$wl_e" "$WC2" >>"$REGISTRY"
+sleep 4
+t kill-pane -t "$wl_c" \; kill-pane -t "$wl_e"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_c (two-a)" 30; state wlorch2 "$rot_idle"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_e (two-b)" 30; sleep 2
+check "#1059: two agents that crash at once each wake him GONE, once" "$(wl_said GONE "$wl_c") $(wl_said GONE "$wl_e")" "1 1"
+(( fail > wl_fails )) && { echo "  the watcher's own log, for the failures above:"; tail -n 60 -- "$FLEET_LOG" "$work/wl.err" | cut -c1-300; }
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"
 kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
 check "#558: a TERM (systemd's stop) leaves no watch-panes behind" \

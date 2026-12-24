@@ -293,26 +293,27 @@ wait "$p3"
 
 # A long wait for memory is said again: once the room moved 256 MiB (after a tenth of
 # FLEET_HEAVY_SAY_S) or after FLEET_HEAVY_SAY_S, never every poll.
-said_while() { # SAY_S AVAIL_MIB...: the waiter's memory lines, with that MemAvailable for 2 s each in turn
-  local h w a s=$1
-  shift
+said_while() { # SAY_S EACH_S AVAIL_MIB...: the waiter's memory lines, with that MemAvailable for EACH_S each in turn
+  local h w a s=$1 each=$2
+  shift 2
   rm -f -- "$work/say.up"
   mi 16384 "$1"
   # shellcheck disable=SC2016 # expanded by the command's shell
-  FLEET_HEAVY_DEFAULT_MIB=1 pv bash -c 'touch "$1"; sleep "$2"' _ "$work/say.up" $(( $# * 2 )) 2>/dev/null &
+  FLEET_HEAVY_DEFAULT_MIB=1 pv bash -c 'touch "$1"; sleep "$2"' _ "$work/say.up" $(( $# * each )) 2>/dev/null &
   h=$!
   up "$work/say.up"
   FLEET_HEAVY_SAY_S=$s FLEET_HEAVY_MIN_MIB=9000 pv true 2>"$work/say.err" &
   w=$!
-  for a; do mi 16384 "$a"; sleep 2; done
+  for a; do mi 16384 "$a"; sleep "$each"; done
   wait "$h" "$w"
   grep -c 'waiting.*: memory: ' "$work/say.err"
 }
-# 30 s: a slow PC must not reach the time limit, which says it again too.
+# A slow PC must not reach the 30 s, which say it again too, and each level lasts past
+# their tenth, before which no move is said.
 check "a wait for memory is said again when its room moved, not when it moved a little" \
-  "$(said_while 30 8000 8000 8600 8650) $(grep -c 'still waiting: memory: this run needs ~9000 MiB, room 696[0-9] MiB (6962 MiB at' "$work/say.err")" "2 1"
-check "and unmoved, once when its time has not come" "$(said_while 300 8000 8100 8000)" "1"
-n=$(said_while 2 8000 8000 8000)
+  "$(said_while 30 6 8000 8600 8650) $(grep -c 'still waiting: memory: this run needs ~9000 MiB, room 696[0-9] MiB (6962 MiB at' "$work/say.err")" "2 1"
+check "and unmoved, once when its time has not come" "$(said_while 300 2 8000 8100 8000)" "1"
+n=$(said_while 2 2 8000 8000 8000)
 check "and unmoved, again after its time, not every poll" "$(( n >= 2 && n <= 4 ))" "1"
 mi 16384 12000
 

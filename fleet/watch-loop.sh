@@ -46,11 +46,13 @@ watched() {
     [[ $live == *" $p "* && $p != "$orch" && -z ${was[$p]:-} ]] && printf '%s ' "$p"
   done
 }
+# Panes no watch-panes and no row of REPORTED answers for: each one dropped from
+# REPORTED, and all of a watch that ended. One stays here until a watch on it starts
+# or it is GONE, so none goes unseen between two watches (#1059).
+OWED=""
 # Keep only the reported panes still registered, minus PANE and each one that
 # works again (busy, or another done line), which is watched again: a limit or
-# a death in its next turn still wakes him. Each one dropped so waits in RELEASED
-# until a watch-panes has it: it may be gone before the set is read (#1059).
-RELEASED=""
+# a death in its next turn still wakes him. No screen says nothing: its row stays.
 forget_reported() { # [PANE]
   local tmp p key s keep="" live
   [[ -s $REPORTED ]] || return 0
@@ -59,41 +61,48 @@ forget_reported() { # [PANE]
     [[ $p =~ ^%[0-9]+$ && $p != "${1:-}" ]] || continue
     grep -q "^$p"$'\t' "$REGISTRY" 2>/dev/null || continue
     # Reported, then gone with its session still open (a crash after its turn): GONE too.
-    if [[ $live != *" $p "* ]]; then queue_gone "$p"; continue; fi
+    if [[ $live != *" $p "* ]] && queue_gone "$p"; then continue; fi
     s=$(screen "$p" 2>/dev/null)
     screen_parse "$s"
-    if busy "$s" || [[ $(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1) != "$key" ]]; then
-      RELEASED+="$p "; continue
+    if [[ -n $s ]] && { busy "$s" || [[ $(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1) != "$key" ]]; }; then
+      OWED+="$p "; continue
     fi
     keep+="$p"$'\t'"$key"$'\n'
   done <"$REPORTED"
   tmp=$REPORTED.$$
   printf '%s' "$keep" >"$tmp" && mv -f -- "$tmp" "$REPORTED"
 }
-# A pane of SET that left tmux while its session never ended (a crash, a kill):
-# GONE, as watch-panes would say had it seen it go.
-queue_gone() { # SET [SAID]: SAID, a pane already reported GONE
-  local live p n sid
-  live=" $(fleet_panes | tr '\n' ' ') "
-  for p in $1; do
-    [[ $live == *" $p "* || $p == "${2:-}" ]] && continue
-    sid=$(awk -F'\t' -v p="$p" '$1 == p { print $4; exit }' "$REGISTRY" 2>/dev/null)
-    [[ -n $sid ]] || continue
-    # A session that ended (its SessionEnd stamped the card: fleet close, /exit) left as asked.
-    jq -e '.ended == null' "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1 || continue
-    n=$(name_of "$p")
-    printf '%s\n' "fleet-watch: GONE $p${n:+ ($n)}" >>"$PENDING"
-    flog INFO "watch: reported" event=fleet.watch.report kind=GONE line="GONE $p"
-  done
+# A pane that left tmux while its session never ended (a crash, a kill): GONE. Fails,
+# with nothing said, while it is there or tmux does not answer.
+queue_gone() { # PANE
+  local live n sid
+  live=$(fleet_panes) && [[ -n $live ]] || return 1
+  grep -qx -- "$1" <<<"$live" && return 1
+  sid=$(awk -F'\t' -v p="$1" '$1 == p { print $4; exit }' "$REGISTRY" 2>/dev/null)
+  [[ -n $sid ]] || return 0
+  # A session that ended (its SessionEnd stamped the card: fleet close, /exit) left as asked.
+  jq -e '.ended == null' "$KLEPSYDRA_DIR/fleet/$sid.json" >/dev/null 2>&1 || return 0
+  n=$(name_of "$1")
+  printf '%s\n' "fleet-watch: GONE $1${n:+ ($n)}" >>"$PENDING"
+  flog INFO "watch: reported" event=fleet.watch.report kind=GONE line="GONE $1"
 }
-# The released panes SET, just read, does not hold: one that left tmux is GONE. Those
-# it holds stay in RELEASED until a watch-panes on it starts.
-settle_released() { # SET
-  local p kept=""
-  for p in $RELEASED; do
-    if [[ " $1 " == *" $p "* ]]; then kept+="$p "; else queue_gone "$p"; fi
+# The owed panes against SET, just read: OWED keeps those in it, and those not in it
+# that are not known to be gone. The rest are GONE, reported, or no longer watched.
+settle_owed() { # SET
+  local p kept=" " seen=" " orch
+  orch=$(orchestrator)
+  for p in $OWED; do
+    [[ $seen == *" $p "* ]] && continue
+    seen+="$p "
+    if [[ " $1 " != *" $p "* ]]; then
+      [[ $p == "$orch" ]] && continue
+      grep -q "^$p"$'\t' "$REGISTRY" 2>/dev/null || continue
+      grep -q "^$p"$'\t' "$REPORTED" 2>/dev/null && continue
+      queue_gone "$p" && continue
+    fi
+    kept+="$p "
   done
-  RELEASED=$kept
+  OWED=$kept
 }
 reported() { # PANE
   forget_reported "$1"
@@ -155,10 +164,12 @@ name_of() { awk -F'\t' -v p="$1" '$1 == p { print $2; exit }' "$REGISTRY" 2>/dev
 
 flog INFO "watch loop started" event=fleet.watch.start idle_s="$IDLE_S" tick_s="$TICK_S"
 while :; do
-  deliver_pending
   forget_reported
   set=$(watched)
-  settle_released "$set"; RELEASED="" # the rest are in the set watched from here
+  settle_owed "$set"
+  deliver_pending # may wait: a pane of the set that goes meanwhile is GONE to watch-panes
+  # Those in the set are watch-panes' from here.
+  for p in $set; do OWED=${OWED/" $p "/ }; done
   # shellcheck disable=SC2086 # the set is pane ids, split on purpose
   IDLE_S=$IDLE_S WATCH_TICK=$TICK_S WATCH_SINCE_FILE=$SINCE bash "$here/watch-panes.sh" $set >"$OUT" 2>/dev/null &
   wpid=$!
@@ -170,7 +181,7 @@ while :; do
     deliver_pending
     forget_reported
     now=$(watched)
-    settle_released "$now"
+    settle_owed "$now"
     if [[ $now != "$set" ]]; then
       kill "$wpid" 2>/dev/null
       changed=1
@@ -182,10 +193,8 @@ while :; do
   # What it said before it ended or was stopped is reported either way.
   line=$(head -1 "$OUT" 2>/dev/null)
   : >"$OUT"
+  OWED+=" $set " # it names one pane at most: the others may have gone too
   if (( changed )); then
-    gone_said=""
-    [[ $line == GONE* ]] && read -r _ gone_said _ <<<"$line"
-    queue_gone "$set" "$gone_said"
     flog INFO "watch: the agents changed; watching the new set" event=fleet.watch.set
   fi
   if [[ -z $line ]]; then
@@ -200,7 +209,7 @@ while :; do
       n=$(name_of "$pane")
       [[ -n $n ]] && msg="fleet-watch: $kind $pane ($n)${line#"$kind $pane"}"
       ;;
-    GONE) forget_reported "$pane"; queue_gone "$pane"; continue ;;
+    GONE) continue ;; # owed: settle_owed says it
   esac
   printf '%s\n' "$msg" >>"$PENDING"
   flog INFO "watch: reported" event=fleet.watch.report kind="$kind" line="$line"
