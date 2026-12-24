@@ -1330,6 +1330,7 @@ account's, except a session whose week is spent, which waits for the week to res
 the gauge's own code from the same readings, read every 5 seconds. They
 scroll away under the header, and say so while no reading exists. The wall
 stays dark when the phone is in light mode.
+[Watch the header and its two sheets for 13 seconds](assets/phone-header.mp4).
 
 <p align="center">
   <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the needs-you cards, each with its portrait, task, repo and branch, the ask, the last exchange and a play button" width="300">

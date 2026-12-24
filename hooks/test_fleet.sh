@@ -709,6 +709,13 @@ check "a brief's path in quotes, at a sentence's end" "$(field .task)" '"Fix agy
 printf -- '---\nowner: x\n---\n# Late title\n' >"$work/briefs/front.md"
 now=1792353534 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/front.md\""
 check "front matter is no title" "$(field .task)" '"Fix agy cards"'
+printf '## Task: Deep heading\n' >"$work/briefs/deep.md"
+now=1792353535 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/deep.md\""
+check "a deeper heading is a title too" "$(field .task)" '"Deep heading"'
+SECONDS=0
+dots=$(head -c 100000 /dev/zero | tr '\0' .)
+now=1792353535 fire user-prompt.json ".prompt = \"Read your brief at /x$dots\""
+check "a path with 100,000 dots after it takes no time" "$((SECONDS < 10)) $(field .prompt.at)" '1 1792353535'
 { printf '# Long '; head -c 5000000 /dev/zero | tr '\0' x; } >"$work/briefs/long.md"
 SECONDS=0
 now=1792353536 fire user-prompt.json ".prompt = \"Read your brief at $work/briefs/long.md\""

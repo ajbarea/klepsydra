@@ -1713,14 +1713,18 @@ main() {
   fi
   brief_file=${brief_file#[\`\"\']}
   [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
-  # A path at a sentence's end or in quotes.
-  while [[ $brief_file == *[.,\;:\`\"\'\)] && ! -e $brief_file ]]; do brief_file=${brief_file%?}; done
+  # A path at a sentence's end or in quotes: a few characters at most, as the fleet's lock is held.
+  local _trim
+  for _trim in 1 2 3 4; do
+    [[ $brief_file == *[.,\;:\`\"\'\)] && ! -e $brief_file ]] || break
+    brief_file=${brief_file%?}
+  done
   if [[ -n $brief_file && -f $brief_file ]]; then
     # Its first line, never more: a title is short, and the fleet's lock is held.
     { IFS= read -r -n 1000 brief_title <"$brief_file"; } 2>/dev/null
-    [[ $brief_title == ---* ]] && brief_title=""
-    brief_title=${brief_title#\# }
-    brief_title=${brief_title#\#}
+    [[ $brief_title =~ ^---[[:space:]]*$ ]] && brief_title="" # front matter
+    brief_title=${brief_title#"${brief_title%%[!#]*}"}
+    brief_title=${brief_title# }
     brief_title=${brief_title#Task: }
     brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
     brief_title=${brief_title%"${brief_title##*[![:space:]]}"}

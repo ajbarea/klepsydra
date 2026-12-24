@@ -71,6 +71,7 @@ export function createSheet({ id, title }) {
   return {
     dialog,
     body,
+    title: head.querySelector("h2"),
     more,
     close: shut,
     open(opener) {
@@ -122,6 +123,7 @@ export function createStatus({ lead, panels, news }) {
     if (v.text) open.textContent = v.text;
     else open.innerHTML = MARK[v.mark];
     for (const [key, panel] of Object.entries(panels)) panel.hidden = !views[key]?.label;
+    sheet.title.textContent = views.link ? "Fleet status" : "Fleet status, maybe out of date";
     sheet.more();
   }
 
@@ -136,11 +138,13 @@ export function createStatus({ lead, panels, news }) {
     },
     ci(view) {
       views.ci = view;
+      if (view.gap) ci.querySelector(".ci-title").textContent = "CI was not fully read"; // "green across" would be a guess
       ci.querySelector(".ci-note").hidden = view.hidden; // all well: its title says so already
       paint();
     },
     health(view) {
       views.health = view;
+      if (view.gap) health.querySelector(".health-title").textContent = `fleet doctor: ${view.note ? `${view.note}, and ` : ""}not every check was read`;
       const list = health.querySelector(".health-checks");
       const ok = [...list.children].filter((li) => li.dataset.status === "ok");
       list.hidden = ok.length === list.children.length;

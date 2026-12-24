@@ -425,7 +425,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
 
     def state(red=0, checks=(), blocked=False, unread=0, now=None):
         now = now or int(time.time())
-        put("ci.json", {"v": 1, "observed_at": now, "repos": 14, "dependabot": [], "errors": [{"repo": f"r{i}"} for i in range(unread)], "red": [RED] * red,
+        put("ci.json", {"v": 1, "observed_at": now, "repos": 14, "dependabot": [], "errors": [{"repo": f"r{i}"} for i in range(unread)], "red": red if isinstance(red, list) else [RED] * red,
                         "backlog": {"issues": 388, "prs": 45, "queue": 16, "yours": 19, "unread": 0, "complete": True,
                                     "changes": {"issues": -2, "prs": 1, "queue": 0, "yours": 0, "window_s": 86460}, "repos": REPOS}})
         put("fleet-health.json", {"v": 1, "observed_at": now, "failed": 0, "checks": [
@@ -498,6 +498,16 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         page.wait_for_timeout(2500)
         held = page.evaluate("[document.activeElement.className, document.activeElement.closest('li')?.dataset.mine]")
         run.check(held == ["ci-head", "1"], f"{way}: a new snapshot and a later reading of the same leave the focus where it was in the sheet", held)
+        # A list that changed: the focus stays on the same run, and goes to Close once that run is gone.
+        other = {**RED, "url": RED["url"] + "7", "workflow": "Docs"}
+        for reds, want in (([other, RED], RED["url"]), ([other], "Close")):
+            state(**{**kw, "red": reds})
+            first = json.dumps([r["url"] for r in reds])
+            wait_until(page, f"JSON.stringify([...document.querySelectorAll('.sheet[open] .ci-runs a')].map((a) => a.href)) === JSON.stringify({first})", 15)
+            held = page.evaluate("document.activeElement.href ?? document.activeElement.ariaLabel")
+            run.check(held == want, f"{way}: of {len(reds)} runs now red, the focus is on {'the same one' if len(reds) > 1 else 'Close, its own gone'}", held)
+        state(**kw)
+        wait_until(page, f"document.querySelector('.sheet[open] .ci-runs a')?.href === {json.dumps(RED['url'])}", 15)
         faded = wait_until(page, "getComputedStyle(document.querySelector('.sheet[open]'), '::after').opacity === '1'", 5)
         run.check(sheet["hidden"] > 4 and sheet["more"] and faded, f"{way}: a fade says there is more below", sheet)
         page.evaluate("document.querySelector('.sheet[open] .sheet-body').scrollTop = 1e6")
@@ -543,11 +553,16 @@ def check_header(run, browser, addr, folder, snapshot, shot):
     said = "document.getElementById('status-open').getAttribute('aria-label')"
     run.check(wait_until(page, f"{said}?.includes('are well')", 15), "read whole, the button says CI and the fleet are well", page.evaluate(said))
     page.evaluate("window.__stream.onerror?.(new Event('error')) ?? window.__stream.dispatchEvent(new Event('error'))")
-    down = page.evaluate(said)
-    run.check("well" not in down and "out of date" in down, "with the stream down it no longer does", down)
+    down, head = page.evaluate(f"[{said}, document.getElementById('status-sheet-title').textContent]")
+    run.check("well" not in down and "out of date" in down and "out of date" in head, "with the stream down it no longer does, nor does its sheet", [down, head])
     state(unread=14)
     ok = wait_until(page, "document.getElementById('status-open').textContent === 'CI 14 not read'", 15)
-    run.check(ok, "CI that could not be read is named, not passed as well", page.evaluate(said))
+    heads = "['ci', 'health'].map((k) => document.querySelector(`#status-sheet .${k}-title`).textContent)"
+    run.check(ok and page.evaluate(heads)[0] == "CI was not fully read", "CI that could not be read is named, not passed as well, on the button and in its sheet", [page.evaluate(said), page.evaluate(heads)])
+    for checks, text, want in ((("odd",), "Fleet ?", "fleet doctor: not every check was read"), (("odd", "warn"), "Fleet 1 warning", "fleet doctor: 1 warning, and not every check was read")):
+        state(checks=checks)
+        ok = wait_until(page, f"document.getElementById('status-open').textContent === '{text}'", 15)
+        run.check(ok and page.evaluate(heads)[1] == want, f"a check this version cannot read is no all-clear: {text}", [page.evaluate(said), page.evaluate(heads)])
     # Two accounts of one label: the page shows the one the orchestrator runs on, not the one read last.
     mine, last = "00000000-0000-4000-8000-0000000000d4", "00000000-0000-4000-8000-0000000000e5"
     write_reading(folder, mine, "Personal", {"five_hour": (83, 9000), "seven_day": (84, 400_000)}, ago=600)
@@ -1128,12 +1143,16 @@ def main() -> int:
                 team = [t for t in texts if "Team" in t]
                 run.check(len(team) == 1 and re.match(r"100% ", team[0]) and "week" in team[0], "a spent week hides its session ring", texts)
 
-                # No reading left: the gauges wait, as the strip does.
+                # No reading left: the gauges wait, as the strip does; an open Usage sheet closes, its button gone, and a card has the focus.
+                page.evaluate("document.getElementById('usage-sheet').open || document.getElementById('usage-open').click()")
+                page.wait_for_selector("#usage-sheet[open]")
                 for f in (klepsydra / "accounts").glob("*/*.json"):
                     f.unlink()
                 wait_until(page, "document.querySelectorAll('#usage-sheet .limit-rows > li').length === 0", 15)
                 g = gauges(page)
                 run.check(g["shown"] and g["rows"] == [] and g["wait"] == "waiting for Claude Code", "with no reading the gauges wait", g)
+                ok = wait_until(page, "!document.getElementById('usage-sheet').open && document.activeElement.matches('#wall > .card')", 5)
+                run.check(ok, "the Usage sheet closes with its button gone, and a card has the focus", page.evaluate("[document.getElementById('usage-sheet').open, document.activeElement.className || document.activeElement.tagName]"))
                 demo_usage(klepsydra)
                 wait_until(page, "document.querySelectorAll('#usage-sheet .limit-rows > li').length === 3", 15)
 
