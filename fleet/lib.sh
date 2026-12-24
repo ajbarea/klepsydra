@@ -994,13 +994,20 @@ inbox_deliver() { # PANE FILE [any]
   out=$(pane_locked "$1" deliver_now "$@")
   echo "${out:-not-pasted}"
 }
-# The box holds the message (WANT, without whitespace) alone: its text, or a
-# paste's placeholder. Both sides lose their whitespace the same way: a long line wraps.
-msg_in_box() { # SCREEN WANT
-  local box
+# The box holds the message TEXT alone: its text (both sides lose their whitespace, since a
+# long line wraps), or the placeholder a paste of it shows, with its own count of line breaks
+# (the last ones counted or not). Another count is a paste of AJ's own.
+msg_in_box() { # SCREEN TEXT
+  local box n all inner
   has_input_box "$1" || return 1
   box=$(input_text "$1")
-  [[ ${box//[[:space:]]/} == "$2" || $box =~ ^\[Pasted\ text\ \#[0-9]+(\ \+[0-9]+\ lines?)?\]$ ]]
+  [[ ${box//[[:space:]]/} == "${2//[[:space:]]/}" ]] && return
+  [[ $box =~ ^\[Pasted\ text\ \#[0-9]+(\ \+([0-9]+)\ lines?)?\]$ ]] || return 1
+  n=${BASH_REMATCH[2]:-0} all=${2//[!$'\n']/} inner=${2%"${2##*[!$'\n']}"}
+  inner=${inner//[!$'\n']/}
+  (( n == ${#all} || n == ${#inner} )) || return 1
+  local LC_ALL=C # bytes: at least the characters Claude Code counts
+  (( n > 0 || ${#2} > 800 ))
 }
 # Claude Code's note that it queued a message sent during a turn: among the
 # last lines of the screen, with the box empty or holding the note itself (a
@@ -1011,14 +1018,14 @@ queued_line() {
   box=$(input_text "$1")
   [[ -z $box || $box == *'Press up to edit queued messages'* ]]
 }
-# What PANE shows after the Enter on WANT: sent when GONE holds, or the pane has
+# What PANE shows after the Enter on TEXT: sent when GONE holds, or the pane has
 # closed after an /exit (the only message whose delivery ends the pane); queued
 # (with ANY) when Claude Code's queue line shows and the box no longer holds
-# WANT; else nothing.
-took_enter() { # PANE WANT GONE ANY
+# TEXT; else nothing.
+took_enter() { # PANE TEXT GONE ANY
   local s
   if [[ $(t display-message -p -t "$1" '#{pane_id}' 2>/dev/null) != "$1" ]]; then
-    [[ $2 == /exit ]] && { echo sent; return; }
+    [[ ${2//[[:space:]]/} == /exit ]] && { echo sent; return; }
     return 1
   fi
   s=$(screen "$1")
@@ -1027,7 +1034,7 @@ took_enter() { # PANE WANT GONE ANY
   return 1
 }
 deliver_now() { # PANE FILE [any]
-  local p=$1 file=$2 want text gone=sent_or_started s r
+  local p=$1 file=$2 text shown now gone=sent_or_started s r
   if [[ ${3:-} == any ]]; then
     # Read under the lock: a pane stopped at a limit is the resume service's.
     s=$(screen "$p")
@@ -1040,23 +1047,28 @@ deliver_now() { # PANE FILE [any]
   # fleet schedule's send: from the paste on, a timeout may leave the text typed.
   # A mark that cannot be written never stops the paste.
   t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :; } &&
-    t paste-buffer -p -d -b "fleet-$$" -t "$p"
+    t paste-buffer -p -d -b "fleet-$$" -t "$p" || { echo not-pasted; return; }
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
-  text=$(<"$file")
-  want=${text//[[:space:]]/}
-  msg_in_box "$(screen "$p")" "$want" || { echo mixed; return; }
+  text=$(cat -- "$file"; echo x) text=${text%x}
+  s=$(screen "$p")
+  msg_in_box "$s" "$text" || { echo mixed; return; }
+  shown=$(input_text "$s")
   for _ in 1 2 3; do
     t send-keys -t "$p" Enter
-    r=$(wait_took "$p" "${FLEET_START_WAIT:-10}" "$want" "$gone" "${3:-}") && { echo "$r"; return; }
+    r=$(wait_took "$p" "${FLEET_START_WAIT:-10}" "$text" "$gone" "${3:-}") && { echo "$r"; return; }
     # Enter again only on the message itself: a dialog may stand where the box
-    # was (an Enter would answer it), or AJ may have begun a line.
-    msg_in_box "$(screen "$p")" "$want" || break
+    # was (an Enter would answer it), or AJ may have begun a line or pasted
+    # (a placeholder with another number).
+    s=$(screen "$p")
+    msg_in_box "$s" "$text" || break
+    now=$(input_text "$s")
+    [[ ${now//[[:space:]]/} == "${shown//[[:space:]]/}" ]] || break
   done
   echo held
 }
 # took_enter, polled up to SECONDS.
-wait_took() { poll_until "$2" took_once "$1" "$3" "$4" "$5"; } # PANE SECONDS WANT GONE ANY
-took_once() { # PANE WANT GONE ANY: took_enter's answer, printed only once it has one
+wait_took() { poll_until "$2" took_once "$1" "$3" "$4" "$5"; } # PANE SECONDS TEXT GONE ANY
+took_once() { # PANE TEXT GONE ANY: took_enter's answer, printed only once it has one
   local r
   r=$(took_enter "$@") || return 1
   echo "$r"
@@ -2160,27 +2172,32 @@ back_room() { # ID NOW
 # PATHS (a PATH) without what belongs to one session or goes stale (#1021): the folders of
 # Claude Code's plugins and guards, of temp folders, virtual environments and node_modules,
 # and repeats. nvm's Node becomes the newest installed of its major version that has the same
-# `claude` and `copilot` links: both are installed per Node.
+# `claude` and `copilot` links: both are installed per Node. A Node since uninstalled becomes
+# the newest of its major version with `claude`, else the newest.
 services_path() { # PATHS
-  local d v best c out="" seen=: base=$HOME/.nvm/versions/node
+  local d v best bare c out="" seen=: base=$HOME/.nvm/versions/node
   local -a dirs
   IFS=: read -r -a dirs <<<"$1"
   for d in "${dirs[@]}"; do
     [[ $d == /* ]] || continue
     d=${d%/}
+    [[ -n $d ]] || continue
     case $d/ in
+      "$HOME"/.claude/local/* | "$HOME"/.claude*/bin/) ;; # programs' own folders, not a session's
       "$HOME"/.claude*/* | */.claude/worktrees/* | */.venv/* | */node_modules/.bin/) continue ;;
       "$HOME"/*) ;;
       /tmp/* | "${TMPDIR:-/tmp}"/*) continue ;;
     esac
     if [[ $d == "$base"/v*/bin ]]; then
-      v=${d#"$base"/v} best=$d
+      v=${d#"$base"/v} best=$d bare=""
       while IFS= read -r c; do
         [[ -x $c/node ]] || continue
+        [[ ! -x $d/node && ! -e $c/claude ]] && { bare=$c; continue; }
         [[ -e $d/claude && ! -e $c/claude ]] && continue
         [[ -e $d/copilot && ! -e $c/copilot ]] && continue
         best=$c
       done < <(printf '%s\n' "$base/v${v%%.*}".*/bin | sort -V)
+      [[ $best == "$d" && -n $bare ]] && best=$bare
       d=$best
     fi
     [[ $seen == *":$d:"* ]] && continue

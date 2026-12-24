@@ -629,11 +629,28 @@ def src_alerts() -> Iterator[dict]:
             )
 
 
+# The first moment main() asks for, or None: 90 days of day logs are slow to read whole.
+DAY_LOGS_SINCE: float | None = None
+# Days before it still read: a line there may name the session of a PR or a commit.
+DAY_LOGS_BEFORE = 2
+
+
+def day_log_in_view(name: str) -> bool:
+    """Whether a day log, by the UTC date in its name, may hold what is asked for."""
+    m = re.search(r"\d{4}-\d{2}-\d{2}", name)
+    if DAY_LOGS_SINCE is None or not m:
+        return True
+    first = dt.datetime.fromtimestamp(DAY_LOGS_SINCE, dt.UTC).date()
+    return m[0] >= (first - dt.timedelta(days=DAY_LOGS_BEFORE)).isoformat()
+
+
 def src_day_logs() -> Iterator[dict]:
     hist = KDIR / "history"
     if not hist.is_dir():
         return
     for p in sorted(hist.glob("*.jsonl")):
+        if not day_log_in_view(p.name):
+            continue
         writer = p.name.split("-")[0] if not p.name[0].isdigit() else "heavy"
         for d in read_jsonl(p):
             t = parse_ts(d.get("t"))
@@ -1953,6 +1970,12 @@ def main(argv: list[str] | None = None) -> int:
         until = parse_when(a.until, now) if a.until else None
     except ValueError as e:
         p.error(str(e))
+    if a.failures and since is None:
+        since = now - a.hours * 3600
+    if since is None and not a.sources and Subject(a, {}).empty:
+        since = now - 86400
+    global DAY_LOGS_SINCE
+    DAY_LOGS_SINCE = None if a.sources else since
     counts: dict[str, int] = {}
     names = a.source or list(SOURCES)
     transcripts = not a.source or "transcripts" in a.source
@@ -1967,10 +1990,6 @@ def main(argv: list[str] | None = None) -> int:
             idx.setdefault(e["agent"], set()).add(e["sid"])
     SESSION_NAMES.update({sid: n for n, sids in idx.items() for sid in sids})
     subj = Subject(a, idx)
-    if a.failures and since is None:
-        since = now - a.hours * 3600
-    if subj.empty and since is None and not a.sources:
-        since = now - 86400
 
     if a.sources:
         for n in SOURCES:

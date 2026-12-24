@@ -14,6 +14,7 @@ import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 TMP = Path(tempfile.mkdtemp())
@@ -1143,6 +1144,28 @@ class Readers(unittest.TestCase):
         )
         ev = events("--session", SID_A[:8])
         self.assertEqual([e["level"] for e in ev], ["WARN", "INFO"])
+
+    def test_day_logs_long_before_since_are_not_read(self) -> None:
+        for day in ("2026-11-01", "2026-11-30", "2026-12-02"):
+            write_jsonl(
+                TMP / "k" / "history" / f"hook-{day}.jsonl",
+                [{"v": 1, "t": T0, "k": "state", "s": "error", "sid": SID_A}],
+            )
+        read: list[str] = []
+        real = fleet_trace.read_jsonl
+
+        def spy(p: Path) -> object:
+            read.append(p.name)
+            return real(p)
+
+        with mock.patch.object(fleet_trace, "read_jsonl", spy):
+            run("--since", iso(T0))
+            some = [n for n in read if n.startswith("hook-2026")]
+            read.clear()
+            run("--session", SID_A[:8])
+            every = [n for n in read if n.startswith("hook-2026")]
+        self.assertEqual(some, ["hook-2026-11-30.jsonl", "hook-2026-12-02.jsonl"])
+        self.assertEqual(len(every), 3)
 
     def test_phylax_and_hook_log_lines_are_read(self) -> None:
         write_jsonl(

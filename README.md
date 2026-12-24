@@ -272,8 +272,8 @@ and branch, whether it ran in a pane and whether it was the orchestrator, when
 it first shows or that changes, and again each UTC day. So a session keeps its
 river, character and portrait on Today all day after it leaves the wall (#678).
 agy and Copilot report no tool durations, so their long calls are not
-logged. The hook's hourly prune keeps today and the two days before, and a file
-past 16 MiB takes no more lines.
+logged. The hook's hourly prune keeps 90 days, today included, and a file past 16 MiB
+takes no more lines.
 
 For Wrap up (see [Wrapping up](#wrapping-up)), step 1 installs its script and
 skill; register the script as a second `Stop` hook. Unlike the fleet
