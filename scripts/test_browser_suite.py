@@ -296,26 +296,60 @@ echo "${{0##*/}} $*" >>"{t}/log"
         self.assertLess(len(said[1]), 1100)
 
     def test_an_element_that_never_rests_says_why(self):
-        """A click that timed out names its cause: no frames, a moving element, or one at rest since."""
-        got = 'Timeout 30000ms exceeded.\\n  - waiting for locator("#gear")\\n    - waiting for element to be visible, enabled and stable'
+        """Such a failure prints and annotates what the page did; any other failure watches nothing."""
+        rest = "Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"#gear\")\n  - attempting click action\n    - waiting for element to be visible, enabled and stable\n"
         box = [10, 20, 30, 40]
 
-        def why(answer, got=got):
+        def said(answer, got=rest):
             asked = []
 
-            def wait_for_function(script, arg, polling, timeout):
-                asked.append((arg, polling, timeout))
+            def wait_for_function(script, arg=None, polling=None, timeout=None):
+                asked.append((script, arg, polling, timeout))
                 if isinstance(answer, Exception):
                     raise answer
-                return types.SimpleNamespace(json_value=lambda: answer)
-            return browser_suite.never_still(types.SimpleNamespace(wait_for_function=wait_for_function), got), asked
-        for answer, want in (({"frames": 0, "moved": 0, "first": box, "last": box, "own": False}, "drew no frame in 2 s"), ({"frames": 120, "moved": 119, "first": box, "last": [11, 20, 30, 40], "own": False}, "#gear moved in 119 of 120 frames"),
-                             ({"frames": 120, "moved": 0, "first": box, "last": box, "own": False}, "#gear is at rest now"), ({"frames": 9, "moved": 1, "first": box, "last": None, "own": False}, "#gear is not in it now"),
-                             (TimeoutError(), "did not answer for 5 s")):
-            said, asked = why(answer)
-            self.assertIn(want, said)
-            self.assertEqual(asked, [("#gear", 100, 5000)], "it is asked by the clock, with a limit")
-        self.assertEqual(why({}, "[1, 2]"), (None, []), "any other failure asks nothing")
+                return types.SimpleNamespace(json_value=lambda: {"first": box, "last": box, "own": False, "moved": 0, **answer})
+            page = types.SimpleNamespace(url="http://wall", is_closed=lambda: False, wait_for_function=wait_for_function, wait_for_timeout=lambda ms: asked.append(ms))
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(out):
+                os.environ.pop("KLEPSYDRA_FAIL_SHOTS", None)
+                browser_suite.failed(types.SimpleNamespace(contexts=[types.SimpleNamespace(pages=[page])]), "what", got)
+            return out.getvalue(), asked
+        frozen, moving, still, gone = {"frames": 0}, {"frames": 120, "moved": 119, "last": [11, 20, 30, 40]}, {"frames": 120}, {"frames": 9, "moved": 1, "last": None}
+        for answer, want in ((frozen, "drew 0 frames in 2 s, and nothing is seen at rest without two"), (moving, "drew 120 frames in 2 s; #gear moved in 119 of them, from [10, 20, 30, 40] to [11,"),
+                             (still, "drew 120 frames in 2 s; #gear did not move in them"), (gone, "drew 9 frames in 2 s\n"), ({**still, "own": True}, "that the case replaced"),
+                             (ValueError("no such page"), "could not be watched: no such page")):
+            out, asked = said(answer)
+            self.assertIn(f"http://wall {want}" if answer is not still and "replaced" not in want else want, out)
+            self.assertIn(want.strip(), out.splitlines()[-1], "the annotation says it too")
+            if not isinstance(answer, Exception):
+                self.assertEqual(asked, [(browser_suite.WATCH, "#gear", 100, 5000), 2000, (browser_suite.WATCHED, None, 100, 5000)])
+        unstable = rest + "      - element is not stable\n    - retrying click action\n"
+        self.assertIn("moved in 119", said(moving, unstable)[0])
+        self.assertIn("moved in 119", said(moving, rest.replace(", enabled", ""))[0], "a hover's words")
+        for other in ('get_by_role(\"button\")', 'locator(\"#gear\").first', 'locator(\".b\")', 'locator(\"[a=\\\"b\\\"]\")'):
+            out, asked = said({**frozen, "first": None, "last": None}, rest.replace('locator("#gear")', other))
+            self.assertEqual(asked[0][1], None, f"{other}: no element is named that may be another one")
+            self.assertIn("drew 0 frames", out)
+        covered = unstable + rest.split("action\n")[1] + "    - element is visible, enabled and stable\n    - <div></div> intercepts pointer events\n"
+        for got in (covered, rest + "      - element is not enabled\n", rest + "      - element is not visible\n", "[1, 2]", None):
+            self.assertEqual(said(moving, got)[1], [], got)
+
+    def test_the_page_is_watched_frame_by_frame(self):
+        """The two scripts themselves, in node: frames and moves are counted, afresh each time, and the count stops."""
+        js = """let due = [], x = 0; globalThis.window = globalThis;
+globalThis.requestAnimationFrame = (f) => { due.push(f); };
+globalThis.document = { querySelector: (s) => s === '#gear' ? { getBoundingClientRect: () => ({ x, y: 1.26, width: 2, height: 3 }) } : null };
+const frames = (n, by) => { for (let i = 0; i < n; i++) { x += by; const now = due; due = []; for (const f of now) f(); } };
+const watch = eval(WATCH), watched = eval(WATCHED), out = [];
+watch('#gear'); frames(5, 1); out.push(watched());
+watch('#gear'); frames(3, 0); out.push(watched()); frames(2, 0); out.push(due.length);
+watch(null); out.push(watched()); out.push(watched() === undefined);
+console.log(JSON.stringify(out));"""
+        p = subprocess.run(["node", "-e", f"const WATCH = {json.dumps(browser_suite.WATCH)}, WATCHED = {json.dumps(browser_suite.WATCHED)};\n{js}"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout), [
+            {"frames": 5, "moved": 5, "first": [0, 1.3, 2, 3], "last": [5, 1.3, 2, 3], "own": True}, {"frames": 3, "moved": 0, "first": [5, 1.3, 2, 3], "last": [5, 1.3, 2, 3], "own": True}, 0,
+            {"frames": 0, "moved": 0, "first": None, "last": None, "own": True}, True])
 
     def test_the_workflow_runs_what_the_plan_lists(self):
         """The plan step itself: a pull request gets what it reaches, all if that cannot be told; any
