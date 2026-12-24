@@ -24,7 +24,6 @@ out of reach the line is the commit's subject, and the next run asks again.
 import html
 import json
 import logging
-import logging.handlers
 import os
 import re
 import subprocess
@@ -33,6 +32,10 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out; last, as this folder has a trace.py too
+import applog  # noqa: E402
+from fleet_version import fleet_version  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 STATE = Path(
@@ -82,41 +85,8 @@ def data_dir() -> Path:
     raise OSError("no KLEPSYDRA_DIR, and nothing here says where the app's data is")
 
 
-class JsonLines(logging.Formatter):
-    """The app log's line: ts, level, target, message, then the event's own fields."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        line = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(record.created))
-            + f".{int(record.msecs):03d}Z",
-            "level": record.levelname.replace("WARNING", "WARN"),
-            "target": record.name,
-            "message": record.getMessage(),
-        }
-        line |= getattr(record, "fields", {})
-        return json.dumps(line)
-
-
-def setup_log() -> None:
-    term = logging.StreamHandler(sys.stderr)
-    term.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    log.addHandler(term)
-    log.setLevel(logging.INFO)
-    folder = STATE / "log"
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        handler = logging.handlers.RotatingFileHandler(
-            folder / "whatsnew.log", maxBytes=1 << 20, backupCount=1
-        )
-    except OSError as e:
-        event(logging.WARNING, f"no log file: {e}")
-        return
-    handler.setFormatter(JsonLines())
-    log.addHandler(handler)
-
-
-def event(level: int, message: str, **fields: object) -> None:
-    log.log(level, message, extra={"fields": fields})
+def event(level: int, name: str, message: str, /, **fields: object) -> None:
+    applog.event(log, level, name, message, **fields)
 
 
 def git(repo: Path, *args: str) -> str:
@@ -327,6 +297,7 @@ def ask_batch(name: str, numbers: list[int]) -> dict[int, dict]:
     ) as e:
         event(
             logging.WARNING,
+            "whatsnew.pulls_not_read",
             "pull requests not read; their lines are the commit subjects until the next run",
             prs=len(numbers),
             error=f"{type(e).__name__}: {getattr(e, 'stderr', None) or e}"[:300],
@@ -460,6 +431,7 @@ def refresh(repo: Path, folder: Path, now: int) -> dict:
     write_json(path, data)
     event(
         logging.INFO,
+        "whatsnew.written",
         "what's new written",
         listed=len(changes),
         read=len(got),
@@ -484,7 +456,13 @@ def record(repo: Path, folder: Path, now: int) -> dict:
         "previous": last.get("previous") if last and same else last,
     }
     write_json(path, {"v": 1, "fleet": fleet})
-    event(logging.INFO, "install recorded", commit=commit[:SHA], committed_at=at)
+    event(
+        logging.INFO,
+        "whatsnew.install_recorded",
+        "install recorded",
+        commit=commit[:SHA],
+        committed_at=at,
+    )
     return fleet
 
 
@@ -492,7 +470,7 @@ def main(argv: list[str]) -> int:
     if argv not in (["installed"], ["stamp"]):
         print("usage: whatsnew.py installed | stamp", file=sys.stderr)
         return 2
-    setup_log()
+    applog.setup("fleet", fleet_version(), file=STATE / "log/whatsnew.log", keep=1)
     repo = Path(os.environ.get("WHATSNEW_REPO") or HERE.parent)
     now = int(time.time())
     try:
@@ -509,6 +487,7 @@ def main(argv: list[str]) -> int:
     ) as e:  # said in the log and by the exit code; an install or a build goes on
         event(
             logging.ERROR,
+            "whatsnew.not_written",
             "what's new not written",
             error=f"{type(e).__name__}: {getattr(e, 'stderr', None) or e}"[:300],
         )

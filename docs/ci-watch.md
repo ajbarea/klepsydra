@@ -62,6 +62,6 @@ change, as does a stale reading.
 
 The watcher logs
 one JSON line per decision to `log/ci.log` in the fleet's state folder (rotated
-past 1 MiB, four kept). `make install-fleet` installs it as the
+past 1 MiB, four kept). `ci_run` is GitHub's run; `run_id` is the watcher's own process. `make install-fleet` installs it as the
 `fleet-ci-watch.service` user unit, and `fleet cutover` starts it. Run
 `python3 -I fleet/ci_watch.py --once` for one pass by hand.

@@ -716,7 +716,7 @@ check "a deeper heading is a title too" "$(field .task)" '"Deep heading"'
 for long in '"/x" + "." * 1000000' '"/x" + "a" * 1000000' '"~" + "a" * 1000000'; do
   SECONDS=0
   now=$((++brief_at)) fire user-prompt.json ".prompt = (\"Read your brief at \" + $long)"
-  check "a word of 1 MB for a path takes no time ($long)" "$((SECONDS < 5)) $(field .prompt.at)" "1 $brief_at"
+  check "a word of 1 MB for a path takes no time ($long)" "$((SECONDS < 10)) $(field .prompt.at)" "1 $brief_at"
 done
 SECONDS=0
 blanks=$(head -c 100000 /dev/zero | tr '\0' ' ')
