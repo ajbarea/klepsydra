@@ -208,11 +208,11 @@ flog() {
     --arg trace_id "$FLEET_TRACE_ID" --arg span_id "$FLEET_SPAN_ID" --arg parent_span_id "$FLEET_PARENT_SPAN" \
     --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg parent_trace "${FLEET_CALLER_TRACE:-}" \
     --args -- "${own[@]}"); then
-    printf '%s a line is missing from the fleet log: jq could not write %q\n' "$level" "$message" >&2
+    printf '%s a line is missing from the fleet log: jq could not write %q\n' "$level" "$message" >&2 || :
     return 0
   fi
-  printf '%(%F %T)T %s\n' "${now%[.,]*}" "${out#*$'\n'}" >&2
-  [[ -d ${FLEET_LOG%/*} ]] || mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null
+  printf '%(%F %T)T %s\n' "${now%[.,]*}" "${out#*$'\n'}" >&2 || :
+  [[ -d ${FLEET_LOG%/*} ]] || mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null || :
   # A subshell, so a trap that logs too cannot wait for the lock its own shell holds.
   (
     flock 9
@@ -225,7 +225,7 @@ flog() {
       : >>"$FLEET_LOG"
       while IFS= read -r old; do rm -f -- "${old:?}"; done < <(find "${FLEET_LOG%/*}" -maxdepth 1 -name "$(basename "${FLEET_LOG%.log}")_*.log" -printf '%T@ %p\n' | sort -rn | tail -n +$((FLEET_LOG_KEEP + 1)) | cut -d' ' -f2-)
     fi
-  ) 9>>"${FLEET_LOG%/*}/.lock"
+  ) 9>>"${FLEET_LOG%/*}/.lock" || : # bash has said why; a script under set -e goes on
 }
 
 # Claude Code's screen as capture-pane shows it, with its escapes.

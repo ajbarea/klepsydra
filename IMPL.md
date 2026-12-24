@@ -3,7 +3,7 @@
 ## Branch feat/fleet-log-lines-654 (techne#654 step 2, the shell half): the fleet log's lines follow the shared schema
 - `flog` in `fleet/lib.sh` starts one jq with `fleet/flog.jq`: the line, then the same as plain text for stderr. Time, version and folder check are bash's own
   (`fleet_version` reads `.git` with no git). `flog.jq`'s patterns are techne's `applog.py`, one for one.
-- The schema and samples in `src-tauri/fleet/tests/fixtures/log/` are techne's own (`sync_logger.py`), the same files feat/shared-log-lines-1017 adds.
+- The schema and samples in `src-tauri/fleet/tests/fixtures/log/` are techne's own (`sync_logger.py`), shared with the app's tests.
 - Readers changed: `fleet log`, `fleet close --why`, `fleet trace`. `tokens` is given with `:=`, or it would be masked.
 - Open in the app (#1031): page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
 - Open: most calls give no `event=`; the Python writers (`ci_gate.py`, `ci_watch.py`, `prune_shots.py`, `whatsnew.py`, the guard) write their own lines.

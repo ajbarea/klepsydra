@@ -28,15 +28,15 @@ def secret:
 # The patterns of applog.py, the shared Python writer, one for one.
 def space: "[\\s\\x1c-\\x1f]"; # as Python counts one
 def gap: "\(space)*(?:\\\\+[nrt]\(space)*){0,8}";
-def ends: "(?=[ \\t]*(?:[,)\\]}>\\r\\n]|\\\\+[nr]|\\z)|[ \\t]+[\\w.-]+=[^\\s=,)\\]}>])";
-def wordy: "\\w\\p{N}"; # Python counts every number (\u00b2) as part of a word
+def wordy: "\\p{L}\\p{N}_"; # as Python's \w: every number (\u00b2) and no combining mark
+def ends: "(?=[ \\t]*(?:[,)\\]}>\\r\\n]|\\\\+[nr]|\\z)|[ \\t]+[\(wordy).-]+=[^\\s=,)\\]}>])";
 def named: "(?:(?<![\(wordy).-])([\(wordy).-]+)(\\\\*[\"'])?|([\"'])([\(wordy) .-]+)\\\\*\\3)\(gap)([:=])\(gap)|[(\\[]\(gap)[bBuU]?(\\\\*[\"'])([\(wordy) .-]+)\\6\(gap)(,)\(gap)";
 def unset: "None|null|[Tt]rue|[Ff]alse|(\\\\*[\"'])\\1";
 def shown($kind): test("^(?:\(unset)\(if $kind == "many" then "|-?[0-9]+(?:\\.[0-9]+)?" else "" end))\(ends)");
 def quoted: "^(?:[bBuUrR]{0,2}(?:(?:'(?:[^'\\\\]|\\\\[^\\\\]|\\\\{2,}(?![\\\\\"']))*(?:'|\\\\?\\z)|\"(?:[^\"\\\\]|\\\\[^\\\\]|\\\\{2,}(?![\\\\\"']))*(?:\"|\\\\?\\z))\(ends)|\\\\*[\"'][\\s\\S]*))";
 def rest: "(?:[(\\[{][\\s\\S]*)?";
 def bare($mark):
-  if $mark == "=" then "^(?:(?!,\(space)*[\\w.-]+\(space)*=)[^)\\]}(\\[{\\n])*\(rest)"
+  if $mark == "=" then "^(?:(?!,\(space)*[\(wordy).-]+\(space)*=)[^)\\]}(\\[{\\n])*\(rest)"
   elif $mark == ":" then "^[^\\n(\\[{]*\(rest)"
   else "^[^,)\\]}(\\[{\\n]*\(rest)" end;
 def upto($re): (match($re) | .length) // 0;
@@ -76,11 +76,12 @@ def json_like:
   and test("^\ufeff?[ \\t\\r\\n]*[{\\[]\(gap)(?:[bBuU]?\\\\*[\"']|[{\\[(\\]}]|-?[0-9]|(?:null|true|false|None|True|False)\\b)");
 
 # Whether the text is JSON as other parsers read it: they take half a surrogate pair (a cut
-# emoji) and refuse a byte order mark. Null when it nests deeper than jq goes.
+# emoji) and refuse a byte order mark. Null when it nests deeper than jq goes. jq also takes
+# numbers JSON has no form for (01, .5): there a value ends with its string as well.
 def valid:
   if startswith("\ufeff") then false else
     if test("\\\\u[dD][89a-fA-F]") then gsub("\\\\(?:\\\\|u[dD][89a-fA-F][0-9a-fA-F]{2})"; "x") else . end
-    | try (fromjson | true) catch (if test("depth") then null else false end)
+    | try (fromjson | true) catch (if test("^Exceeds depth") then null else false end)
   end;
 
 # A text field: searched for secrets only when it starts as JSON does.

@@ -246,6 +246,13 @@ class Flog(unittest.TestCase):
             ("{'password=hunter2, user=bob'}", "{'password=[masked], user=bob'}"),
             ("['x password=hun ter2, more', 1]", "['x password=[masked]]"),
             ('{"password²": "hunter2", "x": 1}', '{"password²": [masked], "x": 1}'),
+            ('{"db pass": "hunter2", "x": 1}', '{"db pass": [masked], "x": 1}'),
+            (r'["\\ud83d token=a)hunter2 x"]', r'["\\ud83d token=[masked]"]'),
+            ("{'password=ab, e\u0301=hunter2'}", "{'password=[masked]}"),
+            (
+                '{"depth": 1, \'password=hunter2\', "x"}',
+                '{"depth": 1, \'password=[masked]}',
+            ),
         ):
             with self.subTest(body[:60]):
                 [got] = self.flog("INFO", "m", f"body={body}")
@@ -307,6 +314,13 @@ class Flog(unittest.TestCase):
         self.assertEqual(
             {k: got[k] for k in (*own, "ok", "null", "lo", "hi")},
             own | {"ok": -1500, "null": None, "lo": -(2**63), "hi": 2**64 - 1},
+        )
+
+    def test_a_name_the_line_already_has_gets_its_own(self) -> None:
+        [got] = self.flog("INFO", "m", "field.message=1", "message=2")
+        self.assertEqual(
+            [got[k] for k in ("message", "field.message", "field.field.message")],
+            ["m", "1", "2"],
         )
 
     def test_a_line_that_cannot_be_written_is_said(self) -> None:
@@ -394,6 +408,30 @@ class Flog(unittest.TestCase):
             if (repo / ".git").exists():
                 (repo / ".git").rename(self.tmp / "gone")
 
+    def test_a_line_with_nowhere_to_go_does_not_stop_its_script(self) -> None:
+        (self.tmp / "full").mkdir()
+        (self.tmp / "full/fleet.log").symlink_to("/dev/full")
+        (self.tmp / "shut").mkdir(mode=0o555)
+        (self.tmp / "file").touch()
+        for case, set_, log in (
+            ("no folder can be made", "", "file/x/fleet.log"),
+            ("the disk is full", "", "full/fleet.log"),
+            ("the folder is not ours", "", "shut/fleet.log"),
+            ("stderr is closed", "exec 2>&-;", "log/fleet.log"),
+            (
+                "stderr is closed and there is no jq",
+                "exec 2>&-; jq() { false; };",
+                "log/fleet.log",
+            ),
+        ):
+            with self.subTest(case):
+                self.flog(
+                    "INFO",
+                    "m",
+                    set_=f"set -euo pipefail; {set_}",
+                    FLEET_LOG=str(self.tmp / log),
+                )
+
     def test_a_log_that_cannot_be_opened_is_not_the_callers_file(self) -> None:
         (self.tmp / "held").mkdir()
         self.flog(
@@ -421,6 +459,12 @@ class Flog(unittest.TestCase):
         self.assertNotEqual(commit(self.tmp / "wt"), commit(repo))
         self.assertEqual(
             version(self.tmp / "wt"), commit(self.tmp / "wt"), "a worktree"
+        )
+        (self.tmp / "wt/.git").write_text("gitdir: ../repo/.git/worktrees/wt\n")
+        self.assertEqual(
+            version(self.tmp / "wt"),
+            commit(self.tmp / "wt"),
+            "a worktree's relative path",
         )
         self.git(repo, "pack-refs", "--all")
         self.assertEqual(version(repo), commit(repo), "a packed ref")
