@@ -1169,6 +1169,46 @@ class Readers(unittest.TestCase):
             ["phylax", "claude-prefs::poll-loop"],
         )
 
+    def test_two_kinds_of_exception_are_two_incidents_that_name_their_cause(
+        self,
+    ) -> None:
+        line = {"level": "ERROR", "target": "fleet::ci", "message": "a pass failed"}
+        line |= {"event": "ci.pass_failed", "service": "fleet", "run_id": "a1"}
+        kinds = [
+            ("PermissionError", "no"),
+            ("KeyError", "'x'"),
+            ("PermissionError", "no"),
+        ]
+        write_jsonl(
+            STATE / "log" / "ci.log",
+            [
+                {**line, "ts": iso(T0 + n), "exception.type": k, "exception.message": m}
+                for n, (k, m) in enumerate(kinds)
+            ],
+        )
+        out = run("--failures", "--since", iso(T0 - 60))
+        self.assertEqual(out.count("ci.pass_failed"), 2, out)
+        self.assertIn("PermissionError: no", out)
+        self.assertIn("KeyError: 'x'", out)
+
+    def test_the_call_after_a_refusal_is_not_shown_as_a_refusal(self) -> None:
+        row = {
+            "epoch": T0,
+            "event": "deny",
+            "guard": "g",
+            "session_id": SID_A,
+            "id": "1",
+        }
+        after = {"epoch": T0 + 1, "event": "next_call", "of": "1", "session_id": SID_A}
+        write_jsonl(TMP / "phylax" / "denied-calls.jsonl", [row, after])
+        self.assertEqual(
+            [(e["level"], e["msg"]) for e in events("--session", SID_A[:8])],
+            [
+                ("WARN", "g refused a call"),
+                ("INFO", "the session's next call after a refusal"),
+            ],
+        )
+
     def test_heph_notes_are_approximate_and_join_a_pr_they_mention(self) -> None:
         (STATE / "HEPH.md").write_text(
             "- 12-02 01:5x CI red #611 sent to review.\n- 12-02 02:00 unrelated #612\n"
@@ -1461,6 +1501,63 @@ class Subjects(unittest.TestCase):
         )
         subj.grow([red, green, push, other])
         self.assertEqual([subj.match(e) for e in (push, other)], [True, False])
+
+    def test_a_line_names_github_run_apart_from_its_own_process(self) -> None:
+        line = {
+            "ts": iso(T0 + 3),
+            "level": "WARN",
+            "target": "fleet::ci",
+            "event": "ci.red_run",
+            "message": "red run",
+            "service": "fleet",
+            "version": "1",
+            "run_id": "123456789012",
+            "repo": "k",
+        }
+        old = {k: v for k, v in line.items() if k != "service"} | {"run_id": 45}
+        write_jsonl(STATE / "log" / "ci.log", [line | {"ci_run": 44}, line, old])
+        self.assertEqual(
+            [e.get("run") for e in fleet_trace.src_ci_log()][-3:], [44, None, 45]
+        )
+        self.assertFalse(
+            [e for e in fleet_trace.src_ci_log() if "ci_run" in e.get("attrs", {})]
+        )
+
+    def test_what_failed_in_the_scripts_own_logs_is_shown_each_kind_apart(self) -> None:
+        def line(target: str, event: str, **more: object) -> dict:
+            return {
+                "ts": iso(T0 + 3),
+                "level": "ERROR",
+                "target": f"fleet::{target}",
+                "event": event,
+                "message": event,
+                "service": "fleet",
+                "version": "1",
+                "run_id": "a1b2c3d4e5f6",
+            } | more
+
+        log = STATE / "log"
+        write_jsonl(
+            log / "shots.log", [line("shots", "shots.prune_failed", said="locked")]
+        )
+        write_jsonl(
+            log / "whatsnew.log", [line("whatsnew", "whatsnew.not_written", error="E")]
+        )
+        kinds = ("KeyError", "OSError", ["KeyError"])  # all in one second
+        write_jsonl(
+            log / "ci.log",
+            [line("ci", "ci.pass_failed", **{"exception.type": k}) for k in kinds]
+            + [line("ci", "ci.repo_not_read", repo=r) for r in ("one", "two")],
+        )
+        got = [
+            e
+            for e in fleet_trace.collect(["shots", "whatsnew", "ci"], {})
+            if e["t"] == T0 + 3 and e["level"] == "ERROR"  # not another test's
+        ]
+        found = fleet_trace.incidents(fleet_trace.dedupe(got))
+        self.assertEqual(len(found), 7)
+        for path in ("shots", "whatsnew"):
+            (log / f"{path}.log").unlink()
 
     def test_a_run_id_never_grows_to_its_whole_branch(self) -> None:
         write_jsonl(

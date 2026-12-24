@@ -554,7 +554,7 @@ built_in() { grep -o "KLEPSYDRA_BUILT = '[^']*'" "$1"; }
 stamp_repo=$work/stamp_repo
 mkdir -p "$stamp_repo"/{scripts,fleet,src-tauri}
 cp "$here"/{build-windows,built-stamp}.sh "$stamp_repo/scripts/"
-cp "$here/../fleet/whatsnew.py" "$stamp_repo/fleet/"
+cp "$here"/../fleet/{whatsnew,fleet_version,applog}.py "$stamp_repo/fleet/"
 : >"$stamp_repo/src-tauri/Cargo.toml"
 stamped() { # LOG [ARG]
   PWSH_ALL=$1 KLEPSYDRA_STAGE=klepsydra-build-test_stamp timeout -k 2s 20s bash "$stamp_repo/scripts/build-windows.sh" "${@:2}" 2>&1

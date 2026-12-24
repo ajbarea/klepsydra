@@ -299,6 +299,17 @@ class Backlog(unittest.TestCase):
             "backlog file not read", [record.getMessage() for record in logs.records]
         )
 
+    def test_a_day_log_that_cannot_be_written_is_logged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            day = time.strftime("%Y-%m-%d", time.gmtime(1700000000))
+            (Path(tmp) / "history" / f"ci-{day}.jsonl").mkdir(parents=True)
+            with (
+                mock.patch.object(ci_watch, "KLEPSYDRA_DIR", Path(tmp)),
+                self.assertLogs(ci_watch.log, "WARNING") as logs,
+            ):
+                ci_watch.day_log("pr_opened", "one", "main", at=1700000000)
+        self.assertEqual(logs.records[0].event, "ci.day_log_not_written")
+
     def test_invalid_history_encoding_is_logged_and_rebuilt_without_a_trend(self):
         now = 1_800_000_000
         path = TMP / "backlog-invalid-encoding.jsonl"
@@ -1645,6 +1656,17 @@ class Held(unittest.TestCase):
         del known["r:5"]["item"]["sha"]
         got = ci_watch.poll("o", ["r"], Fake([], pulls=[pr(4, "p2")]), known)
         self.assertEqual([r["run_id"] for r in got["red"]], [5])
+
+    def test_each_line_about_a_red_names_githubs_run_apart_from_the_watchers(self):
+        known = {}
+        with self.assertLogs(ci_watch.log, "INFO") as logs:
+            ci_watch.poll(
+                "o", ["r"], Fake([run(5, branch="b", sha="p1")], pulls=[pr(4, "p1")]), known
+            )
+            ci_watch.poll("o", ["r"], Fake([], pulls=[]), known)
+        said = [(r.event, r.fields.get("ci_run"), "run_id" in r.fields) for r in logs.records]
+        self.assertEqual({x[1:] for x in said}, {(5, False)}, said)
+        self.assertLessEqual({"ci.red_run", "ci.red_run_routed", "ci.held_red_let_go"}, {x[0] for x in said})
 
     def test_a_pr_closed_while_red_is_let_go_as_closed_not_superseded(self):
         known = {}
