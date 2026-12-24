@@ -8,6 +8,13 @@
 - **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`; `scripts/test_phone_browser.py`.
 - **Next**: CPU before and after (the method of #718 and #730), the clip, independent review, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
 
+## Planned: #1090, the size switch in the top bar (its own small PR, straight after #1051 lands, before the growing cards)
+- Auto, Comfortable, Compact as three icons after Agents / Streams (`.view-switch`, smaller, with a gap), each with a tooltip and a name; Auto's says what it picked
+  (`autoWords`, from feat/wall-fit-968). One saved choice, `wall_density`; bar and Settings always agree. Arrow keys move in it.
+- More goes from the full-width bar on Agents and Streams. Ledger and Split become icons (Split until #221). Wrap up's button and its More entry are removed, with no Settings
+  row; the code behind it stays for #1092. A narrow window keeps one overflow button, holding only what does not fit.
+- The bar keeps a free strip to drag the window by, one row at 1440 px and wider.
+
 ## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
 - **Rule** (step 0, Windows 11's snap shapes): the cleanest shape wins (equal workers, straight edges, no holes), then the orchestrator is obvious in it. He is top left and takes every
   spare cell as one block, across the top row or down the left column. The left column only where the wall is at least 1.4 times as wide as high: by his figure's size alone a
