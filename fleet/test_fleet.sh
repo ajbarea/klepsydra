@@ -2877,6 +2877,20 @@ FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_
   bash "$here/install.sh" --force >/dev/null 2>&1
 check "#884: install takes a trace and an agent's names out of a running server's environment" \
   "$(t show-environment -g 2>/dev/null | grep -cE '^(TRACEPARENT|FLEET_RUN_ID|KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)|KERYX_VOICE)=')" "0"
+# A home with three Nodes: the newest has no claude, so its services stay on the one before.
+nh=$inst/nh nv=.nvm/versions/node
+mkdir -p "$nh/$nv"/{v24.2.0,v24.10.0,v24.11.0,v26.0.0}/bin "$nh/.local/bin"
+for v in v24.2.0 v24.10.0 v24.11.0 v26.0.0; do printf '#!/bin/sh\n' >"$nh/$nv/$v/bin/node"; chmod +x "$nh/$nv/$v/bin/node"; done
+touch "$nh/$nv/v24.2.0/bin/claude" "$nh/$nv/v24.10.0/bin/claude"
+svc() { HOME=$nh TMPDIR=/tmp services_path "$1"; }
+check "#1021: a service's PATH: no session's, plugin's or temp folder, no repeat, the newest Node that has claude" \
+  "$(svc "$nh/.claude/rm-guard/a:$nh/$nv/v24.2.0/bin:/usr/bin:$nh/.claude-rit/plugins/cache/t/bin:/tmp/x:rel::$nh/w/.venv/bin:$nh/$nv/v24.10.0/bin:$nh/.local/bin/:/usr/bin:/mnt/c/Program Files/Git/cmd")" \
+  "$nh/$nv/v24.10.0/bin:/usr/bin:$nh/.local/bin:/mnt/c/Program Files/Git/cmd"
+check "#1021: one already clean stays as it is, and a Node with no claude moves to the newest of its major" \
+  "$(svc "$nh/$nv/v24.10.0/bin:/usr/bin") $(rm -f -- "${nh:?}/$nv/v24.2.0/bin/claude"; svc "$nh/$nv/v24.2.0/bin")" "$nh/$nv/v24.10.0/bin:/usr/bin $nh/$nv/v24.11.0/bin"
+check "#1021: every installed service has the cleaned PATH" \
+  "$(grep -hoE '^Environment="PATH=[^"]*"' "$inst/units"/*.service | sort -u)" "Environment=\"PATH=$(services_path "$PATH")\""
+rm -rf -- "${nh:?}"
 check "#531: the CI watch unit carries the briefing folder, so its needs-you line lands there" \
   "$(grep -c "\"FLEET_BRIEFING=$FLEET_BRIEFING\"" "$inst/units/fleet-ci-watch.service")" "1"
 check "#988: what an organization sends a second folder is watched, beside the first folder's settings, and starts the sync" \
@@ -4623,6 +4637,8 @@ t kill-window -t "$p"; : >"$REGISTRY"; reading b RIT 10 4000; rm -f "$FLEET_STAT
 p=$(backpane away)
 check "review 2: fleet doctor names a pane left away from its preferred account" \
   "$(bash "$here/doctor.sh" 2>/dev/null | grep 'preferred accounts' | cut -c1-61)" "warn preferred accounts: on another account while their own h"
+printf 'max %s 0\n' "$work/cfg-a" >"$work/doc-cap.conf"
+check "nor while that account runs all the workers it may" "$(FLEET_CAP_CONF="$work/doc-cap.conf" bash "$here/doctor.sh" 2>/dev/null | grep -c '^ok *preferred accounts')" "1"
 reading a Personal 60 5000
 check "and not while that account is short of room" "$(bash "$here/doctor.sh" 2>/dev/null | grep -c '^ok *preferred accounts')" "1"
 reading a Personal 10 5000

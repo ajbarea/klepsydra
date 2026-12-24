@@ -2157,6 +2157,38 @@ back_room() { # ID NOW
   (( five >= FLEET_BACK_ROOM_PCT && seven > FLEET_WEEK_RESERVE_PCT ))
 }
 
+# PATHS (a PATH) without what belongs to one session or goes stale (#1021): the folders of
+# Claude Code's plugins and guards, of temp folders, virtual environments and node_modules,
+# and repeats. nvm's Node becomes the newest installed of its major version that has the same
+# `claude` and `copilot` links: both are installed per Node.
+services_path() { # PATHS
+  local d v best c out="" seen=: base=$HOME/.nvm/versions/node
+  local -a dirs
+  IFS=: read -r -a dirs <<<"$1"
+  for d in "${dirs[@]}"; do
+    [[ $d == /* ]] || continue
+    d=${d%/}
+    case $d/ in
+      "$HOME"/.claude*/* | */.claude/worktrees/* | */.venv/* | */node_modules/.bin/) continue ;;
+      "$HOME"/*) ;;
+      /tmp/* | "${TMPDIR:-/tmp}"/*) continue ;;
+    esac
+    if [[ $d == "$base"/v*/bin ]]; then
+      v=${d#"$base"/v} best=$d
+      while IFS= read -r c; do
+        [[ -x $c/node ]] || continue
+        [[ -e $d/claude && ! -e $c/claude ]] && continue
+        [[ -e $d/copilot && ! -e $c/copilot ]] && continue
+        best=$c
+      done < <(printf '%s\n' "$base/v${v%%.*}".*/bin | sort -V)
+      d=$best
+    fi
+    [[ $seen == *":$d:"* ]] && continue
+    seen+=$d: out+=:$d
+  done
+  printf '%s' "${out#:}"
+}
+
 # The config folder the orchestrator runs on: his live session's process's
 # CLAUDE_CONFIG_DIR (unset: the default), else orchestrator.config (written when
 # fleet recover starts him or the resume service moves him), else the default.
