@@ -1166,6 +1166,7 @@ class Readers(unittest.TestCase):
             every = [n for n in read if n.startswith("hook-2026")]
         self.assertEqual(some, ["hook-2026-11-30.jsonl", "hook-2026-12-02.jsonl"])
         self.assertEqual(len(every), 3)
+        self.assertEqual(len(events("--since", "999999d")), 1)
 
     def test_phylax_and_hook_log_lines_are_read(self) -> None:
         write_jsonl(

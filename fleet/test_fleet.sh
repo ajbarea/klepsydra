@@ -2082,6 +2082,8 @@ check "#1021: services whose PATH holds nothing of one session are ok, counted" 
 printf '[Service]\nEnvironment="PATH=%s/.claude/rm-guard/x:/usr/bin"\n' "$HOME" >"$work/sunits/fleet-b.service"
 check "#1021: one with a session's folder warns, named" "$(DOC_UNITS="$work/sunits" doctor | grep 'service paths')" \
   "warn service paths: an older Node, or folders of one session, in the PATH of: fleet-b (fleet install writes it again)"
+printf '[Service]\nEnvironment="PATH=%s/.claude/plugins/cache/techne/keryx/0.13.0/bin:/usr/bin"\n' "$HOME" >"$work/sunits/fleet-b.service"
+check "#1021 review 2: and so does one with a plugin's folder" "$(DOC_UNITS="$work/sunits" doctor | grep -c '^warn service paths: .*: fleet-b ')" "1"
 check "#1021: no installed service gives no line" "$(grep -c 'service paths' <<<"$out")" "0"
 rm -rf -- "${work:?}/sunits"
 check "#289: with no fleet scope there is no task caps line" "$(grep -c 'task caps' <<<"$out")" "0"
@@ -2897,6 +2899,8 @@ check "#1021: a service's PATH: no session's, plugin's or temp folder, no repeat
   "$nh/$nv/v24.10.0/bin:/usr/bin:$nh/.local/bin:/mnt/c/Program Files/Git/cmd"
 check "#1021: one already clean stays as it is, and a Node with no claude moves to the newest of its major" \
   "$(svc "$nh/$nv/v24.10.0/bin:/usr/bin") $(rm -f -- "${nh:?}/$nv/v24.2.0/bin/claude"; svc "$nh/$nv/v24.2.0/bin")" "$nh/$nv/v24.10.0/bin:/usr/bin $nh/$nv/v24.11.0/bin"
+check "#1021 review 2: a bin folder deeper under ~/.claude is a plugin's, a guard's or a worktree's, and goes; every last slash goes" \
+  "$(svc "$nh/.claude/plugins/cache/techne/keryx/0.13.0/bin:$nh/.claude/rm-guard/bin:$nh/.claude/worktrees/w/bin:$nh/.claude-rit/local/x/bin:/usr/bin//")" "/usr/bin"
 check "#1021 review: a program's own folder under ~/.claude stays; a worktree's, node_modules/.bin and / go" \
   "$(svc "$nh/.claude/local:$nh/.claude-tools/bin:$nh/r/.claude/worktrees/w/bin:$nh/r/node_modules/.bin:/:/bin")" "$nh/.claude/local:$nh/.claude-tools/bin:/bin"
 touch "$nh/$nv/v24.10.0/bin/copilot"

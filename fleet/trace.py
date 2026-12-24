@@ -640,8 +640,12 @@ def day_log_in_view(name: str) -> bool:
     m = re.search(r"\d{4}-\d{2}-\d{2}", name)
     if DAY_LOGS_SINCE is None or not m:
         return True
-    first = dt.datetime.fromtimestamp(DAY_LOGS_SINCE, dt.UTC).date()
-    return m[0] >= (first - dt.timedelta(days=DAY_LOGS_BEFORE)).isoformat()
+    try:
+        at = dt.datetime.fromtimestamp(DAY_LOGS_SINCE, dt.UTC)
+        first = at.date() - dt.timedelta(days=DAY_LOGS_BEFORE)
+    except (OverflowError, ValueError, OSError):  # a moment before any calendar
+        return True
+    return m[0] >= first.isoformat()
 
 
 def src_day_logs() -> Iterator[dict]:

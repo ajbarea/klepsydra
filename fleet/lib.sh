@@ -998,16 +998,19 @@ inbox_deliver() { # PANE FILE [any]
 # long line wraps), or the placeholder a paste of it shows, with its own count of line breaks
 # (the last ones counted or not). Another count is a paste of AJ's own.
 msg_in_box() { # SCREEN TEXT
-  local box n all inner
+  local box n bytes
   has_input_box "$1" || return 1
   box=$(input_text "$1")
-  [[ ${box//[[:space:]]/} == "${2//[[:space:]]/}" ]] && return
-  [[ $box =~ ^\[Pasted\ text\ \#[0-9]+(\ \+([0-9]+)\ lines?)?\]$ ]] || return 1
-  n=${BASH_REMATCH[2]:-0} all=${2//[!$'\n']/} inner=${2%"${2##*[!$'\n']}"}
-  inner=${inner//[!$'\n']/}
-  (( n == ${#all} || n == ${#inner} )) || return 1
-  local LC_ALL=C # bytes: at least the characters Claude Code counts
-  (( n > 0 || ${#2} > 800 ))
+  if [[ $box =~ ^\[Pasted\ text\ \#[0-9]+(\ \+([0-9]+)\ lines?)?\]$ ]]; then
+    n=${BASH_REMATCH[2]:-0}
+    # Bytes: at least the characters Claude Code counts. $(...) drops the last line breaks.
+    bytes=$(printf '%s' "$2" | wc -c)
+    if (( n > 0 || bytes > 800 )); then
+      (( n == $(printf '%s' "$2" | tr -cd '\n' | wc -c) )) && return
+      (( n == $(printf '%s' "$(printf '%s' "$2")" | tr -cd '\n' | wc -c) )) && return
+    fi
+  fi
+  [[ ${box//[[:space:]]/} == "${2//[[:space:]]/}" ]]
 }
 # Claude Code's note that it queued a message sent during a turn: among the
 # last lines of the screen, with the box empty or holding the note itself (a
@@ -2180,10 +2183,10 @@ services_path() { # PATHS
   IFS=: read -r -a dirs <<<"$1"
   for d in "${dirs[@]}"; do
     [[ $d == /* ]] || continue
-    d=${d%/}
+    while [[ $d == */ ]]; do d=${d%/}; done
     [[ -n $d ]] || continue
     case $d/ in
-      "$HOME"/.claude/local/* | "$HOME"/.claude*/bin/) ;; # programs' own folders, not a session's
+      "$HOME"/.claude/local/ | "$HOME"/.claude/bin/ | "$HOME"/.claude-tools/bin/) ;; # programs' own, not a session's
       "$HOME"/.claude*/* | */.claude/worktrees/* | */.venv/* | */node_modules/.bin/) continue ;;
       "$HOME"/*) ;;
       /tmp/* | "${TMPDIR:-/tmp}"/*) continue ;;
