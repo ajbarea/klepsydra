@@ -769,6 +769,29 @@ test("plainText: text that merely looks like markup survives", () => {
   }
 });
 
+test("plainText: a table keeps its words, not its marks (#1062)", () => {
+  // The message seen on the phone wall, cut at the hook's length.
+  assert.equal(
+    plainText("All nine lock holds are now proven three ways:\n\n| | Result |\n|---|---|\n| main, slowed | fails all 9 |\n| branch | pas"),
+    "All nine lock holds are now proven three ways: Result; main, slowed: fails all 9; branch: pas",
+  );
+  assert.equal(plainText("| Case | Before | After |\r\n|:--|--:|:-:|\r\n| **Wall** | 24 | 25 |\r\n| a\\|b | - |  |"), "Case: Before, After; Wall: 24, 25; a|b: -", "a table alone");
+  assert.equal(plainText("Name | Size\n--- | ---\na | 1\nb | 2\n\nDone."), "Name: Size; a: 1; b: 2. Done.", "no outer pipes, and prose after it");
+  assert.equal(plainText("| A | B |\n|-|-|\n| 1 | 2 |\n\n| C | D |\n|-|-|\n| 3 | 4 |"), "A: B; 1: 2. C: D; 3: 4", "two tables");
+  for (const end of ["", "\n", "\n|", "\n|--", "\n|---|---|"]) assert.equal(plainText(`Counts:\n| Lane | Open |${end}`), "Counts: Lane: Open", `cut after the headings: ${JSON.stringify(end)}`);
+});
+
+test("plainText: a pipe that is no table stays", () => {
+  for (const s of ["cat a | grep b", "a | b | c", "either | or", "x || y", "| alone", "flags: --a | --b", "a | b\u2014c"]) assert.equal(plainText(s), s);
+  assert.equal(plainText("either | or\nnext line"), "either | or next line");
+  assert.equal(plainText("run `ls | wc -l`\n```\n| a | b |\n|---|---|\n```\nend"), "run ls | wc -l | a | b | |---|---| end", "a code block is kept as it is");
+});
+
+test("plainText: a marker whose other half was cut off goes", () => {
+  assert.equal(plainText("Merged. **What is left for yo"), "Merged. What is left for yo");
+  for (const s of ["2**3", "a ** b"]) assert.equal(plainText(s), s);
+});
+
 test("plainText: null and empty", () => {
   assert.equal(plainText(null), null);
   assert.equal(plainText(undefined), undefined);

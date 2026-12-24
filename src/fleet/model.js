@@ -548,19 +548,55 @@ export function tally(sessions) {
   return t;
 }
 
+// The row under a table's headings, all dashes (GFM), whole or cut off where the kept text ends.
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** The words of a table's row, its first cell naming the rest: "main: 9 failed, 3 passed". */
+function rowText(line) {
+  const cells = line.trim().replace(/^\|/, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim());
+  const said = cells.slice(1).filter(Boolean).join(", ");
+  return cells[0] && said ? `${cells[0]}: ${said}` : cells[0] || said;
+}
+
 // Markdown to clean one-line text for a preview. The wall sets it with
 // textContent, so this only removes markers; it never produces markup.
 // Emphasis needs a word boundary outside (snake_case, a*b, 2 * 3 stay); a
 // double marker is stripped even with a space inside, as `** x**` is still noise
 // in a preview. A "- " after "label: " is a list item the agent's reply had
 // flattened onto one line, so it goes too; a spaced dash elsewhere is prose.
+// A table keeps its words, "; " between its rows. The kept text is cut at a length,
+// so a marker may have lost its other half: an opening `**` left alone goes as well.
 export function plainText(md) {
   if (md == null) return md;
   const codes = [];
   const hold = (t) => `\u0000${codes.push(t) - 1}\u0000`;
   let fenced = false;
   const lines = [];
-  for (const raw of String(md).split(/\r?\n/)) {
+  let table = null; // the rows of the table being read
+  let blank = false; // whether the last line was
+  const endTable = (more) => {
+    if (!table) return;
+    const words = table.filter(Boolean).join("; ");
+    lines.push(more && words && !/[.!?:;]$/.test(words) ? `${words}.` : words);
+    table = null;
+  };
+  const all = String(md).split(/\r?\n/);
+  for (const [i, raw] of all.entries()) {
+    if (!fenced && raw.includes("|")) {
+      if (table && !blank) { table.push(rowText(raw)); continue; }
+      endTable(true); // a blank line ends a table
+      // Headings: the rule is the next line, or the text ends before it could be.
+      const next = all[i + 1];
+      const cut = next === undefined || (i + 2 === all.length && /^\s*\|?\s*$/.test(next));
+      if (cut ? /^\s*\|.*\|/.test(raw) : next.includes("|") && TABLE_RULE.test(next)) {
+        table = [rowText(raw)];
+        blank = false;
+        all[i + 1] = "|"; // the rule says nothing
+        continue;
+      }
+    }
+    blank = !raw.trim();
+    if (!blank) endTable(true);
     if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; continue; }
     if (fenced) { lines.push(hold(raw)); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(raw)) continue;
@@ -568,13 +604,15 @@ export function plainText(md) {
       raw.replace(/^\s*(>\s?)+/, "").replace(/^\s*#{1,6}\s+/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""),
     );
   }
-  let t = lines.join(" ")
+  endTable(false);
+  const t = lines.join(" ")
     .replace(/`+([^`]+?)`+/g, (_, c) => hold(c))
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
     .replace(/<(https?:\/\/[^>\s]+)>/g, "$1")
     .replace(/(?<=[:;.!?] )[-*+] (?=\S)/g, "")
     .replace(/(\*\*\*|___)(?=\S)(.+?)\1/g, "$2")
     .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/(^|[\s(])\*\*(?=[^\s*])/g, "$1")
     .replace(/(?<![\w_])__(?=\S)(.+?)(?<=\S)__(?![\w_])/g, "$1")
     .replace(/~~(.+?)~~/g, "$1")
     .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1")
