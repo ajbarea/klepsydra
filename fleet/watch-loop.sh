@@ -31,8 +31,9 @@ wpid=""
 trap '[[ -n $wpid ]] && kill "$wpid" 2>/dev/null; exit 143' TERM
 trap '[[ -n $wpid ]] && kill "$wpid" 2>/dev/null; exit 130' INT
 
-last_done() { # PANE: its last done line, what another finished turn changes
+last_done() { # PANE: its last done line, what another finished turn changes; ? when no screen came
   screen_parse "$(screen "$1")"
+  [[ -n $SCR_PLAIN ]] || { echo '?'; return 0; }
   grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1
 }
 # The panes to watch now: registered, live, not the orchestrator's, and not one
@@ -54,7 +55,7 @@ OWED=""
 # works again (busy, or another done line), which is watched again: a limit or
 # a death in its next turn still wakes him. No screen says nothing: its row stays.
 forget_reported() { # [PANE]
-  local tmp p key s keep="" live
+  local tmp p key s now keep="" live
   [[ -s $REPORTED ]] || return 0
   live=" $(fleet_panes | tr '\n' ' ') "
   while IFS=$'\t' read -r p key; do
@@ -64,8 +65,10 @@ forget_reported() { # [PANE]
     if [[ $live != *" $p "* ]] && queue_gone "$p"; then continue; fi
     s=$(screen "$p" 2>/dev/null)
     screen_parse "$s"
-    if [[ -n $s ]] && { busy "$s" || [[ $(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1) != "$key" ]]; }; then
-      OWED+="$p "; continue
+    if [[ -n $SCR_PLAIN ]]; then
+      now=$(grep -oE "$DONE_RE" <<<"$SCR_PLAIN" | tail -1)
+      [[ $key == '?' ]] && key=$now # not read when it was reported: read now
+      if busy "$s" || [[ $now != "$key" ]]; then OWED+="$p "; continue; fi
     fi
     keep+="$p"$'\t'"$key"$'\n'
   done <"$REPORTED"
@@ -107,6 +110,7 @@ settle_owed() { # SET
 reported() { # PANE
   forget_reported "$1"
   printf '%s\t%s\n' "$1" "$(last_done "$1")" >>"$REPORTED"
+  OWED=${OWED//" $1 "/ } # its row answers for it: in both, one crash would be GONE twice
 }
 # Send each pending wake to the orchestrator on record, oldest first; stop at the
 # first not delivered (kept for the next tick). Fails while any is left.

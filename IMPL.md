@@ -4,13 +4,16 @@
 - **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside
   another (`watch-panes.sh` names one pane and ends), was never GONE. A screen or a pane list that failed to read dropped a reported pane the same way.
 - **Fix**: `watch-loop.sh` keeps such panes in `OWED` until a watch on them starts or they are GONE (`settle_owed`). `queue_gone` says nothing while tmux does not answer.
+  A pane is in `OWED` or has a row, never both (`reported`). A row whose screen could not be read holds `?` until one is.
 - **Tests** (`test_fleet.sh`, watcher shard): a stand-in `tmux` ends a pane just before or after its screen is read, blanks a screen, or lists nothing; two panes end at
-  once. A failure prints the watcher's own log.
+  once; one ends, or reads empty, as it is reported. A failure prints the watcher's own log.
 - Also: `test_heavy_lock.sh` writes its memory reading in one step and holds each level longer than a tenth of its time limit. That failure was seen once in CI (run
   51566312819) and not reproduced.
-- **Known limit**: `OWED` is in memory, so a restart of the service between two watches still forgets a pane.
-- **Reviewed**: r1 at 7c401dac: 5 Should-fix, 3 nits; all fixed but the limit above.
-- **Next**: r2, CI, merge, restart `fleet-watch`.
+- **Known limit**: `OWED` is in memory, so a restart of the service between two watches still forgets a pane. One registered and
+  lost before the loop's next look (at most a tick) is never GONE, as before.
+- **Reviewed**: r1 at 7c401dac: 5 Should-fix, 3 nits; all fixed but the first limit. r2 at 692fad2d: 1 Blocking (a crash right after IDLE was GONE twice), 1 Should-fix
+  (an empty read there told IDLE twice), 4 nits; all fixed but the second limit.
+- **Next**: r3, CI, merge, restart `fleet-watch`.
 - **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
