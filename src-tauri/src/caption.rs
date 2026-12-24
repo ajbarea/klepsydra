@@ -184,26 +184,22 @@ pub fn caption_place(
     if window.label() != crate::fleet::WALL {
         return Err("this window has no buttons of its own".into());
     }
-    if !(0.25..=16.0).contains(&scale)
-        || !(16.0..=96.0).contains(&height)
-        || !(0.0..=64.0).contains(&right)
-    {
-        return Err(format!(
-            "no place for the buttons: scale {scale}, height {height}, {right} from the edge"
-        ));
-    }
+    let drawn = drawn(scale, height, right)?;
     #[cfg(windows)]
-    win32::drawn_at(
-        &window,
-        Drawn {
-            scale,
-            tall: height,
-            right,
-        },
-    );
+    win32::drawn_at(&window, drawn);
     #[cfg(not(windows))]
-    let _ = window;
+    let _ = (window, drawn);
     Ok(())
+}
+
+/// The place the page names, or why it can be none: a strip laid by it would cover the page, or nothing.
+fn drawn(scale: f64, tall: f64, right: f64) -> Result<Drawn, String> {
+    let fits = (0.25..=16.0).contains(&scale)
+        && (16.0..=96.0).contains(&tall)
+        && (0.0..=64.0).contains(&right);
+    fits.then_some(Drawn { scale, tall, right }).ok_or_else(|| {
+        format!("no place for the buttons: scale {scale}, height {tall}, {right} from the edge")
+    })
 }
 
 /// A caption button pressed by keyboard or a screen reader, on the page's own button.
@@ -532,6 +528,22 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_no_page_could_mean_is_refused() {
+        assert!(drawn(1.0, 32.0, 0.0).is_ok() && drawn(2.25, 46.0, 17.0).is_ok());
+        for (scale, tall, right) in [
+            (0.0, 32.0, 0.0),
+            (f64::NAN, 32.0, 0.0),
+            (17.0, 32.0, 0.0),
+            (1.0, 0.0, 0.0),
+            (1.0, 1000.0, 0.0),
+            (1.0, 32.0, -1.0),
+            (1.0, 32.0, 900.0),
+        ] {
+            assert!(drawn(scale, tall, right).is_err(), "{scale} {tall} {right}");
+        }
+    }
 
     #[test]
     fn the_strip_lies_over_the_drawn_buttons_at_every_scale() {

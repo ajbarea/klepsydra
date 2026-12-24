@@ -162,7 +162,12 @@ test("the app lays its window over the buttons as the wall opens, follows its si
   assert.match(fleet, /ScaleFactorChanged \{ \.\. \} => crate::caption::resized\(\)/);
   assert.match(fleet, /\}\);\s*#\[cfg\(windows\)\]\s*crate::caption::attach\(&wall\);/);
   assert.match(fleet, /PageLoadEvent::Started \{\s*crate::caption::page_starts\(&wall\);/);
-  assert.match(rust, /BROWSER_PROCESS_EXITED\s*\|\| kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED/);
+  // A page whose process ended says nothing more: the strip is the whole top again, and moves the window.
+  const [attach, watch] = ["pub fn attach", "fn watch"].map((from) => rust.slice(rust.indexOf(from)).split(/\n    \}\n/)[0]);
+  assert.match(attach, /^ {8}watch\(wall\);$/m);
+  assert.match(watch, /BROWSER_PROCESS_EXITED\s*\|\| kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED\s*\{[^}]*\{\}[^}]*PAGE\.set\(None\);[^\n]*\n\s*place\(\);/);
+  assert.match(watch, /add_ProcessFailed\(&handler/);
+  assert.match(rust, /WM_NCLBUTTONUP if [\s\S]*?look\.over = if pressed \{ None \} else \{ look\.over \};/, "a button that took the window away is not left lit");
   assert.doesNotMatch(rust, /RENDER_PROCESS_UNRESPONSIVE/, "a page that only hangs may answer again, and keeps its strip");
   assert.equal((rust.match(/window\.label\(\) != crate::fleet::WALL/g) ?? []).length, 2, "both commands are the wall's alone");
 });
