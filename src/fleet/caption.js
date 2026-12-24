@@ -26,14 +26,16 @@ export function wireCaption({ box, follow, invoke, failed, win = window }) {
     if (b) invoke("caption_press", { button: b.dataset.caption }).catch(failed);
   });
   // The scale holds the monitor's own and Windows' text size: a change of either resizes the page, and so
-  // does the width that decides whether the bar is one row, which the buttons are as tall as.
+  // does the width that decides whether the bar is one row, which the buttons are as tall as. A scrollbar
+  // stands between them and the window's edge, and comes and goes with the cards.
   let told = "";
   const place = () => {
     const scale = win.devicePixelRatio;
     const height = box.offsetHeight;
-    if (`${scale} ${height}` === told) return;
-    told = `${scale} ${height}`;
-    invoke("caption_place", { scale, height }).catch(failed);
+    const right = win.innerWidth - win.document.documentElement.clientWidth;
+    if (`${scale} ${height} ${right}` === told) return;
+    told = `${scale} ${height} ${right}`;
+    invoke("caption_place", { scale, height, right }).catch(failed);
   };
   win.addEventListener("resize", place);
   const lit = () => box.classList.toggle("asleep", !win.document.hasFocus());
@@ -41,5 +43,8 @@ export function wireCaption({ box, follow, invoke, failed, win = window }) {
   win.addEventListener("blur", lit);
   lit();
   // Their place goes once the app has the buttons, which it has once it follows.
-  return follow("caption_subscribe", show).then(place);
+  return follow("caption_subscribe", show).then(() => {
+    place();
+    new win.ResizeObserver(place).observe(win.document.documentElement); // a scrollbar resizes no window
+  });
 }

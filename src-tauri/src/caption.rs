@@ -60,13 +60,36 @@ impl Button {
     }
 }
 
-/// The strip that holds the buttons, `(x, width, height)`, at the right end of
-/// a client area `client` pixels wide, at `scale` pixels to a CSS pixel, for
-/// buttons `tall` CSS pixels high.
+/// Where the page draws its buttons.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn strip(client: i32, scale: f64, tall: f64) -> (i32, i32, i32) {
-    let width = ((3.0 * WIDTH * scale).round() as i32).min(client.max(0));
-    (client - width, width, (tall * scale).round() as i32)
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drawn {
+    /// Pixels to a CSS pixel; the others are CSS pixels.
+    scale: f64,
+    /// The buttons' height.
+    tall: f64,
+    /// What the page's scrollbar takes between them and the window's edge.
+    right: f64,
+}
+
+/// The strip that holds the buttons, `(x, width, height)`, at the right end of
+/// a client area `client` pixels wide.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn strip(client: i32, drawn: Drawn) -> (i32, i32, i32) {
+    let Drawn { scale, tall, right } = drawn;
+    let end = (client - (right * scale).round() as i32).max(0);
+    let width = ((3.0 * WIDTH * scale).round() as i32).min(end);
+    (end - width, width, (tall * scale).round() as i32)
+}
+
+/// The buttons before a page has answered, at the monitor's own scale.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn undrawn(scale: f64) -> Drawn {
+    Drawn {
+        scale,
+        tall: HEIGHT,
+        right: 0.0,
+    }
 }
 
 /// What a place on the strip is: a button, or the bar the window moves by.
@@ -83,7 +106,7 @@ enum Spot {
 fn spot(x: i32, width: i32, alone: Option<f64>) -> Option<Spot> {
     let (from, buttons) = match alone {
         Some(scale) => {
-            let (from, buttons, _) = strip(width, scale, HEIGHT);
+            let (from, buttons, _) = strip(width, undrawn(scale));
             (from, buttons)
         }
         None => (0, width),
@@ -127,17 +150,25 @@ pub fn caption_subscribe(
 
 /// The page is drawn at `scale` pixels to its CSS pixel (Windows' text size is
 /// in it beside the monitor's own scale) and its buttons are `height` CSS
-/// pixels high: the strip lies over them.
+/// pixels high and `right` from the window's edge: the strip lies over them.
 #[tauri::command]
-pub fn caption_place(window: tauri::WebviewWindow, scale: f64, height: f64) {
+pub fn caption_place(window: tauri::WebviewWindow, scale: f64, height: f64, right: f64) {
     if window.label() != crate::fleet::WALL
         || !(0.25..=16.0).contains(&scale)
         || !(16.0..=96.0).contains(&height)
+        || !(0.0..=64.0).contains(&right)
     {
         return;
     }
     #[cfg(windows)]
-    win32::drawn_at(&window, scale, height);
+    win32::drawn_at(
+        &window,
+        Drawn {
+            scale,
+            tall: height,
+            right,
+        },
+    );
     #[cfg(not(windows))]
     let _ = window;
 }
@@ -160,7 +191,7 @@ pub use win32::{attach, resized};
 
 #[cfg(windows)]
 mod win32 {
-    use super::{spot, strip, Button, CaptionFeed, Look, Spot, EDGE, HEIGHT};
+    use super::{spot, strip, undrawn, Button, CaptionFeed, Drawn, Look, Spot, EDGE};
     use std::cell::RefCell;
     use tauri::{AppHandle, Manager};
     use windows::core::w;
@@ -181,8 +212,8 @@ mod win32 {
     struct Strip {
         app: AppHandle,
         child: isize,
-        /// The page's own scale and its buttons' height, once it said them.
-        page: Option<(f64, f64)>,
+        /// Where the page draws the buttons, once it said so.
+        page: Option<Drawn>,
         look: Look,
     }
 
@@ -251,11 +282,11 @@ mod win32 {
         place();
     }
 
-    pub fn drawn_at(wall: &tauri::WebviewWindow, scale: f64, height: f64) {
+    pub fn drawn_at(wall: &tauri::WebviewWindow, drawn: Drawn) {
         let _ = wall.run_on_main_thread(move || {
             STRIP.with_borrow_mut(|s| {
                 if let Some(s) = s {
-                    s.page = Some((scale, height));
+                    s.page = Some(drawn);
                 }
             });
             place();
@@ -282,11 +313,11 @@ mod win32 {
             return; // minimized
         }
         let (x, width, height) = match page {
-            Some((scale, tall)) => strip(client.right, scale, tall),
+            Some(drawn) => strip(client.right, drawn),
             None => (
                 0,
                 client.right,
-                strip(client.right, own_scale(parent), HEIGHT).2,
+                strip(client.right, undrawn(own_scale(parent))).2,
             ),
         };
         let _ = unsafe { SetWindowPos(child, Some(HWND_TOP), x, 0, width, height, SWP_NOACTIVATE) };
@@ -346,7 +377,7 @@ mod win32 {
                     unsafe { GetParent(h) }.is_ok_and(|p| unsafe { IsZoomed(p) }.as_bool());
                 let page = STRIP.with_borrow(|s| s.as_ref().and_then(|s| s.page));
                 let alone = page.is_none().then(|| own_scale(h));
-                let scale = page.map_or_else(|| own_scale(h), |(scale, _)| scale);
+                let scale = page.map_or_else(|| own_scale(h), |drawn| drawn.scale);
                 let edge = (EDGE * scale).round() as i32;
                 let hit = match known.then(|| spot(at.x, own.right, alone)).flatten() {
                     // The window's top edge resizes it here too: the hit goes on to the window under this one.
@@ -417,16 +448,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_strip_ends_at_the_windows_right_edge_at_every_scale() {
-        assert_eq!(strip(1920, 1.0, 32.0), (1782, 138, 32));
-        assert_eq!(strip(1920, 1.5, 32.0), (1713, 207, 48));
-        assert_eq!(strip(1920, 1.25, 46.0), (1747, 173, 58));
+    fn the_strip_lies_over_the_drawn_buttons_at_every_scale() {
+        let at = |client, scale, tall, right| strip(client, Drawn { scale, tall, right });
+        assert_eq!(at(1920, 1.0, 32.0, 0.0), (1782, 138, 32));
+        assert_eq!(at(1920, 1.5, 32.0, 0.0), (1713, 207, 48));
+        assert_eq!(at(1920, 1.25, 46.0, 0.0), (1747, 173, 58));
+        // A scrollbar is no part of Close: its arrow must not put the window away.
+        assert_eq!(at(1266, 1.0, 32.0, 15.0), (1113, 138, 32));
+        assert_eq!(at(1920, 1.5, 32.0, 10.0), (1698, 207, 48));
         assert_eq!(
-            strip(100, 1.0, 32.0),
+            at(100, 1.0, 32.0, 0.0),
             (0, 100, 32),
             "never wider than the window"
         );
-        assert_eq!(strip(0, 1.0, 32.0), (0, 0, 32));
+        assert_eq!(at(10, 1.0, 32.0, 15.0), (0, 0, 32));
+        assert_eq!(at(0, 1.0, 32.0, 0.0), (0, 0, 32));
     }
 
     #[test]

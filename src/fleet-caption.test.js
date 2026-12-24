@@ -62,7 +62,22 @@ function page() {
   };
   const buttons = ["minimize", "maximize", "close"].map((caption) => el({ caption }));
   const box = Object.assign(el(), { offsetHeight: 32, querySelectorAll: () => buttons });
-  const win = Object.assign(el(), { devicePixelRatio: 1.5, document: { hasFocus: () => win.lit }, lit: true });
+  const root = { clientWidth: 1280 };
+  const win = Object.assign(el(), {
+    devicePixelRatio: 1.5,
+    innerWidth: 1280,
+    document: { hasFocus: () => win.lit, documentElement: root },
+    lit: true,
+    ResizeObserver: class {
+      constructor(f) {
+        this.f = f;
+      }
+      observe(what) {
+        assert.equal(what, root);
+        win.reflow = this.f;
+      }
+    },
+  });
   return { box, win, buttons };
 }
 
@@ -80,15 +95,23 @@ test("a press is sent by name, the buttons' place once for each change, and a wi
     return Promise.resolve();
   };
   await wireCaption({ box, win, invoke, follow, failed: assert.fail });
-  assert.deepEqual(calls, [["caption_subscribe"], ["caption_place", { scale: 1.5, height: 32 }]], "their place after the app has the buttons");
+  assert.deepEqual(calls, [["caption_subscribe"], ["caption_place", { scale: 1.5, height: 32, right: 0 }]], "their place after the app has the buttons");
   win.heard.resize();
   win.devicePixelRatio = 2;
   win.heard.resize();
   box.offsetHeight = 46;
   win.heard.resize();
+  win.reflow();
+  win.document.documentElement.clientWidth = 1265;
+  win.reflow();
   box.heard.click({ target: buttons[2] });
   box.heard.click({ target: { closest: () => null } });
-  assert.deepEqual(calls.slice(2), [["caption_place", { scale: 2, height: 32 }], ["caption_place", { scale: 2, height: 46 }], ["caption_press", { button: "close" }]]);
+  assert.deepEqual(calls.slice(2), [
+    ["caption_place", { scale: 2, height: 32, right: 0 }],
+    ["caption_place", { scale: 2, height: 46, right: 0 }],
+    ["caption_place", { scale: 2, height: 46, right: 15 }], // a scrollbar came, and they moved in beside it
+    ["caption_press", { button: "close" }],
+  ]);
   hear({ over: "maximize", down: false, maximized: true });
   assert.deepEqual([buttons[1].classList.contains("over"), buttons[1].attrs["aria-label"], box.classList.contains("maximized")], [true, "Restore", true]);
   win.lit = false;
