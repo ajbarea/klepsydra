@@ -1402,6 +1402,13 @@ def session_view(wall):
     page.mouse.up(click_count=2)
     late = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal')]")
     wall.check(late == [True, False], "a slow second click presses nothing in the view it opened", late)
+    for _ in range(2):  # Shift, held until it repeats
+        page.keyboard.down("Shift")
+    page.mouse.down(click_count=3)
+    page.mouse.up(click_count=3)
+    page.keyboard.up("Shift")
+    held = page.evaluate("[document.getElementById('portrait').open, window.__calls.some(([c]) => c === 'jump_to_terminal')]")
+    wall.check(held == [True, False], "nor does one with a modifier key held: only a key that does something ends a double click", held)
     # A key between two clicks makes them two: the view shut by Escape opens again at once.
     page.keyboard.press("Escape")
     again = page.locator("#wall > .card .task").first.bounding_box()

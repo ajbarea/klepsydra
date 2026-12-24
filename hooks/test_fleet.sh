@@ -520,7 +520,7 @@ check "a long reply is kept whole, and a short narration after it leaves it be" 
   "$(field '[(.reply.text | length), (.reply.whole | length), .said.whole]')" '[300,8000,null]'
 fire user-prompt.json
 check "a new prompt drops the narration and keeps the reply's whole text" "$(field '[.said, (.reply.whole | length)]')" '[null,8000]'
-# Both at their longest, in characters JSON writes as six: the file still goes to jq as one argument (128 KB at most).
+# Both at their longest, in characters JSON writes as six: the file still reaches jq whole.
 esc_msg=$(printf '\\u0001%.0s' {1..8100})
 fire stop.json ".last_assistant_message = \"$esc_msg\""
 fire post-tool-bash.json "del(.transcript_path) | .last_assistant_message = \"$esc_msg\""
