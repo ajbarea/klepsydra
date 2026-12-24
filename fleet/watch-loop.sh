@@ -47,18 +47,41 @@ watched() {
 # or it is GONE, so none goes unseen between two watches (#1059).
 OWED=""
 unowe() { while [[ $OWED == *" $1 "* ]]; do OWED=${OWED/" $1 "/ }; done; } # PANE
-# Keep only the reported panes still registered, minus PANE, the orchestrator and each
-# one that works again (busy, or another done line), which is watched again: a limit or
-# a death in its next turn still wakes him. No screen says nothing: its row stays.
+declare -A DEAD_AT=() # when a reported pane first showed a death to look at again
+# Keep only the reported panes still registered, minus PANE and each one that works
+# again (busy, or another done line), which is watched again: a limit or a death in
+# its next turn still wakes him. No screen says nothing: its row stays.
 forget_reported() { # [PANE]
-  local tmp p key kind s now l keep="" live orch
+  local tmp p key kind s now l keep="" panes orch dead st sig pid cmd mark
   [[ -s $REPORTED ]] || return 0
-  live=" $(fleet_panes | tr '\n' ' ') " orch=$(orchestrator)
+  # One $(...) a command: a TERM that comes in the first of two can make bash 5.2 fail
+  # to parse the second, and the loop outlives its stop (#1059).
+  panes=$'\n'$(t list-panes -s -t "$FLEET_SESSION" -F "#{pane_id}"$'\t'"$PANE_DEAD_FMT" 2>/dev/null)
+  orch=$(orchestrator)
   while IFS=$'\t' read -r p key kind; do
-    [[ $p =~ ^%[0-9]+$ && $p != "${1:-}" && $p != "$orch" ]] || continue
+    [[ $p =~ ^%[0-9]+$ && $p != "${1:-}" ]] || continue
     grep -q "^$p"$'\t' "$REGISTRY" 2>/dev/null || continue
-    # Reported, then gone with its session still open (a crash after its turn): GONE too.
-    if [[ $live != *" $p "* ]] && queue_gone "$p"; then continue; fi
+    if [[ $panes != *$'\n'"$p"$'\t'* ]]; then
+      # Gone with its session still open (a crash after its turn): GONE too, but for the orchestrator.
+      [[ $p == "$orch" && $panes != $'\n' ]] && continue
+      queue_gone "$p" || keep+="$p"$'\t'"$key"$'\t'"$kind"$'\n'
+      continue
+    fi
+    if [[ $p == "$orch" ]]; then
+      keep+="$p"$'\t'"$key"$'\t'"$kind"$'\n'; continue # not watched, and known again once he is not
+    fi
+    l=${panes#*$'\n'"$p"$'\t'}
+    IFS=$'\t' read -r dead st sig pid cmd mark <<<"${l%%$'\n'*}"
+    if pane_dead_reason "$dead" "$st" "$sig" "$pid" "$cmd" "$mark"; then
+      # Told once, whatever its last screen still shows. A shell in front (a command that starts), or a
+      # status tmux has not collected yet, counts after a tick.
+      if [[ $kind != DEAD ]] && { [[ $DEAD_WHY != *@(prompt|unknown)* ]] || (( SECONDS - ${DEAD_AT[$p]:=$SECONDS} >= TICK_S )); }; then
+        wake DEAD "$p" "($DEAD_WHY)"
+        kind=DEAD
+      fi
+      keep+="$p"$'\t'"$key"$'\t'"$kind"$'\n'; continue
+    fi
+    unset "DEAD_AT[$p]"
     s=$(screen "$p" 2>/dev/null)
     screen_parse "$s"
     if [[ -n $SCR_PLAIN ]]; then
@@ -69,6 +92,8 @@ forget_reported() { # [PANE]
         # Idle, then limited in a turn no look saw. Told here: a new watch holds a limit it starts with.
         wake LIMIT "$p" "$(reset_label "${l%%$'\t'*}" "${l#*$'\t'}")"
         key=$now kind=LIMIT
+      elif [[ $kind == LIMIT && $now == - ]] && pane_limited "$p" "$s" >/dev/null; then
+        : # the same limit, its done line only scrolled away
       elif busy "$s" || [[ $now != "${key:--}" ]]; then
         OWED+="$p "; continue
       fi

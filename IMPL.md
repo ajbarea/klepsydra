@@ -5,7 +5,7 @@
   another (`watch-panes.sh` names one pane and ends), was never GONE. A screen or a pane list that failed to read dropped a reported pane the same way.
 - **Fix**: `watch-loop.sh` keeps such panes in `OWED` until a watch on them starts or they are GONE (`settle_owed`). `queue_gone` says nothing while tmux does not answer.
   A pane is in `OWED` or has a row, never both (`unowe`). A row holds the finish he was told of, not the one on the screen by then, so a later one is told too; and
-  its kind, so an idle agent found at a limit is told LIMIT.
+  its kind, so an idle agent found at a limit is told LIMIT and one found dead DEAD, each once, whatever its last screen shows.
 - **Tests** (`test_fleet.sh`, watcher shard): a stand-in `tmux` ends a pane just before or after its screen is read, blanks a screen, or lists nothing; two panes end at
   once; one ends, finishes again or reads empty as it is reported; one ends before its first watch. A failure prints the watcher's own log.
 - Also: `test_heavy_lock.sh` writes its memory reading in one step and holds each level longer than a tenth of its time limit. That failure was seen once in CI (run
@@ -14,8 +14,10 @@
   lost before the loop's next look (at most a tick) is never GONE, and a limit hit between two watches is held as one that was there from the start, both as before.
 - **Reviewed**: r1 at 7c401dac: 5 Should-fix, 3 nits; all fixed but the first limit. r2 at 692fad2d: 1 Blocking (a crash right after IDLE was GONE twice), 1 Should-fix
   (an empty read there told IDLE twice), 4 nits; all fixed but the second limit. r3 at bcb9c3bc: 0 Blocking, 3 Should-fix (a new
-  agent lost before its first watch, a limit after IDLE, a finish as IDLE is told), 4 nits; all fixed.
-- **Next**: r4, CI, merge, restart `fleet-watch`.
+  agent lost before its first watch, a limit after IDLE, a finish as IDLE is told), 4 nits; all fixed. r4 at 42a93b44: 2 Blocking (a TERM lost
+  in a command with two `$(...)`; DEAD told each tick for an agent killed in its turn, as on main), 3 Should-fix (IDLE again after
+  a time as orchestrator, no DEAD after IDLE, LIMIT again once its done line scrolled away), 2 nits; all fixed.
+- **Next**: r5, CI, merge, restart `fleet-watch`.
 - **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
 
 ## Branch feat/log-token-formats-654 (techne#654): the Rust and shell log writers mask published tokens
