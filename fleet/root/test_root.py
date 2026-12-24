@@ -833,7 +833,7 @@ os.lstat = lstat
         p = self.up / "fleet/root/fleet-guard-update"
         good = p.read_text()
         line = re.search(r"^CODE = .*$", good, re.M)[0]
-        for new in ('CODE = ("fleet-guard.sh", "fleet_guard.py", "shellpath.py", "more.py")', "CODE = tuple(x)", "", "CODE = ("):
+        for new in ('CODE = ("fleet-guard.sh", "fleet_guard.py", "shellpath.py", "more.py")', "CODE = tuple(x)", "", "CODE = (", f'{line}\nCODE = "y"'):
             with self.subTest(new=new):
                 p.write_text(good.replace(line, new))
                 self.commit("more files")
@@ -952,7 +952,7 @@ MUTANTS = (
     ("fleet-guard-update", 'mode not in ("100644", "100755")', "False", "Update.test_what_does_not_read_as_it_should"),
     ("fleet-guard-update", "        check_guard(files)\n", "", "Update.test_what_does_not_read_as_it_should"),
     ("fleet-guard-update", '        check_list(got["fleet/root/fleet-guard-update"], paste)', "", "Update.test_a_guard_of_other_files_needs_a_new_paste"),
-    ("fleet-guard-update", 'sorted(found) != [("CODE", CODE), ("ENTRY", ENTRY)]', 'sorted(found)[:1] != [("CODE", CODE)]',
+    ("fleet-guard-update", 'dict(found) != {"CODE": CODE, "ENTRY": ENTRY}', 'dict(found)["CODE"] != CODE',
      "Update.test_a_guard_of_other_files_needs_a_new_paste"),
     ("fleet-guard-update", 'and old not in git(repo, "rev-list", sha).decode().split()', "and False", "Update.test_older_than_the_installed_one"),
     ("fleet-guard-update", "int(size) > MAX_FILE", "False", "Update.test_a_file_past_the_limit"),

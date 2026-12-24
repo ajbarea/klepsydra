@@ -14,7 +14,8 @@
   passes; a 4 MiB block counted as one of 512 KiB), 4 nits, fixed but one: a repeat paste stopped before `daemon-reload` reads as current (it did not end in ALL DONE, and the same paste mends it).
   r3 (fresh Opus, on fabddf9c): no Blocking, 3 Should-fix (the managed entry's name was not in the compared list; after a stopped pass the paste failed for 10 minutes; doctor's hint could not be followed in an
   unfetched checkout), 2 nits, fixed. r4 (fresh Opus, on a3dbfd7b): no Blocking, 1 Should-fix (the timer's script took systemd's PATH, which begins in /usr/local), 3 nits, fixed.
-- **Next**: review until a round is clean, PR 1, merge, report. Then PR 2: can Windows Hello make a signature root can check? Answer on #830 before building.
+  r5 (fresh Opus, on fada7260): clean, 2 nits, fixed.
+- **Next**: PR 1: CI (its "Root helpers, installed for real" job is the first run as root), merge, report. Then PR 2: can Windows Hello make a signature root can check? Answer on #830 before building.
 
 ## Branch feat/meter-edge (#1050): the meter may go a little past the screen's edge
 - **Slice**: `geometry.rs` holds the one allowance (`PAST`, `most_off`): Settings' place sliders run from -10% to 110%, and past an edge they count the
