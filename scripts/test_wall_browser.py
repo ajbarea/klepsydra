@@ -1299,6 +1299,92 @@ def comfortable(wall, width, cards):
     return page
 
 
+# What the open session view shows and whether any of it is cut or off the page.
+VIEW = """() => {
+  const v = document.getElementById('portrait');
+  const box = (el) => el.getBoundingClientRect();
+  const shown = (el) => el.checkVisibility() && box(el).width > 0;
+  const text = (q) => { const el = v.querySelector(q); return el && shown(el) ? el.textContent : null; };
+  const pane = v.querySelector('.view-text');
+  const parts = [...v.querySelectorAll('.view-text *, .view-acts button, .view-acts a')].filter(shown);
+  const art = [...v.querySelectorAll('.full')].find((el) => shown(el));
+  return { open: v.open, name: text('#portrait-name'), state: text('.view-state .words'), task: text('.view-task'), ask: text('.view-ask'),
+    message: text('.view-message'), prompt: text('.view-prompt'), facts: [...v.querySelectorAll('.view-facts dt')].map((d) => d.textContent),
+    // Cut: words past their own box, or a box past the view's side.
+    cut: parts.filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible' || box(el).right > box(v).right + 0.5 || box(el).left < box(v).left - 0.5).map((el) => el.className || el.tagName),
+    side: pane.scrollWidth > pane.clientWidth + 1,
+    acts: [...v.querySelectorAll('.view-acts button, .view-acts a')].filter(shown).every((el) => box(el).bottom <= box(v).bottom + 0.5 && box(el).top >= box(pane).bottom - 1),
+    art: art ? { left: box(art).right <= box(pane).left + 1, above: box(art).bottom <= box(pane).top + 1, wide: +(box(art).width / box(v).width).toFixed(2) } : null,
+    inside: box(v).left >= 0 && box(v).top >= 0 && box(v).right <= innerWidth && box(v).bottom <= innerHeight,
+    moving: v.getAnimations().length, focus: document.activeElement.className || document.activeElement.id }; }"""
+
+
+def session_view(wall):
+    """A click on a card opens its session (#968): the figure beside every text the card holds, uncut, its whole message
+    read from the app, repainted by each snapshot; Escape gives focus back. A card's own controls open nothing else."""
+    whole = "First paragraph of a long answer. " * 40 + "\n\n- the **last** item"
+    for width, height in ((1920, 1000), (960, 1000), (420, 900), (900, 420)):
+        snap = crowd(8, long=True)
+        snap["sessions"][0] |= {"reply": {"text": LINE * 6, "at": int(time.time()) - 60}, "said": None}  # crowd leaves the orchestrator's words short
+        page = app_wall(wall, width, height, snap, "E")
+        page.evaluate("(t) => { window.__answers = { ...window.__answers, session_message: () => t }; }", whole)
+        ids = page.evaluate("[...document.querySelectorAll('#wall > .card')].filter((c) => c.checkVisibility()).map((c) => c.dataset.key)")
+        bad = []
+        for key in ids:
+            page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", key)
+            page.wait_for_function("document.querySelector('.view-message').textContent.includes('the last item') || !document.getElementById('portrait').open", timeout=5000)
+            got = page.evaluate(VIEW)
+            card = page.evaluate("(k) => { const c = [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k); return { name: c.querySelector('.name').textContent, task: c.querySelector('.task').textContent, asking: c.classList.contains('asking') }; }", key)
+            placed = got["art"] is None or height < 520 or (got["art"]["above"] if width <= 760 else got["art"]["left"])
+            if not (got["open"] and got["name"] == card["name"] and got["task"] == card["task"] and bool(got["ask"]) == card["asking"] and "• the last item" in got["message"]
+                    and {"Repo", "Branch"} <= set(got["facts"]) and not got["cut"] and not got["side"] and got["acts"] and got["inside"] and placed and got["moving"] == 0):
+                bad.append((key, {**got, "message": got["message"][-30:]}))
+            page.keyboard.press("Escape")
+            page.wait_for_function("!document.getElementById('portrait').open && !document.getElementById('portrait').contains(document.activeElement)")
+            back = page.evaluate("[document.activeElement.className, document.activeElement.closest('.card')?.dataset.key]")
+            if back != ["look", key]:
+                bad.append((key, back))
+        wall.check(len(ids) >= 5 and not bad, f"{width}x{height}: each card opens whole, nothing cut, and gives focus back", bad[:2])
+        page.close()
+
+    page = app_wall(wall, 1920, 1000, crowd(4), "E")
+    page.locator("#wall > .card .task").nth(1).click()
+    snap = crowd(4)
+    snap["sessions"][1] |= {"name": "A new task came in", "reply": {"text": "The newest words", "at": int(time.time()) + 5}, "said": None}
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function("document.querySelector('.view-task').textContent === 'A new task came in'")
+    live = page.evaluate(VIEW)
+    asked = page.evaluate("window.__calls.filter(([c]) => c === 'session_message').length")
+    wall.check(live["message"] == "The newest words" and asked == 0, "an open view follows its session; a message the card holds whole is never asked for", [live["message"], asked])
+    snap["sessions"].pop(1)
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function("document.querySelectorAll('#wall > .card').length === 3")
+    left = page.evaluate(VIEW)
+    wall.check(left["open"] and left["message"] == "The newest words", "its card gone, the view keeps its last words until shut", left["message"])
+    page.keyboard.press("Escape")
+
+    page.evaluate("window.__calls.length = 0")
+    page.locator("#wall > .card .jump:visible").first.click()
+    wall.check(not page.evaluate("document.getElementById('portrait').open") and page.evaluate("window.__calls.some(([c]) => c === 'jump_to_terminal')"),
+               "a card's own button does its own work and opens no view", page.evaluate("window.__calls"))
+    page.evaluate("getSelection().selectAllChildren(document.querySelector('#wall > .card .reply'))")
+    page.evaluate("document.querySelector('#wall > .card .reply').click()")
+    wall.check(not page.evaluate("document.getElementById('portrait').open"), "a click that ends a selection opens nothing", page.evaluate("getSelection().toString().length"))
+    page.evaluate("getSelection().removeAllRanges()")
+    page.locator(OPENER).first.focus()
+    page.keyboard.press("Enter")
+    page.evaluate("window.__calls.length = 0")
+    page.click("#portrait .view-jump")
+    wall.check(page.evaluate("window.__calls.some(([c]) => c === 'jump_to_terminal')"), "Enter on the figure opens the view, whose Open terminal reaches the session", page.evaluate("window.__calls"))
+    page.close()
+
+    page = wall.open(1920, 1000, 8)
+    page.locator("#wall > .card .task").nth(1).click()
+    grows = page.evaluate("document.getElementById('portrait').getAnimations().map((a) => [a.effect.getTiming().duration, a.effect.getKeyframes()[0].transform !== 'none'])")
+    wall.check(grows == [[240, True]], "with motion allowed the view grows out of its card, once", grows)
+    page.close()
+
+
 def portrait_dialog(wall):
     """The figure opens the full portrait: Enter, Space and a click open it;
     Escape, Close and the backdrop close it; focus goes back to the figure,
@@ -1328,7 +1414,7 @@ def portrait_dialog(wall):
         page.wait_for_function("!document.getElementById('portrait').open && !document.getElementById('portrait').contains(document.activeElement)")
         closed = page.evaluate(state)
         wall.check(
-            opened["open"] and who == f"View {opened['name']}'s portrait" and not closed["open"] and closed["focus"] == opener,
+            opened["open"] and who == f"Open {opened['name']}'s session" and not closed["open"] and closed["focus"] == opener,
             f"{key} opens, {closer} closes, focus returns",
             [opened, closed],
         )
@@ -10230,6 +10316,7 @@ def main() -> int:
             faces_in_the_ledger,
             drawer_follows_snapshots,
             portrait_dialog,
+            session_view,
             idle_loop,
             idle_loop_beside,
             orchestrator_pinned,

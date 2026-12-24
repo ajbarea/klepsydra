@@ -477,6 +477,23 @@ fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "changed PostToolUse rewrites file with new said and updated at" \
   "$(field '[.said.text, .said.at, .written_at]')" '["Narration updated",1792353084,1792353084]'
 
+# A message past the card's cut is kept nearly whole beside it, for the session view (#968).
+long_msg=$(printf 'm%.0s' {1..8100})
+jq -cn --arg t "$long_msg" '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:$t}]}}' >>"$unchanged_transcript"
+now=1792353085
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a long message: cut on the card, kept to 8000 characters beside it" \
+  "$(field '[(.said.text | length), (.message.text | length), .message.at]')" '[300,8000,1792353085]'
+now=1792353086
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "the same long message again rewrites nothing" "$(field '[.said.at, .message.at]')" '[1792353085,1792353085]'
+cat >>"$unchanged_transcript" <<'EOF'
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Narration updated"}]}}
+EOF
+now=1792353084
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a short message after it leaves no long one behind" "$(field '[.said.text, .message]')" '["Narration updated",null]'
+
 now=1792353086
 empty_transcript="$work/empty-transcript.jsonl"
 cat >"$empty_transcript" <<'EOF'

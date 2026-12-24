@@ -174,10 +174,29 @@
   <main id="settings" class="settings-view" aria-labelledby="settings-title" hidden></main>
   <p id="live" class="visually-hidden" aria-live="polite"></p>
   <dialog id="portrait" aria-labelledby="portrait-name">
-    <img class="full" alt="" />
-    <div class="caption">
-      <div><h2 id="portrait-name"></h2><p class="epithet"></p><p class="voice"></p></div>
-      <form method="dialog"><button type="submit" class="close" data-phone>Close</button></form>
+    <div class="stands"><img class="full" alt="" /></div>
+    <div class="told">
+      <div class="view-text" tabindex="0" role="group" aria-labelledby="portrait-name">
+        <div class="caption">
+          <div><h2 id="portrait-name"></h2><p class="epithet"></p></div>
+          <p class="view-state"><span class="mark"></span><span class="words"></span></p>
+        </div>
+        <h3 class="view-task"></h3>
+        <p class="view-ask" hidden></p>
+        <p class="view-error" hidden></p>
+        <p class="view-message"></p>
+        <p class="view-wrapup" hidden></p>
+        <section class="view-yours"><h4>You asked</h4><p class="view-prompt"></p></section>
+        <dl class="view-facts"></dl>
+        <p class="voice"></p>
+      </div>
+      <div class="view-acts">
+        <button type="button" class="view-jump">Open terminal</button>
+        <a class="view-remote" target="_blank" rel="noopener noreferrer" data-phone hidden>Open in Claude</a>
+        <button type="button" class="view-play" data-phone hidden></button>
+        <span class="note" role="status"></span>
+        <form method="dialog"><button type="submit" class="close" data-phone>Close</button></form>
+      </div>
     </div>
   </dialog>
 

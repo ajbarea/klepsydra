@@ -169,6 +169,8 @@ lock_trace() { # WHY
 lock_dir || lock_trace "$LOCK_WHY"
 LOCK=${LOCK_DIR:+$LOCK_DIR/klepsydra-fleet-$UID.lock}
 PROMPT_CHARS=300
+# A message longer than that is also kept nearly whole, for the wall's session view: a snapshot never carries it.
+MESSAGE_CHARS=8000
 # The events README.md registers this hook on; any other is ignored.
 EVENTS="SessionStart UserPromptSubmit PermissionRequest PreToolUse Notification PostToolUse PostToolUseFailure SubagentStart SubagentStop Stop StopFailure SessionEnd"
 # Remote Control: the hook reads this much of the transcript's end for the
@@ -850,6 +852,8 @@ face_now() { # sid [succeeds]
 read -r -d '' APPLY <<'JQ' || true
 def clip: if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
+# The latest message past the card's cut, or none: said or reply holds a shorter one whole.
+def keep_message($full): if ($full | type) == "string" and ($full | length) > $chars then .message = {text: $full[:$whole], at: $now} else del(.message) end;
 def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
 def ended_as: {clear: "cleared", resume: "resumed elsewhere", logout: "logged out",
@@ -1160,13 +1164,14 @@ def assistant_text($line):
           | (if $brief_here != "" then $brief_title elif $head.task or ($head.hash and $head.gap) then ($head.title[:1000] | sub("\\s+\\z"; "")) else null end) as $title
           | .task = (($title | clip) // .task) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
-      ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
+      (assistant_text($said_line) // $ev.last_assistant_message) as $full
+      | ($full | clip) as $narration
       | if $narration then
-          if .said.text == $narration then .
-          else .said = {text: $narration, at: $now} end
+          if .said.text == $narration and ($narration == $full or .message.text == $full[:$whole]) then .
+          else .said = {text: $narration, at: $now} | keep_message($full) end
         else . end
     elif $event == "Stop" then
-      (($ev.last_assistant_message | clip) as $r | if $r then .reply = {text: $r, at: $now} else . end)
+      (($ev.last_assistant_message | clip) as $r | if $r then .reply = {text: $r, at: $now} | keep_message($ev.last_assistant_message) else . end)
       # Turns ended so far; Stop is the only event that ends one.
       | .turns += 1
     elif $event == "StopFailure" then
@@ -1730,7 +1735,7 @@ main() {
     brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
     brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
   fi
-  new=$(printf '%s' "$input" | jq -c --arg old "$old" --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
+  new=$(printf '%s' "$input" | jq -c --arg old "$old" --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
     --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \

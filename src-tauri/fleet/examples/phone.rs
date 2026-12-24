@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use klepsydra_fleet::phone::{asset_type, Assets, Clips, Server, Usage};
+use klepsydra_fleet::phone::{asset_type, Assets, Clips, Messages, Server, Usage};
 use klepsydra_fleet::watch::unix_now;
 use klepsydra_fleet::{palette, theme};
 use serde_json::Value;
@@ -85,6 +85,10 @@ fn main() {
         Some(dir) => Arc::new(move |id: &str| klepsydra_fleet::reply::read(&dir, id)),
         None => Arc::new(|_| None),
     };
+    let messages: Messages = match dir.clone() {
+        Some(dir) => Arc::new(move |id: &str| klepsydra_fleet::reply::message(&dir, id)),
+        None => Arc::new(|_| None),
+    };
     let prefs = dir.as_ref().map(|d| d.join("prefs.json"));
     let day = dir.as_ref().map(|d| d.join("day.json"));
     let ci_dir = dir.clone();
@@ -120,7 +124,7 @@ fn main() {
         read
     });
     let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
-    let server = match Server::spawn(addr, assets, clips, usage) {
+    let server = match Server::spawn(addr, assets, clips, messages, usage) {
         Ok(s) => s,
         Err(e) => {
             log::error!("no phone wall on {addr}: {e}");

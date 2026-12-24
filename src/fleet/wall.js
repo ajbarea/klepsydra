@@ -34,6 +34,7 @@ import { healthView } from "./health.js";
 import { isOld, phoneCounts, taskNow, usageSplit } from "./phonebar.js";
 import { createStatus, createUsage } from "./phonetop.js";
 import { createWhatsNew, later } from "./whatsnew.js";
+import { fillTold, growFrom } from "./sessionview.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
@@ -909,6 +910,7 @@ const replayer = createReplayer({
     const el = [...wall.children].find((n) => n.dataset.key === id);
     const c = cardOf.get(id);
     if (el && c) paintPlay(el, c);
+    if (openedFrom === id) refillPortrait();
   },
 });
 
@@ -961,9 +963,9 @@ function paintBand(el, c) {
   setText(el.querySelector(".herald-name"), c.name);
   setText(el.querySelector(".herald-epithet"), c.epithet);
   const look = el.querySelector(".look");
-  look.hidden = !c.full;
+  look.hidden = false; // the keyboard's way into the session view, on a card with no picture too
   look.dataset.id = c.id;
-  look.setAttribute("aria-label", `View ${c.name}'s portrait`);
+  look.setAttribute("aria-label", `Open ${c.name}'s session`);
   const figure = look.querySelector(".figure");
   // A full card shows the whole figure (its stand, by the display's scale); a slim one the half figure.
   const stand = c.figure?.stand ?? null;
@@ -1307,7 +1309,7 @@ wall.addEventListener("animationend", (e) => {
 });
 wall.addEventListener("animationcancel", arrived);
 
-// The full portrait: a native modal dialog, so focus stays inside it and
+// The session view: a native modal dialog, so focus stays inside it and
 // Escape closes it. Focus goes back to the portrait that opened it, or to the
 // wall when that card has left.
 const portrait = document.getElementById("portrait");
@@ -1329,12 +1331,53 @@ still.addEventListener("change", portraitMoves);
 document.addEventListener("restchange", portraitMoves);
 function showPortrait(id) {
   const c = cardOf.get(id);
-  if (!c?.full) return;
+  if (!c || portrait.open) return;
   openedFrom = id;
+  // The view gives focus back to what had it: a click on a card's words had put it nowhere.
+  const card = cardEl(id);
+  if (card && !card.contains(document.activeElement)) card.querySelector(".look").focus({ preventScroll: true });
   portrait.showModal();
   fillPortrait(c);
+  portrait.querySelector(".view-text").scrollTop = 0;
+  const from = reducedMotion() ? null : card?.getBoundingClientRect();
+  const first = from && growFrom(from, portrait.getBoundingClientRect());
+  if (first) portrait.animate([first, { transform: "none", clipPath: "inset(0 round 14px)" }], { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
 }
+// The whole of the latest message, read when its card cuts it: once for each message, while its view is open.
+let whole = { key: null, text: null };
+function readWhole(c) {
+  const key = `${c.id}\n${c.message}`;
+  if (!c.messageCut || !portrait.open || whole.key === key) return;
+  whole = { key, text: null };
+  const mine = whole;
+  const asked = served
+    ? fetch(`/message/${encodeURIComponent(c.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.text() : null))
+    : inTauri ? tauri("session_message", { id: c.id }) : Promise.resolve(null);
+  asked.then((text) => {
+    mine.text = text || null;
+    if (whole === mine) refillPortrait();
+  }, (err) => log.warnRepeat("session_message", "a session's whole message was not read", err));
+}
+const wholeOf = (c) => (whole.key === `${c.id}\n${c.message}` ? whole.text : null);
 function fillPortrait(c) {
+  readWhole(c);
+  fillTold(portrait, c, wholeOf(c));
+  portrait.toggleAttribute("data-bare", !c.full);
+  const jump = portrait.querySelector(".view-jump");
+  jump.hidden = served;
+  jump.setAttribute("aria-label", c.jumpLabel);
+  jump.title = c.jump.why ?? "";
+  setOff(jump, !c.jump.enabled);
+  const remote = portrait.querySelector(".view-remote");
+  remote.hidden = !(served && c.remote);
+  if (served && c.remote) {
+    remote.href = c.remote;
+    remote.setAttribute("aria-label", c.remoteLabel);
+  } else remote.removeAttribute("href");
+  const play = portrait.querySelector(".view-play");
+  play.hidden = c.clip === null;
+  setText(play, replayer.playing(c.id) ? "Stop" : "Play reply");
+  play.setAttribute("aria-label", replayer.playing(c.id) ? c.stopLabel : c.playLabel);
   const img = portrait.querySelector("img.full");
   const full = c.loop?.full ?? null;
   img.hidden = Boolean(full);
@@ -1358,9 +1401,18 @@ function fillPortrait(c) {
   else portrait.style.removeProperty("--accent-ink");
   setText(portrait.querySelector(".voice"), c.voiceTitle);
 }
+/** Play or stop session `id`'s latest spoken reply; `note` says why one did not play. */
+function playReply(id, note) {
+  replayer.toggle(id, cardOf.get(id)?.clip).then((why) => {
+    if (!why) return;
+    say(note, why);
+    log.warn(`a reply clip did not play: ${why}`, undefined, { session_id: id });
+  });
+}
+
 /** An open portrait shows its card as now painted: a theme switch renames and redraws it. */
 function refillPortrait() {
-  if (!portrait.open || !cardOf.get(openedFrom)?.full) return;
+  if (!portrait.open || !cardOf.has(openedFrom)) return; // its card has left: the view keeps its last words
   fillPortrait(cardOf.get(openedFrom));
 }
 portrait.addEventListener("close", () => {
@@ -1371,7 +1423,14 @@ portrait.addEventListener("close", () => {
 });
 // A click on the backdrop lands on the dialog itself; its content fills the rest.
 portrait.addEventListener("click", (e) => {
-  if (e.target === portrait) portrait.close();
+  if (e.target === portrait) {
+    portrait.close();
+    return;
+  }
+  const c = cardOf.get(openedFrom);
+  const note = portrait.querySelector(".view-acts .note");
+  if (c && inTauri && !served && e.target.closest(".view-jump")) press(e.target, note, () => tauri("jump_to_terminal", { id: c.id, name: c.session ?? "" }));
+  if (c && e.target.closest(".view-play")) playReply(c.id, note);
 });
 
 /** Focus a card asked for by name, with nothing left over it: Settings goes before the panels, since it gives back those it shut. */
@@ -1742,13 +1801,8 @@ wall.addEventListener("click", (e) => {
   }
   const play = e.target.closest(".play");
   if (play) {
-    const id = play.closest(".card").dataset.key;
-    const note = play.closest(".card").querySelector(".note");
-    replayer.toggle(id, cardOf.get(id)?.clip).then((why) => {
-      if (!why) return;
-      say(note, why);
-      log.warn(`a reply clip did not play: ${why}`, undefined, { session_id: id });
-    });
+    const card = play.closest(".card");
+    playReply(card.dataset.key, card.querySelector(".note"));
     return;
   }
   // Full text opens or shuts in place; nothing else.
@@ -1768,14 +1822,14 @@ wall.addEventListener("click", (e) => {
     openRepo(repoName);
     return;
   }
-  // On the phone a tap anywhere on a card with a Remote Control link opens it.
-  if (served && !e.target.closest("a, button")) {
-    const remote = e.target.closest(".card")?.querySelector(".remote:not([hidden])");
-    if (remote) remote.click();
+  const button = e.target.closest(".jump, .clear");
+  if (!button) {
+    // Anywhere else on a card opens its session's view, unless the click ended a selection of its words.
+    const card = e.target.closest(".card");
+    if (card && !e.target.closest("a, button, [role]:not(article)") && getSelection()?.isCollapsed !== false) showPortrait(card.dataset.key);
     return;
   }
-  const button = e.target.closest(".jump, .clear");
-  if (!button || !inTauri) return;
+  if (!inTauri) return;
   const note = button.closest(".card").querySelector(".note");
   const { invoke } = window.__TAURI__.core;
   if (button.classList.contains("clear")) press(button, note, () => invoke("clear_session", { id: button.dataset.id }));

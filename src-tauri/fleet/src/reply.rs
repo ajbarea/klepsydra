@@ -59,6 +59,23 @@ pub fn read(dir: &Path, session: &str) -> Option<Vec<u8>> {
         .then_some(bytes)
 }
 
+/// A session file larger than this is not read for its message.
+const MAX_SESSION_BYTES: u64 = 1024 * 1024;
+
+/// `session`'s latest message past its card's cut, as the fleet hook kept it
+/// in the session's own file; None when the card already holds it whole. A
+/// snapshot never carries it: the wall asks when a session's view opens.
+pub fn message(dir: &Path, session: &str) -> Option<String> {
+    if !is_session_id(session) {
+        return None;
+    }
+    let file = dir.join("fleet").join(format!("{session}.json"));
+    let text = crate::bounded::read_text(&file, MAX_SESSION_BYTES).ok()?;
+    let file: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let message = file.get("message")?.get("text")?.as_str()?;
+    (!message.is_empty()).then(|| message.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,6 +144,31 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_long_message_is_read_from_its_sessions_own_file() {
+        let s = Scratch::new("message");
+        std::fs::create_dir(s.0.join("fleet")).unwrap();
+        s.write(
+            &format!("fleet/{A}.json"),
+            r#"{"v":1,"message":{"text":"whole","at":5}}"#,
+        );
+        assert_eq!(message(&s.0, A).as_deref(), Some("whole"));
+        for none in [
+            r#"{"v":1}"#,
+            r#"{"message":null}"#,
+            r#"{"message":{"text":""}}"#,
+            r#"{"message":{"text":7}}"#,
+            "not json",
+        ] {
+            s.write(&format!("fleet/{A}.json"), none);
+            assert_eq!(message(&s.0, A), None, "{none}");
+        }
+        s.write("secret.json", r#"{"message":{"text":"no"}}"#);
+        for bad in ["../secret", "", "x", "0b6e1c5a-1111-4222-8333-444455556666"] {
+            assert_eq!(message(&s.0, bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn a_symlinked_clip_or_folder_is_not_read() {
         let dir = Scratch::new("reply-link");

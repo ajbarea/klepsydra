@@ -150,7 +150,7 @@ test("on the phone only the intended data-phone actions show", () => {
   };
   assert.deepEqual(
     phone.map(label).sort(),
-    ["backlog-open", "ci-open", "close", "done-strip", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "whatsnew-open", "whatsnew-past"].concat(["agents-pill", "day-pill"]).sort(),
+    ["backlog-open", "ci-open", "close", "done-strip", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "view-play", "whatsnew-open", "whatsnew-past"].concat(["agents-pill", "day-pill"]).sort(),
     "only the portrait, close, the finished cards' line, reply, full-text, CI, backlog, fleet-health, what's-new and view controls (the header's view switch, Today's ranges, Details and first-visit line, the phone's tabs) act on the phone",
   );
   // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
@@ -187,7 +187,8 @@ test("a card's Remote Control link is a plain new-tab link, set only on the phon
   const wall = read("src/fleet/wall.js");
   assert.match(wall, /remote\.hidden = !\(served && c\.remote\);/);
   assert.match(wall, /if \(served && c\.remote\) \{\s*remote\.href = c\.remote;/);
-  assert.match(wall, /if \(served && !e\.target\.closest\("a, button"\)\)/, "a tap on the card, not on its controls, opens the link");
+  assert.match(html, /<a class="view-remote" target="_blank" rel="noopener noreferrer" data-phone hidden>Open in Claude<\/a>/, "the session's view offers it too");
+  assert.match(wall, /if \(card && !e\.target\.closest\("a, button, \[role\]:not\(article\)"\)[^)]*\)[^)]*\) showPortrait\(card\.dataset\.key\);/, "a tap on the card, not on its controls, opens its view");
 });
 
 test("the phone wall installs: manifest, Home Screen icon, and a shell-only service worker", () => {
