@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch feat/meter-edge (#1050): the meter may go a little past the screen's edge
+- **Slice**: `geometry.rs` holds the one allowance (`PAST`, `most_off`): Settings' place sliders run from -10% to 110%, and past an edge they count the
+  meter's own size, a quarter of it at the ends, each way on its own. `keep_past` carries it through a resize, a pinned zoom, a restart and a home saved there;
+  an axis that did not hang stays wholly on. `meterhand.js` `pixels` is the page's copy of the sum for the drawing and the words;
+  `src-tauri/src/meter_shares.txt` holds both to one answer.
+- **Found on the way**: the window-state plugin restores a corner only when it lies on some monitor, so a meter past the left or top edge reopened at its default
+  place (`reopens_at`). A move to another monitor now first stands wholly on it (`way_in`, `enter`), so one past an edge there takes its scale, not the next one's.
+- **Verify**: `node --test src/*.test.js`; `fleet heavy bash scripts/build-windows.sh --check`; `fleet heavy uv run -q --no-project --with playwright
+  python -I scripts/test_meter_sliders_browser.py`.
+- **Not checked here**: the built Windows app: a restart past each edge, a home past an edge, a second monitor beside it, one of another scale.
+- **Next**: independent review, the live check, merge.
+
 ## Branch feat/phone-927 (#927): the phone wall's one-row header
 - **Slice**: `src/fleet/phonebar.js` (pure: counts, the status button's words, the account in use, Open work's rows, a card's task), `phonetop.js` and `phonetop.css`
   (the button and two bottom sheets, made only on the served page; the app's CI, Fleet and Open popovers move into the first), the phone part of `wall.css`.

@@ -409,6 +409,36 @@ fn place(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<(), Stri
     Ok(())
 }
 
+/// Bring the gauge onto the monitor `to` lies on, when it is not on it yet
+/// (`geometry::way_in`), and return where it is then: Windows has sized it for
+/// that monitor, so `to` can be any place on it, past an edge too.
+fn enter(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<Rect, String> {
+    let all = displays(window);
+    let Some(there) = geometry::nearest(&to, &all) else {
+        return Ok(from);
+    };
+    let here = window.current_monitor().ok().flatten();
+    if here.is_some_and(|m| monitor_rect(&m) == there.bounds) {
+        return Ok(from);
+    }
+    place(window, from, geometry::way_in(from, to, there.bounds))?;
+    current(window).ok_or_else(|| "window placement unavailable".into())
+}
+
+/// Move the gauge to `to`, worked out at the size it has on the monitor there.
+fn send(window: &tauri::WebviewWindow, from: Rect, to: Rect) -> Result<(), String> {
+    let from = enter(window, from, to)?;
+    place(
+        window,
+        from,
+        Rect {
+            x: to.x,
+            y: to.y,
+            ..from
+        },
+    )
+}
+
 /// One SetWindowPos, so no frame shows the new size at the old spot, which
 /// could cross onto another monitor and set off a DPI change mid-move.
 #[cfg(windows)]
@@ -438,7 +468,8 @@ fn move_resize(window: &tauri::WebviewWindow, r: Rect) -> Result<(), String> {
 /// grip's and the strip's new rectangles. `pin` marks a zoom: the content
 /// under the pointer, read now rather than when the wheel event fired, stays
 /// under it, so the grip does too. Otherwise the window grows away from the
-/// screen edges it sits nearest. Either way it is kept wholly on its monitor.
+/// screen edges it sits nearest. Either way it is kept on its monitor, and past
+/// an edge only where it hung past that edge before.
 /// `level` and `layout` are the zoom it wears, for the settings page's sliders.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -461,35 +492,44 @@ fn set_size(
     if let Ok(mut slot) = window.state::<fleet::Strip>().0.lock() {
         *slot = strip;
     }
+    let mut from = current(&window).ok_or("window placement unavailable")?;
+    let first = !window.state::<Sized>().0.swap(true, Ordering::Relaxed);
+    // The window-state plugin restores only the top-left corner. If the window
+    // last sat there, restore that rect by its edges instead, so a gauge docked
+    // on the taskbar stays docked whatever its rows are now, and one past an
+    // edge stays past it.
+    let last = if first {
+        read_prefs(window.app_handle())
+            .and_then(|p| json_rect(p.get("last")?))
+            .filter(|r| geometry::reopens_at(*r, from, &displays(&window)))
+    } else {
+        None
+    };
+    let monitor = if let Some(last) = last {
+        // At the size it opened with it may lie mostly on another monitor.
+        from = enter(&window, from, last)?;
+        geometry::nearest(&last, &displays(&window)).map(|d| d.bounds)
+    } else {
+        let on = window.current_monitor().ok().flatten();
+        on.map(|m| monitor_rect(&m))
+    };
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let from = current(&window).ok_or("window placement unavailable")?;
     let w = (width.max(1.0) * scale).round() as i32;
     let h = (height.max(1.0) * scale).round() as i32;
-    let first = !window.state::<Sized>().0.swap(true, Ordering::Relaxed);
-    let monitor = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .map(|m| monitor_rect(&m));
 
     let cursor = if pin && !first {
         pointer(window.app_handle())
     } else {
         None
     };
-    // The window-state plugin restores only the top-left corner. If it is
-    // where the window last sat, restore that rect by its edges instead, so a
-    // gauge docked on the taskbar stays docked whatever its rows are now.
-    let last = if first {
-        read_prefs(window.app_handle())
-            .and_then(|p| json_rect(p.get("last")?))
-            .filter(|r| (r.x, r.y) == (from.x, from.y))
-    } else {
-        None
-    };
     let mut base = None; // what an unpinned resize grew from
-    let mut to = match (first, last, cursor, monitor) {
-        (true, Some(last), _, Some(m)) => geometry::grow_from_edges(last, w, h, m),
+    let to = match (first, last, cursor, monitor) {
+        (true, Some(last), _, Some(m)) => {
+            let (grown, to) = geometry::regrow(last, None, w, h, m);
+            base = Some(grown);
+            to
+        }
+        (true, _, _, Some(m)) => geometry::clamp_into(Rect { w, h, ..from }, m),
         (true, ..) => Rect { w, h, ..from },
         (false, _, Some(p), _) => {
             // Everything scales with the width, so its ratio is the zoom's.
@@ -506,9 +546,6 @@ fn set_size(
         }
         (false, _, None, None) => Rect { w, h, ..from },
     };
-    if let Some(m) = monitor {
-        to = geometry::clamp_into(to, m);
-    }
     place(&window, from, to)?;
     if let Ok(mut r) = window.state::<Resized>().0.lock() {
         *r = base.map(|b| (b, to));
@@ -630,8 +667,8 @@ fn remember(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
 
 /// Where the gauge at `from` goes home to: where the tray's "Set the meter's
 /// home here" saved it, adjusted to the monitors attached now. With no home, the
-/// default spot: over the primary monitor's taskbar, 220px in from the right.
-/// Either way, wholly on screen, at the size the gauge will have at the
+/// default spot: over the primary monitor's taskbar, 220px in from the right,
+/// wholly on screen. Either way at the size the gauge will have at the
 /// destination monitor's scale.
 fn home_for(window: &tauri::WebviewWindow, from: Rect) -> Result<Rect, String> {
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
@@ -652,19 +689,10 @@ fn home_for(window: &tauri::WebviewWindow, from: Rect) -> Result<Rect, String> {
 
 /// Put the gauge back home. The move keeps the current size: Windows rescales
 /// the window as it lands on a monitor with a different scale, and sizing it
-/// ahead of that would scale it twice.
+/// ahead of that would scale it twice (`enter`).
 fn reset_position(window: tauri::WebviewWindow) -> Result<(), String> {
     let from = current(&window).ok_or("window placement unavailable")?;
-    let to = home_for(&window, from)?;
-    place(
-        &window,
-        from,
-        Rect {
-            x: to.x,
-            y: to.y,
-            ..from
-        },
-    )
+    send(&window, from, home_for(&window, from)?)
 }
 
 /// Draw the tray icon as a miniature of the bar, filled to `pct` in the colour

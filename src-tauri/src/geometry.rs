@@ -103,16 +103,74 @@ pub fn resize_base(from: Rect, last: Option<(Rect, Rect)>) -> Rect {
     }
 }
 
+/// How far below 0 and above 1 a place's share runs while the window hangs past
+/// that edge. There it counts the window's own size: at the end of it, all that
+/// [`most_off`] allows is off the screen.
+const PAST: f64 = 0.1;
+
+/// The most of a window `len` long that may hang past either edge of a screen
+/// `screen` long: a quarter, or nothing of one that has no free travel.
+fn most_off(len: i32, screen: i32) -> i32 {
+    if screen > len {
+        len / 4
+    } else {
+        0
+    }
+}
+
 /// How far along its free travel (screen less window) a window starting at
-/// `at` is, 0 to 1; `None` when it has none.
+/// `at` is: 0 to 1, and up to [`PAST`] beyond while it hangs past that edge.
+/// `None` when it has no free travel.
 fn share(at: i32, len: i32, start: i32, screen: i32) -> Option<f64> {
-    let free = screen - len;
-    (free > 0).then(|| (f64::from(at - start) / f64::from(free)).clamp(0.0, 1.0))
+    let (at, free) = (at - start, screen - len);
+    let past = |by: i32| match most_off(len, screen) {
+        0 => 0.0,
+        off => PAST * (f64::from(by) / f64::from(off)).min(1.0),
+    };
+    (free > 0).then(|| {
+        if at < 0 {
+            -past(-at)
+        } else if at > free {
+            1.0 + past(at - free)
+        } else {
+            f64::from(at) / f64::from(free)
+        }
+    })
+}
+
+/// Where a window `len` long starts at this [`share`] of its free travel. The
+/// settings page's drawing and words use the same sum (`pixels` in
+/// src/fleet/meterhand.js); meter_shares.txt holds both to one answer.
+fn at_share(share: f64, len: i32, start: i32, screen: i32) -> i32 {
+    let free = (screen - len).max(0);
+    let past = |by: f64| ((by / PAST).min(1.0) * f64::from(most_off(len, screen))).round() as i32;
+    start
+        + if share < 0.0 {
+            -past(-share)
+        } else if share > 1.0 {
+            free + past(share - 1.0)
+        } else {
+            (share * f64::from(free)).round() as i32
+        }
+}
+
+/// Shift `r` until no more of it hangs past an edge of `monitor` than
+/// [`most_off`] allows.
+fn mostly_on(r: Rect, monitor: Rect) -> Rect {
+    let (x, y) = (most_off(r.w, monitor.w), most_off(r.h, monitor.h));
+    let room = Rect::new(
+        monitor.x - x,
+        monitor.y - y,
+        monitor.w + 2 * x,
+        monitor.h + 2 * y,
+    );
+    clamp_into(r, room)
 }
 
 /// Where `r` sits on `monitor`, across and down, each as a share of its free
 /// travel: 0 is flush with the left or top edge, 1 with the right or bottom,
-/// at any size. `None` on an axis the window fills.
+/// at any size, and below 0 or above 1 it hangs past that edge ([`PAST`]).
+/// `None` on an axis the window fills.
 pub fn shares(r: Rect, monitor: Rect) -> (Option<f64>, Option<f64>) {
     (
         share(r.x, r.w, monitor.x, monitor.w),
@@ -121,18 +179,25 @@ pub fn shares(r: Rect, monitor: Rect) -> (Option<f64>, Option<f64>) {
 }
 
 /// `r` moved to these shares of its free travel on `monitor`. An axis not
-/// given, or not a number, keeps its place. Wholly on `monitor` either way.
+/// given, or not a number, keeps its place. Either way no more than a quarter
+/// of its width or height is off `monitor`.
 pub fn at_shares(r: Rect, monitor: Rect, x: Option<f64>, y: Option<f64>) -> Rect {
     let to = |at: i32, len: i32, start: i32, screen: i32, share: Option<f64>| match share {
-        Some(s) if s.is_finite() => {
-            let free = f64::from((screen - len).max(0));
-            start + (s.clamp(0.0, 1.0) * free).round() as i32
-        }
+        Some(s) if s.is_finite() => at_share(s, len, start, screen),
         _ => at,
     };
     let x = to(r.x, r.w, monitor.x, monitor.w, x);
     let y = to(r.y, r.h, monitor.y, monitor.h, y);
-    clamp_into(Rect { x, y, ..r }, monitor)
+    mostly_on(Rect { x, y, ..r }, monitor)
+}
+
+/// `to` on `monitor`, for a window that stood at `was` on a monitor at `on`:
+/// past an edge `was` hung past, by the same share of the size it has now, and
+/// on the other axes wholly on `monitor`.
+fn keep_past(was: Rect, on: Rect, to: Rect, monitor: Rect) -> Rect {
+    let past = |s: Option<f64>| s.filter(|s| !(0.0..=1.0).contains(s));
+    let (x, y) = shares(was, on);
+    at_shares(clamp_into(to, monitor), monitor, past(x), past(y))
 }
 
 /// `from` on `here` as it is once it stands at these shares of its free travel
@@ -143,8 +208,40 @@ pub fn landed(from: Rect, here: &Display, there: &Display, x: Option<f64>, y: Op
     at_shares(Rect { w, h, ..from }, there.bounds, x, y)
 }
 
+/// The monitor most of `r` lies on, or the nearest when it lies on none.
+pub fn nearest<'a>(r: &Rect, displays: &'a [Display]) -> Option<&'a Display> {
+    displays
+        .iter()
+        .max_by_key(|d| (d.bounds.overlap(r), -d.bounds.centre_distance(r)))
+}
+
+/// Where a window at `from` first stands on its way to `to` on another
+/// `monitor`: beside there, and wholly on `monitor` at either size. At its old
+/// size a window hanging past an edge could lie mostly on the next monitor,
+/// and take that one's scale instead.
+pub fn way_in(from: Rect, to: Rect, monitor: Rect) -> Rect {
+    let (w, h) = (from.w.max(to.w), from.h.max(to.h));
+    let r = clamp_into(Rect { w, h, ..to }, monitor);
+    Rect {
+        x: r.x,
+        y: r.y,
+        ..from
+    }
+}
+
+/// Whether a window that opened at `at` belongs at `last`, where it was saved.
+/// The window-state plugin has put its corner there, or could not: it asks for
+/// a corner on some monitor, and one past the left or top edge is on none.
+pub fn reopens_at(last: Rect, at: Rect, displays: &[Display]) -> bool {
+    let corner = Rect::new(last.x, last.y, 1, 1);
+    (last.x, last.y) == (at.x, at.y)
+        || (displays.iter().any(|d| d.bounds.overlap(&last) > 0)
+            && displays.iter().all(|d| d.bounds.overlap(&corner) == 0))
+}
+
 /// Resize to `w` by `h` away from the edges it sits nearest, from where it sat
-/// before its last resizes ([`resize_base`]). Returns that rect and the new one.
+/// before its last resizes ([`resize_base`]), and as far past an edge as it hung
+/// there ([`keep_past`]). Returns that rect and the new one.
 pub fn regrow(
     from: Rect,
     last: Option<(Rect, Rect)>,
@@ -153,8 +250,8 @@ pub fn regrow(
     monitor: Rect,
 ) -> (Rect, Rect) {
     let base = resize_base(from, last);
-    let to = clamp_into(grow_from_edges(base, w, h, monitor), monitor);
-    (base, to)
+    let grown = grow_from_edges(base, w, h, monitor);
+    (base, keep_past(base, monitor, grown, monitor))
 }
 
 /// Whether the gauge has the mouse now: while the pointer is `inside` its hit
@@ -189,19 +286,12 @@ fn find_display<'a>(home: &Home, displays: &'a [Display]) -> Option<&'a Display>
             let name = saved.name.as_ref()?;
             displays.iter().find(|d| d.name.as_ref() == Some(name))
         })
-        .or_else(|| {
-            displays.iter().max_by_key(|d| {
-                (
-                    d.bounds.overlap(&home.rect),
-                    -d.bounds.centre_distance(&home.rect),
-                )
-            })
-        })
+        .or_else(|| nearest(&home.rect, displays))
 }
 
 /// Keep an edge that sat flush with the monitor's flush after a resize, so a
 /// gauge docked on the screen edge over the taskbar stays docked through a
-/// zoom around the pointer.
+/// zoom around the pointer; one that hung past it still does ([`keep_past`]).
 pub fn keep_docked(from: Rect, to: Rect, monitor: Rect) -> Rect {
     let flush = |a: i32, b: i32| (a - b).abs() <= 1;
     let mut r = to;
@@ -215,14 +305,15 @@ pub fn keep_docked(from: Rect, to: Rect, monitor: Rect) -> Rect {
     } else if flush(from.y, monitor.y) {
         r.y = monitor.y;
     }
-    r
+    keep_past(from, monitor, r, monitor)
 }
 
 /// Where home is now, for a window of `w` x `h` CSS pixels. Home keeps its
 /// corner nearest the screen edges, as `grow_from_edges` does, so one parked
 /// on the taskbar stays on it whatever the gauge's size; that corner's offset
 /// is rescaled if the monitor's resolution changed, and the window is sized
-/// at the monitor's own scale and kept wholly on it. `None` with no monitors.
+/// at the monitor's own scale. One saved past an edge is as far past it
+/// ([`keep_past`]), any other wholly on the monitor. `None` with no monitors.
 pub fn home_rect(home: &Home, w: f64, h: f64, displays: &[Display]) -> Option<Rect> {
     let target = find_display(home, displays)?;
     let (saved, now) = (home.display.bounds, target.bounds);
@@ -243,7 +334,7 @@ pub fn home_rect(home: &Home, w: f64, h: f64, displays: &[Display]) -> Option<Re
     let (w, h) = target.physical(w, h);
     let x = if right { ax - w } else { ax };
     let y = if lower { ay - h } else { ay };
-    Some(clamp_into(Rect::new(x, y, w, h), now))
+    Some(keep_past(was, saved, Rect::new(x, y, w, h), now))
 }
 
 /// The spot with no home saved: over the taskbar of `primary`, 220 CSS pixels
@@ -509,29 +600,229 @@ mod tests {
         assert_eq!(at_shares(r, SCREEN, Some(0.7), Some(1.0)).y, 980);
     }
 
+    /// Every place past an edge a slider reaches: each edge, a corner, and how far.
+    const PLACES: [(Option<f64>, Option<f64>); 8] = [
+        (Some(-0.1), Some(0.5)),
+        (Some(1.1), Some(0.5)),
+        (Some(0.5), Some(-0.1)),
+        (Some(0.5), Some(1.1)),
+        (Some(-0.06), Some(1.0)),
+        (Some(0.0), Some(1.06)),
+        (Some(1.1), Some(1.1)),
+        (Some(-0.1), Some(-0.1)),
+    ];
+
+    /// How far `r` hangs past the left, right, top and bottom of `m`.
+    fn over(r: Rect, m: Rect) -> [i32; 4] {
+        [
+            m.x - r.x,
+            r.right() - m.right(),
+            m.y - r.y,
+            r.bottom() - m.bottom(),
+        ]
+        .map(|v| v.max(0))
+    }
+
     #[test]
-    fn a_share_out_of_range_never_leaves_the_screen() {
+    fn a_share_and_its_pixel_agree_with_the_settings_page() {
+        let mut cases = 0;
+        for line in include_str!("meter_shares.txt").lines() {
+            let Ok([len, screen, share, start]) =
+                <[f64; 4]>::try_from(line.split(' ').flat_map(str::parse).collect::<Vec<_>>())
+            else {
+                assert!(line.starts_with('#'), "{line}");
+                continue;
+            };
+            assert_eq!(
+                f64::from(at_share(share, len as i32, 0, screen as i32)),
+                start,
+                "{line}"
+            );
+            cases += 1;
+        }
+        assert!(cases > 100);
+    }
+
+    #[test]
+    fn past_an_edge_the_slider_counts_the_meters_own_size() {
+        for m in SCREENS {
+            for (w, h) in [(420, 58), (300, 32), (991, 137), (7, 5), (m.w - 1, m.h - 1)] {
+                let at = |x, y| at_shares(Rect::new(m.x, m.y, w, h), m, Some(x), Some(y));
+                assert_eq!(over(at(-0.1, -0.1), m), [w / 4, 0, h / 4, 0]);
+                assert_eq!(over(at(1.1, 1.1), m), [0, w / 4, 0, h / 4]);
+                // No further, whatever is asked.
+                assert_eq!(at(-9.0, f64::MIN), at(-0.1, -0.1));
+                assert_eq!(at(9.0, f64::MAX), at(1.1, 1.1));
+                // In between it is linear, and each pixel has a share that leads back to it.
+                for step in 0..=w / 4 {
+                    for x in [m.x - step, m.right() - w + step] {
+                        let r = Rect::new(x, m.y, w, h);
+                        let share = shares(r, m).0.unwrap();
+                        let past = if x <= m.x { -share } else { share - 1.0 };
+                        let want = 0.1 * f64::from(step) / f64::from(w / 4);
+                        assert!((past - want).abs() < 1e-9, "{x} of {w}: {share}");
+                        assert_eq!(at_shares(at(0.5, 0.0), m, Some(share), None), r);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_share_out_of_range_or_no_number_leaves_at_most_a_quarter_off() {
         let r = Rect::new(100, 100, 420, 58);
-        assert_eq!(
-            at_shares(r, SCREEN, Some(-3.0), Some(9.0)),
-            Rect::new(0, 1022, 420, 58)
-        );
         assert_eq!(at_shares(r, SCREEN, Some(f64::NAN), Some(f64::INFINITY)), r);
-        let right = SCREENS[1];
-        assert_eq!(
-            at_shares(r, right, Some(1e18), Some(-1e18)),
-            Rect::new(1920 + 2560 - 420, 0, 420, 58)
-        );
-        // Hanging over the edge, as a drag by hand may leave it: read as at the edge.
-        assert_eq!(
-            shares(Rect::new(-50, 1060, 420, 58), SCREEN),
-            (Some(0.0), Some(1.0))
-        );
-        // And the axis not asked about comes back on screen too.
-        assert_eq!(
-            at_shares(Rect::new(500, 1060, 420, 58), SCREEN, Some(0.0), None),
-            Rect::new(0, 1022, 420, 58)
-        );
+        // Dragged further out by hand: read as at the end of the slider.
+        let far = Rect::new(-300, 1070, 420, 58);
+        assert_eq!(shares(far, SCREEN), (Some(-0.1), Some(1.1)));
+        // Too small to have a quarter: at the edge.
+        let speck = Rect::new(-1, 1079, 3, 3);
+        assert_eq!(shares(speck, SCREEN), (Some(0.0), Some(1.0)));
+        // Moving one way, the other keeps its place, a quarter off at most.
+        assert_eq!(at_shares(far, SCREEN, Some(0.0), None).y, 1080 - 58 + 14);
+        let near = Rect::new(500, 1030, 420, 58);
+        assert_eq!(at_shares(near, SCREEN, Some(0.0), None).y, 1030);
+    }
+
+    #[test]
+    fn a_resize_past_an_edge_keeps_the_share_that_is_off() {
+        for m in SCREENS {
+            for (x, y) in PLACES {
+                let from = at_shares(Rect::new(m.x, m.y, 420, 100), m, x, y);
+                let (mut at, mut last) = (from, None);
+                for (w, h) in [(462, 110), (990, 236), (640, 32), (315, 75), (420, 100)] {
+                    let grown = regrow(at, last, w, h, m);
+                    (at, last) = (grown.1, Some(grown));
+                    // Off the same edges by the same share, and wholly on at the others.
+                    for (side, len) in [(0, w), (1, w), (2, h), (3, h)] {
+                        let of = if side < 2 { 105.0 } else { 25.0 };
+                        let share = f64::from(over(from, m)[side]) / of;
+                        let want = (share * f64::from(len / 4)).round() as i32;
+                        assert_eq!(over(at, m)[side], want, "{from:?} at {w} by {h}");
+                    }
+                }
+                assert_eq!(at, from, "and back at its size it is where it was");
+            }
+        }
+        // Grown as wide as its screen it cannot hang; small again, it does.
+        let from = Rect::new(-60, 400, 420, 100);
+        let full = regrow(from, None, 1920, 110, SCREEN);
+        assert_eq!(full.1.x, 0);
+        assert_eq!(regrow(full.1, Some(full), 420, 100, SCREEN).1, from);
+        // Dragged out by hand further than a quarter, a resize brings it back to one.
+        let far = Rect::new(1800, 1060, 420, 100);
+        let (_, to) = regrow(far, None, 440, 104, SCREEN);
+        assert_eq!(over(to, SCREEN), [0, 110, 0, 26]);
+    }
+
+    #[test]
+    fn a_resize_never_pushes_a_meter_past_an_edge() {
+        for from in [
+            Rect::new(0, 0, 420, 100),      // flush
+            Rect::new(1500, 980, 420, 100), // flush
+            Rect::new(740, 480, 420, 100),  // it would outgrow the right edge
+            Rect::new(1499, 979, 420, 100), // one pixel in
+        ] {
+            let (_, to) = regrow(from, None, 1300, 700, SCREEN);
+            assert_eq!(over(to, SCREEN), [0; 4], "{from:?}");
+            let zoomed = grow_from_point(from, 1300, 700, from.x + 9, from.y + 9, 3.1);
+            assert_eq!(over(keep_docked(from, zoomed, SCREEN), SCREEN), [0; 4]);
+        }
+    }
+
+    #[test]
+    fn a_zoom_around_the_pointer_keeps_the_share_that_is_off() {
+        for (x, y) in PLACES {
+            let from = at_shares(Rect::new(0, 0, 420, 100), SCREEN, x, y);
+            let (px, py) = (from.x + 200, from.y + 50);
+            let zoomed = grow_from_point(from, 840, 200, px, py, 2.0);
+            let to = keep_docked(from, zoomed, SCREEN);
+            assert_eq!((to.w, to.h), (840, 200));
+            assert_eq!(over(to, SCREEN), over(from, SCREEN).map(|v| 2 * v));
+        }
+    }
+
+    #[test]
+    fn past_an_edge_beside_another_monitor_it_is_still_on_its_own() {
+        // The same size and at 1.5 scale, on either side and above and below.
+        let own = display("A", SCREEN);
+        let beside = [
+            Rect::new(1920, 0, 2880, 1620),
+            Rect::new(-1920, 0, 1920, 1080),
+            Rect::new(0, 1080, 1920, 1080),
+            Rect::new(0, -1620, 2880, 1620),
+        ];
+        let all: Vec<_> = beside.into_iter().map(|b| display("B", b)).collect();
+        let all = [all, vec![own.clone()]].concat();
+        for (x, y) in PLACES {
+            let r = at_shares(Rect::new(0, 0, 640, 44), SCREEN, x, y);
+            assert_eq!(nearest(&r, &all), Some(&own));
+            let mid = Rect::new(r.x + r.w / 2, r.y + r.h / 2, 1, 1);
+            assert!(SCREEN.overlap(&mid) > 0);
+        }
+    }
+
+    #[test]
+    fn on_the_way_to_another_monitor_it_stands_wholly_on_it_at_either_size() {
+        for (was, scale) in [(1.0, 1.5), (2.0, 1.0), (1.0, 3.0)] {
+            let here = Display {
+                scale: was,
+                ..display("A", Rect::new(-3840, 0, 3840, 2160))
+            };
+            let there = Display {
+                scale,
+                ..display("B", SCREEN)
+            };
+            let from = Rect::new(-2000, 300, 420, 58);
+            for (x, y) in PLACES {
+                let to = landed(from, &here, &there, x, y);
+                assert_eq!(shares(to, SCREEN).0.map(|s| s < 0.0), x.map(|s| s < 0.0));
+                let first = way_in(from, to, SCREEN);
+                assert_eq!((first.w, first.h), (from.w, from.h));
+                assert_eq!(over(first, SCREEN), [0; 4]);
+                let resized = Rect::new(first.x, first.y, to.w, to.h);
+                assert_eq!(over(resized, SCREEN), [0; 4]);
+            }
+        }
+        // A place wholly on it is gone to at once.
+        let to = Rect::new(500, 200, 630, 87);
+        let first = way_in(Rect::new(-900, 0, 420, 58), to, SCREEN);
+        assert_eq!(first, Rect::new(500, 200, 420, 58));
+    }
+
+    #[test]
+    fn a_window_reopens_where_it_was_saved_past_any_edge() {
+        let one = [display("A", SCREEN)];
+        let opened = Rect::new(1280, 1022, 420, 64);
+        // Its corner is on no monitor, so the plugin left it where it opened.
+        for last in [
+            Rect::new(-105, 400, 420, 100),
+            Rect::new(400, -25, 420, 100),
+            Rect::new(-105, -25, 420, 100),
+        ] {
+            assert!(reopens_at(last, opened, &one), "{last:?}");
+        }
+        // Its corner is on one, so the plugin put it there.
+        let right = Rect::new(1605, 1005, 420, 100);
+        assert!(reopens_at(right, Rect::new(1605, 1005, 420, 64), &one));
+        // Saved somewhere else than the plugin's place, or on a monitor now gone.
+        assert!(!reopens_at(Rect::new(500, 500, 420, 100), opened, &one));
+        assert!(!reopens_at(Rect::new(2000, 500, 420, 100), opened, &one));
+        assert!(!reopens_at(Rect::new(-700, 500, 420, 100), opened, &one));
+        assert!(!reopens_at(right, opened, &[]));
+    }
+
+    #[test]
+    fn a_changed_screen_leaves_at_most_a_quarter_off() {
+        // Saved flush right on a wider screen, or half off by hand.
+        for last in [
+            Rect::new(1800, 900, 420, 100),
+            Rect::new(-300, 1070, 420, 100),
+        ] {
+            let (_, to) = regrow(last, None, 420, 100, SCREEN);
+            let [l, r, t, b] = over(to, SCREEN);
+            assert!(l + r <= 105 && t + b <= 25, "{to:?}");
+        }
     }
 
     #[test]
@@ -727,13 +1018,68 @@ mod tests {
     }
 
     #[test]
-    fn home_is_kept_wholly_on_a_smaller_monitor() {
-        let h = home(Rect::new(1700, 1050, 420, 58), display("DP-1", SCREEN));
-        let now = [display("DP-1", SCREEN)];
-        assert_eq!(
-            home_rect(&h, 420.0, 58.0, &now),
-            Some(Rect::new(1500, 1022, 420, 58))
-        );
+    fn home_past_an_edge_is_gone_back_to_exactly() {
+        for (x, y) in PLACES {
+            let at = at_shares(Rect::new(0, 0, 420, 60), SCREEN, x, y);
+            let h = home(at, display("DP-1", SCREEN));
+            let now = [display("DP-1", SCREEN)];
+            assert_eq!(home_rect(&h, 420.0, 60.0, &now), Some(at));
+            // Resized there it is still at home, so no reset is offered.
+            let (_, larger) = regrow(at, None, 840, 120, SCREEN);
+            let there = home_rect(&h, 840.0, 120.0, &now).unwrap();
+            assert!(same_spot(larger, there), "{larger:?} {there:?}");
+            assert_eq!(over(there, SCREEN), over(at, SCREEN).map(|v| 2 * v));
+        }
+        // Pulled out by hand further than a quarter, it comes back at one.
+        let h = home(Rect::new(1700, 1060, 420, 58), display("DP-1", SCREEN));
+        let back = home_rect(&h, 420.0, 58.0, &[display("DP-1", SCREEN)]).unwrap();
+        assert_eq!(over(back, SCREEN), [0, 105, 0, 14]);
+    }
+
+    #[test]
+    fn home_past_an_edge_is_as_far_past_it_on_a_changed_screen() {
+        for (x, y) in PLACES {
+            let at = at_shares(Rect::new(0, 0, 420, 60), SCREEN, x, y);
+            let h = home(at, display("DP-1", SCREEN));
+            // At another scale, resolution or place on the desktop, half as large again.
+            for (bounds, scale, w) in [
+                (SCREEN, 1.5, 420.0),
+                (Rect::new(0, 0, 2560, 1440), 1.5, 420.0),
+                (Rect::new(-1280, 90, 1280, 720), 1.0, 630.0),
+            ] {
+                let now = Display {
+                    scale,
+                    ..display("DP-1", bounds)
+                };
+                let to = home_rect(&h, w, w / 7.0, &[now]).unwrap();
+                assert_eq!((to.w, to.h), (630, 90));
+                let want = over(at, SCREEN).map(f64::from);
+                for (side, (got, len)) in over(to, bounds)
+                    .into_iter()
+                    .zip([157, 157, 22, 22])
+                    .enumerate()
+                {
+                    let of = if side < 2 { 105.0 } else { 15.0 };
+                    let want = (want[side] / of * f64::from(len)).round() as i32;
+                    assert_eq!(got, want, "side {side} of {to:?} on {bounds:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn home_wholly_on_its_screen_never_hangs_past_an_edge() {
+        // As saved by any version: flush with the edges, or near one it outgrows since.
+        for at in [
+            Rect::new(0, 0, 420, 58),
+            Rect::new(1500, 1022, 420, 58),
+            Rect::new(740, 500, 420, 58),
+        ] {
+            let h = home(at, display("DP-1", SCREEN));
+            let now = [display("DP-1", Rect::new(0, 0, 1280, 720))];
+            let to = home_rect(&h, 900.0, 500.0, &now).unwrap();
+            assert_eq!(over(to, now[0].bounds), [0; 4], "{at:?}");
+        }
     }
 
     #[test]

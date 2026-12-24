@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 
-use crate::geometry::{self, Home, Rect};
+use crate::geometry::{self, Home};
 
 /// What the sliders show.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -27,7 +27,8 @@ struct Spot {
     screen: [i32; 2],
     /// Where that monitor starts on the desktop, which tells one from another.
     on: [i32; 2],
-    /// Its place across and down, as shares of its free travel; none without any.
+    /// Its place across and down, as shares of its free travel, a little below 0
+    /// or above 1 past an edge (`geometry::shares`); none without any.
     x: Option<f64>,
     y: Option<f64>,
     /// Whether it sits where a reset would put it.
@@ -174,17 +175,8 @@ pub fn move_meter(
         })
         .unwrap_or_else(|| here.clone());
     // Windows sizes it for a monitor of another scale as it lands there, so its
-    // place is worked out at that size and it is moved at this one (`reset_position`).
-    let to = geometry::landed(from, &here, &there, x, y);
-    crate::place(
-        &window,
-        from,
-        Rect {
-            x: to.x,
-            y: to.y,
-            ..from
-        },
-    )?;
+    // place is worked out at that size and it is moved at this one (`crate::enter`).
+    crate::send(&window, from, geometry::landed(from, &here, &there, x, y))?;
     Ok(tell(&app))
 }
 

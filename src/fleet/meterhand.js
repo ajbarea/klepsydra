@@ -12,6 +12,8 @@ import { ZOOM_MAX_LEVEL, ZOOM_MIN_LEVEL, clampLevel } from "../zoom.js";
 export const WORN_MS = 1500; // the longest a size asked for waits for the meter to wear it
 export const PAGE_LEVELS = 3; // Page Up and Page Down, on the size
 export const PAGE_SHARE = 0.1; // and on the place
+export const PAST = 0.1; // how far below 0 and above 1 the place's sliders run (geometry.rs PAST)
+const REST = 0.02; // a slider dragged this close to an edge rests on it
 const FRAME_MS = 100; // a window that draws no frames (minimised) still sends its last value
 const BOX = [240, 150]; // the most room the drawing of the screen takes
 const THUMB_PX = 18; // a thumb is never shorter, however small the meter
@@ -22,25 +24,72 @@ const why = (err) => (typeof err === "string" ? err : (err?.message ?? String(er
 /** How far the meter can go across and down, in pixels: its screen less its size. */
 export const travel = ({ screen, size }) => [Math.max(0, screen[0] - size[0]), Math.max(0, screen[1] - size[1])];
 
-/** One key on a slider at `v`: where it goes, or null for a key that is not the slider's. `step` and `page` are its two steps; `down`: it grows downward, and so do its up and down keys. */
+/**
+ * Where a meter `len` long starts at `share` of its travel along a screen `screen` long, in pixels
+ * from the screen's start, as the app works it out (geometry.rs at_share; src-tauri/src/meter_shares.txt
+ * holds both to one answer): past an edge the share counts the meter's own size, up to a quarter of it.
+ */
+export function pixels(share, len, screen) {
+  const room = Math.max(0, screen - len);
+  const past = (by) => Math.round(Math.min(1, by / PAST) * mostOff(len, screen));
+  return share < 0 ? -past(-share) : share > 1 ? room + past(share - 1) : Math.round(share * room);
+}
+const mostOff = (len, screen) => (screen > len ? Math.floor(len / 4) : 0);
+
+/** The share that stands at pixel `px`: `pixels` the other way round. */
+export function shareAt(px, len, screen) {
+  const [room, off] = [screen - len, mostOff(len, screen)];
+  const past = (by) => (off ? PAST * Math.min(1, by / off) : 0);
+  return px < 0 ? -past(-px) : px > room ? 1 + past(px - room) : px / room;
+}
+
+/** The key steps (`keyed`) of a place's slider: one pixel, and a tenth of the way, which stops at an edge it would cross. */
+export const placeSteps = (len, screen) => ({
+  min: -PAST,
+  max: 1 + PAST,
+  step: (v, way) => shareAt(pixels(v, len, screen) + way, len, screen),
+  page(v, way) {
+    const from = shareAt(pixels(v, len, screen), len, screen);
+    const to = from + way * PAGE_SHARE;
+    return [0, 1].find((edge) => (from - edge) * (to - edge) < 0) ?? to;
+  },
+});
+
+/** One key on a slider at `v`: where it goes, or null for a key that is not the slider's. `step(v, way)` and `page(v, way)` are its two steps, `way` 1 or -1; `down`: it grows downward, and so do its up and down keys. */
 export function keyed(key, v, { step, page, min, max, down = false }) {
   const up = down ? -1 : 1;
-  const by = { ArrowRight: step, ArrowLeft: -step, ArrowUp: up * step, ArrowDown: -up * step, PageUp: up * page, PageDown: -up * page }[key];
-  if (by !== undefined) return clamp(v + by, min, max);
+  const one = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: up, ArrowDown: -up }[key];
+  if (one) return clamp(step(v, one), min, max);
+  const leap = { PageUp: up, PageDown: -up }[key];
+  if (leap) return clamp(page(v, leap), min, max);
   return { Home: min, End: max }[key] ?? null;
 }
 
 const SIDES = { x: ["left", "right"], y: ["top", "bottom"] };
-/** `share` of `room` pixels along `axis` ("x" or "y"), in words. */
-export function placeWords(axis, share, room) {
+const pixelsOf = (n) => `${n} pixel${n === 1 ? "" : "s"}`;
+/** `share` of the travel along `axis` ("x" or "y") of a meter `len` long on a screen `screen` long, in words. */
+export function placeWords(axis, share, len, screen) {
   const [near, far] = SIDES[axis];
-  const px = Math.round(share * room);
-  if (px <= 0) return `At the ${near} edge`;
-  if (px >= room) return `At the ${far} edge`;
-  return `${percent(px, room)}% from the ${near}, ${px} pixel${px === 1 ? "" : "s"}`;
+  const [px, room] = [pixels(share, len, screen), screen - len];
+  if (px < 0) return `${pixelsOf(-px)} past the ${near} edge`;
+  if (px === 0) return `At the ${near} edge`;
+  if (px === room) return `At the ${far} edge`;
+  if (px > room) return `${pixelsOf(px - room)} past the ${far} edge`;
+  return `${percent(share, px, room)}% from the ${near}, ${pixelsOf(px)}`;
+}
+/** The same for the line under the drawing. */
+export function placeLine(axis, share, len, screen) {
+  const [near, far] = SIDES[axis];
+  const [px, room] = [pixels(share, len, screen), screen - len];
+  const where = px < 0 ? `${-px} px off the ${near}` : px > room ? `${px - room} px off the ${far}` : `${px} px`;
+  return `${percent(share, px, room)}% ${axis === "x" ? "across" : "down"}, ${where}`;
 }
 /** Only an edge itself is 0% or 100%. */
-const percent = (px, room) => (px <= 0 ? 0 : px >= room ? 100 : clamp(Math.round((px / room) * 100), 1, 99));
+function percent(share, px, room) {
+  if (px === 0 || px === room) return px === 0 ? 0 : 100;
+  const [least, most] = px < 0 ? [-100 * PAST, -1] : px > room ? [101, 100 + 100 * PAST] : [1, 99];
+  return clamp(Math.round(share * 100), least, most);
+}
 
 /** A place as one value, for a reset and its Undo: "home", or its two shares ("" where it cannot move) and where its screen starts. */
 const placeValue = ({ x, y, on, home }) => (home ? "home" : `${x ?? ""},${y ?? ""},${on}`);
@@ -234,7 +283,7 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
     idle,
     /** The size row's slider; returns what picks a level. */
     wire({ input, value, note, shown, words }) {
-      wire(input, "level", () => clampLevel(Number(input.value)), () => ({ step: 1, page: PAGE_LEVELS, min: ZOOM_MIN_LEVEL, max: ZOOM_MAX_LEVEL }));
+      wire(input, "level", () => clampLevel(Number(input.value)), () => ({ step: (v, way) => v + way, page: (v, way) => v + way * PAGE_LEVELS, min: ZOOM_MIN_LEVEL, max: ZOOM_MAX_LEVEL }));
       let last = null;
       drawn.size = {
         note,
@@ -268,9 +317,14 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
     /** The place row's two sliders and the drawing between them; returns what picks a place. */
     wire({ box, x, y, says, note, shown }) {
       const inputs = { x, y };
-      const room = (axis) => (heard ? travel(heard)[axis === "x" ? 0 : 1] : 0);
+      /** The meter's length along `axis`, and its screen's. */
+      const sides = (axis) => [heard.size, heard.screen].map((s) => s[axis === "x" ? 0 : 1]);
+      const read = (axis) => {
+        const v = clamp(Number(inputs[axis].value) / 100, -PAST, 1 + PAST);
+        return [0, 1].find((edge) => Math.abs(v - edge) <= REST) ?? v;
+      };
       for (const axis of ["x", "y"]) {
-        wire(inputs[axis], axis, () => clamp(Number(inputs[axis].value) / 100, 0, 1), () => ({ step: 1 / room(axis), page: PAGE_SHARE, min: 0, max: 1, down: axis === "y" }));
+        wire(inputs[axis], axis, () => read(axis), () => ({ ...placeSteps(...sides(axis)), down: axis === "y" }));
       }
       let last = "";
       drawn.spot = {
@@ -286,26 +340,36 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
           last = key;
           const [w, h] = heard.screen;
           const scale = Math.min(BOX[0] / w, BOX[1] / h);
-          const long = (i) => Math.min(heard.size[i], heard.screen[i]) * scale; // the meter's side in the drawing
+          const long = (i) => Math.max(4, Math.min(heard.size[i], heard.screen[i]) * scale); // the meter's side in the drawing
+          /** Where it starts there: as far along as it is, and past an edge as far off as it is. */
+          const start = (axis, i) => {
+            const [len, screen] = sides(axis);
+            const share = at[axis] ?? 0;
+            const inside = clamp(share, 0, 1);
+            return inside * (screen * scale - long(i)) + (share === inside ? 0 : (pixels(share, len, screen) - inside * (screen - len)) * scale);
+          };
           const px = (v) => `${Math.round(v * 10) / 10}px`;
           const look = (name, v) => box.style.setProperty(name, v);
           look("--sw", px(w * scale));
           look("--sh", px(h * scale));
-          look("--w", px(Math.max(4, long(0))));
-          look("--h", px(Math.max(4, long(1))));
-          look("--x", String(at.x ?? 0));
-          look("--y", String(at.y ?? 0));
-          // As long as the meter is there, so each runs along beside it.
-          look("--thumb-x", px(Math.max(THUMB_PX, long(0))));
-          look("--thumb-y", px(Math.max(THUMB_PX, long(1))));
+          look("--w", px(long(0)));
+          look("--h", px(long(1)));
+          look("--x", px(start("x", 0)));
+          look("--y", px(start("y", 1)));
+          // As long as the meter is there, so each runs along beside it; the part of a slider past an edge sticks out.
+          const [tx, ty] = [0, 1].map((i) => Math.max(THUMB_PX, long(i)));
+          look("--thumb-x", px(tx));
+          look("--thumb-y", px(ty));
+          look("--past-x", px(PAST * (w * scale - tx)));
+          look("--past-y", px(PAST * (h * scale - ty)));
           for (const axis of ["x", "y"]) {
             const input = inputs[axis];
             input.disabled = !meterOn() || at[axis] === null;
             input.value = String((at[axis] ?? 0) * 100);
-            input.setAttribute("aria-valuetext", at[axis] === null ? "It cannot move this way" : placeWords(axis, at[axis], room(axis)));
+            input.setAttribute("aria-valuetext", at[axis] === null ? "It cannot move this way" : placeWords(axis, at[axis], ...sides(axis)));
           }
-          const part = (axis, word) => (at[axis] === null ? `full ${axis === "x" ? "width" : "height"}` : `${percent(Math.round(at[axis] * room(axis)), room(axis))}% ${word}, ${Math.round(at[axis] * room(axis))} px`);
-          says.replaceChildren(...[part("x", "across"), part("y", "down")].map((t) => Object.assign(box.ownerDocument.createElement("span"), { textContent: t })));
+          const part = (axis) => (at[axis] === null ? `full ${axis === "x" ? "width" : "height"}` : placeLine(axis, at[axis], ...sides(axis)));
+          says.replaceChildren(...[part("x"), part("y")].map((t) => Object.assign(box.ownerDocument.createElement("span"), { textContent: t })));
           shown(placeValue({ ...at, on: heard.on, home: heard.home && hand.x === undefined && hand.y === undefined }));
         },
       };

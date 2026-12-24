@@ -4,7 +4,8 @@ the floating window's page against the wall suite's kind of stub.
 
 A drag asks for the move as it goes, one call at a time and the newest last;
 the slider held is never moved by the app's own word; a key moves one pixel or
-one size; a hidden meter turns the sliders off and says why; Reset sends the
+one size, through the screen's edges too, where a drag rests and past which a
+quarter of the meter may go; a hidden meter turns the sliders off and says why; Reset sends the
 meter home at 100% and Undo brings it back.
 
     uv run -q --no-project --with playwright python -I scripts/test_meter_sliders_browser.py [CASE...]
@@ -38,12 +39,17 @@ window.__m = { levels: { full: 0, compact: 2 }, layout: 'full', at: [300, 1000],
 {
   const m = window.__m;
   const size = () => { const [w, h] = m.layout === 'full' ? [420, 180] : [640, 44]; const z = 1.1 ** m.levels[m.layout]; return [Math.round(w * z), Math.round(h * z)]; };
-  const keep = () => { const s = size(); m.at = m.at.map((v, i) => Math.min(Math.max(v, 0), Math.max(0, m.screen[i] - s[i]))); };
+  const room = (i) => Math.max(0, m.screen[i] - size()[i]);
+  const quarter = (i) => (room(i) > 0 ? Math.floor(size()[i] / 4) : 0);
+  const keep = () => { m.at = m.at.map((v, i) => Math.min(Math.max(v, -quarter(i)), room(i) + quarter(i))); };
+  /** The place along `i` as a share, a quarter of the meter past an edge at -0.1 and 1.1; none without room. */
+  const share = (v, i) => (room(i) <= 0 ? null : v < 0 ? (0.1 * v) / quarter(i) : v > room(i) ? 1 + (0.1 * (v - room(i))) / quarter(i) : v / room(i));
+  const start = (v, i) => (v < 0 ? Math.max(v / 0.1, -1) * quarter(i) : v > 1 ? room(i) + Math.min((v - 1) / 0.1, 1) * quarter(i) : v * room(i));
+  const home = () => m.past ?? m.home.map((v, i) => Math.min(v, room(i))); // `past`: a home saved past an edge
   const spot = () => {
     const s = size();
-    const [x, y] = m.at.map((v, i) => (m.screen[i] > s[i] ? v / (m.screen[i] - s[i]) : null));
-    const home = m.home.map((v, i) => Math.min(v, m.screen[i] - s[i]));
-    return { n: ++m.n, level: m.levels[m.layout], layout: m.layout, size: s, screen: m.screen, on: [0, 0], x, y, home: m.at.every((v, i) => Math.abs(v - home[i]) <= 1) };
+    const [x, y] = m.at.map(share);
+    return { n: ++m.n, level: m.levels[m.layout], layout: m.layout, size: s, screen: m.screen, on: [0, 0], x, y, home: m.at.every((v, i) => Math.abs(v - home()[i]) <= 1) };
   };
   window.__tell = () => { keep(); m.channel?.onmessage(spot()); };
   const later = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -60,14 +66,13 @@ window.__m = { levels: { full: 0, compact: 2 }, layout: 'full', at: [300, 1000],
     meter_spot_subscribe: ({ onMessage }) => { m.channel = onMessage; if (!m.late) window.__tell(); },
     meter_spot: () => { keep(); return m.late ? null : spot(); },
     move_meter: ({ x, y }) => busy(() => {
-      const s = size();
-      m.at = [x, y].map((v, i) => (v === null ? m.at[i] : Math.round(v * Math.max(0, m.screen[i] - s[i]))));
+      m.at = [x, y].map((v, i) => (v === null ? m.at[i] : Math.round(start(v, i))));
       const told = spot();
       m.channel.onmessage(told);
       return told;
     }),
-    reset_meter_spot: () => busy(() => { m.at = [...m.home]; keep(); return spot(); }),
-    set_meter_level: ({ level, layout }) => busy(() => { if (layout === m.layout) setTimeout(() => { m.levels[layout] = level; window.__tell(); }, 5); }),
+    reset_meter_spot: () => busy(() => { m.at = home(); return spot(); }),
+    set_meter_level: ({ level, layout }) => busy(() => { if (layout === m.layout) setTimeout(() => { const was = m.at.map(share); m.levels[layout] = level; m.at = m.at.map((v, i) => (was[i] < 0 || was[i] > 1 ? Math.round(start(was[i], i)) : Math.min(v, room(i)))); window.__tell(); }, 5); }),
     get_zoom: ({ layout }) => m.levels[layout],
     get_layout: () => (m.saved ?? m.layout) === 'compact', // saved before the meter wears it
     set_layout_mode: ({ compact }) => { m.saved = compact ? 'compact' : 'full'; setTimeout(() => { m.layout = m.saved; window.__tell(); }, 40); return compact; },
@@ -143,13 +148,13 @@ def a_drag_moves_the_meter_as_it_goes(wall):
         inside = held["screen"][along] <= held["meter"][along] and held["meter"][along] + held["meter"][size] <= held["screen"][along] + held["screen"][size]
         reach = held["meter"][along] + held["meter"][size] / 2 - (start[0] + 108 if axis == "x" else start[1] - 54)
         wall.check(inside and abs(reach) < 6, f"{axis}: the drawing's meter stays beside the pointer", [inside, reach])
-        # Far past the end: flush with the edge.
+        # Far past the end: a quarter of it off the screen, and no more.
         page.mouse.move(start[0] + (3000 if axis == "x" else 0), start[1] - (3000 if axis == "y" else 0))
         page.wait_for_timeout(80)
         page.mouse.up()
         st = rest(page)
-        want = [2560 - 420, 0][i]
-        wall.check(meter(page)["at"][i] == want and st[axis][:2] == ([100, "At the right edge"] if axis == "x" else [0, "At the top edge"]), f"{axis}: past its end the meter is flush with the edge", [meter(page)["at"], st[axis]])
+        want = [2560 - 420 + 105, -45][i]
+        wall.check(meter(page)["at"][i] == want and st[axis][:2] == ([110, "105 pixels past the right edge"] if axis == "x" else [-10, "45 pixels past the top edge"]), f"{axis}: at the slider's end a quarter of the meter is off the screen", [meter(page)["at"], st[axis]])
     page.close()
 
 
@@ -176,10 +181,10 @@ def a_flood_is_one_call_at_a_time(wall):
     """A window slow to move: 300 changes are a few calls, never two at once, and the last is the newest."""
     page = sliders_open(wall, app="window.__m.slow = 40;")
     page.evaluate("""async () => { const x = document.querySelector('.spot-x');
-      for (let i = 0; i < 300; i++) { x.value = String(i / 3); x.dispatchEvent(new Event('input')); if (i % 30 === 29) await new Promise(requestAnimationFrame); } }""")
+      for (let i = 0; i < 300; i++) { x.value = String(i / 4); x.dispatchEvent(new Event('input')); if (i % 30 === 29) await new Promise(requestAnimationFrame); } }""")
     page.wait_for_timeout(400)
     m, sent = meter(page), asks(page, "move_meter")
-    wall.check(len(sent) <= 12 and m["most"] == 1 and abs(sent[-1]["x"] - 299 / 300) < 1e-9, "300 changes: a few calls, one at a time, the newest last", [len(sent), m["most"], sent[-1]])
+    wall.check(len(sent) <= 12 and m["most"] == 1 and abs(sent[-1]["x"] - 299 / 400) < 1e-9, "300 changes: a few calls, one at a time, the newest last", [len(sent), m["most"], sent[-1]])
     # An app that answers at once is asked once a frame at most, or once in 100 ms where a busy PC draws no frame.
     page.evaluate("""async () => { window.__m.slow = 0; window.__m.times = []; window.__frames = 0; const began = performance.now(); const x = document.querySelector('.spot-x'); let on = true;
       const count = () => { window.__frames++; if (on) requestAnimationFrame(count); }; requestAnimationFrame(count);
@@ -203,16 +208,78 @@ def keys_move_it_in_steps(wall):
     at, st = press("ArrowRight", "ArrowRight", "ArrowRight")
     wall.check(at == [303, 1000] and st["x"][1] == "14% from the left, 303 pixels", "an arrow moves one pixel, said in words", [at, st["x"]])
     far, end, (home, st) = press("PageUp")[0][0], press("End")[0][0], press("Home")
-    wall.check([far, end, home[0], st["x"][1]] == [517, 2140, 0, "At the left edge"], "Page Up a tenth of the way, End and Home to the edges", [far, end, home, st["x"]])
+    wall.check([far, end, home[0], st["x"][1]] == [517, 2245, -105, "105 pixels past the left edge"], "Page Up a tenth of the way, End and Home a quarter past the edges", [far, end, home, st["x"]])
     page.focus(Y)
     down, up = press("ArrowDown")[0][1], press("ArrowUp", "ArrowUp")[0][1]
     page_down, (_, st) = press("PageDown")[0][1], press("End")
-    wall.check([down, up, page_down, st["y"][1]] == [1001, 999, 1125, "At the bottom edge"], "up and down keys go the way they point", [down, up, page_down, st["y"]])
+    wall.check([down, up, page_down, st["y"][1]] == [1001, 999, 1125, "45 pixels past the bottom edge"], "up and down keys go the way they point", [down, up, page_down, st["y"]])
     page.focus(SIZE)
     (_, high), (_, low) = press("ArrowRight", "PageUp"), press("ArrowDown", "Home")
     wall.check([high["size"][:3], low["size"][:3]] == [[4, "146%", "146%"], [-3, "75%", "75%"]], "on the size, one level, three, and the smallest", [high["size"], low["size"]])
     named = page.evaluate("""() => [...document.querySelectorAll('.spot input')].map((i) => [i.getAttribute('aria-label'), i.getAttribute('aria-orientation'), i.closest('[role=group]').getAttribute('aria-labelledby')])""")
     wall.check(named == [["Left and right", None, "label-meter_spot"], ["Up and down", "vertical", "label-meter_spot"]], "each slider has its name and its way", named)
+    page.close()
+
+
+def past_an_edge_and_back(wall):
+    """Keys go through an edge a pixel at a time, a drag rests on it, and what hangs off is said and drawn, cut at the screen's edge."""
+    page = sliders_open(wall, app="window.__m.at = [1, 1259];")
+
+    def press(slider, *keys):
+        page.focus(slider)
+        for k in keys:
+            page.keyboard.press(k)
+            page.wait_for_timeout(120)
+        return meter(page)["at"], rest(page)
+
+    seen = [press(X, "ArrowLeft")[0][0] for _ in range(3)]
+    at, st = press(Y, "ArrowDown", "ArrowDown")
+    wall.check(seen == [0, -1, -2] and at == [-2, 1261], "an arrow goes through an edge one pixel at a time", [seen, at])
+    wall.check([st["x"][1], st["y"][1], *st["says"]] == ["2 pixels past the left edge", "1 pixel past the bottom edge", "-1% across, 2 px off the left", "101% down, 1 px off the bottom"], "and says how far past it is", [st["x"], st["y"], st["says"]])
+    back = [press(X, key)[0][0] for key in ("PageUp", "PageUp", "PageDown", "PageDown")]
+    wall.check(back == [0, 214, 0, -105], "a Page key stops at the edge on its way", back)
+    _, st = press(Y, "End")
+    scr, m = st["screen"], st["meter"]
+    off = [scr["x"] - m["x"], m["y"] + m["h"] - scr["y"] - scr["h"]]
+    small = scr["w"] / 2560
+    cut = page.evaluate("getComputedStyle(document.querySelector('.spot-screen')).overflow")
+    wall.check(abs(off[0] - 105 * small) < 0.6 and abs(off[1] - 45 * small) < 0.6 and cut == "hidden", "the drawing hangs as much of it off, cut at the edge", [off, small, cut])
+    # Slowly out over the left edge: it rests there for a while, then goes on.
+    page.evaluate("window.__m.at = [300, 600]; window.__tell()")
+    st = rest(page)
+    cx, _ = middle(st["meter"])
+    y = st["xBox"]["y"] + st["xBox"]["h"] / 2
+    page.mouse.move(cx, y)
+    page.mouse.down()
+    places = []
+    for step in range(1, 60):
+        page.mouse.move(cx - step, y)
+        page.wait_for_timeout(35)
+        places.append(meter(page)["at"][0])
+    page.mouse.up()
+    wall.check(places == sorted(places, reverse=True) and places.count(0) >= 5 and places[-1] == -105 and len({p for p in places if p < 0}) > 5, "a drag rests on the edge, then goes past it", places)
+    page.close()
+
+
+def a_home_past_an_edge(wall):
+    """Home saved past two edges: the meter there is at home, Reset goes back to that very place, and Undo away from it."""
+    page = sliders_open(wall, app="window.__m.past = [-42, 1290]; window.__m.at = [-42, 1290];")
+    st = page.evaluate(STATE)
+    wall.check(not st["rows"]["spot"]["changed"] and st["says"] == ["-4% across, 42 px off the left", "107% down, 30 px off the bottom"], "there it is at home, and no reset is offered", [st["rows"], st["says"]])
+    page.evaluate("window.__m.at = [-105, 700]; window.__tell()")
+    st = rest(page)
+    wall.check(st["rows"]["spot"]["changed"], "elsewhere past the edge it is not", st["rows"])
+    page.click("#row-meter_spot .row-reset")
+    st = rest(page)
+    wall.check(meter(page)["at"] == [-42, 1290] and not st["rows"]["spot"]["changed"], "Reset goes back to it, past the edge", meter(page)["at"])
+    page.evaluate("window.__m.at = [2200, -20]; window.__tell()")
+    rest(page)
+    page.click("#sec-meter .bulk-reset")
+    rest(page, 500)
+    went = meter(page)["at"]
+    page.click("#sec-meter .bulk-undo")
+    rest(page, 500)
+    wall.check([went, meter(page)["at"]] == [[-42, 1290], [2200, -20]], "and the section's reset too, whose Undo returns to the place past the other edges", [went, meter(page)["at"]])
     page.close()
 
 
@@ -349,7 +416,13 @@ def looks_right(wall):
             scr = st["screen"]
             wall.check(not st["wide"] and scr["x"] >= 0 and st["yBox"]["x"] + st["yBox"]["w"] <= width, f"{tag}: nothing runs off the side", [scr, st["yBox"]])
             wall.check(st["xBox"]["h"] >= 24 and st["yBox"]["w"] >= 24 and st["sizeBox"]["h"] >= 24 and st["small"] >= 12, f"{tag}: real targets, readable text", [st["xBox"], st["yBox"], st["small"]])
-            wall.check(abs(st["xBox"]["w"] - scr["w"]) < 1 and abs(st["yBox"]["h"] - scr["h"]) < 1 and abs(scr["w"] / scr["h"] - 2560 / 1440) < 0.02, f"{tag}: each slider is as long as its edge of the screen", [st["xBox"], st["yBox"], scr])
+            thumbs = page.evaluate("['--thumb-x', '--thumb-y'].map((v) => parseFloat(document.querySelector('.spot').style.getPropertyValue(v)))")
+            past = [(scr["w"] - thumbs[0]) / 10, (scr["h"] - thumbs[1]) / 10]
+            xb, yb = st["xBox"], st["yBox"]
+            wall.check(all(abs(v) < 1 for v in (scr["x"] - xb["x"] - past[0], xb["w"] - scr["w"] - 2 * past[0], scr["y"] - yb["y"] - past[1], yb["h"] - scr["h"] - 2 * past[1])) and abs(scr["w"] / scr["h"] - 2560 / 1440) < 0.02, f"{tag}: each slider runs along its edge of the screen, as far past both ends as it goes", [xb, yb, scr, past])
+            apart = xb["x"] + xb["w"] <= yb["x"] or yb["y"] + yb["h"] <= xb["y"]
+            row = page.evaluate("(() => { const r = document.querySelector('#row-meter_spot').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()")
+            wall.check(apart and row[0] <= xb["x"] and yb["x"] + yb["w"] <= row[2] and row[1] <= yb["y"], f"{tag}: the sliders keep clear of each other and inside their row", [xb, yb, row])
             if SHOT:
                 page.locator("#sec-meter").scroll_into_view_if_needed()
                 page.evaluate("document.querySelector('#sec-meter').scrollIntoView({ block: 'start' })")
@@ -407,6 +480,8 @@ CASES = [
     a_size_drag_is_live_too,
     a_flood_is_one_call_at_a_time,
     keys_move_it_in_steps,
+    past_an_edge_and_back,
+    a_home_past_an_edge,
     the_hand_wins_while_it_holds,
     a_hidden_meter_turns_them_off,
     reset_and_undo,

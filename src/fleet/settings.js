@@ -8,6 +8,7 @@ import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js"
 import { due, explained, movedBy, reached, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
 import { createSignin, signedInAs } from "./signin.js";
+import { PAST } from "./meterhand.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
 import { createStage } from "./stage.js";
 
@@ -1007,7 +1008,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     if (type === "spot") {
       // The screen in small with the meter in it, and a slider along its foot and its side.
       const slider = (name, way) => {
-        const input = make("input", { type: "range", min: 0, max: 100, step: "any", className: `spot-slider spot-${way}`, disabled: true });
+        const input = make("input", { type: "range", min: -100 * PAST, max: 100 + 100 * PAST, step: "any", className: `spot-slider spot-${way}`, disabled: true });
         input.setAttribute("aria-label", name);
         input.setAttribute("aria-describedby", `desc-${row.id} note-${row.id}`);
         return input;
