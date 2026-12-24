@@ -1830,6 +1830,48 @@ class Failures(unittest.TestCase):
         out = run("--sources")
         self.assertRegex(out, r"hooks\s+missing")
 
+    def test_source_reads_only_the_sources_it_names(self) -> None:
+        shot = {
+            "ts": iso(T0),
+            "level": "ERROR",
+            "target": "fleet::shots",
+            "message": "no space for the shot",
+        }
+        write_jsonl(STATE / "log" / "shots.log", [shot])
+        limit = {
+            "timestamp": iso(T0 + 1),
+            "type": "assistant",
+            "isApiErrorMessage": True,
+            "message": {"content": [{"type": "text", "text": "the usage limit"}]},
+        }
+        turn = {"type": "user", "timestamp": iso(T0 + 2), "turnOrigin": "human"}
+        write_jsonl(TMP / "claude" / "projects" / "p" / f"{SID_H}.jsonl", [limit, turn])
+        stop = f"stop reply 90 chars session={SID_H}"
+        write_jsonl(
+            TMP / "keryx" / "daemon.log",
+            [{"ts": iso(T0 + 3), "level": "INFO", "message": stop}],
+        )
+        since = ("--since", iso(T0 - 60))
+        both = run(*since)
+        self.assertIn("no space for the shot", both)
+        self.assertIn("the usage limit", both)
+        shots = run(*since, "--source", "shots")
+        self.assertIn("no space for the shot", shots)
+        self.assertNotIn("the usage limit", shots)
+        self.assertNotIn(
+            "the usage limit", run(*since, "--source", "shots", "--session", SID_H)
+        )
+        record = run(*since, "--source", "transcripts")
+        self.assertNotIn("no space for the shot", record)
+        self.assertIn("the usage limit", record)
+        voice = run(*since, "--source", "keryx", "--all")
+        self.assertIn("stop reply 90 chars", voice)
+        self.assertNotIn("turn started by human", voice)
+        self.assertIn("turn started by human", run(*since, "--all"))
+        named = run(*since, "--source", "shots", "--source", "transcripts")
+        self.assertIn("no space for the shot", named)
+        self.assertIn("the usage limit", named)
+
 
 class TraceContext(unittest.TestCase):
     """lib.sh: each process gets a span under its parent's, in the same trace."""

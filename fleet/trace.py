@@ -1914,8 +1914,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--source",
         action="append",
-        choices=sorted(SOURCES),
-        help="read only these sources",
+        choices=[*sorted(SOURCES), "transcripts"],
+        help="read only these sources (transcripts: Claude Code's own record of a session)",
     )
     p.add_argument(
         "--gh",
@@ -1951,7 +1951,7 @@ def main(argv: list[str] | None = None) -> int:
         p.error(str(e))
     counts: dict[str, int] = {}
     names = a.source or list(SOURCES)
-    events = collect(names, counts)
+    events = collect([n for n in names if n in SOURCES], counts)
     idx = names_index()
     for e in events:  # launch and delivery lines pair a name with its session
         if e.get("agent") and e.get("sid") and not e.get("unit"):
@@ -1991,9 +1991,11 @@ def main(argv: list[str] | None = None) -> int:
         events.extend(src_github(a.repo, a.branch, a.commit))
 
     turns = sids_in_view is not None
-    for path in transcript_files(sids_in_view, since):
+    transcripts = not a.source or "transcripts" in a.source
+    for path in transcript_files(sids_in_view, since) if transcripts else []:
         events.extend(src_transcript(path, since, until, turns))
-    if not turns:  # what started each turn, for the sessions whose voice was stopped
+    # What started each turn, for the sessions whose voice was stopped.
+    if transcripts and not turns:
         spoken = {
             e["sid"]
             for e in events
