@@ -27,6 +27,8 @@ import { follow } from "../ipc.js";
 import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
+import { isOld, phoneCounts, taskNow, usageSplit } from "./phonebar.js";
+import { createStatus, createUsage } from "./phonetop.js";
 import { createWhatsNew, later } from "./whatsnew.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
@@ -93,6 +95,7 @@ const limits = document.querySelector(".limits");
 const limitRows = limits.querySelector(".limit-rows");
 
 const limitWait = limits.querySelector(".limit-wait");
+const usageSheet = served ? createUsage({ limits }) : null;
 // + New session: the split button names the engine it
 // starts; its caret opens one row per other engine with its account, room and
 // models. Room comes from read_usage through the gauge's own toRows (the
@@ -439,8 +442,8 @@ const showLink = (up) => {
   linkNote.hidden = up;
   linkNote.textContent = up ? "" : "Reconnecting: the cards may be out of date";
 };
-// A phone's narrow screen takes one column of compact cards.
-const phoneNarrow = () => served && matchMedia("(max-width: 600px)").matches;
+// A phone, upright or on its side, takes compact cards.
+const phoneNarrow = () => served && matchMedia("(max-width: 600px), (max-height: 500px)").matches;
 
 // The character theme the wall wears: who each voice is and how they look.
 let worn = DEFAULT_THEME;
@@ -642,6 +645,7 @@ const rooms = createRooms({
   savePanelWidth: savePanelWidth("needs"),
   onPanelResized: () => showDensity(),
   // A replay shows the asks of its own moment, not the new one.
+  countAll: served,
   poolShows: () => document.body.classList.contains("streams-calm") && replay == null,
   onLayout: () => {
     render();
@@ -1061,13 +1065,27 @@ function paintLimits(now) {
   const rows = kept.filter((r) => !hidden.has(r));
   limitWait.hidden = rows.length > 0;
   limitWait.textContent = WAITING;
-  syncEntries(limitRows, rows, { compact: true, stops: readStops(), mode: readMode() }, true);
+  const look = { compact: true, stops: readStops(), mode: readMode() };
+  if (!usageSheet) {
+    syncEntries(limitRows, rows, look, true);
+    return;
+  }
+  // The phone's page shows the account in use, and its sheet every one.
+  const split = usageSplit(rows, roleHolder(sessions), now);
+  for (const [list, some] of [[limitRows, split.now], [usageSheet.rows, split.all]]) {
+    syncEntries(list, some, look, true);
+    some.forEach((r, i) => list.children[i].toggleAttribute("data-old", isOld(r, now)));
+  }
+  usageSheet.paint(split.all.length > split.now.length);
 }
 
 function paintTally() {
   const t = tally(sessions);
+  const phone = served ? phoneCounts(t) : null;
+  const shown = phone ? phone.counts.map((c) => [c.key, c.label]) : TALLY.filter(([key]) => key !== "error" || t.error > 0);
   counts.replaceChildren(
-    ...TALLY.filter(([key]) => key !== "error" || t.error > 0).map(([key, label]) => {
+    ...(phone?.still ? [Object.assign(document.createElement("span"), { className: "t-still", textContent: "Still water" })] : []),
+    ...shown.map(([key, label]) => {
       const span = Object.assign(document.createElement("span"), { className: `t-${key}` });
       span.classList.toggle("is-zero", !t[key]);
       span.append(Object.assign(document.createElement("b"), { textContent: String(t[key]) }), ` ${label}`);
@@ -1111,6 +1129,16 @@ function paintLane(el, x) {
 
 // A snapshot (`snapshot` = ids that started needing) may slide and pulse; the 15 s tick passes nothing and does neither.
 // Returns what the live region should say about the wrap-up since the last render.
+// The phone's card titles say what each session is doing now (phonebar.js taskNow), its name under Full text.
+function paintTasks(cards, holder) {
+  cards.forEach((c, i) => {
+    const task = taskNow(sessions[i], sessions[i] === holder);
+    if (!task || task === c.session) return;
+    c.task = task;
+    if (c.session) c.prompt = `Session: ${c.session}`;
+  });
+}
+
 function render(snapshot) {
   const started = snapshot ?? new Set();
   const now = Date.now();
@@ -1121,6 +1149,7 @@ function render(snapshot) {
   const cards = sessions.map((s) => card(s, cast, now, request, native));
   const twoAccounts = accountsDiffer(cards);
   const holder = roleHolder(sessions);
+  if (served) paintTasks(cards, holder);
   if (holder) {
     const passed = ["session_id", "face", "name"].some((k) => holder[k] !== lastHolder?.[k]);
     lastHolder = holder;
@@ -1438,8 +1467,19 @@ const ciButton = document.getElementById("ci-open");
 const ciPanel = document.getElementById("ci");
 const backlogButton = document.getElementById("backlog-open");
 const backlogPanel = document.getElementById("backlog");
+const status = served
+  ? createStatus({
+      lead: document.querySelector(".lead"),
+      panels: { ci: ciPanel, health: document.getElementById("health"), backlog: backlogPanel },
+      news: document.getElementById("whatsnew-open"),
+    })
+  : null;
 function showBacklog(backlog, stale, ageMinutes) {
   const v = backlogView(backlog, { stale, ageMinutes });
+  if (status) {
+    status.backlog(backlog, v, stale);
+    return;
+  }
   showButton(backlogButton, backlogPanel, v.hidden);
   backlogButton.textContent = v.label;
   backlogButton.title = v.title;
@@ -1482,6 +1522,7 @@ function showCi(view) {
       return li;
     }),
   );
+  status?.ci(v);
 }
 if (inTauri) follow("ci_subscribe", showCi).catch(() => {});
 
@@ -1509,6 +1550,7 @@ function showHealth(view) {
       return li;
     }),
   );
+  status?.health(v);
 }
 if (inTauri) follow("health_subscribe", showHealth).catch(() => {});
 

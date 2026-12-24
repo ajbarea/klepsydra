@@ -356,6 +356,43 @@ class Backlog(unittest.TestCase):
             current,
         )
 
+    def test_each_repo_gets_its_own_change_from_the_sample_a_day_ago(self):
+        now = 1_800_000_000
+        path = TMP / "backlog-by-repo.jsonl"
+        totals = {"issues": 9, "prs": 3, "queue": 1, "yours": 1}
+        samples = [
+            {"ts": now - 3 * 86400, "repos": {"a": [1, 1]}},
+            {"ts": now - 86400 - 60, "repos": {"a": [9, 1], "b": [0], "c": 4}},
+            {"ts": now - 7200, "repos": {"a": [7, 7]}},
+        ]
+        path.write_text("".join(json.dumps(totals | s) + "\n" for s in samples))
+        rows = [
+            {"repo": "a", "issues": 7, "prs": 3},
+            {"repo": "b", "issues": 2, "prs": 0},
+            {"repo": "new", "issues": 0, "prs": 0},
+        ]
+        backlog = totals | {"repos": [dict(row) for row in rows]}
+
+        changes = ci_watch.record_backlog_history(path, backlog, now)
+
+        self.assertEqual(
+            backlog["repos"],
+            [rows[0] | {"issues_change": -2, "prs_change": 2}, *rows[1:]],
+            "a damaged or missing older count gives no change",
+        )
+        self.assertNotIn("repos", changes)
+        kept = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual(
+            [row.get("repos") for row in kept],
+            [
+                None,
+                {"a": [9, 1]},
+                {"a": [7, 7]},
+                {"a": [7, 3], "b": [2, 0], "new": [0, 0]},
+            ],
+            "a sample past any trend keeps its totals only",
+        )
+
     def test_a_sample_a_little_over_a_day_old_still_gives_the_trend(self):
         # Samples land a little over an hour apart (a pass every POLL_S plus
         # the repos' read time), so the one nearest a day ago can be over 25 h old.

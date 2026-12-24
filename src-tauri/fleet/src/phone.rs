@@ -93,9 +93,10 @@ pub fn exact_assets<K: AsRef<str>>(
 /// (shown, never acted on: the phone has no wrap-up buttons). The rest (its
 /// tmux pane, Claude process, distro, full launch folder) serve the
 /// desktop's actions alone.
-const SESSION_FIELDS: [&str; 28] = [
+const SESSION_FIELDS: [&str; 29] = [
     "session_id",
     "name",
+    "task",
     "face",
     "status",
     "reason",
@@ -1226,7 +1227,7 @@ mod tests {
     fn the_phone_view_keeps_only_what_the_wall_shows() {
         let snapshot = json!({
             "sessions": [{
-                "session_id": "s1", "name": "n", "launch_dir": "/home/aj/repos/klepsydra/",
+                "session_id": "s1", "name": "n", "task": "t", "launch_dir": "/home/aj/repos/klepsydra/",
                 "face": "af_nova", "status": "working", "reason": null, "status_at": 1, "active_at": 2,
                 "where": {"repo": "r", "worktree": null, "branch": "b", "at": 1},
                 "touched": [], "prompt": {"text": "p", "at": 1}, "said": null, "reply": null, "error": null,

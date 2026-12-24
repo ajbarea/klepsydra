@@ -1153,7 +1153,9 @@ def assistant_text($line):
       # Every prompt starts a turn, a background task's notification too.
       .error = null | .turn_at = $now | del(.said)
       | if ($ev.prompt // "" | test("^\\s*<task-notification>")) then .
-        else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end) end
+        else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end)
+          # A prompt that opens with a heading is a brief: its heading is the task until the next one.
+          | .task = ([$ev.prompt // "" | scan("^\\s*#{1,3} +(?:Task: *)?([^\\n]*[^\\s])")[0]][0] // .task | clip) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
       ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
       | if $narration then

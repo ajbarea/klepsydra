@@ -89,6 +89,10 @@ fn main() {
     let day = dir.as_ref().map(|d| d.join("day.json"));
     let ci_dir = dir.clone();
     let mut ci = klepsydra_fleet::ci::Follower::default();
+    let mut health = klepsydra_fleet::ci::Follower::of(
+        klepsydra_fleet::health::FILE,
+        klepsydra_fleet::health::view,
+    );
     let mut whatsnew = {
         use klepsydra_fleet::whatsnew::{Follower, Parts};
         let saved: Value = prefs
@@ -157,6 +161,9 @@ fn main() {
         }
         if let Some(view) = ci_dir.as_ref().and_then(|d| ci.step(d, unix_now())) {
             server.set_ci(&view);
+        }
+        if let Some(view) = ci_dir.as_ref().and_then(|d| health.step(d, unix_now())) {
+            server.set_health(&view);
         }
         if let Some(view) = ci_dir.as_ref().and_then(|d| whatsnew.step(d)) {
             server.set_whatsnew(&view);

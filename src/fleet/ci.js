@@ -28,7 +28,8 @@ export function ciView(view) {
 }
 
 const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
-const delta = (value) => {
+/** "+3", "−2", "0", or "?" for a change that is not known. */
+export const delta = (value) => {
   if (!Number.isSafeInteger(value)) return "?";
   if (value > 0) return `+${value}`;
   if (value < 0) return `−${Math.abs(value)}`;

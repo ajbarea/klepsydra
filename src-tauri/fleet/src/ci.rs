@@ -105,24 +105,20 @@ fn change(v: &Value) -> Value {
     v.as_i64().map_or(Value::Null, Value::from)
 }
 
-fn backlog_repo(r: &Value) -> Option<Value> {
+/// One repo's counts, with its own 24-hour changes only while the TRENDS as a whole can be trusted.
+fn backlog_repo(r: &Value, trends: bool) -> Option<Value> {
     let repo = r["repo"].as_str().filter(|s| !s.is_empty())?;
     let issues = r["issues"].as_u64()?;
     let prs = r["prs"].as_u64()?;
-    Some(json!({ "repo": text(&Value::from(repo)), "issues": issues, "prs": prs }))
+    let by = |k: &str| if trends { change(&r[k]) } else { Value::Null };
+    Some(json!({
+        "repo": text(&Value::from(repo)), "issues": issues, "prs": prs,
+        "issues_change": by("issues_change"), "prs_change": by("prs_change"),
+    }))
 }
 
 fn backlog(v: &Value) -> Option<Value> {
     v.as_object()?;
-    let repos: Vec<Value> = v["repos"]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(backlog_repo)
-                .take(MAX_BACKLOG_REPOS)
-                .collect()
-        })
-        .unwrap_or_default();
     let changes = &v["changes"];
     let unread = count(&v["unread"]);
     let repo_incomplete = unread.as_u64().unwrap_or(0) > 0;
@@ -135,6 +131,15 @@ fn backlog(v: &Value) -> Option<Value> {
         && !repo_incomplete
         && totals_known;
     let incomplete = !complete;
+    let repos: Vec<Value> = v["repos"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| backlog_repo(r, complete))
+                .take(MAX_BACKLOG_REPOS)
+                .collect()
+        })
+        .unwrap_or_default();
     let changes = if incomplete {
         json!({"issues": null, "prs": null, "queue": null, "yours": null, "window_s": null})
     } else {
@@ -273,7 +278,10 @@ mod tests {
                 "issues": 11, "prs": 4, "queue": 3, "yours": 1, "unread": 0,
                 "complete": true,
                 "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
-                "repos": [{"repo": "pharos", "issues": 2, "prs": 1, "discard": "not forwarded"}],
+                "repos": [
+                    {"repo": "pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "discard": "not forwarded"},
+                    {"repo": "keryx", "issues": 9, "prs": 3, "issues_change": "4"},
+                ],
                 "discard": "not forwarded"
             }
         })
@@ -294,7 +302,10 @@ mod tests {
                 "unread": 0,
                 "complete": true,
                 "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
-                "repos": [{"repo": "pharos", "issues": 2, "prs": 1}]
+                "repos": [
+                    {"repo": "pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1},
+                    {"repo": "keryx", "issues": 9, "prs": 3, "issues_change": null, "prs_change": null},
+                ]
             })
         );
         let r = &v["red"][0];
@@ -317,6 +328,8 @@ mod tests {
 
         assert_eq!(backlog["unread"], 1);
         assert_eq!(backlog["complete"], false);
+        assert!(backlog["repos"][0]["issues_change"].is_null(), "a repo's own too");
+        assert_eq!(backlog["repos"][0]["issues"], 2);
         assert!(backlog["issues"].is_null());
         assert!(backlog["prs"].is_null());
         for key in ["issues", "prs", "queue", "yours", "window_s"] {

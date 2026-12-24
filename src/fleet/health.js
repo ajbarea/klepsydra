@@ -21,5 +21,5 @@ export function healthView(view) {
   if (failed) {
     return { hidden: false, label: `Fleet ${failed} failing`, tone: "red", title: `fleet doctor: ${failed} ${failed === 1 ? "check" : "checks"} failing`, rows, note: warnings };
   }
-  return { hidden: !warned, label: "Fleet ok", tone: warned ? "warn" : "ok", title: warned ? `fleet doctor: ${warnings}` : "fleet doctor: every check ok", rows, note: warnings };
+  return { hidden: !warned, label: warned ? `Fleet ${warnings}` : "Fleet ok", tone: warned ? "warn" : "ok", title: warned ? `fleet doctor: ${warnings}` : "fleet doctor: every check ok", rows, note: warnings };
 }

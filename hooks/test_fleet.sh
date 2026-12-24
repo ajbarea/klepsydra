@@ -680,6 +680,17 @@ fire session-start.json ".cwd = \"$repos/klepsydra\""
 now=1792353510 fire user-prompt.json ".cwd = \"$repos/klepsydra\" | .prompt = \"Read your brief at $work/briefs/brief.md\""
 check "brief first line fallback names it" "$(field .name)" '"Fix agy cards"'
 
+# The name stays the first task; `task` follows each new brief, and nothing else a prompt says.
+rm -f "$file"
+fire session-start.json '.session_title = "first-work"'
+check "no brief yet, no task" "$(field .task)" null
+now=1792353512 fire user-prompt.json '.prompt = "# Task: second work (Opus)  \n\nDo it"'
+check "a brief's heading is the task" "$(field '[.name, .task]')" '["first-work","second work (Opus)"]'
+now=1792353514 fire user-prompt.json '.prompt = "yes, go on\n# not a brief"'
+check "an answer keeps the task" "$(field .task)" '"second work (Opus)"'
+now=1792353516 fire user-prompt.json '.prompt = "## third work"'
+check "the next brief replaces it" "$(field .task)" '"third work"'
+
 rm -f "$file"
 fire session-start.json '.engine = "agy" | .session_title = "custom-agy"'
 check "agy engine title names it" "$(field .name)" '"custom-agy"'
