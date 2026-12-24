@@ -117,7 +117,7 @@ pub fn tell_soon(app: &AppHandle) {
     if let Err(e) = app.run_on_main_thread(move || {
         tell(&on);
     }) {
-        log::debug!("the meter's place was not told: {e}");
+        log::debug!(event = "klepsydra.meter.spot_not_told"; "the meter's place was not told: {e}");
     }
 }
 

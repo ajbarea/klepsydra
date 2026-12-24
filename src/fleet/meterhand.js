@@ -138,7 +138,7 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
         if (!(await until(() => !meterOn() || heard.layout !== layout || heard.level === level))) throw new Error("the meter did not answer.");
         drawn.size?.note("");
       } catch (err) {
-        log.error(`settings: the meter did not take size level ${level}`, err);
+        log.error("settings: the meter did not take a size", err, { event: "klepsydra.meter.size_failed", level, layout });
         drawn.size?.note(`Not changed: ${why(err)}`);
       }
     },
@@ -152,7 +152,7 @@ export function createMeterHand({ invoke, subscribe, meterOn, changed = () => {}
         if (x !== undefined || y !== undefined) hear(await invoke("move_meter", { x: x ?? null, y: y ?? null, on: on ?? null }));
         drawn.spot?.note("");
       } catch (err) {
-        log.error("settings: the meter did not move", err);
+        log.error("settings: the meter did not move", err, { event: "klepsydra.meter.move_failed" });
         drawn.spot?.note(`Not moved: ${why(err)}`);
       }
     },

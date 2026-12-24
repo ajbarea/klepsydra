@@ -8125,7 +8125,7 @@ def settings_rows_show_answers(wall):
     page.wait_for_timeout(SETTLE_MS)
     st = page.evaluate(SETTINGS_STATE)
     wall.check(
-        "ping" not in st["rows"] and len(st["rows"]) == 16 and st["autostart"] == "Start at login",
+        "ping" not in st["rows"] and len(st["rows"]) == 18 and st["autostart"] == "Start at login",
         "off Windows: no Ping row, and autostart is 'Start at login'",
         st["rows"],
     )
