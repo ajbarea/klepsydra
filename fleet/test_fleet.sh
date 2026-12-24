@@ -184,20 +184,25 @@ state() { # NAME STATE-JSON
 events() { cat "$work/$1.log"; }
 settle() { sleep 0.6; }
 # Locks held by order, not for a time a slow PC outlasts (#1046).
-# COMMAND, run while this suite holds LOCK: from before its start until it is done.
+# COMMAND, run while this suite holds LOCK: from before its start until it is done. One that waits
+# with no limit gets the lock after 5 min, and a line in its output that says so.
 while_held() { # LOCK COMMAND...
-  local fd rc
+  local fd rc free _
   exec {fd}>>"$1"; flock "$fd"
+  rm -f -- "$work/held-done"
+  { for _ in $(seq 1500); do [[ -e $work/held-done ]] && exit; sleep 0.2; done
+    echo "let go after 5 min: ${*:2} still ran with $1 held"; flock -u "$fd"; } & free=$!
   "${@:2}"; rc=$?
+  : >"$work/held-done"; wait "$free"
   flock -u "$fd"; exec {fd}>&-
   return "$rc"
 }
-# A flock for a command's PATH: it adds a line to $work/asked each time the command asks for a lock as
-# ASK_FOR says ("OPTIONS LOCK"), then runs the real one. All the command does before that is then done.
+# A flock for a command's PATH: it adds a line to $work/asked each time the command asks for ASK_LOCK with
+# options that match ASK_OPTS, then runs the real one. All the command does before that is then done.
 mkdir -p "$work/askbin"
 cat >"$work/askbin/flock" <<EOF
 #!/usr/bin/env bash
-[[ "\${*:1:\$#-1} \$(readlink "/proc/\$\$/fd/\${!#}" 2>/dev/null)" == "\$ASK_FOR" ]] && echo >>"$work/asked"
+[[ "\${*:1:\$#-1}" == \$ASK_OPTS && "/proc/\$\$/fd/\${!#}" -ef "\$ASK_LOCK" ]] && echo >>"$work/asked"
 exec $(command -v flock) "\$@"
 EOF
 chmod +x "$work/askbin/flock"
@@ -210,14 +215,15 @@ asked() { # N: wait until the lock was asked for N times
   return 1
 }
 # COMMAND, which asks for LOCK with OPTIONS while this suite holds it; CHANGE is made once
-# it has asked, and then the lock is let go.
+# it has asked, and then the lock is let go. One that never asks so is a failure of its own.
 changed_at_lock() { # CHANGE OPTIONS LOCK COMMAND...
   local fd rc change
   rm -f -- "$work/asked"
   exec {fd}>>"$3"; flock "$fd"
   { asked 1; "$1"; flock -u "$fd"; } & change=$!
-  ASK_FOR="$2 $3" PATH="$work/askbin:$PATH" "${@:4}"; rc=$?
-  echo >>"$work/asked" # a command that never asked: end the wait
+  ASK_OPTS=$2 ASK_LOCK=$3 PATH="$work/askbin:$PATH" "${@:4}"; rc=$?
+  [[ -s $work/asked ]] || check "$1: the command asked for ${3##*/} with flock $2" "never" "asked"
+  echo >>"$work/asked" # ends the wait of one that never asked
   wait "$change"; exec {fd}>&-
   return "$rc"
 }
@@ -5939,7 +5945,7 @@ wl_o=$(pane wlorch "$rot_idle"); wl_w=$(pane wlwork '{"above":["⏺ working"],"b
 printf '%s\n' "$wl_o" >"$FLEET_STATE/orchestrator.pane"
 printf '%s\tkv-larger\t/b.src\n' "$wl_w" >"$REGISTRY"
 mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; echo 0 >"$FLEET_STATE/ci/alerts.seen"
-ASK_FOR="-n $FLEET_STATE/.schedule-tick.lock" PATH="$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
+ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
 wl=$!
 sleep 1
 printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "main", "text": "CI Pipeline failed", "run_id": 1}' >>"$FLEET_STATE/ci/alerts.jsonl"
@@ -5974,7 +5980,7 @@ state wlorch2 "$rot_idle"
 wl_held() {
   rm -f -- "$work/asked"
   printf '%s\n' '{"wake": true, "kind": "red", "repo": "ariadne", "branch": "main", "text": "moving red", "run_id": 3}' >>"$FLEET_STATE/ci/alerts.jsonl"
-  asked 2
+  asked 2 || echo "never asked twice"
   grep -c 'SUBMIT fleet-watch: CI RED ariadne main' "$work/wlorch2.log"
 }
 held_n=$(while_held "$FLEET_STATE/.schedule-tick.lock" wl_held)
@@ -7541,10 +7547,14 @@ FLEET_KERYX="$work/kxslow/bin/keryx" bash "$here/fleet" voices heph >/dev/null 2
 wait
 check "#273 verify: Off then Heph clicked together ends as Heph, keryx on, as recorded" \
   "$(jq -r .voices "$KLEPSYDRA_DIR/prefs.json") $(cat "$FLEET_STATE/voices.applied") $(jq -c '[.enabled, (.speak_only | length)]' "$kc")" "heph heph [true,1]"
-# One that waits for the lock gives up after 32 s here, with rc 1.
-fv_idle() { fv --check >/dev/null 2>&1; echo -n "$? "; fv --if-changed >/dev/null 2>&1; echo "$?"; }
+fv_idle() { # each one's rc, and how often they asked for the lock
+  rm -f -- "$work/asked"
+  local -x ASK_OPTS='*' ASK_LOCK=$FLEET_STATE/voices.lock PATH=$work/askbin:$PATH
+  fv --check >/dev/null 2>&1; echo -n "$? "
+  fv --if-changed >/dev/null 2>&1; echo "$? $(cat "$work/asked" 2>/dev/null | wc -l)"
+}
 check "#273 verify 2: --check and an idle service pass never wait behind a running apply" \
-  "$(KERYX_WAIT_S=1 while_held "$FLEET_STATE/voices.lock" fv_idle)" "0 0"
+  "$(KERYX_WAIT_S=1 while_held "$FLEET_STATE/voices.lock" fv_idle)" "0 0 0"
 # A service pass that waited behind a failing run does not try keryx again.
 vreset; echo '{"speak_only":[]}' >"$kc"; : >"$kcalls"; : >"$FLEET_LOG"
 mkdir -p "$work/kxfail/bin" "$work/kxfail/src/keryx"; cp "$work/kx/src/keryx/__main__.py" "$work/kxfail/src/keryx/"

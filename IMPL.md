@@ -87,12 +87,14 @@
 - **Fails on main too** (#935, and `never_scrolls_comfortable`, `grows`, `idle_loop` in `scripts/test_wall_browser.py`): not this branch's.
 - **Not checked here**: the built Windows app, and its CPU on a real GPU. Then #700's own numbers.
 
-## Branch fix/lock-holds-1046 (#1046, part of #1019): the last fixed clocks of two suites
+## Branch fix/lock-holds-1046 (#1046, part of #1019): nine lock holds and five time limits
 - `fleet/test_trace.py`: the five wall-clock limits are one check, `check_linear`: scrub's CPU time from an eighth of an input to the whole, as a power of
   its size. 1 is linear, and the bound is halfway to what a rescan gives (2; 1.5 for the staircases).
 - `fleet/test_fleet.sh`: nine holds of a lock for 3 to 5 s. `changed_at_lock` holds it until the command has asked for it (`askbin/flock` writes that down),
   makes the change, then lets go. `while_held` holds it until the command is done. The watcher is asked twice, so its first refusal is over.
-- **Not in it** (out of scope): `held()` and the `sleep 0.3` waits in `fleet/test_headless.sh`, and the `sleep`s between two `fleet voices` runs.
+- **Not in it** (out of scope): the other `sleep`s of the fleet suite, #517's 2 s for a refused recover, `held()` and the `sleep 0.3` waits in `fleet/test_headless.sh`.
+- **Reviewed**: r1 (fresh Opus): 0 Blocking, 2 Should-fix (the voices check missed a pass that waits and then exits 0; a service that waits with no limit
+  hung the suite instead of failing), 3 nits. All fixed but one: #667's stand-in `flock` (`lockbin`) is a second one beside `askbin`'s.
 - **Verify**: `python3 -I fleet/test_trace.py`; `make test-fleet FLEET_SHARD=` resume, accounts, brief, watcher, recover, misc.
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
