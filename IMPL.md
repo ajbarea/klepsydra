@@ -9,6 +9,17 @@
 - Also (#780, first step): the day logs stay 90 days, not 2, so longer Streams spans have something to show. The app reads files by day, so Today costs the same.
 - **Next**: CI, merge, a full `fleet install` at a quiet moment (it also resizes the memory slices, doctor's other warning).
 - **Verify**: `make test-fleet FLEET_SHARD=doctor` (install and doctor checks), the shard with "back to the preferred account", and `python3 -I fleet/test_trace.py`.
+## Branch feat/card-fit-824 (#824, then #968): every worker's figure at one scale
+- **Slice** (layout only, today's art): `--stand-w` in `wall.css` is one length from the wall's width, shared by every worker's card; the figure hangs from the
+  card's top and the card's foot cuts it (`clip-path` on `.look`, now the card's own child, so the glow and outline stay whole). No `min-height` from a worker's
+  figure. The orchestrator's card is unchanged. A card taller than its figure (Full text) fades the figure's foot.
+- **Narrow**: the wall keeps 396 px for its cards from 404 to 452 px and gives them its sides (no step at a width, a scrollbar included). A worker's card with more to show than its figure is
+  deep gives up rows by measure (`src/fleet/tight.js`, the steps in `wall.css`): the reply's words (Play stays), the wrap-up's second line, the repo, then the ask's
+  or error's extra lines, and last a note's lines past two. Reviewed (fresh Opus each): r1 on 54c9eecc, 4 Should-fix; r2 on 00dcb79d, 1 Blocking and 3 Should-fix, which the measure replaced; r3 on 74a51e62, 1 Blocking (steps kept on a card Auto turned compact) and 4 Should-fix, fixed; r4 on af5c842e, no Blocking, 2 Should-fix (a click lost as a focused repo row went; Auto's unseen copy measured every tight card afresh), 3 nits, fixed. Known cost: when every tight card's words change in one snapshot the wall lays out 5 times, not 2. The orchestrator's card
+  is the same as before from 452 px up; under it, up to 32 px wider.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_wall_browser.py` with `workers_at_one_scale tight_cards_give_and_take figure_stands_on_its_card narrow_window_keeps_cards_inside`.
+- **Next**: the 14 new portraits and their check (branch feat/card-art-824), the wall that never scrolls in Auto, then #968's mockups for AJ's pick.
+  Art and its notes: `~/.local/state/fleet-orchestrator/avatars-824/` (KIT.md, cast/README.md).
 
 ## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
 - **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside
