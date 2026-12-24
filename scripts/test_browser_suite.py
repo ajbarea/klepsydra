@@ -17,6 +17,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -278,6 +279,21 @@ echo "${{0##*/}} $*" >>"{t}/log"
             finally:
                 del os.environ["KLEPSYDRA_FAIL_SHOTS"]
             self.assertIn("RuntimeError", said.getvalue())
+
+    def test_a_failed_check_names_its_case_file_and_line(self):
+        """GitHub's annotation lands on the check itself, and a long value keeps its end, where the cause is."""
+        code = compile("def check(got):\n    failed(None, 'what', got)\n\ndef a_case(got):\n    check(got)\n", "/runner/scripts/test_wall_browser.py", "exec")
+        suite = {"failed": browser_suite.failed}
+        exec(code, suite)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(out):
+            os.environ.pop("KLEPSYDRA_FAIL_SHOTS", None)
+            suite["a_case"]("x" * 2000 + "\nthe cause")
+        said = out.getvalue().splitlines()
+        self.assertEqual(said[0], "  at scripts/test_wall_browser.py:5 in a_case")
+        self.assertTrue(said[1].startswith("::error file=scripts/test_wall_browser.py,line=5,title=Browser check failed in a_case::what: xxx"), said[1][:200])
+        self.assertTrue(said[1].endswith("%0Athe cause"), said[1][-80:])
+        self.assertLess(len(said[1]), 1100)
 
     def test_an_element_that_never_rests_says_why(self):
         """A click that timed out names its cause: no frames, a moving element, or one at rest since."""

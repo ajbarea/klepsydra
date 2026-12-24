@@ -6753,7 +6753,9 @@ def water_clock_fits(wall):
         page.mouse.wheel(0, -300)
     page.keyboard.up("Shift")
     page.wait_for_timeout(600)
-    leak = page.evaluate("""() => { const L = window.__clockLayout, xs = L.xs(), c = document.getElementById('wc-ov');
+    # Read in a frame of the page, after its own drawing: a new layout (the page's minute, new data) wipes the
+    # canvas and draws it again in the next frame, and between the two it is blank (#659).
+    leak = page.evaluate("""() => new Promise((done) => requestAnimationFrame(() => done((() => { const L = window.__clockLayout, xs = L.xs(), c = document.getElementById('wc-ov');
       const dpr = c.width / L.plotW, gap = L.rows.find((r, i) => r.kind === 'gap' && i > 1);
       if (!(xs > 40 && xs < L.plotW - 200)) return { xs, skipped: true };
       const ctx = c.getContext('2d'), y = Math.round((gap.y + 2) * dpr), h = Math.max(1, Math.round((gap.h - 4) * dpr));
@@ -6761,7 +6763,7 @@ def water_clock_fits(wall):
       let lit = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
       const before = ctx.getImageData(Math.max(0, Math.round((xs - 120) * dpr)), y, Math.round(100 * dpr), h).data;
       let hatch = 0; for (let i = 3; i < before.length; i += 4) if (before[i] > 0) hatch++;
-      return { xs, lit, hatch, w, h }; }""")
+      return { xs, lit, hatch, w, h }; })())))""")
     # A wedge lights hundreds of pixels here (446 measured without the clip); the
     # tick lines and the Orchestrator row's marks above the gap light a few dozen.
     wall.check(not leak.get("skipped") and leak["hatch"] > 0 and leak["lit"] < leak["h"] * 12,

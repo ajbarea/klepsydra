@@ -98,16 +98,31 @@ def never_still(page, got):
     return f"{sel} is at rest now ({w['frames']} frames in 2 s, at {w['last']}), so what kept it from resting is over"
 
 
+def asked_at():
+    """The check under way: its suite's file, line and case, or None outside a suite."""
+    frame = sys._getframe()
+    while frame:
+        name = pathlib.Path(frame.f_code.co_filename).name
+        if re.fullmatch(r"test_\w+_browser\.py", name) and frame.f_code.co_name != "check":
+            return f"scripts/{name}", frame.f_lineno, frame.f_code.co_name
+        frame = frame.f_back
+    return None
+
+
 def failed(browser, what, got):
     """A check failed: an annotation on GitHub, and a picture of each open page where asked for."""
     global _shots
     for page in [p for ctx in browser.contexts for p in ctx.pages if not p.is_closed()] if browser else []:
         if why := never_still(page, got):
             print(f"  {why}")
-            what = f"{what} ({why})"
+            got = f"{got} ({why})"
+    at = asked_at()
+    if at:
+        print(f"  at {at[0]}:{at[1]} in {at[2]}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        text = f"{what}: {got}"[:900].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        print(f"::error title=Browser check failed::{text}")
+        text = f"{what}: {got}"
+        text = (text if len(text) <= 900 else f"{text[:600]} ... {text[-300:]}").replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error {f'file={at[0]},line={at[1]},' if at else ''}title=Browser check failed{f' in {at[2]}' if at else ''}::{text}")
     folder = os.environ.get("KLEPSYDRA_FAIL_SHOTS")
     if not folder or browser is None:
         return
