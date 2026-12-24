@@ -172,9 +172,9 @@ pane() { # NAME STATE-JSON
 # Gives a fake pane a new state and waits until it is on the screen (#674: a fixed 0.4 s
 # was too short on a busy runner, and what followed read the old screen).
 state() { # NAME STATE-JSON
-  local mark got="" end=$((SECONDS + 30))
-  printf '%s' "$2" >"$work/$1.json.new"
-  mark=$(stat -c '%i %.9Y' "$work/$1.json.new")
+  local mark=$BASHPID.$EPOCHREALTIME got="" end=$((SECONDS + 30)) rest=${2#"{"}
+  [[ $rest == "}" ]] || rest=,$rest
+  printf '{"mark":"%s"%s' "$mark" "$rest" >"$work/$1.json.new"
   mv -f -- "$work/$1.json.new" "$work/$1.json"
   until { read -r got <"$work/$1.json.drawn"; } 2>/dev/null; [[ $got == "$mark" ]]; do
     (( SECONDS < end )) || { check "state: $1 drew its new state" "not in 30 s" yes; return 0; }

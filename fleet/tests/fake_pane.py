@@ -7,8 +7,8 @@ the Remote Control menu. It takes keys as a terminal would and appends what
 happened to a log, one event per line (SUBMIT <text>, INTERRUPTED, RC ...).
 
 A test steers it through a JSON state file, re-read on every tick. Once a state
-the test put there is on tmux's screen, that file's inode and time of writing
-(stat -c '%i %.9Y') are written to STATE.drawn, so a test can wait for them.
+with a new "mark" is on tmux's screen, that mark is written to STATE.drawn, so a
+test can wait for it.
   above      transcript lines above the input box
   below      status lines below it
   busy       a turn is running (the spinner shows)
@@ -169,9 +169,10 @@ LOGIN_TEXT = "Login expired · Run /login to sign in again, or re-authenticate y
 LOGIN_BANNER = "  ⎿  " + LOGIN_TEXT
 
 
-def mark(st):
+def writing(f):
     """Which writing of a file this is: an inode alone is given out again once its file is gone."""
-    return f"{st.st_ino} {st.st_mtime_ns // 10**9}.{st.st_mtime_ns % 10**9:09d}"
+    st = os.stat(f)
+    return st.st_ino, st.st_mtime_ns
 
 
 class Pane:
@@ -200,9 +201,9 @@ class Pane:
         self.rc_name = None
         self.first_prompt = None
         self.typed = [(0.0, "")]  # (when, the box's text from then on), for echo_delay
-        self.file = None  # the state file as last read or written here (its mark)
-        self.fresh = None  # the mark of a state the test put there, not yet asked about
-        self.asked = []  # and of those drawn, whose cursor report is still to come
+        self.file = None  # which writing of the state file was last read or made here
+        self.mark = None  # the last mark asked about
+        self.asked = []  # the marks drawn, whose cursor report is still to come
 
     def args(self, argv):
         """Claude Code's arguments: the session id, Remote Control's name, the prompt."""
@@ -255,11 +256,9 @@ class Pane:
         try:
             with open(self.state_path, encoding="utf-8") as f:
                 state = json.load(f)
-                read = mark(os.fstat(f.fileno()))
+                self.file = writing(f.fileno())
         except (OSError, ValueError):
             return
-        if read != self.file:
-            self.file = self.fresh = read
         changed = False
         if "input" in state:
             self.input = state.pop("input")
@@ -275,13 +274,14 @@ class Pane:
 
     def save(self):
         try:  # a state the test put there since the last read is not written over
-            if mark(os.stat(self.state_path)) != self.file:
+            if writing(self.state_path) != self.file:
                 return
         except OSError:
             pass
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(self.state, f)
-        self.file = mark(os.stat(self.state_path))
+            f.flush()
+            self.file = writing(f.fileno())
 
     def submit(self):
         delay = float(self.state.get("submit_delay", 0))
@@ -368,7 +368,10 @@ class Pane:
 
     def key(self, data):
         if self.state.get("deaf"):
-            data = re.sub(rb"\x1b\[\d+;\d+R", self.on_screen, data)
+            data = re.sub(rb"\x1b\[\d+;\d+R", self.on_screen, self.buf + data)
+            part = re.search(rb"\x1b(\[[\d;]*)?$", data) if self.asked else None
+            at = part.start() if part else len(data)  # a report still coming in
+            data, self.buf = data[:at], data[at:]
             if data:
                 self.log("DEAF " + data.decode("utf-8", "replace"))
             return
@@ -600,11 +603,12 @@ class Pane:
         sys.stdout.flush()
 
     def ask(self):
-        """Ask tmux for a cursor report once a state the test put there is drawn: tmux
+        """Ask tmux for a cursor report once a state with a new mark is drawn: tmux
         answers in order, so only once it has read all that was drawn before it."""
-        if self.fresh is not None:
-            self.asked.append(self.fresh)
-            self.fresh = None
+        mark = self.state.get("mark")
+        if mark is not None and mark != self.mark:
+            self.mark = mark
+            self.asked.append(mark)
             sys.stdout.write("\x1b[6n")
             sys.stdout.flush()
 
