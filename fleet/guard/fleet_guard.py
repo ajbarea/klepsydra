@@ -295,7 +295,7 @@ READ_SETTING = way("read", "claude has no config command now, so its words would
 ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
-END_OWN = way("end-own", "To end a process you started, by its own number", "kill PID")
+END_OWN = way("end-own", "To end processes you started, type their numbers out, in a call of its own", "kill PID")
 SETTLE = way("settle", "A choice the fleet can settle, settle: search, decide on the evidence, do the reversible step, and record it in queue.md.")
 TELL_AJ = way(
     "tell-aj", "A step only AJ can do (sign, pay, log in, submit graded work, send to a person) is one line that says which of those it is",
@@ -2228,6 +2228,7 @@ def check_tmux(seg, pi, ctx, real=True):
         lib_t = own_fleet = words[j] == "t"
         other = any(re.match(r"TMUX(_TMPDIR=|=|$)", w) for w in ctx.all_words)  # set or unset, it names a server that is not the fleet's
         socket_named = control = conf = False
+        server = "the fleet's tmux server"
         k = 0
         while k < len(args) and args[k].startswith("-") and args[k] not in ("-", "--"):
             a = args[k]
@@ -2242,6 +2243,8 @@ def check_tmux(seg, pi, ctx, real=True):
                     if c == "L":
                         socket_named = True
                         other = other or v != FLEET_SOCKET
+                        if "$" in v:
+                            server = "a tmux server whose name is not typed out, so it may be the fleet's"
                         if not own_server([v]):
                             fleet_server = own_fleet = True
                     elif c in "Sf":
@@ -2262,7 +2265,7 @@ def check_tmux(seg, pi, ctx, real=True):
         if own_fleet and conf:
             ctx.deny(
                 "send",
-                "`tmux -f` on the fleet's tmux server would start it (when it is down) with a config the guard "
+                f"`tmux -f` on {server} would start it (when it is down) with a config the guard "
                 "cannot read, whose run-shell and hooks then run in every agent's server.",
                 own_tmux("-f FILE"),
             )
@@ -2276,7 +2279,7 @@ def check_tmux(seg, pi, ctx, real=True):
         if control:
             ctx.deny(
                 "send",
-                "`tmux -C` reads tmux commands from its input on the fleet's tmux server, where it can type into any pane.",
+                f"`tmux -C` reads tmux commands from its input on {server}, where it can type into any pane.",
                 own_tmux("-C"),
                 message(),
             )
@@ -2303,7 +2306,7 @@ def check_tmux(seg, pi, ctx, real=True):
             if "#(" in w or ("#{" in w and re.search(r"[ET][;:]", w)):
                 ctx.deny(
                     "send",
-                    "this gives the fleet's tmux server a format that runs a shell command (#(...), or an E or T modifier).",
+                    f"this gives {server} a format that runs a shell command (#(...), or an E or T modifier).",
                     own_tmux(),
                 )
                 return
@@ -2315,7 +2318,7 @@ def check_tmux(seg, pi, ctx, real=True):
             if own_fleet and piece in seq and name not in TMUX_READ and not (name or "").startswith("kill") and not killing:
                 ctx.deny(
                     "send",
-                    f"this runs `tmux {name or piece}` on the fleet's tmux server (a bare tmux in an agent's pane "
+                    f"this runs `tmux {name or piece}` on {server} (a bare tmux in an agent's pane "
                     "reaches it), where a session only reads (capture-pane, list-panes, display-message, show-options) "
                     "or opens a window of its own.",
                     *([RENAME_T] if lib_t and name is None else []),
@@ -2324,7 +2327,7 @@ def check_tmux(seg, pi, ctx, real=True):
                 return
             if name in TMUX_REFUSED or killing:
                 what = "kills or replaces an agent's pane" if killing or (name or "").startswith("kill") else "types into an agent's pane or runs commands there"
-                ctx.deny("send", f"this runs `tmux {name}` on the fleet's tmux server, which {what}.", *tmux_ways(name, piece, args[k:], what.startswith("kills"), other))
+                ctx.deny("send", f"this runs `tmux {name}` on {server}{', which ' + what if server.startswith('the ') else ''}.", *tmux_ways(name, piece, args[k:], what.startswith("kills"), other))
                 return
     if not starts:
         for w in words:
@@ -4867,7 +4870,7 @@ def kills_broad(parts):
     parent = any(
         (p == "ps" and any("ppid" in x for x in r)) or any(re.search(r"/proc/(\$\$|\$\{?BASHPID\}?|self)/(stat|status)\b", x) for x in r)
         for p, r, _ in parts
-    )  # fmt: skip
+    ) and not all(says_what(*x) for x in parts)  # fmt: skip
     for prog, rest, _ in parts:
         if prog in ("killall5", "skill") or (prog == "fuser" and has_opt(rest, ("-k", "--kill"))):
             return True
@@ -4878,12 +4881,30 @@ def kills_broad(parts):
     return False
 
 
+KILL_WORD = re.compile(r"(?<![\w-])(p?kill|killall5?|skill|fuser)(?![\w-])")  # in any program's words: system("kill "$2), os.kill(p, 9)
+
+
+def says_what(prog, rest, words):
+    """Whether a part that may end processes says itself which: a kill of numbers typed out ($! and
+    %1 are the shell's own jobs), or a pkill or killall whose pattern is. (Any other: it holds no kill.)
+    A name that holds the number does not count: what it holds here is not sure (#1032)."""
+    if prog == "kill":
+        pids = kill_pids(rest)
+        return bool(pids) and all(re.fullmatch(r"%?[1-9][0-9]*|\$!", x) for x in pids)
+    if prog in ("pkill", "killall"):
+        return not any("$" in w for w in rest)
+    return not any(KILL_WORD.search(w) for w in words)
+
+
 def kills(parts, target):
     """Whether the command runs kill, pkill or killall (itself or through
     xargs) with TARGET (claude, tmux) named by it or by a part that feeds it
-    (pgrep claude | xargs kill, kill $(pidof tmux), tmux's #{pane_pid})."""
+    (pgrep claude | xargs kill, kill $(pidof tmux), tmux's #{pane_pid}). Nothing
+    feeds kills that all say themselves what they end (kill 4242; ps aux | grep x)."""
     if not any(p in ("kill", "pkill", "killall") or (p == "xargs" and "kill" in w) for p, _, w in parts):
         return False
+    if all(says_what(*x) for x in parts):
+        parts = [x for x in parts if x[0] in ("pkill", "killall")]
     return lists_all(parts) or any(p in FEEDERS and feeds_target(p, rest, w, target) for p, rest, w in parts)
 
 
@@ -4920,11 +4941,14 @@ def check_kills(cmd, ctx):
     low = re.sub(r"\[(.)\]", r"\1", " ".join(killed_by(parts)).lower()) if ok else cmd.lower()  # (grep '[c]laude' keeps itself out)
     if "#{pane_pid}" in cmd and not any(p in ("pkill", "killall") for p, _, _ in parts):
         low = "claude"  # (a pane's process is its agent)
+    elif "#{pid}" in cmd:
+        low += " tmux"  # (the server's own)
     found = []
+    unsure = "the guard cannot tell which processes this ends, and the fleet's agents or their tmux server may be among them."
     if kills(parts, "tmux") or (not ok and hit and hit.group(0) == "tmux"):
-        found.append(("this kills the tmux server the fleet's agents run in.", [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
+        found.append(("this kills the tmux server the fleet's agents run in." if "tmux" in low else unsure, [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
     if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):
-        found.append(("this kills Claude Code processes, the fleet's agents, past fleet close's checks.", [CLOSE, END_OWN] if "claude" in low else [END_OWN, CLOSE]))
+        found.append(("this kills Claude Code processes, the fleet's agents, past fleet close's checks." if "claude" in low else unsure, [CLOSE, END_OWN] if "claude" in low else [END_OWN, CLOSE]))
     for why, ways in found[::-1] if "claude" in low and "tmux" not in low else found:
         ctx.deny("send", why, *ways)
 
