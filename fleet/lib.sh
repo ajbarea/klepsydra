@@ -1047,10 +1047,11 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
+  t load-buffer -b "fleet-$$" "$file" || { echo not-pasted; return; }
   # fleet schedule's send: from the paste on, a timeout may leave the text typed.
   # A mark that cannot be written never stops the paste.
-  t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :; } &&
-    t paste-buffer -p -d -b "fleet-$$" -t "$p" || { echo not-pasted; return; }
+  [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :
+  t paste-buffer -p -d -b "fleet-$$" -t "$p" || { echo not-pasted; return; }
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
   text=$(cat -- "$file"; echo x) text=${text%x}
   s=$(screen "$p")
