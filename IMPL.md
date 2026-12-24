@@ -18,7 +18,7 @@
 ## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
 - **Rule** (step 0, Windows 11's snap shapes): the cleanest shape wins (equal workers, straight edges, no holes), then the orchestrator is obvious in it. He is top left and takes every
   spare cell as one block, across the top row or down the left column. The left column only where the wall is at least 1.4 times as wide as high: by his figure's size alone a
-  half-width window would take it too, against the sketch. Never under two columns where two cards fit. Two sessions in a wide window: 3 to 2. Else the largest worker figure picks the columns.
+  half-width window would take it too, against the sketch. Never under two columns where two cards fit. Two sessions in a wide window: 3 to 2, and he stands at the card's full height beside his words, 0.7 of its width (Athena, 12-24). Else the largest worker figure picks the columns.
 - **Check**: every wall as a small thumbnail, in colour and in grey: he is picked out at once, with four and six equal cards too.
 - **His marks, none by colour or movement alone**: first place, a crest with the word "Orchestrator", a neutral double frame (never amber), a violet backdrop. They replace the
   larger moving figure as his sign in Compact too (#734 may move every figure, or none).
