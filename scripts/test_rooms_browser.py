@@ -259,6 +259,7 @@ def checks(run, browser, port, needs, shots):
     show_card(run, browser, port, needs)
     beside_streams(run, browser, port, needs)
     streams_words(run, browser, port, needs)
+    drawer_head(run, browser, port, needs)
     return blocks
 
 
@@ -1062,6 +1063,39 @@ AXIS = """() => {
 }"""
 
 
+HEAD = """() => {
+  const box = (s) => { const e = document.querySelector('#needs-room ' + s), r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, mid: (r.top + r.bottom) / 2, size: [Math.round(r.width), Math.round(r.height)] }; };
+  const h = document.getElementById('needs-title'), text = document.createRange(), body = document.querySelector('#needs-room .needs-body');
+  text.selectNodeContents(h);
+  return { title: { ...box('#needs-title'), lines: Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)), ink: text.getBoundingClientRect().right },
+    sub: box('.ny-sub'), full: box('.needs-full'), close: box('.needs-close'), edge: body.getBoundingClientRect().left + body.clientWidth, sideways: body.scrollWidth - body.clientWidth };
+}"""
+
+
+def drawer_head(run, browser, port, needs):
+    """The drawer's title, full screen and Close share a row at every width; the count goes under the title where it has no room beside it."""
+    sizes = {}
+    for name, width, panel in (("320", 1920, 320), ("320 less a scrollbar", 1920, 320), ("360", 1920, 360), ("480", 1920, 480), ("560", 1920, 560), ("700", 1920, 700), ("overlay", 945, None)):
+        page = open_wall(browser, port, "E", width, 1000, needs, panel_widths={"needs": panel} if panel else {})
+        page.click("#needs-pill")
+        if "scrollbar" in name:  # the app's, 15 px of the drawer; a headless browser's takes none
+            page.add_style_tag(content="#needs-room .needs-body { border-right: 15px solid transparent; }")
+        page.wait_for_timeout(200)
+        for words in (None, "28 open, 12 blocked"):
+            if words:
+                page.evaluate("(t) => { document.querySelector('#needs-room .ny-sub').textContent = t; }", words)
+            h = page.evaluate(HEAD)
+            t, sub, full, close = h["title"], h["sub"], h["full"], h["close"]
+            tag = f"E, the drawer's head at {name}{', a long count' if words else ''}"
+            run.check(t["lines"] == 1 and max(abs(t["mid"] - full["mid"]), abs(t["mid"] - close["mid"])) <= 2, f"{tag}: the title, full screen and Close share a row", h)
+            run.check(t["ink"] <= full["left"] and full["right"] < close["left"] and close["right"] <= h["edge"] and h["sideways"] <= 0, f"{tag}: none lies over another or runs out of the drawer", h)
+            beside = sub["top"] < t["bottom"] - 4
+            run.check(beside == (name in ("560", "700", "overlay")) and (sub["right"] <= full["left"] if beside else abs(sub["left"] - t["left"]) <= 1), f"{tag}: the count stands {'beside' if beside else 'under'} the title", h)
+            sizes[tag] = [full["size"], close["size"]]
+        page.close()
+    run.check(len({str(s) for s in sizes.values()}) == 1, "E, the drawer's head: both buttons keep their size at every width", sizes)
+
+
 def streams_words(run, browser, port, needs):
     """#1067: along the hours the accent is now's alone, midnight says its time and date in the plain ink, clear of
     its neighbours; and the lock's card says what its gold bands are."""
@@ -1109,6 +1143,11 @@ def capture_streams_shots(browser, port, needs, out_dir):
             page.mouse.move(3, 3)
             page.wait_for_timeout(300)
             page.screenshot(path=str(out_dir / f"klepsydra-1067-{width}-{theme}-open.png"))
+            if width == 1920:
+                page.focus("#needs-room .needs-resize")
+                page.keyboard.press("Home")
+                page.wait_for_timeout(300)
+                page.screenshot(path=str(out_dir / f"klepsydra-1067-{width}-{theme}-least.png"))
             page.close()
 
 
@@ -1727,6 +1766,7 @@ def main():
             elif args.only == "streams":
                 beside_streams(run, browser, port, needs)
                 streams_words(run, browser, port, needs)
+                drawer_head(run, browser, port, needs)
             else:
                 checks(run, browser, port, needs, args.shots)
             browser.close()

@@ -192,6 +192,14 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
     body[data-layout="E"] .ny-blocked .ny-acts { grid-column: 2; justify-content: flex-start; }
     body[data-layout="E"] .ny-blocked .ny-said { text-align: left; }
   }
+  /* The title and its buttons keep one row at every width. Where the count has no room between them it goes under
+     the title; toward the panel's least width the title's type gives way, never a button. */
+  @container needs (max-width: 519.98px) {
+    body[data-layout="E"] .ny-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 var(--space-3); }
+    body[data-layout="E"] .ny-head h2 { font-size: min(32px, 9cqi); white-space: nowrap; }
+    body[data-layout="E"] .ny-sub { grid-area: 2 / 1 / auto / -1; }
+    body[data-layout="E"] .ny-head :is(.needs-full, .needs-close) { margin-left: 0; }
+  }
 }
 
 /* The wall's status lanes. */
