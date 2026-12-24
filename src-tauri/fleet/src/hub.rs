@@ -33,7 +33,7 @@ fn lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
     static SAID: AtomicBool = AtomicBool::new(false);
     let guard = m.lock().ok();
     if guard.is_none() && !SAID.swap(true, Ordering::Relaxed) {
-        log::error!("a hub lock was poisoned by a panic on another thread; its windows will stop updating until klepsydra restarts");
+        log::error!(event = "klepsydra.hub.poisoned"; "a hub lock was poisoned by a panic on another thread; its windows will stop updating until klepsydra restarts");
     }
     guard
 }

@@ -17,6 +17,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::said::Failure;
+
 /// The helper's first line; the launcher's `SERVE_PROTOCOL` is the same text,
 /// which a guard test asserts.
 pub const PROTOCOL: &str = "klepsydra-serve 1";
@@ -159,10 +161,10 @@ fn read_line(r: &mut impl BufRead) -> Option<String> {
 /// The card's words for the helper's answer, as a call of its own would give
 /// them, or `said` when the helper's own time limit ended the call
 /// (timeout's 124, or 137 once it had to kill).
-fn answer(r: Reply, said: fn() -> String) -> Result<String, String> {
+fn answer(r: Reply, said: fn() -> String) -> Result<String, Failure> {
     match r.code {
-        124 | 137 => Err(said()),
-        code => crate::said::card_line(code == 0, &r.out, &r.err, || {
+        124 | 137 => Err(Failure::late(said())),
+        code => crate::said::card_line(Some(code), &r.out, &r.err, || {
             format!("The launcher exited with code {code}.")
         }),
     }
@@ -222,7 +224,7 @@ fn connect(started: Started, wait: Duration) -> Result<Arc<Conn>, String> {
     let refused = match hello.recv_timeout(wait) {
         Ok(Ok(before)) => {
             if let Some(l) = before.first() {
-                log::info!("launcher helper said {:?} before it was ready", cut(l));
+                log::info!(event = "klepsydra.helper.noise"; "launcher helper said {:?} before it was ready", cut(l));
             }
             return Ok(conn);
         }
@@ -327,11 +329,11 @@ impl Helpers {
         std::thread::spawn(move || {
             let slot = match start().and_then(|s| connect(s, wait)) {
                 Ok(c) => {
-                    log::info!(distro = key.as_str(); "launcher helper: ready");
+                    log::info!(event = "klepsydra.helper.ready", distro = key.as_str(); "launcher helper: ready");
                     Slot::Ready(c)
                 }
                 Err(e) => {
-                    log::warn!(distro = key.as_str(); "launcher helper: {e}");
+                    log::warn!(event = "klepsydra.helper.failed", distro = key.as_str(); "launcher helper: {e}");
                     Slot::Down(Instant::now())
                 }
             };
@@ -403,16 +405,16 @@ impl Helpers {
         words: &[String],
         (wait, take_wait): (Duration, Duration),
         said: fn() -> String,
-        fallback: impl FnOnce(Duration) -> Result<String, String>,
-    ) -> Result<String, String> {
+        fallback: impl FnOnce(Duration) -> Result<String, Failure>,
+    ) -> Result<String, Failure> {
         let started = Instant::now();
         let why = match self.call(key, start, words, (wait, take_wait)) {
             Outcome::Answered(r) => return answer(r, said),
-            Outcome::Late => return Err(said()),
+            Outcome::Late => return Err(Failure::late(said())),
             Outcome::Unavailable(why) => why,
             Outcome::NotTaken => "did not take the call",
         };
-        log::info!(distro = key; "launcher helper {why}; the jump starts a call of its own");
+        log::info!(event = "klepsydra.helper.passed_over", distro = key; "launcher helper {why}; the jump starts a call of its own");
         fallback(wait.saturating_sub(started.elapsed()))
     }
 }
@@ -428,6 +430,17 @@ mod tests {
 
     fn said() -> String {
         "timed out".into()
+    }
+
+    fn late() -> Result<String, Failure> {
+        Err(Failure::late(said()))
+    }
+
+    fn exited(code: i32, card: &str) -> Result<String, Failure> {
+        Err(Failure {
+            exit_code: Some(code),
+            ..Failure::from(card.to_owned())
+        })
     }
 
     const SEC: Duration = Duration::from_secs(1);
@@ -564,16 +577,13 @@ mod tests {
             answer(r(0, "Selected.", "a warning"), said),
             Ok("Selected.".into())
         );
-        assert_eq!(answer(r(124, "x", "y"), said), Err("timed out".into()));
-        assert_eq!(answer(r(137, "", ""), said), Err("timed out".into()));
-        assert_eq!(
-            answer(r(1, "out", "No pane."), said),
-            Err("No pane.".into())
-        );
-        assert_eq!(answer(r(1, "out", ""), said), Err("out".into()));
+        assert_eq!(answer(r(124, "x", "y"), said), late());
+        assert_eq!(answer(r(137, "", ""), said), late());
+        assert_eq!(answer(r(1, "out", "No pane."), said), exited(1, "No pane."));
+        assert_eq!(answer(r(1, "out", ""), said), exited(1, "out"));
         assert_eq!(
             answer(r(3, "", ""), said),
-            Err("The launcher exited with code 3.".into())
+            exited(3, "The launcher exited with code 3.")
         );
     }
 
@@ -979,10 +989,10 @@ mod tests {
             said,
             |l| {
                 left = Some(l);
-                Err("no answer".into())
+                Err("no answer".to_owned().into())
             },
         );
-        assert_eq!(r, Err("no answer".into()));
+        assert_eq!(r, Err("no answer".to_owned().into()));
         let left = left.expect("the old way was not taken");
         assert!(left <= Duration::from_millis(2700), "{left:?}");
         assert!(left >= 2 * SEC, "{left:?}");
@@ -1014,7 +1024,7 @@ mod tests {
                 }
             }
         }));
-        let again = |_| -> Result<String, String> { panic!("ran a taken jump again") };
+        let again = |_| -> Result<String, Failure> { panic!("ran a taken jump again") };
         let late = h.jump_or(
             "d",
             never(),
@@ -1023,7 +1033,7 @@ mod tests {
             said,
             again,
         );
-        assert_eq!(late, Err("timed out".into()));
+        assert_eq!(late, self::late());
         let limited = h.jump_or(
             "d",
             never(),
@@ -1032,7 +1042,7 @@ mod tests {
             said,
             again,
         );
-        assert_eq!(limited, Err("timed out".into()));
+        assert_eq!(limited, self::late());
     }
 
     #[test]

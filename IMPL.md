@@ -1,13 +1,19 @@
 # IMPL: klepsydra main
 
-## Branch fix/guard-kills (#1032): a kill whose numbers are typed out
-- **Slice**: stacked on fix/guard-1009 (#1029). `says_what`: when every part that may end processes says itself which (numbers typed out, `$!`, `%1`, a written pkill pattern), nothing beside it
-  feeds it. The messages say when the guard cannot tell which processes a kill ends, or which server a `tmux -L "$S"` reaches.
-- **Decided**: no variables. A first version worked out what `$p` or `$S` may hold; three reviews found 2 Blocking and 7 Should-fix there (a name set on only some path, arithmetic,
-  `export $(cat .env)`), and on the week's calls it freed 5 of 24. Without it: 19 freed of 746 calls with a kill or tmux, none newly refused. A loop over typed numbers beside a `ps` stays refused.
-- **Known gaps, as on main**: `kill $CLAUDE_PID` (the pane's own claude; to #926), `for p in -1; do kill -9 $p; done`, `pkill "$X"`, a program held in a variable (#812).
-- **Reviewed**: r4 on the rewrite (468f546d): 0 Blocking, 1 Should-fix (a broken copy no row caught), 5 nits; the row, a message and the doc fixed, the rest are true on main too or need no change.
-- **Next**: the case table and copies in the pool (scratch `mutk.sh`), the week's replay, gate, PR after #1029. Also misfire bbd2f7ae3fb3 if small.
+## Branch feat/shared-log-lines-1017 (#1017, techne#654 step 2): the app's log lines follow the shared schema
+- `src-tauri/fleet/src/logfmt.rs` writes the line, `mask.rs` hides secrets (techne's `applog.py` is the reference; the schema and samples in
+  `fleet/tests/fixtures/log/` are techne's own, brought in by its `sync_logger.py`: never edit them here).
+- `last_run.rs` reads how the last run ended before this one writes; `logging.rs` writes `process.start`, `process.stop` (the doctor needs it last) and panics.
+- A call: `launch.rs` `Call` and `said.rs` `Failure`. Split: `split.rs` `went`, one line a change. Pages: `log.js` sends one JSON text, `fields`.
+- Review r1 (fresh Opus, on 8d627f14): 4 Blocking (one cause each: source tests in `src/*.test.js` the change had not updated), 5 Should-fix, 6 nits,
+  all fixed. A line cut to fit is masked first; WSL's error is told by its code (`Wsl/...`, `MessageErrorCode` in microsoft/WSL), with or without advice.
+- Review r2 (fresh Opus, on bfa82ebf): 0 Blocking, 1 Should-fix, 4 nits, all fixed: WSL's warnings go to stderr and its errors to stdout, and
+  with no distro it gives no code (its exit code, below 0, tells it instead).
+- Review r3 (fresh Opus, on the r2 fixes): clean, two nits. Fixed: a WSL warning of several lines was read as the reason. Left: `docs/fleet.md`
+  still names four fields for `fleet.log`, which the shell writer's PR brings up to the schema.
+- Next: the shell writer (`flog` in `fleet/lib.sh`, the hooks) on its own branch, after this one is up.
+- Open: page lines have no event yet but the clock's; lines of other crates have `event: null`; no run id reaches the launcher's scripts.
+- Verify: `cargo test -p klepsydra-fleet`, `bash scripts/build-windows.sh --check`, `node --test src/log.test.js`.
 
 ## Branch feat/calm-streams-1016 (#1016): Today is the streams
 - **Slice**: `src/fleet/calm.js` (pure: row sizes, shares, Auto, what the now edge says), `clock.js` and `clock.css` (one calm layout: the app at every width, the served

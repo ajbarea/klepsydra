@@ -288,7 +288,7 @@ mod win {
     /// Store `now` and tell the app when it differs from before.
     fn tell(now: bool) {
         if OCCLUDED.swap(now, Ordering::Relaxed) != now {
-            log::debug!(covered = now; "the wall's page {}", if now { "is covered" } else { "shows" });
+            log::debug!(event = "klepsydra.occlusion.changed", covered = now; "the wall's page {}", if now { "is covered" } else { "shows" });
             CHANGED.with(|c| {
                 if let Some(changed) = c.borrow().as_ref() {
                     changed(now);
@@ -305,7 +305,7 @@ mod win {
             .name("wall-occlusion".into())
             .spawn(move || run(wall, changed));
         if let Err(e) = spawned {
-            log::warn!("the wall's occlusion watch did not start: {e}");
+            log::warn!(event = "klepsydra.occlusion.watch_failed"; "the wall's occlusion watch did not start: {e}");
         }
     }
 
@@ -394,7 +394,7 @@ mod win {
                 )]),
             );
             if g.iter().any(|h| h.is_invalid()) {
-                log::warn!("some window events will not reach the wall's occlusion watch; it still looks every second");
+                log::warn!(event = "klepsydra.occlusion.hook_failed"; "some window events will not reach the wall's occlusion watch; it still looks every second");
             }
         });
     }
@@ -481,7 +481,7 @@ mod win {
         // Closed or minimized is page_seen's to judge; a move in progress may be uncovering it.
         let moving = MOVING.with(|m| match m.get() {
             Some(at) if at.elapsed() > MOVE_LIMIT => {
-                log::warn!("a window move never reported its end; the occlusion watch looks again");
+                log::warn!(event = "klepsydra.occlusion.move_unended"; "a window move never reported its end; the occlusion watch looks again");
                 m.set(None);
                 false
             }
