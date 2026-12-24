@@ -936,9 +936,14 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
      0.05 ms for `status`). It reads `status` now; a browser run reads about a quarter higher (299 MiB against 375), the rest the same.
   2. **Linux's, on GitHub's runners**: a72f73c4dd9b (6.19.9, 7.0) hides an exiting process from the cap's OOM scan; ff056011e9f7 mends it (7.3.10, 7.4; CVE-2026-157470). This PC's 6.18.58.1
      never had it (17 files of Microsoft's tag equal v6.18.58).
+- **Measured here** (forced case, both stand-ins lived): the two shipped samplers with 10 ms between readings, main's 18 of 32, the fixed one 30 of 30.
+  At one reading a second main's 59 of 62, the fixed one 60 of 60: too rare there to tell apart by itself.
 - **Decided**: no slice setting changes. `fleet doctor` warns on a kernel with the bug, since a WSL update can bring one.
 - **Ruled out**: multi-gen LRU (not in this kernel), `ps` readers (1 of 15 with and without), any Microsoft change to the exit path.
 - **Test**: `forced` makes the case happen on purpose (a child at the lowest priority on a busy processor, stand-ins reading their swap back). It is judged on a good kernel and only
-  printed on one with the bug. A live run is run again, at most 4 tries, only on a bad kernel whose log has the bug's shape (`kernel_lost_victim`); a killed stand-in never passes.
-- **Next**: rates before and after, mutants (ranks, cap), 100 live repeats on GitHub, Opus review until clean, merge.
+  printed on one with the bug. A live run is run again, at most 4 tries, only on a bad kernel whose log has the bug's shape (`kernel_lost_victim`); a killed stand-in never passes:
+  each says its rank and that it lived to the end.
+- **Reviewed**: r1 at 69077f95: 1 Blocking (a stand-in killed after its child's end still passed `live`), 3 Should-fix (a broken rank could read as the kernel's bug; holes in the
+  memory map check; 7.4-rc1 to rc4 called safe), 3 nits; all fixed.
+- **Next**: PR #1102: 100 live repeats on GitHub at the last commit, r2, merge.
 - **Verify**: `make test-slice`; `gh workflow run ci.yml --ref fix/slice-race-471 -f slice_live_repeat=50`.

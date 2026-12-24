@@ -49,8 +49,8 @@ trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 # Whether the kills in slice TOP (kernel_kills on stdin) are the kernel bug that
-# kernel_loses_oom_victims names, and nothing of ours: every one of the KIDS ranked
-# children was killed first, no ranked process was left, and at each stand-in's kill at
+# kernel_loses_oom_victims names, and nothing of ours: the KIDS ranked children, and no
+# other ranked process, were killed first, no ranked process was left, and at each stand-in's kill at
 # least half of the last child's memory was still charged to the slice while no process
 # in the kernel's list held it. Any other order (a rank swapped or missing) is not it.
 kernel_lost_victim() { # TOP KIDS
@@ -63,7 +63,7 @@ kernel_lost_victim() { # TOP KIDS
       match($0, /anon-rss:[0-9]+/); anon = substr($0, RSTART + 9, RLENGTH - 9) + 0
       if ($0 ~ /oom_score_adj:1000$/) { killed++; last = anon; next }
       agents++
-      if (killed < kids || ranked || used - held < last / 2) other = 1
+      if (killed != kids || ranked || used - held < last / 2) other = 1
     }
     END { exit !(agents && !other) }'
 }
@@ -184,13 +184,28 @@ check "the floor takes claude back to 0 from an inherited 1000" "$(bash -c "echo
 echo "what lets the kernel kill an agent beside a dying job (#471)"
 # A process killed while its memory map is read leaves the slice, but its memory stays counted
 # until the read ends; the kernel sees no kill under way and takes an agent. The forced
-# case below lost a stand-in in 9 of 12 runs with a reader of the child's map, in 0 of 12 without.
-check "no fleet program reads a process's memory map" \
-  "$(cd "$here/.." && grep -rnE --include='*.sh' --include='*.py' --include='*.js' --include='*.mjs' --include='*.rs' 'sma[p]s|numa_ma[p]s|pagema[p]' fleet hooks scripts statusline src src-tauri/src | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)')" ""
+# case below lost a stand-in in 9 of 12 runs beside a program that read the child's map
+# without a pause, in 0 of 12 without it.
+map_readers() { # DIR: the lines of its programs that read a memory map, comments and this test left out
+  (cd "$1" && grep -rnIE --exclude-dir=target --exclude-dir=node_modules --exclude-dir=gen --exclude='*.md' --exclude='*.json' --exclude=test_slice.sh \
+    'smaps|numa_maps|pagemap|memory_full_info|memory_maps|/maps\b|\bpmap +[-0-9$"]' \
+    fleet hooks scripts statusline src src-tauri 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)')
+}
+mkdir -p "$work/maps/fleet" "$work/maps/src-tauri/fleet/src"
+# shellcheck disable=SC2016 # the samples' own text
+printf '# smaps in a comment\ncat "/proc/$p/%s"\n' smaps_rollup >"$work/maps/fleet/fleet"
+# shellcheck disable=SC2016
+printf 'cat /proc/$p/%s\n%s -x "$p"\n' maps pmap >"$work/maps/fleet/a.sh"
+printf 'p.%s()\np.%s()\n' memory_full_info memory_maps >"$work/maps/fleet/b.py"
+printf 'read("/proc/1/%s")\n' smaps >"$work/maps/src-tauri/fleet/src/scan.rs"
+check "a memory map reader is found in any program, by any of its names" "$(map_readers "$work/maps" | cut -d: -f1,2 | sort | paste -sd' ')" \
+  "fleet/a.sh:1 fleet/a.sh:2 fleet/b.py:1 fleet/b.py:2 fleet/fleet:2 src-tauri/fleet/src/scan.rs:1"
+check "no fleet program reads a process's memory map" "$(map_readers "$here/..")" ""
 kernels() { local k; for k in "$@"; do kernel_loses_oom_victims "$k" && printf 'bug ' || printf 'ok '; done; }
 check "the kernels that lose a dying job, and the ones before and after" \
   "$(kernels 6.18.58.1-microsoft-standard-WSL2 6.18.99 6.19.8 6.19.9 7.0.0-1024-azure 7.0.0 7.1.12 7.3.9 7.3.10-1 7.4.0 7.4 8.0.1)" \
   "ok ok ok bug bug bug bug bug ok ok ok ok "
+check "7.4's release candidates: the fix came with the fifth" "$(kernels 7.4.0-rc1 7.4.0-rc4-next 7.4.0-rc5 7.4.0-rc10)" "bug bug ok ok "
 check "a release it cannot read is not called broken" "$(kernels junk 7)" "ok ok "
 # What the kernel said in a run that failed so (CI run 51661395357, cut to the lines and fields read).
 cat >"$work/kills" <<'EOF'
@@ -228,6 +243,7 @@ EOF
 lost() { kernel_lost_victim k353test116404_1.slice "${1:-2}" && echo bug || echo no; }
 check "a real failed run reads as the kernel's bug" "$(lost <"$work/kills")" "bug"
 check "not when a child had not been killed yet" "$(lost 3 <"$work/kills")" "no"
+check "not when more ranked processes were killed than the children (a stand-in at 1000)" "$(lost 1 <"$work/kills")" "no"
 check "not when the kills were in another slice" "$(sed 's/k353test116404_1/k353test9_1/g' "$work/kills" | lost)" "no"
 check "not when no stand-in was killed" "$(sed '/python3 invoked oom-killer: oom_score_adj=0$/,$d' "$work/kills" | lost)" "no"
 check "not with the ranks removed (every process at 0)" "$(sed -E 's/(oom_score_adj[:=])1000$/\10/; s/ 1000 python3$/ 0 python3/' "$work/kills" | lost)" "no"
@@ -294,12 +310,15 @@ standin() { # I ARGS...
   bash -c "echo 1000 >/proc/self/oom_score_adj; exec $cmd" >"$work/scope$i.out" 2>&1 &
   pids+=($!)
 }
-# Asks both stand-ins to end; a scope still running then (a throttled one
-# stalls rather than dies) is stopped, so the wait ends.
+# Asks both stand-ins to end and gives them 10 s to say so; a scope still running then (a
+# throttled one stalls rather than dies) is stopped, so the wait ends.
 standins_down() {
   local i
   : >"$work/stop"
-  sleep 1
+  for (( i = 0; i < 100; i++ )); do
+    kill -0 "${pids[0]}" 2>/dev/null || kill -0 "${pids[1]}" 2>/dev/null || break
+    sleep 0.1
+  done
   for i in 1 2; do systemctl --user stop "k353test$$-$live_n-$i.scope" 2>/dev/null; done
   for i in "${pids[@]}"; do wait "$i" 2>/dev/null; done
 }
@@ -312,7 +331,8 @@ slice_event() { # FILE FIELD
 said() { sed 's/^ready .*/ready/' "$work/standin$1.log" 2>/dev/null | paste -sd' '; } # I
 
 # Two children that grow past the cap: the kernel kills them, never a stand-in.
-# Returns 3, with nothing judged, when the kernel's own bug spoiled the run.
+# Returns 3, with nothing judged, when the kernel's own bug spoiled the run: never when a
+# stand-in ran at another rank than 0, which is a fault of ours.
 live() {
   local fail_before=$fail i pids=() low=999999 a end alive=1 cg
   slices_up
@@ -336,7 +356,8 @@ live() {
   done
   standins_down
   cg=$(systemctl --user show -p ControlGroup --value "$sub")
-  if (( kernel_bug )) && kernel_kills | kernel_lost_victim "$top" 2; then
+  if (( kernel_bug )) && [[ "$(said 1) | $(said 2)" == "ready rank 0"*" | ready rank 0"* ]] &&
+    kernel_kills | kernel_lost_victim "$top" 2; then
     slices_down
     return 3
   fi
@@ -348,7 +369,7 @@ live() {
   check "and went OOM itself (memory.events.local oom)" "$(( $(slice_event memory.events.local oom) + 0 > 0 ))" "1"
   check "which killed in the slice (memory.events oom_kill)" "$(( $(slice_event memory.events oom_kill) + 0 > 0 ))" "1"
   for i in 1 2; do
-    check "stand-in $i outlived its child, which the cap killed (SIGKILL: -9)" "$(said "$i")" "ready child -9"
+    check "stand-in $i, at rank 0, lived to the end; the cap killed its child (SIGKILL: -9)" "$(said "$i")" "ready rank 0 child -9 lived"
   done
   check "WSL's MemAvailable stayed above the margin (lowest ${low} MiB)" "$(( low > live_margin ))" "1"
   # Which process the kernel ended, what every process held then and what asked for the memory.
@@ -369,7 +390,7 @@ live() {
 # Returns 3, with nothing judged, when no stand-in asked in time.
 forced_runs=0 forced_lived=0 forced_waited=0
 forced() {
-  local fail_before=$fail pids=() busy end cg asked killed got
+  local fail_before=$fail pids=() busy end cg asked killed got want="ready rank 0 child -9 lived | ready rank 0 lived"
   slices_up
   python3 "$work/busy.py" "$work/readygrown" "$work/stop" &
   busy=$!
@@ -383,12 +404,12 @@ forced() {
   asked=$(slice_event memory.events.local oom) killed=$(slice_event memory.events oom_kill)
   got="$(said 1) | $(said 2)"
   forced_runs=$((forced_runs + 1))
-  [[ $got == "ready child -9 lived | ready lived" ]] && forced_lived=$((forced_lived + 1))
+  [[ $got == "$want" ]] && forced_lived=$((forced_lived + 1))
   # More calls for a kill than kills: a stand-in did ask while the child was still dying.
   # Without one the child was gone too soon (2 runs of 60) and the run shows nothing.
   if (( ${asked:-0} > ${killed:-0} )); then
     forced_waited=$((forced_waited + 1))
-  elif (( ! kernel_bug )) && [[ $got == "ready child -9 lived | ready lived" ]]; then
+  elif (( ! kernel_bug )) && [[ $got == "$want" ]]; then
     slices_down
     return 3
   fi
@@ -397,7 +418,7 @@ forced() {
     kernel_kills | kernel_lost_victim "$top" 1 && echo "       the kernel lost sight of the dying child, its known bug"
   else
     check "a slow end: both stand-ins outlive the child the cap killed, asking for memory meanwhile (${asked:-?} times, ${killed:-?} killed)" \
-      "$got" "ready child -9 lived | ready lived"
+      "$got" "$want"
     if (( fail > fail_before )); then
       echo "  the kernel's own account of this run:"
       kernel_kills | tail -60 | sed 's/^/    /'
@@ -416,7 +437,8 @@ held = bytearray(110 << 20)
 for i in range(0, len(held), 4096):
     held[i] = 1
 cg = open("/proc/self/cgroup").read().strip().split("::", 1)[-1]
-open(sys.argv[1], "w").write(f"ready {cg}\n")
+rank = open("/proc/self/oom_score_adj").read()
+open(sys.argv[1], "w").write(f"ready {cg}\nrank {rank}")
 open(sys.argv[4], "w").close()
 for _ in range(600):
     if os.path.exists(sys.argv[5]):
@@ -429,6 +451,7 @@ for _ in range(600):
     if os.path.exists(sys.argv[3]):
         break
     time.sleep(0.1)
+open(sys.argv[1], "a").write("lived\n")
 EOF
   # The child grows by 10M up to 250M, then stops on its own: with no cap at all
   # (the slice flag removed) the test still never holds more than about 720M.
@@ -458,7 +481,7 @@ def use(held):
         held[i] = 1
 held = bytearray(90 << 20)
 use(held)
-open(log, "w").write("ready\n")
+open(log, "w").write("ready\nrank " + open("/proc/self/oom_score_adj").read())
 open(mine, "w").close()
 until = time.monotonic() + 60
 while not os.path.exists(other) and time.monotonic() < until:

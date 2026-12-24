@@ -1717,12 +1717,13 @@ fleet_slice_opts() { # orchestrator|worker
 # hides a process from the memory cap's OOM scan once it starts to exit, all its memory
 # still counted, so the kernel sees no kill under way and takes the next process; ff056011e9f7
 # (in 7.3.10 and 7.4) mends it. No rank or slice setting does. The 6.18 series never had it.
-# A distribution that mends its own older kernel still counts as having the bug here.
+# 7.4's first four release candidates have it. A distribution that mends its own older
+# kernel still counts as having the bug here.
 kernel_loses_oom_victims() { # [RELEASE]
-  local v
-  [[ ${1:-${FLEET_KERNEL:-$(uname -r)}} =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))? ]] || return 1
-  v=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[4]:-0}))
-  (( (v >= 6019009 && v < 6020000) || (v >= 7000000 && v < 7003010) ))
+  local v rc
+  [[ ${1:-${FLEET_KERNEL:-$(uname -r)}} =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))?(-rc([0-9]+))? ]] || return 1
+  v=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[4]:-0})) rc=$((10#${BASH_REMATCH[6]:-99}))
+  (( (v >= 6019009 && v < 6020000) || (v >= 7000000 && v < 7003010) || (v == 7004000 && rc < 5) ))
 }
 
 # The words a fleet claude's command starts with: a shell that sets its

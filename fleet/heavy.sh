@@ -806,7 +806,7 @@ job=$!
 # Never from smaps_rollup, whose PSS would count shared memory once: a process killed
 # at the memory cap while its map is read keeps its memory until the read ends, out of
 # the kernel's sight, and the kernel then kills an agent too (#471). One such read took up to
-# 280 ms here, one of status under 0.1 ms.
+# 280 ms here. A read of status holds the memory too, for under 1 ms.
 tree_mib() { # ROOT: REPLY, in MiB
   local f l p a i s=0
   local -A par=() grp=()

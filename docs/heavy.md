@@ -86,7 +86,8 @@ peak is `-` when no sample was taken, and such a run teaches the estimate
 nothing. Peak memory is the resident memory (anon plus shmem, from `/proc/PID/status`)
 summed over the run's process group and every process descended from it,
 sampled every `FLEET_HEAVY_SAMPLE_S` seconds. Memory that processes share counts once
-for each of them, so a browser run reads about a quarter high; the exact reading (PSS, from
+for each of them, so a browser run reads about a quarter high, and a job whose processes
+were all forked from one large parent several times too high; the exact reading (PSS, from
 `smaps_rollup`) holds a process's memory while it is read, and a job killed at the memory
 cap in that moment could take an agent with it (#471). A daemon that detaches (a tmux
 server) escapes the measure. Past 2000 lines the log moves to `heavy-runs.tsv.1`
