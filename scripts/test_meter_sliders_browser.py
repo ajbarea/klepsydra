@@ -232,10 +232,13 @@ def past_an_edge_and_back(wall):
             page.wait_for_timeout(120)
         return meter(page)["at"], rest(page)
 
+    tall = "document.querySelector('#row-meter_spot').getBoundingClientRect().height"
+    before = page.evaluate(tall)
     seen = [press(X, "ArrowLeft")[0][0] for _ in range(3)]
     at, st = press(Y, "ArrowDown", "ArrowDown")
     wall.check(seen == [0, -1, -2] and at == [-2, 1261], "an arrow goes through an edge one pixel at a time", [seen, at])
     wall.check([st["x"][1], st["y"][1], *st["says"]] == ["2 pixels past the left edge", "1 pixel past the bottom edge", "-1% across, 2 px off the left", "101% down, 1 px off the bottom"], "and says how far past it is", [st["x"], st["y"], st["says"]])
+    wall.check(page.evaluate(tall) == before, "in a row as tall as before, so nothing below it jumps", [before, page.evaluate(tall)])
     back = [press(X, key)[0][0] for key in ("PageUp", "PageUp", "PageDown", "PageDown")]
     wall.check(back == [0, 214, 0, -105], "a Page key stops at the edge on its way", back)
     _, st = press(Y, "End")
