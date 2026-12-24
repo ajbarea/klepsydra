@@ -523,6 +523,7 @@ const clock = createClock({
   log,
   controls: document.getElementById("day-ctl"),
   density: () => (served ? sentDensity : choice),
+  keyTaken: (e) => rooms.takesKey(e),
   onAnswer: inTauri
     ? (id, button, note) => {
         const c = latest.cards.find((x) => x.id === id);
@@ -653,12 +654,13 @@ const rooms = createRooms({
   countAll: served ? () => (wallState(sessions) === "ended" && !revealed ? 0 : sessions.length) : null,
   // A replay shows the asks of its own moment, not the new one.
   poolShows: () => document.body.classList.contains("streams-calm") && replay == null,
+  onFull: (on) => clock.cover(on),
   onLayout: () => {
     render();
     showDensity();
   },
   onView: (view) => {
-    showDay(view === "day");
+    showDay(view === "day" && settingsEl.hidden); // a layout picked in Settings can bring it back: it draws on the way out
     showDensity(); // back on the wall: decided before it paints
   },
 });
@@ -2350,12 +2352,10 @@ if (inTauri) {
 }
 
 // Amber Door's panel stands beside the wall, under the bar (a standard side sheet):
-// its top follows the bar's foot as the bar wraps or scrolls away.
-let doorFrame = 0;
-const placeDoor = () => {
-  cancelAnimationFrame(doorFrame);
-  doorFrame = requestAnimationFrame(() => document.body.style.setProperty("--bar-foot", `${Math.max(0, Math.round(bar.getBoundingClientRect().bottom))}px`));
-};
+// its top follows the bar's foot as the bar wraps or scrolls away. An observer and
+// a scroll both run once a frame, before its paint: waiting for a frame would show
+// the panel over a bar that wraps as it opens.
+const placeDoor = () => document.body.style.setProperty("--bar-foot", `${Math.max(0, Math.round(bar.getBoundingClientRect().bottom))}px`);
 new ResizeObserver(placeDoor).observe(bar);
 addEventListener("scroll", placeDoor, { passive: true });
 

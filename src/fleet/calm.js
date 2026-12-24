@@ -23,6 +23,29 @@ export const axisSize = (least = 0) => (least ? 24 : AXIS_H);
 /** The lock's canal, up from its row's foot: its top and its foot. */
 export const CANAL = { top: 15, foot: 4 };
 
+const LABEL_PAD = 4; // clear of a label on each side of an hour's words
+/**
+ * The words along the hours, [{x, text, midnight}]: each tick `{x, midnight,
+ * time, day}` says its time, and midnight its date too. Where both do not fit
+ * between the hours beside it, the plot's ends and `now` (the now label's
+ * `{left, right}`, or null), midnight says the date alone, before any hour.
+ * `wide(text)` is a text's width, `width` the plot's.
+ */
+export function axisLabels(ticks, width, now, wide) {
+  const box = (t, text) => { const half = wide(text) / 2 + LABEL_PAD; return { x: t.x, text, midnight: t.midnight, left: t.x - half, right: t.x + half }; };
+  const fits = (b, others) => b.left >= 0 && b.right <= width && others.every((o) => b.right <= o.left || b.left >= o.right);
+  const taken = now ? [now] : [];
+  const nights = ticks.filter((t) => t.midnight && fits(box(t, t.day), taken));
+  const dates = nights.map((t) => box(t, t.day));
+  const hours = ticks.filter((t) => !t.midnight).map((t) => box(t, t.time)).filter((b) => fits(b, [...taken, ...dates]));
+  // With no hour beside it, a midnight needs no time to tell it from one.
+  const both = nights.map((t, i) => {
+    const b = box(t, `${t.time} ${t.day}`);
+    return hours.length && fits(b, [...taken, ...hours, ...dates.filter((_, j) => j !== i)]) ? b : dates[i];
+  });
+  return [...hours, ...both].sort((a, b) => a.x - b.x).map(({ x, text, midnight }) => ({ x, text, midnight }));
+}
+
 const RISE_H = 5; // the flood's room with nobody queued: a past queue still shows as a ripple
 const LEVEL_H = 9; // and a level more for each agent queued now
 const LEVELS = 4;

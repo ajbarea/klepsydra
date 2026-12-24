@@ -274,7 +274,7 @@ export function createSidePanel({
       layout();
       // show() focuses the first control inside; a panel reopened at load
       // leaves focus where it was, and a modal/overlay one starts at its title.
-      if (focus === true || (!focus && mode !== "docked")) title?.focus();
+      if (focus === true || (!focus && mode !== "docked")) title?.focus({ preventScroll: true });
       else if (focus) focus.focus();
       else if (dialog.contains(document.activeElement)) {
         if (before && !dialog.contains(before)) before.focus({ preventScroll: true });
@@ -541,6 +541,10 @@ export function createSidePanel({
       else if (view === "shut") setView("docked", focus);
       else if (focus === true) title?.focus();
       else if (focus instanceof HTMLElement) focus.focus();
+    },
+    /** Step back from full screen, the focus staying where it is. */
+    dock() {
+      if (view === "full") setView("docked", dialog.contains(document.activeElement) ? document.activeElement : false);
     },
     /** Close the panel and move focus to `focus` (defaults to `returnTo()`). */
     close(focus = returnTo()) {
