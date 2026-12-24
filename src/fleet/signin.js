@@ -262,11 +262,11 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
     who.textContent = "Asking\u2026";
     who.hidden = false;
     const ask = asks;
-    if (!pending) {
-      const mine = Promise.resolve(act("name", account)).finally(() => { if (pending === mine) pending = null; });
-      pending = mine;
-    }
     try {
+      if (!pending) {
+        const mine = Promise.resolve(act("name", account)).finally(() => { if (pending === mine) pending = null; });
+        pending = mine;
+      }
       const text = await pending;
       if (ask !== asks) {
         if (dropped) say(note, dropped);
@@ -302,7 +302,7 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       e.preventDefault();
       release();
     });
-    b.addEventListener("contextmenu", (e) => { if (hold) e.preventDefault(); }); // a finger held down asks for one
+    b.addEventListener("contextmenu", (e) => e.preventDefault()); // Windows opens one after a long touch lifts
     b.addEventListener("click", (e) => { if (e.detail === 0) reveal(b, { ms: PEEK_MS }); });
   };
   const run = async (id) => {
@@ -311,7 +311,10 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
       return "Link copied.";
     }
     const said = (await act(id, account)) ?? "";
-    if (id === "signout") forget(); // the row may stay signed in, as someone else
+    if (id === "signout") { // the row may stay signed in, as someone else
+      pending = null;
+      forget();
+    }
     return said;
   };
   copyCode.addEventListener("click", () => press(copyCode, note, async () => {

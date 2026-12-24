@@ -245,6 +245,9 @@ def a_finger_that_lifts_hides_the_name(wall):
         touch("touchEnd")
         page.wait_for_timeout(100)
         wall.check(MAIL not in page.evaluate("document.documentElement.outerHTML"), f"touch, {what}: lifted, the name is gone", None)
+        if what == "still":
+            menu = button.evaluate("(b) => b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))")
+            wall.check(menu is False, "and the menu Windows opens after a long touch stays shut", menu)
         page.close()
 
 
