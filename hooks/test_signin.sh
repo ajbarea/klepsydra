@@ -576,8 +576,9 @@ check "copilot: one that is over at once could not be checked, and nothing is sa
 check "copilot cannot from here" "$(L signout copilot - 2>&1)" "Copilot signs out only inside a session: type /logout there."
 check "without its script the launcher says what to run" "$(cp "$launch" "$work/alone.sh"; bash "$work/alone.sh" signins 2>&1)" "The sign-in script is not installed. Run: fleet install"
 
+# Named with its age in seconds, which says which case it is from. No grep here: it would find itself.
 check "no login this suite started is still running" \
-  "$(for p in $(started); do tr '\0' ' ' <"/proc/$p/cmdline"; echo; done 2>/dev/null | grep -cE "$work/bin/.* login")" 0
+  "$(for p in $(started); do a=$(ps -o etimes=,args= -p "$p"); [[ $a != *"$work/bin/"*" login"* ]] || echo "$a"; done)" ""
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

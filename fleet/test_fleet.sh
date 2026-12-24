@@ -766,7 +766,8 @@ exec {hold}>>"$lockf"
 flock "$hold"
 # Its flock says when the service reaches this lock (the day log has one it waits on the
 # same way), and waits there as long as this test holds it (#667: past 5 s on a slow
-# runner the service gave up, as it should).
+# runner the service gave up, as it should). With no hook to run: its mark-gone takes
+# this lock first in every pass, and that wait says nothing of the write's.
 mkdir -p "$work/lockbin"
 cat >"$work/lockbin/flock" <<EOF
 #!/bin/sh
@@ -774,7 +775,7 @@ cat >"$work/lockbin/flock" <<EOF
 echo >"$work/at-lock"; shift 2; exec $(command -v flock) -w 120 "\$@"
 EOF
 chmod +x "$work/lockbin/flock"
-PATH="$work/lockbin:$PATH" aresume "$((noon + 280))" &
+PATH="$work/lockbin:$PATH" FLEET_HOOK=$work/no-hook aresume "$((noon + 280))" &
 rpid=$!
 for _ in $(seq 600); do
   [[ -e $work/at-lock ]] && break

@@ -78,15 +78,18 @@
 - **#674**: `state` in `fleet/test_fleet.sh` slept 0.4 s and hoped. `fleet/tests/fake_pane.py` now writes the state file's inode to `STATE.drawn` once tmux has
   answered a cursor report, and `state` waits for it. With the pane held 1 s: main gives CI's `not-pasted []` 5 of 5, the branch 0 of 5.
 - **#667**: "the service waits on the lock" read true at once, since the service inherited the test's own descriptor on the lock. A stand-in `flock` now says
-  when the service gets there, and waits as long as the test holds the lock.
+  when the service gets there, and waits as long as the test holds the lock. The case runs with no hook, whose `mark-gone` takes the same lock first in every
+  pass. Lock held 15 s: main gives CI's `["from-hook","done",null]`, the branch passes. A service that reads before the lock, or takes none, fails it.
 - **#913**: the pool's stand-in holder slept 30.6 s, and one doctor takes 5 to 6 s at a load of 8. Holders now live as long as the suite (`tail --pid`).
 - **#134**: nothing left. The fixed waits went in #139, `fleet close`'s and the killed viewer's in #868, Enter's in #870.
-- **#471, cause not known**: 52 more live runs here (12 as shipped, 40 with no swap) ended no stand-in, and every kill's table held a rank-1000 child. A failed
-  run now prints the kernel's own account. Loop it: `gh workflow run ci.yml --ref BRANCH -f slice_live_repeat=100`.
+- **#471, cause not known**: 52 more live runs here (12 as shipped, 40 with no swap) and 100 on GitHub ended no stand-in, and every kill's table here held a
+  rank-1000 child. A failed run now prints the kernel's own account. Loop it: `gh workflow run ci.yml --ref BRANCH -f slice_live_repeat=100`.
 - `hooks/test_signin.sh` ends every process it started, found by its own `T` in `/proc/*/environ`. The 27 left on 12-23 fit a launcher broken on purpose:
-  that leaves 11 logins on main, 0 now.
+  that leaves 11 logins on main, 0 now. An interrupted fleet suite ends its lingering fakes too (1 left on main, 0 now).
 - shellcheck 0.12.0.1 in `scripts/shellcheck.sh`, `workflow-lint.yml` and CI's Shell lint (through uv, not the image's 0.11).
 - `fleet/test_keepalive.sh`: three stale mutants match again, and a normal run checks that all do.
+- **Next, a PR of its own**: `fleet/test_trace.py`'s `test_a_scheme_credential_holding_a_jwt_...stay_linear` took 1.27 s against 1.0 s of wall clock with both
+  heavy slots full (12-23). It should prove linear time: compare two sizes by CPU time, best of a few. Check the file's other timed tests for the same.
 - **Verify**: `make test-fleet FLEET_SHARD=resume` and `=watcher`, `make test-headless`, `make test-keepalive`, `bash hooks/test_signin.sh`, `make shellcheck`.
 
 ## Branch feat/accounts-signin-972 (#972): sign in and see who is signed in, on the same rows
