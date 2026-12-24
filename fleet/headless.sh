@@ -232,7 +232,7 @@ run_job() { # NAME
   while :; do
     (( stopping )) && { outcome=stopped; break; }
     now_cs; left_cs=$((deadline_cs - NOW_CS))
-    (( left_cs > 0 )) || { rc=124; outcome=timeout; break; }
+    (( left_cs > 0 )) || { rc=124; outcome="timeout"; break; }
     printf -v left '%d.%02d' "$((left_cs / 100))" "$((left_cs % 100))"
     args=(-p --model "$model" --max-budget-usd "$budget")
     [[ -n $jsid ]] && args+=(--session-id "$jsid")
@@ -278,7 +278,7 @@ run_job() { # NAME
       # A resumed run that left no result spent something unknown on top.
       (( resumes )) && partial=true
       res=$last_res
-      if (( stopping )); then outcome=stopped; elif (( rc == 124 )); then outcome=timeout; else outcome="no result"; fi
+      if (( stopping )); then outcome=stopped; elif (( rc == 124 )); then outcome="timeout"; else outcome="no result"; fi
       break
     fi
     last_res=$res
