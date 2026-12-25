@@ -214,7 +214,11 @@ test("#1077: only a deadline sets the tag, never a date that is history", () => 
     ["- **Ana:** you emailed about the due date on 12-22", null],
     ["- **Ana:** you asked for a deadline extension Tue 12-22", null],
     ["- **Rent:** was due and paid 12-22", null],
-    ["- **Bo:** finished his part before the call of Tue 12-22", null],
+    // Where the words could mean either, the tag stays: a missed deadline is worse than an extra tag.
+    ["- **Slides:** send to Ana before the meeting of Thu 12-24", "Thu 12-24, passed"],
+    ["- **Bill:** it was due and is still not paid Thu 12-24", "Thu 12-24, passed"],
+    ["- **Paper:** the 12-24 abstract deadline, full paper due 01-08", "Thu 12-24, passed"],
+    ["- **Paper:** submit for the 12-31 deadline, full paper by 01-08", "Thu 12-31"],
     ["- **Ana:** replied 12-22 with deadline 01-08", "Fri 01-08"],
     ["- **Ana:** your note of 12-22 moved our deadline to 01-08", "Fri 01-08"],
     ["- **Form:** the one due soon was sent 12-22", null],
