@@ -149,10 +149,11 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const heard = new WeakSet();
   // A loop that cannot play is said once and tried no more until its sources change (setLoop's key).
   const broken = (v) => v.dataset.broken !== undefined && v.dataset.broken === v.dataset.key;
+  const refused = (v) => v.dataset.refused !== undefined && v.dataset.refused === v.dataset.key;
   const fail = (v, err) => {
     // Refused, not broken: an iPhone in Low Power Mode starts no video, but for a moment after a tap. The still stays, and it is said once.
     if (err?.name === "NotAllowedError") {
-      if (v.dataset.refused !== v.dataset.key) failed(err, v);
+      if (!refused(v)) failed(err, v);
       v.dataset.refused = v.dataset.key;
       return;
     }
@@ -185,19 +186,20 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const all = () => {
     for (const v of watched) update(v);
   };
-  // WebKit settles that refusal as it makes the element, for good (its initializeMediaSession):
-  // back on the page, a card's refused loop gets a new one. The portrait opens by a tap, which is leave enough.
+  // WebKit settles that refusal as it makes the element, until a tap plays it (its initializeMediaSession).
+  // So back on the page, once one card's loop was refused, each that never loaded gets a new element: one further
+  // down was made under the same rule and never asked. The portrait opens by a tap, which is leave enough.
   const renew = (v) => {
     const next = Object.assign(loopVideo(v.ownerDocument), { poster: v.poster });
     Object.assign(next.dataset, v.dataset);
     next.append(...v.children);
     v.replaceWith(next);
     loops.drop(v);
-    next.load();
     loops.watch(next);
   };
   doc.addEventListener("visibilitychange", () => {
-    if (!doc.hidden) for (const v of [...watched]) if (v.className === "loop" && v.dataset.refused && v.dataset.refused === v.dataset.key) renew(v);
+    const cards = doc.hidden ? [] : [...watched].filter((v) => v.className === "loop");
+    if (cards.some(refused)) for (const v of cards) if (refused(v) || v.readyState === 0) renew(v);
     all();
   });
   doc.addEventListener("restchange", all);

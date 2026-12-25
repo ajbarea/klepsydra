@@ -13,7 +13,9 @@
 - **Reviewed**: r1 (fresh Opus): 1 Blocking (FFmpeg 8 names the alpha layer's format otherwise, so CI's idle job would have crashed), 2 Should-fix (a loop refused in Low Power Mode never tried again; a README line)
   and 4 nits, all fixed and tested.
 - **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (WebKit settles Low Power Mode's refusal per element, so a refused loop needs a new one, made as the page is shown again) and 4 nits, all fixed.
-- **Next**: a verify pass, the PR (Refs #1061), then a look on a real iPhone.
+- **Verified** (fresh Opus): no Blocking; 1 Should-fix, a figure below the fold, never asked, kept the refusal: every card loop not yet loaded is renewed with it. On the real iPhone, try
+  Low Power Mode off by Control Center too: that may not hide the page, and then nothing renews the loop.
+- **Next**: the PR (Refs #1061), then a look on a real iPhone.
 
 ## Branch feat/phone-comfy-1061 (#1061, on top of feat/cards-pick-968): the phone in Comfortable, with its own Settings
 - **Slice**: `src/fleet/phonelook.js` holds this phone's choices (localStorage `klepsydra.phone.look`) over what the PC sends, and its sheet; the rows are

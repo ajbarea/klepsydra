@@ -333,18 +333,18 @@ test("#388: a loop drawn up to 1.25x the 1x copy plays it, a taller one the 2x; 
 test("#1061: a loop the phone refuses to start, to save power, is said once and starts anew once it may", async () => {
   let saving = true;
   let made = 0;
+  const away = new Set(); // below the fold
   // As WebKit does: whether a video may start is settled as it is made.
   const video = () => {
     const refuses = saving;
     made++;
     return {
-      isConnected: true, paused: true, currentTime: 0, readyState: 0, plays: 0, loads: 0, dataset: {}, children: [], style: {},
+      isConnected: true, paused: true, currentTime: 0, readyState: 0, plays: 0, dataset: {}, children: [], style: {},
       setAttribute() {},
       append(...c) { this.children = c; },
       querySelector() { return this.children[0]; },
       querySelectorAll() { return this.children; },
       replaceWith(next) { Object.assign(this, { isConnected: false, became: next }); },
-      load() { this.loads++; },
       play() {
         this.plays++;
         if (refuses) return Promise.reject(Object.assign(new Error("low power"), { name: "NotAllowedError" }));
@@ -367,7 +367,7 @@ test("#1061: a loop the phone refuses to start, to save power, is said once and 
       seen = cb;
     }
     observe(v) {
-      setTimeout(() => seen([{ target: v, isIntersecting: true }]));
+      setTimeout(() => away.has(v) || v.became || seen([{ target: v, isIntersecting: true }]));
     }
     unobserve() {}
   };
@@ -393,6 +393,23 @@ test("#1061: a loop the phone refuses to start, to save power, is said once and 
   assert.equal(loops.size, 1, "and the old ones are let go");
   await back();
   assert.equal(made, 3, "a loop that plays is kept");
+
+  // One further down the page was made under the same rule, though never asked; one that has loaded stays.
+  saving = true;
+  const card2 = (key, more) => Object.assign(video(), { className: "loop", dataset: { key }, children: [{ src: `x/${key}.mp4` }], ...more });
+  const [top, below, loaded] = [card2("top"), card2("below"), card2("loaded", { readyState: 4 })];
+  away.add(below).add(loaded);
+  for (const v of [top, below, loaded]) loops.watch(v);
+  await wait();
+  assert.deepEqual([top.plays, below.plays], [1, 0], "only the one in sight was asked");
+  saving = false;
+  await back();
+  away.clear();
+  assert.equal(loaded.became, undefined, "a loop that has loaded keeps its element");
+  seen([{ target: below.became, isIntersecting: true }]);
+  assert.deepEqual([top.became.paused, below.became.paused], [false, false], "scrolled to later, it moves too");
+  for (const v of [top.became, below.became, loaded]) loops.drop(v);
+  said.length = 1;
 
   // Another copy refused is another thing said; and one refused can still break, and is then left alone.
   saving = true;
