@@ -763,7 +763,7 @@ three icons set the cards' size ([density](#density)). Split and Ledger, as icon
   clip to `replies/<session id>.wav` beside the fleet folder;
 - an icon for the model's maker, with the engine and model on hover, and an
   account chip while live cards run on more than one account (on a narrow card its
-  first word, or its icon alone with the name on hover);
+  first word, or its icon alone with the name on hover, in the maker's place where the line is full);
 - a chip counting the tool calls a guardrail turned down, when there are any.
 
 Click a card anywhere outside its own buttons and links, or its figure from the keyboard, to open the
