@@ -837,7 +837,7 @@ function paint(el, c) {
   const browser = el.querySelector(".browser-chip");
   browser.hidden = !c.browser;
   if (c.browser && !browser.firstChild) browser.innerHTML = BROWSER_ICON;
-  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null].filter(Boolean).join(" \u00b7 ");
+  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null, c.browser ? "has the shared browser" : null].filter(Boolean).join(" \u00b7 ");
   const also = c.also.map((t) => Object.assign(document.createElement("li"), { textContent: t }));
   if (c.alsoRest) {
     // The repos past the named ones, as the compact chip names them; Full text names each instead.
@@ -2259,6 +2259,7 @@ function paintWrapup(cards, now) {
 // size (cardfit.js), so what it picks rests on the real render and never scrolls (#968).
 let choice = "auto";
 let shown = "comfortable";
+let shownBar = -1; // the bar's height the last fit was made under
 let shownRoom = ""; // the window's room the last fit was made for: its width less a docked panel, and its height
 let measured = null; // the size Auto last measured for that room, for Settings to name; none before it has
 let laidHeight = -1; // the wall's height as the last look left it
@@ -2324,10 +2325,11 @@ function wallProbe() {
   if (!queueSection.hidden && getComputedStyle(queueSection).display !== "none") probe.append(queueSection.cloneNode(true));
   document.body.append(probe);
   const seen = () => [...grid.children].filter((el) => el.classList.contains("card") && el.offsetHeight);
-  const lay = (f, hero) => {
+  const lay = (f, hero, labels) => {
     wearFit(grid, f);
     top.dataset.density = grid.dataset.density;
     grid.dataset.hero = hero;
+    grid.dataset.labels = labels;
     line.hidden = !f.fold;
   };
   // Fractional heights round up: a wall 0.4 px over still scrolls. The narrow page keeps its foot clear for its tabs.
@@ -2372,9 +2374,11 @@ function wallProbe() {
     for (const el of names) el.style.setProperty("--lane-above", el === grid.firstElementChild ? "0px" : "var(--space-5)");
   };
   return {
+    /** Whether a card, as last laid out, has a label its one line leaves out. */
+    leavesOut: () => [...grid.querySelectorAll(":scope > .card .where")].some((el) => el.scrollHeight > el.clientHeight + 1),
     /** Whether fit `f` holds with `extra` more cards, as tall as its tallest worker's: one role, one card, so the next to come is a worker. */
-    fits(f, extra = 0, hero = "short") {
-      lay(f, hero);
+    fits(f, extra = 0, hero = "short", labels = "one") {
+      lay(f, hero, labels);
       if (farOver(f)) return false;
       pare(false);
       const spare = [];
@@ -2480,8 +2484,8 @@ function showDensity({ settled = false, afresh = false } = {}) {
     const n = wall.querySelectorAll(":scope > .card").length;
     // Room for one card more is asked while sessions come and go in the same room. The window's own
     // size decides afresh, so a panel opened and shut leaves the cards as large as it found them.
-    const held = room === shownRoom && !afresh ? shownFit : null;
-    shownRoom = room;
+    const held = room === shownRoom && barTall === shownBar && !afresh ? shownFit : null;
+    [shownRoom, shownBar] = [room, barTall];
     const probe = n ? wallProbe() : null;
     const steps = stepsFor(choice, hasGroups(wall));
     try {
@@ -2499,6 +2503,12 @@ function showDensity({ settled = false, afresh = false } = {}) {
       const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       const tallMayShow = shown === "comfortable" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
       wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
+      // Then a full card's labels take a second line, where one needs it and the wall still fits so (a wall that scrolls anyway has the room).
+      if (shown === "comfortable" && shownFit.fits && probe) {
+        const hero = wall.dataset.hero;
+        const one = probe.fits(shownFit, 0, hero) && probe.leavesOut() && !probe.fits(shownFit, 0, hero, "two");
+        wall.dataset.labels = one ? "one" : "two";
+      } else wall.dataset.labels = "two";
       const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
       wearFit(wall, shownFit);
       if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
@@ -2694,7 +2704,8 @@ const barSizes = new ResizeObserver(() => {
   if (served || edge.resizing || innerWidth !== barWide || bar.offsetHeight === barTall) return;
   lookAgain();
 });
-for (const el of [bar, ...bar.querySelectorAll(".lead, .bar-right")]) barSizes.observe(el);
+// Each part too: one may come or go and leave its half of the bar as large as it was.
+for (const el of [bar, ...bar.querySelectorAll(":is(.lead, .bar-right), :is(.lead, .bar-right) > *")]) barSizes.observe(el);
 let resizeTimer = 0;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);

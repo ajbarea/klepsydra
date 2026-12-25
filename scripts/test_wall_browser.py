@@ -5771,6 +5771,7 @@ def ledger_gives_auto_its_room(wall):
     page.click("#ledger-open")
     page.wait_for_selector(LEDGER_READ)
     page.wait_for_timeout(SETTLE_MS)
+    page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'")  # Auto looks once the Ledger has slid in
     docked = page.evaluate(STATE)
     wall.check(
         before["density"] == "comfortable" and docked["density"] == "compact" and not docked["scrolls"],
@@ -8455,10 +8456,10 @@ def labels_never_a_sliver(wall):
     page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": sessions[:6]})
     read = """() => { const out = { whole: 0, left: 0, cut: [] };
       for (const where of document.querySelectorAll('#wall > .card .where')) { if (!where.checkVisibility()) continue; const box = where.getBoundingClientRect();
-        for (const chip of where.querySelectorAll('.repo, .branch, .acct')) { if (!chip.checkVisibility() || !chip.textContent.trim()) continue;
+        for (const chip of where.querySelectorAll('.repo, .branch, .acct, .browser-chip')) { if (!chip.checkVisibility() || !chip.textContent.trim()) continue;
           const words = chip.matches('.repo') ? chip : chip.querySelector('span:last-child'), r = chip.getBoundingClientRect();
-          if (r.top >= box.bottom) { out.left++; if (!chip.matches('.acct')) out.cut.push([where.closest('.card').dataset.key, chip.className, 'left out']); }
-          else if (words.scrollWidth > words.clientWidth + 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1) out.cut.push([where.closest('.card').dataset.key, chip.className, words.clientWidth, words.scrollWidth]);
+          if (r.top >= box.bottom) { out.left++; if (!chip.matches('.acct, .browser-chip')) out.cut.push([where.closest('.card').dataset.key, chip.className, 'left out']); }
+          else if (words.scrollWidth > words.clientWidth + 1 || r.right > box.right + 1 || r.bottom > box.bottom + 0.1) out.cut.push([where.closest('.card').dataset.key, chip.className, words.clientWidth, words.scrollWidth]);
           else out.whole++; } }
       return out; }"""
     for look in ("comfortable", "compact"):
@@ -8467,6 +8468,26 @@ def labels_never_a_sliver(wall):
             resized(page, width, 1040)
             got = page.evaluate(read)
             wall.check(not got["cut"] and got["whole"] >= 14 and got["left"] <= 2, f"{look} at {width}: every repo, branch and account reads whole, or an account is left out whole", got)
+    # No place, a long account and the shared browser: no edge of a third line shows.
+    page.click("#size-switch [data-value=comfortable]")
+    page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**x, "account": {"id": "ab"[i % 2], "label": "A long account label here"}, "browser": True, **({"where": None, "launch_dir": None} if i else {})} for i, x in enumerate(sessions[:4])]})
+    page.wait_for_timeout(SETTLE_MS)
+    for width in (560, 974, 1920):
+        resized(page, width, 1040)
+        got = page.evaluate(read)
+        wall.check(not got["cut"], f"at {width}: with no place and a long account, still no sliver", got)
+    # A crowded wall: the second line goes before the cards' size does, and what one line has no room for is left out whole.
+    page.click("#size-switch [data-value=auto]")
+    page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": sessions[:12]})
+    seen = []
+    for height in range(1600, 1160, -40):
+        resized(page, 1920, height)
+        got = page.evaluate(read)
+        now = page.evaluate("[document.getElementById('wall').dataset.density, document.getElementById('wall').dataset.labels, document.documentElement.scrollHeight - innerHeight]")
+        seen.append([height, *now, [c for c in got["cut"] if c[2] != "left out"]])
+    lines = [s[2] for s in seen if s[1] == "comfortable"]
+    wall.check(set(lines) == {"one", "two"} and lines[-1] == "one" and seen[-1][1] == "compact" and all(s[3] <= 0 and not s[4] for s in seen),
+               "a wall made lower: two lines of labels, then one, then smaller cards; never a sliver, never a scroll", seen)
     page.close()
 
 
@@ -8547,17 +8568,23 @@ def bar_overflow(wall):
                 page.click("#size-switch [data-value=auto]")
         page.close()
         # The window keeps its width and chips come and go: the bar takes the rows it needs, and the cards the room it leaves.
-        page = open_app(wall, 1340, 800, motion="reduce")
-        now = """() => { const b = document.querySelector('.bar'); return [b.dataset.rows, b.dataset.tuck, Math.round(b.offsetHeight), Math.max(0, document.documentElement.scrollHeight - innerHeight)]; }"""
+        now = """() => { const b = document.querySelector('.bar'), w = document.getElementById('wall').dataset;
+          return [b.dataset.rows, b.dataset.tuck, Math.round(b.offsetHeight), Math.max(0, document.documentElement.scrollHeight - innerHeight), [w.density, w.fit, w.fold, w.labels].join(' ')]; }"""
         chips = "(on) => { for (const [id, words] of [['ci-open', 'CI failing'], ['health-open', 'Fleet failing']]) { const b = document.getElementById(id); b.hidden = !on; b.dataset.tone = 'error'; b.textContent = words; } }"
-        steps = []
-        for on in (False, True, False):
-            page.evaluate(chips, on)
-            laid(page)
-            laid(page)
-            steps.append(page.evaluate(now))
-        wall.check([s[0] for s in steps] == ["1", "2", "1"] and steps[0] == steps[2] and steps[1][2] > steps[0][2] and all(s[3] == 0 for s in steps),
-                   "chips that come and go in a still window: the bar takes a second row and gives it back, and the cards never scroll", steps)
+        page = open_app(wall, 1340, 800, motion="reduce")
+        for height, count in ((800, None), (640, 9), (660, 9), (840, 12), (860, 12)):
+            page.set_viewport_size({"width": 1340, "height": height})
+            page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": page.snapshot["sessions"] if count is None else page.snapshot_all[:count]})
+            resized(page, 1340, height)
+            steps = []
+            for on in (False, True, False):
+                page.evaluate(chips, on)
+                laid(page)
+                laid(page)
+                steps.append(page.evaluate(now))
+            rows = ["2", "2", "2"] if count == 12 else ["1", "2", "1"]  # more kinds of count, and the bar has two rows from the start
+            wall.check([s[0] for s in steps] == rows and steps[0] == steps[2] != steps[1] and steps[1][2] >= steps[0][2] and all(s[3] == 0 for s in steps),
+                       f"chips that come and go in a still window, {count or 'all'} cards at {height}: the bar makes room and takes it back, the cards never scroll, and are as large again after", steps)
         page.close()
     finally:
         wall.browser.new_page = plain

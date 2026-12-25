@@ -9,7 +9,7 @@ export const CANVAS = 16 / 9;
 /** What a tight card gives up, in order (wall.css: [data-tight], then [data-tight~="2"] and on). */
 export const STEPS = [
   "the reply's words: an ask's and an error's Play moves onto their own line, any other reply keeps one line",
-  "the wrap-up's second line, and the whole of it while a note speaks",
+  "the labels' and the wrap-up's second line, and the whole wrap-up line while a note speaks",
   "the repo and branch",
   "an ask's or an error's lines past the first",
   "a note's lines past the second",

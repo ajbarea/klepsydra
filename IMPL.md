@@ -5,12 +5,15 @@
   with a tip; Wrap up's button and its confirm are gone from the wall (the rest is #1092's). `src/fleet/barfit.js` picks the bar's layout: one row from 1360 px, else one or two; what does not fit goes
   under More, Split and Ledger first, then the sizes. `fitBar` (wall.js) lays each try out and reads it, and `data-rows` / `data-tuck` on `.bar` carry the pick to the CSS.
 - **With it**: a full Needs you dragged to where it docks previews at docked width (rooms.css, found by #1103's last review).
-- **With it** (Athena, 12-24, seen live at 974 px): a full card's repo, branch and account take two lines, and what needs a third is left out whole (`labels_never_a_sliver`).
+- **With it** (Athena, 12-24, seen live at 974 px): a full card's repo, branch and account take two lines where the wall has the room, else one (`data-labels`, asked of the wall's copy after the cards' size
+  and the orchestrator's are picked, so labels never cost either); what needs one more is left out whole (`labels_never_a_sliver`).
 - **Verify**: `node --test src/*.test.js`; the wall suite's `size_switch bar_overflow one_bar one_line_toolbar gear_costs_no_height split_toggle`; the rooms suite's `show_card`.
 - **Reviewed**: r1 (fresh Opus), no Blocking, 5 Should-fix, all fixed and each held by a test that fails without it: More's keys counted the sizes it hides; Auto's name on Today was old until pointed at;
   a chip that takes the bar to two rows left the cards scrolling (the bar's observer now has them look again). 4 nits, three fixed; left: a theme that fails to load writes its note in the bar, which grows, as on main.
+- **Reviewed**: r2 (fresh Opus): 1 Blocking (the second line made Auto pick smaller cards) and 3 Should-fix (a chip's border cut by a quarter pixel; an edge of a third line with no repo; cards left small after a chip came and went),
+  all fixed, each fault put back fails. Found on the way: a chip that left its half of the bar as large kept Split and Ledger under More. Left: with CI red, Fleet failing and a very long backlog label at once, the switch goes under More near 1800 px.
 - **Icons**: a fresh model that had not seen them named all three rightly at first guess, and one switch apart from the views. No person has been asked yet.
-- **Next**: the browser cases on the rebased head once the app build is over, r2, before and after pictures, a clip, PR.
+- **Next**: r3 on r2's fixes, then the PR with the pictures and clip already made, green CI, merge.
 
 ## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
 - **Rule** (step 0, Windows 11's snap shapes): the cleanest shape wins (equal workers, straight edges, no holes), then the orchestrator is obvious in it. He is top left and takes every
