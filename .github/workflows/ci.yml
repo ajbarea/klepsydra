@@ -29,11 +29,11 @@ concurrency:
 jobs:
   # The suites that are not the fleet engine's, in three jobs of about ten minutes each (#910):
   # one job of them all took 28 of its 30 minutes. Each timeout is about twice its job's time
-  # on main's run 50499464138. A step that moves between jobs moves its key in ci-gate.toml.
+  # on main's run 50499464138; this first job's is twice the middle of its 36 runs up to 12-25. A step that moves between jobs moves its key in ci-gate.toml.
   test:
     name: Hooks, lints and the other suites
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 27
     steps:
       # actions/checkout runs `git init`, which prints a hint while Git's
       # default branch name is unset.
@@ -112,6 +112,9 @@ jobs:
       - name: Holding folder tests
         # The second run breaks each guard in turn: a test must then fail.
         run: python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mutate
+      - name: Planted unfinished work
+        # A fake machine and techne's own survey, at the commit the script names.
+        run: bash scripts/ci-gate-finished.sh --mutate
       - name: Guard log tests
         run: python3 -I fleet/test_guard_log.py
       - name: What's new tests

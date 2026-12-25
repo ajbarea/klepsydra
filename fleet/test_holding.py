@@ -382,7 +382,8 @@ class Refusals(Case):
         self.refused(d, "does not stand directly in", under=self.tmp / "work")
         self.refused(d, "does not stand directly in", under=d)
         with self.assertRaisesRegex(Refused, "does not stand directly in"):
-            holding.hold(Path("/"), Path("/"), "x", NOW)
+            # the check alone: it moves nothing, whatever is broken in it
+            holding.check_movable(Path("/"), Path("/"), self.state / "holding")
 
     def test_a_missing_path(self):
         self.refused(self.tmp / "work/none", "No such file")
@@ -1314,6 +1315,51 @@ class ReviewThree(Case):
             holding.forget(entry)
         self.assertEqual([e.error for e in holding.entries()], [""])
 
+    def test_undo_waits_for_the_drive_it_came_from(self):
+        """Unmounted, its place is an empty folder on this drive, and the drive would cover it."""
+        entry = self.hold(plant(self.far / "p", small=True))
+        mount = self.tmp / "mount"
+        mount.mkdir()
+        entry.record["from"] = str(mount / "above/p")
+        entry.save()
+        with self.assertRaisesRegex(Refused, "is not there"):
+            holding.put_back(entry.id, NOW)
+        self.assertTrue(holding.entries()[0].held)
+        self.assertEqual(list(mount.iterdir()), [])
+
+    def test_a_way_back_that_fails_says_why(self):
+        d = plant(self.far / "p", small=True)
+
+        def refuse(old, new):
+            raise PermissionError(errno.EACCES, "Permission denied", str(new))
+
+        def digest_then_edit(old, new):
+            if old.name == "run.sh":
+                old.write_text("edited in place")
+            os.rename(old, new)
+
+        with (
+            mock.patch.object(holding, "lease", lambda fd, name: False),
+            mock.patch.object(holding, "rename_private", digest_then_edit),
+            mock.patch.object(holding, "rename_new", refuse),
+            self.assertRaisesRegex(Unfinished, r"cannot go back \(Permission denied\): the one"),
+        ):
+            self.hold(d)
+
+    def test_a_refusal_keeps_its_reason_when_the_record_cannot_go(self):
+        d = plant(self.far / "p", small=True)
+        real = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name == "record.json":
+                raise OSError(errno.EROFS, "Read-only file system", str(path))
+            real(path, missing_ok=missing_ok)
+
+        with open(d / "src/main.rs", "a"), mock.patch.object(Path, "unlink", unlink):
+            with self.assertRaisesRegex(Refused, "writing"):
+                self.hold(d)
+        self.assertTrue((d / "src/main.rs").exists())
+
     def test_an_undo_killed_as_it_asks_for_the_time_step_names_its_file(self):
         entry = self.hold(plant(self.far / "p", small=True))
         with mock.patch.object(os, "utime", side_effect=KeyboardInterrupt):
@@ -1734,6 +1780,10 @@ MUTANTS = [
     ("a file goes under its own name", H, "        rename_private(path, away)\n    try:\n        st = away.lstat()", "        away = path\n    try:\n        st = away.lstat()"),
     ("what was not removed keeps the private name", H, "                rename_new(away, path)", "                pass"),
     ("the way back goes over a newer save", H, "                rename_new(away, path)", "                os.rename(away, path)"),
+    ("undo lands under an unmounted drive", H, "if copied and origin.parent.stat().st_dev == entry.folder.stat().st_dev:", "if False:"),
+    ("undo to the same drive is refused", H, "if copied and origin.parent.stat()", "if origin.parent.stat()"),
+    ("a failed way back reads as a newer save", H, "newer = isinstance(back, FileExistsError)", "newer = True"),
+    ("a record that stays hides the reason", H, "        with contextlib.suppress(OSError):  # what is left is listed; why it was refused matters more\n            (entry.folder / name)", "        if True:\n            (entry.folder / name)"),
     ("the one before is not named", H, "if isinstance(exc, OSError) and os.path.lexists(away):", "if False:"),
     ("a lone file gets a name no record holds", H, "    if path != aside:", "    if True:"),
     ("the time is not looked at again", H, "if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):", "if (st.st_dev, st.st_ino) != node.seen[:2]:"),
@@ -1814,7 +1864,7 @@ def mutate(only: list[str]) -> int:
 
     def suite(file: str = "", old: str = "", new: str = "") -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory(prefix="fleet-tidy-mutant-") as d:
-            for n in ("applog.py", "fleet_version.py", H, T):
+            for n in ("applog.py", "finished.py", "fleet_version.py", H, T):
                 shutil.copy(HERE / n, d)
             if old:
                 broken = texts[file].replace(old, new)

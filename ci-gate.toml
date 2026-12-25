@@ -8,7 +8,7 @@
 # heavy = true runs it through fleet heavy unless the caller holds a slot (FLEET_HEAVY_HELD=1);
 # cache = false reruns it every time (it reads something outside the tree).
 # Two tiers (#906): make pre-push runs the fast one, make pre-push FULL=1 every check as CI runs
-# it. fast = false leaves a check to CI; fast = "command" runs that cheaper command here. Either
+# it (but for full = false). fast = false leaves a check to CI, and full = false beside it does in both tiers; fast = "command" runs that cheaper command here. Either
 # way CI's own step decides the merge: its job is one main's required checks wait on
 # (test_ci_gate.py holds it). A check that takes a heavy slot, or whose suite runs over two
 # minutes, is never in the fast tier as it is.
@@ -309,6 +309,15 @@ ci = ["ci.yml/test/Holding folder tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mutate"
 fast = "python3 -I fleet/test_holding.py"  # CI also breaks each guard in turn
+
+[[check]]
+id = "finished"
+class = "tests"
+ci = ["ci.yml/test/Planted unfinished work"]
+paths = ["**"]
+run = "bash scripts/ci-gate-finished.sh --mutate"
+fast = false
+full = false  # it runs a script that removes worktrees, broken on purpose: never beside real repos
 
 [[check]]
 id = "whatsnew"

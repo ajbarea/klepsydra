@@ -3,7 +3,8 @@
 
   ci_gate.py run [--full] [--no-cache]     `make pre-push`: the fast tier of the CI checks
                                            the change reaches (ci-gate.toml), then a stamp on
-                                           the tree; --full (FULL=1) runs what CI runs
+                                           the tree; --full (FULL=1) runs what CI runs,
+                                           but for a check with full = false
   ci_gate.py hook REMOTE URL               git's pre-push hook, the refs on stdin
   ci_gate.py parity [DIR]                  every CI step has its counterpart in ci-gate.toml
   ci_gate.py changed [BASE [HEAD]]         the files BASE..HEAD changes, one a line, as the gate
@@ -21,7 +22,7 @@ untracked files about, which checks reading git's own file list cannot see, it d
 It measures the branch's tree, not the merge commit CI builds, and only the checks whose
 paths the change reaches since the merge base with origin/main.
 
-Two tiers (#906): a check with `fast = false` is left to CI, whose required check it is part
+Two tiers (#906): a check with `fast = false` (with `full = false`, in both) is left to CI, whose required check it is part
 of, and one with `fast = "command"` runs that cheaper command here. A stamp says the tier it
 came from and what it left to CI; CI reads neither a stamp nor a cached pass. The fast tier
 decides a push and CI a merge, so a fast pass right after a red full run replaces its record, with a warning.
@@ -68,7 +69,7 @@ RED = {"failure", "timed_out", "startup_failure"}
 CLASSES = {"tests", "lint", "format", "types", "shellcheck", "mutation", "bench", "build", "docs", "security"}
 MARK = "# fleet ci-gate (klepsydra#739)"
 TOP_KEYS = {"base", "setup_uses", "skip_workflows", "check", "skip"}
-CHECK_KEYS = {"id", "class", "ci", "paths", "run", "heavy", "requires", "cache", "fast"}
+CHECK_KEYS = {"id", "class", "ci", "paths", "run", "heavy", "requires", "cache", "fast", "full"}
 SKIP_KEYS = {"ci", "why"}
 
 
@@ -164,6 +165,8 @@ def load_manifest(top, text=None):
             raise GateError(f"{MANIFEST}: check {c['id']!r}: cache and heavy are true or false")
         if "fast" in c and c["fast"] is not False and not (isinstance(c["fast"], str) and c["fast"].strip()):
             raise GateError(f"{MANIFEST}: check {c['id']!r}: fast is false (left to CI) or the command to run instead")
+        if "full" in c and (c["full"] is not False or c.get("fast") is not False):
+            raise GateError(f"{MANIFEST}: check {c['id']!r}: full is only ever false (left to CI in both tiers), beside fast = false")
         if "{files}" in c["run"] + str(c.get("fast", "")) and not c.get("paths"):
             raise GateError(f"{MANIFEST}: check {c['id']!r} runs on {{files}} but names no paths")
         if not all(isinstance(x, str) and x for x in c["ci"] + c.get("paths", []) + c.get("requires", [])):
@@ -387,7 +390,9 @@ def prune(sd):
 
 def for_tier(check, full):
     """CHECK as this tier runs it: `run` is the command, CI's own or the fast one; None when
-    the fast tier leaves it to CI."""
+    the tier leaves it to CI."""
+    if check.get("full") is False:
+        return None
     fast = check.get("fast")
     if full or fast is None:
         return check
@@ -419,7 +424,10 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
     argv = ["bash", "-c", "trap '' PIPE; exec \"$@\"", "ci-gate", *argv]
     # CI's shell has no BASH_ENV or ENV; a fleet worker's (oom-tool.sh) would run in every
     # shell a check starts. The rank they set is inherited anyway.
-    env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV", *MAKE_ENV)}
+    # git sets GIT_DIR and the like for what `git rebase --exec` or an alias starts, and a suite
+    # that plants a repo of its own would then write into this one.
+    of_git = git("rev-parse", "--local-env-vars", cwd=top).split()
+    env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV", *MAKE_ENV, *of_git)}
     # The changed list goes in a file: one environment string holds at most 128 KiB.
     env |= {"CI_GATE_BASE": base or "", "CI_GATE_TREE": tree, "CI_GATE_CHANGED_FILE": str(changed_file)}
     # What a check's own record of passes (ci-gate-shards.sh) is keyed by, beside the tree.
@@ -548,7 +556,8 @@ def cmd_run(args):
         return 1
     print(f"ci-gate: passed ({ran} run, {cached} passed before, {unreached} not reached, {len(ci_only)} left to CI); tree {tree[:12]} stamped")
     if ci_only:
-        print(f"ci-gate: not run here, CI's required checks run them: {', '.join(ci_only)} (make pre-push FULL=1 runs them too)")
+        print(f"ci-gate: not run here, CI's required checks run them: {', '.join(ci_only)}"
+              + ("" if full else " (make pre-push FULL=1 runs them too, but for what may only run in CI)"))
     # What this run did not run as CI does: left to CI, or by its cheaper command.
     lesser = {r["id"] for r, c in zip(results, m["check"]) if r["status"] == "left to CI" or r["rerun"] != c["run"]}
     red = [r["id"] for r in old.get("results", []) if old.get("tier") == "full" and r["status"] == "failed" and r["id"] in lesser]

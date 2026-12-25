@@ -3,8 +3,8 @@
 # The push gate (#739): the fast tier of the CI checks this change reaches (ci-gate.toml), then
 # a stamp on the tree; git's pre-push hook (fleet ci-gate install) refuses a branch push without
 # one. It takes one heavy slot, so gates of several sessions wait for the pool instead of
-# all running at once; CI's required checks run the rest (#906). FULL=1 runs every check as CI does
-# (about two hours): its heavy ones take a slot themselves unless FLEET_HEAVY_HELD=1 says the
+# all running at once; CI's required checks run the rest (#906). FULL=1 runs every check as CI does,
+# but for what may run only there (about two hours): its heavy ones take a slot themselves unless FLEET_HEAVY_HELD=1 says the
 # caller holds one.
 pre-push:
 	$(if $(filter-out 0,$(FULL)),python3 -I fleet/ci_gate.py run --full,$(HEAVY) python3 -I fleet/ci_gate.py run)

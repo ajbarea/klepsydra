@@ -1,0 +1,147 @@
+"""finished.py: which worktrees and branches `fleet tidy` may call finished.
+
+techne's hygiene.py (the sisters skill) is the one place that decides it, asked with --no-fetch, so
+it writes nothing in any repo. Of its answers only a worktree or a local branch whose own pull
+request merged into the default branch is taken; a stash, a closed pull request and a branch on
+GitHub are at most named. One check is added here, as it does not make it: a file written in the
+last two hours, tracked ones too.
+
+Unknown means keep: a repo it could not read, or an answer that makes no sense, offers nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import NamedTuple
+
+QUIET = 2 * 60 * 60  # seconds without a write before a folder counts as left
+SURVEY_TIMEOUT = 900  # seconds: some twenty repos, each asking GitHub and reading its worktrees
+TAKEN = ("worktree", "local-branch")
+PLUGIN = "techne@techne"
+
+
+class Unread(RuntimeError):
+    """The survey gave no answer, so nothing counts as finished."""
+
+
+class Found(NamedTuple):
+    repo: str
+    kind: str
+    name: str
+    path: str  # of a worktree
+    why: str
+
+
+class Survey(NamedTuple):
+    finished: list[Found]
+    kept: list[Found]  # merged, closed or all in the default branch, and still not taken
+    rest: int  # worktrees and branches not named above: open, unfinished, locked or in use, or
+    # not settled, as some branch has changed on GitHub since the last fetch
+    remote: int  # branches on GitHub that none of these names; cleanup never touches one
+    unread: list[tuple[str, str]]  # (repo, why)
+
+
+def script() -> Path:
+    """hygiene.py of the techne in $FLEET_TECHNE (a checkout), else of the installed plugin."""
+    inside = "skills/sisters/scripts/hygiene.py"
+    if at := os.environ.get("FLEET_TECHNE"):
+        return Path(at) / "plugins/techne" / inside
+    listed = Path.home() / ".claude/plugins/installed_plugins.json"
+    try:
+        return Path(json.loads(listed.read_text())["plugins"][PLUGIN][0]["installPath"]) / inside
+    except (OSError, ValueError, LookupError, TypeError) as exc:
+        raise Unread(f"{listed} names no {PLUGIN}: {exc!r}") from exc
+
+
+def ask() -> list[dict]:
+    """hygiene.py's answer for every active repo. It ends with 1 when one could not be read."""
+    asked = script()
+    cmd = [sys.executable, "-I", str(asked), "--json", "--no-fetch"]
+    try:
+        out = subprocess.run(
+            cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=SURVEY_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unread(f"techne's survey did not answer: {exc}") from exc
+    said = out.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["it said nothing"]
+    if out.returncode not in (0, 1):
+        raise Unread(f"techne's survey ({asked}) ended with {out.returncode}: {said[0]}")
+    try:
+        repos = json.loads(out.stdout)
+    except ValueError as exc:
+        raise Unread(f"techne's survey ended with {out.returncode}: {said[0]}") from exc
+    if not isinstance(repos, list) or not repos:
+        raise Unread("techne's survey named no repo")
+    return repos
+
+
+def last_write(top: Path) -> float:
+    """The newest modification time of anything in TOP, links themselves and not their targets.
+    Raises OSError for a folder that cannot be read."""
+
+    def stop(exc: OSError) -> None:
+        raise exc
+
+    newest = top.lstat().st_mtime
+    for folder, subs, files in os.walk(top, onerror=stop):
+        for name in (*subs, *files):
+            newest = max(newest, os.lstat(os.path.join(folder, name)).st_mtime)
+    return newest
+
+
+def held_by(top: Path, clock: Callable[[], float]) -> str:
+    """Why the worktree at TOP stays although its pull request merged, or ""."""
+    try:
+        if not stat.S_ISREG((top / ".git").lstat().st_mode):
+            return "no worktree stands there"
+        wrote = last_write(top)  # before the clock: a write during this walk is no future one
+    except OSError as exc:
+        return f"cannot tell when it was last written to: {exc}"
+    ago = clock() - wrote
+    if ago < 0:
+        return "a file in it is dated in the future"
+    return f"written to {int(ago // 60)} min ago" if ago < QUIET else ""
+
+
+def sound(one: Found) -> bool:
+    """ONE names something: a worktree by its full path, a branch by its name."""
+    words = all(isinstance(x, str) and x for x in (one.repo, one.kind, one.name, one.why))
+    return words and (one.kind != "worktree" or os.path.isabs(one.path))
+
+
+def survey(clock: Callable[[], float] = time.time) -> Survey:
+    """What techne calls finished now. It goes out of date at once: ask again before acting on it."""
+    done, kept, unread, rest, remote = [], [], [], 0, 0
+    try:
+        for repo in ask():
+            if repo["error"]:
+                unread.append((repo["name"], repo["error"]))
+                continue
+            for item in repo["items"]:
+                one = Found(repo["name"], item["kind"], item["name"], item["path"], item["reason"])
+                if one.kind in TAKEN and not sound(one):
+                    raise ValueError(f"an item that names nothing: {one}")
+                if one.kind in TAKEN and item["group"] == "remove" and item["auto"] is True:
+                    held = held_by(Path(one.path), clock) if one.kind == "worktree" else ""
+                    if held:
+                        kept.append(one._replace(why=f"{one.why}; {held}"))
+                    else:
+                        done.append(one)
+                elif one.kind in TAKEN and item["group"] == "remove":
+                    kept.append(one._replace(why=f"{one.why}; no merged pull request of its own"))
+                elif item["left"] or item["pr_number"]:  # the last: merged, and in use now
+                    kept.append(one)
+                elif one.kind in TAKEN:
+                    rest += 1
+                elif one.kind == "remote-branch":
+                    remote += 1
+    except (LookupError, TypeError, AttributeError, ValueError) as exc:
+        raise Unread(f"techne's survey answered in a form this does not know: {exc!r}") from exc
+    return Survey(done, kept, rest, remote, unread)

@@ -676,9 +676,11 @@ def taken(path: Path, node: Node, aside: Path) -> Iterator[Path]:
         if away != path:
             try:
                 rename_new(away, path)
-            except OSError:
+            except OSError as back:
                 if isinstance(exc, OSError) and os.path.lexists(away):
-                    what = f"{exc.strerror}, and again since: the one before is at {away}"
+                    newer = isinstance(back, FileExistsError)
+                    since = "and again since" if newer else f"and cannot go back ({said(back)})"
+                    what = f"{exc.strerror}, {since}: the one before is at {away}"
                     raise OSError(exc.errno, what, str(path)) from None
         raise
 
@@ -696,7 +698,7 @@ def remove_file(path: Path, node: Node, aside: Path) -> None:
             os.close(fd)
             fd = -1
         with taken(path, node, aside) as away:
-            # Last, as nobody finds it by its name any more. One that found it before and comes to
+            # Last, as nobody finds it by the name it had any more. One that found it before and comes to
             # the lease only after this line is missed: see hold().
             if leased and fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:
                 raise OSError(errno.EBUSY, "a program is opening it for writing", str(path))
@@ -803,7 +805,8 @@ def forget(entry: Entry) -> None:
         return
     # The record last: without it, a kill here would leave a folder nobody can read.
     for name in ("manifest.json.tmp", "manifest.json", "record.json.tmp", "record.json"):
-        (entry.folder / name).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # what is left is listed; why it was refused matters more
+            (entry.folder / name).unlink(missing_ok=True)
     with contextlib.suppress(OSError):
         entry.folder.rmdir()
 
@@ -941,6 +944,11 @@ def put_back(entry_id: str, now: float | None = None) -> tuple[Entry, str]:
                     folder.chmod(modes.get(folder, 0o700) | 0o700)
             if os.path.realpath(origin.parent) != str(origin.parent):
                 raise Refused(f"{origin.parent} is reached through a link now")
+            # It was copied here because it stood on another drive. On this one now, that drive is
+            # not mounted, and the item would vanish under it when it is.
+            copied = (entry.folder / "manifest.json").exists()
+            if copied and origin.parent.stat().st_dev == entry.folder.stat().st_dev:
+                raise Refused(f"the drive {origin.parent} was on is not there")
             try:
                 rename_new(entry.item, origin)
             except OSError as exc:

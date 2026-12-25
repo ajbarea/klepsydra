@@ -9,7 +9,7 @@ and nobody merges past them, admins included (#906).
 | Piece | What it does |
 |---|---|
 | `make pre-push` | Runs the fast tier of the CI checks the change reaches (`ci-gate.toml`), four at once inside one heavy slot (a second gate waits while the processors are busy), then stamps the worktree's tree hash and names what it left to CI |
-| `make pre-push FULL=1` | Runs every check the change reaches as CI does, one at a time (about two hours when it reaches the fleet) |
+| `make pre-push FULL=1` | Runs every check the change reaches as CI does, but for what may run only there (`full = false`), one at a time (about two hours when it reaches the fleet) |
 | main's branch protection | Merges only on green required checks, for admins too |
 | pre-push hook | Refuses a push whose tree has no passing stamp, and a push that would cancel a CI run still in progress |
 | `ci_gate.py parity` | Fails when a CI step has no counterpart in `ci-gate.toml` (a CI step and the gate's first act) |
@@ -24,7 +24,7 @@ tree, so most edits rerun them; a new version of a tool the check names in `requ
 bash, git or python3, reruns it), and a run stopped by
 a time limit resumes where it stopped (fleet shards included). To test what you changed before CI
 does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier. `fleet heavy python3 -I fleet/ci_gate.py run --no-cache` reruns the whole fast tier, and
-`python3 -I fleet/ci_gate.py run --full --no-cache` every check (its heavy ones take their own slots). There is no bypass for agents: the engine hook refuses
+`python3 -I fleet/ci_gate.py run --full --no-cache` every check but those with `full = false` (its heavy ones take their own slots). There is no bypass for agents: the engine hook refuses
 `--no-verify` and `core.hooksPath` overrides for agy and Copilot today, and phylax's
 `block_hook_bypass` (#739 PR2, techne) does the same for Claude sessions.
 
@@ -35,6 +35,7 @@ does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier
 | no `fast` | the check's `run` | the same |
 | `fast = "command"` | that cheaper command (shellcheck on the changed files; the guard's case table) | `run` |
 | `fast = false` | nothing: named as left to CI | `run` |
+| `fast = false` and `full = false` | nothing: named as left to CI | `run` in CI only (the planted machine of `fleet tidy`, which may not start beside real repos) |
 
 A check that takes a heavy slot, or whose suite runs over two minutes, is never in the fast tier
 as it is: in 40 runs from 12-10 to 12-21 the gate took a median of about two hours, most of it the

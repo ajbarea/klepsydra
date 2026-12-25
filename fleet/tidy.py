@@ -1,6 +1,7 @@
 """tidy.py (`fleet tidy`): the fleet's one cleanup.
 
 Usage:
+    fleet tidy report        what is finished, and what looks finished but is held; it moves nothing
     fleet tidy held          what cleanup moved to the holding folder, and the command for each
     fleet tidy undo ID ...   put it back exactly where it was; whatever stands there now stays
 
@@ -21,6 +22,7 @@ sys.path.append(
     str(Path(__file__).resolve().parent)
 )  # -I leaves it out; last, as this folder has a trace.py too
 import applog  # noqa: E402
+import finished  # noqa: E402
 import holding  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
 
@@ -37,6 +39,27 @@ def shown(text: object) -> str:
 
 def day(stamp: float) -> str:
     return f"{dt.datetime.fromtimestamp(stamp):%a %m-%d}"
+
+
+def report() -> int:
+    """Print what cleanup would take and what it would leave, and move nothing."""
+    try:
+        done, kept, rest, remote, unread = finished.survey()
+    except finished.Unread as exc:
+        print(f"fleet tidy: {shown(exc)}; nothing counts as finished", file=sys.stderr)
+        return 1
+    print(f"{len(done)} finished" + (":" if done else ""))
+    for f in done:
+        print(f"  {shown(f.repo)}: {f.kind} {shown(f.name)}: {shown(f.why)}")
+    print(f"{len(kept)} kept, though merged, closed, moved or in the default branch" + (":" if kept else ""))
+    for f in kept:
+        print(f"  {shown(f.repo)}: {f.kind} {shown(f.name)}: {shown(f.why)}")
+    print(f"{rest} more worktrees and branches are open, unfinished, in use or not settled")
+    print(f"{remote} more branches on GitHub, which this never touches")
+    for repo, why in unread:
+        print(f"{shown(repo)}: not looked at, so all of it stays: {shown(why)}")
+    print("Nothing was moved: this is a report.")
+    return 1 if unread else 0
 
 
 def held() -> int:
@@ -83,19 +106,22 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         prog="fleet tidy", description="The fleet's one cleanup. It deletes nothing."
     )
-    sub = ap.add_subparsers(dest="cmd", metavar="held | undo")
+    sub = ap.add_subparsers(dest="cmd", metavar="report | held | undo")
+    sub.add_parser("report", help="what is finished and what is held; it moves nothing")
     sub.add_parser("held", help="what is in the holding folder, and how to get it back")
     p = sub.add_parser("undo", help="put held items back exactly where they were")
     p.add_argument("ids", nargs="*", metavar="ID")  # "*": an unknown flag is named, not "ID"
     args = ap.parse_args(argv)
     if not args.cmd:
-        ap.error("say held or undo")
+        ap.error("say report, held or undo")
     if args.cmd == "undo" and not args.ids:
         p.error("which one? `fleet tidy held` lists each with its ID")
     try:
         holding.holding_root()  # first: the log would make a state folder that is not there
         applog.setup("fleet", fleet_version(), file=holding.state_dir() / "log/tidy.log")
-        return held() if args.cmd == "held" else undo(args.ids)
+        if args.cmd == "undo":
+            return undo(args.ids)
+        return report() if args.cmd == "report" else held()
     except holding.Refused as exc:
         print(f"fleet tidy: {shown(exc)}", file=sys.stderr)
         return 1

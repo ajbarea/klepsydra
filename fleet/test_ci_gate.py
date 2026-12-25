@@ -1113,6 +1113,20 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.push("HEAD:other").returncode, 0)
         self.assertNotIn("WARNING", self.gate("run").stdout)
 
+    def test_a_check_for_ci_alone_runs_in_no_tier(self):
+        self.tiered(("ci-alone", """run = 'echo ran >> "$HOME/alone.out"'\nfast = false\nfull = false"""))
+        for tier in ((), ("--full",)):
+            out = self.gate("run", *tier).stdout
+            self.assertIn("not run here, CI's required checks run them: ci-alone", out)
+            self.assertFalse((self.tmp / "home/alone.out").exists())
+
+    def test_a_check_sees_none_of_gits_own_variables(self):
+        """`git rebase --exec` and aliases set GIT_DIR: a suite's own `git init` would hit this repo."""
+        self.tiered(("env", """run = 'echo "[$GIT_DIR$GIT_INDEX_FILE]" > "$HOME/seen"'"""))
+        self.env |= {"GIT_DIR": self.git("rev-parse", "--absolute-git-dir").strip(), "GIT_INDEX_FILE": self.git("rev-parse", "--path-format=absolute", "--git-path", "index").strip()}
+        self.gate("run", "--full")
+        self.assertEqual((self.tmp / "home/seen").read_text(), "[]\n")
+
     def test_a_failure_voids_an_older_pass(self):
         self.tiered(("heavy-one", """run = '[ ! -e "$HOME/red" ]'\nfast = false"""))
         self.gate("run", "--full")
@@ -1222,6 +1236,11 @@ class Gate(unittest.TestCase):
             r = self.gate("run", check=False)
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("fast is false (left to CI) or the command", r.stderr, bad)
+        for bad in ("full = false", "fast = false\nfull = true", "fast = 'true'\nfull = false"):
+            self.write("ci-gate.toml", MANIFEST + bad + "\n")
+            r = self.gate("run", check=False)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("full is only ever false (left to CI in both tiers)", r.stderr, bad)
 
     def test_make_pre_push_picks_the_tier(self):
         for args, want in (([], "run"), (["FULL=1"], "run --full"), (["FULL=yes"], "run --full"), (["FULL=0"], "run"), (["FULL="], "run")):
@@ -1747,9 +1766,12 @@ MUTANTS = [
     ("no warning after a red full run", "    if red:\n", "    if False:\n"),
     ("a warning for every red", ' and r["id"] in lesser]', "]"),
     ("no warning for a cheaper command", ' or r["rerun"] != c["run"]}', "}"),
-    ("make's variables passed on", '"ENV", *MAKE_ENV)', '"ENV")'),
+    ("make's variables passed on", '"ENV", *MAKE_ENV, *of_git)', '"ENV", *of_git)'),
     ("fast at once", "    jobs = 1 if full else JOBS", "    jobs = 1"),
     ("full in turn", "    jobs = 1 if full else JOBS", "    jobs = JOBS"),
+    ("CI alone runs here", '    if check.get("full") is False:', "    if False:"),
+    ("git's variables passed on", "*MAKE_ENV, *of_git)", "*MAKE_ENV)"),
+    ("full typo", '        if "full" in c and (', '        if False and ('),
     ("fast typo", '        if "fast" in c and c["fast"] is not False and', '        if False and'),
     ("requires", "    if missing:\n        msg", "    if False:\n        msg"),
     ("keep repo hook", "and not is_ours(target):\n        # Never moved", "and False:\n        # Never moved"),
@@ -1759,7 +1781,7 @@ MUTANTS = [
     ("doctor gone gate", "    if not gate or not Path(gate).is_file():", "    if not gate:"),
     ("doctor whole file", "    if text != hook_text(gate):", "    if False:"),
     ("SIGPIPE at its default", "trap '' PIPE; exec", "exec"),
-    ("env strip", 'if k not in ("BASH_ENV", "ENV", *MAKE_ENV)}', "if k not in MAKE_ENV}"),
+    ("env strip", 'if k not in ("BASH_ENV", "ENV", *MAKE_ENV, *of_git)}', "if k not in (*MAKE_ENV, *of_git)}"),
     ("changed list", 'changed_file.write_text("".join(f + "\\n" for f in changed)',
      'changed_file.write_text("".join(f + "\\n" for f in changed if (top / f).exists())'),
     ("key deletions", '"\\n".join(files), "\\n".join(gone)):', '"\\n".join(files)):'),
