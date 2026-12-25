@@ -4753,7 +4753,7 @@ def menu_keeps_its_focus(wall):
     card.scroll_into_view_if_needed()
     menu = menu_of(card)
     asked = "document.getElementById('end-dialog').open"
-    focus = "[document.activeElement.dataset.act ?? (document.activeElement.className || document.activeElement.id), document.activeElement.closest('.card')?.dataset.key ?? null]"
+    focus = "[document.activeElement.dataset.act ?? (document.activeElement.id || document.activeElement.className), document.activeElement.closest('.card')?.dataset.key ?? null]"
 
     def shuts():
         """Escape shuts the dialog on top; its close event is held."""
@@ -6463,7 +6463,11 @@ def one_toast_no_header_shift(wall):
               };
             }""")
             before_rects = page.evaluate("[...document.querySelectorAll('.bar *')].map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })")
-            page.click("#split")
+            if width < 640:  # Split is under More there
+                page.click("#more-open")
+                page.click("#more-menu [data-for='split']")
+            else:
+                page.click("#split")
             page.wait_for_selector("#room-toast .rt-item")
             after_rects = page.evaluate("[...document.querySelectorAll('.bar *')].map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })")
             shifts = page.evaluate("window.__shifts")
@@ -8408,7 +8412,7 @@ def size_switch(wall):
     page.close()
 
     page = open_calm(wall, 958, 1000, calm_day(6, 5))
-    seen, flips = [], []
+    seen, flips, says = [], [], []
     for h in [*range(1000, 640, -8), *range(640, 1000, 8)]:
         page.set_viewport_size({"width": 958, "height": h})
         laid(page)
@@ -8416,8 +8420,23 @@ def size_switch(wall):
         if seen and seen[-1][0] != now[0]:
             flips.append([h, now[0]])
         seen.append(now)
+        says.append([page.evaluate(SIZES)["auto"], f"Auto (now {now[0].capitalize()})"])
+    wall.check(all(a == b for a, b in says), "Today: Auto's name says the streams' size at each of them, with nothing pointed at", [s for s in says if s[0] != s[1]][:3])
     wall.check([f[1] for f in flips] == ["compact", "comfortable"] and flips[1][0] > flips[0][0] and all(s[1] <= 1 for s in seen if s[0] == "comfortable"),
                "Auto: down and up through its boundary the density changes once each way, and comfortable never scrolls", flips)
+    page.close()
+
+    # The window still, sessions come: the streams shrink, and Auto's name follows.
+    page = open_app(wall, 958, 1015, keep=lambda s: s["session_id"].split("-")[1] in ("1", "2", "3", "4", "9"), motion="reduce")
+    page.keyboard.press("t")
+    painted(page, "document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === 5")
+    says = []
+    for sessions in (page.snapshot["sessions"], page.snapshot_all):
+        full = {**page.snapshot, "sessions": [{**x, "status": "working", "reason": None} for x in sessions]}
+        page.evaluate("(s) => window.__channel.onmessage(s)", full)
+        page.wait_for_timeout(1500)  # past the streams' redraw limit
+        says.append([page.evaluate("document.getElementById('water-clock').dataset.density"), page.evaluate(SIZES)["auto"]])
+    wall.check(says == [["comfortable", "Auto (now Comfortable)"], ["compact", "Auto (now Compact)"]], "Today in a still window: sessions come, the streams shrink and Auto's name says so", says)
     page.close()
 
 
@@ -8465,6 +8484,18 @@ def bar_overflow(wall):
             sizes = page.evaluate("document.querySelector('.bar').dataset.tuck") == "all"
             wall.check(moved == "more-open" and words[:2] == ["Split with terminal", "Ledger"] and len(words) == (5 if sizes else 2) and "Wrap up\u2026" not in words,
                        f"{view} at {narrow}: the focus goes to More, which holds only what left the bar", [moved, words])
+            walked = []
+            for key in ("End", "ArrowDown", "ArrowUp", "Home", "ArrowDown"):
+                page.keyboard.press(key)
+                walked.append(page.evaluate("document.activeElement.textContent.trim()"))
+            wall.check(walked == [words[-1], words[0], words[-1], words[0], words[1]], f"{view} at {narrow}: End, Home and the arrows walk what is in it, round the ends", walked)
+            page.keyboard.press("Escape")
+            page.keyboard.press("ArrowUp")
+            last = page.evaluate("document.activeElement.textContent.trim()")
+            page.keyboard.press("Escape")
+            shut = page.evaluate("[document.getElementById('more-menu').hidden, document.activeElement.id]")
+            wall.check(last == words[-1] and shut == [True, "more-open"], f"{view} at {narrow}: Up opens it on its last, and Escape shuts it", [last, shut])
+            page.keyboard.press("ArrowDown")
             page.keyboard.press("ArrowDown")
             page.keyboard.press("Enter")
             page.wait_for_timeout(200)
@@ -8484,6 +8515,19 @@ def bar_overflow(wall):
                 now = page.evaluate(SIZES)
                 wall.check(now["on"] == "compact", f"{view}: a size picked in More is the bar's too", now)
                 page.click("#size-switch [data-value=auto]")
+        page.close()
+        # The window keeps its width and chips come and go: the bar takes the rows it needs, and the cards the room it leaves.
+        page = open_app(wall, 1340, 800, motion="reduce")
+        now = """() => { const b = document.querySelector('.bar'); return [b.dataset.rows, b.dataset.tuck, Math.round(b.offsetHeight), Math.max(0, document.documentElement.scrollHeight - innerHeight)]; }"""
+        chips = "(on) => { for (const [id, words] of [['ci-open', 'CI failing'], ['health-open', 'Fleet failing']]) { const b = document.getElementById(id); b.hidden = !on; b.dataset.tone = 'error'; b.textContent = words; } }"
+        steps = []
+        for on in (False, True, False):
+            page.evaluate(chips, on)
+            laid(page)
+            laid(page)
+            steps.append(page.evaluate(now))
+        wall.check([s[0] for s in steps] == ["1", "2", "1"] and steps[0] == steps[2] and steps[1][2] > steps[0][2] and all(s[3] == 0 for s in steps),
+                   "chips that come and go in a still window: the bar takes a second row and gives it back, and the cards never scroll", steps)
         page.close()
     finally:
         wall.browser.new_page = plain
@@ -8545,7 +8589,7 @@ def calm_bar(wall):
     page.keyboard.press("t")
     page.wait_for_timeout(SETTLE_MS)
     agents = [page.evaluate(chips), len(page.evaluate(tally))]
-    wall.check(calm == [[False, False, False, False, True], ["3 working"]] and red[0], "Today's bar: only what has something to say, and a red CI comes back", [calm, red])
+    wall.check(calm == [[False, False, False, True, False], ["3 working"]] and red[0], "Today's bar: only what has something to say, and a red CI comes back", [calm, red])
     wall.check(agents == [[True, True, True, True, False], 4], "Agents keeps its counts, chips and tools", agents)
     page.keyboard.press("t")
     page.wait_for_timeout(SETTLE_MS)

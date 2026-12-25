@@ -279,11 +279,6 @@ def main():
 
         save(today(browser, port), "today")
 
-        # A wrap-up under way: each card says where its session stands.
-        page = wall(browser, port, 1920, 1000, "demo=8&wrapup", "comfortable")
-        save(page.screenshot(clip=page.evaluate(CARDS)), "wrap-up")
-        page.close()
-
         phone_wall(browser)
         browser.close()
     server.shutdown()

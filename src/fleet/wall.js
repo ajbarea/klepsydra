@@ -531,6 +531,7 @@ const clock = createClock({
   log,
   controls: document.getElementById("day-ctl"),
   density: () => (served ? sentDensity : choice),
+  onDensity: () => paintSizes(),
   keyTaken: (e) => rooms.takesKey(e),
   onAnswer: inTauri
     ? (id, button, note) => {
@@ -2261,6 +2262,7 @@ let shown = "comfortable";
 let shownRoom = ""; // the window's room the last fit was made for: its width less a docked panel, and its height
 let measured = null; // the size Auto last measured for that room, for Settings to name; none before it has
 let laidHeight = -1; // the wall's height as the last look left it
+let [barTall, barWide] = [0, 0]; // the bar's height at the last look, and the window's width then
 let shownFit = null; // the last fit: { size, packed, fold, columns, fits }; none before the first look, or on a phone
 let foldOpen = false; // the finished cards' line was opened: they show again
 let lastIds = "";
@@ -2454,6 +2456,7 @@ function wallProbe() {
 // `afresh`: as if nothing were shown, for the finished cards' line opened or shut by hand.
 function showDensity({ settled = false, afresh = false } = {}) {
   fitBar(); // the cards take the room it leaves
+  [barTall, barWide] = [bar.offsetHeight, innerWidth];
   const was = shown;
   const phone = phoneNarrow();
   const away = !wall.hidden && !wall.offsetWidth;
@@ -2462,7 +2465,10 @@ function showDensity({ settled = false, afresh = false } = {}) {
     measured = null; // another window than the one it measured
     settingsController?.sync("card_density");
   }
-  if (away && !phone && choice === "auto") return;
+  if (away && !phone && choice === "auto") {
+    paintSizes(); // the view on screen has its own size
+    return;
+  }
   if (away || phone) {
     shownFit = null;
     shown = phone ? "compact" : choice;
@@ -2651,11 +2657,8 @@ function paintSizes() {
   auto.setAttribute("aria-label", says);
   auto.querySelector(".vs-tip").textContent = says;
 }
-// The streams change their own size as the day goes on: Auto's words are read afresh as they are asked for.
-for (const come of ["pointerover", "focusin"]) sizeSwitch.addEventListener(come, paintSizes);
 
 // What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.
-const capButtons = document.querySelector(".caption-buttons");
 let barFor = ""; // what the last fit was made for
 function fitBar() {
   if (served || !bar.offsetWidth) return;
@@ -2667,20 +2670,30 @@ function fitBar() {
   const held = bar.contains(document.activeElement) ? document.activeElement : null;
   const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
   const tucked = bar.dataset.tuck;
-  const caps = capButtons.checkVisibility() ? capButtons.getBoundingClientRect() : null;
   const right = bar.getBoundingClientRect().right;
   wear(
     pickBar(barTries(bar.clientWidth, tools), (t) => {
       wear(t);
       const [lead, tail] = [parts(".lead"), parts(".bar-right")];
       const boxes = [...lead, ...tail];
-      return { rows: rowsOf(boxes), clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0 && !(caps && r.right > caps.left && r.top < caps.bottom)) };
+      return { rows: rowsOf(boxes), clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0) };
     }),
   );
   if (bar.dataset.tuck !== tucked) closeMore(false);
   if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
 }
-const barSizes = new ResizeObserver(fitBar);
+let densityFrame = 0;
+/** Look at the cards' sizes again, once a frame. */
+function lookAgain() {
+  cancelAnimationFrame(densityFrame);
+  densityFrame = requestAnimationFrame(() => showDensity({ settled: true }));
+}
+const barSizes = new ResizeObserver(() => {
+  fitBar();
+  // A chip that came or went, a longer word: a bar of another height leaves the cards another room. A resize asks for its own look.
+  if (served || edge.resizing || innerWidth !== barWide || bar.offsetHeight === barTall) return;
+  lookAgain();
+});
 for (const el of [bar, ...bar.querySelectorAll(".lead, .bar-right")]) barSizes.observe(el);
 let resizeTimer = 0;
 addEventListener("resize", () => {
@@ -2690,12 +2703,10 @@ addEventListener("resize", () => {
 // A card that grows or shrinks (a needs-you line, a longer error) changes the
 // wall's height without a card arriving: Auto looks again, once a frame. A
 // switch it makes changes the height too, and the hysteresis holds it there.
-let densityFrame = 0;
 new ResizeObserver(() => {
   if (edge.resizing) return; // a drag of a panel's separator measures once, on release
   if (wall.offsetHeight === laidHeight) return; // the last look's own doing
-  cancelAnimationFrame(densityFrame);
-  densityFrame = requestAnimationFrame(() => showDensity({ settled: true }));
+  lookAgain();
 }).observe(wall);
 if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () => {});
 if (inTauri) tauri("get_needs_layout").then((l) => {

@@ -36,7 +36,7 @@ export function pickBar(tries, lay) {
   for (const t of tries) {
     const got = lay(t);
     if (got.clear && got.rows <= t.rows) return t;
-    // Spoiled first: a row more costs less than a control under the window's buttons.
+    // Spoiled first: a row more costs less than controls over one another.
     const cost = got.rows + (got.clear ? 0 : 100);
     if (!least || cost < least.cost) least = { t, cost };
   }

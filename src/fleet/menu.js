@@ -1,8 +1,8 @@
 // The keys every menu on the wall answers (ARIA APG's menu and menu button
 // patterns): a card's session menu and Today's More.
 
-/** `menu`'s items in order, hidden ones left out. */
-export const menuItems = (menu) => [...menu.querySelectorAll('[role^="menuitem"]')].filter((i) => !i.hidden);
+/** `menu`'s items in order, less those hidden or in a hidden group. */
+export const menuItems = (menu) => [...menu.querySelectorAll('[role^="menuitem"]')].filter((i) => !i.closest("[hidden]"));
 
 /** Focus `menu`'s first item, or its last. */
 export function enterMenu(menu, last = false) {
