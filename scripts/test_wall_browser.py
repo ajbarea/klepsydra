@@ -3811,7 +3811,8 @@ def one_bar(wall):
         placed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_place').map(([, a]) => a)")
         wall.check(placed == [{"scale": 1, "height": 32, "right": 0}], "the app hears where the buttons are, once", placed)
         page.set_viewport_size({"width": 1500, "height": 700})
-        page.wait_for_timeout(200)
+        page.wait_for_function("window.__calls.filter(([c]) => c === 'caption_place').length > 1")
+        page.wait_for_timeout(200)  # and no more than once
         placed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_place').map(([, a]) => a)")
         wall.check(placed[1:] == [{"scale": 1, "height": 46, "right": 0}], "and again as they grow with the bar", placed)
         page.evaluate("document.querySelector('[data-caption=close]').click()")
