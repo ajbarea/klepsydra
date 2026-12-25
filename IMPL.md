@@ -1,6 +1,6 @@
 # IMPL: klepsydra main
 
-## Branch feat/titlebar-1051 (#1051, on top of feat/session-view-968): one bar at the top of the fleet window
+## Branch feat/titlebar-1051 (#1051, on main): one bar at the top of the fleet window
 - **Slice**: on Windows the wall has no system title bar (`decorations(false)`; tao keeps shadow, corners and resize edges). `src/fleet/caption.js` and `caption.css` draw the three buttons and make the
   page's bar `app-region: drag`; `src-tauri/src/caption.rs` lays an unpainted child window over the buttons, which answers the hit tests (snap layouts) and sends the system's commands. Until
   the page answers, that window is the whole top strip and moves the window. `html.own-bar` (scheme.js) turns the page side on: the app, on Windows.
@@ -14,11 +14,11 @@
 - **Live check 2** (second build, 100% scale, before r2's fixes): the click zones match with and without a scrollbar, inactive look, snap menu, drag, menus, edges and Close all work. Not shown yet: a drag after each
   kind of crash from a live wall, and 125% and 150%.
 - **Reviewed**: the verify pass of r2's fixes (fresh Opus): no fault in the code; the tests let `watch` be deleted: pinned now, with the refused places.
-- **Known limits**: after a crash the three buttons work but are not drawn, since the page draws them; once WebView2's own browser process is dead the wall stays blank until the app starts again, as before. Screens of different scale and split mode with a real terminal are untested.
-- **Live check 3** (third and last allowed build; stage `klepsydra-build-titlebar`, not installed): the click zones are right at 100, 125 and 150%, with and without a scrollbar and in Settings; after the page or
-  WebView2's browser process ends, and with no page at all, the buttons and the drag strip still answer. Not shown yet: a real drag after each crash, and the zones of a maximized window. Both need the PC idle with its screen on and unlocked.
+- **Known limits**: after a crash the three buttons work but are not drawn, since the page draws them; once WebView2's own browser process is dead the wall stays blank until the app starts again, as before. Screens of different scale are untested; with a real terminal in the other half Split paired the two by itself, and let go when the wall moved.
+- **Live check 3** (third and last allowed build; stage `klepsydra-build-titlebar`, not installed): the click zones are right at 100, 125 and 150%, with and without a scrollbar and in Settings, and maximized at 100 and 125%.
+  After the page's or WebView2's browser process ends the buttons answer and the window drags; with no page at all the buttons and the strip still answer. Snap layouts, both system menus, edges, minimize and Close work.
 - **On the no-scroll wall** (12-24): under the one bar 1 to 16 cards fit without scrolling at 960, 1280 and 1920, and an open session stays clear of the window's buttons (`one_bar`).
-- **Next**: finish live check 3, delete that stage's `src-tauri/target`, before and after picture, clip, PR. Another Windows build must be asked for.
+- **Next**: the maximized zones at 150% (waits for an idle PC), delete that stage's `src-tauri/target`, the PR's checks, merge. Another Windows build must be asked for.
 
 ## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
 - **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each
