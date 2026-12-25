@@ -20,8 +20,9 @@
 - **On the no-scroll wall** (12-24): under the one bar 1 to 16 cards fit without scrolling at 960, 1280 and 1920, and an open session stays clear of the window's buttons (`one_bar`).
 - **Reviewed**: the final pass (fresh Opus): no Blocking, 1 Should-fix (Chromium takes a `no-drag` box out of the drag area even under the bar, so Needs you scrolled as a page left parts of the bar that could not move
   the window) and 3 nits (a full panel left a slice of the bar; at phone width it stood too low; beside a docked panel the bar kept room for buttons that stand over the panel): fixed, and held by `one_bar`, which now sums the boxes as Chromium does.
-  These are style rules only and are not checked in a Windows build: the three allowed ones are used.
-- **Next**: the verify pass, the PR's checks, merge, then delete that stage's `src-tauri/target`.
+- **Reviewed**: the verify pass of that (fresh Opus): no Blocking, 2 Should-fix (a full panel over a scrolled wall let slices of cards show in the strip; the Ledger's own scrolled list was taken out of the drag area,
+  as Chromium does not clip these boxes) and 2 nits (the phone-width rule had no test; no bar while a full panel's edge is dragged shut): all fixed, each held by `one_bar`.
+- **Next**: a small verify pass, then the fourth Windows build Heph allowed (`live.ps1 -Pass4`: drags with Needs you scrolled, the buttons, 150% maximized), the PR's checks, merge, then delete that stage's `src-tauri/target`.
 
 ## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
 - **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each

@@ -27,6 +27,8 @@
 .own-bar .bar { position: sticky; top: 0; z-index: 20; padding-block: 6px 4px; padding-right: calc(var(--cap-room) + var(--space-5)); app-region: drag; }
 /* Only what can lie over the bar: Chromium takes these boxes out of the drag area wherever they are, under the bar too, as a page scrolled past it is. */
 .own-bar :is(.bar :is(button, a, input, kbd, .wrapup-bar, [role="menu"]), dialog, [popover], .ledger, #session-menu, #more-menu) { app-region: no-drag; }
+/* Each is one box: what has scrolled out of it would be taken out too, for Chromium does not clip these areas (its `none` means no-drag, its initial value neither). */
+.own-bar :is(dialog, [popover], .ledger, #session-menu, #more-menu) > * { app-region: initial; }
 @supports (animation-timeline: scroll()) {
   /* Clear over the wall's own light; once cards pass under it, solid. */
   .own-bar .bar { animation: bar-ground linear both; animation-timeline: scroll(); animation-range: 0 16px; }
@@ -56,12 +58,20 @@
 
 /* What stands at the right edge starts under the buttons. */
 .own-bar .ledger { top: var(--bar-foot, var(--cap-h)); height: auto; }
-.own-bar .ledger:is([data-mode="full"], [data-snap="full"], [data-mode="modal"]) { top: var(--cap-h); }
-/* A panel at full size covers all but the buttons' strip: the bar under it goes, whole, and the strip moves the window. */
-.own-bar body:has(> .ledger[open]:is([data-mode="full"], [data-snap="full"])) .bar { visibility: hidden; }
+.own-bar .ledger:is([data-mode="modal"], [data-mode="full"]:not([data-snap]), [data-snap="full"]) { top: var(--cap-h); }
+/* A panel at full size covers all but the buttons' strip: the bar under it goes, whole, and the strip, solid over what has scrolled there, moves the window.
+   While its edge is dragged (data-snap) it is as large as it would be let go. */
+.own-bar body:has(> .ledger[open]:is([data-mode="full"]:not([data-snap]), [data-snap="full"])) {
+  .bar { visibility: hidden; }
+  .caption-grip { z-index: 20; background: var(--wall-bg); }
+}
 @media (width > 640px) { /* below it Needs you is a page of its own (rooms.css) */
-  .own-bar body[data-layout="E"] .needs-room:is([data-mode="full"], [data-snap="full"]) { top: var(--cap-h); }
-  .own-bar body[data-layout="E"]:has(> .needs-room:not([hidden]):is([data-mode="full"], [data-snap="full"])) .bar { visibility: hidden; }
+  .own-bar body[data-layout="E"] .needs-room[data-mode="full"] { top: var(--bar-foot, var(--cap-h)); }
+  .own-bar body[data-layout="E"] .needs-room:is([data-mode="full"]:not([data-snap]), [data-snap="full"]) { top: var(--cap-h); }
+  .own-bar body[data-layout="E"]:has(> .needs-room:not([hidden]):is([data-mode="full"]:not([data-snap]), [data-snap="full"])) {
+    .bar { visibility: hidden; }
+    .caption-grip { z-index: 20; background: var(--wall-bg); }
+  }
 }
 .own-bar #whatsnew { top: var(--cap-h); height: calc(100dvh - var(--cap-h)); }
 .own-bar #portrait { max-height: calc(100vh - 2 * var(--cap-h) - 8px); }

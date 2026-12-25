@@ -3475,7 +3475,7 @@ WINDOW_BAR = """() => { const bar = document.querySelector('.bar'), box = docume
     for (const r of e.getClientRects()) if (r.top <= 16 && r.bottom > 16) drags.fill(m === 'drag' ? 1 : 0, Math.max(0, Math.round(r.left)), Math.max(0, Math.round(r.right))); }
   let free = 0; for (let x = 1; x < cap.left; x += 2) { const e = document.elementFromPoint(x, 16); if (e && region(e) === 'drag' && drags[x]) free += 2; }
   const over = (p) => p.r.right > cap.left && p.r.top < cap.bottom;
-  return { rows, tall: Math.round(b.height), free, under: parts.filter(over).map((p) => p.id), out: parts.filter((p) => p.r.right > innerWidth || p.r.left < 0).map((p) => p.id),
+  return { rows, tall: Math.round(b.height), free, drags: drags.slice(0, cap.left).reduce((a, b) => a + b, 0), under: parts.filter(over).map((p) => p.id), out: parts.filter((p) => p.r.right > innerWidth || p.r.left < 0).map((p) => p.id),
     held: parts.filter((p) => p.press && p.region !== 'no-drag').map((p) => p.id), cap: [Math.round(innerWidth - cap.right), cap.top, cap.width, cap.height],
     named: [...box.children].map((e) => e.getAttribute('aria-label')), sideways: document.documentElement.scrollWidth > innerWidth }; }"""
 
@@ -3560,25 +3560,52 @@ def one_bar(wall):
         got = page.evaluate("""() => { const c = (q) => document.querySelector(q).getBoundingClientRect(); return { right: Math.max(...[...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right)), panel: c('#needs-room').left }; }""")
         wall.check(0 <= got["panel"] - got["right"] <= 40, "beside a docked panel the bar runs up to it", got)
         for width in (1440, 1000):
-            page.set_viewport_size({"width": width, "height": 900})
+            page.set_viewport_size({"width": width, "height": 500})
+            page.evaluate("scrollTo(0, 85)")
             page.evaluate("document.querySelector('#needs-room .needs-full').click()")
             page.wait_for_function("(document.getElementById('needs-room').dataset.snap ?? document.getElementById('needs-room').dataset.mode) === 'full'")
             page.wait_for_timeout(300)
             got = page.evaluate("""() => { const cap = document.querySelector('.caption-buttons').getBoundingClientRect(), room = document.getElementById('needs-room').getBoundingClientRect();
-              return { bar: [...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility({ visibilityProperty: true })).length, top: room.top - cap.bottom, left: room.left, right: innerWidth - room.right }; }""")
+              return { bar: [...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility({ visibilityProperty: true })).length, seen: [innerWidth > 1300 || scrollY > 50, ...[8, 300, 600].map((x) => document.elementFromPoint(x, 16).className), getComputedStyle(document.querySelector('.caption-grip')).backgroundColor === getComputedStyle(document.body).backgroundColor], top: room.top - cap.bottom, left: room.left, right: innerWidth - room.right }; }""")
             free = page.evaluate(WINDOW_BAR)["free"]
-            wall.check(got == {"bar": 0, "top": 0, "left": 0, "right": 0} and free >= width - 138 - 4, f"{width}: a full panel covers all but the buttons' strip, which moves the window", [got, free])
+            wall.check(got == {"bar": 0, "seen": [True, "caption-grip", "caption-grip", "caption-grip", True], "top": 0, "left": 0, "right": 0} and free >= width - 138 - 4, f"{width}: a full panel covers all but the buttons' strip, which moves the window", [got, free])
+            shut = page.evaluate("() => { const r = document.getElementById('needs-room'); r.dataset.snap = 'shut'; const seen = document.getElementById('needs-pill').checkVisibility({ visibilityProperty: true }); delete r.dataset.snap; return seen; }")
+            wall.check(shut, f"{width}: the bar is there again as the panel's edge is dragged shut", shut)
             page.evaluate("document.querySelector('#needs-room .needs-full').click()")
             page.wait_for_timeout(300)
             back = page.locator("#needs-pill").is_visible()
             wall.check(back, f"{width}: and the bar is back when the panel is not full", back)
-        # The Ledger at full size does the same, and closed from there it leaves the bar as it was.
-        page.click("#needs-pill")
-        page.evaluate("() => { const d = document.getElementById('ledger'); d.dataset.mode = 'full'; d.show(); }")
-        hid = page.locator("#needs-pill").is_visible()
-        page.evaluate("document.getElementById('ledger').close()")
-        wall.check([hid, page.locator("#needs-pill").is_visible()] == [False, True], "a full Ledger hides the bar while it is open", hid)
+        # A full panel on a window made narrow is a page like any other there: the bar stays, and it starts right under it.
+        page.evaluate("document.querySelector('#needs-room .needs-full').click()")
+        page.set_viewport_size({"width": 620, "height": 700})
+        page.evaluate("scrollTo(0, 0)")
+        page.wait_for_timeout(300)
+        gap = page.evaluate("[document.getElementById('needs-room').dataset.mode, document.getElementById('needs-room').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom, getComputedStyle(document.querySelector('.bar')).visibility]")
+        wall.check(gap[0] == "full" and abs(gap[1]) <= 1 and gap[2] == "visible", "620: a full Needs you is a page right under the bar", gap)
         page.close()
+        # The Ledger, docked, full and over a narrow wall: its own list scrolled takes nothing from what moves the window.
+        for width in (1440, 1000):
+            page = open_app(wall, width, 900, motion="reduce")
+            page.click("#ledger-open")
+            page.wait_for_selector("#ledger[open]")
+            for size in ("as opened", "full"):
+                if size == "full":
+                    page.evaluate("document.querySelector('#ledger .ledger-full').click()")
+                    page.wait_for_function("document.getElementById('ledger').dataset.mode === 'full'")
+                page.evaluate("""() => { const b = document.querySelector('#ledger .ledger-body'); if (!document.getElementById('tall')) { const t = document.createElement('div'); t.id = 'tall'; t.innerHTML = '<p>a line</p>'.repeat(200); b.append(t); } b.scrollTop = 0; }""")
+                page.wait_for_timeout(300)
+                top = page.evaluate(WINDOW_BAR)["drags"]
+                page.evaluate("document.querySelector('#ledger .ledger-body').scrollTop = 400")
+                page.wait_for_timeout(200)
+                got = page.evaluate("[document.querySelector('#ledger .ledger-body').scrollTop, getComputedStyle(document.querySelector('.bar')).visibility]")
+                under = page.evaluate(WINDOW_BAR)["drags"]
+                wall.check(got[0] == 400 and under == top >= (width - 142 if size == "full" else 60), f"{width}: the Ledger {size}, scrolled, leaves the window its strip", [got, top, under])
+                wall.check(got[1] == ("hidden" if size == "full" else "visible"), f"{width}: the bar beside the Ledger {size}", got)
+            page.evaluate("document.querySelector('#ledger .ledger-full').click()")
+            page.wait_for_timeout(200)
+            back = page.evaluate("getComputedStyle(document.querySelector('.bar')).visibility")
+            wall.check(back == "visible", f"{width}: the bar is back when the Ledger is not full", back)
+            page.close()
     finally:
         wall.browser.new_page = plain
     beside_a_scrollbar(wall)
