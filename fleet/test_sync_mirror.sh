@@ -6,6 +6,8 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh"; isolate "$W" # never this machine's own fleet
 trap 'rm -rf -- "${W:?}"' EXIT
 export FLEET_STATE="$W/state" FLEET_LOG="$W/fleet.log" KLEPSYDRA_DIR="$W/k" FLEET_BRIEFING="$W/none"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_TERMINAL_PROMPT=0

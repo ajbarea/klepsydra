@@ -72,6 +72,9 @@ jobs:
           repository: ajbarea/keryx
           path: keryx
           persist-credentials: false
+      # Every suite starts from it, so it goes first: none may reach the machine's own fleet.
+      - name: Suite isolation tests
+        run: python3 -I fleet/tests/test_isolate.py
       - name: Fleet hook tests
         env:
           KERYX_SRC: ${{ github.workspace }}/keryx/src

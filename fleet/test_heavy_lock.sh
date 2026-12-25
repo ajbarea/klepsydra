@@ -8,6 +8,8 @@ set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$root/fleet/tests/isolate.sh"; isolate "$work" RUN_S # never this machine's own fleet
 export TMUX_TMPDIR="$work/tmux" # every -L socket the suites make lands here
 # A suite killed by KILL never removes its own mktemp folder: it lands here.
 export TMPDIR="$work/t"

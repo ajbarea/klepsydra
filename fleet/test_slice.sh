@@ -12,6 +12,8 @@ unset BASH_ENV
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh"; isolate "$work" XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS SLICE_LIVE SLICE_LIVE_ONLY SLICE_LIVE_REPEAT # never this machine's own fleet
 export FLEET_STATE="$work/state" KLEPSYDRA_DIR="$work/klepsydra" FLEET_LOG="$work/fleet.log" FLEET_SOCK="slice-test-$$"
 mkdir -p "$FLEET_STATE" "$KLEPSYDRA_DIR/fleet"
 # shellcheck source=fleet/lib.sh

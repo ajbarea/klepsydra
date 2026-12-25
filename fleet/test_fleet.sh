@@ -10,6 +10,9 @@ unset COPILOT_HOME
 here=$(cd "$(dirname "$0")" && pwd)
 fake="$here/tests/fake_pane.py"
 work=$(mktemp -d) || exit 1
+# shellcheck source=fleet/tests/isolate.sh
+real_home=$HOME
+. "$here/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
 export TZ=America/New_York # the fixtures' times are AJ's
 export FLEET_SOCK="fleet-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
@@ -27,7 +30,7 @@ export FLEET_PRS=0 FLEET_LIVE_CONF=0 FLEET_VOICES=0 FLEET_BROWSERS=0 FLEET_KERYX
 # manager unless a case says so.
 printf 'testhost\n' >"$work/hostname"
 export KLEPSYDRA_STATE="$work/klepsydra-state" KLEPSYDRA_HOSTNAME="$work/hostname" FLEET_SYSTEMD_BOOTED="$work/no-systemd"
-real_keryx_config=${HOME}/.config/keryx/config.json
+real_keryx_config=$real_home/.config/keryx/config.json
 real_keryx_sum=$(sha256sum "$real_keryx_config" 2>/dev/null | cut -d' ' -f1)
 # A copy as it was, so a change can be told apart from a toggle.
 real_keryx_copy="$work/real-keryx-config.json"
@@ -117,8 +120,8 @@ keryx_quit_event() { # AT SLACK [LOG...]
   if (( $# )); then
     logs=("$@")
   else
-    for f in "${XDG_STATE_HOME:-$HOME/.local/state}/keryx/log/daemon.log" \
-             "${XDG_STATE_HOME:-$HOME/.local/state}/keryx/log/daemon.log.1"; do
+    for f in "$real_home/.local/state/keryx/log/daemon.log" \
+             "$real_home/.local/state/keryx/log/daemon.log.1"; do
       [[ -r $f ]] && logs+=("$f")
     done
   fi

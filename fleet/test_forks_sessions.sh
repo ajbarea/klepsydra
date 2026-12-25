@@ -7,6 +7,10 @@ set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
+work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$root/fleet/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
+trap 'rm -rf -- "${work:?}"' EXIT
 
 pass=0 fail=0
 check() {
@@ -71,8 +75,6 @@ forks_of() {
   printf '%s' "$count"
 }
 
-work=$(mktemp -d)
-trap 'rm -rf -- "${work:?}"' EXIT
 mkdir -p "$work/k/fleet"
 
 mk() {
