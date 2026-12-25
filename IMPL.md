@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch fix/needs-date-1111 (#1111): nothing in Needs you takes the title's room
+- **Slice** (rooms.css): the first column of a row in Two rooms and Inbox and Floor holds the longest date, "Tomorrow, Wed 12-30"; what Answer says (`.ny-said`) wraps under the buttons, where it took the title's
+  whole width in Amber Door and most of it elsewhere.
+- **Verify**: `flow_dates` in `scripts/test_rooms_browser.py` (two layouts, four widths; each check fails with the old rule).
+- **Reviewed**: r1 (fresh Opus): clean on the dates; the Answer message was its find, fixed after it and measured in all three layouts at 600 to 1920 px.
+- **Next**: PR, merge.
+
 ## Branch fix/account-always-1107 (#1107, reopened): no full card loses its account
 - **Seen live** at 974 px: a card on RIT-CS-DQL, worktree shots-968, branch docs/readme-shots-968, showed no account. Its repo's line was a pixel or two short of the icon, and the icon was never tried beside the branch.
 - **Slice**: `accountfit.js` tries two more forms after the icon beside the repo's marks: the icon beside the branch, then the icon in the engine mark's place (`data-swap`), as wide, so nothing is cut or grows.
@@ -9,7 +16,7 @@
   test held), all fixed, each fault put back and caught. Open: a card with no engine mark, on two full lines, still leaves its account out (no engine we run lacks one).
 - **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (half a pixel of allowance still cost a name that just fits two letters), fixed as the reviewer had tried it in a copy, and 2 nits: one test added;
   left as on main, a line with the icon beside the marks is 3 to 4 px taller than one without an account.
-- **Next**: PR, merge, and the live look at 974 px after the install.
+- **Merged** (#1113). **Next**: the live look at 974 px after the install; #1107 stays open until then.
 
 ## Branch feat/account-in-sight-1107 (#1107): the account stays in sight on a narrow Comfortable card
 - **Slice**: `src/fleet/accountfit.js` gives each full card's account the largest form its row has room for: whole, whole beside the repo's marks (before the branch), its first word, that word beside the
