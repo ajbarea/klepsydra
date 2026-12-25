@@ -683,7 +683,7 @@ LOOK = """() => {
   const split = [...wall.querySelectorAll('.where a.branch')].filter(shown).filter((a) => { const t = document.createRange(); t.selectNodeContents(a.querySelector('span') ?? a); const w = t.getBoundingClientRect(), b = r(a); return w.top < b.top + 10 || w.bottom > b.bottom - 10; }).map((a) => a.textContent);
   const names = [...wall.querySelectorAll('.card:not(.slim) :is(.name, .epithet span)')].filter(shown).filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
   // A character's name is one word, on one line.
-  for (const e of wall.querySelectorAll('.card:not(.slim) .name')) { const t = document.createRange(); t.selectNodeContents(e); if (shown(e) && !/\s/.test(e.textContent.trim()) && new Set([...t.getClientRects()].map((b) => Math.round(b.top))).size > 1) names.push(`${e.textContent}, broken`); }
+  for (const e of wall.querySelectorAll('.card:not(.slim) .name')) { const t = document.createRange(); t.selectNodeContents(e); if (shown(e) && !/\\s/.test(e.textContent.trim()) && new Set([...t.getClientRects()].map((b) => Math.round(b.top))).size > 1) names.push(`${e.textContent}, broken`); }
   const heads = [...wall.querySelectorAll(':scope > .card .look .figure, :scope > .card .look video')].filter(shown).map((e) => r(e).top);
   return { split, names, first: Math.min(...heads) / innerHeight, columns: getComputedStyle(wall).gridTemplateColumns.split(' ').length, density: wall.dataset.density, cards, small, sideways: document.documentElement.scrollWidth - innerWidth, plays: [...wall.querySelectorAll('.card.orchestrator video')].some((v) => shown(v) && !v.paused) };
 }"""
@@ -1114,6 +1114,17 @@ def main() -> int:
                 shown = wait_until(page, "document.querySelectorAll('#wall > .card').length === 16", 15)
                 run.check(shown, "sixteen cards arrive over the stream", shown)
                 page.wait_for_timeout(400)
+                # The first repaint after a load once asked for every face again (#1096).
+                refetched = []
+                note_face = lambda r: refetched.append(r.url) if "/faces/" in r.url else None  # noqa: E731
+                page.on("request", note_face)
+                snapshot_file(snapshot, lambda f: f["sessions"][3].update(name="Repainted"))
+                painted = wait_until(page, "[...document.querySelectorAll('.card .task')].some((t) => t.textContent === 'Repainted')", 5)
+                snapshot_file(snapshot)
+                back = wait_until(page, "![...document.querySelectorAll('.card .task')].some((t) => t.textContent === 'Repainted')", 5)
+                page.wait_for_timeout(300)
+                page.remove_listener("request", note_face)
+                run.check(painted and back and refetched == [], "a repaint asks the server for no face it already shows", [painted, back, refetched])
                 s = page.evaluate(LAYOUT)
                 run.check(s["served"], "the page knows it is served", s["served"])
                 run.check(s["density"] == "compact", "compact cards", s["density"])
