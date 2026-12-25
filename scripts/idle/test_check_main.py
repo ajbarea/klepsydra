@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory() as d:
     cases = [
         ("clean loops and posters exit 0", lambda: run(tmp, loops()), wants(0)),
         ("every character is measured", lambda: run(tmp, loops())[2],
-         lambda read: {f.split("-idle")[0] for f in read} == set(SHORT) and len(read) == 4 * len(SHORT)),
+         lambda read: {f.split("-idle")[0] for f in read} == set(SHORT) and len(read) == 5 * len(SHORT)),
         ("--character measures only that one", lambda: run(tmp, loops(), "--character", "athena")[2],
          lambda read: read and all(f.startswith("athena-") for f in read)),
         ("a grey patch in one of Heph's portrait frames exits 1",

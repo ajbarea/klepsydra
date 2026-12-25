@@ -401,6 +401,7 @@ jobs:
           pipx run uv==0.13.6 run scripts/idle/test_check_main.py
           pipx run uv==0.13.6 run scripts/idle/test_character.py
           pipx run uv==0.13.6 run scripts/idle/test_cut.py
+          pipx run uv==0.13.6 run scripts/idle/test_hevc.py
           pipx run uv==0.13.6 run scripts/idle/test_mutants.py
           pipx run uv==0.13.6 run scripts/idle/check_backdrop.py
 

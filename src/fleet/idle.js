@@ -59,24 +59,36 @@ export const LOOP_1X_HEIGHT = 292;
 export const LOOP_1X_STRETCH = 1.25;
 
 /**
- * Point `v` at `loop` (model.js idleLoop): its poster always, its source only
- * when `sources`: an engine that may not draw VP9's alpha (WebKit: Safari,
- * WebKitGTK) shows the poster. A loop drawn `px` device pixels tall, up to
+ * Which copy of a cut-out loop this browser draws see-through: "vp9" in Chromium (the app, and a
+ * phone in Chrome); "hevc" in WebKit on Apple's systems, so every browser on an iPhone, which draws
+ * HEVC's alpha since iOS 13 and no VP9 alpha; null anywhere else (WebKitGTK, Firefox), whose
+ * characters stand still.
+ */
+export function loopKind({ userAgentData, vendor = "", platform = "" } = navigator) {
+  if (userAgentData) return "vp9";
+  return vendor.startsWith("Apple") && /^(iPhone|iPad|iPod|Mac)/.test(platform) ? "hevc" : null;
+}
+
+/**
+ * Point `v` at `loop` (model.js idleLoop): its poster always, its source by
+ * `kind` (loopKind), none when null. HEVC has one copy, which Apple's chips
+ * decode in hardware. A VP9 loop drawn `px` device pixels tall, up to
  * the 1x copy's height times LOOP_1X_STRETCH, gets the 1x copy: Chromium
  * decodes VP9's alpha in software, so a quarter of the pixels is a quarter of
  * that work. An unknown size (0) gets it too. Unchanged, it is left alone: a
  * repaint must not restart the loop.
  */
-export function setLoop(v, loop, sources, px = 0) {
-  const src = px > LOOP_1X_HEIGHT * LOOP_1X_STRETCH ? loop.webm : loop.webm1x;
-  const key = `${loop.poster}|${sources ? src : ""}`;
+export function setLoop(v, loop, kind, px = 0) {
+  const hevc = kind === "hevc";
+  const src = hevc ? loop.hevc : px > LOOP_1X_HEIGHT * LOOP_1X_STRETCH ? loop.webm : loop.webm1x;
+  const key = `${loop.poster}|${kind ? src : ""}`;
   if (v.dataset.key === key) return;
   v.dataset.key = key;
   v.poster = loop.poster;
   const doc = v.ownerDocument;
   v.replaceChildren(
-    ...(sources
-      ? [Object.assign(doc.createElement("source"), { src, type: 'video/webm; codecs="vp9"' })]
+    ...(kind
+      ? [Object.assign(doc.createElement("source"), { src, type: hevc ? 'video/mp4; codecs="hvc1"' : 'video/webm; codecs="vp9"' })]
       : []),
   );
   v.load(); // new sources: back to the poster, nothing fetched until play()

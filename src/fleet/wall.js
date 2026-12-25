@@ -17,7 +17,7 @@ import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
-import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js";
+import { idleLoops, loopKind, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js";
 import { shareRoom } from "./calm.js";
 import { columnsFor, pickFit, stepsFor } from "./cardfit.js";
 import { autoWords, parseDensity } from "./density.js";
@@ -1025,10 +1025,8 @@ function paintBand(el, c) {
 }
 
 // A character with an idle loop stands in its figure's place, at the
-// same framing (its stand): a cut-out on a VP9 video with alpha, which Chromium draws, in
-// the app (WebView2) and on a phone wall opened in Chrome. WebKit (Safari, so the
-// iPhone's phone wall) draws no VP9 alpha: the loop's first frame stands still.
-const drawsAlpha = typeof navigator.userAgentData === "object" && navigator.userAgentData !== null;
+// same framing (its stand): a cut-out on a video with alpha, in the copy this browser draws.
+const LOOP_KIND = loopKind();
 function paintLoop(el, look, c) {
   let video = look.querySelector("video.loop");
   if (!c.loop) {
@@ -1047,8 +1045,8 @@ function paintLoop(el, look, c) {
 // Standing still it has no source, only its poster: Chromium loaded the preview's videos whole
 // although none might play (measured 12-22), whatever `preload` says.
 function pointLoop(video, loop, px) {
-  const moves = drawsAlpha && !still.matches;
-  setLoop(video, loop, moves, px);
+  const moves = LOOP_KIND !== null && !still.matches;
+  setLoop(video, loop, moves ? LOOP_KIND : null, px);
   if (moves) loops.watch(video);
 }
 

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { LOOP_1X_HEIGHT, LOOP_1X_STRETCH, idleLoops, mayPlay, setLoop, stillness } from "./fleet/idle.js";
+import { LOOP_1X_HEIGHT, LOOP_1X_STRETCH, idleLoops, loopKind, mayPlay, setLoop, stillness } from "./fleet/idle.js";
 import { identity } from "./fleet/model.js";
 
 test("#388: a loop plays only on screen, in a shown page, with motion allowed, on an awake card", () => {
@@ -169,7 +169,7 @@ const loopSlots = () => readdirSync(new URL("./fleet/themes/", import.meta.url))
     return Object.entries(theme.characters ?? {}).filter(([, c]) => "idle" in c).map(([voice, c]) => ({ theme: f, cast: theme, voice, folder: theme.faces, face: c.face }));
   });
 
-test("#388: each character's loop is a file drop: six files beside its face and one idle key, checked here", () => {
+test("#388: each character's loop is a file drop: seven files beside its face and one idle key, checked here", () => {
   const slots = loopSlots();
   // The stand's widths in css px, as wall.css lays them out: the short column, and the tall hero's.
   const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
@@ -195,6 +195,13 @@ test("#388: each character's loop is a file drop: six files beside its face and 
       assert.ok(webm.includes(Buffer.from([0x53, 0xc0, 0x81, 0x01])), `${file}: alpha`);
       assert.deepEqual(webmSize(webm), size, `${file}: its size`);
     }
+    // Safari's copy: HEVC with alpha (Apple's `hvc1` and `muxa`; scripts/idle/hevc.py checks the rest), the 2x size, no sound, its index first.
+    assert.ok(existsSync(at(loop.hevc)), `${loop.hevc} is there`);
+    const hevc = readFileSync(at(loop.hevc));
+    const entry = hevc.indexOf("hvc1", hevc.indexOf("stsd"));
+    assert.ok(hevc.subarray(0, 64).includes("muxa") && entry > 0 && !hevc.includes("mp4a"), `${loop.hevc}: HEVC with alpha, no sound`);
+    assert.deepEqual([hevc.readUInt16BE(entry + 28), hevc.readUInt16BE(entry + 30)], [2 * w1, 2 * h1], `${loop.hevc}: its size`);
+    assert.ok(hevc.indexOf("moov") < hevc.indexOf("mdat"), `${loop.hevc}: its index before its frames`);
     // A WebP with alpha is VP8X with the alpha flag (0x10), or lossless VP8L.
     assert.ok(existsSync(at(loop.poster)), `${loop.poster} is there`);
     const webp = readFileSync(at(loop.poster));
@@ -298,7 +305,7 @@ test("#388: a loop that cannot start is said once and tried no more; a pause tha
 });
 
 test("#388: a loop drawn up to 1.25x the 1x copy plays it, a taller one the 2x; a repaint keeps it", () => {
-  const loop = { webm: "x/h-idle.webm", webm1x: "x/h-idle-1x.webm", poster: "x/h-idle.webp" };
+  const loop = { webm: "x/h-idle.webm", webm1x: "x/h-idle-1x.webm", hevc: "x/h-idle.mp4", poster: "x/h-idle.webp" };
   const doc = { createElement: () => ({}) };
   const video = () => ({ dataset: {}, ownerDocument: doc, loads: 0, children: [], replaceChildren(...c) { this.children = c; }, load() { this.loads++; } });
   // Device px drawn: unknown, the short stand (Heph's, 228 css px tall) at 1x, 1.25x and 1.5x, the
@@ -308,14 +315,31 @@ test("#388: a loop drawn up to 1.25x the 1x copy plays it, a taller one the 2x; 
   assert.equal(edge, 365, "the 1x copy at 125%");
   for (const [px, want] of [[0, loop.webm1x], [228, loop.webm1x], [285, loop.webm1x], [LOOP_1X_HEIGHT, loop.webm1x], [342, loop.webm1x], [362, loop.webm1x], [edge, loop.webm1x], [edge + 1, loop.webm], [453, loop.webm], [584, loop.webm]]) {
     const v = video();
-    setLoop(v, loop, true, px);
+    setLoop(v, loop, "vp9", px);
     assert.deepEqual([v.poster, v.children.map((s) => s.src)], [loop.poster, [want]], `${px} px`);
-    setLoop(v, loop, true, px);
+    setLoop(v, loop, "vp9", px);
     assert.equal(v.loads, 1, `${px} px: unchanged, it is left alone`);
   }
+  for (const px of [0, 684]) {
+    const safari = video();
+    setLoop(safari, loop, "hevc", px);
+    assert.deepEqual(safari.children.map((s) => [s.src, s.type]), [[loop.hevc, 'video/mp4; codecs="hvc1"']], `Safari has one copy, at ${px} px`);
+  }
   const phone = video();
-  setLoop(phone, loop, false, 1);
+  setLoop(phone, loop, null, 1);
   assert.deepEqual([phone.poster, phone.children], [loop.poster, []], "no sources: the poster alone");
+});
+
+test("#1061: each browser gets the copy whose alpha it draws, or none", () => {
+  const apple = "Apple Computer, Inc.";
+  for (const [who, nav, want] of [
+    ["the app and Chrome", { userAgentData: {}, vendor: "Google Inc.", platform: "Win32" }, "vp9"],
+    ["Safari on an iPhone, and Chrome there", { vendor: apple, platform: "iPhone" }, "hevc"],
+    ["an iPad, which says it is a Mac", { vendor: apple, platform: "MacIntel" }, "hevc"],
+    ["WebKitGTK", { vendor: apple, platform: "Linux x86_64" }, null],
+    ["Firefox on a Mac", { vendor: "", platform: "MacIntel" }, null],
+    ["Chrome on a page with no secure origin", { vendor: "Google Inc.", platform: "Linux armv81" }, null],
+  ]) assert.equal(loopKind(nav), want, who);
 });
 
 test("#388: a covered wall rests its loops as a hidden page does, and plays them again uncovered", async () => {

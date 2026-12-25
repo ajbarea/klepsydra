@@ -1123,15 +1123,16 @@ her threads shimmer between her floating plans) and returns to its first frame. 
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
 motion or with **Animated characters** off, where it never loads. A slim (done or dim) card and a wall under 500 px
-(one column) keep the still figure, but a phone in Comfortable plays the loop; engines that do not draw
-VP9's alpha (WebKit, so an iPhone) show the first frame. A loop
-is three files beside the character's faces (`-idle.webm` at twice the
-figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
+(one column) keep the still figure, but a phone in Comfortable plays the loop. Safari draws no VP9 alpha,
+so an iPhone, an iPad or a Mac gets its own copy, HEVC with alpha; an engine that draws neither shows the first frame. A loop
+is four files beside the character's faces (`-idle.webm` at twice the
+figure's size, `-idle-1x.webm` at its size for a 1x display, `-idle.mp4` for Safari, and `-idle.webp`,
 its first frame), rebuilt with the portrait's `-idle-full` copies by
 `scripts/idle/build.sh NAME TAKE` from the take and the character's
 `scripts/idle/NAME/character.toml` (its backdrop grey, the loop's frames in the take,
 its crop and any embers; it keys the backdrop once for the whole loop and runs
-`scripts/idle/check_backdrop.py`, which CI runs too), and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
+`scripts/idle/check_backdrop.py`, which CI runs too; `scripts/idle/hevc.py` makes Safari's copy and needs an ffmpeg
+whose x265 has alpha, named by `IDLE_HEVC_FFMPEG`), and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
 frame, for the speaking waves.
 
 Click a character's figure (in Compact, their face), or press Enter or Space
