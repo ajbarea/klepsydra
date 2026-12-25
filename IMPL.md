@@ -13,6 +13,23 @@
   account's whole name) and 3 nits, fixed and held by paints repeated at twelve figure sizes. Open: no test for the fit after a note opens (`noteSizes`) or after a classic scrollbar goes (`dropBar`).
 - **Next**: a verify pass on r3's fix, green CI on PR #1109, merge.
 
+## Branch feat/safari-loop-1061 (#1061, on feat/phone-comfy-1061): the orchestrator moves in Safari
+- **Slice**: Safari draws no VP9 alpha, so each loop has a second copy, `-idle.mp4`, HEVC with alpha. `scripts/idle/hevc.py` makes it from the card's own frames, inside `build.sh`;
+  `idle.js` `loopKind()` picks the copy: VP9 in Chromium, HEVC in WebKit on Apple's systems, none elsewhere (the still stays).
+- **x265 leaves three things of Apple's profile undone**, and FFmpeg shows none of them: the alpha's full range flag, premultiplied colours and their mark, the `muxa` brand. hevc.py sets and checks them.
+- **CRF 20**: nearer the source frames than the VP9 copy on a dark card and a light one (1.26 and 1.41 levels against 1.41 and 1.53 for his), 682 KB against 870; hers 752 against 1,054.
+- **Encoder**: BtbN's FFmpeg n8.1 through `IDLE_HEVC_FFMPEG` (Ubuntu's 6.1 has x265 without alpha). Reading needs any FFmpeg, 6 on this PC and 8 on CI's runner: hevc.py splits the two layers itself.
+- **With it**: the four nits of #1108's last review (where an arrival is said on an icon card; a check that could pass on nothing; the sheet painted after the palette).
+- **Verify**: `uv run scripts/idle/test_hevc.py`, `uv run scripts/idle/check_backdrop.py`, `src/fleet-idle.test.js`, the phone suite's `check_look_edges`.
+- **Seen in Safari 27.2 on macOS 26.7** (a GitHub runner, 12-25): both HEVC copies stand see-through over the page and play; the VP9 copy stands on a black box. In Playwright's WebKit there, read back
+  through a canvas: edges 0.3 levels off the still, colours at most 0.7 off, and VP9's alpha drawn too (WebKit's fix of November), so a later Safari may not need this copy. Not yet seen on an iPhone.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (FFmpeg 8 names the alpha layer's format otherwise, so CI's idle job would have crashed), 2 Should-fix (a loop refused in Low Power Mode never tried again; a README line)
+  and 4 nits, all fixed and tested.
+- **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (WebKit settles Low Power Mode's refusal per element, so a refused loop needs a new one, made as the page is shown again) and 4 nits, all fixed.
+- **Verified** (fresh Opus): no Blocking; 1 Should-fix, a figure below the fold, never asked, kept the refusal: every card loop that has not played is renewed with it (not "has not loaded": WebKit loads the first data unasked). On the real iPhone, try
+  Low Power Mode off by Control Center too: that may not hide the page, and then nothing renews the loop.
+- **Merged** (#1110, `6213ca98`). **Next**: once installed, a look on a real iPhone; #1061 stays open until then.
+
 ## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
 - **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons
   with a tip; Wrap up's button and its confirm are gone from the wall (the rest is #1092's). `src/fleet/barfit.js` picks the bar's layout: one row from 1360 px, else one or two; what does not fit goes

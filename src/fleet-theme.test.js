@@ -140,7 +140,7 @@ test("every character in every theme has its face files, and a full picture for 
     for (const c of Object.values(t.characters)) {
       const base = castFiles(c, t).replace(/^fleet\//, "src/fleet/");
       const kinds = ["96", "192", "full", ...(c.head ? ["figure"] : [])];
-      const files = [...kinds.map((kind) => `${base}-${kind}.webp`), ...(c.idle ? ["idle.webm", "idle-1x.webm", "idle.webp"].map((f) => `${base}-${f}`) : [])];
+      const files = [...kinds.map((kind) => `${base}-${kind}.webp`), ...(c.idle ? ["idle.webm", "idle-1x.webm", "idle.mp4", "idle.webp"].map((f) => `${base}-${f}`) : [])];
       for (const file of files) {
         assert.ok(existsSync(join(ROOT, file)), file);
         assert.ok(licenses[file.replace("src/fleet/faces/", "")]?.license, `${file} licence`);
@@ -299,6 +299,7 @@ test("the wall, the strip and the drawer read the theme now worn, not a fixed ca
   assert.match(wall, /wearTheme\(themeShown\)\.then\(\(worn\) => \{\s*firstReady\(\);/, "a theme picked before the app's word lets the first paint go once it settles");
   assert.match(wall, /if \(worn === null\) return; \/\/ a later choice took over/, "a load the picker moved past touches nothing");
   assert.match(wall, /firstTheme\.then\(\(\) => subscribe\(receive, showLink\)\);/, "the first paint waits for the theme worn");
+  assert.match(wall, /\n {2}wearPalette\(\);\n {2}lookSheet\?\.paint\(\);/, "the phone's open sheet shows the theme's own palette, once it is worn");
   assert.match(wall, /document\.documentElement\.dataset\.theme = next;/, "html[data-theme] names the theme, as a CSS colour theme");
   assert.match(wall, /\? \(\) => \{\s*(?:look\.hear\([^\n]+\n\s*)+for \(const id of \["card_density", "palette", "character_motion"\]\) wearLook\(id\);\s*lookSheet\?\.paint\(\);\s*return wearSoon\(look\.worn\("character_theme"\), false\)\.then\(wornNow\);\s*\}\s*: \(\) => null;\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's palette and theme, or its own, before painting it, in order, and one it cannot show stops none after it");
   assert.match(wall, /saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/, "saved where the picker rests");

@@ -46,6 +46,7 @@
   .served .wall:not([data-density="compact"]) > * { --stand-w: min(150px, 38cqi); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: min(190px, 47cqi); --stand-over: calc(var(--stand-w) * 13 / 55); }
   .served .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) header { padding-left: 132px; } /* past an icon and its glow */
+  .served .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) .herald { left: 132px; } /* and who arrives is said where the name comes */
   .served .wall:not([data-density="compact"]) > .card { --bar-h: 52px; }
   /* A tap opens the whole session (sessionview.js), so the base keeps to the state and Open in Claude. */
   .served .wall:not([data-density="compact"]) > .card > .actions .unfold { display: none; }

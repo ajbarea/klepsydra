@@ -59,24 +59,36 @@ export const LOOP_1X_HEIGHT = 292;
 export const LOOP_1X_STRETCH = 1.25;
 
 /**
- * Point `v` at `loop` (model.js idleLoop): its poster always, its source only
- * when `sources`: an engine that may not draw VP9's alpha (WebKit: Safari,
- * WebKitGTK) shows the poster. A loop drawn `px` device pixels tall, up to
+ * Which copy of a cut-out loop this browser draws see-through: "vp9" in Chromium (the app, and a
+ * phone in Chrome); "hevc" in WebKit on Apple's systems, so every browser on an iPhone, which draws
+ * HEVC's alpha since iOS 13 and no VP9 alpha; null anywhere else (WebKitGTK, Firefox), whose
+ * characters stand still.
+ */
+export function loopKind({ userAgentData, vendor = "", platform = "" } = navigator) {
+  if (userAgentData) return "vp9";
+  return vendor.startsWith("Apple") && /^(iPhone|iPad|iPod|Mac)/.test(platform) ? "hevc" : null;
+}
+
+/**
+ * Point `v` at `loop` (model.js idleLoop): its poster always, its source by
+ * `kind` (loopKind), none when null. HEVC has one copy, which Apple's chips
+ * decode in hardware. A VP9 loop drawn `px` device pixels tall, up to
  * the 1x copy's height times LOOP_1X_STRETCH, gets the 1x copy: Chromium
  * decodes VP9's alpha in software, so a quarter of the pixels is a quarter of
  * that work. An unknown size (0) gets it too. Unchanged, it is left alone: a
  * repaint must not restart the loop.
  */
-export function setLoop(v, loop, sources, px = 0) {
-  const src = px > LOOP_1X_HEIGHT * LOOP_1X_STRETCH ? loop.webm : loop.webm1x;
-  const key = `${loop.poster}|${sources ? src : ""}`;
+export function setLoop(v, loop, kind, px = 0) {
+  const hevc = kind === "hevc";
+  const src = hevc ? loop.hevc : px > LOOP_1X_HEIGHT * LOOP_1X_STRETCH ? loop.webm : loop.webm1x;
+  const key = `${loop.poster}|${kind ? src : ""}`;
   if (v.dataset.key === key) return;
   v.dataset.key = key;
   v.poster = loop.poster;
   const doc = v.ownerDocument;
   v.replaceChildren(
-    ...(sources
-      ? [Object.assign(doc.createElement("source"), { src, type: 'video/webm; codecs="vp9"' })]
+    ...(kind
+      ? [Object.assign(doc.createElement("source"), { src, type: hevc ? 'video/mp4; codecs="hvc1"' : 'video/webm; codecs="vp9"' })]
       : []),
   );
   v.load(); // new sources: back to the poster, nothing fetched until play()
@@ -135,9 +147,18 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const watched = new Set();
   const onScreen = new WeakSet();
   const heard = new WeakSet();
+  const played = new WeakSet(); // has played, and was not refused since
   // A loop that cannot play is said once and tried no more until its sources change (setLoop's key).
   const broken = (v) => v.dataset.broken !== undefined && v.dataset.broken === v.dataset.key;
+  const refused = (v) => v.dataset.refused !== undefined && v.dataset.refused === v.dataset.key;
   const fail = (v, err) => {
+    // Refused, not broken: an iPhone in Low Power Mode starts no video, but for a moment after a tap. The still stays, and it is said once.
+    if (err?.name === "NotAllowedError") {
+      if (!refused(v)) failed(err, v);
+      v.dataset.refused = v.dataset.key;
+      played.delete(v);
+      return;
+    }
     v.dataset.broken = v.dataset.key;
     v.pause();
     failed(err, v);
@@ -167,14 +188,33 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const all = () => {
     for (const v of watched) update(v);
   };
-  doc.addEventListener("visibilitychange", all);
+  // WebKit settles that refusal as it makes the element, until a tap plays it (its initializeMediaSession).
+  // So back on the page, once one card's loop was refused, each that has not played gets a new element: one further
+  // down was made under the same rule and never asked, though it may have loaded. The portrait opens by a tap, which is leave enough.
+  const renew = (v) => {
+    const next = Object.assign(loopVideo(v.ownerDocument), { poster: v.poster });
+    Object.assign(next.dataset, v.dataset);
+    next.append(...v.children);
+    v.replaceWith(next);
+    loops.drop(v);
+    loops.watch(next);
+  };
+  doc.addEventListener("visibilitychange", () => {
+    const cards = doc.hidden ? [] : [...watched].filter((v) => v.className === "loop");
+    if (cards.some(refused)) for (const v of cards) if (!played.has(v)) renew(v);
+    all();
+  });
   doc.addEventListener("restchange", all);
   reduce.addEventListener("change", all);
-  return {
+  const loops = {
     watch(v) {
       if (!heard.has(v)) {
         heard.add(v);
         v.addEventListener("error", sourceFailed, true);
+        v.addEventListener("playing", () => {
+          played.add(v); // it may, so it is kept
+          delete v.dataset.refused;
+        });
       }
       watched.add(v);
       seen.observe(v); // a no-op for one already observed
@@ -193,4 +233,5 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
       return watched.size;
     },
   };
+  return loops;
 }
