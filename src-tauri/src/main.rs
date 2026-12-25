@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod caption;
 mod early;
 mod fleet;
 mod folder;
@@ -1071,6 +1072,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(fleet::CiFeed::default())
         .manage(fleet::HealthFeed::default())
         .manage(fleet::CoveredFeed::default())
+        .manage(caption::CaptionFeed::default())
         .manage(fleet::DayFeed::default())
         .manage(whatsnew::WhatsNew::default())
         .manage(Moved::default())
@@ -1160,6 +1162,9 @@ fn main() {
             set_grip,
             set_tray_level,
             fleet::fleet_subscribe,
+            caption::caption_subscribe,
+            caption::caption_place,
+            caption::caption_press,
             fleet::queue_subscribe,
             fleet::needs_subscribe,
             fleet::ci_subscribe,

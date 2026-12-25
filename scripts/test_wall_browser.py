@@ -3460,6 +3460,217 @@ ACTIONS = f"window.__calls.filter(([c]) => !c.startsWith('get_') && !c.endsWith(
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
+NEEDS_MANY = "# Needs you\n\n## Today\n\n" + "".join(f"- 📋 **Ask {n}:** choose one of the two before the demo run goes on\n" for n in range(1, 25))
+ON_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0"
+
+WINDOW_BAR = """() => { const bar = document.querySelector('.bar'), box = document.querySelector('.caption-buttons'), cap = box.getBoundingClientRect(), b = bar.getBoundingClientRect();
+  const region = (e) => getComputedStyle(e).getPropertyValue('app-region') || getComputedStyle(e).getPropertyValue('-webkit-app-region');
+  const parts = [...bar.querySelectorAll('button, a, .tally > *')].filter((e) => e.checkVisibility()).map((e) => ({ id: e.id || e.textContent.trim().slice(0, 16), press: e.matches('button, a'), region: region(e), r: e.getBoundingClientRect() }));
+  // Rows are parts clear of one another, one under the next: what stands centred beside two rows is no third.
+  let rows = 0, foot = -Infinity; for (const { r } of [...parts].sort((x, y) => x.r.bottom - y.r.bottom)) if (r.top >= foot - 2) { rows++; foot = r.bottom; }
+  // What a press can hold the window by, along the middle of the strip: the bar is on top there, and Chromium's own sum, box after
+  // box in the page's order whatever lies over what (LocalFrameView::CollectDraggableRegions), leaves it in the drag area.
+  const drags = new Uint8Array(innerWidth);
+  for (const e of document.querySelectorAll('body *')) { const m = region(e); if ((m !== 'drag' && m !== 'no-drag') || getComputedStyle(e).visibility !== 'visible') continue;
+    for (const r of e.getClientRects()) if (r.top <= 16 && r.bottom > 16) drags.fill(m === 'drag' ? 1 : 0, Math.max(0, Math.round(r.left)), Math.max(0, Math.round(r.right))); }
+  let free = 0; for (let x = 1; x < cap.left; x += 2) { const e = document.elementFromPoint(x, 16); if (e && region(e) === 'drag' && drags[x]) free += 2; }
+  const over = (p) => p.r.right > cap.left && p.r.top < cap.bottom;
+  return { rows, tall: Math.round(b.height), free, drags: drags.slice(0, cap.left).reduce((a, b) => a + b, 0), under: parts.filter(over).map((p) => p.id), out: parts.filter((p) => p.r.right > innerWidth || p.r.left < 0).map((p) => p.id),
+    held: parts.filter((p) => p.press && p.region !== 'no-drag').map((p) => p.id), cap: [Math.round(innerWidth - cap.right), cap.top, cap.width, cap.height],
+    named: [...box.children].map((e) => e.getAttribute('aria-label')), sideways: document.documentElement.scrollWidth > innerWidth }; }"""
+
+
+def one_bar(wall):
+    """#1051: the app on Windows has one bar, its own title bar. Its counts and buttons take one row
+    from 1440 px and two at 960 and 1280, none of them lies under the window's buttons or takes the
+    drag, and at every width part of the strip is free to move the window by. The page draws the
+    window's buttons as caption.rs says they look."""
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    try:
+        for width in (420, 480, 600, 760, 960, 1080, 1280, 1359, 1360, 1440, 1920, 2560):
+            page = open_app(wall, width, 1000, motion="reduce")
+            page.wait_for_timeout(200)
+            for view in ("agents", "day") if width >= 760 else ("agents",):
+                if view == "day":
+                    page.click("#day-pill")
+                    page.wait_for_timeout(400)
+                got = page.evaluate(WINDOW_BAR)
+                most = 1 if width >= 1440 else 2 if width >= 960 else 9
+                wall.check(got["rows"] <= most, f"{width}, {view}: the bar takes at most {most} rows", got)
+                wall.check(not got["under"] and not got["out"] and not got["sideways"], f"{width}, {view}: nothing of the bar lies under the window's buttons or past the window", got)
+                wall.check(got["free"] >= 60 and not got["held"], f"{width}, {view}: the window has a place to drag it by, and no control is one", [got["free"], got["held"]])
+                tall = 46 if width >= 1360 else 32
+                wall.check(got["cap"] == [0, 0, 138, tall] and got["named"] == ["Minimize", "Maximize", "Close"], f"{width}, {view}: the window's three buttons stand whole in the corner", [got["cap"], got["named"]])
+            page.close()
+        page = open_app(wall, 960, 700)
+        placed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_place').map(([, a]) => a)")
+        wall.check(placed == [{"scale": 1, "height": 32, "right": 0}], "the app hears where the buttons are, once", placed)
+        page.set_viewport_size({"width": 1500, "height": 700})
+        page.wait_for_timeout(200)
+        placed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_place').map(([, a]) => a)")
+        wall.check(placed[1:] == [{"scale": 1, "height": 46, "right": 0}], "and again as they grow with the bar", placed)
+        page.evaluate("document.querySelector('[data-caption=close]').click()")
+        pressed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_press').map(([, a]) => a)")
+        wall.check(pressed == [{"button": "close"}], "a screen reader's press on Close reaches the app", pressed)
+        # The cards scroll under the bar, which stays and is solid once they do.
+        page.set_viewport_size({"width": 700, "height": 500})
+        page.evaluate("scrollTo(0, 400)")
+        page.wait_for_timeout(200)
+        stays = page.evaluate("""() => { const b = document.querySelector('.bar'), r = b.getBoundingClientRect(); const c = document.elementFromPoint(20, r.bottom - 2);
+          return { y: scrollY, top: r.top, ground: getComputedStyle(b).backgroundColor, on: b.contains(c) || c === b }; }""")
+        wall.check(stays["y"] > 100 and stays["top"] == 0 and stays["on"] and not stays["ground"].endswith(", 0)"), "the bar stays at the top as the cards scroll, and hides what passes under it", stays)
+        page.close()
+        # The bar is part of the page now, so Auto sizes the cards for what it leaves (#968).
+        for width, height in ((960, 1000), (1280, 900), (1920, 1000)):
+            page = app_wall(wall, width, height, crowd(1), "B")
+            bad = []
+            for n in (1, 5, 8, 12, 16):
+                refill(page, crowd(n))
+                got = page.evaluate(FITTED)
+                if got["scrolls"] or got["cut"]:
+                    bad.append((n, got["fit"], got["scrolls"], got["cut"]))
+            wall.check(not bad, f"{width}x{height}: under the one bar 1 to 16 cards never scroll", bad)
+            # A session opened from its card stays clear of the window's buttons.
+            page.locator("#wall > .card .task").first.click()
+            page.wait_for_selector("#portrait[open]")
+            page.wait_for_timeout(300)
+            clear = page.evaluate("() => { const v = document.getElementById('portrait').getBoundingClientRect(), c = document.querySelector('.caption-buttons').getBoundingClientRect(); return [v.top >= c.bottom || v.right <= c.left, v.top, v.bottom <= innerHeight]; }")
+            wall.check(clear[0] and clear[2], f"{width}x{height}: an open session keeps clear of the window's buttons", clear)
+            page.close()
+        # Needs you as a page of its own passes under the bar, and the window still moves by all of it.
+        for width in (620, 960, 1280, 1920):
+            page = open_app(wall, width, 700, motion="reduce", init="window.__layout = 'B';")
+            page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", NEEDS_MANY)
+            page.click("#needs-pill" if width > 640 else ".phone-tabs [data-view=needs]")
+            page.wait_for_selector("#needs-room:not([hidden]) .ny-row")
+            page.wait_for_timeout(200)
+            top = page.evaluate(WINDOW_BAR)["free"]
+            page.evaluate("scrollTo(0, 300)")
+            page.wait_for_timeout(200)
+            under = page.evaluate(WINDOW_BAR)["free"]
+            wall.check(page.evaluate("scrollY") >= 200 and top >= 60 and under == top, f"{width}: with Needs you scrolled under it the bar moves the window as before", [page.evaluate("scrollY"), top, under])
+            page.close()
+        # Beside a docked panel the bar keeps no room for buttons that stand over the panel; a full panel leaves nothing of the bar.
+        page = open_app(wall, 1440, 900, motion="reduce")
+        page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", NEEDS_MANY)
+        page.click("#needs-pill")
+        page.wait_for_selector("body.needs-docked")
+        page.wait_for_timeout(300)
+        got = page.evaluate("""() => { const c = (q) => document.querySelector(q).getBoundingClientRect(); return { right: Math.max(...[...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right)), panel: c('#needs-room').left }; }""")
+        wall.check(0 <= got["panel"] - got["right"] <= 40, "beside a docked panel the bar runs up to it", got)
+        for width in (1440, 1000):
+            page.set_viewport_size({"width": width, "height": 500})
+            page.evaluate("scrollTo(0, 85)")
+            page.evaluate("document.querySelector('#needs-room .needs-full').click()")
+            page.wait_for_function("(document.getElementById('needs-room').dataset.snap ?? document.getElementById('needs-room').dataset.mode) === 'full'")
+            page.wait_for_timeout(300)
+            got = page.evaluate("""() => { const cap = document.querySelector('.caption-buttons').getBoundingClientRect(), room = document.getElementById('needs-room').getBoundingClientRect();
+              return { bar: [...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility({ visibilityProperty: true })).length, seen: [innerWidth > 1300 || scrollY > 50, ...[8, 300, 600].map((x) => document.elementFromPoint(x, 16).className), getComputedStyle(document.querySelector('.caption-grip')).backgroundColor === getComputedStyle(document.body).backgroundColor], top: room.top - cap.bottom, left: room.left, right: innerWidth - room.right }; }""")
+            free = page.evaluate(WINDOW_BAR)["free"]
+            wall.check(got == {"bar": 0, "seen": [True, "caption-grip", "caption-grip", "caption-grip", True], "top": 0, "left": 0, "right": 0} and free >= width - 138 - 4, f"{width}: a full panel covers all but the buttons' strip, which moves the window", [got, free])
+            shut = page.evaluate("() => { const r = document.getElementById('needs-room'); r.dataset.snap = 'shut'; const seen = document.getElementById('needs-pill').checkVisibility({ visibilityProperty: true }); delete r.dataset.snap; return seen; }")
+            wall.check(shut, f"{width}: the bar is there again as the panel's edge is dragged shut", shut)
+            page.evaluate("document.querySelector('#needs-room .needs-full').click()")
+            page.wait_for_timeout(300)
+            back = page.locator("#needs-pill").is_visible()
+            wall.check(back, f"{width}: and the bar is back when the panel is not full", back)
+        # A full panel on a window made narrow is a page like any other there: the bar stays, and it starts right under it.
+        page.evaluate("document.querySelector('#needs-room .needs-full').click()")
+        page.set_viewport_size({"width": 620, "height": 700})
+        page.evaluate("scrollTo(0, 0)")
+        page.wait_for_timeout(300)
+        gap = page.evaluate("[document.getElementById('needs-room').dataset.mode, document.getElementById('needs-room').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom, getComputedStyle(document.querySelector('.bar')).visibility]")
+        wall.check(gap[0] == "full" and abs(gap[1]) <= 1 and gap[2] == "visible", "620: a full Needs you is a page right under the bar", gap)
+        page.close()
+        # The Ledger, docked, full and over a narrow wall: its own list scrolled takes nothing from what moves the window.
+        for width in (1440, 1000):
+            page = open_app(wall, width, 900, motion="reduce")
+            page.click("#ledger-open")
+            page.wait_for_selector("#ledger[open]")
+            for size in ("as opened", "full"):
+                if size == "full":
+                    page.evaluate("document.querySelector('#ledger .ledger-full').click()")
+                    page.wait_for_function("document.getElementById('ledger').dataset.mode === 'full'")
+                page.evaluate("""() => { const b = document.querySelector('#ledger .ledger-body'); if (!document.getElementById('tall')) { const t = document.createElement('div'); t.id = 'tall'; t.innerHTML = '<p>a line</p>'.repeat(200); b.append(t); } b.scrollTop = 0; }""")
+                page.wait_for_timeout(300)
+                top = page.evaluate(WINDOW_BAR)["drags"]
+                page.evaluate("document.querySelector('#ledger .ledger-body').scrollTop = 400")
+                page.wait_for_timeout(200)
+                got = page.evaluate("[document.querySelector('#ledger .ledger-body').scrollTop, getComputedStyle(document.querySelector('.bar')).visibility]")
+                under = page.evaluate(WINDOW_BAR)["drags"]
+                wall.check(got[0] == 400 and under == top >= (width - 142 if size == "full" else 60), f"{width}: the Ledger {size}, scrolled, leaves the window its strip", [got, top, under])
+                wall.check(got[1] == ("hidden" if size == "full" else "visible"), f"{width}: the bar beside the Ledger {size}", got)
+            page.evaluate("document.querySelector('#ledger .ledger-full').click()")
+            page.wait_for_timeout(200)
+            back = page.evaluate("getComputedStyle(document.querySelector('.bar')).visibility")
+            wall.check(back == "visible", f"{width}: the bar is back when the Ledger is not full", back)
+            page.close()
+    finally:
+        wall.browser.new_page = plain
+    beside_a_scrollbar(wall)
+    # Anywhere else the page draws no window buttons.
+    page = open_app(wall, 1280, 800)
+    off = page.evaluate("[document.documentElement.classList.contains('own-bar'), document.querySelector('.caption-buttons').checkVisibility(), document.querySelector('.caption-grip').checkVisibility()]")
+    wall.check(off == [False, False, False], "off Windows the window keeps the system's title bar", off)
+    page.close()
+
+
+def beside_a_scrollbar(wall):
+    """#1051 with the scrollbars Windows shows, which a headless browser hides: the app hears where the
+    buttons are beside one, and nothing that is pointed at, tabbed to or stuck lies behind the bar."""
+    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    beside = Wall(seen, wall.port)
+    plain = seen.new_page
+
+    def on_windows(*args, **kwargs):
+        page = plain(*args, **{"user_agent": ON_WINDOWS, **kwargs})
+        page.add_init_script("window.__layout ??= 'E';")
+        return page
+
+    seen.new_page = on_windows
+    told = """() => { const { right, height } = window.__calls.filter(([c]) => c === 'caption_place').at(-1)[1], b = document.querySelector('.caption-buttons').getBoundingClientRect();
+      return { told: right, drawn: innerWidth - b.right, tall: [height, b.height], bar: innerWidth - document.documentElement.clientWidth }; }"""
+    try:
+        for width, low in ((700, 420), (1280, 420), (1920, 260)):  # low enough that even the smallest cards scroll
+            page = open_app(beside, width, low, motion="reduce")
+            page.wait_for_timeout(300)
+            got = page.evaluate(told)
+            wall.check(got["bar"] > 8 and got["told"] == got["drawn"] == got["bar"] and got["tall"][0] == got["tall"][1], f"{width}: beside a scrollbar the app hears where the buttons are", got)
+            page.set_viewport_size({"width": width, "height": 6000})
+            page.wait_for_timeout(300)
+            got = page.evaluate(told)
+            wall.check(got["bar"] == got["told"] == got["drawn"] == 0, f"{width}: and again as the scrollbar goes", got)
+            # Tabbed back to from below, a card's control stops under the bar.
+            page.set_viewport_size({"width": width, "height": low})
+            page.wait_for_timeout(200)
+            hid = page.evaluate("""async () => { const out = [], all = [...document.querySelectorAll('#wall > .card button')].filter((e) => e.checkVisibility()).reverse();
+              for (const e of all) { e.focus(); await new Promise(requestAnimationFrame); const r = e.getBoundingClientRect(), foot = document.querySelector('.bar').getBoundingClientRect().bottom; if (r.top < foot - 1) out.push([e.textContent.trim().slice(0, 20), Math.round(r.top), Math.round(foot)]); }
+              return [all.length, out]; }""")
+            wall.check(hid[0] > 3 and not hid[1], f"{width}: nothing tabbed to lies behind the bar", hid)
+            page.close()
+        for width, height in ((820, 900), (1280, 900), (1920, 1000)):
+            page = open_app(beside, width, height, motion="reduce")
+            page.evaluate("location.hash = '#settings'")
+            page.wait_for_selector(".set-stage", state="visible")
+            page.wait_for_timeout(400)
+            got = page.evaluate(told)
+            wall.check(got["bar"] > 8 and got["told"] == got["drawn"] == got["bar"], f"{width}: in Settings too the app hears where the buttons are", got)
+            page.evaluate("scrollTo(0, 900)")
+            page.wait_for_timeout(300)
+            stuck = page.evaluate("[document.querySelector('.set-stage'), document.querySelector('.settings-nav')].map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom])")
+            wall.check(stuck[0][0] >= stuck[1][1] - 5, f"{width}: the preview stays clear of the section tabs", stuck)
+            page.close()
+        # A menu that opens upward lies over the bar, and its first row takes the press.
+        page = open_app(beside, 1280, 420, motion="reduce")
+        page.evaluate("() => { const m = document.getElementById('session-menu'); m.hidden = false; m.querySelectorAll('button').forEach((b) => (b.hidden = false)); Object.assign(m.style, { left: '300px', top: '20px' }); }")
+        over = page.evaluate("() => { const b = [...document.querySelectorAll('#session-menu button')].find((e) => e.checkVisibility()), r = b.getBoundingClientRect(); return [document.elementFromPoint(r.left + 9, r.top + 9) === b, r.top, document.querySelector('.bar').getBoundingClientRect().bottom]; }")
+        wall.check(over[0] and over[1] < over[2], "a card's menu lies over the bar", over)
+        page.close()
+    finally:
+        seen.close()
+
+
 def open_app(wall, width=1920, height=1000, keep=None, motion="no-preference", theme=None, init=None, before=None, scale=1, scheme="light", path="src/wall.html", touch=False):
     """The demo wall as the app would feed it, with invokes recorded; `keep`
     picks which demo sessions the snapshot carries, `theme` the saved theme."""
@@ -10424,6 +10635,7 @@ def main() -> int:
         wall = Wall(browser, server.server_address[1])
         cases = (
             fit,
+            one_bar,
             queue_file_renders_as_text_and_copies,
             queue_file_copy_labels_and_failures,
             queue_file_says_when_it_cannot_follow,

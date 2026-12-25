@@ -952,6 +952,17 @@ keeps one column and scrolls. The choice is saved as `wall_density` in `prefs.js
   <img src="assets/wall-compact.png" alt="The wall in Compact at 1920 px: sixteen smaller cards in four rows, each with its round portrait and status, and most with a place and the last exchange cut short" width="900">
 </p>
 
+### The window's bar
+
+On Windows the fleet window has one bar: its counts and buttons, with
+Minimize, Maximize and Close at the right end. Drag any empty part of it to
+move the window, double-click it to maximize or restore, and right-click it
+for the system menu (Alt+Space opens it too). Hovering over Maximize offers
+Windows 11's snap layouts. The bar stays at the top as the cards scroll. In
+the background only its three window buttons fade, since the counts are often
+read from the terminal beside it. On Linux the window keeps the desktop's own
+title bar.
+
 ### Split mode
 
 <p align="center">

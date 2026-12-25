@@ -28,6 +28,7 @@ import { carryFit, tighten } from "./tight.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
+import { wireCaption } from "./caption.js";
 import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
@@ -682,6 +683,10 @@ const speaker = new Speaker();
 const still = stillness(inTauri ? null : true);
 const loops = idleLoops(document, still, (err, v) => log.warnRepeat("idle_loop", `an idle loop did not play: ${v.currentSrc || "no source"}`, err));
 // The app says when other windows cover the wall: its motion rests, its page keeps painting.
+if (document.documentElement.classList.contains("own-bar")) {
+  const failed = (err) => log.warnRepeat("caption", "the window's own buttons did not reach the app", err);
+  wireCaption({ box: document.querySelector(".caption-buttons"), follow, invoke: window.__TAURI__.core.invoke, failed }).catch(failed);
+}
 if (inTauri) follow("covered_subscribe", (m) => setCovered(m?.covered === true)).catch(() => {});
 let speakingEl = null; // the card whose portrait shows the waves
 let frameId = 0;
@@ -2693,7 +2698,7 @@ if (inTauri) {
 // its top follows the bar's foot as the bar wraps or scrolls away. An observer and
 // a scroll both run once a frame, before its paint: waiting for a frame would show
 // the panel over a bar that wraps as it opens.
-const placeDoor = () => document.body.style.setProperty("--bar-foot", `${Math.max(0, Math.round(bar.getBoundingClientRect().bottom))}px`);
+const placeDoor = () => document.documentElement.style.setProperty("--bar-foot", `${Math.max(0, Math.round(bar.getBoundingClientRect().bottom))}px`);
 new ResizeObserver(placeDoor).observe(bar);
 addEventListener("scroll", placeDoor, { passive: true });
 

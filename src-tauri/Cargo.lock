@@ -1884,6 +1884,7 @@ dependencies = [
  "tauri-plugin-log",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
+ "webview2-com",
  "windows 0.101.0",
  "x11rb",
 ]

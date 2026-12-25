@@ -1,5 +1,29 @@
 # IMPL: klepsydra main
 
+## Branch feat/titlebar-1051 (#1051, on main): one bar at the top of the fleet window
+- **Slice**: on Windows the wall has no system title bar (`decorations(false)`; tao keeps shadow, corners and resize edges). `src/fleet/caption.js` and `caption.css` draw the three buttons and make the
+  page's bar `app-region: drag`; `src-tauri/src/caption.rs` lays an unpainted child window over the buttons, which answers the hit tests (snap layouts) and sends the system's commands. Until
+  the page answers, that window is the whole top strip and moves the window. `html.own-bar` (scheme.js) turns the page side on: the app, on Windows.
+- **Decided**: only the three buttons fade in the background, the counts stay readable.
+- **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra caption`; a Windows build (ask the orchestrator) for the live list in #1051.
+- **The buttons' place**: the page sends scale, height and its scrollbar's width (`caption_place`), and again as any changes; a new page (reload, crash) puts the strip back to the whole top until it answers.
+- **Live check 1** (first build, demo data): buttons, snap menu, drag, double click, both system menus, edges, minimize, Close, and Close with no page all work. It found the click zones 15 px off beside a scrollbar.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (that same fault), 5 Should-fix (a crashed page left no way to move the window; focus, the Settings preview and a card's menu behind the bar; the window
+  procedure untested) and 7 nits: fixed, but that a screen reader pointing by touch may name the strip "Window buttons" (the page's own buttons are named right).
+- **Reviewed**: r2 (fresh Opus), no Blocking, 1 Should-fix (with WebView2's own browser process dead no page ever loads again, and the window could not be moved): `watch` hears both processes end. 4 nits, fixed.
+- **Live check 2** (second build, 100% scale, before r2's fixes): the click zones match with and without a scrollbar, inactive look, snap menu, drag, menus, edges and Close all work. Not shown yet: a drag after each
+  kind of crash from a live wall, and 125% and 150%.
+- **Reviewed**: the verify pass of r2's fixes (fresh Opus): no fault in the code; the tests let `watch` be deleted: pinned now, with the refused places.
+- **Known limits**: after a crash the three buttons work but are not drawn, since the page draws them; once WebView2's own browser process is dead the wall stays blank until the app starts again, as before. Screens of different scale are untested; with a real terminal in the other half Split paired the two by itself, and let go when the wall moved.
+- **Live check 3** (third and last allowed build; stage `klepsydra-build-titlebar`, not installed): the click zones are right at 100, 125 and 150%, with and without a scrollbar, in Settings and maximized.
+  After the page's or WebView2's browser process ends the buttons answer and the window drags; with no page at all the buttons and the strip still answer. Snap layouts, both system menus, edges, minimize and Close work.
+- **On the no-scroll wall** (12-24): under the one bar 1 to 16 cards fit without scrolling at 960, 1280 and 1920, and an open session stays clear of the window's buttons (`one_bar`).
+- **Reviewed**: the final pass (fresh Opus): no Blocking, 1 Should-fix (Chromium takes a `no-drag` box out of the drag area even under the bar, so Needs you scrolled as a page left parts of the bar that could not move
+  the window) and 3 nits (a full panel left a slice of the bar; at phone width it stood too low; beside a docked panel the bar kept room for buttons that stand over the panel): fixed, and held by `one_bar`, which now sums the boxes as Chromium does.
+- **Reviewed**: the verify pass of that (fresh Opus): no Blocking, 2 Should-fix (a full panel over a scrolled wall let slices of cards show in the strip; the Ledger's own scrolled list was taken out of the drag area,
+  as Chromium does not clip these boxes) and 2 nits (the phone-width rule had no test; no bar while a full panel's edge is dragged shut): all fixed, each held by `one_bar`.
+- **Next**: a small verify pass, then the fourth Windows build Heph allowed (`live.ps1 -Pass4`: drags with Needs you scrolled, the buttons, 150% maximized), the PR's checks, merge, then delete that stage's `src-tauri/target`.
+
 ## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
 - **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each
   snapshot. The hook keeps a message longer than the card's 300 characters (8,000 at most) in the session's file; `session_message` (app) and `/message/<id>` (phone
