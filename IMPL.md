@@ -10,7 +10,7 @@
 - **Reviewed**: r3 (fresh Opus): 2 Blocking ("**Deadline for the form:** 01-08", "overdue since 12-20"), 1 Should-fix, 2 nits, all fixed: a date to come after "due" is never history, so only a past one needs its clause read.
 - **Reviewed**: r4 (fresh Opus): 3 Blocking ("due to the landlord 12-24"; "by" lacked the rule for dates to come; "asked for a deadline extension on 12-22"), 1 Should-fix, 1 nit, all fixed.
 - **Reviewed**: r5 (fresh Opus): 2 Blocking (talk about a deadline hid a later one; r4's "by" and "before" lines lost their tag once missed), 2 Should-fix, 1 nit, all fixed. Each fix after it had a verify pass by a fresh Opus reader.
-- **Left**: the rule reads English, so a rare wording can still miss. Where the words could mean either, it tags: "finished before the call of 12-22" says passed.
+- **Left**: the rule reads English, so a rare wording can still miss. Where the words could mean either, it tags: "finished before the call of 12-22" and "the 12-22 deadline was extended to 01-08" say passed.
 - **Next**: PR, merge; then the orchestrator installs and looks at the live app.
 
 ## Branch fix/needs-date-1111 (#1111): nothing in Needs you takes the title's room

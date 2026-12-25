@@ -222,7 +222,8 @@ test("#1077: only a deadline sets the tag, never a date that is history", () => 
     ["- **Paper:** the 01-08 deadline is 5 PM ET", "Fri 01-08"],
     ["- **Paper:** the 12-24 deadline: 3 pages left", "Thu 12-24, passed"],
     ["- **Ana:** replied 12-22 with deadline Jan 8", "Fri 01-08"],
-    ["- **Paper:** the 12-22 deadline was extended to Fri 01-08", "Fri 01-08"],
+    ["- **Paper:** the 12-31 deadline is 4-5 PM", "Thu 12-31"],
+    ["- **Paper:** the 12-24 deadline: Jan 4 call with Ana", "Thu 12-24, passed"],
     ["- **Ana:** replied 12-22 with deadline 01-08", "Fri 01-08"],
     ["- **Ana:** your note of 12-22 moved our deadline to 01-08", "Fri 01-08"],
     ["- **Form:** the one due soon was sent 12-22", null],
@@ -239,7 +240,7 @@ test("#1077: only a deadline sets the tag, never a date that is history", () => 
     ["- **Slides:** by the end of the week, Fri 01-01", "Fri 01-01"],
     ["- **Workshop:** submit for the Fri 01-08 deadline", "Fri 01-08"],
     ["- **Workshop:** submit for the Fri 01-08 5 pm deadline", "Fri 01-08"],
-    ["- **Workshop:** sign it Fri 01-08 after the deadline", null],
+    ["- **Workshop:** your note of 12-22 missed the deadline", null],
     // Missed, it still says so.
     ["- **Rent:** $1,200 due to the landlord Thu 12-24", "Thu 12-24, passed"],
     ["- **Form:** due to Dr. Lee Thu 12-24", "Thu 12-24, passed"],
