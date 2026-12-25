@@ -1,9 +1,11 @@
 # IMPL: klepsydra main
 
 ## Branch fix/due-tags-1077 (#1077): a tag is a deadline, never history
-- **Slice** (`src/fleet/needs.js`): `itemDue` reads the bold title's date, else one right after "due", "by", "before" or "deadline"; a line with no bold title may open with its date. Links and code lose their digits first
-  (`datedText`), a date in a file's name or a path is none, "Feb 1:" is a date. The wall and the phone page share this one module.
-- **Verify**: the three `#1077` tests in `src/fleet-rooms.test.js`; 18 faults put into the rule one at a time, each caught.
+- **Slice** (`src/fleet/needs.js`): `itemDue` reads the bold title's date, else one right after "due", "by", "before", "deadline" or "no later than"; a line that opens with no bold may open with its date. Links and code lose
+  their digits first (`datedText`), a date in a file's name or a path is none, "Feb 1:" is a date. The wall and the phone page share this one module. `scripts/needs_scrub.py` keeps those words, so its pictures keep the chips.
+- **Verify**: the three `#1077` tests in `src/fleet-rooms.test.js`; each part of the rule taken out alone fails one of them.
+- **Reviewed**: r1 (fresh Opus): 2 Blocking (marks before the bold; "deadline is", "no later than", "end of"), both fixed; 5 Should-fix, 3 fixed. Left as they are: a link's date never counts (the issue's rule), and a passed
+  date in the title stays over a later deadline in the text, since hiding a missed one is worse.
 - **Next**: review, PR, merge; then the orchestrator installs and looks at the live app.
 
 ## Branch fix/needs-date-1111 (#1111): nothing in Needs you takes the title's room

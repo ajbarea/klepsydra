@@ -58,6 +58,14 @@ def main():
         all(t in out for t in ["11-26", "Wed", "14:30", "2026-12-01"]),
         out,
     )
+    due = scrub("- **Reznik:** the form is due on Fri 01-08, or by the 2027-01-09")
+    check(
+        "the words that make a date a deadline stay beside it",
+        "due on Fri 01-08" in due
+        and "by the 2027-01-09" in due
+        and "Reznik" not in due,
+        due,
+    )
     check(
         "shape stays: one line per line",
         len(out.split("\n")) == len(FILE.split("\n")),
