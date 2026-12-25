@@ -1172,8 +1172,8 @@ def streams_words(run, browser, port, needs):
                 edges = sorted([[b["left"], b["right"]] for b in a["boxes"]] + ([a["now"]] if a["now"] else []))
                 run.check(all(x[1] <= y[0] for x, y in zip(edges, edges[1:])) and edges[0][0] >= 0 and edges[-1][1] <= a["plot"], f"{tag}, drawer {drawer}: no word overlaps another or the ends", edges)
                 night = a["night"]
-                # Near either end of the last 24 hours it may give way: the demo's day ends when the suite runs.
-                if time.localtime().tm_hour in range(3, 21):
+                # Near either end of the last 24 hours it may say its date alone, or give way: the demo's day ends when the suite runs.
+                if time.localtime().tm_hour in range(4, 21):
                     run.check(night is not None and night["text"].startswith("00:00 "), f"{tag}, drawer {drawer}: midnight says 00:00 and its date", a["boxes"])
                 if night:
                     run.check(near(a["word"], a["text"]) and not near(a["word"], a["gold"]), f"{tag}, drawer {drawer}: in the plain ink, not now's", [a["word"], a["text"], a["gold"]])

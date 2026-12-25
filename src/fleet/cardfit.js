@@ -10,7 +10,7 @@
 export const SIZES = {
   comfortable: { min: 420, most: 640 },
   compact: { min: 420, most: 640 },
-  brief: { min: 206, most: 420 },
+  brief: { min: 206, most: 480 },
 };
 /** A few cards may grow this much past `most`, so three fill a wide wall. */
 export const STRETCH = 1.35;

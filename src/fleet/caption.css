@@ -7,7 +7,7 @@
   --cap-w: 138px;
   --cap-room: var(--cap-w); /* what the bar keeps clear for them */
   --cap-h: 32px;
-  scroll-padding-top: var(--bar-foot, 56px); /* what is brought into view, or tabbed to, stops under the bar */
+  scroll-padding-top: calc(var(--bar-foot, 56px) + 6px); /* what is brought into view, or tabbed to, stops under the bar, its focus ring too */
 }
 .own-bar.settings-open { scroll-padding-top: var(--cap-h); } /* no bar there, and its rows keep clear of the section tabs themselves */
 .own-bar .caption-grip { display: block; position: fixed; inset: 0 0 auto; height: var(--cap-h); app-region: drag; }

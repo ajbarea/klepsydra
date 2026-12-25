@@ -466,16 +466,12 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 .card.slim:not(.open-text) .ask { display: none; }
 .card.slim:not(.open-text) .said p.reply { -webkit-line-clamp: 1; }
 .wall:not([data-density="compact"]) .card.slim { --band-h: 72px; --fig: 84px; --fig-left: 4px; }
-.wall:not([data-density="compact"]) .card.slim header { --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pill" "task task"; column-gap: var(--space-3); }
-/* The slim band puts the name in the pill's row, so the pill joins the grid
-   there (a long name ellipsizes before it) at the corner it rides elsewhere. */
-.wall:not([data-density="compact"]) .card.slim .pill { position: static; grid-area: pill; align-self: center; margin-right: calc(var(--space-6) - var(--space-8)); }
-.wall:not([data-density="compact"]) .card.has-menu.slim .pill { margin-right: calc(var(--space-3) + 24px + var(--space-2) - var(--space-8)); }
+.wall:not([data-density="compact"]) .card.slim header { --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-areas: "name" "task"; }
 .wall:not([data-density="compact"]) .card.slim :is(.epithet, .marks) { display: none; }
 .wall:not([data-density="compact"]) .card.slim .stage { background: var(--grain); }
 
 /* The actions menu button: three dots in the band's top right corner, a 24 px
-   target on the pill's row, so it adds no height. The pill steps left of it. */
+   target on the name's row, so it adds no height. */
 button.menu {
   grid-area: menu;
   position: absolute;
@@ -496,12 +492,10 @@ button.menu {
 }
 button.menu:hover:not([aria-disabled="true"]), button.menu[aria-expanded="true"] { background: var(--button-bg); color: var(--text); }
 button.menu svg { width: 16px; height: 16px; fill: currentColor; }
-.card.has-menu .pill { right: calc(var(--space-3) + 24px + var(--space-2)); }
 
 /* The header band: the character arriving. Their figure stands on the band's
    foot and breaks its top edge, lit from behind in their colour over a dark,
-   grained stage; the name, the epithet and the task make the nameplate, and
-   the pill rides the corner. Past the figure only --under-text of the light
+   grained stage; the name, the epithet and the task make the nameplate. Past the figure only --under-text of the light
    reaches the text, so it reads at 4.5:1 in every light (fleet-style test). */
 .card header {
   --rays-x: 82px; /* where the light comes from: behind the figure's middle (a stand sets its own) */
@@ -706,12 +700,12 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 /* Two columns (the split view): the orchestrator's card is a row of its own above the workers,
    never shorter than the tallest of them (--worker-h, rowlift.js). His figure is the tall one
-   whatever they are doing, so his text never moves with their state, and the loop's 1x copy
-   serves (idle.js). His epithet, his chips and his summary show whole. */
+   whatever they are doing, so his text never moves with their state (above status lanes it grows
+   with his row, cards.css), and the loop's 1x copy serves (idle.js). His epithet, his chips and his summary show whole. */
 @container wall (min-width: 856px) and (max-width: 1291.98px) {
   .wall:not([data-density="compact"]) > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
   .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
-  /* No taller a line than a worker's 21 px name, so its box stays clear of the pill above it. */
+  /* No taller a line than a worker's band gives a name. */
   .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 24px; line-height: 1; }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) header { grid-template-columns: max-content minmax(0, 1fr); }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) .marks:not(:empty) { justify-self: start; }
@@ -808,11 +802,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks svg { width: 15px; height: 9px; flex: none; }
-/* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
-.wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.slim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
+/* The state's label gives way before the buttons beside it. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill :is(.label, .age) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill .age { flex-shrink: 100000; } /* the time gives way before the label */
 /* A needs-you line beside the figure wraps when it must: the tool's own name takes a line of its
    own, the line's whole width, once it and eight characters of lead no longer fit beside the mark.
    The lead keeps the ellipsis. */
@@ -937,10 +928,6 @@ video.loop { display: none; }
 .task { grid-area: task; align-self: start; min-width: 0; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 
 .pill {
-  position: absolute;
-  z-index: 3;
-  top: var(--space-4);
-  right: var(--space-6);
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -1272,6 +1259,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 [data-density="compact"] .task { margin: 0 0 0 var(--head-gap); font-size: 13px; }
 /* The compact banner takes the name and task rows; there is no band to light. */
 [data-density="compact"] .burst { display: none !important; }
+[data-density="compact"] .flare { box-shadow: 0 0 0 2px var(--on-card, var(--light)), 0 0 14px 2px color-mix(in oklab, var(--light) 50%, transparent); } /* the glow stays in the gap: past it lie the next card's words */
 [data-density="compact"] .herald { position: relative; left: auto; right: auto; bottom: auto; grid-column: 2 / 3; grid-row: 1 / 3; align-self: center; margin-left: var(--head-gap); flex-flow: row wrap; align-items: baseline; column-gap: 0.4em; }
 [data-density="compact"] .herald-name { font-size: 19px; /* large text (WCAG: 14 pt bold), so the character's 3:1 tone reads */ color: var(--on-card, var(--text)); text-shadow: none; }
 [data-density="compact"] .herald-cry { font-size: 12px; color: var(--text); }
@@ -1438,7 +1426,9 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   background: var(--card-bg);
   border-top: 1px solid var(--card-line);
 }
-.wall[data-fit="brief"] .herald { position: absolute; inset: 0; } /* over its rows, never part of their height: an arrival moves no card */
+/* Over the name's row alone, never part of its height: an arrival moves no card, and the state stays readable under it.
+   A cry that does not fit beside the name wraps out of sight, whole. */
+.wall[data-fit="brief"] .herald { position: absolute; inset: 0 0 auto; grid-row: 1; align-self: start; row-gap: 14px; height: 20px; line-height: 20px; overflow: clip; overflow-clip-margin: 8px; }
 .wall[data-fit="brief"] .herald-name { font-size: 16px; }
 .wall[data-fit="brief"] .herald-epithet { display: none; }
 /* The wall is still too full: the finished cards fold into the line under it, then the resting ones keep their name and state.
@@ -1694,7 +1684,7 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
   }
   .card.arriving .herald { display: flex; animation: herald 3300ms cubic-bezier(0.2, 0.8, 0.25, 1) calc(var(--arrive-at, 0ms) + 250ms) both; }
   .card.arriving .herald-name { transform-origin: 0 100%; animation: slam 420ms cubic-bezier(0.3, 0.7, 0.3, 1) calc(var(--arrive-at, 0ms) + 250ms) both; }
-  .card.arriving :is(.name, .epithet, .task) { animation: who-wait 3550ms linear var(--arrive-at, 0ms) both; }
+  .card.arriving :is(.name, .epithet, .task), .wall:not([data-density="compact"]) .card.arriving .marks { animation: who-wait 3550ms linear var(--arrive-at, 0ms) both; } /* the crew's row is beside the name there */
   .card.arriving .flare { display: block; animation: flare 3300ms ease-out var(--arrive-at, 0ms) both; }
   @keyframes card-pulse {
     from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--tone-needs) 70%, transparent); }
@@ -1745,7 +1735,7 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
     100% { opacity: 0; }
   }
   .card.arriving .herald { display: flex; animation: herald-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
-  .card.arriving :is(.name, .epithet, .task) { animation: who-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
+  .card.arriving :is(.name, .epithet, .task), .wall:not([data-density="compact"]) .card.arriving .marks { animation: who-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
   .card.arriving .flare { display: block; animation: flare-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
 }
 

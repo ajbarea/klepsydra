@@ -31,6 +31,7 @@ Needs Playwright's Chromium (`uvx playwright install chromium`), or a Chrome
 at $KLEPSYDRA_CHROME.
 """
 
+import base64
 import contextlib
 import functools
 import http.server
@@ -335,7 +336,7 @@ def picks_alike(wall, width):
         """What the wall wears at `height`, coming from `first`."""
         for h in (first, height):
             resized(page, width, h)
-            if h == 420:  # it did shrink first, or growing proves nothing
+            if h == 300:  # it did shrink first, or growing proves nothing
                 page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'", timeout=5000)
         return page.evaluate(look)
 
@@ -349,13 +350,13 @@ def picks_alike(wall, width):
             bad, found = [], []
             for what, still in holds.items():
                 # The least height they still show at, within 12 px, coming down from a tall window.
-                low, high = 420, 2800
+                low, high = 300, 2800  # three of the picked full cards still fit 420
                 found.append(still(at(high, 3000)) and not still(at(low, 3000)))
                 while high - low > 12:
                     mid = (low + high) // 2
                     low, high = (low, mid) if still(at(mid, 3000)) else (mid, high)
                 for over in (0, 20, 60):
-                    shrank, grew = at(high + over, 3000), at(high + over, 420)
+                    shrank, grew = at(high + over, 3000), at(high + over, 300)
                     if shrank != grew:
                         bad.append((what, high + over, shrank, grew))
             wall.check(all(found) and not bad, f"{n} cards at {width} px, {'with' if lead else 'without'} the orchestrator: grown to a height or shrunk to it, the wall wears the same", [found, bad])
@@ -1299,6 +1300,296 @@ def comfortable(wall, width, cards):
     return page
 
 
+# Every line of words and button mark on the cards, from two screenshots: as they are, and with the words clear. The second
+# is what each stands on; where the two are the same along a line, something covers it. What reads under its least contrast
+# (4.5, large text and marks 3), is covered, or is off the page, as [card, what, words, contrast or why].
+CARDS_READ = """async ([shot, inked]) => {
+  const bitmap = async (b64) => createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+  const img = await bitmap(shot);
+  const make = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
+  const c = make(img.width, img.height), dot = make(1, 1);
+  c.drawImage(img, 0, 0);
+  const ink = make(img.width, img.height);
+  ink.drawImage(await bitmap(inked), 0, 0);
+  // The longest stretch of a line in which the words change nothing, in px.
+  const blank = (r) => {
+    const x = Math.floor(r.left), y = Math.floor(r.top), w = Math.ceil(r.right) - x, h = Math.max(1, Math.ceil(r.bottom) - y);
+    const a = c.getImageData(x, y, w, h).data, b = ink.getImageData(x, y, w, h).data;
+    let run = 0, most = 0;
+    for (let i = 0; i < w; i++) {
+      let drawn = false;
+      for (let j = 0; j < h && !drawn; j++) { const k = (j * w + i) * 4; drawn = Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2]) > 24; }
+      run = drawn ? 0 : run + 1;
+      most = Math.max(most, run);
+    }
+    return most;
+  };
+  const rgb = (color) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = color; dot.fillRect(0, 0, 1, 1); return dot.getImageData(0, 0, 1, 1).data; };
+  const lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const over = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const low = [];
+  let seen = 0;
+  const test = (card, what, words, color, rect, least) => {
+    if (rect.right - rect.left < 3 || rect.bottom - rect.top < 3) return;
+    if (rect.left < 0 || rect.top < 0 || rect.right > img.width || rect.bottom > img.height) return void low.push([card.dataset.key, what, words.slice(0, 24), 'off the page']);
+    const [x0, x1, y0, y1] = [rect.left, rect.right, rect.top, rect.bottom];
+    seen++;
+    const own = lum(rgb(color)), got = [];
+    for (let i = 0; i <= 12; i++) for (const f of [0.25, 0.5, 0.75]) {
+      const x = Math.min(img.width - 1, Math.floor(x0 + ((x1 - x0 - 1) * i) / 12)), y = Math.floor(y0 + (y1 - y0) * f);
+      got.push(over(own, lum(c.getImageData(x, y, 1, 1).data)));
+    }
+    got.sort((a, b) => a - b);
+    const r = got[Math.floor(got.length * 0.1)]; // a line or an edge under a word or two is no ground
+    if (r < least) low.push([card.dataset.key + ' ' + card.className.match(/tone-\\w+/)[0], what, words.slice(0, 24), +r.toFixed(2)]);
+  };
+  for (const card of document.querySelectorAll('#wall > .card')) {
+    if (!card.checkVisibility()) continue;
+    // On the smallest card a note, an End to undo or a wrap-up line lies over its rows, by design.
+    const lid = document.querySelector('#wall[data-fit="brief"]') && [...card.querySelectorAll('.note, .ending, .wrapup')].find((e) => e.checkVisibility() && e.textContent.trim());
+    const under = lid?.getBoundingClientRect(), lines = [];
+    const keys = [...card.querySelectorAll('button:not(.look)')].filter((b) => b.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map((el) => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { el, left, right, top, bottom }; });
+    const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const el = n.parentElement, s = getComputedStyle(el), size = parseFloat(s.fontSize);
+      if (!n.data.trim() || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || size < 6 || el.closest('.visually-hidden, .crew-line, svg')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      let clip = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+      for (let p = el; p && p !== card.parentElement; p = p.parentElement) {
+        if (getComputedStyle(p).overflowX === 'visible' || getComputedStyle(p).display === 'contents') continue;
+        const b = p.getBoundingClientRect();
+        clip = { left: Math.max(clip.left, b.left), right: Math.min(clip.right, b.right), top: Math.max(clip.top, b.top), bottom: Math.min(clip.bottom, b.bottom) };
+      }
+      const large = size >= 24 || (size >= 18.66 && +s.fontWeight >= 700);
+      for (const line of range.getClientRects()) {
+        const box = { left: Math.max(clip.left, line.left), right: Math.min(clip.right, line.right), top: Math.max(clip.top, line.top), bottom: Math.min(clip.bottom, line.bottom) };
+        if (box.bottom - box.top < size * 0.8 || box.right - box.left < size * 0.3) continue; // a line the clamp hides, or a sliver of one
+        if (lid && !lid.contains(el) && box.bottom > under.top && box.right > under.left && box.left < under.right) continue;
+        test(card, el.className || el.tagName, n.data.trim(), s.color, box, large ? 3 : 4.5);
+        // Two words in one place garble each other, whatever each reads at alone.
+        const on = lines.find((l) => l.el !== el && Math.min(l.right, box.right) - Math.max(l.left, box.left) > 4 && Math.min(l.bottom, box.bottom) - Math.max(l.top, box.top) > 5);
+        if (on) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `over ${on.el.className || on.el.tagName}`]);
+        lines.push({ el, ...box });
+        const key = keys.find((k) => !k.el.contains(el) && Math.min(k.right, box.right) - Math.max(k.left, box.left) > 3 && Math.min(k.bottom, box.bottom) - Math.max(k.top, box.top) > 3);
+        if (key) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `over the button ${key.el.className}`]);
+        const gap = box.left < 0 || box.right > img.width || box.top < 0 || box.bottom > img.height ? 0 : blank(box);
+        if (gap > Math.max(3 * size, 18)) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `${gap} px of ${Math.round(box.right - box.left)} not drawn`]);
+      }
+    }
+    for (const b of card.querySelectorAll('.ask .badge, .pill .badge')) {
+      const shape = b.querySelector('.shape');
+      if (b.checkVisibility() && shape) test(card, 'badge in ' + b.closest('.ask, .pill').className, '', getComputedStyle(shape).fill, { left: b.getBoundingClientRect().left - 5, right: b.getBoundingClientRect().left - 1, top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom }, card.matches('.dim') ? 0 : 1.5); // its words say it too: it only has to show
+    }
+    for (const b of card.querySelectorAll('button.menu, button.play, .jump')) {
+      const svg = b.querySelector('svg');
+      if (!b.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      if (svg) test(card, 'mark of ' + b.className, '', getComputedStyle(b).color, svg.getBoundingClientRect(), 3);
+      else if (parseFloat(getComputedStyle(b).fontSize) === 0) test(card, 'mark of ' + b.className, '', getComputedStyle(b).color, b.getBoundingClientRect(), 3);
+    }
+  }
+  return { seen, low };
+}"""
+# With the words clear, a screenshot is what they stand on.
+WORDS_CLEAR = "#wall * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; transition: none !important; } #wall button svg, #wall .jump::before { visibility: hidden !important; }"
+
+
+def every_kind(lead, speaker=0):
+    """One card of each kind, the orchestrator first and `lead` in state: with a crew of seven, refused calls and missed
+    telemetry. The one at `speaker` is being read aloud."""
+    demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    by = {s["session_id"]: s for s in demo["sessions"]}
+    crew = {"agents": 4, "shells": 3}
+    chips = {"ledger_partial": True}
+    refused = {**by["demo-11-am_fenrir"]["ledger"], "guardrail_rejects": 3}
+    states = {"needs_you": {"reason": "approve Bash"}, "error": {"reason": "overloaded", "error": "API error: overloaded (529). The turn stopped."}, "working": {"reason": None}}
+    out = [
+        {**by["demo-1-am_michael"], "status": lead, "background": crew, "ledger": refused, **chips, **states[lead]},
+        {**by["demo-11-am_fenrir"], "background": crew, "ledger": refused, **chips},
+        {**by["demo-15-af_heart"], "name": None, "tmux": None},
+        {**by["demo-6-af_nova"], "tmux": {**by["demo-6-af_nova"]["tmux"], "socket": by["demo-2-af_bella"]["tmux"]["socket"]}, "background": crew, "ledger": refused, **chips},
+        {**by["demo-2-af_bella"], "ledger": refused, **chips},
+        by["demo-5-bf_isabella"], by["demo-7-af_aoede"], by["demo-8-am_puck"], by["demo-14-medallion"],
+    ]
+    snap = shifted({"at": demo["at"], "sessions": out, "speaking": None}, int(time.time()) - demo["at"])
+    now = time.time()
+    return snap | {"speaking": {"session_id": out[speaker]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}}
+
+
+def cards_read(wall, look):
+    """In `look`, every word and mark of every kind of card reads on the pixels under it (4.5:1, large text and marks 3:1),
+    dark and light, with a menu hovered, a refused chip hovered, an End that may be undone and a note. The state is the
+    card's own surface, the task leads, and the focus rings show."""
+    width, height = {"brief": (960, 640)}.get(look, (1920, 1400))
+    for theme in ("kourai", "professions", "dicebear"):
+        page = wall.browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce")
+        watch(page)
+        page.add_init_script(f"window.__layout = 'E'; window.__savedTheme = '{theme}';")
+        page.add_init_script(TAURI_STUB % json.dumps(every_kind("needs_you")))
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 9")
+        if look != "brief":
+            pick(page, look)
+        page.wait_for_timeout(SETTLE_MS)
+        asking, failed = (f'#wall > .card[data-key="{k}"]' for k in ("demo-11-am_fenrir", "demo-6-af_nova"))
+
+        def show(lead, speaker=0, asked=None):
+            """`lead`'s wall; a new ask may open Needs you over a narrow one, which Escape shuts."""
+            snap = every_kind(lead, speaker)
+            page.evaluate("(s) => window.__channel.onmessage(s)", with_wrapup(snap, asked) if asked else snap)
+            drawn(page)
+            page.wait_for_timeout(200)
+            if page.evaluate("'drawer' in document.body.dataset && !document.body.classList.contains('needs-docked')"):
+                page.keyboard.press("Escape")
+                page.wait_for_function("!('drawer' in document.body.dataset)")
+                page.wait_for_timeout(250)
+
+        def read(at, held=False):
+            """What reads too low on the wall as it is; with `held`, its stopped animations stay where they are."""
+            moving = "allow" if held else "disabled"
+            page.wait_for_timeout(60)
+            still = page.add_style_tag(content="#wall * { transition: none !important; text-shadow: none !important; }")
+            inked = base64.b64encode(page.screenshot(animations=moving)).decode()
+            clear = page.add_style_tag(content=WORDS_CLEAR)
+            shot = base64.b64encode(page.screenshot(animations=moving)).decode()
+            for style in (clear, still):
+                style.evaluate("(s) => s.remove()")
+            got = page.evaluate(CARDS_READ, [shot, inked])
+            wall.check(got["seen"] > 30 and not got["low"], f"{look}, {theme}, {at}: every word and mark on the cards reads", got["low"] or got["seen"])
+
+        for scheme in ("dark", "light"):
+            wear_scheme(page, scheme)
+            show("needs_you")
+            read(scheme)
+            fit = page.evaluate("document.getElementById('wall').dataset.fit ?? null")
+            if look == "brief":
+                wall.check(fit == "brief", f"{theme}: the smallest cards are the ones read", fit)
+            if theme == "kourai":
+                show("error")
+                read(f"{scheme}, the orchestrator in error")
+                card_signs(wall, page, look, scheme, asking, failed)
+                for speaker, card in ((1, asking), (3, failed)):
+                    show("error", speaker)
+                    crew_signs(wall, page, look, scheme, card)
+                show("needs_you", asked=WRAPUP_SAMPLE["answers"])
+                read(f"{scheme}, wrapping up")
+                show("needs_you")
+                # An arrival as the app plays it, with motion and without, stopped halfway: what it hides, it hides itself.
+                for motion in ("no-preference", "reduce"):
+                    page.emulate_media(reduced_motion=motion)
+                    held = page.evaluate("""() => { const wall = document.getElementById('wall');
+                      for (const c of wall.querySelectorAll(':scope > .card')) { c.querySelector('.herald-name').textContent ||= c.querySelector('.name').textContent; c.classList.add('arriving'); }
+                      for (const a of wall.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; }
+                      return [...wall.querySelectorAll('.herald')].filter((h) => h.checkVisibility() && getComputedStyle(h).opacity === '1').length; }""")
+                    read(f"{scheme}, arriving, {motion}", held=True)
+                    wall.check(held >= 9, f"{look}, {scheme}, {motion}: the banners were up", held)
+                    page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .arriving')) c.classList.remove('arriving'); }")
+            if look == "comfortable" and scheme == "light":
+                # Every name of the cast arrives whole on the narrowest cards, clear of the menu button.
+                cast = [c["name"] for c in json.loads((ROOT / f"src/fleet/themes/{theme}.json").read_text())["characters"].values()]
+                for narrow in (960, 420):
+                    page.set_viewport_size({"width": narrow, "height": height})
+                    page.wait_for_timeout(SETTLE_MS)
+                    got = page.evaluate("""(cast) => { const cards = [...document.querySelectorAll('#wall > .card.has-menu')], cut = [];
+                      for (const c of cards) { const name = c.querySelector('.herald-name'), was = name.textContent; c.classList.add('arriving');
+                        const past = c.querySelector('.herald').getBoundingClientRect().right - c.querySelector('button.menu').getBoundingClientRect().left;
+                        for (const n of cast) { name.textContent = n; if (name.scrollWidth > name.clientWidth || past > 0) cut.push([n, c.offsetWidth, name.scrollWidth, name.clientWidth, Math.round(past)]); }
+                        name.textContent = was; c.classList.remove('arriving'); }
+                      return { cards: cards.length, cut }; }""", cast)
+                    wall.check(got["cards"] >= 5 and len(cast) >= 5 and not got["cut"], f"{theme}, {narrow}: every name of the cast arrives whole, clear of the card's menu", [got["cards"], len(cast), got["cut"][:4]])
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_timeout(SETTLE_MS)
+            for card in (asking, failed):
+                page.locator(f"{card} .menu").hover()
+                read(f"{scheme}, {'asking' if card == asking else 'in error'}, its menu hovered")
+                if look != "brief":
+                    page.locator(f"{card} .chip").hover()
+                    read(f"{scheme}, {'asking' if card == asking else 'in error'}, its chip hovered")
+            page.mouse.move(2, 2)
+        for card in (asking, failed):
+            page.locator(f"{card} .menu").click()
+            page.locator('#session-menu [data-act="end"]').click()
+            page.wait_for_selector("#end-dialog .end-confirm:not([aria-disabled='true'])")
+            page.wait_for_timeout(600)
+            page.locator("#end-dialog .end-confirm").click()
+            page.wait_for_selector(f"{card} .undo", state="visible")
+            read(f"light, {'asking' if card == asking else 'in error'}, its End to undo")
+            page.locator(f"{card} .undo").click()
+            page.evaluate("(q) => { document.querySelector(q + ' .note').textContent = 'That window is gone'; }", card)
+            page.wait_for_timeout(SETTLE_MS)  # the undo's own line is off the screen by then, on a busy machine too
+            read(f"light, {'asking' if card == asking else 'in error'}, a note")
+        page.close()
+
+
+def card_signs(wall, page, look, scheme, asking, failed):
+    """What carries a card's state, which text leads, and that a focus ring shows on the card, in it, and on the wall."""
+    got = page.evaluate("""([look, asking, failed]) => {
+      const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+      const rgb = (color) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = color; dot.fillRect(0, 0, 1, 1); return [...dot.getImageData(0, 0, 1, 1).data]; };
+      const lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      const lum = (color) => { const [r, g, b] = rgb(color); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
+      const over = (a, b) => +((Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)).toFixed(2);
+      const root = getComputedStyle(document.documentElement), css = (e) => getComputedStyle(e), at = (q) => document.querySelector(q);
+      const sign = (q) => css(look === 'comfortable' ? at(q + ' > .actions') : at(q)).backgroundColor;
+      const size = (e) => parseFloat(css(e).fontSize);
+      const ring = (e, ground) => { e.focus({ focusVisible: true }); return css(e).outlineStyle === 'none' || parseFloat(css(e).outlineWidth) < 1 ? 0 : over(css(e).outlineColor, ground); };
+      const off = at('#wall > .card[data-key="demo-15-af_heart"] .jump');
+      const lead = at('#wall > .card.orchestrator'), marks = lead.querySelector('.marks'), more = lead.querySelector('.more'), waves = lead.querySelector('.waves circle');
+      const shown = (e) => Boolean(e?.checkVisibility() && e.getBoundingClientRect().width > 4);
+      return {
+        amber: rgb(sign(asking)).join() === rgb(root.getPropertyValue('--fill-needs')).join(), red: rgb(sign(failed)).join() === rgb(root.getPropertyValue('--danger-bg')).join(),
+        tint: rgb(css(lead).backgroundColor).join() !== rgb(root.getPropertyValue('--card-bg')).join() && rgb(css(lead).backgroundColor).join() !== rgb(sign(failed)).join(),
+        sizes: [asking, failed].map((q) => [size(at(q + ' .name')), size(at(q + ' .task')), Math.max(...[...at(q).querySelectorAll('.reply, .error, .ask .text, .pill .label, .where')].filter(shown).map(size))]),
+        rings: [asking, failed].flatMap((q) => [ring(at(q), css(document.body).backgroundColor === 'rgba(0, 0, 0, 0)' ? root.getPropertyValue('--wall-bg') : css(document.body).backgroundColor), ring(at(q + ' .jump'), sign(q)), ring(at(q + ' .menu'), look === 'comfortable' ? root.getPropertyValue('--card-bg') : sign(q))]),
+        off: [off.getAttribute('aria-disabled'), rgb(css(off).backgroundColor)[3]],
+        menu: (() => { const m = lead.querySelector('.menu').getBoundingClientRect(); return [...lead.querySelectorAll('.ledger-line, .wrapup, .note, .why')].filter(shown).filter((e) => { const r = e.getBoundingClientRect(); return r.left < m.right && m.left < r.right && r.top < m.bottom && m.top < r.bottom; }).map((e) => e.className); })(),
+        around: ['.portrait', 'video.loop'].map((q) => { const r = lead.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round); }),
+        crew: shown(marks) || shown(more), voice: shown(waves), inside: [marks, waves].filter(shown).every((e) => { const a = e.getBoundingClientRect(), b = lead.getBoundingClientRect(); return a.left >= b.left - 12 && a.bottom <= b.bottom + 1; }),
+      };
+    }""", [look, asking, failed])
+    at = f"{look}, {scheme}"
+    wall.check(got["amber"] and got["red"], f"{at}: a card that asks is amber and one in error is red", got)
+    if look == "comfortable":
+        wall.check(all(abs(name - task) <= 1 and task > rest for name, task, rest in got["sizes"]), f"{at}: the name is the task's size, and both lead", got["sizes"])
+    else:
+        wall.check(all(task > name and task > rest for name, task, rest in got["sizes"]), f"{at}: the task is the largest line", got["sizes"])
+    wall.check(all(r >= 3 for r in got["rings"]), f"{at}: a focus ring shows on the card, its button and its menu", got["rings"])
+    wall.check(got["off"] == ["true", 0], f"{at}: an Open terminal that is off is no filled button", got["off"])
+    wall.check(got["crew"] and got["voice"] and got["inside"], f"{at}: the orchestrator's crew and voice show on his card", got)
+    wall.check(not got["menu"], f"{at}: his menu button covers no line of his card", got["menu"])
+    if look != "comfortable":
+        wall.check(got["tint"], f"{at}: the orchestrator's own card is tinted by its state, not filled", got)
+        wall.check(got["around"][0] == got["around"][1], f"{at}: his voice's ring keeps to his figure, wherever he stands", got["around"])
+
+
+def crew_signs(wall, page, look, scheme, card):
+    """The crew's arcs and the voice's ring of a card in a state's own colour show on it (3:1), in Compact, where they lie on it."""
+    if look == "comfortable":
+        return
+    page.wait_for_function("(q) => document.querySelector(q + ' .waves circle')", arg=card)
+    got = page.evaluate("""(q) => {
+      const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+      const lum = (color) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = color; dot.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...dot.getImageData(0, 0, 1, 1).data].map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const card = document.querySelector(q), on = lum(getComputedStyle(card).backgroundColor);
+      return [...card.querySelectorAll('.ring .seg, .waves circle')].map((e) => { const l = lum(getComputedStyle(e).stroke); return [e.getAttribute('class'), +((Math.max(l, on) + 0.05) / (Math.min(l, on) + 0.05)).toFixed(2)]; });
+    }""", card)
+    wall.check(len(got) >= 6 and all(r >= 3 for _, r in got), f"{look}, {scheme}: the crew's arcs and the voice show on {card.split(chr(34))[1]}", got)
+
+
+def cards_read_comfortable(wall):
+    cards_read(wall, "comfortable")
+
+
+def cards_read_compact(wall):
+    cards_read(wall, "compact")
+
+
+def cards_read_brief(wall):
+    cards_read(wall, "brief")
+
+
 # What the open session view shows and whether any of it is cut or off the page.
 VIEW = """() => {
   const v = document.getElementById('portrait');
@@ -1649,16 +1940,16 @@ def text_reads(wall, page, lane):
     """The text around a loop card reads with him there. His smoke drifts on
     behind the nameplate (AJ, 12-03), so the name, epithet and task hold their
     contrast over the brightest of what lies behind them, halo included, in
-    frames across the loop: 3:1 for the large name, 4.5:1 for the rest
-    (WCAG 2.2, 1.4.3), each glyph ringed so what touches it is the plate; and
-    the smoke is really there behind the name. The pill, and the lane's name and count above the card,
+    frames across the loop: 4.5:1, or 3:1 for large text
+    (WCAG 2.2, 1.4.3); a worker-sized card shows no epithet, each glyph ringed so what touches it is the plate; and
+    the smoke is really there behind the name. The lane's name and count above the card,
     which step aside for him, lie over none of the loop: the decoded alpha
-    under each stays near 0."""
+    under each stays near 0. The state's base is solid, and lies over his foot (#968)."""
     got = page.evaluate("""async (lane) => {
       const v = document.querySelector('video.loop'); const card = v.closest('.card'); v.pause();
       const top = card.getBoundingClientRect().top;
       const head = lane ? [...document.querySelectorAll('.lane-head')].find((h) => { const b = h.getBoundingClientRect().bottom; return b <= top + 1 && b > top - 120; }) : null;
-      const boxes = [...card.querySelectorAll('header .pill'), ...(head ? head.querySelectorAll('.lane-name, .lane-count') : [])];
+      const boxes = head ? [...head.querySelectorAll('.lane-name, .lane-count')] : [];
       // The smoke beside the nameplate: the loop's 48 px left of the name, down the nameplate's lines.
       const [n, t] = ['header .name', 'header .task'].map((q) => card.querySelector(q).getBoundingClientRect());
       const beside = { className: 'beside', getBoundingClientRect: () => ({ left: n.left - 48, right: n.left, top: n.top, bottom: t.bottom }) };
@@ -1681,9 +1972,8 @@ def text_reads(wall, page, lane):
       }
       return out; }""", lane)
     plate = got.pop("beside", None)
-    want = 3 if lane else 1
-    what = "the lane's name and count or " if lane else ""
-    wall.check(len(got) == want and max(got.values()) <= 24, f"nothing of him or his smoke under {what}the pill (alpha under each, of 255)", got)
+    if lane:
+        wall.check(len(got) == 2 and max(got.values()) <= 24, "nothing of him or his smoke under the lane's name and count (alpha under each, of 255)", got)
     # The smoke is not cut off at the nameplate; it rises on behind the name.
     wall.check(plate is not None and plate >= 64, "his smoke rises beside the nameplate's lines, not cut off at them (alpha, of 255)", plate)
     # The nameplate: where each box's glyphs lie (drawn magenta, with no shadow and no loop), then
@@ -1692,8 +1982,9 @@ def text_reads(wall, page, lane):
     # covers whole (as a contrast checker samples solid ink), itself outside the glyph's
     # antialiased fringe.
     texts = page.evaluate("""() => { const card = document.querySelector('video.loop').closest('.card');
-      return ['name', 'epithet', 'task'].map((k) => { const e = card.querySelector('header .' + k); const r = e.getBoundingClientRect();
-        return { k, color: getComputedStyle(e.matches('.epithet') ? e.querySelector('span') : e).color.match(/[0-9.]+/g).slice(0, 3).map(Number),
+      return ['name', 'epithet', 'task'].filter((k) => card.querySelector('header .' + k).checkVisibility()).map((k) => { const e = card.querySelector('header .' + k); const r = e.getBoundingClientRect();
+        const cs = getComputedStyle(e), size = parseFloat(cs.fontSize);
+        return { k, least: size >= 24 || (size >= 18.66 && cs.fontWeight >= 700) ? 3 : 4.5, color: getComputedStyle(e.matches('.epithet') ? e.querySelector('span') : e).color.match(/[0-9.]+/g).slice(0, 3).map(Number),
                  box: [Math.floor(r.left) - 3, Math.floor(r.top) - 3, Math.ceil(r.width) + 7, Math.ceil(r.height) + 7] }; }); }""")
     probe = page.add_style_tag(content="header .laurel { visibility: hidden !important; }")
     mask = page.add_style_tag(content="header :is(.name, .epithet span, .task) { color: #f0f !important; text-shadow: none !important; } video.loop { visibility: hidden !important; }")
@@ -1718,8 +2009,8 @@ def text_reads(wall, page, lane):
             worst[t["k"]] = min(worst[t["k"]], round((hi + 0.05) / (lo + 0.05), 2))
     probe.evaluate("(s) => s.remove()")
     wall.check(all(len(g) > 20 for g in glyphs.values()), "the pixels touching the nameplate's glyphs were found", {k: len(g) for k, g in glyphs.items()})
-    wall.check(worst["name"] >= 3 and worst["epithet"] >= 4.5 and worst["task"] >= 4.5,
-               "over his smoke the name keeps 3:1 and the epithet and task 4.5:1 against what touches their letters, in every frame", worst)
+    wall.check({"name", "task"} <= worst.keys() and all(worst[t["k"]] >= t["least"] for t in texts),
+               "over his smoke the name, epithet and task keep 4.5:1 (3:1 where large) against what touches their letters, in every frame", worst)
 
 
 def waves_move_again_once_shown(wall):
@@ -1803,15 +2094,15 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const stand = c.matches('.has-stand:not(.slim)');
   const got = { name: c.querySelector('header .name').textContent.trim(), stand,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap),
-    byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(r.bottom - art.bottom),
+    byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(foot.top - art.bottom),
     tail: Math.round(r.bottom - foot.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth)),
     band: Math.round(c.querySelector('header').getBoundingClientRect().left - r.left - c.clientLeft), steps };
   // The play button stays in its reply's row, never hanging into the row below.
   const play = c.querySelector('.said .play'), line = c.querySelector('.reply-line');
   got.playOver = play.getClientRects().length ? Math.round(play.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom) : 0;
   if (!stand) return got;
-  // The text's one column, past the figure from the band to the card's foot (#877, undoing #821's wrap).
-  return { ...got, artRight: Math.round(art.right - r.left), from: [...text, foot].map((t) => Math.round(t.left - r.left)) };
+  // The text's one column, past the figure from the card's top to its base (#877, undoing #821's wrap), which spans the card (#968).
+  return { ...got, artRight: Math.round(art.right - r.left), from: text.map((t) => Math.round(t.left - r.left)), base: Math.round(Math.max(foot.left - r.left, r.right - foot.right)) };
 })"""
 
 
@@ -1821,8 +2112,9 @@ def figure_stands_on_its_card(wall):
     1280 and 1920, every card is as tall as its own content (a slim done card
     beside a stand stays slim), unless its figure sets its height and fills it.
     A full stand card's text keeps one column past its figure, from the band to
-    the card's foot: every row and the footer start at one left edge, the
-    figure's right or past it (the #821 wrap under the figure's feet is gone).
+    the card's base: every row starts at one left edge, the figure's right or
+    past it (the #821 wrap under the figure's feet is gone), and the base, the
+    card's state (#968), spans the card.
     On every card the band spans the card and each row sits a row's gap under
     the last. Eight cards all asking (the tallest), the 16-card demo (its short
     texts) and Full text opened on long replies hold the same."""
@@ -1847,7 +2139,7 @@ def figure_stands_on_its_card(wall):
             ok = rows and got["tail"] <= 1 and (0 <= got["gap"] <= got["rows"] + 1 or (got["byFigure"] and got["under"] <= 4))
             if got["stand"]:
                 columns += 1
-                ok = ok and max(got["from"]) - min(got["from"]) <= 1 and min(got["from"]) >= got["artRight"] - 1
+                ok = ok and max(got["from"]) - min(got["from"]) <= 1 and min(got["from"]) >= got["artRight"] - 1 and got["base"] <= 2
             wall.check(ok, f"{got['name']} at {width}x{height} ({cards} cards{', Full text' if full else ''}): as tall as its content{', one text column past the figure' if got['stand'] else ''}", got)
         page.close()
     wall.check(columns >= 30, "the column checks ran on every run's stand cards", columns)
@@ -1893,8 +2185,9 @@ def on_canvas(wall, body):
 
 WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')].map((c) => {
   const r = c.getBoundingClientRect(), f = c.querySelector('.figure').getBoundingClientRect(), look = c.querySelector('.look').getBoundingClientRect();
-  return { name: c.querySelector('.name').textContent, w: +f.width.toFixed(2), rise: +(r.top - f.top).toFixed(1), tall: Math.round(r.height), past: Math.round(f.bottom - r.bottom),
-    foot: +(r.bottom - c.clientTop - look.bottom).toFixed(1), clipped: getComputedStyle(c.querySelector('.look')).clipPath !== 'none',
+  const base = c.querySelector('.actions').getBoundingClientRect(); // the state's base, which cuts the figure (#968)
+  return { name: c.querySelector('.name').textContent, w: +f.width.toFixed(2), rise: +(r.top - f.top).toFixed(1), tall: Math.round(r.height), past: Math.round(f.bottom - base.top),
+    foot: +(base.top - look.bottom).toFixed(1), base: base.height, clipped: getComputedStyle(c.querySelector('.look')).clipPath !== 'none',
     faded: getComputedStyle(c.querySelector('.figure')).maskImage !== 'none' };
 })"""
 
@@ -1902,6 +2195,7 @@ WORKERS = """() => [...document.querySelectorAll('#wall > .card.has-stand:not(.s
 PLAY_ON_LINE = """() => [...document.querySelectorAll('#wall > .card.has-stand:is(.asking, .tone-error):not(.slim, .orchestrator)')].map((c) => {
   const play = c.querySelector('.play'), line = c.querySelector(c.classList.contains('asking') ? '.ask' : '.error');
   if (!c.dataset.tight || play.hidden) return null;
+  play.scrollIntoView({ block: 'center' }); // clear of the narrow wall's own tabs, fixed at its foot
   const p = play.getBoundingClientRect(), l = line.getBoundingClientRect(), hit = document.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2);
   const words = [...line.querySelectorAll('.ask-lead, .ask-keep')].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
   const on = p.top >= l.top - 4 && p.bottom <= l.bottom + 4 && p.right <= l.right + 1 && words.every((r) => r.right <= p.left + 1 || r.bottom <= p.top + 1);
@@ -1961,7 +2255,7 @@ def workers_at_one_scale(wall):
             got = page.evaluate(WORKERS)
             sizes, rises = {g["w"] for g in got}, {g["rise"] for g in got}
             ok = len(got) >= 9 and len(sizes) == 1 and max(rises) - min(rises) <= 1.1  # a needs-you border is a pixel wider
-            ok = ok and all(g["past"] >= 0 and g["clipped"] and abs(g["foot"]) <= 1 and (g["past"] <= 3 or not g["faded"]) for g in got)
+            ok = ok and all(g["past"] >= 0 and g["clipped"] and -g["base"] <= g["foot"] <= 1 and (g["past"] <= 3 or not g["faded"]) for g in got)
             # What the foot cuts off adds no height: the page is as tall with every figure as without.
             past = page.evaluate("""() => { const tall = () => document.documentElement.scrollHeight; const looks = [...document.querySelectorAll('#wall .look, #wall .aura')];
               const full = tall(); for (const el of looks) el.style.display = 'none';
@@ -1992,11 +2286,14 @@ def workers_at_one_scale(wall):
     wall.check(not bad, "the figures follow a dragged window edge with no step back and no jump, each reaching its card's foot", bad[:5])
     page.set_viewport_size({"width": 1920, "height": 1000})
     laid(page)
-    page.evaluate("""() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')) {
-      c.querySelector('.reply').textContent = 'A reply long enough to run well past the figure. '.repeat(12); c.querySelector('.unfold').click(); } }""")
-    laid(page)
-    got = page.evaluate(WORKERS)
-    tall = [g for g in got if g["past"] < 0]
+    for _ in range(5):  # the demo's next beat puts the short reply back: then once more
+        page.evaluate("""() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')) {
+          c.querySelector('.reply').textContent = 'A reply long enough to run well past the figure. '.repeat(12); if (!c.classList.contains('open-text')) c.querySelector('.unfold').click(); } }""")
+        laid(page)
+        got = page.evaluate(WORKERS)
+        tall = [g for g in got if g["past"] < 0]
+        if tall:
+            break
     wall.check(bool(tall) and all(g["faded"] for g in tall), "a card taller than its figure fades the figure's foot", got[:3])
     # An arriving figure leaps past its card's top: at the leap's height the clip still holds all of it.
     cut = page.evaluate("""() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator, .has-loop)')].map((c) => {
@@ -2016,8 +2313,12 @@ def tight_cards_give_and_take(wall):
     """#824: a card too tall for its figure gives up rows as its words change,
     with no resize, and has them back after. A phone or tablet's page, whose
     cards are not cut to a figure, keeps every row."""
+    # The picked cards (#968) fit their figures at every width but with the longest notes on the narrowest wall, so
+    # the figures are made this small, where a card gives up its first row and still shows its repo.
+    small = ".wall > .card:not(.orchestrator) { --stand-w: 144px !important; }"
     # A note speaks and falls silent with no paint of its card.
     page = on_canvas(wall, busy(16))
+    page.add_style_tag(content=small)
     page.set_viewport_size({"width": 930, "height": 1000})
     laid(page)
     TIGHT = "() => [...document.querySelectorAll('#wall > .card')].map((c) => c.dataset.tight ?? '')"
@@ -2102,8 +2403,9 @@ def tight_cards_give_and_take(wall):
         short = [g for g in page.evaluate(WORKERS) if g["past"] < 0]
         wall.check(not short, f"{width}, {kind}: a long note leaves no figure short", short[:3])
         page.close()
-    # Auto turns the wall compact with tight cards on it: compact cards wear no step.
+    # Auto turns the wall compact with tight cards on it: compact cards wear no step. A figure this small has every full card over it.
     page = on_canvas(wall, busy(16))
+    page.add_style_tag(content=small.replace("144px", "104px"))
     page.set_viewport_size({"width": 930, "height": 5200})
     pick(page, "auto")
     laid(page)
@@ -2762,12 +3064,12 @@ ROLE = """() => { const w = document.getElementById('wall'), cards = [...w.query
   const cut = [['epithet', '.epithet > span'], ['name', '.name'], ['task', '.task'], ['repo', '.repo'], ['branch', '.branch span'], ['account', '.acct span:last-child'], ['summary', '.said .reply']].filter(([, sel]) => {
     const e = c.querySelector(sel), b = e.getBoundingClientRect();
     return !e.checkVisibility() || !b.width || e.scrollWidth > e.clientWidth || (sel === '.said .reply' && e.scrollHeight > e.clientHeight + 1) || b.right > r.right;
-  }).map(([what]) => what);
+  }).map(([what, sel]) => (c.querySelector(sel).checkVisibility() ? what : `no ${what}`));
   const art = [c.querySelector('video.loop'), c.querySelector('.figure'), c.querySelector('.face')].find((e) => e?.checkVisibility()).getBoundingClientRect();
-  return { density: w.dataset.density, hero: w.dataset.hero, cols: style.gridTemplateColumns.split(' ').length, first: cards.indexOf(c), roles: w.querySelectorAll('.orchestrator').length,
+  return { density: w.dataset.density, shrunk: w.dataset.fit === 'brief' || Number(w.dataset.fold) >= 2, hero: w.dataset.hero, cols: style.gridTemplateColumns.split(' ').length, first: cards.indexOf(c), roles: w.querySelectorAll('.orchestrator').length,
     corner: workers.every((o) => r.top < o.top + 1 && (r.left < o.left || r.bottom <= o.top)), row: Math.round(r.width) === Math.round(w.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
     size: [Math.round(r.width), Math.round(r.height)], workers: [Math.round(Math.max(...workers.map((o) => o.width))), Math.round(Math.max(...workers.map((o) => o.height)))],
-    beside: workers.filter((o) => o.top < r.bottom - 1).length, under: Math.round(r.bottom - art.bottom), art: Math.round(art.width), cut }; }"""
+    beside: workers.filter((o) => o.top < r.bottom - 1).length, under: Math.round((w.dataset.density === 'compact' ? r.bottom : c.querySelector('.actions').getBoundingClientRect().top) - art.bottom), art: Math.round(art.width), cut }; }"""
 
 
 def orchestrator_pinned(wall):
@@ -2787,6 +3089,8 @@ def orchestrator_pinned(wall):
         ok = got["first"] == 0 and got["roles"] == 1 and got["corner"] and got["density"] == density
         if width == 960 and got["cols"] == 3:  # Compact with every worker at its tallest: its smallest cards, three across
             ok = ok and body is not None and density == "compact" and page.evaluate(HOLES)["holes"] == 0
+        elif width == 960 and got["shrunk"]:  # Compact on a crowded wall: a resting card keeps fewer rows, each whole
+            ok = ok and body is not None and got["row"] and got["beside"] == 0 and all(c.startswith("no ") and c not in ("no name", "no task") for c in got["cut"])
         elif width == 960:
             ok = ok and got["cols"] == 2 and got["row"] and got["beside"] == 0 and not got["cut"]
             ok = ok and got["size"][0] >= got["workers"][0] and got["size"][1] >= got["workers"][1]
@@ -3012,12 +3316,12 @@ def idle_loop(wall):
         page.wait_for_function("document.querySelector('video.loop').readyState >= 2")
         text_reads(wall, page, lane=True)
         page.close()
-    # Compact: the round portrait, the loop at rest.
+    # Compact: his figure, smaller, at the card's side.
     page = wall.open(1920, 1000, 16)
     pick(page, "compact")
     page.wait_for_timeout(SETTLE_MS)
     c = page.evaluate(LOOPS)[0]
-    wall.check(not c["shown"] and c["paused"], "compact keeps the round portrait; the loop rests", c)
+    wall.check(c["shown"] and not c["paused"], "in Compact the orchestrator still moves (#968)", c)
     page.close()
     # Reduced motion: the poster, and nothing loaded.
     page = wall.browser.new_page(viewport={"width": 1920, "height": 2400}, reduced_motion="reduce")
@@ -3094,10 +3398,11 @@ def dialog_backdrop_only(wall):
 
 
 def compact_look_on_face(wall):
-    """In Compact the portrait button covers the round face exactly."""
+    """In Compact the portrait button covers the round face exactly; the orchestrator's, his moving figure."""
     page = wall.open(945, 1000, 8)
     off = page.evaluate(
         """() => [...document.querySelectorAll('.card')].filter((c) => !c.querySelector('.look').hidden).map((c) => {
+          if (c.matches('.orchestrator.has-loop')) return c.querySelector('.look').getBoundingClientRect().width - c.querySelector('video.loop').getBoundingClientRect().width;
           const [l, f] = [c.querySelector('.look'), c.querySelector('.portrait')].map((e) => e.getBoundingClientRect());
           return Math.max(...['left', 'top', 'width', 'height'].map((k) => Math.abs(l[k] - f[k])));
         }).filter((d) => d > 0.5)"""
@@ -3213,7 +3518,7 @@ def dialog_caption_fits(wall):
 
 
 def band_clear(wall):
-    """On the band nothing covers the nameplate or the pill, and nothing but
+    """At a card's top nothing covers the nameplate, and nothing but
     the figure (and its clipped aura) leaves the card's top edge, by no more
     than the figure's overshoot."""
     for width in (1920, 945):
@@ -3226,7 +3531,7 @@ def band_clear(wall):
           for (const card of document.querySelectorAll('.card')) {
             const name = card.querySelector('.name').textContent;
             const c = card.getBoundingClientRect();
-            const text = [...card.querySelectorAll('header .name, header .epithet, header .task, header .pill')].filter(shown);
+            const text = [...card.querySelectorAll('header .name, header .epithet, header .task')].filter(shown);
             // The portrait's waves reach 12/80 of it past its edge; the aura only clips them.
             const grow = (r, by) => ({ left: r.left - by, right: r.right + by, top: r.top - by, bottom: r.bottom + by });
             for (const el of ['.look', '.marks', '.portrait']) {
@@ -3238,7 +3543,8 @@ def band_clear(wall):
               const top = el === '.portrait' && card.classList.contains('has-figure') ? card.querySelector('.aura').getBoundingClientRect().top : r.top;
               // The figure breaks the frame by its overshoot (#247): --fig less the band's height.
               const head = card.querySelector('header');
-              const allow = Math.max(14.5, parseFloat(getComputedStyle(head).getPropertyValue('--fig')) - head.getBoundingClientRect().height + 2.5);
+              const allow = card.matches('.has-stand:not(.slim)') ? Math.max(...[...card.querySelectorAll('.figure, video.loop')].map((e) => e.offsetWidth)) * 13 / 55 + 6 // --stand-over, and the waves' reach
+                : Math.max(14.5, parseFloat(getComputedStyle(head).getPropertyValue('--fig')) - head.getBoundingClientRect().height + 2.5);
               if (top < c.top - allow) out.push(`${name}: ${el} ${(c.top - top).toFixed(1)} px over the top`);
             }
             const [n, pill] = [card.querySelector('.name'), card.querySelector('.pill')].map((e) => e.getBoundingClientRect());
@@ -3259,10 +3565,10 @@ def band_clear(wall):
 
 # Split mode on a 1920x1080 screen leaves the wall about 945 to 958 px wide;
 # maximised, 1920. Either way about 1000 px tall under the taskbar.
-COMFORTABLE_FIT = [  # (width, height, cards, columns, rows); split, the orchestrator's row comes first (#951)
-    (945, 1000, 3, 2, 2),
-    (958, 1000, 3, 2, 2),
-    (1920, 1000, 8, 4, 2),
+COMFORTABLE_FIT = [  # (width, height, cards, the columns and rows it may take); split, the orchestrator's row comes first (#951)
+    (945, 1000, 3, {(2, 2)}),
+    (958, 1000, 3, {(2, 2)}),
+    (1920, 1000, 8, {(3, 3), (4, 2)}),  # the widest cards, unless their asks need the height
 ]
 
 
@@ -3353,8 +3659,8 @@ def comfortable_fits(wall):
         return json.dumps({**demo, "sessions": [{**s, "orchestrator": False} for s in demo["sessions"]]})
 
     runs = [(*row, "", lambda body: body) for row in COMFORTABLE_FIT]
-    runs += [(width, 1000, 4, 2, 2, ", no orchestrator", nobody_leads) for width in (945, 958)]
-    for width, height, cards, columns, rows, who, led in runs:
+    runs += [(width, 1000, 4, {(2, 2)}, ", no orchestrator", nobody_leads) for width in (945, 958)]
+    for width, height, cards, grids, who, led in runs:
         for fleet, body in (("demo", led(None)), ("asking", led(busy(cards))), ("error", led(busy(cards, "error")))):
             for density in ("comfortable", "auto"):
                 page = wall.open(width, height, cards, body)
@@ -3365,7 +3671,7 @@ def comfortable_fits(wall):
                 ok = (
                     got["density"] == "comfortable"
                     and got["scrollHeight"] <= got["clientHeight"]
-                    and (got["columns"], got["rows"]) == (columns, rows)
+                    and (got["columns"], got["rows"]) in grids
                     and over >= 4
                     and clear >= 4
                     and all(24 <= h <= 28 for h in got["jump"])  # the 24 px minimum (WCAG 2.2, 2.5.8), no taller than compact's
@@ -5531,9 +5837,9 @@ def ledger_docks_wide_and_is_a_dialog_narrow(wall):
 
 def ledger_gives_auto_its_room(wall):
     """Docked, the Ledger narrows the wall and Auto measures the narrower wall:
-    eight comfortable cards fit 1920 but not 1440, so it turns compact and
+    twelve comfortable cards fit 1920 but not 1440, so it turns compact and
     never scrolls. A drag of its separator measures once, on release."""
-    page = wall.open(1920, 1000, 8)
+    page = wall.open(1920, 1000, 12)
     before = page.evaluate(STATE)
     page.click("#ledger-open")
     page.wait_for_selector(LEDGER_READ)
@@ -6838,13 +7144,13 @@ def themes_fit(wall):
     """Each theme's comfortable wall still fits: three cards at 945x1000 and
     eight at 1920x1000, unscrolled, with the picker in the bar."""
     for theme in THEMES:
-        for width, height, cards, columns, rows in COMFORTABLE_FIT:
+        for width, height, cards, grids in COMFORTABLE_FIT:
             page = wall.open(width, height, cards, query=f"&theme={theme}")
             pick(page, "comfortable")
             page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(STATE)
             faces = page.evaluate("[...document.querySelectorAll('#wall .face')].map((f) => f.getAttribute('src'))")
-            ok = got["density"] == "comfortable" and not got["scrolls"] and got["bottom"] <= height and got["columns"] in (columns, columns - 1)  # fewer and larger where they fit
+            ok = got["density"] == "comfortable" and not got["scrolls"] and got["bottom"] <= height and min(c for c, _ in grids) - 1 <= got["columns"] <= max(c for c, _ in grids)  # fewer and larger where they fit
             wall.check(ok and any(f.startswith(f"fleet/faces/{theme}/") for f in faces), f"{theme}: {cards} comfortable cards fit {width}x{height}", got)
             page.close()
 
@@ -7753,7 +8059,8 @@ def water_clock_labels(wall):
         full = {"took": "Heavy test lock: 2 of 2 in use, 1 queued", "ends_only": "Heavy test lock: Unknown, 2 queued or running"}[name]
         wall.check(got == want and said == full, f"the lock at 12:34 on 12-22, {name}: only a gap in the record speaks at the edge, and its name says what the log knows", [got, said])
         if name == "took":
-            tags = page.evaluate("[...window.__clockAskTags.values()].flat()")
+            # A new layout empties the list and the next frame fills it: read it once it holds something.
+            tags = painted(page, "(() => { const t = [...window.__clockAskTags.values()].flat(); return t.length ? t : null; })()").json_value()
             wall.check("asked you, 2 h 9 m" in tags and "asked you, 9 m" not in tags, "the 12-21 ask's label is its whole wait", tags)
             box = page.locator("#wc-plot").bounding_box()
             now = page.evaluate("(() => { const v = window.__clockView; return (%d - v.t0) / (v.t1 - v.t0) * window.__clockLayout.plotW; })()" % page.evaluate("Math.floor(window.__clockView.t1 - 1)"))
@@ -9086,7 +9393,7 @@ def theme_renames_the_queue_file_keeper(wall):
 def amber_door_sidepanel(wall):
     """Amber Door (#600) shares sidepanel.js with the Ledger: docked push at
     1920, Auto density re-measures, double-click resets width, overlay at 945."""
-    page = wall.open(1920, 1000, 8, query="&layout=E")
+    page = wall.open(1920, 1000, 12, query="&layout=E")
     before = page.evaluate(STATE)
     page.click("#needs-tab")
     page.wait_for_timeout(SETTLE_MS)
@@ -10644,6 +10951,9 @@ def main() -> int:
             grows,
             never_scrolls_comfortable,
             groups_pack_before_cards_shrink,
+            cards_read_comfortable,
+            cards_read_compact,
+            cards_read_brief,
             picks_alike_1280,
             picks_alike_1920,
             fold_spares_the_busy,

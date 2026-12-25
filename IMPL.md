@@ -1,28 +1,43 @@
 # IMPL: klepsydra main
 
-## Branch feat/titlebar-1051 (#1051, on main): one bar at the top of the fleet window
-- **Slice**: on Windows the wall has no system title bar (`decorations(false)`; tao keeps shadow, corners and resize edges). `src/fleet/caption.js` and `caption.css` draw the three buttons and make the
-  page's bar `app-region: drag`; `src-tauri/src/caption.rs` lays an unpainted child window over the buttons, which answers the hit tests (snap layouts) and sends the system's commands. Until
-  the page answers, that window is the whole top strip and moves the window. `html.own-bar` (scheme.js) turns the page side on: the app, on Windows.
-- **Decided**: only the three buttons fade in the background, the counts stay readable.
-- **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra caption`; a Windows build (ask the orchestrator) for the live list in #1051.
-- **The buttons' place**: the page sends scale, height and its scrollbar's width (`caption_place`), and again as any changes; a new page (reload, crash) puts the strip back to the whole top until it answers.
-- **Live check 1** (first build, demo data): buttons, snap menu, drag, double click, both system menus, edges, minimize, Close, and Close with no page all work. It found the click zones 15 px off beside a scrollbar.
-- **Reviewed**: r1 (fresh Opus): 1 Blocking (that same fault), 5 Should-fix (a crashed page left no way to move the window; focus, the Settings preview and a card's menu behind the bar; the window
-  procedure untested) and 7 nits: fixed, but that a screen reader pointing by touch may name the strip "Window buttons" (the page's own buttons are named right).
-- **Reviewed**: r2 (fresh Opus), no Blocking, 1 Should-fix (with WebView2's own browser process dead no page ever loads again, and the window could not be moved): `watch` hears both processes end. 4 nits, fixed.
-- **Live check 2** (second build, 100% scale, before r2's fixes): the click zones match with and without a scrollbar, inactive look, snap menu, drag, menus, edges and Close all work. Not shown yet: a drag after each
-  kind of crash from a live wall, and 125% and 150%.
-- **Reviewed**: the verify pass of r2's fixes (fresh Opus): no fault in the code; the tests let `watch` be deleted: pinned now, with the refused places.
-- **Known limits**: after a crash the three buttons work but are not drawn, since the page draws them; once WebView2's own browser process is dead the wall stays blank until the app starts again, as before. Screens of different scale are untested; with a real terminal in the other half Split paired the two by itself, and let go when the wall moved.
-- **Live check 3** (third and last allowed build; stage `klepsydra-build-titlebar`, not installed): the click zones are right at 100, 125 and 150%, with and without a scrollbar, in Settings and maximized.
-  After the page's or WebView2's browser process ends the buttons answer and the window drags; with no page at all the buttons and the strip still answer. Snap layouts, both system menus, edges, minimize and Close work.
-- **On the no-scroll wall** (12-24): under the one bar 1 to 16 cards fit without scrolling at 960, 1280 and 1920, and an open session stays clear of the window's buttons (`one_bar`).
-- **Reviewed**: the final pass (fresh Opus): no Blocking, 1 Should-fix (Chromium takes a `no-drag` box out of the drag area even under the bar, so Needs you scrolled as a page left parts of the bar that could not move
-  the window) and 3 nits (a full panel left a slice of the bar; at phone width it stood too low; beside a docked panel the bar kept room for buttons that stand over the panel): fixed, and held by `one_bar`, which now sums the boxes as Chromium does.
-- **Reviewed**: the verify pass of that (fresh Opus): no Blocking, 2 Should-fix (a full panel over a scrolled wall let slices of cards show in the strip; the Ledger's own scrolled list was taken out of the drag area,
-  as Chromium does not clip these boxes) and 2 nits (the phone-width rule had no test; no bar while a full panel's edge is dragged shut): all fixed, each held by `one_bar`.
-- **Next**: a small verify pass, then the fourth Windows build Heph allowed (`live.ps1 -Pass4`: drags with Needs you scrolled, the buttons, 150% maximized), the PR's checks, merge, then delete that stage's `src-tauri/target`.
+## Branch feat/cards-pick-968 (#968, part 5): the picked cards
+- **Slice**: `src/fleet/cards.css` holds both looks over `wall.css`'s layout. Comfortable (Relief): the card's whole base is its state's colour and cuts the figure; the name is the task's size.
+  Compact (Signal): the card itself is amber or red, the task its largest line; the orchestrator's is tinted, his figure larger and moving. The state pill moved from the header into the footer
+  (`src/wall.html`). The phone's page keeps its own compact card (`:root:not(.served)`). Picked 12-24 by a blind panel (three judges and a chair), recorded on #968.
+- **Checks**: `src/fleet-cards.test.js` (every name and every word on a state's colour at 4.5:1 on every palette, dark and light), the wall suite, the phone suite.
+- **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`; `scripts/test_phone_browser.py`.
+- **Reviewed**: r1 (fresh Opus): 2 Blocking (in Compact, parts of an amber or red card kept their own ground under the state's ink; the card's own focus ring was drawn in that ink on the wall), 9 Should-fix, 6 nits.
+  Fixed: one rule gives everything on a state's surface that state's colours. In Compact the orchestrator keeps his crew marks and his voice's ring, and stands on the card's foot.
+- **Reviewed**: r2 (fresh Opus, on r1's fixes), no Blocking, 5 Should-fix: an arrival's name on amber or red; in Compact the orchestrator's menu button over his foot line, and on the smallest card his figure
+  over it; the phone's compact badge had changed; the test missed covered words, later lines and some kinds. 5 nits. All fixed.
+- **Reviewed**: r3 (fresh Opus, on r2's fixes), no Blocking, 1 Should-fix (on the smallest card an arrival's banner lay over the state's words, and the test hid them) and 3 nits, all fixed.
+- **Held by** `cards_read_comfortable`, `_compact`, `_brief`: every word on nine kinds of card against the pixels under it, three themes, dark and light, with hover, Undo, a note, a wrap-up and an arrival; no two texts in one place. The phone's badge is held by `src/fleet-cards.test.js`.
+- **Left as it is**: above status lanes the orchestrator's figure grows with his row, so his text starts further right as it does (the growing cards replace that rule).
+- **CPU** (approved 12-24): main at 4bf3f469 (stage `klepsydra-build-cards_main`, built) against this branch (stage `klepsydra-build-cards_pick`), never installed, 8 demo sessions, wall maximized at 1920,
+  two 60 s runs each by turns, Comfortable then Compact, only while the PC is idle. Every run goes in the PR. If the picked cards cost clearly more: stop and tell the orchestrator. Then delete both `src-tauri/target`.
+- **Reviewed**: r4 (fresh Opus, on r3's fixes): the styles are clean, 2 Should-fix in the tests (an arrival was read with reduced motion only; the phone guard did not look inside `:is()`) and 2 nits (a long
+  name could reach the menu button while it arrives; the README on the smallest cards), all fixed, each fault put back fails.
+- **Decided 12-24** (the orchestrator, on the numbers in the PR): Compact keeps the moving figure; with it paused Compact is in main's range. Minimized or closed to the tray it stops (about 1% of a thread).
+- **Reviewed**: r5 (fresh Opus, on the rebased head), no Blocking, 1 Should-fix (an arriving name was sized a little too large for its card: every name of all three casts is tried now, at 960 and 420 px) and 3 nits (a focus ring's top edge under the bar, the smallest card's terminal icon in forced colours, the phone guard and `:where()`), all fixed.
+- **Next**: a verify pass of those, merge #1104; then delete `src-tauri/target` in both `klepsydra-build-cards_*` stages. Then #1090, then the cards that grow (below, waits for AJ), then #1061.
+
+## Planned: #1090, the size switch in the top bar (its own small PR, straight after #1051 lands, before the growing cards)
+- **With it**: in `src/fleet/rooms.css` the full Needs you's rule comes after the docked one, so its edge dragged to where it docks previews at full width; swap the two lines (found by #1103's last review).
+- Auto, Comfortable, Compact as three icons after Agents / Streams (`.view-switch`, smaller, with a gap), each with a tooltip and a name; Auto's says what it picked
+  (`autoWords`, from feat/wall-fit-968). One saved choice, `wall_density`; bar and Settings always agree. Arrow keys move in it.
+- More goes from the full-width bar on Agents and Streams. Ledger and Split become icons (Split until #221). Wrap up's button and its More entry are removed, with no Settings
+  row; the code behind it stays for #1092. A narrow window keeps one overflow button, holding only what does not fit.
+- The bar keeps a free strip to drag the window by, one row at 1440 px and wider.
+
+## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
+- **Rule** (step 0, Windows 11's snap shapes): the cleanest shape wins (equal workers, straight edges, no holes), then the orchestrator is obvious in it. He is top left and takes every
+  spare cell as one block, across the top row or down the left column. The left column only where the wall is at least 1.4 times as wide as high: by his figure's size alone a
+  half-width window would take it too, against the sketch. Never under two columns where two cards fit. Two sessions in a wide window: 3 to 2, and he stands at the card's full height beside his words, 0.7 of its width (Athena, 12-24). Else the largest worker figure picks the columns.
+- **Check**: every wall as a small thumbnail, in colour and in grey: he is picked out at once, with four and six equal cards too.
+- **His marks, none by colour or movement alone**: first place, a crest with the word "Orchestrator", a neutral double frame (never amber), a violet backdrop. They replace the
+  larger moving figure as his sign in Compact too (#734 may move every figure, or none).
+- **The placing is one pure function** in `src/fleet/cardfit.js`, no DOM: the shape is an input beside the count, the room and the gaps; it returns the cells
+  (place, size, span, which is his), and `wall.js` only draws them. It knows one shape, `auto`; #1089 (picking a shape by hand) is set aside.
 
 ## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
 - **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each
@@ -1009,28 +1024,3 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
   again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
-
-## Branch slice-race-471 (#471): the live memory test, and whether an agent can die beside its runaway job
-- **Answer**: yes, an agent could. When a job killed at the memory cap leaves the slice before its memory does, the kernel sees no kill under way and takes the next process. Two causes:
-  1. **Ours, on this PC**: `fleet heavy` read each job's memory from `smaps_rollup` every 2 s, which holds that memory while it is read (19 to 282 ms for a live claude or node here,
-     0.05 ms for `status`). It reads `status` now; a browser run reads about a quarter higher (299 MiB against 375), the rest the same.
-  2. **Linux's, on GitHub's runners**: a72f73c4dd9b (6.19.9, 7.0) hides an exiting process from the cap's OOM scan; ff056011e9f7 mends it (7.3.10, 7.4; CVE-2026-157470). This PC's 6.18.58.1
-     never had it (17 files of Microsoft's tag equal v6.18.58).
-- **Measured here** (forced case, both stand-ins lived): the two shipped samplers with 10 ms between readings, main's 18 of 32, the fixed one 30 of 30.
-  At one reading a second main's 59 of 62, the fixed one 60 of 60: too rare there to tell apart by itself.
-  With the forced case's new sizes (child 210M, readers 40M more): main's 15 of 20, the fixed one 20 of 20, every run conclusive.
-- **Measured on GitHub** (7.0.0-1024-azure, first commit, job cut off after 12 rounds): `live` 12 of 12; the forced case lost a stand-in in 3 of 12, each with the bug's shape in
-  the kernel's log, and showed nothing in 7 (the child died while it grew; hence the new sizes, and such a run now ends at once).
-- **Decided**: no slice setting changes. `fleet doctor` warns on a kernel with the bug, since a WSL update can bring one.
-- **Ruled out**: multi-gen LRU (not in this kernel), `ps` readers (1 of 15 with and without), any Microsoft change to the exit path.
-- **Test**: `forced` makes the case happen on purpose (a child at the lowest priority on a busy processor, stand-ins reading their swap back). It is judged on a good kernel and only
-  printed on one with the bug. A live run is run again, at most 4 tries, only on a bad kernel whose log has the bug's shape (`kernel_lost_victim`); a killed stand-in never passes:
-  each says its rank and that it lived to the end.
-- **Reviewed**: r1 at 69077f95: 1 Blocking (a stand-in killed after its child's end still passed `live`), 3 Should-fix (a broken rank could read as the kernel's bug; holes in the
-  memory map check; 7.4-rc1 to rc4 called safe), 3 nits; all fixed.
-- **Reviewed**: r2 at 0a409f59: 0 Blocking, 1 Should-fix (the map check missed `ps -o pss` and psutil's `memory_footprint`), 4 nits (no swap, distribution names of 7.4's
-  candidates, the gate's paths, doctor's next step); all fixed.
-- **Reviewed**: r3 (verify pass) at b1abb5f6: clean; 2 nits, one fixed (samples for two names), one left (rarer spellings, such as `xargs pmap`, pass the map check).
-- **CI on the first commit**: the doctor shard failed on GitHub's kernel (the new line held the words "memory cap", which other checks look for). Reworded, and the suite pins FLEET_KERNEL.
-- **Next**: PR #1102: a verify pass on the last commit, CI, 100 live repeats on GitHub in batches the lanes job can hold (its other steps take 11 of 19 min), merge.
-- **Verify**: `make test-slice`; `gh workflow run ci.yml --ref fix/slice-race-471 -f slice_live_repeat=50`.
