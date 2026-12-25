@@ -8639,18 +8639,23 @@ def account_in_sight(wall):
     resized(page, 974, 1040)
     page.evaluate("() => { const e = document.createElement('style'); e.id = 'stand'; document.body.append(e); }")
     jumps, lost = [], []
-    for sessions in (page.snapshot_all[:8], json.loads(busy(8))["sessions"]):
+    # With a branch, and without one beside a repo whose name is whole only while the icon is not there.
+    long_tree = "a-worktree-with-a-name-longer-than-any-line-of-a-card"
+    demo, asking = page.snapshot_all[:8], json.loads(busy(8))["sessions"]
+    for sessions, bare in ((demo, False), (asking, False), (demo, True), (asking, True)):
         for stand in range(138, 150):
             page.evaluate("(n) => { document.getElementById('stand').textContent = `#wall.wall > .card:not(.orchestrator) { --stand-w: ${n}px !important; }`; }", stand)
             by = stand % 5 + stand // 3
             seen = page.evaluate("""async (s) => { const out = []; for (let k = 0; k < 6; k++) { window.__channel.onmessage(s); await new Promise((r) => requestAnimationFrame(r));
               out.push([...document.querySelectorAll('#wall > .card:not(.slim)')].map((c) => { const a = c.querySelector('.acct'), w = c.querySelector('.where'); return [c.dataset.tight ?? '', a.dataset.form, a.hasAttribute('data-up'), c.offsetHeight, a.dataset.form === 'none' || !w.offsetHeight || a.getBoundingClientRect().bottom <= w.getBoundingClientRect().bottom + 1]; })); } return out; }""",
-              {**page.snapshot, "sessions": [{**x, "account": {"id": "ab"[(i + by) % 2], "label": names[(i + by) % 2]}, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": trees[(i + by) % 3], "branch": short[(i + by) % 5]}} for i, x in enumerate(sessions)]})
+              {**page.snapshot, "sessions": [{**x, "account": {"id": "ab"[(i + by) % 2], "label": names[(i + by) % 2]}, "where": {**(x.get("where") or {}), "repo": "klepsydra", 
+                                                                "worktree": long_tree[:8 + (i * 3 + by * 5 + stand) % 24] if bare else trees[(i + by) % 3], "branch": None if bare else short[(i + by) % 5]}}
+                                                                for i, x in enumerate(sessions)]})
             for i, paints in enumerate(zip(*seen)):
                 if any(x != paints[-1] for x in paints[2:]):
-                    jumps.append([stand, i, paints])
+                    jumps.append([bare, stand, i, paints])
                 if not all(x[4] for x in paints):
-                    lost.append([stand, i, paints])
+                    lost.append([bare, stand, i, paints])
     wall.check(not jumps, "the same words again and again, and no card changes its height, its rows or its account's form", jumps[:3])
     wall.check(not lost, "and no account is out of its row in any of those paints", lost[:3])
     page.close()

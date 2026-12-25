@@ -756,7 +756,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .card[data-tight].tone-error:not(.asking) .reply-line { z-index: 1; justify-self: end; }
 /* 2: the labels and the wrap-up's line keep to one row (its title holds it all), and gives way to a note, which soon goes. */
 .card[data-tight~="2"] .wrapup { -webkit-line-clamp: 1; }
-:root:not(.served) .wall:not([data-density="compact"]) .card[data-tight~="2"] .where { max-height: 24px; }
+:root:not(.served) .wall:not([data-density="compact"]) .card[data-tight~="2"] .where { height: 24px; } /* whatever is on it, or a form given up there would ask tight.js to measure again */
 .card[data-tight~="2"]:has(.note:not(:empty), .ending:not([hidden])) .wrapup { display: none; }
 /* 3: the repo and branch, but never while one holds the focus (tight.js): a pressed name answers with a note. */
 .card[data-tight~="3"]:not([data-keeps-where]) .where { display: none; }
