@@ -308,6 +308,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   body[data-layout] .ny-row { grid-template-columns: minmax(0, 1fr); padding: var(--space-5); }
   .ny-lead:empty { display: none; }
   .ny-acts { justify-content: flex-start; }
+  .ny-said { margin-left: 0; } /* the buttons have the whole row */
   .room-toast { bottom: 84px; }
   .ny-keys { display: none; }
 }
