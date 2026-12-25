@@ -8521,6 +8521,48 @@ def labels_never_a_sliver(wall):
     page.close()
 
 
+ACCOUNTS_NOW = """() => [...document.querySelectorAll('#wall > .card:not(.slim)')].filter((c) => c.querySelector('.where').checkVisibility()).map((c) => {
+  const row = c.querySelector('.where'), a = row.querySelector('.acct'), repo = row.querySelector('.repo'), box = row.getBoundingClientRect(), r = a.getBoundingClientRect(), words = a.lastElementChild;
+  const seen = a.checkVisibility() && r.width > 0 && r.bottom <= box.bottom + 1 && r.right <= box.right + 1 && r.top >= box.top - 1;
+  return { form: a.dataset.form + (a.hasAttribute('data-up') ? ' up' : ''), seen, said: words.checkVisibility() ? words.textContent : '', name: a.getAttribute('aria-label'), title: a.title,
+           cut: words.scrollWidth > words.clientWidth + 1 || repo.scrollWidth > repo.clientWidth + 1 || row.querySelector('.branch').getBoundingClientRect().bottom > box.bottom + 1, height: c.offsetHeight }; })"""
+
+
+def account_in_sight(wall):
+    """On two accounts every full card says which it runs on, whole, short or as its icon (#1107): the split view left it out."""
+    page = open_app(wall, 974, 1040, motion="reduce")
+    page.click("#size-switch [data-value=comfortable]")
+    names = ("Personal", "Team-CS-LAB")
+
+    def show(n, branch):
+        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [
+            {**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": "fleet", "branch": branch}}
+            for i, x in enumerate(page.snapshot_all[:n])]})
+        page.wait_for_timeout(SETTLE_MS)
+
+    forms = set()
+    for branch in ("fix/short", "feat/two-line-labels", "feat/a-branch-name-as-long-as-they-come"):
+        show(3, branch)
+        for width in (700, 960, 974, 1280, 1920):
+            resized(page, width, 1040)
+            got = page.evaluate(ACCOUNTS_NOW)
+            forms |= {g["form"] for g in got}
+            wall.check(len(got) == 3 and all(g["seen"] and not g["cut"] for g in got), f"{branch} at {width}: every card shows its account, and nothing is cut", got)
+            wall.check(all(g["title"].removeprefix("Account: ") in names and (g["form"].startswith("full") or g["name"] == g["title"]) for g in got),
+                       f"{branch} at {width}: the full name on hover, and to a screen reader", got)
+            tall = page.evaluate("""() => { const cards = [...document.querySelectorAll('#wall > .card')], now = cards.map((c) => c.offsetHeight); const a = document.querySelectorAll('#wall .acct'); for (const e of a) e.style.display = 'none'; const none = cards.map((c) => c.offsetHeight); for (const e of a) e.style.display = ''; return [now, none]; }""")
+            wall.check(all(a - b <= 30 for a, b in zip(*tall)), f"{branch} at {width}: no card grows past its two lines of labels", tall)
+    wall.check({"full", "full up", "short up", "icon up"} <= forms, "each form is met", sorted(forms))
+    # A change of words on a card, with no card come or gone, fits its account again.
+    resized(page, 974, 1040)
+    show(3, "fix/short")
+    before = [g["form"] for g in page.evaluate(ACCOUNTS_NOW)]
+    show(3, "feat/a-branch-name-as-long-as-they-come")
+    after = page.evaluate(ACCOUNTS_NOW)
+    wall.check(before != [g["form"] for g in after] and all(g["seen"] and not g["cut"] for g in after), "a longer branch, and the account gives way in the same paint", [before, after])
+    page.close()
+
+
 BAR_NOW = """() => { const seen = (s) => document.querySelector(s).checkVisibility(); const b = document.querySelector('.bar').dataset;
   return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
 IN_MORE = "[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).map((i) => i.textContent.trim())"
@@ -11242,6 +11284,7 @@ def main() -> int:
             calm_moves,
             size_switch,
             labels_never_a_sliver,
+            account_in_sight,
             bar_overflow,
             calm_ask,
             calm_bar,

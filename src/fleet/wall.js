@@ -17,6 +17,7 @@ import { createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
+import { shortLabels, wearAccounts } from "./accountfit.js";
 import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js";
 import { shareRoom } from "./calm.js";
 import { columnsFor, pickFit, stepsFor } from "./cardfit.js";
@@ -838,7 +839,8 @@ function paint(el, c) {
   const acct = el.querySelector(".acct");
   acct.hidden = !c.showAccount;
   if (!acct.firstChild) acct.innerHTML = ACCOUNT_ICON;
-  setText(acct.lastChild, c.showAccount ? c.account : null);
+  acct.dataset.full = c.showAccount ? c.account : ""; // accountfit.js picks how much of it shows
+  acct.dataset.short = c.accountShort ?? "";
   acct.title = c.showAccount ? `Account: ${c.account}` : "";
   const browser = el.querySelector(".browser-chip");
   browser.hidden = !c.browser;
@@ -1204,8 +1206,10 @@ function render(snapshot) {
     lastHolder = holder;
     if (passed) repaintKeeper?.();
   }
+  const shorts = shortLabels(cards.map((c) => c.account).filter(Boolean));
   for (const c of cards) {
     c.showAccount = twoAccounts && Boolean(c.account);
+    c.accountShort = shorts.get(c.account);
     c.orchestrator = c.id === holder?.session_id;
     // A done or resting card folds to a slim band; the orchestrator's keeps its size, whatever its state.
     c.slim = !c.orchestrator && (c.dim || c.tone === "done");
@@ -1279,6 +1283,7 @@ function render(snapshot) {
       lastIds = ids;
       showDensity();
     } else {
+      seeAccounts();
       liftRows(wall);
       paintFold();
     }
@@ -2326,6 +2331,7 @@ function wallProbe() {
     card.style.removeProperty("--more");
     card.classList.remove("open-text", "arriving", "pulse");
   }
+  wearAccounts(grid, false); // measured whole, or a short form would hide that the row is short of room
   grid.removeAttribute("id"); // without it, wall.css's #wall .open-text rules miss the copy
   const line = foldLine.cloneNode(true);
   line.removeAttribute("id");
@@ -2467,6 +2473,8 @@ function wallProbe() {
 // `settled`: only the wall's own height changed (a message came in). The lines shared out stay as
 // they are while the wall still holds, so a card's words never resize its neighbours.
 // `afresh`: as if nothing were shown, for the finished cards' line opened or shut by hand.
+/** Each full card says its account as fully as its row allows; a phone's row wraps, and a compact card's cuts short under its title. */
+const seeAccounts = () => wearAccounts(wall, shown === "comfortable" && !served);
 function showDensity({ settled = false, afresh = false } = {}) {
   fitBar(); // the cards take the room it leaves
   [barTall, barWide] = [bar.offsetHeight, innerWidth];
@@ -2540,6 +2548,7 @@ function showDensity({ settled = false, afresh = false } = {}) {
   wall.dataset.density = shown;
   bar.dataset.density = shown;
   liftRows(wall);
+  seeAccounts(); // no card's height hangs on it
   if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
   paintSizes();
   document.documentElement.toggleAttribute("data-wall-fits", Boolean(shownFit?.fits));
