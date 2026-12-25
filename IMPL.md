@@ -1,7 +1,7 @@
 # IMPL: klepsydra main
 
 ## Branch fix/due-tags-1077 (#1077): a tag is a deadline, never history
-- **Slice** (`src/fleet/needs.js`): `itemDue` reads the bold title's date, else a date to come after "due", "deadline", "by", "before" or "no later than", else a past one right after them or in the clause of "due", "deadline" or "before", or one up to three words before "deadline" (none of them "with", "our" or the like); a line that opens with no bold may open with its date. Links and code lose
+- **Slice** (`src/fleet/needs.js`): `itemDue` reads the bold title's date, else a date to come after "due", "deadline", "by", "before" or "no later than" or before "due" or "deadline" in its clause, else a past one right after them or in the clause of "due", "deadline" or "before", or one up to three words before "deadline" (none of them "with", "our" or the like); a line that opens with no bold may open with its date. Links and code lose
   their digits first (`datedText`), a date in a file's name or a path is none, "Feb 1:" is a date. The wall and the phone page share this one module. `scripts/needs_scrub.py` keeps those words, so its pictures keep the chips.
 - **Verify**: the four `#1077` tests in `src/fleet-rooms.test.js`; each clause of the rule taken out alone fails one of them (single words of its lists are not all tested). A grid of 80 wordings by 12 date forms: no deadline lost, no history tagged, but "(12-24)" in brackets before "deadline".
 - **Reviewed**: r1 (fresh Opus): 2 Blocking (marks before the bold; "deadline is", "no later than", "end of"), both fixed; 5 Should-fix, 3 fixed. Left as they are: a link's date never counts (the issue's rule), and a passed
@@ -10,6 +10,7 @@
 - **Reviewed**: r3 (fresh Opus): 2 Blocking ("**Deadline for the form:** 01-08", "overdue since 12-20"), 1 Should-fix, 2 nits, all fixed: a date to come after "due" is never history, so only a past one needs its clause read.
 - **Reviewed**: r4 (fresh Opus): 3 Blocking ("due to the landlord 12-24"; "by" lacked the rule for dates to come; "asked for a deadline extension on 12-22"), 1 Should-fix, 1 nit, all fixed.
 - **Reviewed**: r5 (fresh Opus): 2 Blocking (talk about a deadline hid a later one; r4's "by" and "before" lines lost their tag once missed), 2 Should-fix, 1 nit, all fixed. Each fix after it had a verify pass by a fresh Opus reader.
+- **Reviewed**: last pass on the whole change (fresh Opus): clean. Its nits, left: "interview 01-12 (form due 01-05)" shows 01-12, as on main; "by about 12-24" gets no tag.
 - **Left**: the rule reads English, so a rare wording can still miss. Where the words could mean either, it tags: "finished before the call of 12-22" and "the 12-22 deadline was extended to 01-08" say passed.
 - **Next**: PR, merge; then the orchestrator installs and looks at the live app.
 
