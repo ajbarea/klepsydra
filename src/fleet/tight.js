@@ -49,8 +49,21 @@ function wear(card, n) {
   else delete card.dataset.tight;
 }
 
+/** A card's words, its account by its whole name whatever form it wears: that form follows the steps (accountfit.js), so it may not ask for them again. */
+function wordsOf(card) {
+  const acct = card.querySelector(".where > .acct");
+  if (!acct) return card.textContent;
+  const rest = document.createRange();
+  rest.selectNodeContents(card);
+  rest.setEndBefore(acct);
+  const before = rest.toString();
+  rest.selectNodeContents(card);
+  rest.setStartAfter(acct);
+  return [before, acct.dataset.full, rest].join("|");
+}
+
 /** All that a card's height comes from: its words, seen or not, its kind, and the widths of card and figure. */
-const looksOf = (card) => [card.offsetWidth, card.offsetHeight, card.querySelector(".figure").offsetWidth, card.className, card.textContent].join("|");
+const looksOf = (card) => [card.offsetWidth, card.offsetHeight, card.querySelector(".figure").offsetWidth, card.className, wordsOf(card)].join("|");
 const fitted = new WeakMap(); // each tight card's looks once fitted: with the same ones, its steps stand unmeasured
 
 /** `copy` is a clone of `card`: it stands as fitted as `card` does, so an unseen copy of the wall is measured only where it differs. */

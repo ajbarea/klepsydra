@@ -8634,6 +8634,25 @@ def account_in_sight(wall):
             tight += page.evaluate("document.querySelectorAll('#wall > .card[data-tight~=\"2\"]').length")
             lost += [[width, branch, i, g] for i, g in enumerate(page.evaluate(ACCOUNTS_NOW)) if g["form"] != "none" and not g["seen"]]
     wall.check(tight > 0 and not lost, "a card made tight, and its account is fitted to the one line left", [tight, lost])
+    # The account's form and the card's steps never undo each other: painted again and again, a card settles, and no account is ever out of its row.
+    short = ("main", "fix/x", "fix/short", "feat/two-line-labels", "docs/scads-2026")
+    resized(page, 974, 1040)
+    page.evaluate("() => { const e = document.createElement('style'); e.id = 'stand'; document.body.append(e); }")
+    jumps, lost = [], []
+    for sessions in (page.snapshot_all[:8], json.loads(busy(8))["sessions"]):
+        for stand in range(138, 150):
+            page.evaluate("(n) => { document.getElementById('stand').textContent = `#wall.wall > .card:not(.orchestrator) { --stand-w: ${n}px !important; }`; }", stand)
+            by = stand % 5 + stand // 3
+            seen = page.evaluate("""async (s) => { const out = []; for (let k = 0; k < 6; k++) { window.__channel.onmessage(s); await new Promise((r) => requestAnimationFrame(r));
+              out.push([...document.querySelectorAll('#wall > .card:not(.slim)')].map((c) => { const a = c.querySelector('.acct'), w = c.querySelector('.where'); return [c.dataset.tight ?? '', a.dataset.form, a.hasAttribute('data-up'), c.offsetHeight, a.dataset.form === 'none' || !w.offsetHeight || a.getBoundingClientRect().bottom <= w.getBoundingClientRect().bottom + 1]; })); } return out; }""",
+              {**page.snapshot, "sessions": [{**x, "account": {"id": "ab"[(i + by) % 2], "label": names[(i + by) % 2]}, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": trees[(i + by) % 3], "branch": short[(i + by) % 5]}} for i, x in enumerate(sessions)]})
+            for i, paints in enumerate(zip(*seen)):
+                if any(x != paints[-1] for x in paints[2:]):
+                    jumps.append([stand, i, paints])
+                if not all(x[4] for x in paints):
+                    lost.append([stand, i, paints])
+    wall.check(not jumps, "the same words again and again, and no card changes its height, its rows or its account's form", jumps[:3])
+    wall.check(not lost, "and no account is out of its row in any of those paints", lost[:3])
     page.close()
 
 

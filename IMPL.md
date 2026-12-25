@@ -9,7 +9,9 @@
 - **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (a focused branch scrolled the row and hid the account; two rules no test held; the cost) and 4 nits, all fixed, each fault put back and caught.
 - **Reviewed**: r2 (fresh Opus): no Blocking, 2 Should-fix (the skip read a row's width in whole pixels, and cards three across are thirds of one wide; no test held the scroll put back) and 2 nits
   (a card made tight lost its account for one paint), fixed, each fault put back and caught. Open: no test tells the labels mode in the skip's key, and no fault was found there.
-- **Next**: a verify pass on r2's fixes, green CI on PR #1109, merge.
+- **Reviewed**: r3 (fresh Opus): 1 Should-fix (the account's form was part of tight.js's own key, so the two undid each other on a card near its figure's height: 30 px between paints; the key now has the
+  account's whole name) and 3 nits, fixed and held by paints repeated at twelve figure sizes. Open: no test for the fit after a note opens (`noteSizes`) or after a classic scrollbar goes (`dropBar`).
+- **Next**: a verify pass on r3's fix, green CI on PR #1109, merge.
 
 ## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
 - **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons

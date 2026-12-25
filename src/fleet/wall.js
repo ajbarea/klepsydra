@@ -1876,7 +1876,6 @@ wall.addEventListener("click", (e) => {
     card.classList.toggle("open-text", openText.has(id));
     unfold.setAttribute("aria-expanded", String(openText.has(id)));
     tighten(wall, [card]);
-    seeAccounts();
     syncFullText();
     return;
   }
@@ -2575,6 +2574,7 @@ function dropBar() {
   if (!shownFit?.fits || root.clientWidth === innerWidth) return;
   root.style.overflow = "hidden";
   liftRows(wall);
+  seeAccounts();
   void root.scrollHeight;
   root.style.overflow = "";
 }
