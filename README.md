@@ -745,8 +745,8 @@ three icons set the cards' size ([density](#density)). Split and Ledger, as icon
   meanwhile. Screen readers hear it; **Full text** shows it;
 - the session's name, where it works now (repo, worktree, branch chip: the
   repo of its last edit, else its folder's, and its folder's again once that
-  worktree is removed; one line, cut short with all of it on hover, wrapped
-  instead on the phone wall), and under **Full text** the other repos it
+  worktree is removed; two lines at most on a full card, one on a compact
+  one, with all of it on hover, wrapped instead on the phone wall), and under **Full text** the other repos it
   touched: up to four by name, then a "+N" chip naming the rest on hover. The repo
   name opens its folder; a GitHub icon and the branch chip open them on GitHub;
 - for a session that needs you, a line saying what it waits for, on one

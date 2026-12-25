@@ -132,6 +132,10 @@ def painted(page, expression):
         return page.wait_for_function(expression)
     except Exception:
         seen = getattr(page, "seen", None)
+        if seen and any("ERR_NETWORK_CHANGED" in m for m in seen["said"]):  # the PC's network, not the page: Chromium drops what it was loading
+            seen["said"].clear()
+            page.reload()
+            return page.wait_for_function(expression)
         if seen:
             pending = [u.split("/", 3)[-1] for u in seen["asked"] if u not in seen["done"]]
             print(f"  open never painted: pending {pending[:10]}, said {seen['said'][:8]}", file=sys.stderr)
@@ -3821,7 +3825,7 @@ def one_bar(wall):
         # The cards scroll under the bar, which stays and is solid once they do.
         page.set_viewport_size({"width": 700, "height": 500})
         page.evaluate("scrollTo(0, 400)")
-        page.wait_for_timeout(200)
+        page.wait_for_function("!getComputedStyle(document.querySelector('.bar')).backgroundColor.endsWith(', 0)')")  # drawn, however slow the machine
         stays = page.evaluate("""() => { const b = document.querySelector('.bar'), r = b.getBoundingClientRect(); const c = document.elementFromPoint(20, r.bottom - 2);
           return { y: scrollY, top: r.top, ground: getComputedStyle(b).backgroundColor, on: b.contains(c) || c === b }; }""")
         wall.check(stays["y"] > 100 and stays["top"] == 0 and stays["on"] and not stays["ground"].endswith(", 0)"), "the bar stays at the top as the cards scroll, and hides what passes under it", stays)
@@ -8428,14 +8432,16 @@ def size_switch(wall):
     page.close()
 
     # The window still, sessions come: the streams shrink, and Auto's name follows.
-    page = open_app(wall, 958, 1015, keep=lambda s: s["session_id"].split("-")[1] in ("1", "2", "3", "4", "9"), motion="reduce")
+    page = open_app(wall, 958, 640, keep=lambda s: s["session_id"].split("-")[1] in ("1", "2", "3", "4", "9"), motion="reduce")
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === 5")
     says = []
     for sessions in (page.snapshot["sessions"], page.snapshot_all):
         full = {**page.snapshot, "sessions": [{**x, "status": "working", "reason": None} for x in sessions]}
         page.evaluate("(s) => window.__channel.onmessage(s)", full)
-        page.wait_for_timeout(1500)  # past the streams' redraw limit
+        page.wait_for_timeout(5200)  # past the streams' redraw limit: the next word redraws them, and no card comes or goes with it
+        page.evaluate("(s) => window.__channel.onmessage(s)", full)
+        page.wait_for_timeout(400)
         says.append([page.evaluate("document.getElementById('water-clock').dataset.density"), page.evaluate(SIZES)["auto"]])
     wall.check(says == [["comfortable", "Auto (now Comfortable)"], ["compact", "Auto (now Compact)"]], "Today in a still window: sessions come, the streams shrink and Auto's name says so", says)
     page.close()
