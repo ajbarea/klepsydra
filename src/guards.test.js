@@ -722,7 +722,7 @@ test("the Ledger is a labelled side panel dialog with a Close button that links 
   for (const part of ["smaller", "reset", "larger", "full", "content", "body", "live", "resize"]) {
     assert.match(dialog, new RegExp(`class="ledger-${part}[" ]`), `the shared panel's ${part}`);
   }
-  assert.match(html, /<button type="button" id="ledger-open" aria-controls="ledger" aria-expanded="false">Ledger<\/button>/);
+  assert.match(html, /<button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false"><svg /);
   // The shut panel's tab, outside the dialog.
   assert.match(html, /<\/dialog>\s*<button type="button" id="ledger-tab" class="ledger-tab" aria-label="Open Ledger" aria-controls="ledger"[^>]*>Ledger<\/button>/);
   const drawer = read("src/fleet/drawer.js");
@@ -830,7 +830,7 @@ test("the wrap-up line and the confirm's lists go in as text", () => {
   const open = wall.slice(wall.indexOf("function openConfirm("), wall.indexOf("const endable"));
   assert.doesNotMatch(open, /innerHTML|insertAdjacentHTML/);
   assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
-  assert.match(wall, /wrapButton\.hidden = !inTauri/);
+  assert.doesNotMatch(wall + read("src/wall.html"), /start_wrapup|wrapup-open/, "nothing on the wall starts a wrap-up (#1090)");
 });
 
 test("the wrap-up sample is never reachable inside the app, and only with ?demo", async () => {

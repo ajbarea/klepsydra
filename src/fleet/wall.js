@@ -4,7 +4,7 @@ import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTo
 import { ORCHESTRATOR_FACES } from "./cast.js";
 import { NOTE_MS, OVERLAYS, announcer, createToast, focusLost, press, say, setOff, setWaiting, syncChildren, usable } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
-import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
+import { asking, isReady, readiness, wrapupAnnouncements, wrapupLines } from "./wrapup.js";
 import { demoDayUrl, demoWhatsNew, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
 import { DEFAULT_THEME, THEME_LABELS, THEME_SAVE_MS, THEME_WAIT_MS, keeperOf, loadTheme, loadedTheme, themeFile, themeId } from "./theme.js";
 import { createDrawer } from "./drawer.js";
@@ -21,6 +21,8 @@ import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js
 import { shareRoom } from "./calm.js";
 import { columnsFor, pickFit, stepsFor } from "./cardfit.js";
 import { autoWords, parseDensity } from "./density.js";
+import { barTries, collide, pickBar, rowsOf } from "./barfit.js";
+import { radioGroup } from "./radios.js";
 import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
 import { STEPS as TIGHT_STEPS } from "./tight.js";
@@ -490,10 +492,11 @@ const savePanelWidth = (panel) => (width) =>
     ? tauri("set_panel_width", { panel, width }).catch((err) => log.warnRepeat(`panel_width:${panel}`, `set_panel_width ${panel} failed`, err))
     : Promise.resolve();
 const edge = createEdge();
-const moreButton = document.getElementById("more-open"); // Today's menu holds the bar's tools, and takes back the focus theirs would
+const moreButton = document.getElementById("more-open"); // in a narrow window it holds the bar's tools, and takes back the focus theirs would
+const ledgerButton = document.getElementById("ledger-open");
 const drawer = createDrawer({
   dialog: document.getElementById("ledger"),
-  button: document.getElementById("ledger-open"),
+  button: ledgerButton,
   standIn: moreButton,
   tab: document.getElementById("ledger-tab"),
   edge,
@@ -616,6 +619,7 @@ const rooms = createRooms({
     tab: document.getElementById("needs-tab"),
     toast,
     dayPill: document.getElementById("day-pill"),
+    named: [...document.querySelectorAll(".bar :is(.ss-seg, .bar-icon)")],
   },
   edge,
   cards: () => latest.cards,
@@ -1995,16 +1999,15 @@ addEventListener("resize", closeMenus);
 addEventListener("scroll", closeMenus, true);
 addEventListener("blur", closeMenus);
 
-// Today's More: Split, Ledger and Wrap up… press the bar's own buttons, which step aside there, and the
-// density is the cards' one setting, which sizes the streams too.
+// More, in a window too narrow for the bar's tools: Split and Ledger press the bar's own buttons, and the density is the one setting.
 const moreMenu = document.getElementById("more-menu");
 function closeMore(refocus) {
   if (moreMenu.hidden) return;
   const held = moreMenu.contains(document.activeElement);
   moreMenu.hidden = true;
   moreButton.setAttribute("aria-expanded", "false");
-  // Narrowed to the phone's layout, the button is gone: the view takes the keyboard.
-  if (refocus || held) [moreButton, clockRoot].find(usable)?.focus({ preventScroll: true });
+  // Widened since, the button is gone: a tool it held takes the keyboard.
+  if (refocus || held) [moreButton, ledgerButton, clockRoot].find(usable)?.focus({ preventScroll: true });
 }
 function openMore(last = false) {
   for (const item of moreMenu.querySelectorAll("[data-for]")) {
@@ -2013,9 +2016,11 @@ function openMore(last = false) {
     setOff(item, tool.getAttribute("aria-disabled") === "true");
     if (tool.hasAttribute("aria-pressed")) item.setAttribute("aria-checked", tool.getAttribute("aria-pressed"));
   }
+  const sized = bar.dataset.tuck === "all"; // else the switch itself is in the bar
+  for (const part of moreMenu.querySelectorAll("hr, .more-sizes")) part.hidden = !sized;
   for (const item of moreMenu.querySelectorAll("[data-density]")) {
     item.setAttribute("aria-checked", String(item.dataset.density === choice));
-    if (item.dataset.density === "auto") item.textContent = autoWords(choice, clock.density);
+    if (item.dataset.density === "auto") item.textContent = autoWords(choice, sizeShown());
   }
   moreMenu.hidden = false;
   moreButton.setAttribute("aria-expanded", "true");
@@ -2035,12 +2040,11 @@ moreMenu.addEventListener("click", (e) => {
   const item = e.target.closest("[role^='menuitem']");
   if (!item || item.getAttribute("aria-disabled") === "true") return;
   closeMore(true);
-  if (item.dataset.density) pickDensity(item.dataset.density).catch((err) => toast.show(`The density was not saved: ${err}`));
+  if (item.dataset.density) sizePicked(item.dataset.density);
   else document.getElementById(item.dataset.for).click();
 });
 
-// The one confirm dialog, for End on one card, End all ready sessions and
-// Wrap up. `holds()` says whether what it names still stands; a snapshot
+// The one confirm dialog, for End on one card and End all ready sessions. `holds()` says whether what it names still stands; a snapshot
 // that breaks it closes the dialog as Cancel would. `bulk`: End all ready,
 // whose every end still needs its session ready when its window runs out.
 function openConfirm(kind, ids, copy, opener, holds = () => true, bulk = false) {
@@ -2101,23 +2105,6 @@ function openEndReady() {
   openConfirm("end", ids, endAllCopy(ids.map((id) => cardOf.get(id)), outside), endReadyButton, stillReady, true);
 }
 
-// Who the Wrap up confirm lists and how each is asked; it closes if that changes.
-const wrapupList = () =>
-  [...cardOf.values()]
-    .filter((c) => c.wrapupRoute)
-    .map((c) => `${c.id} ${c.wrapupRoute}`)
-    .join("\n");
-
-function openWrapup() {
-  if (wrapButton.getAttribute("aria-disabled") === "true") return;
-  const cards = [...cardOf.values()];
-  const list = wrapupList();
-  const ids = cards.filter((c) => c.wrapupRoute).map((c) => c.id);
-  // A request still asking is replaced, and its answers cleared: the confirm says so.
-  const running = asking(request, Date.now());
-  openConfirm("wrapup", ids, wrapupCopy(cards, running), wrapButton, () => wrapupList() === list && asking(request, Date.now()) === running);
-}
-
 endConfirm.addEventListener("click", (e) => {
   if (armed(e)) dialog.close("confirm");
 });
@@ -2132,20 +2119,19 @@ dialog.addEventListener("close", () => {
   const what = confirmFor;
   confirmFor = null;
   if (!what) return;
-  // Else the reader has moved on since. Wrap up… is where an opener that went away leaves the focus (paintWrapup).
-  const free = focusLost() || [what.opener, wrapButton].includes(document.activeElement);
+  // Else the reader has moved on since. The gear is where an opener that went away leaves the focus (paintWrapup).
+  const free = focusLost() || [what.opener, gear].includes(document.activeElement);
   if (dialog.returnValue !== "confirm") {
     if (free) settleFocus(what.ids[0], what.opener);
     return;
   }
   if (what.kind === "end") for (const id of what.ids) beginEnd(id, what.bulk, free);
-  else startWrapup(what.ids, free);
 });
 
 // Focus back to `first`, else the card (Enter or Space on it does nothing), else the wall or the empty state.
 function settleFocus(id, first = null) {
   const card = cardEl(id);
-  [first, card, card && foldLine, wall, moreButton, emptyTitle].find(usable)?.focus({ preventScroll: true });
+  [first, card, card && foldLine, wall, ledgerButton, moreButton, emptyTitle].find(usable)?.focus({ preventScroll: true });
 }
 
 function hideEnding(el, menuOff = false) {
@@ -2238,39 +2224,17 @@ function reconcileActions() {
   }
 }
 
-// Wrapping up: the bar's Wrap up…, and while a request is shown its count,
-// Stop wrap-up, Safe to restart and End all ready sessions….
-const wrapButton = document.getElementById("wrapup-open");
-/** Wrap up…'s place in the bar: its own button, or More, which holds it on Today. */
-const wrapHome = () => [wrapButton, moreButton].find(usable);
+// While a wrap-up is shown: its count, Stop wrap-up, Safe to restart and End all ready sessions….
+// The wall no longer starts one (#1090); the rest leaves with #1092.
+const gear = document.getElementById("settings-open");
 const wrapNote = toast.sink("wrapup");
 const wrapBar = document.querySelector(".wrapup-bar");
 const stopButton = document.getElementById("wrapup-stop");
 const endReadyButton = document.getElementById("end-ready");
-wrapButton.hidden = !inTauri;
-wrapButton.addEventListener("click", openWrapup);
 endReadyButton.addEventListener("click", openEndReady);
 stopButton.addEventListener("click", () =>
   press(stopButton, wrapNote, () => tauri("cancel_wrapup").then(() => "Stopped asking; answers so far stay"), "Stopping…"),
 );
-
-function startWrapup(ids, free) {
-  if (free) wrapHome()?.focus({ preventScroll: true });
-  press(
-    wrapButton,
-    wrapNote,
-    async () => {
-      const answer = await tauri("start_wrapup", { ids });
-      const asked = Array.isArray(answer) ? answer : [];
-      for (const a of asked) {
-        const el = a.error ? cardEl(a.id) : null;
-        if (el) say(el.querySelector(".note"), a.error);
-      }
-      return askedNote(asked, (id) => cardOf.get(id)?.name);
-    },
-    "Asking…",
-  );
-}
 
 // Offered in the app while every live card is ready and klepsydra can end
 // at least one not already ending.
@@ -2286,9 +2250,8 @@ function paintWrapup(cards, now) {
   document.querySelector(".wrapup-safe").hidden = !r.safe;
   stopButton.hidden = !inTauri || !asking(request, now);
   paintEndReady();
-  setOff(wrapButton, !cards.some((c) => c.wrapupRoute));
-  // A button that just went away hands focus to Wrap up…, never to the page.
-  if (focused && !usable(focused)) wrapHome()?.focus({ preventScroll: true });
+  // A button that just went away hands focus to the gear, never to the page.
+  if (focused && !usable(focused)) gear.focus({ preventScroll: true });
 }
 
 // Density: the saved choice, and what is on screen. Auto measures an unseen copy of the wall at each
@@ -2490,6 +2453,7 @@ function wallProbe() {
 // they are while the wall still holds, so a card's words never resize its neighbours.
 // `afresh`: as if nothing were shown, for the finished cards' line opened or shut by hand.
 function showDensity({ settled = false, afresh = false } = {}) {
+  fitBar(); // the cards take the room it leaves
   const was = shown;
   const phone = phoneNarrow();
   const away = !wall.hidden && !wall.offsetWidth;
@@ -2548,6 +2512,7 @@ function showDensity({ settled = false, afresh = false } = {}) {
   bar.dataset.density = shown;
   liftRows(wall);
   if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
+  paintSizes();
   document.documentElement.toggleAttribute("data-wall-fits", Boolean(shownFit?.fits));
   paintFold();
   dropBar();
@@ -2653,6 +2618,7 @@ function choose(value) {
   showDensity();
   clock.resize(); // Today's streams wear it too
   settingsController?.sync("card_density");
+  paintSizes();
 }
 
 // The phone wall has no Settings: Today's streams there wear the choice the app sends. Its cards keep their own.
@@ -2669,6 +2635,53 @@ function pickDensity(value) {
   choose(value);
   return inTauri ? tauri("set_wall_density", { density: choice }) : Promise.resolve();
 }
+
+// The size switch beside the views (#1090): the same one choice, on the cards and on the streams.
+const sizePicked = (value) => pickDensity(value).catch((err) => toast.show(`The density was not saved: ${err}`));
+const sizeSwitch = document.getElementById("size-switch");
+const sizes = radioGroup(sizeSwitch, sizePicked);
+sizes.take(sizeSwitch.querySelectorAll(".ss-seg"));
+/** The size Auto shows in the view on screen: the streams pick their own. */
+const sizeShown = () => (clock.shown ? clock.density : measured);
+function paintSizes() {
+  sizes.check(choice);
+  const auto = sizeSwitch.querySelector("[data-value=auto]");
+  const says = autoWords(choice, sizeShown(), "now ");
+  if (auto.getAttribute("aria-label") === says) return;
+  auto.setAttribute("aria-label", says);
+  auto.querySelector(".vs-tip").textContent = says;
+}
+// The streams change their own size as the day goes on: Auto's words are read afresh as they are asked for.
+for (const come of ["pointerover", "focusin"]) sizeSwitch.addEventListener(come, paintSizes);
+
+// What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.
+const capButtons = document.querySelector(".caption-buttons");
+let barFor = ""; // what the last fit was made for
+function fitBar() {
+  if (served || !bar.offsetWidth) return;
+  const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
+  const tools = document.querySelectorAll(".tools > button:not([hidden])").length;
+  const key = [bar.clientWidth, tools, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .new-split *, .day-ctl")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
+  if (key === barFor) return;
+  barFor = key;
+  const held = bar.contains(document.activeElement) ? document.activeElement : null;
+  const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
+  const tucked = bar.dataset.tuck;
+  const caps = capButtons.checkVisibility() ? capButtons.getBoundingClientRect() : null;
+  const right = bar.getBoundingClientRect().right;
+  wear(
+    pickBar(barTries(bar.clientWidth, tools), (t) => {
+      wear(t);
+      const [lead, tail] = [parts(".lead"), parts(".bar-right")];
+      const boxes = [...lead, ...tail];
+      return { rows: rowsOf(boxes), clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0 && !(caps && r.right > caps.left && r.top < caps.bottom)) };
+    }),
+  );
+  if (bar.dataset.tuck !== tucked) closeMore(false);
+  if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
+}
+const barSizes = new ResizeObserver(fitBar);
+for (const el of [bar, ...bar.querySelectorAll(".lead, .bar-right")]) barSizes.observe(el);
 let resizeTimer = 0;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);

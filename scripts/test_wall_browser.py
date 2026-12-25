@@ -193,13 +193,11 @@ class Wall:
             )
         page.goto(f"http://127.0.0.1:{self.port}/src/wall.html?demo={cards}{query}")
         painted(page, f"document.querySelectorAll('#wall > .card').length === {cards}")
-        # In the app the bar shows + New session with its caret and an account badge, and
-        # Wrap up…; the fit must hold with them.
+        # In the app the bar shows + New session with its caret and an account badge; the fit must hold with them.
         page.evaluate(
             "document.getElementById('new-session').hidden = false;"
             " document.getElementById('new-kind').hidden = false;"
             " Object.assign(document.querySelector('#new-session .mono'), { hidden: false, textContent: 'RIT' });"
-            " document.getElementById('wrapup-open').hidden = false;"
             " dispatchEvent(new Event('resize'))"
         )
         page.wait_for_timeout(SETTLE_MS)
@@ -4843,17 +4841,6 @@ def menu_keeps_its_focus(wall):
     page.evaluate("window.__tellClosed()")
     got = [card.locator(".undo").is_visible(), page.evaluate(focus)[0]]
     wall.check(got == [True, "interrupt"], "an end confirmed and another card's menu opened since: the end begins, the focus stays in the menu", got)
-    page.keyboard.press("Escape")
-    page.click("#wrapup-open")
-    page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
-    page.click(".end-confirm")
-    page.wait_for_function("window.__held.length === 1")
-    menu_of(other).focus()
-    page.keyboard.press("Enter")
-    page.wait_for_selector("#session-menu:not([hidden])")
-    page.evaluate("window.__tellClosed()")
-    got = [len(calls(page, "start_wrapup")), page.evaluate(focus)[0]]
-    wall.check(got == [1, "interrupt"], "Wrap up confirmed and a card's menu opened since: it is asked, the focus stays in the menu", got)
     page.close()
 
 
@@ -5207,7 +5194,6 @@ def end_cancelled_when_the_session_ends(wall):
 # ---- Wrapping up -------------------------------------------------------------
 
 WRAPUP_SAMPLE = json.loads((ROOT / "scripts/fixtures/wrapup-demo.json").read_text())
-STARTS = "window.__calls.filter(([c]) => c === 'start_wrapup')"
 BY_HAND = "Ask by hand: type /klepsydra-wrapup in its terminal"
 # The demo fleet by route (wrapup.rs route() of each session's status, reason and place), in wall order;
 # demo-8 has ended. Working with work out after its turn (9, 13, 14) sits idle at its prompt: typed now.
@@ -5294,63 +5280,14 @@ DIALOG = """() => {
 }"""
 
 
-def wrapup_confirm_lists_routes(wall):
-    """Wrap up… asks first, naming who gets the prompt and how; only its armed button asks."""
-    page = open_app(wall)
-    names = names_by_key(page)
-    error = "The prompt did not read /klepsydra-wrapup, so Enter was not pressed."
-    asked = [
-        {"id": k, "route": r, "error": error if k == "demo-5-bf_isabella" else None, "typed": r == "type" and k != "demo-5-bf_isabella"}
-        for r, (_, keys) in zip(["type", "turn_end", "after_answer", "by_hand"], ROUTED)
-        for k in keys
-    ]
-    page.evaluate("(a) => { window.__asked = a; }", asked)
-    page.click("#wrapup-open")
-    page.wait_for_function("document.getElementById('end-dialog').open")
-    got = page.evaluate(DIALOG)
-    want = [[heading, [names[k] for k in keys]] for heading, keys in ROUTED]
-    wall.check(
-        got["groups"] == want and got["kind"] == "wrapup" and got["role"] == "alertdialog" and got["focus"] == "end-cancel" and not got["armed"] and got["confirm"] == "Ask 12 sessions",
-        "Wrap up… lists who is asked in four groups, the ended left out, Cancel focused and its button not yet armed",
-        got,
-    )
-    page.keyboard.press("Enter")
-    page.wait_for_function("!document.getElementById('end-dialog').open")
-    back = page.evaluate("document.activeElement.id")
-    wall.check(not page.evaluate(STARTS) and back == "wrapup-open", "Enter right after it opens cancels, asks no one, and focus goes back", back)
-    page.click("#wrapup-open")
-    page.wait_for_timeout(200)
-    page.locator(".end-confirm").click(force=True)
-    early = page.evaluate("[document.getElementById('end-dialog').open, " + STARTS + ".length]")
-    wall.check(early == [True, 0], "a click inside its first second does nothing", early)
-    page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
-    page.mouse.move(5, 5)  # off the button: its hover fill differs from Cancel's resting one
-    fills = page.evaluate("() => [getComputedStyle(document.querySelector('.end-confirm')).backgroundColor, getComputedStyle(document.querySelector('.end-cancel')).backgroundColor]")
-    wall.check(fills[0] == fills[1], "its armed button is the plain fill, as Cancel's, not the danger one", fills)
-    page.get_by_role("button", name="Ask 12 sessions").click()
-    page.wait_for_function("document.querySelector('#room-toast .rt-text')?.textContent.startsWith('Typed into')")
-    note = page.evaluate("document.querySelector('#room-toast .rt-text').textContent")
-    card_note = page.evaluate("document.querySelector('.card[data-key=\"demo-5-bf_isabella\"] .note').textContent")
-    who = page.evaluate("document.querySelector('.card[data-key=\"demo-5-bf_isabella\"] .name').textContent")
-    starts = page.evaluate(STARTS)
-    wall.check(
-        len(starts) == 1 and note == f"Typed into 3 sessions; 8 asked when their turn ends; 3 to ask by hand; not typed into {who}, see its card" and card_note == error and not page.evaluate(ENDS),
-        "confirming calls start_wrapup once, counts who was typed into and who is asked later, names the failed typing, and shows it in that card's note",
-        [note, card_note],
-    )
-    wall.check(sorted((starts[0][1] or {}).get("ids") or []) == sorted(LIVE), "start_wrapup gets exactly the sessions the confirm listed", starts[0][1])
-    page.close()
-
-
 NATIVE_KEYS = ("demo-1-am_michael", "demo-2-af_bella", "demo-5-bf_isabella")  # needs_you, working, done
 
 
 def native_flag_reaches_the_cards(wall):
-    """A native Linux snapshot (native: true) offers its null-distro sessions End, Interrupt, a typed wrap-up and an
+    """A native Linux snapshot (native: true) offers its null-distro sessions End, Interrupt and an
     unnamed Jump styled like any other; the same snapshot with native false (what Windows sends) or
     without the flag (an older app) offers none of them."""
     page = open_app(wall, keep=lambda s: s["session_id"] in NATIVE_KEYS)
-    names = names_by_key(page)
     base = json.loads(json.dumps(page.snapshot))
     for row in base["sessions"]:
         row["distro"] = None  # the hook records none on native Linux
@@ -5385,16 +5322,6 @@ def native_flag_reaches_the_cards(wall):
             wall.check(not any(menus.values()), "through wsl.exe a session with no distro gets no actions menu" + at, menus)
             wall.check(not any(jumps.values()) and kinds["demo-1-am_michael"] == "off" and kinds["demo-5-bf_isabella"] == "off",
                        "through wsl.exe an unnamed session with no distro cannot be jumped to" + at, [jumps, kinds])
-        page.click("#wrapup-open")
-        page.wait_for_function("document.getElementById('end-dialog').open")
-        groups = page.evaluate(DIALOG)["groups"]
-        page.get_by_role("button", name="Cancel").click()
-        page.wait_for_function("!document.getElementById('end-dialog').open")
-        typed = [["Typed now", [names["demo-5-bf_isabella"]]]] if native else []
-        by_hand = [] if native else [[BY_HAND, [names["demo-5-bf_isabella"]]]]
-        want = typed + [["At the end of its turn", [names["demo-2-af_bella"]]], ["After you answer", [names["demo-1-am_michael"]]]] + by_hand
-        wall.check(groups == want, "the Wrap up confirm types into an idle null-distro session only with the flag" + at, groups)
-        wall.check(not page.evaluate(STARTS), "looking asks no one" + at, page.evaluate(STARTS))
     page.close()
 
 
@@ -5402,11 +5329,6 @@ def wrapup_dialogs_close_on_change(wall):
     """A confirm that no longer describes the wall closes: a session arrives, or one stops being ready."""
     page = open_app(wall)
     closed = "!document.getElementById('end-dialog').open"
-    page.click("#wrapup-open")
-    page.wait_for_function("document.getElementById('end-dialog').open")
-    feed(page, arrived(page.snapshot))
-    wrap_closed = page.evaluate(closed)
-    wall.check(wrap_closed and not page.evaluate(STARTS), "the Wrap up confirm closes, asking no one, when a session arrives", wrap_closed)
     snap = with_wrapup(calm(page.snapshot), all_ready())
     feed(page, snap)
     page.click("#end-ready")
@@ -5430,7 +5352,7 @@ def wrapup_dialogs_close_on_change(wall):
     page.wait_for_timeout(5600)
     wall.check(not page.evaluate(ENDS), "none of it sent end_session", page.evaluate(ENDS))
     page.close()
-    # Its button goes away with it: the focus goes to a card, where Enter does nothing, not to Wrap up….
+    # Its button goes away with it: the focus goes to a card, where Enter does nothing.
     page = open_app(wall, motion="reduce")
     snap = with_wrapup(calm(page.snapshot), all_ready())
     feed(page, snap)
@@ -6476,11 +6398,10 @@ def split_toggle(wall):
     page.close()
 
     page = open_app(wall, width, height)
-    # The hit area reaches 3 px past the border each way, as Ledger's: 24 px (WCAG 2.2, 2.5.8).
     state = """() => { const b = document.getElementById('split'); const r = b.getBoundingClientRect();
       const x = r.left + r.width / 2, at = (y) => b.contains(document.elementFromPoint(x, y));
-      return [b.hidden, b.getAttribute('aria-pressed'), b.textContent.trim(),
-              at(r.top - 3) && at(r.bottom + 2.5) && r.height + 6 >= 24,
+      return [b.hidden, b.getAttribute('aria-pressed'), b.getAttribute('aria-label'),
+              at(r.top + 1) && at(r.bottom - 1) && r.height >= 24 && r.width >= 24,
               document.querySelector('#room-toast .rt-text')?.textContent ?? '']; }"""
     before = page.evaluate(state)
     wall.check(before[:4] == [False, "false", "Split with terminal", True], "the app shows the toggle, off, named, with a 24 px target", before)
@@ -6914,21 +6835,23 @@ def new_session_menu(wall):
 
 
 def one_line_toolbar(wall):
-    """Beside the terminal (Split: 954 to 960 px of a 1920 screen) Split,
-    Ledger and Wrap up stay on one line, with an account's badge on + New session."""
+    """Beside the terminal (Split: 954 to 960 px of a 1920 screen) Split, Ledger, + New session with an
+    account's badge and the gear stand on one line, none of them under More."""
     for width in (945, 954, 960):
         page = wall.open(width, 1000, 8)
         page.evaluate("document.getElementById('split').hidden = false")
+        laid(page)
+        laid(page)
         got = page.evaluate("""() => {
           const line = (sel) => {
             const els = [...document.querySelectorAll(sel)].filter((e) => e.checkVisibility());
             const mid = els.map((e) => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
             return { ids: els.map((e) => e.id), spread: Math.round(Math.max(...mid) - Math.min(...mid)) };
           };
-          return { tools: line('.tools button'), start: line('#new-session, #new-kind, .gear'), wide: document.documentElement.scrollWidth > innerWidth };
+          return { tools: line('.tools button'), all: line('.tools button, #new-session, #new-kind, .gear'), wide: document.documentElement.scrollWidth > innerWidth };
         }""")
-        wall.check(got["tools"] == {"ids": ["split", "ledger-open", "wrapup-open"], "spread": 0} and got["start"]["spread"] <= 1 and not got["wide"],
-                   f"{width} px: Split, Ledger and Wrap up on one line, + New session and the gear on another", got)
+        wall.check(got["tools"] == {"ids": ["split", "ledger-open"], "spread": 0} and got["all"]["spread"] <= 2 and not got["wide"],
+                   f"{width} px: Split, Ledger, + New session and the gear on one line", got)
         page.close()
 
 
@@ -8003,9 +7926,8 @@ def open_today(wall, width, height, day=None, scheme="dark"):
 
 
 def pick_density(page, value):
-    """Choose a density in Today's More menu, as a person would, and let the rows glide there."""
-    page.click("#more-open")
-    page.click(f"#more-menu [data-density={value}]")
+    """Choose a density in the bar, as a person would, and let the rows glide there."""
+    page.click(f"#size-switch [data-value={value}]")
     page.wait_for_timeout(700)
     rows_rest(page)
 
@@ -8106,7 +8028,7 @@ def open_calm(wall, width, height, data, query="", motion="no-preference", init=
     page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo&perf{query}")
     painted(page, f"document.querySelectorAll('#wall > .card').length === {len(fleet['sessions'])}")
-    page.evaluate("""() => { for (const id of ['new-session', 'new-kind', 'wrapup-open', 'split']) document.getElementById(id).hidden = false;
+    page.evaluate("""() => { for (const id of ['new-session', 'new-kind', 'split']) document.getElementById(id).hidden = false;
       Object.assign(document.querySelector('#new-session .mono'), { hidden: false, textContent: 'RIT' }); }""")
     page.keyboard.press("t")
     painted(page, f"document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === {len(fleet['sessions'])}")
@@ -8400,27 +8322,50 @@ def calm_moves(wall):
     page.close()
 
 
-def calm_more(wall):
-    """Today's More menu (#1016): the bar's tools and the density, by keyboard as
-    the APG's menu button is; the density is the wall's one saved choice; Auto
-    says what it picked and changes once as the window crosses its boundary;
-    the rows glide to a new size, and jump there under reduced motion."""
-    page = open_calm(wall, 958, 1015, calm_day(3, 8))
-    page.focus("#more-open")
-    page.keyboard.press("ArrowDown")
-    here = "[document.activeElement.textContent.trim(), document.activeElement.getAttribute('role'), document.getElementById('more-open').getAttribute('aria-expanded')]"
-    first = page.evaluate(here)
-    page.keyboard.press("End")
-    last = page.evaluate(here)
-    page.keyboard.press("ArrowDown")
-    wrapped = page.evaluate(here)
-    wall.check(first == ["Split with terminal", "menuitemcheckbox", "true"] and last[:2] == ["Compact", "menuitemradio"] and wrapped == first, "Down opens More on its first item; End and the arrows walk it and wrap", [first, last, wrapped])
-    words = page.evaluate("[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => !i.hidden).map((i) => i.textContent.trim())")
-    wall.check(words == ["Split with terminal", "Ledger", "Wrap up\u2026", "Auto (Comfortable)", "Comfortable", "Compact"], "it holds Split, Ledger, Wrap up and the density, Auto saying which it picked", words)
-    page.keyboard.press("Escape")
-    got = page.evaluate("[document.getElementById('more-menu').hidden, document.activeElement.id, document.body.dataset.view]")
-    wall.check(got == [True, "more-open", "day"], "Escape shuts it, the focus back on More, Today still open", got)
+SIZES = """() => ({ here: document.activeElement.dataset.value ?? document.activeElement.id, on: document.querySelector('#size-switch [aria-checked=true]').dataset.value,
+  stops: document.querySelectorAll('#size-switch [tabindex="0"]').length, wall: document.getElementById('wall').dataset.density,
+  auto: document.querySelector('#size-switch [data-value=auto]').getAttribute('aria-label'), tip: document.querySelector('#size-switch [data-value=auto] .vs-tip').textContent,
+  shows: [...document.querySelectorAll('.bar .tip-on')].map((e) => e.dataset.value ?? e.id) })"""
 
+
+def size_switch(wall):
+    """The size switch beside Agents / Streams (#1090): a radio group of three icons, each named and with
+    a tip, on Agents and on Streams; one saved choice, which Settings shows too; Auto says what it picked
+    and changes once as the window crosses its boundary; the streams glide to a new size, and jump there
+    under reduced motion."""
+    page = open_app(wall, 1920, 1000, motion="reduce")
+    page.evaluate("window.__calls.length = 0")
+    page.focus("#day-pill")
+    page.keyboard.press("Tab")
+    first = page.evaluate(SIZES)
+    wall.check([first["here"], first["on"], first["stops"], first["shows"]] == ["auto", "auto", 1, ["auto"]] and first["auto"] == first["tip"] == f"Auto (now {first['wall'].capitalize()})",
+               "Tab from the views lands on the size worn, one stop for the three, and its tip says what Auto picked", first)
+    seen = []
+    for key in ("ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft", "Home", "End"):
+        page.keyboard.press(key)
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(SIZES)
+        seen.append([got["here"], got["on"], got["stops"]])
+    wall.check(seen == [[v, v, 1] for v in ("comfortable", "compact", "auto", "compact", "auto", "compact")], "the arrows, Home and End move and choose, round the ends", seen)
+    saved = page.evaluate("window.__calls.filter(([c]) => c === 'set_wall_density').map(([, a]) => a.density)")
+    got = page.evaluate(SIZES)
+    wall.check(saved == [s[0] for s in seen] and got["wall"] == "compact" and got["auto"] == "Auto", "each is worn and saved once, as the one choice", [saved, got])
+    page.keyboard.press("Control+,")
+    row = "document.querySelector('#row-card_density [aria-checked=true]').dataset.value"
+    there = page.evaluate(row)
+    page.click("#row-card_density [data-value=comfortable]")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    back = page.evaluate(SIZES)
+    wall.check(there == "compact" and back["on"] == back["wall"] == "comfortable", "Settings shows the bar's choice, and the bar the one made there", [there, back])
+    page.evaluate("window.__fails = { set_wall_density: 'disk full' }")
+    page.click("#size-switch [data-value=auto]")
+    page.wait_for_timeout(200)
+    said = page.evaluate("document.querySelector('#room-toast .rt-text')?.textContent")
+    wall.check(said == "The density was not saved: disk full", "one that is not saved says so", said)
+    page.close()
+
+    page = open_calm(wall, 958, 1015, calm_day(3, 8))
     heights = "window.__clockLayout && [...document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')].slice(0, 3).map((e) => Math.round(e.getBoundingClientRect().height))"
     before = page.evaluate(heights)
     page.set_viewport_size({"width": 958, "height": 1240})
@@ -8429,12 +8374,11 @@ def calm_more(wall):
     page.wait_for_timeout(SETTLE_MS)
     top = "() => Math.round(document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')[1].getBoundingClientRect().top)"
     steps = page.evaluate(f"window.__second(10, {top})")
-    page.click("#more-open")
-    page.click("#more-menu [data-density=compact]")
+    page.click("#size-switch [data-value=compact]")
     steps += page.evaluate(f"window.__second(60, {top})")
     ends = {steps[0], steps[-1]}
     wall.check(page.evaluate("window.__clockLayout.density") == "compact" and len(ends) == 2 and any(min(ends) < s < max(ends) for s in steps), "Compact: the same stream glides to its new place", [before, steps[0], steps[-1], len(set(steps))])
-    kept = page.evaluate("[document.getElementById('wall').dataset.density, document.activeElement.id]")
+    kept = page.evaluate("[document.getElementById('wall').dataset.density, document.activeElement.dataset.value]")
     page.keyboard.press("Escape")
     page.keyboard.press("Control+,")
     row = page.evaluate("[document.querySelector('#row-card_density [aria-checked=true]').dataset.value, document.getElementById('row-card_density').innerText]")
@@ -8450,15 +8394,14 @@ def calm_more(wall):
         page.keyboard.press("Control+,")
         says.append([page.evaluate(auto), page.evaluate("document.getElementById('wall').dataset.density")])
     wall.check(plain == "Auto" and says == [["Auto (Compact)", "compact"], ["Auto (Comfortable)", "comfortable"]], "Auto says in Settings what it picked", [plain, says])
-    wall.check(kept == ["compact", "more-open"] and row[0] == "compact" and "Today" in row[1], "it is the cards' setting too, and Settings shows it and says so", [kept, row])
+    wall.check(kept == ["compact", "compact"] and row[0] == "compact" and "Today" in row[1], "it is the cards' setting too, and Settings shows it and says so", [kept, row])
     page.close()
 
     page = open_calm(wall, 958, 1015, calm_day(3, 8), motion="reduce")
     page.set_viewport_size({"width": 958, "height": 1240})
     page.wait_for_timeout(SETTLE_MS)
-    page.click("#more-open")
     jump = page.evaluate("""() => { const top = () => Math.round(document.querySelectorAll('#water-clock .src[data-key^="r:"]')[1].getBoundingClientRect().top);
-      const a = top(); document.querySelector('#more-menu [data-density=compact]').click(); return [a, top()]; }""")
+      const a = top(); document.querySelector('#size-switch [data-value=compact]').click(); return [a, top()]; }""")
     page.wait_for_timeout(700)
     end = page.evaluate("Math.round(document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')[1].getBoundingClientRect().top)")
     wall.check(jump[0] != jump[1] == end, "reduced motion: the streams are in place at once", [jump, end])
@@ -8476,6 +8419,74 @@ def calm_more(wall):
     wall.check([f[1] for f in flips] == ["compact", "comfortable"] and flips[1][0] > flips[0][0] and all(s[1] <= 1 for s in seen if s[0] == "comfortable"),
                "Auto: down and up through its boundary the density changes once each way, and comfortable never scrolls", flips)
     page.close()
+
+
+BAR_NOW = """() => { const seen = (s) => document.querySelector(s).checkVisibility(); const b = document.querySelector('.bar').dataset;
+  return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
+IN_MORE = "[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).map((i) => i.textContent.trim())"
+
+
+def bar_overflow(wall):
+    """#1090: nothing of the bar is behind a menu while the window has room for it. A narrow one shows More,
+    holding only what does not fit: Split and Ledger first, then the sizes. On Agents and on Streams."""
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    try:
+        page = open_app(wall, 1920, 1000, motion="reduce")
+        for view in ("agents", "day"):
+            page.click(f"#{view}-pill")
+            whole, held = [], []
+            for width in (1920, 1440, *range(1360, 420, -60), *range(460, 1361, 180), 1920):
+                page.set_viewport_size({"width": width, "height": 1000})
+                laid(page)
+                laid(page)
+                got = page.evaluate(BAR_NOW)
+                whole.append([width, got["tuck"]])
+                want = {"none": (False, True, True, True), "tools": (True, False, False, True), "all": (True, False, False, False)}[got["tuck"]]
+                if (got["more"], got["split"], got["ledger"], got["size"]) != want:
+                    held.append([width, got])
+            wall.check(not held, f"{view}: More shows exactly when it holds something, and what it holds is out of the bar", held[:3])
+            wide = [w for w in whole if w[0] >= 960 and w[1] != "none"]
+            wall.check(not wide and whole[-1] == [1920, "none"], f"{view}: from 960 px everything is in the bar", wide[:4])
+            tight = [w for w in whole if w[1] != "none"]
+            at = {w: t for w, t in whole}
+            wall.check(all(at[w] == t for w, t in whole), f"{view}: a width gives one bar, narrowing or widening", len(whole))
+            wall.check(tight, f"{view}: a narrow window has a More", tight[:3])
+            narrow = max(w for w, t in tight)
+            page.set_viewport_size({"width": 1920, "height": 1000})
+            laid(page)
+            page.focus("#ledger-open")
+            page.set_viewport_size({"width": narrow, "height": 1000})
+            laid(page)
+            laid(page)
+            moved = page.evaluate(BAR_NOW)["focus"]
+            page.keyboard.press("ArrowDown")
+            words = page.evaluate(IN_MORE)
+            sizes = page.evaluate("document.querySelector('.bar').dataset.tuck") == "all"
+            wall.check(moved == "more-open" and words[:2] == ["Split with terminal", "Ledger"] and len(words) == (5 if sizes else 2) and "Wrap up\u2026" not in words,
+                       f"{view} at {narrow}: the focus goes to More, which holds only what left the bar", [moved, words])
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(200)
+            opened = page.evaluate("document.getElementById('ledger').open")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+            wall.check(opened and page.evaluate(BAR_NOW)["focus"] == "more-open", f"{view} at {narrow}: Ledger opens from it, and shut it gives the focus back", [opened, page.evaluate(BAR_NOW)["focus"]])
+            page.set_viewport_size({"width": 440, "height": 1000})
+            laid(page)
+            laid(page)
+            if page.evaluate(BAR_NOW)["tuck"] == "all":
+                page.click("#more-open")
+                page.click("#more-menu [data-density=compact]")
+                page.set_viewport_size({"width": 1920, "height": 1000})
+                laid(page)
+                laid(page)
+                now = page.evaluate(SIZES)
+                wall.check(now["on"] == "compact", f"{view}: a size picked in More is the bar's too", now)
+                page.click("#size-switch [data-value=auto]")
+        page.close()
+    finally:
+        wall.browser.new_page = plain
 
 
 def calm_ask(wall):
@@ -9154,9 +9165,10 @@ GEAR = """() => {
   const gear = document.querySelector('.gear');
   const height = () => Math.round(bar.getBoundingClientRect().height * 100) / 100;
   const was = height();
-  gear.style.display = 'none';
+  // As tall as nothing, as wide as ever: at some width any one control more takes the bar to two rows (barfit.js).
+  gear.style.cssText = 'height: 0; margin-block: 0';
   const without = height();
-  gear.style.display = '';
+  gear.style.cssText = '';
   const b = gear.getBoundingClientRect();
   return { with: was, without, target: Math.min(b.width, b.height), inside: b.left >= 0 && b.right <= innerWidth };
 }"""
@@ -9170,7 +9182,7 @@ def gear_costs_no_height(wall):
         for app in (True, False):
             page = wall.open(width, 1000, 8, query="&theme=professions")
             if not app:
-                page.evaluate("document.getElementById('new-session').hidden = true; document.getElementById('new-kind').hidden = true; document.getElementById('wrapup-open').hidden = true; dispatchEvent(new Event('resize'))")
+                page.evaluate("document.getElementById('new-session').hidden = true; document.getElementById('new-kind').hidden = true; dispatchEvent(new Event('resize'))")
                 page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(GEAR)
             wall.check(got["with"] == got["without"] and got["inside"] and got["target"] >= 24, f"{width} px{' with the app buttons' if app else ''}: the gear costs the bar no height", got)
@@ -11026,7 +11038,6 @@ def main() -> int:
             stray_enter_on_undo_undoes,
             interrupt_sends_once,
             end_cancelled_when_the_session_ends,
-            wrapup_confirm_lists_routes,
             wrapup_cards_and_bar,
             wrapup_demo_in_browser,
             end_all_ready,
@@ -11098,7 +11109,8 @@ def main() -> int:
             calm_streams,
             calm_card,
             calm_moves,
-            calm_more,
+            size_switch,
+            bar_overflow,
             calm_ask,
             calm_bar,
             calm_ink,

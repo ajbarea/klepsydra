@@ -42,6 +42,26 @@
 @media (forced-colors: active) {
   .vs-seg[aria-pressed="true"]:is(*, :hover) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
+/* The size switch, a quieter thing than the view switch beside it: smaller, square, its choice a tint and not a filled pill. */
+.size-switch {
+  display: inline-flex; gap: 1px; padding: 1px; box-sizing: border-box;
+  border-radius: 7px; border: 1px solid var(--button-line);
+}
+.ss-seg {
+  position: relative; display: inline-grid; place-items: center; width: 28px; height: 24px; padding: 0;
+  border: 0; border-radius: 5px; background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.ss-seg svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.ss-seg svg.solid { fill: currentColor; stroke: none; }
+.ss-seg:hover:not([aria-checked="true"]) { color: var(--text); background: var(--button-hover); }
+.ss-seg[aria-checked="true"]:is(*, :hover) { color: var(--text); background: color-mix(in oklab, var(--text) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 60%, transparent); cursor: default; }
+.ss-seg:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 1px; }
+@media (forced-colors: active) {
+  .ss-seg[aria-checked="true"]:is(*, :hover) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+/* The phone's sizes are its own (#1061). */
+.served .size-switch { display: none; }
+
 /* Each segment's name, while wireTips (rooms.js) marks it .tip-on. The
    ::before bridge keeps the pointer on the segment on its way to the tip. */
 .vs-tip {
@@ -54,8 +74,8 @@
 .served #day-pill .vs-tip { left: auto; right: 0; transform: none; }
 .vs-tip::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 10px; }
 .vs-tip kbd { font: 600 10.5px/1 var(--font); padding: 2px 4px; border-radius: 4px; border: 1px solid color-mix(in oklab, var(--wall-bg) 45%, transparent); }
-.vs-seg.tip-on .vs-tip { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 120ms ease; }
-@media (prefers-reduced-motion: reduce) { .vs-seg.tip-on .vs-tip { transition: none; } }
+.tip-on > .vs-tip { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 120ms ease; }
+@media (prefers-reduced-motion: reduce) { .tip-on > .vs-tip { transition: none; } }
 
 /* Which room shows. data-view is the one in the wall's place; data-drawer is E's Needs you beside it:
    docked, it pushes the wall or the streams; on narrow screens it lies over them, dimmed. */
@@ -154,8 +174,8 @@ body[data-layout="E"] .needs-room[data-mode="overlay"] {
   width: min(600px, 100vw);
   box-shadow: -24px 0 48px rgb(0 0 0 / 35%);
 }
-body[data-layout="E"] .needs-room[data-snap="docked"] { left: auto; width: var(--panel-w); }
 body[data-layout="E"] .needs-room:is([data-mode="full"], [data-snap="full"]) { inset: 0; width: auto; }
+body[data-layout="E"] .needs-room[data-snap="docked"] { left: auto; width: var(--panel-w); }
 body[data-layout="E"] .needs-room[data-snap="shut"] { left: auto; width: 0; }
 body[data-layout="E"] .needs-room[data-snap="shut"] .needs-body { visibility: hidden; }
 body[data-layout="E"] .needs-body {
@@ -266,7 +286,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
 /* The phone: bottom tabs replace the pills; every layout is one full page. */
 .phone-tabs { display: none; }
 @media (max-width: 640px) {
-  .rooms-nav { display: none; }
+  .rooms-nav > :not(.size-switch), .bar[data-tuck="all"] .rooms-nav, .served .rooms-nav { display: none; } /* the tabs pick the view; the size is still the bar's */
   .phone-tabs {
     display: grid; grid-template-columns: 1fr 1fr 0.8fr; position: fixed; z-index: 50; left: 0; right: 0; bottom: 0;
     padding: var(--space-3) var(--space-5) calc(var(--space-3) + env(safe-area-inset-bottom)); gap: var(--space-3);

@@ -32,6 +32,12 @@
           <button type="button" data-phone id="agents-pill" class="vs-seg" aria-pressed="true" aria-label="Agents" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg><span class="vs-tip" aria-hidden="true">Agents <kbd>A</kbd></span></button>
           <button type="button" data-phone id="day-pill" class="vs-seg" aria-pressed="false" aria-label="Today" aria-keyshortcuts="T"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span class="vs-tip" aria-hidden="true">Today: the fleet's day <kbd>T</kbd></span></button>
         </div>
+        <!-- The cards' size, and the streams': the one saved choice, as Settings has it. Icons: README Credits. -->
+        <div class="size-switch" id="size-switch" role="radiogroup" aria-label="Density">
+          <button type="button" role="radio" class="ss-seg" data-value="auto" aria-label="Auto" aria-checked="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 15 6 6M15 9l6-6M21 16v5h-5M21 8V3h-5M3 16v5h5M3 21l6-6M3 8V3h5M9 9 3 3"/></svg><span class="vs-tip" aria-hidden="true">Auto</span></button
+          ><button type="button" role="radio" class="ss-seg" data-value="comfortable" aria-label="Comfortable" aria-checked="false" tabindex="-1"><svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="5" width="10" height="14" rx="2"/><rect x="13" y="5" width="10" height="14" rx="2"/></svg><span class="vs-tip" aria-hidden="true">Comfortable</span></button
+          ><button type="button" role="radio" class="ss-seg" data-value="compact" aria-label="Compact" aria-checked="false" tabindex="-1"><svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM4 9.3h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zM4 15.6h3.4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1z"/></svg><span class="vs-tip" aria-hidden="true">Compact</span></button>
+        </div>
       </div>
       <button type="button" id="ci-open" popovertarget="ci" data-phone hidden>CI</button>
       <button type="button" id="backlog-open" popovertarget="backlog" data-phone hidden></button>
@@ -47,7 +53,7 @@
     </div>
     <span id="theme-note" role="status"></span>
     <div class="bar-right">
-      <!-- Today's own controls (clock.js seats them over the streams on the phone wall) and the menu that holds the tools there. -->
+      <!-- Today's own controls (clock.js seats them over the streams on the phone wall). -->
       <div class="day-ctl" id="day-ctl" role="group" aria-label="Today" hidden>
         <nav class="ranges" aria-label="Time range">
           <button type="button" data-phone data-range="day" aria-pressed="true">Day</button>
@@ -56,11 +62,11 @@
         </nav>
         <button type="button" class="legend-toggle" id="wc-legend-toggle" data-phone aria-controls="wc-totals wc-still wc-legend" aria-expanded="false">Details</button>
       </div>
-      <button type="button" id="more-open" class="more-open" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">More</button>
+      <!-- More holds what a narrow window has no room for, and is gone where all of it fits (barfit.js). -->
+      <button type="button" id="more-open" class="bar-icon more-open" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span class="vs-tip" aria-hidden="true">More</span></button>
       <div class="tools">
-        <button type="button" id="split" aria-pressed="false" title="The wall on the left half of this screen, the fleet terminal on the right" hidden>Split<span class="visually-hidden"> with terminal</span></button>
-        <button type="button" id="ledger-open" aria-controls="ledger" aria-expanded="false">Ledger</button>
-        <button type="button" id="wrapup-open" aria-haspopup="dialog">Wrap up…</button>
+        <button type="button" id="split" class="bar-icon" aria-label="Split with terminal" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M11 4v16M14.5 9.5 17 12l-2.5 2.5"/></svg><span class="vs-tip" aria-hidden="true">Split with terminal</span></button>
+        <button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v16M20 19a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4a5 5 0 0 0-4 2 5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg><span class="vs-tip" aria-hidden="true">Ledger</span></button>
       </div>
       <span class="new-split" role="group" aria-label="New session"><button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"></span><span class="new-label">+ New session</span><span class="mono" hidden></span></button><button type="button" id="new-kind" class="primary caret" popovertarget="new-menu" aria-expanded="false" aria-label="Other engines" title="Other engines" hidden><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button></span>
       <button type="button" id="settings-open" class="gear" aria-label="Settings" aria-keyshortcuts="Control+Comma" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
@@ -240,13 +246,12 @@
     <button type="button" role="menuitem" tabindex="-1" data-act="end">End session…</button>
   </div>
 
-  <!-- Today's More menu: the bar's own tools, pressed from here, and the card density, which sizes the streams too. -->
+  <!-- More: the bar's own tools and its size switch, where the window has no room for them. -->
   <div id="more-menu" class="session-menu more-menu" role="menu" aria-label="More" hidden>
     <button type="button" role="menuitemcheckbox" tabindex="-1" data-for="split" aria-checked="false">Split with terminal</button>
     <button type="button" role="menuitem" tabindex="-1" data-for="ledger-open">Ledger</button>
-    <button type="button" role="menuitem" tabindex="-1" data-for="wrapup-open">Wrap up…</button>
     <hr role="separator" />
-    <div role="group" aria-labelledby="more-density">
+    <div role="group" class="more-sizes" aria-labelledby="more-density">
       <span class="more-head" id="more-density">Density</span>
       <button type="button" role="menuitemradio" tabindex="-1" data-density="auto" aria-checked="true">Auto</button>
       <button type="button" role="menuitemradio" tabindex="-1" data-density="comfortable" aria-checked="false">Comfortable</button>

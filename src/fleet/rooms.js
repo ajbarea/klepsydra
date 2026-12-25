@@ -272,7 +272,8 @@ export function wireTips(segs, doc = document) {
 
 /**
  * Wire the rooms. `nodes`: Needs you's toggle (`needsPill`), the view
- * switch's segments (`agentsPill`, `dayPill`), the phone tabs, the Needs you room and the toast.
+ * switch's segments (`agentsPill`, `dayPill`), the bar's other icons with a name to show (`named`), the phone tabs,
+ * the Needs you room and the toast.
  * `cards()` is the wall's last painted cards; `makeFace(card)` a portrait
  * element for a blocked row; `focusCard(id)` shows a card on the wall;
  * `showAccount(id)` its row in Settings;
@@ -308,7 +309,7 @@ export function createRooms({
   countAll = null, // how many cards are under the tab, where it counts them all and not only the working ones
   now = () => new Date(),
 }) {
-  const { needsPill, agentsPill, dayPill = null, tabs, room, tab, toast } = nodes;
+  const { needsPill, agentsPill, dayPill = null, named = [], tabs, room, tab, toast } = nodes;
   const groupsBox = room.querySelector(".ny-groups");
   const sub = room.querySelector(".ny-sub");
   const problemLine = room.querySelector(".ny-problem");
@@ -804,7 +805,7 @@ export function createRooms({
   needsPill.addEventListener("click", toggleNeeds);
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
-  if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill].filter(Boolean), doc);
+  if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill, ...named].filter(Boolean), doc);
   for (const t of tabs.querySelectorAll("button")) t.addEventListener("click", () => setView(t.dataset.view));
 
   function setLayout(next) {

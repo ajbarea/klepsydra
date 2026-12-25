@@ -24,8 +24,8 @@ one per Claude Code or Antigravity session. Click one to open the fleet wall: a 
 status, where it works and its last exchange, and buttons to jump to its
 terminal or end it. From the wall you can open the
 [ledger](#the-ledger) of tokens and refused calls, work your to-do list in
-[Needs you](#needs-you-and-agents), [wrap up](#wrapping-up) every session before a
-restart, [split](#split-mode) the screen with the fleet terminal (Windows),
+[Needs you](#needs-you-and-agents),
+[split](#split-mode) the screen with the fleet terminal (Windows),
 and follow the wall [from your phone](#fleet-on-your-phone).
 
 ## Why "klepsydra"
@@ -724,7 +724,8 @@ Click a portrait to open the card wall at that session. It is an ordinary
 window, made on the first click and only hidden after that. The bar keeps
 status on the left: the counts of sessions that need you, work, are done, and
 are idle or ended (an error count only when one exists), then **CI** and
-**Fleet** only while something there needs a look. Split, Ledger and Wrap up,
+**Fleet** only while something there needs a look. Beside the Agents and Today switch
+three icons set the cards' size ([density](#density)). Split and Ledger, as icons,
 **+ New session** with its ▾ menu of the other engines and the gear that opens
 [Settings](#settings) sit on the right. Each card shows:
 
@@ -872,45 +873,15 @@ session is still running 10 seconds after `/exit` was sent.
 
 ### Wrapping up
 
-<!-- budget: 320 words -->
-<p align="center">
-  <img src="assets/wrap-up.png" alt="The wall during a wrap-up: the bar says 1 of 8 ready, and each card has a line for where its session stands, such as Wrapping up, Ready, Answer it first or Ask by hand" width="900">
-</p>
-
-**Wrap up…**, beside Ledger, asks the live sessions to checkpoint, record
-what still runs, commit their handoff and report whether stopping is safe. A dialog lists who
-is asked and how, with Cancel focused, and only those sessions are asked.
-Idle sessions in klepsydra's tmux, including one idle with background work
-out, are marked asked, then have `/klepsydra-wrapup` typed, at most 8 at once. A
-working one is asked by the Stop hook when its turn ends; one that needs
-you, once you answer and its turn ends. Ask any other by hand: type
-`/klepsydra-wrapup` in its terminal. A failed typing is named in its card's note.
-The dialog closes if a session arrives or changes how it would be
-asked; starting over while a wrap-up still asks clears the answers so far,
-though a session mid-checkpoint stays asked.
-
-Each card then reads **Wrapping up…**, **Ready**, or **Not ready** with the
-session's reason. A ready answer counts only once the turn that gave it has
-ended (**Finishing its turn** until then), never while its background work
-runs, and not after another turn starts (then: ask again).
-After 10 minutes silence reads **No answer**, though a session already asked
-may still answer while the wall shows it. A later session reads **Not
-asked**. The bar counts "4 of 6 ready" over the cards that have not ended,
-and **Safe to restart** appears only when every one is ready, or once every
-session has ended (the bar then reads "Every session has ended"). **Stop
-wrap-up** stops the asking; answers stay on the wall for an hour.
-
-Once every card is ready, **End all ready sessions…** names each session it
-will end, with Cancel focused. Its button wakes a second after it opens, and
-it closes if any card stops being ready. Confirming starts each card's own
-5 s End with Undo; a session that stops being ready meanwhile is not ended,
-and its note says so. The dialog counts ready sessions outside
-klepsydra's tmux, which you end yourself.
+The wall no longer has a **Wrap up…** button: after a restart the keepalive brings the fleet
+back by itself. To have one session checkpoint, record what still runs and commit its
+handoff, type `/klepsydra-wrapup` in its terminal. The code behind the button is on its way out
+([#1092](https://github.com/ajbarea/klepsydra/issues/1092)).
 
 ### Density
 
-**Density** in Settings is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
-[Today's streams](#today-the-water-clock). Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
+**Density** is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
+[Today's streams](#today-the-water-clock): three icons in the bar, and the same choice in Settings. Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
 the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
 content), four cards while no orchestrator runs, and eight fit it maximised (three columns, or four when what the cards ask needs the height, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
@@ -961,17 +932,17 @@ move the window, double-click it to maximize or restore, and right-click it
 for the system menu (Alt+Space opens it too). Hovering over Maximize offers
 Windows 11's snap layouts. The bar stays at the top as the cards scroll. In
 the background only its three window buttons fade, since the counts are often
-read from the terminal beside it. On Linux the window keeps the desktop's own
+read from the terminal beside it. In a window too narrow for all of it, **More** (three dots) holds
+what does not fit: Split and Ledger first, then the sizes. On Linux the window keeps the desktop's own
 title bar.
 
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts, Ledger and Wrap up buttons above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts and buttons above" width="480">
 </p>
 
-On Windows, **Split** (beside **Ledger**; its full name is "Split with
-terminal") puts the wall on the
+On Windows, **Split with terminal** (the icon beside **Ledger**'s) puts the wall on the
 left half of its monitor and the `fleet` Windows Terminal window (the one
 holding the "klepsydra sessions" tab) on the right half. The halves are of
 the work area, so the taskbar stays clear. The windows' visible edges meet
@@ -1269,8 +1240,8 @@ Credits: the Professions glyphs are from [Lucide](https://lucide.dev)
 (ISC licence, Copyright (c) Lucide Icons and Contributors), except the
 Guide's compass, the Researcher's magnifier and the Timekeeper's clock,
 which Lucide derives from [Feather](https://feathericons.com) (MIT licence,
-Copyright (c) 2013-present Cole Bemis). The wall header's view switch draws
-Lucide's `users` and `waves` glyphs (ISC) from the same
+Copyright (c) 2013-present Cole Bemis). The wall header draws
+Lucide's `users`, `waves`, `expand`, `book-open` and `ellipsis` glyphs (ISC) from the same
 `lucide-static@1.55.0`. Both licences ship beside the faces
 in `src/fleet/faces/professions/LICENSE-lucide.txt`. The DiceBear
 faces are [DiceBear](https://www.dicebear.com)'s Lorelei style, a remix of
@@ -1666,8 +1637,8 @@ portrait, how long it has waited and an **Answer** button that opens its termina
 
 **Details** opens the rest under the streams, and stays as you left it: time lost to the lock, to long
 tool calls and to waiting on you, what shipped, **Gone still** (the agents on the wall
-quiet for an hour or more), the button that unfolds the headless runs, and what each shape means. **More** holds Split,
-Ledger, Wrap up… and the [density](#density). *Compact* is faces and names. *Comfortable* has taller
+quiet for an hour or more), the button that unfolds the headless runs, and what each shape means. The bar's
+[size icons](#density) size the streams too. *Compact* is faces and names. *Comfortable* has taller
 streams, with the task beside each live name and its state and time at the now edge. *Auto* is comfortable while every
 stream fits that way, and compact once they would scroll; past that the streams scroll under the hours and the lock.
 The bar leaves out a count of none, the idle count and a chip that is all well while Today shows.

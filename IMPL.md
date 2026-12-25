@@ -1,33 +1,15 @@
 # IMPL: klepsydra main
 
-## Branch feat/cards-pick-968 (#968, part 5): the picked cards
-- **Slice**: `src/fleet/cards.css` holds both looks over `wall.css`'s layout. Comfortable (Relief): the card's whole base is its state's colour and cuts the figure; the name is the task's size.
-  Compact (Signal): the card itself is amber or red, the task its largest line; the orchestrator's is tinted, his figure larger and moving. The state pill moved from the header into the footer
-  (`src/wall.html`). The phone's page keeps its own compact card (`:root:not(.served)`). Picked 12-24 by a blind panel (three judges and a chair), recorded on #968.
-- **Checks**: `src/fleet-cards.test.js` (every name and every word on a state's colour at 4.5:1 on every palette, dark and light), the wall suite, the phone suite.
-- **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`; `scripts/test_phone_browser.py`.
-- **Reviewed**: r1 (fresh Opus): 2 Blocking (in Compact, parts of an amber or red card kept their own ground under the state's ink; the card's own focus ring was drawn in that ink on the wall), 9 Should-fix, 6 nits.
-  Fixed: one rule gives everything on a state's surface that state's colours. In Compact the orchestrator keeps his crew marks and his voice's ring, and stands on the card's foot.
-- **Reviewed**: r2 (fresh Opus, on r1's fixes), no Blocking, 5 Should-fix: an arrival's name on amber or red; in Compact the orchestrator's menu button over his foot line, and on the smallest card his figure
-  over it; the phone's compact badge had changed; the test missed covered words, later lines and some kinds. 5 nits. All fixed.
-- **Reviewed**: r3 (fresh Opus, on r2's fixes), no Blocking, 1 Should-fix (on the smallest card an arrival's banner lay over the state's words, and the test hid them) and 3 nits, all fixed.
-- **Held by** `cards_read_comfortable`, `_compact`, `_brief`: every word on nine kinds of card against the pixels under it, three themes, dark and light, with hover, Undo, a note, a wrap-up and an arrival; no two texts in one place. The phone's badge is held by `src/fleet-cards.test.js`.
-- **Left as it is**: above status lanes the orchestrator's figure grows with his row, so his text starts further right as it does (the growing cards replace that rule).
-- **CPU** (approved 12-24): main at 4bf3f469 (stage `klepsydra-build-cards_main`, built) against this branch (stage `klepsydra-build-cards_pick`), never installed, 8 demo sessions, wall maximized at 1920,
-  two 60 s runs each by turns, Comfortable then Compact, only while the PC is idle. Every run goes in the PR. If the picked cards cost clearly more: stop and tell the orchestrator. Then delete both `src-tauri/target`.
-- **Reviewed**: r4 (fresh Opus, on r3's fixes): the styles are clean, 2 Should-fix in the tests (an arrival was read with reduced motion only; the phone guard did not look inside `:is()`) and 2 nits (a long
-  name could reach the menu button while it arrives; the README on the smallest cards), all fixed, each fault put back fails.
-- **Decided 12-24** (the orchestrator, on the numbers in the PR): Compact keeps the moving figure; with it paused Compact is in main's range. Minimized or closed to the tray it stops (about 1% of a thread).
-- **Reviewed**: r5 (fresh Opus, on the rebased head), no Blocking, 1 Should-fix (an arriving name was sized a little too large for its card: every name of all three casts is tried now, at 960 and 420 px) and 3 nits (a focus ring's top edge under the bar, the smallest card's terminal icon in forced colours, the phone guard and `:where()`), all fixed.
-- **Next**: a verify pass of those, merge #1104; then delete `src-tauri/target` in both `klepsydra-build-cards_*` stages. Then #1090, then the cards that grow (below, waits for AJ), then #1061.
-
-## Planned: #1090, the size switch in the top bar (its own small PR, straight after #1051 lands, before the growing cards)
-- **With it**: in `src/fleet/rooms.css` the full Needs you's rule comes after the docked one, so its edge dragged to where it docks previews at full width; swap the two lines (found by #1103's last review).
-- Auto, Comfortable, Compact as three icons after Agents / Streams (`.view-switch`, smaller, with a gap), each with a tooltip and a name; Auto's says what it picked
-  (`autoWords`, from feat/wall-fit-968). One saved choice, `wall_density`; bar and Settings always agree. Arrow keys move in it.
-- More goes from the full-width bar on Agents and Streams. Ledger and Split become icons (Split until #221). Wrap up's button and its More entry are removed, with no Settings
-  row; the code behind it stays for #1092. A narrow window keeps one overflow button, holding only what does not fit.
-- The bar keeps a free strip to drag the window by, one row at 1440 px and wider.
+## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
+- **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons
+  with a tip; Wrap up's button and its confirm are gone from the wall (the rest is #1092's). `src/fleet/barfit.js` picks the bar's layout: one row from 1360 px, else one or two; what does not fit goes
+  under More, Split and Ledger first, then the sizes. `fitBar` (wall.js) lays each try out and reads it, and `data-rows` / `data-tuck` on `.bar` carry the pick to the CSS.
+- **With it**: a full Needs you dragged to where it docks previews at docked width (rooms.css, found by #1103's last review).
+- **Verify**: `node --test src/*.test.js`; the wall suite's `size_switch bar_overflow one_bar one_line_toolbar gear_costs_no_height split_toggle`; the rooms suite's `show_card`.
+- **Reviewed**: r1 (fresh Opus), no Blocking, 5 Should-fix, all fixed and each held by a test that fails without it: More's keys counted the sizes it hides; Auto's name on Today was old until pointed at;
+  a chip that takes the bar to two rows left the cards scrolling (the bar's observer now has them look again). 4 nits, three fixed; left: a theme that fails to load writes its note in the bar, which grows, as on main.
+- **Icons**: a fresh model that had not seen them named all three rightly at first guess, and one switch apart from the views. No person has been asked yet.
+- **Next**: the browser cases on the rebased head once the app build is over, r2, before and after pictures, a clip, PR.
 
 ## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
 - **Rule** (step 0, Windows 11's snap shapes): the cleanest shape wins (equal workers, straight edges, no holes), then the orchestrator is obvious in it. He is top left and takes every

@@ -41,12 +41,10 @@
 
 /* One row, the buttons as tall as the bar, as Windows' own tall title bars have them. */
 @media (width >= 1360px) { .own-bar { --cap-h: 46px; } }
-/* Two rows: only the first keeps clear of the buttons (wall.css's layout, up to where one row holds everything). */
-@media (480px < width < 1360px) {
-  .own-bar body:not(.streams-calm) .bar:has(#new-session:not([hidden])) { padding-right: var(--wall-pad); }
-  .own-bar body:not(.streams-calm) .bar-right:has(#new-session:not([hidden])) { display: grid; grid-template-columns: 1fr auto; align-content: space-between; align-self: stretch; flex: none; gap: var(--space-3) var(--space-5); }
-  .own-bar body:not(.streams-calm) .bar-right:has(#new-session:not([hidden])) .tools { grid-column: 1 / -1; flex-wrap: nowrap; justify-content: flex-end; margin-right: calc(var(--cap-room) + var(--space-5) - var(--wall-pad)); }
-  .own-bar body:not(.streams-calm) .bar-right .new-split { justify-self: end; }
+/* Two rows (barfit.js): only the first keeps clear of the buttons, and the bar's right stands in the second. */
+@media (width > 480px) {
+  .own-bar body:not(.streams-calm) .bar[data-rows="2"] { padding-right: var(--wall-pad); }
+  .own-bar body:not(.streams-calm, .ledger-docked, .needs-docked) .bar[data-rows="2"] .bar-right { margin-top: calc(var(--cap-h) + 2px); }
 }
 @media (width <= 480px) {
   .own-bar body:not(.streams-calm) .bar { padding-right: var(--wall-pad); }

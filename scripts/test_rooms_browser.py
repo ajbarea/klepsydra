@@ -662,6 +662,12 @@ SHOWN = """(id) => {
 OPENS = {"day": "t", "settings": "Control+,", "needs": "n"}
 
 
+def ask_end(page):
+    """Open a card's End question."""
+    page.locator("#wall > .card .menu:not([hidden])").first.click()
+    page.click("#session-menu [data-act=end]")
+
+
 def show_card(run, browser, port, needs, part=0, parts=1):
     """A card asked for ends in view, on top and focused, whatever stood over the wall (#977): by a message's
     Show card, clicked or with Enter, and by a click on the gauge, whose request the app sends as `focus`.
@@ -669,7 +675,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
     cell = 0
     over = ("agents", "day", "settings", "day settings", "needs", "needs settings", "ledger settings")
     for layout, width, height, starts in (
-        ("E", 1920, 1000, (*over, "needs full", "needs full settings", "ledger full", "ledger full settings", "portrait", "wrapup")),
+        ("E", 1920, 1000, (*over, "needs full", "needs full settings", "ledger full", "ledger full settings", "portrait", "question")),
         ("E", 900, 600, (*over, "ledger")),
         ("B", 1920, 1000, ("needs", "needs settings")),
         ("D", 1920, 1000, ("needs", "needs settings")),
@@ -677,7 +683,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
         for start in starts:
             for way in ("click", "Enter", "gauge"):
                 # A dialog, or a Ledger that is modal or full screen, holds the pointer and the keys: only the gauge asks then.
-                if start in ("ledger", "ledger full", "portrait", "wrapup") and way != "gauge":
+                if start in ("ledger", "ledger full", "portrait", "question") and way != "gauge":
                     continue
                 cell += 1
                 if cell % parts != part:
@@ -690,7 +696,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                 done = min((x for x in snap["sessions"] if x["status"] == "working"), key=lambda x: right.index(x["session_id"]))
                 done["status"], done["status_at"] = "done", int(time.time())
                 # A dialog about sessions closes itself when one changes, so there the change comes first.
-                dialog = start in ("portrait", "wrapup")
+                dialog = start in ("portrait", "question")
                 if dialog:
                     page.evaluate("(s) => window.__channel.onmessage(s)", snap)
                     page.wait_for_timeout(300)
@@ -701,8 +707,8 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                         page.click("#ledger-open")
                     elif step == "portrait":
                         page.click("#wall > .card .look")
-                    elif step == "wrapup":
-                        page.click("#wrapup-open")
+                    elif step == "question":
+                        ask_end(page)
                     elif step == "full":
                         page.click("#ledger .ledger-full" if start.startswith("ledger") else "#needs-room .needs-full")
                         if start == "needs full":  # off its button, whose Enter is its own
@@ -712,7 +718,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                 opened = {"agents": "true", "day": "document.body.dataset.view === 'day'", "needs": "document.querySelector('#needs-room').checkVisibility()",
                           "settings": "document.documentElement.classList.contains('settings-open')", "ledger": "document.querySelector('#ledger').open",
                           "full": "Boolean(document.querySelector('#ledger[data-mode=full], #needs-room[data-mode=full]'))",
-                          "portrait": "document.querySelector('#portrait').open", "wrapup": "document.querySelector('#end-dialog').open"}
+                          "portrait": "document.querySelector('#portrait').open", "question": "document.querySelector('#end-dialog').open"}
                 run.check(page.evaluate(opened[last]), f"{tag}: the start is as said")
                 if not dialog:
                     page.evaluate("(s) => window.__channel.onmessage(s)", snap)
@@ -756,7 +762,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
     # One that never comes closes nothing, on the next snapshot or after.
     page = open_wall(browser, port, "E", 1920, 1000, needs)
     page.evaluate("window.__channel.onmessage({ focus: 'gone' })")
-    page.click("#wrapup-open")
+    ask_end(page)
     for _ in range(3):
         page.evaluate("(s) => window.__channel.onmessage(s)", page.snapshot)
         page.wait_for_timeout(100)
@@ -764,7 +770,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
     page.close()
     # Asked for from a question, before it is drawn: the question goes, and the card still comes.
     page = open_wall(browser, port, "E", 1920, 1000, needs)
-    page.click("#wrapup-open")
+    ask_end(page)
     page.evaluate("window.__channel.onmessage({ focus: 'late-one' })")
     page.wait_for_timeout(100)
     page.evaluate("(s) => window.__channel.onmessage(s)", late)
@@ -945,8 +951,7 @@ def beside_streams(run, browser, port, needs):
     s = page.evaluate(BESIDE)
     run.check(s["mode"] == "docked" and s["view"] == "day" and kept(was, s), "E, Streams: filled and back, the same hours", s)
     # The Ledger takes the edge: one panel at a time, and Streams stay.
-    page.click("#more-open")
-    page.click("#more-menu [role^=menuitem]:has-text('Ledger')")
+    page.click("#ledger-open")
     page.wait_for_timeout(300)
     s = page.evaluate(BESIDE)
     led = page.evaluate("[document.getElementById('ledger').open, document.getElementById('ledger').dataset.mode, Math.round(document.getElementById('ledger').getBoundingClientRect().left)]")
