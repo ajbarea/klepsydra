@@ -985,3 +985,28 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
   again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
+
+## Branch slice-race-471 (#471): the live memory test, and whether an agent can die beside its runaway job
+- **Answer**: yes, an agent could. When a job killed at the memory cap leaves the slice before its memory does, the kernel sees no kill under way and takes the next process. Two causes:
+  1. **Ours, on this PC**: `fleet heavy` read each job's memory from `smaps_rollup` every 2 s, which holds that memory while it is read (19 to 282 ms for a live claude or node here,
+     0.05 ms for `status`). It reads `status` now; a browser run reads about a quarter higher (299 MiB against 375), the rest the same.
+  2. **Linux's, on GitHub's runners**: a72f73c4dd9b (6.19.9, 7.0) hides an exiting process from the cap's OOM scan; ff056011e9f7 mends it (7.3.10, 7.4; CVE-2026-157470). This PC's 6.18.58.1
+     never had it (17 files of Microsoft's tag equal v6.18.58).
+- **Measured here** (forced case, both stand-ins lived): the two shipped samplers with 10 ms between readings, main's 18 of 32, the fixed one 30 of 30.
+  At one reading a second main's 59 of 62, the fixed one 60 of 60: too rare there to tell apart by itself.
+  With the forced case's new sizes (child 210M, readers 40M more): main's 15 of 20, the fixed one 20 of 20, every run conclusive.
+- **Measured on GitHub** (7.0.0-1024-azure, first commit, job cut off after 12 rounds): `live` 12 of 12; the forced case lost a stand-in in 3 of 12, each with the bug's shape in
+  the kernel's log, and showed nothing in 7 (the child died while it grew; hence the new sizes, and such a run now ends at once).
+- **Decided**: no slice setting changes. `fleet doctor` warns on a kernel with the bug, since a WSL update can bring one.
+- **Ruled out**: multi-gen LRU (not in this kernel), `ps` readers (1 of 15 with and without), any Microsoft change to the exit path.
+- **Test**: `forced` makes the case happen on purpose (a child at the lowest priority on a busy processor, stand-ins reading their swap back). It is judged on a good kernel and only
+  printed on one with the bug. A live run is run again, at most 4 tries, only on a bad kernel whose log has the bug's shape (`kernel_lost_victim`); a killed stand-in never passes:
+  each says its rank and that it lived to the end.
+- **Reviewed**: r1 at 69077f95: 1 Blocking (a stand-in killed after its child's end still passed `live`), 3 Should-fix (a broken rank could read as the kernel's bug; holes in the
+  memory map check; 7.4-rc1 to rc4 called safe), 3 nits; all fixed.
+- **Reviewed**: r2 at 0a409f59: 0 Blocking, 1 Should-fix (the map check missed `ps -o pss` and psutil's `memory_footprint`), 4 nits (no swap, distribution names of 7.4's
+  candidates, the gate's paths, doctor's next step); all fixed.
+- **Reviewed**: r3 (verify pass) at b1abb5f6: clean; 2 nits, one fixed (samples for two names), one left (rarer spellings, such as `xargs pmap`, pass the map check).
+- **CI on the first commit**: the doctor shard failed on GitHub's kernel (the new line held the words "memory cap", which other checks look for). Reworded, and the suite pins FLEET_KERNEL.
+- **Next**: PR #1102: a verify pass on the last commit, CI, 100 live repeats on GitHub in batches the lanes job can hold (its other steps take 11 of 19 min), merge.
+- **Verify**: `make test-slice`; `gh workflow run ci.yml --ref fix/slice-race-471 -f slice_live_repeat=50`.

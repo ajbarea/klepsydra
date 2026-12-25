@@ -1712,6 +1712,20 @@ fleet_slice_opts() { # orchestrator|worker
   printf -- '--slice=%s -p OOMPolicy=continue' "$s"
 }
 
+# Whether kernel RELEASE (this machine's by default) can kill an agent right after its
+# runaway job although the job ranks first (#471). Linux a72f73c4dd9b (in 6.19.9 and 7.0)
+# hides a process from the memory cap's OOM scan once it starts to exit, all its memory
+# still counted, so the kernel sees no kill under way and takes the next process; ff056011e9f7
+# (in 7.3.10 and 7.4) mends it. No rank or slice setting does. The 6.18 series never had it.
+# 7.4's first four release candidates have it. A distribution that mends its own older
+# kernel still counts as having the bug here.
+kernel_loses_oom_victims() { # [RELEASE]
+  local v rc
+  [[ ${1:-${FLEET_KERNEL:-$(uname -r)}} =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))?(.*[^a-z]rc([0-9]+))? ]] || return 1
+  v=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[4]:-0})) rc=$((10#${BASH_REMATCH[6]:-99}))
+  (( (v >= 6019009 && v < 6020000) || (v >= 7000000 && v < 7003010) || (v == 7004000 && rc < 5) ))
+}
+
 # The words a fleet claude's command starts with: a shell that sets its
 # OOM rank to 0 and execs the rest, so claude runs at the lowest rank a user may
 # set (a tmux server started from a ranked shell would hand it 1000; going

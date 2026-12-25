@@ -97,8 +97,8 @@ test-heavy-lock:
 test-forks:
 	@for t in fleet/test_forks_*.sh; do echo "== $$t"; bash "$$t" || exit 1; done
 
-# The memory slices and OOM ranks (#353); its live part needs a user manager and
-# skips without one (CI), and reads WSL's free memory, so it takes the lock.
+# The memory slices and OOM ranks (#353); its live part needs a user manager, skips
+# without one, and reads WSL's free memory, so it takes the lock.
 test-slice:
 	$(HEAVY) bash fleet/test_slice.sh
 

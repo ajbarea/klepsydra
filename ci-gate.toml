@@ -212,7 +212,7 @@ fast = false  # heavy slot
 id = "slice"
 class = "tests"
 ci = ["ci.yml/lanes/Memory slice tests"]
-paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/**", "src-tauri/**", "Makefile", "*.md", ".claude/**"]
 # As CI runs it: a fleet worker's BASH_ENV (oom-tool.sh) would rank every shell the test starts.
 run = "env -u BASH_ENV make --no-print-directory test-slice"
 fast = false  # heavy slot
