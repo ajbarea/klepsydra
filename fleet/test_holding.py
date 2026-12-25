@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import socket
+import signal
 import stat
 import struct
 import subprocess
@@ -1007,6 +1008,22 @@ class ReviewTwo(Case):
                     self.assertEqual(holding.entries(), [])
                 clear(d)
 
+    def test_ctrl_c_just_after_the_move_on_one_drive_keeps_the_record(self):
+        d = plant(self.tmp / "work/p", small=True)
+        before = snapshot(d)
+        real = holding.rename_private
+
+        def stop(old, new):
+            real(old, new)
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.hold_with(d, "rename_private", stop)
+        [entry] = holding.entries()
+        self.assertTrue(entry.held)
+        holding.put_back(entry.id, NOW)
+        self.assertEqual(snapshot(d), before)
+
     def test_a_record_that_knows_an_aside_is_kept(self):
         d = plant(self.far / "p", small=True)
         entry = holding.new_entry(holding.holding_root(make=True), d, "x", NOW)
@@ -1063,8 +1080,17 @@ class ReviewTwo(Case):
         tree = holding.scan(d)
         (d / "src/run.sh").unlink()
         os.mkfifo(d / "src/run.sh")
-        with self.assertRaises((Refused, OSError)):
+
+        def late(*_):
+            raise AssertionError("it waited at the pipe")
+
+        was = signal.signal(signal.SIGALRM, late)
+        self.addCleanup(signal.signal, signal.SIGALRM, was)
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(5)
+        with contextlib.suppress(Refused, OSError):
             holding.in_use(d, tree)
+        with self.assertRaises(Refused):
             holding.read_file(d / "src/run.sh", tree["src/run.sh"])
 
     def test_the_list_names_what_a_killed_undo_left(self):
@@ -1326,7 +1352,7 @@ MUTANTS = [
     ("a pipe stops the command", H, "os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC", "os.O_NOFOLLOW | os.O_CLOEXEC"),
     ("a stopped undo is not named", H, "    entry.save()  # so that a kill", "    # so that a kill"),
     ("the way back replaces what was made", H, "            rename_new(aside, path)", "            shutil.rmtree(path, ignore_errors=True); os.rename(aside, path)"),
-    ("the record of a held item is dropped", H, "    if os.path.lexists(entry.item) or os.path.lexists(entry.partial):\n        return\n", ""),
+    ("the record of a held item is dropped", H, "    if os.path.lexists(entry.item) or os.path.lexists(entry.partial) or entry.aside:", "    if entry.aside:"),
     ("an inherited ACL stays", H, "for name in read_xattrs(path).keys() - want.keys():", "for name in ():"),
     ("a file with two names is dressed twice", H, 'if tree[rel].twin in ("", rel):', "if True:"),
     ("holes are filled", H, "if out is not None and chunk.count(0) == len(chunk):", "if False:"),
@@ -1342,7 +1368,7 @@ MUTANTS = [
     ("a change during the copy passes", H, "        wrong = untouched(tree, scan(path))\n        if wrong:", "        wrong = ''\n        if wrong:"),
     ("a hidden change passes", H, "if a.seen[:keep] != after[rel].seen[:keep]:", "if False:"),
     ("a change as it steps aside passes", H, "wrong = untouched(tree, scan(aside), moved=True)", "wrong = ''"),
-    ("a changed file is removed", H, "if now != (*node.seen[:2], node.mtime_ns, size):", "if False:"),
+    ("a changed file is removed", H, "if now != (*node.seen[:2], node.mtime_ns, node.size):", "if False:"),
     ("a folder with a new file is removed", H, "path.rmdir()  # refuses a folder that holds anything", "shutil.rmtree(path)"),
     ("the copy counts as held before it is checked", H, "copy_tree(path, entry.partial, tree)", "copy_tree(path, entry.item, tree); os.rename(entry.item, entry.partial)"),
     ("a changed held copy goes back", H, '        if wrong:\n            raise Refused(f"the held copy', '        if False:\n            raise Refused(f"the held copy'),
@@ -1380,14 +1406,17 @@ def mutate(only: list[str]) -> int:
                 env=os.environ | {"TIDY_SRC": d},
                 capture_output=True,
                 text=True,
-                timeout=300,
+                timeout=120,
             )
 
     def one(mutant: tuple[str, str, str, str]) -> tuple[bool, str]:
         name, file, old, new = mutant
         if texts[file].count(old) != 1:
             return False, f"BAD       {name}: its text is in {file} {texts[file].count(old)} times"
-        caught = suite(file, old, new).returncode != 0
+        try:
+            caught = suite(file, old, new).returncode != 0
+        except subprocess.TimeoutExpired:  # no answer is no proof, and the others still count
+            return False, f"HUNG      {name}"
         return caught, f"{'caught  ' if caught else 'SURVIVED'}  {name}"
 
     whole = suite()
