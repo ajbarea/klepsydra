@@ -954,7 +954,7 @@ video.loop { display: none; }
 :root:not(.served) .wall:not([data-density="compact"])[data-labels="one"] .where { max-height: 24px; }
 /* An account goes up beside the repo's marks where the branch fills its line, and is its icon alone where its words have no room (accountfit.js). */
 .wall .where:has(.acct[data-up]) > :is(.branch, .browser-chip) { order: 1; }
-.wall .acct[data-form="icon"] { flex: none; height: auto; padding: 0; border: 0; }
+.wall .where > .acct[data-form="icon"] { flex: none; padding: 0; border: 0; } /* as tall as a chip */
 .wall .acct[data-form="icon"] svg { width: 14px; height: 14px; }
 .wall .acct[data-form="icon"] span { display: none; }
 .wall .acct[data-form="none"] { display: none; }

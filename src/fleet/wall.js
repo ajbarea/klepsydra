@@ -2474,7 +2474,7 @@ function wallProbe() {
 // they are while the wall still holds, so a card's words never resize its neighbours.
 // `afresh`: as if nothing were shown, for the finished cards' line opened or shut by hand.
 /** Each full card says its account as fully as its row allows; a phone's row wraps, and a compact card's cuts short under its title. */
-const seeAccounts = () => wearAccounts(wall, shown === "comfortable" && !served);
+const seeAccounts = (afresh) => wearAccounts(wall, shown === "comfortable" && !served, afresh);
 function showDensity({ settled = false, afresh = false } = {}) {
   fitBar(); // the cards take the room it leaves
   [barTall, barWide] = [bar.offsetHeight, innerWidth];
@@ -2547,8 +2547,8 @@ function showDensity({ settled = false, afresh = false } = {}) {
   if (shown !== was) for (const el of wall.children) if (cardOf.has(el.dataset.key)) paintRing(el, cardOf.get(el.dataset.key));
   wall.dataset.density = shown;
   bar.dataset.density = shown;
+  seeAccounts(); // may take a few px off a card, so before its row is spaced
   liftRows(wall);
-  seeAccounts(); // no card's height hangs on it
   if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
   paintSizes();
   document.documentElement.toggleAttribute("data-wall-fits", Boolean(shownFit?.fits));
@@ -2634,6 +2634,7 @@ function syncNames() {
 document.fonts?.addEventListener("loadingdone", () => {
   fontsLoaded++;
   syncNames();
+  seeAccounts(true);
   syncFullText();
 });
 

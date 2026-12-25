@@ -5,7 +5,9 @@
   marks, its icon there; left out only when the icon would cut the repo or push out the branch. The first word is used only when no other account starts with it. `wall.js` `seeAccounts()` runs it on every paint
   and fit; the wall's copy is measured with whole labels, or a short form would hide that a row is short of room.
 - **Verify**: `src/fleet-accountfit.test.js`; the wall suite's `account_in_sight` (five widths, three branch lengths, every form met) and `labels_never_a_sliver`.
-- **Next**: a review, the PR (Closes #1107).
+- **Cost**: a card whose row is as it was is not tried again (`fitted`), so a quiet repaint of 24 cards costs what it did before (27 to 32 ms here, against 33 to 34 without the feature and 60 to 71 without the skip).
+- **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (a focused branch scrolled the row and hid the account; two rules no test held; the cost) and 4 nits, all fixed, each fault put back and caught.
+- **Next**: r2, green CI on PR #1109, merge.
 
 ## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
 - **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons

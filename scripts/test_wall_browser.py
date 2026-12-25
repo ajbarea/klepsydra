@@ -8534,9 +8534,9 @@ def account_in_sight(wall):
     page.click("#size-switch [data-value=comfortable]")
     names = ("Personal", "Team-CS-LAB")
 
-    def show(n, branch):
+    def show(n, branch, worktree="fleet", browser=False, page_of=None):
         page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [
-            {**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": "fleet", "branch": branch}}
+            {**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "browser": browser, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": worktree, "branch": branch, **({"github": page_of} if page_of else {})}}
             for i, x in enumerate(page.snapshot_all[:n])]})
         page.wait_for_timeout(SETTLE_MS)
 
@@ -8550,8 +8550,10 @@ def account_in_sight(wall):
             wall.check(len(got) == 3 and all(g["seen"] and not g["cut"] for g in got), f"{branch} at {width}: every card shows its account, and nothing is cut", got)
             wall.check(all(g["title"].removeprefix("Account: ") in names and (g["form"].startswith("full") or g["name"] == g["title"]) for g in got),
                        f"{branch} at {width}: the full name on hover, and to a screen reader", got)
-            tall = page.evaluate("""() => { const cards = [...document.querySelectorAll('#wall > .card')], now = cards.map((c) => c.offsetHeight); const a = document.querySelectorAll('#wall .acct'); for (const e of a) e.style.display = 'none'; const none = cards.map((c) => c.offsetHeight); for (const e of a) e.style.display = ''; return [now, none]; }""")
-            wall.check(all(a - b <= 30 for a, b in zip(*tall)), f"{branch} at {width}: no card grows past its two lines of labels", tall)
+            tall = page.evaluate("""() => { const cards = [...document.querySelectorAll('#wall > .card')], now = cards.map((c) => c.offsetHeight), was = [];
+              for (const a of document.querySelectorAll('#wall .acct')) { const words = a.lastElementChild; was.push([a, a.dataset.form, a.hasAttribute('data-up'), words.textContent]); a.dataset.form = 'full'; a.removeAttribute('data-up'); words.textContent = a.dataset.full; }
+              const plain = cards.map((c) => c.offsetHeight); for (const [a, form, up, text] of was) { a.dataset.form = form; a.toggleAttribute('data-up', up); a.lastElementChild.textContent = text; } return [now, plain]; }""")
+            wall.check(all(0 <= was - now <= 3 for now, was in zip(*tall)), f"{branch} at {width}: no card is taller than with the whole name in its old place", tall)
     wall.check({"full", "full up", "short up", "icon up"} <= forms, "each form is met", sorted(forms))
     # A change of words on a card, with no card come or gone, fits its account again.
     resized(page, 974, 1040)
@@ -8560,6 +8562,45 @@ def account_in_sight(wall):
     show(3, "feat/a-branch-name-as-long-as-they-come")
     after = page.evaluate(ACCOUNTS_NOW)
     wall.check(before != [g["form"] for g in after] and all(g["seen"] and not g["cut"] for g in after), "a longer branch, and the account gives way in the same paint", [before, after])
+    # The same words again: nothing is tried, so nothing is written.
+    quiet = page.evaluate("""async (s) => { let n = 0; const seen = new MutationObserver((m) => (n += m.filter((x) => (x.target.closest?.('.acct') ?? x.target.parentElement?.closest('.acct')) && !['data-full', 'data-short', 'title'].includes(x.attributeName)).length));
+      seen.observe(document.getElementById('wall'), { subtree: true, childList: true, attributes: true, characterData: true }); window.__channel.onmessage(s); await new Promise((r) => setTimeout(r, 400)); seen.disconnect(); return n; }""",
+      {**page.snapshot, "sessions": [{**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "browser": False, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": "fleet", "branch": "feat/a-branch-name-as-long-as-they-come"}} for i, x in enumerate(page.snapshot_all[:3])]})
+    wall.check(quiet == 0, "the same words again write nothing on an account", quiet)
+    # A repo too long for its line, beside every mark it can have; and the shared browser's chip.
+    show(3, "feat/a-branch-name-as-long-as-they-come", worktree="a-worktree-with-a-name-longer-than-any-line-of-a-card-has-room-for-at-all", page_of="https://github.com/octo-org/klepsydra")
+    got = page.evaluate(ACCOUNTS_NOW)
+    wall.check(all(g["seen"] for g in got), "beside a repo too long for its line, the account is still in sight", got)
+    show(3, "fix/x", browser=True)
+    chips = page.evaluate("""() => [...document.querySelectorAll('#wall > .card .where')].filter((r) => r.checkVisibility()).map((r) => r.querySelector('.browser-chip').getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1)""")
+    got = page.evaluate(ACCOUNTS_NOW)
+    wall.check(len(chips) == 3 and all(chips) and all(g["seen"] and not g["cut"] for g in got), "the account leaves the shared browser's chip its room", [chips, got])
+    # Another font, with wider letters, and no paint after it.
+    show(3, "fix/short")
+    page.add_style_tag(content="#wall .where span { letter-spacing: 0.2em; }")
+    page.evaluate("document.fonts.dispatchEvent(new Event('loadingdone'))")
+    got = page.evaluate(ACCOUNTS_NOW)
+    wall.check(all((g["seen"] or g["form"] == "none") and not g["cut"] for g in got), "fonts that load late, and each account is fitted again: whole, or left out", got)
+    page.close()
+
+    # One line of labels: a left-out branch that holds the focus scrolls its row, and a paint meanwhile judges the account from the top.
+    page = open_app(wall, 1600, 1120, motion="reduce")
+    page.click("#size-switch [data-value=auto]")
+    show(8, "feat/a-branch-name-as-long-as-they-come")
+    focused = page.evaluate("""() => { const a = [...document.querySelectorAll('#wall > .card .where a.branch[href]')].find((x) => x.checkVisibility() && x.getBoundingClientRect().top >= x.closest('.where').getBoundingClientRect().bottom - 1); a?.focus(); return [document.getElementById('wall').dataset.labels, a?.closest('.where').scrollTop ?? 0]; }""")
+    show(8, "feat/another-branch-name-as-long-as-they-come")
+    page.evaluate("document.activeElement.blur()")
+    got = page.evaluate(ACCOUNTS_NOW)
+    wall.check(focused[0] == "one" and focused[1] > 0 and all(g["seen"] for g in got), "a focused branch leaves, and no account goes with it", [focused, got])
+    # A crowded wall made a pixel lower and back: what a short form hides from the measured copy never makes the wall scroll.
+    # Only a branch short enough for one line beside a short form can tell.
+    show(8, "fix/x")
+    seen = []
+    for height in (1400, 1120, 1100, 1080):
+        for h in (height, height - 1):
+            resized(page, 1600, h)
+            seen.append([h, *page.evaluate("[document.getElementById('wall').dataset.density, document.getElementById('wall').dataset.labels, document.documentElement.scrollHeight - innerHeight]")])
+    wall.check({s[2] for s in seen if s[1] == "comfortable"} == {"one", "two"} and all(s[3] <= 0 for s in seen), "refitted from its short forms, the wall still fits", seen)
     page.close()
 
 
