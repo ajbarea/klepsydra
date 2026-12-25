@@ -3,18 +3,21 @@
     FLEET_TECHNE=<a techne checkout> python3 -I fleet/test_finished.py            the cases
     FLEET_TECHNE=<a techne checkout> python3 -I fleet/test_finished.py --mutate   each guard broken
                                       in a copy: the case it holds must then be called finished
+    python3 -I fleet/test_finished.py --may-run    exit 1 on a machine where neither may start
 
-Two repos in a temporary home, their own origins, and a `gh` that answers from a file. Each
-unfinished thing sits where everything else says "finished": its pull request merged and it has
-not been touched for days, so only the one guard keeps it. The survey is techne's own, run as
-fleet tidy runs it. scripts/ci-gate-finished.sh fetches the techne this was tested with.
+Three repos in a temporary home, their own origins, and a `gh` that answers from a file. Each
+unfinished thing sits where as much as possible says "finished": untouched for days, and where its
+kind allows it on a merged pull request. MUTANTS names the guards that keep it. The survey is
+techne's own, run as fleet tidy runs it. scripts/ci-gate-finished.sh fetches the techne this was
+tested with. Rules holds what finished.py adds, against answers made up here.
 
-techne's script can also remove worktrees, and here it runs broken. So nothing starts on a machine
-with a list of real repos: only on a CI runner, or in a sandbox where home does not exist.
+techne's script can also remove worktrees, and here it runs broken. So no fake machine is made on a
+real one with a list of repos: only on a CI runner, or in a sandbox where home does not exist.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pwd
@@ -26,6 +29,7 @@ import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 FLEET = Path(__file__).resolve().parent
 TECHNE = os.environ.get("FLEET_TECHNE", "")
@@ -50,10 +54,21 @@ exec sh -c "$(printf %s "$last" | sed "s#'{me}/#'{top}/origin/#")"
 """
 
 
+def real_roster() -> Path:
+    """This machine's own list of repos, whatever HOME says."""
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".claude/techne.toml"
+
+
+def may_run() -> None:
+    if os.path.lexists(real_roster()):
+        sys.exit(f"{real_roster()} lists real repos: run this in CI, or in a sandbox without home")
+
+
 class Machine:
     """What is planted, and what cleanup says about it."""
 
     def __init__(self, top: Path):
+        may_run()  # here, as unittest and an editor start the tests without going through main
         self.top, self.home, self.work = top, top / "home", top / "work"
         self.prs: list[dict] = []
         self.live: list[subprocess.Popen] = []
@@ -128,10 +143,10 @@ class Machine:
             for f in (*subs, *files):
                 os.utime(os.path.join(folder, f), (OLD, OLD), follow_symlinks=False)
 
-    def report(self, code: str = CODE, **env: str) -> subprocess.CompletedProcess:
+    def report(self, at: str = CODE, **env: str) -> subprocess.CompletedProcess:
         (self.top / "prs.json").write_text(json.dumps(self.prs))
         return subprocess.run(
-            [sys.executable, "-I", f"{code}/tidy.py", "report"],
+            [sys.executable, "-I", f"{at}/tidy.py", "report"],
             env=self.env | env, capture_output=True, text=True, timeout=120,
         )  # fmt: skip
 
@@ -439,16 +454,113 @@ class Planted(unittest.TestCase):
                 self.assertEqual(run.returncode, 1, run)
 
 
+def code():
+    """finished.py of CODE, which --mutate breaks."""
+    spec = importlib.util.spec_from_file_location("finished", f"{CODE}/finished.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Rules(unittest.TestCase):
+    """What finished.py decides itself. techne's script does not run here."""
+
+    def setUp(self):
+        self.it = code()
+        self.top = Path(os.path.realpath(tempfile.mkdtemp(prefix="fleet-rules-")))
+        self.addCleanup(shutil.rmtree, self.top)
+        self.at = self.top / "wt"
+        (self.at / "sub").mkdir(parents=True)
+        for name in (".git", "a", "sub/b"):
+            (self.at / name).write_text("x")
+        self.now = time.time()
+        self.touch(5 * 86400, self.at, *self.at.rglob("*"))
+
+    def touch(self, ago: float, *paths: Path) -> None:
+        for p in paths:
+            os.utime(p, (self.now - ago,) * 2, follow_symlinks=False)
+
+    def held(self) -> str:
+        return self.it.held_by(self.at, self.now)
+
+    def test_two_hours_without_a_write_of_a_file_or_a_folder(self):
+        self.assertEqual(self.held(), "")
+        for name in ("a", "sub/b", "sub", "."):
+            with self.subTest(name):
+                self.touch(7100, self.at / name)
+                self.assertEqual(self.held(), "written to 118 min ago")
+                self.touch(7300, self.at / name)
+                self.assertEqual(self.held(), "")
+        self.touch(-60, self.at / "a")
+        self.assertIn("in the future", self.held())
+
+    def test_a_link_counts_and_what_it_points_to_does_not(self):
+        (self.top / "outside").write_text("written now")
+        (self.at / "link").symlink_to(self.top / "outside")
+        self.touch(5 * 86400, self.at / "link", self.at)
+        self.assertEqual(self.held(), "")
+
+    def test_a_folder_it_cannot_read_stays(self):
+        (self.at / "sub").chmod(0)
+        self.addCleanup((self.at / "sub").chmod, 0o700)
+        self.assertIn("cannot tell when", self.held())
+
+    def test_a_path_with_no_worktree_stays(self):
+        (self.at / ".git").unlink()
+        self.assertIn("cannot tell when", self.held())
+        (self.at / ".git").mkdir()  # a whole repo, not a worktree of one
+        self.touch(5 * 86400, self.at / ".git", self.at)
+        self.assertEqual(self.held(), "no worktree stands there")
+
+    def answer(self, **change) -> object:
+        item = {
+            "kind": "worktree", "group": "remove", "auto": True, "name": "wt", "left": "",
+            "path": str(self.at), "reason": "PR #1 merged", "pr_number": 0,
+        } | change  # fmt: skip
+        repo = {"name": "repo", "error": "", "items": [{k: v for k, v in item.items() if v != "-"}]}
+        with mock.patch.object(self.it, "ask", lambda: [repo]):
+            return self.it.survey(self.now)
+
+    def test_only_a_sound_answer_is_taken(self):
+        self.assertEqual(len(self.answer().finished), 1)
+        for change in (
+            {"path": ""}, {"path": "."}, {"path": "wt"}, {"path": None}, {"path": f"{self.at}\0"},
+            {"path": f"{self.at}\ud800"}, {"name": ""}, {"name": None}, {"reason": None}, {"path": "-"},
+            {"auto": "-"}, {"group": "-"}, {"kind": "local-branch", "name": ""},
+        ):  # fmt: skip
+            with self.subTest(change), self.assertRaises(self.it.Unread):
+                self.answer(**change)
+        for change in ({"auto": 1}, {"auto": "false"}, {"group": "Remove"}, {"kind": "stash"}, {"path": "/nowhere"}):
+            with self.subTest(change):
+                self.assertEqual(self.answer(**change).finished, [])
+
+    def test_a_branch_on_github_is_counted_and_never_taken(self):
+        said = self.answer(kind="remote-branch")
+        self.assertEqual((said.finished, said.remote), ([], 1))
+
+    def test_a_survey_that_failed_or_hangs_is_no_answer(self):
+        script = self.top / "plugins/techne/skills/sisters/scripts/hygiene.py"
+        script.parent.mkdir(parents=True)
+        for text in ("print('[{}]'); raise SystemExit(3)", "import time; print('[{}]', flush=True); time.sleep(60)"):
+            script.write_text(text)
+            with (
+                self.subTest(text), self.assertRaises(self.it.Unread),
+                mock.patch.dict(os.environ, FLEET_TECHNE=str(self.top)),
+                mock.patch.object(self.it, "SURVEY_TIMEOUT", 1),
+            ):  # fmt: skip
+                self.it.ask()
+
+
 F, H = "finished.py", "plugins/techne/skills/sisters/scripts/hygiene.py"
 MERGED_ONLY = ('auto=group == "remove" and merged, pr_number', 'auto=group == "remove", pr_number')
 MERGED_ONLY_BRANCH = ('left=left, auto=group == "remove" and merged,', 'left=left, auto=group == "remove",')
 NO_MATTER = ('IN_PROGRESS_HOLD if midway else ""', '""')
 # (guard, file, replacements, the planted things that are then called finished). A thing that two
-# or three guards keep needs them all broken, so those stand together.
+# or three guards keep needs them all broken, so those stand together. A name alone is a worktree's.
 MUTANTS: list[tuple[str, str, list[tuple[str, str]], tuple[str, ...]]] = [
     ("a file written just now", F, [('if ago < QUIET else ""', 'if False else ""')], ("written-just-now",)),
     ("a link", H, [("if os.path.realpath(wpath) != os.path.abspath(wpath):", "if False:")], ("only-a-link",)),
-    ("a folder that is gone", H, [("elif users:", "elif False:")], ("moved-away",)),
+    ("a folder that is gone", H, [("elif users:", "elif False:")], ("local-branch moved-away",)),
     ("what a filter hides", H, [("behind = filtered(wpath)", 'behind = ""')], ("hidden-by-a-filter",)),
     ("merged only", F, [('item["auto"] is True', "True")], ("just-begun",)),
     ("changes git sees", H, [('f"{len(changes)}{UNCOMMITTED}" if changes else ""', '""')], ("uncommitted-edit", "staged-edit", "untracked-file")),
@@ -458,13 +570,53 @@ MUTANTS: list[tuple[str, str, list[tuple[str, str]], tuple[str, ...]]] = [
     ("a merge under way", H, [NO_MATTER], ("merge-under-way",)),
     ("locked", H, [('(["locked"] if "locked" in wt else [])', "[]")], ("locked",)),
     ("a live process", H, [("BUSY_LIVE if busy and", "BUSY_LIVE if False and")], ("live-agent",)),
-    ("commits after the merge", H, [("if tip != head and not (has", "if False and not (has")], ("added-after-the-merge", "added-after-the-merge-branch")),
+    ("commits after the merge", H, [("if tip != head and not (has", "if False and not (has")], ("added-after-the-merge", "local-branch added-after-the-merge-branch")),
     ("merged elsewhere", H, [('if state == "MERGED" and pr.get("baseRefName") != default:', "if False:")], ("merged-into-another-branch",)),
     ("closed, not merged", H, [('return "review", f"PR #{num} closed', 'return "remove", f"PR #{num} closed'), MERGED_ONLY], ("closed-unmerged",)),
-    ("not pushed", H, [('return "review", f"no PR; {ahead}', 'return "remove", f"no PR; {ahead}'), MERGED_ONLY, MERGED_ONLY_BRANCH], ("not-pushed", "not-pushed-branch")),
+    ("not pushed", H, [('return "review", f"no PR; {ahead}', 'return "remove", f"no PR; {ahead}'), MERGED_ONLY, MERGED_ONLY_BRANCH], ("not-pushed", "local-branch not-pushed-branch")),
     ("a rebase under way", H, [('group, reason = "review", "detached with', 'group, reason = "remove", "detached with'), MERGED_ONLY, NO_MATTER], ("rebase-under-way",)),
     ("origin does not answer", H, [("moved = set() if fetch else origin_moved(path)", "moved = set()")], ("lost-one",)),
 ]  # fmt: skip
+# (what is broken in finished.py, old, new): a test of Rules must then fail.
+BROKEN = [
+    ("the two hours", "QUIET = 2 * 60 * 60", "QUIET = 3 * 60"),
+    ("a folder it cannot read", 'return f"cannot tell when', 'return "" and f"cannot tell when'),
+    ("a folder inside it cannot read", ", onerror=stop", ""),
+    ("a write that only a folder shows", "for name in (*subs, *files):", "for name in files:"),
+    ("a link's own time", "os.lstat(os.path.join(folder, name))", "os.stat(os.path.join(folder, name))"),
+    ("the top's own time", "newest = top.lstat().st_mtime", "newest = 0.0"),
+    ("a time in the future", "if ago < 0:", "if False:"),
+    ("a path with no worktree", 'if not stat.S_ISREG((top / ".git").lstat().st_mode):', "if False:"),
+    ("an answer that is not true", 'item["auto"] is True', 'item["auto"]'),
+    ("an item that names nothing", "if one.kind in TAKEN and not sound(one):", "if False:"),
+    ("an empty name", "isinstance(x, str) and x for x", "isinstance(x, str) for x"),
+    ("a path from nowhere", "os.path.isabs(one.path)", "True"),
+    ("a path that is no text", "AttributeError, ValueError) as exc", "AttributeError) as exc"),
+    ("a survey that failed", "if out.returncode not in (0, 1):", "if False:"),
+    ("a survey that hangs", "except (OSError, subprocess.TimeoutExpired)", "except OSError"),
+    ("branches on GitHub", "remote += 1", "pass"),
+]
+
+
+def broken_rules(top: Path) -> int:
+    """How many of BROKEN no test of Rules sees; the unbroken file must pass them first."""
+    text, bad = (FLEET / F).read_text(), 0
+    for i, (what, old, new) in enumerate([("nothing", "", ""), *BROKEN]):
+        if old and text.count(old) != 1:
+            sys.exit(f"{what}: {text.count(old)} times in {F}: {old}")
+        at = top / f"rules-{i}"
+        at.mkdir()
+        (at / F).write_text(text.replace(old, new) if old else text)
+        run = subprocess.run(
+            [sys.executable, "-I", __file__, "Rules"],
+            env=os.environ | {"TIDY_CODE": str(at)}, capture_output=True, text=True, timeout=120,
+        )  # fmt: skip
+        if not old and run.returncode:
+            sys.exit(f"the unbroken file fails its own tests:\n{run.stderr[-1500:]}")
+        if old:
+            print(f"{'caught  ' if run.returncode else 'SURVIVED'}  {what}", flush=True)
+            bad += not run.returncode
+    return bad
 
 
 def mutate() -> int:
@@ -485,28 +637,25 @@ def mutate() -> int:
                 text = text.replace(old, new)
             at.write_text(text)
             run = m.report(str(code), FLEET_TECHNE=str(techne))
-            offered = {w.split("/")[-1].split(" ")[-1] for w in section(run.stdout, " finished")}
-            missing = set(freed) - offered
+            offered = set(section(run.stdout, " finished"))
+            missing = {f if " " in f else f"worktree .claude/worktrees/{f}" for f in freed} - offered
             print(f"{'SURVIVED' if missing else 'caught  '}  {guard}", *sorted(missing), flush=True)
             if missing:
                 bad += 1
                 print(run.stderr[-600:])
+        bad += broken_rules(top)
     finally:
         if m:
             m.close()
         shutil.rmtree(top)
-    print(f"{len(MUTANTS) - bad} of {len(MUTANTS)} caught")
+    print(f"{len(MUTANTS) + len(BROKEN) - bad} of {len(MUTANTS) + len(BROKEN)} caught")
     return 1 if bad else 0
 
 
-def real_roster() -> Path:
-    """This machine's own list of repos, whatever HOME says."""
-    return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".claude/techne.toml"
-
-
 if __name__ == "__main__":
-    if os.path.lexists(real_roster()):
-        sys.exit(f"{real_roster()} lists real repos: run this in CI, or in a sandbox without home")
+    may_run()
+    if "--may-run" in sys.argv:
+        sys.exit(0)
     if not (Path(TECHNE) / "plugins/techne/skills/sisters/scripts/hygiene.py").is_file():
         sys.exit("FLEET_TECHNE must name a techne checkout; scripts/ci-gate-finished.sh gets one")
     sys.exit(mutate()) if "--mutate" in sys.argv else unittest.main()

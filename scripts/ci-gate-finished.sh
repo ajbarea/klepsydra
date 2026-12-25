@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # scripts/ci-gate-finished.sh [--mutate]: fleet/test_finished.py against techne at the commit named
-# here, for CI and make pre-push. techne's hygiene.py decides what is finished, so moving the pin
-# means running this again: --mutate also breaks each guard of both repos in a copy.
+# here, in CI alone (ci-gate.toml, full = false). techne's hygiene.py decides what is finished, so
+# moving the pin means running this again: --mutate also breaks each guard of both repos in a copy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 -I fleet/test_finished.py --may-run  # before anything is fetched
+# git sets GIT_DIR for what an alias or `git rebase --exec` starts: the checkout below would then
+# land in that repo.
+mapfile -t own < <(git rev-parse --local-env-vars)
+unset "${own[@]}"
 pin=538db60bb1ee31707fdb034ac644134050947a05  # ajbarea/techne main, #684
 t=$(mktemp -d)
 trap 'rm -rf -- "${t:?}"' EXIT
 git init -q "$t/techne"
-git -C "$t/techne" fetch -q --depth 1 -- "${TECHNE_URL:-https://github.com/ajbarea/techne}" "$pin"
+fetch() { git -C "$t/techne" fetch -q --depth 1 -- "${TECHNE_URL:-https://github.com/ajbarea/techne}" "$pin"; }
+fetch || { sleep 10; fetch; } || { sleep 30; fetch; }
 git -C "$t/techne" checkout -q --detach FETCH_HEAD
 FLEET_TECHNE=$t/techne python3 -I fleet/test_finished.py
 if [[ ${1:-} == --mutate ]]; then FLEET_TECHNE=$t/techne python3 -I fleet/test_finished.py --mutate; fi

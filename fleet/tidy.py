@@ -44,7 +44,7 @@ def day(stamp: float) -> str:
 def report() -> int:
     """Print what cleanup would take and what it would leave, and move nothing."""
     try:
-        done, kept, rest, unread = finished.survey(NOW)
+        done, kept, rest, remote, unread = finished.survey(NOW)
     except finished.Unread as exc:
         print(f"fleet tidy: {shown(exc)}; nothing counts as finished", file=sys.stderr)
         return 1
@@ -55,6 +55,7 @@ def report() -> int:
     for f in kept:
         print(f"  {shown(f.repo)}: {f.kind} {shown(f.name)}: {shown(f.why)}")
     print(f"{rest} more worktrees and branches are open or unfinished work")
+    print(f"{remote} more branches on GitHub, which this never touches")
     for repo, why in unread:
         print(f"{shown(repo)}: not looked at, so all of it stays: {shown(why)}")
     print("Nothing was moved: this is a report.")

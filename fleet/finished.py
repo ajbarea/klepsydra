@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +41,7 @@ class Survey(NamedTuple):
     finished: list[Found]
     kept: list[Found]  # merged, closed or all in the default branch, and still not taken
     rest: int  # worktrees and branches that are neither: open or unfinished work
+    remote: int  # branches on GitHub that none of these names; cleanup never touches one
     unread: list[tuple[str, str]]  # (repo, why)
 
 
@@ -57,7 +59,8 @@ def script() -> Path:
 
 def ask() -> list[dict]:
     """hygiene.py's answer for every active repo. It ends with 1 when one could not be read."""
-    cmd = [sys.executable, "-I", str(script()), "--json", "--no-fetch"]
+    asked = script()
+    cmd = [sys.executable, "-I", str(asked), "--json", "--no-fetch"]
     try:
         out = subprocess.run(
             cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=SURVEY_TIMEOUT
@@ -66,7 +69,7 @@ def ask() -> list[dict]:
         raise Unread(f"techne's survey did not answer: {exc}") from exc
     said = out.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["it said nothing"]
     if out.returncode not in (0, 1):
-        raise Unread(f"techne's survey ended with {out.returncode}: {said[0]}")
+        raise Unread(f"techne's survey ({asked}) ended with {out.returncode}: {said[0]}")
     try:
         repos = json.loads(out.stdout)
     except ValueError as exc:
@@ -93,14 +96,24 @@ def last_write(top: Path) -> float:
 def held_by(top: Path, now: float) -> str:
     """Why the worktree at TOP stays although its pull request merged, or ""."""
     try:
+        if not stat.S_ISREG((top / ".git").lstat().st_mode):
+            return "no worktree stands there"
         ago = now - last_write(top)
     except OSError as exc:
         return f"cannot tell when it was last written to: {exc}"
-    return f"written to {max(0, int(ago // 60))} min ago" if ago < QUIET else ""
+    if ago < 0:
+        return "a file in it is dated in the future"
+    return f"written to {int(ago // 60)} min ago" if ago < QUIET else ""
+
+
+def sound(one: Found) -> bool:
+    """ONE names something: a worktree by its full path, a branch by its name."""
+    words = all(isinstance(x, str) and x for x in (one.repo, one.kind, one.name, one.why))
+    return words and (one.kind != "worktree" or os.path.isabs(one.path))
 
 
 def survey(now: float) -> Survey:
-    done, kept, unread, rest = [], [], [], 0
+    done, kept, unread, rest, remote = [], [], [], 0, 0
     try:
         for repo in ask():
             if repo["error"]:
@@ -108,6 +121,8 @@ def survey(now: float) -> Survey:
                 continue
             for item in repo["items"]:
                 one = Found(repo["name"], item["kind"], item["name"], item["path"], item["reason"])
+                if one.kind in TAKEN and not sound(one):
+                    raise ValueError(f"an item that names nothing: {one}")
                 if one.kind in TAKEN and item["group"] == "remove" and item["auto"] is True:
                     held = held_by(Path(one.path), now) if one.kind == "worktree" else ""
                     if held:
@@ -120,6 +135,8 @@ def survey(now: float) -> Survey:
                     kept.append(one)
                 elif one.kind in TAKEN:
                     rest += 1
-    except (LookupError, TypeError, AttributeError) as exc:
+                elif one.kind == "remote-branch":
+                    remote += 1
+    except (LookupError, TypeError, AttributeError, ValueError) as exc:
         raise Unread(f"techne's survey answered in a form this does not know: {exc!r}") from exc
-    return Survey(done, kept, rest, unread)
+    return Survey(done, kept, rest, remote, unread)

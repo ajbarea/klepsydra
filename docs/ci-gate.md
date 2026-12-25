@@ -35,6 +35,7 @@ does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier
 | no `fast` | the check's `run` | the same |
 | `fast = "command"` | that cheaper command (shellcheck on the changed files; the guard's case table) | `run` |
 | `fast = false` | nothing: named as left to CI | `run` |
+| `fast = false` and `full = false` | nothing: named as left to CI | `run` in CI only (the planted machine of `fleet tidy`, which may not start beside real repos) |
 
 A check that takes a heavy slot, or whose suite runs over two minutes, is never in the fast tier
 as it is: in 40 runs from 12-10 to 12-21 the gate took a median of about two hours, most of it the
