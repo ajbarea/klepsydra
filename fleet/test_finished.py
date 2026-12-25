@@ -77,10 +77,18 @@ class Machine:
             "PATH": f"{top / 'bin'}:{os.environ['PATH']}",
             "FLEET_STATE": str(top / "state"),
             "FLEET_TECHNE": TECHNE,
+            "FLEET_BRIEFING": str(top / "briefing"),
             "LANG": "C.UTF-8",
         }
-        for d in (self.home / ".claude", self.work, top / "bin", top / "state"):
+        for d in (self.home / ".claude", self.work, top / "bin", top / "state", top / "briefing/review/old"):
             d.mkdir(parents=True)
+        for name, text in {
+            "queue.md": "- 📋 **a** to do\n", "needs-you.md": "- ✅ **paid**\n",
+            "review/no-date.md": "# A draft\n", "review/old/a.txt": "x\n",
+            "review/old/README.md": "---\nowner: t\nexpires: 2026-01-01\n---\n",
+            "review/kept.md": "---\nowner: t\nexpires: 2999-01-01\n---\n",
+        }.items():  # fmt: skip
+            (top / "briefing" / name).write_text(text)
         for name, text in (
             ("gh", GH.format(python=sys.executable, me=ME, prs=top / "prs.json")),
             ("ssh", SSH.format(me=ME, top=top)),
@@ -441,6 +449,14 @@ class Planted(unittest.TestCase):
             self.assertIn(f"{repo}: not looked at, so all of it stays", self.said)
             self.assertNotIn(f"{repo}-one", self.said)
         self.assertEqual(self.reported.returncode, 1)
+
+    def test_the_briefing_is_judged_by_technes_own_check(self):
+        """fleet/test_briefing.py has the other cases, with a stand-in for techne's check."""
+        said = self.said[self.said.index("briefing files: ") :].splitlines()
+        self.assertEqual(said[0], "briefing files: 2 places with no end date, or past it:")
+        self.assertEqual(said[2], "  review/: 1 file(s) with no owner and end date")
+        self.assertIn("review/old/README.md: expired 2026-01-01", said[3])
+        self.assertIn("needs-you.md: 1 lines to look at:", self.said)
 
     def test_the_report_writes_nothing(self):
         self.assertEqual(self.after, self.before)
