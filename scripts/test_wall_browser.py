@@ -3460,6 +3460,7 @@ ACTIONS = f"window.__calls.filter(([c]) => !c.startsWith('get_') && !c.endsWith(
 WORKING_CARD = ".card:has(.pill .label:text-is('working')):has(.menu:not([hidden]))"
 
 
+NEEDS_MANY = "# Needs you\n\n## Today\n\n" + "".join(f"- 📋 **Ask {n}:** choose one of the two before the demo run goes on\n" for n in range(1, 25))
 ON_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0"
 
 WINDOW_BAR = """() => { const bar = document.querySelector('.bar'), box = document.querySelector('.caption-buttons'), cap = box.getBoundingClientRect(), b = bar.getBoundingClientRect();
@@ -3467,8 +3468,12 @@ WINDOW_BAR = """() => { const bar = document.querySelector('.bar'), box = docume
   const parts = [...bar.querySelectorAll('button, a, .tally > *')].filter((e) => e.checkVisibility()).map((e) => ({ id: e.id || e.textContent.trim().slice(0, 16), press: e.matches('button, a'), region: region(e), r: e.getBoundingClientRect() }));
   // Rows are parts clear of one another, one under the next: what stands centred beside two rows is no third.
   let rows = 0, foot = -Infinity; for (const { r } of [...parts].sort((x, y) => x.r.bottom - y.r.bottom)) if (r.top >= foot - 2) { rows++; foot = r.bottom; }
-  // What a press can hold the window by, along the middle of the strip.
-  let free = 0; for (let x = 1; x < cap.left; x += 2) { const e = document.elementFromPoint(x, 16); if (e && region(e) === 'drag') free += 2; }
+  // What a press can hold the window by, along the middle of the strip: the bar is on top there, and Chromium's own sum, box after
+  // box in the page's order whatever lies over what (LocalFrameView::CollectDraggableRegions), leaves it in the drag area.
+  const drags = new Uint8Array(innerWidth);
+  for (const e of document.querySelectorAll('body *')) { const m = region(e); if ((m !== 'drag' && m !== 'no-drag') || getComputedStyle(e).visibility !== 'visible') continue;
+    for (const r of e.getClientRects()) if (r.top <= 16 && r.bottom > 16) drags.fill(m === 'drag' ? 1 : 0, Math.max(0, Math.round(r.left)), Math.max(0, Math.round(r.right))); }
+  let free = 0; for (let x = 1; x < cap.left; x += 2) { const e = document.elementFromPoint(x, 16); if (e && region(e) === 'drag' && drags[x]) free += 2; }
   const over = (p) => p.r.right > cap.left && p.r.top < cap.bottom;
   return { rows, tall: Math.round(b.height), free, under: parts.filter(over).map((p) => p.id), out: parts.filter((p) => p.r.right > innerWidth || p.r.left < 0).map((p) => p.id),
     held: parts.filter((p) => p.press && p.region !== 'no-drag').map((p) => p.id), cap: [Math.round(innerWidth - cap.right), cap.top, cap.width, cap.height],
@@ -3533,6 +3538,47 @@ def one_bar(wall):
             clear = page.evaluate("() => { const v = document.getElementById('portrait').getBoundingClientRect(), c = document.querySelector('.caption-buttons').getBoundingClientRect(); return [v.top >= c.bottom || v.right <= c.left, v.top, v.bottom <= innerHeight]; }")
             wall.check(clear[0] and clear[2], f"{width}x{height}: an open session keeps clear of the window's buttons", clear)
             page.close()
+        # Needs you as a page of its own passes under the bar, and the window still moves by all of it.
+        for width in (620, 960, 1280, 1920):
+            page = open_app(wall, width, 700, motion="reduce", init="window.__layout = 'B';")
+            page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", NEEDS_MANY)
+            page.click("#needs-pill" if width > 640 else ".phone-tabs [data-view=needs]")
+            page.wait_for_selector("#needs-room:not([hidden]) .ny-row")
+            page.wait_for_timeout(200)
+            top = page.evaluate(WINDOW_BAR)["free"]
+            page.evaluate("scrollTo(0, 300)")
+            page.wait_for_timeout(200)
+            under = page.evaluate(WINDOW_BAR)["free"]
+            wall.check(page.evaluate("scrollY") >= 200 and top >= 60 and under == top, f"{width}: with Needs you scrolled under it the bar moves the window as before", [page.evaluate("scrollY"), top, under])
+            page.close()
+        # Beside a docked panel the bar keeps no room for buttons that stand over the panel; a full panel leaves nothing of the bar.
+        page = open_app(wall, 1440, 900, motion="reduce")
+        page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", NEEDS_MANY)
+        page.click("#needs-pill")
+        page.wait_for_selector("body.needs-docked")
+        page.wait_for_timeout(300)
+        got = page.evaluate("""() => { const c = (q) => document.querySelector(q).getBoundingClientRect(); return { right: Math.max(...[...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right)), panel: c('#needs-room').left }; }""")
+        wall.check(0 <= got["panel"] - got["right"] <= 40, "beside a docked panel the bar runs up to it", got)
+        for width in (1440, 1000):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.evaluate("document.querySelector('#needs-room .needs-full').click()")
+            page.wait_for_function("(document.getElementById('needs-room').dataset.snap ?? document.getElementById('needs-room').dataset.mode) === 'full'")
+            page.wait_for_timeout(300)
+            got = page.evaluate("""() => { const cap = document.querySelector('.caption-buttons').getBoundingClientRect(), room = document.getElementById('needs-room').getBoundingClientRect();
+              return { bar: [...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility({ visibilityProperty: true })).length, top: room.top - cap.bottom, left: room.left, right: innerWidth - room.right }; }""")
+            free = page.evaluate(WINDOW_BAR)["free"]
+            wall.check(got == {"bar": 0, "top": 0, "left": 0, "right": 0} and free >= width - 138 - 4, f"{width}: a full panel covers all but the buttons' strip, which moves the window", [got, free])
+            page.evaluate("document.querySelector('#needs-room .needs-full').click()")
+            page.wait_for_timeout(300)
+            back = page.locator("#needs-pill").is_visible()
+            wall.check(back, f"{width}: and the bar is back when the panel is not full", back)
+        # The Ledger at full size does the same, and closed from there it leaves the bar as it was.
+        page.click("#needs-pill")
+        page.evaluate("() => { const d = document.getElementById('ledger'); d.dataset.mode = 'full'; d.show(); }")
+        hid = page.locator("#needs-pill").is_visible()
+        page.evaluate("document.getElementById('ledger').close()")
+        wall.check([hid, page.locator("#needs-pill").is_visible()] == [False, True], "a full Ledger hides the bar while it is open", hid)
+        page.close()
     finally:
         wall.browser.new_page = plain
     beside_a_scrollbar(wall)

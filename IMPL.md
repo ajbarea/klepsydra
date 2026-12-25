@@ -15,10 +15,13 @@
   kind of crash from a live wall, and 125% and 150%.
 - **Reviewed**: the verify pass of r2's fixes (fresh Opus): no fault in the code; the tests let `watch` be deleted: pinned now, with the refused places.
 - **Known limits**: after a crash the three buttons work but are not drawn, since the page draws them; once WebView2's own browser process is dead the wall stays blank until the app starts again, as before. Screens of different scale are untested; with a real terminal in the other half Split paired the two by itself, and let go when the wall moved.
-- **Live check 3** (third and last allowed build; stage `klepsydra-build-titlebar`, not installed): the click zones are right at 100, 125 and 150%, with and without a scrollbar and in Settings, and maximized at 100 and 125%.
+- **Live check 3** (third and last allowed build; stage `klepsydra-build-titlebar`, not installed): the click zones are right at 100, 125 and 150%, with and without a scrollbar, in Settings and maximized.
   After the page's or WebView2's browser process ends the buttons answer and the window drags; with no page at all the buttons and the strip still answer. Snap layouts, both system menus, edges, minimize and Close work.
 - **On the no-scroll wall** (12-24): under the one bar 1 to 16 cards fit without scrolling at 960, 1280 and 1920, and an open session stays clear of the window's buttons (`one_bar`).
-- **Next**: the maximized zones at 150% (waits for an idle PC), delete that stage's `src-tauri/target`, the PR's checks, merge. Another Windows build must be asked for.
+- **Reviewed**: the final pass (fresh Opus): no Blocking, 1 Should-fix (Chromium takes a `no-drag` box out of the drag area even under the bar, so Needs you scrolled as a page left parts of the bar that could not move
+  the window) and 3 nits (a full panel left a slice of the bar; at phone width it stood too low; beside a docked panel the bar kept room for buttons that stand over the panel): fixed, and held by `one_bar`, which now sums the boxes as Chromium does.
+  These are style rules only and are not checked in a Windows build: the three allowed ones are used.
+- **Next**: the verify pass, the PR's checks, merge, then delete that stage's `src-tauri/target`.
 
 ## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
 - **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each
