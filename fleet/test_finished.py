@@ -475,6 +475,10 @@ def code():
 class Rules(unittest.TestCase):
     """What finished.py decides itself. techne's script does not run here."""
 
+    @classmethod
+    def setUpClass(cls):
+        may_run()  # some start git
+
     def setUp(self):
         self.it = code()
         self.top = Path(os.path.realpath(tempfile.mkdtemp(prefix="fleet-rules-")))
@@ -566,17 +570,46 @@ class Rules(unittest.TestCase):
             with self.subTest(change):
                 self.assertEqual(self.answer(**change).finished, [])
 
+    def git(self, *args: str) -> str:
+        """git in the repo of this test, and in no other that the caller's GIT_DIR names."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"HOME": str(self.top)}
+        cmd = ["git", "-c", "user.name=T", "-c", "user.email=t@example.org", "-C", str(self.top / "repo"), *args]
+        return subprocess.run(cmd, check=True, capture_output=True, text=True, env=env).stdout
+
+    def plant_repo(self) -> None:
+        (self.top / "repo").mkdir()
+        self.git("init", "-q")
+        self.git("commit", "-q", "--allow-empty", "-m", "first")
+
+    def test_a_repo_that_git_names_for_a_hook_is_not_touched_or_asked(self):
+        other = self.top / "other"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q", str(other)], check=True, env=env)
+        before = everything(other)
+        with mock.patch.dict(os.environ, GIT_DIR=str(other / ".git")):
+            self.plant_repo()
+            self.git("worktree", "add", "-q", str(self.top / "a"))
+            self.git("worktree", "lock", "--reason", "mine", str(self.top / "a"))
+            self.assertEqual(self.it.locks(str(self.top / "repo")), {str(self.top / "a"): "mine"})
+        self.assertEqual(everything(other), before)
+
+    def test_one_locked_since_techne_looked_is_kept(self):
+        self.plant_repo()
+        at = self.top / "a"
+        self.git("worktree", "add", "-q", str(at))
+        self.git("worktree", "lock", "--reason", "mine", str(at))
+        self.touch(5 * 86400, at, *at.rglob("*"))
+        found = self.answer(path=str(at))
+        self.assertEqual((found.finished, [k.why for k in found.kept]), ([], ["PR #1 merged; locked; the lock says: mine"]))
+
     def test_the_words_of_a_lock_are_shown(self):
-        repo = self.top / "repo"
-        git = ["git", "-c", "user.name=T", "-c", "user.email=t@example.org", "-C", str(repo)]
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "first"], check=True)
+        self.plant_repo()
         why = {}
         for name, reason in {"a": ["--reason", "kept: two\nlines"], "b": [], "c": None}.items():
             at = self.top / name
-            subprocess.run([*git, "worktree", "add", "-q", str(at)], check=True, capture_output=True)
+            self.git("worktree", "add", "-q", str(at))
             if reason is not None:
-                subprocess.run([*git, "worktree", "lock", *reason, str(at)], check=True)
+                self.git("worktree", "lock", *reason, str(at))
             [one] = self.answer(path=str(at), group="review", left="held", reason="locked").kept
             why[name] = one.why
         self.assertEqual(why, {"a": "locked; the lock says: kept: two\nlines", "b": "locked", "c": "locked"})
@@ -640,8 +673,9 @@ HAND_MADE = ("if look and not blockers:  # the slow question", "if False:  # the
 EACH_FILE = ('blockers = [f"a change that git status does not show: {unlike}"] if unlike else []', "blockers = []")
 NO_MATTER = ('IN_PROGRESS_HOLD if midway else ""', '""')
 # (guard, file, replacements, the planted things that are then called finished). A thing that two
-# or three guards keep needs them all broken, so those stand together. A name alone is a worktree's.
-MUTANTS: list[tuple[str, str, list[tuple[str, str]], tuple[str, ...]]] = [
+# or three guards keep needs them all broken, so those stand together; a third word names the other
+# file, when one is there. A name alone is a worktree's.
+MUTANTS: list[tuple[str, str, list[tuple[str, ...]], tuple[str, ...]]] = [
     ("a file written just now", F, [('if ago < QUIET else ""', 'if False else ""')], ("written-just-now",)),
     ("a link", H, [("if os.path.realpath(wpath) != os.path.abspath(wpath):", "if False:")], ("only-a-link",)),
     ("a folder that is gone", H, [("elif users:", "elif False:")], ("local-branch moved-away",)),
@@ -652,7 +686,7 @@ MUTANTS: list[tuple[str, str, list[tuple[str, str]], tuple[str, ...]]] = [
     ("a source in a build folder", H, [HAND_MADE], ("source-in-a-build-folder",)),
     ("work in a submodule", H, [("if look and not blockers and has_submodule(wpath):", "if False:"), ("inside = hidden_git(wpath, ignored)", 'inside = ""')], ("work-in-a-submodule",)),
     ("a merge under way", H, [NO_MATTER], ("merge-under-way",)),
-    ("locked", H, [('(["locked"] if "locked" in wt else [])', "[]")], ("locked",)),
+    ("locked", H, [('(["locked"] if "locked" in wt else [])', "[]"), ("if one.path in said:", "if False:", F)], ("locked",)),
     ("a live process", H, [("BUSY_LIVE if busy and", "BUSY_LIVE if False and")], ("live-agent",)),
     ("commits after the merge", H, [("if tip != head and not (has", "if False and not (has")], ("added-after-the-merge", "local-branch added-after-the-merge-branch")),
     ("merged elsewhere", H, [('if state == "MERGED" and pr.get("baseRefName") != default:', "if False:")], ("merged-into-another-branch",)),
@@ -689,6 +723,8 @@ BROKEN = [
     ("a survey that hangs", "except (OSError, subprocess.TimeoutExpired) as exc:", "except OSError as exc:"),
     ("branches on GitHub", "remote += 1", "pass"),
     ("the words of a lock", "one = with_lock(one, said)", "pass"),
+    ("locked since techne looked", "if one.path in said:\n                        kept", "if False:\n                        kept"),
+    ("the caller's GIT_DIR", 'if not k.startswith("GIT_")', "if k"),
     ("a folder that is gone and locked", 'gone = "" if', 'gone = "" if True or'),
     ("no answer about locks", "except (OSError, subprocess.TimeoutExpired):\n        return {}", "except ZeroDivisionError:\n        return {}"),
     ("a lock's words over two lines", '"--porcelain", "-z"]', '"--porcelain"]'),
@@ -730,13 +766,13 @@ def mutate() -> int:
             code, techne = top / f"state/{i}/fleet", top / f"state/{i}/techne"
             shutil.copytree(FLEET, code, ignore=shutil.ignore_patterns("__pycache__", "guard"))
             shutil.copytree(f"{TECHNE}/plugins/techne", techne / "plugins/techne")
-            at = (code if file == F else techne) / file
-            text = at.read_text()
-            for old, new in changes:
+            for old, new, *other in changes:
+                name = other[0] if other else file
+                at = (code if name == F else techne) / name
+                text = at.read_text()
                 if text.count(old) != 1:
-                    sys.exit(f"{guard}: {text.count(old)} times in {file}: {old}")
-                text = text.replace(old, new)
-            at.write_text(text)
+                    sys.exit(f"{guard}: {text.count(old)} times in {name}: {old}")
+                at.write_text(text.replace(old, new))
             run = m.report(str(code), FLEET_TECHNE=str(techne))
             offered = set(section(run.stdout, " finished"))
             missing = {f if " " in f else f"worktree .claude/worktrees/{f}" for f in freed} - offered
