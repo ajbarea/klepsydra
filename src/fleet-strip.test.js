@@ -20,7 +20,10 @@ class El {
       toggle: (c, on) => (on ? this.classes.add(c) : this.classes.delete(c)),
     };
   }
-  removeAttribute(k) { delete this.attrs[k]; delete this.src; }
+  // src is an attribute too, as on a real <img>.
+  get src() { return this.attrs.src; }
+  set src(v) { this.attrs.src = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
   get firstChild() { return this.children[0]; }
   get lastChild() { return this.children.at(-1); }
   append(...kids) { kids.forEach((k) => this.insertBefore(k, null)); }
