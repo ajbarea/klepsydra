@@ -2705,15 +2705,21 @@ function pickStreams(value) {
 }
 
 // The size switch beside the views (#1090): the choice of the view on screen, each keeping its own (#1122).
-const onStreams = () => clock.shown && !served;
+// Needs you over a view, or beside it, leaves that view the one on screen.
+const onStreams = () => rooms.base === "day" && !served;
 const sizeWorn = () => (onStreams() ? streamsChoice : choice);
 const sizePicked = (value) => (onStreams() ? pickStreams : pickDensity)(value).catch((err) => toast.show(`The density was not saved: ${err}`));
 const sizeSwitch = document.getElementById("size-switch");
 const sizes = radioGroup(sizeSwitch, sizePicked);
 sizes.take(sizeSwitch.querySelectorAll(".ss-seg"));
+let streamsAuto = { size: null, room: "" }; // the size Auto last picked for the streams, and the window it was for
+const windowRoom = () => `${innerWidth} ${innerHeight}`;
+/** What Auto shows of the streams, or last showed in this window: Settings and Needs you name it with the streams away. None before it has. */
+const streamsMeasured = () => (streamsAuto.room === windowRoom() ? streamsAuto.size : null);
 /** The size Auto shows in the view on screen: the streams pick their own. */
-const sizeShown = () => (clock.shown ? clock.density : measured);
+const sizeShown = () => (onStreams() ? streamsMeasured() : served && clock.shown ? clock.density : measured);
 function paintSizes() {
+  if (clock.shown && streamsChoice === "auto") streamsAuto = { size: clock.density, room: windowRoom() };
   sizes.check(sizeWorn());
   const auto = sizeSwitch.querySelector("[data-value=auto]");
   const says = autoWords(sizeWorn(), sizeShown(), "now ");
@@ -2768,7 +2774,10 @@ for (const el of [bar, ...bar.querySelectorAll(":is(.lead, .bar-right), :is(.lea
 let resizeTimer = 0;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => showDensity(), RESIZE_SETTLE_MS);
+  resizeTimer = setTimeout(() => {
+    showDensity();
+    settingsController?.sync("streams_density"); // what Auto picked for the streams was for the window as it was
+  }, RESIZE_SETTLE_MS);
 });
 // A card that grows or shrinks (a needs-you line, a longer error) changes the
 // wall's height without a card arriving: Auto looks again, once a frame. A
@@ -3197,7 +3206,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
   },
   bindings: {
     density: { view: () => ({ value: choice, labels: { auto: autoWords(choice, measured) } }), write: pickDensity },
-    streams: { view: () => ({ value: streamsChoice, labels: { auto: autoWords(streamsChoice, clock.shown && clock.density) } }), write: pickStreams },
+    streams: { view: () => ({ value: streamsChoice, labels: { auto: autoWords(streamsChoice, streamsMeasured()) } }), write: pickStreams },
     layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
     theme: {
       view: () => ({

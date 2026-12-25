@@ -110,7 +110,7 @@ export function shareRoom(rows, room) {
 }
 
 /**
- * The density the streams wear in `room` px: the wall's one saved `choice`,
+ * The density the streams wear in `room` px: the streams' saved `choice`,
  * and for Auto the cards' own rule (density.js): comfortable while every row
  * fits at its least, and back from compact only with room for one more live
  * stream, so a window dragged across the boundary changes it once.

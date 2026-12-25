@@ -852,16 +852,21 @@ pub fn get_wall_density(app: AppHandle) -> String {
 
 const DENSITY_NOT_KEPT: &str = "prefs.json could not be saved, so the density is not kept.";
 
-/// Save the cards' density, and have the phones wear it. The streams keep
-/// theirs: one they still read from the cards' is saved as their own first.
+/// Save the cards' `density` in the prefs at `path`. The streams keep theirs:
+/// one they still read from the cards' is saved as their own first, and the
+/// cards' only once that is kept.
+fn save_cards_density(path: &std::path::Path, density: Value) -> bool {
+    let streams = streams_of(crate::read_prefs_at(path).as_ref());
+    crate::change_pref_at(path, STREAMS_KEY, |own| {
+        own.cloned().unwrap_or_else(|| Value::from(streams))
+    }) && crate::write_pref_at(path, DENSITY_KEY, density)
+}
+
+/// Save the density chosen for the cards, and have the phones wear it.
 #[tauri::command]
 pub fn set_wall_density(app: AppHandle, density: String) -> Result<(), String> {
     let density = density_value(&density)?;
-    let streams = streams_of(crate::read_prefs(&app).as_ref());
-    let kept = crate::change_pref(&app, STREAMS_KEY, |own| {
-        own.cloned().unwrap_or_else(|| Value::from(streams))
-    });
-    if !kept || !crate::write_pref(&app, DENSITY_KEY, density) {
+    if !crate::prefs_path(&app).is_some_and(|path| save_cards_density(&path, density)) {
         return Err(DENSITY_NOT_KEPT.to_string());
     }
     crate::phone::set_density(&app, saved_density(&app));
@@ -1339,6 +1344,33 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_new_cards_density_leaves_the_streams_theirs() {
+        let dir = TempDir::new("density");
+        let path = dir.0.join("prefs.json");
+        let save = |d: &str| save_cards_density(&path, density_value(d).unwrap());
+        let both = || {
+            let p = crate::read_prefs_at(&path);
+            (density_of(p.as_ref()), streams_of(p.as_ref()))
+        };
+        // As the app before #1122 left it: one size for both.
+        std::fs::write(&path, r#"{ "zoom": 2, "wall_density": "compact" }"#).unwrap();
+        assert_eq!(both(), ("compact", "compact"));
+        assert!(save("comfortable"));
+        assert_eq!(both(), ("comfortable", "compact"));
+        assert!(save("auto"));
+        assert_eq!(both(), ("auto", "compact"), "their own is not written over");
+        assert_eq!(crate::read_prefs_at(&path).unwrap()["zoom"], 2);
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(save("compact"), "no file yet");
+        assert_eq!(both(), ("compact", "auto"));
+
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(!save("compact"), "one that cannot be read says so");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
     #[test]

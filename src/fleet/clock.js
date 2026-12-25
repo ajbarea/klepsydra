@@ -26,7 +26,7 @@ const MARK = {
  * the day as it stood at epoch second `t` (null: now). `log` is createLog's.
  *
  * It is calm (#1016): the streams take the window, `controls` holds the range
- * and Details, `onDensity` hears that the streams changed size, and `density()` says the wall's saved density, which sizes the
+ * and Details, `onDensity` hears that the streams changed size, and `density()` says the streams' saved density, which sizes the
  * rows (calm.js). In the app `controls` sits in the page's bar and the rows
  * share the window. The phone wall has it over the streams, scrolls the page
  * where they need more, and says on a tap what a pointer's card does.

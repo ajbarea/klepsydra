@@ -8481,6 +8481,32 @@ def size_per_view(wall):
         wall.check(start[:2] == [cards, cards] and day == [streams, cards, streams], "a new start wears both", [start, day])
         page.close()
 
+    # Auto in one view and a fixed size in the other: the switch and Settings name what Auto picked, for its own view.
+    autos = "['card_density', 'streams_density'].map((id) => document.querySelector(`#row-${id} [data-value=auto]`).textContent)"
+    for cards, streams in (("auto", "comfortable"), ("compact", "auto")):
+        page = open_app(wall, 958, 640, motion="reduce", init=f"window.__answers = {{ ...window.__answers, get_wall_density: '{cards}', get_streams_density: '{streams}' }}; window.__layout = 'B';")
+        picked, said = {}, {}
+        for view, el in (("agents", "wall"), ("day", "water-clock")):
+            page.evaluate(turn, f"{view}-pill")
+            page.wait_for_timeout(SETTLE_MS)
+            picked[view] = page.evaluate("(id) => document.getElementById(id).dataset.density", el)
+            said[view] = page.evaluate(SIZES)
+        words = {v: f"Auto (now {picked[v].capitalize()})" if c == "auto" else "Auto" for v, c in (("agents", cards), ("day", streams))}
+        wall.check([[said[v]["on"], said[v]["auto"]] for v in ("agents", "day")] == [[cards, words["agents"]], [streams, words["day"]]], f"cards {cards}, streams {streams}: the switch is each view's own, and Auto says what it picked there", [words, said])
+        page.keyboard.press("n")  # Two rooms: Needs you stands in the streams' place
+        page.wait_for_timeout(SETTLE_MS)
+        over = [page.evaluate("document.body.dataset.view"), page.evaluate(SIZES)]
+        wall.check(over[0] == "needs" and [over[1]["on"], over[1]["auto"]] == [streams, words["day"]], "Needs you over the streams leaves the switch theirs", over)
+        page.keyboard.press("Escape")
+        page.keyboard.press("Control+,")
+        page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(autos)
+        wall.check(got == [words[v].replace("now ", "") for v in ("agents", "day")], "Settings names each view's, with the streams away", [got, words])
+        page.set_viewport_size({"width": 958, "height": 700})
+        page.wait_for_timeout(SETTLE_MS + 300)
+        wall.check(page.evaluate(autos)[1] == "Auto", "in another window it no longer says what the streams wore in the last", page.evaluate(autos))
+        page.close()
+
     # Narrow, in the app's own title bar, the switch is in More: the same choice, of the view on screen.
     plain = wall.browser.new_page
     wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
@@ -9908,7 +9934,7 @@ def settings_view(wall):
             st = page.evaluate(SETTINGS_STATE)
             tag = f"{width} {scheme}"
             seen[(width, scheme)] = st
-            wall.check(st["open"] and len(st["rows"]) == 19 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 19 rows in 7 sections", st)
+            wall.check(st["open"] and len(st["rows"]) == 20 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 20 rows in 7 sections", st)
             wall.check(TRANSPARENT not in (st["knobOff"], st["fillOff"]), f"{tag}: an off toggle's knob and track are drawn", [st["knobOff"], st["fillOff"]])
             # Measured with the pointer still over it: wall.css's button:hover must not hide the new state.
             page.click("#row-compact .tog")
@@ -9939,7 +9965,7 @@ def settings_view(wall):
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
                 after = page.evaluate(SETTINGS_STATE)
-                wall.check(len(after["rows"]) == 19 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
+                wall.check(len(after["rows"]) == 20 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
                 page.focus("#row-new_session_default select")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
@@ -10504,7 +10530,7 @@ def settings_bulk_reset(wall):
     page.click(".settings-foot .bulk-reset")
     asked = page.evaluate("""() => { const d = document.querySelector('.reset-dialog'); const items = (u) => [...u.children].map((li) => li.textContent);
       return { open: d.open, looks: items(d.querySelectorAll('ul')[0]), works: items(d.querySelectorAll('ul')[1]), yes: d.querySelector('.end-confirm').textContent, focus: document.activeElement.textContent }; }""")
-    wall.check(asked["open"] and asked["focus"] == "Cancel" and any(x.startswith("Density Compact") and x.endswith("Auto") for x in asked["looks"])
+    wall.check(asked["open"] and asked["focus"] == "Cancel" and any(x.startswith("Agents density Compact") and x.endswith("Auto") for x in asked["looks"])
                and [x.split(" off")[0] for x in asked["works"]] == ["Start with Windows"] and asked["yes"] == f"Reset {len(asked['looks']) + 1} settings",
                "Reset all asks first: each change from what to what, the system's apart, Cancel focused", asked)
     if shots:

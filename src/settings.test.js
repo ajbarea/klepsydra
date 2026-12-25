@@ -446,9 +446,9 @@ test("a reset clears every key the app saves, and only those", () => {
   // The two whose key is worked out from an argument.
   const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: ["ledger_width", "needs_width"] };
   const saved = files.flatMap((f) =>
-    [...code[f].matchAll(/(?<!fn )\b(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
+    [...code[f].matchAll(/(?<!fn )\b(?:(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\))|crate::(?:write|change)_pref_at\(\s*path),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
   );
-  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(/g)].length + 2, "every write_pref and change_pref call was read");
+  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(|crate::(?:write|change)_pref_at\(/g)].length + 2, "every write_pref and change_pref call was read, and each made at a path");
   assert.deepEqual([...new Set(cleared)].sort(), [...new Set(saved)].sort());
 });
 
