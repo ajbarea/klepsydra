@@ -42,7 +42,7 @@ class Found(NamedTuple):
 class Survey(NamedTuple):
     finished: list[Found]
     kept: list[Found]  # merged, closed or all in the default branch, and still not taken
-    rest: int  # worktrees and branches that are neither: open, unfinished, locked or in use, or
+    rest: int  # worktrees and branches not named above: open, unfinished, locked or in use, or
     # not settled, as some branch has changed on GitHub since the last fetch
     remote: int  # branches on GitHub that none of these names; cleanup never touches one
     unread: list[tuple[str, str]]  # (repo, why)
@@ -117,6 +117,7 @@ def sound(one: Found) -> bool:
 
 
 def survey(clock: Callable[[], float] = time.time) -> Survey:
+    """What techne calls finished now. It goes out of date at once: ask again before acting on it."""
     done, kept, unread, rest, remote = [], [], [], 0, 0
     try:
         for repo in ask():
