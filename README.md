@@ -1845,7 +1845,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet delegate TASK-FILE` | Hands read-only work to a locked agy or Copilot lane. See [docs/engines.md](docs/engines.md). |
 | `fleet headless NAME BRIEF` | Runs a job as `claude -p` on the API credit, capped. See [docs/headless.md](docs/headless.md). |
 | `fleet voices [MODE]` | Sets keryx to Settings' Voices mode now. |
-| `fleet tidy held`, `fleet tidy undo ID...` | What cleanup moved to the holding folder, and the command that puts it back exactly where it was. |
+| `fleet tidy held`, `fleet tidy undo ID...` | What cleanup moved to the holding folder, and the command that puts it back where it was. |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
 | `fleet install` / `fleet cutover` | Install the scripts and units; move the eleven units (twelve with `wsl-mem-watch.service` when installed) onto the installed files. |
 

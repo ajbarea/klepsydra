@@ -48,6 +48,9 @@ def held() -> int:
         kept = f"kept until {day(until)}" if until > NOW else f"its 14 days ended {day(until)}"
         print(f"  {shown(e.origin)}")
         print(f"    {shown(e.record.get('why', ''))}; {kept}; fleet tidy undo {e.id}")
+    copies = sum("put_back" in e.record and os.path.lexists(e.item) for e in found)
+    if copies:
+        print(f"  and {copies} copies of things already put back, in {holding.holding_root()}")
     for e in found:
         if e.error:
             print(f"  {e.id}: its record cannot be read ({shown(e.error)}); see {e.folder}")

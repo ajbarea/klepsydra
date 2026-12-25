@@ -7,14 +7,18 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
+import hashlib
 import importlib.util
+import json
 import logging
 import os
 import re
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +27,7 @@ import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -105,9 +110,12 @@ def plant(top: Path, small: bool = False) -> Path:
 
 
 def clear(folder: Path) -> None:
-    for d, _, _ in os.walk(folder):
-        with contextlib.suppress(OSError):
-            os.chmod(d, 0o700)
+    with contextlib.suppress(OSError):
+        os.chmod(folder, 0o700)
+    for d, inner, _ in os.walk(folder):
+        for name in inner:  # before the walk looks into it
+            with contextlib.suppress(OSError):
+                holding.open_folder(Path(d, name), 0o700)
     shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -164,7 +172,7 @@ class RoundTrip(Case):
                 self.assertEqual(snapshot(entry.item), before)
                 self.assertEqual([e.id for e in holding.entries() if e.held], [entry.id])
                 _, note = holding.put_back(entry.id, NOW)
-                self.assertEqual(note, "")
+                self.assertEqual(note, "" if name == "one drive" else f"the held copy stays at {entry.item}")
                 self.assertEqual(snapshot(top), before)
                 self.assertEqual(os.listdir(place), ["project"])
                 self.assertEqual([e for e in holding.entries() if e.held], [])
@@ -469,8 +477,7 @@ class Refusals(Case):
     def test_a_second_run_is_refused_not_queued(self):
         d = plant(self.tmp / "work/p", small=True)
         entry = self.hold(plant(self.tmp / "work/q", small=True))
-        with open(self.state / "holding/.lock") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with holding.locked(self.state / "holding"):  # held as another run holds it
             with self.assertRaisesRegex(Refused, "another fleet tidy"):
                 self.hold(d)
             with self.assertRaisesRegex(Refused, "another fleet tidy"):
@@ -566,7 +573,7 @@ class TwoDrives(Case):
                             os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
 
                     moves = []
-                    rename = holding.rename_new
+                    rename = holding.rename_private
 
                     def seen(old, new):
                         moves.append(old)
@@ -574,7 +581,7 @@ class TwoDrives(Case):
 
                     with (
                         mock.patch.object(holding, step, late),
-                        mock.patch.object(holding, "rename_new", seen),
+                        mock.patch.object(holding, "rename_private", seen),
                         self.assertRaisesRegex(Refused, "changed while it was copied"),
                     ):
                         self.hold(d)
@@ -587,14 +594,14 @@ class TwoDrives(Case):
 
     def test_a_file_written_as_the_original_steps_aside(self):
         d = plant(self.far / "p")
-        real = holding.rename_new
+        real = holding.rename_private
 
         def late(old, new):
             real(old, new)
             if old == d:
                 (new / "src/new").write_text("new")
 
-        with mock.patch.object(holding, "rename_new", late):
+        with mock.patch.object(holding, "rename_private", late):
             with self.assertRaisesRegex(Refused, "changed while it was copied"):
                 self.hold(d)
         self.assertEqual((d / "src/new").read_text(), "new")
@@ -701,6 +708,167 @@ class RenameNew(Case):
             holding.rename_new(self.tmp / "none", self.tmp / "b")
 
 
+class ReviewOne(Case):
+    """What the first review of #621 broke."""
+
+    def test_a_save_as_a_single_file_steps_aside_is_kept(self):
+        """An editor writes a new file and renames it over the old one."""
+        for flag in (True, False):
+            with self.subTest(noreplace=flag):
+                f = self.far / "notes.md"
+                f.write_text("old")
+                real = os.rename
+
+                def save_first(a, b, *rest, **kw):
+                    if Path(a) == f:
+                        (self.far / "new").write_text("NEW TEXT")
+                        real(self.far / "new", f)
+                    real(a, b, *rest, **kw)
+
+                libc = holding._libc if flag else SimpleNamespace()
+                with (
+                    mock.patch.object(holding, "_libc", libc),
+                    mock.patch.object(os, "rename", save_first),
+                    mock.patch.object(holding, "flush_drive", lambda _: None),
+                    self.assertRaisesRegex(Refused, "changed while it was copied"),
+                ):
+                    self.hold(f)
+                self.assertEqual(f.read_text(), "NEW TEXT")
+
+    def test_a_program_still_writing_stops_a_copy(self):
+        d = plant(self.far / "p", small=True)
+        before = snapshot(d)
+        with open(d / "src/main.rs", "a"):
+            with self.assertRaisesRegex(Refused, "(main|same).rs is open for writing"):
+                self.hold(d)
+            self.assertEqual(snapshot(d), before)
+        with open(d / "src/main.rs"):  # a reader is no danger
+            entry = self.hold(d)
+        self.assertTrue(entry.held)
+
+    def test_a_drive_without_leases_does_not_stop_a_copy(self):
+        d = plant(self.far / "p", small=True)
+        real = fcntl.fcntl
+
+        def none(fd, cmd, *rest):
+            if cmd == fcntl.F_SETLEASE:
+                raise OSError(errno.EINVAL, "Invalid argument")
+            return real(fd, cmd, *rest)
+
+        with mock.patch.object(fcntl, "fcntl", none):
+            self.assertTrue(self.hold(d).held)
+
+    def test_something_made_at_the_old_place_meanwhile_is_never_replaced(self):
+        d = plant(self.far / "p", small=True)
+        before = snapshot(d)
+
+        def changed(aside, tree):
+            d.mkdir()
+            (d / "new").write_text("new")
+            return "main.rs is open for writing"
+
+        with (
+            mock.patch.object(holding, "in_use", changed),
+            self.assertRaisesRegex(holding.Unfinished, "it is whole at"),
+        ):
+            self.hold(d)
+        self.assertEqual((d / "new").read_text(), "new")
+        [entry] = holding.entries()
+        self.assertEqual(snapshot(entry.aside), before)
+        self.assertTrue(entry.held, "and its record stays")
+
+    def test_ctrl_c_after_the_original_stepped_aside_keeps_record_and_copy(self):
+        d = plant(self.far / "p", small=True)
+        before = snapshot(d)
+        with (
+            mock.patch.object(holding, "remove_original", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.hold(d)
+        [entry] = holding.entries()
+        self.assertTrue(entry.held)
+        self.assertEqual(snapshot(entry.item), before)
+
+    def test_a_folder_above_that_gives_its_acl_to_what_is_made_in_it(self):
+        place = self.far / "acl"
+        place.mkdir()
+        d = plant(place / "p", small=True)
+        before = snapshot(d)
+        entry = self.hold(d)
+        # version 2; user::rwx, user:0:rwx, group::r-x, mask::rwx, other::r-x
+        rows = ((1, 7, -1), (2, 7, 0), (4, 5, -1), (16, 7, -1), (32, 5, -1))
+        acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHi", *r) for r in rows)
+        os.setxattr(place, "system.posix_acl_default", acl)
+        holding.put_back(entry.id, NOW)
+        self.assertEqual(snapshot(d), before)
+
+    def test_a_read_only_file_with_an_attribute_and_two_names(self):
+        d = plant(self.far / "p", small=True)
+        os.link(d / "src/main.rs", d / "again")
+        os.setxattr(d / "again", "user.note", b"x")
+        os.chmod(d / "again", 0o444)
+        before = snapshot(d)
+        holding.put_back(self.hold(d).id, NOW)
+        self.assertEqual(snapshot(d), before)
+
+    def test_a_hole_in_a_file_stays_a_hole(self):
+        f = self.far / "sparse"
+        with open(f, "wb") as out:
+            out.write(b"head")
+            out.seek(64 << 20)
+            out.write(b"tail")
+            out.truncate(96 << 20)
+        want = hashlib.sha256(f.read_bytes()).digest()
+        entry = self.hold(f)
+        self.assertLess(entry.item.lstat().st_blocks * 512, 8 << 20)
+        holding.put_back(entry.id, NOW)
+        self.assertEqual(hashlib.sha256(f.read_bytes()).digest(), want)
+
+    def test_drives_with_coarse_clocks(self):
+        real = os.utime
+        for grain in (10**7, 2 * 10**9):
+            with self.subTest(grain=grain):
+
+                def coarse(p, ns, follow_symlinks=True, grain=grain):
+                    if Path(p).is_relative_to(self.far):
+                        ns = tuple(t // grain * grain for t in ns)
+                    real(p, ns=ns, follow_symlinks=follow_symlinks)
+
+                f = self.far / "f"
+                f.write_text("x")
+                entry = self.hold(f)
+                with mock.patch.object(os, "utime", coarse):
+                    _, note = holding.put_back(entry.id, NOW)
+                self.assertIn(f"steps of {grain / 1e9:g} s", note)
+                self.assertIn("the held copy stays at", note)
+                f.unlink()
+
+    def test_a_damaged_list_or_record_is_a_reason_not_a_crash(self):
+        entry = self.hold(plant(self.far / "p", small=True))
+        (entry.folder / "manifest.json").write_text('{"": {"kind": 3}}')
+        with self.assertRaisesRegex(Refused, "is damaged"):
+            holding.put_back(entry.id, NOW)
+        good = json.loads((entry.folder / "record.json").read_text())
+        for bad in ({"until": 1e300}, {"aside": 3}, {"from": "p"}, {"at": None}):
+            with self.subTest(bad):
+                (entry.folder / "record.json").write_text(json.dumps(good | bad))
+                [e] = holding.entries()
+                self.assertTrue(e.error)
+
+    def test_an_open_holding_folder_is_closed_to_others(self):
+        (self.state / "holding").mkdir(mode=0o755)
+        self.hold(plant(self.tmp / "work/p", small=True))
+        self.assertEqual(stat.S_IMODE((self.state / "holding").stat().st_mode), 0o700)
+
+    def test_no_chmod_through_a_link(self):
+        away = self.tmp / "away"
+        away.mkdir(mode=0o755)
+        (self.tmp / "link").symlink_to(away)
+        with self.assertRaises(OSError):
+            holding.open_folder(self.tmp / "link", 0o700)
+        self.assertEqual(stat.S_IMODE(away.stat().st_mode), 0o755)
+
+
 class Killed(Case):
     """The process is killed at every step that changes a drive, one step a run. Nothing may be
     lost: the original is whole at its place, or an item is held that undo puts back whole."""
@@ -722,14 +890,14 @@ class Killed(Case):
                     if left[0] == 0:
                         os._exit(9)
 
-            real = holding.rename_new
+            for name in ("rename_new", "rename_private"):
 
-            def rename(old, new):
-                step("os.rename")
-                real(old, new)
-                step("os.rename")
+                def rename(old, new, real=getattr(holding, name)):
+                    step("os.rename")
+                    real(old, new)
+                    step("os.rename")
 
-            holding.rename_new = rename
+                setattr(holding, name, rename)
             sys.addaudithook(step)
             try:
                 work()
@@ -749,6 +917,9 @@ class Killed(Case):
                 before = snapshot(top)
                 killed = self.killed_at(n, lambda: self.hold(top))
                 with self.subTest(name, step=n):
+                    for e in holding.entries():
+                        if e.held:
+                            self.assertEqual(snapshot(e.item), before, "listed, so whole")
                     if os.path.lexists(top):
                         self.assertEqual(snapshot(top), before)
                     else:
@@ -784,6 +955,19 @@ class Killed(Case):
                 if not killed:
                     break
             self.assertGreater(n, 2 if name == "one drive" else 30, "steps were seen")
+
+
+class KilledWithoutTheFlag(Killed):
+    """The same on a drive like /mnt/c, that knows no RENAME_NOREPLACE."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(holding, "_libc", SimpleNamespace())
+        patch.start()
+        self.addCleanup(patch.stop)
+        flush = mock.patch.object(holding, "flush_drive", lambda _: None)
+        flush.start()
+        self.addCleanup(flush.stop)
 
 
 class Command(Case):
@@ -877,7 +1061,17 @@ MUTANTS = [
     ("only the top is looked through for git", H, "        todo += [f", "        [f"),
     ("mount names stay escaped", H, "chr(int(m[1], 8))", "m[0]"),
     ("a rename lands on what is there", H, "AT_FDCWD, RENAME_NOREPLACE = -100, 1", "AT_FDCWD, RENAME_NOREPLACE = -100, 0"),
-    ("the folder fallback takes no name first", H, "        new.mkdir()\n        try:", "        try:"),
+    ("the folder fallback does not look first", H, "        if os.path.lexists(new):\n            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(new))\n        # Fails", "        # Fails"),
+    ("a single file steps aside in two steps", H, "        rename_private(path, aside)", "        os.link(path, aside); os.rename(path, str(path) + '~'); os.unlink(str(path) + '~')"),
+    ("an open writer is not seen", H, " or in_use(aside, tree)", ""),
+    ("a drive without leases stops the copy", H, "if exc.errno not in (errno.EINVAL, errno.ENOTSUP):", "if True:"),
+    ("the way back replaces what was made", H, "            rename_new(aside, path)", "            shutil.rmtree(path, ignore_errors=True); os.rename(aside, path)"),
+    ("the record of a held item is dropped", H, "    if os.path.lexists(entry.item) or os.path.lexists(entry.partial):\n        return\n", ""),
+    ("an inherited ACL stays", H, "for name in read_xattrs(path).keys() - want.keys():", "for name in ():"),
+    ("a file with two names is dressed twice", H, 'if tree[rel].twin in ("", rel):', "if True:"),
+    ("holes are filled", H, "if out is not None and chunk.count(0) == len(chunk):", "if False:"),
+    ("chmod goes through a link", H, "os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC", "os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC"),
+    ("others can read holding", H, "        os.chmod(root, 0o700)", "        pass"),
     ("the file fallback lands on what is there", H, "    os.link(old, new, follow_symlinks=False)\n    try:\n        old.unlink()", "    os.replace(old, new)\n    try:\n        pass"),
     ("another error is taken for a missing flag", H, "if code not in (errno.EINVAL, errno.ENOSYS):", "if False:"),
     ("a name outside is not seen", H, "if len(names[key]) != count:", "if False:"),
@@ -890,7 +1084,7 @@ MUTANTS = [
     ("a change as it steps aside passes", H, "wrong = untouched(tree, scan(aside), moved=True)", "wrong = ''"),
     ("a changed file is removed", H, "if now != (*node.seen[:2], node.mtime_ns, size):", "if False:"),
     ("a folder with a new file is removed", H, "path.rmdir()  # refuses a folder that holds anything", "shutil.rmtree(path)"),
-    ("the copy counts as held before it is checked", H, "copy_tree(path, entry.partial, tree)", "copy_tree(path, entry.item, tree); os.link(entry.folder / 'record.json', entry.partial)"),
+    ("the copy counts as held before it is checked", H, "copy_tree(path, entry.partial, tree)", "copy_tree(path, entry.item, tree); os.rename(entry.item, entry.partial)"),
     ("a changed held copy goes back", H, '        if wrong:\n            raise Refused(f"the held copy', '        if False:\n            raise Refused(f"the held copy'),
     ("undo does not look first", H, "        if os.path.lexists(origin):\n", "        if False:\n"),
     ("undo goes through a link", H, "if os.path.realpath(origin.parent) != str(origin.parent):", "if False:"),
@@ -900,7 +1094,7 @@ MUTANTS = [
     ("two runs at once", H, "fcntl.LOCK_EX | fcntl.LOCK_NB", "fcntl.LOCK_SH | fcntl.LOCK_NB"),
     ("holding may be a link", H, "if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():", "if False:"),
     ("an empty FLEET_STATE counts", H, 'os.environ.get("FLEET_STATE") or', 'os.environ.get("FLEET_STATE") if "FLEET_STATE" in os.environ else'),
-    ("no record before the move", H, "            entry.save()\n            try:\n                rename_new", "            try:\n                rename_new"),
+    ("no record before the move", H, "            entry.save()\n            try:\n                rename_private", "            try:\n                rename_private"),
     ("times are not put on", H, "    os.utime(path, ns=(node.mtime_ns, node.mtime_ns), follow_symlinks=False)\n", ""),
     ("the coarse drive is not said", H, "finer = any(n.mtime_ns % grain for n in tree.values())", "finer = False"),
     ("a control character reaches the terminal", T, "c if c.isprintable() else", "c if True else"),
@@ -954,6 +1148,6 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--mutate"]:
         sys.exit(mutate(sys.argv[2:]))
     # --fast, a mutant's run: the kills at every step last, as one failure ends it.
-    slow_last = ["RoundTrip", "PutBack", "Refusals", "TwoDrives", "RenameNew", "Command", "Killed"]
+    slow_last = ["RoundTrip", "PutBack", "Refusals", "TwoDrives", "RenameNew", "ReviewOne", "Command", "Killed", "KilledWithoutTheFlag"]
     fast = sys.argv[1:] == ["--fast"]
     unittest.main(argv=[sys.argv[0], *(slow_last if fast else [])], failfast=fast)

@@ -106,13 +106,18 @@ def holding_root(make: bool = False) -> Path:
         return root
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
         raise Refused(f"{root} is not a folder of yours")
+    if make and st.st_mode & 0o077:
+        os.chmod(root, 0o700)  # what it holds may have been private
     return root
 
 
 @contextlib.contextmanager
 def locked(root: Path) -> Iterator[None]:
     """One move at a time: a second run is refused, never queued behind a long copy."""
-    fd = os.open(root / ".lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fd = os.open(root / ".lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    except OSError as exc:
+        raise Refused(f"{root}: {said(exc)}") from None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -187,9 +192,12 @@ def read_entry(root: Path, entry_id: str) -> Entry:
     try:
         record = json.loads((folder / "record.json").read_text(encoding="utf-8"))
         at, until = float(record["at"]), float(record["until"])
+        dt.datetime.fromtimestamp(until)
         if not (os.path.isabs(record["from"]) and at <= until):
             raise ValueError("it names no place to go back to")
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        if not isinstance(record.get("aside", ""), str):
+            raise ValueError("its aside is no path")
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
         return Entry(entry_id, folder, {}, f"{type(exc).__name__}: {exc}"[:200])
     return Entry(entry_id, folder, record)
 
@@ -317,22 +325,29 @@ def rename_new(old: Path, new: Path) -> None:
         code = ctypes.get_errno()
     if code not in (errno.EINVAL, errno.ENOSYS):
         raise OSError(code, os.strerror(code), str(old), None, str(new))
-    # /mnt/c knows no RENAME_NOREPLACE. Both ways below take the name first, or fail.
+    # /mnt/c knows no RENAME_NOREPLACE.
     if stat.S_ISDIR(old.lstat().st_mode):
-        new.mkdir()
-        try:
-            os.rename(old, new)  # replaces an empty folder only: ours, or it fails
-        except OSError:
-            with contextlib.suppress(OSError):
-                new.rmdir()
-            raise
+        if os.path.lexists(new):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(new))
+        # Fails on a file or a folder that holds anything; one made just now and still empty is
+        # all it could replace. Making the name first would leave it behind on a kill.
+        os.rename(old, new)
         return
+    # OLD is a name only this run knows, so nobody saves a new version under it in between.
     os.link(old, new, follow_symlinks=False)
     try:
         old.unlink()
     except OSError:
         new.unlink()  # the second name of the same file, made just above
         raise
+
+
+def rename_private(old: Path, new: Path) -> None:
+    """Rename OLD to NEW, a name in holding or a random one of this run, that nobody else makes.
+    One step on every drive, and it moves whatever stands at OLD at that moment."""
+    if os.path.lexists(new):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(new))
+    os.rename(old, new)
 
 
 # --- copying between drives ------------------------------------------------------------------
@@ -436,8 +451,13 @@ def read_file(path: Path, node: Node, out: int | None = None) -> str:
             digest.update(chunk)
             total += len(chunk)
             view = memoryview(chunk)
+            if out is not None and chunk.count(0) == len(chunk):
+                os.lseek(out, len(chunk), os.SEEK_CUR)  # a hole stays one
+                continue
             while out is not None and view:
                 view = view[os.write(out, view) :]
+        if out is not None:
+            os.ftruncate(out, total)
         if total != node.size:
             raise Refused(f"{path} changed while it was copied")
         return digest.hexdigest()
@@ -451,8 +471,12 @@ def dress(path: Path, node: Node) -> None:
     st = path.lstat()
     if (st.st_uid, st.st_gid) != (node.uid, node.gid):
         os.chown(path, node.uid, node.gid, follow_symlinks=False)
-    for name, value in (node.xattrs or {}).items():
-        os.setxattr(path, name, bytes.fromhex(value), follow_symlinks=False)
+    want = node.xattrs or {}
+    for name in read_xattrs(path).keys() - want.keys():  # an ACL the folder above gave it
+        os.removexattr(path, name, follow_symlinks=False)
+    # An ACL can take away the right to write the rest, so the user's own come first.
+    for name in sorted(want, key=lambda n: not n.startswith("user.")):
+        os.setxattr(path, name, bytes.fromhex(want[name]), follow_symlinks=False)
     if node.kind != "link":
         os.chmod(path, node.mode)
     os.utime(path, ns=(node.mtime_ns, node.mtime_ns), follow_symlinks=False)
@@ -493,7 +517,8 @@ def copy_tree(src: Path, dst: Path, tree: Tree) -> None:
             finally:
                 os.close(out)
     for rel in reversed(tree):  # what a folder holds first, or its time would move again
-        dress(dst / rel if rel else dst, tree[rel])
+        if tree[rel].twin in ("", rel):  # another name of a file is that file
+            dress(dst / rel if rel else dst, tree[rel])
     flush_drive(dst.parent)
 
 
@@ -554,12 +579,40 @@ def discard(copy: Path) -> None:
     shutil.rmtree(copy)
 
 
+def in_use(top: Path, tree: Tree) -> str:
+    """A file of TREE at TOP that some program still has open for writing, or "": what it writes
+    next would go to the original and not to the copy. The kernel grants a read lease only on a
+    file nobody can write (https://man7.org/linux/man-pages/man2/F_SETLEASE.2const.html). /mnt/c
+    knows no leases, and Windows programs are not seen."""
+    for rel, node in tree.items():
+        if node.kind != "file":
+            continue
+        fd = os.open(top / rel if rel else top, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
+                return f"{rel or 'it'} is open for writing"
+        finally:
+            os.close(fd)
+    return ""
+
+
+def open_folder(path: Path, mode: int) -> None:
+    """chmod on the folder PATH itself, never through a link put in its place."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
 def remove_original(aside: Path, tree: Tree) -> None:
     """Delete the original at ASIDE file by file, each only while it is the very file that was
     copied and checked. A file that came later keeps its folder, and the error names it."""
     for rel, node in tree.items():
         if node.kind == "dir" and node.mode & 0o700 != 0o700:
-            os.chmod(aside / rel if rel else aside, node.mode | 0o700)
+            open_folder(aside / rel if rel else aside, node.mode | 0o700)
     for rel in reversed(tree):
         node, path = tree[rel], aside / rel if rel else aside
         if node.kind == "dir":
@@ -599,16 +652,16 @@ def hold_copy(entry: Entry, path: Path) -> None:
         aside = path.with_name(f".fleet-tidy-{entry.folder.name}")
         entry.record["aside"] = str(aside)
         entry.save()
-        rename_new(entry.partial, entry.item)
+        rename_private(entry.partial, entry.item)
         fsync_dir(entry.folder)
-        rename_new(path, aside)
+        rename_private(path, aside)
     except BaseException:
         if os.path.lexists(path):  # the original has not moved: the copy is this run's own
             discard(entry.partial)
             discard(entry.item)
         raise
     try:
-        wrong = untouched(tree, scan(aside), moved=True)
+        wrong = untouched(tree, scan(aside), moved=True) or in_use(aside, tree)
         if wrong:
             raise Refused(wrong)
     except (OSError, Refused) as exc:
@@ -646,7 +699,8 @@ def forget(entry: Entry) -> None:
 
 def hold(path: Path, under: Path, why: str, now: float | None = None) -> Entry:
     """Move PATH, which stands directly in UNDER, into holding for KEEP_DAYS days. A file that
-    appears in it meanwhile moves with it on one drive, and stops the move between drives."""
+    appears in it meanwhile moves with it on one drive, and stops the move between drives. So does
+    a program that has a file in it open for writing, except on /mnt/c, where nobody can tell."""
     path, under = Path(path), Path(under)
     root = holding_root(make=True)
     with locked(root):
@@ -659,7 +713,7 @@ def hold(path: Path, under: Path, why: str, now: float | None = None) -> Entry:
         try:
             entry.save()
             try:
-                rename_new(path, entry.item)
+                rename_private(path, entry.item)
             except OSError as exc:
                 if exc.errno != errno.EXDEV:
                     raise
@@ -698,7 +752,7 @@ def time_grain(folder: Path) -> int:
         got = probe.lstat().st_mtime_ns
     finally:
         probe.unlink()
-    for grain in (1, 100, 1000, 1_000_000, 1_000_000_000):
+    for grain in (1, 100, 1000, 10**6, 10**7, 10**9, 2 * 10**9):  # 10 ms exFAT, 2 s FAT
         if got == want // grain * grain:
             return grain
     raise Refused(f"{folder}'s drive keeps no times that can be put back")
@@ -711,8 +765,12 @@ def put_back_copy(entry: Entry, origin: Path) -> str:
     manifest = entry.folder / "manifest.json"
     if manifest.exists():
         checksums(entry.item, tree)
-        kept = json.loads(manifest.read_text(encoding="utf-8"))
-        wrong = difference({r: Node(**n) for r, n in kept.items()}, tree)
+        try:
+            kept = json.loads(manifest.read_text(encoding="utf-8"))
+            was = {r: Node(**n) for r, n in kept.items()}
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise Refused(f"the list of what was copied, {manifest}, is damaged: {exc}") from None
+        wrong = difference(was, tree)
         if wrong:
             raise Refused(f"the held copy at {entry.item} changed in holding: {wrong}")
     grain = time_grain(origin.parent)
@@ -730,7 +788,8 @@ def put_back_copy(entry: Entry, origin: Path) -> str:
         discard(temp)
         raise
     finer = any(n.mtime_ns % grain for n in tree.values())
-    return f"its times are cut to steps of {grain / 1e9:g} s, the finest that drive keeps" if finer else ""
+    cut = f"its times are cut to steps of {grain / 1e9:g} s, the finest that drive keeps; "
+    return (cut if finer else "") + f"the held copy stays at {entry.item}"
 
 
 def put_back(entry_id: str, now: float | None = None) -> tuple[Entry, str]:

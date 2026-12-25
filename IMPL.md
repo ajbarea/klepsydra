@@ -1026,6 +1026,10 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   a written state, so a kill at any step loses nothing (tested at each step).
 - **Measured on C:** (planted data in the Windows temp folder): it has no `RENAME_NOREPLACE` (a link or a new folder takes the name first instead), ignores `chmod`, and cuts a time set
   from WSL to the second. 306 files took 17 s into holding and 12 s back; a rename on C: keeps everything and is instant.
+- **First review** (Opus, hostile): 2 blocking and 5 should-fix, all fixed with a test each. A save on C: could vanish in the two steps of a single file's rename: it is one step now. A program on Linux
+  that still writes to a file stops a copy (`F_SETLEASE`; C: cannot tell). Left as is: a path over about 4,060 bytes can be held but not undone by the command.
+- **techne first** (the orchestrator, 12-24): the planted cases showed techne's own cleanup deleting a hand-written file in a build folder for good. techne#682, PR techne#683, then a read-only
+  survey (`hygiene.py --no-fetch`, branch `feat/hygiene-no-fetch`), then slice 2. `clean_finished_work` stays off until #683 is merged, both accounts have the plugin, and the planted case is kept live.
 - **For slice 3**: a git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons
   above. techne's `hygiene.py --json` runs `git fetch --prune`, which drops remote-tracking refs: a report needs a mode without it. Its `--auto` SessionStart hook still removes
   merged worktrees for good, and is one of the paths to replace.
