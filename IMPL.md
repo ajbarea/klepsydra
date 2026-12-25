@@ -1,5 +1,16 @@
 # IMPL: klepsydra main
 
+## Branch fix/account-always-1107 (#1107, reopened): no full card loses its account
+- **Seen live** at 974 px: a card on RIT-CS-DQL, worktree shots-968, branch docs/readme-shots-968, showed no account. Its repo's line was a pixel or two short of the icon, and the icon was never tried beside the branch.
+- **Slice**: `accountfit.js` tries two more forms after the icon beside the repo's marks: the icon beside the branch, then the icon in the engine mark's place (`data-swap`), as wide, so nothing is cut or grows.
+  The engine is still said to a screen reader and in the row's hover text. In `wall.css` the repo's widest width counts only the marks a card has.
+- **Verify**: the wall suite's `account_at_every_branch` (both accounts, 432 cards a size, branches of 3 to 44 letters, two lines and one), `account_in_sight`, `labels_never_a_sliver`, `tight_cards_give_and_take`.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (the engine's mark stayed hidden once the second account was gone; a repo's name already cut lost 24 px more where the icon had room elsewhere; three rules no
+  test held), all fixed, each fault put back and caught. Open: a card with no engine mark, on two full lines, still leaves its account out (no engine we run lacks one).
+- **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (half a pixel of allowance still cost a name that just fits two letters), fixed as the reviewer had tried it in a copy, and 2 nits: one test added;
+  left as on main, a line with the icon beside the marks is 3 to 4 px taller than one without an account.
+- **Next**: PR, merge, and the live look at 974 px after the install.
+
 ## Branch feat/account-in-sight-1107 (#1107): the account stays in sight on a narrow Comfortable card
 - **Slice**: `src/fleet/accountfit.js` gives each full card's account the largest form its row has room for: whole, whole beside the repo's marks (before the branch), its first word, that word beside the
   marks, its icon there; left out only when the icon would cut the repo or push out the branch. The first word is used only when no other account starts with it. `wall.js` `seeAccounts()` runs it on every paint
@@ -13,7 +24,7 @@
   account's whole name) and 3 nits, fixed and held by paints repeated at twelve figure sizes. Open: no test for the fit after a note opens (`noteSizes`) or after a classic scrollbar goes (`dropBar`).
 - **Reviewed**: r4 (fresh Opus): 1 Should-fix, the same flip on a card with no branch, whose row went from 24 to 20 px without its account. Only step 2 changes the row's room, and at step 2 the row is now 24 px
   whatever is on it, so no form can ask for the steps again. After its words change, a card may take two paints to settle.
-- **Merged** (#1109, `20095c2c`), not installed yet. Its Needs you find, a passed date over the title in two layouts, has its own issue.
+- **Merged** (#1109, `20095c2c`), installed 12-25; live at 974 px one card still had no account, hence the branch above. Its Needs you find, a passed date over the title in two layouts, is #1111.
 
 ## Branch feat/safari-loop-1061 (#1061, on feat/phone-comfy-1061): the orchestrator moves in Safari
 - **Slice**: Safari draws no VP9 alpha, so each loop has a second copy, `-idle.mp4`, HEVC with alpha. `scripts/idle/hevc.py` makes it from the card's own frames, inside `build.sh`;
