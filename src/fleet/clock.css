@@ -299,7 +299,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 .streams-calm .bar .tally { gap: 4px 14px; }
 .streams-calm .bar .tally b { font-size: 20px; }
 .streams-calm .bar .tally :is(.t-idle, .is-zero:not(.t-working)) { display: none; }
-.streams-calm .bar :is(#ci-open, #backlog-open, #health-open)[data-tone="ok"]:not(:focus-visible) { display: none; }
+.streams-calm .bar :is(#ci-open, #health-open)[data-tone="ok"]:not(:focus-visible) { display: none; }
 .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { display: flex; align-self: center; align-items: center; gap: 10px; }
 /* New session is one of the bar's tools here, not its loudest one. */
 .streams-calm .bar :is(#new-session, #new-kind) { min-height: 28px; background: none; color: var(--text-dim); font-weight: 500; font-size: 13px; border: 1px solid var(--button-line); }
@@ -317,6 +317,12 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 @media (forced-colors: active) {
   .streams-calm .bar .day-ctl button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+/* Under 1280 px the bar closes up and the pill's key goes (its tooltip has it), so the icons cost no second row at 1240. */
+@media (width < 1280px) {
+  .streams-calm .bar { column-gap: 8px; }
+  .streams-calm .bar :is(.lead, .rooms-nav) { column-gap: 10px; }
+  .streams-calm .bar .room-pill kbd { display: none; }
+}
 /* Beside the terminal the new-session button keeps its engine's logo and account; its name stays for a screen reader. */
 @media (width < 1080px) {
   .streams-calm .bar #new-session:has(.ico:not(:empty))::before { content: "+" / ""; font-weight: 600; }
@@ -325,10 +331,13 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 @media (width < 800px) {
   .streams-calm .bar .day-ctl button { padding: 0 6px; }
   .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { gap: 5px; }
-  .streams-calm .bar .room-pill kbd { display: none; }
-  .streams-calm .bar { column-gap: 8px; }
-  .streams-calm .bar :is(.lead, .rooms-nav) { column-gap: 10px; }
   .streams-calm .bar #new-session { padding: 0 6px; gap: 5px; }
+}
+@media (width < 480px) {
+  .streams-calm .bar .day-ctl button { padding: 0 4px; }
+  .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])), .streams-calm .bar .bar-icons { column-gap: 0; }
+  .streams-calm .bar #new-session { padding: 0 4px; }
+  .streams-calm .bar #new-kind { padding: 0 3px; }
 }
 
 /* More: a checkmark column, so a chosen density and a split show without colour. */

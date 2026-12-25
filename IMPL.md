@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch feat/open-work-777 (#777, part 1): Open work is one icon and the shared side panel
+- **Slice**: `ci.js` `workView` says what the bar's GitHub mark and the drawer show; `workdrawer.js` draws both on `sidepanel.js`, which no longer needs an edge tab. The long Open line and its popover are gone; `#backlog` stays for the
+  phone's status sheet alone. `ci_watch.py` writes each repo's `full_name`; `ci.rs` passes it and the unread repos' names to the wall, never to the phone; `open_work_list` opens a list only for a repo in the last reading.
+- **Bar**: "session" leaves New session under 1400 px (was 1360), and the bar's gaps close up under 1440 (caption.css) and on Streams under 1280 and 480 (clock.css), so the icon makes it no taller: measured against main every 10 px, 1520 to 420, on
+  both views. With CI red or Fleet failing, More holds Split, Ledger or the sizes at more widths than before.
+- **Verify**: `node --test src/fleet-ci.test.js src/fleet-sidepanel.test.js`; the wall suite's `open_work`, `work_icon_costs_no_row`, `work_reflows_at_every_size`, `bar_overflow`, `calm_bar`, `one_bar`; `cargo test -p klepsydra-fleet ci::`; `python3 -I fleet/test_ci_watch.py`.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 4 Should-fix (a settings reset kept the panel's width; the bar grew at a few widths; the gear lay over New session's caret near 420; large text broke the names) and 6 nits, all fixed, each held by a test but the wording of comments.
+- **Not here**: opened, closed and merged counts, and a repo's last good count with its age: both need new data from `ci_watch.py` (#777, part 2).
+- **Next**: PR, review, merge; then the watcher restarts so `ci.json` has the owners (until then numbers show without links), and the live look.
+
 ## Branch fix/windows-home-1118 (#1118): the two fixed Windows paths can be moved by a test
 - **Slice**: `lib.sh`, `ci_watch.py`, `trace.py` and `prune_shots.py` build the app's data folder and the briefing folder under `FLEET_WINDOWS_HOME` when it is set. Only `fleet/tests/isolate.py` sets it, so the running fleet keeps today's paths.
   `BRIEFING_WSL_DEFAULT` stays fixed: `briefing_paths` looks for that text in `brief-tail.md`.

@@ -1,7 +1,7 @@
 // What the phone wall's one-row header and its sheets say: which counts lead,
 // what the status button names, whose usage shows, what a card's title is.
 // Free of the DOM so it can be unit tested; phonetop.js draws it.
-import { delta } from "./ci.js";
+import { delta, repoRows } from "./ci.js";
 import { POLLED_HARNESSES, STALE_AFTER_MS } from "../gauge.js";
 import { rowAge } from "./chips.js";
 
@@ -77,22 +77,18 @@ export function usageSplit(rows, holder, nowMs) {
   return { now: rows.filter((r) => r.account === account), all: rows.map((r, i) => [r, i]).sort(([a, i], [b, j]) => place(a) - place(b) || i - j).map(([r]) => r) };
 }
 
-const whole = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null);
-
 /**
  * The Open work table: repos with something open or just closed, the most first, each with its own change
  * since the day before: blank for none, "?" where only other repos have a day of samples.
  */
 export function openRows(backlog, { stale = false } = {}) {
-  const repos = Array.isArray(backlog?.repos) ? backlog.repos : [];
-  const known = !stale && repos.some((r) => Number.isSafeInteger(r?.issues_change));
+  const repos = repoRows(backlog);
+  const known = !stale && repos.some((r) => r.issuesChange !== null);
   const change = (n) => (!known || n === 0 ? "" : delta(n));
-  const moved = (n) => known && Number.isSafeInteger(n) && n !== 0;
+  const moved = (n) => known && Boolean(n);
   const rows = repos
-    .filter((r) => typeof r?.repo === "string" && r.repo)
-    .filter((r) => whole(r.issues) !== 0 || whole(r.prs) !== 0 || moved(r.issues_change) || moved(r.prs_change))
-    .map((r) => ({ repo: r.repo, issues: whole(r.issues), prs: whole(r.prs), issuesChange: change(r.issues_change), prsChange: change(r.prs_change) }))
-    .sort((a, b) => b.issues + b.prs - (a.issues + a.prs) || a.repo.localeCompare(b.repo));
+    .filter((r) => r.issues !== 0 || r.prs !== 0 || moved(r.issuesChange) || moved(r.prsChange))
+    .map(({ repo, issues, prs, issuesChange, prsChange }) => ({ repo, issues, prs, issuesChange: change(issuesChange), prsChange: change(prsChange) }));
   return { rows, known };
 }
 
