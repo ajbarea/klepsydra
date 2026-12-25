@@ -322,7 +322,7 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
 
     for way, (width, height), inset, least in (
         ("upright", (390, 844), {"top": 47, "bottom": 34, "left": 0, "right": 0}, 5),
-        ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, 3),
+        ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, 2),
     ):
         save = lambda choice: prefs.write_text(json.dumps({**json.loads(kept or "{}"), "wall_density": choice}))  # noqa: E731
         save("auto")
@@ -347,9 +347,13 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
             save(choice)
             got = wait_until(page, f"document.getElementById('water-clock').dataset.density === '{choice}'", 10)
             run.check(got, f"{way}: {choice}, saved in the app, reaches the open page", page.evaluate(STREAMS))
+            page.wait_for_timeout(400)
+        s = page.evaluate(STREAMS)
+        run.check(s["streams"] >= max(least, 3), f"{way}: at least {max(least, 3)} whole streams in Compact", s)
         worn = page.evaluate("document.getElementById('wall').dataset.density")
         run.check(worn == "compact", f"{way}: with Density the same as the PC's, the cards wear its choice too", worn)
         save("auto")
+        wait_until(page, "document.getElementById('water-clock').dataset.density === 'comfortable'", 10)  # the streams have room for it, and move to it
 
         # A tap on the water is that stream at that moment: a sheet over the foot of the page, its row still in sight.
         page.evaluate("window.scrollTo(0, 0)")
@@ -458,6 +462,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, .17, .36),
     ):
         ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, reduced_motion="reduce", service_workers="block")
+        wear(ctx, card_density="compact")  # the header over the smallest cards; check_look has it over the figures
         page = ctx.new_page()
         ctx.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": inset})
         opened = []
@@ -559,6 +564,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
 
     # A reading in part, or one the stream can no longer bring up to date, is never "well".
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, service_workers="block")
+    wear(ctx, card_density="compact")  # Full text is on the compact cards; a Comfortable one opens its session
     ctx.add_init_script("{ const Real = window.EventSource; window.EventSource = class extends Real { constructor(...a) { super(...a); window.__stream = this; } }; }")
     page = ctx.new_page()
     state()
@@ -672,7 +678,8 @@ LOOK = """() => {
   });
   const small = [...document.querySelectorAll('button, a, input')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44)
     .filter((b) => !b.matches('.tog, .gh, .branch')).map((b) => b.className || b.id || b.dataset.view);
-  return { density: wall.dataset.density, cards, small, sideways: document.documentElement.scrollWidth - innerWidth, plays: [...wall.querySelectorAll('.card.orchestrator video')].some((v) => shown(v) && !v.paused) };
+  const heads = [...wall.querySelectorAll(':scope > .card .look .figure, :scope > .card .look video')].filter(shown).map((e) => r(e).top);
+  return { first: Math.min(...heads) / innerHeight, columns: getComputedStyle(wall).gridTemplateColumns.split(' ').length, density: wall.dataset.density, cards, small, sideways: document.documentElement.scrollWidth - innerWidth, plays: [...wall.querySelectorAll('.card.orchestrator video')].some((v) => shown(v) && !v.paused) };
 }"""
 
 
@@ -698,6 +705,7 @@ def check_look(run, browser, addr, folder, snapshot, shot):
             page.wait_for_timeout(600)
             s = page.evaluate(LOOK)
             run.check(s["density"] == "comfortable", f"{way}: Comfortable, whatever the PC wears", s["density"])
+            run.check(s["first"] <= (.36 if height < 500 else .22) and s["columns"] == (2 if height < 500 else 1), f"{way}: the first figure starts as high as a compact card, and the columns fill the width", [s["first"], s["columns"]])
             full = [c for c in s["cards"] if c["figure"] and not c["slim"]]
             lead = [c["figure"][0] for c in full if c["lead"]]
             workers = {tuple(c["figure"]) for c in full if not c["lead"]}

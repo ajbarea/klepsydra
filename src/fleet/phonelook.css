@@ -31,7 +31,8 @@
 /* One row to swipe, so the sheet stays low. */
 .look-body .choice-cards { display: flex; gap: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; margin-inline: calc(-1 * var(--space-6)); padding: 2px var(--space-6); width: auto; }
 .look-body .choice-cards button { flex: 0 0 112px; min-height: 44px; scroll-snap-align: center; }
-.look-body .hue-row { margin-top: var(--space-3); min-height: 44px; }
+.look-body .hue-row { margin-top: var(--space-3); }
+.look-body .hue-dial { height: 44px; }
 .look-body .type-toggle { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-4); }
 .look-body .type-toggle .look-note { grid-column: 1 / -1; }
 .look-body .tog { width: 52px; height: 32px; }
@@ -53,9 +54,9 @@
   /* The play button is two lines tall, so the news beside it has two at least. */
   .served .wall > .card:is(.asking, .slim) .said p.reply { -webkit-line-clamp: 2; }
   /* The orchestrator's figure ends at the knees: past it, what he asks and says has the card's whole width. */
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header { grid-area: 1 / 1; }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta { grid-area: 2 / 1; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header { grid-area: 1 / 1; align-self: start; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta { grid-area: 2 / 1; display: flex; flex-direction: column; gap: inherit; } /* a box, or its lines pass the second row by */
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { content: ""; grid-area: 1 / 1 / span 2; width: 0; height: calc(var(--stand-h) - var(--stand-over)); pointer-events: none; }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup) { position: relative; margin-left: calc(var(--space-4) - var(--text-from)); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .epithet { font-size: 11.5px; letter-spacing: 0.02em; }
@@ -64,4 +65,8 @@
 @media (max-height: 500px) and (min-width: 601px) {
   .served .wall:not([data-density="compact"]) > * { --stand-w: 122px; } /* of a 320 px column */
   .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: 150px; }
+}
+/* A tablet held upright has one column too: he is a fifth larger than the workers under him, and stands on his base. */
+@media (min-width: 601px) and (min-height: 501px) {
+  .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: 264px; --stand-over: calc(var(--stand-w) * 13 / 55); }
 }

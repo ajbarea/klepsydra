@@ -2293,9 +2293,9 @@ function wearFit(grid, f) {
   grid.dataset.density = f?.size === "comfortable" ? "comfortable" : "compact";
   set("data-fit", f?.size === "brief" ? "brief" : null);
   set("data-fold", f?.fold ? String(f.fold) : null);
-  set("data-cols", f ? String(f.columns) : null);
+  set("data-cols", f?.columns ? String(f.columns) : null); // a phone says a size alone: its columns are the CSS's
   grid.toggleAttribute("data-lanes", !f?.packed && hasGroups(grid));
-  if (f) grid.style.setProperty("--cols", f.columns);
+  if (f?.columns) grid.style.setProperty("--cols", f.columns);
   else grid.style.removeProperty("--cols");
   grid.toggleAttribute("data-fold-open", Boolean(f?.fold) && foldOpen);
 }
