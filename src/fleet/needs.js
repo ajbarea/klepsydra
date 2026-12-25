@@ -123,6 +123,7 @@ const DATES = [
   ],
 ];
 
+const MONTH = String.raw`(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?`;
 const WEEKDAY = String.raw`(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?,?\s+`;
 /** What may stand between "by" and its date: "5:00 PM ET on", "tomorrow", "the end of", "next". */
 const BETWEEN = String.raw`\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?|[ECMP][SD]?T|UTC|GMT|AoE|noon|midnight|EOD|COB|EOB|close of business|end of|day|week|morning|afternoon|evening|night|today|tonight|tomorrow|is|at|on|the|this|next|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?`;
@@ -134,8 +135,8 @@ const RIGHT_AFTER = new RegExp(String.raw`\b(?:(?:over)?due(?: date| since)?|by|
 const IN_CLAUSE = new RegExp(String.raw`\b(?:(?<!\b(?:late|closed|delayed|canceled|cancelled|postponed)\s)due|deadlines?|before)\b(?:(?!\band\s+(?:I|you|we|he|she|they|it)\b)(?:[^.,;:()]|\b(?:Dr|Prof|Mr|Mrs|Ms)\.))*(?:[\s:,()]+(?:${BETWEEN}))*[\s:,()]*$`, "i");
 /** Talk about a deadline, which makes a past date right after it history: "you asked for a deadline extension on 12-22". */
 const ABOUT = new RegExp(String.raw`\b(?:asked|emailed|wrote|sent)\b[^.,;:()]*\b(?:deadline|due date)(?:\s+extension(?:\s+on)?|\s+on)\s+(?:${WEEKDAY})?$`, "i");
-/** Words that make the date before them a deadline: "the 01-08 abstract deadline", but not "replied 12-22 with deadline 01-08". */
-const NAMES_IT = new RegExp(String.raw`^(?:\s+(?!(?:the|an?)\b)\w+){0,2}\s+deadline\b(?!:?\s+(?:(?:is|now|on|to)\s+)*(?:${WEEKDAY})?\d)`, "i");
+/** Words that make the date before them a deadline: "the 01-08 abstract deadline", but not when it names a date of its own ("replied 12-22 with deadline 01-08"). */
+const NAMES_IT = new RegExp(String.raw`^(?:\s+(?!(?:the|an?)\b)\w+){0,2}\s+deadline\b(?!:?\s+(?:(?:is|was|has|been|now|moved|extended|of|on|to)\s+)*(?:${WEEKDAY})?(?:\d{1,4}-\d|${MONTH}\s+\d))`, "i");
 /** Words that make a past date right after them history, but in "get the form submitted Thu 12-24". */
 const HISTORY = new RegExp(String.raw`^(?!.*\b(?:get|have|be|not)\b[^,;:(]*$).*\b(?:sent|asked|replied|emailed|wrote|submitted|posted|installed|merged|paid|since)\s+(?:again\s+)?(?:on\s+)?(?:${WEEKDAY})?$`, "is");
 const LAST_WEEKDAY = new RegExp(`${WEEKDAY}$`);
