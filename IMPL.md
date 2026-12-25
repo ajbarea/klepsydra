@@ -17,9 +17,11 @@
   two 60 s runs each by turns, Comfortable then Compact, only while the PC is idle. Every run goes in the PR. If the picked cards cost clearly more: stop and tell the orchestrator. Then delete both `src-tauri/target`.
 - **Reviewed**: r4 (fresh Opus, on r3's fixes): the styles are clean, 2 Should-fix in the tests (an arrival was read with reduced motion only; the phone guard did not look inside `:is()`) and 2 nits (a long
   name could reach the menu button while it arrives; the README on the smallest cards), all fixed, each fault put back fails.
-- **Next**: that measurement, the clip, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
+- **Decided 12-24** (the orchestrator, on the numbers in the PR): Compact keeps the moving figure; with it paused Compact is in main's range. Minimized or closed to the tray it stops (about 1% of a thread).
+- **Next**: the quiet repeat with animation off, PR, merge; then delete `src-tauri/target` in both `klepsydra-build-cards_*` stages. Then #1090, then the cards that grow (below, waits for AJ), then #1061.
 
 ## Planned: #1090, the size switch in the top bar (its own small PR, straight after #1051 lands, before the growing cards)
+- **With it**: in `src/fleet/rooms.css` the full Needs you's rule comes after the docked one, so its edge dragged to where it docks previews at full width; swap the two lines (found by #1103's last review).
 - Auto, Comfortable, Compact as three icons after Agents / Streams (`.view-switch`, smaller, with a gap), each with a tooltip and a name; Auto's says what it picked
   (`autoWords`, from feat/wall-fit-968). One saved choice, `wall_density`; bar and Settings always agree. Arrow keys move in it.
 - More goes from the full-width bar on Agents and Streams. Ledger and Split become icons (Split until #221). Wrap up's button and its More entry are removed, with no Settings
