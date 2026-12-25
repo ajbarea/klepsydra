@@ -1012,3 +1012,34 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
   again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
+## Branch fleet-tidy-621 (#621, #1064): one cleanup that cannot lose unfinished work
+- **Slices**, one pull request each: 1 the holding folder and undo; 2 the planted cases; 3 briefing files, then worktrees and branches, then Windows build folders, report
+  only; 4 a timer that only writes its list for a week. Turning removal on is the orchestrator's decision after that week.
+- **PR #514 judged** (3,600 lines, 175 commits behind): this branch starts from main instead, and #514 closes with a link.
+  - *Kept, for slice 3*: how HEPH.md is cut (by position, never by a clock), the brief and queue rules, the folder checks (`not_the_briefing`, `is_state_folder`), the wait on the
+    briefing sync's lock with its timeout, finding techne's `cleanup.py`, and the test cases for all of these.
+  - *Rewritten*: every removal. #514 deletes for good (`rmtree`, `unlink`, `git rm`) after 7 days in `archive/`; here a thing moves to holding and one command brings it back.
+    Its own logger setup too: main has `applog.py` since.
+  - *Dropped*: `--apply`, the saved dry-run list and the timer that prunes, until a week of reports is over.
+- **Slice 1, done**: `fleet/holding.py` (hold, put back, list), `fleet/tidy.py` (`fleet tidy held | undo`), `fleet/test_holding.py`. No part calls `hold` yet, and nothing deletes a held item.
+- **Decided**: on one drive one rename (`RENAME_NOREPLACE`); between drives copy, compare every file, then remove only what was compared. What is held is read from the disk, not from
+  a written state, so a kill at any step loses nothing (tested at each step).
+- **Measured on C:** (planted data in the Windows temp folder): it has no `RENAME_NOREPLACE` (a link takes the name first instead), keeps of a mode only whether it can be written, and cuts
+  a time set from WSL to the second. A read-only file came back read-only. 306 files took 14 s into holding and 12 s back; a rename on C: keeps everything and is instant.
+- **First review** (Opus, hostile): 2 blocking and 5 should-fix, all fixed with a test each. A save on C: could vanish in the two steps of a single file's rename: it is one step now. A program on Linux
+  that still writes to a file stops a copy (`F_SETLEASE`; C: cannot tell). Left as is: a path over about 4,060 bytes can be held but not undone by the command.
+- **Second review**: 1 blocking and 6 should-fix, fixed with a test each. A program that opened a file while the original was being removed lost its text: each file is now removed under a kernel lease,
+  which makes such a program wait and shows it. Undo names what is left of an original, a refused copy never looks held, and private folders above come back private.
+- **Third review**: nothing blocking, 3 should-fix, fixed with a test each. On a memory drive a write through a memory map moves no time, so each file's contents are compared once more under the lease before it goes.
+  Every part copy of a killed undo is named, not only the last. Two checks that worked had no test. A program that is writing is now seen before the folder steps aside.
+- **Fourth review**: 1 blocking, from the third's fix: a save by rename while the contents were read was deleted. Now each file is first moved to a private name, looked at there, and only then deleted, so a later save is a new
+  file that stays. Real saves tried in 670 rounds: 189 landed, none lost. C: again: 306 files in 21.5 s, 12.9 s back.
+- **Fifth review**: nothing blocking, 3 should-fix, fixed: a lone file goes from the name its record holds; the way back over a newer save has a test; the limit is stated again (a program that opens a file in the very
+  instant of its removal is missed: 12 of 275,000 tries aimed at that instant, 1,104 of 47,687 before).
+- **CI's red rooms job** was the clock: at 04:10 UTC midnight has no room for its time beside "now" on a narrow axis, and the page rightly says the date alone. The check now opens the page in a zone where it is midday.
+- **techne first** (the orchestrator, 12-24): done. techne#683 is merged and the installed 64dca236 keeps all 41 planted worktrees with work in them (the old one deleted 39). `clean_finished_work` stays off until the
+  sessions that began before 23:13 are gone; Heph switches it. Next there: the read-only survey (`hygiene.py --no-fetch`, branch `feat/hygiene-no-fetch`), then slice 2.
+- **For slice 3**: a git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons
+  above. techne's `hygiene.py --json` runs `git fetch --prune`, which drops remote-tracking refs: a report needs a mode without it. Its `--auto` SessionStart hook still removes
+  merged worktrees for good, and is one of the paths to replace.
+- **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`.

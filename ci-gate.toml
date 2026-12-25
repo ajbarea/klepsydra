@@ -303,6 +303,14 @@ paths = ["**"]
 run = "python3 -I fleet/test_prune_shots.py"
 
 [[check]]
+id = "holding"
+class = "tests"
+ci = ["ci.yml/test/Holding folder tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mutate"
+fast = "python3 -I fleet/test_holding.py"  # CI also breaks each guard in turn
+
+[[check]]
 id = "whatsnew"
 class = "tests"
 ci = ["ci.yml/test/What's new tests"]

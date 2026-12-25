@@ -166,13 +166,13 @@ def calmed(v):
     return v
 
 
-def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False, motion="reduce", query="", init=None):
+def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False, motion="reduce", query="", init=None, zone=None):
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
     snapshot = shifted(fixture, int(time.time()) - at)
     if calm:
         snapshot = calmed(snapshot)
-    page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme, reduced_motion=motion)
+    page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme, reduced_motion=motion, timezone_id=zone)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     if scheme == "light":
@@ -815,9 +815,9 @@ BESIDE = """async () => {
 }"""
 
 
-def open_streams(browser, port, layout, width, height, needs, motion="reduce", scheme="dark", zoom=True):
+def open_streams(browser, port, layout, width, height, needs, motion="reduce", scheme="dark", zoom=True, zone=None):
     """Today's streams in the app on the sample day; `zoom`: a stream pinned and the view on an hour or two of it."""
-    page = open_wall(browser, port, layout, width, height, needs, scheme=scheme, motion=motion, query="?perf", init=BESIDE_INIT)
+    page = open_wall(browser, port, layout, width, height, needs, scheme=scheme, motion=motion, query="?perf", init=BESIDE_INIT, zone=zone)
     page.evaluate("""async () => { const { shiftDay } = await import('/src/fleet/day.js');
       const day = await (await fetch('/scripts/fixtures/day-demo.json')).json();
       window.__dayView = shiftDay(day, Math.floor(Date.now() / 1000) - day.end); }""")
@@ -1161,6 +1161,12 @@ def drawer_head(run, browser, port, needs):
     run.check(len({str(s) for s in sizes.values()}) == 1, "E, the drawer's head: both buttons keep their size at every width", sizes)
 
 
+def midday():
+    """A time zone in which it is between 12:00 and 13:00 now, so that the last midnight stands far from now and from both ends of the last 24 hours."""
+    east = 12 - time.gmtime().tm_hour
+    return f"Etc/GMT{-east:+d}" if east else "Etc/GMT"  # in these names a minus is east
+
+
 def streams_words(run, browser, port, needs):
     """#1067: along the hours the accent is now's alone, midnight says its time and date in the plain ink, clear of
     its neighbours; and the lock's card says what its gold bands are."""
@@ -1168,7 +1174,7 @@ def streams_words(run, browser, port, needs):
     for scheme in ("dark", "light"):
         for width in (1920, 1280, 960):
             tag = f"the hours at {width}, {scheme}"
-            page = open_streams(browser, port, "E", width, 1000, needs, scheme=scheme, zoom=False)
+            page = open_streams(browser, port, "E", width, 1000, needs, scheme=scheme, zoom=False, zone=midday())
             for drawer in (False, True):
                 if drawer:
                     page.click("#needs-pill")
@@ -1177,9 +1183,8 @@ def streams_words(run, browser, port, needs):
                 edges = sorted([[b["left"], b["right"]] for b in a["boxes"]] + ([a["now"]] if a["now"] else []))
                 run.check(all(x[1] <= y[0] for x, y in zip(edges, edges[1:])) and edges[0][0] >= 0 and edges[-1][1] <= a["plot"], f"{tag}, drawer {drawer}: no word overlaps another or the ends", edges)
                 night = a["night"]
-                # Near either end of the last 24 hours it may say its date alone, or give way: the demo's day ends when the suite runs.
-                if time.localtime().tm_hour in range(5, 21):
-                    run.check(night is not None and night["text"].startswith("00:00 "), f"{tag}, drawer {drawer}: midnight says 00:00 and its date", a["boxes"])
+                # Near now or an end it says its date alone, or gives way (fleet-calm.test.js): never at midday.
+                run.check(night is not None and night["text"].startswith("00:00 "), f"{tag}, drawer {drawer}: midnight says 00:00 and its date", a["boxes"])
                 if night:
                     run.check(near(a["word"], a["text"]) and not near(a["word"], a["gold"]), f"{tag}, drawer {drawer}: in the plain ink, not now's", [a["word"], a["text"], a["gold"]])
                     run.check(a["hourLine"][3] < a["line"][3] < 90 and not near(a["line"], a["gold"]), f"{tag}, drawer {drawer}: its line neutral, a little stronger than an hour's", [a["line"], a["hourLine"]])

@@ -109,6 +109,9 @@ jobs:
         run: python3 -I fleet/test_flog.py
       - name: Screenshot prune tests
         run: python3 -I fleet/test_prune_shots.py
+      - name: Holding folder tests
+        # The second run breaks each guard in turn: a test must then fail.
+        run: python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mutate
       - name: Guard log tests
         run: python3 -I fleet/test_guard_log.py
       - name: What's new tests
