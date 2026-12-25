@@ -9919,6 +9919,9 @@ def open_settings(wall, width=1920, height=1000, scheme="light", init="", path="
     return page
 
 
+SETTINGS_ROWS = 20  # on Windows; Ping has no row elsewhere
+
+
 def settings_view(wall):
     """The settings page (#384) at 1920 and 390 in each colour
     scheme, emulated for real: it stands in the wall's place with every row
@@ -9934,7 +9937,7 @@ def settings_view(wall):
             st = page.evaluate(SETTINGS_STATE)
             tag = f"{width} {scheme}"
             seen[(width, scheme)] = st
-            wall.check(st["open"] and len(st["rows"]) == 20 and st["nav"] == 7, f"{tag}: the page stands in the wall's place with 20 rows in 7 sections", st)
+            wall.check(st["open"] and len(st["rows"]) == SETTINGS_ROWS and st["nav"] == 7, f"{tag}: the page stands in the wall's place with {SETTINGS_ROWS} rows in 7 sections", st)
             wall.check(TRANSPARENT not in (st["knobOff"], st["fillOff"]), f"{tag}: an off toggle's knob and track are drawn", [st["knobOff"], st["fillOff"]])
             # Measured with the pointer still over it: wall.css's button:hover must not hide the new state.
             page.click("#row-compact .tog")
@@ -9965,7 +9968,7 @@ def settings_view(wall):
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
                 after = page.evaluate(SETTINGS_STATE)
-                wall.check(len(after["rows"]) == 20 and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
+                wall.check(len(after["rows"]) == SETTINGS_ROWS and after["open"], "Escape in the search clears it and stays on the page", [len(after["rows"]), after["open"]])
                 page.focus("#row-new_session_default select")
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(50)
@@ -10062,7 +10065,7 @@ def settings_rows_show_answers(wall):
     page.wait_for_timeout(SETTLE_MS)
     st = page.evaluate(SETTINGS_STATE)
     wall.check(
-        "ping" not in st["rows"] and len(st["rows"]) == 18 and st["autostart"] == "Start at login",
+        "ping" not in st["rows"] and len(st["rows"]) == SETTINGS_ROWS - 1 and st["autostart"] == "Start at login",
         "off Windows: no Ping row, and autostart is 'Start at login'",
         st["rows"],
     )
