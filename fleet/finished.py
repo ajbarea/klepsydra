@@ -82,6 +82,36 @@ def ask() -> list[dict]:
     return repos
 
 
+def locks(repo: str) -> dict[str, str]:
+    """What `git worktree lock --reason` said of each locked worktree of REPO, by its path. A lock
+    is how a finished worktree is kept on purpose. {} when git does not answer: techne still holds
+    each one, and only the words are missing."""
+    cmd = ["git", "--no-optional-locks", "-C", repo, "worktree", "list", "--porcelain", "-z"]
+    # git names its own repo in GIT_DIR for what a hook or an alias starts, and that wins over -C.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        out = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=60, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    said, at = {}, ""
+    for line in os.fsdecode(out.stdout).split("\0"):
+        key, _, value = line.partition(" ")
+        if key == "worktree":
+            at = value
+        elif key == "locked":
+            said[at] = value.strip()
+    return said
+
+
+def with_lock(one: Found, said: dict[str, str]) -> Found:
+    """ONE, with the words of its lock. A folder that is not there may be on a drive that is out."""
+    if one.path not in said:
+        return one
+    gone = "" if os.path.lexists(one.path) else "; its folder is not there now"
+    locked = "" if "locked" in one.why else "; locked"  # since techne looked
+    return one._replace(why=one.why + locked + (f"; the lock says: {said[one.path]}" if said[one.path] else "") + gone)
+
+
 def last_write(top: Path) -> float:
     """The newest modification time of anything in TOP, links themselves and not their targets.
     Raises OSError for a folder that cannot be read."""
@@ -124,13 +154,17 @@ def survey(clock: Callable[[], float] = time.time) -> Survey:
             if repo["error"]:
                 unread.append((repo["name"], repo["error"]))
                 continue
+            said = locks(repo["path"])
             for item in repo["items"]:
                 one = Found(repo["name"], item["kind"], item["name"], item["path"], item["reason"])
                 if one.kind in TAKEN and not sound(one):
                     raise ValueError(f"an item that names nothing: {one}")
+                one = with_lock(one, said)
                 if one.kind in TAKEN and item["group"] == "remove" and item["auto"] is True:
                     held = held_by(Path(one.path), clock) if one.kind == "worktree" else ""
-                    if held:
+                    if one.path in said:
+                        kept.append(one)
+                    elif held:
                         kept.append(one._replace(why=f"{one.why}; {held}"))
                     else:
                         done.append(one)
