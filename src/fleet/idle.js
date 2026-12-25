@@ -147,6 +147,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const watched = new Set();
   const onScreen = new WeakSet();
   const heard = new WeakSet();
+  const played = new WeakSet(); // has played, and was not refused since
   // A loop that cannot play is said once and tried no more until its sources change (setLoop's key).
   const broken = (v) => v.dataset.broken !== undefined && v.dataset.broken === v.dataset.key;
   const refused = (v) => v.dataset.refused !== undefined && v.dataset.refused === v.dataset.key;
@@ -155,6 +156,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
     if (err?.name === "NotAllowedError") {
       if (!refused(v)) failed(err, v);
       v.dataset.refused = v.dataset.key;
+      played.delete(v);
       return;
     }
     v.dataset.broken = v.dataset.key;
@@ -187,8 +189,8 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
     for (const v of watched) update(v);
   };
   // WebKit settles that refusal as it makes the element, until a tap plays it (its initializeMediaSession).
-  // So back on the page, once one card's loop was refused, each that never loaded gets a new element: one further
-  // down was made under the same rule and never asked. The portrait opens by a tap, which is leave enough.
+  // So back on the page, once one card's loop was refused, each that has not played gets a new element: one further
+  // down was made under the same rule and never asked, though it may have loaded. The portrait opens by a tap, which is leave enough.
   const renew = (v) => {
     const next = Object.assign(loopVideo(v.ownerDocument), { poster: v.poster });
     Object.assign(next.dataset, v.dataset);
@@ -199,7 +201,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   };
   doc.addEventListener("visibilitychange", () => {
     const cards = doc.hidden ? [] : [...watched].filter((v) => v.className === "loop");
-    if (cards.some(refused)) for (const v of cards) if (refused(v) || v.readyState === 0) renew(v);
+    if (cards.some(refused)) for (const v of cards) if (!played.has(v)) renew(v);
     all();
   });
   doc.addEventListener("restchange", all);
@@ -209,7 +211,10 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
       if (!heard.has(v)) {
         heard.add(v);
         v.addEventListener("error", sourceFailed, true);
-        v.addEventListener("playing", () => delete v.dataset.refused); // it may after all: kept from now on
+        v.addEventListener("playing", () => {
+          played.add(v); // it may, so it is kept
+          delete v.dataset.refused;
+        });
       }
       watched.add(v);
       seen.observe(v); // a no-op for one already observed

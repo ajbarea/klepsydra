@@ -394,21 +394,40 @@ test("#1061: a loop the phone refuses to start, to save power, is said once and 
   await back();
   assert.equal(made, 3, "a loop that plays is kept");
 
-  // One further down the page was made under the same rule, though never asked; one that has loaded stays.
+  // One further down the page was made under the same rule, though never asked, and may have loaded; one that has played stays.
   saving = true;
   const card2 = (key, more) => Object.assign(video(), { className: "loop", dataset: { key }, children: [{ src: `x/${key}.mp4` }], ...more });
-  const [top, below, loaded] = [card2("top"), card2("below"), card2("loaded", { readyState: 4 })];
-  away.add(below).add(loaded);
-  for (const v of [top, below, loaded]) loops.watch(v);
+  const [top, below, plays] = [card2("top"), card2("below", { readyState: 1 }), card2("plays", { readyState: 4 })];
+  away.add(below).add(plays);
+  for (const v of [top, below, plays]) loops.watch(v);
+  plays.on.playing();
   await wait();
   assert.deepEqual([top.plays, below.plays], [1, 0], "only the one in sight was asked");
   saving = false;
   await back();
   away.clear();
-  assert.equal(loaded.became, undefined, "a loop that has loaded keeps its element");
+  assert.equal(plays.became, undefined, "a loop that has played keeps its element");
   seen([{ target: below.became, isIntersecting: true }]);
   assert.deepEqual([top.became.paused, below.became.paused], [false, false], "scrolled to later, it moves too");
-  for (const v of [top.became, below.became, loaded]) loops.drop(v);
+  for (const v of [top.became, below.became, plays]) loops.drop(v);
+  said.length = 1;
+  // Nothing refused, as in Chrome and the app: one that never played, out of sight, keeps its element.
+  const idle = card2("idle");
+  away.add(idle);
+  loops.watch(idle);
+  await back();
+  assert.equal(idle.became, undefined, "no refusal, no new element");
+  loops.drop(idle);
+  // One that has played and is refused later is stuck as well.
+  saving = true;
+  const later = card2("later");
+  loops.watch(later);
+  later.on.playing();
+  await wait();
+  saving = false;
+  await back();
+  assert.equal(later.became?.paused, false, "refused after it had played, it starts anew");
+  loops.drop(later.became);
   said.length = 1;
 
   // Another copy refused is another thing said; and one refused can still break, and is then left alone.
