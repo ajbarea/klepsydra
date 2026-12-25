@@ -117,6 +117,10 @@
   background: none;
 }
 @container wall (min-width: 856px) and (max-width: 1291.98px) { .wall:not([data-density="compact"]) > .card.orchestrator:not(.has-figure) { --face-x: 24px; --face-y: 10px; } } /* his larger portrait's place (wall.css) */
+/* An arrival's banner ends short of the menu button, and its name takes the size that fits: whole on the narrowest card. */
+.wall:not([data-density="compact"]) > .card .herald { container-type: inline-size; }
+.wall:not([data-density="compact"]) > .card.has-menu .herald { right: 38px; }
+.wall:not([data-density="compact"]) > .card .herald-name { font-size: clamp(16px, 14cqi, 30px); }
 /* A long crew takes a line of its own rather than cut the name. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header:has(.marks > :nth-child(4)) { grid-template-areas: "name name" "marks marks" "epithet epithet" "task task"; }
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header:has(.marks > :nth-child(4)) .marks { justify-self: start; margin-left: 0; }

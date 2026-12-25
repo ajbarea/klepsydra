@@ -1141,7 +1141,7 @@ cross the face, so its arcs ride a small plinth beside the name instead (a slim 
 same thick and thin arcs in the same order, and the speaking waves rise behind
 the head. A medallion keeps its round portrait and ring. A new
 card's figure steps in and its light rises, once, unless the system asks for
-reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait and its ring; the
+reduced motion, and a line ("NAME has arrived!", on the smallest cards the name alone) announces it once. Compact keeps the round portrait and its ring; the
 orchestrator's figure has the row of arcs at its foot there, and the waves behind his head.
 
 A character with an idle loop (Hephaestus, and Athena, the orchestrator's other

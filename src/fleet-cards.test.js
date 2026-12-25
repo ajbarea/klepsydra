@@ -60,7 +60,30 @@ test("a character's name reads at 4.5:1 in its own colour on the card", () => {
   }
 });
 
+/** A selector list's parts at its top level: commas inside brackets part nothing. */
+function parts(list) {
+  let depth = 0;
+  return [...list].reduce((out, ch) => {
+    depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
+    if (ch === "," && !depth) out.push("");
+    else out[out.length - 1] += ch;
+    return out;
+  }, [""]);
+}
+
+/** Every selector a list stands for, each :is() written out: a guard on one of its branches guards no other. */
+function each(list) {
+  return parts(list).flatMap((sel) => {
+    const at = sel.indexOf(":is(");
+    if (at < 0) return [sel];
+    let end = at + 4;
+    for (let depth = 1; depth; end++) depth += sel[end] === "(" ? 1 : sel[end] === ")" ? -1 : 0;
+    return parts(sel.slice(at + 4, end - 1)).flatMap((branch) => each(sel.slice(0, at) + branch.trim() + sel.slice(end)));
+  });
+}
+
 test("the phone's page keeps its own compact card", () => {
+  assert.deepEqual(each(".a:is(.b, .c:is(.d, .e)) .f, .g"), [".a.b .f", ".a.c.d .f", ".a.c.e .f", " .g"]);
   for (const [, sel] of cards.matchAll(/\n([^\n@{}]*\[data-(?:density="compact"|fit="brief")\][^{]*)\{/g)) {
     if (!sel.includes(':not([data-density="compact"])')) assert.ok(sel.trim().startsWith(":root:not(.served) "), sel);
   }
@@ -69,9 +92,7 @@ test("the phone's page keeps its own compact card", () => {
   let seen = 0;
   for (const [, sels, body] of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const looks = (sel) => sel.includes(':not([data-density="compact"])') || sel.includes(":root:not(.served)");
-    let depth = 0; // a list is as wide as its widest selector; commas inside :is() part nothing
-    const list = [...sels].reduce((out, ch) => { depth += ch === "(" ? 1 : ch === ")" ? -1 : 0; if (ch === "," && !depth) out.push(""); else out[out.length - 1] += ch; return out; }, [""]);
-    if (list.every(looks)) continue;
+    if (each(sels).every(looks)) continue;
     seen++;
     for (const line of body.split(";").map((x) => x.trim()).filter(Boolean)) assert.match(line, /^--/, `${sels.trim()} { ${line} }`);
   }

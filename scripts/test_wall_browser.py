@@ -1349,6 +1349,7 @@ CARDS_READ = """async ([shot, inked]) => {
     // On the smallest card a note, an End to undo or a wrap-up line lies over its rows, by design.
     const lid = document.querySelector('#wall[data-fit="brief"]') && [...card.querySelectorAll('.note, .ending, .wrapup')].find((e) => e.checkVisibility() && e.textContent.trim());
     const under = lid?.getBoundingClientRect(), lines = [];
+    const keys = [...card.querySelectorAll('button:not(.look)')].filter((b) => b.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map((el) => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { el, left, right, top, bottom }; });
     const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const el = n.parentElement, s = getComputedStyle(el), size = parseFloat(s.fontSize);
@@ -1371,6 +1372,8 @@ CARDS_READ = """async ([shot, inked]) => {
         const on = lines.find((l) => l.el !== el && Math.min(l.right, box.right) - Math.max(l.left, box.left) > 4 && Math.min(l.bottom, box.bottom) - Math.max(l.top, box.top) > 5);
         if (on) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `over ${on.el.className || on.el.tagName}`]);
         lines.push({ el, ...box });
+        const key = keys.find((k) => !k.el.contains(el) && Math.min(k.right, box.right) - Math.max(k.left, box.left) > 3 && Math.min(k.bottom, box.bottom) - Math.max(k.top, box.top) > 3);
+        if (key) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `over the button ${key.el.className}`]);
         const gap = box.left < 0 || box.right > img.width || box.top < 0 || box.bottom > img.height ? 0 : blank(box);
         if (gap > Math.max(3 * size, 18)) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `${gap} px of ${Math.round(box.right - box.left)} not drawn`]);
       }
@@ -1472,14 +1475,27 @@ def cards_read(wall, look):
                 show("needs_you", asked=WRAPUP_SAMPLE["answers"])
                 read(f"{scheme}, wrapping up")
                 show("needs_you")
-                # An arrival as the app plays it, stopped halfway: what it hides, it hides itself.
-                held = page.evaluate("""() => { const wall = document.getElementById('wall');
-                  for (const c of wall.querySelectorAll(':scope > .card')) { c.querySelector('.herald-name').textContent ||= c.querySelector('.name').textContent; c.classList.add('arriving'); }
-                  for (const a of wall.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; }
-                  return [...wall.querySelectorAll('.herald')].filter((h) => h.checkVisibility() && getComputedStyle(h).opacity === '1').length; }""")
-                read(f"{scheme}, arriving", held=True)
-                wall.check(held >= 9, f"{look}, {scheme}: the banners were up", held)
-                page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .arriving')) c.classList.remove('arriving'); }")
+                # An arrival as the app plays it, with motion and without, stopped halfway: what it hides, it hides itself.
+                for motion in ("no-preference", "reduce"):
+                    page.emulate_media(reduced_motion=motion)
+                    held = page.evaluate("""() => { const wall = document.getElementById('wall');
+                      for (const c of wall.querySelectorAll(':scope > .card')) { c.querySelector('.herald-name').textContent ||= c.querySelector('.name').textContent; c.classList.add('arriving'); }
+                      for (const a of wall.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; }
+                      return [...wall.querySelectorAll('.herald')].filter((h) => h.checkVisibility() && getComputedStyle(h).opacity === '1').length; }""")
+                    read(f"{scheme}, arriving, {motion}", held=True)
+                    wall.check(held >= 9, f"{look}, {scheme}, {motion}: the banners were up", held)
+                    page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .arriving')) c.classList.remove('arriving'); }")
+            if look == "comfortable" and theme == "kourai" and scheme == "light":
+                # The longest worker's name arrives whole on the narrowest cards, clear of the menu button.
+                page.set_viewport_size({"width": 960, "height": height})
+                page.wait_for_timeout(SETTLE_MS)
+                cut = page.evaluate("""() => [...document.querySelectorAll('#wall > .card.has-menu')].map((c) => {
+                  const name = c.querySelector('.herald-name'), was = name.textContent; name.textContent = 'Dokimasia'; c.classList.add('arriving');
+                  const out = { wide: Math.round(c.offsetWidth), whole: name.scrollWidth <= name.clientWidth, clear: c.querySelector('.herald').getBoundingClientRect().right <= c.querySelector('button.menu').getBoundingClientRect().left };
+                  name.textContent = was; c.classList.remove('arriving'); return out; })""")
+                wall.check(len(cut) >= 5 and all(c["whole"] and c["clear"] for c in cut), "a long name arrives whole on a narrow card, clear of its menu", cut)
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_timeout(SETTLE_MS)
             for card in (asking, failed):
                 page.locator(f"{card} .menu").hover()
                 read(f"{scheme}, {'asking' if card == asking else 'in error'}, its menu hovered")

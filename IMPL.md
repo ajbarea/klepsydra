@@ -15,7 +15,9 @@
 - **Left as it is**: above status lanes the orchestrator's figure grows with his row, so his text starts further right as it does (the growing cards replace that rule).
 - **CPU** (approved 12-24): main at 4bf3f469 (stage `klepsydra-build-cards_main`, built) against this branch (stage `klepsydra-build-cards_pick`), never installed, 8 demo sessions, wall maximized at 1920,
   two 60 s runs each by turns, Comfortable then Compact, only while the PC is idle. Every run goes in the PR. If the picked cards cost clearly more: stop and tell the orchestrator. Then delete both `src-tauri/target`.
-- **Next**: the verify pass of r3's fixes, that measurement, the clip, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
+- **Reviewed**: r4 (fresh Opus, on r3's fixes): the styles are clean, 2 Should-fix in the tests (an arrival was read with reduced motion only; the phone guard did not look inside `:is()`) and 2 nits (a long
+  name could reach the menu button while it arrives; the README on the smallest cards), all fixed, each fault put back fails.
+- **Next**: that measurement, the clip, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
 
 ## Planned: #1090, the size switch in the top bar (its own small PR, straight after #1051 lands, before the growing cards)
 - Auto, Comfortable, Compact as three icons after Agents / Streams (`.view-switch`, smaller, with a gap), each with a tooltip and a name; Auto's says what it picked
