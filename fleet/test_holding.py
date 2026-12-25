@@ -949,10 +949,10 @@ class ReviewTwo(Case):
                         if moment == "before":
                             late[0].stdout.readline()  # it has the file open
 
-                def remove(path, node):
+                def remove(path, node, aside):
                     if moment == "before":
                         late_open(path)
-                    real_remove(path, node)
+                    real_remove(path, node, aside)
 
                 def lease(fd, name):
                     got = real_lease(fd, name)
@@ -1184,14 +1184,14 @@ class ReviewThree(Case):
     def test_a_save_by_rename_at_any_moment_of_a_removal_is_kept(self):
         """It breaks no lease, and an open file still gives the old one's bytes and times."""
         for name in ("src/run.sh", "to-src"):
-            for moment in ("before its name is taken", "after"):
+            for moment in ("before its name is taken", "after", "both"):
                 with self.subTest(name, moment=moment):
                     d = plant(self.far / "p", small=True)
                     real, late = holding.rename_private, []
 
                     def save(folder):
-                        late.append(1)
-                        (folder / "new").write_text("saved late")
+                        late.append(f"save {len(late)}")
+                        (folder / "new").write_text(late[-1])
                         os.replace(folder / "new", folder / Path(name).name)
 
                     def rename(old, new):
@@ -1199,20 +1199,76 @@ class ReviewThree(Case):
                         if here and not late and moment != "after":
                             save(old.parent)
                         real(old, new)
-                        if here and not late:
+                        if here and len(late) < (2 if moment == "both" else 1):
                             save(old.parent)
 
                     with (
                         mock.patch.object(holding, "rename_private", rename),
-                        self.assertRaisesRegex(Unfinished, "is left at"),
+                        self.assertRaisesRegex(Unfinished, "is left at") as said,
                     ):
                         self.hold(d)
-                    self.assertEqual(late, [1])
                     [entry] = holding.entries()
-                    self.assertEqual((entry.aside / name).read_text(), "saved late")
+                    self.assertEqual((entry.aside / name).read_text(), late[-1])
+                    if moment == "both":
+                        [first] = (entry.aside / name).parent.glob(".fleet-tidy-*")
+                        self.assertEqual(first.read_text(), "save 0")
+                        self.assertIn(str(first), str(said.exception))
                     self.assertTrue(entry.held)
                     clear(entry.aside)
                     clear(self.state / "holding")
+
+    def test_a_lone_file_goes_from_the_name_its_record_holds(self):
+        f = self.far / "alone"
+        f.write_text("x")
+        real, there = Path.unlink, []
+
+        def unlink(path, missing_ok=False):
+            if path.parent == self.far:
+                there.append((path, holding.entries()[0].aside))
+            real(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", unlink):
+            self.hold(f)
+        [(gone, named)] = there
+        self.assertEqual(gone, named)
+
+    def test_an_edit_at_the_last_moment_where_no_lease_tells(self):
+        d = plant(self.far / "p", small=True)
+        real, late = holding.rename_private, []
+
+        def rename(old, new):
+            if old.name == "run.sh":
+                late.append(old.write_text("edited in place"))
+            real(old, new)
+
+        with (
+            mock.patch.object(holding, "lease", lambda fd, name: False),
+            mock.patch.object(holding, "rename_private", rename),
+            self.assertRaisesRegex(Unfinished, "changed after it was copied"),
+        ):
+            self.hold(d)
+        [entry] = holding.entries()
+        self.assertEqual((entry.aside / "src/run.sh").read_text(), "edited in place")
+
+    def test_the_contents_are_read_under_the_lease(self):
+        """What is written before it, with the old time put back, shows in the contents alone."""
+        d = plant(self.far / "p", small=True)
+        real = holding.lease
+
+        def lease(fd, name):
+            if name.startswith("/") and name.endswith("run.sh"):  # the removal's, by full path
+                st = os.stat(name)
+                Path(name).write_bytes(b"#" * st.st_size)
+                os.utime(name, ns=(st.st_atime_ns, st.st_mtime_ns))
+            return real(fd, name)
+
+        with (
+            mock.patch.object(holding, "lease", lease),
+            self.assertRaisesRegex(Unfinished, "changed after it was copied"),
+        ):
+            self.hold(d)
+        [entry] = holding.entries()
+        self.assertEqual(set((entry.aside / "src/run.sh").read_bytes()), {ord("#")})
 
     def test_a_writer_that_opens_a_file_just_before_its_name_is_taken(self):
         d = plant(self.far / "p", small=True)
@@ -1675,8 +1731,13 @@ MUTANTS = [
     ("a save at the last moment is removed", H, "if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):", "if False:"),
     ("a file is known by its time alone", H, "if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*", "if (*node.seen[:2], st.st_mtime_ns) != (*"),
     ("a file stays open where that hides it", H, "            os.close(fd)\n            fd = -1", "            pass"),
-    ("a file goes under its own name", H, "    rename_private(path, away)\n    try:\n        st = away.lstat()", "    away = path\n    try:\n        st = away.lstat()"),
-    ("what was not removed keeps the private name", H, "            rename_new(away, path)", "            pass"),
+    ("a file goes under its own name", H, "        rename_private(path, away)\n    try:\n        st = away.lstat()", "        away = path\n    try:\n        st = away.lstat()"),
+    ("what was not removed keeps the private name", H, "                rename_new(away, path)", "                pass"),
+    ("the way back goes over a newer save", H, "                rename_new(away, path)", "                os.rename(away, path)"),
+    ("the one before is not named", H, "if isinstance(exc, OSError) and os.path.lexists(away):", "if False:"),
+    ("a lone file gets a name no record holds", H, "    if path != aside:", "    if True:"),
+    ("the time is not looked at again", H, "if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):", "if (st.st_dev, st.st_ino) != node.seen[:2]:"),
+    ("the contents are read before the lease", H, "        leased = lease(fd, str(path))\n        # A write through a memory map need not move a memory drive's times, so its contents too.\n        if digest_of(fd) != node.sha256:", "        early = digest_of(fd)\n        leased = lease(fd, str(path))\n        if early != node.sha256:"),
     ("a dropped one loses its record first", H, '("manifest.json.tmp", "manifest.json", "record.json.tmp", "record.json")', '("record.json", "manifest.json.tmp", "manifest.json", "record.json.tmp")'),
     ("the time file has no name", H, "    grain = time_grain(temp)", '    grain = time_grain(temp.with_name(".fleet-tidy-time"))'),
     ("one that goes meanwhile is listed", H, "if not e.error or begun(e.folder)", "if True"),

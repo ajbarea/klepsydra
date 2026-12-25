@@ -656,28 +656,36 @@ def digest_of(fd: int) -> str:
 
 
 @contextlib.contextmanager
-def taken(path: Path, node: Node) -> Iterator[Path]:
+def taken(path: Path, node: Node, aside: Path) -> Iterator[Path]:
     """PATH under a private name beside it, if it is the very one NODE saw copied. A save by rename
     can land on a name at any moment, so the name is emptied first and what stood there looked at
     then: a save before that is seen, and one after it is a new file that stays. On any error it
-    goes back to its name, unless something newer has that."""
-    away = path.with_name(f".fleet-tidy-{secrets.token_hex(6)}")
-    rename_private(path, away)
+    goes back to its name, unless something newer has that. A lone file already stands at ASIDE, the
+    private name its record holds: a second one would be named nowhere after a kill."""
+    away = path
+    if path != aside:
+        away = path.with_name(f".fleet-tidy-{secrets.token_hex(6)}")
+        rename_private(path, away)
     try:
         st = away.lstat()
         # Not its change time: this rename, and deleting another name of a hard link, move that.
         if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):
             raise OSError(errno.EBUSY, "it changed after it was copied", str(path))
         yield away
-    except BaseException:
-        with contextlib.suppress(OSError):
-            rename_new(away, path)
+    except BaseException as exc:
+        if away != path:
+            try:
+                rename_new(away, path)
+            except OSError:
+                if isinstance(exc, OSError) and os.path.lexists(away):
+                    what = f"{exc.strerror}, and again since: the one before is at {away}"
+                    raise OSError(exc.errno, what, str(path)) from None
         raise
 
 
-def remove_file(path: Path, node: Node) -> None:
-    """Delete the original file at PATH if it is still the very one NODE saw copied and nobody is
-    writing to it. A writer that comes meanwhile waits at the lease, and is seen."""
+def remove_file(path: Path, node: Node, aside: Path) -> None:
+    """Delete the original file at PATH, in ASIDE, if it is still the very one NODE saw copied and
+    nobody is writing to it. A writer that comes meanwhile waits at the lease, and is seen."""
     fd = os.open(path, READ)
     try:
         leased = lease(fd, str(path))
@@ -687,8 +695,9 @@ def remove_file(path: Path, node: Node) -> None:
         if not leased:  # /mnt/c cannot find a file under its new name while it is open here
             os.close(fd)
             fd = -1
-        with taken(path, node) as away:
-            # Last, as nobody can open it by its name any more.
+        with taken(path, node, aside) as away:
+            # Last, as nobody finds it by its name any more. One that found it before and comes to
+            # the lease only after this line is missed: see hold().
             if leased and fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:
                 raise OSError(errno.EBUSY, "a program is opening it for writing", str(path))
             away.unlink()
@@ -718,9 +727,9 @@ def remove_original(aside: Path, tree: Tree) -> None:
             path.rmdir()  # refuses a folder that holds anything
             continue
         if node.kind == "file":
-            remove_file(path, node)
+            remove_file(path, node, aside)
             continue
-        with taken(path, node) as away:  # a link cannot be edited, only replaced
+        with taken(path, node, aside) as away:  # a link cannot be edited, only replaced
             away.unlink()
 
 
@@ -802,7 +811,8 @@ def forget(entry: Entry) -> None:
 def hold(path: Path, under: Path, why: str, now: float | None = None) -> Entry:
     """Move PATH, which stands directly in UNDER, into holding for KEEP_DAYS days. A file that
     appears in it meanwhile moves with it on one drive, and stops the move between drives. So does
-    a program that has a file in it open for writing, except on /mnt/c, where nobody can tell."""
+    a program that has a file in it open for writing, but for two gaps: one that opens a file in
+    the very instant of its removal, and anything on /mnt/c, where nobody can tell."""
     path, under = Path(path), Path(under)
     root = holding_root(make=True)
     with locked(root):
