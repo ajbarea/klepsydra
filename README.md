@@ -1555,10 +1555,14 @@ answer.
 item's first link, **C** copies it, **E** marks it done, and **U** undoes the
 last Done while its toast shows. A blocked session's row has **Answer**,
 which brings up its terminal as the card's **Open terminal** does, and
-**Show card**. A due chip shows the date an item names (a date in its title,
-such as "Thu 11-26"), amber when due today. When nothing is due today and no
-session is blocked, a line names the next dated item. On a phone, swipe an
-item right to mark it done.
+**Show card**. A due chip shows an item's deadline, amber when due today: the
+date in its bold title, such as "Thu 11-26", or one after "due", "deadline",
+"by", "before" or "no later than", or before "due" or "deadline" in the same
+clause. A past one must stand closer to the word, so that history is not called
+late. An item with no bold title may open with its date. Any other date is
+history and gets no chip, nor does one in a link or code. When nothing is due
+today and no session is blocked, a line names the next dated item. On a phone,
+swipe an item right to mark it done.
 
 **Done writes the file.** The app removes the item's exact lines, nested
 steps included, and replaces the file atomically. It reads the file again

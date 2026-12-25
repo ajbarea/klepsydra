@@ -58,6 +58,22 @@ def main():
         all(t in out for t in ["11-26", "Wed", "14:30", "2026-12-01"]),
         out,
     )
+    lines = [
+        "due on Fri 01-08",
+        "by noon, Fri 01-08",
+        "by Friday (01-08)",
+        "sent Tue 12-22",
+        "by noon ET on Thurs 12-24",
+        "overdue since 12-20",
+    ]
+    held = scrub("\n".join(f"- **Reznik:** {line}" for line in lines))
+    check(
+        "the words that tell a deadline from history stay beside the date",
+        all(line in held for line in lines)
+        and "Reznik" not in held
+        and "Day" not in scrub("- Dr. Day"),
+        held,
+    )
     check(
         "shape stays: one line per line",
         len(out.split("\n")) == len(FILE.split("\n")),
