@@ -16,6 +16,7 @@ Needs Playwright's Chromium (`uvx playwright install chromium`).
 """
 
 import argparse
+import datetime
 import functools
 import http.server
 import json
@@ -258,6 +259,7 @@ def checks(run, browser, port, needs, shots):
                 flow_e_wrap(run, browser, port, needs, width, height)
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
+    flow_dates(run, browser, port)
     view_switch(run, browser, port, needs)
     show_card(run, browser, port, needs)
     beside_streams(run, browser, port, needs)
@@ -1778,6 +1780,34 @@ def flow_e_wrap(run, browser, port, needs, width, height):
                 run.check(after["open"] and not moved and not after["spill"], f"{tag}: opening the {words} row keeps its chip, title and Done in place", [moved, after["spill"]])
         run.check(not state(page)["hscroll"] and page.errors == [], f"{tag}: no sideways scroll and no page error", page.errors)
         page.close()
+
+
+def flow_dates(run, browser, port):
+    """#1111: a date's label never covers its title, and every title starts at one line, with a day passed, tomorrow, today and one to come."""
+    def dated():
+        today = datetime.date.today()
+        return [f"- \U0001f4cb **{day:%a %m-%d}: an item dated {day:%m-%d}, with a title to read from its first letter**\n" for day in (today + datetime.timedelta(d) for d in (-10, 1, 0, 5))]
+
+    for layout in ("B", "D"):
+        for width in (700, 960, 1280, 1920):
+            needs = "# Needs you\n\n## Coming up\n\n" + "".join(dated()) + "\n## When convenient\n\n- \U0001f4cb **An item with no date.**\n"
+            page = open_wall(browser, port, layout, width, 1000, needs)
+            page.keyboard.press("n")
+            page.wait_for_timeout(150)
+            # Wed is the widest day: the longest label there is, on whichever day this runs.
+            page.evaluate("[...document.querySelectorAll('#needs-room .ny-due')].forEach((c) => { c.textContent = c.textContent.replace(/(Mon|Tue|Thu|Fri|Sat|Sun) /, 'Wed '); })")
+            rows = page.evaluate(ROW_GEOMETRY)
+            labels = page.evaluate("[...document.querySelectorAll('#needs-room .ny-due')].map((c) => c.textContent)")
+            near = [r["key"][:40] for r in rows if r["chip"] and r["chip"]["right"] + 8 > r["title"]["left"]]
+            starts = {round(r["title"]["left"], 1) for r in rows}
+            run.check(any("passed" in x for x in labels) and any("Tomorrow" in x for x in labels) and len(labels) == 4 and not near, f"{layout} at {width}: no date's label touches its title", [labels, near])
+            run.check(len(rows) >= 5 and len(starts) == 1, f"{layout} at {width}: every title starts at one line, dated or not", sorted(starts))
+            # What Answer says when Windows keeps the focus (jump_to_terminal's longest), on every blocked row.
+            said = page.evaluate("""() => [...document.querySelectorAll('#needs-room .ny-blocked')].map((row) => { const t = row.querySelector('.ny-main'), s = row.querySelector('.ny-said'), was = t.offsetWidth;
+              s.textContent = "Windows kept the focus, so the terminal's taskbar button is flashing."; const r = s.getBoundingClientRect(), b = row.getBoundingClientRect();
+              return [was, t.offsetWidth, s.checkVisibility() && s.scrollWidth <= s.clientWidth + 1 && r.bottom <= b.bottom && r.right <= b.right]; })""")
+            run.check(said and all(a == b and ok for a, b, ok in said), f"{layout} at {width}: a long word after Answer takes no room from the title, and shows whole", said)
+            page.close()
 
 
 def capture_amber_shots(browser, port, needs, out_dir):
