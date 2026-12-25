@@ -5,11 +5,13 @@
   `src/settings/registry.js`'s own (`phone`), drawn by `src/settings/choices.js`, lifted out of `settings.js`. `phonelook.css` sizes the figures and the sheet.
   The server now says whether characters move (`motion`). `wall.js` `wearLook` puts a row on the page. Today wears the same Density.
 - **Checks**: `src/fleet-phonelook.test.js`; `check_look` in `scripts/test_phone_browser.py` (five sizes, dark and light, the sheet, storage blocked, reduced motion).
-- **First browser run (12-24)**: five sizes, dark and light, hold (nothing sideways, every control 44 px, choices kept); 577 Rust tests pass. Two faults are open:
-  1. About 130 px stand empty between the orchestrator's task and his repo line at 390 px. His figure is not the cause (it asks for 152 px in all): measure the rows of his card's grid first.
-  2. `check_streams`: the tap on a stream opened no sheet. Suspect the check: it reads the rows' places right after saving `auto`, before the streams have moved to that size. Wait for them, then tap.
-- **After the cards that grow (#968)**: rebase onto them, since they set the figure sizes.
-- **Next**: those two, load size and battery cost, `assets/phone-wall.png`, a clip, a look on a real iPhone, review, PR.
+- **Done**: rebased on main with #1090 in it; the phone suite passes whole (388). Found by it: his card's empty row (`.meta` had no box, and Chromium gives a `1fr` row under a spanning item too much),
+  one column on its side (`--cols: undefined`), his figure no larger than a worker's on a tablet, a 28 px hue dial.
+- **Sizes a phone offers**: Comfortable and Compact (Athena). So "Same as PC" with the PC on Auto is Comfortable, and Today on its side then shows two whole streams, not three; Compact still three.
+- **Cost, measured 12-25 on this PC** (headless, no graphics card, so only the ratios mean anything; 390 px at 3x): first open 2,441 KB in Compact, 3,292 KB in Comfortable (his loop, 851 KB);
+  CPU at rest 12% in Compact, 13% in Comfortable standing still, 116 to 126% with his loop playing. The 1x copy saves a sixth and looks soft at 3x, so the 2x plays.
+- **Safari draws no VP9 alpha**: on an iPhone he stands still, and the loop costs nothing. To move there: HEVC with alpha (`hvc1`), its own PR; BtbN's FFmpeg has x265 built with alpha, the PC's 6.1 has not.
+- **Next**: review, `assets/phone-wall.png`, a clip, PR (Refs #1061); then the HEVC loop, and a look on a real iPhone.
 
 ## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
 - **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons

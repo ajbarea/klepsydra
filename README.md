@@ -1314,7 +1314,8 @@ whose Host is not loopback or a `*.ts.net` name.
 
 On the phone the wall is one column of cards, the orchestrator's first
 and then needs-you. It opens in Comfortable: each character's whole figure stands down the left of
-their card, every worker's at one size, the orchestrator's larger and moving. The cards sit under a one-row header that stays at the top; on its side the cards stand in
+their card, every worker's at one size, the orchestrator's larger. His moves in Chrome; Safari cannot draw
+that video's transparency, so on an iPhone he stands still. The cards sit under a one-row header that stays at the top; on its side the cards stand in
 two columns where they fit and the header scrolls away. It updates as the desktop's does, over one
 event stream.
 
@@ -1352,7 +1353,7 @@ stays dark when the phone is in light mode.
 [Watch the header and its two sheets for 13 seconds](assets/phone-header.mp4).
 
 <p align="center">
-  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the needs-you cards, each with its portrait, task, repo and branch, the ask, the last exchange and a play button" width="300">
+  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the orchestrator's card and a needs-you card in Comfortable, each with the character's figure down its left side beside the task, repo and branch, the ask, the last reply and a play button, then the tabs with a gear for this phone's Settings" width="300">
 </p>
 
 The server answers only GET and HEAD, serves only the wall's own files, its
