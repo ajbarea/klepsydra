@@ -236,7 +236,15 @@ def rebase_under_way(m):
 
 @case
 def locked(m):
-    m.git(m.repo, "worktree", "lock", str(m.branch("locked")))
+    m.git(m.repo, "worktree", "lock", "--reason", "a test case", str(m.branch("locked")))
+
+
+@case
+def locked_and_gone(m):
+    """As on a drive that is out: what a lock is for."""
+    at = m.branch("locked-and-gone")
+    m.git(m.repo, "worktree", "lock", "--reason", "on the other drive", str(at))
+    at.rename(m.top / "the-other-drive")
 
 
 @case
@@ -398,7 +406,8 @@ class Planted(unittest.TestCase):
             "untracked-file": "1 uncommitted change(s)",
             "ignored-file": "notes.local",
             "merge-under-way": "merge",
-            "locked": "locked",
+            "locked": "locked; the lock says: a test case",
+            "locked-and-gone": "the lock says: on the other drive; its folder is not there now",
             "live-agent": "a live process is using it",
             "just-begun": "no merged pull request of its own",
             "written-just-now": "written to",
@@ -535,7 +544,7 @@ class Rules(unittest.TestCase):
             "kind": "worktree", "group": "remove", "auto": True, "name": "wt", "left": "",
             "path": str(self.at), "reason": "PR #1 merged", "pr_number": 0,
         } | {k: v for k, v in change.items() if k != "repo"}  # fmt: skip
-        repo = {"name": change.pop("repo", "repo"), "error": "", "items": [{k: v for k, v in item.items() if v != "-"}]}
+        repo = {"name": change.pop("repo", "repo"), "path": str(self.top / "repo"), "error": "", "items": [{k: v for k, v in item.items() if v != "-"}]}
 
         def ask() -> list[dict]:
             self.now += asks_for
@@ -556,6 +565,30 @@ class Rules(unittest.TestCase):
         for change in ({"auto": 1}, {"auto": "false"}, {"group": "Remove"}, {"kind": "stash"}, {"kind": "prune"}, {"path": "/nowhere"}):
             with self.subTest(change):
                 self.assertEqual(self.answer(**change).finished, [])
+
+    def test_the_words_of_a_lock_are_shown(self):
+        repo = self.top / "repo"
+        git = ["git", "-c", "user.name=T", "-c", "user.email=t@example.org", "-C", str(repo)]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "first"], check=True)
+        why = {}
+        for name, reason in {"a": ["--reason", "kept: two\nlines"], "b": [], "c": None}.items():
+            at = self.top / name
+            subprocess.run([*git, "worktree", "add", "-q", str(at)], check=True, capture_output=True)
+            if reason is not None:
+                subprocess.run([*git, "worktree", "lock", *reason, str(at)], check=True)
+            [one] = self.answer(path=str(at), group="review", left="held", reason="locked").kept
+            why[name] = one.why
+        self.assertEqual(why, {"a": "locked; the lock says: kept: two\nlines", "b": "locked", "c": "locked"})
+        (self.top / "b").rename(self.top / "away")
+        [one] = self.answer(path=str(self.top / "b"), group="review", left="held", reason="locked").kept
+        self.assertEqual(one.why, "locked; its folder is not there now")
+
+    def test_no_answer_about_locks_is_no_error(self):
+        self.assertEqual(self.it.locks(str(self.top / "nothing")), {})
+        for error in (OSError(), subprocess.TimeoutExpired("git", 60)):
+            with mock.patch.object(self.it.subprocess, "run", side_effect=error):
+                self.assertEqual(self.it.locks(str(self.top)), {})
 
     def test_a_branch_on_github_is_counted_and_never_taken(self):
         said = self.answer(kind="remote-branch")
@@ -603,6 +636,8 @@ class Rules(unittest.TestCase):
 F, H = "finished.py", "plugins/techne/skills/sisters/scripts/hygiene.py"
 MERGED_ONLY = ('auto=group == "remove" and merged, pr_number', 'auto=group == "remove", pr_number')
 MERGED_ONLY_BRANCH = ('left=left, auto=group == "remove" and merged,', 'left=left, auto=group == "remove",')
+HAND_MADE = ("if look and not blockers:  # the slow question", "if False:  # the slow question")
+EACH_FILE = ('blockers = [f"a change that git status does not show: {unlike}"] if unlike else []', "blockers = []")
 NO_MATTER = ('IN_PROGRESS_HOLD if midway else ""', '""')
 # (guard, file, replacements, the planted things that are then called finished). A thing that two
 # or three guards keep needs them all broken, so those stand together. A name alone is a worktree's.
@@ -612,10 +647,10 @@ MUTANTS: list[tuple[str, str, list[tuple[str, str]], tuple[str, ...]]] = [
     ("a folder that is gone", H, [("elif users:", "elif False:")], ("local-branch moved-away",)),
     ("what a filter hides", H, [("behind = filtered(wpath)", 'behind = ""')], ("hidden-by-a-filter",)),
     ("merged only", F, [('item["auto"] is True', "True")], ("just-begun",)),
-    ("changes git sees", H, [('f"{len(changes)}{UNCOMMITTED}" if changes else ""', '""')], ("uncommitted-edit", "staged-edit", "untracked-file")),
-    ("an ignored file", H, [("""{', '.join(kept[:3])}" if kept else "",""", """" if False else "","""), ("if look and not blockers:", "if False:")], ("ignored-file",)),
-    ("a source in a build folder", H, [("if look and not blockers:", "if False:")], ("source-in-a-build-folder",)),
-    ("work in a submodule", H, [("if look and not blockers and has_submodule(wpath):", "if False:")], ("work-in-a-submodule",)),
+    ("changes git sees", H, [('f"{len(changes)}{UNCOMMITTED}" if changes else ""', '""'), EACH_FILE], ("uncommitted-edit", "staged-edit", "untracked-file")),
+    ("an ignored file", H, [("""{', '.join(kept[:3])}" if kept else "",""", """" if False else "","""), HAND_MADE], ("ignored-file",)),
+    ("a source in a build folder", H, [HAND_MADE], ("source-in-a-build-folder",)),
+    ("work in a submodule", H, [("if look and not blockers and has_submodule(wpath):", "if False:"), ("inside = hidden_git(wpath, ignored)", 'inside = ""')], ("work-in-a-submodule",)),
     ("a merge under way", H, [NO_MATTER], ("merge-under-way",)),
     ("locked", H, [('(["locked"] if "locked" in wt else [])', "[]")], ("locked",)),
     ("a live process", H, [("BUSY_LIVE if busy and", "BUSY_LIVE if False and")], ("live-agent",)),
@@ -624,7 +659,7 @@ MUTANTS: list[tuple[str, str, list[tuple[str, str]], tuple[str, ...]]] = [
     ("closed, not merged", H, [('return "review", f"PR #{num} closed', 'return "remove", f"PR #{num} closed'), MERGED_ONLY], ("closed-unmerged",)),
     ("not pushed", H, [('return "review", f"no PR; {ahead}', 'return "remove", f"no PR; {ahead}'), MERGED_ONLY, MERGED_ONLY_BRANCH], ("not-pushed", "local-branch not-pushed-branch")),
     ("a rebase under way", H, [('group, reason = "review", "detached with', 'group, reason = "remove", "detached with'), MERGED_ONLY, NO_MATTER], ("rebase-under-way",)),
-    ("origin does not answer", H, [("moved = set() if fetch else origin_moved(path)", "moved = set()")], ("lost-one",)),
+    ("origin does not answer", H, [('raise RuntimeError(f"git ls-remote in {path}: {asked.stderr.strip()}")', "pass")], ("lost-one",)),
 ]  # fmt: skip
 # (what is broken in finished.py, old, new): a test of Rules must then fail.
 BROKEN = [
@@ -651,8 +686,12 @@ BROKEN = [
     ("the clock of the survey's start", "    done, kept, unread,", "    start = clock()\n    clock = lambda: start\n    done, kept, unread,"),
     ("the clock of the walk's start", "        wrote = last_write(top)", "        start = clock()\n        clock = lambda: start\n        wrote = last_write(top)"),
     ("a record taken for a branch", 'TAKEN = ("worktree", "local-branch")', 'TAKEN = ("worktree", "local-branch", "prune")'),
-    ("a survey that hangs", "except (OSError, subprocess.TimeoutExpired)", "except OSError"),
+    ("a survey that hangs", "except (OSError, subprocess.TimeoutExpired) as exc:", "except OSError as exc:"),
     ("branches on GitHub", "remote += 1", "pass"),
+    ("the words of a lock", "one = with_lock(one, said)", "pass"),
+    ("a folder that is gone and locked", 'gone = "" if', 'gone = "" if True or'),
+    ("no answer about locks", "except (OSError, subprocess.TimeoutExpired):\n        return {}", "except ZeroDivisionError:\n        return {}"),
+    ("a lock's words over two lines", '"--porcelain", "-z"]', '"--porcelain"]'),
 ]
 
 
@@ -704,7 +743,7 @@ def mutate() -> int:
             print(f"{'SURVIVED' if missing else 'caught  '}  {guard}", *sorted(missing), flush=True)
             if missing:
                 bad += 1
-                print(run.stderr[-600:])
+                print(*(ln for ln in run.stdout.splitlines() if any(f.split()[-1] in ln for f in missing)), run.stderr[-600:], sep="\n")
         bad += broken_rules(top)
     finally:
         if m:

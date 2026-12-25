@@ -1122,5 +1122,9 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   Third review: no Blocking, two Should-fix (the CI job's time limit; what is only counted once a branch changed on GitHub), fixed.
   Fourth review: one Should-fix, the words for that count, and two nits. Its fix was checked sentence by sentence against the code, and corrected once more. In #1115.
 - **After slice 2** (the orchestrator, 12-25): techne#545 and techne#685, box only. Nobody runs clean mode, `--auto` or `--apply` until both are closed.
+- **Slice 3, in parts** (branch `feat/fleet-tidy-reports-621` first): a) the pin on techne 436ea16c (techne#692 and techne#694: no path loses a commit) and the words of a lock; b) briefing files; c) Windows build
+  folders (#1064). Report only, each its own pull request. Then slice 4. The bans on `--auto`, `--apply`, clean mode and `clean_finished_work` stay until the orchestrator says so.
+  a) is done: `git worktree lock --reason` keeps a finished worktree on purpose and `fleet tidy report` shows the reason; 47 of 47 guards caught. Three mutants break two guards now, as techne looks twice.
+  On the real machine: 13 finished, 74 kept, none unread. Left for c): `Found` still drops techne's `sha`; a move needs it, a report does not.
 - **Real machine, read only, 12-25**: 0 finished, 53 kept, one minute. Build output techne does not know yet, which holds merged worktrees: `src-tauri/gen/`, `_site/`, `site/search.json`.
 - **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`; `fleet/test_finished.py [--mutate]` in CI or in the box of `~/.local/state/fleet-orchestrator/sandbox-destructive-tests.md`.

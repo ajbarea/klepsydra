@@ -10,7 +10,7 @@ python3 -I fleet/test_finished.py --may-run  # before anything is fetched
 own=$(git rev-parse --local-env-vars)
 mapfile -t own <<<"$own"
 unset "${own[@]}"
-pin=538db60bb1ee31707fdb034ac644134050947a05  # ajbarea/techne main, #684
+pin=436ea16ccd737dedfe6c478e5cc07d689f70d457  # ajbarea/techne main, #694
 t=$(mktemp -d)
 trap 'rm -rf -- "${t:?}"' EXIT
 git init -q "$t/techne"
