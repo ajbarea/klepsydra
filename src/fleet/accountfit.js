@@ -1,6 +1,7 @@
 // How a full card says its account (#1107): the whole label where it fits, else a short form, else its
-// icon beside the repo's marks, with the name on hover and to a screen reader. Left out only when even
-// the icon would cut the repo.
+// icon, with the name on hover and to a screen reader. Where even the icon has no room of its own it
+// takes the engine mark's, which is as wide: no label is cut for it, and it is left out only on a card
+// with no such mark.
 
 /**
  * Each account label's short form: its first word, when no other label starts with that word. Two
@@ -16,10 +17,11 @@ export function shortLabels(labels) {
   }));
 }
 
-const wear = (acct, form, up = false) => {
+const wear = (acct, form, up = false, swap = false) => {
   const { full = "", short } = acct.dataset;
   acct.dataset.form = form;
   acct.toggleAttribute("data-up", up);
+  acct.toggleAttribute("data-swap", swap);
   const text = form === "short" ? short : full;
   const words = acct.lastElementChild;
   if (words.textContent !== text) words.textContent = text;
@@ -32,8 +34,8 @@ const wear = (acct, form, up = false) => {
   }
 };
 
-// The largest first; `up` puts it on the repo's line, before the branch.
-const FORMS = [["full"], ["full", true], ["short"], ["short", true], ["icon", true]];
+// The largest first; `up` puts it on the repo's line, before the branch, and `swap` in the engine mark's place there.
+const FORMS = [["full"], ["full", true], ["short"], ["short", true], ["icon", true], ["icon"], ["icon", true, true]];
 
 // What each row was fitted to: the same again needs no look. Its width to the fraction, since cards three across are thirds of a pixel wide.
 let fitted = new WeakMap();
@@ -72,9 +74,9 @@ export function wearAccounts(grid, fit, afresh = false) {
   const others = (row) => [whole(row.querySelector(".repo")), ...[...row.querySelectorAll(":is(.branch, .browser-chip):not([hidden])")].flatMap((el) => [within(el, row), whole(el.lastElementChild)])];
   for (const { acct } of looking) wear(acct, "none");
   for (const it of looking) it.had = others(it.row);
-  for (const [form, up] of FORMS) {
+  for (const [form, up, swap] of FORMS) {
     const trying = looking.filter(({ acct }) => form !== "short" || acct.dataset.short);
-    for (const { acct } of trying) wear(acct, form, up);
+    for (const { acct } of trying) wear(acct, form, up, swap);
     const fits = new Set(trying.filter(({ acct, row, had }) => {
       const has = others(row);
       return within(acct, row) && whole(acct.lastElementChild) && had.every((h, i) => !h || has[i]);

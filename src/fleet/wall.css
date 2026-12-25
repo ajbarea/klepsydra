@@ -950,7 +950,7 @@ video.loop { display: none; }
    What needs one more is left out whole, never cut to a sliver. */
 :root:not(.served) .wall:not([data-density="compact"]) .where { flex-wrap: wrap; align-content: start; max-height: 54px; }
 :root:not(.served) .wall:not([data-density="compact"]) .where > :is(.branch, .acct, .browser-chip) { box-sizing: border-box; height: 24px; } /* whole, so two lines and the 6 px between them are 54 */
-:root:not(.served) .wall:not([data-density="compact"]) .repo { min-height: 1lh; max-width: calc(100% - 2 * (14px + 10px)); } /* the marks stay beside it; with no repo its line is as high, or a third would show an edge */
+:root:not(.served) .wall:not([data-density="compact"]) .repo { min-height: 1lh; max-width: calc(100% - (var(--engine-mark, 1) + var(--gh-mark, 1) + var(--acct-mark, 0)) * (14px + 10px)); } /* the marks it has stay beside it; with no repo its line is as high, or a third would show an edge */
 :root:not(.served) .wall:not([data-density="compact"])[data-labels="one"] .where { max-height: 24px; }
 /* An account goes up beside the repo's marks where the branch fills its line, and is its icon alone where its words have no room (accountfit.js). */
 .wall .where:has(.acct[data-up]) > :is(.branch, .browser-chip) { order: 1; }
@@ -958,7 +958,10 @@ video.loop { display: none; }
 .wall .acct[data-form="icon"] svg { width: 14px; height: 14px; }
 .wall .acct[data-form="icon"] span { display: none; }
 .wall .acct[data-form="none"] { display: none; }
-:root:not(.served) .wall:not([data-density="compact"]) .where:has(.acct[data-form="icon"]) .repo { max-width: calc(100% - 3 * (14px + 10px)); }
+.wall .where:has(> .acct[data-swap]) > .engine-badge { position: absolute; clip-path: inset(50%); } /* the account has its place; a screen reader still says it */
+.where:is(:has(> .engine-badge[hidden]), :has(> .acct[data-swap])) { --engine-mark: 0; }
+.where:has(> .gh[hidden]) { --gh-mark: 0; }
+.where:has(> .acct[data-form="icon"][data-up]:not([hidden])) { --acct-mark: 1; }
 /* A touch screen has no hover for the title: a full card on the phone wall wraps instead. */
 .served .wall:not([data-density="compact"]) .where { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 .repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }

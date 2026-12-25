@@ -848,7 +848,7 @@ function paint(el, c) {
   const browser = el.querySelector(".browser-chip");
   browser.hidden = !c.browser;
   if (c.browser && !browser.firstChild) browser.innerHTML = BROWSER_ICON;
-  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null, c.browser && !served ? "has the shared browser" : null].filter(Boolean).join(" \u00b7 ");
+  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null, c.engineInfo?.tooltip, c.browser && !served ? "has the shared browser" : null].filter(Boolean).join(" \u00b7 ");
   const also = c.also.map((t) => Object.assign(document.createElement("li"), { textContent: t }));
   if (c.alsoRest) {
     // The repos past the named ones, as the compact chip names them; Full text names each instead.
