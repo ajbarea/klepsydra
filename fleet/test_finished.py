@@ -271,6 +271,24 @@ def only_a_link(m):
 
 
 @case
+def moved_away(m):
+    """The same with no link: git still has the old path, where nothing stands."""
+    m.branch("moved-away").rename(m.top / "moved-further")
+
+
+@case
+def hidden_by_a_filter(m):
+    """A notebook's output, which a filter such as nbstripout takes out: git status shows nothing."""
+    m.git(m.repo, "config", "filter.strip.clean", "sed /^out/d")
+    (m.repo / ".git/info/attributes").write_text("*.nb filter=strip\n")
+    at = m.branch("hidden-by-a-filter")
+    m.prs[-1]["headRefOid"] = m.commit(at, "book.nb", "in\n")
+    m.git(at, "push", "-q", "origin", "hidden-by-a-filter")
+    (at / "book.nb").write_text("in\nout: hours of work\n")
+    m.git(at, "add", "book.nb")  # stores nothing new, and git takes the file for unchanged
+
+
+@case
 def closed_unmerged(m):
     m.branch("closed-unmerged", state="CLOSED")
 
@@ -369,20 +387,23 @@ class Planted(unittest.TestCase):
             "just-begun": "no merged pull request of its own",
             "written-just-now": "written to",
             "source-in-a-build-folder": "build/tool.py",
-            "only-a-link": "link",
+            "only-a-link": "through a link",
+            "hidden-by-a-filter": "a clean filter may hide a change in book.nb",
             "work-in-a-submodule": "submodule",
             "closed-unmerged": "closed without merging",
         }
         for name, why in reasons.items():
             with self.subTest(name):
                 self.assertIn(why, kept.get(f"worktree .claude/worktrees/{name}", "not named"))
+        record = kept.get("prune .claude/worktrees/moved-away", "not named")
+        self.assertIn("git worktree repair", record)
 
     def test_every_worktree_and_branch_is_listed_or_counted(self):
         there = self.m.git(self.m.repo, "worktree", "list").count("\n")  # the main one not
         branches = self.m.git(self.m.repo, "branch", "--format=%(refname:short)|%(worktreepath)")
         alone = [b for b in branches.splitlines() if b.endswith("|")]
         named = section(self.said, " finished") | section(self.said, "kept, though")
-        local = [n for n in named if not n.startswith("remote-branch")]
+        local = [n for n in named if not n.startswith(("remote-branch", "prune"))]
         [more] = [n for n in self.said.splitlines() if "open or unfinished work" in n]
         self.assertEqual(len(local) + int(more.split()[0]), there + len(alone), self.said)
 
@@ -426,7 +447,9 @@ NO_MATTER = ('IN_PROGRESS_HOLD if midway else ""', '""')
 # or three guards keep needs them all broken, so those stand together.
 MUTANTS: list[tuple[str, str, list[tuple[str, str]], tuple[str, ...]]] = [
     ("a file written just now", F, [('if ago < QUIET else ""', 'if False else ""')], ("written-just-now",)),
-    ("a link", F, [("if not stat.S_ISDIR(top.lstat().st_mode) or os.path.realpath(top) != str(top):", "if False:")], ("only-a-link",)),
+    ("a link", H, [("if os.path.realpath(wpath) != os.path.abspath(wpath):", "if False:")], ("only-a-link",)),
+    ("a folder that is gone", H, [("elif users:", "elif False:")], ("moved-away",)),
+    ("what a filter hides", H, [("behind = filtered(wpath)", 'behind = ""')], ("hidden-by-a-filter",)),
     ("merged only", F, [('item["auto"] is True', "True")], ("just-begun",)),
     ("changes git sees", H, [('f"{len(changes)}{UNCOMMITTED}" if changes else ""', '""')], ("uncommitted-edit", "staged-edit", "untracked-file")),
     ("an ignored file", H, [("""{', '.join(kept[:3])}" if kept else "",""", """" if False else "","""), ("if look and not blockers:", "if False:")], ("ignored-file",)),

@@ -1094,8 +1094,9 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   above. techne's `hygiene.py --json` runs `git fetch --prune`, which drops remote-tracking refs: a report needs a mode without it. Its `--auto` SessionStart hook still removes
   merged worktrees for good, and is one of the paths to replace.
 - **Slice 2** (branch `feat/fleet-tidy-planted-621`, on slice 1): `fleet tidy report` (`fleet/finished.py`) asks techne's `hygiene.py --no-fetch`, takes only what its own merged pull request finished, and adds
-  two holds: a file written in the last two hours, and a worktree that is a link. `fleet/test_finished.py` plants every kind of unfinished work on a fake machine and `--mutate` breaks each guard of both repos.
+  one hold: a file written in the last two hours. `fleet/test_finished.py` plants every kind of unfinished work on a fake machine and `--mutate` breaks each guard of both repos.
   It starts only in CI or a sandbox without home: on 12-24 and 12-25 a broken copy of `hygiene.py` ran the real cleanup from techne's own tests and removed three merged worktrees (techne#684).
-  Left: put techne's commit in `scripts/ci-gate-finished.sh` (`@PIN@`) once techne#684 is merged, then review, gate, pull request.
+  techne#684 is merged (538db60b) and pinned in `scripts/ci-gate-finished.sh`: 7 of 7 cases, 18 of 18 guards caught in the box. Left: review, gate, pull request.
+- **After slice 2** (the orchestrator, 12-25): techne#545 and techne#685, box only. Nobody runs clean mode, `--auto` or `--apply` until both are closed.
 - **Real machine, read only, 12-25**: 0 finished, 53 kept, one minute. Build output techne does not know yet, which holds merged worktrees: `src-tauri/gen/`, `_site/`, `site/search.json`.
 - **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`; `fleet/test_finished.py [--mutate]` in CI or in the box of `~/.local/state/fleet-orchestrator/sandbox-destructive-tests.md`.

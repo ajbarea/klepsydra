@@ -3,8 +3,8 @@
 techne's hygiene.py (the sisters skill) is the one place that decides it, asked with --no-fetch, so
 it writes nothing in any repo. Of its answers only a worktree or a local branch whose own pull
 request merged into the default branch is taken; a stash, a closed pull request and a branch on
-GitHub are at most named. Two checks are added here, as it does not make them: a file written in
-the last two hours, tracked ones too, and a folder that is only a link to another.
+GitHub are at most named. One check is added here, as it does not make it: a file written in the
+last two hours, tracked ones too.
 
 Unknown means keep: a repo it could not read, or an answer that makes no sense, offers nothing.
 """
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -94,8 +93,6 @@ def last_write(top: Path) -> float:
 def held_by(top: Path, now: float) -> str:
     """Why the worktree at TOP stays although its pull request merged, or ""."""
     try:
-        if not stat.S_ISDIR(top.lstat().st_mode) or os.path.realpath(top) != str(top):
-            return "it is reached through a link"
         ago = now - last_write(top)
     except OSError as exc:
         return f"cannot tell when it was last written to: {exc}"

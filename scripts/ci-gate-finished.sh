@@ -4,7 +4,7 @@
 # means running this again: --mutate also breaks each guard of both repos in a copy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pin=@PIN@  # ajbarea/techne main
+pin=538db60bb1ee31707fdb034ac644134050947a05  # ajbarea/techne main, #684
 t=$(mktemp -d)
 trap 'rm -rf -- "${t:?}"' EXIT
 git init -q "$t/techne"
