@@ -1,0 +1,93 @@
+/* Mockup (#968 step 0 and 4): one full grid, the orchestrator top left over every spare cell, on the picked card look. */
+.grow { box-sizing: border-box; height: var(--H); padding: var(--over) var(--wall-pad, 20px) 12px; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); column-gap: var(--gx); row-gap: var(--gy); }
+.grow > .chief { grid-column: 1 / span var(--span); grid-row: 1 / span var(--fall); }
+
+/* The words take the largest size at which every worker's still fit (--t); the figure and the base follow the cell. */
+.grow .m { box-sizing: border-box; padding: 0; gap: 0; min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto / var(--col) minmax(0, 1fr); cursor: default; box-shadow: none;
+  border: 1px solid color-mix(in oklab, var(--edge) 55%, var(--card-line)); border-radius: 14px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--on-card, var(--light)) 32%, var(--card-bg)), var(--card-bg) calc(var(--col) * 1.05)) var(--card-bg); }
+.grow .m::before { display: none; }
+.grow .m.tone-needs, .grow .m.tone-error { border: 2px solid var(--sign); }
+.grow .m .art { grid-area: 1 / 1; position: relative; }
+.grow .m .art img { position: absolute; left: calc(var(--fw) * -0.03); width: var(--fw); height: auto; max-width: none; }
+.grow .m .art.cut { clip-path: inset(-300px -60px 0); }
+.grow .m .art.cut img { top: calc(-1 * var(--over)); }
+.grow .m .art.stand img { bottom: 0; }
+.grow .m .words { grid-area: 1 / 2; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: calc(8px * var(--t)); padding: calc(14px * var(--t)) calc(18px * var(--t)) calc(8px * var(--t)) calc(8px * var(--t)); }
+.grow .m .name { margin: 0; font-size: calc(17px * var(--t)); line-height: 1.15; color: var(--accent-ink, var(--ivory)); overflow: visible; }
+.grow .m .task { margin: 0; font: 600 calc(17px * var(--t))/1.26 var(--font); color: var(--text); white-space: normal; overflow: visible; text-wrap: pretty; }
+.grow .m .where { font-size: calc(13px * var(--t)); gap: calc(6px * var(--t)) calc(9px * var(--t)); flex-wrap: wrap; overflow: visible; flex: none; }
+.grow .m .where :is(.branch, .acct) { font-size: calc(12px * var(--t)); height: auto; padding: calc(2px * var(--t)) calc(7px * var(--t)); max-width: none; }
+.grow .m .where svg { width: calc(14px * var(--t)); height: calc(14px * var(--t)); }
+.grow .m .news { margin: 0; font: 400 calc(14.5px * var(--t))/1.5 var(--font); color: var(--text); max-width: 70ch; }
+.grow .m.tone-error .news { color: var(--text-error); }
+.grow .m .base { grid-area: 2 / 1 / auto / span 2; position: relative; z-index: 2; box-sizing: border-box; height: calc(42px * var(--b)); display: flex; align-items: center; gap: 12px; padding: 0 calc(10px * var(--b)) 0 calc(14px * var(--b)); border-top: 3px solid var(--tone); border-radius: 0 0 11px 11px; background: var(--sign); color: var(--sign-ink); white-space: nowrap; }
+.grow .m:is(.tone-needs, .tone-error) .base { border-top-color: var(--sign); }
+.grow .m .pill { align-self: center; margin: 0; padding: 0; background: none; box-shadow: none; color: inherit; max-width: none; font-size: calc(13.5px * var(--b)); font-weight: 650; }
+.grow .m .pill .badge { width: calc(16px * var(--b)); height: calc(16px * var(--b)); }
+.grow .m .pill .age { display: none; }
+.grow .m .pill .when { display: inline; color: inherit; }
+.grow .m .base .asks { font: 500 calc(13.5px * var(--b))/1.2 var(--font); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grow .m .base .asks::before { content: ""; display: inline-block; width: 1px; height: 1em; margin-right: 12px; background: currentColor; opacity: .5; vertical-align: -0.12em; }
+.grow .m .base .jump { flex: none; margin-left: auto; min-height: calc(28px * var(--b)); font-size: calc(13px * var(--b)); padding: 0 calc(12px * var(--b)); }
+.grow .m:is(.tone-needs, .tone-error) .jump { background: var(--sign-ink); color: var(--sign); border-color: transparent; box-shadow: none; }
+
+/* The orchestrator, in any cell: a neutral double frame, a crest with the word, a violet hall of his own (his smoke's colour,
+   no worker's ground) and rays behind him. None of it needs a figure to move (#734 may move them all, or none). Amber stays the base's, and only when he asks. */
+.grow .m.chief { --hall: #6d57d6; --frame: color-mix(in oklab, var(--text) 86%, var(--hall)); padding: 9px; border: 4px solid var(--frame); border-radius: 16px;
+  background: radial-gradient(90% 130% at calc(var(--col) * .55) 70%, color-mix(in oklab, var(--hall) 66%, var(--card-bg)), color-mix(in oklab, var(--hall) 36%, var(--card-bg)) 62%, color-mix(in oklab, var(--hall) 28%, var(--card-bg))); }
+.grow .m.chief.tone-needs, .grow .m.chief.tone-error { border: 4px solid var(--frame); }
+.grow .m.chief::after { content: ""; position: absolute; z-index: 1; inset: 4px; border: 2px solid var(--frame); border-radius: 10px; pointer-events: none; }
+.grow .m.chief .base { border-radius: 0 0 8px 8px; }
+.grow .m.chief .art { z-index: 2; }
+.grow .m.chief .hall i { position: absolute; left: calc(var(--col) * .5); bottom: 0; width: calc(var(--fw) * 2.1); aspect-ratio: 1; translate: -50% 34%; background: repeating-conic-gradient(from 4deg, color-mix(in oklab, var(--text) 15%, transparent) 0 5deg, transparent 5deg 15deg); -webkit-mask: radial-gradient(closest-side, #000 30%, transparent 92%); mask: radial-gradient(closest-side, #000 30%, transparent 92%); }
+.grow .m.chief .hall { position: absolute; inset: 4px; overflow: hidden; border-radius: 9px; }
+.grow .m.chief .crest { display: inline-flex; align-items: center; align-self: flex-start; gap: .45em; margin: 0; padding: .22em .75em .22em .3em; border: 1px solid var(--frame); border-radius: 999px; background: color-mix(in oklab, var(--hall) 34%, var(--card-bg)); color: var(--text); font: 650 calc(13px * var(--t))/1.2 var(--font); white-space: nowrap; }
+.grow .m.chief .crest svg { width: 1.5em; height: 1.5em; flex: none; }
+.grow .m.chief .words { position: relative; z-index: 2; padding-left: calc(14px * var(--t)); }
+.grow .m.chief .name { font-size: calc(24px * var(--t)); line-height: 1.04; color: var(--text); } /* his character's gold would read as amber here */
+.grow .m.chief .who { display: flex; flex-direction: column; gap: calc(8px * var(--t)); min-width: 0; }
+/* Across two cells or more: who and what in one column, the news in the next. */
+.grow .m.chief.broad .words { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.05fr); column-gap: 32px; }
+.grow .m.chief.broad .news { align-self: start; padding-left: 28px; border-left: 1px solid color-mix(in oklab, var(--frame) 45%, transparent); }
+/* A cell taller than wide: the words above, he stands under them. */
+.grow .m.upright { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+.grow .m.upright .words { grid-area: 1 / 1; padding: calc(16px * var(--t)) calc(18px * var(--t)) calc(8px * var(--t)); }
+.grow .m.upright .art { grid-area: 2 / 1; }
+.grow .m.upright .art img { left: 50%; translate: -50% 0; }
+.grow .m.upright .base { grid-area: 3 / 1; }
+
+/* The small size: the card itself is its state. */
+.grow.small .m:not(.chief) { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); border: 0; border-left: 6px solid var(--tone); border-radius: 6px; background: var(--sign); color: var(--sign-ink); padding: 8px 12px 8px 10px; row-gap: 4px; }
+.grow.small .m:is(.tone-needs, .tone-error):not(.chief) { border-left-color: var(--sign-ink); --text: var(--sign-ink); --text-dim: var(--sign-ink); --text-error: var(--sign-ink); }
+.grow.small .m .sg-top { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.grow.small .m .sg-top .face { position: static; width: 34px; height: 34px; border-radius: 50%; flex: none; }
+.grow.small .m .sg-top .name { font: 600 14px/1.2 var(--font); letter-spacing: 0; color: var(--text-dim); }
+.grow.small .m .sg-top .pill { margin-left: auto; }
+.grow.small .m .sg-top .jump { min-height: 26px; padding: 0 9px; font-size: 12.5px; flex: none; }
+.grow.small .m:not(.chief) .words { grid-area: 2 / 1; padding: 0; gap: 3px; }
+.grow.small .m:not(.chief) .task { font-size: calc(16.5px * var(--t)); font-weight: 650; }
+.grow.small .m:not(.chief) .news { font-size: calc(14px * var(--t)); line-height: 1.4; }
+.mock-queue { box-sizing: border-box; height: 40px; margin: 0 var(--wall-pad, 20px); padding: 0 14px; display: flex; align-items: center; gap: 10px; border: 1px solid var(--card-line); border-radius: 10px; background: var(--card-bg); font: 600 13.5px/1 var(--font); color: var(--text); }
+.mock-queue span { color: var(--text-dim); font-weight: 500; }
+
+.grow .m.upright:not(.pair) .hall i { left: 50%; }
+.grow .m .repo { white-space: normal; overflow: visible; }
+.grow.nobranch .m:not(.chief) .branch { display: none; }
+.grow .m .news[data-lines] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }
+/* A large upright cell: who and what across it, then the figure with the news at its side. */
+.grow .m.pair { grid-template: auto minmax(0, 1fr) auto / var(--col) minmax(0, 1fr); }
+.grow .m.pair .words { display: contents; }
+.grow .m.pair .who { grid-area: 1 / 1 / auto / span 2; position: relative; z-index: 2; padding: calc(12px * var(--t)) calc(16px * var(--t)) 0; }
+.grow .m.pair .art { grid-area: 2 / 1; }
+.grow .m.pair .art img { left: calc(var(--fw) * .02); translate: none; }
+.grow .m.pair .news { grid-area: 2 / 2; position: relative; z-index: 2; align-self: center; margin: 0 calc(16px * var(--t)) 0 calc(12px * var(--t)); padding-left: calc(12px * var(--t)); border-left: 2px solid color-mix(in oklab, var(--frame) 45%, transparent); }
+.grow .m.pair .base { grid-area: 3 / 1 / auto / span 2; }
+/* A low cell: the crest beside the name. */
+.grow .m.chief.low .who { flex-flow: row wrap; align-items: center; align-content: start; column-gap: calc(12px * var(--t)); }
+.grow .m.chief.low .who > :is(.task, .where) { flex: 0 0 100%; }
+/* A message ends at a whole line: it never shrinks under its own lines. */
+.grow .m .words > * { flex: none; }
+.grow.small .m.chief .words { padding-block: 6px 4px; }
+/* Beside a full-height figure: the words in one column, set in its middle. */
+.grow .m.chief.beside .words { justify-content: center; gap: calc(12px * var(--t)); }
