@@ -1348,7 +1348,7 @@ CARDS_READ = """async ([shot, inked]) => {
     if (!card.checkVisibility()) continue;
     // On the smallest card a note, an End to undo or a wrap-up line lies over its rows, by design.
     const lid = document.querySelector('#wall[data-fit="brief"]') && [...card.querySelectorAll('.note, .ending, .wrapup')].find((e) => e.checkVisibility() && e.textContent.trim());
-    const under = lid?.getBoundingClientRect();
+    const under = lid?.getBoundingClientRect(), lines = [];
     const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const el = n.parentElement, s = getComputedStyle(el), size = parseFloat(s.fontSize);
@@ -1367,6 +1367,10 @@ CARDS_READ = """async ([shot, inked]) => {
         if (box.bottom - box.top < size * 0.8 || box.right - box.left < size * 0.3) continue; // a line the clamp hides, or a sliver of one
         if (lid && !lid.contains(el) && box.bottom > under.top && box.right > under.left && box.left < under.right) continue;
         test(card, el.className || el.tagName, n.data.trim(), s.color, box, large ? 3 : 4.5);
+        // Two words in one place garble each other, whatever each reads at alone.
+        const on = lines.find((l) => l.el !== el && Math.min(l.right, box.right) - Math.max(l.left, box.left) > 4 && Math.min(l.bottom, box.bottom) - Math.max(l.top, box.top) > 5);
+        if (on) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `over ${on.el.className || on.el.tagName}`]);
+        lines.push({ el, ...box });
         const gap = box.left < 0 || box.right > img.width || box.top < 0 || box.bottom > img.height ? 0 : blank(box);
         if (gap > Math.max(3 * size, 18)) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `${gap} px of ${Math.round(box.right - box.left)} not drawn`]);
       }
@@ -1438,12 +1442,14 @@ def cards_read(wall, look):
                 page.wait_for_function("!('drawer' in document.body.dataset)")
                 page.wait_for_timeout(250)
 
-        def read(at):
+        def read(at, held=False):
+            """What reads too low on the wall as it is; with `held`, its stopped animations stay where they are."""
+            moving = "allow" if held else "disabled"
             page.wait_for_timeout(60)
             still = page.add_style_tag(content="#wall * { transition: none !important; text-shadow: none !important; }")
-            inked = base64.b64encode(page.screenshot(animations="disabled")).decode()
+            inked = base64.b64encode(page.screenshot(animations=moving)).decode()
             clear = page.add_style_tag(content=WORDS_CLEAR)
-            shot = base64.b64encode(page.screenshot(animations="disabled")).decode()
+            shot = base64.b64encode(page.screenshot(animations=moving)).decode()
             for style in (clear, still):
                 style.evaluate("(s) => s.remove()")
             got = page.evaluate(CARDS_READ, [shot, inked])
@@ -1466,12 +1472,14 @@ def cards_read(wall, look):
                 show("needs_you", asked=WRAPUP_SAMPLE["answers"])
                 read(f"{scheme}, wrapping up")
                 show("needs_you")
-                # The banner of an arrival, held: it shows in place of the name and the task.
-                page.evaluate("""() => { for (const c of document.querySelectorAll('#wall > .card:is(.tone-needs, .tone-error, .tone-working)')) {
-                  const h = c.querySelector('.herald'); h.style.display = 'flex'; h.querySelector('.herald-name').textContent ||= c.querySelector('.name').textContent;
-                  for (const e of c.querySelectorAll('.name, .task, .epithet, .marks, .pill')) e.style.visibility = 'hidden'; } }""")
-                read(f"{scheme}, arriving")
-                page.evaluate("""() => { for (const e of document.querySelectorAll('#wall :is(.herald, .name, .task, .epithet, .marks, .pill)')) { e.style.removeProperty('display'); e.style.removeProperty('visibility'); } }""")
+                # An arrival as the app plays it, stopped halfway: what it hides, it hides itself.
+                held = page.evaluate("""() => { const wall = document.getElementById('wall');
+                  for (const c of wall.querySelectorAll(':scope > .card')) { c.querySelector('.herald-name').textContent ||= c.querySelector('.name').textContent; c.classList.add('arriving'); }
+                  for (const a of wall.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; }
+                  return [...wall.querySelectorAll('.herald')].filter((h) => h.checkVisibility() && getComputedStyle(h).opacity === '1').length; }""")
+                read(f"{scheme}, arriving", held=True)
+                wall.check(held >= 9, f"{look}, {scheme}: the banners were up", held)
+                page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .arriving')) c.classList.remove('arriving'); }")
             for card in (asking, failed):
                 page.locator(f"{card} .menu").hover()
                 read(f"{scheme}, {'asking' if card == asking else 'in error'}, its menu hovered")
@@ -2257,11 +2265,14 @@ def workers_at_one_scale(wall):
     wall.check(not bad, "the figures follow a dragged window edge with no step back and no jump, each reaching its card's foot", bad[:5])
     page.set_viewport_size({"width": 1920, "height": 1000})
     laid(page)
-    page.evaluate("""() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')) {
-      c.querySelector('.reply').textContent = 'A reply long enough to run well past the figure. '.repeat(12); c.querySelector('.unfold').click(); } }""")
-    laid(page)
-    got = page.evaluate(WORKERS)
-    tall = [g for g in got if g["past"] < 0]
+    for _ in range(5):  # the demo's next beat puts the short reply back: then once more
+        page.evaluate("""() => { for (const c of document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator)')) {
+          c.querySelector('.reply').textContent = 'A reply long enough to run well past the figure. '.repeat(12); if (!c.classList.contains('open-text')) c.querySelector('.unfold').click(); } }""")
+        laid(page)
+        got = page.evaluate(WORKERS)
+        tall = [g for g in got if g["past"] < 0]
+        if tall:
+            break
     wall.check(bool(tall) and all(g["faded"] for g in tall), "a card taller than its figure fades the figure's foot", got[:3])
     # An arriving figure leaps past its card's top: at the leap's height the clip still holds all of it.
     cut = page.evaluate("""() => [...document.querySelectorAll('#wall > .card.has-stand:not(.slim, .orchestrator, .has-loop)')].map((c) => {
@@ -8027,7 +8038,8 @@ def water_clock_labels(wall):
         full = {"took": "Heavy test lock: 2 of 2 in use, 1 queued", "ends_only": "Heavy test lock: Unknown, 2 queued or running"}[name]
         wall.check(got == want and said == full, f"the lock at 12:34 on 12-22, {name}: only a gap in the record speaks at the edge, and its name says what the log knows", [got, said])
         if name == "took":
-            tags = page.evaluate("[...window.__clockAskTags.values()].flat()")
+            # A new layout empties the list and the next frame fills it: read it once it holds something.
+            tags = painted(page, "(() => { const t = [...window.__clockAskTags.values()].flat(); return t.length ? t : null; })()").json_value()
             wall.check("asked you, 2 h 9 m" in tags and "asked you, 9 m" not in tags, "the 12-21 ask's label is its whole wait", tags)
             box = page.locator("#wc-plot").bounding_box()
             now = page.evaluate("(() => { const v = window.__clockView; return (%d - v.t0) / (v.t1 - v.t0) * window.__clockLayout.plotW; })()" % page.evaluate("Math.floor(window.__clockView.t1 - 1)"))

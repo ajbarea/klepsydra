@@ -10,9 +10,12 @@
   Fixed: one rule gives everything on a state's surface that state's colours. In Compact the orchestrator keeps his crew marks and his voice's ring, and stands on the card's foot.
 - **Reviewed**: r2 (fresh Opus, on r1's fixes), no Blocking, 5 Should-fix: an arrival's name on amber or red; in Compact the orchestrator's menu button over his foot line, and on the smallest card his figure
   over it; the phone's compact badge had changed; the test missed covered words, later lines and some kinds. 5 nits. All fixed.
-- **Held by** `cards_read_comfortable`, `_compact`, `_brief`: every word on nine kinds of card against the pixels under it, three themes, dark and light, with hover, Undo and a note; each fault above, put back, fails there.
+- **Reviewed**: r3 (fresh Opus, on r2's fixes), no Blocking, 1 Should-fix (on the smallest card an arrival's banner lay over the state's words, and the test hid them) and 3 nits, all fixed.
+- **Held by** `cards_read_comfortable`, `_compact`, `_brief`: every word on nine kinds of card against the pixels under it, three themes, dark and light, with hover, Undo, a note, a wrap-up and an arrival; no two texts in one place. The phone's badge is held by `src/fleet-cards.test.js`.
 - **Left as it is**: above status lanes the orchestrator's figure grows with his row, so his text starts further right as it does (the growing cards replace that rule).
-- **Next**: CPU before and after (the method of #718 and #730), the clip, independent review, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
+- **CPU** (approved 12-24): main at 4bf3f469 (stage `klepsydra-build-cards_main`, built) against this branch (stage `klepsydra-build-cards_pick`), never installed, 8 demo sessions, wall maximized at 1920,
+  two 60 s runs each by turns, Comfortable then Compact, only while the PC is idle. Every run goes in the PR. If the picked cards cost clearly more: stop and tell the orchestrator. Then delete both `src-tauri/target`.
+- **Next**: the verify pass of r3's fixes, that measurement, the clip, PR. Then the cards that grow (below), then #1061 (Comfortable on the phone).
 
 ## Planned: #1090, the size switch in the top bar (its own small PR, straight after #1051 lands, before the growing cards)
 - Auto, Comfortable, Compact as three icons after Agents / Streams (`.view-switch`, smaller, with a gap), each with a tooltip and a name; Auto's says what it picked

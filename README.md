@@ -1142,7 +1142,7 @@ same thick and thin arcs in the same order, and the speaking waves rise behind
 the head. A medallion keeps its round portrait and ring. A new
 card's figure steps in and its light rises, once, unless the system asks for
 reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait and its ring; the
-orchestrator's figure keeps the row of arcs at its foot and the waves behind his head there too.
+orchestrator's figure has the row of arcs at its foot there, and the waves behind his head.
 
 A character with an idle loop (Hephaestus, and Athena, the orchestrator's other
 face) breathes in their figure's place: a muted cut-out video of 2.6 s (his) or

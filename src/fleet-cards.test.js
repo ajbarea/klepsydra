@@ -69,7 +69,9 @@ test("the phone's page keeps its own compact card", () => {
   let seen = 0;
   for (const [, sels, body] of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const looks = (sel) => sel.includes(':not([data-density="compact"])') || sel.includes(":root:not(.served)");
-    if (looks(sels)) continue;
+    let depth = 0; // a list is as wide as its widest selector; commas inside :is() part nothing
+    const list = [...sels].reduce((out, ch) => { depth += ch === "(" ? 1 : ch === ")" ? -1 : 0; if (ch === "," && !depth) out.push(""); else out[out.length - 1] += ch; return out; }, [""]);
+    if (list.every(looks)) continue;
     seen++;
     for (const line of body.split(";").map((x) => x.trim()).filter(Boolean)) assert.match(line, /^--/, `${sels.trim()} { ${line} }`);
   }
