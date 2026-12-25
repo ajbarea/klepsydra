@@ -146,7 +146,7 @@ test("details render the item's markdown, never its raw link syntax", () => {
   assert.ok(flat.includes('"link":"https://example.com/a"'), flat);
 });
 
-test("due dates: the first date the item names, nearest today, shown as a date", () => {
+test("due dates: the first date a title names, nearest today, shown as a date", () => {
   assert.equal(dueOf("Wed 11-25 review", TODAY)?.toDateString(), new Date(2026, 10, 25).toDateString());
   assert.equal(dueOf("by 12-06", TODAY)?.toDateString(), new Date(2026, 11, 6).toDateString());
   assert.equal(dueOf("Jan 3 kickoff", TODAY)?.getFullYear(), 2027, "a date past New Year is next year's");
@@ -170,6 +170,91 @@ test("due dates: the first date the item names, nearest today, shown as a date",
   assert.equal(dueLabel(new Date(2026, 11, 6), TODAY).label, "Sun 12-06");
   assert.equal(dueLabel(new Date(2026, 11, 6), TODAY).tone, "later");
   assert.equal(dueLabel(new Date(2026, 10, 20), TODAY).tone, "past");
+});
+
+/** The tag of the one item `line` holds, on Fri 12-25: its label, or null. */
+const DEC25 = new Date(2026, 11, 25, 9, 30);
+const tagOf = (line, today = DEC25) => {
+  const { items } = needsModel(`${line}\n`, today);
+  assert.equal(items.length, 1, line);
+  return items[0].due && dueLabel(items[0].due, today).label;
+};
+
+test("#1077: only a deadline sets the tag, never a date that is history", () => {
+  const rows = [
+    // The issue's table.
+    ["- **By Sun 01-10: register**", "Sun 01-10"],
+    ["- **Dr. X:** your note (Tue 12-22)", null],
+    ["- **Read the draft** (`draft-2026-12-20.pdf`)", null],
+    ["- **Before Feb 1: submit**", "Mon 02-01"],
+    // After the title, a date counts only right after "due", "by", "before" or "deadline".
+    ["- **Form:** due 01-08", "Fri 01-08"],
+    ["- **Form:** sent 12-22, reply due 01-08", "Fri 01-08"],
+    ["- **Form:** it is due on Friday, Jan 8.", "Fri 01-08"],
+    ["- **Form:** due date: 2027-01-08", "Fri 01-08"],
+    ["- **Form:** deadline Fri 01-08", "Fri 01-08"],
+    ["- **Form:** back **before** *Fri 01-08*", "Fri 01-08"],
+    ["- **Form:** due by 5:00 PM ET on Fri 01-08", "Fri 01-08"],
+    ["- **Form:** by noon, Fri 01-08", "Fri 01-08"],
+    ["- **Form:** by tomorrow (Sat 12-26)", "Tomorrow, Sat 12-26"],
+    ["- **Form:** due 12-20", "Sun 12-20, passed"],
+    ["- **Form:** signed by Dr. X on 12-22", null],
+    ["- **Form:** nearby 01-08, overdue 01-08", null],
+    ["- **Talk:** the room is booked, Fri 01-08", null],
+    // In a link or code, never: a safe link, a relative one, an address, code.
+    ["- **Form:** [due 01-08](https://example.com/a)", null],
+    ["- **Form:** [due 01-08](notes/a.md)", null],
+    ["- **Form:** by <https://example.com/2026-12-20>", null],
+    ["- **Form:** `due 01-08`", null],
+    ["- **Read [the notes of 12-22](notes/a.md)**", null],
+    ["- **Run `clean --before 2026-12-20`**", null],
+    ["- **Read draft-2026-12-20.pdf**", null],
+    ["- **Read 2026-12-20.pdf and 12-20.md**", null],
+    ["- **Read draft-2026-12-20 and notes/12-20**", null],
+    ["- **Form:** by [Dr. X](https://example.com/x) 12-22", null],
+    // The words of a link still say what the date after it is.
+    ["- **Form:** [paper due](https://example.com/a) 01-08", "Fri 01-08"],
+    // Two dates in a title: a deadline wins over history, and the sooner deadline over the later.
+    ["- **Reply due 01-08, sent 12-22**", "Fri 01-08"],
+    ["- **Sent 12-22, reply due 01-08**", "Fri 01-08"],
+    ["- **Notes of 12-22, due 01-08**", "Fri 01-08"],
+    ["- **Thu 01-07: nudge, form due 01-20**", "Thu 01-07"],
+    ["- **Meeting 01-07, form due 12-20**", "Sun 12-20, passed"],
+    ["- **Thu 12-24: send the form, meeting 01-08**", "Thu 12-24, passed"],
+    ["- **Mon 01-04 or Tue 01-05: meeting**", "Mon 01-04"],
+    // The title's date outranks the text's.
+    ["- **Dr. X, nudge from Thu 01-07:** no answer by Mon 01-11, ask Dr. Y", "Thu 01-07"],
+    // History in a title, said so; still a date when it is to come.
+    ["- **Dr. X, asked on Tue 12-22:** the form", null],
+    ["- **Dr. X, waiting since 12-22**", null],
+    ["- **Get the form submitted Fri 01-08**", "Fri 01-08"],
+    // Day first is history by the list's own convention.
+    ["- **Sent 22 Dec:** the form", null],
+    ["- **Dr. X, 22 Dec 10 am**", null],
+    ["- **Form:** before 22 Dec 2026", null],
+    ["- **By 17:00 Jan 8: register**", "Fri 01-08"],
+    // No bold title: the date the line opens with, or a deadline.
+    ["- 📋 Thu 01-07 dentist", "Thu 01-07"],
+    ["- 📋 Thu, Jan 7: dentist", "Thu 01-07"],
+    ["- 📋 🤝 **Thu 01-07: dentist**", "Thu 01-07"],
+    ["- 📋 register by Sun 01-10", "Sun 01-10"],
+    ["- 📋 read the note (Tue 12-22)", null],
+  ];
+  for (const [line, want] of rows) assert.equal(tagOf(line), want, line);
+});
+
+test("#1077: a month's date before a colon is a date, before a time it is not", () => {
+  assert.equal(dueOf("Feb 1: submit", DEC25)?.getMonth(), 1);
+  for (const none of ["Feb 1:30", "Feb 11:30", "Feb 2027"]) assert.equal(dueOf(none, DEC25), null, none);
+});
+
+test("#1077: Waiting on others never calls history passed, and a deadline there still counts for next", () => {
+  const m = needsModel(
+    "## Waiting on others\n\n- **Dr. X:** your form, sent Tue 12-22. ✅ Dr. Y said yes on 12-21.\n- **Desk:** you asked on 12-23; they answer by Mon 01-11.\n- **Z:** [PR 12-20](https://example.com/12-20)\n",
+    DEC25,
+  );
+  assert.deepEqual(m.items.map((i) => i.due && dueLabel(i.due, DEC25).label), [null, "Mon 01-11", null]);
+  assert.equal(m.next.title, "Desk");
 });
 
 test("the next dated item is the soonest from today on; past dates are not next", () => {

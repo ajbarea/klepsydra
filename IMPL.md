@@ -1,5 +1,11 @@
 # IMPL: klepsydra main
 
+## Branch fix/due-tags-1077 (#1077): a tag is a deadline, never history
+- **Slice** (`src/fleet/needs.js`): `itemDue` reads the bold title's date, else one right after "due", "by", "before" or "deadline"; a line with no bold title may open with its date. Links and code lose their digits first
+  (`datedText`), a date in a file's name or a path is none, "Feb 1:" is a date. The wall and the phone page share this one module.
+- **Verify**: the three `#1077` tests in `src/fleet-rooms.test.js`; 18 faults put into the rule one at a time, each caught.
+- **Next**: review, PR, merge; then the orchestrator installs and looks at the live app.
+
 ## Branch fix/needs-date-1111 (#1111): nothing in Needs you takes the title's room
 - **Slice** (rooms.css): the first column of a row in Two rooms and Inbox and Floor holds the longest date, "Tomorrow, Wed 12-30"; what Answer says (`.ny-said`) wraps under the buttons, where it took the title's
   whole width in Amber Door and most of it elsewhere.
