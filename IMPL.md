@@ -13,7 +13,7 @@
   account's whole name) and 3 nits, fixed and held by paints repeated at twelve figure sizes. Open: no test for the fit after a note opens (`noteSizes`) or after a classic scrollbar goes (`dropBar`).
 - **Reviewed**: r4 (fresh Opus): 1 Should-fix, the same flip on a card with no branch, whose row went from 24 to 20 px without its account. Only step 2 changes the row's room, and at step 2 the row is now 24 px
   whatever is on it, so no form can ask for the steps again. After its words change, a card may take two paints to settle.
-- **Next**: green CI on PR #1109, merge.
+- **Merged** (#1109, `20095c2c`), not installed yet. Its Needs you find, a passed date over the title in two layouts, has its own issue.
 
 ## Branch feat/safari-loop-1061 (#1061, on feat/phone-comfy-1061): the orchestrator moves in Safari
 - **Slice**: Safari draws no VP9 alpha, so each loop has a second copy, `-idle.mp4`, HEVC with alpha. `scripts/idle/hevc.py` makes it from the card's own frames, inside `build.sh`;
