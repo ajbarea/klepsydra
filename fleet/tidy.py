@@ -51,9 +51,10 @@ def briefing_report() -> int:
     """Print what in the briefing looks finished or has no end date. Each part stands alone: one
     that cannot be read says so and hides no other."""
     failed = 0
+    unread = (briefing.Unread, finished.Unread, OSError, ValueError)  # lists written by hand
     try:
         at = briefing.folder()
-    except briefing.Unread as exc:
+    except unread as exc:
         print(f"briefing: not looked at: {shown(exc)}")
         return 1
     today = dt.datetime.fromtimestamp(NOW).date()
@@ -66,7 +67,7 @@ def briefing_report() -> int:
             if over := briefing.over_budget(name, text):
                 print(over)
             found = find(text)
-        except briefing.Unread as exc:
+        except unread as exc:
             print(f"{name}: not looked at: {shown(exc)}")
             failed = 1
             continue
@@ -75,7 +76,7 @@ def briefing_report() -> int:
             print(f"  line {line.number}: {shown(line.why)}: {shown(cut(line.text))}")
     try:
         files = briefing.undated(at, today)
-    except (briefing.Unread, finished.Unread) as exc:
+    except unread as exc:
         print(f"briefing files: not looked at: {shown(exc)}")
         return 1
     print(f"briefing files: {len(files)} places with no end date, or past it" + (":" if files else ""))

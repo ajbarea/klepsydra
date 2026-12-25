@@ -29,11 +29,15 @@ CHECK_TIMEOUT = 120  # seconds: the folder may be on C:, where a read is slow
 # What stays without a date: the lists, and shots/, which `fleet shots` empties.
 KEEP = ("README.md", "needs-you.md", "queue.md", "shots/**", ".gitignore", ".gitattributes")
 DONE, OPEN = "✅", ("📋", "⏳", "🔄", "🔴")
-ITEM = re.compile(r"[-*] +")
-LINK = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)")
-BUDGET = re.compile(r"<!--\s*budget:\s*([\d,]+)\s*words")
+ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)]) +")
+LINK = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d{1,9})(?!\d)", re.I)
+# Open work an item may name in a way LINK does not read: another page of GitHub, or a bare #123.
+LABEL = re.compile(r"\[[^\]]*\]\(")
+OTHER = re.compile(r"github\.com|(?<![\w/])(?:[\w.-]+(?:/[\w.-]+)?)?#\d", re.I)
+BUDGET = re.compile(r"<!--\s*budget:\s*(\d[\d,]{0,11})\s*words")
 LEAD = re.compile(r"\*\*(.+?)\*\*")
-DAY = re.compile(r"(?<![\d-])(\d{1,2})-(\d{2})(?![\d-])")
+WEEK = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+DAY = re.compile(rf"(?:\b({'|'.join(WEEK)})\w* )?(?<![\d-])(?:(\d{{4}})-)?(\d{{1,2}})-(\d{{2}})(?![\d-])")
 
 
 class Unread(RuntimeError):
@@ -58,18 +62,21 @@ def folder() -> Path:
 
 
 def items(text: str) -> list[tuple[int, str]]:
-    """(line number, text) of each list item at the margin, with the lines that belong to it."""
+    """(line number, text) of each list item at the margin, with the lines that belong to it: as
+    Markdown reads it, an indented one, and any other up to an empty line or a heading."""
     out: list[tuple[int, str]] = []
-    going = False
+    going = near = False
     for number, line in enumerate(text.split("\n"), 1):
         line = line.rstrip("\r")
         if ITEM.match(line):
             out.append((number, line))
-            going = True
-        elif going and line[:1] in (" ", "\t") and line.strip():
+            going = near = True
+        elif not line.strip():
+            near = False
+        elif going and (line[:1] in (" ", "\t") or (near and line[:1] != "#")):
             out[-1] = (out[-1][0], f"{out[-1][1]} {line.strip()}")
-        elif line.strip():
-            going = False
+        else:
+            going = near = False
     return out
 
 
@@ -80,6 +87,11 @@ def checked(text: str) -> bool:
 
 def links(text: str) -> set[tuple[str, int]]:
     return {(slug, int(number)) for slug, number in LINK.findall(text)}
+
+
+def names_more(text: str) -> bool:
+    """It names work on GitHub that links() cannot read, so nobody knows whether all is closed."""
+    return bool(OTHER.search(LINK.sub(" ", LABEL.sub(" ", text))))
 
 
 def closed(asked: set[tuple[str, int]]) -> set[tuple[str, int]]:
@@ -112,22 +124,26 @@ def closed(asked: set[tuple[str, int]]) -> set[tuple[str, int]]:
         raise Unread(f"GitHub did not say which links are closed: {said[0]}") from exc
 
 
-def nearest(month: int, day: int, today: dt.date) -> dt.date | None:
-    """MONTH-DAY in the year that puts it closest to TODAY: the lists write no year."""
+def nearest(month: int, day: int, today: dt.date, name: str = "", year: str = "") -> dt.date | None:
+    """MONTH-DAY in YEAR, or as the lists mostly write none, in the one that puts it closest to TODAY
+    and on the weekday NAME if one is given."""
     near = []
-    for year in (today.year - 1, today.year, today.year + 1):
+    for y in (int(year),) if year else (today.year - 1, today.year, today.year + 1):
         try:
-            near.append(dt.date(year, month, day))
+            near.append(dt.date(y, month, day))
         except ValueError:  # no such day that year
             continue
+    near = [d for d in near if not name or WEEK[d.weekday()] == name]
     return min(near, key=lambda d: abs((d - today).days), default=None)
 
 
 def last_day(text: str, today: dt.date) -> dt.date | None:
-    """The last of the dates in the item's first bold words, which is where the lists put them."""
+    """The last of the dates in the item's first bold words, which is where the lists put them. One
+    of them has its weekday or year, or they may be pages; one that is no date leaves it open."""
     lead = LEAD.search(text)
-    found = [nearest(int(m), int(d), today) for m, d in DAY.findall(lead[1])] if lead else []
-    return max((d for d in found if d), default=None)
+    said = DAY.findall(lead[1]) if lead else []
+    found = [nearest(int(m), int(d), today, name, year) for name, year, m, d in said]
+    return max(found) if any(name or year for name, year, _, _ in said) and all(found) else None
 
 
 def over_budget(name: str, text: str) -> str:
@@ -144,6 +160,8 @@ def queue_lines(text: str) -> list[Line]:
     out = []
     for number, item in found:
         named = links(item)
+        if names_more(item):
+            continue
         if named and named <= shut:
             said = "marked done" if checked(item) else "not marked done"
             out.append(Line("queue.md", number, item, f"all it links is closed on GitHub; {said}"))
@@ -166,7 +184,7 @@ def needs_you_lines(text: str, today: dt.date) -> list[Line]:
 
 # techne's own functions, in a process of their own: its printed lines are for people. Run with -I.
 ASKED = """
-import datetime, importlib.util, json, sys
+import datetime, importlib.util, json, os, sys
 script, at, today, *keep = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("cleanup", script)
 cleanup = sys.modules["cleanup"] = importlib.util.module_from_spec(spec)
@@ -175,7 +193,9 @@ at = cleanup.Path(at)
 cfg = cleanup.load_config(at)
 cfg.transient, cfg.keep = ["**"], [*cfg.keep, *keep]
 found = cleanup.transient_status(at, cfg, datetime.date.fromisoformat(today))
-print(json.dumps({"bare": found.bare, "stale": found.stale}))
+shut = []
+for _ in os.walk(at, onerror=lambda exc: shut.append(os.path.relpath(exc.filename, at))): pass
+print(json.dumps({"bare": found.bare, "stale": found.stale, "shut": shut, "errors": cfg.errors}))
 """
 
 
@@ -184,7 +204,8 @@ def undated(at: Path, today: dt.date) -> list[str]:
     has passed, as techne's cleanup check judges it. A folder below the second level counts with
     the one above it: a README.md there covers all of it."""
     script = finished.script().parents[3] / "_shared/cleanup.py"
-    cmd = [sys.executable, "-I", "-c", ASKED, str(script), str(at), today.isoformat(), *KEEP]
+    # -B: techne's folder is an installed plugin, and stays as installed.
+    cmd = [sys.executable, "-I", "-B", "-c", ASKED, str(script), str(at), today.isoformat(), *KEEP]
     try:
         out = subprocess.run(
             cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=CHECK_TIMEOUT
@@ -197,8 +218,11 @@ def undated(at: Path, today: dt.date) -> list[str]:
         for inside, names in said["bare"].items():
             top = "/".join(inside.split("/")[:2]) + "/" if inside else "at the top"
             counts[top] = counts.get(top, 0) + len(names)
-        return [f"{top}: {n} file(s) with no owner and end date" for top, n in sorted(counts.items())] + [
-            f"{where}: {why}" for where, why in sorted(said["stale"].items())
+        return [
+            *(f"{top}: {n} file(s) with no owner and end date" for top, n in sorted(counts.items())),
+            *(f"{where}: {why}" for where, why in sorted(said["stale"].items())),
+            *(f"{where}/: cannot be read" for where in sorted(said["shut"])),
+            *said["errors"],
         ]
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         why = out.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["it said nothing"]

@@ -398,10 +398,11 @@ class Planted(unittest.TestCase):
         cls.addClassCleanup(shutil.rmtree, cls.top)
         cls.m = plant(cls.top)
         cls.addClassCleanup(cls.m.close)
-        cls.before = everything(cls.top)
+        techne = Path(TECHNE, "plugins/techne")
+        cls.before = everything(cls.top), everything(techne)
         cls.reported = cls.m.report()
         cls.said = cls.reported.stdout + cls.reported.stderr
-        cls.after = everything(cls.top)
+        cls.after = everything(cls.top), everything(techne)  # an installed plugin stays as it is
 
     def test_what_is_finished_is_named_and_nothing_else(self):
         self.assertEqual(set(section(self.said, " finished")), FINISHED, self.said)
@@ -592,7 +593,8 @@ class Rules(unittest.TestCase):
     def git(self, *args: str) -> str:
         """git in the repo of this test, and in no other that the caller's GIT_DIR names."""
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"HOME": str(self.top)}
-        cmd = ["git", "-c", "user.name=T", "-c", "user.email=t@example.org", "-C", str(self.top / "repo"), *args]
+        quiet = ("-c", "maintenance.auto=false")  # else it still writes while the folder is removed
+        cmd = ["git", *quiet, "-c", "user.name=T", "-c", "user.email=t@example.org", "-C", str(self.top / "repo"), *args]
         return subprocess.run(cmd, check=True, capture_output=True, text=True, env=env).stdout
 
     def test_a_repo_that_git_names_for_a_hook_is_not_touched_or_asked(self):

@@ -26,6 +26,7 @@ CODE = os.environ.get("TIDY_CODE") or str(HERE)  # a broken copy, for --mutate
 isolate.here()  # before anything reads a default: never this machine's own fleet
 sys.path.insert(1, CODE)
 import briefing  # noqa: E402
+import finished  # noqa: E402
 import tidy  # noqa: E402
 
 TODAY = dt.date(2026, 12, 25)
@@ -45,7 +46,7 @@ sys.exit(1 if None in data.values() else 0)
 CLEANUP = """
 import types
 from pathlib import Path
-def load_config(at): return types.SimpleNamespace(transient=["own"], keep=["mine"])
+def load_config(at): return types.SimpleNamespace(transient=["own"], keep=["mine"], errors=["a rule it cannot read"])
 def transient_status(at, cfg, today):
     assert cfg.transient == ["**"] and cfg.keep[0] == "mine" and "queue.md" in cfg.keep and "shots/**" in cfg.keep
     assert str(today) == "2026-12-25" and (at / "queue.md").is_file()
@@ -121,6 +122,7 @@ class Briefing(unittest.TestCase):
                 "- ✅ **h** no link",
                 "- ✅ **i** this part 📋 the next one",
                 "- **j** part one ✅ is done, part two is not",
+                "",
                 f"Not an item {link('me/a', 1)}",
             ),
             [(2, closed + done), (3, closed + not_done), (9, done)],
@@ -129,8 +131,24 @@ class Briefing(unittest.TestCase):
     def test_the_lines_that_belong_to_an_item_count_with_it(self):
         self.assertEqual(self.queue(f"- ✅ **a** {link('me/a', 1)}", f"  - then {link('me/a', 3)}"), [])
         self.assertEqual(self.queue("- ✅ **a**\r", "\t📋 the rest\r"), [])
-        named = self.queue(f"- ✅ **a** {link('me/a', 1)}", "", "## Next", f"  {link('me/a', 3)}")
-        self.assertEqual([n for n, _ in named], [1])
+        self.assertEqual(self.queue(f"- ✅ **a** {link('me/a', 1)}", f"and then {link('me/a', 3)}, still open"), [])
+        self.assertEqual(self.queue(f"- ✅ **a** {link('me/a', 1)}", "", f"  and {link('me/a', 3)}"), [])
+        self.assertEqual(self.queue(f"1. ✅ **a** {link('me/a', 1)}\rand {link('me/a', 3)}"), [])
+        for after in (("", f"Text {link('me/a', 3)}"), ("## Next", f"  {link('me/a', 3)}"), (f"2) {link('me/a', 3)}",)):
+            with self.subTest(after):
+                named = self.queue(f"- ✅ **a** {link('me/a', 1)}", *after)
+                self.assertEqual([n for n, _ in named], [1])
+
+    def test_a_link_it_cannot_read_leaves_the_line_open(self):
+        done = f"- ✅ **a** {link('me/a', 1)}"
+        self.assertEqual(len(self.queue(f"{done} and http://www.GitHub.com/me/a/issues/1")), 1)
+        for more in (
+            "https://www.github.com/me/a/issues/3", "http://GitHub.com/me/a/pull/3", "https://github.com/me/a/milestone/2",
+            f"https://github.com/me/a/issues/{'1' * 5000}", "#3", "(#3)", "me/a#3", "a#3", "[a list](https://github.com/me/a/issues)",
+        ):  # fmt: skip
+            with self.subTest(more[:60]):
+                self.assertEqual(self.queue(f"{done} and {more}"), [])
+                self.assertEqual(self.queue(f"- ✅ **a** {more}"), [])
 
     def test_no_answer_from_github_names_no_line(self):
         for text in ("#!/bin/sh\necho no login >&2; exit 4\n", "#!/bin/sh\necho '{\"data\": null}'\n", "#!/bin/sh\necho '[]'\n"):
@@ -149,17 +167,25 @@ class Briefing(unittest.TestCase):
                 "- 📋 **Thu 12-24: call**",
                 "- 📋 **Fri 12-25: today**",
                 "- 📋 **Mon 01-04 or Tue 01-05: next year**",
+                "- 📋 **Thu 07-01: more than half a year on**",
+                "- 📋 **Thu 12-24 to 12-28: not over yet**",
+                "- 📋 **Read pages 10-12**",
+                "- 📋 **Mon 12-24: that was a Thursday**",
+                "- 📋 **Thu 12-24 or Fri 02-30: who knows**",
+                "- 📋 **Tue 12-22, or by 2027-01-05**",
+                "- 📋 **By 2026-12-01**",
                 "- 📋 **Wed 12-23 or Mon 12-28: one is to come**",
-                "- 📋 **Read it.** Sent on 12-01.",
+                "- 📋 **Read it.** Sent on Tue 12-01.",
                 "- 📋 **Fri 02-30: no such day**",
-                "- 📋 **By 2026-12-01: a year in front**",
+                "- 📋 **Mon 2026-12-01: that was a Tuesday**",
                 "- ✅ **Paid**",
                 "- **Dr. X, nudge from Tue 12-22:** the form",
             ),
             [
                 (1, "its date, Thu 12-24, has passed"),
-                (8, "marked done"),
-                (9, "its date, Tue 12-22, has passed"),
+                (10, "its date, Tue 12-01, has passed"),
+                (15, "marked done"),
+                (16, "its date, Tue 12-22, has passed"),
             ],
         )
 
@@ -168,6 +194,8 @@ class Briefing(unittest.TestCase):
         self.assertEqual(briefing.nearest(1, 4, TODAY), dt.date(2027, 1, 4))
         self.assertEqual(briefing.nearest(2, 29, dt.date(2028, 1, 1)), dt.date(2028, 2, 29))
         self.assertIsNone(briefing.nearest(13, 1, TODAY))
+        self.assertEqual(briefing.nearest(7, 1, TODAY), dt.date(2026, 7, 1))
+        self.assertEqual(briefing.nearest(7, 1, TODAY, "Thu"), dt.date(2027, 7, 1))
 
     def test_the_report_names_each_part(self):
         self.write(
@@ -182,11 +210,12 @@ class Briefing(unittest.TestCase):
             "  line 2: all it links is closed on GitHub; marked done: - ✅ **a**",
             "needs-you.md: 1 lines to look at:",
             "  line 2: its date, Thu 12-24, has passed: - 📋 **Thu 12-24: call\\x1b[2J**",
-            "briefing files: 4 places with no end date, or past it:",
+            "briefing files: 5 places with no end date, or past it:",
             "  at the top: 1 file(s) with no owner and end date",
             "  review/: 2 file(s) with no owner and end date",
             "  review/deep/: 3 file(s) with no owner and end date",
             "  review/old.md: expired 2026-12-01",
+            "  a rule it cannot read",
         ):
             self.assertIn(line, said)
         self.assertNotIn("needs-you.md: 1,", said)
@@ -204,6 +233,48 @@ class Briefing(unittest.TestCase):
         self.assertIn("briefing files: not looked at: techne's cleanup check", said)
         self.assertIn("broken", said)
 
+    def test_what_is_written_by_hand_ends_no_report(self):
+        for budget in ("<!-- budget: , words -->", f"<!-- budget: {'9' * 5000} words -->"):
+            self.write(f"{budget}\n- ✅ **a**\n", "")
+            self.assertIn("queue.md: 1 lines to look at:", self.said()[1])
+        (self.at / "queue.md").write_bytes(b"- \xe2\x9c\x85 **a\xff**\n")
+        code, said = self.said()
+        self.assertEqual(code, 0)
+        self.assertIn("line 1: marked done: - ✅ **a\\udcff**", said)
+
+    def test_any_part_that_fails_is_said_and_ends_with_1(self):
+        self.write("- ✅ **a**\n", "- ✅ **paid**\n")
+        for part in ("queue_lines", "needs_you_lines", "undated", "folder"):
+            for error in (briefing.Unread, finished.Unread, OSError, ValueError):
+                with self.subTest(part=part, error=error), mock.patch.object(briefing, part, side_effect=error("n\x1bo")):
+                    code, said = self.said()
+                    self.assertEqual(code, 1)
+                    self.assertIn("not looked at: n\\x1bo", said)
+                    self.assertEqual(said.count("not looked at"), 1)
+
+    def test_the_whole_report_ends_with_1_when_the_briefing_did(self):
+        for work, brief in ((0, 0), (0, 1), (1, 0)):
+            with (
+                self.subTest(work=work, brief=brief),
+                mock.patch.object(tidy, "work_report", return_value=work),
+                mock.patch.object(tidy, "briefing_report", return_value=brief),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(tidy.report(), work | brief)
+
+    def test_a_folder_that_cannot_be_read_and_an_odd_name_are_said(self):
+        self.techne(CLEANUP.replace('"": ["x.txt"]', '"a\\x1b[2J": ["x.txt"]'))
+        (self.at / "review").mkdir()
+        with mock.patch.object(briefing, "ASKED", "import os\nreal = os.scandir\ndef no(at):\n    if str(at).endswith('review'): raise PermissionError(13, 'no', str(at))\n    return real(at)\nos.scandir = no\n" + briefing.ASKED):
+            said = self.said()[1]
+        self.assertIn("  review/: cannot be read", said)
+        self.assertIn("  a\\x1b[2J/: 1 file(s)", said)
+        self.assertNotIn("\x1b", said)
+
+    def test_the_folder_the_dispatcher_resolved_comes_first(self):
+        with mock.patch.dict(os.environ, BRIEFING_DIR=str(self.at), FLEET_BRIEFING="/nowhere"):
+            self.assertEqual(briefing.folder(), self.at)
+
     def test_only_the_briefing_is_looked_at(self):
         for change in ({"FLEET_BRIEFING": ""}, {"FLEET_BRIEFING": "briefing"}, {"FLEET_BRIEFING": str(self.top)}):
             with self.subTest(change), mock.patch.dict(os.environ, change):
@@ -217,6 +288,7 @@ class Briefing(unittest.TestCase):
         before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.at.rglob("*")}
         self.said()
         self.assertEqual({p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.at.rglob("*")}, before)
+        self.assertEqual([p.name for p in (self.top / "techne").rglob("*") if p.is_file()], ["cleanup.py"])
 
     def test_a_techne_that_hangs_is_no_answer(self):
         self.techne("import time; time.sleep(60)")
@@ -224,7 +296,8 @@ class Briefing(unittest.TestCase):
             briefing.undated(self.at, TODAY)
 
 
-# (what is broken in briefing.py, old, new): a case must then fail.
+T = "tidy.py"
+# (what is broken, old, new, in tidy.py and not briefing.py): a case must then fail.
 BROKEN = [
     ("a link GitHub did not answer for", 'in ("CLOSED", "MERGED")', 'in ("CLOSED", "MERGED", None)'),
     ("a merged one", '("CLOSED", "MERGED")', '("CLOSED",)'),
@@ -233,15 +306,39 @@ BROKEN = [
     ("a check mark with an open mark", " and not any(m in text for m in OPEN)", ""),
     ("a check mark somewhere", ".startswith(DONE)", ".count(DONE)"),
     ("a check mark and an open link", "elif checked(item) and not named:", "elif checked(item):"),
-    ("the lines below an item", 'line[:1] in (" ", "\\t")', "False"),
-    ("a new paragraph", "            going = False\n    return", "            pass\n    return"),
+    ("the lines below an item", 'line[:1] in (" ", "\\t") or', "False or"),
+    ("the next line, not indented", '(near and line[:1] != "#")', "False"),
+    ("a heading", 'near and line[:1] != "#"', "near"),
+    ("a new paragraph", "            near = False\n        elif going", "            pass\n        elif going"),
+    ("the end of an item", "        else:\n            going = near = False", "        else:\n            pass"),
+    ("a numbered item", "|\\d{1,9}[.)]", ""),
+    ("work it cannot read", "if names_more(item):", "if False:"),
+    ("another page of GitHub", 'r"github\\.com|', 'r"'),
+    ("a bare number", '|(?<![\\w/])(?:[\\w.-]+(?:/[\\w.-]+)?)?#\\d", re.I', '", re.I'),
+    ("a link's own label", 'LABEL.sub(" ", text)', "text"),
+    ("another spelling of a link", "https?://(?:www\\.)?github", "https://github"),
+    ("a number too long", "(\\d{1,9})(?!\\d)", "(\\d+)"),
+    ("a budget of commas", "(\\d[\\d,]{0,11})", "([\\d,]+)"),
+    ("the weekday", "if not name or WEEK[d.weekday()] == name", "if True"),
+    ("pages", "any(name or year for name, year, _, _ in said) and ", ""),
+    ("one that is no date", " and all(found) else None", " and any(found) else None"),
+    ("the installed techne", '"-I", "-B", "-c"', '"-I", "-c"'),
+    ("a folder that cannot be read", 'sorted(said["shut"])', "()"),
+    ("a rule techne cannot read", '            *said["errors"],\n', ""),
+    ("the dispatcher's folder", 'os.environ.get("BRIEFING_DIR") or ', ""),
+    ("bytes that are no text", 'errors="surrogateescape"', 'errors="strict"'),
+    ("any error of a part", "finished.Unread, OSError, ValueError)", ")", T),
+    ("an unread list ends with 1", "            failed = 1\n            continue", "            continue", T),
+    ("the briefing's own end", "failed |= briefing_report()", "briefing_report()", T),
+    ("a code in a file's name", 'print(f"  {shown(said)}")', 'print(f"  {said}")', T),
+    ("a code in an error", 'print(f"{name}: not looked at: {shown(exc)}")', 'print(f"{name}: not looked at: {exc}")', T),
     ("no answer from GitHub", "raise Unread(f\"GitHub did not say", "return set()\n        raise Unread(f\"GitHub did not say"),
     ("a GitHub that hangs", "    except (OSError, subprocess.TimeoutExpired) as exc:\n        raise Unread(f\"GitHub", "    except OSError as exc:\n        raise Unread(f\"GitHub"),
     ("today", "day < today", "day <= today"),
-    ("the last of two dates", "return max((d for", "return min((d for"),
-    ("a date in the text", "DAY.findall(lead[1])", "DAY.findall(text)"),
-    ("a date with its year", "(?<![\\d-])(\\d{1,2})", "(\\d{1,2})"),
-    ("the year", "(today.year - 1, today.year, today.year + 1)", "(today.year,)"),
+    ("the last of two dates", "return max(found)", "return min(found)"),
+    ("a date in the text", "DAY.findall(lead[1]) if lead", "DAY.findall(text) if lead"),
+    ("a date with its year", "(int(year),) if year else (today", "(today"),
+    ("the year", "else (today.year - 1, today.year, today.year + 1)", "else (today.year,)"),
     ("no such day", "except ValueError:  # no such day", "except KeyError:  # no such day"),
     ("the budget", "words > most", "words < most"),
     ("a folder that is not the briefing", 'or not (Path(named) / "needs-you.md").is_file()', ""),
@@ -255,18 +352,20 @@ BROKEN = [
 
 def mutate() -> int:
     """How many of BROKEN no case sees; the unbroken copy must pass them first."""
-    text, bad = (HERE / "briefing.py").read_text(), 0
+    bad = 0
     with tempfile.TemporaryDirectory(prefix="fleet-briefing-") as top:
-        for i, (what, old, new) in enumerate([("nothing", "", ""), *BROKEN]):
+        for i, (what, old, new, *other) in enumerate([("nothing", "", ""), *BROKEN]):
+            name = other[0] if other else "briefing.py"
+            text = (HERE / name).read_text()
             if old and text.count(old) != 1:
-                sys.exit(f"{what}: {text.count(old)} times in briefing.py: {old}")
+                sys.exit(f"{what}: {text.count(old)} times in {name}: {old}")
             at = Path(top, str(i))
             at.mkdir()
             for f in HERE.glob("*.py"):
                 shutil.copy(f, at)
-            (at / "briefing.py").write_text(text.replace(old, new) if old else text)
+            (at / name).write_text(text.replace(old, new) if old else text)
             run = subprocess.run(
-                [sys.executable, "-I", __file__], env=os.environ | {"TIDY_CODE": str(at)},
+                [sys.executable, "-I", __file__, "-f"], env=os.environ | {"TIDY_CODE": str(at)},
                 capture_output=True, text=True, timeout=120,
             )  # fmt: skip
             if not old and run.returncode:
