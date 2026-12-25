@@ -1315,8 +1315,8 @@ whose Host is not loopback or a `*.ts.net` name.
 
 On the phone the wall is one column of cards, the orchestrator's first
 and then needs-you. It opens in Comfortable: each character's whole figure stands down the left of
-their card, every worker's at one size, the orchestrator's larger. His moves in Chrome; Safari cannot draw
-that video's transparency, so on an iPhone he stands still. The cards sit under a one-row header that stays at the top; on its side the cards stand in
+their card, every worker's at one size, the orchestrator's larger. His moves, in Chrome
+and in Safari. The cards sit under a one-row header that stays at the top; on its side the cards stand in
 two columns where they fit and the header scrolls away. It updates as the desktop's does, over one
 event stream.
 

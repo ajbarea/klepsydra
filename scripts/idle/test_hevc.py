@@ -91,6 +91,30 @@ def marked_again(d):
     return d == shipped("hephaestus")
 
 
+def read_as(field, value, which):
+    """The faults once layer `which` is read with `field` at `value`."""
+    real = hevc.fields
+    d = shipped("hephaestus")
+    mine = hevc.layer(d, which)
+    hevc.fields = lambda stream, of="Sequence": (
+        {**real(stream, of), field: (0, value)} if stream == mine and field in real(stream, of) else real(stream, of)
+    )
+    try:
+        return hevc.faults(d)
+    finally:
+        hevc.fields = real
+
+
+def one_set_more():
+    """The faults once the VPS is listed twice."""
+    real = hevc.headers
+    hevc.headers = lambda d: [real(d)[0], *real(d)]
+    try:
+        return hevc.faults(shipped("hephaestus"))
+    finally:
+        hevc.headers = real
+
+
 def refused(go, change=lambda d: None):
     """What `go` says as it refuses Hephaestus's file, once `change` has been made to its bytes."""
     d = shipped("hephaestus")
@@ -135,6 +159,12 @@ CASES = [
     ("straight alpha is a fault", lambda: without(straight), lambda e: e == ["premultiplied alpha, 0 to 255"]),
     ("video range alpha is a fault", lambda: without(video_range), lambda e: e == ["full range alpha"]),
     ("no muxa brand is a fault", lambda: without(unnamed), lambda e: e == ["the brand muxa"]),
+    ("a parameter set too many is a fault", one_set_more, lambda e: e == ["one VPS, an SPS and a PPS for each layer"]),
+    ("a VPS of one layer is a fault", lambda: read_as("vps_extension_flag", 0, 0), lambda e: e == ["a VPS that says there is more than one layer"]),
+    ("full range colours are a fault", lambda: read_as("video_full_range_flag", 1, 0), lambda e: e == ["video range colours"]),
+    ("another curve is a fault", lambda: read_as("transfer_characteristics", 1, 0), lambda e: e == ["sRGB colours"]),
+    ("4:4:4 is a fault", lambda: read_as("chroma_format_idc", 3, 1), lambda e: e == ["4:2:0 in both layers"]),
+    ("a colour over no alpha shows", lambda: hevc.straight(np.full((1, 1, 1, 3), 60.0), np.zeros((1, 1, 1), np.uint8)).ravel().tolist(), lambda p: p == [255, 255, 255, 60]),
     ("mark() puts all three back, and nothing else", lambda: marked_again(shipped("hephaestus")), bool),
     ("a file with no alpha layer is refused", lambda: refused(lambda d: hevc.layer(d, 2)), lambda e: "no pictures in layer 2" in e),
     ("a file off the profile is not measured", lambda: refused(decoded, straight), lambda e: "not to Apple's profile: premultiplied" in e),

@@ -150,6 +150,12 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   // A loop that cannot play is said once and tried no more until its sources change (setLoop's key).
   const broken = (v) => v.dataset.broken !== undefined && v.dataset.broken === v.dataset.key;
   const fail = (v, err) => {
+    // Refused, not broken: an iPhone in Low Power Mode starts no video. The still stays, said once, and the next time it may play it is asked again.
+    if (err?.name === "NotAllowedError") {
+      if (v.dataset.refused !== v.dataset.key) failed(err, v);
+      v.dataset.refused = v.dataset.key;
+      return;
+    }
     v.dataset.broken = v.dataset.key;
     v.pause();
     failed(err, v);

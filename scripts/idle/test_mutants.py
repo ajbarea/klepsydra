@@ -205,7 +205,8 @@ MUTANTS = [
     ("hevc.py", "    if len(alpha) != len(rgb):", "    if False:", HEVC, CRASH_OK),
     ("hevc.py", "                d[i] |= 0x80 >> bit % 8", "                pass", HEVC),
     ("hevc.py", "    d[at] = d[at] & 0x8F | 0x10", "    d[at] = d[at] & 0x8F", HEVC),
-    ("hevc.py", "    out = rgb * 255 / np.maximum(alpha, 1)[..., None]", "    out = rgb", HEVC),
+    ("hevc.py", "    out = (rgb * 255 / np.maximum(alpha, 1)[..., None])", "    out = rgb", HEVC),
+    ("hevc.py", "    alpha = np.maximum(alpha, rgb.max(-1))", "    alpha = alpha.astype(np.float32)", HEVC),
     # build.sh
     ("build.sh", "is not a character's name\" >&2; exit 2; }", "is not a character's name\" >&2; true; }", CHAR),
     ("build.sh", "character.toml in $here\" >&2; exit 2; }", "character.toml in $here\" >&2; true; }", CHAR),

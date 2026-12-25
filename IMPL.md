@@ -5,12 +5,14 @@
   `idle.js` `loopKind()` picks the copy: VP9 in Chromium, HEVC in WebKit on Apple's systems, none elsewhere (the still stays).
 - **x265 leaves three things of Apple's profile undone**, and FFmpeg shows none of them: the alpha's full range flag, premultiplied colours and their mark, the `muxa` brand. hevc.py sets and checks them.
 - **CRF 20**: nearer the source frames than the VP9 copy on a dark card and a light one (1.26 and 1.41 levels against 1.41 and 1.53 for his), 682 KB against 870; hers 752 against 1,054.
-- **Encoder**: BtbN's FFmpeg n8.1 through `IDLE_HEVC_FFMPEG` (Ubuntu's 6.1 has x265 without alpha). Reading and CI need any FFmpeg: hevc.py splits the two layers itself.
+- **Encoder**: BtbN's FFmpeg n8.1 through `IDLE_HEVC_FFMPEG` (Ubuntu's 6.1 has x265 without alpha). Reading needs any FFmpeg, 6 on this PC and 8 on CI's runner: hevc.py splits the two layers itself.
 - **With it**: the four nits of #1108's last review (where an arrival is said on an icon card; a check that could pass on nothing; the sheet painted after the palette).
 - **Verify**: `uv run scripts/idle/test_hevc.py`, `uv run scripts/idle/check_backdrop.py`, `src/fleet-idle.test.js`, the phone suite's `check_look_edges`.
 - **Seen in Safari 27.2 on macOS 26.7** (a GitHub runner, 12-25): both HEVC copies stand see-through over the page and play; the VP9 copy stands on a black box. In Playwright's WebKit there, read back
   through a canvas: edges 0.3 levels off the still, colours at most 0.7 off, and VP9's alpha drawn too (WebKit's fix of November), so a later Safari may not need this copy. Not yet seen on an iPhone.
-- **Next**: a review, the PR (Refs #1061), then a look on a real iPhone.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (FFmpeg 8 names the alpha layer's format otherwise, so CI's idle job would have crashed), 2 Should-fix (a loop refused in Low Power Mode never tried again; a README line)
+  and 4 nits, all fixed and tested.
+- **Next**: r2, the PR (Refs #1061), then a look on a real iPhone.
 
 ## Branch feat/phone-comfy-1061 (#1061, on top of feat/cards-pick-968): the phone in Comfortable, with its own Settings
 - **Slice**: `src/fleet/phonelook.js` holds this phone's choices (localStorage `klepsydra.phone.look`) over what the PC sends, and its sheet; the rows are
@@ -22,7 +24,7 @@
 - **Sizes a phone offers**: Comfortable and Compact (Athena). So "Same as PC" with the PC on Auto is Comfortable, and Today on its side then shows two whole streams, not three; Compact still three.
 - **Cost, measured 12-25 on this PC** (headless, no graphics card, so only the ratios mean anything; 390 px at 3x): first open 2,441 KB in Compact, 3,292 KB in Comfortable (his loop, 851 KB);
   CPU at rest 12% in Compact, 13% in Comfortable standing still, 116 to 126% with his loop playing. The 1x copy saves a sixth and looks soft at 3x, so the 2x plays.
-- **Safari draws no VP9 alpha**: on an iPhone he stands still, and the loop costs nothing. To move there: HEVC with alpha (`hvc1`), its own PR; BtbN's FFmpeg has x265 built with alpha, the PC's 6.1 has not.
+- **Safari draws no VP9 alpha**: so he stood still on an iPhone; the branch above gives it HEVC.
 - **Reviewed**: r1 (fresh Opus), no Blocking, 5 Should-fix (a branch of two lines ran through its chip's edge; this phone's own palette and characters waited for the PC's first word; a failed character set's
   words stayed; the sheet lay under a notch; three README lines) and 5 nits, all fixed; `check_look_edges` and `check_look`'s new widths (320, 601) hold them, five faults put back each fail.
 - **Reviewed**: r2 (fresh Opus), no Blocking, 1 Should-fix (an open sheet kept the old character set checked) and 3 nits (icon sets' names and titles cut at phone widths; a README line), all fixed;

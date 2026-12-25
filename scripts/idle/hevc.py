@@ -39,7 +39,7 @@ START = b"\0\0\0\1"
 def run(cmd, **kw):
     done = subprocess.run(cmd, capture_output=True, **kw)
     if done.returncode:
-        raise SystemExit(f"{cmd[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+        raise SystemExit(f"{cmd[0]} failed: {done.stderr.decode(errors='replace').strip()[:400]}")
     return done
 
 
@@ -98,13 +98,14 @@ def layer(d, which):
     return b"".join(START + n for n in out)
 
 
-def fields(stream):
-    """A plain stream's header fields as ffmpeg reads them: name -> (bit in its NAL unit, value)."""
+def fields(stream, of="Sequence"):
+    """The fields of a plain stream's first Sequence (or Video) Parameter Set as ffmpeg reads
+    them: name -> (bit in its NAL unit, value)."""
     cmd = ["ffmpeg", "-hide_banner", "-f", "hevc", "-i", "-", "-frames:v", "1", "-c", "copy",
            "-bsf:v", "trace_headers", "-f", "null", "-"]  # fmt: skip
     said = run(cmd, input=stream).stderr.decode(errors="replace")
-    sps = said.split("Sequence Parameter Set")[1].split("Picture Parameter Set")[0]
-    return {m[2]: (int(m[1]), int(m[3])) for m in re.finditer(r"(\d+)\s+(\w+)\s+[01]+ = (\d+)", sps)}
+    part = re.split(r"(?:Video|Sequence|Picture) Parameter Set", said.split(f"{of} Parameter Set", 1)[1])[0]
+    return {m[2]: (int(m[1]), int(m[3])) for m in re.finditer(r"(\d+)\s+(\w+)\s+[01]+ = (\d+)", part)}
 
 
 def alpha_info(d):
@@ -147,6 +148,7 @@ def faults(d):
         "the brand muxa": b"muxa" in d[x + 8 : y],
         "one VPS, an SPS and a PPS for each layer": sets
         == [(VPS, 0), (SPS, 0), (SPS, 1), (PPS, 0), (PPS, 1)],
+        "a VPS that says there is more than one layer": fields(layer(d, 0), "Video").get("vps_extension_flag", (0, 0))[1] == 1,
         "video range colours": base["video_full_range_flag"][1] == 0,
         "sRGB colours": [base.get(f, (0, 0))[1] for f in ("colour_primaries", "transfer_characteristics", "matrix_coefficients")]
         == [1, 13, 1],
@@ -172,14 +174,21 @@ def decode(path):
     sws = ["-sws_flags", "+accurate_rnd+bitexact+full_chroma_int"]
     rgb = run([*cmd, *sws, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], input=layer(d, 0)).stdout
     rgb = np.frombuffer(rgb, np.uint8).reshape(-1, h, w, 3).astype(np.float32)
-    # The alpha is the luma as it was written, so no conversion may touch it.
-    yuv = run([*cmd, "-f", "rawvideo", "-"], input=layer(d, 1)).stdout
-    alpha = np.frombuffer(yuv, np.uint8).reshape(-1, h * w * 3 // 2)[:, : h * w].reshape(-1, h, w)
+    # The alpha is the luma as it was written, so no conversion may touch it; and taken alone, since
+    # FFmpeg 6 calls this layer yuv420p and 8 yuva420p.
+    luma = run([*cmd, "-vf", "extractplanes=y", "-f", "rawvideo", "-"], input=layer(d, 1)).stdout
+    alpha = np.frombuffer(luma, np.uint8).reshape(-1, h, w)
     if len(alpha) != len(rgb):
         raise SystemExit(f"{path}: {len(rgb)} pictures but {len(alpha)} alphas")
-    out = rgb * 255 / np.maximum(alpha, 1)[..., None]
-    return np.dstack([out.round().clip(0, 255).astype(np.uint8).reshape(-1, w, 3),
-                      alpha.reshape(-1, w)]).reshape(-1, h, w, 4)  # fmt: skip
+    return straight(rgb, alpha)
+
+
+def straight(rgb, alpha):
+    """Premultiplied colours over their alpha, as straight RGBA. A player adds a colour even where the
+    alpha says nothing is there, so a pixel counts as at least as solid as it is bright."""
+    alpha = np.maximum(alpha, rgb.max(-1))
+    out = (rgb * 255 / np.maximum(alpha, 1)[..., None]).round().clip(0, 255)
+    return np.concatenate([out, alpha[..., None]], -1).astype(np.uint8)
 
 
 def encode(folder, out):

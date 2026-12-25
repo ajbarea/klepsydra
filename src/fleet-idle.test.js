@@ -330,6 +330,46 @@ test("#388: a loop drawn up to 1.25x the 1x copy plays it, a taller one the 2x; 
   assert.deepEqual([phone.poster, phone.children], [loop.poster, []], "no sources: the poster alone");
 });
 
+test("#1061: a loop the phone refuses to start, to save power, is said once and starts when it may", async () => {
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  const reduce = Object.assign(new EventTarget(), { matches: false });
+  let seen;
+  globalThis.IntersectionObserver = class {
+    constructor(cb) {
+      seen = cb;
+    }
+    observe() {}
+    unobserve() {}
+  };
+  const said = [];
+  const loops = idleLoops(doc, reduce, (e) => said.push(e.name));
+  let saving = true;
+  const v = {
+    isConnected: true, paused: true, currentTime: 0, readyState: 0, plays: 0, dataset: { key: "k" },
+    play() {
+      this.plays++;
+      if (saving) return Promise.reject(Object.assign(new Error("low power"), { name: "NotAllowedError" }));
+      this.paused = false;
+      return Promise.resolve();
+    },
+    pause() {
+      this.paused = true;
+    },
+    closest: () => null,
+    querySelector: () => ({}),
+    addEventListener() {},
+  };
+  loops.watch(v);
+  seen([{ target: v, isIntersecting: true }]);
+  await new Promise((r) => setTimeout(r));
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual([v.plays, v.paused, said], [2, true, ["NotAllowedError"]], "asked again, said once");
+  saving = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(v.paused, false, "it moves once it may");
+});
+
 test("#1061: each browser gets the copy whose alpha it draws, or none", () => {
   const apple = "Apple Computer, Inc.";
   for (const [who, nav, want] of [
