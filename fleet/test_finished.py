@@ -377,6 +377,7 @@ class Planted(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        may_run()  # before a folder is made
         cls.top = Path(os.path.realpath(tempfile.mkdtemp(prefix="fleet-finished-")))
         cls.addClassCleanup(shutil.rmtree, cls.top)
         cls.m = plant(cls.top)
@@ -419,7 +420,7 @@ class Planted(unittest.TestCase):
         alone = [b for b in branches.splitlines() if b.endswith("|")]
         named = section(self.said, " finished") | section(self.said, "kept, though")
         local = [n for n in named if not n.startswith(("remote-branch", "prune"))]
-        [more] = [n for n in self.said.splitlines() if "open or unfinished work" in n]
+        [more] = [n for n in self.said.splitlines() if "open, unfinished or in use" in n]
         self.assertEqual(len(local) + int(more.split()[0]), there + len(alone), self.said)
 
     def test_a_stash_is_never_offered(self):
@@ -500,6 +501,7 @@ class Rules(unittest.TestCase):
         self.touch(5 * 86400, self.at / "link", self.at)
         self.assertEqual(self.held(), "")
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads every folder")
     def test_a_folder_it_cannot_read_stays(self):
         (self.at / "sub").chmod(0)
         self.addCleanup((self.at / "sub").chmod, 0o700)
@@ -511,22 +513,26 @@ class Rules(unittest.TestCase):
         (self.at / ".git").mkdir()  # a whole repo, not a worktree of one
         self.touch(5 * 86400, self.at / ".git", self.at)
         self.assertEqual(self.held(), "no worktree stands there")
+        (self.at / ".git").rmdir()
+        (self.at / ".git").symlink_to(self.at / "a")
+        self.touch(5 * 86400, self.at / ".git", self.at)
+        self.assertEqual(self.held(), "no worktree stands there")
 
     def answer(self, **change) -> object:
         item = {
             "kind": "worktree", "group": "remove", "auto": True, "name": "wt", "left": "",
             "path": str(self.at), "reason": "PR #1 merged", "pr_number": 0,
-        } | change  # fmt: skip
-        repo = {"name": "repo", "error": "", "items": [{k: v for k, v in item.items() if v != "-"}]}
+        } | {k: v for k, v in change.items() if k != "repo"}  # fmt: skip
+        repo = {"name": change.pop("repo", "repo"), "error": "", "items": [{k: v for k, v in item.items() if v != "-"}]}
         with mock.patch.object(self.it, "ask", lambda: [repo]):
-            return self.it.survey(self.now)
+            return self.it.survey(lambda: self.now)
 
     def test_only_a_sound_answer_is_taken(self):
         self.assertEqual(len(self.answer().finished), 1)
         for change in (
             {"path": ""}, {"path": "."}, {"path": "wt"}, {"path": None}, {"path": f"{self.at}\0"},
             {"path": f"{self.at}\ud800"}, {"name": ""}, {"name": None}, {"reason": None}, {"path": "-"},
-            {"auto": "-"}, {"group": "-"}, {"kind": "local-branch", "name": ""},
+            {"auto": "-"}, {"group": "-"}, {"kind": "local-branch", "name": ""}, {"repo": ""},
         ):  # fmt: skip
             with self.subTest(change), self.assertRaises(self.it.Unread):
                 self.answer(**change)
@@ -538,17 +544,43 @@ class Rules(unittest.TestCase):
         said = self.answer(kind="remote-branch")
         self.assertEqual((said.finished, said.remote), ([], 1))
 
-    def test_a_survey_that_failed_or_hangs_is_no_answer(self):
-        script = self.top / "plugins/techne/skills/sisters/scripts/hygiene.py"
-        script.parent.mkdir(parents=True)
-        for text in ("print('[{}]'); raise SystemExit(3)", "import time; print('[{}]', flush=True); time.sleep(60)"):
-            script.write_text(text)
-            with (
-                self.subTest(text), self.assertRaises(self.it.Unread),
-                mock.patch.dict(os.environ, FLEET_TECHNE=str(self.top)),
-                mock.patch.object(self.it, "SURVEY_TIMEOUT", 1),
-            ):  # fmt: skip
-                self.it.ask()
+    def script(self, text: str) -> None:
+        at = self.top / "plugins/techne/skills/sisters/scripts/hygiene.py"
+        at.parent.mkdir(parents=True, exist_ok=True)
+        at.write_text(f"import sys, time\n{text}\n")
+
+    def test_a_survey_that_failed_is_no_answer(self):
+        with mock.patch.dict(os.environ, FLEET_TECHNE=str(self.top)):
+            for end in (0, 1):  # 1: one of the repos could not be read
+                self.script(f"print('[{{}}]' if sys.flags.isolated else '[]'); sys.exit({end})")
+                self.assertEqual(self.it.ask(), [{}])
+            for text in ("print('[{}]'); sys.exit(2)", "print('[{}]'); sys.exit(3)", "print('[]')"):
+                self.script(text)
+                with self.subTest(text), self.assertRaises(self.it.Unread):
+                    self.it.ask()
+
+    def test_a_survey_that_hangs_is_no_answer(self):
+        self.script("print('[{}]', flush=True); time.sleep(60)")
+        with (
+            mock.patch.dict(os.environ, FLEET_TECHNE=str(self.top)),
+            mock.patch.object(self.it, "SURVEY_TIMEOUT", 1),
+            self.assertRaises(self.it.Unread),
+        ):
+            self.it.ask()
+
+    def test_the_installed_plugin_is_asked(self):
+        listed = self.top / ".claude/plugins/installed_plugins.json"
+        listed.parent.mkdir(parents=True)
+        with mock.patch.dict(os.environ, HOME=str(self.top), FLEET_TECHNE=""):
+            listed.write_text(json.dumps({"plugins": {"techne@techne": [{"installPath": "/its/place"}]}}))
+            self.assertEqual(str(self.it.script()), "/its/place/skills/sisters/scripts/hygiene.py")
+            for text in ("", "[]", '{"plugins": {}}', '{"plugins": {"techne@techne": []}}', '{"plugins": {"techne@techne": [{}]}}'):
+                listed.write_text(text)
+                with self.subTest(text), self.assertRaises(self.it.Unread):
+                    self.it.script()
+            listed.unlink()
+            with self.assertRaises(self.it.Unread):
+                self.it.script()
 
 
 F, H = "finished.py", "plugins/techne/skills/sisters/scripts/hygiene.py"
@@ -593,6 +625,13 @@ BROKEN = [
     ("a path from nowhere", "os.path.isabs(one.path)", "True"),
     ("a path that is no text", "AttributeError, ValueError) as exc", "AttributeError) as exc"),
     ("a survey that failed", "if out.returncode not in (0, 1):", "if False:"),
+    ("exit code 2", "if out.returncode not in (0, 1):", "if out.returncode not in (0, 1, 2):"),
+    ("a survey of no repo", "if not isinstance(repos, list) or not repos:", "if not isinstance(repos, list):"),
+    ("the caller's Python settings", 'sys.executable, "-I", str(asked)', "sys.executable, str(asked)"),
+    ("a .git that is a link", '(top / ".git").lstat()', '(top / ".git").stat()'),
+    ("a repo with no name", "for x in (one.repo, one.kind,", "for x in (one.kind,"),
+    ("no list of plugins", "except (OSError, ValueError, LookupError, TypeError) as exc:\n        raise Unread(f\"{listed}", "except ValueError as exc:\n        raise Unread(f\"{listed}"),
+    ("the clock of the survey's start", "clock()) if", "0.0) if"),
     ("a survey that hangs", "except (OSError, subprocess.TimeoutExpired)", "except OSError"),
     ("branches on GitHub", "remote += 1", "pass"),
 ]

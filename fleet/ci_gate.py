@@ -3,7 +3,8 @@
 
   ci_gate.py run [--full] [--no-cache]     `make pre-push`: the fast tier of the CI checks
                                            the change reaches (ci-gate.toml), then a stamp on
-                                           the tree; --full (FULL=1) runs what CI runs
+                                           the tree; --full (FULL=1) runs what CI runs,
+                                           but for a check with full = false
   ci_gate.py hook REMOTE URL               git's pre-push hook, the refs on stdin
   ci_gate.py parity [DIR]                  every CI step has its counterpart in ci-gate.toml
   ci_gate.py changed [BASE [HEAD]]         the files BASE..HEAD changes, one a line, as the gate

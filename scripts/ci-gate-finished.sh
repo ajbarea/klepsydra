@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 python3 -I fleet/test_finished.py --may-run  # before anything is fetched
 # git sets GIT_DIR for what an alias or `git rebase --exec` starts: the checkout below would then
 # land in that repo.
-mapfile -t own < <(git rev-parse --local-env-vars)
+own=$(git rev-parse --local-env-vars)
+mapfile -t own <<<"$own"
 unset "${own[@]}"
 pin=538db60bb1ee31707fdb034ac644134050947a05  # ajbarea/techne main, #684
 t=$(mktemp -d)

@@ -16,6 +16,8 @@ import os
 import stat
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -40,7 +42,7 @@ class Found(NamedTuple):
 class Survey(NamedTuple):
     finished: list[Found]
     kept: list[Found]  # merged, closed or all in the default branch, and still not taken
-    rest: int  # worktrees and branches that are neither: open or unfinished work
+    rest: int  # worktrees and branches that are neither: open, unfinished or in use now
     remote: int  # branches on GitHub that none of these names; cleanup never touches one
     unread: list[tuple[str, str]]  # (repo, why)
 
@@ -112,7 +114,7 @@ def sound(one: Found) -> bool:
     return words and (one.kind != "worktree" or os.path.isabs(one.path))
 
 
-def survey(now: float) -> Survey:
+def survey(clock: Callable[[], float] = time.time) -> Survey:
     done, kept, unread, rest, remote = [], [], [], 0, 0
     try:
         for repo in ask():
@@ -124,7 +126,7 @@ def survey(now: float) -> Survey:
                 if one.kind in TAKEN and not sound(one):
                     raise ValueError(f"an item that names nothing: {one}")
                 if one.kind in TAKEN and item["group"] == "remove" and item["auto"] is True:
-                    held = held_by(Path(one.path), now) if one.kind == "worktree" else ""
+                    held = held_by(Path(one.path), clock()) if one.kind == "worktree" else ""
                     if held:
                         kept.append(one._replace(why=f"{one.why}; {held}"))
                     else:
