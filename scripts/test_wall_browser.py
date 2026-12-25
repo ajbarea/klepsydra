@@ -8504,10 +8504,19 @@ def labels_never_a_sliver(wall):
         note.textContent = ''; await wait(); at.push(wall.dataset.labels); out.push(at.join(' ')); }
       return out; }""")
     wall.check(steps == ["two"] and "one one one" in turns and not any(t.endswith("one two") for t in turns), "a note that comes and goes moves the wall's labels once at most", [height + 4, steps, turns])
+    # Comfortable by choice, and notes so long that the wall scrolls: it has the room for two lines again.
+    page.click("#size-switch [data-value=comfortable]")
+    resized(page, 1920, 1584)  # where one line for a short note still fits
+    grown = page.evaluate("""async () => { const wall = document.getElementById('wall'), notes = [...wall.querySelectorAll(':scope > .card:not(.orchestrator) .note')], wait = () => new Promise((r) => setTimeout(r, 200)), out = [];
+      for (const words of [8, 400, 0]) { for (const note of notes) note.textContent = 'a longer note '.repeat(words); await wait(); await wait(); out.push([wall.dataset.labels, document.documentElement.scrollHeight - innerHeight]); }
+      return out; }""")
+    wall.check(grown[0] == ["one", 0] and grown[1][0] == "two" and grown[1][1] > 0, "Comfortable by choice on a wall that scrolls: two lines of labels", grown)
+    page.click("#size-switch [data-value=auto]")
     # One line: a branch left out can be tabbed to, shows while it has the focus, and leaves the repo in view after.
     resized(page, 1920, min(s[0] for s in seen if s[2] == "one" and s[1] == "comfortable"))
     rows = page.evaluate("""() => [...document.querySelectorAll('#wall > .card .where a.branch[href]')].filter((a) => a.checkVisibility()).map((a) => { const row = a.closest('.where');
-      a.focus(); const r = a.getBoundingClientRect(), box = row.getBoundingClientRect(); const on = [row.scrollTop, r.top >= box.top - 1 && r.bottom <= box.bottom + 1]; a.blur(); return [...on, row.scrollTop]; })""")
+      a.focus(); const r = a.getBoundingClientRect(), box = row.getBoundingClientRect(); a.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); // the window loses the focus, and the link keeps it
+      const on = [row.scrollTop, a.getBoundingClientRect().top === r.top && r.top >= box.top - 1 && r.bottom <= box.bottom + 1]; a.blur(); return [...on, row.scrollTop]; })""")
     wall.check(any(r[0] > 0 for r in rows) and all(r[1] and r[2] == 0 for r in rows), "a branch left out shows while it has the focus, and the repo is back after", rows)
     page.close()
 

@@ -14,7 +14,8 @@
   all fixed, each fault put back fails. Found on the way: a chip that left its half of the bar as large kept Split and Ledger under More. Left: with CI red, Fleet failing and a very long backlog label at once, the switch goes under More near 1800 px.
 - **Icons**: a fresh model that had not seen them named all three rightly at first guess, and one switch apart from the views. No person has been asked yet.
 - **Reviewed**: r3 (fresh Opus): no Blocking, 2 Should-fix (one card's note moved every card's labels and back; a branch left out, once tabbed to, stayed in the repo's place) and 2 nits, all fixed, both held by tests.
-- **Next**: a verify pass of those, green CI on the PR, merge; then #1061.
+- **Verified** (fresh Opus): 2 Should-fix on r3's fixes (the one line held on a wall that scrolls; another window hid the branch that kept the focus), both fixed and tested.
+- **Next**: a last look at those two lines, green CI on the PR, merge; then #1061.
 
 ## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
 - **Rule** (step 0, Windows 11's snap shapes): the cleanest shape wins (equal workers, straight edges, no holes), then the orchestrator is obvious in it. He is top left and takes every

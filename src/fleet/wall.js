@@ -2504,14 +2504,15 @@ function showDensity({ settled = false, afresh = false } = {}) {
       const tallMayShow = shown === "comfortable" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
       wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
       // Then a full card's labels take a second line, where one needs it and the wall still fits so (a wall that scrolls anyway has the room).
-      // One line taken for a card's note stays when the note goes: the next resize, or a card that comes or goes, asks again.
-      const stays = settled && held && shown === was && wall.dataset.labels === "one";
+      const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
+      // One line taken as a card grew (a note, a longer reply) stays as it shrinks again, while the cards keep their size and columns:
+      // the next resize, or a card that comes or goes, asks again.
+      const stays = settled && held && same && shownFit.fits && wall.dataset.labels === "one";
       if (shown === "comfortable" && shownFit.fits && probe && !stays) {
         const hero = wall.dataset.hero;
         const one = probe.fits(shownFit, 0, hero) && probe.leavesOut() && !probe.fits(shownFit, 0, hero, "two");
         wall.dataset.labels = one ? "one" : "two";
       } else if (!stays) wall.dataset.labels = "two";
-      const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
       wearFit(wall, shownFit);
       if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
         const more = n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();
@@ -2697,7 +2698,7 @@ function fitBar() {
 // A branch its card's one line leaves out can still be tabbed to, and the line scrolls to show it: back to the repo as the focus goes.
 wall.addEventListener("focusout", (e) => {
   const where = e.target.closest(".where");
-  if (where) where.scrollTop = 0;
+  if (where && document.activeElement !== e.target) where.scrollTop = 0; // still the active one: only the window lost the focus
 });
 let densityFrame = 0;
 /** Look at the cards' sizes again, once a frame. */
