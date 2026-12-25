@@ -803,7 +803,9 @@ class ReviewOne(Case):
         d = plant(self.far / "p", small=True)
         before = snapshot(d)
 
-        def changed(aside, tree):
+        def changed(where, tree):
+            if where == d:
+                return
             d.mkdir()
             (d / "new").write_text("new")
             raise Refused("main.rs is open for writing")
@@ -1104,7 +1106,223 @@ class ReviewTwo(Case):
             holding.put_back(entry.id, NOW)
         [entry] = holding.entries()
         self.assertTrue(entry.held)
-        self.assertTrue(entry.temp.is_dir())
+        self.assertEqual([t.is_dir() for t in entry.temps], [True])
+
+
+class ReviewThree(Case):
+    @contextlib.contextmanager
+    def killed_undo(self):
+        with (
+            mock.patch.object(holding, "discard"),
+            mock.patch.object(holding, "rename_new", side_effect=[OSError(errno.EXDEV, ""), KeyboardInterrupt]),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            yield
+
+    def test_a_write_through_a_map_that_moves_no_time_is_kept(self):
+        """On a memory drive: the map's page is dirty already, so writing it again tells nothing."""
+        for where in (self.far, self.tmp / "work"):
+            with self.subTest(str(where)):
+                d = plant(where / "p", small=True)
+                real = holding.remove_original
+
+                def late(aside, tree):
+                    p = aside / "src/run.sh"
+                    st = p.stat()
+                    p.write_text("#!/bin/SH\n")
+                    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+                    real(aside, tree)
+
+                rename = holding.rename_private
+
+                def other_drive(old, new):
+                    if new.name == "item" and old == d:
+                        raise OSError(errno.EXDEV, "")
+                    rename(old, new)
+
+                with (
+                    mock.patch.object(holding, "remove_original", late),
+                    mock.patch.object(holding, "rename_private", other_drive),
+                    self.assertRaisesRegex(Unfinished, "changed after it was copied"),
+                ):
+                    self.hold(d)
+                [entry] = holding.entries()
+                self.assertEqual((entry.aside / "src/run.sh").read_text(), "#!/bin/SH\n")
+                clear(entry.aside)
+                clear(self.state / "holding")
+
+    def test_every_part_copy_of_a_killed_undo_is_named(self):
+        d = plant(self.far / "p", small=True)
+        entry = self.hold(d)
+        for _ in range(2):
+            with self.killed_undo():
+                holding.put_back(entry.id, NOW)
+        aside = self.far / "aside"
+        aside.mkdir()
+        entry = holding.entries()[0]
+        entry.record["aside"] = str(aside)
+        entry.save()
+        holding.put_back(entry.id, NOW)
+        left = sorted(self.far.glob(".fleet-tidy-undo-*"))
+        self.assertEqual(len(left), 2)
+        p = Command.tidy(self, "held")
+        for path in (*left, aside):
+            self.assertIn(f"still at {path}", p.stdout)
+
+    def test_undo_checks_its_own_copy(self):
+        d = plant(self.far / "p", small=True)
+        entry = self.hold(d)
+        real = holding.copy_tree
+
+        def spoil(src, dst, tree):
+            real(src, dst, tree)
+            st = (dst / "src/run.sh").stat()
+            (dst / "src/run.sh").write_text("#!/bin/SH\n")
+            os.utime(dst / "src/run.sh", ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        with (
+            mock.patch.object(holding, "copy_tree", spoil),
+            self.assertRaisesRegex(Refused, "does not match what is held: src/run.sh: its sha256"),
+        ):
+            holding.put_back(entry.id, NOW)
+        self.assertEqual(os.listdir(self.far), [])
+        self.assertTrue(entry.held)
+
+    def test_only_the_very_link_and_file_that_were_copied_are_removed(self):
+        for name in ("to-src", "src/run.sh"):
+            with self.subTest(name):
+                d = plant(self.far / "p", small=True)
+                real = holding.remove_original
+
+                def late(aside, tree):
+                    """Another one in its place, alike in all but its inode (and a link's target)."""
+                    p = aside / name
+                    st, new = p.lstat(), aside.parent / "new"
+                    if p.is_symlink():
+                        new.symlink_to("SRC")
+                    else:
+                        shutil.copy2(p, new)
+                    os.utime(new, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+                    os.replace(new, p)
+                    real(aside, tree)
+
+                with (
+                    mock.patch.object(holding, "remove_original", late),
+                    self.assertRaisesRegex(Unfinished, "changed after it was copied"),
+                ):
+                    self.hold(d)
+                [entry] = holding.entries()
+                self.assertTrue(os.path.lexists(entry.aside / name))
+                clear(entry.aside)
+                clear(self.state / "holding")
+
+    def test_the_list_while_a_refused_hold_drops_its_folder(self):
+        entry = self.hold(plant(self.tmp / "work/p", small=True))
+        gone = entry.folder.parent / "000000-abcdef"
+        with mock.patch.object(Path, "glob", return_value=[gone, entry.folder]):
+            self.assertEqual([e.id for e in holding.entries()], [entry.id])
+
+    def test_a_kill_before_the_first_record_leaves_nothing_to_list(self):
+        d = plant(self.tmp / "work/p", small=True)
+        with mock.patch.object(os, "replace", side_effect=KeyboardInterrupt):
+            with mock.patch.object(holding, "forget"), self.assertRaises(KeyboardInterrupt):
+                self.hold(d)
+        self.assertEqual([Path(p).name for p in self.left()], ["record.json.tmp"])
+        self.assertEqual(holding.entries(), [])
+
+    def test_a_program_that_is_writing_never_sees_the_folder_leave_its_place(self):
+        d = plant(self.far / "p", small=True)
+        moves, rename = [], holding.rename_private
+
+        def seen(old, new):
+            moves.append(old)
+            rename(old, new)
+
+        with open(d / "src/run.sh", "a"), mock.patch.object(holding, "rename_private", seen):
+            self.refused(d, "run.sh is open for writing")
+        self.assertEqual(moves, [d], "tried once, and never stepped aside")
+
+    def test_a_program_that_opens_a_file_as_the_original_steps_aside(self):
+        d = plant(self.far / "p", small=True)
+        opened, rename = [], holding.rename_private
+
+        def late(old, new):
+            rename(old, new)
+            if old == d:
+                opened.append(open(new / "src/run.sh", "a"))  # noqa: SIM115
+
+        with mock.patch.object(holding, "rename_private", late):
+            self.refused(d, "run.sh is open for writing")
+        opened[0].close()
+
+    def test_a_drive_mounted_inside_after_the_first_look(self):
+        d = plant(self.far / "p", small=True)
+        real = holding.mount_points
+        looks = []
+
+        def later():
+            looks.append(1)
+            aside = [str(p / "src") for p in self.far.glob(".fleet-tidy-*")]
+            return real() + aside
+
+        with mock.patch.object(holding, "mount_points", later):
+            self.refused(d, "a drive was mounted inside it")
+        self.assertEqual(len(looks), 2)
+
+    def test_an_original_that_is_moved_away_meanwhile(self):
+        d = plant(self.far / "p", small=True)
+        real = holding.checksums
+
+        def late(top, tree):
+            real(top, tree)
+            d.rename(self.far / "elsewhere")
+
+        with (
+            mock.patch.object(holding, "checksums", late),
+            self.assertRaisesRegex(Refused, "a copy of it is in ") as said,
+        ):
+            self.hold(d)
+        [entry] = holding.entries()
+        self.assertIn(str(entry.folder), str(said.exception))
+        self.assertTrue(entry.partial.is_dir())
+
+    def test_a_drive_that_begins_inside(self):
+        d = plant(self.far / "p", small=True)
+        real = Path.lstat
+
+        def other(path):
+            st = real(path)
+            if path.name != "src":
+                return st
+            keep = {k: getattr(st, k) for k in dir(st) if k.startswith("st_")}
+            return SimpleNamespace(**keep | {"st_dev": st.st_dev + 1})
+
+        with mock.patch.object(Path, "lstat", other), self.assertRaisesRegex(Refused, "on another drive"):
+            holding.scan(d)
+
+    def test_a_file_that_ends_early_or_goes_on(self):
+        d = plant(self.far / "p", small=True)
+        for more in (-1, 1):
+            node = holding.scan(d)["src/run.sh"]
+            node.size += more
+            with self.assertRaisesRegex(Refused, "changed while it was copied"):
+                holding.read_file(d / "src/run.sh", node)
+
+    def test_the_copy_is_on_the_drive_before_the_original_goes(self):
+        steps = []
+
+        def noted(name):
+            real = getattr(holding, name)
+
+            def call(*args):
+                steps.append(name)
+                return real(*args)
+
+            return mock.patch.object(holding, name, call)
+
+        with noted("flush_drive"), noted("remove_original"):
+            self.hold(plant(self.far / "p", small=True))
+        self.assertEqual(steps, ["flush_drive", "remove_original"])
 
 
 class Killed(Case):
@@ -1175,7 +1393,7 @@ class Killed(Case):
             self.assertGreater(held, 0, "some kills came after the move")
 
     def test_while_refusing(self):
-        """A program is writing to a file: the hold is refused after the copy was named."""
+        """A program writes as the original steps aside: refused after the copy was named."""
         place, n, refused = self.places["two drives"], 0, 0
         while True:
             n += 1
@@ -1183,7 +1401,16 @@ class Killed(Case):
             before = snapshot(top)
 
             def work(top=top):
-                with open(top / "src/main.rs", "a"), contextlib.suppress(Refused):
+                real = holding.in_use
+
+                def writing(where, tree):
+                    if where == top:
+                        return real(where, tree)
+                    with open(where / "src/main.rs", "a"):
+                        return real(where, tree)
+
+                holding.in_use = writing  # in this child alone
+                with contextlib.suppress(Refused):
                     self.hold(top)
 
             killed = self.killed_at(n, work)
@@ -1306,6 +1533,11 @@ class Command(Case):
         p = self.tidy("held")
         self.assertEqual((p.returncode, p.stdout), (0, "0 held\n"))
         self.assertFalse((self.state / "holding").exists(), "looking makes no folder")
+        gone = self.tmp / "no-state"
+        p = self.tidy("held", FLEET_STATE=str(gone))
+        self.assertEqual((p.returncode, p.stdout), (1, ""))
+        self.assertIn(f"{gone} is not there", p.stderr)
+        self.assertFalse(gone.exists(), "and none is made")
         for args in ([], ["empty"], ["undo"], ["--apply"]):
             with self.subTest(args):
                 self.assertEqual(self.tidy(*args).returncode, 2)
@@ -1332,7 +1564,22 @@ MUTANTS = [
     ("a rename lands on what is there", H, "AT_FDCWD, RENAME_NOREPLACE = -100, 1", "AT_FDCWD, RENAME_NOREPLACE = -100, 0"),
     ("the folder fallback does not look first", H, "        if os.path.lexists(new):\n            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(new))\n        # Fails", "        # Fails"),
     ("a single file steps aside in two steps", H, "        rename_private(path, aside)", "        os.link(path, aside); os.rename(path, str(path) + '~'); os.unlink(str(path) + '~')"),
-    ("an open writer is not seen", H, "        in_use(aside, tree)\n", ""),
+    ("an open writer moves the folder", H, "        in_use(path, tree)  # before it steps aside, so that a refusal never moves it\n", ""),
+    ("a writer that comes as it steps aside", H, "        in_use(aside, tree)\n", ""),
+    ("a changed file with its old time is removed", H, " or digest_of(fd) != node.sha256:", ":"),
+    ("a file is known by its time alone", H, "    now = (st.st_dev, st.st_ino, st", "    now = (*node.seen[:2], st"),
+    ("another link is removed", H, "if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):", "if False:"),
+    ("undo does not check its copy", H, "wrong = difference(tree, copied, grain)", 'wrong = ""'),
+    ("a second killed undo hides the first", H, "for t in (*entry.temps, temp)", "for t in (temp,)"),
+    ("a part copy is hidden behind an aside", T, "        for temp in e.temps:", "        for temp in [] if e.aside else e.temps:"),
+    ("a folder that goes stops the list", H, "    except (FileNotFoundError, NotADirectoryError):\n        return False", "    except ZeroDivisionError:\n        return False"),
+    ("a folder with no record is listed", H, ' - {"record.json.tmp"}', ""),
+    ("a late mount is not seen", H, "if any(inside(m, str(aside)) for m in mount_points()):", "if False:"),
+    ("a copy that stays is not said", H, '            if os.path.lexists(entry.folder / "record.json"):', "            if False:"),
+    ("another drive inside passes", H, "if st.st_dev != dev:", "if False:"),
+    ("a file of another length passes", H, "if total != node.size:", "if False:"),
+    ("the copy is not flushed", H, "    flush_drive(dst.parent)\n", ""),
+    ("a wrong FLEET_STATE is made", T, "        holding.holding_root()  # first: the log would make a state folder that is not there\n", ""),
     ("a drive without leases stops the copy", H, "if exc.errno in (errno.EINVAL, errno.ENOTSUP):", "if False:"),
     ("a writer that comes later is not seen", H, "        leased = lease(fd, str(path))", "        leased = False"),
     ("a writer that waits is not seen", H, "if leased and fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:", "if False:"),
@@ -1368,7 +1615,7 @@ MUTANTS = [
     ("a change during the copy passes", H, "        wrong = untouched(tree, scan(path))\n        if wrong:", "        wrong = ''\n        if wrong:"),
     ("a hidden change passes", H, "if a.seen[:keep] != after[rel].seen[:keep]:", "if False:"),
     ("a change as it steps aside passes", H, "wrong = untouched(tree, scan(aside), moved=True)", "wrong = ''"),
-    ("a changed file is removed", H, "if now != (*node.seen[:2], node.mtime_ns, node.size):", "if False:"),
+    ("a changed file is removed", H, "if now != (*node.seen[:2], node.mtime_ns, node.size) or digest_of(fd) != node.sha256:", "if False:"),
     ("a folder with a new file is removed", H, "path.rmdir()  # refuses a folder that holds anything", "shutil.rmtree(path)"),
     ("the copy counts as held before it is checked", H, "copy_tree(path, entry.partial, tree)", "copy_tree(path, entry.item, tree); os.rename(entry.item, entry.partial)"),
     ("a changed held copy goes back", H, '        if wrong:\n            raise Refused(f"the held copy', '        if False:\n            raise Refused(f"the held copy'),
@@ -1385,7 +1632,7 @@ MUTANTS = [
     ("the coarse drive is not said", H, "finer = any(n.mtime_ns % grain for n in tree.values())", "finer = False"),
     ("a control character reaches the terminal", T, "c if c.isprintable() else", "c if True else"),
     ("a refused undo exits 0", T, "            failed = 1", "            failed = 0"),
-    ("leftovers are not named", T, "elif e.aside:", "elif False:"),
+    ("leftovers are not named", T, "if e.aside:", "if False:"),
 ]  # fmt: skip
 
 
@@ -1437,6 +1684,6 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--mutate"]:
         sys.exit(mutate(sys.argv[2:]))
     # --fast, a mutant's run: the kills at every step last, as one failure ends it.
-    slow_last = ["RoundTrip", "PutBack", "Refusals", "TwoDrives", "RenameNew", "ReviewOne", "ReviewTwo", "Command", "Killed", "KilledWithoutTheFlag"]
+    slow_last = ["RoundTrip", "PutBack", "Refusals", "TwoDrives", "RenameNew", "ReviewOne", "ReviewTwo", "ReviewThree", "Command", "Killed", "KilledWithoutTheFlag"]
     fast = sys.argv[1:] == ["--fast"]
     unittest.main(argv=[sys.argv[0], *(slow_last if fast else [])], failfast=fast)

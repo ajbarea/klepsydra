@@ -56,11 +56,12 @@ def held() -> int:
     for e in found:
         if e.error:
             print(f"  {e.id}: its record cannot be read ({shown(e.error)}); see {e.folder}")
-        elif e.aside:
+            continue
+        if e.aside:
             print(f"  {e.id}: the original, or part of it, is still at {shown(e.aside)}; look at it")
-        elif e.temp:
-            print(f"  {e.id}: a part copy of a stopped undo is still at {shown(e.temp)}")
-        elif os.path.lexists(e.partial):
+        for temp in e.temps:
+            print(f"  {e.id}: a part copy of a stopped undo is still at {shown(temp)}")
+        if os.path.lexists(e.partial):
             print(f"  {e.id}: a copy still running, or stopped; {shown(e.origin)} was not moved")
     return 0
 
@@ -91,8 +92,9 @@ def main(argv: list[str]) -> int:
         ap.error("say held or undo")
     if args.cmd == "undo" and not args.ids:
         p.error("which one? `fleet tidy held` lists each with its ID")
-    applog.setup("fleet", fleet_version(), file=holding.state_dir() / "log/tidy.log")
     try:
+        holding.holding_root()  # first: the log would make a state folder that is not there
+        applog.setup("fleet", fleet_version(), file=holding.state_dir() / "log/tidy.log")
         return held() if args.cmd == "held" else undo(args.ids)
     except holding.Refused as exc:
         print(f"fleet tidy: {shown(exc)}", file=sys.stderr)

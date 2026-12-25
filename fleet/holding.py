@@ -17,7 +17,8 @@ original go: first renamed aside, then file by file, each only while it is still
 Whether something is held is read from the disk (`item` is there or not), never from a state
 someone wrote down, so a crash at any step leaves the original, a whole held item, or both.
 
-Refused means nothing changed. Unfinished means a checked copy is held and part of the original is
+Refused means nothing changed; a writer that comes at the last moment can make a folder leave its
+place for an instant and come back. Unfinished means a checked copy is held and part of the original is
 still beside its old place. No code here deletes a held item: the 14 days are a date to read.
 """
 
@@ -184,19 +185,16 @@ class Entry:
             and "put_back" not in self.record
         )
 
-    def _left(self, key: str) -> Path | None:
-        name = self.record.get(key)
-        return Path(name) if name and os.path.lexists(name) else None
-
     @property
     def aside(self) -> Path | None:
         """What is left of an original whose removal stopped part-way."""
-        return self._left("aside")
+        name = self.record.get("aside")
+        return Path(name) if name and os.path.lexists(name) else None
 
     @property
-    def temp(self) -> Path | None:
-        """The part copy of an undo that was killed."""
-        return self._left("temp")
+    def temps(self) -> list[Path]:
+        """The part copies of undos that were killed."""
+        return [Path(t) for t in self.record.get("temps", []) if os.path.lexists(t)]
 
     def save(self) -> None:
         write_json(self.folder / "record.json", self.record)
@@ -210,8 +208,8 @@ def read_entry(root: Path, entry_id: str) -> Entry:
         dt.datetime.fromtimestamp(until)
         if not (os.path.isabs(record["from"]) and at <= until):
             raise ValueError("it names no place to go back to")
-        if not all(isinstance(record.get(k, ""), str) for k in ("aside", "temp")):
-            raise ValueError("its aside or temp is no path")
+        if not all(isinstance(p, str) for p in [record.get("aside", ""), *record.get("temps", [])]):
+            raise ValueError("its aside or a temp is no path")
         if not all(isinstance(m, int) for m in record.get("above", [])):
             raise ValueError("the modes of the folders above are no numbers")
     except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
@@ -223,9 +221,17 @@ def entries() -> list[Entry]:
     root = holding_root()
     if not root.is_dir():
         return []
-    # An empty one was made just before a kill: nothing had moved.
-    found = [f"{d.parent.name}/{d.name}" for d in root.glob("*/*") if d.is_dir() and any(d.iterdir())]
+    found = [f"{d.parent.name}/{d.name}" for d in root.glob("*/*") if begun(d)]
     return [read_entry(root, i) for i in sorted(found) if ID.fullmatch(i)]
+
+
+def begun(folder: Path) -> bool:
+    """FOLDER has a record or more. Without one it was made just before a kill, and nothing had
+    moved; or a refused hold is dropping it now."""
+    try:
+        return bool({p.name for p in folder.iterdir()} - {"record.json.tmp"})
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def new_entry(root: Path, path: Path, why: str, now: float) -> Entry:
@@ -639,6 +645,15 @@ def in_use(top: Path, tree: Tree) -> None:
                 os.close(fd)
 
 
+def digest_of(fd: int) -> str:
+    """The SHA-256 of the open file FD, from its start."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    digest = hashlib.sha256()
+    while chunk := os.read(fd, CHUNK):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
 def remove_file(path: Path, node: Node) -> None:
     """Delete the original file at PATH if it is still the very one NODE saw copied and nobody is
     writing to it. A writer that comes meanwhile waits at the lease, and is seen."""
@@ -648,7 +663,8 @@ def remove_file(path: Path, node: Node) -> None:
         st = path.lstat()
         # Deleting one name of a hard link changes the other's change time, so not that here.
         now = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
-        if now != (*node.seen[:2], node.mtime_ns, node.size):
+        # A write through a memory map need not move a memory drive's times, so its contents too.
+        if now != (*node.seen[:2], node.mtime_ns, node.size) or digest_of(fd) != node.sha256:
             raise OSError(errno.EBUSY, "it changed after it was copied", str(path))
         if leased and fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:
             raise OSError(errno.EBUSY, "a program is opening it for writing", str(path))
@@ -705,6 +721,7 @@ def hold_copy(entry: Entry, path: Path) -> None:
         wrong = untouched(tree, scan(path))
         if wrong:
             raise Refused(f"{path} changed while it was copied: {wrong}")
+        in_use(path, tree)  # before it steps aside, so that a refusal never moves it
         write_json(
             entry.folder / "manifest.json", {r: n.saved() for r, n in tree.items()}
         )
@@ -723,6 +740,8 @@ def hold_copy(entry: Entry, path: Path) -> None:
         wrong = untouched(tree, scan(aside), moved=True)
         if wrong:
             raise Refused(wrong)
+        if any(inside(m, str(aside)) for m in mount_points()):
+            raise Refused("a drive was mounted inside it")
         in_use(aside, tree)
     except (OSError, Refused) as exc:
         try:
@@ -791,6 +810,8 @@ def hold(path: Path, under: Path, why: str, now: float | None = None) -> Entry:
             if not isinstance(exc, (OSError, Refused)):
                 raise
             why_not = reason(exc, path)
+            if os.path.lexists(entry.folder / "record.json"):  # it moved away meanwhile
+                why_not += f"; a copy of it is in {entry.folder}"
             applog.event(log, logging.WARNING, "tidy.refused", why_not, path=str(path))
             raise Refused(why_not) from None
         for folder in (entry.folder, under):
@@ -838,7 +859,7 @@ def put_back_copy(entry: Entry, origin: Path) -> str:
     grain = time_grain(origin.parent)
     tail = f"{entry.folder.name}-{secrets.token_hex(2)}"
     temp = origin.with_name(f".fleet-tidy-undo-{tail}")
-    entry.record["temp"] = str(temp)
+    entry.record["temps"] = [str(t) for t in (*entry.temps, temp)]
     entry.save()  # so that a kill leaves no part copy that nothing names
     try:
         copy_tree(entry.item, temp, tree)

@@ -1030,8 +1030,11 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   that still writes to a file stops a copy (`F_SETLEASE`; C: cannot tell). Left as is: a path over about 4,060 bytes can be held but not undone by the command.
 - **Second review**: 1 blocking and 6 should-fix, fixed with a test each. A program that opened a file while the original was being removed lost its text: each file is now removed under a kernel lease,
   which makes such a program wait and shows it. Undo names what is left of an original, a refused copy never looks held, and private folders above come back private.
-- **techne first** (the orchestrator, 12-24): the planted cases showed techne's own cleanup deleting a hand-written file in a build folder for good. techne#682, PR techne#683, then a read-only
-  survey (`hygiene.py --no-fetch`, branch `feat/hygiene-no-fetch`), then slice 2. `clean_finished_work` stays off until #683 is merged, both accounts have the plugin, and the planted case is kept live.
+- **Third review**: nothing blocking, 3 should-fix, fixed with a test each. On a memory drive a write through a memory map moves no time, so each file's contents are compared once more under the lease before it goes.
+  Every part copy of a killed undo is named, not only the last. Two checks that worked had no test. A program that is writing is now seen before the folder steps aside. Left as is: the instant between a file's
+  last check and its removal, which the PR states.
+- **techne first** (the orchestrator, 12-24): done. techne#683 is merged and the installed 64dca236 keeps all 41 planted worktrees with work in them (the old one deleted 39). `clean_finished_work` stays off until the
+  sessions that began before 23:13 are gone; Heph switches it. Next there: the read-only survey (`hygiene.py --no-fetch`, branch `feat/hygiene-no-fetch`), then slice 2.
 - **For slice 3**: a git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons
   above. techne's `hygiene.py --json` runs `git fetch --prune`, which drops remote-tracking refs: a report needs a mode without it. Its `--auto` SessionStart hook still removes
   merged worktrees for good, and is one of the paths to replace.
