@@ -1,8 +1,9 @@
 """tidy.py (`fleet tidy`): the fleet's one cleanup.
 
 Usage:
-    fleet tidy report        what is finished, what looks finished but is held, and what in the
-                             briefing is done or has no end date; it moves nothing
+    fleet tidy report        what is finished, what looks finished but is held, which Windows
+                             build folders can go, and what in the briefing is done or has no
+                             end date; it moves nothing
     fleet tidy held          what cleanup moved to the holding folder, and the command for each
     fleet tidy undo ID ...   put it back exactly where it was; whatever stands there now stays
 
@@ -17,6 +18,7 @@ import datetime as dt
 import os
 import sys
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.append(
@@ -26,6 +28,7 @@ import applog  # noqa: E402
 import briefing  # noqa: E402
 import finished  # noqa: E402
 import holding  # noqa: E402
+import stages  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
 
 NOW = float(os.environ.get("FLEET_NOW") or time.time())
@@ -89,10 +92,36 @@ def briefing_report() -> int:
 
 def report() -> int:
     """Print what cleanup would take and what it would leave, and move nothing."""
-    failed = work_report()
+    with ThreadPoolExecutor(1) as pool:  # each of the two takes a minute or more
+        asked = pool.submit(stages.survey)
+        failed = work_report()
+        failed |= stages_report(asked)
     failed |= briefing_report()
     print("Nothing was moved: this is a report.")
     return failed
+
+
+def gb(size: int) -> str:
+    return f"{size / 1e9:.1f} GB" if size >= 1e8 else f"{size / 1e6:.0f} MB"
+
+
+def stages_report(asked: Future[list[stages.Stage]]) -> int:
+    """The Windows build folders on C:."""
+    try:
+        found = asked.result()
+    except (finished.Unread, OSError, ValueError) as exc:
+        print(f"Windows build folders: not looked at, so all stay: {shown(exc)}")
+        return 1
+    if not found:
+        print(f"Windows build folders: none in {shown(stages.root())}")
+        return 0
+    made = sum(s.target or 0 for s in found)
+    size = sum(s.source for s in found) + made
+    print(f"Windows build folders: {len(found)} with {gb(size)}, of it {gb(made)} compiled output:")
+    for s in sorted(found, key=lambda s: s.stays):
+        big = f"{gb(s.source + (s.target or 0))}{'' if s.target is not None else ' and more'}"
+        print(f"  {shown(s.name)} ({big}): {'stays' if s.stays else 'can go'}: {shown(s.why)}")
+    return 0
 
 
 def work_report() -> int:

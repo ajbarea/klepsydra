@@ -100,6 +100,7 @@ files belong to: the JS guards scan hooks and scripts too.
 - `python3 -I fleet/test_trace.py`: the trace reader.
 - `python3 -I fleet/test_prune_shots.py`: the briefing's screenshot prune against a fake gh.
 - `python3 -I fleet/test_briefing.py`: what `fleet tidy report` says of the briefing folder, against a fake gh; `--mutate` breaks each rule in turn.
+- `python3 -I fleet/test_stages.py`: which Windows build folders the report says can go, against a small repo and a fake gh; `--mutate` breaks each rule in turn.
 - `python3 -I fleet/test_holding.py`: the holding folder and `fleet tidy held | undo` on two real drives (`/tmp`, `/dev/shm`),
   killed at every step; `--mutate` breaks each guard in turn (about a minute, four at a time: through `fleet heavy`).
 - `bash scripts/ci-gate-finished.sh`: `fleet tidy report` on a fake machine with every kind of unfinished work (`fleet/test_finished.py`),
