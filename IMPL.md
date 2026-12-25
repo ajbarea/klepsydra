@@ -1086,6 +1086,7 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   file that stays. Real saves tried in 670 rounds: 189 landed, none lost. C: again: 306 files in 21.5 s, 12.9 s back.
 - **Fifth review**: nothing blocking, 3 should-fix, fixed: a lone file goes from the name its record holds; the way back over a newer save has a test; the limit is stated again (a program that opens a file in the very
   instant of its removal is missed: 12 of 275,000 tries aimed at that instant, 1,104 of 47,687 before).
+- **Sixth review**: clean, 5 nits; the first four are fixed on the slice 2 branch (undo refuses while the drive it came from is not mounted; three messages).
 - **CI's red rooms job** was the clock: at 04:10 UTC midnight has no room for its time beside "now" on a narrow axis, and the page rightly says the date alone. The check now opens the page in a zone where it is midday.
 - **techne first** (the orchestrator, 12-24): done. techne#683 is merged and the installed 64dca236 keeps all 41 planted worktrees with work in them (the old one deleted 39). `clean_finished_work` stays off until the
   sessions that began before 23:13 are gone; Heph switches it. Next there: the read-only survey (`hygiene.py --no-fetch`, branch `feat/hygiene-no-fetch`), then slice 2.
