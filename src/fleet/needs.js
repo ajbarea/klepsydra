@@ -127,9 +127,11 @@ const WEEKDAY = String.raw`(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?,?\s+`;
 /** What may stand between "by" and its date: "5:00 PM ET on", "tomorrow", "the end of", "next". */
 const BETWEEN = String.raw`\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?|[ECMP][SD]?T|UTC|GMT|AoE|noon|midnight|EOD|COB|EOB|close of business|end of|day|today|tonight|tomorrow|is|at|on|the|this|next|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?`;
 /** Words that make the date right after them a deadline. */
-const RIGHT_AFTER = new RegExp(String.raw`\b(?:due(?: date)?|by|before|deadline|no later than)\b(?:[\s:,(]+(?:${BETWEEN}))*[\s:,(]*$`, "i");
-/** Words that make any date after them in their clause a deadline: "due back Fri 01-08", but not "due to the storm of 12-22". */
-const IN_CLAUSE = /\b(?:due(?! to\b)|deadline)\b[^.;:()]*$/i;
+const RIGHT_AFTER = new RegExp(String.raw`\b(?:(?:over)?due(?: date| since)?|by|before|deadlines?|no later than)\b(?:[\s:,(]+(?:${BETWEEN}))*[\s:,(]*$`, "i");
+/** Words that make a date to come after them a deadline, whatever stands between: "deadline for the form: Fri 01-08". */
+const AHEAD = /\b(?:due|deadlines?)\b/i;
+/** The same for a past date, in their own clause: "due back Thu 12-24", not "due any day, your form went out 12-22". */
+const IN_CLAUSE = new RegExp(String.raw`\b(?:due(?! to the\b)|deadlines?)\b(?:(?!\band\b)[^.,;:()])*(?:[\s:,(]+(?:${BETWEEN}))*[\s:,(]*$`, "i");
 /** Words that make a past date right after them history, but in "get the form submitted Thu 12-24". */
 const HISTORY = new RegExp(String.raw`^(?!.*\b(?:get|have|be)\b[^,;:(]*$).*\b(?:sent|asked|replied|emailed|wrote|submitted|posted|installed|merged|since)\s+(?:again\s+)?(?:on\s+)?(?:${WEEKDAY})?$`, "is");
 const LAST_WEEKDAY = new RegExp(`${WEEKDAY}$`);
@@ -152,8 +154,9 @@ function datesIn(text, today) {
   return out.map((d, i) => ({ ...d, opens: i === 0 && !hasWords(text.slice(0, d.at).replace(LAST_WEEKDAY, "")) }));
 }
 
-/** The first of `dates` that its own words call a deadline ("due 01-08"), or null. */
-const deadlineOf = (dates) => dates.find((d) => RIGHT_AFTER.test(d.before) || (IN_CLAUSE.test(d.before) && !HISTORY.test(d.before)))?.date ?? null;
+/** The first of `dates` that the words before it call a deadline ("due 01-08"), or null. `t` is today's midnight. */
+const deadlineOf = (dates, t) =>
+  dates.find((d) => RIGHT_AFTER.test(d.before) || (d.date >= t ? AHEAD.test(d.before) : IN_CLAUSE.test(d.before) && !HISTORY.test(d.before)))?.date ?? null;
 
 /**
  * The date a title sets, as local midnight, or null: the first it names that
@@ -165,8 +168,8 @@ export function dueOf(title, today = new Date()) {
   const t = midnight(today);
   const dates = datesIn(title, today);
   const first = dates.find((d) => d.date >= t || !HISTORY.test(d.before));
-  const deadline = deadlineOf(dates);
-  return deadline && ((first.date < t && !first.opens) || deadline < first.date) ? deadline : (first?.date ?? null);
+  const deadline = deadlineOf(dates, t);
+  return deadline && (!first || (first.date < t && !first.opens) || deadline < first.date) ? deadline : (first?.date ?? null);
 }
 
 /**
@@ -188,13 +191,14 @@ function datedText(nodes) {
  * calls a deadline. A line that opens with no bold may open with its date instead.
  */
 function itemDue(line, today) {
+  const t = midnight(today);
   const at = line.findIndex((n) => isEl(n) && n.tag === "strong");
   if (at >= 0 && !hasWords(textOf({ kids: line.slice(0, at) }))) {
     // With no date of its own, the title's words still lead the text: "**Form due:** 01-08".
-    return dueOf(datedText([line[at]]), today) ?? deadlineOf(datesIn(datedText(line), today));
+    return dueOf(datedText([line[at]]), today) ?? deadlineOf(datesIn(datedText(line), today), t);
   }
   const dates = datesIn(datedText(line), today);
-  return dates[0]?.opens ? dates[0].date : deadlineOf(dates);
+  return dates[0]?.opens ? dates[0].date : deadlineOf(dates, t);
 }
 
 const pad = (n) => String(n).padStart(2, "0");

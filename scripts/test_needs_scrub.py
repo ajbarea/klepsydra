@@ -63,11 +63,15 @@ def main():
         "by noon, Fri 01-08",
         "by Friday (01-08)",
         "sent Tue 12-22",
+        "by noon ET on Thurs 12-24",
+        "overdue since 12-20",
     ]
     held = scrub("\n".join(f"- **Reznik:** {line}" for line in lines))
     check(
         "the words that tell a deadline from history stay beside the date",
-        all(line in held for line in lines) and "Reznik" not in held,
+        all(line in held for line in lines)
+        and "Reznik" not in held
+        and "Day" not in scrub("- Dr. Day"),
         held,
     )
     check(

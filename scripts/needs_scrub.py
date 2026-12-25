@@ -14,8 +14,8 @@ DATE = re.compile(
 )
 # The words src/fleet/needs.js reads beside a date to tell a deadline from history: plain words, no one's own.
 CUE = re.compile(
-    r"\b(?:due|date|by|before|deadline|no later than|noon|midnight|eod|cob|eob|close of business|end of|day|today|tonight"
-    r"|tomorrow|is|at|on|the|this|next|to|am|pm|(?:mon|tues|wednes|thurs|fri|satur|sun)day|get|have|be|sent|asked|replied"
+    r"\b(?:due|overdue|date|by|before|deadlines?|no later than|noon|midnight|eod|cob|eob|close of business|end of|(?-i:day)|today|tonight"
+    r"|tomorrow|is|at|on|the|this|next|to|[ap]\.?m|[ecmp][sd]?t|utc|gmt|aoe|tues|weds|thurs?|(?:mon|tues|wednes|thurs|fri|satur|sun)day|get|have|be|sent|asked|replied"
     r"|emailed|wrote|submitted|posted|installed|merged|since|again)\b",
     re.I,
 )
