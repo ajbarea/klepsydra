@@ -117,10 +117,10 @@
   background: none;
 }
 @container wall (min-width: 856px) and (max-width: 1291.98px) { .wall:not([data-density="compact"]) > .card.orchestrator:not(.has-figure) { --face-x: 24px; --face-y: 10px; } } /* his larger portrait's place (wall.css) */
-/* An arrival's banner ends short of the menu button, and its name takes the size that fits: whole on the narrowest card. */
+/* An arrival's banner ends short of the menu button, and its name takes the size that fits: every name of a cast whole on the narrowest card. */
 .wall:not([data-density="compact"]) > .card .herald { container-type: inline-size; }
 .wall:not([data-density="compact"]) > .card.has-menu .herald { right: 38px; }
-.wall:not([data-density="compact"]) > .card .herald-name { font-size: clamp(16px, 14cqi, 30px); }
+.wall:not([data-density="compact"]) > .card .herald-name { font-size: clamp(16px, 12cqi, 30px); }
 /* A long crew takes a line of its own rather than cut the name. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header:has(.marks > :nth-child(4)) { grid-template-areas: "name name" "marks marks" "epithet epithet" "task task"; }
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header:has(.marks > :nth-child(4)) .marks { justify-self: start; margin-left: 0; }
@@ -225,4 +225,6 @@
 
 @media (forced-colors: active) { /* no surface shows there: each card keeps a frame, its state the thick edge and its words */
   :root:not(.served) .wall[data-density="compact"] > .card { border: 1px solid; border-left-width: 6px; }
+  :root:not(.served) .wall[data-fit="brief"] > .card .jump::before { forced-color-adjust: none; background: ButtonText; } /* a mask over a fill, which the forced colours would paint out */
+  :root:not(.served) .wall[data-fit="brief"] > .card .jump[aria-disabled="true"]::before { background: GrayText; }
 }

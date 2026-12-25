@@ -1485,15 +1485,19 @@ def cards_read(wall, look):
                     read(f"{scheme}, arriving, {motion}", held=True)
                     wall.check(held >= 9, f"{look}, {scheme}, {motion}: the banners were up", held)
                     page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .arriving')) c.classList.remove('arriving'); }")
-            if look == "comfortable" and theme == "kourai" and scheme == "light":
-                # The longest worker's name arrives whole on the narrowest cards, clear of the menu button.
-                page.set_viewport_size({"width": 960, "height": height})
-                page.wait_for_timeout(SETTLE_MS)
-                cut = page.evaluate("""() => [...document.querySelectorAll('#wall > .card.has-menu')].map((c) => {
-                  const name = c.querySelector('.herald-name'), was = name.textContent; name.textContent = 'Dokimasia'; c.classList.add('arriving');
-                  const out = { wide: Math.round(c.offsetWidth), whole: name.scrollWidth <= name.clientWidth, clear: c.querySelector('.herald').getBoundingClientRect().right <= c.querySelector('button.menu').getBoundingClientRect().left };
-                  name.textContent = was; c.classList.remove('arriving'); return out; })""")
-                wall.check(len(cut) >= 5 and all(c["whole"] and c["clear"] for c in cut), "a long name arrives whole on a narrow card, clear of its menu", cut)
+            if look == "comfortable" and scheme == "light":
+                # Every name of the cast arrives whole on the narrowest cards, clear of the menu button.
+                cast = [c["name"] for c in json.loads((ROOT / f"src/fleet/themes/{theme}.json").read_text())["characters"].values()]
+                for narrow in (960, 420):
+                    page.set_viewport_size({"width": narrow, "height": height})
+                    page.wait_for_timeout(SETTLE_MS)
+                    got = page.evaluate("""(cast) => { const cards = [...document.querySelectorAll('#wall > .card.has-menu')], cut = [];
+                      for (const c of cards) { const name = c.querySelector('.herald-name'), was = name.textContent; c.classList.add('arriving');
+                        const past = c.querySelector('.herald').getBoundingClientRect().right - c.querySelector('button.menu').getBoundingClientRect().left;
+                        for (const n of cast) { name.textContent = n; if (name.scrollWidth > name.clientWidth || past > 0) cut.push([n, c.offsetWidth, name.scrollWidth, name.clientWidth, Math.round(past)]); }
+                        name.textContent = was; c.classList.remove('arriving'); }
+                      return { cards: cards.length, cut }; }""", cast)
+                    wall.check(got["cards"] >= 5 and len(cast) >= 5 and not got["cut"], f"{theme}, {narrow}: every name of the cast arrives whole, clear of the card's menu", [got["cards"], len(cast), got["cut"][:4]])
                 page.set_viewport_size({"width": width, "height": height})
                 page.wait_for_timeout(SETTLE_MS)
             for card in (asking, failed):
@@ -1513,6 +1517,7 @@ def cards_read(wall, look):
             read(f"light, {'asking' if card == asking else 'in error'}, its End to undo")
             page.locator(f"{card} .undo").click()
             page.evaluate("(q) => { document.querySelector(q + ' .note').textContent = 'That window is gone'; }", card)
+            page.wait_for_timeout(SETTLE_MS)  # the undo's own line is off the screen by then, on a busy machine too
             read(f"light, {'asking' if card == asking else 'in error'}, a note")
         page.close()
 

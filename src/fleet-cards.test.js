@@ -71,19 +71,22 @@ function parts(list) {
   }, [""]);
 }
 
-/** Every selector a list stands for, each :is() written out: a guard on one of its branches guards no other. */
+/** Every selector a list stands for, each :is() and :where() written out: a guard on one of its branches guards no other. */
 function each(list) {
   return parts(list).flatMap((sel) => {
-    const at = sel.indexOf(":is(");
-    if (at < 0) return [sel];
-    let end = at + 4;
+    const found = /:(?:is|where)\(/.exec(sel);
+    if (!found) return [sel];
+    const at = found.index;
+    const from = at + found[0].length;
+    let end = from;
     for (let depth = 1; depth; end++) depth += sel[end] === "(" ? 1 : sel[end] === ")" ? -1 : 0;
-    return parts(sel.slice(at + 4, end - 1)).flatMap((branch) => each(sel.slice(0, at) + branch.trim() + sel.slice(end)));
+    return parts(sel.slice(from, end - 1)).flatMap((branch) => each(sel.slice(0, at) + branch.trim() + sel.slice(end)));
   });
 }
 
 test("the phone's page keeps its own compact card", () => {
   assert.deepEqual(each(".a:is(.b, .c:is(.d, .e)) .f, .g"), [".a.b .f", ".a.c.d .f", ".a.c.e .f", " .g"]);
+  assert.deepEqual(each(":where(.a, .b) .c"), [".a .c", ".b .c"]);
   for (const [, sel] of cards.matchAll(/\n([^\n@{}]*\[data-(?:density="compact"|fit="brief")\][^{]*)\{/g)) {
     if (!sel.includes(':not([data-density="compact"])')) assert.ok(sel.trim().startsWith(":root:not(.served) "), sel);
   }

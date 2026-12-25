@@ -18,7 +18,8 @@
 - **Reviewed**: r4 (fresh Opus, on r3's fixes): the styles are clean, 2 Should-fix in the tests (an arrival was read with reduced motion only; the phone guard did not look inside `:is()`) and 2 nits (a long
   name could reach the menu button while it arrives; the README on the smallest cards), all fixed, each fault put back fails.
 - **Decided 12-24** (the orchestrator, on the numbers in the PR): Compact keeps the moving figure; with it paused Compact is in main's range. Minimized or closed to the tray it stops (about 1% of a thread).
-- **Next**: the quiet repeat with animation off, PR, merge; then delete `src-tauri/target` in both `klepsydra-build-cards_*` stages. Then #1090, then the cards that grow (below, waits for AJ), then #1061.
+- **Reviewed**: r5 (fresh Opus, on the rebased head), no Blocking, 1 Should-fix (an arriving name was sized a little too large for its card: every name of all three casts is tried now, at 960 and 420 px) and 3 nits (a focus ring's top edge under the bar, the smallest card's terminal icon in forced colours, the phone guard and `:where()`), all fixed.
+- **Next**: a verify pass of those, merge #1104; then delete `src-tauri/target` in both `klepsydra-build-cards_*` stages. Then #1090, then the cards that grow (below, waits for AJ), then #1061.
 
 ## Planned: #1090, the size switch in the top bar (its own small PR, straight after #1051 lands, before the growing cards)
 - **With it**: in `src/fleet/rooms.css` the full Needs you's rule comes after the docked one, so its edge dragged to where it docks previews at full width; swap the two lines (found by #1103's last review).
