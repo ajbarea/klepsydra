@@ -54,7 +54,7 @@ def report() -> int:
     print(f"{len(kept)} kept, though merged, closed, moved or in the default branch" + (":" if kept else ""))
     for f in kept:
         print(f"  {shown(f.repo)}: {f.kind} {shown(f.name)}: {shown(f.why)}")
-    print(f"{rest} more worktrees and branches are open, unfinished or in use")
+    print(f"{rest} more worktrees and branches are open, unfinished, in use or not settled")
     print(f"{remote} more branches on GitHub, which this never touches")
     for repo, why in unread:
         print(f"{shown(repo)}: not looked at, so all of it stays: {shown(why)}")

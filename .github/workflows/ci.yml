@@ -29,11 +29,11 @@ concurrency:
 jobs:
   # The suites that are not the fleet engine's, in three jobs of about ten minutes each (#910):
   # one job of them all took 28 of its 30 minutes. Each timeout is about twice its job's time
-  # on main's run 50499464138. A step that moves between jobs moves its key in ci-gate.toml.
+  # on main's run 50499464138; this first job's is twice the middle of its 36 runs up to 12-25. A step that moves between jobs moves its key in ci-gate.toml.
   test:
     name: Hooks, lints and the other suites
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 27
     steps:
       # actions/checkout runs `git init`, which prints a hint while Git's
       # default branch name is unset.

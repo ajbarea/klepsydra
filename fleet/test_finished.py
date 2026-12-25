@@ -420,7 +420,7 @@ class Planted(unittest.TestCase):
         alone = [b for b in branches.splitlines() if b.endswith("|")]
         named = section(self.said, " finished") | section(self.said, "kept, though")
         local = [n for n in named if not n.startswith(("remote-branch", "prune"))]
-        [more] = [n for n in self.said.splitlines() if "open, unfinished or in use" in n]
+        [more] = [n for n in self.said.splitlines() if "open, unfinished, in use or not settled" in n]
         self.assertEqual(len(local) + int(more.split()[0]), there + len(alone), self.said)
 
     def test_a_stash_is_never_offered(self):
@@ -482,7 +482,7 @@ class Rules(unittest.TestCase):
             os.utime(p, (self.now - ago,) * 2, follow_symlinks=False)
 
     def held(self) -> str:
-        return self.it.held_by(self.at, self.now)
+        return self.it.held_by(self.at, lambda: self.now)
 
     def test_two_hours_without_a_write_of_a_file_or_a_folder(self):
         self.assertEqual(self.held(), "")
@@ -494,6 +494,18 @@ class Rules(unittest.TestCase):
                 self.assertEqual(self.held(), "")
         self.touch(-60, self.at / "a")
         self.assertIn("in the future", self.held())
+
+    def test_a_file_written_while_the_survey_runs_is_not_in_the_future(self):
+        self.touch(-90, self.at / "a")
+        walk = self.it.last_write
+
+        def walked(top: Path) -> float:
+            self.now += 60
+            return walk(top)
+
+        with mock.patch.object(self.it, "last_write", walked):
+            kept = self.answer(asks_for=60).kept
+        self.assertIn("written to 0 min ago", kept[0].why)
 
     def test_a_link_counts_and_what_it_points_to_does_not(self):
         (self.top / "outside").write_text("written now")
@@ -518,13 +530,18 @@ class Rules(unittest.TestCase):
         self.touch(5 * 86400, self.at / ".git", self.at)
         self.assertEqual(self.held(), "no worktree stands there")
 
-    def answer(self, **change) -> object:
+    def answer(self, asks_for: float = 0, **change) -> object:
         item = {
             "kind": "worktree", "group": "remove", "auto": True, "name": "wt", "left": "",
             "path": str(self.at), "reason": "PR #1 merged", "pr_number": 0,
         } | {k: v for k, v in change.items() if k != "repo"}  # fmt: skip
         repo = {"name": change.pop("repo", "repo"), "error": "", "items": [{k: v for k, v in item.items() if v != "-"}]}
-        with mock.patch.object(self.it, "ask", lambda: [repo]):
+
+        def ask() -> list[dict]:
+            self.now += asks_for
+            return [repo]
+
+        with mock.patch.object(self.it, "ask", ask):
             return self.it.survey(lambda: self.now)
 
     def test_only_a_sound_answer_is_taken(self):
@@ -536,7 +553,7 @@ class Rules(unittest.TestCase):
         ):  # fmt: skip
             with self.subTest(change), self.assertRaises(self.it.Unread):
                 self.answer(**change)
-        for change in ({"auto": 1}, {"auto": "false"}, {"group": "Remove"}, {"kind": "stash"}, {"path": "/nowhere"}):
+        for change in ({"auto": 1}, {"auto": "false"}, {"group": "Remove"}, {"kind": "stash"}, {"kind": "prune"}, {"path": "/nowhere"}):
             with self.subTest(change):
                 self.assertEqual(self.answer(**change).finished, [])
 
@@ -631,10 +648,16 @@ BROKEN = [
     ("a .git that is a link", '(top / ".git").lstat()', '(top / ".git").stat()'),
     ("a repo with no name", "for x in (one.repo, one.kind,", "for x in (one.kind,"),
     ("no list of plugins", "except (OSError, ValueError, LookupError, TypeError) as exc:\n        raise Unread(f\"{listed}", "except ValueError as exc:\n        raise Unread(f\"{listed}"),
-    ("the clock of the survey's start", "clock()) if", "0.0) if"),
+    ("the clock of the survey's start", "    done, kept, unread,", "    start = clock()\n    clock = lambda: start\n    done, kept, unread,"),
+    ("the clock of the walk's start", "        wrote = last_write(top)", "        start = clock()\n        clock = lambda: start\n        wrote = last_write(top)"),
+    ("a record taken for a branch", 'TAKEN = ("worktree", "local-branch")', 'TAKEN = ("worktree", "local-branch", "prune")'),
     ("a survey that hangs", "except (OSError, subprocess.TimeoutExpired)", "except OSError"),
     ("branches on GitHub", "remote += 1", "pass"),
 ]
+
+
+if os.geteuid() == 0:  # root reads every folder, so no test can see this one
+    BROKEN = [b for b in BROKEN if b[0] != "a folder inside it cannot read"]
 
 
 def broken_rules(top: Path) -> int:

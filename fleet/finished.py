@@ -42,7 +42,8 @@ class Found(NamedTuple):
 class Survey(NamedTuple):
     finished: list[Found]
     kept: list[Found]  # merged, closed or all in the default branch, and still not taken
-    rest: int  # worktrees and branches that are neither: open, unfinished or in use now
+    rest: int  # worktrees and branches that are neither: open, unfinished, in use now, or
+    # judged by a default branch that has moved on GitHub since the last fetch
     remote: int  # branches on GitHub that none of these names; cleanup never touches one
     unread: list[tuple[str, str]]  # (repo, why)
 
@@ -95,14 +96,15 @@ def last_write(top: Path) -> float:
     return newest
 
 
-def held_by(top: Path, now: float) -> str:
+def held_by(top: Path, clock: Callable[[], float]) -> str:
     """Why the worktree at TOP stays although its pull request merged, or ""."""
     try:
         if not stat.S_ISREG((top / ".git").lstat().st_mode):
             return "no worktree stands there"
-        ago = now - last_write(top)
+        wrote = last_write(top)  # before the clock: a write during this walk is no future one
     except OSError as exc:
         return f"cannot tell when it was last written to: {exc}"
+    ago = clock() - wrote
     if ago < 0:
         return "a file in it is dated in the future"
     return f"written to {int(ago // 60)} min ago" if ago < QUIET else ""
@@ -126,7 +128,7 @@ def survey(clock: Callable[[], float] = time.time) -> Survey:
                 if one.kind in TAKEN and not sound(one):
                     raise ValueError(f"an item that names nothing: {one}")
                 if one.kind in TAKEN and item["group"] == "remove" and item["auto"] is True:
-                    held = held_by(Path(one.path), clock()) if one.kind == "worktree" else ""
+                    held = held_by(Path(one.path), clock) if one.kind == "worktree" else ""
                     if held:
                         kept.append(one._replace(why=f"{one.why}; {held}"))
                     else:

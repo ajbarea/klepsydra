@@ -1096,9 +1096,10 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Slice 2** (branch `feat/fleet-tidy-planted-621`, on slice 1): `fleet tidy report` (`fleet/finished.py`) asks techne's `hygiene.py --no-fetch`, takes only what its own merged pull request finished, and adds
   one hold: a file written in the last two hours. `fleet/test_finished.py` plants every kind of unfinished work on a fake machine and `--mutate` breaks each guard of both repos.
   It starts only in CI or a sandbox without home: on 12-24 and 12-25 a broken copy of `hygiene.py` ran the real cleanup from techne's own tests and removed three merged worktrees (techne#684).
-  techne#684 is merged (538db60b) and pinned in `scripts/ci-gate-finished.sh`: every case kept, 41 of 41 guards caught in the box. First review: the CI script could check techne out into
+  techne#684 is merged (538db60b) and pinned in `scripts/ci-gate-finished.sh`: every case kept, 43 of 43 guards caught in the box. First review: the CI script could check techne out into
   the caller's repo when git had set `GIT_DIR` (`rebase --exec`, an alias); `full = false` in ci-gate.toml keeps this check out of `make pre-push FULL=1` too.
-  Second review: no Blocking, one Should-fix (a closed worktree in use is counted, not listed: said so now) and eight nits, fixed. Left: review, gate, pull request.
+  Second review: no Blocking, one Should-fix (a closed worktree in use is counted, not listed: said so now) and eight nits, fixed.
+  Third review: no Blocking, two Should-fix (the CI job's time limit; what is only counted once main moved on GitHub), fixed. Left: review, gate, pull request.
 - **After slice 2** (the orchestrator, 12-25): techne#545 and techne#685, box only. Nobody runs clean mode, `--auto` or `--apply` until both are closed.
 - **Real machine, read only, 12-25**: 0 finished, 53 kept, one minute. Build output techne does not know yet, which holds merged worktrees: `src-tauri/gen/`, `_site/`, `site/search.json`.
 - **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`; `fleet/test_finished.py [--mutate]` in CI or in the box of `~/.local/state/fleet-orchestrator/sandbox-destructive-tests.md`.

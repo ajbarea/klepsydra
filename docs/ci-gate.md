@@ -24,7 +24,7 @@ tree, so most edits rerun them; a new version of a tool the check names in `requ
 bash, git or python3, reruns it), and a run stopped by
 a time limit resumes where it stopped (fleet shards included). To test what you changed before CI
 does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier. `fleet heavy python3 -I fleet/ci_gate.py run --no-cache` reruns the whole fast tier, and
-`python3 -I fleet/ci_gate.py run --full --no-cache` every check (its heavy ones take their own slots). There is no bypass for agents: the engine hook refuses
+`python3 -I fleet/ci_gate.py run --full --no-cache` every check but those with `full = false` (its heavy ones take their own slots). There is no bypass for agents: the engine hook refuses
 `--no-verify` and `core.hooksPath` overrides for agy and Copilot today, and phylax's
 `block_hook_bypass` (#739 PR2, techne) does the same for Claude sessions.
 
