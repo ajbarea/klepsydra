@@ -1092,4 +1092,8 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **For slice 3**: a git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons
   above. techne's `hygiene.py --json` runs `git fetch --prune`, which drops remote-tracking refs: a report needs a mode without it. Its `--auto` SessionStart hook still removes
   merged worktrees for good, and is one of the paths to replace.
-- **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`.
+- **Slice 2** (branch `feat/fleet-tidy-planted-621`, on slice 1): `fleet tidy report` (`fleet/finished.py`) asks techne's `hygiene.py --no-fetch`, takes only what its own merged pull request finished, and adds
+  two holds: a file written in the last two hours, and a worktree that is a link. `fleet/test_finished.py` plants every kind of unfinished work on a fake machine and `--mutate` breaks each guard of both repos.
+  Left: put techne's commit in `scripts/ci-gate-finished.sh` (`@PIN@`) once techne#684 is merged, then review, gate, pull request.
+- **Real machine, read only, 12-25**: 0 finished, 53 kept, one minute. Build output techne does not know yet, which holds merged worktrees: `src-tauri/gen/`, `_site/`, `site/search.json`.
+- **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`; `FLEET_TECHNE=<techne checkout> python3 -I fleet/test_finished.py [--mutate]`.
