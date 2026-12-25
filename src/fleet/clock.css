@@ -317,12 +317,12 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 @media (forced-colors: active) {
   .streams-calm .bar .day-ctl button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
 }
-/* Under 1280 px the bar closes up and the pill's key goes (its tooltip has it), so the icons cost no second row at 1240. */
-@media (width < 1280px) {
+/* Under 1400 px the bar closes up, and under 1280 the pill's key goes (its tooltip has it), so Open work's icon costs no second row. */
+@media (width < 1400px) {
   .streams-calm .bar { column-gap: 8px; }
   .streams-calm .bar :is(.lead, .rooms-nav) { column-gap: 10px; }
-  .streams-calm .bar .room-pill kbd { display: none; }
 }
+@media (width < 1280px) { .streams-calm .bar .room-pill kbd { display: none; } }
 /* Beside the terminal the new-session button keeps its engine's logo and account; its name stays for a screen reader. */
 @media (width < 1080px) {
   .streams-calm .bar #new-session:has(.ico:not(:empty))::before { content: "+" / ""; font-weight: 600; }
@@ -333,7 +333,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
   .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { gap: 5px; }
   .streams-calm .bar #new-session { padding: 0 6px; gap: 5px; }
 }
-@media (width < 480px) {
+@media (width <= 480px) {
   .streams-calm .bar .day-ctl button { padding: 0 4px; }
   .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])), .streams-calm .bar .bar-icons { column-gap: 0; }
   .streams-calm .bar #new-session { padding: 0 4px; }

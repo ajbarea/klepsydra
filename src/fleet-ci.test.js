@@ -222,7 +222,7 @@ test("the note under the table says why there is no change", () => {
 test("a stale reading says how old it is, and an unread briefing file does not make the counts look partial", () => {
   const old = workView(work(), { stale: true, ageMinutes: 77 });
   assert.deepEqual([old.tone, old.sum], ["stale", "13 issues and 4 PRs open, last read 1h 17m ago"]);
-  assert.deepEqual(old.notes, ["The CI watch stopped reporting, so these counts may be out of date."]);
+  assert.deepEqual(old.notes, ["The CI watch stopped reporting, so this reading may be out of date."]);
   assert.match(old.name, /, last read 1h 17m ago$/);
   assert.match(old.tip, /, last read 1h 17m ago$/);
   assert.match(workView(work(), { stale: true }).sum, /last read at least 15m ago$/);

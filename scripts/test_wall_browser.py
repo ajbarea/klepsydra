@@ -6747,17 +6747,20 @@ def open_work(wall):
 
 
 def work_icon_costs_no_row(wall):
-    """#777: the bar is no taller for Open work's icon, on either view, with CI red and Fleet failing or with neither. Each
-    height is what the bar had before the icon, at the widths where it had the least room to spare; and nothing lies over anything."""
+    """#777: the bar is no taller for Open work's icon, on either view, with CI red and Fleet failing or with neither, under
+    Windows' own buttons and without them. Each height is what the bar had before the icon, at the widths where it had the
+    least room to spare; and nothing lies over anything."""
     red = {"repo": "pharos", "workflow": "CI", "branch": "main", "conclusion": "failure", "at": None, "pr": None, "url": None, "failing": None, "triage": None}
     plain = wall.browser.new_page
-    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
     try:
-        for state, ci, was in (
-            ("quiet", OPEN_WORK, {"day": {1240: 42, 460: 72}, "agents": {750: 101}}),
-            ("CI red and Fleet failing", {**OPEN_WORK, "red": [red] * 3}, {"day": {1360: 42, 460: 106, 420: 146}, "agents": {1360: 66}}),
-            ("no reading", None, {"agents": {1310: 45, 540: 79}}),
+        for state, ci, was, own in (
+            ("quiet", OPEN_WORK, {"day": {1240: 42, 480: 72, 460: 72}, "agents": {750: 101}}, True),
+            ("CI red and Fleet failing", {**OPEN_WORK, "red": [red] * 3}, {"day": {1360: 42, 460: 106, 420: 146}, "agents": {1360: 66}}, True),
+            ("no reading", None, {"agents": {1310: 45, 540: 79}}, True),
+            ("quiet", OPEN_WORK, {"agents": {1160: 84, 760: 119}}, False),
+            ("CI red and Fleet failing", {**OPEN_WORK, "red": [red] * 3}, {"day": {1320: 48}, "agents": {760: 143}}, False),
         ):
+            wall.browser.new_page = (lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})) if own else plain
             page = open_app(wall, 1920, 1000, motion="reduce")
             page.evaluate("(v) => window.__ci.onmessage(v)", ci)
             if "Fleet" in state:
@@ -6774,7 +6777,7 @@ def work_icon_costs_no_row(wall):
                       return [document.querySelector('.bar').offsetHeight, at.some((a, i) => at.slice(i + 1).some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1))]; }""")
                     if got[0] > tall + 1 or got[1]:
                         bad.append([view, width, tall, got])
-            wall.check(not bad, f"{state}: the bar is no taller than it was, and none of its buttons lie over another", bad)
+            wall.check(not bad, f"{state}, {'under' if own else 'without'} Windows' buttons: the bar is no taller than it was, and none of its buttons lie over another", bad)
             page.close()
     finally:
         wall.browser.new_page = plain

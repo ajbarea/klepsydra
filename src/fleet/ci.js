@@ -88,7 +88,7 @@ export function workView(backlog, { stale = false, ageMinutes = null } = {}) {
   const floor = partial ? "at least " : "";
   const when = stale ? `, last read ${age} ago` : "";
   const notes = [];
-  if (stale) notes.push("The CI watch stopped reporting, so these counts may be out of date.");
+  if (stale) notes.push("The CI watch stopped reporting, so this reading may be out of date.");
   if (missing) {
     const nameless = missing - unread.length;
     notes.push(`Not read this time: ${[...unread, nameless && counted(nameless, unread.length ? "more repository" : "repository", unread.length ? "more repositories" : "repositories")].filter(Boolean).join(", ")}.`);
