@@ -837,7 +837,7 @@ function paint(el, c) {
   const browser = el.querySelector(".browser-chip");
   browser.hidden = !c.browser;
   if (c.browser && !browser.firstChild) browser.innerHTML = BROWSER_ICON;
-  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null, c.browser ? "has the shared browser" : null].filter(Boolean).join(" \u00b7 ");
+  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null, c.browser && !served ? "has the shared browser" : null].filter(Boolean).join(" \u00b7 ");
   const also = c.also.map((t) => Object.assign(document.createElement("li"), { textContent: t }));
   if (c.alsoRest) {
     // The repos past the named ones, as the compact chip names them; Full text names each instead.
@@ -2504,11 +2504,13 @@ function showDensity({ settled = false, afresh = false } = {}) {
       const tallMayShow = shown === "comfortable" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
       wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
       // Then a full card's labels take a second line, where one needs it and the wall still fits so (a wall that scrolls anyway has the room).
-      if (shown === "comfortable" && shownFit.fits && probe) {
+      // One line taken for a card's note stays when the note goes: the next resize, or a card that comes or goes, asks again.
+      const stays = settled && held && shown === was && wall.dataset.labels === "one";
+      if (shown === "comfortable" && shownFit.fits && probe && !stays) {
         const hero = wall.dataset.hero;
         const one = probe.fits(shownFit, 0, hero) && probe.leavesOut() && !probe.fits(shownFit, 0, hero, "two");
         wall.dataset.labels = one ? "one" : "two";
-      } else wall.dataset.labels = "two";
+      } else if (!stays) wall.dataset.labels = "two";
       const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
       wearFit(wall, shownFit);
       if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
@@ -2692,6 +2694,11 @@ function fitBar() {
   if (bar.dataset.tuck !== tucked) closeMore(false);
   if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
 }
+// A branch its card's one line leaves out can still be tabbed to, and the line scrolls to show it: back to the repo as the focus goes.
+wall.addEventListener("focusout", (e) => {
+  const where = e.target.closest(".where");
+  if (where) where.scrollTop = 0;
+});
 let densityFrame = 0;
 /** Look at the cards' sizes again, once a frame. */
 function lookAgain() {

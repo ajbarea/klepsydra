@@ -133,6 +133,7 @@ def painted(page, expression):
     except Exception:
         seen = getattr(page, "seen", None)
         if seen and any("ERR_NETWORK_CHANGED" in m for m in seen["said"]):  # the PC's network, not the page: Chromium drops what it was loading
+            print(f"  the network changed under an open, loaded again: {seen['said'][:8]}", file=sys.stderr)
             seen["said"].clear()
             page.reload()
             return page.wait_for_function(expression)
@@ -8488,6 +8489,26 @@ def labels_never_a_sliver(wall):
     lines = [s[2] for s in seen if s[1] == "comfortable"]
     wall.check(set(lines) == {"one", "two"} and lines[-1] == "one" and seen[-1][1] == "compact" and all(s[3] <= 0 and not s[4] for s in seen),
                "a wall made lower: two lines of labels, then one, then smaller cards; never a sliver, never a scroll", seen)
+    # Just room for two lines: a card's note takes the wall to one, once, and it does not move again as the note goes.
+    labels = "document.getElementById('wall').dataset.labels"
+    low = min(s[0] for s in seen if s[2] == "two" and s[1] == "comfortable")
+    for height in range(low, low - 44, -4):
+        resized(page, 1920, height)
+        if page.evaluate(labels) == "one":
+            break
+    resized(page, 1920, height + 4)
+    steps = [page.evaluate(labels)]
+    turns = page.evaluate("""async () => { const out = [], wall = document.getElementById('wall'), wait = () => new Promise((r) => setTimeout(r, 120));
+      for (const note of wall.querySelectorAll(':scope > .card:not(.orchestrator) .note')) { const at = [wall.dataset.labels];
+        note.textContent = 'That window is gone. Open the fleet terminal, find the session there, and try this once more from its card.'; await wait(); at.push(wall.dataset.labels);
+        note.textContent = ''; await wait(); at.push(wall.dataset.labels); out.push(at.join(' ')); }
+      return out; }""")
+    wall.check(steps == ["two"] and "one one one" in turns and not any(t.endswith("one two") for t in turns), "a note that comes and goes moves the wall's labels once at most", [height + 4, steps, turns])
+    # One line: a branch left out can be tabbed to, shows while it has the focus, and leaves the repo in view after.
+    resized(page, 1920, min(s[0] for s in seen if s[2] == "one" and s[1] == "comfortable"))
+    rows = page.evaluate("""() => [...document.querySelectorAll('#wall > .card .where a.branch[href]')].filter((a) => a.checkVisibility()).map((a) => { const row = a.closest('.where');
+      a.focus(); const r = a.getBoundingClientRect(), box = row.getBoundingClientRect(); const on = [row.scrollTop, r.top >= box.top - 1 && r.bottom <= box.bottom + 1]; a.blur(); return [...on, row.scrollTop]; })""")
+    wall.check(any(r[0] > 0 for r in rows) and all(r[1] and r[2] == 0 for r in rows), "a branch left out shows while it has the focus, and the repo is back after", rows)
     page.close()
 
 
