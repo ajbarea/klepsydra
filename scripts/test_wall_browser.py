@@ -8441,6 +8441,29 @@ def size_switch(wall):
     page.close()
 
 
+def labels_never_a_sliver(wall):
+    """On two accounts each card says its repo, branch and account: whole, or (the last of them, where two lines are
+    full) not at all. A half-width window showed one letter of the account and "klep..." of the repo."""
+    page = open_app(wall, 974, 1040, motion="reduce")
+    sessions = [{**x, "account": {"id": "ab"[i % 2], "label": ("Personal", "RIT")[i % 2]}} for i, x in enumerate(page.snapshot_all)]
+    page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": sessions[:6]})
+    read = """() => { const out = { whole: 0, left: 0, cut: [] };
+      for (const where of document.querySelectorAll('#wall > .card .where')) { if (!where.checkVisibility()) continue; const box = where.getBoundingClientRect();
+        for (const chip of where.querySelectorAll('.repo, .branch, .acct')) { if (!chip.checkVisibility() || !chip.textContent.trim()) continue;
+          const words = chip.matches('.repo') ? chip : chip.querySelector('span:last-child'), r = chip.getBoundingClientRect();
+          if (r.top >= box.bottom) { out.left++; if (!chip.matches('.acct')) out.cut.push([where.closest('.card').dataset.key, chip.className, 'left out']); }
+          else if (words.scrollWidth > words.clientWidth + 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1) out.cut.push([where.closest('.card').dataset.key, chip.className, words.clientWidth, words.scrollWidth]);
+          else out.whole++; } }
+      return out; }"""
+    for look in ("comfortable", "compact"):
+        page.click(f"#size-switch [data-value={look}]")
+        for width in (974, 1300, 1920):
+            resized(page, width, 1040)
+            got = page.evaluate(read)
+            wall.check(not got["cut"] and got["whole"] >= 14 and got["left"] <= 2, f"{look} at {width}: every repo, branch and account reads whole, or an account is left out whole", got)
+    page.close()
+
+
 BAR_NOW = """() => { const seen = (s) => document.querySelector(s).checkVisibility(); const b = document.querySelector('.bar').dataset;
   return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
 IN_MORE = "[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).map((i) => i.textContent.trim())"
@@ -11155,6 +11178,7 @@ def main() -> int:
             calm_card,
             calm_moves,
             size_switch,
+            labels_never_a_sliver,
             bar_overflow,
             calm_ask,
             calm_bar,

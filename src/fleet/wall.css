@@ -943,8 +943,11 @@ video.loop { display: none; }
 .card .badge.tone-working .shape, .card .tone-working .badge .shape { fill: var(--tone-working); }
 .card .badge.tone-working .ink, .card .tone-working .badge .ink { fill: var(--working-ink); }
 
-/* One line in either density; a long place cuts short and its title holds all of it. */
+/* One line on a compact card; a long place cuts short and its title holds all of it. */
 .where { display: flex; align-items: center; gap: 6px 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
+/* A full card takes two: the repo and its marks, then the branch and the account. What needs a third is left out whole, never cut to a sliver. */
+:root:not(.served) .wall:not([data-density="compact"]) .where { flex-wrap: wrap; align-content: start; max-height: 54px; }
+:root:not(.served) .wall:not([data-density="compact"]) .repo { max-width: calc(100% - 2 * (14px + 10px)); } /* the marks stay beside it */
 /* A touch screen has no hover for the title: a full card on the phone wall wraps instead. */
 .served .wall:not([data-density="compact"]) .where { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 .repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
