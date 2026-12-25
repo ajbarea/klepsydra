@@ -70,7 +70,7 @@ export function wearAccounts(grid, fit, afresh = false) {
   for (const [row] of scrolled) row.scrollTop = 0;
   const within = (el, row) => el.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1;
   const whole = (el) => el.scrollWidth <= el.clientWidth + 1;
-  // The repo by its width, since a name too long for its line could lose more; the rest by yes or no (1 or 0).
+  // The repo by its width, since a name too long for its line could lose more, and one a tenth of a pixel short loses two letters; the rest by yes or no (1 or 0).
   const others = (row) => [row.querySelector(".repo").getBoundingClientRect().width, ...[...row.querySelectorAll(":is(.branch, .browser-chip):not([hidden])")].flatMap((el) => [within(el, row), whole(el.lastElementChild)])];
   for (const { acct } of looking) wear(acct, "none");
   for (const it of looking) it.had = others(it.row);
@@ -79,7 +79,7 @@ export function wearAccounts(grid, fit, afresh = false) {
     for (const { acct } of trying) wear(acct, form, up, swap);
     const fits = new Set(trying.filter(({ acct, row, had }) => {
       const has = others(row);
-      return within(acct, row) && whole(acct.lastElementChild) && had.every((h, i) => has[i] > h - 0.5);
+      return within(acct, row) && whole(acct.lastElementChild) && had.every((h, i) => has[i] > h - 0.02);
     }));
     looking = looking.filter((it) => !fits.has(it));
     if (!looking.length) break;

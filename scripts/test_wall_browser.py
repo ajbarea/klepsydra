@@ -8716,13 +8716,22 @@ def account_at_every_branch(wall):
     page = open_app(wall, 974, 1040, motion="reduce")
     page.click("#size-switch [data-value=comfortable]")
     steps = page.evaluate("""async (base) => { const out = [], long = 'docs/a-branch-name-as-long-as-this';
-      for (const names of [['Personal', 'Team-CS-LAB'], ['Personal', 'Personal'], ['Personal', 'Team-CS-LAB']]) {
+      for (const names of [['Personal', 'Personal'], ['Personal', 'Team-CS-LAB'], ['Personal', 'Personal'], ['Personal', 'Team-CS-LAB']]) {
         window.__channel.onmessage({ ...base, sessions: base.sessions.map((s, i) => ({ ...s, orchestrator: false, browser: false, account: { id: names[i % 2], label: names[i % 2] },
           where: { ...s.where, repo: 'klepsydra', worktree: 'account-1107', github: 'https://github.com/octo-org/klepsydra', branch: long } })) });
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        out.push([...document.querySelectorAll('#wall > .card .where')].map((row) => [row.querySelector('.acct').checkVisibility(), getComputedStyle(row.querySelector('.engine-badge')).position !== 'absolute'])); }
+        out.push([...document.querySelectorAll('#wall > .card .where')].map((row) => [row.querySelector('.acct').checkVisibility(), getComputedStyle(row.querySelector('.engine-badge')).position !== 'absolute', row.querySelector('.repo').getBoundingClientRect().width, row.closest('.card').offsetHeight])); }
       return out; }""", {**page.snapshot, "sessions": page.snapshot_all[:4]})
-    wall.check(steps[0] == steps[2] == [[True, False]] * 4 and steps[1] == [[False, True]] * 4, "the second account goes, and each engine's mark is back; it returns, and they give their place again", steps)
+    wall.check([c[:2] for c in steps[1]] == [[True, False]] * 4 and steps[3] == steps[1] and steps[2] == steps[0] and [c[:2] for c in steps[0]] == [[False, True]] * 4,
+               "the second account goes, and each card is as it was before there was one; it returns, and each engine's mark gives its place again", steps)
+    # A line a fraction of a pixel too short for the icon beside the marks: the name would lose two letters for it.
+    short = page.evaluate("""async () => { const out = [], wait = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), rows = [...document.querySelectorAll('#wall > .card .where')];
+      const words = (row) => { const t = document.createRange(); t.selectNodeContents(row.querySelector('.repo')); return t.getBoundingClientRect().width; };
+      for (const by of [-0.5, 0.1, 0.3, 0.45]) { for (const row of rows) row.style.width = `${words(row) + 3 * 24 - by}px`;
+        window.dispatchEvent(new Event('resize')); await wait(); await new Promise((r) => setTimeout(r, 200)); await wait();
+        for (const row of rows) { const a = row.querySelector('.acct'); out.push([by, a.dataset.form, a.hasAttribute('data-up') && !a.hasAttribute('data-swap'), row.querySelector('.repo').getBoundingClientRect().width > words(row) - 0.05]); } }
+      return out; }""")
+    wall.check(len(short) == 16 and all(s[1] == "icon" and s[2] == (s[0] < 0) and s[3] for s in short), "a line a tenth of a pixel short for the icon: it goes elsewhere, and the name stays whole", short)
     page.close()
 
 

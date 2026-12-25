@@ -7,7 +7,9 @@
 - **Verify**: the wall suite's `account_at_every_branch` (both accounts, 432 cards a size, branches of 3 to 44 letters, two lines and one), `account_in_sight`, `labels_never_a_sliver`, `tight_cards_give_and_take`.
 - **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (the engine's mark stayed hidden once the second account was gone; a repo's name already cut lost 24 px more where the icon had room elsewhere; three rules no
   test held), all fixed, each fault put back and caught. Open: a card with no engine mark, on two full lines, still leaves its account out (no engine we run lacks one).
-- **Next**: a verify pass, `make pre-push`, PR, merge, and the live look at 974 px after the install.
+- **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (half a pixel of allowance still cost a name that just fits two letters), fixed as the reviewer had tried it in a copy, and 2 nits: one test added;
+  left as on main, a line with the icon beside the marks is 3 to 4 px taller than one without an account.
+- **Next**: PR, merge, and the live look at 974 px after the install.
 
 ## Branch feat/account-in-sight-1107 (#1107): the account stays in sight on a narrow Comfortable card
 - **Slice**: `src/fleet/accountfit.js` gives each full card's account the largest form its row has room for: whole, whole beside the repo's marks (before the branch), its first word, that word beside the
