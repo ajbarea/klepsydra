@@ -311,6 +311,13 @@ run = "python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mu
 fast = "python3 -I fleet/test_holding.py"  # CI also breaks each guard in turn
 
 [[check]]
+id = "finished"
+class = "tests"
+ci = ["ci.yml/test/Planted unfinished work"]
+paths = ["**"]
+run = "bash scripts/ci-gate-finished.sh --mutate"
+
+[[check]]
 id = "whatsnew"
 class = "tests"
 ci = ["ci.yml/test/What's new tests"]

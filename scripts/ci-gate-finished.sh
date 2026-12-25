@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# scripts/ci-gate-finished.sh [--mutate]: fleet/test_finished.py against techne at the commit named
+# here, for CI and make pre-push. techne's hygiene.py decides what is finished, so moving the pin
+# means running this again: --mutate also breaks each guard of both repos in a copy.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+pin=@PIN@  # ajbarea/techne main
+t=$(mktemp -d)
+trap 'rm -rf -- "${t:?}"' EXIT
+git init -q "$t/techne"
+git -C "$t/techne" fetch -q --depth 1 -- "${TECHNE_URL:-https://github.com/ajbarea/techne}" "$pin"
+git -C "$t/techne" checkout -q --detach FETCH_HEAD
+FLEET_TECHNE=$t/techne python3 -I fleet/test_finished.py
+if [[ ${1:-} == --mutate ]]; then FLEET_TECHNE=$t/techne python3 -I fleet/test_finished.py --mutate; fi

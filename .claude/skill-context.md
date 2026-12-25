@@ -101,6 +101,8 @@ files belong to: the JS guards scan hooks and scripts too.
 - `python3 -I fleet/test_prune_shots.py`: the briefing's screenshot prune against a fake gh.
 - `python3 -I fleet/test_holding.py`: the holding folder and `fleet tidy held | undo` on two real drives (`/tmp`, `/dev/shm`),
   killed at every step; `--mutate` breaks each guard in turn (about a minute, four at a time: through `fleet heavy`).
+- `bash scripts/ci-gate-finished.sh`: `fleet tidy report` on a fake machine with every kind of unfinished work (`fleet/test_finished.py`),
+  against techne at the commit the script names; `--mutate` breaks each guard of both repos in a copy (15 s).
 - `python3 -I fleet/test_whatsnew.py`: What's new's record and list, against a fake gh and repo.
 - `bash fleet/test_sync_mirror.sh`: the briefing sync's Drive mirror refusals (no tmux, no lock).
 - `python3 -I scripts/test_faces.py`: the face rules (docs/faces.md) against the real hook through random days;
