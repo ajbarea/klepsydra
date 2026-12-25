@@ -143,6 +143,7 @@ fn hit(at: (i32, i32), width: i32, zoomed: bool, page: Option<Drawn>, own: f64) 
 
 /// What the page draws of its buttons: the one under the pointer, whether it
 /// is held down, and whether the window is maximized (Maximize then restores).
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Look {
     over: Option<Button>,
@@ -150,6 +151,7 @@ struct Look {
     maximized: bool,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 impl Look {
     fn json(self) -> Value {
         json!({ "over": self.over.map(Button::name), "down": self.down, "maximized": self.maximized })
