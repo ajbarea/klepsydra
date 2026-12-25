@@ -19,8 +19,8 @@ import character  # noqa: E402
 import hevc  # noqa: E402
 
 FACES = pathlib.Path(__file__).resolve().parents[2] / "src/fleet/faces/kourai"
-# Levels of 255, the mean over every pixel and frame: the builds measured at most 0.9.
-GAP = 2.0
+# Levels of 255, the mean over every pixel and frame. Both copies are lossy: the builds measured 1.8 between them.
+GAP = 2.2
 
 
 def shipped(name):

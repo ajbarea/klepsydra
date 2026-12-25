@@ -2857,8 +2857,8 @@ function put(next, theme, paint) {
   themeShown = next;
   settingsController?.sync("character_theme");
   settingsController?.dress();
-  lookSheet?.paint();
   wearPalette();
+  lookSheet?.paint(); // after the palette, which it shows too
   const src = keeperOf(cast);
   if (src && keeper.getAttribute("src") !== src) keeper.src = src;
   if (!paint || next === was) return;

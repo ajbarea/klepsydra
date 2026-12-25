@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch feat/safari-loop-1061 (#1061, on feat/phone-comfy-1061): the orchestrator moves in Safari
+- **Slice**: Safari draws no VP9 alpha, so each loop has a second copy, `-idle.mp4`, HEVC with alpha. `scripts/idle/hevc.py` makes it from the card's own frames, inside `build.sh`;
+  `idle.js` `loopKind()` picks the copy: VP9 in Chromium, HEVC in WebKit on Apple's systems, none elsewhere (the still stays).
+- **x265 leaves three things of Apple's profile undone**, and FFmpeg shows none of them: the alpha's full range flag, premultiplied colours and their mark, the `muxa` brand. hevc.py sets and checks them.
+- **CRF 20**: nearer the source frames than the VP9 copy on a dark card and a light one (1.26 and 1.41 levels against 1.41 and 1.53 for his), 682 KB against 870; hers 752 against 1,054.
+- **Encoder**: BtbN's FFmpeg n8.1 through `IDLE_HEVC_FFMPEG` (Ubuntu's 6.1 has x265 without alpha). Reading and CI need any FFmpeg: hevc.py splits the two layers itself.
+- **With it**: the four nits of #1108's last review (where an arrival is said on an icon card; a check that could pass on nothing; the sheet painted after the palette).
+- **Verify**: `uv run scripts/idle/test_hevc.py`, `uv run scripts/idle/check_backdrop.py`, `src/fleet-idle.test.js`, the phone suite's `check_look_edges`.
+- **Next**: Apple's own decoder on a Mac runner (throwaway branch `probe/safari-loop`, delete it after), a review, the PR (Refs #1061), then a look on a real iPhone.
+
 ## Branch feat/phone-comfy-1061 (#1061, on top of feat/cards-pick-968): the phone in Comfortable, with its own Settings
 - **Slice**: `src/fleet/phonelook.js` holds this phone's choices (localStorage `klepsydra.phone.look`) over what the PC sends, and its sheet; the rows are
   `src/settings/registry.js`'s own (`phone`), drawn by `src/settings/choices.js`, lifted out of `settings.js`. `phonelook.css` sizes the figures and the sheet.

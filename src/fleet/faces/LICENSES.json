@@ -295,6 +295,10 @@
     "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, lit with the slate glow and a cool rim, the whole figure, 640x640, its first frame",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
+  "kourai/athena-idle.mp4": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, cut out, cropped to her whole figure (x 12-630 of 640, the panels to the table's end) with its cut edges faded by scripts/idle/compose.py, 564x584, HEVC with alpha for Safari by scripts/idle/hevc.py",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
   "kourai/athena-idle.webm": {
     "source": "kourai-khryseai assets/avatars/anime/idle/athena/takes/vids-take2.mp4 (https://github.com/ajbarea/kourai-khryseai, d0591fe, sha256 342e2a1814046df8eacf925df86370b7783eb59e29c8ae926d8a3842b1f8bd36), an idle loop generated with Google Vids (Omni) from the Athena v2 portrait, cut to frames 11-86 of its 1080 px square at x 420 with a 6-frame crossfade by scripts/idle/cut.py, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, cut out, cropped to her whole figure (x 12-630 of 640, the panels to the table's end) with its cut edges faded by scripts/idle/compose.py, 564x584, VP9 with alpha",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
@@ -429,6 +433,10 @@
   },
   "kourai/hephaestus-idle-full.webp": {
     "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, lit with the slate glow and a cool rim, the whole figure, 640x640, its first frame",
+    "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
+  },
+  "kourai/hephaestus-idle.mp4": {
+    "source": "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4 (https://github.com/ajbarea/kourai-khryseai, eacd338, sha256 05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1), an idle loop generated with Google Vids (Omni) from the Hephaestus portrait, its grey backdrop keyed once for the whole loop by scripts/idle/key.py, cut out, its start moved to frame 32, cropped to his whole figure (x 20-638 of 640, the arm on the oar to the anvil) with anvil embers and a spark burst added and its cut edges faded by scripts/idle/compose.py, 564x584, HEVC with alpha for Safari by scripts/idle/hevc.py",
     "license": "MIT (kourai-khryseai LICENSE, Copyright (c) 2026 AJ Barea)"
   },
   "kourai/hephaestus-idle.webm": {
