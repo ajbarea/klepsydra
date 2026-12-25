@@ -820,10 +820,12 @@ def check_look_edges(run, browser, addr, folder, snapshot, shot):
         wear(ctx, character_theme=theme)
         page = ctx.new_page()
         page.goto(f"http://{addr}/")
-        wait_until(page, f"{ready} && document.documentElement.dataset.theme === '{theme}'", 15)
+        worn = wait_until(page, f"{ready} && document.documentElement.dataset.theme === '{theme}'", 15)
         page.wait_for_timeout(400)
         s = page.evaluate(LOOK)
-        run.check(s["names"] == [] and s["sideways"] <= 0, f"{theme} at {width} px: every name and title whole", [s["names"], s["sideways"]])
+        run.check(worn and s["names"] == [] and s["sideways"] <= 0, f"{theme} at {width} px: every name and title whole", [worn, s["names"], s["sideways"]])
+        at = page.evaluate("""() => { const c = document.querySelector('#wall > .card:not(.slim)'); return [parseFloat(getComputedStyle(c.querySelector('.herald')).left), parseFloat(getComputedStyle(c.querySelector('header')).paddingLeft)]; }""")
+        run.check(at[0] == at[1], f"{theme} at {width} px: an arrival is said where the name comes", at)
         ctx.close()
 
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, **phone)
@@ -871,6 +873,20 @@ def check_look_edges(run, browser, addr, folder, snapshot, shot):
     page.wait_for_timeout(400)
     ends = page.evaluate("[...document.querySelectorAll('#look-sheet :is(.sheet-close, .look-same, .seg)')].map((e) => Math.round(e.getBoundingClientRect().right))")
     run.check(len(ends) >= 6 and max(ends) <= 844 - 59, "on its side the sheet's controls are clear of the notch", ends)
+    ctx.close()
+
+    # Safari gets the copy whose alpha it draws. This Chromium cannot play it, so it also shows a browser that fails: the still stays.
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, **{**phone, "reduced_motion": "no-preference"})
+    ctx.add_init_script("""for (const [k, v] of Object.entries({ userAgentData: undefined, vendor: "Apple Computer, Inc.", platform: "iPhone" })) Object.defineProperty(Navigator.prototype, k, { get: () => v, configurable: true });""")
+    page = ctx.new_page()
+    said = []
+    page.on("console", lambda m: said.append(m.text) if "idle loop" in m.text else None)
+    page.goto(f"http://{addr}/")
+    wait_until(page, f"{ready} && document.querySelector('.card.orchestrator video.loop source')", 15)
+    page.wait_for_timeout(600)
+    got = page.evaluate("""() => { const v = document.querySelector('.card.orchestrator video.loop'), s = [...v.querySelectorAll('source')]; return [s.map((e) => e.src.split('/').pop()), s[0]?.type, v.poster.split('/').pop(), v.paused]; }""")
+    run.check(got == [["hephaestus-idle.mp4"], 'video/mp4; codecs="hvc1"', "hephaestus-idle.webp", True], "an iPhone's Safari gets HEVC with alpha, over the still", got)
+    run.check(len(said) == 1, "a copy that cannot play is said once", said)
     ctx.close()
     prefs.write_text(kept) if kept is not None else prefs.unlink()
 

@@ -23,10 +23,11 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 CSS = HERE.parents[1] / "src/fleet/wall.css"
 THEME = HERE.parents[1] / "src/fleet/themes/kourai.json"
-SCRIPTS = ("check_backdrop.py", "key.py", "compose.py", "ratchet.py", "character.py", "cut.py")
+SCRIPTS = ("check_backdrop.py", "key.py", "compose.py", "ratchet.py", "character.py", "cut.py", "hevc.py")
 CHECK, KEY, RATCHET = "test_check_backdrop.py", "test_key.py", "test_ratchet.py"
 CHAR, CUT = "test_character.py", "test_cut.py"
-MAIN = "test_check_main.py"
+MAIN, HEVC = "test_check_main.py", "test_hevc.py"
+FACES = HERE.parents[1] / "src/fleet/faces/kourai"
 
 # A guard that turns a crash into a named refusal fails, when broken, by the crash itself.
 CRASH_OK = True
@@ -195,6 +196,17 @@ MUTANTS = [
     ("cut.py", "(np.arange(1, k + 1) / (k + 1))", "(np.arange(1, k + 1) / k)", CUT),
     ("character.py", "    if not re.fullmatch(r\"[a-z][a-z0-9-]*\", name):", "    if False:", CHAR),
     ("cut.py", "            shutil.copyfile(f, dst / f.name)", "            pass", CUT),
+    # hevc.py
+    ("hevc.py", "    if done.returncode:", "    if False:", HEVC),
+    ("hevc.py", "        if not 8 <= n <= b - a:", "        if False:", HEVC, CRASH_OK),
+    ("hevc.py", '    if entry != b"hvc1":', "    if False:", HEVC),
+    ("hevc.py", "    if not any(kind(n)[0] < VPS for n in mine):", "    if False:", HEVC),
+    ("hevc.py", "    if bad := faults(d):", "    if False:", HEVC),
+    ("hevc.py", "    if len(alpha) != len(rgb):", "    if False:", HEVC, CRASH_OK),
+    ("hevc.py", "                d[i] |= 0x80 >> bit % 8", "                pass", HEVC),
+    ("hevc.py", "    d[at] = d[at] & 0x8F | 0x10", "    d[at] = d[at] & 0x8F", HEVC),
+    ("hevc.py", "    out = (rgb * 255 / np.maximum(alpha, 1)[..., None])", "    out = rgb", HEVC),
+    ("hevc.py", "    alpha = np.maximum(alpha, rgb.max(-1))", "    alpha = alpha.astype(np.float32)", HEVC),
     # build.sh
     ("build.sh", "is not a character's name\" >&2; exit 2; }", "is not a character's name\" >&2; true; }", CHAR),
     ("build.sh", "character.toml in $here\" >&2; exit 2; }", "character.toml in $here\" >&2; true; }", CHAR),
@@ -243,8 +255,8 @@ def guards(path):
 
 
 def tree(tmp):
-    """A copy of scripts/idle, the wall.css the check reads and the theme test_character reads,
-    in their places."""
+    """A copy of scripts/idle, the wall.css the check reads, the theme test_character reads and
+    the loops test_hevc reads, in their places."""
     idle = tmp / "scripts/idle"
     # the scripts, and each character's config and baselines some tests read
     shutil.copytree(HERE, idle, ignore=shutil.ignore_patterns("__pycache__"))
@@ -252,6 +264,9 @@ def tree(tmp):
     shutil.copy(CSS, tmp / "src/fleet/wall.css")
     (tmp / "src/fleet/themes").mkdir()
     shutil.copy(THEME, tmp / "src/fleet/themes/kourai.json")
+    (tmp / "src/fleet/faces/kourai").mkdir(parents=True)
+    for loop in [*FACES.glob("*-idle.mp4"), *FACES.glob("*-idle.webm")]:
+        shutil.copy(loop, tmp / "src/fleet/faces/kourai")
     return idle
 
 
@@ -275,7 +290,7 @@ for script in SCRIPTS:
             print(f"FAIL {script}: no mutant for the guard `{cond}`")
 with tempfile.TemporaryDirectory() as d:
     idle = tree(pathlib.Path(d))
-    for test in (CHECK, KEY, RATCHET, MAIN, CHAR, CUT):
+    for test in (CHECK, KEY, RATCHET, MAIN, CHAR, CUT, HEVC):
         code, failed = failed_cases(idle, test)
         if code or failed:
             bad += 1

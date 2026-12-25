@@ -46,7 +46,7 @@ def real():
         a.sizes == {"2x": (564, 584), "1x": (282, 292)},
         h.cut is None and a.cut is not None,
         h.embers is not None and a.embers is None,
-        list(a.loops) == ["athena-idle-full.webm", "athena-idle-full.mp4", "athena-idle.webm", "athena-idle-1x.webm"],
+        list(a.loops) == ["athena-idle-full.webm", "athena-idle-full.mp4", "athena-idle.webm", "athena-idle-1x.webm", "athena-idle.mp4"],
         a.loops["athena-idle-1x.webm"] == ((282, 292), 24700, 1790),
         a.posters == {"athena-idle-full.webp": None, "athena-idle.webp": (564, 584)},
     ]  # fmt: skip

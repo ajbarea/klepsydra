@@ -164,6 +164,7 @@ export function standOf(base, stand, loop = null) {
  * fraction: a well-formed one marks the loop). The files sit beside its face
  * files: "-idle.webm" (VP9 with alpha: the character cut out whole, at its
  * `stand` framing) at twice the card's column, "-idle-1x.webm" for a 1x display,
+ * "-idle.mp4" (HEVC with alpha, twice the column, for Safari, which draws no VP9 alpha),
  * and "-idle.webp", the loop's first frame; and the whole figure that opens from
  * it, "-idle-full.webm" (VP9) with "-idle-full.mp4" (H.264, for Safari) and
  * "-idle-full.webp", its first frame. Null without a well-formed `idle`.
@@ -174,6 +175,7 @@ export function idleLoop(base, idle) {
     ? {
         webm: `${base}-idle.webm`,
         webm1x: `${base}-idle-1x.webm`,
+        hevc: `${base}-idle.mp4`,
         poster: `${base}-idle.webp`,
         full: { webm: `${base}-idle-full.webm`, mp4: `${base}-idle-full.mp4`, poster: `${base}-idle-full.webp` },
       }

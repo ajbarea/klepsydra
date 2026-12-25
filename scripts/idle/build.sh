@@ -6,8 +6,8 @@
 #   key.py      keys the backdrop once for the loop: LIT (opaque), KEYED (RGBA), the still mask
 #               and how many frames each pixel is keyed whole; it fails on a hard per-frame step
 #   compose.py  crops KEYED to the card's figure, adds any embers, writes the 2x and 1x frames
-# then encodes the portrait (LIT, 640 square) and the card copies with their posters, and runs
-# check_backdrop.py on them. Nothing reaches the repo until every step passed.
+# then encodes the portrait (LIT, 640 square) and the card copies with their posters (hevc.py makes
+# Safari's, and may need another ffmpeg: IDLE_HEVC_FFMPEG), and runs check_backdrop.py on them. Nothing reaches the repo until every step passed.
 #
 # A rebuild must reproduce the last one (ratchet.py, the baselines in NAME/): the frames key.py
 # reads, the still mask and how many frames each pixel is keyed, exactly. IDLE_RATCHET=take
@@ -57,6 +57,7 @@ for size in 2x 1x; do
   ffmpeg -v error -y -framerate 24 -i "$work/card/$size/%03d.png" "${vp9[@]}" -crf 30 \
     -pix_fmt yuva420p -auto-alt-ref 0 -g "$frames" "$out/$file"
 done
+"${py[@]}" "$here/hevc.py" "$work/card/2x" "$out/$name-idle.mp4"  # Safari's, which draws no VP9 alpha
 "${py[@]}" -c "
 import sys
 from PIL import Image

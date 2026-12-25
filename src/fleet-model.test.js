@@ -214,6 +214,7 @@ test("identity: a character with an idle loop brings its files, and stands as it
   assert.deepEqual(identity(session(), cast).loop, {
     webm: "fleet/faces/kourai/hephaestus-idle.webm",
     webm1x: "fleet/faces/kourai/hephaestus-idle-1x.webm",
+    hevc: "fleet/faces/kourai/hephaestus-idle.mp4",
     poster: "fleet/faces/kourai/hephaestus-idle.webp",
     full: {
       webm: "fleet/faces/kourai/hephaestus-idle-full.webm",
