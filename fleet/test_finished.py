@@ -8,12 +8,16 @@ Two repos in a temporary home, their own origins, and a `gh` that answers from a
 unfinished thing sits where everything else says "finished": its pull request merged and it has
 not been touched for days, so only the one guard keeps it. The survey is techne's own, run as
 fleet tidy runs it. scripts/ci-gate-finished.sh fetches the techne this was tested with.
+
+techne's script can also remove worktrees, and here it runs broken. So nothing starts on a machine
+with a list of real repos: only on a CI runner, or in a sandbox where home does not exist.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -241,6 +245,24 @@ def source_in_a_build_folder(m):
 
 
 @case
+def work_in_a_submodule(m):
+    """A commit on a branch of the submodule, with the merged one checked out again: git status
+    shows nothing, and the pull request never had it."""
+    lib = m.top / "origin/lib"
+    m.git(m.top, "init", "-q", str(lib))
+    m.commit(lib, "lib.txt")
+    at = m.repo / ".claude/worktrees/work-in-a-submodule"
+    m.git(m.repo, "worktree", "add", "-q", "-b", "work-in-a-submodule", str(at), "origin/main")
+    m.git(at, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(lib), "sub")
+    m.git(at, "commit", "-q", "-m", "sub")
+    m.git(at, "push", "-q", "origin", "work-in-a-submodule")
+    m.pr("work-in-a-submodule", m.git(at, "rev-parse", "HEAD"))
+    m.git(at / "sub", "checkout", "-q", "-b", "mine")
+    m.commit(at / "sub", "only-here.txt")
+    m.git(at / "sub", "checkout", "-q", "main")
+
+
+@case
 def only_a_link(m):
     """The worktree was moved to another place, and a link stands where git knows it."""
     at = m.branch("only-a-link")
@@ -348,6 +370,7 @@ class Planted(unittest.TestCase):
             "written-just-now": "written to",
             "source-in-a-build-folder": "build/tool.py",
             "only-a-link": "link",
+            "work-in-a-submodule": "submodule",
             "closed-unmerged": "closed without merging",
         }
         for name, why in reasons.items():
@@ -408,6 +431,7 @@ MUTANTS: list[tuple[str, str, list[tuple[str, str]], tuple[str, ...]]] = [
     ("changes git sees", H, [('f"{len(changes)}{UNCOMMITTED}" if changes else ""', '""')], ("uncommitted-edit", "staged-edit", "untracked-file")),
     ("an ignored file", H, [("""{', '.join(kept[:3])}" if kept else "",""", """" if False else "","""), ("if look and not blockers:", "if False:")], ("ignored-file",)),
     ("a source in a build folder", H, [("if look and not blockers:", "if False:")], ("source-in-a-build-folder",)),
+    ("work in a submodule", H, [("if look and not blockers and has_submodule(wpath):", "if False:")], ("work-in-a-submodule",)),
     ("a merge under way", H, [NO_MATTER], ("merge-under-way",)),
     ("locked", H, [('(["locked"] if "locked" in wt else [])', "[]")], ("locked",)),
     ("a live process", H, [("BUSY_LIVE if busy and", "BUSY_LIVE if False and")], ("live-agent",)),
@@ -452,7 +476,14 @@ def mutate() -> int:
     return 1 if bad else 0
 
 
+def real_roster() -> Path:
+    """This machine's own list of repos, whatever HOME says."""
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".claude/techne.toml"
+
+
 if __name__ == "__main__":
+    if os.path.lexists(real_roster()):
+        sys.exit(f"{real_roster()} lists real repos: run this in CI, or in a sandbox without home")
     if not (Path(TECHNE) / "plugins/techne/skills/sisters/scripts/hygiene.py").is_file():
         sys.exit("FLEET_TECHNE must name a techne checkout; scripts/ci-gate-finished.sh gets one")
     sys.exit(mutate()) if "--mutate" in sys.argv else unittest.main()

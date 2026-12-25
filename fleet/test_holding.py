@@ -382,7 +382,8 @@ class Refusals(Case):
         self.refused(d, "does not stand directly in", under=self.tmp / "work")
         self.refused(d, "does not stand directly in", under=d)
         with self.assertRaisesRegex(Refused, "does not stand directly in"):
-            holding.hold(Path("/"), Path("/"), "x", NOW)
+            # the check alone: it moves nothing, whatever is broken in it
+            holding.check_movable(Path("/"), Path("/"), self.state / "holding")
 
     def test_a_missing_path(self):
         self.refused(self.tmp / "work/none", "No such file")

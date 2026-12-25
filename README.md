@@ -1899,7 +1899,7 @@ bash scripts/test_build_windows.sh       # the Windows build's stage-name check
 python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
 python3 -I fleet/test_prune_shots.py     # fleet shots, against a fake gh
 python3 -I fleet/test_holding.py         # the holding folder and undo, killed at every step; --mutate breaks each guard
-bash scripts/ci-gate-finished.sh         # every kind of unfinished work, planted: cleanup keeps all of it; --mutate breaks each guard
+bash scripts/ci-gate-finished.sh         # every kind of unfinished work, planted: cleanup keeps all of it (CI only: never beside real repos)
 python3 -I fleet/test_whatsnew.py        # What's new: the record of an install and the list, against a fake gh
 bash fleet/test_sync_mirror.sh          # the briefing Drive mirror refusals
 python3 -I fleet/test_ci_watch.py        # CI watch: which runs count, triage once, Dependabot, 304s
