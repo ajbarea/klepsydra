@@ -123,6 +123,7 @@ def settings(top: Path) -> dict[str, str]:
         "KLEPSYDRA_DIR": str(top / "klepsydra"),
         "KLEPSYDRA_STAGE_ROOT": str(top / "stage"),
         "FLEET_BRIEFING": str(top / "briefing"),
+        "FLEET_WINDOWS_HOME": str(top / "windows"),  # for code that loses the two above
         "FLEET_HEAVY_LOCK": str(top / "heavy.lock"),
     }
 

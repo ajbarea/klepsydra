@@ -39,9 +39,9 @@ def env_path(name: str, default: Path | str) -> Path:
 
 
 STATE = env_path("FLEET_STATE", HOME / ".local/state/fleet-orchestrator")
-KDIR = env_path(
-    "KLEPSYDRA_DIR", "/mnt/c/Users/ajbar/AppData/Local/dev.ajsoftworks.klepsydra"
-)
+# As in lib.sh: the tests set FLEET_WINDOWS_HOME, the fleet never does (#1118).
+WINDOWS_HOME = env_path("FLEET_WINDOWS_HOME", "/mnt/c/Users/ajbar")
+KDIR = env_path("KLEPSYDRA_DIR", WINDOWS_HOME / "AppData/Local/dev.ajsoftworks.klepsydra")
 PHYLAX = env_path("PHYLAX_STATE_DIR", HOME / ".local/state/phylax")
 KERYX_LOG = env_path("KERYX_LOG", HOME / ".local/state/keryx/log/daemon.log")
 AM_AUTH_LOG = env_path("AM_AUTH_LOG", HOME / ".local/state/am-auth/log/am-auth.jsonl")

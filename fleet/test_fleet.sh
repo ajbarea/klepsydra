@@ -1779,6 +1779,9 @@ check "#531: unset, the WSL clone wins over ~/fleet-briefing; without it ~/fleet
   "$(resolve 1 1) $(resolve 1 0) $(resolve 0 1) $(resolve 0 0)" "$work/rw1 $work/rw1 $work/rh1/fleet-briefing $work/rw0"
 check "#531: a set FLEET_BRIEFING wins, even over an existing WSL clone" \
   "$(FLEET_BRIEFING=/elsewhere FLEET_WSL_BRIEFING="$work/rw1" bash -c '. "'"$here"'/lib.sh"; printf %s "$FLEET_BRIEFING"')" "/elsewhere"
+check "#1118: a brief rendered under FLEET_WINDOWS_HOME names its briefing folder, and no /mnt/c/ path" \
+  "$(env -u FLEET_BRIEFING FLEET_WINDOWS_HOME="$work/win" bash "$here/brief.sh" win "$work/body" >/dev/null 2>&1; grep -c '/mnt/c/' "$FLEET_STATE/task-win.src") $(grep -o "$work/win/[a-z-]*/[a-z-]*" "$FLEET_STATE/task-win.src" | sort -u | tr '\n' ' ')" \
+  "0 $work/win/fleet-briefing/needs-you $work/win/fleet-briefing/queue $work/win/fleet-briefing/shots "
 mkdir -p "$work/pybin"
 # shellcheck disable=SC2016  # Script written literally: $FLEET_BRIEFING expands at run time.
 printf '#!/bin/sh\nprintf "%%s" "$FLEET_BRIEFING"\n' >"$work/pybin/python3"; chmod +x "$work/pybin/python3"

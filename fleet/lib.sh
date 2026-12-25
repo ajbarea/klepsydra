@@ -5,7 +5,8 @@
 FLEET_STATE=${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}
 FLEET_SOCK=${FLEET_SOCK:-klepsydra}
 FLEET_SESSION=${FLEET_SESSION:-fleet}
-KLEPSYDRA_DIR=${KLEPSYDRA_DIR:-/mnt/c/Users/ajbar/AppData/Local/dev.ajsoftworks.klepsydra}
+# FLEET_WINDOWS_HOME stands in for /mnt/c/Users/ajbar: the tests set it, the fleet never does (#1118).
+KLEPSYDRA_DIR=${KLEPSYDRA_DIR:-${FLEET_WINDOWS_HOME:-/mnt/c/Users/ajbar}/AppData/Local/dev.ajsoftworks.klepsydra}
 FLEET_LOG=${FLEET_LOG:-$FLEET_STATE/log/fleet.log}
 FLEET_LOG_MAX=${FLEET_LOG_MAX:-1048576} # bytes before the log is renamed and a new one starts
 FLEET_LOG_KEEP=4                        # renamed logs kept
@@ -76,10 +77,12 @@ FLEET_HOOK_DIR=${FLEET_HOOK_DIR:-$HOME/.claude}
 # The briefing repository (queue, needs-you, screenshots), resolved here only:
 # FLEET_BRIEFING when set, else the WSL clone, else ~/fleet-briefing (Debian),
 # else the WSL path. Exported, so the Python scripts and children read it.
-# BRIEFING_WSL_DEFAULT is the path the committed brief tail names.
+# BRIEFING_WSL_DEFAULT is the path the committed brief tail names, so it stays
+# fixed: briefing_paths looks for that text.
 BRIEFING_WSL_DEFAULT=/mnt/c/Users/ajbar/fleet-briefing
 if [[ -z ${FLEET_BRIEFING:-} ]]; then
-  FLEET_BRIEFING=${FLEET_WSL_BRIEFING:-$BRIEFING_WSL_DEFAULT}
+  FLEET_BRIEFING=${FLEET_WSL_BRIEFING:-${FLEET_WINDOWS_HOME:+$FLEET_WINDOWS_HOME/fleet-briefing}}
+  FLEET_BRIEFING=${FLEET_BRIEFING:-$BRIEFING_WSL_DEFAULT}
   [[ ! -d $FLEET_BRIEFING && -d $HOME/fleet-briefing ]] && FLEET_BRIEFING=$HOME/fleet-briefing
 fi
 export FLEET_BRIEFING

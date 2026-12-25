@@ -56,15 +56,16 @@ PULLS_PER_PAGE = 100
 DEPENDABOT = "dependabot[bot]"
 HOME = Path.home()
 STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
+# As in lib.sh: the tests set FLEET_WINDOWS_HOME, the fleet never does (#1118).
+WINDOWS_HOME = Path(os.environ.get("FLEET_WINDOWS_HOME") or "/mnt/c/Users/ajbar")
 KLEPSYDRA_DIR = Path(
-    os.environ.get(
-        "KLEPSYDRA_DIR", "/mnt/c/Users/ajbar/AppData/Local/dev.ajsoftworks.klepsydra"
-    )
+    os.environ.get("KLEPSYDRA_DIR")
+    or WINDOWS_HOME / "AppData/Local/dev.ajsoftworks.klepsydra"
 )
 TECHNE_TOML = Path(os.environ.get("TECHNE_TOML", HOME / ".claude/techne.toml"))
 # The briefing folder lib.sh resolves, passed in by the unit install.sh writes;
 # the WSL clone for a bare run.
-BRIEFING = Path(os.environ.get("FLEET_BRIEFING") or "/mnt/c/Users/ajbar/fleet-briefing")
+BRIEFING = Path(os.environ.get("FLEET_BRIEFING") or WINDOWS_HOME / "fleet-briefing")
 QUEUE = Path(os.environ.get("FLEET_QUEUE", BRIEFING / "needs-you.md"))
 BACKLOG_QUEUE = BRIEFING / "queue.md"
 SWEEP_HOUR = int(os.environ.get("CI_SWEEP_HOUR", "6"))

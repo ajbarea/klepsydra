@@ -82,7 +82,7 @@ echo reached-the-end
         for name in ("REGISTRY", "XDG_STATE_HOME", "GIT_DIR", "GH_TOKEN", "TMUX", "SSH_AUTH_SOCK"):
             self.assertNotIn(name, got)
         self.assertNotIn("inherited", out)
-        moved = "HOME TMUX_TMPDIR KLEPSYDRA_DIR KLEPSYDRA_STAGE_ROOT FLEET_BRIEFING FLEET_HEAVY_LOCK"
+        moved = "HOME TMUX_TMPDIR KLEPSYDRA_DIR KLEPSYDRA_STAGE_ROOT FLEET_BRIEFING FLEET_HEAVY_LOCK FLEET_WINDOWS_HOME"
         for name in moved.split():
             self.assertRegex(got[name], rf"^{self.top}/suite\.")
 
@@ -108,6 +108,33 @@ echo reached-the-end
         self.assertEqual(len(rows), len(names.split()), out)
         for row in rows:
             self.assertRegex(row, rf"^\w+={self.top}/suite\.")
+
+    # What each script makes of its folders, printed: lib.sh first, then the three Python files.
+    FOLDERS = f"""
+bash -c '. {ROOT}/fleet/lib.sh; printf "%s\\n" "$KLEPSYDRA_DIR" "$FLEET_BRIEFING"'
+python3 -I -c 'import sys; sys.path.insert(0, "{ROOT}/fleet"); import ci_watch, trace, prune_shots
+print(ci_watch.KLEPSYDRA_DIR, ci_watch.BRIEFING, trace.KDIR, prune_shots.REPO, sep="\\n")'
+"""
+
+    def folders(self, before):
+        r = self.suite(before + self.FOLDERS)
+        return [line for line in r.stdout.splitlines() if line.startswith("/")], r.stderr
+
+    def test_code_that_loses_a_windows_folder_stays_in_the_suites(self):
+        """#1118: no home folder moves these two paths."""
+        for lose in ("unset KLEPSYDRA_DIR FLEET_BRIEFING", "export KLEPSYDRA_DIR= FLEET_BRIEFING="):
+            with self.subTest(lose):
+                got, err = self.folders(lose)
+                self.assertEqual(len(got), 6, err)
+                for path in got:
+                    self.assertRegex(path, rf"^{self.top}/suite\..*/windows/")
+
+    def test_the_fleet_itself_keeps_its_two_paths(self):
+        """It never sets FLEET_WINDOWS_HOME. Only printed here, never opened."""
+        home = "/mnt/c/Users/ajbar"
+        app, briefing = f"{home}/AppData/Local/dev.ajsoftworks.klepsydra", f"{home}/fleet-briefing"
+        got, err = self.folders("unset KLEPSYDRA_DIR FLEET_BRIEFING FLEET_WINDOWS_HOME")
+        self.assertEqual(got, [app, briefing, app, briefing, app, briefing], err)
 
     def test_a_call_outside_the_suites_folder_stops_it_at_once(self):
         live = f"{self.live}/tmux-{self.uid}"

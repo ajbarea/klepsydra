@@ -1,15 +1,10 @@
 # IMPL: klepsydra main
 
-## Branch test/no-live-targets (#1117; #432, #860, #514): no suite can reach the machine's own fleet
-- **Slice** (tests only): `fleet/tests/isolate.py` and `isolate.sh`, one setup for every suite. It keeps a short list of variables and drops the rest, gives the suite a home and a tmux folder of its own, and puts a `tmux`
-  in front of the real one that lets through only sockets in the suite's folder and stops the suite at any other call. That `tmux` outlives the suite, for a process that does too. `test_prune_shots.py` checks prune's three targets before it lets it run.
-- **A new suite** starts from it, or stands in `OWN_SETUP` in `fleet/tests/test_isolate.py` with its reason: that test fails otherwise.
-- **Verify**: `python3 -I fleet/tests/test_isolate.py`. The proof ran in a sandbox with a planted live server, home and briefing: `lib.sh` without FLEET_SOCK or FLEET_STATE, a caller's REGISTRY, prune without its folder.
-  On main each reached the planted machine (three of the four suites still passed); here none does.
-- **Left**: code that itself drops KLEPSYDRA_DIR or FLEET_BRIEFING falls back to a fixed path no home folder moves; #1118. Code that calls tmux by its full path or sets its own PATH passes the front by. `fleet/guard/`, `fleet/root/` and `scripts/` are not looked at.
-- **Reviewed**: r1 (fresh Opus): 2 Blocking (a process that outlived the stopped suite found the real tmux; `test_heavy_lock.sh` watched the wrong folder), 3 Should-fix, all fixed. 22 mutants of the setup: 21 caught, one changes nothing.
-- **Reviewed**: r2 (fresh Opus): nothing Blocking, 2 Should-fix (`test_keepalive.sh --mutate` copied no `isolate.sh`; the heavy-lock check missed a server the launch suite left), both fixed. The full fleet suite passes in the sandbox, with no call refused.
-- **Next**: review until clean, merge.
+## Branch fix/windows-home-1118 (#1118): the two fixed Windows paths can be moved by a test
+- **Slice**: `lib.sh`, `ci_watch.py`, `trace.py` and `prune_shots.py` build the app's data folder and the briefing folder under `FLEET_WINDOWS_HOME` when it is set. Only `fleet/tests/isolate.py` sets it, so the running fleet keeps today's paths.
+  `BRIEFING_WSL_DEFAULT` stays fixed: `briefing_paths` looks for that text in `brief-tail.md`.
+- **Verify**: `python3 -I fleet/tests/test_isolate.py` (the two #1118 tests), the `#1118` line of `fleet/test_fleet.sh`.
+- **Next**: review until clean, tell the orchestrator before merging (live agents run `lib.sh`), merge.
 
 ## Branch fix/due-tags-1077 (#1077): a tag is a deadline, never history
 - **Slice** (`src/fleet/needs.js`): `itemDue` reads the bold title's date, else a date to come after "due", "deadline", "by", "before" or "no later than" or before "due" or "deadline" in its clause, else a past one right after them or in the clause of "due", "deadline" or "before", or one up to three words before "deadline" (none of them "with", "our" or the like); a line that opens with no bold may open with its date. Links and code lose

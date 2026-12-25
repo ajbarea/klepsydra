@@ -158,7 +158,7 @@ def fresh(env, expr):
     keep = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("FLEET_BRIEFING", "FLEET_QUEUE", "BRIEFING_DIR")
+        if k not in ("FLEET_BRIEFING", "FLEET_QUEUE", "BRIEFING_DIR", "FLEET_WINDOWS_HOME")
     }
     return subprocess.run(
         [sys.executable, "-I", "-c", code],
