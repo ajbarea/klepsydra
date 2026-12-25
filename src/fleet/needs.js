@@ -131,13 +131,13 @@ const AHEAD = /\b(?:due|deadlines?|by|before|no later than)\b/i;
 /** Words that make a past date right after them a deadline: "by noon ET, Thu 12-24". */
 const RIGHT_AFTER = new RegExp(String.raw`\b(?:(?:over)?due(?: date| since)?|by|before|deadlines?|no later than)\b(?:[\s:,()]+(?:${BETWEEN}))*[\s:,()]*$`, "i");
 /** Words that make a past date in their clause one: "due back Thu 12-24", not "due any day, your form went out 12-22" or "late due to the storm of 12-22". */
-const IN_CLAUSE = new RegExp(String.raw`\b(?:(?<!\b(?:late|closed|delayed|canceled|cancelled|postponed)\s)due|deadlines?|before)\b(?:(?!\band\s+(?:I|you|we|he|she|they|it)\b)(?:[^.,;:()]|\b(?:Dr|Prof|Mr|Mrs|Ms)\.))*(?:[\s:,()]+(?:${BETWEEN}))*[\s:,()]*$`, "i");
+const IN_CLAUSE = new RegExp(String.raw`\b(?:(?<!\b(?:late|closed|delayed|canceled|cancelled|postponed)\s)due|deadlines?|before(?!.*\bof\s+(?:${WEEKDAY})?$))\b(?:(?!\band\s+(?:I|you|we|he|she|they|it)\b)(?:[^.,;:()]|\b(?:Dr|Prof|Mr|Mrs|Ms)\.))*(?:[\s:,()]+(?:${BETWEEN}))*[\s:,()]*$`, "i");
 /** Talk about a deadline, which makes a past date right after it history: "you asked for a deadline extension on 12-22". */
-const ABOUT = new RegExp(String.raw`\b(?:asked|emailed|wrote|sent)\b[^.,;:()]*\b(?:deadline|due date)(?:\s+extension)?\s+on\s+(?:${WEEKDAY})?$`, "i");
+const ABOUT = new RegExp(String.raw`\b(?:asked|emailed|wrote|sent)\b[^.,;:()]*\b(?:deadline|due date)(?:\s+extension(?:\s+on)?|\s+on)\s+(?:${WEEKDAY})?$`, "i");
 /** Words that make the date before them a deadline: "the 01-08 deadline", "the 01-08 abstract deadline". */
 const NAMES_IT = /^(?:\s+(?!(?:the|an?)\b)\w+){0,2}\s+deadline\b/i;
 /** Words that make a past date right after them history, but in "get the form submitted Thu 12-24". */
-const HISTORY = new RegExp(String.raw`^(?!.*\b(?:get|have|be)\b[^,;:(]*$).*\b(?:sent|asked|replied|emailed|wrote|submitted|posted|installed|merged|since)\s+(?:again\s+)?(?:on\s+)?(?:${WEEKDAY})?$`, "is");
+const HISTORY = new RegExp(String.raw`^(?!.*\b(?:get|have|be)\b[^,;:(]*$).*\b(?:sent|asked|replied|emailed|wrote|submitted|posted|installed|merged|paid|since)\s+(?:again\s+)?(?:on\s+)?(?:${WEEKDAY})?$`, "is");
 const LAST_WEEKDAY = new RegExp(`${WEEKDAY}$`);
 /** Whether `text` holds a letter or a digit, not marks alone; an emoji may be one with a sign after it (1, i). */
 const hasWords = (text) => /[\p{L}\p{N}]/u.test(text.replace(/[\p{L}\p{N}]\uFE0F\u20E3?/gu, ""));
@@ -158,15 +158,14 @@ function datesIn(text, today) {
   return out.map((d, i) => ({ ...d, opens: i === 0 && !hasWords(text.slice(0, d.at).replace(LAST_WEEKDAY, "")) }));
 }
 
-/** Whether the words around a date call it a deadline: "due 01-08", "the 01-08 deadline". `t` is today's midnight. */
-function isDeadline({ date, before, after }, t) {
-  if (NAMES_IT.test(after)) return true;
+/** Whether the words before a date call it a deadline: "due 01-08". `t` is today's midnight. */
+function isDeadline({ date, before }, t) {
   if (date >= t) return AHEAD.test(before);
   return !ABOUT.test(before) && (RIGHT_AFTER.test(before) || (IN_CLAUSE.test(before) && !HISTORY.test(before)));
 }
 
-/** The first of `dates` that is a deadline, or null. */
-const deadlineOf = (dates, t) => dates.find((d) => isDeadline(d, t))?.date ?? null;
+/** The first of `dates` that the words before it call a deadline, else the first that one after it does ("the 01-08 deadline"), or null. */
+const deadlineOf = (dates, t) => (dates.find((d) => isDeadline(d, t)) ?? dates.find((d) => NAMES_IT.test(d.after)))?.date ?? null;
 
 /**
  * The date a title sets, as local midnight, or null: the first it names that
