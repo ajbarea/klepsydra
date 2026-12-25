@@ -12,9 +12,11 @@ WORDS = "alpha bravo cedar delta ember fable grove harbor island jasper kettle l
 DATE = re.compile(
     r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b|\b\d{1,2}-\d{1,2}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}\b"
 )
-# The words src/fleet/needs.js reads beside a date (its DEADLINE): plain words, no one's own.
+# The words src/fleet/needs.js reads beside a date to tell a deadline from history: plain words, no one's own.
 CUE = re.compile(
-    r"\b(?:due(?: date)?|by|before|deadline|no later than)\b(?:[\s:,(]+(?:is|at|on|the|this|next|end of|day)\b)*",
+    r"\b(?:due|date|by|before|deadline|no later than|noon|midnight|eod|cob|eob|close of business|end of|day|today|tonight"
+    r"|tomorrow|is|at|on|the|this|next|to|am|pm|(?:mon|tues|wednes|thurs|fri|satur|sun)day|get|have|be|sent|asked|replied"
+    r"|emailed|wrote|submitted|posted|installed|merged|since|again)\b",
     re.I,
 )
 

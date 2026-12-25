@@ -204,6 +204,18 @@ test("#1077: only a deadline sets the tag, never a date that is history", () => 
     ["- **Form:** by the end of the day on Fri 01-08", "Fri 01-08"],
     ["- **Form:** by the end of Fri 01-08", "Fri 01-08"],
     ["- **Form:** by COB 01-08", "Fri 01-08"],
+    ["- **Form:** by next Fri 01-08", "Fri 01-08"],
+    // "due" and "deadline" say so of any date after them in the same clause, "by" and "before" of the next word alone.
+    ["- **Form:** due back Fri 01-08", "Fri 01-08"],
+    ["- **Form:** the deadline for the form is extended to Fri 01-08", "Fri 01-08"],
+    ["- **Form:** due \u2014 Fri 01-08", "Fri 01-08"],
+    ["- **Form:** overdue to answer. It is due; the notes of 12-22 help", null],
+    ["- **Form:** due soon, sent 12-22", null],
+    ["- **Form:** late due to the storm of 12-22", null],
+    // The title's last words lead the text.
+    ["- **Form due:** Fri 01-08", "Fri 01-08"],
+    ["- **Register by** Fri 01-08", "Fri 01-08"],
+    ["- **Form due soon:** the notes of 12-22", null],
     ["- **Form:** reply  \n  by  \n  Fri 01-08", "Fri 01-08"],
     ["- **Form:** due 12-20", "Sun 12-20, passed"],
     ["- **Form:** signed by Dr. X on 12-22", null],
@@ -241,6 +253,7 @@ test("#1077: only a deadline sets the tag, never a date that is history", () => 
     ["- **Dr. X replied 12-22, asked again on 12-23**", null],
     ["- **Get the form submitted Fri 01-08**", "Fri 01-08"],
     ["- **Get the form submitted Thu 12-24**", "Thu 12-24, passed"],
+    ["- **Get the form back from Ana, sent Tue 12-22**", null],
     ["- **The new desk, installed Fri 01-08**", "Fri 01-08"],
     // Day first is history by the list's own convention.
     ["- **Sent 22 Dec:** the form", null],
@@ -252,6 +265,8 @@ test("#1077: only a deadline sets the tag, never a date that is history", () => 
     ["- 📋 Thu 01-07 dentist", "Thu 01-07"],
     ["- 📋 Thu, Jan 7: dentist", "Thu 01-07"],
     ["- 📋 🤝 Thu 01-07 dentist", "Thu 01-07"],
+    ["- 1\uFE0F\u20E3 **Dentist, Thu 01-07:** sign", "Thu 01-07"],
+    ["- \u2139\uFE0F Thu 01-07 dentist", "Thu 01-07"],
     // Marks before the bold leave it a title.
     ["- 📋 🤝 **Thu 01-07: dentist**", "Thu 01-07"],
     ["- 📋 🤝 **Meeting, Thu 01-07:** bring the form", "Thu 01-07"],
@@ -266,6 +281,15 @@ test("#1077: only a deadline sets the tag, never a date that is history", () => 
 test("#1077: a month's date before a colon is a date, before a time it is not", () => {
   assert.equal(dueOf("Feb 1: submit", DEC25)?.getMonth(), 1);
   for (const none of ["Feb 1:30", "Feb 11:30", "Feb 2027"]) assert.equal(dueOf(none, DEC25), null, none);
+});
+
+test("#1077: a long line of names and spaces is read in no time", () => {
+  for (const unit of ["Mon", "Dec ", "2 ", "due ", "by the ", "12-20 "]) {
+    const at = performance.now();
+    needsModel(`- **T:** ${unit.repeat(100_000 / unit.length)}\n`, DEC25);
+    const ms = performance.now() - at;
+    assert.ok(ms < 1000, `${JSON.stringify(unit)}: ${Math.round(ms)} ms`);
+  }
 });
 
 test("#1077: Waiting on others never calls history passed, and a deadline there still counts for next", () => {

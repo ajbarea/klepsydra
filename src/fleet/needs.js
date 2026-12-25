@@ -118,7 +118,7 @@ const DATES = [
   // A month's name or its short form, capitalised: "Dec 6", "Sept. 9"; not "Decide 3" or "may 2",
   // nor the hour after a date written day first ("22 Dec 10 am"): the list writes history that way.
   [
-    /(?<!\d\s{1,3}(?=\w+\.?\s+\d{1,2}\s*[ap]\.?m))\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?\s+(\d{1,2})(?!\d|:\d)/g,
+    /\b(?<!\d\s{1,3}(?=\w+\.?\s+\d{1,2}\s*[ap]\.?m))(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?\s+(\d{1,2})(?!\d|:\d)/g,
     (m) => [MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, Number(m[2]), null],
   ],
 ];
@@ -127,13 +127,14 @@ const WEEKDAY = String.raw`(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?,?\s+`;
 /** What may stand between "by" and its date: "5:00 PM ET on", "tomorrow", "the end of", "next". */
 const BETWEEN = String.raw`\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?|[ECMP][SD]?T|UTC|GMT|AoE|noon|midnight|EOD|COB|EOB|close of business|end of|day|today|tonight|tomorrow|is|at|on|the|this|next|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?`;
 /** Words that make the date right after them a deadline. */
-const DEADLINE = new RegExp(String.raw`\b(?:due(?: date)?|by|before|deadline|no later than)\b(?:[\s:,(]+(?:${BETWEEN}))*[\s:,(]*$`, "i");
+const RIGHT_AFTER = new RegExp(String.raw`\b(?:due(?: date)?|by|before|deadline|no later than)\b(?:[\s:,(]+(?:${BETWEEN}))*[\s:,(]*$`, "i");
+/** Words that make any date after them in their clause a deadline: "due back Fri 01-08", but not "due to the storm of 12-22". */
+const IN_CLAUSE = /\b(?:due(?! to\b)|deadline)\b[^.;:()]*$/i;
 /** Words that make a past date right after them history, but in "get the form submitted Thu 12-24". */
-const HISTORY = new RegExp(String.raw`^(?!.*\b(?:get|have|be)\b).*\b(?:sent|asked|replied|emailed|wrote|submitted|posted|installed|merged|since)\s+(?:again\s+)?(?:on\s+)?(?:${WEEKDAY})?$`, "is");
-/** What may stand before the date a text opens with: marks and a weekday. */
-const OPENING = new RegExp(String.raw`^[^\p{L}\p{N}]*(?:${WEEKDAY})?$`, "u");
-/** Whether `text` holds a letter or a digit, not marks alone. */
-const hasWords = (text) => /[\p{L}\p{N}]/u.test(text);
+const HISTORY = new RegExp(String.raw`^(?!.*\b(?:get|have|be)\b[^,;:(]*$).*\b(?:sent|asked|replied|emailed|wrote|submitted|posted|installed|merged|since)\s+(?:again\s+)?(?:on\s+)?(?:${WEEKDAY})?$`, "is");
+const LAST_WEEKDAY = new RegExp(`${WEEKDAY}$`);
+/** Whether `text` holds a letter or a digit, not marks alone; an emoji may be one with a sign after it (1, i). */
+const hasWords = (text) => /[\p{L}\p{N}]/u.test(text.replace(/[\p{L}\p{N}]\uFE0F\u20E3?/gu, ""));
 /** How far before a date its words are looked for. */
 const LEAD = 60;
 
@@ -148,11 +149,11 @@ function datesIn(text, today) {
     }
   }
   out.sort((a, b) => a.at - b.at);
-  return out.map((d, i) => ({ ...d, opens: i === 0 && OPENING.test(text.slice(0, d.at)) }));
+  return out.map((d, i) => ({ ...d, opens: i === 0 && !hasWords(text.slice(0, d.at).replace(LAST_WEEKDAY, "")) }));
 }
 
 /** The first of `dates` that its own words call a deadline ("due 01-08"), or null. */
-const deadlineOf = (dates) => dates.find((d) => DEADLINE.test(d.before))?.date ?? null;
+const deadlineOf = (dates) => dates.find((d) => RIGHT_AFTER.test(d.before) || (IN_CLAUSE.test(d.before) && !HISTORY.test(d.before)))?.date ?? null;
 
 /**
  * The date a title sets, as local midnight, or null: the first it names that
@@ -189,7 +190,8 @@ function datedText(nodes) {
 function itemDue(line, today) {
   const at = line.findIndex((n) => isEl(n) && n.tag === "strong");
   if (at >= 0 && !hasWords(textOf({ kids: line.slice(0, at) }))) {
-    return dueOf(datedText([line[at]]), today) ?? deadlineOf(datesIn(datedText(line.slice(at + 1)), today));
+    // With no date of its own, the title's words still lead the text: "**Form due:** 01-08".
+    return dueOf(datedText([line[at]]), today) ?? deadlineOf(datesIn(datedText(line), today));
   }
   const dates = datesIn(datedText(line), today);
   return dates[0]?.opens ? dates[0].date : deadlineOf(dates);

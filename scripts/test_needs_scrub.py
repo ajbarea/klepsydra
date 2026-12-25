@@ -58,13 +58,17 @@ def main():
         all(t in out for t in ["11-26", "Wed", "14:30", "2026-12-01"]),
         out,
     )
-    due = scrub("- **Reznik:** the form is due on Fri 01-08, or by the 2027-01-09")
+    lines = [
+        "due on Fri 01-08",
+        "by noon, Fri 01-08",
+        "by Friday (01-08)",
+        "sent Tue 12-22",
+    ]
+    held = scrub("\n".join(f"- **Reznik:** {line}" for line in lines))
     check(
-        "the words that make a date a deadline stay beside it",
-        "due on Fri 01-08" in due
-        and "by the 2027-01-09" in due
-        and "Reznik" not in due,
-        due,
+        "the words that tell a deadline from history stay beside the date",
+        all(line in held for line in lines) and "Reznik" not in held,
+        held,
     )
     check(
         "shape stays: one line per line",
