@@ -958,8 +958,8 @@ video.loop { display: none; }
 .wall .acct[data-form="icon"] svg { width: 14px; height: 14px; }
 .wall .acct[data-form="icon"] span { display: none; }
 .wall .acct[data-form="none"] { display: none; }
-.wall .where:has(> .acct[data-swap]) > .engine-badge { position: absolute; clip-path: inset(50%); } /* the account has its place; a screen reader still says it */
-.where:is(:has(> .engine-badge[hidden]), :has(> .acct[data-swap])) { --engine-mark: 0; }
+.wall .where:has(> .acct[data-swap]:not([hidden])) > .engine-badge { position: absolute; clip-path: inset(50%); } /* the account has its place; a screen reader still says it */
+.where:is(:has(> .engine-badge[hidden]), :has(> .acct[data-swap]:not([hidden]))) { --engine-mark: 0; }
 .where:has(> .gh[hidden]) { --gh-mark: 0; }
 .where:has(> .acct[data-form="icon"][data-up]:not([hidden])) { --acct-mark: 1; }
 /* A touch screen has no hover for the title: a full card on the phone wall wraps instead. */

@@ -47,8 +47,7 @@ const looksOf = (acct, row) => JSON.stringify([
 /**
  * Give each account on `grid`'s cards the largest form its row has room for, when `fit`; else the
  * whole label. A form has room when it shows whole and costs the row's other labels nothing: each that
- * is whole, or in sight, without the account stays so. (A repo too long for its line anyway gives the icon
- * its room.) Every card tries a form at once, so a wall lays out once a form, and only while a card
+ * is whole, or in sight, without the account stays so, and the repo's name shows no less of itself. Every card tries a form at once, so a wall lays out once a form, and only while a card
  * still looks; a card whose row is as it was is left alone, unless `afresh` (another font has other widths).
  */
 export function wearAccounts(grid, fit, afresh = false) {
@@ -71,7 +70,8 @@ export function wearAccounts(grid, fit, afresh = false) {
   for (const [row] of scrolled) row.scrollTop = 0;
   const within = (el, row) => el.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1;
   const whole = (el) => el.scrollWidth <= el.clientWidth + 1;
-  const others = (row) => [whole(row.querySelector(".repo")), ...[...row.querySelectorAll(":is(.branch, .browser-chip):not([hidden])")].flatMap((el) => [within(el, row), whole(el.lastElementChild)])];
+  // The repo by its width, since a name too long for its line could lose more; the rest by yes or no (1 or 0).
+  const others = (row) => [row.querySelector(".repo").getBoundingClientRect().width, ...[...row.querySelectorAll(":is(.branch, .browser-chip):not([hidden])")].flatMap((el) => [within(el, row), whole(el.lastElementChild)])];
   for (const { acct } of looking) wear(acct, "none");
   for (const it of looking) it.had = others(it.row);
   for (const [form, up, swap] of FORMS) {
@@ -79,7 +79,7 @@ export function wearAccounts(grid, fit, afresh = false) {
     for (const { acct } of trying) wear(acct, form, up, swap);
     const fits = new Set(trying.filter(({ acct, row, had }) => {
       const has = others(row);
-      return within(acct, row) && whole(acct.lastElementChild) && had.every((h, i) => !h || has[i]);
+      return within(acct, row) && whole(acct.lastElementChild) && had.every((h, i) => has[i] > h - 0.5);
     }));
     looking = looking.filter((it) => !fits.has(it));
     if (!looking.length) break;

@@ -8666,20 +8666,21 @@ BAR_NOW = """() => { const seen = (s) => document.querySelector(s).checkVisibili
 IN_MORE = "[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).map((i) => i.textContent.trim())"
 
 
-# Each full card's account at every branch length: `cut` when it cost the repo's name its end, `room` when the engine mark's place
+# Each full card's account at every branch length: `cut` when the repo's name shows less than its line has room for beside the marks, `room` when the engine mark's place
 # was not needed, since the repo's line or the branch's had the 24 px (`narrow`, a card with one line of labels, has only the first, and a short branch may share it).
 ACCOUNT_SWEEP = """async ([base, rows]) => { const out = [], n = base.sessions.length;
   for (let at = 0; at < rows.length; at += n) {
     const some = rows.slice(at, at + n);
-    window.__channel.onmessage({ ...base, sessions: some.map(([account, worktree, github, branch], i) => ({ ...base.sessions[i], session_id: `sweep-${i}`, orchestrator: false, browser: false,
+    window.__channel.onmessage({ ...base, sessions: some.map(([account, worktree, github, branch, engine], i) => ({ ...base.sessions[i], session_id: `sweep-${i}`, orchestrator: false, browser: false, ...(engine ? { engine, model: engine, statusline: null } : {}),
       account: { id: account, label: account }, where: { ...base.sessions[i].where, repo: 'klepsydra', worktree, github, branch } })) });
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     for (const card of document.querySelectorAll('#wall > .card')) {
-      const row = card.querySelector('.where'), a = row.querySelector('.acct'), repo = row.querySelector('.repo'), branch = row.querySelector('.branch'), box = row.getBoundingClientRect(), r = a.getBoundingClientRect();
+      const row = card.querySelector('.where'), a = row.querySelector('.acct'), repo = row.querySelector('.repo'), branch = row.querySelector('.branch'), engine = row.querySelector('.engine-badge'), at = engine.getBoundingClientRect(), box = row.getBoundingClientRect(), r = a.getBoundingClientRect();
       const marks = [...row.querySelectorAll('.engine-badge, .gh')].filter((m) => !m.hidden).length, text = document.createRange(); text.selectNodeContents(repo);
       const line = branch.getBoundingClientRect(), inside = (b) => b.width > 0 && b.top >= box.top - 1 && b.bottom <= box.bottom + 1 && b.right <= box.right + 1;
       out.push({ says: [a.dataset.full, repo.textContent, marks, branch.textContent], form: a.dataset.form + (a.hasAttribute('data-swap') ? ' swap' : a.hasAttribute('data-up') ? ' up' : ''), seen: a.checkVisibility() && inside(r), branch: inside(line), narrow: box.height < 40,
-        cut: repo.scrollWidth > repo.clientWidth + 1 && text.getBoundingClientRect().width + marks * 24 <= box.width, room: (box.height >= 40 && inside(line) && box.right - line.right >= 25) || text.getBoundingClientRect().width + (marks + 1) * 24 + (box.height < 40 && inside(line) ? line.width + 10 : 0) <= box.width - 1 });
+        mark: !engine.hidden, hint: engine.hidden || row.title.includes(engine.title), over: a.hasAttribute('data-swap') && engine.contains(document.elementFromPoint(at.left + 7, at.top + 7)),
+        cut: repo.getBoundingClientRect().width < Math.min(text.getBoundingClientRect().width, box.width - marks * 24) - 1, room: (box.height >= 40 && inside(line) && box.right - line.right >= 25) || text.getBoundingClientRect().width + (marks + 1) * 24 + (box.height < 40 && inside(line) ? line.width + 10 : 0) <= box.width - 1 });
     }
   } return out; }"""
 
@@ -8692,6 +8693,7 @@ def account_at_every_branch(wall):
     rows = [[name, tree, github, ("docs/" + "a-branch-name" * 4)[:n]]
             for tree, n in dense + [(tree, n) for tree in (None, "fleet", "account-1107", "a-much-longer-worktree") for n in (4, 14, 20, 25, 32, 44)]
             for github in ("https://github.com/octo-org/klepsydra", None) for name in names]
+    rows += [[name, tree, "https://github.com/octo-org/klepsydra", "docs/a-branch-name", "aider"] for tree in ("fleet", "shots-968", "account-in-sight") for name in names] * 2  # an engine with no mark
     kinds = set()
     for size, width, height, cards in (("comfortable", 700, 3000, 12), ("comfortable", 960, 3000, 12), ("comfortable", 974, 3000, 12), ("comfortable", 1920, 3000, 12), ("auto", 1600, 1000, 6)):
         page = open_app(wall, width, height, motion="reduce")
@@ -8701,13 +8703,27 @@ def account_at_every_branch(wall):
         page.close()
         kinds |= {(g["narrow"], g["form"]) for g in got}
         where = f"{size} at {width}, {len(rows)} cards"
-        gone = [g for g in got if not g["seen"]]
-        wall.check(density == "comfortable" and len(got) == len(rows) and not gone, f"{where}: every account is in sight", [density, len(got), len(gone), gone[:3]])
+        gone = [g for g in got if not g["seen"] and (g["mark"] or g["form"] != "none")]
+        wall.check(density == "comfortable" and len(got) == len(rows) and not gone, f"{where}: every account is in sight, but for a card with no engine mark to give up", [density, len(got), len(gone), gone[:3]])
         cost = [g for g in got if g["cut"] or (g["form"] == "icon swap" and g["room"])]
         wall.check(not cost, f"{where}: no repo's name is cut for it, and the engine's mark goes only where neither line has room", [len(cost), cost[:3]])
+        lost = [g for g in got if g["over"] or not g["hint"]]
+        wall.check(not lost and any(not g["mark"] for g in got), f"{where}: an engine's mark that gave its place is not drawn, and the row's hover text says the engine", [len(lost), lost[:3]])
         out = [g for g in got if not g["narrow"] and not g["branch"]]
         wall.check(not out, f"{where}: with two lines, no branch goes out of its row for an account", [len(out), out[:3]])
     wall.check({(False, "icon"), (False, "icon up"), (False, "icon swap"), (False, "short"), (True, "icon swap")} <= kinds, "the icon beside the marks, beside the branch and in the engine's place, the first word, and one line of labels are all met", sorted(kinds))
+    # The second account goes: an engine's mark that had given its place is drawn again, and gives it once more as the account is back.
+    page = open_app(wall, 974, 1040, motion="reduce")
+    page.click("#size-switch [data-value=comfortable]")
+    steps = page.evaluate("""async (base) => { const out = [], long = 'docs/a-branch-name-as-long-as-this';
+      for (const names of [['Personal', 'Team-CS-LAB'], ['Personal', 'Personal'], ['Personal', 'Team-CS-LAB']]) {
+        window.__channel.onmessage({ ...base, sessions: base.sessions.map((s, i) => ({ ...s, orchestrator: false, browser: false, account: { id: names[i % 2], label: names[i % 2] },
+          where: { ...s.where, repo: 'klepsydra', worktree: 'account-1107', github: 'https://github.com/octo-org/klepsydra', branch: long } })) });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        out.push([...document.querySelectorAll('#wall > .card .where')].map((row) => [row.querySelector('.acct').checkVisibility(), getComputedStyle(row.querySelector('.engine-badge')).position !== 'absolute'])); }
+      return out; }""", {**page.snapshot, "sessions": page.snapshot_all[:4]})
+    wall.check(steps[0] == steps[2] == [[True, False]] * 4 and steps[1] == [[False, True]] * 4, "the second account goes, and each engine's mark is back; it returns, and they give their place again", steps)
+    page.close()
 
 
 def bar_overflow(wall):
