@@ -1,0 +1,81 @@
+/* The phone's Settings: its button, its sheet, and the full figures of its Comfortable cards (#1061). */
+
+/* In the tabs' row on a phone, in the header where the tabs are not. */
+.look-open { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; color: var(--text-dim); }
+.look-open[hidden] { display: none; }
+.look-open svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.served .lead > .look-open { background: none; border-color: transparent; }
+@media (max-width: 640px) {
+  .served .lead > .look-open { display: none; }
+  .served .phone-tabs { grid-template-columns: 1fr 1fr 44px; }
+}
+
+/* Low, over a clear page: each change shows on the cards above it. */
+#look-sheet { max-height: 56vh; max-height: 56dvh; }
+#look-sheet::backdrop { background: rgb(0 0 0 / 12%); }
+@media (max-height: 500px) { /* on its side: beside the cards, not over them all */
+  #look-sheet { inset: 0 0 0 auto; margin: 0; height: 100%; max-height: none; border-radius: 16px 0 0 16px; }
+  #look-sheet { box-sizing: border-box; width: calc(min(380px, 50vw) + env(safe-area-inset-right)); padding-right: env(safe-area-inset-right); } /* clear of a notch on that side */
+}
+.look-row { padding: var(--space-4) 0; }
+.look-row + .look-row { border-top: 1px solid var(--card-line); }
+.look-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 44px; }
+.look-label { font: 600 15px/1.3 var(--font); }
+.look-same { flex: none; min-height: 44px; padding: 0 var(--space-3); background: none; border: 0; color: var(--text-dim); font: 600 13px/1.2 var(--font); text-decoration: underline; text-underline-offset: 3px; }
+.look-same[aria-pressed="true"] { color: var(--text); text-decoration: none; }
+.look-same[aria-pressed="true"]::before { content: "\2713\00a0"; }
+.look-note { margin-top: var(--space-2); font-size: 13px; line-height: 1.4; color: var(--text-dim); }
+.look-note:empty { display: none; }
+.look-body .seg { display: flex; }
+.look-body .seg button { flex: 1 1 0; min-height: 44px; font-size: 14px; }
+.look-body .palette-schemes { margin-bottom: var(--space-3); }
+/* One row to swipe, so the sheet stays low. */
+.look-body .choice-cards { display: flex; gap: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; margin-inline: calc(-1 * var(--space-6)); padding: 5px var(--space-6); width: auto; } /* room for the focus ring */
+.look-body .choice-cards button { flex: 0 0 112px; min-height: 44px; scroll-snap-align: center; }
+.look-body .hue-row { margin-top: var(--space-3); }
+.look-body .hue-dial { height: 44px; }
+.look-body .type-toggle { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-4); }
+.look-body .type-toggle .look-note { grid-column: 1 / -1; }
+.look-body .tog { width: 52px; height: 32px; }
+.look-body .tog::after { content: ""; position: absolute; inset: -7px 0; } /* a finger's 44 px */
+.look-body .tog i { top: 5px; left: 5px; width: 20px; height: 20px; }
+
+/* ---- Comfortable on a phone ---- */
+/* One size for every worker, the orchestrator's a quarter larger; each from its card's own width, so sideways columns do too. */
+@media (max-width: 600px), (max-height: 500px) {
+  .served .wall:not([data-density="compact"]) > * { --stand-w: min(150px, 38cqi); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: min(190px, 47cqi); --stand-over: calc(var(--stand-w) * 13 / 55); }
+  .served .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) header { padding-left: 132px; } /* past an icon and its glow */
+  .served .wall:not([data-density="compact"]) > .card { --bar-h: 52px; }
+  /* A tap opens the whole session (sessionview.js), so the base keeps to the state and Open in Claude. */
+  .served .wall:not([data-density="compact"]) > .card > .actions .unfold { display: none; }
+  /* A session with a name of its own, not a character's, may need a second line; a character's fits one at 320 px. */
+  .served .wall:not([data-density="compact"]) > .card:not(.slim) .name { white-space: normal; overflow-wrap: anywhere; }
+  .served .wall:not([data-density="compact"]) > .card:not(.slim, .orchestrator) .name { font-size: min(17px, 5.2cqi); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .name { font-size: min(21px, 5.7cqi); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .epithet span { white-space: normal; }
+  /* The play button is two lines tall, so the news beside it has two at least. */
+  .served .wall > .card:is(.asking, .slim) .said p.reply { -webkit-line-clamp: 2; }
+  /* The orchestrator's figure ends at the knees: past it, what he asks and says has the card's whole width. */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header { grid-area: 1 / 1; align-self: start; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta { grid-area: 2 / 1; display: flex; flex-direction: column; gap: inherit; } /* a box, or its lines pass the second row by */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { content: ""; grid-area: 1 / 1 / span 2; width: 0; height: calc(var(--stand-h) - var(--stand-over)); pointer-events: none; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup) { position: relative; margin-left: calc(var(--space-4) - var(--text-from)); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .epithet { font-size: min(11.5px, 3.4cqi); letter-spacing: 0.02em; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .epithet .laurel { display: none; } /* its title keeps the line */
+}
+/* What waits for an answer is read whole, a little past a phone's width too: the lead and the tool wrap as one sentence. */
+@media (max-width: 700px), (max-height: 500px) {
+  .served .wall:not([data-density="compact"]) > .card:not(.slim) .ask { flex-wrap: nowrap; align-items: flex-start; }
+  .served .wall:not([data-density="compact"]) > .card:not(.slim) .ask .text { display: block; white-space: normal; overflow-wrap: anywhere; }
+  .served .wall:not([data-density="compact"]) > .card:not(.slim) .ask .text > span { display: inline; max-width: none; white-space: normal; overflow: visible; }
+}
+@media (max-height: 500px) and (min-width: 601px) {
+  .served .wall:not([data-density="compact"]) > * { --stand-w: 122px; } /* of a 320 px column */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: 150px; }
+}
+/* A tablet held upright has one column too: he is a fifth larger than the workers under him, and stands on his base. */
+@media (min-width: 601px) and (min-height: 501px) {
+  .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: 264px; --stand-over: calc(var(--stand-w) * 13 / 55); }
+}

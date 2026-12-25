@@ -560,8 +560,8 @@ overrides.
 
 **Animated characters** off stands everyone still, on the cards and in the large
 portrait, at once and with no restart. It is on to begin with; when the system asks
-for reduced motion they stand still either way, and the row says so. Phones follow
-their own reduced motion setting. Kept in `prefs.json` (`"character_motion"`).
+for reduced motion they stand still either way, and the row says so. A phone
+follows this too until it has a choice of its own, and its own reduced motion setting always wins. Kept in `prefs.json` (`"character_motion"`).
 
 **Accounts** shows who your tools are signed in as and what your meter shows. Each account the meter knows has one switch, **Show on
 the meter**. A hidden account's part and its portraits leave, the rest close up in the same
@@ -1123,8 +1123,8 @@ her threads shimmer between her floating plans) and returns to its first frame. 
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
 motion or with **Animated characters** off, where it never loads. A slim (done or dim) card and a wall under 500 px
-(one column) keep the still figure; the phone wall and engines that do not draw
-VP9's alpha (WebKit) show the first frame. A loop
+(one column) keep the still figure, but a phone in Comfortable plays the loop; engines that do not draw
+VP9's alpha (WebKit, so an iPhone) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the
 figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
 its first frame), rebuilt with the portrait's `-idle-full` copies by
@@ -1312,8 +1312,10 @@ Never use `tailscale funnel` for this: Funnel puts the wall on the open
 internet. The server refuses any request Funnel forwards, and any request
 whose Host is not loopback or a `*.ts.net` name.
 
-On the phone the wall is one column of compact cards, the orchestrator's first
-and then needs-you, under a one-row header that stays at the top; on its side the cards stand in
+On the phone the wall is one column of cards, the orchestrator's first
+and then needs-you. It opens in Comfortable: each character's whole figure stands down the left of
+their card, every worker's at one size, the orchestrator's larger. His moves in Chrome; Safari cannot draw
+that video's transparency, so on an iPhone he stands still. The cards sit under a one-row header that stays at the top; on its side the cards stand in
 two columns where they fit and the header scrolls away. It updates as the desktop's does, over one
 event stream.
 
@@ -1324,10 +1326,15 @@ fail or warn, open issues and PRs per repo with each one's change over a day, an
 it with its button, a tap outside, Escape or a pull down. A card's title is the heading of the
 last brief its session was given, else the session's name.
 
+The gear beside the tabs opens this phone's own **Settings**: Palette, Density (Comfortable or
+Compact), Character set and Animated characters, with the desktop's names and choices. The sheet is
+low, so each change shows on the cards above it. All but Density start as the PC's, and **Same as
+PC** gives any row back. The choices stay in that phone's browser; the page tells the PC nothing.
+
 Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
-show. Touch has no hover, so a card that cuts text short shows **Full text**,
-which unfolds it in place and asks the server nothing. A card's play button
+show. Touch has no hover, so a Compact card that cuts text short shows **Full text**,
+which unfolds it in place and asks the server nothing; a Comfortable card on a phone has no such button, as a tap opens the whole session. A card's play button
 plays its latest spoken reply on the phone. A session with Remote Control on
 (`/remote-control` in its terminal) shows **Open in Claude**, on its card and
 in the view a tap on the card opens, which opens that session on claude.ai or in the Claude app. The link appears at
@@ -1346,7 +1353,7 @@ stays dark when the phone is in light mode.
 [Watch the header and its two sheets for 13 seconds](assets/phone-header.mp4).
 
 <p align="center">
-  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the needs-you cards, each with its portrait, task, repo and branch, the ask, the last exchange and a play button" width="300">
+  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the orchestrator's card and a needs-you card in Comfortable, each with the character's figure down its left side beside the task, repo and branch, the ask, the last reply and a play button, then the tabs with a gear for this phone's Settings" width="300">
 </p>
 
 The server answers only GET and HEAD, serves only the wall's own files, its
@@ -1646,7 +1653,7 @@ The bar leaves out a count of none, the idle count and a chip that is all well w
 On the [phone wall](#fleet-on-your-phone) the streams are the same, under the range and **Details**, in one page
 that scrolls. Every agent's row is at least 44 px tall, for a finger. On its side the phone shows an ask beside the range. Tap a stream for its sheet: the task, the state, how the
 day was spent and, tapped on the past, a button that replays that moment. The streams wear the
-[density](#density) saved in the app.
+Density chosen on that phone.
 
 **Ctrl** + wheel, a touchpad pinch or **W** / **S** zoom (a plain wheel
 scrolls the page), drag or **A** / **D** pan, a click pins a river,

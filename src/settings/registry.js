@@ -21,6 +21,8 @@
 // the rows an Undo puts back before it. `undoTo: "start"`: an Undo gives it what
 // it held before the reset began, not what the others had made of it by its turn.
 // `lands(invoke)`: what it will hold once those in `after` have their defaults.
+// `phone`: the phone wall's Settings offers the row too (fleet/phonelook.js), starting at `start`,
+// else as the PC's, and `without` the choices a phone has no use for.
 
 import { DARK, LIGHTS } from "../fleet/palette.js";
 import { STEP as OPACITY_STEP } from "../opacity.js";
@@ -70,6 +72,7 @@ export const ROWS = [
     // None chosen: the character set's own palette, else warm gray.
     fallback: null,
     stage: "palette",
+    phone: {},
   },
   {
     id: "card_density",
@@ -88,6 +91,7 @@ export const ROWS = [
     bind: "density",
     fallback: "auto",
     stage: "cards",
+    phone: { start: "comfortable", without: ["auto"] }, // a phone scrolls: nothing for Auto to fit
   },
   {
     id: "needs_layout",
@@ -108,6 +112,7 @@ export const ROWS = [
     bind: "theme",
     fallback: "kourai",
     stage: "cast",
+    phone: {},
   },
   {
     id: "character_motion",
@@ -119,6 +124,7 @@ export const ROWS = [
     bind: "motion",
     fallback: true,
     stage: "cast",
+    phone: {},
   },
   {
     id: "meter_shown",

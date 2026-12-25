@@ -300,7 +300,7 @@ test("the wall, the strip and the drawer read the theme now worn, not a fixed ca
   assert.match(wall, /if \(worn === null\) return; \/\/ a later choice took over/, "a load the picker moved past touches nothing");
   assert.match(wall, /firstTheme\.then\(\(\) => subscribe\(receive, showLink\)\);/, "the first paint waits for the theme worn");
   assert.match(wall, /document\.documentElement\.dataset\.theme = next;/, "html[data-theme] names the theme, as a CSS colour theme");
-  assert.match(wall, /\? \(\) => \{\s*paletteChosen = message\.palette \?\? null;\s*wearPalette\(\);\s*return wearSoon\(message\.theme, false\);\s*\}\s*: \(\) => null;\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's palette and theme before painting it, in order, and one it cannot show stops none after it");
+  assert.match(wall, /\? \(\) => \{\s*(?:look\.hear\([^\n]+\n\s*)+for \(const id of \["card_density", "palette", "character_motion"\]\) wearLook\(id\);\s*lookSheet\?\.paint\(\);\s*return wearSoon\(look\.worn\("character_theme"\), false\)\.then\(wornNow\);\s*\}\s*: \(\) => null;\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's palette and theme, or its own, before painting it, in order, and one it cannot show stops none after it");
   assert.match(wall, /saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/, "saved where the picker rests");
   for (const event of ["blur", "pagehide"]) assert.match(wall, new RegExp(`\\naddEventListener\\("${event}", flushTheme\\);`), `a waiting choice is saved on window ${event}`);
   assert.match(wall, /flush: \(\) => \{\s*flushTheme\(\);\s*return themeKept;\s*\},/, "and as the row lets go of the focus");

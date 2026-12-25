@@ -3,7 +3,8 @@
 Builds and runs the fleet crate's `phone` example (src-tauri/fleet/src/phone.rs
 serving src/ from disk, as the app serves its bundle) on a free loopback port,
 with the sixteen-session demo fleet, and opens it as an iPhone would (390x844,
-touch, 3x). Checks: one column of compact cards, needs-you cards first, the
+touch, 3x). Checks: Comfortable with the full figures and the phone's own Settings sheet
+(check_look); then, in Compact: one column of cards, needs-you cards first, the
 one-row header sticky at the top, no horizontal scroll, every visible control at least
 44 px, no desktop action anywhere, a card's Remote Control link (and a tap on
 the card) opening claude.ai, a second snapshot arriving over /events, the
@@ -49,6 +50,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -106,6 +108,11 @@ def snapshot_file(path, change=None):
     tmp.write_text(json.dumps(fleet))
     tmp.replace(path)
     return fleet
+
+
+def wear(ctx, **look):
+    """Open `ctx`'s pages with this phone's own look already chosen (phonelook.js LOOK_KEY)."""
+    ctx.add_init_script(f"localStorage.setItem('klepsydra.phone.look', {json.dumps(json.dumps(look))})")
 
 
 def with_wrapup(fleet):
@@ -316,12 +323,13 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
 
     for way, (width, height), inset, least in (
         ("upright", (390, 844), {"top": 47, "bottom": 34, "left": 0, "right": 0}, 5),
-        ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, 3),
+        ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, 2),
     ):
         save = lambda choice: prefs.write_text(json.dumps({**json.loads(kept or "{}"), "wall_density": choice}))  # noqa: E731
         save("auto")
         snapshot_file(snapshot, calm)
         ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, reduced_motion="reduce")
+        wear(ctx, card_density="pc")
         page = ctx.new_page()
         ctx.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": inset})
         page.goto(f"http://{addr}/?perf")
@@ -340,8 +348,13 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
             save(choice)
             got = wait_until(page, f"document.getElementById('water-clock').dataset.density === '{choice}'", 10)
             run.check(got, f"{way}: {choice}, saved in the app, reaches the open page", page.evaluate(STREAMS))
-        run.check(page.evaluate("document.getElementById('wall').dataset.density") == "compact" or width > 600, f"{way}: the cards keep their own", None)
+            page.wait_for_timeout(400)
+        s = page.evaluate(STREAMS)
+        run.check(s["streams"] >= max(least, 3), f"{way}: at least {max(least, 3)} whole streams in Compact", s)
+        worn = page.evaluate("document.getElementById('wall').dataset.density")
+        run.check(worn == "compact", f"{way}: with Density the same as the PC's, the cards wear its choice too", worn)
         save("auto")
+        wait_until(page, "document.getElementById('water-clock').dataset.density === 'comfortable'", 10)  # the streams have room for it, and move to it
 
         # A tap on the water is that stream at that moment: a sheet over the foot of the page, its row still in sight.
         page.evaluate("window.scrollTo(0, 0)")
@@ -450,6 +463,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         ("on its side", (844, 390), {"top": 0, "bottom": 21, "left": 47, "right": 47}, .17, .36),
     ):
         ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, reduced_motion="reduce", service_workers="block")
+        wear(ctx, card_density="compact")  # the header over the smallest cards; check_look has it over the figures
         page = ctx.new_page()
         ctx.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": inset})
         opened = []
@@ -551,6 +565,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
 
     # A reading in part, or one the stream can no longer bring up to date, is never "well".
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, service_workers="block")
+    wear(ctx, card_density="compact")  # Full text is on the compact cards; a Comfortable one opens its session
     ctx.add_init_script("{ const Real = window.EventSource; window.EventSource = class extends Real { constructor(...a) { super(...a); window.__stream = this; } }; }")
     page = ctx.new_page()
     state()
@@ -640,6 +655,224 @@ def check_header(run, browser, addr, folder, snapshot, shot):
     for f, text in kept.items():
         if text is not None:
             (folder / f).write_text(text)
+
+
+LOOK = """() => {
+  const shown = (e) => Boolean(e?.checkVisibility()), r = (e) => e.getBoundingClientRect();
+  const wall = document.getElementById('wall');
+  const cards = [...wall.querySelectorAll(':scope > .card')].map((c) => {
+    const art = [...c.querySelectorAll('.look .figure, .look video')].find(shown);
+    const body = [...c.querySelectorAll('.name, .task, .ask, .reply, .error')].filter((e) => shown(e) && e.textContent.trim());
+    const base = c.querySelector('.actions');
+    const words = body.map((e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); });
+    return {
+      lead: c.classList.contains('orchestrator'), slim: c.classList.contains('slim'), loop: art?.tagName === 'VIDEO',
+      figure: art ? [Math.round(r(art).width), Math.round(r(art).height)] : null,
+      // The words start past the figure, or under it; it stands on the base or fades above it, and the orchestrator's, which ends at the knees, on his own words.
+      clear: !art || body.every((e) => r(e).left >= r(art).right - 14 || r(e).top >= r(art).bottom - 1),
+      stands: !art || r(art).bottom >= r(base).top - (c.matches('.orchestrator') ? 40 : 1) || c.hasAttribute('data-past') || (c.matches('.orchestrator') && [...c.querySelectorAll('.ask, .said')].some((e) => shown(e) && r(e).top - r(art).bottom < (innerWidth < 360 ? 100 : 60) && r(e).left < r(art).right)),
+      ask: !shown(c.querySelector('.ask')) || [...c.querySelectorAll('.ask .text, .ask .text > span')].filter(shown).every((e) => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).overflow === 'visible'),
+      inside: words.every((w) => w.right <= r(c).right + 1), circle: shown(c.querySelector('.face')),
+      gap: words.length ? Math.round(r(base).top - Math.max(...words.map((w) => w.bottom))) : 0,
+      short: art ? Math.round(r(c).height) <= Math.round(r(art).height) + 60 : true,
+    };
+  });
+  const small = [...document.querySelectorAll('button, a, input')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44)
+    .filter((b) => !b.matches('.tog, .gh, .branch')).map((b) => b.className || b.id || b.dataset.view);
+  // The edge drawn round a branch (wall.css, a.branch::before) holds every line of its words, and no name is cut.
+  const split = [...wall.querySelectorAll('.where a.branch')].filter(shown).filter((a) => { const t = document.createRange(); t.selectNodeContents(a.querySelector('span') ?? a); const w = t.getBoundingClientRect(), b = r(a); return w.top < b.top + 10 || w.bottom > b.bottom - 10; }).map((a) => a.textContent);
+  const names = [...wall.querySelectorAll('.card:not(.slim) :is(.name, .epithet span)')].filter(shown).filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+  // A character's name is one word, on one line.
+  for (const e of wall.querySelectorAll('.card:not(.slim) .name')) { const t = document.createRange(); t.selectNodeContents(e); if (shown(e) && !/\s/.test(e.textContent.trim()) && new Set([...t.getClientRects()].map((b) => Math.round(b.top))).size > 1) names.push(`${e.textContent}, broken`); }
+  const heads = [...wall.querySelectorAll(':scope > .card .look .figure, :scope > .card .look video')].filter(shown).map((e) => r(e).top);
+  return { split, names, first: Math.min(...heads) / innerHeight, columns: getComputedStyle(wall).gridTemplateColumns.split(' ').length, density: wall.dataset.density, cards, small, sideways: document.documentElement.scrollWidth - innerWidth, plays: [...wall.querySelectorAll('.card.orchestrator video')].some((v) => shown(v) && !v.paused) };
+}"""
+
+
+def opened(page, url):
+    """Go to `url`, once more when Chromium drops it because this PC's network changed, and say so."""
+    try:
+        page.goto(url)
+    except PlaywrightError as err:
+        if "ERR_NETWORK_CHANGED" not in str(err):
+            raise
+        print("  the network changed under an open, loaded again", file=sys.stderr)
+        page.goto(url)
+
+
+def check_look(run, browser, addr, folder, snapshot, shot):
+    """#1061: a phone opens in Comfortable, every worker's figure one size and the orchestrator's the
+    largest and moving; its Settings sheet changes the cards behind it, follows the PC again row by row,
+    keeps the choice in this browser alone and sends the PC nothing."""
+    prefs = folder / "prefs.json"
+    kept = prefs.read_text() if prefs.exists() else None
+    prefs.write_text(json.dumps({"theme": "kourai", "wall_density": "compact"}))
+    snapshot_file(snapshot, lambda f: f["sessions"][4]["where"].update(branch="feat/a-longer-branch-name-than-most"))
+    for width, height in ((320, 640), (360, 740), (390, 844), (430, 932), (601, 900), (844, 390), (820, 1180)):
+        for palette in ("gray", "paper"):
+            way = f"{width}x{height} {palette}"
+            ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, service_workers="block")
+            if palette == "paper":
+                wear(ctx, palette="paper")
+            page = ctx.new_page()
+            faults = []
+            page.on("pageerror", lambda e: faults.append(str(e)))
+            opened(page, f"http://{addr}/")
+            wait_until(page, "document.querySelectorAll('#wall > .card').length === 16", 15)
+            page.wait_for_timeout(600)
+            s = page.evaluate(LOOK)
+            run.check(s["density"] == "comfortable", f"{way}: Comfortable, whatever the PC wears", s["density"])
+            run.check(s["first"] <= (.36 if height < 500 else .24 if height < 700 else .22) and s["columns"] == (2 if height < 500 else 1), f"{way}: the first figure starts as high as a compact card, and the columns fill the width", [s["first"], s["columns"]])
+            full = [c for c in s["cards"] if c["figure"] and not c["slim"]]
+            lead = [c["figure"][0] for c in full if c["lead"]]
+            workers = {tuple(c["figure"]) for c in full if not c["lead"]}
+            run.check(len(workers) == 1 and lead and lead[0] > max(w for w, _ in workers), f"{way}: one size for every worker, the orchestrator the largest", [sorted(workers), lead])
+            run.check(all(c["clear"] and c["stands"] and c["inside"] and not c["circle"] for c in full), f"{way}: each figure stands on its base in place of the circle, its words beside it", full)
+            run.check(all(c["ask"] for c in s["cards"]) and (width > 500 or max(c["gap"] for c in s["cards"] if not c["slim"]) <= 48), f"{way}: what waits for an answer reads whole, and no card has an empty row", [(c["ask"], c["gap"]) for c in s["cards"]])
+            run.check(s["small"] == [] and s["sideways"] <= 0, f"{way}: every control 44 px, nothing sideways", [s["small"], s["sideways"]])
+            run.check(s["split"] == [] and s["names"] == [], f"{way}: a branch's edge goes round all its lines, and no name is cut", [s["split"], s["names"]])
+            run.check(wait_until(page, f"({LOOK})().plays", 5), f"{way}: the orchestrator moves", None)
+            run.check(faults == [], f"{way}: no error", faults)
+            page.screenshot(path=str(shot.with_name(f"{shot.stem}-look-{width}-{palette}{shot.suffix}")))
+            ctx.close()
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, service_workers="block")
+    asked = []
+    ctx.on("request", lambda r: asked.append((r.method, r.url.split(addr, 1)[-1])))
+    page = ctx.new_page()
+    page.goto(f"http://{addr}/")
+    wait_until(page, "document.querySelectorAll('#wall > .card').length === 16", 15)
+    page.locator(".phone-tabs .look-open").tap()
+    page.wait_for_timeout(500)
+    sheet = page.evaluate("""() => {
+      const d = document.getElementById('look-sheet'), r = d.getBoundingClientRect();
+      const small = [...d.querySelectorAll('button, input')].filter((b) => { const x = b.getBoundingClientRect(), t = b.matches('.tog') ? 14 : 0; return x.width < 44 || x.height + t < 44; }).map((b) => b.className || b.textContent);
+      return { open: d.open, top: r.top / innerHeight, rows: [...d.querySelectorAll('.look-row')].map((s) => [s.dataset.row, s.querySelector('.look-label').textContent, s.querySelector('.look-same').getAttribute('aria-pressed')]),
+        checked: [...d.querySelectorAll('.type-seg [aria-checked="true"]')].map((b) => b.textContent), small, side: d.querySelector('.sheet-body').scrollWidth - d.querySelector('.sheet-body').clientWidth };
+    }""")
+    run.check(sheet["open"] and sheet["top"] >= 0.4, "the sheet covers the lower part of the screen", sheet)
+    run.check(sheet["rows"] == [["palette", "Palette", "true"], ["card_density", "Density", "false"], ["character_theme", "Character set", "true"], ["character_motion", "Animated characters", "true"]],
+              "the desktop's four rows, all but Density the same as the PC", sheet["rows"])
+    run.check(sheet["checked"] == ["Comfortable"] and sheet["small"] == [] and sheet["side"] <= 0, "Comfortable is on, each control 44 px, nothing sideways", sheet)
+    page.screenshot(path=str(shot.with_name(f"{shot.stem}-look-sheet{shot.suffix}")))
+    before = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--wall-bg')")
+    page.locator("#look-sheet [data-row='palette'] .choice-cards [role='radio'][aria-checked='false']").nth(1).tap()
+    page.locator("#look-sheet [data-row='card_density'] [data-value='compact']").tap()
+    page.locator("#look-sheet [data-row='character_theme'] [data-value='dicebear']").tap()
+    page.locator("#look-sheet [data-row='character_motion'] .tog").tap()
+    worn = wait_until(page, "document.documentElement.dataset.theme === 'dicebear' && document.getElementById('wall').dataset.density === 'compact'", 10)
+    after = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--wall-bg')")
+    run.check(worn and after != before, "each choice shows on the cards at once, under the open sheet", [worn, before, after])
+    choices = page.evaluate("JSON.parse(localStorage.getItem('klepsydra.phone.look'))")
+    prefs.write_text(json.dumps({"theme": "professions", "wall_density": "comfortable", "palette": "ocean"}))
+    snapshot_file(snapshot, lambda f: f["sessions"][3].update(title="a snapshot after the PC changed"))
+    wait_until(page, "document.body.textContent.includes('a snapshot after the PC changed')", 10)
+    held = page.evaluate("[document.documentElement.dataset.theme, document.getElementById('wall').dataset.density]")
+    run.check(held == ["dicebear", "compact"], "a change on the PC leaves this phone's own look", held)
+    page.reload()
+    again = wait_until(page, "document.documentElement.dataset.theme === 'dicebear' && document.getElementById('wall').dataset.density === 'compact'", 15)
+    run.check(again and choices["character_motion"] is False, "the choice is kept when the page opens again", [again, choices])
+    page.locator(".phone-tabs .look-open").tap()
+    for row in ("palette", "card_density", "character_theme", "character_motion"):
+        page.locator(f"#look-sheet [data-row='{row}'] .look-same").tap()
+    back = wait_until(page, "document.documentElement.dataset.theme === 'professions' && document.getElementById('wall').dataset.density === 'comfortable'", 10)
+    run.check(back, "Same as PC gives each row back", page.evaluate("[document.documentElement.dataset.theme, document.getElementById('wall').dataset.density]"))
+    told = [a for a in asked if a[0] != "GET" or "?" in a[1]]
+    run.check(told == [], "the page tells the PC nothing", told)
+    ctx.close()
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, service_workers="block", reduced_motion="reduce")
+    ctx.add_init_script("Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } })")
+    page = ctx.new_page()
+    faults = []
+    page.on("pageerror", lambda e: faults.append(str(e)))
+    page.goto(f"http://{addr}/")
+    ok = wait_until(page, "document.querySelectorAll('#wall > .card').length === 16", 15)
+    page.wait_for_timeout(1500)
+    s = page.evaluate(LOOK)
+    run.check(ok and faults == [] and s["density"] == "comfortable", "with storage blocked the page opens at the start, with no error", [ok, faults, s["density"]])
+    run.check(not s["plays"], "a phone that asks for reduced motion has a still orchestrator", s["plays"])
+    ctx.close()
+    prefs.write_text(kept) if kept is not None else prefs.unlink()
+
+
+def check_look_edges(run, browser, addr, folder, snapshot, shot):
+    """#1061's look where it is easy to miss: before the PC says a word, with a character set that will not
+    load, beside a notch, and a choice that is the PC's own today."""
+    prefs = folder / "prefs.json"
+    kept = prefs.read_text() if prefs.exists() else None
+    prefs.write_text(json.dumps({"theme": "kourai", "wall_density": "auto", "palette": "forest"}))
+    snapshot_file(snapshot)
+    phone = {"device_scale_factor": 2, "is_mobile": True, "has_touch": True, "service_workers": "block", "reduced_motion": "reduce"}
+    ready = "document.querySelectorAll('#wall > .card').length === 16"
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, **phone)
+    wear(ctx, palette="paper", character_theme="dicebear", card_density="compact")
+    ctx.route("**/events", lambda route: route.abort())
+    page = ctx.new_page()
+    page.goto(f"http://{addr}/")
+    own = wait_until(page, "document.documentElement.dataset.palette === 'paper' && document.documentElement.dataset.theme === 'dicebear'", 10)
+    run.check(own, "this phone's own palette and characters are worn with no word from the PC", page.evaluate("({ ...document.documentElement.dataset })"))
+    ctx.close()
+
+    for theme, width in (("professions", 320), ("professions", 390), ("dicebear", 360)):
+        ctx = browser.new_context(viewport={"width": width, "height": 740}, **phone)
+        wear(ctx, character_theme=theme)
+        page = ctx.new_page()
+        page.goto(f"http://{addr}/")
+        wait_until(page, f"{ready} && document.documentElement.dataset.theme === '{theme}'", 15)
+        page.wait_for_timeout(400)
+        s = page.evaluate(LOOK)
+        run.check(s["names"] == [] and s["sideways"] <= 0, f"{theme} at {width} px: every name and title whole", [s["names"], s["sideways"]])
+        ctx.close()
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, **phone)
+    page = ctx.new_page()
+    page.goto(f"http://{addr}/")
+    wait_until(page, ready, 15)
+    page.locator(".phone-tabs .look-open").tap()
+    prefs.write_text(json.dumps({"theme": "professions", "wall_density": "auto", "palette": "forest"}))
+    wait_until(page, "document.documentElement.dataset.theme === 'professions'", 15)
+    page.wait_for_timeout(100)
+    on = page.evaluate("document.querySelector(\"#look-sheet [data-row='character_theme'] [aria-checked='true']\")?.dataset.value")
+    run.check(on == "professions", "an open sheet follows the PC to another character set", on)
+    prefs.write_text(json.dumps({"theme": "kourai", "wall_density": "auto", "palette": "forest"}))
+    ctx.close()
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, **phone)
+    ctx.route("**/themes/dicebear.json*", lambda route: route.abort())
+    page = ctx.new_page()
+    page.goto(f"http://{addr}/")
+    wait_until(page, ready, 15)
+    page.locator(".phone-tabs .look-open").tap()
+    page.wait_for_timeout(400)
+    seen = page.evaluate("""() => { const on = document.querySelector("#look-sheet .choice-cards [aria-checked='true']"), r = on.getBoundingClientRect(); return [on.dataset.value, r.left >= 0 && r.right <= innerWidth]; }""")
+    run.check(seen == ["forest", True], "the palettes open on the one worn", seen)
+    row = "#look-sheet [data-row='character_theme']"
+    state = f"""() => {{ const row = document.querySelector("{row}"); return [row.querySelector("[aria-checked='true']")?.dataset.value, row.querySelector('.look-note').textContent, row.querySelector('.look-same').getAttribute('aria-pressed'), document.documentElement.dataset.theme]; }}"""
+    page.locator(f"{row} [data-value='kourai']").tap()
+    run.check(page.evaluate(state) == ["kourai", "", "false", "kourai"], "a tap on the PC's own choice makes it this phone's", page.evaluate(state))
+    page.locator(f"{row} [data-value='dicebear']").tap()
+    wait_until(page, f"({state})()[1] !== ''", 10)
+    got = page.evaluate(state)
+    run.check(got[0] == "kourai" and got[1].startswith("Not switched") and got[3] == "kourai", "a character set that does not load says so, and the one worn is checked", got)
+    page.locator(f"{row} [data-value='professions']").tap()
+    wait_until(page, "document.documentElement.dataset.theme === 'professions'", 10)
+    page.wait_for_timeout(200)
+    run.check(page.evaluate(state) == ["professions", "", "false", "professions"], "and the next that does takes the words away", page.evaluate(state))
+    ctx.close()
+
+    ctx = browser.new_context(viewport={"width": 844, "height": 390}, **phone)
+    page = ctx.new_page()
+    ctx.new_cdp_session(page).send("Emulation.setSafeAreaInsetsOverride", {"insets": {"top": 0, "bottom": 21, "left": 59, "right": 59}})
+    page.goto(f"http://{addr}/")
+    wait_until(page, ready, 15)
+    page.locator(".look-open:visible").first.tap()
+    page.wait_for_timeout(400)
+    ends = page.evaluate("[...document.querySelectorAll('#look-sheet :is(.sheet-close, .look-same, .seg)')].map((e) => Math.round(e.getBoundingClientRect().right))")
+    run.check(len(ends) >= 6 and max(ends) <= 844 - 59, "on its side the sheet's controls are clear of the notch", ends)
+    ctx.close()
+    prefs.write_text(kept) if kept is not None else prefs.unlink()
 
 
 def start_server(snapshot):
@@ -857,6 +1090,7 @@ def main() -> int:
                     is_mobile=True,
                     has_touch=True,
                 )
+                wear(ctx, card_density="compact")  # Comfortable, where a phone starts, is check_look's
                 opened = []
                 ctx.route("https://claude.ai/**", lambda route: (opened.append(route.request.url), route.fulfill(status=200, body="claude"))[1])
                 page = ctx.new_page()
@@ -1262,6 +1496,8 @@ def main() -> int:
                 back = wait_until(page, "document.getElementById('wall').checkVisibility()", 5)
                 run.check(back, "the Agents tab brings the wall back", back)
                 check_streams(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
+                check_look(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
+                check_look_edges(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 check_header(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 snapshot_file(snapshot)
 

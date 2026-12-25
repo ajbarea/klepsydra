@@ -9135,7 +9135,7 @@ def water_clock(wall):
     p = page.evaluate(
         """() => ({
           sideways: document.documentElement.scrollWidth - innerWidth,
-          tabs: [...document.querySelectorAll('#phone-tabs button')].map((b) => Math.round(b.getBoundingClientRect().top)),
+          tabs: [...document.querySelectorAll('#phone-tabs button')].filter((b) => b.offsetWidth).map((b) => Math.round(b.getBoundingClientRect().top)),
           pool: document.getElementById('wc-needs').getBoundingClientRect().width,
         })"""
     )

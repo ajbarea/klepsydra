@@ -146,12 +146,13 @@ test("on the phone only the intended data-phone actions show", () => {
     if (m) return `${{ range: "range", view: "tab", show: "newcomer" }[m[1]]}:${m[2]}`;
     // A class two phone buttons share names neither: those go by id.
     const c = cls(b);
+    if (c === "look-open") return b.match(/aria-label="([^"]+)"/)[1];
     return c && !shared(c) ? c : b.match(/id="([^"]+)"/)[1];
   };
   assert.deepEqual(
     phone.map(label).sort(),
-    ["backlog-open", "ci-open", "close", "done-strip", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "view-play", "whatsnew-open", "whatsnew-past"].concat(["agents-pill", "day-pill"]).sort(),
-    "only the portrait, close, the finished cards' line, reply, full-text, CI, backlog, fleet-health, what's-new and view controls (the header's view switch, Today's ranges, Details and first-visit line, the phone's tabs) act on the phone",
+    ["Settings", "Settings", "agents-pill", "backlog-open", "ci-open", "close", "day-pill", "done-strip", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "view-play", "whatsnew-open", "whatsnew-past"],
+    "only the portrait, close, the finished cards' line, reply, full-text, CI, backlog, fleet-health, what's-new, look and view controls (the header's view switch, Today's ranges, Details and first-visit line, the phone's tabs) act on the phone",
   );
   // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
   // Agents wall: its pill and tab stay off the phone.
