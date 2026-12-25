@@ -42,8 +42,8 @@ class Found(NamedTuple):
 class Survey(NamedTuple):
     finished: list[Found]
     kept: list[Found]  # merged, closed or all in the default branch, and still not taken
-    rest: int  # worktrees and branches that are neither: open, unfinished, in use now, or
-    # judged by a default branch that has moved on GitHub since the last fetch
+    rest: int  # worktrees and branches that are neither: open, unfinished, locked or in use, or
+    # not settled, as some branch has changed on GitHub since the last fetch
     remote: int  # branches on GitHub that none of these names; cleanup never touches one
     unread: list[tuple[str, str]]  # (repo, why)
 

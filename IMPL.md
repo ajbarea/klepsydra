@@ -1090,7 +1090,7 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **CI's red rooms job** was the clock: at 04:10 UTC midnight has no room for its time beside "now" on a narrow axis, and the page rightly says the date alone. The check now opens the page in a zone where it is midday.
 - **techne first** (the orchestrator, 12-24): done. techne#683 is merged and the installed 64dca236 keeps all 41 planted worktrees with work in them (the old one deleted 39). `clean_finished_work` stays off until the
   sessions that began before 23:13 are gone; Heph switches it. Next there: the read-only survey (`hygiene.py --no-fetch`, branch `feat/hygiene-no-fetch`), then slice 2.
-- **For slice 3**: a git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons
+- **For slice 3**: this list goes out of date at once, so ask techne and `held_by` again right before each move, and compare the commit. a git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons
   above. techne's `hygiene.py --json` runs `git fetch --prune`, which drops remote-tracking refs: a report needs a mode without it. Its `--auto` SessionStart hook still removes
   merged worktrees for good, and is one of the paths to replace.
 - **Slice 2** (branch `feat/fleet-tidy-planted-621`, on slice 1): `fleet tidy report` (`fleet/finished.py`) asks techne's `hygiene.py --no-fetch`, takes only what its own merged pull request finished, and adds
@@ -1099,7 +1099,8 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   techne#684 is merged (538db60b) and pinned in `scripts/ci-gate-finished.sh`: every case kept, 43 of 43 guards caught in the box. First review: the CI script could check techne out into
   the caller's repo when git had set `GIT_DIR` (`rebase --exec`, an alias); `full = false` in ci-gate.toml keeps this check out of `make pre-push FULL=1` too.
   Second review: no Blocking, one Should-fix (a closed worktree in use is counted, not listed: said so now) and eight nits, fixed.
-  Third review: no Blocking, two Should-fix (the CI job's time limit; what is only counted once main moved on GitHub), fixed. Left: review, gate, pull request.
+  Third review: no Blocking, two Should-fix (the CI job's time limit; what is only counted once a branch changed on GitHub), fixed.
+  Fourth review: one Should-fix, the words for that count, and two nits, fixed. In #1115.
 - **After slice 2** (the orchestrator, 12-25): techne#545 and techne#685, box only. Nobody runs clean mode, `--auto` or `--apply` until both are closed.
 - **Real machine, read only, 12-25**: 0 finished, 53 kept, one minute. Build output techne does not know yet, which holds merged worktrees: `src-tauri/gen/`, `_site/`, `site/search.json`.
 - **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`; `fleet/test_finished.py [--mutate]` in CI or in the box of `~/.local/state/fleet-orchestrator/sandbox-destructive-tests.md`.
