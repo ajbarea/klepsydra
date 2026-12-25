@@ -94,7 +94,10 @@ const live = document.getElementById("live");
 const announce = announcer(live);
 const tpl = document.getElementById("card-tpl");
 // A note and the Undo window come and go with no paint of their card: it is fitted again in the same frame.
-const noteSizes = new ResizeObserver((notes) => tighten(wall, [...new Set(notes.map((n) => n.target.closest(".card")))].filter((c) => c?.parentElement === wall)));
+const noteSizes = new ResizeObserver((notes) => {
+  tighten(wall, [...new Set(notes.map((n) => n.target.closest(".card")))].filter((c) => c?.parentElement === wall));
+  seeAccounts();
+});
 const counts = document.querySelector(".tally");
 const toast = createToast(document.getElementById("room-toast"));
 const newButton = document.getElementById("new-session");
@@ -1285,6 +1288,7 @@ function render(snapshot) {
     } else {
       seeAccounts();
       liftRows(wall);
+      seeAccounts();
       paintFold();
     }
   };
@@ -1872,6 +1876,7 @@ wall.addEventListener("click", (e) => {
     card.classList.toggle("open-text", openText.has(id));
     unfold.setAttribute("aria-expanded", String(openText.has(id)));
     tighten(wall, [card]);
+    seeAccounts();
     syncFullText();
     return;
   }
@@ -2549,6 +2554,7 @@ function showDensity({ settled = false, afresh = false } = {}) {
   bar.dataset.density = shown;
   seeAccounts(); // may take a few px off a card, so before its row is spaced
   liftRows(wall);
+  seeAccounts(); // and after: a card made to give its second line up has less room (tight.js)
   if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
   paintSizes();
   document.documentElement.toggleAttribute("data-wall-fits", Boolean(shownFit?.fits));

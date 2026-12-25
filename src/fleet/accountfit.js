@@ -35,10 +35,10 @@ const wear = (acct, form, up = false) => {
 // The largest first; `up` puts it on the repo's line, before the branch.
 const FORMS = [["full"], ["full", true], ["short"], ["short", true], ["icon", true]];
 
-// What each row was fitted to: the same again needs no look.
+// What each row was fitted to: the same again needs no look. Its width to the fraction, since cards three across are thirds of a pixel wide.
 let fitted = new WeakMap();
 const looksOf = (acct, row) => JSON.stringify([
-  row.clientWidth, row.closest(".wall")?.dataset.labels, row.closest(".card").className, row.closest(".card").dataset.tight, acct.dataset.full, acct.dataset.short,
+  row.getBoundingClientRect().width, row.closest(".wall")?.dataset.labels, row.closest(".card").className, row.closest(".card").dataset.tight, acct.dataset.full, acct.dataset.short,
   ...[".repo", ".engine-badge", ".gh", ".branch", ".browser-chip"].map((s) => { const el = row.querySelector(s); return el && !el.hidden ? el.textContent : null; }),
 ]);
 

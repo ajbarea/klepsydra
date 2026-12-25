@@ -8589,6 +8589,8 @@ def account_in_sight(wall):
     show(8, "feat/a-branch-name-as-long-as-they-come")
     focused = page.evaluate("""() => { const a = [...document.querySelectorAll('#wall > .card .where a.branch[href]')].find((x) => x.checkVisibility() && x.getBoundingClientRect().top >= x.closest('.where').getBoundingClientRect().bottom - 1); a?.focus(); return [document.getElementById('wall').dataset.labels, a?.closest('.where').scrollTop ?? 0]; }""")
     show(8, "feat/another-branch-name-as-long-as-they-come")
+    kept = page.evaluate("""() => { const a = document.activeElement, row = a.closest('.where')?.getBoundingClientRect(), r = a.getBoundingClientRect(); return Boolean(row) && a.matches('.branch') && r.top >= row.top - 1 && r.bottom <= row.bottom + 1; }""")
+    wall.check(kept, "a paint leaves the focused branch in view", focused)
     page.evaluate("document.activeElement.blur()")
     got = page.evaluate(ACCOUNTS_NOW)
     wall.check(focused[0] == "one" and focused[1] > 0 and all(g["seen"] for g in got), "a focused branch leaves, and no account goes with it", [focused, got])
@@ -8601,6 +8603,37 @@ def account_in_sight(wall):
             resized(page, 1600, h)
             seen.append([h, *page.evaluate("[document.getElementById('wall').dataset.density, document.getElementById('wall').dataset.labels, document.documentElement.scrollHeight - innerHeight]")])
     wall.check({s[2] for s in seen if s[1] == "comfortable"} == {"one", "two"} and all(s[3] <= 0 for s in seen), "refitted from its short forms, the wall still fits", seen)
+
+    # Three across, a card is thirds of a pixel wide: a step of a pixel or two can take a label's room and leave the row's whole width as it was.
+    page.close()
+    page = open_app(wall, 1600, 1040, motion="reduce")
+    page.click("#size-switch [data-value=comfortable]")
+    trees = (None, "fleet", "fleet-launch")
+
+    def many(sessions, branches):
+        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [
+            {**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": trees[i % 3], "branch": branches[i % len(branches)]}}
+            for i, x in enumerate(sessions)]})
+        page.wait_for_timeout(SETTLE_MS)
+
+    many(page.snapshot_all[:12], ("main", "fix/x", "fix/short", "feat/two-line-labels", "feat/size-switch", "docs/scads-2026", "fix/account-1107", "feat/fleet-launch", "feat/wall", "fix/one-more-thing", "chore/deps", "feat/loops-1061"))
+    lost = []
+    for wide, narrow in ((1405, 1404), (1375, 1374), (1477, 1476)):
+        resized(page, wide, 1040)
+        resized(page, narrow, 1040)
+        lost += [[narrow, i, g] for i, g in enumerate(page.evaluate(ACCOUNTS_NOW)) if g["form"] != "none" and not g["seen"]]
+    wall.check(not lost, "a window a pixel narrower, and no account slips out of its row", lost)
+    # A card that gives up its second line of labels (tight.js) is fitted again in the same paint.
+    page.add_style_tag(content=".wall > .card:not(.orchestrator) { --stand-w: 144px !important; }")
+    lost, tight = [], 0
+    for width in (974, 1920):
+        resized(page, width, 1040)
+        for branch in ("main", "fix/x", "feat/two-line-labels"):
+            many(json.loads(busy(8))["sessions"], ("feat/a-branch-name-as-long-as-they-come",))
+            many(page.snapshot_all[:8], (branch,))
+            tight += page.evaluate("document.querySelectorAll('#wall > .card[data-tight~=\"2\"]').length")
+            lost += [[width, branch, i, g] for i, g in enumerate(page.evaluate(ACCOUNTS_NOW)) if g["form"] != "none" and not g["seen"]]
+    wall.check(tight > 0 and not lost, "a card made tight, and its account is fitted to the one line left", [tight, lost])
     page.close()
 
 
