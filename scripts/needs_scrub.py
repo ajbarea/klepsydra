@@ -14,9 +14,9 @@ DATE = re.compile(
 )
 # The words src/fleet/needs.js reads beside a date to tell a deadline from history: plain words, no one's own.
 CUE = re.compile(
-    r"\b(?:due|overdue|date|by|before|deadlines?|no later than|noon|midnight|eod|cob|eob|close of business|end of|(?-i:day)|today|tonight"
+    r"(?:\b|(?<=\d))(?:due|overdue|date|by|before|deadlines?|no later than|noon|midnight|eod|cob|eob|close of business|end of|(?-i:day)|today|tonight"
     r"|tomorrow|is|at|on|the|this|next|to|[ap]\.?m|[ecmp][sd]?t|utc|gmt|aoe|tues|weds|thurs?|(?:mon|tues|wednes|thurs|fri|satur|sun)day|get|have|be|sent|asked|replied"
-    r"|emailed|wrote|submitted|posted|installed|merged|since|again)\b",
+    r"|emailed|wrote|submitted|posted|installed|merged|since|again|and)\b",
     re.I,
 )
 
@@ -28,8 +28,8 @@ MARKS = 0xFFFFD - MARK + 1
 def scrub(text, seed=386):
     """`text` with every word and digit swapped and every link pointed at
     example.com; markdown, dates, weekdays, times and words such as "due" and
-    "by" stay, so the shape and the due chips are the real file's and no other
-    word of it is. A month's name is swapped too, and its date with it."""
+    "by" stay, so the shape and nearly every due chip are the real file's and
+    no other word of it is. A month's name is swapped too, and its date with it."""
     rng = random.Random(seed)
     kept = []
     # Marks are plane-15 private-use characters (no letter or digit to swap);
