@@ -796,7 +796,18 @@ class ReviewOne(Case):
                 raise OSError(errno.EINVAL, "Invalid argument")
             return real(fd, cmd, *rest)
 
-        with mock.patch.object(fcntl, "fcntl", none):
+        rename = holding.rename_private
+
+        def as_on_c(old, new):  # which cannot find a file under a new name while it is open
+            for fd in os.listdir("/proc/self/fd"):
+                with contextlib.suppress(OSError):
+                    self.assertNotEqual(os.readlink(f"/proc/self/fd/{fd}"), str(old))
+            rename(old, new)
+
+        with (
+            mock.patch.object(fcntl, "fcntl", none),
+            mock.patch.object(holding, "rename_private", as_on_c),
+        ):
             self.assertTrue(self.hold(d).held)
 
     def test_something_made_at_the_old_place_meanwhile_is_never_replaced(self):
@@ -1120,7 +1131,8 @@ class ReviewThree(Case):
             yield
 
     def test_a_write_through_a_map_that_moves_no_time_is_kept(self):
-        """On a memory drive: the map's page is dirty already, so writing it again tells nothing."""
+        """On a memory drive a dirty page of the map tells nothing. Here the time is put back by
+        hand, which looks the same to the code; a third reviewer lost text with a real map."""
         for where in (self.far, self.tmp / "work"):
             with self.subTest(str(where)):
                 d = plant(where / "p", small=True)
@@ -1168,6 +1180,91 @@ class ReviewThree(Case):
         p = Command.tidy(self, "held")
         for path in (*left, aside):
             self.assertIn(f"still at {path}", p.stdout)
+
+    def test_a_save_by_rename_at_any_moment_of_a_removal_is_kept(self):
+        """It breaks no lease, and an open file still gives the old one's bytes and times."""
+        for name in ("src/run.sh", "to-src"):
+            for moment in ("before its name is taken", "after"):
+                with self.subTest(name, moment=moment):
+                    d = plant(self.far / "p", small=True)
+                    real, late = holding.rename_private, []
+
+                    def save(folder):
+                        late.append(1)
+                        (folder / "new").write_text("saved late")
+                        os.replace(folder / "new", folder / Path(name).name)
+
+                    def rename(old, new):
+                        here = old.name == Path(name).name and new.parent == old.parent
+                        if here and not late and moment != "after":
+                            save(old.parent)
+                        real(old, new)
+                        if here and not late:
+                            save(old.parent)
+
+                    with (
+                        mock.patch.object(holding, "rename_private", rename),
+                        self.assertRaisesRegex(Unfinished, "is left at"),
+                    ):
+                        self.hold(d)
+                    self.assertEqual(late, [1])
+                    [entry] = holding.entries()
+                    self.assertEqual((entry.aside / name).read_text(), "saved late")
+                    self.assertTrue(entry.held)
+                    clear(entry.aside)
+                    clear(self.state / "holding")
+
+    def test_a_writer_that_opens_a_file_just_before_its_name_is_taken(self):
+        d = plant(self.far / "p", small=True)
+        real, real_lease, leased, late = holding.rename_private, holding.lease, [], []
+
+        def lease(fd, name):
+            leased.append(fd)
+            return real_lease(fd, name)
+
+        def rename(old, new):
+            if old.name == "run.sh":
+                code = "import sys; f = open(sys.argv[1], 'a'); f.write('LATE')"
+                late.append(subprocess.Popen([sys.executable, "-c", code, old]))
+                end = time.monotonic() + 10
+                while fcntl.fcntl(leased[-1], fcntl.F_GETLEASE) == fcntl.F_RDLCK:
+                    self.assertLess(time.monotonic(), end, "the writer never came")
+                    time.sleep(0.01)
+            real(old, new)
+
+        with (
+            mock.patch.object(holding, "lease", lease),
+            mock.patch.object(holding, "rename_private", rename),
+            self.assertRaisesRegex(Unfinished, "opening it for writing"),
+        ):
+            self.hold(d)
+        late[0].wait(10)
+        [entry] = holding.entries()
+        self.assertTrue((entry.aside / "src/run.sh").read_text().endswith("LATE"))
+
+    def test_a_kill_while_a_refused_one_is_dropped_leaves_a_readable_record(self):
+        d = plant(self.far / "p", small=True)
+        entry = self.hold(d)
+        clear(entry.item)
+        real, gone = Path.unlink, []
+
+        def unlink(path, missing_ok=False):
+            real(path, missing_ok=missing_ok)
+            gone.append(path.name)
+            if path.name == "manifest.json":
+                raise KeyboardInterrupt
+
+        with mock.patch.object(Path, "unlink", unlink), self.assertRaises(KeyboardInterrupt):
+            holding.forget(entry)
+        self.assertEqual([e.error for e in holding.entries()], [""])
+
+    def test_an_undo_killed_as_it_asks_for_the_time_step_names_its_file(self):
+        entry = self.hold(plant(self.far / "p", small=True))
+        with mock.patch.object(os, "utime", side_effect=KeyboardInterrupt):
+            with mock.patch.object(Path, "unlink"), self.assertRaises(KeyboardInterrupt):
+                holding.put_back(entry.id, NOW)
+        [left] = self.far.iterdir()
+        self.assertEqual(holding.entries()[0].temps, [left])
 
     def test_undo_checks_its_own_copy(self):
         d = plant(self.far / "p", small=True)
@@ -1221,6 +1318,14 @@ class ReviewThree(Case):
         gone = entry.folder.parent / "000000-abcdef"
         with mock.patch.object(Path, "glob", return_value=[gone, entry.folder]):
             self.assertEqual([e.id for e in holding.entries()], [entry.id])
+        real = holding.read_entry
+
+        def dropped(root, entry_id):
+            clear(entry.folder)
+            return real(root, entry_id)
+
+        with mock.patch.object(holding, "read_entry", dropped):
+            self.assertEqual(holding.entries(), [], "gone after it was found, before it was read")
 
     def test_a_kill_before_the_first_record_leaves_nothing_to_list(self):
         d = plant(self.tmp / "work/p", small=True)
@@ -1279,7 +1384,7 @@ class ReviewThree(Case):
 
         with (
             mock.patch.object(holding, "checksums", late),
-            self.assertRaisesRegex(Refused, "a copy of it is in ") as said,
+            self.assertRaisesRegex(Refused, "what was copied of it is in ") as said,
         ):
             self.hold(d)
         [entry] = holding.entries()
@@ -1566,9 +1671,15 @@ MUTANTS = [
     ("a single file steps aside in two steps", H, "        rename_private(path, aside)", "        os.link(path, aside); os.rename(path, str(path) + '~'); os.unlink(str(path) + '~')"),
     ("an open writer moves the folder", H, "        in_use(path, tree)  # before it steps aside, so that a refusal never moves it\n", ""),
     ("a writer that comes as it steps aside", H, "        in_use(aside, tree)\n", ""),
-    ("a changed file with its old time is removed", H, " or digest_of(fd) != node.sha256:", ":"),
-    ("a file is known by its time alone", H, "    now = (st.st_dev, st.st_ino, st", "    now = (*node.seen[:2], st"),
-    ("another link is removed", H, "if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):", "if False:"),
+    ("a file with other contents is removed", H, "if digest_of(fd) != node.sha256:", "if False:"),
+    ("a save at the last moment is removed", H, "if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):", "if False:"),
+    ("a file is known by its time alone", H, "if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*", "if (*node.seen[:2], st.st_mtime_ns) != (*"),
+    ("a file stays open where that hides it", H, "            os.close(fd)\n            fd = -1", "            pass"),
+    ("a file goes under its own name", H, "    rename_private(path, away)\n    try:\n        st = away.lstat()", "    away = path\n    try:\n        st = away.lstat()"),
+    ("what was not removed keeps the private name", H, "            rename_new(away, path)", "            pass"),
+    ("a dropped one loses its record first", H, '("manifest.json.tmp", "manifest.json", "record.json.tmp", "record.json")', '("record.json", "manifest.json.tmp", "manifest.json", "record.json.tmp")'),
+    ("the time file has no name", H, "    grain = time_grain(temp)", '    grain = time_grain(temp.with_name(".fleet-tidy-time"))'),
+    ("one that goes meanwhile is listed", H, "if not e.error or begun(e.folder)", "if True"),
     ("undo does not check its copy", H, "wrong = difference(tree, copied, grain)", 'wrong = ""'),
     ("a second killed undo hides the first", H, "for t in (*entry.temps, temp)", "for t in (temp,)"),
     ("a part copy is hidden behind an aside", T, "        for temp in e.temps:", "        for temp in [] if e.aside else e.temps:"),
@@ -1615,7 +1726,6 @@ MUTANTS = [
     ("a change during the copy passes", H, "        wrong = untouched(tree, scan(path))\n        if wrong:", "        wrong = ''\n        if wrong:"),
     ("a hidden change passes", H, "if a.seen[:keep] != after[rel].seen[:keep]:", "if False:"),
     ("a change as it steps aside passes", H, "wrong = untouched(tree, scan(aside), moved=True)", "wrong = ''"),
-    ("a changed file is removed", H, "if now != (*node.seen[:2], node.mtime_ns, node.size) or digest_of(fd) != node.sha256:", "if False:"),
     ("a folder with a new file is removed", H, "path.rmdir()  # refuses a folder that holds anything", "shutil.rmtree(path)"),
     ("the copy counts as held before it is checked", H, "copy_tree(path, entry.partial, tree)", "copy_tree(path, entry.item, tree); os.rename(entry.item, entry.partial)"),
     ("a changed held copy goes back", H, '        if wrong:\n            raise Refused(f"the held copy', '        if False:\n            raise Refused(f"the held copy'),

@@ -222,7 +222,8 @@ def entries() -> list[Entry]:
     if not root.is_dir():
         return []
     found = [f"{d.parent.name}/{d.name}" for d in root.glob("*/*") if begun(d)]
-    return [read_entry(root, i) for i in sorted(found) if ID.fullmatch(i)]
+    listed = [read_entry(root, i) for i in sorted(found) if ID.fullmatch(i)]
+    return [e for e in listed if not e.error or begun(e.folder)]  # one may have gone meanwhile
 
 
 def begun(folder: Path) -> bool:
@@ -654,23 +655,46 @@ def digest_of(fd: int) -> str:
     return digest.hexdigest()
 
 
+@contextlib.contextmanager
+def taken(path: Path, node: Node) -> Iterator[Path]:
+    """PATH under a private name beside it, if it is the very one NODE saw copied. A save by rename
+    can land on a name at any moment, so the name is emptied first and what stood there looked at
+    then: a save before that is seen, and one after it is a new file that stays. On any error it
+    goes back to its name, unless something newer has that."""
+    away = path.with_name(f".fleet-tidy-{secrets.token_hex(6)}")
+    rename_private(path, away)
+    try:
+        st = away.lstat()
+        # Not its change time: this rename, and deleting another name of a hard link, move that.
+        if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):
+            raise OSError(errno.EBUSY, "it changed after it was copied", str(path))
+        yield away
+    except BaseException:
+        with contextlib.suppress(OSError):
+            rename_new(away, path)
+        raise
+
+
 def remove_file(path: Path, node: Node) -> None:
     """Delete the original file at PATH if it is still the very one NODE saw copied and nobody is
     writing to it. A writer that comes meanwhile waits at the lease, and is seen."""
     fd = os.open(path, READ)
     try:
         leased = lease(fd, str(path))
-        st = path.lstat()
-        # Deleting one name of a hard link changes the other's change time, so not that here.
-        now = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
         # A write through a memory map need not move a memory drive's times, so its contents too.
-        if now != (*node.seen[:2], node.mtime_ns, node.size) or digest_of(fd) != node.sha256:
+        if digest_of(fd) != node.sha256:
             raise OSError(errno.EBUSY, "it changed after it was copied", str(path))
-        if leased and fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:
-            raise OSError(errno.EBUSY, "a program is opening it for writing", str(path))
-        path.unlink()
+        if not leased:  # /mnt/c cannot find a file under its new name while it is open here
+            os.close(fd)
+            fd = -1
+        with taken(path, node) as away:
+            # Last, as nobody can open it by its name any more.
+            if leased and fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:
+                raise OSError(errno.EBUSY, "a program is opening it for writing", str(path))
+            away.unlink()
     finally:
-        os.close(fd)
+        if fd >= 0:
+            os.close(fd)
 
 
 def open_folder(path: Path, mode: int) -> None:
@@ -696,10 +720,8 @@ def remove_original(aside: Path, tree: Tree) -> None:
         if node.kind == "file":
             remove_file(path, node)
             continue
-        st = path.lstat()
-        if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):
-            raise OSError(errno.EBUSY, "it changed after it was copied", str(path))
-        path.unlink()
+        with taken(path, node) as away:  # a link cannot be edited, only replaced
+            away.unlink()
 
 
 def hold_copy(entry: Entry, path: Path) -> None:
@@ -770,7 +792,8 @@ def forget(entry: Entry) -> None:
     not be cleared away, or knows where the original stepped aside to, keeps its record."""
     if os.path.lexists(entry.item) or os.path.lexists(entry.partial) or entry.aside:
         return
-    for name in ("record.json", "record.json.tmp", "manifest.json", "manifest.json.tmp"):
+    # The record last: without it, a kill here would leave a folder nobody can read.
+    for name in ("manifest.json.tmp", "manifest.json", "record.json.tmp", "record.json"):
         (entry.folder / name).unlink(missing_ok=True)
     with contextlib.suppress(OSError):
         entry.folder.rmdir()
@@ -779,9 +802,7 @@ def forget(entry: Entry) -> None:
 def hold(path: Path, under: Path, why: str, now: float | None = None) -> Entry:
     """Move PATH, which stands directly in UNDER, into holding for KEEP_DAYS days. A file that
     appears in it meanwhile moves with it on one drive, and stops the move between drives. So does
-    a program that has a file in it open for writing, but for two gaps: one that opens a file in
-    the instant between its last check and its removal, and anything on /mnt/c, where nobody can
-    tell."""
+    a program that has a file in it open for writing, except on /mnt/c, where nobody can tell."""
     path, under = Path(path), Path(under)
     root = holding_root(make=True)
     with locked(root):
@@ -811,7 +832,7 @@ def hold(path: Path, under: Path, why: str, now: float | None = None) -> Entry:
                 raise
             why_not = reason(exc, path)
             if os.path.lexists(entry.folder / "record.json"):  # it moved away meanwhile
-                why_not += f"; a copy of it is in {entry.folder}"
+                why_not += f"; what was copied of it is in {entry.folder}"
             applog.event(log, logging.WARNING, "tidy.refused", why_not, path=str(path))
             raise Refused(why_not) from None
         for folder in (entry.folder, under):
@@ -824,10 +845,9 @@ def hold(path: Path, under: Path, why: str, now: float | None = None) -> Entry:
     return entry
 
 
-def time_grain(folder: Path) -> int:
-    """The finest step in which FOLDER's drive keeps a time set on a file, in nanoseconds: 1 on
-    Linux drives, a second on /mnt/c."""
-    probe = folder / f".fleet-tidy-time-{secrets.token_hex(4)}"
+def time_grain(probe: Path) -> int:
+    """The finest step in which a drive keeps a time set on a file, in nanoseconds: 1 on Linux
+    drives, a second on /mnt/c. Asked with a file at PROBE, a free name there."""
     os.close(os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     try:
         want = 1_700_000_001_234_567_891
@@ -838,7 +858,7 @@ def time_grain(folder: Path) -> int:
     for grain in (1, 100, 1000, 10**6, 10**7, 10**9, 2 * 10**9):  # 10 ms exFAT, 2 s FAT
         if got == want // grain * grain:
             return grain
-    raise Refused(f"{folder}'s drive keeps no times that can be put back")
+    raise Refused(f"{probe.parent}'s drive keeps no times that can be put back")
 
 
 def put_back_copy(entry: Entry, origin: Path) -> str:
@@ -856,11 +876,11 @@ def put_back_copy(entry: Entry, origin: Path) -> str:
         wrong = difference(was, tree)
         if wrong:
             raise Refused(f"the held copy at {entry.item} changed in holding: {wrong}")
-    grain = time_grain(origin.parent)
     tail = f"{entry.folder.name}-{secrets.token_hex(2)}"
     temp = origin.with_name(f".fleet-tidy-undo-{tail}")
     entry.record["temps"] = [str(t) for t in (*entry.temps, temp)]
     entry.save()  # so that a kill leaves no part copy that nothing names
+    grain = time_grain(temp)
     try:
         copy_tree(entry.item, temp, tree)
         copied = scan(temp)
