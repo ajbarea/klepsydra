@@ -330,44 +330,81 @@ test("#388: a loop drawn up to 1.25x the 1x copy plays it, a taller one the 2x; 
   assert.deepEqual([phone.poster, phone.children], [loop.poster, []], "no sources: the poster alone");
 });
 
-test("#1061: a loop the phone refuses to start, to save power, is said once and starts when it may", async () => {
-  const doc = Object.assign(new EventTarget(), { hidden: false });
+test("#1061: a loop the phone refuses to start, to save power, is said once and starts anew once it may", async () => {
+  let saving = true;
+  let made = 0;
+  // As WebKit does: whether a video may start is settled as it is made.
+  const video = () => {
+    const refuses = saving;
+    made++;
+    return {
+      isConnected: true, paused: true, currentTime: 0, readyState: 0, plays: 0, loads: 0, dataset: {}, children: [], style: {},
+      setAttribute() {},
+      append(...c) { this.children = c; },
+      querySelector() { return this.children[0]; },
+      querySelectorAll() { return this.children; },
+      replaceWith(next) { Object.assign(this, { isConnected: false, became: next }); },
+      load() { this.loads++; },
+      play() {
+        this.plays++;
+        if (refuses) return Promise.reject(Object.assign(new Error("low power"), { name: "NotAllowedError" }));
+        this.paused = false;
+        this.on.playing?.();
+        return Promise.resolve();
+      },
+      pause() { this.paused = true; },
+      closest: () => null,
+      on: {},
+      addEventListener(type, fn) { this.on[type] = fn; },
+      ownerDocument: doc,
+    };
+  };
+  const doc = Object.assign(new EventTarget(), { hidden: false, createElement: video });
   const reduce = Object.assign(new EventTarget(), { matches: false });
   let seen;
   globalThis.IntersectionObserver = class {
     constructor(cb) {
       seen = cb;
     }
-    observe() {}
+    observe(v) {
+      setTimeout(() => seen([{ target: v, isIntersecting: true }]));
+    }
     unobserve() {}
+  };
+  const wait = () => new Promise((r) => setTimeout(r, 5));
+  const back = async () => {
+    doc.hidden = true;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    doc.hidden = false;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await wait();
   };
   const said = [];
   const loops = idleLoops(doc, reduce, (e) => said.push(e.name));
-  let saving = true;
-  const v = {
-    isConnected: true, paused: true, currentTime: 0, readyState: 0, plays: 0, dataset: { key: "k" },
-    play() {
-      this.plays++;
-      if (saving) return Promise.reject(Object.assign(new Error("low power"), { name: "NotAllowedError" }));
-      this.paused = false;
-      return Promise.resolve();
-    },
-    pause() {
-      this.paused = true;
-    },
-    closest: () => null,
-    querySelector: () => ({}),
-    addEventListener() {},
-  };
-  loops.watch(v);
-  seen([{ target: v, isIntersecting: true }]);
-  await new Promise((r) => setTimeout(r));
-  doc.dispatchEvent(new Event("visibilitychange"));
-  await new Promise((r) => setTimeout(r));
-  assert.deepEqual([v.plays, v.paused, said], [2, true, ["NotAllowedError"]], "asked again, said once");
+  const card = Object.assign(video(), { className: "loop", poster: "h.webp", dataset: { key: "k", px: "570" }, children: [{ src: "x/h-idle.mp4" }] });
+  loops.watch(card);
+  await wait();
+  await back();
+  assert.deepEqual([made, card.became.paused, said], [2, true, ["NotAllowedError"]], "still saving power: a new one, refused too, and nothing said twice");
   saving = false;
-  doc.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(v.paused, false, "it moves once it may");
+  await back();
+  const now = card.became.became;
+  assert.deepEqual([now.paused, now.poster, now.dataset.px, now.children[0].src, now.className], [false, "h.webp", "570", "x/h-idle.mp4", "loop"], "it moves, the same loop");
+  assert.equal(loops.size, 1, "and the old ones are let go");
+  await back();
+  assert.equal(made, 3, "a loop that plays is kept");
+
+  // Another copy refused is another thing said; and one refused can still break, and is then left alone.
+  saving = true;
+  const other = Object.assign(video(), { className: "full full-loop", dataset: { key: "a" }, children: [{ src: "x/a.mp4" }] });
+  loops.watch(other);
+  await wait();
+  other.dataset.key = "b";
+  loops.watch(other);
+  await wait();
+  assert.deepEqual(said, ["NotAllowedError", "NotAllowedError", "NotAllowedError"], "once for each source");
+  await back();
+  assert.equal(other.became, undefined, "the portrait keeps its own");
 });
 
 test("#1061: each browser gets the copy whose alpha it draws, or none", () => {

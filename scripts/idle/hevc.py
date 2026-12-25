@@ -39,7 +39,7 @@ START = b"\0\0\0\1"
 def run(cmd, **kw):
     done = subprocess.run(cmd, capture_output=True, **kw)
     if done.returncode:
-        raise SystemExit(f"{cmd[0]} failed: {done.stderr.decode(errors='replace').strip()[:400]}")
+        raise SystemExit(f"{cmd[0]} failed: {done.stderr.decode(errors='replace').strip()[-400:]}")
     return done
 
 

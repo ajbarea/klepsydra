@@ -150,7 +150,7 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   // A loop that cannot play is said once and tried no more until its sources change (setLoop's key).
   const broken = (v) => v.dataset.broken !== undefined && v.dataset.broken === v.dataset.key;
   const fail = (v, err) => {
-    // Refused, not broken: an iPhone in Low Power Mode starts no video. The still stays, said once, and the next time it may play it is asked again.
+    // Refused, not broken: an iPhone in Low Power Mode starts no video, but for a moment after a tap. The still stays, and it is said once.
     if (err?.name === "NotAllowedError") {
       if (v.dataset.refused !== v.dataset.key) failed(err, v);
       v.dataset.refused = v.dataset.key;
@@ -185,14 +185,29 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
   const all = () => {
     for (const v of watched) update(v);
   };
-  doc.addEventListener("visibilitychange", all);
+  // WebKit settles that refusal as it makes the element, for good (its initializeMediaSession):
+  // back on the page, a card's refused loop gets a new one. The portrait opens by a tap, which is leave enough.
+  const renew = (v) => {
+    const next = Object.assign(loopVideo(v.ownerDocument), { poster: v.poster });
+    Object.assign(next.dataset, v.dataset);
+    next.append(...v.children);
+    v.replaceWith(next);
+    loops.drop(v);
+    next.load();
+    loops.watch(next);
+  };
+  doc.addEventListener("visibilitychange", () => {
+    if (!doc.hidden) for (const v of [...watched]) if (v.className === "loop" && v.dataset.refused && v.dataset.refused === v.dataset.key) renew(v);
+    all();
+  });
   doc.addEventListener("restchange", all);
   reduce.addEventListener("change", all);
-  return {
+  const loops = {
     watch(v) {
       if (!heard.has(v)) {
         heard.add(v);
         v.addEventListener("error", sourceFailed, true);
+        v.addEventListener("playing", () => delete v.dataset.refused); // it may after all: kept from now on
       }
       watched.add(v);
       seen.observe(v); // a no-op for one already observed
@@ -211,4 +226,5 @@ export function idleLoops(doc = document, reduce = matchMedia("(prefers-reduced-
       return watched.size;
     },
   };
+  return loops;
 }
