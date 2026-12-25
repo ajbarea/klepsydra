@@ -14,7 +14,7 @@ const START = { palette: null, card_density: "comfortable", character_theme: "ko
 
 test("the phone offers the desktop's own rows, with its names and choices", () => {
   assert.deepEqual(LOOK_ROWS.map((r) => r.id), ["palette", "card_density", "character_theme", "character_motion"]);
-  for (const r of LOOK_ROWS) assert.equal(r.label, ROWS.find((x) => x.id === r.id).label);
+  for (const r of LOOK_ROWS) assert.equal(r.label, r.id === "card_density" ? "Density" : ROWS.find((x) => x.id === r.id).label, "one size on a phone, for both views");
   const density = LOOK_ROWS.find((r) => r.id === "card_density");
   assert.deepEqual(density.control.options.map((o) => o.value), ["comfortable", "compact"], "a phone scrolls: no Auto");
   assert.equal(ROWS.find((r) => r.id === "card_density").control.options.length, 3, "the desktop's row keeps its three");

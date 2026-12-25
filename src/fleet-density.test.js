@@ -56,10 +56,13 @@ test("the wall and the app keep the same choices under the same key", () => {
   assert.deepEqual(list, DENSITIES);
   assert.match(rs, /const DENSITY_KEY: &str = "wall_density";/);
   const main = readFileSync(new URL("../src-tauri/src/main.rs", import.meta.url), "utf8");
-  assert.match(main, /fleet::get_wall_density,\s*fleet::set_wall_density,/);
+  assert.match(main, /fleet::get_wall_density,\s*fleet::set_wall_density,\s*fleet::get_streams_density,\s*fleet::set_streams_density,/);
+  assert.match(rs, /const STREAMS_KEY: &str = "streams_density";/);
   const wall = readFileSync(new URL("./fleet/wall.js", import.meta.url), "utf8");
   assert.match(wall, /invoke\("get_wall_density"\)\.then\(choose,/);
   assert.match(wall, /tauri\("set_wall_density", \{ density: choice \}\)/);
+  assert.match(wall, /invoke\("get_streams_density"\)\.then\(chooseStreams,/);
+  assert.match(wall, /tauri\("set_streams_density", \{ density: streamsChoice \}\)/);
 });
 
 test("Auto says what it picked, and only while it is the choice", () => {

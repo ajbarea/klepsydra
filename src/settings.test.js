@@ -355,7 +355,7 @@ test("each bound row's binding is the wall's own function, and the wall tells th
   assert.match(wall, /function chooseTheme\(id\) \{[\s\S]*?saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/);
   assert.match(bindings, /newSession: \{ view: inApp\(nsView\), write: \(id\) => setDefault\(id \|\| null\) \}/);
   assert.match(wall, /async function setDefault\(id\) \{[\s\S]*?ns\.prefs = \{ \.\.\.ns\.prefs, default: id \};/);
-  for (const id of ["card_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
+  for (const id of ["card_density", "streams_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
     assert.match(wall, new RegExp(`settingsController\\?\\.sync\\("${id}"\\)`), `the wall syncs ${id}`);
   }
 });
@@ -446,9 +446,9 @@ test("a reset clears every key the app saves, and only those", () => {
   // The two whose key is worked out from an argument.
   const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: ["ledger_width", "needs_width"] };
   const saved = files.flatMap((f) =>
-    [...code[f].matchAll(/(?<!fn )\b(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
+    [...code[f].matchAll(/(?<!fn )\b(?:(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\))|crate::(?:write|change)_pref_at\(\s*path),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
   );
-  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(/g)].length + 2, "every write_pref and change_pref call was read");
+  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(|crate::(?:write|change)_pref_at\(/g)].length + 2, "every write_pref and change_pref call was read, and each made at a path");
   assert.deepEqual([...new Set(cleared)].sort(), [...new Set(saved)].sort());
 });
 

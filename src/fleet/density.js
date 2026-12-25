@@ -2,7 +2,7 @@
 // rows, so the most cards fit half a 1920x1080 screen), or Auto, the default,
 // which picks between them. Kept free of the DOM so it can be unit tested.
 
-/** The choices, as saved in prefs.json under `wall_density`. */
+/** The choices, as saved in prefs.json under `wall_density` for the cards and `streams_density` for the streams. */
 export const DENSITIES = ["auto", "comfortable", "compact"];
 
 /** A saved choice, or Auto for anything else (no file yet, an old or hand-edited value). */

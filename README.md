@@ -882,7 +882,7 @@ handoff, type `/klepsydra-wrapup` in its terminal. The code behind the button is
 ### Density
 
 **Density** is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
-[Today's streams](#today-the-water-clock): three icons in the bar, and the same choice in Settings. Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
+[Today's streams](#today-the-water-clock): three icons in the bar, for the view on screen, and a row for each view in Settings. Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
 the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
 content), four cards while no orchestrator runs, and eight fit it maximised (three columns, or four when what the cards ask needs the height, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
@@ -920,6 +920,7 @@ It measures again when a card arrives, leaves or grows and when the window or a 
 window that keeps its size it turns to a larger card only once one more would still fit, so a session ending and
 another starting at the boundary leaves the wall as it is. A window too small for the last step, or text enlarged past it, scrolls. The phone's page
 keeps one column and scrolls. The choice is saved as `wall_density` in `prefs.json`.
+The streams' own is `streams_density`; a phone has one size for both views, its own.
 
 <p align="center">
   <img src="assets/wall-compact.png" alt="The wall in Compact at 1920 px: sixteen smaller cards in four rows, each with its round portrait and status, and most with a place and the last exchange cut short" width="900">

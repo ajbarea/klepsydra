@@ -954,6 +954,10 @@ export function createRooms({
     get view() {
       return shown();
     },
+    /** The view Needs you is over or beside: agents or day, whichever was picked last. */
+    get base() {
+      return at.base;
+    },
     /** Whether key press `e` is the open drawer's and not the streams' beside it: any in the drawer or while it hides them, and Escape anywhere. */
     takesKey: (e) => at.open && (room.contains(e.target) || e.key === "Escape" || panel?.view === "full"),
     /** The header's count, as the pills show it. */
