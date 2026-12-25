@@ -8,7 +8,9 @@
 - **Encoder**: BtbN's FFmpeg n8.1 through `IDLE_HEVC_FFMPEG` (Ubuntu's 6.1 has x265 without alpha). Reading and CI need any FFmpeg: hevc.py splits the two layers itself.
 - **With it**: the four nits of #1108's last review (where an arrival is said on an icon card; a check that could pass on nothing; the sheet painted after the palette).
 - **Verify**: `uv run scripts/idle/test_hevc.py`, `uv run scripts/idle/check_backdrop.py`, `src/fleet-idle.test.js`, the phone suite's `check_look_edges`.
-- **Next**: Apple's own decoder on a Mac runner (throwaway branch `probe/safari-loop`, delete it after), a review, the PR (Refs #1061), then a look on a real iPhone.
+- **Seen in Safari 27.2 on macOS 26.7** (a GitHub runner, 12-25): both HEVC copies stand see-through over the page and play; the VP9 copy stands on a black box. In Playwright's WebKit there, read back
+  through a canvas: edges 0.3 levels off the still, colours at most 0.7 off, and VP9's alpha drawn too (WebKit's fix of November), so a later Safari may not need this copy. Not yet seen on an iPhone.
+- **Next**: a review, the PR (Refs #1061), then a look on a real iPhone.
 
 ## Branch feat/phone-comfy-1061 (#1061, on top of feat/cards-pick-968): the phone in Comfortable, with its own Settings
 - **Slice**: `src/fleet/phonelook.js` holds this phone's choices (localStorage `klepsydra.phone.look`) over what the PC sends, and its sheet; the rows are

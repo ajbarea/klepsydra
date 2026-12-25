@@ -8,7 +8,9 @@ three things in the profile it leaves to us, and no decoder here would notice th
     from straight alpha is reported to come out solid in Safari);
   - the file names the profile's brand, `muxa`.
 
-    hevc.py FRAMES OUT.mp4     encode a folder of RGBA frames (000.png ...), 24 fps, and check it
+    hevc.py FRAMES OUT.mp4     encode a folder of RGBA frames (000.png ...), 24 fps
+
+decode() holds the file to the profile, so check_backdrop.py, which build.sh runs next, does too.
 
 IDLE_HEVC_FFMPEG names the ffmpeg to encode with, when the one on PATH has no x265 with alpha
 (Ubuntu's 6.1 has not; BtbN's n8.1 build has). Reading needs any ffmpeg: each layer is handed to it
@@ -157,8 +159,11 @@ def faults(d):
 
 
 def decode(path):
-    """All frames as straight RGBA bytes (N, H, W, 4), each layer read on its own."""
+    """All frames as straight RGBA bytes (N, H, W, 4), each layer read on its own; a file that
+    breaks Apple's profile is refused."""
     d = pathlib.Path(path).read_bytes()
+    if bad := faults(d):
+        raise SystemExit(f"{path}: not to Apple's profile: {', '.join(bad)}")
     size = fields(layer(d, 0))
     w, h = (size[f"pic_{s}_in_luma_samples"][1] for s in ("width", "height"))
     w -= 2 * size.get("conf_win_right_offset", (0, 0))[1]
@@ -192,12 +197,8 @@ def encode(folder, out):
              "-tag:v", "hvc1", "-movflags", "+faststart", "-an", str(out)])  # fmt: skip
     d = bytearray(pathlib.Path(out).read_bytes())
     mark(d)
-    if bad := faults(d):
-        raise SystemExit(f"{out}: not to Apple's profile: {', '.join(bad)}")
     pathlib.Path(out).write_bytes(d)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: hevc.py FRAMES OUT.mp4")
-    encode(sys.argv[1], sys.argv[2])
+    encode(*sys.argv[1:])

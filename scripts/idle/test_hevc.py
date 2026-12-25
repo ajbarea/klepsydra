@@ -11,6 +11,7 @@ shows, and each thing x265 leaves out is missed when it is taken back out (kleps
 import pathlib
 import subprocess
 import sys
+import tempfile
 
 import numpy as np
 
@@ -90,12 +91,42 @@ def marked_again(d):
     return d == shipped("hephaestus")
 
 
-def refused(d, what):
+def refused(go, change=lambda d: None):
+    """What `go` says as it refuses Hephaestus's file, once `change` has been made to its bytes."""
+    d = shipped("hephaestus")
+    change(d)
     try:
-        hevc.layer(d, what)
+        go(d)
     except SystemExit as e:
         return str(e)
     return ""
+
+
+def decoded(d):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "x-idle.mp4"
+        path.write_bytes(d)
+        return hevc.decode(path)
+
+
+def one_alpha_less(d):
+    """The last alpha picture, moved to a layer nobody reads."""
+    a, b = hevc.find(d, [b"mdat"])
+    last = None
+    while a + 4 < b:
+        if hevc.kind(d[a + 4 : a + 6])[1] == 1:
+            last = a + 5
+        a += 4 + int.from_bytes(d[a : a + 4], "big")
+    d[last] = d[last] & 7 | 2 << 3
+
+
+def renamed(d):
+    i = d.index(b"hvc1", d.index(b"stsd"))
+    d[i : i + 4] = b"hev1"
+
+
+def too_long(d):
+    d[:4] = b"\x7f\xff\xff\xff"
 
 
 CASES = [
@@ -105,7 +136,12 @@ CASES = [
     ("video range alpha is a fault", lambda: without(video_range), lambda e: e == ["full range alpha"]),
     ("no muxa brand is a fault", lambda: without(unnamed), lambda e: e == ["the brand muxa"]),
     ("mark() puts all three back, and nothing else", lambda: marked_again(shipped("hephaestus")), bool),
-    ("a file with no alpha layer is refused", lambda: refused(shipped("hephaestus"), 2), lambda e: "no pictures in layer 2" in e),
+    ("a file with no alpha layer is refused", lambda: refused(lambda d: hevc.layer(d, 2)), lambda e: "no pictures in layer 2" in e),
+    ("a file off the profile is not measured", lambda: refused(decoded, straight), lambda e: "not to Apple's profile: premultiplied" in e),
+    ("a picture with no alpha is refused", lambda: refused(decoded, one_alpha_less), lambda e: "62 pictures but 61 alphas" in e),
+    ("a track that is not hvc1 is refused", lambda: refused(hevc.headers, renamed), lambda e: "the track is hev1, not hvc1" in e),
+    ("a box past the file's end is refused", lambda: refused(hevc.headers, too_long), lambda e: "does not fit" in e),
+    ("an ffmpeg that fails stops it, in its own words", lambda: refused(lambda d: hevc.run(["ffmpeg", "-v", "error", "-i", "/nonexistent.mp4"])), lambda e: "ffmpeg failed: " in e and "No such file" in e),
 ]  # fmt: skip
 
 bad = 0

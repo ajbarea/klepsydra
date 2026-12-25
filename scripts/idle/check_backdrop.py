@@ -86,10 +86,8 @@ SWS = ["-sws_flags", "+accurate_rnd+bitexact+full_chroma_int"]
 
 def decode(path):
     """All frames as RGBA bytes (N, H, W, 4); VP9's alpha needs the libvpx decoder, and HEVC's
-    (hevc.py) each layer read on its own, once the file is held to Apple's profile."""
+    each layer read on its own (hevc.py)."""
     if path.name.endswith("-idle.mp4"):
-        if bad := hevc.faults(path.read_bytes()):
-            raise SystemExit(f"{path.name}: not to Apple's profile: {', '.join(bad)}")
         return hevc.decode(path)
     probe = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
              "stream=width,height", "-of", "csv=p=0", str(path)]  # fmt: skip
