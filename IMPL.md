@@ -1024,10 +1024,12 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Slice 1, done**: `fleet/holding.py` (hold, put back, list), `fleet/tidy.py` (`fleet tidy held | undo`), `fleet/test_holding.py`. No part calls `hold` yet, and nothing deletes a held item.
 - **Decided**: on one drive one rename (`RENAME_NOREPLACE`); between drives copy, compare every file, then remove only what was compared. What is held is read from the disk, not from
   a written state, so a kill at any step loses nothing (tested at each step).
-- **Measured on C:** (planted data in the Windows temp folder): it has no `RENAME_NOREPLACE` (a link or a new folder takes the name first instead), ignores `chmod`, and cuts a time set
-  from WSL to the second. 306 files took 17 s into holding and 12 s back; a rename on C: keeps everything and is instant.
+- **Measured on C:** (planted data in the Windows temp folder): it has no `RENAME_NOREPLACE` (a link takes the name first instead), keeps of a mode only whether it can be written, and cuts
+  a time set from WSL to the second. A read-only file came back read-only. 306 files took 14 s into holding and 12 s back; a rename on C: keeps everything and is instant.
 - **First review** (Opus, hostile): 2 blocking and 5 should-fix, all fixed with a test each. A save on C: could vanish in the two steps of a single file's rename: it is one step now. A program on Linux
   that still writes to a file stops a copy (`F_SETLEASE`; C: cannot tell). Left as is: a path over about 4,060 bytes can be held but not undone by the command.
+- **Second review**: 1 blocking and 6 should-fix, fixed with a test each. A program that opened a file while the original was being removed lost its text: each file is now removed under a kernel lease,
+  which makes such a program wait and shows it. Undo names what is left of an original, a refused copy never looks held, and private folders above come back private.
 - **techne first** (the orchestrator, 12-24): the planted cases showed techne's own cleanup deleting a hand-written file in a build folder for good. techne#682, PR techne#683, then a read-only
   survey (`hygiene.py --no-fetch`, branch `feat/hygiene-no-fetch`), then slice 2. `clean_finished_work` stays off until #683 is merged, both accounts have the plugin, and the planted case is kept live.
 - **For slice 3**: a git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons

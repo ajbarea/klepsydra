@@ -48,6 +48,8 @@ def held() -> int:
         kept = f"kept until {day(until)}" if until > NOW else f"its 14 days ended {day(until)}"
         print(f"  {shown(e.origin)}")
         print(f"    {shown(e.record.get('why', ''))}; {kept}; fleet tidy undo {e.id}")
+        if os.path.lexists(e.origin):
+            print("    something stands at its old place now, and undo leaves that alone")
     copies = sum("put_back" in e.record and os.path.lexists(e.item) for e in found)
     if copies:
         print(f"  and {copies} copies of things already put back, in {holding.holding_root()}")
@@ -56,6 +58,8 @@ def held() -> int:
             print(f"  {e.id}: its record cannot be read ({shown(e.error)}); see {e.folder}")
         elif e.aside:
             print(f"  {e.id}: the original, or part of it, is still at {shown(e.aside)}; look at it")
+        elif e.temp:
+            print(f"  {e.id}: a part copy of a stopped undo is still at {shown(e.temp)}")
         elif os.path.lexists(e.partial):
             print(f"  {e.id}: a copy still running, or stopped; {shown(e.origin)} was not moved")
     return 0

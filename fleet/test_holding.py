@@ -113,9 +113,9 @@ def clear(folder: Path) -> None:
     with contextlib.suppress(OSError):
         os.chmod(folder, 0o700)
     for d, inner, _ in os.walk(folder):
-        for name in inner:  # before the walk looks into it
-            with contextlib.suppress(OSError):
-                holding.open_folder(Path(d, name), 0o700)
+        for name in inner:  # before the walk looks into it; one of mode 0 cannot be opened first
+            if not os.path.islink(os.path.join(d, name)):
+                os.chmod(os.path.join(d, name), 0o700)
     shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -706,6 +706,46 @@ class RenameNew(Case):
     def test_other_errors_are_not_taken_for_a_missing_flag(self):
         with self.assertRaises(FileNotFoundError):
             holding.rename_new(self.tmp / "none", self.tmp / "b")
+        a = self.tmp / "a"
+        a.write_text("x")
+        denied = SimpleNamespace(renameat2=lambda *_: -1)
+        with (
+            mock.patch.object(holding, "_libc", denied),
+            mock.patch.object(holding.ctypes, "get_errno", return_value=errno.EACCES),
+            self.assertRaises(PermissionError),
+        ):
+            holding.rename_new(a, self.tmp / "b")
+        self.assertTrue(a.exists(), "no other way is tried")
+
+    def test_a_private_rename_looks_first(self):
+        a, b = self.tmp / "a", self.tmp / "b"
+        a.write_text("a")
+        b.write_text("b")
+        with self.assertRaises(FileExistsError):
+            holding.rename_private(a, b)
+        self.assertEqual(b.read_text(), "b")
+
+    def test_a_first_name_that_stays_takes_the_second_back_unless_it_is_newer(self):
+        a, b = self.tmp / "a", self.tmp / "b"
+        for saved in (False, True):
+            with self.subTest(saved=saved):
+                a.write_text("a")
+
+                def fail(p, saved=saved, real=Path.unlink):
+                    if p != a:
+                        return real(p)
+                    if saved:
+                        (self.tmp / "new").write_text("newer")
+                        os.replace(self.tmp / "new", b)
+                    raise PermissionError(errno.EPERM, "no", str(p))
+
+                with (
+                    mock.patch.object(holding, "_libc", SimpleNamespace()),
+                    mock.patch.object(Path, "unlink", fail),
+                    self.assertRaises(PermissionError),
+                ):
+                    holding.rename_new(a, b)
+                self.assertEqual(b.read_text() if b.exists() else "", "newer" if saved else "")
 
 
 class ReviewOne(Case):
@@ -765,7 +805,7 @@ class ReviewOne(Case):
         def changed(aside, tree):
             d.mkdir()
             (d / "new").write_text("new")
-            return "main.rs is open for writing"
+            raise Refused("main.rs is open for writing")
 
         with (
             mock.patch.object(holding, "in_use", changed),
@@ -869,6 +909,178 @@ class ReviewOne(Case):
         self.assertEqual(stat.S_IMODE(away.stat().st_mode), 0o755)
 
 
+class ReviewTwo(Case):
+    """What the second review of #621 broke."""
+
+    def hold_with(self, d: Path, name: str, instead) -> None:
+        with mock.patch.object(holding, name, instead):
+            self.hold(d)
+
+    def test_a_program_that_opens_a_file_while_the_original_goes(self):
+        """At every file of the removal, before it and as it is checked."""
+        for moment in ("before", "while"):
+            with self.subTest(moment):
+                d = plant(self.far / "p", small=True)
+                real_remove, real_lease, late = holding.remove_file, holding.lease, []
+
+                def late_open(path):
+                    if path.name == "run.sh" and not late:
+                        code = "import sys; f = open(sys.argv[1], 'a'); print(flush=True); input(); f.write('LATE')"
+                        late.append(
+                            subprocess.Popen(
+                                [sys.executable, "-c", code, path],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            )
+                        )  # fmt: skip
+                        if moment == "before":
+                            late[0].stdout.readline()  # it has the file open
+
+                def remove(path, node):
+                    if moment == "before":
+                        late_open(path)
+                    real_remove(path, node)
+
+                def lease(fd, name):
+                    got = real_lease(fd, name)
+                    if moment == "while" and name.startswith("/") and name.endswith("run.sh"):
+                        late_open(Path(name))
+                        end = time.monotonic() + 10
+                        while fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_RDLCK:
+                            self.assertLess(time.monotonic(), end, "the writer never came")
+                            time.sleep(0.01)
+                    return got
+
+                with (
+                    mock.patch.object(holding, "remove_file", remove),
+                    mock.patch.object(holding, "lease", lease),
+                    self.assertRaisesRegex(holding.Unfinished, "is left at"),
+                ):
+                    self.hold(d)
+                late[0].communicate(b"\n", timeout=10)
+                [entry] = holding.entries()
+                self.assertTrue(entry.held)
+                left = entry.aside / "src/run.sh"
+                self.assertTrue(left.read_text().endswith("LATE"), "its text is in a file")
+                _, note = holding.put_back(entry.id, NOW)
+                self.assertIn(f"{entry.aside} and may be newer", note)
+                clear(d)
+                clear(entry.aside)
+                clear(self.state / "holding")
+
+    def test_a_kill_while_a_refused_copy_is_cleared_leaves_nothing_listed_as_held(self):
+        d = plant(self.far / "p", small=True)
+        with open(d / "src/main.rs", "a"):
+            with (
+                mock.patch.object(holding, "discard", side_effect=KeyboardInterrupt),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                self.hold(d)
+        [entry] = holding.entries()
+        self.assertFalse(entry.held)
+        self.assertTrue(entry.partial.is_dir())
+
+    def test_ctrl_c_as_the_original_steps_aside(self):
+        """Before the step the copy goes and nothing is left; after it the record stays, also when
+        another program has made the folder again."""
+        for after in (False, True):
+            with self.subTest(after=after):
+                d = plant(self.far / "p", small=True)
+                before = snapshot(d)
+                real = holding.rename_private
+
+                def stop(old, new, after=after, d=d):
+                    if old != d or new.parent != d.parent:
+                        return real(old, new)
+                    if after:
+                        real(old, new)
+                        d.mkdir()
+                    raise KeyboardInterrupt
+
+                with self.assertRaises(KeyboardInterrupt):
+                    self.hold_with(d, "rename_private", stop)
+                if after:
+                    [entry] = holding.entries()
+                    self.assertTrue(entry.held)
+                    self.assertEqual(snapshot(entry.aside), before)
+                else:
+                    self.assertEqual(snapshot(d), before)
+                    self.assertEqual(holding.entries(), [])
+                clear(d)
+
+    def test_a_record_that_knows_an_aside_is_kept(self):
+        d = plant(self.far / "p", small=True)
+        entry = holding.new_entry(holding.holding_root(make=True), d, "x", NOW)
+        entry.record["aside"] = str(d)
+        entry.save()
+        holding.forget(entry)
+        self.assertEqual([e.id for e in holding.entries()], [entry.id])
+
+    def test_an_acl_that_denies_writing_goes_on_after_the_users_attributes(self):
+        f = self.far / "f"
+        f.write_text("x")
+        os.setxattr(f, "user.note", b"kept")
+        # user::r--, user:0:r--, group::r--, mask::r--, other::---
+        rows = ((1, 4, -1), (2, 4, 0), (4, 4, -1), (16, 4, -1), (32, 0, -1))
+        acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHi", *r) for r in rows)
+        os.setxattr(f, "system.posix_acl_access", acl)
+        before = snapshot(f)
+        holding.put_back(self.hold(f).id, NOW)
+        self.assertEqual(snapshot(f), before)
+
+    def test_a_holding_folder_that_cannot_be_used_is_a_reason(self):
+        d = plant(self.tmp / "work/p", small=True)
+        (self.state / "holding/.lock").mkdir(parents=True)
+        with self.assertRaisesRegex(Refused, "holding"):
+            self.hold(d)
+        clear(self.state / "holding")
+        os.chmod(self.state, 0o500)
+        try:
+            with self.assertRaisesRegex(Refused, "holding"):
+                self.hold(d)
+        finally:
+            os.chmod(self.state, 0o700)
+        self.assertTrue(d.is_dir())
+
+    def test_a_list_that_is_no_list_of_files(self):
+        entry = self.hold(plant(self.far / "p", small=True))
+        (entry.folder / "manifest.json").write_text("[]")
+        with self.assertRaisesRegex(Refused, "is damaged"):
+            holding.put_back(entry.id, NOW)
+
+    def test_private_folders_above_come_back_private(self):
+        above = self.tmp / "work/private"
+        d = plant(above / "team/p", small=True)
+        above.chmod(0o700)
+        (above / "team").chmod(0o770)
+        entry = self.hold(d)
+        clear(above)
+        holding.put_back(entry.id, NOW)
+        modes = [stat.S_IMODE(p.stat().st_mode) for p in (above, above / "team")]
+        self.assertEqual(modes, [0o700, 0o770])
+
+    def test_a_pipe_in_a_files_place_does_not_stop_the_command(self):
+        d = plant(self.far / "p", small=True)
+        tree = holding.scan(d)
+        (d / "src/run.sh").unlink()
+        os.mkfifo(d / "src/run.sh")
+        with self.assertRaises((Refused, OSError)):
+            holding.in_use(d, tree)
+            holding.read_file(d / "src/run.sh", tree["src/run.sh"])
+
+    def test_the_list_names_what_a_killed_undo_left(self):
+        d = plant(self.far / "p", small=True)
+        entry = self.hold(d)
+        with (
+            mock.patch.object(holding, "discard"),
+            mock.patch.object(holding, "rename_new", side_effect=[OSError(errno.EXDEV, ""), KeyboardInterrupt]),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            holding.put_back(entry.id, NOW)
+        [entry] = holding.entries()
+        self.assertTrue(entry.held)
+        self.assertTrue(entry.temp.is_dir())
+
+
 class Killed(Case):
     """The process is killed at every step that changes a drive, one step a run. Nothing may be
     lost: the original is whole at its place, or an item is held that undo puts back whole."""
@@ -935,6 +1147,37 @@ class Killed(Case):
                     break
             self.assertGreater(n, 5 if name == "one drive" else 60, "steps were seen")
             self.assertGreater(held, 0, "some kills came after the move")
+
+    def test_while_refusing(self):
+        """A program is writing to a file: the hold is refused after the copy was named."""
+        place, n, refused = self.places["two drives"], 0, 0
+        while True:
+            n += 1
+            top = plant(place / "p", small=True)
+            before = snapshot(top)
+
+            def work(top=top):
+                with open(top / "src/main.rs", "a"), contextlib.suppress(Refused):
+                    self.hold(top)
+
+            killed = self.killed_at(n, work)
+            with self.subTest(step=n):
+                for e in holding.entries():
+                    if e.held:
+                        self.assertEqual(snapshot(e.item), before, "listed, so whole")
+                if os.path.lexists(top):
+                    self.assertEqual(snapshot(top), before)
+                else:
+                    [entry] = [e for e in holding.entries() if e.held]
+                    self.assertEqual(snapshot(entry.aside), before)
+                    refused += 1
+            clear(place / "p")
+            for rest in place.iterdir():
+                clear(rest)
+            clear(self.state / "holding")
+            if not killed:
+                break
+        self.assertGreater(refused, 0, "some kills came while it stood aside")
 
     def test_while_putting_back(self):
         for name, place in self.places.items():
@@ -1063,8 +1306,25 @@ MUTANTS = [
     ("a rename lands on what is there", H, "AT_FDCWD, RENAME_NOREPLACE = -100, 1", "AT_FDCWD, RENAME_NOREPLACE = -100, 0"),
     ("the folder fallback does not look first", H, "        if os.path.lexists(new):\n            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(new))\n        # Fails", "        # Fails"),
     ("a single file steps aside in two steps", H, "        rename_private(path, aside)", "        os.link(path, aside); os.rename(path, str(path) + '~'); os.unlink(str(path) + '~')"),
-    ("an open writer is not seen", H, " or in_use(aside, tree)", ""),
-    ("a drive without leases stops the copy", H, "if exc.errno not in (errno.EINVAL, errno.ENOTSUP):", "if True:"),
+    ("an open writer is not seen", H, "        in_use(aside, tree)\n", ""),
+    ("a drive without leases stops the copy", H, "if exc.errno in (errno.EINVAL, errno.ENOTSUP):", "if False:"),
+    ("a writer that comes later is not seen", H, "        leased = lease(fd, str(path))", "        leased = False"),
+    ("a writer that waits is not seen", H, "if leased and fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:", "if False:"),
+    ("a waiting writer ends the command", H, "signal.SIGURG)", "0)"),
+    ("a refused copy is cleared under the name item", H, "        rename_private(entry.item, entry.partial)\n    discard(entry.partial)", "        discard(entry.item)"),
+    ("a new folder is taken for the original", H, "if os.path.lexists(path) and not entry.aside:", "if os.path.lexists(path):"),
+    ("the copy stays though nothing moved", H, "        if os.path.lexists(path) and not entry.aside:\n            discard_copy(entry)", "        if False:\n            pass"),
+    ("a record that knows an aside is dropped", H, " or entry.aside:\n        return", ":\n        return"),
+    ("undo is silent on what may be newer", H, "        if entry.aside:\n            also", "        if False:\n            also"),
+    ("a private rename does not look", H, "    if os.path.lexists(new):\n        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(new))\n    os.rename", "    os.rename"),
+    ("an ACL goes on first", H, 'key=lambda n: not n.startswith("user.")', 'key=lambda n: n.startswith("user.")'),
+    ("a lock that cannot be opened crashes", H, '    except OSError as exc:\n        raise Refused(f"{root}: {said(exc)}") from None\n    try:', "    except ZeroDivisionError:\n        raise\n    try:"),
+    ("a list that is no list crashes", H, "except (ValueError, TypeError, AttributeError) as exc:", "except (ValueError, TypeError) as exc:"),
+    ("a second name stays behind", H, "if os.path.samestat(new.lstat(), old.lstat()):", "if False:"),
+    ("a newer version is taken back", H, "if os.path.samestat(new.lstat(), old.lstat()):", "if True:"),
+    ("folders above come back open", H, "folder.chmod(modes.get(folder, 0o700) | 0o700)", "folder.chmod(0o755)"),
+    ("a pipe stops the command", H, "os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC", "os.O_NOFOLLOW | os.O_CLOEXEC"),
+    ("a stopped undo is not named", H, "    entry.save()  # so that a kill", "    # so that a kill"),
     ("the way back replaces what was made", H, "            rename_new(aside, path)", "            shutil.rmtree(path, ignore_errors=True); os.rename(aside, path)"),
     ("the record of a held item is dropped", H, "    if os.path.lexists(entry.item) or os.path.lexists(entry.partial):\n        return\n", ""),
     ("an inherited ACL stays", H, "for name in read_xattrs(path).keys() - want.keys():", "for name in ():"),
@@ -1148,6 +1408,6 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--mutate"]:
         sys.exit(mutate(sys.argv[2:]))
     # --fast, a mutant's run: the kills at every step last, as one failure ends it.
-    slow_last = ["RoundTrip", "PutBack", "Refusals", "TwoDrives", "RenameNew", "ReviewOne", "Command", "Killed", "KilledWithoutTheFlag"]
+    slow_last = ["RoundTrip", "PutBack", "Refusals", "TwoDrives", "RenameNew", "ReviewOne", "ReviewTwo", "Command", "Killed", "KilledWithoutTheFlag"]
     fast = sys.argv[1:] == ["--fast"]
     unittest.main(argv=[sys.argv[0], *(slow_last if fast else [])], failfast=fast)

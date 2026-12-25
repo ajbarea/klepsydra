@@ -41,6 +41,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import stat
 import sys
 import time
@@ -56,6 +57,8 @@ import applog  # noqa: E402
 KEEP_DAYS = 14
 RESERVE = 2 << 30  # bytes a copy into holding must leave free on that drive
 CHUNK = 1 << 20
+# Never through a link, and never waiting at a pipe put in a file's place.
+READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 ID = re.compile(r"\d{4}-\d\d-\d\d/\d{6}-[0-9a-f]{6}")
 
 log = logging.getLogger("fleet::tidy")
@@ -98,8 +101,12 @@ def holding_root(make: bool = False) -> Path:
         raise Refused(f"the fleet's state folder {state} is not there")
     root = state / "holding"
     if make:
-        with contextlib.suppress(FileExistsError):
+        try:
             root.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise Refused(f"{root}: {said(exc)}") from None
     try:
         st = root.lstat()
     except FileNotFoundError:
@@ -177,11 +184,19 @@ class Entry:
             and "put_back" not in self.record
         )
 
+    def _left(self, key: str) -> Path | None:
+        name = self.record.get(key)
+        return Path(name) if name and os.path.lexists(name) else None
+
     @property
     def aside(self) -> Path | None:
         """What is left of an original whose removal stopped part-way."""
-        name = self.record.get("aside")
-        return Path(name) if name and os.path.lexists(name) else None
+        return self._left("aside")
+
+    @property
+    def temp(self) -> Path | None:
+        """The part copy of an undo that was killed."""
+        return self._left("temp")
 
     def save(self) -> None:
         write_json(self.folder / "record.json", self.record)
@@ -195,8 +210,10 @@ def read_entry(root: Path, entry_id: str) -> Entry:
         dt.datetime.fromtimestamp(until)
         if not (os.path.isabs(record["from"]) and at <= until):
             raise ValueError("it names no place to go back to")
-        if not isinstance(record.get("aside", ""), str):
-            raise ValueError("its aside is no path")
+        if not all(isinstance(record.get(k, ""), str) for k in ("aside", "temp")):
+            raise ValueError("its aside or temp is no path")
+        if not all(isinstance(m, int) for m in record.get("above", [])):
+            raise ValueError("the modes of the folders above are no numbers")
     except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
         return Entry(entry_id, folder, {}, f"{type(exc).__name__}: {exc}"[:200])
     return Entry(entry_id, folder, record)
@@ -206,7 +223,8 @@ def entries() -> list[Entry]:
     root = holding_root()
     if not root.is_dir():
         return []
-    found = [f"{d.parent.name}/{d.name}" for d in root.glob("*/*") if d.is_dir()]
+    # An empty one was made just before a kill: nothing had moved.
+    found = [f"{d.parent.name}/{d.name}" for d in root.glob("*/*") if d.is_dir() and any(d.iterdir())]
     return [read_entry(root, i) for i in sorted(found) if ID.fullmatch(i)]
 
 
@@ -224,6 +242,8 @@ def new_entry(root: Path, path: Path, why: str, now: float) -> Entry:
         "at": now,
         "until": now + KEEP_DAYS * 86400,
         "why": why,
+        # The modes of the folders above, nearest first, for an undo that must make them again.
+        "above": [stat.S_IMODE(p.stat().st_mode) for p in path.parents],
     }
     return Entry(f"{day.name}/{folder.name}", folder, record)
 
@@ -338,7 +358,9 @@ def rename_new(old: Path, new: Path) -> None:
     try:
         old.unlink()
     except OSError:
-        new.unlink()  # the second name of the same file, made just above
+        with contextlib.suppress(OSError):
+            if os.path.samestat(new.lstat(), old.lstat()):  # not a version saved since
+                new.unlink()
         raise
 
 
@@ -439,7 +461,7 @@ def scan(top: Path) -> Tree:
 
 def read_file(path: Path, node: Node, out: int | None = None) -> str:
     """The SHA-256 of the file NODE saw at PATH, its bytes written to OUT on the way."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    fd = os.open(path, READ)
     try:
         st = os.fstat(fd)
         if (st.st_dev, st.st_ino, st.st_ctime_ns) != node.seen:
@@ -567,6 +589,14 @@ def untouched(before: Tree, after: Tree, moved: bool = False) -> str:
     return ""
 
 
+def discard_copy(entry: Entry) -> None:
+    """Delete the copy in ENTRY. It loses the name `item` first, so that a kill on the way leaves
+    nothing that looks whole."""
+    if os.path.lexists(entry.item):
+        rename_private(entry.item, entry.partial)
+    discard(entry.partial)
+
+
 def discard(copy: Path) -> None:
     """Delete an unfinished copy this run made itself, never anything that was moved."""
     if not os.path.lexists(copy):
@@ -579,23 +609,52 @@ def discard(copy: Path) -> None:
     shutil.rmtree(copy)
 
 
-def in_use(top: Path, tree: Tree) -> str:
-    """A file of TREE at TOP that some program still has open for writing, or "": what it writes
-    next would go to the original and not to the copy. The kernel grants a read lease only on a
-    file nobody can write (https://man7.org/linux/man-pages/man2/F_SETLEASE.2const.html). /mnt/c
-    knows no leases, and Windows programs are not seen."""
+def lease(fd: int, name: str) -> bool:
+    """Ask the kernel for a read lease on FD, which it grants only while nobody has the file open
+    for writing; whoever opens it for writing then waits until FD is closed
+    (https://man7.org/linux/man-pages/man2/F_SETLEASE.2const.html). False on a drive that knows
+    no leases, such as /mnt/c, where nobody can tell. Refused when somebody is writing."""
+    try:
+        # The kernel's notice of a waiting writer. The default one, SIGIO, would end the process;
+        # a process that does not ask for SIGURG never sees it.
+        fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
+        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+    except OSError as exc:
+        if exc.errno in (errno.EINVAL, errno.ENOTSUP):
+            return False
+        why = "is open for writing" if exc.errno == errno.EAGAIN else f"gives no lease: {said(exc)}"
+        raise Refused(f"{name} {why}") from None
+    return True
+
+
+def in_use(top: Path, tree: Tree) -> None:
+    """Refused when some program has a file of TREE at TOP open for writing: what it writes next
+    would go to the original and not to the copy. Windows programs are not seen."""
     for rel, node in tree.items():
-        if node.kind != "file":
-            continue
-        fd = os.open(top / rel if rel else top, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
-        except OSError as exc:
-            if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
-                return f"{rel or 'it'} is open for writing"
-        finally:
-            os.close(fd)
-    return ""
+        if node.kind == "file":
+            fd = os.open(top / rel if rel else top, READ)
+            try:
+                lease(fd, rel or str(top))
+            finally:
+                os.close(fd)
+
+
+def remove_file(path: Path, node: Node) -> None:
+    """Delete the original file at PATH if it is still the very one NODE saw copied and nobody is
+    writing to it. A writer that comes meanwhile waits at the lease, and is seen."""
+    fd = os.open(path, READ)
+    try:
+        leased = lease(fd, str(path))
+        st = path.lstat()
+        # Deleting one name of a hard link changes the other's change time, so not that here.
+        now = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+        if now != (*node.seen[:2], node.mtime_ns, node.size):
+            raise OSError(errno.EBUSY, "it changed after it was copied", str(path))
+        if leased and fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:
+            raise OSError(errno.EBUSY, "a program is opening it for writing", str(path))
+        path.unlink()
+    finally:
+        os.close(fd)
 
 
 def open_folder(path: Path, mode: int) -> None:
@@ -618,11 +677,11 @@ def remove_original(aside: Path, tree: Tree) -> None:
         if node.kind == "dir":
             path.rmdir()  # refuses a folder that holds anything
             continue
+        if node.kind == "file":
+            remove_file(path, node)
+            continue
         st = path.lstat()
-        # Deleting one name of a hard link changes the other's change time, so not that here.
-        now = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
-        size = node.size if node.kind == "file" else st.st_size
-        if now != (*node.seen[:2], node.mtime_ns, size):
+        if (st.st_dev, st.st_ino, st.st_mtime_ns) != (*node.seen[:2], node.mtime_ns):
             raise OSError(errno.EBUSY, "it changed after it was copied", str(path))
         path.unlink()
 
@@ -656,14 +715,15 @@ def hold_copy(entry: Entry, path: Path) -> None:
         fsync_dir(entry.folder)
         rename_private(path, aside)
     except BaseException:
-        if os.path.lexists(path):  # the original has not moved: the copy is this run's own
-            discard(entry.partial)
-            discard(entry.item)
+        # Something at PATH is the original only if none stepped aside.
+        if os.path.lexists(path) and not entry.aside:
+            discard_copy(entry)
         raise
     try:
-        wrong = untouched(tree, scan(aside), moved=True) or in_use(aside, tree)
+        wrong = untouched(tree, scan(aside), moved=True)
         if wrong:
             raise Refused(wrong)
+        in_use(aside, tree)
     except (OSError, Refused) as exc:
         try:
             rename_new(aside, path)
@@ -672,14 +732,14 @@ def hold_copy(entry: Entry, path: Path) -> None:
                 f"{path} changed as it was moved ({exc}) and could not go back "
                 f"({said(back)}): it is whole at {aside}"
             ) from None
-        discard(entry.item)
+        discard_copy(entry)
         raise Refused(f"{path} changed while it was copied: {exc}") from None
     try:
         remove_original(aside, tree)
-    except OSError as exc:
+    except (OSError, Refused) as exc:
         raise Unfinished(
             f"{path} is held as {entry.id}, copied and checked, but part of the original is "
-            f"left at {aside}: {exc.filename or ''} {said(exc)}"
+            f"left at {aside}: {reason(exc, aside)}"
         ) from None
 
 
@@ -688,8 +748,8 @@ def hold_copy(entry: Entry, path: Path) -> None:
 
 def forget(entry: Entry) -> None:
     """Drop the folder of an item that never moved. One that holds an item, or a copy that could
-    not be cleared away, keeps its record."""
-    if os.path.lexists(entry.item) or os.path.lexists(entry.partial):
+    not be cleared away, or knows where the original stepped aside to, keeps its record."""
+    if os.path.lexists(entry.item) or os.path.lexists(entry.partial) or entry.aside:
         return
     for name in ("record.json", "record.json.tmp", "manifest.json", "manifest.json.tmp"):
         (entry.folder / name).unlink(missing_ok=True)
@@ -700,7 +760,9 @@ def forget(entry: Entry) -> None:
 def hold(path: Path, under: Path, why: str, now: float | None = None) -> Entry:
     """Move PATH, which stands directly in UNDER, into holding for KEEP_DAYS days. A file that
     appears in it meanwhile moves with it on one drive, and stops the move between drives. So does
-    a program that has a file in it open for writing, except on /mnt/c, where nobody can tell."""
+    a program that has a file in it open for writing, but for two gaps: one that opens a file in
+    the instant between its last check and its removal, and anything on /mnt/c, where nobody can
+    tell."""
     path, under = Path(path), Path(under)
     root = holding_root(make=True)
     with locked(root):
@@ -776,6 +838,8 @@ def put_back_copy(entry: Entry, origin: Path) -> str:
     grain = time_grain(origin.parent)
     tail = f"{entry.folder.name}-{secrets.token_hex(2)}"
     temp = origin.with_name(f".fleet-tidy-undo-{tail}")
+    entry.record["temp"] = str(temp)
+    entry.save()  # so that a kill leaves no part copy that nothing names
     try:
         copy_tree(entry.item, temp, tree)
         copied = scan(temp)
@@ -818,10 +882,12 @@ def put_back(entry_id: str, now: float | None = None) -> tuple[Entry, str]:
         made: list[Path] = []
         note = ""
         try:
-            for folder in reversed([origin.parent, *origin.parent.parents]):
+            modes = dict(zip(origin.parents, entry.record.get("above", []), strict=False))
+            for folder in reversed(origin.parents):
                 if not os.path.lexists(folder):
-                    folder.mkdir()
+                    folder.mkdir(mode=0o700)
                     made.append(folder)
+                    folder.chmod(modes.get(folder, 0o700) | 0o700)
             if os.path.realpath(origin.parent) != str(origin.parent):
                 raise Refused(f"{origin.parent} is reached through a link now")
             try:
@@ -840,6 +906,9 @@ def put_back(entry_id: str, now: float | None = None) -> tuple[Entry, str]:
         for folder in (origin.parent, entry.folder):
             with contextlib.suppress(OSError):
                 fsync_dir(folder)
+        if entry.aside:
+            also = f"what is left of the original is at {entry.aside} and may be newer; look at it"
+            note = f"{note}; {also}" if note else also
         entry.record["put_back"] = time.time() if now is None else now
         with contextlib.suppress(OSError):  # it is back: only the list would not know
             entry.save()
