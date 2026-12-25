@@ -480,7 +480,7 @@ function updateBackdrop(theme) {
 }
 // The palette every surface wears: the one chosen (the app's word, or a pick
 // not saved yet), else the character theme's own.
-let paletteChosen = null;
+let paletteChosen = !look || look.follows("palette") ? null : look.worn("palette");
 let paletteWorn = DEFAULT_PALETTE;
 function wearPalette() {
   paletteWorn = wear(document.documentElement, paletteFor(paletteChosen, cast));
@@ -1594,7 +1594,7 @@ function receive(message) {
         look.hear("character_motion", message.motion !== false);
         for (const id of ["card_density", "palette", "character_motion"]) wearLook(id);
         lookSheet?.paint();
-        return wearSoon(look.worn("character_theme"), false);
+        return wearSoon(look.worn("character_theme"), false).then(wornNow);
       }
     : () => null;
   inbox = inbox
@@ -2650,6 +2650,8 @@ function choose(value) {
   paintSizes();
 }
 
+/** A character set that is on the page now has nothing left to say of one that failed. */
+const wornNow = (done) => void (done === true && themeNote.textContent && sayTheme(""));
 /** Put row `id` of the phone's look on the page. */
 function wearLook(id) {
   const value = look.worn(id);
@@ -2658,8 +2660,10 @@ function wearLook(id) {
   } else if (id === "palette") {
     paletteChosen = value;
     wearPalette();
-  } else if (id === "character_theme") wearTheme(value);
-  else still.set(value);
+  } else if (id === "character_theme") {
+    themeShown = value; // until it is worn, or its file fails
+    wearTheme(value).then(wornNow);
+  } else still.set(value);
 }
 
 /** Wear and save density `value`, for the settings page. */
@@ -2872,6 +2876,7 @@ function repaintTheme() {
   repaintKeeper?.();
 }
 put(DEFAULT_THEME, loadedTheme(DEFAULT_THEME), false);
+if (look && !look.follows("character_theme")) wearSoon(look.worn("character_theme")); // this phone's own needs no word from the PC
 // The picker wears each step once its file is in, and only then is the step
 // a choice: the app saves where the picker rests, so an arrow key held over
 // the closed picker writes prefs.json and reaches every window and the phone
@@ -3253,7 +3258,7 @@ if (served) {
     views: {
       card_density: () => ({ value: look.worn("card_density") }),
       palette: () => ({ value: look.worn("palette"), shows: paletteWorn }),
-      character_theme: () => ({ value: look.worn("character_theme"), options: castOptions, note: themeNote.textContent }),
+      character_theme: () => ({ value: look.worn("character_theme"), shows: themeShown, options: castOptions, note: themeNote.textContent }),
       character_motion: () => ({ value: look.worn("character_motion"), note: motionNote("phone") }),
     },
   });

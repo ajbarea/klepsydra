@@ -2060,7 +2060,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
      edge is drawn inside its box, which is taller than its line by what its margins give back. */
   .served .card .where:has(.gh:not([hidden]), a.branch:not([hidden])) { overflow: visible; }
   .served .card .gh:not([hidden]) { padding: 15px; margin: -15px; }
-  .served .card a.branch:not([hidden]) { position: relative; box-sizing: border-box; min-width: 44px; min-height: 44px; margin-block: -12px; border-color: transparent; }
+  .served .card a.branch:not([hidden]) { position: relative; box-sizing: border-box; min-width: 44px; min-height: 44px; padding-block: 12px; margin-block: -12px; border-color: transparent; } /* a name of two lines has its edge around both */
   .served .card a.branch::before { content: ""; position: absolute; inset: 11px -1px; border: 1px solid color-mix(in oklab, var(--on-card, var(--card-line)) 50%, var(--card-line)); border-radius: 6px; }
   .served .vs-seg { min-width: 44px; } /* beside the selector list above: 44 px both ways */
   .served .view-switch { height: auto; }

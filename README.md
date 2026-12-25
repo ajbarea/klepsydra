@@ -1123,8 +1123,8 @@ her threads shimmer between her floating plans) and returns to its first frame. 
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
 motion or with **Animated characters** off, where it never loads. A slim (done or dim) card and a wall under 500 px
-(one column) keep the still figure; the phone wall and engines that do not draw
-VP9's alpha (WebKit) show the first frame. A loop
+(one column) keep the still figure, but a phone in Comfortable plays the loop; engines that do not draw
+VP9's alpha (WebKit, so an iPhone) show the first frame. A loop
 is three files beside the character's faces (`-idle.webm` at twice the
 figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
 its first frame), rebuilt with the portrait's `-idle-full` copies by
@@ -1333,8 +1333,8 @@ PC** gives any row back. The choices stay in that phone's browser; the page tell
 
 Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
-show. Touch has no hover, so a card that cuts text short shows **Full text**,
-which unfolds it in place and asks the server nothing. A card's play button
+show. Touch has no hover, so a Compact card that cuts text short shows **Full text**,
+which unfolds it in place and asks the server nothing; in Comfortable a tap on the card opens the whole session. A card's play button
 plays its latest spoken reply on the phone. A session with Remote Control on
 (`/remote-control` in its terminal) shows **Open in Claude**, on its card and
 in the view a tap on the card opens, which opens that session on claude.ai or in the Claude app. The link appears at
@@ -1653,7 +1653,7 @@ The bar leaves out a count of none, the idle count and a chip that is all well w
 On the [phone wall](#fleet-on-your-phone) the streams are the same, under the range and **Details**, in one page
 that scrolls. Every agent's row is at least 44 px tall, for a finger. On its side the phone shows an ask beside the range. Tap a stream for its sheet: the task, the state, how the
 day was spent and, tapped on the past, a button that replays that moment. The streams wear the
-[density](#density) saved in the app.
+Density chosen on that phone.
 
 **Ctrl** + wheel, a touchpad pinch or **W** / **S** zoom (a plain wheel
 scrolls the page), drag or **A** / **D** pan, a click pins a river,

@@ -29,19 +29,23 @@ const KNOWN = {
  * starts afresh and a choice lasts as long as the page.
  */
 export function createLook({ storage = () => localStorage } = {}) {
-  let saved = {};
-  try {
-    const read = JSON.parse(storage().getItem(LOOK_KEY));
-    if (read && typeof read === "object") saved = read;
-  } catch { /* the starting look */ }
+  const read = () => {
+    try {
+      const kept = JSON.parse(storage().getItem(LOOK_KEY));
+      if (kept && typeof kept === "object" && !Array.isArray(kept)) return kept;
+    } catch { /* the starting look */ }
+    return {};
+  };
+  const saved = read();
   const mine = new Map(LOOK_ROWS.map((r) => {
     const own = Object.hasOwn(saved, r.id) && (saved[r.id] === PC || KNOWN[r.id](saved[r.id]));
     return [r.id, own ? saved[r.id] : r.phone.start ?? PC];
   }));
   const pc = new Map(LOOK_ROWS.map((r) => [r.id, r.fallback]));
-  const keep = () => {
+  // One row at a time, over what is there now: another tab may have changed the others.
+  const keep = (id) => {
     try {
-      storage().setItem(LOOK_KEY, JSON.stringify(Object.fromEntries(mine)));
+      storage().setItem(LOOK_KEY, JSON.stringify({ ...read(), [id]: mine.get(id) }));
     } catch { /* this page only */ }
   };
   return {
@@ -55,11 +59,11 @@ export function createLook({ storage = () => localStorage } = {}) {
     hear: (id, value) => void pc.set(id, value),
     choose(id, value) {
       mine.set(id, value);
-      keep();
+      keep(id);
     },
     follow(id) {
       mine.set(id, PC);
-      keep();
+      keep(id);
     },
   };
 }
@@ -107,6 +111,11 @@ export function createLookSheet({ look, wear, views, faces, openers }) {
     } else control = choices({ row, labelled, run: put, faces });
     const el = make("section", { className: `look-row type-${row.control.type}` }, make("div", { className: "look-head" }, label, same), ...control.parts, note);
     el.dataset.row = row.id;
+    // The choice already checked is the PC's, or stands in for one that failed: a tap makes it this phone's own.
+    el.addEventListener("click", (e) => {
+      const b = e.target.closest('[role="radio"][aria-checked="true"]');
+      if (b && (look.follows(row.id) || (!b.closest(".palette-schemes") && b.dataset.value !== String(look.worn(row.id))))) put(b.closest(".palette-schemes") ? look.worn(row.id) : b.dataset.value);
+    });
     sheet.body.append(el);
     return () => {
       const view = views[row.id]();
@@ -128,6 +137,8 @@ export function createLookSheet({ look, wear, views, faces, openers }) {
       rows ??= LOOK_ROWS.map(addRow); // made on the first tap: a wall never restyled fetches no faces
       sheet.open(b);
       paint();
+      // Each swiped row opens on its choice.
+      for (const on of sheet.body.querySelectorAll('.choice-cards [aria-checked="true"]')) on.parentElement.scrollLeft = on.offsetLeft - (on.parentElement.clientWidth - on.offsetWidth) / 2;
     });
   }
   return { paint, dialog: sheet.dialog };

@@ -57,6 +57,14 @@ test("Density as the PC's wears its choice, and Auto there is Comfortable here",
   }
 });
 
+test("two pages open on one phone keep each other's choices", () => {
+  const s = store();
+  const [a, b] = [fresh(s), fresh(s)];
+  a.choose("palette", "ocean");
+  b.choose("character_motion", false);
+  assert.deepEqual([fresh(s).worn("palette"), fresh(s).worn("character_motion")], ["ocean", false]);
+});
+
 test("storage that is blocked, cleared or damaged opens the starting look", () => {
   const blocked = createLook({ storage: () => { throw new Error("SecurityError"); } });
   assert.deepEqual(worn(blocked), START);
