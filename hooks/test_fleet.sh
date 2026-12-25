@@ -8,9 +8,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 hook="$here/klepsydra-fleet.sh"
 fixtures="$here/fixtures"
 work=$(mktemp -d)
-# shellcheck source=fleet/tests/isolate.sh
 real_home=$HOME
-. "$here/../fleet/tests/isolate.sh"; isolate "$work" KERYX_SRC # never this machine's own fleet
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" KERYX_SRC || exit 2 # never this machine's own fleet
 trap 'rm -rf "$work"' EXIT
 
 # Every test runs with a tmux that only logs its calls, so no run can touch a real server.

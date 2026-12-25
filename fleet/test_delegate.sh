@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 sock="dlg-test-$$"
 sockdir="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
 cleanup() {

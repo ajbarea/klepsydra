@@ -124,7 +124,7 @@ fi
 fake="$here/tests/fake_pane.py"
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/tests/isolate.sh"; isolate "$work" CAP_MUTATING # never this machine's own fleet
+. "$here/tests/isolate.sh" && isolate "$work" CAP_MUTATING || exit 2 # never this machine's own fleet
 export TZ=America/New_York
 export FLEET_SOCK="cap-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" KLEPSYDRA_DIR="$work/klepsydra" XDG_CONFIG_HOME="$work/xdg"

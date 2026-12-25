@@ -10,7 +10,7 @@ unset KERYX_VOICE
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 cleanup() {
   local p # the lock holders still running, and what each runs: one may be stopped
   for p in $(jobs -p); do { ps -o pid= --ppid "$p"; echo "$p"; } | xargs kill -KILL 2>/dev/null; done

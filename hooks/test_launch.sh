@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 launch="$here/klepsydra-launch.sh"
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/../fleet/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 unset KLEPSYDRA_BACKGROUND # a fleet pane's own, never this suite's
 # A headless job's own config folder sets an API key helper, which the
 # launcher refuses: the suite runs on none of its caller's.

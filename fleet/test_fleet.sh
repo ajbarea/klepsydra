@@ -10,9 +10,9 @@ unset COPILOT_HOME
 here=$(cd "$(dirname "$0")" && pwd)
 fake="$here/tests/fake_pane.py"
 work=$(mktemp -d) || exit 1
-# shellcheck source=fleet/tests/isolate.sh
 real_home=$HOME
-. "$here/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 export TZ=America/New_York # the fixtures' times are AJ's
 export FLEET_SOCK="fleet-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
@@ -9124,6 +9124,7 @@ snap_scratch() {
 }
 run_scratch() {
   env -i PATH="$work/guard:$PATH" HOME="$scratch/home" \
+    TMUX_TMPDIR="$TMUX_TMPDIR" \
     XDG_CONFIG_HOME="$scratch/xdg-cfg" XDG_STATE_HOME="$scratch/xdg-state" \
     XDG_DATA_HOME="$scratch/xdg-data" XDG_RUNTIME_DIR="$scratch/xdg-run" \
     FLEET_STATE="$scratch/state" FLEET_HOOK_DIR="$scratch/hooks" \

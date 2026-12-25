@@ -7,16 +7,19 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+import isolate  # noqa: E402
+
 # Suites the shared setup does not fit, each with what closes its doors instead.
 OWN_SETUP = {
     "fleet/test_finished.py": "its own home, state and roster per case",
     "fleet/test_holding.py": "its own home and state per case",
-    "fleet/test_ci_gate.py": "starts from an environment built by hand",
     "fleet/test_guard_log.py": "starts from an environment built by hand",
     "fleet/test_whatsnew.py": "starts from an environment built by hand",
     "fleet/test_orch_cost.py": "starts nothing and writes only what it makes",
@@ -34,9 +37,16 @@ class Isolate(unittest.TestCase):
         (self.bin / "tmux").write_text(FAKE_TMUX)
         (self.bin / "tmux").chmod(0o755)
         self.live = self.top / "live-tmux-folder"
+        self.uid = os.getuid()
+        (self.live / f"tmux-{self.uid}").mkdir(parents=True)
+        (self.top / "tmp").mkdir()
         self.env = {
             "PATH": f"{self.bin}:/usr/bin:/bin",
+            "TMPDIR": str(self.top / "tmp"),
             "HOME": str(self.top / "real-home"),
+            "USER": "real",
+            "FLEET_HEAVY_LOCK": "/real/heavy.lock",
+            "SSH_AUTH_SOCK": "/real/agent",
             "TMUX_TMPDIR": str(self.live),
             "TMUX": f"{self.live}/tmux-{os.getuid()}/klepsydra,1,0",
             "REGISTRY": "/real/panes.tsv",  # what #860 inherited
@@ -51,7 +61,7 @@ class Isolate(unittest.TestCase):
         """BODY as a shell suite would run it, after isolate."""
         text = f"""set -uo pipefail
 work=$(mktemp -d {self.top}/suite.XXXX)
-. {HERE}/isolate.sh; isolate "$work" {" ".join(keep)}
+. {HERE}/isolate.sh && isolate "$work" {" ".join(keep)} || exit 2
 trap 'echo cleaned' EXIT
 {body}
 echo reached-the-end
@@ -68,11 +78,28 @@ echo reached-the-end
         out = self.suite("env; type helper", "KNOB").stdout
         got = dict(line.split("=", 1) for line in out.splitlines() if re.match(r"\w+=", line))
         self.assertEqual(got["KNOB"], "asked for")
-        for name in ("REGISTRY", "XDG_STATE_HOME", "GIT_DIR", "GH_TOKEN", "TMUX"):
+        self.assertEqual(got["USER"], "fleet-test")
+        for name in ("REGISTRY", "XDG_STATE_HOME", "GIT_DIR", "GH_TOKEN", "TMUX", "SSH_AUTH_SOCK"):
             self.assertNotIn(name, got)
         self.assertNotIn("inherited", out)
-        for name in ("HOME", "TMUX_TMPDIR", "KLEPSYDRA_DIR", "FLEET_BRIEFING", "KLEPSYDRA_STAGE_ROOT"):
+        moved = "HOME TMUX_TMPDIR KLEPSYDRA_DIR KLEPSYDRA_STAGE_ROOT FLEET_BRIEFING FLEET_HEAVY_LOCK"
+        for name in moved.split():
             self.assertRegex(got[name], rf"^{self.top}/suite\.")
+
+    def test_no_setting_of_the_fleet_is_kept(self):
+        """Every variable a fleet script reads with a default of its own."""
+        code = "".join(f.read_text() for f in (*ROOT.glob("fleet/*.sh"), *ROOT.glob("hooks/klepsydra-*.sh")))
+        read = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*):?-", code))
+        self.assertIn("FLEET_STATE", read)
+        self.assertGreater(len(read), 50)
+        ours = {n for n in read if n.startswith(("FLEET_", "KLEPSYDRA_", "KERYX_", "GH_", "GIT_", "XDG_", "CLAUDE"))}
+        self.assertEqual(ours & isolate.KEEP, {"FLEET_HEAVY_HELD"})
+
+    def test_a_callers_variable_of_a_suites_own_name_does_no_harm(self):
+        self.env |= {"work": "/real/work", "mine": "/real/mine"}
+        r = self.suite('echo "[$work]"; env')
+        self.assertIn(f"[{self.top}/suite.", r.stdout, r.stderr)
+        self.assertNotIn("/real/", r.stdout)
 
     def test_every_default_of_lib_sh_lands_in_the_suite_folder(self):
         names = "FLEET_STATE KLEPSYDRA_DIR FLEET_LOG FLEET_HOOK_DIR FLEET_BRIEFING REGISTRY FLEET_DEFAULT_CONFIG"
@@ -82,30 +109,99 @@ echo reached-the-end
         for row in rows:
             self.assertRegex(row, rf"^\w+={self.top}/suite\.")
 
-    def test_a_call_on_the_live_server_stops_the_suite_at_once(self):
+    def test_a_call_outside_the_suites_folder_stops_it_at_once(self):
+        live = f"{self.live}/tmux-{self.uid}"
         for call in (
             "tmux -L klepsydra kill-server",  # lib.sh's default, after a dropped FLEET_SOCK
             "tmux kill-server",
             "tmux -f /dev/null -Lklepsydra kill-server",
-            "env -u TMUX_TMPDIR tmux -L klepsydra kill-server",
-            f"tmux -S {self.live}/tmux-{os.getuid()}/other kill-server",
+            'TMUX="$work/x.sock,1,0" tmux -uL klepsydra kill-server',
+            "env -u TMUX_TMPDIR tmux -L mine kill-server",
+            'TMUX_TMPDIR="$work/gone" tmux -L mine kill-server',  # tmux then uses /tmp
+            f"TMUX_TMPDIR={self.live} tmux -L mine kill-server",
+            f"tmux -S {live}/other kill-server",
+            f"tmux -S /tmp//tmux-{self.uid}/klepsydra kill-server",
+            f"cd {self.live}; tmux -S tmux-{self.uid}/klepsydra kill-server",
+            f'tmux -S "$work/../../{self.live.name}/tmux-{self.uid}/klepsydra" kill-server',
+            f'ln -s {live} "$work/way"; tmux -S "$work/way/klepsydra" kill-server',
+            f'ln -s {live}/klepsydra "$work/s"; tmux -S "$work/s" kill-server',
+            f'ln -s {live}/klepsydra "$TMUX_TMPDIR/tmux-{self.uid}/s"; tmux -L s kill-server',
+            "tmux -L ../klepsydra kill-server",
+            f"TMUX={live}/klepsydra,1,0 tmux kill-server",
+            "tmux -Z kill-server",
             "bash -c 'tmux -L klepsydra kill-server' 2>/dev/null || true",
         ):
             with self.subTest(call):
-                # env -u leaves tmux's own default, /tmp: count that as the live folder there.
-                if "env -u" in call:
-                    self.env.pop("TMUX_TMPDIR", None)
                 r = self.suite(call)
-                self.env["TMUX_TMPDIR"] = str(self.live)
                 self.assertEqual(r.returncode, 143, r.stderr)
                 self.assertNotIn("reached-the-end", r.stdout)
                 self.assertIn("cleaned", r.stdout)
                 self.assertEqual(self.calls(), [])
 
     def test_a_suites_own_sockets_reach_tmux(self):
-        r = self.suite('tmux -L mine-$$ ls; tmux -S "$work/x.sock" ls; TMUX="$work/x.sock,1,0" tmux ls; tmux -V')
+        own = (
+            "tmux -L mine-$$ ls",
+            "tmux -f klepsydra.conf -L mine ls",
+            "tmux -2uLmine new-session -L klepsydra",
+            'tmux -S "$work/x.sock" ls',
+            'cd "$work"; tmux -S x.sock ls',
+            'TMUX="$work/x.sock,1,0" tmux ls',
+            'mkdir "$work/b"; TMUX_TMPDIR="$work/b" tmux -L mine ls',
+            "tmux -V",
+        )
+        r = self.suite("; ".join(own))
         self.assertIn("reached-the-end", r.stdout, r.stderr)
-        self.assertEqual(len(self.calls()), 4)
+        self.assertEqual(len(self.calls()), len(own))
+        self.assertIn("real: -L mine-", self.calls()[0])
+
+    def test_tmux_can_make_no_server_of_the_live_name_in_the_suites_folder(self):
+        r = self.suite(f'cd "$TMUX_TMPDIR/tmux-{self.uid}" && [ -d default ] && [ -d klepsydra ] || exit 9')
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_process_that_outlives_the_suite_still_meets_the_front(self):
+        late = "(sleep 1; tmux -L klepsydra kill-server; echo rc=$? >{0}/late) >/dev/null 2>&1 &"
+        r = self.suite(late.format(self.top) + ' rm -rf "${work:?}"')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for _ in range(100):
+            if (self.top / "late").exists() and (self.top / "late").read_text():
+                break
+            time.sleep(0.1)
+        self.assertEqual((self.top / "late").read_text(), "rc=97\n")
+        self.assertEqual(self.calls(), [])
+
+    def test_a_front_never_stops_a_process_that_took_the_suites_number(self):
+        r = self.suite("command -v tmux; echo pid=$$")
+        front, pid = Path(r.stdout.splitlines()[0]), re.search(r"pid=(\d+)", r.stdout)[1]
+        other = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        text = front.read_text()
+        self.assertIn(f"kill -TERM {pid}\n", text)
+        front.write_text(text.replace(pid, str(other.pid)))
+        done = subprocess.run([front, "-L", "klepsydra", "ls"], env=self.env, capture_output=True)
+        self.assertEqual(done.returncode, 97)
+        time.sleep(0.2)
+        self.assertIsNone(other.poll())
+
+    def test_a_suite_in_a_suite_reaches_only_its_own_sockets(self):
+        inner = f"""in=$(mktemp -d); . {HERE}/isolate.sh && isolate "$in" || exit 2; {{0}}; echo inner-end"""
+        for call, ends in (("tmux -L mine ls", True), ('tmux -S "$OUTER/x" ls', False)):
+            with self.subTest(call):
+                body = inner.format(call.replace("$OUTER", str(self.top / "tmp")))
+                r = self.suite(f"bash -c '{body}'")
+                self.assertEqual("inner-end" in r.stdout, ends, r.stderr)
+        self.assertEqual(self.calls(), ["real: -L mine ls"])
+
+    def test_old_fronts_go_and_new_ones_stay(self):
+        fronts = lambda: sorted(self.top.glob("tmp/fleet-suite-tmux-*/tmux"))  # noqa: E731
+        self.suite(":")
+        self.suite(":")
+        self.assertEqual(len(fronts()), 2)
+        os.utime(fronts()[0], (1, 1))
+        gone = fronts()[0]
+        self.suite(":")
+        self.assertEqual(len(fronts()), 2)
+        self.assertFalse(gone.parent.exists())
 
     def test_no_folder_or_no_python_stops_the_suite(self):
         for broken in ("isolate ''", "isolate /no/such/folder", 'PATH=/nonexistent isolate "$work"'):
@@ -113,6 +209,9 @@ echo reached-the-end
                 r = self.suite(broken)
                 self.assertEqual(r.returncode, 2, r.stderr)
                 self.assertNotIn("reached-the-end", r.stdout)
+        (self.bin / "python3").write_text("#!/bin/sh\n")  # says nothing, and that it went well
+        (self.bin / "python3").chmod(0o755)
+        self.assertEqual(self.suite("").returncode, 2)
 
     def test_a_python_suite_gets_the_same(self):
         code = f"""
@@ -135,6 +234,7 @@ print("reached-the-end")
 
 
 class EverySuite(unittest.TestCase):
+    # Not looked at here: fleet/guard/ (commands as text), fleet/root/ and scripts/.
     def test_every_suite_uses_it(self):
         suites = [
             p
@@ -144,7 +244,7 @@ class EverySuite(unittest.TestCase):
         self.assertGreater(len(suites), 25)
         for p in suites:
             name = str(p.relative_to(ROOT))
-            used = re.search(r'^(?:\. .*/isolate\.sh"; isolate "\$\w+"|isolate\.here\()', p.read_text(), re.M)
+            used = re.search(r'^(?:\. "\$.*/isolate\.sh" && isolate "\$\w+".* \|\| exit 2 #|isolate\.here\()', p.read_text(), re.M)
             with self.subTest(name):
                 self.assertNotEqual(bool(used), name in OWN_SETUP, "uses isolate, or stands in OWN_SETUP")
 

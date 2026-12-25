@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$root/fleet/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
+. "$root/fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 trap 'rm -rf -- "${work:?}"' EXIT
 
 pass=0 fail=0

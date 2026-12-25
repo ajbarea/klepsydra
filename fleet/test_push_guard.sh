@@ -14,7 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 PG=${PUSH_GUARD:-$here/push-guard.sh}
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/tests/isolate.sh"; isolate "$work" PUSH_GUARD # never this machine's own fleet
+. "$here/tests/isolate.sh" && isolate "$work" PUSH_GUARD || exit 2 # never this machine's own fleet
 cleanup() { rm -rf -- "${work:?}"; }
 trap cleanup EXIT
 cd "$work" || exit 1 # a hook that falls back to $PWD never reaches the caller's checkout

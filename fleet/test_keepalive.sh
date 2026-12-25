@@ -207,7 +207,7 @@ if [[ ${1:-} == --mutate ]]; then mutants run; exit; fi
 
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/tests/isolate.sh"; isolate "$work" KEEPALIVE_SH # never this machine's own fleet
+. "$here/tests/isolate.sh" && isolate "$work" KEEPALIVE_SH || exit 2 # never this machine's own fleet
 trap 'rm -rf -- "${work:?}"' EXIT
 pass=0 fail=0
 check() { # NAME GOT WANT

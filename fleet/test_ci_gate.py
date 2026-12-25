@@ -18,6 +18,10 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+isolate.here("CI_GATE_SRC", "CI_GATE_MUTATING")  # its git and gh runs start from this environment
 GATE = Path(os.environ.get("CI_GATE_SRC", HERE / "ci_gate.py")).resolve()
 ZERO = "0" * 40
 MANIFEST_NAME = "ci-gate.toml"

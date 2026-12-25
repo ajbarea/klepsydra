@@ -8,7 +8,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 trap 'tmux -L "rc-test-$$" kill-server 2>/dev/null; rm -rf -- "${work:?}"' EXIT
 
 pass=0 fail=0

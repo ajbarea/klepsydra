@@ -8,7 +8,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$root/fleet/tests/isolate.sh"; isolate "$work" # never this machine's own fleet
+. "$root/fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 trap 'rm -rf -- "${work:?}"' EXIT
 STRACE=${STRACE:-strace}
 if ! command -v "$STRACE" >/dev/null 2>&1; then

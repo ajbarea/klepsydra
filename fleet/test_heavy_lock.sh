@@ -9,26 +9,27 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$root/fleet/tests/isolate.sh"; isolate "$work" RUN_S # never this machine's own fleet
-export TMUX_TMPDIR="$work/tmux" # every -L socket the suites make lands here
-# A suite killed by KILL never removes its own mktemp folder: it lands here.
+. "$root/fleet/tests/isolate.sh" && isolate "$work" RUN_S || exit 2 # never this machine's own fleet
+# A suite makes its folder here, its tmux sockets inside; one killed by KILL never removes it.
 export TMPDIR="$work/t"
 # The wall's app folder: a private one, with no history folder until a case makes it.
 export KLEPSYDRA_DIR="$work/kd"
 unset CLAUDE_CODE_SESSION_ID # set per case
-mkdir -p "$TMUX_TMPDIR" "$TMPDIR"
-sockdir="$TMUX_TMPDIR/tmux-$(id -u)"
+mkdir -p "$TMPDIR"
 lock="$work/heavy.lock"
 RUN_S=${RUN_S:-6}
-servers() { # the live tmux servers under $sockdir, one socket name per line
-  local s
-  for s in "$sockdir"/*; do
-    [[ -S $s ]] && tmux -S "$s" has-session 2>/dev/null && echo "${s##*/}"
+servers() { # the tmux servers of the suites under $TMPDIR: PID SOCKET a line
+  local s pid
+  for s in "$TMPDIR"/*/tmux/tmux-*/*; do
+    [[ -S $s ]] && pid=$(tmux -S "$s" display-message -p '#{pid}' 2>/dev/null) && echo "$pid $s"
   done
 }
+stop_servers() {
+  local pid s
+  while read -r pid s; do tmux -S "$s" kill-server 2>/dev/null; done < <(servers)
+}
 cleanup() {
-  local s
-  for s in "$sockdir"/*; do [[ -S $s ]] && tmux -S "$s" kill-server 2>/dev/null; done
+  stop_servers
   rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
@@ -49,22 +50,25 @@ for suite in fleet/test_fleet.sh hooks/test_launch.sh; do
   # A server must be up mid-run, or the stop below proves nothing.
   flock "$lock" timeout -s TERM "$RUN_S" bash "$root/$suite" >/dev/null 2>&1 &
   job=$!
-  up=no
+  up=""
   for _ in $(seq 1 $((RUN_S * 10 - 10))); do
-    [[ -n $(servers) ]] && { up=yes; break; }
+    up=$(servers)
+    [[ -n $up ]] && break
     sleep 0.1
   done
-  check "a tmux server runs while the suite does" "$up" "yes"
+  check "a tmux server runs while the suite does" "$([[ -n $up ]] && echo yes || echo no)" "yes"
   wait "$job"
   sleep 0.5 # the trap's kill-server
-  check "stopped by TERM: its tmux servers are gone" "$(servers | tr '\n' ' ')" ""
+  # By process number: the suite's cleanup removes the sockets, whether or not the servers went.
+  check "stopped by TERM: its tmux servers are gone" \
+    "$(while read -r pid s; do [[ ! -d /proc/$pid ]] || echo "$pid"; done <<<"$up")$(servers)" ""
   check "and the lock is free" "$(flock -n "$lock" true && echo free || echo held)" "free"
 
   flock "$lock" timeout -s KILL "$RUN_S" bash "$root/$suite" >/dev/null 2>&1
-  left=$(servers | tr '\n' ' ')
+  left=$(servers)
   check "stopped by KILL: a server outlives it (no trap can run)" "$([[ -n $left ]] && echo yes || echo no)" "yes"
   check "yet the lock is free" "$(flock -n "$lock" true && echo free || echo held)" "free"
-  for s in $left; do tmux -S "$sockdir/$s" kill-server 2>/dev/null; done
+  stop_servers
 done
 
 echo "fleet/heavy.sh (#291 reviews 4 and 5), one slot"
