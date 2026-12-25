@@ -19,6 +19,10 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+isolate.here()  # before anything reads a default: never this machine's own fleet
 SHARED = HERE.parent / "src-tauri/fleet/tests/fixtures/log"
 SCHEMA = json.loads((SHARED / "log_schema.json").read_text())
 SAMPLES = [

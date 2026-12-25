@@ -8,6 +8,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 hook="$here/klepsydra-fleet.sh"
 fixtures="$here/fixtures"
 work=$(mktemp -d)
+real_home=$HOME
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" KERYX_SRC || exit 2 # never this machine's own fleet
 trap 'rm -rf "$work"' EXIT
 
 # Every test runs with a tmux that only logs its calls, so no run can touch a real server.
@@ -150,7 +153,7 @@ g -C "$repos/klepsydra" remote set-url origin https://github.com/ajbarea/klepsyd
 
 # keryx names the same repos; when its source is here, ask it directly. A
 # KERYX_SRC that names no source fails, so CI cannot skip the parity.
-keryx_src=${KERYX_SRC:-$HOME/ajsoftworks/keryx/src}
+keryx_src=${KERYX_SRC:-$real_home/ajsoftworks/keryx/src}
 if [[ -f "$keryx_src/keryx/hook.py" ]]; then
   for p in klepsydra klepsydra/src/deep klepsydra/.claude/worktrees/fleet ideas/vendor/subsrc subsrc loose/notes crlf; do
     got=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from keryx.hook import source_name; print(source_name(sys.argv[2]))' \

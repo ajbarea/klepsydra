@@ -7,6 +7,8 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 launch="$here/klepsydra-launch.sh"
 work=$(mktemp -d) || exit 1
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 # Every process this suite started that still runs, however it was detached: each has this
 # run's own T. A suite cut short, or a launcher broken on purpose, leaves its logins to this.
 started() { env -u T grep -lsxzF -- "T=$work/t" /proc/[0-9]*/environ | cut -d/ -f3; }

@@ -13,6 +13,8 @@ unset KERYX_VOICE ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE FLEET
 here=$(cd "$(dirname "$0")" && pwd)
 fx=$here/fixtures
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 cleanup() { rm -rf -- "${work:?}"; }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM

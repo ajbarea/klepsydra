@@ -153,7 +153,7 @@ M = [
     ("room: nothing parsed read as spent", "if [[ -z $ACC || -z $ENG ]]; then ROOM=unread", "if [[ -z $ACC ]]; then ROOM=unread"),
 ]
 # A fourth element names the file mutated (lib.sh's shared predicates); else keepalive.sh.
-FILES = ("keepalive.sh", "lib.sh", "flog.jq", "cap.sh", "recover.sh", "doctor.sh", "ci_watch.py", "fleet_version.py", "applog.py", "test_keepalive.sh")
+FILES = ("keepalive.sh", "lib.sh", "flog.jq", "cap.sh", "recover.sh", "doctor.sh", "ci_watch.py", "fleet_version.py", "applog.py", "tests/isolate.sh", "tests/isolate.py", "test_keepalive.sh")
 src = {f: open(os.path.join(here, f), encoding="utf-8").read() for f in FILES}
 M = [m if len(m) == 4 else (*m, "keepalive.sh") for m in M]
 bad = [(name, f, src[f].count(a)) for name, a, _, f in M if src[f].count(a) != 1]
@@ -179,6 +179,7 @@ def run(m):
     name, a, b, f = m
     d = tempfile.mkdtemp()
     try:
+        os.mkdir(os.path.join(d, "tests"))
         for g in FILES:
             open(os.path.join(d, g), "w", encoding="utf-8").write(src[g].replace(a, b) if g == f else src[g])
         r = subprocess.run(["bash", os.path.join(d, "test_keepalive.sh")],
@@ -206,6 +207,8 @@ PY
 if [[ ${1:-} == --mutate ]]; then mutants run; exit; fi
 
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh" && isolate "$work" KEEPALIVE_SH || exit 2 # never this machine's own fleet
 trap 'rm -rf -- "${work:?}"' EXIT
 pass=0 fail=0
 check() { # NAME GOT WANT

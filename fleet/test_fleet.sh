@@ -10,6 +10,9 @@ unset COPILOT_HOME
 here=$(cd "$(dirname "$0")" && pwd)
 fake="$here/tests/fake_pane.py"
 work=$(mktemp -d) || exit 1
+real_home=$HOME
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 export TZ=America/New_York # the fixtures' times are AJ's
 export FLEET_SOCK="fleet-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
@@ -27,7 +30,7 @@ export FLEET_PRS=0 FLEET_LIVE_CONF=0 FLEET_VOICES=0 FLEET_BROWSERS=0 FLEET_KERYX
 # manager unless a case says so.
 printf 'testhost\n' >"$work/hostname"
 export KLEPSYDRA_STATE="$work/klepsydra-state" KLEPSYDRA_HOSTNAME="$work/hostname" FLEET_SYSTEMD_BOOTED="$work/no-systemd"
-real_keryx_config=${HOME}/.config/keryx/config.json
+real_keryx_config=$real_home/.config/keryx/config.json
 real_keryx_sum=$(sha256sum "$real_keryx_config" 2>/dev/null | cut -d' ' -f1)
 # A copy as it was, so a change can be told apart from a toggle.
 real_keryx_copy="$work/real-keryx-config.json"
@@ -117,8 +120,8 @@ keryx_quit_event() { # AT SLACK [LOG...]
   if (( $# )); then
     logs=("$@")
   else
-    for f in "${XDG_STATE_HOME:-$HOME/.local/state}/keryx/log/daemon.log" \
-             "${XDG_STATE_HOME:-$HOME/.local/state}/keryx/log/daemon.log.1"; do
+    for f in "$real_home/.local/state/keryx/log/daemon.log" \
+             "$real_home/.local/state/keryx/log/daemon.log.1"; do
       [[ -r $f ]] && logs+=("$f")
     done
   fi
@@ -1904,7 +1907,7 @@ check "the tail, skill context, README and AGENTS.md say make pre-push takes its
 # by the mode it picks (#841), and the tail, skill context and CI still name it.
 check "#841: make shellcheck runs its runner bare, which takes its own slots, and the tail, skill context and CI name it" \
   "$(make -s -n -C "$here/.." shellcheck FLEET_HEAVY_HELD= SHELLCHECK=sc) | $(grep -c 'fleet/heavy.sh' "$here/../scripts/shellcheck.sh" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make shellcheck" "$here/brief-tail.md") $(grep -c "make shellcheck" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make shellcheck .*FLEET_HEAVY_HELD=1" "$here/../.github/workflows/ci.yml")" \
-  "sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/root/*.sh fleet/root/wsl-defrag fleet/fleet | 1 1 1 1"
+  "sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/tests/*.sh fleet/guard/*.sh fleet/root/*.sh fleet/root/wsl-defrag fleet/fleet | 1 1 1 1"
 # Any doc, anywhere on a line: a heavy suite or the tree's shellcheck run by
 # hand, or the heavy lock taken without -o. Plans are
 # history, so they are left out. A sweep with no docs to read says so.
@@ -2649,10 +2652,10 @@ SD_COP="c02cc82b-f6a3-4718-afe7-e62d5c2257f9"
 # The agy record ran on another boot (no pid); the Copilot one's pid no longer runs on this boot.
 mkdir -p "$work/p895g"
 printf 'aaaaaaaa-0000-4000-8000-000000000895\n' >"$work/b895g"
-jq -cn --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
-  '{v:1,session_id:$id,engine:"agy",name:"feat/doctor-stale-done-883",role:null,state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-agy883",pane:"%0"},launch_dir:$dir,host:{boot:"99999999-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_AGY.json"
-jq -cn --arg id "$SD_COP" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
-  '{v:1,session_id:$id,engine:"copilot",state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-cop883",pane:"%0"},launch_dir:$dir,claude:{pid:7777,start:987654},host:{boot:"aaaaaaaa-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_COP.json"
+jq -cn --arg w "$work" --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,engine:"agy",name:"feat/doctor-stale-done-883",role:null,state:"done",state_at:$at,ended:null,tmux:{socket:($w + "/no-such-agy883"),pane:"%0"},launch_dir:$dir,host:{boot:"99999999-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_AGY.json"
+jq -cn --arg w "$work" --arg id "$SD_COP" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,engine:"copilot",state:"done",state_at:$at,ended:null,tmux:{socket:($w + "/no-such-cop883"),pane:"%0"},launch_dir:$dir,claude:{pid:7777,start:987654},host:{boot:"aaaaaaaa-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_COP.json"
 sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
 check "#895: doctor flags stale done agy and copilot sessions" \
   "$(grep '^warn done sessions:' <<<"$sd_out" | grep -c 'c01cc82b.*c02cc82b\|c02cc82b.*c01cc82b')" "1"
@@ -2666,8 +2669,8 @@ check "#895: fleet close <id> marks gone agy and copilot records ended and clear
 rm -f -- "$sd/fleet/$SD_AGY.json" "$sd/fleet/$SD_COP.json"
 # #895 review: with no pid or boot on record and no live pane there is no evidence the
 # process ended, so close refuses instead of marking it gone.
-jq -cn --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
-  '{v:1,session_id:$id,engine:"agy",state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-agy883",pane:"%0"},launch_dir:$dir}' >"$sd/fleet/$SD_AGY.json"
+jq -cn --arg w "$work" --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,engine:"agy",state:"done",state_at:$at,ended:null,tmux:{socket:($w + "/no-such-agy883"),pane:"%0"},launch_dir:$dir}' >"$sd/fleet/$SD_AGY.json"
 c_agy=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c01cc82b 2>&1); rc_agy=$?
 check "#895 review: a record with no pid, no boot and no live pane is refused (check: no_pid), not marked gone" \
   "$rc_agy|$(grep -c '\[check: no_pid;' <<<"$c_agy")|$(jq -r .ended "$sd/fleet/$SD_AGY.json")" "1|1|null"
@@ -9121,6 +9124,7 @@ snap_scratch() {
 }
 run_scratch() {
   env -i PATH="$work/guard:$PATH" HOME="$scratch/home" \
+    TMUX_TMPDIR="$TMUX_TMPDIR" \
     XDG_CONFIG_HOME="$scratch/xdg-cfg" XDG_STATE_HOME="$scratch/xdg-state" \
     XDG_DATA_HOME="$scratch/xdg-data" XDG_RUNTIME_DIR="$scratch/xdg-run" \
     FLEET_STATE="$scratch/state" FLEET_HOOK_DIR="$scratch/hooks" \

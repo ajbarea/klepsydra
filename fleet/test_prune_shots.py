@@ -11,6 +11,10 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+isolate.here()  # before anything reads a default: never this machine's own fleet
 NOW = time.mktime(time.strptime("2026-10-29", "%Y-%m-%d")) + 12 * 3600
 
 FAKE_GH = """#!/usr/bin/env bash
@@ -24,6 +28,34 @@ exit 0
 
 def img(path: str) -> str:
     return f'<img src="https://github.com/ajbarea/fleet-briefing/blob/main/shots/{path}?raw=true" width="320">'
+
+
+# prune_shots.py, unless it is aimed anywhere but this test's folder. The check reads what the
+# script will act on, from outside it: one inside it would break along with it.
+AIMED = """
+import os, sys
+top, here, *sys.argv = sys.argv[1:]
+sys.path.append(here)
+import prune_shots
+for name in ("REPO", "GH", "STATE"):
+    aim = os.path.realpath(getattr(prune_shots, name))
+    if not aim.startswith(top + os.sep):
+        sys.exit(f"STOPPED: {name} is {aim}, outside the test's folder")
+sys.exit(prune_shots.main())
+"""
+
+
+def aimed(top, *args):
+    return [
+        sys.executable,
+        "-I",
+        "-c",
+        AIMED,
+        os.path.realpath(top),
+        str(HERE),
+        "prune_shots.py",
+        *args,
+    ]
 
 
 def fresh(env, expr):
@@ -124,7 +156,7 @@ class PruneShots(unittest.TestCase):
             "GIT_COMMITTER_EMAIL": "t@t",
         }
         out = subprocess.run(
-            [sys.executable, "-I", str(HERE / "prune_shots.py"), *args],
+            aimed(self.tmp, *args),
             capture_output=True,
             text=True,
             env=env,
@@ -268,7 +300,7 @@ class PruneShots(unittest.TestCase):
             "GH_CALLS": str(self.calls),
         }
         out = subprocess.run(
-            [sys.executable, "-I", str(HERE / "prune_shots.py"), "--apply"],
+            aimed(self.tmp, "--apply"),
             capture_output=True,
             text=True,
             env=env,
@@ -307,7 +339,7 @@ class PruneShots(unittest.TestCase):
             "GIT_COMMITTER_EMAIL": "t@t",
         }
         prune = subprocess.Popen(
-            [sys.executable, "-I", str(HERE / "prune_shots.py"), "--apply"],
+            aimed(self.tmp, "--apply"),
             env=env,
             stdout=subprocess.PIPE,
             text=True,

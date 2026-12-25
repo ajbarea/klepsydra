@@ -43,7 +43,7 @@ requires = ["uvx"]
 id = "shellcheck"
 class = "shellcheck"
 ci = ["ci.yml/forks/Shell lint"]
-paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "scripts/idle/*.sh", "fleet/*.sh", "fleet/guard/*.sh", "fleet/root/*.sh", "fleet/root/wsl-defrag", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
+paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "scripts/idle/*.sh", "fleet/*.sh", "fleet/tests/*.sh", "fleet/guard/*.sh", "fleet/root/*.sh", "fleet/root/wsl-defrag", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
 # CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
 # reaches files the change never touched. It takes a heavy slot itself.
 run = "make --no-print-directory shellcheck"
@@ -99,6 +99,13 @@ class = "tests"
 ci = ["ci.yml/test/statusLine hook tests"]
 paths = ["**"]
 run = "bash statusline/test_statusline.sh"
+
+[[check]]
+id = "suite-isolation"
+class = "tests"
+ci = ["ci.yml/test/Suite isolation tests"]
+paths = ["**"]
+run = "python3 -I fleet/tests/test_isolate.py"
 
 [[check]]
 id = "orchestrator-hooks"
