@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/wall-comfortable.png" alt="The fleet wall at 1920 px: eight session cards in two rows, each with a portrait, status and Open terminal, and most with a repo and branch and the last reply; the first waits for an answer, the second for approval, the fourth shows an API error" width="900">
+  <img src="assets/wall-comfortable.png" alt="The fleet wall at 1920 px: nine session cards in three rows, each with a character's figure, a task, a repo and a status strip with Open terminal; Hephaestus has just arrived and waits for approval, two more wait on you, the fourth shows an API error" width="900">
 </p>
 
 <h1 align="center">klepsydra</h1>
@@ -539,7 +539,7 @@ itself alone; the tray's puts keryx back to **Orchestrator only**.
 [Watch it for 16 seconds](assets/settings.mp4).
 
 <p align="center">
-  <img src="assets/settings.png" alt="The Settings page at 1920 px: rows for density, the Needs you layout, the character set and the meter, and beside them a small desktop showing the DiceBear characters" width="800">
+  <img src="assets/settings.png" alt="The Settings page at 1920 px: the palette, density and Needs you layout, and beside them a small desktop showing Hephaestus, Athena and a list of agents" width="800">
 </p>
 
 Press `/` to search by name, description, choice or an everyday word (`audio` finds
@@ -940,7 +940,7 @@ title bar.
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts and buttons above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the counts, the view and size switches and New Claude above" width="480">
 </p>
 
 On Windows, **Split with terminal** (the icon beside **Ledger**'s) puts the wall on the

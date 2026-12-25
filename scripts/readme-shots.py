@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 import oxipng
 from PIL import Image
@@ -138,9 +139,11 @@ def arrival(browser, port, width, height, n):
     before = {**snapshot, "sessions": [s for s in every if s["face"] != "am_michael"]}
     page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=SCHEME)
     page.add_init_script(suite.TAURI_STUB % json.dumps(before))
+    page.add_init_script("window.__layout = 'B';")  # two rooms: no Needs you panel opens beside the cards
     page.goto(f"http://127.0.0.1:{port}/src/wall.html")
     page.wait_for_function("document.getElementById('wall').children.length > 0")
     suite.pick(page, "comfortable")
+    page.evaluate("document.activeElement.blur()")
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate("(s) => window.__channel.onmessage(s)", {**snapshot, "sessions": every})
     page.wait_for_timeout(ARRIVAL_SHOT_MS)
@@ -186,6 +189,16 @@ def today(browser, port):
     page.keyboard.press("t")
     page.wait_for_function("document.querySelectorAll('#water-clock .src').length > 3")
     page.click("#wc-newcomer [data-show='']")  # the first visit's line, once answered
+    page.wait_for_timeout(SETTLE_MS)
+    shot = page.screenshot()
+    page.close()
+    return shot
+
+
+def settings(browser, port):
+    """The Settings page at 1920, its commands answered by the wall suite's stub."""
+    page = suite.open_settings(types.SimpleNamespace(browser=browser, port=port), scheme=SCHEME)
+    page.evaluate("document.activeElement.blur()")
     page.wait_for_timeout(SETTLE_MS)
     shot = page.screenshot()
     page.close()
@@ -246,8 +259,8 @@ def main():
         # Three accounts and no sessions: the keeper at rest.
         save(bar(browser, port, 1000, 200, "", json.dumps({"sessions": []})), "two-accounts")
 
-        # The wall maximised at 1920: eight cards, Comfortable, as Hephaestus arrives.
-        page = arrival(browser, port, 1920, 1000, 8)
+        # The wall maximised at 1920: nine cards, Comfortable, as Hephaestus arrives.
+        page = arrival(browser, port, 1920, 1000, 9)
         save(page.screenshot(clip=page.evaluate(CARDS)), "wall-comfortable")
         page.close()
 
@@ -278,6 +291,7 @@ def main():
         page.close()
 
         save(today(browser, port), "today")
+        save(settings(browser, port), "settings")
 
         phone_wall(browser)
         browser.close()
