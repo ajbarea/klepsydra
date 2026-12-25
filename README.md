@@ -1845,6 +1845,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet delegate TASK-FILE` | Hands read-only work to a locked agy or Copilot lane. See [docs/engines.md](docs/engines.md). |
 | `fleet headless NAME BRIEF` | Runs a job as `claude -p` on the API credit, capped. See [docs/headless.md](docs/headless.md). |
 | `fleet voices [MODE]` | Sets keryx to Settings' Voices mode now. |
+| `fleet tidy held`, `fleet tidy undo ID...` | What cleanup moved to the holding folder, and the command that puts it back exactly where it was. |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
 | `fleet install` / `fleet cutover` | Install the scripts and units; move the eleven units (twelve with `wsl-mem-watch.service` when installed) onto the installed files. |
 
@@ -1887,6 +1888,7 @@ bash scripts/test_measure_memory.sh      # the release memory check
 bash scripts/test_build_windows.sh       # the Windows build's stage-name check
 python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
 python3 -I fleet/test_prune_shots.py     # fleet shots, against a fake gh
+python3 -I fleet/test_holding.py         # the holding folder and undo, killed at every step; --mutate breaks each guard
 python3 -I fleet/test_whatsnew.py        # What's new: the record of an install and the list, against a fake gh
 bash fleet/test_sync_mirror.sh          # the briefing Drive mirror refusals
 python3 -I fleet/test_ci_watch.py        # CI watch: which runs count, triage once, Dependabot, 304s

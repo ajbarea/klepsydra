@@ -43,6 +43,7 @@
 #                         --if-changed only a mode not yet applied, --check only report
 #   fleet pause NAME WHY  set aside an agent whose session is gone (paused.tsv keeps its row)
 #   fleet unpause NAME    put it back; the next fleet recover launches it
+#   fleet tidy held | undo ID...  what cleanup moved to the holding folder, and the way back (#621)
 #   fleet shots [--apply] prune the briefing's decided and old screenshots (dry run without --apply)
 #   fleet push-guard install [DIR] | handoff PR [-R OWNER/REPO]
 #                         a worker's worktree refuses pushes to a branch whose PR is in review;
@@ -80,6 +81,7 @@ case $cmd in
   rotate) exec bash "$here/rotate.sh" "$@" ;;
   handoff) exec bash "$here/handoff.sh" "$@" ;;
   schedule) exec python3 -I "$here/schedule.py" "$@" ;;
+  tidy) exec python3 -I "$here/tidy.py" "$@" ;;
   shots)
     # shellcheck source=fleet/lib.sh
     FLEET_BRIEFING=$(. "$here/lib.sh" && printf %s "$FLEET_BRIEFING") exec python3 -I "$here/prune_shots.py" "$@" ;;

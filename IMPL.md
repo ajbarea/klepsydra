@@ -1012,3 +1012,21 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
   again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
+## Branch fleet-tidy-621 (#621, #1064): one cleanup that cannot lose unfinished work
+- **Slices**, one pull request each: 1 the holding folder and undo; 2 the planted cases; 3 briefing files, then worktrees and branches, then Windows build folders, report
+  only; 4 a timer that only writes its list for a week. Turning removal on is the orchestrator's decision after that week.
+- **PR #514 judged** (3,600 lines, 175 commits behind): this branch starts from main instead, and #514 closes with a link.
+  - *Kept, for slice 3*: how HEPH.md is cut (by position, never by a clock), the brief and queue rules, the folder checks (`not_the_briefing`, `is_state_folder`), the wait on the
+    briefing sync's lock with its timeout, finding techne's `cleanup.py`, and the test cases for all of these.
+  - *Rewritten*: every removal. #514 deletes for good (`rmtree`, `unlink`, `git rm`) after 7 days in `archive/`; here a thing moves to holding and one command brings it back.
+    Its own logger setup too: main has `applog.py` since.
+  - *Dropped*: `--apply`, the saved dry-run list and the timer that prunes, until a week of reports is over.
+- **Slice 1, done**: `fleet/holding.py` (hold, put back, list), `fleet/tidy.py` (`fleet tidy held | undo`), `fleet/test_holding.py`. No part calls `hold` yet, and nothing deletes a held item.
+- **Decided**: on one drive one rename (`RENAME_NOREPLACE`); between drives copy, compare every file, then remove only what was compared. What is held is read from the disk, not from
+  a written state, so a kill at any step loses nothing (tested at each step).
+- **Measured on C:** (planted data in the Windows temp folder): it has no `RENAME_NOREPLACE` (a link or a new folder takes the name first instead), ignores `chmod`, and cuts a time set
+  from WSL to the second. 306 files took 17 s into holding and 12 s back; a rename on C: keeps everything and is instant.
+- **For slice 3**: a git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons
+  above. techne's `hygiene.py --json` runs `git fetch --prune`, which drops remote-tracking refs: a report needs a mode without it. Its `--auto` SessionStart hook still removes
+  merged worktrees for good, and is one of the paths to replace.
+- **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`.
