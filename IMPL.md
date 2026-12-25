@@ -1,5 +1,20 @@
 # IMPL: klepsydra main
 
+## Branch feat/account-in-sight-1107 (#1107): the account stays in sight on a narrow Comfortable card
+- **Slice**: `src/fleet/accountfit.js` gives each full card's account the largest form its row has room for: whole, whole beside the repo's marks (before the branch), its first word, that word beside the
+  marks, its icon there; left out only when the icon would cut the repo or push out the branch. The first word is used only when no other account starts with it. `wall.js` `seeAccounts()` runs it on every paint
+  and fit; the wall's copy is measured with whole labels, or a short form would hide that a row is short of room.
+- **Verify**: `src/fleet-accountfit.test.js`; the wall suite's `account_in_sight` (five widths, three branch lengths, every form met) and `labels_never_a_sliver`.
+- **Cost**: a card whose row is as it was is not tried again (`fitted`), so a quiet repaint of 24 cards costs what it did before (27 to 32 ms here, against 33 to 34 without the feature and 60 to 71 without the skip).
+- **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (a focused branch scrolled the row and hid the account; two rules no test held; the cost) and 4 nits, all fixed, each fault put back and caught.
+- **Reviewed**: r2 (fresh Opus): no Blocking, 2 Should-fix (the skip read a row's width in whole pixels, and cards three across are thirds of one wide; no test held the scroll put back) and 2 nits
+  (a card made tight lost its account for one paint), fixed, each fault put back and caught. Open: no test tells the labels mode in the skip's key, and no fault was found there.
+- **Reviewed**: r3 (fresh Opus): 1 Should-fix (the account's form was part of tight.js's own key, so the two undid each other on a card near its figure's height: 30 px between paints; the key now has the
+  account's whole name) and 3 nits, fixed and held by paints repeated at twelve figure sizes. Open: no test for the fit after a note opens (`noteSizes`) or after a classic scrollbar goes (`dropBar`).
+- **Reviewed**: r4 (fresh Opus): 1 Should-fix, the same flip on a card with no branch, whose row went from 24 to 20 px without its account. Only step 2 changes the row's room, and at step 2 the row is now 24 px
+  whatever is on it, so no form can ask for the steps again. After its words change, a card may take two paints to settle.
+- **Next**: green CI on PR #1109, merge.
+
 ## Branch feat/safari-loop-1061 (#1061, on feat/phone-comfy-1061): the orchestrator moves in Safari
 - **Slice**: Safari draws no VP9 alpha, so each loop has a second copy, `-idle.mp4`, HEVC with alpha. `scripts/idle/hevc.py` makes it from the card's own frames, inside `build.sh`;
   `idle.js` `loopKind()` picks the copy: VP9 in Chromium, HEVC in WebKit on Apple's systems, none elsewhere (the still stays).
@@ -15,25 +30,7 @@
 - **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (WebKit settles Low Power Mode's refusal per element, so a refused loop needs a new one, made as the page is shown again) and 4 nits, all fixed.
 - **Verified** (fresh Opus): no Blocking; 1 Should-fix, a figure below the fold, never asked, kept the refusal: every card loop that has not played is renewed with it (not "has not loaded": WebKit loads the first data unasked). On the real iPhone, try
   Low Power Mode off by Control Center too: that may not hide the page, and then nothing renews the loop.
-- **Next**: the PR (Refs #1061), then a look on a real iPhone.
-
-## Branch feat/phone-comfy-1061 (#1061, on top of feat/cards-pick-968): the phone in Comfortable, with its own Settings
-- **Slice**: `src/fleet/phonelook.js` holds this phone's choices (localStorage `klepsydra.phone.look`) over what the PC sends, and its sheet; the rows are
-  `src/settings/registry.js`'s own (`phone`), drawn by `src/settings/choices.js`, lifted out of `settings.js`. `phonelook.css` sizes the figures and the sheet.
-  The server now says whether characters move (`motion`). `wall.js` `wearLook` puts a row on the page. Today wears the same Density.
-- **Checks**: `src/fleet-phonelook.test.js`; `check_look` and `check_look_edges` in `scripts/test_phone_browser.py` (five sizes, dark and light, the sheet, storage blocked, reduced motion).
-- **Done**: rebased on main with #1090 in it; the phone suite passes whole (388). Found by it: his card's empty row (`.meta` had no box, and Chromium gives a `1fr` row under a spanning item too much),
-  one column on its side (`--cols: undefined`), his figure no larger than a worker's on a tablet, a 28 px hue dial.
-- **Sizes a phone offers**: Comfortable and Compact (Athena). So "Same as PC" with the PC on Auto is Comfortable, and Today on its side then shows two whole streams, not three; Compact still three.
-- **Cost, measured 12-25 on this PC** (headless, no graphics card, so only the ratios mean anything; 390 px at 3x): first open 2,441 KB in Compact, 3,292 KB in Comfortable (his loop, 851 KB);
-  CPU at rest 12% in Compact, 13% in Comfortable standing still, 116 to 126% with his loop playing. The 1x copy saves a sixth and looks soft at 3x, so the 2x plays.
-- **Safari draws no VP9 alpha**: so he stood still on an iPhone; the branch above gives it HEVC.
-- **Reviewed**: r1 (fresh Opus), no Blocking, 5 Should-fix (a branch of two lines ran through its chip's edge; this phone's own palette and characters waited for the PC's first word; a failed character set's
-  words stayed; the sheet lay under a notch; three README lines) and 5 nits, all fixed; `check_look_edges` and `check_look`'s new widths (320, 601) hold them, five faults put back each fail.
-- **Reviewed**: r2 (fresh Opus), no Blocking, 1 Should-fix (an open sheet kept the old character set checked) and 3 nits (icon sets' names and titles cut at phone widths; a README line), all fixed;
-  the wall suite's tab count now leaves out the hidden Settings button.
-- **Run one check here** (never a whole suite, AGENTS.md): the suite's own functions, `check_look` and `check_look_edges`; GitHub runs the rest.
-- **Next**: a verify pass on r2's fixes, green CI on PR #1108, merge; then the HEVC loop for Safari, #1107, and a look on a real iPhone.
+- **Merged** (#1110, `6213ca98`). **Next**: once installed, a look on a real iPhone; #1061 stays open until then.
 
 ## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
 - **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons

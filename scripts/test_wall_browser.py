@@ -8521,6 +8521,146 @@ def labels_never_a_sliver(wall):
     page.close()
 
 
+ACCOUNTS_NOW = """() => [...document.querySelectorAll('#wall > .card:not(.slim)')].filter((c) => c.querySelector('.where').checkVisibility()).map((c) => {
+  const row = c.querySelector('.where'), a = row.querySelector('.acct'), repo = row.querySelector('.repo'), box = row.getBoundingClientRect(), r = a.getBoundingClientRect(), words = a.lastElementChild;
+  const seen = a.checkVisibility() && r.width > 0 && r.bottom <= box.bottom + 1 && r.right <= box.right + 1 && r.top >= box.top - 1;
+  return { form: a.dataset.form + (a.hasAttribute('data-up') ? ' up' : ''), seen, said: words.checkVisibility() ? words.textContent : '', name: a.getAttribute('aria-label'), title: a.title,
+           cut: words.scrollWidth > words.clientWidth + 1 || repo.scrollWidth > repo.clientWidth + 1 || row.querySelector('.branch').getBoundingClientRect().bottom > box.bottom + 1, height: c.offsetHeight }; })"""
+
+
+def account_in_sight(wall):
+    """On two accounts every full card says which it runs on, whole, short or as its icon (#1107): the split view left it out."""
+    page = open_app(wall, 974, 1040, motion="reduce")
+    page.click("#size-switch [data-value=comfortable]")
+    names = ("Personal", "Team-CS-LAB")
+
+    def show(n, branch, worktree="fleet", browser=False, page_of=None):
+        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [
+            {**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "browser": browser, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": worktree, "branch": branch, **({"github": page_of} if page_of else {})}}
+            for i, x in enumerate(page.snapshot_all[:n])]})
+        page.wait_for_timeout(SETTLE_MS)
+
+    forms = set()
+    for branch in ("fix/short", "feat/two-line-labels", "feat/a-branch-name-as-long-as-they-come"):
+        show(3, branch)
+        for width in (700, 960, 974, 1280, 1920):
+            resized(page, width, 1040)
+            got = page.evaluate(ACCOUNTS_NOW)
+            forms |= {g["form"] for g in got}
+            wall.check(len(got) == 3 and all(g["seen"] and not g["cut"] for g in got), f"{branch} at {width}: every card shows its account, and nothing is cut", got)
+            wall.check(all(g["title"].removeprefix("Account: ") in names and (g["form"].startswith("full") or g["name"] == g["title"]) for g in got),
+                       f"{branch} at {width}: the full name on hover, and to a screen reader", got)
+            tall = page.evaluate("""() => { const cards = [...document.querySelectorAll('#wall > .card')], now = cards.map((c) => c.offsetHeight), was = [];
+              for (const a of document.querySelectorAll('#wall .acct')) { const words = a.lastElementChild; was.push([a, a.dataset.form, a.hasAttribute('data-up'), words.textContent]); a.dataset.form = 'full'; a.removeAttribute('data-up'); words.textContent = a.dataset.full; }
+              const plain = cards.map((c) => c.offsetHeight); for (const [a, form, up, text] of was) { a.dataset.form = form; a.toggleAttribute('data-up', up); a.lastElementChild.textContent = text; } return [now, plain]; }""")
+            wall.check(all(0 <= was - now <= 3 for now, was in zip(*tall)), f"{branch} at {width}: no card is taller than with the whole name in its old place", tall)
+    wall.check({"full", "full up", "short up", "icon up"} <= forms, "each form is met", sorted(forms))
+    # A change of words on a card, with no card come or gone, fits its account again.
+    resized(page, 974, 1040)
+    show(3, "fix/short")
+    before = [g["form"] for g in page.evaluate(ACCOUNTS_NOW)]
+    show(3, "feat/a-branch-name-as-long-as-they-come")
+    after = page.evaluate(ACCOUNTS_NOW)
+    wall.check(before != [g["form"] for g in after] and all(g["seen"] and not g["cut"] for g in after), "a longer branch, and the account gives way in the same paint", [before, after])
+    # The same words again: nothing is tried, so nothing is written.
+    quiet = page.evaluate("""async (s) => { let n = 0; const seen = new MutationObserver((m) => (n += m.filter((x) => (x.target.closest?.('.acct') ?? x.target.parentElement?.closest('.acct')) && !['data-full', 'data-short', 'title'].includes(x.attributeName)).length));
+      seen.observe(document.getElementById('wall'), { subtree: true, childList: true, attributes: true, characterData: true }); window.__channel.onmessage(s); await new Promise((r) => setTimeout(r, 400)); seen.disconnect(); return n; }""",
+      {**page.snapshot, "sessions": [{**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "browser": False, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": "fleet", "branch": "feat/a-branch-name-as-long-as-they-come"}} for i, x in enumerate(page.snapshot_all[:3])]})
+    wall.check(quiet == 0, "the same words again write nothing on an account", quiet)
+    # A repo too long for its line, beside every mark it can have; and the shared browser's chip.
+    show(3, "feat/a-branch-name-as-long-as-they-come", worktree="a-worktree-with-a-name-longer-than-any-line-of-a-card-has-room-for-at-all", page_of="https://github.com/octo-org/klepsydra")
+    got = page.evaluate(ACCOUNTS_NOW)
+    wall.check(all(g["seen"] for g in got), "beside a repo too long for its line, the account is still in sight", got)
+    show(3, "fix/x", browser=True)
+    chips = page.evaluate("""() => [...document.querySelectorAll('#wall > .card .where')].filter((r) => r.checkVisibility()).map((r) => r.querySelector('.browser-chip').getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1)""")
+    got = page.evaluate(ACCOUNTS_NOW)
+    wall.check(len(chips) == 3 and all(chips) and all(g["seen"] and not g["cut"] for g in got), "the account leaves the shared browser's chip its room", [chips, got])
+    # Another font, with wider letters, and no paint after it.
+    show(3, "fix/short")
+    page.add_style_tag(content="#wall .where span { letter-spacing: 0.2em; }")
+    page.evaluate("document.fonts.dispatchEvent(new Event('loadingdone'))")
+    got = page.evaluate(ACCOUNTS_NOW)
+    wall.check(all((g["seen"] or g["form"] == "none") and not g["cut"] for g in got), "fonts that load late, and each account is fitted again: whole, or left out", got)
+    page.close()
+
+    # One line of labels: a left-out branch that holds the focus scrolls its row, and a paint meanwhile judges the account from the top.
+    page = open_app(wall, 1600, 1120, motion="reduce")
+    page.click("#size-switch [data-value=auto]")
+    show(8, "feat/a-branch-name-as-long-as-they-come")
+    focused = page.evaluate("""() => { const a = [...document.querySelectorAll('#wall > .card .where a.branch[href]')].find((x) => x.checkVisibility() && x.getBoundingClientRect().top >= x.closest('.where').getBoundingClientRect().bottom - 1); a?.focus(); return [document.getElementById('wall').dataset.labels, a?.closest('.where').scrollTop ?? 0]; }""")
+    show(8, "feat/another-branch-name-as-long-as-they-come")
+    kept = page.evaluate("""() => { const a = document.activeElement, row = a.closest('.where')?.getBoundingClientRect(), r = a.getBoundingClientRect(); return Boolean(row) && a.matches('.branch') && r.top >= row.top - 1 && r.bottom <= row.bottom + 1; }""")
+    wall.check(kept, "a paint leaves the focused branch in view", focused)
+    page.evaluate("document.activeElement.blur()")
+    got = page.evaluate(ACCOUNTS_NOW)
+    wall.check(focused[0] == "one" and focused[1] > 0 and all(g["seen"] for g in got), "a focused branch leaves, and no account goes with it", [focused, got])
+    # A crowded wall made a pixel lower and back: what a short form hides from the measured copy never makes the wall scroll.
+    # Only a branch short enough for one line beside a short form can tell.
+    show(8, "fix/x")
+    seen = []
+    for height in (1400, 1120, 1100, 1080):
+        for h in (height, height - 1):
+            resized(page, 1600, h)
+            seen.append([h, *page.evaluate("[document.getElementById('wall').dataset.density, document.getElementById('wall').dataset.labels, document.documentElement.scrollHeight - innerHeight]")])
+    wall.check({s[2] for s in seen if s[1] == "comfortable"} == {"one", "two"} and all(s[3] <= 0 for s in seen), "refitted from its short forms, the wall still fits", seen)
+
+    # Three across, a card is thirds of a pixel wide: a step of a pixel or two can take a label's room and leave the row's whole width as it was.
+    page.close()
+    page = open_app(wall, 1600, 1040, motion="reduce")
+    page.click("#size-switch [data-value=comfortable]")
+    trees = (None, "fleet", "fleet-launch")
+
+    def many(sessions, branches):
+        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [
+            {**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": trees[i % 3], "branch": branches[i % len(branches)]}}
+            for i, x in enumerate(sessions)]})
+        page.wait_for_timeout(SETTLE_MS)
+
+    many(page.snapshot_all[:12], ("main", "fix/x", "fix/short", "feat/two-line-labels", "feat/size-switch", "docs/scads-2026", "fix/account-1107", "feat/fleet-launch", "feat/wall", "fix/one-more-thing", "chore/deps", "feat/loops-1061"))
+    lost = []
+    for wide, narrow in ((1405, 1404), (1375, 1374), (1477, 1476)):
+        resized(page, wide, 1040)
+        resized(page, narrow, 1040)
+        lost += [[narrow, i, g] for i, g in enumerate(page.evaluate(ACCOUNTS_NOW)) if g["form"] != "none" and not g["seen"]]
+    wall.check(not lost, "a window a pixel narrower, and no account slips out of its row", lost)
+    # A card that gives up its second line of labels (tight.js) is fitted again in the same paint.
+    page.add_style_tag(content=".wall > .card:not(.orchestrator) { --stand-w: 144px !important; }")
+    lost, tight = [], 0
+    for width in (974, 1920):
+        resized(page, width, 1040)
+        for branch in ("main", "fix/x", "feat/two-line-labels"):
+            many(json.loads(busy(8))["sessions"], ("feat/a-branch-name-as-long-as-they-come",))
+            many(page.snapshot_all[:8], (branch,))
+            tight += page.evaluate("document.querySelectorAll('#wall > .card[data-tight~=\"2\"]').length")
+            lost += [[width, branch, i, g] for i, g in enumerate(page.evaluate(ACCOUNTS_NOW)) if g["form"] != "none" and not g["seen"]]
+    wall.check(tight > 0 and not lost, "a card made tight, and its account is fitted to the one line left", [tight, lost])
+    # The account's form and the card's steps never undo each other: painted again and again, a card settles, and no account is ever out of its row.
+    short = ("main", "fix/x", "fix/short", "feat/two-line-labels", "docs/scads-2026")
+    resized(page, 974, 1040)
+    page.evaluate("() => { const e = document.createElement('style'); e.id = 'stand'; document.body.append(e); }")
+    jumps, lost = [], []
+    # With a branch, and without one beside a repo whose name is whole only while the icon is not there.
+    long_tree = "a-worktree-with-a-name-longer-than-any-line-of-a-card"
+    demo, asking = page.snapshot_all[:8], json.loads(busy(8))["sessions"]
+    for sessions, bare in ((demo, False), (asking, False), (demo, True), (asking, True)):
+        for stand in range(138, 150):
+            page.evaluate("(n) => { document.getElementById('stand').textContent = `#wall.wall > .card:not(.orchestrator) { --stand-w: ${n}px !important; }`; }", stand)
+            by = stand % 5 + stand // 3
+            seen = page.evaluate("""async (s) => { const out = []; for (let k = 0; k < 6; k++) { window.__channel.onmessage(s); await new Promise((r) => requestAnimationFrame(r));
+              out.push([...document.querySelectorAll('#wall > .card:not(.slim)')].map((c) => { const a = c.querySelector('.acct'), w = c.querySelector('.where'); return [c.dataset.tight ?? '', a.dataset.form, a.hasAttribute('data-up'), c.offsetHeight, a.dataset.form === 'none' || !w.offsetHeight || a.getBoundingClientRect().bottom <= w.getBoundingClientRect().bottom + 1]; })); } return out; }""",
+              {**page.snapshot, "sessions": [{**x, "account": {"id": "ab"[(i + by) % 2], "label": names[(i + by) % 2]}, "where": {**(x.get("where") or {}), "repo": "klepsydra", 
+                                                                "worktree": long_tree[:8 + (i * 3 + by * 5 + stand) % 24] if bare else trees[(i + by) % 3], "branch": None if bare else short[(i + by) % 5]}}
+                                                                for i, x in enumerate(sessions)]})
+            for i, paints in enumerate(zip(*seen)):
+                if any(x != paints[-1] for x in paints[2:]):
+                    jumps.append([bare, stand, i, paints])
+                if not all(x[4] for x in paints):
+                    lost.append([bare, stand, i, paints])
+    wall.check(not jumps, "the same words again and again, and no card changes its height, its rows or its account's form", jumps[:3])
+    wall.check(not lost, "and no account is out of its row in any of those paints", lost[:3])
+    page.close()
+
+
 BAR_NOW = """() => { const seen = (s) => document.querySelector(s).checkVisibility(); const b = document.querySelector('.bar').dataset;
   return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
 IN_MORE = "[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).map((i) => i.textContent.trim())"
@@ -11242,6 +11382,7 @@ def main() -> int:
             calm_moves,
             size_switch,
             labels_never_a_sliver,
+            account_in_sight,
             bar_overflow,
             calm_ask,
             calm_bar,

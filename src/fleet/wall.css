@@ -756,7 +756,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .card[data-tight].tone-error:not(.asking) .reply-line { z-index: 1; justify-self: end; }
 /* 2: the labels and the wrap-up's line keep to one row (its title holds it all), and gives way to a note, which soon goes. */
 .card[data-tight~="2"] .wrapup { -webkit-line-clamp: 1; }
-:root:not(.served) .wall:not([data-density="compact"]) .card[data-tight~="2"] .where { max-height: 24px; }
+:root:not(.served) .wall:not([data-density="compact"]) .card[data-tight~="2"] .where { height: 24px; } /* whatever is on it, or a form given up there would ask tight.js to measure again */
 .card[data-tight~="2"]:has(.note:not(:empty), .ending:not([hidden])) .wrapup { display: none; }
 /* 3: the repo and branch, but never while one holds the focus (tight.js): a pressed name answers with a note. */
 .card[data-tight~="3"]:not([data-keeps-where]) .where { display: none; }
@@ -952,6 +952,13 @@ video.loop { display: none; }
 :root:not(.served) .wall:not([data-density="compact"]) .where > :is(.branch, .acct, .browser-chip) { box-sizing: border-box; height: 24px; } /* whole, so two lines and the 6 px between them are 54 */
 :root:not(.served) .wall:not([data-density="compact"]) .repo { min-height: 1lh; max-width: calc(100% - 2 * (14px + 10px)); } /* the marks stay beside it; with no repo its line is as high, or a third would show an edge */
 :root:not(.served) .wall:not([data-density="compact"])[data-labels="one"] .where { max-height: 24px; }
+/* An account goes up beside the repo's marks where the branch fills its line, and is its icon alone where its words have no room (accountfit.js). */
+.wall .where:has(.acct[data-up]) > :is(.branch, .browser-chip) { order: 1; }
+.wall .where > .acct[data-form="icon"] { flex: none; padding: 0; border: 0; } /* as tall as a chip */
+.wall .acct[data-form="icon"] svg { width: 14px; height: 14px; }
+.wall .acct[data-form="icon"] span { display: none; }
+.wall .acct[data-form="none"] { display: none; }
+:root:not(.served) .wall:not([data-density="compact"]) .where:has(.acct[data-form="icon"]) .repo { max-width: calc(100% - 3 * (14px + 10px)); }
 /* A touch screen has no hover for the title: a full card on the phone wall wraps instead. */
 .served .wall:not([data-density="compact"]) .where { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 .repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }

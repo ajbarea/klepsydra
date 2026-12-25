@@ -583,7 +583,7 @@ test("#877: each comfortable row leaves the room its own figures take, a standin
   assert.doesNotMatch(rooms, /lane-head[^{]*\{[^}]*margin-bottom/, "no negative margin stretches the name's box in its grid row");
   assert.equal(block('.wall:not([data-density="compact"]) > :not(.card)'), "", "no fixed standing figure's room above every name");
   assert.match(block('.wall:not([data-density="compact"]) > .card'), /margin-top: var\(--row-lift, calc\(var\(--fig-over\) - var\(--card-gap\)\)\);/, "a card its row's measured lift");
-  assert.match(read("./fleet/wall.js"), /wall\.dataset\.density = shown;\n {2}bar\.dataset\.density = shown;\n {2}liftRows\(wall\);/, "measured after every density pass");
+  assert.match(read("./fleet/wall.js"), /wall\.dataset\.density = shown;\n {2}bar\.dataset\.density = shown;\n {2}seeAccounts\(\);[^\n]*\n {2}liftRows\(wall\);/, "measured after every density pass");
 });
 
 test("#817: the light comes from behind every figure's middle, and is down to --under-text before the text", () => {
