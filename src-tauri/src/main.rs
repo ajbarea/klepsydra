@@ -1192,6 +1192,8 @@ fn main() {
             launch::cancel_wrapup,
             fleet::get_wall_density,
             fleet::set_wall_density,
+            fleet::get_streams_density,
+            fleet::set_streams_density,
             fleet::get_character_motion,
             fleet::set_character_motion,
             fleet::get_needs_layout,

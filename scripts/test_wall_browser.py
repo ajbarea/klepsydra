@@ -3742,7 +3742,7 @@ window.__TAURI__ = { core: {
       const a = window.__answers[cmd];
       return typeof a === 'function' ? Promise.resolve().then(() => a(args)) : Promise.resolve(a);
     }
-    if (cmd === 'get_wall_density') return Promise.resolve('auto');
+    if (cmd === 'get_wall_density' || cmd === 'get_streams_density') return Promise.resolve('auto');
     if (cmd === 'get_needs_layout') return Promise.resolve(window.__layout ?? 'E');
     // The front end's log lines, apart from the actions.
     if (cmd === 'plugin:log|log') { (window.__logs ??= []).push(args); return Promise.resolve(); }
@@ -8341,7 +8341,7 @@ SIZES = """() => ({ here: document.activeElement.dataset.value ?? document.activ
 
 def size_switch(wall):
     """The size switch beside Agents / Streams (#1090): a radio group of three icons, each named and with
-    a tip, on Agents and on Streams; one saved choice, which Settings shows too; Auto says what it picked
+    a tip, on Agents and on Streams; the choice of the view on screen, which Settings shows too; Auto says what it picked
     and changes once as the window crosses its boundary; the streams glide to a new size, and jump there
     under reduced motion."""
     page = open_app(wall, 1920, 1000, motion="reduce")
@@ -8360,7 +8360,7 @@ def size_switch(wall):
     wall.check(seen == [[v, v, 1] for v in ("comfortable", "compact", "auto", "compact", "auto", "compact")], "the arrows, Home and End move and choose, round the ends", seen)
     saved = page.evaluate("window.__calls.filter(([c]) => c === 'set_wall_density').map(([, a]) => a.density)")
     got = page.evaluate(SIZES)
-    wall.check(saved == [s[0] for s in seen] and got["wall"] == "compact" and got["auto"] == "Auto", "each is worn and saved once, as the one choice", [saved, got])
+    wall.check(saved == [s[0] for s in seen] and got["wall"] == "compact" and got["auto"] == "Auto", "each is worn and saved once, as the cards' choice", [saved, got])
     page.keyboard.press("Control+,")
     row = "document.querySelector('#row-card_density [aria-checked=true]').dataset.value"
     there = page.evaluate(row)
@@ -8384,6 +8384,7 @@ def size_switch(wall):
     page.evaluate(PLAYED)
     page.wait_for_timeout(SETTLE_MS)
     top = "() => Math.round(document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')[1].getBoundingClientRect().top)"
+    cards = page.evaluate("document.getElementById('wall').dataset.density")
     steps = page.evaluate(f"window.__second(10, {top})")
     page.click("#size-switch [data-value=compact]")
     steps += page.evaluate(f"window.__second(60, {top})")
@@ -8392,8 +8393,9 @@ def size_switch(wall):
     kept = page.evaluate("[document.getElementById('wall').dataset.density, document.activeElement.dataset.value]")
     page.keyboard.press("Escape")
     page.keyboard.press("Control+,")
-    row = page.evaluate("[document.querySelector('#row-card_density [aria-checked=true]').dataset.value, document.getElementById('row-card_density').innerText]")
+    row = page.evaluate("['card_density', 'streams_density'].map((id) => document.querySelector(`#row-${id} [aria-checked=true]`).dataset.value)")
     auto = "document.querySelector('#row-card_density [data-value=auto]').textContent"
+    page.click("#row-card_density [data-value=compact]")
     plain = page.evaluate(auto)
     page.click("#row-card_density [data-value=auto]")
     says = []
@@ -8405,7 +8407,7 @@ def size_switch(wall):
         page.keyboard.press("Control+,")
         says.append([page.evaluate(auto), page.evaluate("document.getElementById('wall').dataset.density")])
     wall.check(plain == "Auto" and says == [["Auto (Compact)", "compact"], ["Auto (Comfortable)", "comfortable"]], "Auto says in Settings what it picked", [plain, says])
-    wall.check(kept == ["compact", "compact"] and row[0] == "compact" and "Today" in row[1], "it is the cards' setting too, and Settings shows it and says so", [kept, row])
+    wall.check(kept == [cards, "compact"] and row == ["auto", "compact"], "the cards keep their own size, and Settings shows each view's", [cards, kept, row])
     page.close()
 
     page = open_calm(wall, 958, 1015, calm_day(3, 8), motion="reduce")
@@ -8446,6 +8448,56 @@ def size_switch(wall):
         page.wait_for_timeout(400)
         says.append([page.evaluate("document.getElementById('water-clock').dataset.density"), page.evaluate(SIZES)["auto"]])
     wall.check(says == [["comfortable", "Auto (now Comfortable)"], ["compact", "Auto (now Compact)"]], "Today in a still window: sessions come, the streams shrink and Auto's name says so", says)
+    page.close()
+
+
+def size_per_view(wall):
+    """Each view keeps a size of its own (#1122): the bar's switch sets the view on screen and shows its size as
+    soon as the view changes, each is saved under its own name, and both come back at the next start."""
+    now = """() => [document.querySelector('#size-switch [aria-checked=true]').dataset.value, document.getElementById('wall').dataset.density, document.getElementById('water-clock').dataset.density]"""
+    turn = f"(id) => {{ document.getElementById(id).click(); return ({now})(); }}"
+    sizes = "window.__calls.filter(([c]) => c.endsWith('_density') && c.startsWith('set_')).map(([c, a]) => [c, a.density])"
+    rows = "['card_density', 'streams_density'].map((id) => document.querySelector(`#row-${id} [aria-checked=true]`).dataset.value)"
+    for cards, streams in (("comfortable", "compact"), ("compact", "comfortable")):
+        page = open_app(wall, 1920, 1000, motion="reduce")
+        page.evaluate("window.__calls.length = 0")
+        page.click(f"#size-switch [data-value={cards}]")
+        first = page.evaluate(turn, "day-pill")
+        page.click(f"#size-switch [data-value={streams}]")
+        page.wait_for_timeout(SETTLE_MS)
+        there, back, again = page.evaluate(now), page.evaluate(turn, "agents-pill"), page.evaluate(turn, "day-pill")
+        wall.check(first[0] == "auto" and there == again == [streams, cards, streams] and back[:2] == [cards, cards], f"cards {cards}, streams {streams}: each view keeps its own, and the switch says it at once", [first, there, back, again])
+        saved = page.evaluate(sizes)
+        wall.check(saved == [["set_wall_density", cards], ["set_streams_density", streams]], "each is saved once, under its own name", saved)
+        page.keyboard.press("Control+,")
+        wall.check(page.evaluate(rows) == [cards, streams], "Settings has a row for each", page.evaluate(rows))
+        page.click(f"#row-streams_density [data-value={cards}]")
+        page.wait_for_timeout(SETTLE_MS)
+        wall.check(page.evaluate(rows) == [cards, cards] and page.evaluate(sizes)[2:] == [["set_streams_density", cards]], "its row sets the streams alone", [page.evaluate(rows), page.evaluate(sizes)])
+        page.close()
+
+        page = open_app(wall, 1920, 1000, motion="reduce", init=f"window.__answers = {{ ...window.__answers, get_wall_density: '{cards}', get_streams_density: '{streams}' }};")
+        start, day = page.evaluate(now), page.evaluate(turn, "day-pill")
+        wall.check(start[:2] == [cards, cards] and day == [streams, cards, streams], "a new start wears both", [start, day])
+        page.close()
+
+    # Narrow, in the app's own title bar, the switch is in More: the same choice, of the view on screen.
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    try:
+        page = open_app(wall, 460, 1000, motion="reduce", init="window.__answers = { ...window.__answers, get_wall_density: 'comfortable', get_streams_density: 'auto' };")
+    finally:
+        wall.browser.new_page = plain
+    worn = "[document.querySelector('.bar').dataset.tuck, document.querySelector('#more-menu [data-density][aria-checked=true]').dataset.density]"
+    seen = []
+    for view in ("agents-pill", "day-pill"):
+        page.evaluate(turn, view)  # the views' own buttons are not in so narrow a bar
+        laid(page)
+        laid(page)
+        page.click("#more-open")
+        seen.append(page.evaluate(worn))
+        page.keyboard.press("Escape")
+    wall.check(seen == [["all", "comfortable"], ["all", "auto"]], "More checks the size of the view on screen", seen)
     page.close()
 
 
@@ -11450,6 +11502,7 @@ def main() -> int:
             calm_card,
             calm_moves,
             size_switch,
+            size_per_view,
             labels_never_a_sliver,
             account_in_sight,
             account_at_every_branch,

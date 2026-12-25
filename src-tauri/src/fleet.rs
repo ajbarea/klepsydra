@@ -782,10 +782,12 @@ pub fn show_page(window: &tauri::WebviewWindow, shown: bool) {
     let _ = (window, shown);
 }
 
-/// The wall's card density choices, as prefs.json keeps them under
-/// `wall_density`; the first is the default (wall `density.js` DENSITIES).
+/// The density choices, as prefs.json keeps them under `wall_density` for the
+/// cards and `streams_density` for the streams; the first is the default (wall
+/// `density.js` DENSITIES).
 const DENSITIES: [&str; 3] = ["auto", "comfortable", "compact"];
 pub const DENSITY_KEY: &str = "wall_density";
+pub const STREAMS_KEY: &str = "streams_density";
 /// The Needs you layouts (wall `rooms.js` LAYOUTS) under `needs_layout`:
 /// two rooms, inbox and floor, amber door; the first is the default.
 const LAYOUTS: [&str; 3] = ["B", "D", "E"];
@@ -822,6 +824,16 @@ fn density_of(prefs: Option<&serde_json::Map<String, Value>>) -> &'static str {
     choice_of(prefs, DENSITY_KEY, &DENSITIES)
 }
 
+/// The streams' saved density. None saved yet: the cards', which both views
+/// shared before each had its own (#1122).
+fn streams_of(prefs: Option<&serde_json::Map<String, Value>>) -> &'static str {
+    if prefs.is_some_and(|p| p.contains_key(STREAMS_KEY)) {
+        choice_of(prefs, STREAMS_KEY, &DENSITIES)
+    } else {
+        density_of(prefs)
+    }
+}
+
 /// The value to save for `density`, or an error naming the choices.
 fn density_value(density: &str) -> Result<Value, String> {
     choice_value("density", density, &DENSITIES)
@@ -838,14 +850,38 @@ pub fn get_wall_density(app: AppHandle) -> String {
     saved_density(&app).to_owned()
 }
 
-/// Save the density chosen on the wall, and have the phones wear it.
+const DENSITY_NOT_KEPT: &str = "prefs.json could not be saved, so the density is not kept.";
+
+/// Save the cards' density, and have the phones wear it. The streams keep
+/// theirs: one they still read from the cards' is saved as their own first.
 #[tauri::command]
 pub fn set_wall_density(app: AppHandle, density: String) -> Result<(), String> {
-    if !crate::write_pref(&app, DENSITY_KEY, density_value(&density)?) {
-        return Err("prefs.json could not be saved, so the density is not kept.".to_string());
+    let density = density_value(&density)?;
+    let streams = streams_of(crate::read_prefs(&app).as_ref());
+    let kept = crate::change_pref(&app, STREAMS_KEY, |own| {
+        own.cloned().unwrap_or_else(|| Value::from(streams))
+    });
+    if !kept || !crate::write_pref(&app, DENSITY_KEY, density) {
+        return Err(DENSITY_NOT_KEPT.to_string());
     }
     crate::phone::set_density(&app, saved_density(&app));
     Ok(())
+}
+
+/// The streams' saved density, for the page.
+#[tauri::command]
+pub fn get_streams_density(app: AppHandle) -> String {
+    streams_of(crate::read_prefs(&app).as_ref()).to_owned()
+}
+
+/// Save the streams' density. A phone has one size for both views, its own.
+#[tauri::command]
+pub fn set_streams_density(app: AppHandle, density: String) -> Result<(), String> {
+    if crate::write_pref(&app, STREAMS_KEY, density_value(&density)?) {
+        Ok(())
+    } else {
+        Err(DENSITY_NOT_KEPT.to_string())
+    }
 }
 
 /// prefs.json's key for the characters' idle loops: false stands every one
@@ -1206,6 +1242,27 @@ mod tests {
             let p = prefs(serde_json::json!({ "zoom": 2, "wall_density": saved }));
             assert_eq!(density_of(Some(&p)), d);
         }
+    }
+
+    #[test]
+    fn the_streams_wear_the_cards_density_until_they_have_their_own() {
+        let of = |v| streams_of(Some(&prefs(v)));
+        assert_eq!(streams_of(None), "auto", "prefs.json unreadable");
+        assert_eq!(of(serde_json::json!({})), "auto");
+        assert_eq!(
+            of(serde_json::json!({ "wall_density": "compact" })),
+            "compact"
+        );
+        for own in DENSITIES {
+            let p = serde_json::json!({ "wall_density": "compact", "streams_density": own });
+            assert_eq!(of(p), own);
+        }
+        let bad = serde_json::json!({ "wall_density": "compact", "streams_density": "dense" });
+        assert_eq!(
+            of(bad),
+            "auto",
+            "an unknown value is Auto, as the cards' is"
+        );
     }
 
     #[test]

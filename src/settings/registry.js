@@ -47,6 +47,13 @@ export const VOICE_MODES = [
   { value: "off", label: "Off" },
 ];
 
+/** The sizes of a view (fleet/density.js DENSITIES). */
+const SIZES = [
+  { value: "auto", label: "Auto" },
+  { value: "comfortable", label: "Comfortable" },
+  { value: "compact", label: "Compact" },
+];
+
 /** The wall's layouts (rooms.js LAYOUTS), each with a line for its card. */
 export const NEEDS_LAYOUTS = [
   { value: "B", label: "Two rooms", hint: "One at a time" },
@@ -77,21 +84,24 @@ export const ROWS = [
   {
     id: "card_density",
     section: "appearance",
-    label: "Density",
-    description: "For the cards and for Today's streams. Auto shows the largest cards that fit, and turns the streams compact once they would scroll.",
-    words: "card stream size spacing",
-    control: {
-      type: "seg",
-      options: [
-        { value: "auto", label: "Auto" },
-        { value: "comfortable", label: "Comfortable" },
-        { value: "compact", label: "Compact" },
-      ],
-    },
+    label: "Agents density",
+    description: "How large the cards are. Auto shows the largest that fit.",
+    words: "card size spacing comfortable compact",
+    control: { type: "seg", options: SIZES },
     bind: "density",
     fallback: "auto",
     stage: "cards",
-    phone: { start: "comfortable", without: ["auto"] }, // a phone scrolls: nothing for Auto to fit
+    phone: { label: "Density", start: "comfortable", without: ["auto"] }, // one for both views; a phone scrolls: nothing for Auto to fit
+  },
+  {
+    id: "streams_density",
+    section: "appearance",
+    label: "Streams density",
+    description: "How tall the streams are. Auto turns them compact once they would scroll.",
+    words: "stream size spacing comfortable compact",
+    control: { type: "seg", options: SIZES },
+    bind: "streams",
+    fallback: "auto",
   },
   {
     id: "needs_layout",

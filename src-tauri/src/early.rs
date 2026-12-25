@@ -15,9 +15,10 @@ const BROWSER_WAIT_MS: u32 = 10_000;
 /// Every key the app writes to prefs.json (settings.test.js holds it to the
 /// code): what a reset clears. Any other key, such as the distro set by hand,
 /// stays.
-const APP_KEYS: [&str; 25] = [
+const APP_KEYS: [&str; 26] = [
     crate::meter::KEY,
     crate::fleet::DENSITY_KEY,
+    crate::fleet::STREAMS_KEY,
     crate::fleet::LAYOUT_KEY,
     crate::fleet::MOTION_KEY,
     crate::split::SPLIT_KEY,

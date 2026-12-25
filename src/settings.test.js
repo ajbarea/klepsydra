@@ -355,7 +355,7 @@ test("each bound row's binding is the wall's own function, and the wall tells th
   assert.match(wall, /function chooseTheme\(id\) \{[\s\S]*?saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/);
   assert.match(bindings, /newSession: \{ view: inApp\(nsView\), write: \(id\) => setDefault\(id \|\| null\) \}/);
   assert.match(wall, /async function setDefault\(id\) \{[\s\S]*?ns\.prefs = \{ \.\.\.ns\.prefs, default: id \};/);
-  for (const id of ["card_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
+  for (const id of ["card_density", "streams_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
     assert.match(wall, new RegExp(`settingsController\\?\\.sync\\("${id}"\\)`), `the wall syncs ${id}`);
   }
 });

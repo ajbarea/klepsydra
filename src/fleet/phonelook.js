@@ -13,7 +13,8 @@ const PC = "pc"; // a row that follows the PC
 /** The rows a phone offers, with the choices it has. */
 export const LOOK_ROWS = ROWS.filter((r) => r.phone).map((r) => {
   const { options } = r.control;
-  return r.phone.without ? { ...r, control: { ...r.control, options: options.filter((o) => !r.phone.without.includes(o.value)) } } : r;
+  const row = { ...r, label: r.phone.label ?? r.label };
+  return r.phone.without ? { ...row, control: { ...r.control, options: options.filter((o) => !r.phone.without.includes(o.value)) } } : row;
 });
 
 // A saved value is worn only while it is still a choice: an update can take one away.

@@ -920,6 +920,7 @@ It measures again when a card arrives, leaves or grows and when the window or a 
 window that keeps its size it turns to a larger card only once one more would still fit, so a session ending and
 another starting at the boundary leaves the wall as it is. A window too small for the last step, or text enlarged past it, scrolls. The phone's page
 keeps one column and scrolls. The choice is saved as `wall_density` in `prefs.json`.
+Streams keeps a size of its own, `streams_density`: the switch in the bar sets the view on screen, and Settings has a row for each.
 
 <p align="center">
   <img src="assets/wall-compact.png" alt="The wall in Compact at 1920 px: sixteen smaller cards in four rows, each with its round portrait and status, and most with a place and the last exchange cut short" width="900">

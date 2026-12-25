@@ -539,8 +539,11 @@ const clock = createClock({
   root: clockRoot,
   log,
   controls: document.getElementById("day-ctl"),
-  density: () => choice,
-  onDensity: () => paintSizes(),
+  density: () => (served ? choice : streamsChoice),
+  onDensity: () => {
+    paintSizes();
+    settingsController?.sync("streams_density"); // it names what Auto picked
+  },
   keyTaken: (e) => rooms.takesKey(e),
   onAnswer: inTauri
     ? (id, button, note) => {
@@ -2016,7 +2019,7 @@ addEventListener("resize", closeMenus);
 addEventListener("scroll", closeMenus, true);
 addEventListener("blur", closeMenus);
 
-// More, in a window too narrow for the bar's tools: Split and Ledger press the bar's own buttons, and the density is the one setting.
+// More, in a window too narrow for the bar's tools: Split and Ledger press the bar's own buttons, and the density is the one setting, of the view on screen.
 const moreMenu = document.getElementById("more-menu");
 function closeMore(refocus) {
   if (moreMenu.hidden) return;
@@ -2036,8 +2039,8 @@ function openMore(last = false) {
   const sized = bar.dataset.tuck === "all"; // else the switch itself is in the bar
   for (const part of moreMenu.querySelectorAll("hr, .more-sizes")) part.hidden = !sized;
   for (const item of moreMenu.querySelectorAll("[data-density]")) {
-    item.setAttribute("aria-checked", String(item.dataset.density === choice));
-    if (item.dataset.density === "auto") item.textContent = autoWords(choice, sizeShown());
+    item.setAttribute("aria-checked", String(item.dataset.density === sizeWorn()));
+    if (item.dataset.density === "auto") item.textContent = autoWords(sizeWorn(), sizeShown());
   }
   moreMenu.hidden = false;
   moreButton.setAttribute("aria-expanded", "true");
@@ -2274,6 +2277,7 @@ function paintWrapup(cards, now) {
 // Density: the saved choice, and what is on screen. Auto measures an unseen copy of the wall at each
 // size (cardfit.js), so what it picks rests on the real render and never scrolls (#968).
 let choice = served ? look.worn("card_density") : "auto";
+let streamsChoice = "auto"; // the streams' own (#1122); a phone has one size for both, `choice`
 let shown = "comfortable";
 let shownBar = -1; // the bar's height the last fit was made under
 let shownRoom = ""; // the window's room the last fit was made for: its width less a docked panel, and its height
@@ -2659,8 +2663,16 @@ if (served) document.fonts?.ready.then(syncFullText);
 function choose(value) {
   choice = parseDensity(value);
   showDensity();
-  clock.resize(); // Today's streams wear it too
+  if (served) clock.resize(); // a phone's streams wear it too
   settingsController?.sync("card_density");
+  paintSizes();
+}
+
+/** The streams wear density `value`; the cards keep theirs. */
+function chooseStreams(value) {
+  streamsChoice = parseDensity(value);
+  clock.resize();
+  settingsController?.sync("streams_density");
   paintSizes();
 }
 
@@ -2686,17 +2698,25 @@ function pickDensity(value) {
   return inTauri ? tauri("set_wall_density", { density: choice }) : Promise.resolve();
 }
 
-// The size switch beside the views (#1090): the same one choice, on the cards and on the streams.
-const sizePicked = (value) => pickDensity(value).catch((err) => toast.show(`The density was not saved: ${err}`));
+/** The same for the streams. */
+function pickStreams(value) {
+  chooseStreams(value);
+  return inTauri ? tauri("set_streams_density", { density: streamsChoice }) : Promise.resolve();
+}
+
+// The size switch beside the views (#1090): the choice of the view on screen, each keeping its own (#1122).
+const onStreams = () => clock.shown && !served;
+const sizeWorn = () => (onStreams() ? streamsChoice : choice);
+const sizePicked = (value) => (onStreams() ? pickStreams : pickDensity)(value).catch((err) => toast.show(`The density was not saved: ${err}`));
 const sizeSwitch = document.getElementById("size-switch");
 const sizes = radioGroup(sizeSwitch, sizePicked);
 sizes.take(sizeSwitch.querySelectorAll(".ss-seg"));
 /** The size Auto shows in the view on screen: the streams pick their own. */
 const sizeShown = () => (clock.shown ? clock.density : measured);
 function paintSizes() {
-  sizes.check(choice);
+  sizes.check(sizeWorn());
   const auto = sizeSwitch.querySelector("[data-value=auto]");
-  const says = autoWords(choice, sizeShown(), "now ");
+  const says = autoWords(sizeWorn(), sizeShown(), "now ");
   if (auto.getAttribute("aria-label") === says) return;
   auto.setAttribute("aria-label", says);
   auto.querySelector(".vs-tip").textContent = says;
@@ -2759,6 +2779,7 @@ new ResizeObserver(() => {
   lookAgain();
 }).observe(wall);
 if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () => {});
+if (inTauri) window.__TAURI__.core.invoke("get_streams_density").then(chooseStreams, () => {});
 if (inTauri) tauri("get_needs_layout").then((l) => {
   rooms.setLayout(l);
   settingsController?.sync("needs_layout");
@@ -3176,6 +3197,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
   },
   bindings: {
     density: { view: () => ({ value: choice, labels: { auto: autoWords(choice, measured) } }), write: pickDensity },
+    streams: { view: () => ({ value: streamsChoice, labels: { auto: autoWords(streamsChoice, clock.shown && clock.density) } }), write: pickStreams },
     layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
     theme: {
       view: () => ({

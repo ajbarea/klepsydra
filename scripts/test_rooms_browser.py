@@ -65,7 +65,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'palette_subscribe') { send(args.onMessage, window.__savedPalette ?? null); return Promise.resolve(); }
     if (cmd.endsWith('_subscribe')) return Promise.resolve();
     if (cmd === 'plugin:log|log') return Promise.resolve();
-    if (cmd === 'get_wall_density') return Promise.resolve('auto');
+    if (cmd === 'get_wall_density' || cmd === 'get_streams_density') return Promise.resolve('auto');
     if (cmd === 'get_needs_layout') return Promise.resolve(window.__layout);
     if (cmd === 'get_panel_width') return Promise.resolve(window.__panelWidths[args.panel] ?? null);
     if (cmd === 'read_usage') return Promise.resolve([]);
