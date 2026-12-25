@@ -1334,7 +1334,7 @@ PC** gives any row back. The choices stay in that phone's browser; the page tell
 Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
 show. Touch has no hover, so a Compact card that cuts text short shows **Full text**,
-which unfolds it in place and asks the server nothing; in Comfortable a tap on the card opens the whole session. A card's play button
+which unfolds it in place and asks the server nothing; a Comfortable card on a phone has no such button, as a tap opens the whole session. A card's play button
 plays its latest spoken reply on the phone. A session with Remote Control on
 (`/remote-control` in its terminal) shows **Open in Claude**, on its card and
 in the view a tap on the card opens, which opens that session on claude.ai or in the Claude app. The link appears at

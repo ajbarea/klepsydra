@@ -45,11 +45,15 @@
 @media (max-width: 600px), (max-height: 500px) {
   .served .wall:not([data-density="compact"]) > * { --stand-w: min(150px, 38cqi); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: min(190px, 47cqi); --stand-over: calc(var(--stand-w) * 13 / 55); }
+  .served .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) header { padding-left: 132px; } /* past an icon and its glow */
   .served .wall:not([data-density="compact"]) > .card { --bar-h: 52px; }
   /* A tap opens the whole session (sessionview.js), so the base keeps to the state and Open in Claude. */
   .served .wall:not([data-density="compact"]) > .card > .actions .unfold { display: none; }
-  /* A session with a name of its own, not a character's, may need a second line. */
-  .served .wall:not([data-density="compact"]) > .card:not(.slim, .orchestrator) .name { white-space: normal; overflow-wrap: anywhere; }
+  /* A session with a name of its own, not a character's, may need a second line; a character's fits one at 320 px. */
+  .served .wall:not([data-density="compact"]) > .card:not(.slim) .name { white-space: normal; overflow-wrap: anywhere; }
+  .served .wall:not([data-density="compact"]) > .card:not(.slim, .orchestrator) .name { font-size: min(17px, 5.2cqi); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .name { font-size: min(21px, 5.7cqi); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .epithet span { white-space: normal; }
   /* The play button is two lines tall, so the news beside it has two at least. */
   .served .wall > .card:is(.asking, .slim) .said p.reply { -webkit-line-clamp: 2; }
   /* The orchestrator's figure ends at the knees: past it, what he asks and says has the card's whole width. */
@@ -58,9 +62,8 @@
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta { grid-area: 2 / 1; display: flex; flex-direction: column; gap: inherit; } /* a box, or its lines pass the second row by */
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { content: ""; grid-area: 1 / 1 / span 2; width: 0; height: calc(var(--stand-h) - var(--stand-over)); pointer-events: none; }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup) { position: relative; margin-left: calc(var(--space-4) - var(--text-from)); }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .name { font-size: min(21px, 5.7cqi); } /* whole at 320 px too */
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .epithet { font-size: min(11.5px, 3.4cqi); letter-spacing: 0.02em; }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .epithet .laurel { display: none; } /* its title keeps the line */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .epithet .laurel { display: none; } /* its title keeps the line */
 }
 /* What waits for an answer is read whole, a little past a phone's width too: the lead and the tool wrap as one sentence. */
 @media (max-width: 700px), (max-height: 500px) {

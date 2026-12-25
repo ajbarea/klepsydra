@@ -13,8 +13,10 @@
 - **Safari draws no VP9 alpha**: on an iPhone he stands still, and the loop costs nothing. To move there: HEVC with alpha (`hvc1`), its own PR; BtbN's FFmpeg has x265 built with alpha, the PC's 6.1 has not.
 - **Reviewed**: r1 (fresh Opus), no Blocking, 5 Should-fix (a branch of two lines ran through its chip's edge; this phone's own palette and characters waited for the PC's first word; a failed character set's
   words stayed; the sheet lay under a notch; three README lines) and 5 nits, all fixed; `check_look_edges` and `check_look`'s new widths (320, 601) hold them, five faults put back each fail.
+- **Reviewed**: r2 (fresh Opus), no Blocking, 1 Should-fix (an open sheet kept the old character set checked) and 3 nits (icon sets' names and titles cut at phone widths; a README line), all fixed;
+  the wall suite's tab count now leaves out the hidden Settings button.
 - **Run one check here** (never a whole suite, AGENTS.md): the suite's own functions, `check_look` and `check_look_edges`; GitHub runs the rest.
-- **Next**: r2, the PR (Refs #1061); then the HEVC loop for Safari, #1107, and a look on a real iPhone.
+- **Next**: a verify pass on r2's fixes, green CI on PR #1108, merge; then the HEVC loop for Safari, #1107, and a look on a real iPhone.
 
 ## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
 - **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons

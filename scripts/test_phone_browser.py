@@ -681,7 +681,9 @@ LOOK = """() => {
     .filter((b) => !b.matches('.tog, .gh, .branch')).map((b) => b.className || b.id || b.dataset.view);
   // The edge drawn round a branch (wall.css, a.branch::before) holds every line of its words, and no name is cut.
   const split = [...wall.querySelectorAll('.where a.branch')].filter(shown).filter((a) => { const t = document.createRange(); t.selectNodeContents(a.querySelector('span') ?? a); const w = t.getBoundingClientRect(), b = r(a); return w.top < b.top + 10 || w.bottom > b.bottom - 10; }).map((a) => a.textContent);
-  const names = [...wall.querySelectorAll('.card:not(.slim) :is(.name, .epithet)')].filter(shown).filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+  const names = [...wall.querySelectorAll('.card:not(.slim) :is(.name, .epithet span)')].filter(shown).filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+  // A character's name is one word, on one line.
+  for (const e of wall.querySelectorAll('.card:not(.slim) .name')) { const t = document.createRange(); t.selectNodeContents(e); if (shown(e) && !/\s/.test(e.textContent.trim()) && new Set([...t.getClientRects()].map((b) => Math.round(b.top))).size > 1) names.push(`${e.textContent}, broken`); }
   const heads = [...wall.querySelectorAll(':scope > .card .look .figure, :scope > .card .look video')].filter(shown).map((e) => r(e).top);
   return { split, names, first: Math.min(...heads) / innerHeight, columns: getComputedStyle(wall).gridTemplateColumns.split(' ').length, density: wall.dataset.density, cards, small, sideways: document.documentElement.scrollWidth - innerWidth, plays: [...wall.querySelectorAll('.card.orchestrator video')].some((v) => shown(v) && !v.paused) };
 }"""
@@ -811,6 +813,30 @@ def check_look_edges(run, browser, addr, folder, snapshot, shot):
     page.goto(f"http://{addr}/")
     own = wait_until(page, "document.documentElement.dataset.palette === 'paper' && document.documentElement.dataset.theme === 'dicebear'", 10)
     run.check(own, "this phone's own palette and characters are worn with no word from the PC", page.evaluate("({ ...document.documentElement.dataset })"))
+    ctx.close()
+
+    for theme, width in (("professions", 320), ("professions", 390), ("dicebear", 360)):
+        ctx = browser.new_context(viewport={"width": width, "height": 740}, **phone)
+        wear(ctx, character_theme=theme)
+        page = ctx.new_page()
+        page.goto(f"http://{addr}/")
+        wait_until(page, f"{ready} && document.documentElement.dataset.theme === '{theme}'", 15)
+        page.wait_for_timeout(400)
+        s = page.evaluate(LOOK)
+        run.check(s["names"] == [] and s["sideways"] <= 0, f"{theme} at {width} px: every name and title whole", [s["names"], s["sideways"]])
+        ctx.close()
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, **phone)
+    page = ctx.new_page()
+    page.goto(f"http://{addr}/")
+    wait_until(page, ready, 15)
+    page.locator(".phone-tabs .look-open").tap()
+    prefs.write_text(json.dumps({"theme": "professions", "wall_density": "auto", "palette": "forest"}))
+    wait_until(page, "document.documentElement.dataset.theme === 'professions'", 15)
+    page.wait_for_timeout(100)
+    on = page.evaluate("document.querySelector(\"#look-sheet [data-row='character_theme'] [aria-checked='true']\")?.dataset.value")
+    run.check(on == "professions", "an open sheet follows the PC to another character set", on)
+    prefs.write_text(json.dumps({"theme": "kourai", "wall_density": "auto", "palette": "forest"}))
     ctx.close()
 
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, **phone)
