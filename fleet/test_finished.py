@@ -414,7 +414,7 @@ class Planted(unittest.TestCase):
             "untracked-file": "1 uncommitted change(s)",
             "ignored-file": "notes.local",
             "merge-under-way": "merge",
-            "locked": "locked; the lock says: a test case",
+            "locked": "merged; locked; the lock says: a test case",  # techne's own word comes first
             "locked-and-gone": "the lock says: on the other drive; its folder is not there now",
             "live-agent": "a live process is using it",
             "just-begun": "no merged pull request of its own",
@@ -505,6 +505,9 @@ class Rules(unittest.TestCase):
             (self.at / name).write_text("x")
         self.now = time.time()
         self.touch(5 * 86400, self.at, *self.at.rglob("*"))
+        (self.top / "repo").mkdir()
+        self.git("init", "-q")
+        self.git("commit", "-q", "--allow-empty", "-m", "first")
 
     def touch(self, ago: float, *paths: Path) -> None:
         for p in paths:
@@ -592,34 +595,27 @@ class Rules(unittest.TestCase):
         cmd = ["git", "-c", "user.name=T", "-c", "user.email=t@example.org", "-C", str(self.top / "repo"), *args]
         return subprocess.run(cmd, check=True, capture_output=True, text=True, env=env).stdout
 
-    def plant_repo(self) -> None:
-        (self.top / "repo").mkdir()
-        self.git("init", "-q")
-        self.git("commit", "-q", "--allow-empty", "-m", "first")
-
     def test_a_repo_that_git_names_for_a_hook_is_not_touched_or_asked(self):
         other = self.top / "other"
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         subprocess.run(["git", "init", "-q", str(other)], check=True, env=env)
         before = everything(other)
         with mock.patch.dict(os.environ, GIT_DIR=str(other / ".git")):
-            self.plant_repo()
+            self.git("commit", "-q", "--allow-empty", "-m", "second")
             self.git("worktree", "add", "-q", str(self.top / "a"))
             self.git("worktree", "lock", "--reason", "mine", str(self.top / "a"))
             self.assertEqual(self.it.locks(str(self.top / "repo")), {str(self.top / "a"): "mine"})
         self.assertEqual(everything(other), before)
 
     def test_one_locked_since_techne_looked_is_kept(self):
-        self.plant_repo()
         at = self.top / "a"
         self.git("worktree", "add", "-q", str(at))
         self.git("worktree", "lock", "--reason", "mine", str(at))
         self.touch(5 * 86400, at, *at.rglob("*"))
         found = self.answer(path=str(at))
-        self.assertEqual((found.finished, [k.why for k in found.kept]), ([], ["PR #1 merged; locked; the lock says: mine"]))
+        self.assertEqual((found.finished, [k.why for k in found.kept]), ([], ["PR #1 merged; the lock says: mine; locked since the survey began"]))
 
     def test_the_words_of_a_lock_are_shown(self):
-        self.plant_repo()
         why = {}
         for name, reason in {"a": ["--reason", "kept: two\nlines"], "b": [], "c": None}.items():
             at = self.top / name
@@ -633,11 +629,15 @@ class Rules(unittest.TestCase):
         [one] = self.answer(path=str(self.top / "b"), group="review", left="held", reason="locked").kept
         self.assertEqual(one.why, "locked; its folder is not there now")
 
-    def test_no_answer_about_locks_is_no_error(self):
-        self.assertEqual(self.it.locks(str(self.top / "nothing")), {})
+    def test_no_answer_about_locks_keeps_each_worktree(self):
+        why = "PR #1 merged; git does not say whether it is locked"
         for error in (OSError(), subprocess.TimeoutExpired("git", 60)):
-            with mock.patch.object(self.it.subprocess, "run", side_effect=error):
-                self.assertEqual(self.it.locks(str(self.top)), {})
+            with self.subTest(error), mock.patch.object(self.it.subprocess, "run", side_effect=error):
+                found = self.answer()
+                self.assertEqual((found.finished, [k.why for k in found.kept]), ([], [why]))
+        shutil.rmtree(self.top / "repo/.git")
+        self.assertEqual([k.why for k in self.answer().kept], [why])
+        self.assertEqual(len(self.answer(kind="local-branch", path="").finished), 1, "no worktree has it")
 
     def test_a_branch_on_github_is_counted_and_never_taken(self):
         said = self.answer(kind="remote-branch")
@@ -702,7 +702,7 @@ MUTANTS: list[tuple[str, str, list[tuple[str, ...]], tuple[str, ...]]] = [
     ("a source in a build folder", H, [HAND_MADE], ("source-in-a-build-folder",)),
     ("work in a submodule", H, [("if look and not blockers and has_submodule(wpath):", "if False:"), ("inside = hidden_git(wpath, ignored)", 'inside = ""')], ("work-in-a-submodule",)),
     ("a merge under way", H, [NO_MATTER], ("merge-under-way",)),
-    ("locked", H, [('(["locked"] if "locked" in wt else [])', "[]"), ("if one.path in said:", "if False:", F)], ("locked",)),
+    ("locked", H, [('(["locked"] if "locked" in wt else [])', "[]"), ("and one.path in said:", "and False:", F)], ("locked",)),
     ("a live process", H, [("BUSY_LIVE if busy and", "BUSY_LIVE if False and")], ("live-agent",)),
     ("commits after the merge", H, [("if tip != head and not (has", "if False and not (has")], ("added-after-the-merge", "local-branch added-after-the-merge-branch")),
     ("merged elsewhere", H, [('if state == "MERGED" and pr.get("baseRefName") != default:', "if False:")], ("merged-into-another-branch",)),
@@ -738,11 +738,13 @@ BROKEN = [
     ("a record taken for a branch", 'TAKEN = ("worktree", "local-branch")', 'TAKEN = ("worktree", "local-branch", "prune")'),
     ("a survey that hangs", "except (OSError, subprocess.TimeoutExpired) as exc:", "except OSError as exc:"),
     ("branches on GitHub", "remote += 1", "pass"),
-    ("the words of a lock", "one = with_lock(one, said)", "pass"),
-    ("locked since techne looked", "if one.path in said:\n                        kept", "if False:\n                        kept"),
+    ("the words of a lock", "one = with_lock(one, said or {})", "pass"),
+    ("locked since techne looked", "and one.path in said:", "and False:"),
+    ("git silent about locks", "and said is None:", "and False:"),
+    ("git failing about locks", "    if out.returncode:\n        return None", "    if False:\n        return None"),
     ("the caller's GIT_DIR", 'if not k.startswith("GIT_")', "if k"),
     ("a folder that is gone and locked", 'gone = "" if', 'gone = "" if True or'),
-    ("no answer about locks", "except (OSError, subprocess.TimeoutExpired):\n        return {}", "except ZeroDivisionError:\n        return {}"),
+    ("no answer about locks", "except (OSError, subprocess.TimeoutExpired):\n        return None", "except ZeroDivisionError:\n        return None"),
     ("a lock's words over two lines", '"--porcelain", "-z"]', '"--porcelain"]'),
 ]
 

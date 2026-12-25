@@ -1125,6 +1125,9 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Slice 3, in parts** (branch `feat/fleet-tidy-reports-621` first): a) the pin on techne 436ea16c (techne#692 and techne#694: no path loses a commit) and the words of a lock; b) briefing files; c) Windows build
   folders (#1064). Report only, each its own pull request. Then slice 4. The bans on `--auto`, `--apply`, clean mode and `clean_finished_work` stay until the orchestrator says so.
   a) is done: `git worktree lock --reason` keeps a finished worktree on purpose and `fleet tidy report` shows the reason; 49 of 49 guards caught. Some mutants break two guards, as techne looks twice; a lock set while the survey ran is seen here.
-  On the real machine: 13 finished, 74 kept, none unread. Left for c): `Found` still drops techne's `sha`; a move needs it, a report does not.
+  On the real machine: 13 finished, 74 kept, none unread. Left for the moves: `Found` still drops techne's `sha`; a move needs it, a report does not.
+  b) (branch `feat/fleet-tidy-briefing-621`) `fleet/briefing.py`: the report ends with the briefing folder. queue.md lines whose links GitHub has all closed, needs-you.md lines done or past their date (only named: the list is
+  AJ's), lists over their word budget, and files with no owner and end date as techne's `cleanup.py` judges them, one line a folder. 24 rules, each broken once. Real folder: queue.md 2,185 of 1,400 words, 18 places with no end date.
+  Also there, from the review of a): no answer from git about locks keeps a worktree, and a lock set during the survey has words of its own. Left out: the 14 days after a queue line is gone (nothing records when it went); the doctor line comes with slice 4.
 - **Real machine, read only, 12-25**: 0 finished, 53 kept, one minute. Build output techne does not know yet, which holds merged worktrees: `src-tauri/gen/`, `_site/`, `site/search.json`.
 - **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`; `fleet/test_finished.py [--mutate]` in CI or in the box of `~/.local/state/fleet-orchestrator/sandbox-destructive-tests.md`.
