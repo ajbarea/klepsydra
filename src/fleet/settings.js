@@ -10,6 +10,7 @@ import { mark as accountMark } from "./chipview.js";
 import { createSignin, signedInAs } from "./signin.js";
 import { PAST } from "./meterhand.js";
 import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
+import { radioGroup } from "./radios.js";
 import { createStage } from "./stage.js";
 
 const log = createLog("fleet/settings");
@@ -1096,54 +1097,6 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         if (!("value" in view)) return;
         path.textContent = view.value || "—";
         path.parentElement.title = view.value || "";
-      },
-    };
-  }
-
-  /**
-   * Make `group` a radio group (WAI-ARIA APG): one tab stop, arrows move and
-   * choose. `draw(button, option)` fills each radio, `choose(value)` is a pick.
-   */
-  function radioGroup(group, choose, draw) {
-    group.setAttribute("role", "radiogroup");
-    let radios = [];
-    let listed = "";
-    let moved = false; // the list was rebuilt under the focus, which goes to the one checked next
-    const check = (value) => {
-      for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === value));
-      const on = radios.find((b) => b.getAttribute("aria-checked") === "true") ?? radios[0];
-      for (const b of radios) b.tabIndex = b === on ? 0 : -1;
-      if (moved) on?.focus();
-      moved = false;
-    };
-    group.addEventListener("keydown", (ev) => {
-      const at = radios.indexOf(document.activeElement);
-      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
-      const to = step ? (at + step + radios.length) % radios.length : { Home: 0, End: radios.length - 1 }[ev.key];
-      if (to === undefined || at < 0) return;
-      ev.preventDefault();
-      radios[to].focus();
-      radios[to].click();
-    });
-    return {
-      check,
-      list(options) {
-        const key = JSON.stringify(options);
-        if (key === listed) return;
-        listed = key;
-        const held = group.contains(document.activeElement);
-        radios = options.map((o) => {
-          const b = make("button", { type: "button" });
-          b.setAttribute("role", "radio");
-          b.dataset.value = o.value;
-          draw(b, o);
-          b.addEventListener("click", () => b.getAttribute("aria-checked") === "true" || choose(o.value));
-          return b;
-        });
-        group.replaceChildren(...radios);
-        check(null);
-        if (held) radios[0]?.focus();
-        moved = held;
       },
     };
   }

@@ -61,7 +61,7 @@ REMOTE = "https://claude.ai/code/session_01PLACEHOLDERphone"
 CLIP_ID = "3f1c0a52-7b1e-4c0e-9a55-2f6f0d1d7a10"
 DESKTOP = ", ".join([
     ".jump", ".clear", ".menu", "#new-session", "#ledger-open", ".chip", ".undo", ".end-confirm", "[data-act]",
-    "#wrapup-open", "#wrapup-stop", "#end-ready", "#start-session", "#clear-ended", "#settings-open", "#settings",
+    "#size-switch", "#more-open", "#wrapup-stop", "#end-ready", "#start-session", "#clear-ended", "#settings-open", "#settings",
 ])
 THEMES = {t: json.loads((ROOT / f"src/fleet/themes/{t}.json").read_text()) for t in ("kourai", "professions", "dicebear")}
 # Each card's key, name, face and accent, and the empty wall's keeper.

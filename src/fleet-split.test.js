@@ -37,10 +37,10 @@ function app({ saved = Promise.resolve(false), answer = async () => "ok" } = {})
 
 test("the toggle is a labelled toggle button, off and hidden until the saved choice loads", async () => {
   const html = read("./wall.html");
-  const split = html.match(/<button type="button" id="split" aria-pressed="false" title="[^"]+" hidden>(.*?)<\/button>/);
+  const split = html.match(/<button type="button" id="split" class="bar-icon" aria-label="([^"]+)" aria-pressed="false" hidden>(.*?)<\/button>/);
   assert.ok(split, "a toggle button, off and hidden in the markup");
-  assert.equal(split[1].replace(/<[^>]+>/g, ""), SPLIT_LABEL, "its name, part of it visually hidden");
-  assert.match(split[1], /^Split<span class="visually-hidden">/, "the visible word starts the name (WCAG 2.5.3)");
+  assert.equal(split[1], SPLIT_LABEL, "an icon with its name for a screen reader");
+  assert.equal(split[2].replace(/<[^>]+>/g, ""), SPLIT_LABEL, "and the same words in its tip");
   assert.match(html, /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
   assert.doesNotMatch(html, /id="split-note"/);
   assert.equal(SPLIT_LABEL, "Split with terminal");

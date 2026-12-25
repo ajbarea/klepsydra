@@ -292,8 +292,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 @media not (pointer: coarse) { #water-clock .legend .is-touch { display: none; } }
 
 /* The one quiet bar over them. A count of none and a chip that says all is well step aside here, and
-   come back as soon as they have something to say; the bar's tools are under More. */
-.more-open { display: none; }
+   come back as soon as they have something to say. */
 .day-ctl[hidden] { display: none; }
 .streams-calm .bar { --wall-pad: var(--space-5); flex-wrap: wrap; gap: 8px 14px; padding-block: 10px 6px; }
 .streams-calm .bar .lead { gap: 6px 14px; flex: 0 1 auto; }
@@ -301,9 +300,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 .streams-calm .bar .tally b { font-size: 20px; }
 .streams-calm .bar .tally :is(.t-idle, .is-zero:not(.t-working)) { display: none; }
 .streams-calm .bar :is(#ci-open, #backlog-open, #health-open)[data-tone="ok"]:not(:focus-visible) { display: none; }
-.streams-calm .bar .tools { display: none; }
 .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { display: flex; align-self: center; align-items: center; gap: 10px; }
-.streams-calm .bar .more-open { display: inline-block; }
 /* New session is one of the bar's tools here, not its loudest one. */
 .streams-calm .bar :is(#new-session, #new-kind) { min-height: 28px; background: none; color: var(--text-dim); font-weight: 500; font-size: 13px; border: 1px solid var(--button-line); }
 .streams-calm .bar :is(#new-session, #new-kind):hover { background: var(--button-hover); color: var(--text); }
@@ -311,14 +308,14 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 .streams-calm .bar #new-kind { padding: 0 6px; border-left: 0; }
 .day-ctl { display: flex; align-items: center; gap: 2px; }
 .day-ctl .ranges { display: flex; gap: 2px; }
-.streams-calm .bar :is(.day-ctl button, .more-open) {
+.streams-calm .bar .day-ctl button {
   min-height: 28px; padding: 0 9px; border: 0; border-radius: 7px;
   background: none; color: var(--text-dim); font-weight: 500; font-size: 13px;
 }
-.streams-calm .bar :is(.day-ctl button, .more-open):hover { background: var(--button-hover); color: var(--text); }
-.streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
+.streams-calm .bar .day-ctl button:hover { background: var(--button-hover); color: var(--text); }
+.streams-calm .bar .day-ctl button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
 @media (forced-colors: active) {
-  .streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .streams-calm .bar .day-ctl button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 /* Beside the terminal the new-session button keeps its engine's logo and account; its name stays for a screen reader. */
 @media (width < 1080px) {
@@ -326,7 +323,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
   .streams-calm .bar #new-session:has(.ico:not(:empty)) .new-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (width < 800px) {
-  .streams-calm .bar :is(.day-ctl button, .more-open) { padding: 0 6px; }
+  .streams-calm .bar .day-ctl button { padding: 0 6px; }
   .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { gap: 5px; }
   .streams-calm .bar .room-pill kbd { display: none; }
   .streams-calm .bar { column-gap: 8px; }

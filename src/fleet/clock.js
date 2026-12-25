@@ -26,13 +26,13 @@ const MARK = {
  * the day as it stood at epoch second `t` (null: now). `log` is createLog's.
  *
  * It is calm (#1016): the streams take the window, `controls` holds the range
- * and Details, and `density()` says the wall's saved density, which sizes the
+ * and Details, `onDensity` hears that the streams changed size, and `density()` says the wall's saved density, which sizes the
  * rows (calm.js). In the app `controls` sits in the page's bar and the rows
  * share the window. The phone wall has it over the streams, scrolls the page
  * where they need more, and says on a tap what a pointer's card does.
  * `keyTaken(e)` says a key press belongs to a panel open beside the clock.
  */
-export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto", keyTaken = () => false }) {
+export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto", onDensity = () => {}, keyTaken = () => false }) {
 let replaying = false;
 let started = false;
 
@@ -409,8 +409,10 @@ function layout(trimmed = false, trim = 0) {
   glide = null;
   const others = S.rivers.filter((r) => !r.orch), ended = others.filter((r) => stateNow(r) === "ended").length;
   const least = leastRow();
+  const wore = S.density;
   S.density = streamsDensity(density(), S.density, calmRoom(), { orch: S.rivers.some((r) => r.orch), open: others.length - ended, ended, queued: queuedNow() }, least);
   root.dataset.density = S.density;
+  if (S.density !== wore) onDensity();
   const size = SIZES[S.density];
   // The strip along a row's top, for its name; the water has the rest.
   const strip = size.strip;
@@ -2253,7 +2255,8 @@ document.addEventListener("keydown", (e) => {
   if ("wasd".includes(k) && k.length === 1) { held.add(k); kick(); e.preventDefault(); }
   else if (k === "escape" && card) { shutKey = card.key; shutFocus = focusedRow(); hang(null); tip.hidden = true; e.preventDefault(); }
   else if (k === "escape" && S.pinned) { pin(null); e.preventDefault(); }
-  else if (k === "0" || k === "home") { range("day"); e.preventDefault(); }
+  // On a radio group, Home is its first choice.
+  else if (k === "0" || (k === "home" && !e.target.closest?.("[role=radiogroup]"))) { range("day"); e.preventDefault(); }
 }, true);
 document.addEventListener("keyup", (e) => held.delete(e.key.toLowerCase()));
 addEventListener("blur", () => held.clear());

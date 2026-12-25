@@ -97,10 +97,9 @@ def wall(browser, port, width, height, query, density=None):
     page.route("**/fleet-demo.json", json_route(json.dumps(fleet)))
     page.goto(f"http://127.0.0.1:{port}/src/wall.html?{query}")
     page.wait_for_function("document.getElementById('wall').children.length > 0")
-    # The app shows + New session and Wrap up… in the bar; a browser hides them.
+    # The app shows + New session in the bar; a browser hides it.
     page.evaluate(
         "document.getElementById('new-session').hidden = false;"
-        " document.getElementById('wrapup-open').hidden = false;"
         " dispatchEvent(new Event('resize'))"
     )
     if density:
@@ -279,11 +278,6 @@ def main():
         page.close()
 
         save(today(browser, port), "today")
-
-        # A wrap-up under way: each card says where its session stands.
-        page = wall(browser, port, 1920, 1000, "demo=8&wrapup", "comfortable")
-        save(page.screenshot(clip=page.evaluate(CARDS)), "wrap-up")
-        page.close()
 
         phone_wall(browser)
         browser.close()

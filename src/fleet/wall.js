@@ -4,7 +4,7 @@ import { PINNED_TRANSITION, RINGS, accountsDiffer, arrivalLine, arrivals, bothTo
 import { ORCHESTRATOR_FACES } from "./cast.js";
 import { NOTE_MS, OVERLAYS, announcer, createToast, focusLost, press, say, setOff, setWaiting, syncChildren, usable } from "./dom.js";
 import { ARM_MS, confirmCopy, createEnder, endAllCopy, endingAnnouncement, endingText, withdrawnText } from "./end.js";
-import { askedNote, asking, isReady, readiness, wrapupAnnouncements, wrapupCopy, wrapupLines } from "./wrapup.js";
+import { asking, isReady, readiness, wrapupAnnouncements, wrapupLines } from "./wrapup.js";
 import { demoDayUrl, demoWhatsNew, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
 import { DEFAULT_THEME, THEME_LABELS, THEME_SAVE_MS, THEME_WAIT_MS, keeperOf, loadTheme, loadedTheme, themeFile, themeId } from "./theme.js";
 import { createDrawer } from "./drawer.js";
@@ -21,6 +21,8 @@ import { idleLoops, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js
 import { shareRoom } from "./calm.js";
 import { columnsFor, pickFit, stepsFor } from "./cardfit.js";
 import { autoWords, parseDensity } from "./density.js";
+import { barTries, collide, pickBar, rowsOf } from "./barfit.js";
+import { radioGroup } from "./radios.js";
 import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
 import { STEPS as TIGHT_STEPS } from "./tight.js";
@@ -490,10 +492,11 @@ const savePanelWidth = (panel) => (width) =>
     ? tauri("set_panel_width", { panel, width }).catch((err) => log.warnRepeat(`panel_width:${panel}`, `set_panel_width ${panel} failed`, err))
     : Promise.resolve();
 const edge = createEdge();
-const moreButton = document.getElementById("more-open"); // Today's menu holds the bar's tools, and takes back the focus theirs would
+const moreButton = document.getElementById("more-open"); // in a narrow window it holds the bar's tools, and takes back the focus theirs would
+const ledgerButton = document.getElementById("ledger-open");
 const drawer = createDrawer({
   dialog: document.getElementById("ledger"),
-  button: document.getElementById("ledger-open"),
+  button: ledgerButton,
   standIn: moreButton,
   tab: document.getElementById("ledger-tab"),
   edge,
@@ -528,6 +531,7 @@ const clock = createClock({
   log,
   controls: document.getElementById("day-ctl"),
   density: () => (served ? sentDensity : choice),
+  onDensity: () => paintSizes(),
   keyTaken: (e) => rooms.takesKey(e),
   onAnswer: inTauri
     ? (id, button, note) => {
@@ -616,6 +620,7 @@ const rooms = createRooms({
     tab: document.getElementById("needs-tab"),
     toast,
     dayPill: document.getElementById("day-pill"),
+    named: [...document.querySelectorAll(".bar :is(.ss-seg, .bar-icon)")],
   },
   edge,
   cards: () => latest.cards,
@@ -832,7 +837,7 @@ function paint(el, c) {
   const browser = el.querySelector(".browser-chip");
   browser.hidden = !c.browser;
   if (c.browser && !browser.firstChild) browser.innerHTML = BROWSER_ICON;
-  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null].filter(Boolean).join(" \u00b7 ");
+  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null, c.browser && !served ? "has the shared browser" : null].filter(Boolean).join(" \u00b7 ");
   const also = c.also.map((t) => Object.assign(document.createElement("li"), { textContent: t }));
   if (c.alsoRest) {
     // The repos past the named ones, as the compact chip names them; Full text names each instead.
@@ -1995,16 +2000,15 @@ addEventListener("resize", closeMenus);
 addEventListener("scroll", closeMenus, true);
 addEventListener("blur", closeMenus);
 
-// Today's More: Split, Ledger and Wrap up… press the bar's own buttons, which step aside there, and the
-// density is the cards' one setting, which sizes the streams too.
+// More, in a window too narrow for the bar's tools: Split and Ledger press the bar's own buttons, and the density is the one setting.
 const moreMenu = document.getElementById("more-menu");
 function closeMore(refocus) {
   if (moreMenu.hidden) return;
   const held = moreMenu.contains(document.activeElement);
   moreMenu.hidden = true;
   moreButton.setAttribute("aria-expanded", "false");
-  // Narrowed to the phone's layout, the button is gone: the view takes the keyboard.
-  if (refocus || held) [moreButton, clockRoot].find(usable)?.focus({ preventScroll: true });
+  // Widened since, the button is gone: a tool it held takes the keyboard.
+  if (refocus || held) [moreButton, ledgerButton, clockRoot].find(usable)?.focus({ preventScroll: true });
 }
 function openMore(last = false) {
   for (const item of moreMenu.querySelectorAll("[data-for]")) {
@@ -2013,9 +2017,11 @@ function openMore(last = false) {
     setOff(item, tool.getAttribute("aria-disabled") === "true");
     if (tool.hasAttribute("aria-pressed")) item.setAttribute("aria-checked", tool.getAttribute("aria-pressed"));
   }
+  const sized = bar.dataset.tuck === "all"; // else the switch itself is in the bar
+  for (const part of moreMenu.querySelectorAll("hr, .more-sizes")) part.hidden = !sized;
   for (const item of moreMenu.querySelectorAll("[data-density]")) {
     item.setAttribute("aria-checked", String(item.dataset.density === choice));
-    if (item.dataset.density === "auto") item.textContent = autoWords(choice, clock.density);
+    if (item.dataset.density === "auto") item.textContent = autoWords(choice, sizeShown());
   }
   moreMenu.hidden = false;
   moreButton.setAttribute("aria-expanded", "true");
@@ -2035,12 +2041,11 @@ moreMenu.addEventListener("click", (e) => {
   const item = e.target.closest("[role^='menuitem']");
   if (!item || item.getAttribute("aria-disabled") === "true") return;
   closeMore(true);
-  if (item.dataset.density) pickDensity(item.dataset.density).catch((err) => toast.show(`The density was not saved: ${err}`));
+  if (item.dataset.density) sizePicked(item.dataset.density);
   else document.getElementById(item.dataset.for).click();
 });
 
-// The one confirm dialog, for End on one card, End all ready sessions and
-// Wrap up. `holds()` says whether what it names still stands; a snapshot
+// The one confirm dialog, for End on one card and End all ready sessions. `holds()` says whether what it names still stands; a snapshot
 // that breaks it closes the dialog as Cancel would. `bulk`: End all ready,
 // whose every end still needs its session ready when its window runs out.
 function openConfirm(kind, ids, copy, opener, holds = () => true, bulk = false) {
@@ -2101,23 +2106,6 @@ function openEndReady() {
   openConfirm("end", ids, endAllCopy(ids.map((id) => cardOf.get(id)), outside), endReadyButton, stillReady, true);
 }
 
-// Who the Wrap up confirm lists and how each is asked; it closes if that changes.
-const wrapupList = () =>
-  [...cardOf.values()]
-    .filter((c) => c.wrapupRoute)
-    .map((c) => `${c.id} ${c.wrapupRoute}`)
-    .join("\n");
-
-function openWrapup() {
-  if (wrapButton.getAttribute("aria-disabled") === "true") return;
-  const cards = [...cardOf.values()];
-  const list = wrapupList();
-  const ids = cards.filter((c) => c.wrapupRoute).map((c) => c.id);
-  // A request still asking is replaced, and its answers cleared: the confirm says so.
-  const running = asking(request, Date.now());
-  openConfirm("wrapup", ids, wrapupCopy(cards, running), wrapButton, () => wrapupList() === list && asking(request, Date.now()) === running);
-}
-
 endConfirm.addEventListener("click", (e) => {
   if (armed(e)) dialog.close("confirm");
 });
@@ -2132,20 +2120,19 @@ dialog.addEventListener("close", () => {
   const what = confirmFor;
   confirmFor = null;
   if (!what) return;
-  // Else the reader has moved on since. Wrap up… is where an opener that went away leaves the focus (paintWrapup).
-  const free = focusLost() || [what.opener, wrapButton].includes(document.activeElement);
+  // Else the reader has moved on since. The gear is where an opener that went away leaves the focus (paintWrapup).
+  const free = focusLost() || [what.opener, gear].includes(document.activeElement);
   if (dialog.returnValue !== "confirm") {
     if (free) settleFocus(what.ids[0], what.opener);
     return;
   }
   if (what.kind === "end") for (const id of what.ids) beginEnd(id, what.bulk, free);
-  else startWrapup(what.ids, free);
 });
 
 // Focus back to `first`, else the card (Enter or Space on it does nothing), else the wall or the empty state.
 function settleFocus(id, first = null) {
   const card = cardEl(id);
-  [first, card, card && foldLine, wall, moreButton, emptyTitle].find(usable)?.focus({ preventScroll: true });
+  [first, card, card && foldLine, wall, ledgerButton, moreButton, emptyTitle].find(usable)?.focus({ preventScroll: true });
 }
 
 function hideEnding(el, menuOff = false) {
@@ -2238,39 +2225,17 @@ function reconcileActions() {
   }
 }
 
-// Wrapping up: the bar's Wrap up…, and while a request is shown its count,
-// Stop wrap-up, Safe to restart and End all ready sessions….
-const wrapButton = document.getElementById("wrapup-open");
-/** Wrap up…'s place in the bar: its own button, or More, which holds it on Today. */
-const wrapHome = () => [wrapButton, moreButton].find(usable);
+// While a wrap-up is shown: its count, Stop wrap-up, Safe to restart and End all ready sessions….
+// The wall no longer starts one (#1090); the rest leaves with #1092.
+const gear = document.getElementById("settings-open");
 const wrapNote = toast.sink("wrapup");
 const wrapBar = document.querySelector(".wrapup-bar");
 const stopButton = document.getElementById("wrapup-stop");
 const endReadyButton = document.getElementById("end-ready");
-wrapButton.hidden = !inTauri;
-wrapButton.addEventListener("click", openWrapup);
 endReadyButton.addEventListener("click", openEndReady);
 stopButton.addEventListener("click", () =>
   press(stopButton, wrapNote, () => tauri("cancel_wrapup").then(() => "Stopped asking; answers so far stay"), "Stopping…"),
 );
-
-function startWrapup(ids, free) {
-  if (free) wrapHome()?.focus({ preventScroll: true });
-  press(
-    wrapButton,
-    wrapNote,
-    async () => {
-      const answer = await tauri("start_wrapup", { ids });
-      const asked = Array.isArray(answer) ? answer : [];
-      for (const a of asked) {
-        const el = a.error ? cardEl(a.id) : null;
-        if (el) say(el.querySelector(".note"), a.error);
-      }
-      return askedNote(asked, (id) => cardOf.get(id)?.name);
-    },
-    "Asking…",
-  );
-}
 
 // Offered in the app while every live card is ready and klepsydra can end
 // at least one not already ending.
@@ -2286,18 +2251,19 @@ function paintWrapup(cards, now) {
   document.querySelector(".wrapup-safe").hidden = !r.safe;
   stopButton.hidden = !inTauri || !asking(request, now);
   paintEndReady();
-  setOff(wrapButton, !cards.some((c) => c.wrapupRoute));
-  // A button that just went away hands focus to Wrap up…, never to the page.
-  if (focused && !usable(focused)) wrapHome()?.focus({ preventScroll: true });
+  // A button that just went away hands focus to the gear, never to the page.
+  if (focused && !usable(focused)) gear.focus({ preventScroll: true });
 }
 
 // Density: the saved choice, and what is on screen. Auto measures an unseen copy of the wall at each
 // size (cardfit.js), so what it picks rests on the real render and never scrolls (#968).
 let choice = "auto";
 let shown = "comfortable";
+let shownBar = -1; // the bar's height the last fit was made under
 let shownRoom = ""; // the window's room the last fit was made for: its width less a docked panel, and its height
 let measured = null; // the size Auto last measured for that room, for Settings to name; none before it has
 let laidHeight = -1; // the wall's height as the last look left it
+let [barTall, barWide] = [0, 0]; // the bar's height at the last look, and the window's width then
 let shownFit = null; // the last fit: { size, packed, fold, columns, fits }; none before the first look, or on a phone
 let foldOpen = false; // the finished cards' line was opened: they show again
 let lastIds = "";
@@ -2359,10 +2325,11 @@ function wallProbe() {
   if (!queueSection.hidden && getComputedStyle(queueSection).display !== "none") probe.append(queueSection.cloneNode(true));
   document.body.append(probe);
   const seen = () => [...grid.children].filter((el) => el.classList.contains("card") && el.offsetHeight);
-  const lay = (f, hero) => {
+  const lay = (f, hero, labels) => {
     wearFit(grid, f);
     top.dataset.density = grid.dataset.density;
     grid.dataset.hero = hero;
+    grid.dataset.labels = labels;
     line.hidden = !f.fold;
   };
   // Fractional heights round up: a wall 0.4 px over still scrolls. The narrow page keeps its foot clear for its tabs.
@@ -2407,9 +2374,11 @@ function wallProbe() {
     for (const el of names) el.style.setProperty("--lane-above", el === grid.firstElementChild ? "0px" : "var(--space-5)");
   };
   return {
+    /** Whether a card, as last laid out, has a label its one line leaves out. */
+    leavesOut: () => [...grid.querySelectorAll(":scope > .card .where")].some((el) => el.scrollHeight > el.clientHeight + 1),
     /** Whether fit `f` holds with `extra` more cards, as tall as its tallest worker's: one role, one card, so the next to come is a worker. */
-    fits(f, extra = 0, hero = "short") {
-      lay(f, hero);
+    fits(f, extra = 0, hero = "short", labels = "one") {
+      lay(f, hero, labels);
       if (farOver(f)) return false;
       pare(false);
       const spare = [];
@@ -2490,6 +2459,8 @@ function wallProbe() {
 // they are while the wall still holds, so a card's words never resize its neighbours.
 // `afresh`: as if nothing were shown, for the finished cards' line opened or shut by hand.
 function showDensity({ settled = false, afresh = false } = {}) {
+  fitBar(); // the cards take the room it leaves
+  [barTall, barWide] = [bar.offsetHeight, innerWidth];
   const was = shown;
   const phone = phoneNarrow();
   const away = !wall.hidden && !wall.offsetWidth;
@@ -2498,7 +2469,10 @@ function showDensity({ settled = false, afresh = false } = {}) {
     measured = null; // another window than the one it measured
     settingsController?.sync("card_density");
   }
-  if (away && !phone && choice === "auto") return;
+  if (away && !phone && choice === "auto") {
+    paintSizes(); // the view on screen has its own size
+    return;
+  }
   if (away || phone) {
     shownFit = null;
     shown = phone ? "compact" : choice;
@@ -2510,8 +2484,8 @@ function showDensity({ settled = false, afresh = false } = {}) {
     const n = wall.querySelectorAll(":scope > .card").length;
     // Room for one card more is asked while sessions come and go in the same room. The window's own
     // size decides afresh, so a panel opened and shut leaves the cards as large as it found them.
-    const held = room === shownRoom && !afresh ? shownFit : null;
-    shownRoom = room;
+    const held = room === shownRoom && barTall === shownBar && !afresh ? shownFit : null;
+    [shownRoom, shownBar] = [room, barTall];
     const probe = n ? wallProbe() : null;
     const steps = stepsFor(choice, hasGroups(wall));
     try {
@@ -2529,7 +2503,16 @@ function showDensity({ settled = false, afresh = false } = {}) {
       const inner = probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       const tallMayShow = shown === "comfortable" && inner >= 500 && wall.querySelector(":scope > .card.orchestrator.has-stand");
       wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
+      // Then a full card's labels take a second line, where one needs it and the wall still fits so (a wall that scrolls anyway has the room).
       const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
+      // One line taken as a card grew (a note, a longer reply) stays as it shrinks again, while the cards keep their size and columns:
+      // the next resize, or a card that comes or goes, asks again.
+      const stays = settled && held && same && shownFit.fits && wall.dataset.labels === "one";
+      if (shown === "comfortable" && shownFit.fits && probe && !stays) {
+        const hero = wall.dataset.hero;
+        const one = probe.fits(shownFit, 0, hero) && probe.leavesOut() && !probe.fits(shownFit, 0, hero, "two");
+        wall.dataset.labels = one ? "one" : "two";
+      } else if (!stays) wall.dataset.labels = "two";
       wearFit(wall, shownFit);
       if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
         const more = n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();
@@ -2548,6 +2531,7 @@ function showDensity({ settled = false, afresh = false } = {}) {
   bar.dataset.density = shown;
   liftRows(wall);
   if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
+  paintSizes();
   document.documentElement.toggleAttribute("data-wall-fits", Boolean(shownFit?.fits));
   paintFold();
   dropBar();
@@ -2653,6 +2637,7 @@ function choose(value) {
   showDensity();
   clock.resize(); // Today's streams wear it too
   settingsController?.sync("card_density");
+  paintSizes();
 }
 
 // The phone wall has no Settings: Today's streams there wear the choice the app sends. Its cards keep their own.
@@ -2669,6 +2654,66 @@ function pickDensity(value) {
   choose(value);
   return inTauri ? tauri("set_wall_density", { density: choice }) : Promise.resolve();
 }
+
+// The size switch beside the views (#1090): the same one choice, on the cards and on the streams.
+const sizePicked = (value) => pickDensity(value).catch((err) => toast.show(`The density was not saved: ${err}`));
+const sizeSwitch = document.getElementById("size-switch");
+const sizes = radioGroup(sizeSwitch, sizePicked);
+sizes.take(sizeSwitch.querySelectorAll(".ss-seg"));
+/** The size Auto shows in the view on screen: the streams pick their own. */
+const sizeShown = () => (clock.shown ? clock.density : measured);
+function paintSizes() {
+  sizes.check(choice);
+  const auto = sizeSwitch.querySelector("[data-value=auto]");
+  const says = autoWords(choice, sizeShown(), "now ");
+  if (auto.getAttribute("aria-label") === says) return;
+  auto.setAttribute("aria-label", says);
+  auto.querySelector(".vs-tip").textContent = says;
+}
+
+// What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.
+let barFor = ""; // what the last fit was made for
+function fitBar() {
+  if (served || !bar.offsetWidth) return;
+  const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
+  const tools = document.querySelectorAll(".tools > button:not([hidden])").length;
+  const key = [bar.clientWidth, tools, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .new-split *, .day-ctl")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
+  if (key === barFor) return;
+  barFor = key;
+  const held = bar.contains(document.activeElement) ? document.activeElement : null;
+  const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
+  const tucked = bar.dataset.tuck;
+  const right = bar.getBoundingClientRect().right;
+  wear(
+    pickBar(barTries(bar.clientWidth, tools), (t) => {
+      wear(t);
+      const [lead, tail] = [parts(".lead"), parts(".bar-right")];
+      const boxes = [...lead, ...tail];
+      return { rows: rowsOf(boxes), clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0) };
+    }),
+  );
+  if (bar.dataset.tuck !== tucked) closeMore(false);
+  if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
+}
+// A branch its card's one line leaves out can still be tabbed to, and the line scrolls to show it: back to the repo as the focus goes.
+wall.addEventListener("focusout", (e) => {
+  const where = e.target.closest(".where");
+  if (where && document.activeElement !== e.target) where.scrollTop = 0; // still the active one: only the window lost the focus
+});
+let densityFrame = 0;
+/** Look at the cards' sizes again, once a frame. */
+function lookAgain() {
+  cancelAnimationFrame(densityFrame);
+  densityFrame = requestAnimationFrame(() => showDensity({ settled: true }));
+}
+const barSizes = new ResizeObserver(() => {
+  fitBar();
+  // A chip that came or went, a longer word: a bar of another height leaves the cards another room. A resize asks for its own look.
+  if (served || edge.resizing || innerWidth !== barWide || bar.offsetHeight === barTall) return;
+  lookAgain();
+});
+// Each part too: one may come or go and leave its half of the bar as large as it was.
+for (const el of [bar, ...bar.querySelectorAll(":is(.lead, .bar-right), :is(.lead, .bar-right) > *")]) barSizes.observe(el);
 let resizeTimer = 0;
 addEventListener("resize", () => {
   clearTimeout(resizeTimer);
@@ -2677,12 +2722,10 @@ addEventListener("resize", () => {
 // A card that grows or shrinks (a needs-you line, a longer error) changes the
 // wall's height without a card arriving: Auto looks again, once a frame. A
 // switch it makes changes the height too, and the hysteresis holds it there.
-let densityFrame = 0;
 new ResizeObserver(() => {
   if (edge.resizing) return; // a drag of a panel's separator measures once, on release
   if (wall.offsetHeight === laidHeight) return; // the last look's own doing
-  cancelAnimationFrame(densityFrame);
-  densityFrame = requestAnimationFrame(() => showDensity({ settled: true }));
+  lookAgain();
 }).observe(wall);
 if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () => {});
 if (inTauri) tauri("get_needs_layout").then((l) => {
