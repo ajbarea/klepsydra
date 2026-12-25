@@ -244,9 +244,13 @@ class EverySuite(unittest.TestCase):
         self.assertGreater(len(suites), 25)
         for p in suites:
             name = str(p.relative_to(ROOT))
-            used = re.search(r'^(?:\. "\$.*/isolate\.sh" && isolate "\$\w+".* \|\| exit 2 #|isolate\.here\()', p.read_text(), re.M)
+            text = p.read_text()
+            used = re.search(r'^(?:\. "\$.*/isolate\.sh" && isolate "\$\w+".* \|\| exit 2 #|isolate\.here\()', text, re.M)
             with self.subTest(name):
                 self.assertNotEqual(bool(used), name in OWN_SETUP, "uses isolate, or stands in OWN_SETUP")
+                if used:  # before that line, nothing at the top level starts anything of the fleet's
+                    before = text[: used.start()].splitlines()
+                    self.assertEqual([w for w in before if re.match(r"(tmux|bash|t|fleet) ", w)], [])
 
 
 if __name__ == "__main__":

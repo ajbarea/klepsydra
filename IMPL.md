@@ -8,6 +8,7 @@
   On main each reached the planted machine (three of the four suites still passed); here none does.
 - **Left**: code that itself drops KLEPSYDRA_DIR or FLEET_BRIEFING falls back to a fixed path no home folder moves; #1118. Code that calls tmux by its full path or sets its own PATH passes the front by. `fleet/guard/`, `fleet/root/` and `scripts/` are not looked at.
 - **Reviewed**: r1 (fresh Opus): 2 Blocking (a process that outlived the stopped suite found the real tmux; `test_heavy_lock.sh` watched the wrong folder), 3 Should-fix, all fixed. 22 mutants of the setup: 21 caught, one changes nothing.
+- **Reviewed**: r2 (fresh Opus): nothing Blocking, 2 Should-fix (`test_keepalive.sh --mutate` copied no `isolate.sh`; the heavy-lock check missed a server the launch suite left), both fixed. The full fleet suite passes in the sandbox, with no call refused.
 - **Next**: review until clean, merge.
 
 ## Branch fix/due-tags-1077 (#1077): a tag is a deadline, never history

@@ -18,15 +18,19 @@ unset CLAUDE_CODE_SESSION_ID # set per case
 mkdir -p "$TMPDIR"
 lock="$work/heavy.lock"
 RUN_S=${RUN_S:-6}
-servers() { # the tmux servers of the suites under $TMPDIR: PID SOCKET a line
-  local s pid
-  for s in "$TMPDIR"/*/tmux/tmux-*/*; do
-    [[ -S $s ]] && pid=$(tmux -S "$s" display-message -p '#{pid}' 2>/dev/null) && echo "$pid $s"
+servers() { # the process numbers of the tmux servers the suites under $TMPDIR have running
+  # Not by socket: a suite's cleanup removes its sockets, whether or not the servers went.
+  local p name
+  for p in /proc/[0-9]*; do
+    { read -r name <"$p/comm"; } 2>/dev/null && [[ $name == "tmux: server" ]] || continue
+    grep -qzF "TMUX_TMPDIR=${TMPDIR:?}/" "$p/environ" 2>/dev/null && echo "${p##*/}"
   done
 }
-stop_servers() {
-  local pid s
-  while read -r pid s; do tmux -S "$s" kill-server 2>/dev/null; done < <(servers)
+stop_servers() { # by socket, so it can only be a suite's own
+  local s
+  for s in "${TMPDIR:?}"/*/tmux/tmux-*/*; do
+    [[ -S $s ]] && tmux -S "$s" kill-server 2>/dev/null
+  done
 }
 cleanup() {
   stop_servers
@@ -59,9 +63,7 @@ for suite in fleet/test_fleet.sh hooks/test_launch.sh; do
   check "a tmux server runs while the suite does" "$([[ -n $up ]] && echo yes || echo no)" "yes"
   wait "$job"
   sleep 0.5 # the trap's kill-server
-  # By process number: the suite's cleanup removes the sockets, whether or not the servers went.
-  check "stopped by TERM: its tmux servers are gone" \
-    "$(while read -r pid s; do [[ ! -d /proc/$pid ]] || echo "$pid"; done <<<"$up")$(servers)" ""
+  check "stopped by TERM: its tmux servers are gone" "$(servers)" ""
   check "and the lock is free" "$(flock -n "$lock" true && echo free || echo held)" "free"
 
   flock "$lock" timeout -s KILL "$RUN_S" bash "$root/$suite" >/dev/null 2>&1
