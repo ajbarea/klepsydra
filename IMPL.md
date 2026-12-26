@@ -8,7 +8,7 @@
 - **Verify**: `node --test src/fleet-drawers.test.js`; the wall suite's `every_drawer`.
 - **Reviewed**: r1 (fresh Opus): no app bug, 4 Should-fix, all gaps in the two tests: a fixed `<aside>` at the edge, a close button of a drawer's own, no restart check for What's new and Open work, none for the expand button on focus. All closed:
   the source check knows more spellings and has a list of what must stay allowed; `every_drawer` also reads what stands at the edge (`EDGE_NOW`), the shell's parts and look (`SHELL_NOW`), a restart, and the expand button. Nine breaks of the app each fail it; a tenth, without the second `edge.start()`, changes only the moment What's new reopens.
-- **Next**: merge #1143 (its last commit, the drag fix, is merged here); merge main here; hold the table against `review/duet-1222/side-panel-behavior-research.md` (due 12-26 about 07:00); a clean review after that; PR (text in the scratchpad's `pr3.md`), merge; it closes #1072.
+- **Next**: slice 2 is merged (#1143, ed17e34e) and main is merged here. Open the PR; hold the table against `review/duet-1222/side-panel-behavior-research.md` (due 12-26 about 07:00); a clean review after that; merge; it closes #1072.
 
 ## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
 - **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
@@ -22,7 +22,7 @@
 - **A drag of the edge** (CI went red once in `ledger_snaps_by_drag`): the test took hold of the edge while the drawer was still sliding in, so the press landed on the words 48 px beside it (the failure's picture shows them selected). `browser_suite.grip` waits for the slide.
   Looking for a real loss found one: a session that starts to need you opened Needs you over a drag in hand, and the release threw it out again. An edge in hand now counts as busy, like typing (a message says who), and a drawer replaced mid-drag lets go of its edge; `a_drag_outlasts_the_updates` holds both.
   That fix's review (fresh Opus): clean, two wording nits, fixed.
-- **Next**: #1143 is open: green CI, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
+- **Next**: merged as #1143; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
 
 ## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
 - **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or
