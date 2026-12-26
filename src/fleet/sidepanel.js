@@ -318,6 +318,10 @@ export function createSidePanel({
   let width = clampWidth(edge.width, innerWidth);
 
   const docked = () => active() && view === "docked" && wide.matches;
+  /** A row brought into view stops under the header, however many lines that has. Shut, it has no height to tell. */
+  const measureHead = () => {
+    if (head.offsetHeight) dialog.style.setProperty("--side-head", `${head.offsetHeight}px`);
+  };
 
   function layout() {
     const want = dragged ?? edge.width;
@@ -368,6 +372,7 @@ export function createSidePanel({
     if (mode === "docked") dialog.show();
     else dialog.showModal();
     layout();
+    measureHead(); // now: what opens the drawer may bring a row into view before the observer runs
     // show() focuses the first control inside; a panel reopened at load
     // leaves focus where it was, and one over the page starts at its title.
     if (focus === true || (!focus && mode !== "docked")) heading.focus({ preventScroll: true });
@@ -581,8 +586,7 @@ export function createSidePanel({
     { passive: false },
   );
   showText();
-  // A row brought into view stops under the header, however many lines that has.
-  new ResizeObserver(() => dialog.style.setProperty("--side-head", `${head.offsetHeight}px`)).observe(head);
+  new ResizeObserver(measureHead).observe(head);
 
   const api = {
     dialog,

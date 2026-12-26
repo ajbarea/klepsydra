@@ -176,7 +176,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   /* With no chip, the text starts at the row's edge, where the chips start. */
   body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-column: 1 / 3; }
   /* A narrow panel: the chip and Done share the top line and the text takes the row's width under them.
-     The default panel (sidepanel.js WIDTH.initial, less .side-body's padding) stays above it: fleet-sidepanel.test.js. */
+     The default panel (sidepanel.js WIDTH.initial, less .side-room's padding) stays above it: fleet-sidepanel.test.js. */
   @container needs (max-width: 399.98px) {
     body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr) auto; }
     body[data-layout="E"] .ny-item .ny-acts { grid-area: 1 / 2; }
