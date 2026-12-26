@@ -2373,7 +2373,6 @@ function wallCards() {
   return { n: wall.querySelectorAll(":scope > .card").length, lead: Boolean(lead), aspect: (lead?.matches(".has-stand") && parseFloat(lead.style.getPropertyValue("--stand-a"))) || 1 };
 }
 
-let crowded = false; // whether the full cards last gave way for want of a place, not of room for their words
 /**
  * The full cards grown to fill the window, worn at once, or null where they would not read. Where the cards go and how large they are
  * is reckoned (placeWall); only whether each card holds its words is measured, on the wall itself: a card gives up its steps
@@ -2385,12 +2384,8 @@ function growWall(held, settled) {
   bar.dataset.density = wall.dataset.density = "comfortable"; // the room is read in the size it is for: each has its own edges
   fitBar();
   const { outside, ...room } = wallRoom([queueSection]); // nothing folds here
-  const cards = wallCards();
-  const p = placeWall({ ...cards, ...room });
-  // Smaller cards that came for want of a place go once one card more would have its own too: a session that comes and goes flips nothing.
-  if (!p) crowded = true;
-  if (!p || (crowded && held && !held.grown && !placeWall({ ...cards, ...room, n: cards.n + 1 }))) return null;
-  crowded = false;
+  const p = placeWall({ ...wallCards(), ...room });
+  if (!p) return null;
   const cut = held?.grown && held.columns === p.cols && settled ? { ...held.cut } : { cell: 1, first: 1 };
   shownFit = { size: "comfortable", packed: true, fold: 0, columns: p.cols, fits: true, grown: p, cut };
   if (!was?.grown) repaintRest();
@@ -2433,6 +2428,9 @@ function followEdge() {
     const { width } = wallRoom();
     const top = columnsFor(shownFit.size, wall.querySelectorAll(":scope > .card").length, width, parseFloat(getComputedStyle(wall).columnGap) || 0).at(-1);
     if (top < shownFit.columns) wearFit(wall, (shownFit = { ...shownFit, columns: top }));
+    fillWall();
+    laidHeight = wall.offsetHeight; // the edge's own doing
+    if (shownFit.fits && document.documentElement.scrollHeight > innerHeight) showDensity(); // these cards no longer hold
     return;
   }
   const { outside, ...room } = wallRoom([queueSection]);
@@ -2698,6 +2696,7 @@ function showDensity({ settled = false, afresh = false } = {}) {
   seeAccounts(); // and after: a card made to give its second line up has less room (tight.js)
   if (shown !== was) settingsController?.sync("card_density"); // Settings names what Auto picked
   paintSizes();
+  fitBar(); // the size worn may not be the last one tried
   document.documentElement.toggleAttribute("data-wall-fits", Boolean(shownFit?.fits));
   paintFold();
   fillWall();
@@ -2878,7 +2877,7 @@ function paintSizes() {
 }
 
 // What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.
-let barFor = ""; // what the last fit was made for
+const barFits = new Map(); // by density: what the bar was last fitted to, and how
 /** More says something is new while it holds What's new. */
 function markMore() {
   const news = bar.dataset.tuck === "news" && !document.querySelector("#whatsnew-open > .bi-dot").hidden;
@@ -2890,20 +2889,22 @@ function fitBar() {
   const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
   const tools = document.querySelectorAll(".tools > button:not([hidden])").length;
   const key = [bar.clientWidth, tools, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .new-split *, .day-ctl")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
-  if (key === barFor) return;
-  barFor = key;
-  const held = bar.contains(document.activeElement) ? document.activeElement : null;
   const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
+  const { density } = bar.dataset; // each has its own sizes, and a look may try both
+  const same = barFits.get(density)?.key === key;
+  if (same && ["rows", "tuck"].every((k) => bar.dataset[k] === String(barFits.get(density).fit[k]))) return;
+  const held = bar.contains(document.activeElement) ? document.activeElement : null;
   const tucked = bar.dataset.tuck;
   const right = bar.getBoundingClientRect().right;
-  wear(
-    pickBar(barTries(bar.clientWidth, tools), (t) => {
+  const fit = same ? barFits.get(density).fit
+    : pickBar(barTries(bar.clientWidth, tools), (t) => {
       wear(t);
       const [lead, tail] = [parts(".lead"), parts(".bar-right")];
       const boxes = [...lead, ...tail];
       return { rows: rowsOf(boxes), tall: bar.offsetHeight, clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0) };
-    }),
-  );
+    });
+  barFits.set(density, { key, fit });
+  wear(fit);
   if (bar.dataset.tuck !== tucked) closeMore(false);
   markMore();
   if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });

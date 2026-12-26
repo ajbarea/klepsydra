@@ -1,7 +1,9 @@
 // How a full card says its account (#1107): the whole label where it fits, else a short form, else its
 // icon, with the name on hover and to a screen reader. Where even the icon has no room of its own it
 // takes the engine mark's, which is as wide: no label is cut for it, and it is left out only on a card
-// with no such mark.
+// with no such mark. On a grown card, whose height is set, a form that would push the bar past the foot has no room either.
+
+import { spills } from "./tight.js";
 
 /**
  * Each account label's short form: its first word, when no other label starts with that word. Two
@@ -73,13 +75,15 @@ export function wearAccounts(grid, fit, afresh = false) {
   // The repo by its width, since a name too long for its line could lose more, and one a tenth of a pixel short loses two letters; the rest by yes or no (1 or 0).
   const others = (row) => [row.querySelector(".repo").getBoundingClientRect().width, ...[...row.querySelectorAll(":is(.branch, .browser-chip):not([hidden])")].flatMap((el) => [within(el, row), whole(el.lastElementChild)])];
   for (const { acct } of looking) wear(acct, "none");
+  const set = grid.dataset.placed === "grown";
   for (const it of looking) it.had = others(it.row);
+  for (const it of looking) it.card = set && !spills(it.row.closest(".card")) ? it.row.closest(".card") : null; // one past its foot without it is not the account's doing
   for (const [form, up, swap] of FORMS) {
     const trying = looking.filter(({ acct }) => form !== "short" || acct.dataset.short);
     for (const { acct } of trying) wear(acct, form, up, swap);
-    const fits = new Set(trying.filter(({ acct, row, had }) => {
+    const fits = new Set(trying.filter(({ acct, row, had, card }) => {
       const has = others(row);
-      return within(acct, row) && whole(acct.lastElementChild) && had.every((h, i) => has[i] > h - 0.02);
+      return within(acct, row) && whole(acct.lastElementChild) && had.every((h, i) => has[i] > h - 0.02) && !(card && spills(card));
     }));
     looking = looking.filter((it) => !fits.has(it));
     if (!looking.length) break;

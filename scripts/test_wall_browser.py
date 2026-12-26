@@ -375,7 +375,7 @@ FITTED = """() => {
   const cards = [...wall.querySelectorAll(':scope > .card')];
   const seen = cards.filter(shown);
   const box = (el) => el.getBoundingClientRect();
-  const holds = (c) => [...c.querySelectorAll('.name, .task, .pill, .jump, .ask, .reply, .error, .menu, .clear')]
+  const holds = (c) => [...c.querySelectorAll('.name, .task, .pill, .jump, .ask, .reply, .error, .menu, .clear, .actions')]
     .filter((el) => shown(el) && box(el).width && (box(el).right > box(c).right + 0.5 || box(el).bottom > box(c).bottom + 0.5 || box(el).left < box(c).left - 0.5));
   const text = (c, sel) => { const el = c.querySelector(sel); return el && shown(el) && box(el).width ? el : null; };
   const strip = document.getElementById('done-strip');
@@ -533,6 +533,20 @@ def cards_take_the_table(wall):
             grown = last is None or min(got["fig"][1:] or [0]) <= last + 0.1
             wall.check(got["density"] == "comfortable" and near and sizes and grown and max(got["room"]) <= 30, f"{n} cards at {width}: AJ's shape, every worker's figure and words at one size", [got, want])
             last = got["fig"][1] if n > 1 else None
+        six = page.evaluate(PLACES)["px"]
+        for n in (7, 6):
+            refill(page, crowd(n))
+        wall.check(page.evaluate(PLACES)["px"] == six, f"{width}: a seventh card that comes and goes leaves six in AJ's shape", [six, page.evaluate(PLACES)["px"]])
+        if width == 945:
+            refill(page, crowd(2))
+            page.locator("#wall > .card.orchestrator .menu").click()
+            page.locator('#session-menu [data-act="end"]').click()
+            page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
+            page.wait_for_timeout(600)
+            page.locator(".end-confirm").click()
+            page.wait_for_timeout(300)
+            got = [page.locator("#wall .undo:visible").count(), page.evaluate(FITTED)["cut"]]
+            wall.check(got == [1, []], "two at half a window: his state is whole while his End may be undone", got)
         page.close()
 
 
@@ -624,6 +638,23 @@ def cards_fill_odd_windows(wall):
                 bad.append((width, height, n, wrong, fold, said))
         page.close()
     wall.check(not bad, "low, square and narrow windows: no scrollbar, no name or crest cut, no message past the third fold", bad[:4])
+    # Two accounts: a card is fitted by its account's whole label, so the form it then wears never pushes its bar out.
+    bad = []
+    for width, height, counts in ((1440, 900, (6, 8)), (1360, 900, (8,)), (1100, 850, (5, 6)), (1620, 800, (8,)), (1920, 900, (9,)), (1080, 1000, (5,))):
+        for n in counts:
+            snap = crowd(n)
+            for i, one in enumerate(snap["sessions"]):
+                one["account"] = {"id": "ab"[i % 2], "label": ("Personal", "RIT")[i % 2]}
+            page = app_wall(wall, width, height, snap, "B")
+            shown = page.locator("#wall .acct:visible").count()
+            for to in (width, 1920, width):
+                page.set_viewport_size({"width": to, "height": height})
+                page.wait_for_timeout(300)
+                got = page.evaluate(FITTED)
+                if not shown or got["spill"] or got["scrolls"]:
+                    bad.append((width, height, n, to, shown, got["spill"]))
+            page.close()
+    wall.check(not bad, "two accounts: every card's bar stays inside its frame", bad[:4])
 
 
 def one_card_shrinks_no_wall(wall):
@@ -633,7 +664,7 @@ def one_card_shrinks_no_wall(wall):
     asks = {"status": "needs_you", "reason": "approve mcp__plugin_playwright_playwright__browser_take_screenshot_of_page",
             "task": "Reconcile the ledger rows with the exported telemetry and check that every account matches its own reading in all windows"}
     shrunk = []
-    for width, height, counts in ((1920, 1000, (10, 12)), (1600, 900, (7,)), (960, 1000, (5,)), (1280, 800, (5,)), (945, 900, (5, 6))):
+    for width, height, counts in ((1920, 1000, (10, 12)), (1600, 900, (7,)), (960, 1000, (5,)), (1280, 800, (5, 22)), (1440, 900, (10,)), (945, 900, (5, 6))):
         page = app_wall(wall, width, height, crowd(1), "B")
         for n in counts:
             for what, change in (("an error", {"status": "error", "error": LINE * 2, "reason": None}), ("an ask", asks)):
@@ -934,6 +965,17 @@ def wall_fits_while_dragged(wall):
                 bad.append((width, got["fit"], again["fit"], "changed on a second look"))
         wall.check(not bad, f"{n} cards, an edge dragged from 700 to 1920 and back: never a scrollbar, never a second thought", bad[:6])
         page.close()
+    over = []
+    for width, n in ((945, 8), (945, 14), (1920, 5), (1920, 14)):
+        page = app_wall(wall, width, 1000, crowd(n), "B")
+        page.evaluate("() => { window.__over = []; addEventListener('resize', () => requestAnimationFrame(() => setTimeout(() => { if (document.documentElement.scrollHeight > innerHeight) window.__over.push([innerHeight, document.documentElement.scrollHeight]); }))); }")
+        for height in (*range(1000, 895, -5), *range(900, 1001, 20)):
+            page.set_viewport_size({"width": width, "height": height})
+            laid(page)
+        if got := page.evaluate("window.__over"):
+            over.append((width, n, len(got), got[0]))
+        page.close()
+    wall.check(not over, "the foot dragged up 100 px and back: the cards follow it, with no scrollbar on the way", over)
 
 
 
@@ -2917,6 +2959,7 @@ def hero_comes_back_from_compact(wall):
             pick(page, "comfortable")
         page.wait_for_timeout(SETTLE_MS + 300)
         after, now = page.evaluate("window.__heroes"), page.evaluate(WEARS)
+        after = after[after[:1] == [before]:]  # the compact cards fill the taller window until the look
         wall.check(before.startswith("compact/") and after == [now] and now.startswith("comfortable/") and " " in now,
                    f"{cards} cards, from compact at {start} px high: grown to fill the window in one step", [before, after])
         page.close()
@@ -4020,7 +4063,8 @@ def one_bar(wall):
         pressed = page.evaluate("window.__calls.filter(([c]) => c === 'caption_press').map(([, a]) => a)")
         wall.check(pressed == [{"button": "close"}], "a screen reader's press on Close reaches the app", pressed)
         # The cards scroll under the bar, which stays and is solid once they do.
-        page.set_viewport_size({"width": 700, "height": 500})
+        page.set_viewport_size({"width": 700, "height": 360})  # too low for the cards, so the page scrolls
+        page.wait_for_timeout(300)
         page.evaluate("scrollTo(0, 400)")
         page.wait_for_function("!getComputedStyle(document.querySelector('.bar')).backgroundColor.endsWith(', 0)')")  # drawn, however slow the machine
         stays = page.evaluate("""() => { const b = document.querySelector('.bar'), r = b.getBoundingClientRect(); const c = document.elementFromPoint(20, r.bottom - 2);
@@ -9254,7 +9298,7 @@ ACCOUNT_SWEEP = """async ([base, rows]) => { const out = [], n = base.sessions.l
       const row = card.querySelector('.where'), a = row.querySelector('.acct'), repo = row.querySelector('.repo'), branch = row.querySelector('.branch'), engine = row.querySelector('.engine-badge'), at = engine.getBoundingClientRect(), box = row.getBoundingClientRect(), r = a.getBoundingClientRect();
       const marks = [...row.querySelectorAll('.engine-badge, .gh')].filter((m) => !m.hidden).length, text = document.createRange(); text.selectNodeContents(repo);
       const line = branch.getBoundingClientRect(), inside = (b) => b.width > 0 && b.top >= box.top - 1 && b.bottom <= box.bottom + 1 && b.right <= box.right + 1;
-      out.push({ says: [a.dataset.full, repo.textContent, marks, branch.textContent], form: a.dataset.form + (a.hasAttribute('data-swap') ? ' swap' : a.hasAttribute('data-up') ? ' up' : ''), seen: a.checkVisibility() && inside(r), branch: inside(line), narrow: box.height < 40,
+      out.push({ says: [a.dataset.full, repo.textContent, marks, branch.textContent], form: a.dataset.form + (a.hasAttribute('data-swap') ? ' swap' : a.hasAttribute('data-up') ? ' up' : ''), seen: a.checkVisibility() && inside(r), given: !row.offsetHeight && (card.dataset.tight ?? '').includes('3'), branch: inside(line), narrow: box.height < 40,
         mark: !engine.hidden, hint: engine.hidden || row.title.includes(engine.title), over: a.hasAttribute('data-swap') && engine.contains(document.elementFromPoint(at.left + 7, at.top + 7)),
         cut: repo.getBoundingClientRect().width < Math.min(text.getBoundingClientRect().width, box.width - marks * 24) - 1, room: (box.height >= 40 && inside(line) && box.right - line.right >= 25) || text.getBoundingClientRect().width + (marks + 1) * 24 + (box.height < 40 && inside(line) ? line.width + 10 : 0) <= box.width - 1 });
     }
@@ -9281,8 +9325,9 @@ def account_at_every_branch(wall):
         page.close()
         kinds |= {(g["narrow"], g["form"]) for g in got}
         where = f"{size} at {width}, {len(rows)} cards"
-        gone = [g for g in got if not g["seen"] and (g["mark"] or g["form"] != "none")]
-        wall.check(density == "comfortable" and len(got) == len(rows) and not gone, f"{where}: every account is in sight, but for a card with no engine mark to give up", [density, len(got), len(gone), gone[:3]])
+        given = [g for g in got if g["given"]]  # a card with too much to say gave up its whole row (tight.js)
+        gone = [g for g in got if not g["seen"] and not g["given"] and (g["mark"] or g["form"] != "none")]
+        wall.check(density == "comfortable" and len(got) == len(rows) and len(given) <= len(got) / 10 and not gone, f"{where}: every account is in sight, but for a card with no engine mark to give up", [density, len(got), len(gone), gone[:3]])
         cost = [g for g in got if g["cut"] or (g["form"] == "icon swap" and g["room"])]
         wall.check(not cost, f"{where}: no repo's name is cut for it, and the engine's mark goes only where neither line has room", [len(cost), cost[:3]])
         lost = [g for g in got if g["over"] or not g["hint"]]

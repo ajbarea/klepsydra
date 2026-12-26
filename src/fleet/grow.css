@@ -93,6 +93,10 @@
 :where(:root:not(.served) .wall[data-placed]) > .card .said { display: flex; flex-direction: column; min-height: 0; }
 :root:not(.served) .wall[data-placed] > .card .said > * { flex: none; }
 :root:not(.served) .wall[data-placed] > .card .reply-line:has(.reply:not(:empty)) { flex: 1 1 0; min-height: 1lh; container-type: size; }
+/* In the small sizes an error asks for one line, and takes a second where its row has it: or one long error would make every row higher. */
+:root:not(.served) .wall[data-placed="filled"] > .card.tone-error:not(.open-text) .said:has(.error:not([hidden])) { container-type: size; min-height: 1lh; }
+:root:not(.served) .wall[data-placed="filled"] > .card.tone-error:not(.open-text) .said:has(.error:not([hidden])):has(.reply:not(:empty)) { min-height: calc(2lh + 2px); }
+:root:not(.served) .wall[data-placed="filled"] > .card.tone-error:not(.open-text) .said .error { flex: none; -webkit-line-clamp: clamp(1, round(down, (100cqh - 1lh - 2px) / 1lh + 0.02), 2); }
 :root:not(.served) .wall.wall[data-placed] > .card.card:not(.open-text) .said p.reply { -webkit-line-clamp: max(1, round(down, 100cqh / 1lh + 0.02)); }
 
 /* The orchestrator in a small size: the crest on the frame's top edge, as on a low full card, since a line of its own would make
@@ -268,6 +272,8 @@
   margin: auto calc(-1 * var(--space-6) * var(--un)) 0 calc(-1 * var(--text-from) * var(--un));
 }
 
+/* While an End may be undone the state keeps its word, and its mark gives up the room. */
+#wall[data-placed="grown"] > .card:has(.ending:not([hidden])) .pill .mark { display: none; }
 /* An action's answer keeps to two lines there: its title holds it all. */
 #wall[data-placed="grown"] > .card > .actions .note:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 

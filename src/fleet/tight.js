@@ -34,7 +34,7 @@ export function fitCards(cards, over, wear) {
 }
 
 /** Whether what is in a card of a set height (cardfit.js placeWall) pushes its bar past its foot. */
-const spills = (card) => {
+export const spills = (card) => {
   const bar = card.querySelector(".actions");
   return bar.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom - card.clientTop * (card.currentCSSZoom ?? 1) + 1;
 };
