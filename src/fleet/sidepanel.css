@@ -30,7 +30,7 @@
 
 /* The edge: drag it, use its arrow keys, or double-click it for the default width. Pointing at it, or tabbing to it,
    shows the button that does by one press what a drag to the far left does (WCAG 2.2, 2.5.7). */
-.side-edge { position: absolute; z-index: 2; inset: 0 auto 0 -6px; width: 12px; }
+.side-edge { position: absolute; z-index: 3; /* over the header too */ inset: 0 auto 0 -6px; width: 12px; }
 .side-grip { position: absolute; inset: 0; cursor: col-resize; touch-action: none; }
 .side-grip::after { content: ""; position: absolute; inset: 0 5px; background: transparent; }
 .side-grip:is(:hover, :focus-visible)::after { background: var(--text-dim); }
@@ -64,6 +64,7 @@ button.side-expand[hidden] { display: none; }
    content's zoom (sidepanel.js), for what a drawer holds just under its header. */
 .side-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding-block: calc(var(--side-head, 0px) + var(--space-6)) var(--space-6); }
 .side-room { padding: var(--space-3) var(--space-8) calc(32px + env(safe-area-inset-bottom)) var(--side-pad); }
+.side-body:has(> .side-head :focus) { scroll-padding-top: 0; } /* the header is in view as it is: its × scrolls nothing */
 .side-strip, .side-grip, button.side-expand { overflow: hidden; overscroll-behavior: contain; }
 
 /* The header: a large title, one plain line, and the way out. */

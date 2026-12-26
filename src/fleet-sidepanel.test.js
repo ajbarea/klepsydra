@@ -316,6 +316,32 @@ test("full under Settings, a drawer is full after it, whatever its content did m
   assert.equal(h.panel.view, "full", "and a drawer again later");
 });
 
+test("a page before Settings and a drawer under it: asked for there, it comes back full", () => {
+  let on = true;
+  const h = drawer({ name: "needs", active: () => on });
+  h.button.send("click");
+  h.part("expand").send("click");
+  on = false;
+  h.panel.sync();
+  h.edge.hold();
+  on = true;
+  h.panel.sync();
+  h.panel.open(false);
+  h.edge.release();
+  assert.equal(h.panel.view, "full");
+});
+
+test("of two asked for under Settings, the last one opens", () => {
+  const a = drawer();
+  const b = drawer({ edge: a.edge, name: "work", tab: null });
+  a.edge.hold();
+  a.panel.open();
+  b.panel.open();
+  a.panel.open();
+  a.edge.release();
+  assert.deepEqual([a.panel.view, b.panel.view], ["docked", "shut"]);
+});
+
 test("shut by its reader, or closed as a page, a drawer that was full opens docked", () => {
   let on = true;
   const h = drawer({ name: "needs", active: () => on });
