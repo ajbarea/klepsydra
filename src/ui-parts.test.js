@@ -55,6 +55,8 @@ test("a guide that has drifted is found", () => {
   const read = (text) => guideFaults(`${GUIDE_TEXT}\nSee \`wireTips\` in \`src/x.js\`.\n`, LIST, (path) => (path === "src/x.js" ? text : reader()(path))).join();
   assert.equal(read("export function wireTips() {}"), "");
   assert.match(read('import { wireTips } from "./tips.js";\nwireTips();'), /wireTips has moved out of src\/x\.js/, "a name that moved to a part");
+  const early = GUIDE_TEXT.replace("## Not one part yet\n", `## Not one part yet\n\n| Old | #1 | \`${first.symbol}\` in \`${first.file}\` |`);
+  assert.match(wrong(early), new RegExp(`${first.name} is a part now: delete its row`));
   const spare = MAX_LINES - GUIDE_TEXT.trimEnd().split("\n").length;
   assert.equal(wrong(`${GUIDE_TEXT.trimEnd()}${"\nx".repeat(spare)}\n`), "", `${MAX_LINES} lines are allowed`);
   assert.match(wrong(`${GUIDE_TEXT.trimEnd()}${"\nx".repeat(spare + 1)}\n`), /151 lines, 150 at most/);
@@ -70,7 +72,7 @@ test("a part that is not one is found", () => {
   const use = (n) => ["src/fleet/wall.js", "src/fleet/rooms.js"].slice(0, n).reduce((files, f) => files.set(f, `import { keepNote } from "./notes.js";\n${FILES.get(f)}\nkeepNote();\n`), new Map(FILES));
   assert.equal(check(FILES), "");
   assert.match(check(use(0).set(NEW, part)), /keepNote \(Notes\) is no shared part/, "nobody uses it");
-  for (const wrapped of ["Notes: words\n * kept. Not: a list.", "Notes: words kept.\n * Not: a list.", "Notes: words kept. Not: a\n * list.", "Notes: words kept. Not: a list.\n * @draws button", "Notes: words kept. Not: a list.\n *\n * It moves rows."]) {
+  for (const wrapped of ["Notes: words\n * kept. Not: a list.", "Notes: words kept.\n * Not: a list.", "Notes: words kept. Not: a\n * list.", "Notes: words kept. Not: a list.\n * @draws button", "Notes: words kept. Not: a list.\n *\n * It moves rows.", "Notes: words kept. Not: a list. @once one call wires them all"]) {
     const [got] = parts(new Map([[NEW, part.replace("Notes: words kept. Not: a list.", wrapped)]])).parts;
     assert.deepEqual([got.name, got.use, got.not], ["Notes", "words kept", "a list"], wrapped);
   }
@@ -78,7 +80,8 @@ test("a part that is not one is found", () => {
   assert.equal(check(use(2).set(NEW, part)), "", "two do");
   const once = (why) => part.replace("a list.", `a list.\n * @once ${why}`);
   assert.equal(check(use(1).set(NEW, once("one call serves every note"))), "", "one call for the whole page");
-  assert.match(check(use(1).set(NEW, once("yes"))), /fewer than two places use it\. If one call/, "it needs its reason");
+  assert.match(check(use(1).set(NEW, once("yes"))), /@once needs its reason in words/, "it needs its reason");
+  assert.match(check(use(1).set(NEW, part)), /If one call serves every place, say so/);
   assert.match(check(use(0).set(NEW, once("one call serves every note"))), /nothing uses it/);
   assert.match(lists(parts(new Map([[NEW, part.replace("words kept", "a | b")]])).parts).parts, /\| a \\\| b \| a list \|/, "a bar stays inside its cell");
   assert.match(check(use(1).set(NEW, `// notes\n${part}// keepNote() is good\n`)), /is no shared part/, "a comment is no use");
@@ -104,7 +107,7 @@ test("a button or a colour made by hand is found, however it is written", () => 
     [NEW, 'const b = document.createElement("button");'], [NEW, "const b = doc.createElement('button');"], [NEW, "const b = document.createElement(\n  \"button\"\n);"], [NEW, 'const b = make("button", { type: "button" });'], [NEW, 'const b = el(doc, "button", "go");'],
     [NEW, "box.innerHTML = `<button>${name}</button>`;"], [NEW, 'el.setAttribute("role", "button");'], [NEW, 'el.role = "button";'], ["src/fleet/dom.js", 'const b = document.createElement("button");'],
     [NEW, "box.innerHTML = '<b role=\"button\">x</b>';"], [NEW, 'const b = document.createElement(link ? "a" : "button");'], [NEW, 'const b = make(link ? "button" : "a");'], [NEW, 'const b = ui.doc.createElement("button");'],
-    [NEW, 'const b = make(link(row) ? "a" : "button");'], [NEW, 'const opens = here ? "button" : null;'], [NEW, 'const tag = row.kind === "x" ? "a" : "button";'], [NEW, 'b.setAttribute("role", on ? "button" : "link");'], [NEW, 'b.setAttribute("role", on ? undefined : "button");'], [NEW, 'make(link ? null : "button");'], [NEW, 'make(tag ?? "button");'],
+    [NEW, 'const b = make(link(row) ? "a" : "button");'], [NEW, 'const opens = here ? "button" : null;'], [NEW, 'const tag = row.kind === "x" ? "a" : "button";'], [NEW, 'b.setAttribute("role", on ? "button" : "link");'], [NEW, 'b.setAttribute("role", on ? undefined : "button");'], [NEW, 'make(link ? null : "button");'], [NEW, 'make(tag ?? "button");'], [NEW, 'make(row.type === "link" ? "a" : "button");'],
     [NEW, 'if (a < b) return;\nel.role = "button";'], [NEW, 'for (let i = 0; i < n; i++) { d.setAttribute("role", "button"); }'],
     [WALL, '<button type="button" class="x" aria-label="menuitem">Go</button>'],
   ];

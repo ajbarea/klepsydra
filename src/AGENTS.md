@@ -80,7 +80,7 @@ This counts everywhere, the parts' own files too. `scripts/ui-raw-counts.json` h
 A part is worth it when a second place needs the same thing.
 
 1. Put it in a file of its own in `src/fleet/`, with its look in one stylesheet.
-2. Write `@part Name: what for. Not: what else.` in the comment right over its export. Add `@draws button` on its own line if it makes buttons for its user. Add `@once why` if one call serves every place. Each button in its code needs an exception (below).
+2. Write `@part Name: what for. Not: what else.` in the comment right over its export. Under it, each on a line of its own: `@draws button` if it makes buttons for its user, `@once why` if one call serves every place. Each button in its code needs an exception (below).
 3. Move every place that had its own version over, in the same pull request.
 4. Give it a test that fails when someone builds a second one. `src/fleet-drawers.test.js` shows how.
 5. Delete its row under "Not one part yet", then run `node scripts/ui-parts.mjs --write`.
