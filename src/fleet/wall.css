@@ -1594,6 +1594,10 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
   .work-table .num { padding-left: 0; }
   .work-table .by { display: block; margin: 6px 0 0; white-space: normal; }
 }
+@container work (width < 145px) { /* the narrowest drawer at the largest text */
+  .work-table :is(thead, tbody, tfoot) :is(th, td) { padding-right: 1px; }
+  .work-table :is(thead th:first-child, tbody th) { min-width: 4.95em; }
+}
 .work-table a { display: inline-block; min-width: 28px; color: inherit; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
 .work-table a:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
 .work-table :is(.is-zero, .is-unread th, .is-unread td) { color: var(--text-faint); }

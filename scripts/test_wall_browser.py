@@ -6785,17 +6785,19 @@ def open_work(wall):
     page.evaluate("(v) => window.__ci.onmessage(v)", older)
     wide = []
     for keys in (["Home"], ["ArrowLeft"] * 4, ["ArrowLeft"] * 4):  # 320, 384 and 448 px
-        page.focus(".work-resize")
+        page.focus("#work .side-grip")
         for key in keys:
             page.keyboard.press(key)
         for size in ("100%", "200%"):
-            while page.inner_text(".work-reset") != size:
-                page.click(".work-larger" if size == "200%" else ".work-smaller")
+            page.keyboard.press("Control+0")
+            while size == "200%" and page.evaluate("document.querySelector('#work .side-content').style.zoom") != "2":
+                page.keyboard.press("Control+=")
             laid(page)
-            wide.append(page.evaluate("""() => { const c = document.querySelector('.work-content'), t = c.querySelector('table'); return [document.getElementById('work').offsetWidth, document.querySelector('.work-reset').innerText, Math.max(0, t.scrollWidth - c.clientWidth), [...t.querySelectorAll('.by, .age')].filter((e) => e.scrollWidth > e.parentElement.clientWidth + 1).length]; }"""))
-    wall.check([w[0] for w in wide[::2]] == [320, 384, 448] and all(w[2] <= (7 if w[1] == "200%" else 0) and not w[3] for w in wide), "the day's figures and an older count's age fit a narrow panel, at 100% and at 200% text", wide)
-    page.click(".work-reset")
+            wide.append(page.evaluate("""() => { const c = document.querySelector('.work-content'), t = c.querySelector('table'); return [document.getElementById('work').offsetWidth, `${100 * document.querySelector('#work .side-content').style.zoom}%`, Math.max(0, t.scrollWidth - c.clientWidth), [...t.querySelectorAll('.by, .age')].filter((e) => e.scrollWidth > e.parentElement.clientWidth + 1).length]; }"""))
+    wall.check([w[0] for w in wide[::2]] == [320, 384, 448] and all(w[2] == 0 and not w[3] for w in wide), "the day's figures and an older count's age fit a narrow panel, at 100% and at 200% text", wide)
+    page.keyboard.press("Control+0")
     page.keyboard.press("Escape")
+    page.mouse.move(5, 900)
     for width in (1920, 960, 480, 420, 340):
         page.set_viewport_size({"width": width, "height": 1000})
         laid(page)
