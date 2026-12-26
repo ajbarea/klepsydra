@@ -234,9 +234,12 @@ button.bar-icon:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(-
 .bar:is([data-tuck="tools"], [data-tuck="all"]) .tools,
 .bar[data-tuck="all"] .size-switch { display: none; }
 .tally { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: baseline; color: var(--text-dim); }
-/* The room Open work's icon takes on Agents (clock.css has Streams'), so no window under 1440 px gets a taller bar for it. */
+/* The room Open work's icon takes on Agents (clock.css has Streams'), so under Windows' own buttons no window gets a taller bar for it. */
 @media (width < 1440px) {
-  :root:not(.served) body:not(.streams-calm) :is(.bar, .tally) { column-gap: 16px; }
+  :root:not(.served) body:not(.streams-calm) .tally { column-gap: 16px; }
+}
+@media (1200px <= width < 1440px) {
+  :root:not(.served) body:not(.streams-calm) .bar { column-gap: 16px; }
 }
 @media (width < 800px) {
   :root:not(.served) body:not(.streams-calm) :is(.bar, .lead, .tally) { column-gap: 10px; }
