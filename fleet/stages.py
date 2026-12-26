@@ -182,7 +182,8 @@ def compiled(top: Path) -> tuple[int | None, float]:
             capture_output=True, stdin=subprocess.DEVNULL, timeout=SIZE_LIMIT,
         )  # fmt: skip
         size, newest = out.stdout.split()[:2]
-        return (None, 0) if out.returncode else (int(size), int(newest))
+        # It ends with 1 when a file goes while it looks, as in a build: the time still counts.
+        return None if out.returncode else int(size), int(newest)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None, 0
 

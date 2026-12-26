@@ -364,6 +364,10 @@ class Stages(unittest.TestCase):
         (self.top / "bin/du").chmod(0o755)
         with mock.patch.dict(os.environ, PATH=f"{self.top}/bin:{os.environ['PATH']}"):
             self.assertIn(unread, self.said()[1])
+            (self.top / "bin/du").write_text(f"#!/bin/sh\necho 5 {int(time.time() + self.later - 600)}; exit 1\n")  # a build runs
+            one = self.ask()[1]
+            self.assertTrue(one.judged)
+            self.assertRegex(one.why, "^changed (9|10) min ago; its compiled output could not be measured$")
         with mock.patch.object(stages, "pulls", side_effect=OSError("n\x1bo")):
             self.assertEqual(self.said(), (1, "Windows build folders: not looked at, so all stay: n\\x1bo\n"))
         with mock.patch.dict(os.environ, USER="me"):
@@ -434,7 +438,7 @@ BROKEN = [
     ("a git that fails", "    if out.returncode:\n        said", "    if False:\n        said"),
     ("a GitHub that hangs", "except (OSError, subprocess.TimeoutExpired) as exc:\n        raise Unread(f\"{what}", "except OSError as exc:\n        raise Unread(f\"{what"),
     ("the caller's GIT_DIR", 'if not k.startswith("GIT_")', "if k"),
-    ("a size not measured", "return (None, 0) if out.returncode", "return (0, 0) if out.returncode"),
+    ("a size not measured", "return None if out.returncode", "return 0 if out.returncode"),
     *((f"made again: {m}", f'"{m}"', '"-"') for m in ("node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".venv", "src-tauri/gen/schemas", "fleet/tests/shards", "package-lock.json")),
 ]  # fmt: skip
 

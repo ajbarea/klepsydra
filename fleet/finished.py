@@ -24,7 +24,7 @@ from typing import NamedTuple
 QUIET = 2 * 60 * 60  # seconds without a write before a folder counts as left
 SURVEY_TIMEOUT = 900  # seconds: some twenty repos, each asking GitHub and reading its worktrees
 TAKEN = ("worktree", "local-branch")
-UNKNOWN = ("cannot tell", "git does not say")  # how a reason starts that is no verdict
+UNKNOWN = "cannot tell"  # how a reason of held_by starts that is no verdict
 PLUGIN = "techne@techne"
 
 
@@ -40,7 +40,8 @@ class Found(NamedTuple):
     why: str
     branch: str = ""
     sha: str = ""  # its tip
-    judged: bool = True  # False: kept only because something here could not be read
+    judged: bool = True  # False: kept only because this file could not read something; techne's own
+    # doubts are in its reason
 
 
 class Survey(NamedTuple):
@@ -170,12 +171,13 @@ def survey(clock: Callable[[], float] = time.time) -> Survey:
                 one = with_lock(one, said or {})
                 if one.kind in TAKEN and item["group"] == "remove" and item["auto"] is True:
                     held = held_by(Path(one.path), clock) if one.kind == "worktree" else ""
+                    judged = bool(held) and not held.startswith(UNKNOWN)
                     if one.kind == "worktree" and said is None:
-                        held = "git does not say whether it is locked"
+                        held = "; ".join(x for x in (held, "git does not say whether it is locked") if x)
                     elif one.kind == "worktree" and one.path in said:  # techne names an older lock itself
-                        held = "locked since the survey began"
+                        held, judged = "locked since the survey began", True
                     if held:
-                        kept.append(one._replace(why=f"{one.why}; {held}", judged=not held.startswith(UNKNOWN)))
+                        kept.append(one._replace(why=f"{one.why}; {held}", judged=judged))
                     else:
                         done.append(one)
                 elif one.kind in TAKEN and item["group"] == "remove":

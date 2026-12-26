@@ -152,9 +152,10 @@ def compare(records: list[Record]) -> tuple[list[str], dict[str, int]]:
     neither is new work that has its name later."""
     first: dict[What, tuple[str, float]] = {}
     back: dict[tuple[str, str], str] = {}
+    unseen: Counter[str] = Counter()
     for one in records:
         gone, stays, unread = taken(one), staying(one), staying(one, judged=False)
-        unseen: Counter[str] = Counter()
+        unseen = Counter()
         for what, (words, at) in list(first.items()):
             repo, path, branch = what
             now, name = match(what, stays), (repo, branch or path)

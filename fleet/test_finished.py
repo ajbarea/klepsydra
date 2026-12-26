@@ -624,7 +624,7 @@ class Rules(unittest.TestCase):
         self.git("worktree", "lock", "--reason", "mine", str(at))
         self.touch(5 * 86400, at, *at.rglob("*"))
         found = self.answer(path=str(at))
-        self.assertEqual((found.finished, [k.why for k in found.kept]), ([], ["PR #1 merged; the lock says: mine; locked since the survey began"]))
+        self.assertEqual((found.finished, [(k.why, k.judged) for k in found.kept]), ([], [("PR #1 merged; the lock says: mine; locked since the survey began", True)]))
 
     def test_the_words_of_a_lock_are_shown(self):
         why = {}
@@ -648,6 +648,10 @@ class Rules(unittest.TestCase):
                 self.assertEqual((found.finished, [(k.why, k.judged) for k in found.kept]), ([], [(why, False)]))
         shutil.rmtree(self.top / "repo/.git")
         self.assertEqual([k.why for k in self.answer().kept], [why])
+        self.touch(60, self.at / "a")  # a verdict of its own is not lost
+        (kept,) = self.answer().kept
+        self.assertEqual((kept.judged, kept.why), (True, "PR #1 merged; written to 1 min ago; git does not say whether it is locked"))
+        self.touch(5 * 86400, self.at / "a")
         self.assertEqual(len(self.answer(kind="local-branch", path="").finished), 1, "no worktree has it")
 
     def test_a_branch_on_github_is_counted_and_never_taken(self):
@@ -772,8 +776,9 @@ BROKEN = [
     ("a path with no worktree", 'if not stat.S_ISREG((top / ".git").lstat().st_mode):', "if False:"),
     ("an answer that is not true", 'item["auto"] is True', 'item["auto"]'),
     ("an item that names nothing", "if one.kind in TAKEN and not sound(one):", "if False:"),
-    ("what is no verdict", "judged=not held.startswith(UNKNOWN)", "judged=True"),
-    ("a verdict", "judged=not held.startswith(UNKNOWN)", "judged=False"),
+    ("a folder not read is no verdict", " and not held.startswith(UNKNOWN)", ""),
+    ("no answer about locks is no verdict", "judged = bool(held) and", "judged ="),
+    ("a verdict", "judged = bool(held) and not held.startswith(UNKNOWN)", "judged = False"),
     ("a branch that is no text", "isinstance(one.branch, str) and", "True and"),
     ("a tip that is no text", " and isinstance(one.sha, str)", ""),
     ("the branch of a worktree", 'if item["kind"] == "local-branch" else item["branch"]', 'if item["branch"] is not None else None'),

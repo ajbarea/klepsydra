@@ -129,6 +129,7 @@ class Week(unittest.TestCase):
         self.assertEqual(week.compare(self.series(full, blur, full)), ([], {}))
         self.assertEqual([len(x) for x in week.compare(self.series(full, blur, new))], [2, 0])
         self.assertEqual(week.compare(self.series((work(), []), blur)), ([], {}))
+        self.assertEqual(week.compare([]), ([], {}))
         self.assertEqual([len(x) for x in week.compare(self.series(full, new, blur))], [2, 0])
         self.assertEqual([week.blind(one) for one in self.series(full, blur)], [[], sorted(some)])
         two = work(rest=[tree("a", "open")], kept=[tree("b", at="/w/b")._replace(branch="a", judged=False)]), []
