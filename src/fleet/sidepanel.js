@@ -492,8 +492,10 @@ export function createSidePanel({
     grip.setPointerCapture(e.pointerId);
     resizing = true;
     const had = dialog.contains(document.activeElement);
+    // The edge keeps the distance it was taken hold of at, so it does not jump to the pointer, and a press alone moves nothing.
     let x = e.clientX;
-    const reach = () => document.documentElement.clientWidth - x;
+    const off = view === "full" ? 0 : x - (document.documentElement.clientWidth - width);
+    const reach = () => document.documentElement.clientWidth - x + off;
     const move = (m) => {
       x = m.clientX;
       if (frame) return;
@@ -528,7 +530,7 @@ export function createSidePanel({
       else layout();
       edge.onResized();
     };
-    const done = () => end(true);
+    const done = () => end(x !== e.clientX);
     const undo = () => end(false);
     // Escape takes the drag back and does nothing else, wherever the focus is.
     const escape = (k) => {

@@ -250,6 +250,27 @@ test("Escape during a drag of the edge takes the drag back and closes nothing; s
   assert.deepEqual([h.panel.view, h.dialog.modal, h.panel.resizing], ["docked", true, false], "what was let go lands nowhere");
 });
 
+test("the edge keeps the distance it was taken hold of at, and a press that does not move changes nothing", () => {
+  const h = drawer();
+  h.button.send("click");
+  const grip = h.part("grip");
+  grip.setPointerCapture = () => {};
+  const drag = (from, to) => {
+    grip.send("pointerdown", { button: 0, clientX: from, pointerId: 1 });
+    if (to !== from) grip.send("pointermove", { clientX: to });
+    grip.send("pointerup", { clientX: to });
+    return h.edge.width;
+  };
+  assert.deepEqual([drag(1430, 1430), drag(1451, 1451)], [480, 480]);
+  assert.deepEqual([drag(1430, 1330), drag(1351, 1451)], [580, 480]);
+  // In a window too narrow for the width saved, a press keeps what is saved, not what fits.
+  h.edge.setWidth(900);
+  h.resize(1280);
+  const edge = 1280 - side.clampWidth(900, 1280);
+  assert.ok(edge > 1280 - 900);
+  assert.equal(drag(edge, edge), 900);
+});
+
 test("a drawer replaced while its edge is held lets go of it: the release brings nothing back", () => {
   const h = drawer();
   h.button.send("click");

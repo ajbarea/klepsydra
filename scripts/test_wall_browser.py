@@ -5819,7 +5819,7 @@ def a_drag_outlasts_the_updates(wall):
     session starts to need you, for which Needs you opens by itself: the drag still lands, and a message says who instead.
     A drawer asked for by key while the edge is held takes over, and the release of that edge brings nothing back."""
     said = "() => [...document.querySelectorAll('.side-panel[open]')].map((d) => [d.id, d.dataset.mode])"
-    for to, want, kept in ((10, "full", None), (1300, "docked", "620"), (1915, "shut", None)):
+    for to, want, kept in ((10, "full", 0), (1300, "docked", 620), (1915, "shut", 0)):
         page = open_app(wall)
         calm = json.loads(json.dumps(page.snapshot))
         for s in calm["sessions"]:
@@ -5838,7 +5838,7 @@ def a_drag_outlasts_the_updates(wall):
         page.mouse.up()
         page.wait_for_timeout(SETTLE_MS)
         got = [page.evaluate(said), page.evaluate("localStorage.getItem('klepsydra.side.width')"), "needs you" in toast]
-        wall.check(got == [[] if want == "shut" else [["ledger", want]], kept, True], f"a drag released at {to} px as a session starts to need you lands {want}, and a message says who", [got, toast])
+        wall.check(got[0] == ([] if want == "shut" else [["ledger", want]]) and abs(int(got[1] or 0) - kept) <= 2 and got[2], f"a drag released at {to} px as a session starts to need you lands {want}, and a message says who", [got, toast])
         page.close()
     page = open_app(wall)
     page.click("#ledger-tab")
@@ -10211,7 +10211,7 @@ SHELL_NOW = """(name) => { const d = document.getElementById(name), of = (e) => 
 # on it would take from the page or the drawer under it, and what it says its width is.
 EDGE_AT = """(name) => { const d = document.getElementById(name), g = d.querySelector('.side-grip'), r = g.getBoundingClientRect(), b = d.querySelector('.side-expand').getBoundingClientRect(), under = new Set();
   for (let y = r.top + 2; y < Math.min(r.bottom, innerHeight); y += 6) for (let x = r.left + 1; x < r.right; x += 3)
-    for (const e of document.elementsFromPoint(x, y)) { const c = e.closest('button, a[href], input, select, summary, .card, [role=button], [role=menuitem]'); if (c && !c.closest('.side-edge')) under.add(c.id || c.className); }
+    for (const e of document.elementsFromPoint(x, y)) { const c = e.closest('button, a[href], input, select, summary, .card, #wc-plot, [role=button], [role=menuitem]'); if (c && !c.closest('.side-edge')) under.add(c.id || c.className); }
   return { least: Math.round(Math.min(r.width, r.height, b.width, b.height)), off: Math.abs(r.left + r.width / 2 - d.getBoundingClientRect().left) <= 1, under: [...under], says: Number(g.getAttribute('aria-valuenow')), wide: Math.round(d.getBoundingClientRect().width) }; }"""
 
 
@@ -10322,7 +10322,7 @@ def every_drawer(wall):
                 laid(page)
                 kept = page.evaluate("(n) => [document.querySelector(`#${n} .side-body`).scrollTop, document.getElementById(n).open]", name)
                 wall.check(was[0] > 500 and kept == was, f"{title} at {width}: Settings gives it back, scrolled as it was", [was, kept])
-                page.mouse.click(st["box"][0] - 40, 880)  # the page's foot, clear of the cards' buttons
+                page.mouse.click(st["box"][0] - (40 if wide else 4), 880)  # the page's foot, clear of the cards' buttons; where it lies over the page, right beside it
                 laid(page)
                 still = now(name)["open"]
                 wall.check(still == ([name] if wide else []), f"{title} at {width}: its button shuts it, and a click outside {'leaves it' if wide else 'does too'}", still)
@@ -10347,6 +10347,20 @@ def every_drawer(wall):
             ask(name, button)
             sizes[name] = now(name)["zoom"]
             page.click(f"#{name} .side-close")
+        if wide:
+            # Today's streams end where the edge begins, and a press on the edge that goes nowhere moves nothing.
+            ask("ledger", "ledger-open")
+            page.click("#day-pill")
+            page.wait_for_function("document.getElementById('wc-plot').checkVisibility() && document.getElementById('wc-plot').getBoundingClientRect().width > 0")
+            laid(page)
+            today = page.evaluate(EDGE_AT, "ledger")
+            box = now("ledger")["box"]
+            for beside in (-9, 9):
+                page.mouse.click(box[0] + beside, 450)
+                laid(page)
+            wall.check(today["under"] == [] and today["least"] >= 24 and now("ledger")["box"] == box, f"at {width}: beside Today's streams the edge is over nothing to press, and a click on it changes no width", [today, box, now("ledger")["box"]])
+            page.click("#agents-pill")
+            page.click("#ledger .side-close")
         wall.check(set(sizes.values()) == {1.1}, f"at {width}: Ctrl + in one drawer is every drawer's text", sizes)
 
         if wide:

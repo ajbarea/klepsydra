@@ -10,7 +10,9 @@
   the source check knows more spellings and has a list of what must stay allowed; `every_drawer` also reads what stands at the edge (`EDGE_NOW`), the shell's parts and look (`SHELL_NOW`), a restart, and the expand button. Nine breaks of the app each fail it; a tenth, without the second `edge.start()`, changes only the moment What's new reopens.
 - **Held against the research table** (`review/duet-1222/side-panel-behavior-research.md`, 22 rows, run on all four): one change, the edge is 24 px wide (WCAG 2.5.8), half in the page's gap and half in the drawer's padding. `every_drawer` now also holds the edge's size, value and arrow keys, Escape in the page, a window that narrows and widens, and 320 px.
   Kept, with a reason: Escape shuts a docked drawer the focus is in (no standard forbids it, #1072's table asks for it); Needs you also from the page, as it is a view with page keys, which the rooms suite holds; the title takes the focus only when a narrowing window leaves it behind the drawer; a native `<dialog>` and not a region (ARIA in HTML allows it no such role).
-- **Next**: PR #1144 is open; a clean second review, green CI, merge; it closes #1072.
+  r2 (fresh Opus): no Blocking, 1 Should-fix (Today's streams had no gap, so the wider edge took their last 12 px: a click there resized the drawer) and 4 nits, all fixed but one: Today ends where the edge begins; over the page the edge stands inside the drawer;
+  it keeps the distance it was taken hold of at, and a press that does not move changes nothing; on touch the words keep clear of the button. Left: in full screen 12 px of the edge are on screen, and the 28 px button there does the same.
+- **Next**: PR #1144 is open; a clean third review, green CI, merge; it closes #1072.
 
 ## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
 - **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
