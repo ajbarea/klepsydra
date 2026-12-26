@@ -935,7 +935,7 @@ for the system menu (Alt+Space opens it too). Hovering over Maximize offers
 Windows 11's snap layouts. The bar stays at the top as the cards scroll. In
 the background only its three window buttons fade, since the counts are often
 read from the terminal beside it. In a window too narrow for all of it, **More** (three dots) holds
-what does not fit: Split and Ledger first, then the sizes. On Linux the window keeps the desktop's own
+what does not fit: Split and Ledger first, then the sizes, and What's new last. On Linux the window keeps the desktop's own
 title bar.
 
 ### Split mode
@@ -1492,8 +1492,8 @@ new snapshots from the fleet make it read the ledger again, at most once every
 
 ### Side panels
 
-**Needs you** (in Amber Door), the **Ledger** and **Open work** open from the
-right edge in one shared drawer (`src/fleet/sidepanel.js` and
+**Needs you** (in Amber Door), the **Ledger**, **Open work** and **What's new**
+open from the right edge in one shared drawer (`src/fleet/sidepanel.js` and
 `sidepanel.css`), so all of them behave alike:
 
 | | At 1200 px wide and more | Narrower |
@@ -1506,8 +1506,8 @@ right edge in one shared drawer (`src/fleet/sidepanel.js` and
 - **One at a time.** Opening one shuts the other. None of them changes the
   view behind it or moves the bar's buttons.
 - **The tab.** Shut in a wide window, Needs you and the Ledger leave a small
-  tab at the middle of the right edge, which opens them again. Open work opens
-  from its icon alone.
+  tab at the middle of the right edge, which opens them again. Open work and
+  What's new open from their icons alone.
 - **The edge.** Drag it, or focus it and use the arrow keys (Home and End for
   the narrowest and widest); a double-click goes back to 480 px. Drag it right
   past half the narrowest width (160 px from the window's edge) and the drawer
@@ -1684,22 +1684,23 @@ character (#678).
 
 ### What's new
 
-After an update, a small **What's new** button with the faces of who made the
-changes appears in the wall's header. It opens nothing by itself. A click shows
+The gift in the bar is **What's new**. After an update it gets a small dot, and
+its tip says how many changes came in and who made them. It opens nothing by
+itself. A click opens the [side drawer](#side-panels) with
 one plain line per change since you last looked, newest first, each linking its
 pull request; dependency updates share one line, and the days before, up to 30, are folded
-below. Opening it counts as looking, so the button then goes until the next
-update. To hide the button for good, turn off **What's new** in Settings;
-**Past updates** there still opens the list. The phone wall shows the same list, behind a dot on its status button,
+below. Opening it counts as looking, so the dot then goes until the next
+update. An update that lands while it is open joins the list. For no dot at all, turn off **What's new** in Settings;
+**Past updates** there goes back to the wall and opens the list. The phone wall shows the same list, behind a dot on its status button,
 and keeps its own note of what you have seen. [Watch it for 13 seconds](assets/whats-new.mp4).
 
 <p align="center">
-  <img src="assets/whats-new.png" alt="The What's new panel over the wall: Hephaestus beside the line '17 changes came in since you last looked', then one line per change, each with the face of the worker who made it on a river running down the left" width="800">
+  <img src="assets/whats-new.png" alt="The What's new drawer beside the wall: Hephaestus beside the title and the line '17 changes came in since you last looked', then one line per change, each with the face of the worker who made it on a river running down the left" width="800">
 </p>
 
 klepsydra has two parts, the app and the fleet scripts, and they are updated
 separately. A change is listed once every part it touches has it;
-until then the panel says how many wait for the next app build or
+until then the drawer says how many wait for the next app build or
 `fleet install`. [How it knows](docs/whats-new.md).
 
 ## How often it refreshes
