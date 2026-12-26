@@ -96,6 +96,11 @@ function leadRow(grid, kids) {
 export function liftRows(grid) {
   const kids = [...grid.children];
   tighten(grid);
+  if (grid.dataset.placed) { // one grid of even rows: nothing to lift
+    grid.removeAttribute("data-lead-row");
+    for (const el of kids) for (const prop of ["--row-lift", "--lane-above", "--worker-h"]) put(el, prop, null);
+    return;
+  }
   if (grid.dataset.density === "compact") {
     for (const el of kids) put(el, el.classList.contains("card") ? "--row-lift" : "--lane-above", null);
     leadRow(grid, kids);

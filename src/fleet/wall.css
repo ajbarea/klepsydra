@@ -88,6 +88,9 @@
   --band-gold: #c9a24a; /* a medallion's light */
   --heading: #e8c27a; /* a section's name on the settings page */
   --ivory: #f3ead7;
+  --hall: #6d57d6; /* the orchestrator's own ground: no worker's card and no state wears violet */
+  --hall-share: 40%; /* of it in his card, so words on it keep 4.5:1 */
+  --hall-needs: color-mix(in oklab, var(--fill-needs) 45%, var(--text)); /* an ask's words there */
   --working-ink: #000000; /* on --tone-working */
   --pill-mix: white; /* a pill's word: its tone lifted toward the ground's opposite */
   --glow-alpha: 62%;
@@ -974,12 +977,11 @@ video.loop { display: none; }
 
 /* One line on a compact card; a long place cuts short and its title holds all of it. */
 .where { display: flex; align-items: center; gap: 6px 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
-/* A full card takes two where the wall has the room (wall.js), else one: the repo and its marks, then the branch and the account.
+/* A full card takes two, and one when it is tight (tight.js): the repo and its marks, then the branch and the account.
    What needs one more is left out whole, never cut to a sliver. */
 :root:not(.served) .wall:not([data-density="compact"]) .where { flex-wrap: wrap; align-content: start; max-height: 54px; }
 :root:not(.served) .wall:not([data-density="compact"]) .where > :is(.branch, .acct, .browser-chip) { box-sizing: border-box; height: 24px; } /* whole, so two lines and the 6 px between them are 54 */
 :root:not(.served) .wall:not([data-density="compact"]) .repo { min-height: 1lh; max-width: calc(100% - (var(--engine-mark, 1) + var(--gh-mark, 1) + var(--acct-mark, 0)) * (14px + 10px)); } /* the marks it has stay beside it; with no repo its line is as high, or a third would show an edge */
-:root:not(.served) .wall:not([data-density="compact"])[data-labels="one"] .where { max-height: 24px; }
 /* An account goes up beside the repo's marks where the branch fills its line, and is its icon alone where its words have no room (accountfit.js). */
 .wall .where:has(.acct[data-up]) > :is(.branch, .browser-chip) { order: 1; }
 .wall .where > .acct[data-form="icon"] { flex: none; padding: 0; border: 0; } /* as tall as a chip */
@@ -1742,7 +1744,7 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
   }
   .card.arriving .herald { display: flex; animation: herald 3300ms cubic-bezier(0.2, 0.8, 0.25, 1) calc(var(--arrive-at, 0ms) + 250ms) both; }
   .card.arriving .herald-name { transform-origin: 0 100%; animation: slam 420ms cubic-bezier(0.3, 0.7, 0.3, 1) calc(var(--arrive-at, 0ms) + 250ms) both; }
-  .card.arriving :is(.name, .epithet, .task), .wall:not([data-density="compact"]) .card.arriving .marks { animation: who-wait 3550ms linear var(--arrive-at, 0ms) both; } /* the crew's row is beside the name there */
+  .card.arriving :is(.name, .crest, .epithet, .task), .wall:not([data-density="compact"]) .card.arriving .marks { animation: who-wait 3550ms linear var(--arrive-at, 0ms) both; } /* the crew's row is beside the name there */
   .card.arriving .flare { display: block; animation: flare 3300ms ease-out var(--arrive-at, 0ms) both; }
   @keyframes card-pulse {
     from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--tone-needs) 70%, transparent); }
@@ -1793,7 +1795,7 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
     100% { opacity: 0; }
   }
   .card.arriving .herald { display: flex; animation: herald-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
-  .card.arriving :is(.name, .epithet, .task), .wall:not([data-density="compact"]) .card.arriving .marks { animation: who-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
+  .card.arriving :is(.name, .crest, .epithet, .task), .wall:not([data-density="compact"]) .card.arriving .marks { animation: who-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
   .card.arriving .flare { display: block; animation: flare-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
 }
 
@@ -2143,6 +2145,8 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   --text: #242220;
   --text-dim: #545250;
   --heading: #6b5110;
+  --hall-share: 26%;
+  --hall-needs: #5a3500;
   --fig-shadow: 0 5px 9px rgb(60 48 30 / 0.3); /* on paper a black one reads as smoke */
   --gold-ink: #7d5a00; /* the gold as ink: a line, a flag, a word */
   --text-needs: #8a5200;
