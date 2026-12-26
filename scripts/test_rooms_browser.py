@@ -1613,6 +1613,29 @@ def flow_e(run, browser, port, needs):
             pw.wait_for_timeout(200)
         pw.close()
 
+    # The drawer opened last stays as the window widens past the phone's page under it.
+    pw = open_wall(browser, port, "E", 620, 900, needs)
+    pw.click("#phone-tabs [data-view=needs]")
+    pw.evaluate("document.getElementById('ledger-open').click()")
+    pw.wait_for_timeout(200)
+    pw.set_viewport_size({"width": 1300, "height": 900})
+    pw.wait_for_timeout(250)
+    got = pw.evaluate("[[...document.querySelectorAll('dialog[open]')].map((d) => d.id), localStorage.getItem('klepsydra.ledger.view'), localStorage.getItem('klepsydra.needs.view'), document.getElementById('needs-pill').getAttribute('aria-expanded')]")
+    run.check(got == [["ledger"], "docked", "shut", "false"], "E: a Ledger opened over the Needs you page is still the open drawer in a wide window", got)
+    pw.close()
+
+    # The pointer that came over the edge still reaches the words: a click and the wheel where they begin.
+    pw = open_wall(browser, port, "E", 1500, 420, needs)
+    pw.click("#needs-pill")
+    pw.wait_for_timeout(250)
+    left = pw.locator("#needs").bounding_box()["x"]
+    room = pw.evaluate("Math.ceil(document.querySelector('#needs .side-content').getBoundingClientRect().left)")
+    for x in range(int(left) - 12, room + 3):
+        pw.mouse.move(x, 330)
+    got = pw.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('.side-edge, .side-content')?.className", [room + 2, 330])
+    run.check(got == "side-content", "E: past the edge, the words are under the pointer where they begin", [got, left, room])
+    pw.close()
+
     # In full screen the edge is caught beside the header too.
     pw = open_wall(browser, port, "E", 1500, 900, needs)
     pw.click("#needs-pill")

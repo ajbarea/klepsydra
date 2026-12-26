@@ -834,6 +834,11 @@ export function createRooms({
     const was = layout;
     const held = inside(doc.activeElement) ? doc.activeElement : null;
     layout = parseLayout(next);
+    // A page as the window widens, under a drawer opened over it since: that one stays, and Needs you is shut.
+    if (inDrawer() && at.open && edge.othersOpen(panel)) {
+      at = { ...at, open: false };
+      panel.forget();
+    }
     settle(); // the room moves into its drawer before that opens, and out of it before that shuts
     if (inDrawer() && at.open) panel.open(false);
     else panel.sync();

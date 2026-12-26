@@ -44,7 +44,7 @@ button.side-expand {
 .side-edge:is(:hover, :focus-within) > .side-expand, .side-expand[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
 /* While the pointer is on the edge, the empty side of the drawer beside it counts as the edge, so any way from there to the button keeps it shown. */
 .side-strip { position: absolute; inset: 0; }
-.side-edge:hover > .side-strip { right: -28px; }
+.side-edge:hover > .side-strip { right: calc(6px - var(--side-pad)); } /* as far as the content, no further */
 button.side-expand:hover { color: var(--text); background: var(--button-hover); }
 .side-expand svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* Its way back stands there for good in full screen, and always without a mouse to point with: the words keep clear of it. */

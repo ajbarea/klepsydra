@@ -11,6 +11,7 @@
   pill in its status sheet. A list that lands while the drawer is open joins it; a drawer that opens with the page is no look until it is shut.
 - **Bar**: `barfit.js` tucks `none, tools, all, news`; under 1360 px it also tries one row with Split and Ledger under More, and of equal rows it takes the lowest. So the icon makes the bar no taller at any width `work_icon_costs_no_row` measures.
 - **Verify**: `node --test src/*.test.js`; `scripts/test_whatsnew_browser.py`; the wall suite's `work_icon_costs_no_row`, `bar_overflow`, `calm_moves`, `calm_bar`, `one_bar`.
+- **From #1142's fifth review** (clean, two nits, fixed here): the strip beside the edge ends where the content starts; a drawer opened over the Needs you page stays open as the window widens.
 - **Next**: PR once #1142 is merged, a clean review, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
 
 ## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
