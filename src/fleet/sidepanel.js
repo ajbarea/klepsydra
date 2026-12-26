@@ -380,11 +380,12 @@ export function createSidePanel({
   function setView(next, focus = next !== "shut", { quiet = false, remember = true, byButton = false } = {}) {
     const had = dialog.contains(document.activeElement);
     const was = view;
+    const replaces = edge.othersOpen(api);
     if (next !== "shut") edge.opening(api);
     view = next;
     if (remember) store(VIEW, view);
     if (was === "shut" && view !== "shut") {
-      dialog.classList.toggle("side-arrives", !quiet); // it slides in when asked for, not back from Settings or as the page loads
+      dialog.classList.toggle("side-arrives", !quiet && !replaces); // it slides in when asked for: not in another's place, back from Settings or as the page loads
       onOpen();
     }
     place(view === "shut" ? false : focus);

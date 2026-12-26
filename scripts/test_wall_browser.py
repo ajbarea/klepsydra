@@ -9069,8 +9069,9 @@ def bar_overflow(wall):
                 laid(page)
                 laid(page)
                 steps.append(page.evaluate(now))
-            rows = ["2", "2", "2"] if count == 12 else ["1", "2", "1"]  # more kinds of count, and the bar has two rows from the start
-            wall.check([s[0] for s in steps] == rows and steps[0] == steps[2] != steps[1] and steps[1][2] >= steps[0][2] and all(s[3] == 0 for s in steps),
+            if count == 12:  # among them a session newly blocked: Needs you opens beside the cards, and the bar keeps its width and its row
+                wall.check(page.evaluate("document.body.classList.contains('side-docked')"), f"12 cards at {height}: Needs you has opened", None)
+            wall.check([s[0] for s in steps] == ["1", "2", "1"] and steps[0] == steps[2] != steps[1] and steps[1][2] >= steps[0][2] and all(s[3] == 0 for s in steps),
                        f"chips that come and go in a still window, {count or 'all'} cards at {height}: the bar makes room and takes it back, the cards never scroll, and are as large again after", steps)
         page.close()
     finally:

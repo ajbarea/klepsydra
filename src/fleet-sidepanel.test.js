@@ -224,8 +224,10 @@ test("opening one drawer replaces the other, and Settings gives back the one it 
   const a = drawer();
   const b = drawer({ edge: a.edge, name: "work", tab: null });
   a.button.send("click");
+  assert.equal(a.dialog.classList.contains("side-arrives"), true, "it slides in from the edge");
   b.button.send("click");
   assert.deepEqual([a.panel.view, b.panel.view], ["shut", "docked"]);
+  assert.equal(b.dialog.classList.contains("side-arrives"), false, "in the place of another it stands at once: no gap between the two");
   assert.equal(a.tab.hidden, true, "no tab beside an open drawer");
   a.edge.hold();
   assert.equal(b.panel.view, "shut");
