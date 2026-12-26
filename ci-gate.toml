@@ -326,6 +326,14 @@ run = "python3 -I fleet/test_stages.py && python3 -I fleet/test_stages.py --muta
 fast = "python3 -I fleet/test_stages.py"  # CI also breaks each rule in turn
 
 [[check]]
+id = "week"
+class = "tests"
+ci = ["ci.yml/test/Saved cleanup report tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_week.py && python3 -I fleet/test_week.py --mutate"
+fast = "python3 -I fleet/test_week.py"  # CI also breaks each rule in turn
+
+[[check]]
 id = "holding"
 class = "tests"
 ci = ["ci.yml/test/Holding folder tests"]

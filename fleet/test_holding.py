@@ -1851,7 +1851,7 @@ MUTANTS = [
     ("no record before the move", H, "            entry.save()\n            try:\n                rename_private", "            try:\n                rename_private"),
     ("times are not put on", H, "    os.utime(path, ns=(node.mtime_ns, node.mtime_ns), follow_symlinks=False)\n", ""),
     ("the coarse drive is not said", H, "finer = any(n.mtime_ns % grain for n in tree.values())", "finer = False"),
-    ("a control character reaches the terminal", T, "c if c.isprintable() else", "c if True else"),
+    ("a control character reaches the terminal", H, "c if c.isprintable() else", "c if True else"),
     ("a refused undo exits 0", T, 'not put back: {shown(exc)}", file=sys.stderr)\n            failed = 1', 'not put back: {shown(exc)}", file=sys.stderr)\n            failed = 0'),
     ("leftovers are not named", T, "if e.aside:", "if False:"),
 ]  # fmt: skip

@@ -9,10 +9,10 @@ import io
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -201,6 +201,52 @@ class Stages(unittest.TestCase):
         )  # fmt: skip
         with mock.patch.object(stages, "BUILD", self.top / "none.sh"):  # nobody to ask
             self.assertEqual([s.name[16:] for s in self.ask() if not s.stays], [])
+        for text in ("", "git_is_live() { return 1; }\nif\n"):  # without the rule, or cut off after it
+            (self.top / "half.sh").write_text(text)
+            with self.subTest(text), mock.patch.object(stages, "BUILD", self.top / "half.sh"):
+                self.assertEqual([s.name[16:] for s in self.ask() if not s.stays], [])
+
+    def test_a_git_file_below_the_top_counts(self):
+        self.stage(**{"sub/.git": "gitdir: /nowhere\n"})
+        self.assertEqual(self.why(), (True, "1 file(s) in no merged work this clone has: sub/.git"))
+
+    def test_the_repo_that_is_built_is_asked_about_its_worktrees(self):
+        at = self.c / "klepsydra-build-edited"
+        self.git("worktree", "add", "-q", "--detach", str(at))
+        (at / ".git").write_text("gitdir: /nowhere\n")  # git still lists it: only this repo can say so
+        self.assertEqual(self.why(), (True, "a git checkout stands there"))
+
+    def test_one_failed_look_at_the_drive_keeps_it(self):
+        merged, look = stages.read(self.stage()), os.lstat  # each later look works: only its files are read
+        for name in (".git", "target"):
+
+            def lstat(path, name=name, **more):
+                if os.path.basename(path) == name:
+                    raise OSError(5, "no", str(path))
+                return look(path, **more)
+
+            with self.subTest(name), mock.patch.object(stages, "read", return_value=merged):
+                self.assertFalse(self.why()[0])
+                with mock.patch.object(os, "lstat", lstat):
+                    self.assertTrue(self.why()[0])
+
+    def test_a_folder_that_was_taken_for_a_file_keeps_it(self):
+        self.stage(**{"src/new.js": "mine"})
+        real = os.walk
+
+        def walk(top, **more):
+            for folder, subs, files in real(top, **more):
+                files += [s for s in subs if s == "src"]  # what os.walk does when it cannot see the kind
+                subs[:] = [s for s in subs if s != "src"]
+                yield folder, subs, files
+
+        with mock.patch.object(os, "walk", walk):
+            self.assertRegex(self.why()[1], "^it cannot be read: .*/src was not looked into$")
+
+    def test_a_large_file_is_read_in_parts(self):
+        self.stage()
+        with mock.patch.object(stages, "CHUNK", 3):
+            self.assertFalse(self.why()[0])
 
     def test_a_link_in_it_is_what_it_points_to_as_text(self):
         at = self.stage()
@@ -216,15 +262,27 @@ class Stages(unittest.TestCase):
         at = self.stage("a")
         self.stage("b")
         os.mkfifo(at / "pipe")
-        self.assertEqual([(s.stays, s.why.partition(":")[0]) for s in self.ask()][0], (True, "it cannot be read"))
+        self.assertEqual([(s.stays, s.judged, s.why.partition(":")[0]) for s in self.ask()][0], (True, False, "it cannot be read"))
+        self.assertTrue(self.ask()[1].judged)
+        (at / ".git").mkdir()  # a verdict all the same
+        self.assertEqual((self.ask()[0].judged, self.ask()[0].why.partition(";")[0]), (True, "a git checkout stands there"))
+        (at / ".git").rmdir()
         (at / "pipe").unlink()
         (at / ".klepsydra-stage").write_bytes(b"\xff")
         self.assertEqual([s.stays for s in self.ask()], [True, False])
         (at / ".klepsydra-stage").unlink()
         os.mkfifo(at / ".klepsydra-stage")  # never opened: it would wait for a writer
-        signal.alarm(20)  # which ends this run
+        over = threading.Event()
+        self.addCleanup(over.set)
+
+        def let_go() -> None:  # a reader that waits there gets an empty file, so a broken copy fails and ends
+            while not over.wait(0.05):
+                with contextlib.suppress(OSError):  # nobody reads
+                    os.close(os.open(at / ".klepsydra-stage", os.O_WRONLY | os.O_NONBLOCK))
+
+        threading.Thread(target=let_go, daemon=True).start()
         self.assertEqual([s.stays for s in self.ask()], [True, False])
-        signal.alarm(0)
+        over.set()
         (at / ".klepsydra-stage").unlink()
         look = os.lstat
 
@@ -274,8 +332,15 @@ class Stages(unittest.TestCase):
 
     def test_the_report(self):
         self.assertEqual(self.said("#!/bin/sh\nexit 9\n"), (0, f"Windows build folders: none in {self.c}\n"))
-        with mock.patch.dict(os.environ, KLEPSYDRA_STAGE_ROOT="/nowhere"):
-            self.assertEqual(self.said(), (0, "Windows build folders: none in /nowhere, which is not there\n"))
+        wsl, plain = "6.18-microsoft-standard-WSL2", "7.0.0-generic"  # named here, as CI has no WSL kernel
+        for kernel, at, want in (
+            (wsl, "/nowhere", (0, "Windows build folders: none in /nowhere, which is not there\n")),
+            (wsl, "/nowhere/me", (1, "Windows build folders: not looked at, so all stay: /nowhere/me is not there; C: is not mounted\n")),
+            (plain, "/nowhere/me", (0, "Windows build folders: none in /nowhere/me, which is not there\n")),  # no Windows side
+        ):
+            system = mock.patch.object(os, "uname", return_value=mock.Mock(release=kernel))
+            with self.subTest(kernel, at=at), system, mock.patch.dict(os.environ, KLEPSYDRA_STAGE_ROOT=at):
+                self.assertEqual(self.said(), want)
         self.stage("a\x1b[2J", **{"new": "mine"})
         self.stage("b", **{"src-tauri/target/x": ""})
         os.truncate(self.c / "klepsydra-build-b/src-tauri/target/x", 280_000_000)
@@ -293,11 +358,16 @@ class Stages(unittest.TestCase):
         unread = "klepsydra-build-b (0 MB and more): stays: its compiled output could not be measured\n"
         with mock.patch.object(stages, "SIZE_LIMIT", 0):
             self.assertIn(unread, self.said()[1])
+            self.assertEqual([s.judged for s in self.ask()], [True, False, True])
         (self.top / "bin").mkdir()
         (self.top / "bin/du").write_text("#!/bin/sh\necho 5 5; exit 1\n")  # a folder it may not read
         (self.top / "bin/du").chmod(0o755)
         with mock.patch.dict(os.environ, PATH=f"{self.top}/bin:{os.environ['PATH']}"):
             self.assertIn(unread, self.said()[1])
+            (self.top / "bin/du").write_text(f"#!/bin/sh\necho 5 {int(time.time() + self.later - 600)}; exit 1\n")  # a build runs
+            one = self.ask()[1]
+            self.assertTrue(one.judged)
+            self.assertRegex(one.why, "^changed (9|10) min ago; its compiled output could not be measured$")
         with mock.patch.object(stages, "pulls", side_effect=OSError("n\x1bo")):
             self.assertEqual(self.said(), (1, "Windows build folders: not looked at, so all stay: n\\x1bo\n"))
         with mock.patch.dict(os.environ, USER="me"):
@@ -337,13 +407,23 @@ BROKEN = [
     ("the folders of every build", "if top.name in REUSED:", "if False:"),
     ("another folder", '(-|$)")', '")'),
     ("a checkout", "if is_checkout(top):", "if False:"),
+    ("one failed look", "    except FileNotFoundError:\n        return 0", "    except OSError:\n        return 0"),
+    ("C: not mounted", 'if "microsoft" in os.uname().release.lower() and not at.parent.is_dir():', "if False:"),
+    ("a machine with no Windows side", 'if "microsoft" in os.uname().release.lower() and', "if"),
+    ("a user with no folder on C:", " and not at.parent.is_dir():", ":"),
+    ("a build script without the rule", "[[ $? == 1 ]] && echo no;", "echo no;"),
+    ("the worktrees of this repo", "str(top), str(REPO)]", "str(top)]"),
+    ("a folder taken for a file", "if is_folder and name in files:", "if False:"),
+    ("a file larger than one read", "while data := f.read(CHUNK):", "if data := f.read(CHUNK):"),
     ("every .git is a checkout", ') != b"no\\n"', ") != b''"),
-    ("a build script that is not there", '. "$1" || exit; ', '. "$1"; '),
+    ("a build script that is cut off", '. "$1" || exit; ', '. "$1"; '),
     ("a build script that says nothing", 'raise Unread(f"{what}: {said[0]}")', 'return b"no\\n"'),
     ("one that nobody can judge", "except (Unread, OSError, UnicodeError)", "except (OSError, UnicodeError)"),
-    ("a link to a folder", "if stat.S_ISLNK(kind):", "if False:"),
-    ("a file of that name", "if not stat.S_ISDIR(kind):", "if False:"),
+    ("a link to a folder", "if stat.S_ISLNK(mode):", "if False:"),
+    ("a file of that name", "if not stat.S_ISDIR(mode):", "if False:"),
     ("a build started by hand", "max(newest, built)", "newest"),
+    ("a folder with no verdict", "size, made, bool(why))", "size, made, True)"),
+    ("a doubt is no yes", "if not why and not doubt:", "if not why:"),
     ("output not measured", "if made is None:", "if False:"),
     ("a file named like a made folder", "(is_folder and name in MADE)", "(name in MADE)"),
     ("a record that is no file", "except FileNotFoundError:\n        return \"\"", "except OSError:\n        return \"\""),
@@ -358,7 +438,7 @@ BROKEN = [
     ("a git that fails", "    if out.returncode:\n        said", "    if False:\n        said"),
     ("a GitHub that hangs", "except (OSError, subprocess.TimeoutExpired) as exc:\n        raise Unread(f\"{what}", "except OSError as exc:\n        raise Unread(f\"{what"),
     ("the caller's GIT_DIR", 'if not k.startswith("GIT_")', "if k"),
-    ("a size not measured", "return (None, 0) if out.returncode", "return (0, 0) if out.returncode"),
+    ("a size not measured", "return None if out.returncode", "return 0 if out.returncode"),
     *((f"made again: {m}", f'"{m}"', '"-"') for m in ("node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".venv", "src-tauri/gen/schemas", "fleet/tests/shards", "package-lock.json")),
 ]  # fmt: skip
 

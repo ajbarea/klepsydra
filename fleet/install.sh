@@ -33,7 +33,7 @@ fi
 do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
-SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh worker-settings.json)
+SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh tidy.py worker-settings.json)
 # Scripts the checkout no longer has: their links in the state folder go.
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
@@ -369,6 +369,30 @@ Description=klepsydra fleet: fleet schedule every minute
 [Timer]
 OnCalendar=*:*:05
 AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target"
+# The cleanup's report, once a day and never a removal; doctor reads what it saved.
+# Exit 1 is a part it could not look at, which doctor says, not a failed run.
+unit fleet-tidy.service "[Unit]
+Description=klepsydra fleet: save what fleet tidy would clean up, and move nothing
+
+[Service]
+Type=oneshot
+TimeoutStartSec=1800
+SuccessExitStatus=1
+# It quotes the private briefing; the saved copy is in $FLEET_STATE/tidy.
+StandardOutput=null
+Nice=10
+IOSchedulingClass=idle
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_STATE=$FLEET_STATE\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+ExecStart=/usr/bin/python3 -I $FLEET_STATE/tidy.py report --save"
+unit fleet-tidy.timer "[Unit]
+Description=klepsydra fleet: fleet tidy report --save every day
+
+[Timer]
+OnCalendar=*-*-* 05:45
 Persistent=true
 
 [Install]

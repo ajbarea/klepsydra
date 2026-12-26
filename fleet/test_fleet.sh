@@ -2241,6 +2241,14 @@ d932_out=$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor); d932_rc=$?
 check "#932: doctor FAILS on 3 briefing sync failures and exits 1" \
   "$(grep -c '^FAIL briefing sync:' <<<"$d932_out");rc=$d932_rc" "1;rc=1"
 rm -f -- "$FLEET_STATE/sync-briefing.state"
+check "#621: a machine with no cleanup timer and no saved report gets no line on it" "$(grep -c 'cleanup report' <<<"$d932_out")" "0"
+mkdir -p "$FLEET_STATE/tidy"
+check "#621: with neither yet saved, the doctor says how to save one" \
+  "$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor | grep -c '^warn cleanup report: no report yet; .fleet tidy report --save. writes one')" "1"
+printf '{"v": 1, "at": %s, "work": {"finished": [], "kept": [], "rest": [], "unread": [], "repos": []}, "stages": [{"name": "b", "why": "w", "stays": true, "source": 1000000, "target": 2000000000, "judged": true}]}\n' "$(date +%s)" >"$FLEET_STATE/tidy/2026-01-01-000000.json"
+check "#621: the last one's room on C: is in the doctor's line" \
+  "$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor | grep -c '^ok   cleanup report: .*1 Windows build folders with 2.0 GB, 0 can go')" "1"
+rm -rf -- "${FLEET_STATE:?}/tidy"
 ny_line() { # its needs-you line, in a run where nothing else fails, and the exit
   local o rc; o=$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor); rc=$?; grep -E '^(ok|warn|FAIL) +needs-you list:' <<<"$o"; echo "rc=$rc"; }
 mkdir -p -- "$FLEET_BRIEFING"; [[ ! -e $FLEET_NEEDS_YOU ]] || mv -- "$FLEET_NEEDS_YOU" "$work/ny.saved"
@@ -3011,6 +3019,9 @@ check "the memfrag timer too" "$(grep -c 'OnCalendar=\*:0/30' "$inst/units/fleet
 check "#208: the doctor timer runs every 5 min into the data folder, and a failing check is no failed run" \
   "$(grep -c 'OnUnitActiveSec=5min' "$inst/units/fleet-doctor.timer") $(grep -E '^(ExecStart|SuccessExitStatus)=' "$inst/units/fleet-doctor.service" | tr '\n' '|')" \
   "1 SuccessExitStatus=1|ExecStart=/usr/bin/bash $inst/state/doctor.sh --json \"$KLEPSYDRA_DIR/fleet-health.json\"|"
+check "#621: the cleanup timer saves one report a day, moves nothing, and gives it the state and briefing folders" \
+  "$(grep -E '^(OnCalendar|Persistent)=' "$inst/units/fleet-tidy.timer" | paste -sd'|') $(grep -E '^(ExecStart|SuccessExitStatus|StandardOutput)=' "$inst/units/fleet-tidy.service" | paste -sd'|') $(grep -c "\"FLEET_STATE=$inst/state\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"" "$inst/units/fleet-tidy.service") $(readlink "$inst/state/tidy.py")" \
+  "OnCalendar=*-*-* 05:45|Persistent=true SuccessExitStatus=1|StandardOutput=null|ExecStart=/usr/bin/python3 -I $inst/state/tidy.py report --save 1 $here/tidy.py"
 check "#208 review 1: and what it prints stays out of the journal" "$(grep -c '^StandardOutput=null$' "$inst/units/fleet-doctor.service")" "1"
 # On WSL both the doctor's unit and the watchdog's get the distro's name.
 # In a folder of its own: the dry-run case below lists what $inst holds.
@@ -3134,6 +3145,7 @@ ok   fleet-doctor.timer: enabled and active
 ok   fleet-tmux-watch.timer: enabled and active
 ok   fleet-keepalive.timer: enabled and active
 ok   fleet-schedule.timer: enabled and active
+ok   fleet-tidy.timer: enabled and active
 ok   the resume service logged its start
 rc=0"
 check "no transient unit is left" "$(find "$SC" -name '*.transient' | wc -l)" "0"
@@ -8854,8 +8866,8 @@ crash; WSOCK=gone-$$ WPROC="$tw/proc" FLEET_STATE=$FLEET_STATE FLEET_SOCK=gone-$
 check "#292 review: a unit with no WSL_DISTRO_NAME says so and launches nothing" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(jq -r '.why // empty' "$FLEET_LOG" | grep -c 'no WSL_DISTRO_NAME')" "none 1"
 rm -f -- "$FLEET_STATE/tmux-server" "$FLEET_STATE/tmux-recover.pending"
-check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's, the keepalive's, the schedule's and the pane watcher's (#558) units, the two that recover with an hour to run" \
-  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "6 2"
+check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's, the keepalive's, the schedule's, the pane watcher's (#558) and the daily report's (#621) units, the two that recover with an hour to run" \
+  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "7 2"
 
 echo "the running server reads the installed conf (#292 review)"
 cs="kl-conf-$$" cdir="$work/confdir"; mkdir -p "$cdir"

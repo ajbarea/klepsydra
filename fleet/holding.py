@@ -80,6 +80,14 @@ def state_dir() -> Path:
     )
 
 
+def shown(text: object) -> str:
+    """TEXT for a terminal: a control character or a byte that is no UTF-8 shows as its code."""
+    return "".join(
+        c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode()
+        for c in str(text)
+    )
+
+
 def said(exc: OSError) -> str:
     return exc.strerror or str(exc)
 
@@ -96,11 +104,15 @@ def reason(exc: OSError | Refused, path: Path) -> str:
 
 
 def holding_root(make: bool = False) -> Path:
-    """The holding folder: a real folder of this user's that no one else can read."""
+    return private("holding", make)
+
+
+def private(name: str, make: bool = False) -> Path:
+    """NAME in the state folder: a real folder of this user's that no one else can read."""
     state = Path(os.path.realpath(state_dir()))
     if not state.is_dir():
         raise Refused(f"the fleet's state folder {state} is not there")
-    root = state / "holding"
+    root = state / name
     if make:
         try:
             root.mkdir(mode=0o700)

@@ -116,6 +116,8 @@ jobs:
         run: python3 -I fleet/test_briefing.py && python3 -I fleet/test_briefing.py --mutate
       - name: Windows build folder tests
         run: python3 -I fleet/test_stages.py && python3 -I fleet/test_stages.py --mutate
+      - name: Saved cleanup report tests
+        run: python3 -I fleet/test_week.py && python3 -I fleet/test_week.py --mutate
       - name: Holding folder tests
         # The second run breaks each guard in turn: a test must then fail.
         run: python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mutate

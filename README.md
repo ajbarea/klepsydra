@@ -1861,17 +1861,17 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet delegate TASK-FILE` | Hands read-only work to a locked agy or Copilot lane. See [docs/engines.md](docs/engines.md). |
 | `fleet headless NAME BRIEF` | Runs a job as `claude -p` on the API credit, capped. See [docs/headless.md](docs/headless.md). |
 | `fleet voices [MODE]` | Sets keryx to Settings' Voices mode now. |
-| `fleet tidy report` | Which worktrees and branches are finished, and which look finished but are kept, with the reason. Then which Windows build folders can go and how much room they take, and what in the briefing folder is done or has no end date. It moves nothing. |
+| `fleet tidy report` | Which worktrees and branches are finished, and which look finished but are kept, with the reason. Then which Windows build folders can go and how much room they take, and what in the briefing folder is done or has no end date. It moves nothing. `--save` keeps it, as a timer does each day. Each report names what a saved one called finished and a later one keeps. |
 | `fleet tidy held`, `fleet tidy undo ID...` | What cleanup moved to the holding folder, and the command that puts it back where it was. |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
-| `fleet install` / `fleet cutover` | Install the scripts and units; move the eleven units (twelve with `wsl-mem-watch.service` when installed) onto the installed files. |
+| `fleet install` / `fleet cutover` | Install the scripts and units; move the twelve units (thirteen with `wsl-mem-watch.service` when installed) onto the installed files. |
 
 `fleet/launch.sh NAME BRIEF` starts an agent in a memory-capped scope, and
 `fleet/resume-at-reset.sh` is the resume service: it resumes a limited pane at
 its reset, moves workers between accounts, and starts an idle registered pane
 fresh after 55 minutes. Each command's flags, the timers (`fleet-doctor`,
 `fleet-sync-briefing`, `fleet-tmux-watch`, `fleet-keepalive`, `fleet-memfrag-log`,
-`fleet-accounts-sync`, `fleet-schedule`) and the log files are in
+`fleet-accounts-sync`, `fleet-schedule`, `fleet-tidy`) and the log files are in
 [docs/fleet.md](docs/fleet.md); it and `fleet --help` cover the commands this table
 leaves out.
 
@@ -1907,6 +1907,7 @@ python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
 python3 -I fleet/test_prune_shots.py     # fleet shots, against a fake gh
 python3 -I fleet/test_briefing.py        # what fleet tidy report says of the briefing, against a fake gh; --mutate breaks each rule
 python3 -I fleet/test_stages.py          # which Windows build folders can go, against a small repo; --mutate breaks each rule
+python3 -I fleet/test_week.py            # the saved reports and doctor's line about them; --mutate breaks each rule
 python3 -I fleet/test_holding.py         # the holding folder and undo, killed at every step; --mutate breaks each guard
 bash scripts/ci-gate-finished.sh         # every kind of unfinished work, planted: cleanup keeps all of it (CI only: never beside real repos)
 python3 -I fleet/test_whatsnew.py        # What's new: the record of an install and the list, against a fake gh

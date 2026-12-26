@@ -152,10 +152,10 @@ class Machine:
             for f in (*subs, *files):
                 os.utime(os.path.join(folder, f), (OLD, OLD), follow_symlinks=False)
 
-    def report(self, at: str = CODE, **env: str) -> subprocess.CompletedProcess:
+    def report(self, at: str = CODE, *args: str, **env: str) -> subprocess.CompletedProcess:
         (self.top / "prs.json").write_text(json.dumps(self.prs))
         return subprocess.run(
-            [sys.executable, "-I", f"{at}/tidy.py", "report"],
+            [sys.executable, "-I", f"{at}/tidy.py", "report", *args],
             env=self.env | env, capture_output=True, text=True, timeout=120,
         )  # fmt: skip
 
@@ -552,6 +552,11 @@ class Rules(unittest.TestCase):
         (self.at / "sub").chmod(0)
         self.addCleanup((self.at / "sub").chmod, 0o700)
         self.assertIn("cannot tell when", self.held())
+        self.assertEqual([k.judged for k in self.answer().kept], [False])
+        self.assertEqual([k.judged for k in self.answer(path="/nowhere").kept], [False])
+        (self.at / "sub").chmod(0o700)
+        self.touch(60, self.at / "a")  # just written: that is a verdict
+        self.assertEqual([k.judged for k in self.answer().kept], [True])
 
     def test_a_path_with_no_worktree_stays(self):
         (self.at / ".git").unlink()
@@ -567,7 +572,7 @@ class Rules(unittest.TestCase):
     def answer(self, asks_for: float = 0, **change) -> object:
         item = {
             "kind": "worktree", "group": "remove", "auto": True, "name": "wt", "left": "",
-            "path": str(self.at), "reason": "PR #1 merged", "pr_number": 0,
+            "path": str(self.at), "reason": "PR #1 merged", "pr_number": 0, "branch": "b", "sha": "c0",
         } | {k: v for k, v in change.items() if k != "repo"}  # fmt: skip
         repo = {"name": change.pop("repo", "repo"), "path": str(self.top / "repo"), "error": "", "items": [{k: v for k, v in item.items() if v != "-"}]}
 
@@ -579,11 +584,14 @@ class Rules(unittest.TestCase):
             return self.it.survey(lambda: self.now)
 
     def test_only_a_sound_answer_is_taken(self):
-        self.assertEqual(len(self.answer().finished), 1)
+        said = self.answer()
+        self.assertEqual([(f.branch, f.sha) for f in said.finished], [("b", "c0")])
+        self.assertEqual(said.repos, ["repo"])
+        self.assertEqual(self.answer(kind="local-branch", path="", branch="").finished[0].branch, "wt")
         for change in (
             {"path": ""}, {"path": "."}, {"path": "wt"}, {"path": None}, {"path": f"{self.at}\0"},
             {"path": f"{self.at}\ud800"}, {"name": ""}, {"name": None}, {"reason": None}, {"path": "-"},
-            {"auto": "-"}, {"group": "-"}, {"kind": "local-branch", "name": ""}, {"repo": ""},
+            {"branch": None}, {"branch": "-"}, {"sha": None}, {"auto": "-"}, {"group": "-"}, {"kind": "local-branch", "name": ""}, {"repo": ""},
         ):  # fmt: skip
             with self.subTest(change), self.assertRaises(self.it.Unread):
                 self.answer(**change)
@@ -616,7 +624,7 @@ class Rules(unittest.TestCase):
         self.git("worktree", "lock", "--reason", "mine", str(at))
         self.touch(5 * 86400, at, *at.rglob("*"))
         found = self.answer(path=str(at))
-        self.assertEqual((found.finished, [k.why for k in found.kept]), ([], ["PR #1 merged; the lock says: mine; locked since the survey began"]))
+        self.assertEqual((found.finished, [(k.why, k.judged) for k in found.kept]), ([], [("PR #1 merged; the lock says: mine; locked since the survey began", True)]))
 
     def test_the_words_of_a_lock_are_shown(self):
         why = {}
@@ -637,9 +645,13 @@ class Rules(unittest.TestCase):
         for error in (OSError(), subprocess.TimeoutExpired("git", 60)):
             with self.subTest(error), mock.patch.object(self.it.subprocess, "run", side_effect=error):
                 found = self.answer()
-                self.assertEqual((found.finished, [k.why for k in found.kept]), ([], [why]))
+                self.assertEqual((found.finished, [(k.why, k.judged) for k in found.kept]), ([], [(why, False)]))
         shutil.rmtree(self.top / "repo/.git")
         self.assertEqual([k.why for k in self.answer().kept], [why])
+        self.touch(60, self.at / "a")  # a verdict of its own is not lost
+        (kept,) = self.answer().kept
+        self.assertEqual((kept.judged, kept.why), (True, "PR #1 merged; written to 1 min ago; git does not say whether it is locked"))
+        self.touch(5 * 86400, self.at / "a")
         self.assertEqual(len(self.answer(kind="local-branch", path="").finished), 1, "no worktree has it")
 
     def test_a_branch_on_github_is_counted_and_never_taken(self):
@@ -685,6 +697,44 @@ class Rules(unittest.TestCase):
                 self.it.script()
 
 
+class GoesOn(unittest.TestCase):
+    """What two saved reports say when someone goes on with finished work between them."""
+
+    def test_each_way_to_go_on_is_named(self):
+        top = Path(os.path.realpath(tempfile.mkdtemp(prefix="fleet-finished-")))
+        self.addCleanup(shutil.rmtree, top)
+        m = Machine(top)
+        self.addCleanup(m.close)
+        trees, now = m.repo / ".claude/worktrees", time.time()
+        for name in ("edited", "moved", "carried-off", "main-checkout", "branch-again", "removed"):
+            m.branch(name)
+        m.git(m.repo, "worktree", "remove", str(trees / "branch-again"))
+        m.age()
+        first = m.report(CODE, "--save", FLEET_NOW=str(now - 86400)).stdout
+        self.assertEqual(len(section(first, " finished")), 6, first)
+
+        (trees / "edited/kept.txt").write_text("more\n")
+        m.git(m.repo, "worktree", "move", str(trees / "moved"), str(trees / "elsewhere"))
+        m.commit(trees / "elsewhere", "more.txt")
+        (trees / "carried-off").rename(top / "else")
+        m.git(m.repo, "worktree", "add", "-q", str(trees / "branch-again"), "branch-again")
+        m.commit(trees / "branch-again", "more.txt")
+        for name in ("main-checkout", "removed"):
+            m.git(m.repo, "worktree", "remove", str(trees / name))
+        m.git(m.repo, "branch", "-D", "removed")
+        m.git(m.repo, "checkout", "-q", "main-checkout")
+        m.commit(m.repo, "more.txt")
+        said = m.report(CODE, "--save", FLEET_NOW=str(now)).stdout
+        at = "worktree .claude/worktrees/"
+        self.assertEqual(
+            set(section(said, "kept by a later one")),
+            {f"{at}edited", f"{at}moved", f"{at}carried-off", f"{at}main-checkout", "local-branch branch-again"},
+            said,
+        )
+        self.assertIn("1 earlier reports since", said)
+        self.assertIn("0 of them whole", said)  # two repos of this machine cannot be read
+
+
 F, H = "finished.py", "plugins/techne/skills/sisters/scripts/hygiene.py"
 MERGED_ONLY = ('auto=group == "remove" and merged, pr_number', 'auto=group == "remove", pr_number')
 MERGED_ONLY_BRANCH = ('left=left, auto=group == "remove" and merged,', 'left=left, auto=group == "remove",')
@@ -726,6 +776,14 @@ BROKEN = [
     ("a path with no worktree", 'if not stat.S_ISREG((top / ".git").lstat().st_mode):', "if False:"),
     ("an answer that is not true", 'item["auto"] is True', 'item["auto"]'),
     ("an item that names nothing", "if one.kind in TAKEN and not sound(one):", "if False:"),
+    ("a folder not read is no verdict", " and not held.startswith(UNKNOWN)", ""),
+    ("no answer about locks is no verdict", "judged = bool(held) and", "judged ="),
+    ("a verdict", "judged = bool(held) and not held.startswith(UNKNOWN)", "judged = False"),
+    ("a branch that is no text", "isinstance(one.branch, str) and", "True and"),
+    ("a tip that is no text", " and isinstance(one.sha, str)", ""),
+    ("the branch of a worktree", 'if item["kind"] == "local-branch" else item["branch"]', 'if item["branch"] is not None else None'),
+    ("a branch's own name", 'item["name"] if item["kind"] == "local-branch" else item["branch"]', 'item["branch"]'),
+    ("the repos it looked at", '            repos.append(repo["name"])\n', ""),
     ("an empty name", "isinstance(x, str) and x for x", "isinstance(x, str) for x"),
     ("a path from nowhere", "os.path.isabs(one.path)", "True"),
     ("a path that is no text", "AttributeError, ValueError) as exc", "AttributeError) as exc"),

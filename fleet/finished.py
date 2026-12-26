@@ -24,6 +24,7 @@ from typing import NamedTuple
 QUIET = 2 * 60 * 60  # seconds without a write before a folder counts as left
 SURVEY_TIMEOUT = 900  # seconds: some twenty repos, each asking GitHub and reading its worktrees
 TAKEN = ("worktree", "local-branch")
+UNKNOWN = "cannot tell"  # how a reason of held_by starts that is no verdict
 PLUGIN = "techne@techne"
 
 
@@ -37,15 +38,20 @@ class Found(NamedTuple):
     name: str
     path: str  # of a worktree
     why: str
+    branch: str = ""
+    sha: str = ""  # its tip
+    judged: bool = True  # False: kept only because this file could not read something; techne's own
+    # doubts are in its reason
 
 
 class Survey(NamedTuple):
     finished: list[Found]
     kept: list[Found]  # merged, closed or all in the default branch, and still not taken
-    rest: int  # worktrees and branches not named above: open, unfinished, locked or in use, or
+    rest: list[Found]  # worktrees and branches not named above: open, unfinished, locked or in use, or
     # not settled, as some branch has changed on GitHub since the last fetch
     remote: int  # branches on GitHub that none of these names; cleanup never touches one
     unread: list[tuple[str, str]]  # (repo, why)
+    repos: list[str]  # the others: looked at
 
 
 def script() -> Path:
@@ -143,31 +149,35 @@ def held_by(top: Path, clock: Callable[[], float]) -> str:
 def sound(one: Found) -> bool:
     """ONE names something: a worktree by its full path, a branch by its name."""
     words = all(isinstance(x, str) and x for x in (one.repo, one.kind, one.name, one.why))
+    words = words and isinstance(one.branch, str) and isinstance(one.sha, str)
     return words and (one.kind != "worktree" or os.path.isabs(one.path))
 
 
 def survey(clock: Callable[[], float] = time.time) -> Survey:
     """What techne calls finished now. It goes out of date at once: ask again before acting on it."""
-    done, kept, unread, rest, remote = [], [], [], 0, 0
+    done, kept, unread, rest, repos, remote = [], [], [], [], [], 0
     try:
         for repo in ask():
             if repo["error"]:
                 unread.append((repo["name"], repo["error"]))
                 continue
+            repos.append(repo["name"])
             said = locks(repo["path"])
             for item in repo["items"]:
-                one = Found(repo["name"], item["kind"], item["name"], item["path"], item["reason"])
+                branch = item["name"] if item["kind"] == "local-branch" else item["branch"]
+                one = Found(repo["name"], item["kind"], item["name"], item["path"], item["reason"], branch, item["sha"])
                 if one.kind in TAKEN and not sound(one):
                     raise ValueError(f"an item that names nothing: {one}")
                 one = with_lock(one, said or {})
                 if one.kind in TAKEN and item["group"] == "remove" and item["auto"] is True:
                     held = held_by(Path(one.path), clock) if one.kind == "worktree" else ""
+                    judged = bool(held) and not held.startswith(UNKNOWN)
                     if one.kind == "worktree" and said is None:
-                        held = "git does not say whether it is locked"
+                        held = "; ".join(x for x in (held, "git does not say whether it is locked") if x)
                     elif one.kind == "worktree" and one.path in said:  # techne names an older lock itself
-                        held = "locked since the survey began"
+                        held, judged = "locked since the survey began", True
                     if held:
-                        kept.append(one._replace(why=f"{one.why}; {held}"))
+                        kept.append(one._replace(why=f"{one.why}; {held}", judged=judged))
                     else:
                         done.append(one)
                 elif one.kind in TAKEN and item["group"] == "remove":
@@ -175,9 +185,9 @@ def survey(clock: Callable[[], float] = time.time) -> Survey:
                 elif item["left"] or item["pr_number"]:  # the last: merged, and in use now
                     kept.append(one)
                 elif one.kind in TAKEN:
-                    rest += 1
+                    rest.append(one)
                 elif one.kind == "remote-branch":
                     remote += 1
     except (LookupError, TypeError, AttributeError, ValueError) as exc:
         raise Unread(f"techne's survey answered in a form this does not know: {exc!r}") from exc
-    return Survey(done, kept, rest, remote, unread)
+    return Survey(done, kept, rest, remote, unread, repos)

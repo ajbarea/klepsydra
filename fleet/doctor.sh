@@ -39,6 +39,8 @@
 # nor a Claude session outside the fleet's tmux, which fleet close refuses).
 # The briefing sync: its failing streak in sync-briefing.state (ok when clear,
 # warn on 1-2 failures or an unreadable/non-regular state path, FAIL from 3).
+# The cleanup's daily report: what is finished, the room Windows build folders take, and a
+# warning when none came for 36 hours or a part of it could not be looked at.
 # AJ's needs-you.md: a line that reads as a choice the fleet can settle is a warning.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
 # for the wall, and logs a check only when its status changed since FILE's run.
@@ -215,6 +217,13 @@ report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no an
 # The orchestrator's schedule: its timer, and a job held past 15 min.
 IFS=$'\t' read -r sc_st sc_d < <(python3 -I "$here/schedule.py" --doctor 2>/dev/null)
 report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}"
+
+# The cleanup's daily report (fleet tidy report --save): how much is finished, how much room the
+# Windows build folders take, and whether it still runs. No timer and no report: no line.
+if [[ -e $FLEET_UNIT_DIR/fleet-tidy.timer || -d $FLEET_STATE/tidy ]]; then
+  IFS=$'\t' read -r ti_st ti_d < <(FLEET_STATE=$FLEET_STATE timeout 20 python3 -I "$here/week.py" 2>/dev/null)
+  report "${ti_st:-warn}" "cleanup report" "${ti_d:-the saved reports in $FLEET_STATE/tidy could not be read}"
+fi
 
 # The briefing sync: its failing streak, if any, from sync-briefing.state.
 briefing_sync_check() {
