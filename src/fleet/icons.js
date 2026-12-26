@@ -1,13 +1,16 @@
-// Brand marks shared by the wall's cards and the gauge's chips: one copy.
-// Official model maker & harness icons from upstream brand assets (viewBox 0 0 24 24):
-// - Anthropic: Simple Icons (anthropic.svg, CC0)
-// - Gemini: Simple Icons (googlegemini.svg, CC0)
-// - OpenAI: OpenAI vector mark (CC0)
-// - Meta: Simple Icons (meta.svg, CC0)
-// - Copilot: Simple Icons (githubcopilot.svg, CC0)
-// - Claude: Simple Icons (claude.svg, CC0)
-// - GitHub: Simple Icons (github.svg, CC0)
-// - Antigravity: Google Antigravity vector mark
+/**
+ * Brand marks shared by the wall's cards and the gauge's chips: one copy.
+ * Official model maker & harness icons from upstream brand assets (viewBox 0 0 24 24):
+ * - Anthropic: Simple Icons (anthropic.svg, CC0)
+ * - Gemini: Simple Icons (googlegemini.svg, CC0)
+ * - OpenAI: OpenAI vector mark (CC0)
+ * - Meta: Simple Icons (meta.svg, CC0)
+ * - Copilot: Simple Icons (githubcopilot.svg, CC0)
+ * - Claude: Simple Icons (claude.svg, CC0)
+ * - GitHub: Simple Icons (github.svg, CC0)
+ * - Antigravity: Google Antigravity vector mark
+ * @part Maker's logo: the logo of an engine, a model's maker or GitHub. Not: an icon of the app's own.
+ */
 export const MAKER_ICONS = {
   anthropic:
     '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.304 3.541h-3.672l6.696 16.918H24Zm-10.608 0L0 20.459h3.744l1.37-3.553h7.005l1.369 3.553h3.744L10.536 3.541Zm-.371 10.223L8.616 7.82l2.291 5.945Z"/></svg>',

@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch docs/design-rules-1125 (#1125, step 3): the shared parts are written down, and a test holds them
+- **Slice**: `src/AGENTS.md` (150 lines at most) lists the shared parts, what is not one part yet, and what may not be made by hand; the top `AGENTS.md` sends its reader there. `scripts/ui-parts.mjs` reads both lists from `@part` and `@draws` comments in the code, counts hand-made buttons and colors per file (`scripts/ui-raw-counts.json`), and writes both with `--write`; `src/ui-parts.test.js` holds it. The app itself changes in comments only.
+- **Decided**: a Node test and not a Biome rule: Biome 2.6.3 lints only this repo's scripts, misses `createElement("button")` (tried), and has no count per file. A count that is too high fails too, as ESLint's unused suppressions do, so a removed button makes no room for a new one. `role="menuitem"` and `role="radio"` buttons belong to their parts. An exception is a `raw-ok: why` comment.
+- **Measured** (Claude Code 2.1.357, a probe file in `src/settings/`): `cat` on a file there did not load the folder's `AGENTS.md`; the Read tool did. Its docs say the same of `AGENTS.md`.
+- **Verify**: `node --test src/ui-parts.test.js src/fleet-drawers.test.js`; `node scripts/ui-parts.mjs`.
+- **Next**: independent review, `make pre-push`, merge; then #1126 to #1129, one worker each.
+
 ## Branch feat/one-drawer-rules-1072 (#1072, slice 3): two tests hold the one drawer
 - **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing it can recognise opens as a panel on the right edge; 77 planted breaches of 20 kinds are each found, and 20 lines that must stay allowed are. The wall suite's `every_drawer`
   runs every row of #1072's table on all four drawers at 1920, 1280, 960 and 450. A new drawer is named in both.

@@ -236,6 +236,8 @@ const NAMES = [...Object.keys(LADDER), "--band-gold", "--band-line", "--heading"
 
 /**
  * Wear palette `id` on `root` (the page's html element); returns the id worn.
+ * @part Palette: the colors of every surface, text and accent, worn by a page as tokens. Not: a status color, which no palette changes.
+ * @draws color
  */
 export function wear(root, id) {
   const next = paletteId(id);

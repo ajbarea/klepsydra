@@ -1,0 +1,32 @@
+{
+ "button": {
+  "src/fleet/clock.js": 2,
+  "src/fleet/drawer.js": 1,
+  "src/fleet/phonelook.js": 2,
+  "src/fleet/phonetop.js": 1,
+  "src/fleet/queue.js": 1,
+  "src/fleet/rooms.js": 1,
+  "src/fleet/settings.js": 13,
+  "src/fleet/signin.js": 2,
+  "src/fleet/strip.js": 1,
+  "src/index.html": 1,
+  "src/wall.html": 54
+ },
+ "color": {
+  "src/fleet/caption.css": 3,
+  "src/fleet/clock.css": 46,
+  "src/fleet/clock.js": 46,
+  "src/fleet/contrast.js": 6,
+  "src/fleet/medallion.js": 52,
+  "src/fleet/model.js": 10,
+  "src/fleet/phonelook.css": 1,
+  "src/fleet/phonetop.css": 1,
+  "src/fleet/rooms.css": 1,
+  "src/fleet/settings.css": 19,
+  "src/fleet/sidepanel.css": 3,
+  "src/fleet/speaking.js": 2,
+  "src/fleet/wall.css": 35,
+  "src/style.css": 27,
+  "src/wall.html": 27
+ }
+}

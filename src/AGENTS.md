@@ -1,0 +1,110 @@
+# The interface: shared parts and rules
+
+Read this before you change anything a person sees: the wall, the meter, the phone wall, Settings. The app should look and behave like one design, so each part is built once and used everywhere (#1125). `src/ui-parts.test.js` fails when a rule marked **checked** is broken.
+
+## Before you build
+
+1. Look in the list below. If a part fits, use it.
+2. If it nearly fits, give the part an option, so every place that uses it gets better.
+3. If it is under "Not one part yet", start from the version named there. Do not write one more.
+4. If nothing fits, search the code for the behavior, not the name: `grep -rn 'role="menu"' src`. Someone may have built it inside a view.
+5. Only then add a part.
+
+## Shared parts (checked)
+
+This list comes from the code. Each part's own comment says how to call it.
+
+<!-- parts: written by node scripts/ui-parts.mjs --write -->
+| Part | Where | Use it for | Not for |
+| --- | --- | --- | --- |
+| Account's mark | `mark` in `src/fleet/chipview.js` | the logo or letters that stand for an account | a session, which has a face |
+| Bottom sheet | `createSheet` in `src/fleet/phonetop.js` | a panel on the phone wall | the desktop, which has the side drawer |
+| Button's answer | `press` in `src/fleet/dom.js` | a button that calls the app, waits, and says what came of it | a switch that shows its new state at once |
+| Face | `showFace` in `src/fleet/face.js` | a session's character in an `<img>`, sharp at any size | an account, which has a mark |
+| Live list | `syncChildren` in `src/fleet/dom.js` | a list repainted as its data changes, so a row keeps its focus | a list drawn once |
+| Maker's logo | `MAKER_ICONS` in `src/fleet/icons.js` | the logo of an engine, a model's maker or GitHub | an icon of the app's own |
+| Menu's keys | `wireMenuKeys` in `src/fleet/menu.js` | a `role="menu"` list of actions under a button; you write its `role="menuitem"` buttons | a choice that stays on screen |
+| Palette | `wear` in `src/fleet/palette.js` | the colors of every surface, text and accent, worn by a page as tokens | a status color, which no palette changes |
+| Pick one | `radioGroup` in `src/fleet/radios.js` | a few choices side by side, one of them on | on or off, or a row on the settings page |
+| Setting | `ROWS` in `src/settings/registry.js` | anything a person sets and the app keeps | what one view remembers for itself, such as a drawer's width |
+| Setting's choices | `choices` in `src/settings/choices.js` | the choices of one setting, as a row or as cards with pictures | a choice outside the settings |
+| Side drawer | `createSidePanel` in `src/fleet/sidepanel.js` | a list or a detail beside the wall, opened from the bar | a question, a menu, or the phone's own sheets |
+| Toast | `createToast` in `src/fleet/dom.js` | a short message over the page that leaves by itself, with one action at most | an answer that has a note beside its button |
+| Web link | `openInApp` in `src/fleet/dom.js` | a link to a page outside the app, such as a pull request | a button that changes something |
+
+<!-- /parts -->
+
+## Not one part yet
+
+These still exist in several versions. The issue decides which one stays.
+
+| Kind | Issue | Start from |
+| --- | --- | --- |
+| Times, lengths, dates | #1126 | `clockAt` in `src/fleet/chips.js` for a time of day |
+| Tooltips | #1127 | `wireTips` in `src/fleet/rooms.js` |
+| Empty, failed and out-of-date states | #1128 | nothing chosen yet |
+| Shortcuts | #1129 | `keyAction` in `src/fleet/rooms.js` |
+| Folding rows | #1073, #1076 | `wn-day` in `src/fleet/whatsnew.js` |
+| New session menu | #1075 | the design in the issue |
+| Buttons, on/off switches, chips, dialogs, header pop-ups, spacing | #1125 | the nearest one in the same view |
+
+## Not by hand (checked)
+
+<!-- banned: written by node scripts/ui-parts.mjs --write -->
+| By hand | Instead |
+| --- | --- |
+| a button: `<button>`, `createElement("button")`, `role="button"` | a part that draws its own: Pick one, Side drawer, Toast |
+| a color: `#c9a24a`, `rgb(0 0 0)`, `white` | a token, `var(--text)`: the `:root` rules of `src/fleet/wall.css`, `src/style.css`, `src/fleet/badge.css` |
+
+<!-- /banned -->
+
+`scripts/ui-raw-counts.json` holds how many each file had on Dec 26, 2026. A count may only go down.
+
+- **You removed some, or added a part:** `node scripts/ui-parts.mjs --write` lowers the counts and updates the lists here. It never raises a count.
+- **You moved code to another file:** add `--moved src/OLD src/NEW`.
+- **Never edit the counts by hand.** The test cannot tell, so a reviewer checks that no number in that file went up.
+
+## Colors and sizes
+
+- Use a token by what it is for: `--text`, `--text-dim`, `--card-bg`, `--card-line`, `--tone-needs`. A palette or the light scheme then changes it for you.
+- Amber (`--tone-needs`) means "needs you" and nothing else.
+- For a softer color, mix a token: `color-mix(in oklab, var(--text) 40%, transparent)`.
+- A new token goes in one of the `:root` rules named above, with its light value beside it.
+- For gaps, use the steps `--space-1` (4px) to `--space-9` (28px) in `src/fleet/wall.css`.
+
+## Adding a part
+
+A part is worth it when a second place needs the same thing.
+
+1. Put it in a file of its own in `src/fleet/`, with its look in one stylesheet.
+2. Write `@part Name: what for. Not: what else.` in the comment right over its export. Add `@draws button` if it makes its own buttons.
+3. Move every place that had its own version over, in the same pull request.
+4. Give it a test that fails when someone builds a second one. `src/fleet-drawers.test.js` shows how.
+5. Run `node scripts/ui-parts.mjs --write`.
+
+A part that fewer than two places use fails the test: it is not shared yet.
+
+## Exceptions
+
+A button or color that no part covers needs a comment on its line, or alone on the line above, that says why:
+
+- `// raw-ok: opens the replay, which no part does`
+- `<!-- raw-ok: the row's own button, #1125 has no shared one yet -->`
+- `/* raw-ok: a mask reads only the alpha */`
+
+A reviewer reads each reason. "Needed" is not one.
+
+## What the test cannot see
+
+Look for these yourself, in your own work and in review:
+
+- a new part that copies an old one under another name
+- a button made by a helper that is given the tag name, such as `viewButton` in `src/fleet/clock.js`
+- a `div` that only acts like a button, with a click handler and no role
+- a color named in a script (`"red"`), or built from pieces
+- a time, tooltip or shortcut written one more way
+
+## Before you finish
+
+1. `node --test src/ui-parts.test.js`, then the tests of the files you changed.
+2. Reread your diff and name in the pull request which parts you reused and which exceptions you added.

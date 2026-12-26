@@ -22,6 +22,7 @@ Under WSL the app crate cannot compile (no WebKitGTK headers): use `-p klepsydra
 ## Rules
 
 - Work in a git worktree and open a pull request; `main` is protected.
+- Before you change anything a person sees (`src/`), open `src/AGENTS.md` with the Read tool: the shared parts, and what may not be made by hand. Reading files there through Bash does not load it.
 - Never commit `COMMITS.md` (a local scratchpad).
 - Diagnostics go through the `log` crate in Rust and `src/log.js` in the pages, never `println!`, `eprintln!` or `console.log` (clippy and Biome fail on them); every Rust log call names its event (`event = "klepsydra.AREA.WHAT"`, a test checks); README's Logs section says where the file is and what a line holds.
 - The gauge never shows a confident wrong number: a stale reading says its age, an ended window says when it reset (ROADMAP, Design constraint).
