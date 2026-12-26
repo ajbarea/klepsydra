@@ -537,8 +537,11 @@ def cards_take_the_table(wall):
         for n in (7, 6):
             refill(page, crowd(n))
         wall.check(page.evaluate(PLACES)["px"] == six, f"{width}: a seventh card that comes and goes leaves six in AJ's shape", [six, page.evaluate(PLACES)["px"]])
-        if width == 945:
-            refill(page, crowd(2))
+        for n in (2, 4, 6) if width == 945 else ():
+            snap = crowd(n)
+            if n > 2:
+                snap["sessions"][0] |= {"status": "error", "error": "API Error: rate limit reached", "reason": "rate limit"}
+            refill(page, snap)
             page.locator("#wall > .card.orchestrator .menu").click()
             page.locator('#session-menu [data-act="end"]').click()
             page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
@@ -546,7 +549,9 @@ def cards_take_the_table(wall):
             page.locator(".end-confirm").click()
             page.wait_for_timeout(300)
             got = [page.locator("#wall .undo:visible").count(), page.evaluate(FITTED)["cut"]]
-            wall.check(got == [1, []], "two at half a window: his state is whole while his End may be undone", got)
+            wall.check(got == [1, []], f"{n} at half a window: his state is whole while his End may be undone", got)
+            page.locator("#wall > .card.orchestrator .undo").click()
+            page.wait_for_timeout(300)
         page.close()
 
 
@@ -680,6 +685,20 @@ def one_card_shrinks_no_wall(wall):
                     shrunk.append((width, n, what, was, now))
         page.close()
     wall.check(not shrunk, "one card's error or ask shrinks no other card", shrunk[:4])
+    # In the small sizes the error takes its second line wherever its card has the room, a message beside it or none.
+    short = []
+    for width, height, n in ((1280, 800, 14), (1440, 900, 10), (1440, 900, 24), (700, 850, 14), (1920, 1000, 16)):
+        page = app_wall(wall, width, height, crowd(1), "B")
+        for reply, clip in ((None, None), (None, int(time.time()) - 50), ({"text": "Read the plan.", "at": time.time() - 60}, None)):
+            snap = crowd(n)
+            snap["sessions"][1] |= {"status": "error", "error": LINE, "reason": None, "said": None, "reply": reply, "reply_at": clip}
+            refill(page, snap)
+            got = page.evaluate("""() => { const c = document.querySelector('#wall > .card.tone-error'), box = (q) => c.querySelector(q).getBoundingClientRect(), e = c.querySelector('.error'), lh = parseFloat(getComputedStyle(e).lineHeight);
+              return [document.getElementById('wall').dataset.placed, Math.round(box('.error').height / lh * 10) / 10, Math.round((box('.said').bottom - box('.error').bottom) / lh * 10) / 10]; }""")
+            if got[0] != "filled" or got[1] not in (1, 2) or got[2] < -0.1 or (got[1] == 1 and got[2] >= 1):
+                short.append((width, height, n, bool(reply), bool(clip), got))
+        page.close()
+    wall.check(not short, "an error in a small card is cut only where its card has no line left", short[:4])
     over = []
     for width in (1920, 945):
         for n in (1, 5, 16):
@@ -9358,6 +9377,30 @@ def account_at_every_branch(wall):
     page.close()
 
 
+def bar_keeps_menu_and_focus(wall):
+    """#968: a look at the wall tries the bar at another size. A session that finishes or arrives on a wall of small cards
+    leaves an open More menu open and the focus where it was."""
+    lost = []
+    for width in (700, 740, 760, 780, 800, 1120, 1160):
+        page = app_wall(wall, width, 900, crowd(14), "B")
+        page.evaluate("() => { for (const id of ['new-session', 'new-kind']) document.getElementById(id).hidden = false; dispatchEvent(new Event('resize')); }")
+        page.wait_for_timeout(300)
+        n = 14
+        for name in page.evaluate("[...document.querySelectorAll('.bar button')].filter((e) => e.id && e.checkVisibility()).map((e) => e.id)"):
+            page.evaluate("(i) => document.getElementById(i).focus()", name)
+            was, n = page.evaluate("document.activeElement.id"), 29 - n
+            refill(page, crowd(n))
+            if (now := page.evaluate("document.activeElement.id")) != was:
+                lost.append((width, was, now))
+        if page.locator("#more-open").is_visible():
+            page.click("#more-open")
+            refill(page, with_done(29 - n))
+            if not page.locator("#more-menu").is_visible():
+                lost.append((width, "More shut"))
+        page.close()
+    wall.check(not lost, "a session that comes or is done shuts no menu of the bar and moves no focus", lost[:6])
+
+
 def bar_overflow(wall):
     """#1090: nothing of the bar is behind a menu while the window has room for it. A narrow one shows More,
     holding only what does not fit: Split and Ledger first, then the sizes, and What's new last. On Agents and on Streams."""
@@ -12404,6 +12447,7 @@ def main() -> int:
             labels_never_a_sliver,
             account_in_sight,
             account_at_every_branch,
+            bar_keeps_menu_and_focus,
             bar_overflow,
             more_presses_what_it_holds,
             calm_ask,

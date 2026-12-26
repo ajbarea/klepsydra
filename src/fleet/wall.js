@@ -2382,7 +2382,7 @@ function growWall(held, settled) {
   if (held && !held.grown && settled) return null; // a message never brings the large cards back: a card that leaves does, or the window
   const was = shownFit;
   bar.dataset.density = wall.dataset.density = "comfortable"; // the room is read in the size it is for: each has its own edges
-  fitBar();
+  dressBar();
   const { outside, ...room } = wallRoom([queueSection]); // nothing folds here
   const p = placeWall({ ...wallCards(), ...room });
   if (!p) return null;
@@ -2884,7 +2884,19 @@ function markMore() {
   moreButton.querySelector(".bi-dot").hidden = !news;
   moreButton.setAttribute("aria-label", news ? "More. Something new" : "More");
 }
+let tuckSeen = ""; // what More held when the bar was last fitted for good
+/** Fit the bar, and see to what it held: a menu whose tools moved shuts, and the focus goes to a button in sight. */
 function fitBar() {
+  if (served || !bar.offsetWidth) return;
+  const held = bar.contains(document.activeElement) ? document.activeElement : null;
+  dressBar();
+  if (bar.dataset.tuck !== tuckSeen) closeMore(false);
+  tuckSeen = bar.dataset.tuck;
+  markMore();
+  if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
+}
+/** The bar as the size it wears needs it, and no more: a look may only be trying that size. */
+function dressBar() {
   if (served || !bar.offsetWidth) return;
   const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
   const tools = document.querySelectorAll(".tools > button:not([hidden])").length;
@@ -2893,8 +2905,6 @@ function fitBar() {
   const { density } = bar.dataset; // each has its own sizes, and a look may try both
   const same = barFits.get(density)?.key === key;
   if (same && ["rows", "tuck"].every((k) => bar.dataset[k] === String(barFits.get(density).fit[k]))) return;
-  const held = bar.contains(document.activeElement) ? document.activeElement : null;
-  const tucked = bar.dataset.tuck;
   const right = bar.getBoundingClientRect().right;
   const fit = same ? barFits.get(density).fit
     : pickBar(barTries(bar.clientWidth, tools), (t) => {
@@ -2905,9 +2915,6 @@ function fitBar() {
     });
   barFits.set(density, { key, fit });
   wear(fit);
-  if (bar.dataset.tuck !== tucked) closeMore(false);
-  markMore();
-  if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
 }
 // A branch its card's one line leaves out can still be tabbed to, and the line scrolls to show it: back to the repo as the focus goes.
 wall.addEventListener("focusout", (e) => {
