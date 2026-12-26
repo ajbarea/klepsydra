@@ -9,7 +9,8 @@
   An older count is never kept as an hourly sample. The phone keeps its net change, and gains the age of an older count.
 - **Verify**: `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-ci.test.js src/fleet-phonebar.test.js`; `cargo test -p klepsydra-fleet ci::`; the wall suite's `open_work`, `work_icon_costs_no_row`.
 - **Reviewed**: r1 (fresh reader): no Blocking, 5 Should-fix (a second try's rate limit did not stop the rest; late figures made the row and the phone look late; the late note's wording; the signs were explained on hover only; a private name in the docs), 4 nits, all fixed, each held by a test but the wording of docs.
-- **Next**: verify pass on r1's fixes, merge; then the watcher restarts and the app is installed (an app from before shows a missed repo twice, once as not read).
+- **Reviewed**: r2 (fresh reader): r1 settled, no Blocking, 2 Should-fix (long names were cut in the mark's tooltip and widened the page; after a long outage empty columns read as "none"), 4 nits, all fixed. One repo late for over an hour makes the day's total `?`, on purpose.
+- **Next**: verify pass on r2's fixes, merge; then the watcher restarts and the app is installed (an app from before shows a missed repo twice, once as not read).
 
 ## Branch feat/pr-wait (#1133): one wait for CI that never says ready early
 - **Slice**: `fleet/pr_wait.py` (`fleet pr-wait N --repo OWNER/REPO`) asks the base branch's protection and rulesets which checks it requires and waits for them, listed yet or not. It reads GitHub through `ci_watch.GitHub`

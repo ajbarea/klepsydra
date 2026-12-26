@@ -6786,9 +6786,41 @@ def open_work(wall):
         tip = page.evaluate("""() => { const t = document.querySelector('#work-open .vs-tip'), r = t.getBoundingClientRect(); return [t.innerText, r.left >= 0 && r.right <= document.documentElement.clientWidth, Math.round(r.left), Math.round(r.right)]; }""")
         wall.check(tip[0] == "Open work: 631 issues, 13 PRs, with 1 older count\n24 h: issues +56 / \u221214, PRs 29 merged / 25 new\nNot read for several passes: techne" and tip[1], f"at {width}: the icon's name shows the day's work and the late repo, whole, inside the window", tip)
         page.mouse.move(5, 900)
+    # An outage names three repos and counts the rest; long names, and one no line has room for, wrap inside the tip.
+    outages = {"ten late repos": [f"quiet-{n:02}" for n in range(1, 11)], "three long names": [f"{n}-federated-learning-execution-framework" for n in ("first", "second", "third")],
+               "five very long names": [f"{n}-{'a-name-as-long-as-github-lets-it-be-' * 2}" for n in "abcde"], "a name with no place to break": ["x" * 90]}
+    for what, names in outages.items():
+        out = json.loads(json.dumps(OPEN_WORK))
+        for row, name in zip(out["backlog"]["repos"], names):
+            row.update(repo=name, behind_minutes=70, late=True)
+        page.evaluate("(v) => window.__ci.onmessage(v)", out)
+        bad = []
+        for view in ("agents", "day"):
+            page.set_viewport_size({"width": 1920, "height": 1000})
+            page.click(f"#{view}-pill")
+            for width in (1920, 960, 700, 450):
+                page.set_viewport_size({"width": width, "height": 1000})
+                laid(page)
+                shut = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.hover("#work-open")
+                page.wait_for_function("document.querySelector('#work-open').classList.contains('tip-on')")
+                tip = page.evaluate("""() => { const t = document.querySelector('#work-open .vs-tip'), r = t.getBoundingClientRect(), all = document.createRange(); all.selectNodeContents(t); const w = all.getBoundingClientRect();
+                  return [r.left >= 0 && r.right <= document.documentElement.clientWidth, w.left >= r.left && w.right <= r.right && w.bottom <= r.bottom, document.documentElement.scrollWidth <= innerWidth, Math.round(r.left), Math.round(r.right)]; }""")
+                if not (shut and all(tip[:3])):
+                    bad.append([view, width, shut, *tip])
+                page.mouse.move(5, 900)
+        wall.check(not bad, f"{what}: the icon's tip is whole, inside the window, and never widens the page", bad)
+    gone = json.loads(json.dumps(OPEN_WORK))
+    gone["backlog"]["flow_24h"] = None
+    for row in gone["backlog"]["repos"]:
+        row.update(flow_24h=None, behind_minutes=70, late=True)
+    page.evaluate("(v) => window.__ci.onmessage(v)", gone)
     page.set_viewport_size({"width": 1920, "height": 1032})
     laid(page)
     page.click("#work-open")
+    laid(page)
+    got = page.evaluate(WORK)
+    wall.check(got["notes"][-1] == "What was opened, closed and merged in 24 h is not known yet." and len(got["notes"]) == 2 and got["head"] == ["Repository", "Issues", "PRs"], "an outage of over an hour: the day's figures are gone, and the panel says they are not known", [got["notes"], got["head"]])
     page.evaluate("() => window.__ci.onmessage(null)")
     got = page.evaluate(WORK)
     wall.check(got["open"] and got["mark"] == "none" and got["sum"] == "No reading yet" and got["rows"] == [], "the reading gone: it says so, and shows no old number", got)

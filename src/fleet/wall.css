@@ -224,7 +224,8 @@ button.bar-icon:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(-
 /* GitHub's mark is a filled shape, not a line drawing; its small mark says by its sign, not its colour, that the
    counts are old (a clock) or some are missing (a question mark). */
 #work-open > svg { fill: currentColor; stroke: none; }
-#work-open > .vs-tip { white-space: pre; line-height: 1.5; }
+/* Its lines wrap: a hidden tip as wide as a few long names would widen the page. */
+#work-open > .vs-tip { width: max-content; max-width: 300px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
 /* In a narrow window the mark stands near the left edge, where a centred tip would be cut: it starts at the edge. */
 @media (width < 500px) { #work-open > .vs-tip { position: fixed; top: auto; left: 8px; align-self: start; margin-top: 40px; transform: none; } }
 .bi-mark { position: absolute; right: 1px; bottom: 1px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--wall-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--text-dim); font: 700 9px/1 var(--font); }

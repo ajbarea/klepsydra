@@ -125,30 +125,30 @@ export function workView(backlog, { stale = false, ageMinutes = null } = {}) {
   const aged = older ? `with ${counted(older, "older count")}` : "";
   const when = `${aged && `, ${aged}`}${stale ? `, last read ${age} ago` : ""}`;
   const notes = [];
-  if (stale) notes.push("The CI watch stopped reporting, so this reading may be out of date.");
+  if (stale) notes.push(`The CI watch stopped reporting, so this reading may be out of date and the last ${DAY} are not shown.`);
   if (missing) {
     const nameless = missing - unread.length;
     notes.push(`Not read yet: ${[...unread, nameless && counted(nameless, unread.length ? "more repository" : "repository", unread.length ? "more repositories" : "repositories")].filter(Boolean).join(", ")}.`);
   }
-  const lateSaid = late.length ? `Not read for several passes: ${late.join(", ")}` : "";
-  if (lateSaid) notes.push(`${lateSaid}.`);
+  if (late.length) notes.push(`Not read for several passes: ${late.join(", ")}.`);
   if (known) {
     notes.push(flowKey(rows, flow !== null));
     // A row's own age says it where its counts are as old.
     const behind = rows.filter((r) => !r.flow || r.flowBehind > (r.behind ?? 0));
     if (behind.length) notes.push(`${DAY} figures not up to date: ${behind.map((r) => `${r.repo}, ${r.flow ? readAgo(r.flowBehind) : "not known"}`).join("; ")}.`);
-  } else if (!notes.length) notes.push(`What was opened, closed and merged in ${DAY} is not known yet.`);
+  } else if (!stale) notes.push(`What was opened, closed and merged in ${DAY} is not known yet.`);
   const said = (prs1, joint) => (none ? "no repository was read" : `${floor}${counted(issues, "issue")}${joint}${counted(prs, prs1)}`);
   const open = none ? "" : " open";
   const sum = `${said("PR", " and ")}${open}${when}`;
   const day = flow
     ? [`issues ${issuesFlow(flow)}, PRs ${prsFlow(flow)}`, `${counted(flow.issues_opened, "issue")} opened and ${flow.issues_closed} closed, ${counted(flow.prs_merged, "pull request")} merged and ${flow.prs_opened} opened`]
     : ["not known", "not known"];
-  const lateTip = late.length ? `\nNot read for several passes: ${late.slice(0, 3).join(", ")}${late.length > 3 ? ` and ${late.length - 3} more` : ""}` : "";
+  // The button names three; the panel names them all.
+  const lateSaid = late.length ? `Not read for several passes: ${late.slice(0, 3).join(", ")}${late.length > 3 ? ` and ${late.length - 3} more` : ""}` : "";
   return {
     tone: stale ? "stale" : partial ? "partial" : late.length ? "stale" : "ok",
     name: `${OPEN_WORK}: ${said("pull request", " and ")}${open}${when}${missing && !none ? `, ${counted(missing, "repository", "repositories")} not read` : ""}${lateSaid && `. ${lateSaid}`}${known ? `. In ${DAY}: ${day[1]}` : ""}`,
-    tip: `${OPEN_WORK}: ${said("PR", ", ")}${when}${known ? `\n${DAY}: ${day[0]}` : ""}${lateTip}`,
+    tip: `${OPEN_WORK}: ${said("PR", ", ")}${when}${known ? `\n${DAY}: ${day[0]}` : ""}${lateSaid && `\n${lateSaid}`}`,
     sum: sum[0].toUpperCase() + sum.slice(1),
     rows: rows.map((r) => ({
       repo: r.repo, fullName: r.fullName, issues: r.issues, prs: r.prs, ...flowCells(stale ? null : r.flow, known),

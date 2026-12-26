@@ -217,13 +217,21 @@ test("a figure for the day that is not known never looks like none", () => {
   const bare = work({ flow_24h: null, repos: work().repos.map((r) => ({ ...r, flow_24h: null })) });
   for (const [why, v, note] of [
     ["a watcher from before", workView(bare), "What was opened, closed and merged in 24 h is not known yet."],
-    ["stale", workView(work(), { stale: true, ageMinutes: 17 }), "The CI watch stopped reporting, so this reading may be out of date."],
+    ["stale", workView(work(), { stale: true, ageMinutes: 17 }), "The CI watch stopped reporting, so this reading may be out of date and the last 24 h are not shown."],
   ]) {
     assert.ok([v.total, ...v.rows].every((r) => r.issuesFlow === "" && r.prsFlow === ""), why);
     assert.equal(v.window, "", `${why}: no "24 h" stands over a blank column`);
     assert.deepEqual(v.notes, [note], why);
   }
   assert.doesNotMatch(workView(work(), { stale: true, ageMinutes: 17 }).tip, /24 h/, "the day of an old reading is not the last one");
+});
+
+test("after a long outage, with no figure for the day left, the panel says they are not known beside whatever else it says", () => {
+  const out = (over) => workView(work({ flow_24h: null, repos: work().repos.map((r) => ({ ...r, flow_24h: null, behind_minutes: 70, late: true })), ...over }));
+  const unknown = "What was opened, closed and merged in 24 h is not known yet.";
+  assert.deepEqual(out().notes, ["Not read for several passes: busy, arete, ldqis, quiet.", unknown]);
+  assert.deepEqual(out({ unread: 1, unread_repos: ["x"] }).notes, ["Not read yet: x.", "Not read for several passes: busy, arete, ldqis, quiet.", unknown]);
+  assert.ok(!workView(work()).notes.includes(unknown), "not while some are");
 });
 
 test("a repo missed for a pass keeps its counts and its age, and the totals stand", () => {
@@ -259,8 +267,12 @@ test("only a repo missed for several passes is a warning, on the mark and in wor
   assert.match(v.name, /open, with 1 older count\. Not read for several passes: busy\. In 24 h: /);
   assert.match(v.tip, /25 new\nNot read for several passes: busy$/);
   const all = workView(work({ repos: ["a", "b", "c", "d", "e"].map((repo) => ({ repo, issues: 1, prs: 0, behind_minutes: 14, late: true })) }));
-  assert.match(all.tip, /passes: a, b, c and 2 more$/, "a whole outage does not fill the tooltip");
   assert.equal(all.notes[0], "Not read for several passes: a, b, c, d, e.");
+  for (const [n, says] of [[3, "a, b, c"], [4, "a, b, c and 1 more"], [5, "a, b, c and 2 more"]]) {
+    const some = workView({ ...work(), repos: ["a", "b", "c", "d", "e"].slice(0, n).map((repo) => ({ repo, issues: 1, prs: 0, behind_minutes: 14, late: true })) });
+    assert.ok(some.tip.endsWith(`\nNot read for several passes: ${says}`), `an outage does not fill the tooltip: ${some.tip}`);
+    assert.ok(some.name.endsWith(`. Not read for several passes: ${says}`), `nor the name: ${some.name}`);
+  }
   assert.equal(v.total.issues, 13);
   assert.equal(workView({ ...older("busy", 14, { late: true }), unread: 1, unread_repos: ["x"] }).tone, "partial", "a count that is missing is worse than an old one");
 });
@@ -293,7 +305,7 @@ test("with no repo read at all, or no total and no rows, Open work claims no cou
 test("a stale reading says how old it is, and an unread briefing file does not make the counts look partial", () => {
   const old = workView(work(), { stale: true, ageMinutes: 77 });
   assert.deepEqual([old.tone, old.sum], ["stale", "13 issues and 4 PRs open, last read 1h 17m ago"]);
-  assert.deepEqual(old.notes, ["The CI watch stopped reporting, so this reading may be out of date."]);
+  assert.deepEqual(old.notes, ["The CI watch stopped reporting, so this reading may be out of date and the last 24 h are not shown."]);
   assert.match(old.name, /, last read 1h 17m ago$/);
   assert.match(old.tip, /, last read 1h 17m ago$/);
   assert.match(workView(work(), { stale: true }).sum, /last read at least 15m ago$/);

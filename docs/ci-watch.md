@@ -79,7 +79,7 @@ says what the signs mean and names the repos that closed PRs without merging; a 
 | --- | --- | --- |
 | Whole | nothing | the totals, and the small figures |
 | A repo missed for up to three passes | nothing | its last good counts and "read 5m ago" by its name; the total "with 1 older count" |
-| A repo missed for four passes in a row or more | a clock | the same, and the repo's name below; the mark's name and tooltip have it too |
+| A repo missed for four passes in a row or more | a clock | the same, and the repo's name below; the mark's name and tooltip have the first three |
 | Only the 24-hour figures of a repo missed | nothing | its counts are new; the line below names it with the figures' age, or "not known" |
 | A repo never read | a question mark | `?` in its row, the total of the rest as "at least", and its name below |
 | No report for 15 minutes | a clock | how long ago the counts were read |
@@ -87,7 +87,9 @@ says what the signs mean and names the repos that closed PRs without merging; a 
 | None yet | a question mark | "No reading yet" |
 
 The last good counts are in `ci/open-work.json` in the state folder, so a restart keeps them; a repo that leaves
-`techne.toml` goes from it. Its 24-hour figures are dropped after an hour (`FLOW_KEEP_S`), so "24 h" is never off by more, and show `?`; its counts stay.
+`techne.toml` goes from it. Its 24-hour figures are dropped after an hour (`FLOW_KEEP_S`), and show `?`; its counts stay. The day's total
+is then `?` too, since a sum without that repo would be too low. So a figure is at most an hour old when `ci.json` is written, and that reading is shown for up to 15 minutes.
+With no figure left at all, as after an outage of over an hour, the columns are empty and the line below the table says they are not known.
 Four passes (`MISSED_WARN`), about 12 minutes, comes from the watcher's log of 2026-10-29 to 12-25: of 3,055 runs of misses 3,013
 ended within three passes, none after four or five, and the 42 longer ones were three outages.
 
