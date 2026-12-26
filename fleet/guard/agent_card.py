@@ -67,9 +67,9 @@ def table(g) -> list[dict]:
             "refuse": [("uv run pytest", OTHER, "heavy")],
         },
         {
-            "say": "Wait for CI with `gh pr checks N --repo OWNER/REPO --watch` in the background, never with a loop around `gh pr view` or `gh pr checks`.",
+            "say": "Wait for a pull request's CI with `fleet pr-wait N --repo OWNER/REPO` in the background (`gh pr checks --watch` can end before the test jobs are listed), never with a loop around `gh pr view` or `gh pr checks`.",
             "never": ["gh pr view", "gh pr checks"],  # (in a loop)
-            "pass": [("gh pr checks N --repo OWNER/REPO --watch", OTHER)],
+            "pass": [("fleet pr-wait N --repo OWNER/REPO", OTHER), ("fleet pr-wait 7 --repo o/r", MAIN_DIR), ("gh pr checks N --repo OWNER/REPO --watch", OTHER)],
             "refuse": [("until gh pr checks 7; do sleep 30; done", OTHER, "poll"), ("while sleep 60; do gh pr view 7 --json state; done", OTHER, "poll")],
         },
         {

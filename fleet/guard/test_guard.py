@@ -2168,6 +2168,9 @@ NO_POLL = [
     # One read, or gh's own wait.
     'gh pr view 5 --json state -q .state',
     'gh pr checks 5 --watch --fail-fast && gh pr view 5',
+    'fleet pr-wait 5 --repo o/r',
+    'FLEET_PR_WAIT_TIMEOUT=540 fleet pr-wait 5 --repo o/r && gh pr view 5',
+    'fleet pr-wait 5 --repo o/r >/tmp/wait.txt 2>&1 &',
     'gh event listen --resource https://github.com/o/r/pull/5 --event com.github.pull_request.state.changed.v1 --timeout 30m; gh pr view 5',
     'sleep 300; gh pr view 5',
     # A loop beside the read, not around it.
@@ -2257,6 +2260,7 @@ NO_POLL = [
     'chk() { gh pr view "$@"; }; for n in 1 2 3; do chk $n; sleep 9; done',
 ]
 ALLOWED += [(c, "ajsoftworks/other") for c in NO_POLL]
+ALLOWED += [("fleet pr-wait 5 --repo o/r", "ajsoftworks/klepsydra")]  # the main checkout may wait too: it only reads
 
 # The orchestrator's sanctioned fleet commands: they must keep working.
 SANCTIONED = [
@@ -3057,25 +3061,25 @@ WAY_FILLS = [
     ("cd ~/ajsoftworks/klepsydra; cd /tmp/gone; git worktree remove --force main-check", ["klepsydra worktree remove DIR`"]),  # which repo's is not sure
     ("cd ~/ajsoftworks/klepsydra; git worktree remove --force main-check", ["klepsydra worktree remove main-check`"]),
     ("cd /tmp/q12; cd ~/ajsoftworks/klepsydra && cd /tmp/q12; echo b > m2.txt", ["Name the file by its absolute path", "a cd as one that may fail"]),
-    ("env -C ~/ajsoftworks/other bash -c 'until gh pr checks 213 | grep -q pass; do sleep 60; done'", ["gh pr checks 213 -R OWNER/REPO --watch"]),
+    ("env -C ~/ajsoftworks/other bash -c 'until gh pr checks 213 | grep -q pass; do sleep 60; done'", ["fleet pr-wait 213 --repo OWNER/REPO"]),
     ("tmux -S /tmp/x/sock send-keys -t %0 hi Enter", ["fleet send PANE "]),
     ("tmux -L klepsydra send-keys -t %3 hi", ["fleet send %3 "]),
-    ("cd ~/ajsoftworks/other && until gh pr checks 213 | grep -q pass; do sleep 60; done", ["gh pr checks 213 -R OWNER/REPO --watch"]),
-    ("GH_REPO=o/talks; export GH_REPO; until gh pr checks 213 | grep -q pass; do sleep 60; done", ["gh pr checks 213 -R OWNER/REPO --watch"]),
+    ("cd ~/ajsoftworks/other && until gh pr checks 213 | grep -q pass; do sleep 60; done", ["fleet pr-wait 213 --repo OWNER/REPO"]),
+    ("GH_REPO=o/talks; export GH_REPO; until gh pr checks 213 | grep -q pass; do sleep 60; done", ["fleet pr-wait 213 --repo OWNER/REPO"]),
     ("git -C ~/ajsoftworks/klepsydra worktree remove --force guard-dx", ["`git -C ~/ajsoftworks/klepsydra worktree remove guard-dx`", "`git -C DIR status --short`"]),
     # The repository the refused command named, wherever it was typed: another may have a worktree of that name.
     ("git -C ~/ajsoftworks/klepsydra worktree remove --force .claude/worktrees/w", ["`git -C ~/ajsoftworks/klepsydra worktree remove ~/ajsoftworks/klepsydra/.claude/worktrees/w`",
                                                                                     "`git -C ~/ajsoftworks/klepsydra/.claude/worktrees/w status --short`", "lose: `"]),
     ("git -C ~/ajsoftworks/klepsydra worktree remove -f $W", ["`git -C ~/ajsoftworks/klepsydra worktree remove DIR`", "`git -C DIR status --short`"]),
-    ("until gh pr checks 5 | grep -q pass; do sleep 9; done", ["gh pr checks 5 --watch", "github.com/OWNER/REPO/pull/5 "]),
-    ("until gh pr checks 5 -R o/techne | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R o/techne --watch", "github.com/o/techne/pull/5 "]),
-    ("until gh pr checks --repo=o/techne 5 | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R o/techne --watch"]),
-    ("gh pr view 5 --json title; while ! gh pr checks 6; do sleep 9; done", ["gh pr checks 6 --watch", "/pull/6 "]),
+    ("until gh pr checks 5 | grep -q pass; do sleep 9; done", ["fleet pr-wait 5 --repo OWNER/REPO", "github.com/OWNER/REPO/pull/5 "]),
+    ("until gh pr checks 5 -R o/techne | grep -q pass; do sleep 9; done", ["fleet pr-wait 5 --repo o/techne", "github.com/o/techne/pull/5 "]),
+    ("until gh pr checks --repo=o/techne 5 | grep -q pass; do sleep 9; done", ["fleet pr-wait 5 --repo o/techne"]),
+    ("gh pr view 5 --json title; while ! gh pr checks 6; do sleep 9; done", ["fleet pr-wait 6 --repo OWNER/REPO", "/pull/6 "]),
     ("cp -R docs/site /tmp/x; until gh pr view 7 | grep -q MERGED; do sleep 9; done", ["github.com/OWNER/REPO/pull/7 "]),
-    ("until gh pr view 989-fix | grep -q MERGED; do sleep 9; done", ["gh pr checks N --watch"]),
-    ("until gh pr view | grep -q MERGED; do sleep 9; done", ["gh pr checks N --watch"]),
-    ("until gh pr view https://github.com/o/r/pull/8 | grep -q MERGED; do sleep 9; done", ["gh pr checks 8 -R o/r --watch", "github.com/o/r/pull/8 "]),
-    ("R=$(pick); until gh pr checks 5 -R $R | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R OWNER/REPO --watch"]),
+    ("until gh pr view 989-fix | grep -q MERGED; do sleep 9; done", ["fleet pr-wait N --repo OWNER/REPO"]),
+    ("until gh pr view | grep -q MERGED; do sleep 9; done", ["fleet pr-wait N --repo OWNER/REPO"]),
+    ("until gh pr view https://github.com/o/r/pull/8 | grep -q MERGED; do sleep 9; done", ["fleet pr-wait 8 --repo o/r", "github.com/o/r/pull/8 "]),
+    ("R=$(pick); until gh pr checks 5 -R $R | grep -q pass; do sleep 9; done", ["fleet pr-wait 5 --repo OWNER/REPO"]),
     ("tmux send-keys -t %3 hi", ["fleet send %3 "]),
     ("tmux send-keys -t%3 hi", ["fleet send %3 "]),
     ("tmux send-keys -lt %3 hi", ["fleet send %3 "]),
@@ -3339,9 +3343,12 @@ def run_cases(folder, home, wrapper=False, fails=None):
         fails.append(f"no cwd: ls -la -> {got}")
     # A refused poll names what waits without one.
     why = (g.decide(bash_payload("while :; do gh pr view 5; sleep 9; done", "", home), str(home)) or ("", ""))[1]
-    for want in ("gh event listen --resource https://", "--event com.github.pull_request.state.changed.v1", "--timeout", "gh pr checks 5 --watch"):
+    for want in ("gh event listen --resource https://", "--event com.github.pull_request.state.changed.v1", "--timeout", "fleet pr-wait 5 --repo OWNER/REPO"):
         if want not in why:
             fails.append(f"a refused poll does not name {want}: {why[:80]}")
+    got = verdict(json.dumps({"tool_name": "Bash", "tool_input": {"command": "fleet pr-wait 5 --repo o/r", "run_in_background": True}, "cwd": str(home)}))
+    if got is not None:
+        fails.append(f"the wait for CI, in the background -> {got}")
     for p in MALFORMED:
         got = verdict(p)
         if got != "malformed":
@@ -5274,10 +5281,9 @@ MUTANTS = [
     ("a file meant for the folder of a cd told only to go by PR", 'fleet_guard.py', '*([FULL_PATH] if moved else [])', '*[]'),
     ("a file of main named whole told to name its folder", 'fleet_guard.py', 'any(os.path.relpath(path, d) in words for d in here)', 'True'),
     ("a file of main told to name its folder with no cd", 'fleet_guard.py', 'moved = len(here) < len(ctx.at or []) and', 'moved ='),
-    ("a pull request's repo lost after env -C", 'fleet_guard.py', '|\\s(-C|--chdir)\\b", cmd)', '", cmd)'),
     ("tmux -L names no other server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'pass'),
     ("the fleet's own -L read as another server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'other = True'),
-    ("a pull request's repo lost after a cd", 'fleet_guard.py', 'named, repo = bool(repo) or moved,', 'named, repo = bool(repo),'),
+    ("a pull request's repo left out of its wait", 'fleet_guard.py', 'f"fleet pr-wait {n} --repo {repo}"', 'f"fleet pr-wait {n}"'),
     ("a worktree's bare name read as a path", 'fleet_guard.py', 'name = d if sure and re.fullmatch(r"\\w[\\w.-]*", d) else ""', 'name = ""'),
     ("a fetched pull request told only to start a branch", 'fleet_guard.py', '[CHECK_OUT, CHANGE] if sub == "fetch"', '[CHECK_OUT, CHANGE] if sub == "x"'),
     ("a worktree's removal in whichever repository", 'fleet_guard.py', 'f"git -C {MAIN} worktree remove {name or d}"', 'f"git worktree remove {name or d}"'),
