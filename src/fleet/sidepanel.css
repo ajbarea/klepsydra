@@ -44,7 +44,7 @@ button.side-expand {
 .side-edge:is(:hover, :focus-within) > .side-expand, .side-expand[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
 /* While the pointer is on the edge, the empty side of the drawer beside it counts as the edge, so any way from there to the button keeps it shown. */
 .side-strip { position: absolute; inset: 0; }
-.side-edge:hover > .side-strip { right: -28px; }
+.side-edge:hover > .side-strip { right: calc(6px - var(--side-pad)); } /* as far as the content, no further */
 button.side-expand:hover { color: var(--text); background: var(--button-hover); }
 .side-expand svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* Its way back stands there for good in full screen, and always without a mouse to point with: the words keep clear of it. */
@@ -53,19 +53,26 @@ button.side-expand:hover { color: var(--text); background: var(--button-hover); 
   .side-panel { --side-pad: 40px; }
   button.side-expand { opacity: 1; pointer-events: auto; }
 }
-/* A drawer that already fills the window has nothing to expand to (sidepanel.js COVER). */
+/* A drawer that already fills the window has nothing to expand to (sidepanel.js COVER), and no edge; nor has the phone's wall. */
 button.side-expand[hidden] { display: none; }
+@media (width <= 600px) { .side-panel { border-left: 0; } }
+.served .side-panel { --side-pad: var(--space-6); }
 
 /* What scrolls is all of it, the header held at its top, so the wheel, the keys and a finger act on the drawer wherever
    they are. overscroll-behavior keeps the page behind still, also where all of it fits; so it does on the edge. The
-   gutter keeps × in one place with a scrollbar and without. --side-head is the header's height (sidepanel.js). */
+   gutter keeps × in one place with a scrollbar and without. --side-head is the header's height and --side-text the
+   content's zoom (sidepanel.js), for what a drawer holds just under its header. */
 .side-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding-block: calc(var(--side-head, 0px) + var(--space-6)) var(--space-6); }
-.side-room { padding: var(--space-3) var(--space-8) 32px var(--side-pad); }
+.side-room { padding: var(--space-3) var(--space-8) calc(32px + env(safe-area-inset-bottom)) var(--side-pad); }
 .side-body:has(> .side-head :focus) { scroll-padding-top: 0; } /* the header is in view as it is: its × scrolls nothing */
 .side-strip, .side-grip, button.side-expand { overflow: hidden; overscroll-behavior: contain; }
 
 /* The header: a large title, one plain line, and the way out. */
 .side-head { position: sticky; z-index: 2; top: 0; background: var(--card-bg); display: flex; align-items: flex-start; gap: var(--space-5); padding: var(--space-7) var(--space-5) var(--space-5) var(--side-pad); }
+/* A figure beside the title stands on the header's own line. */
+.side-art { flex: none; align-self: flex-end; margin-bottom: calc(-1 * var(--space-5)); }
+.side-head:has(> .side-art) { border-bottom: 1px solid var(--card-line); }
+.side-art + .side-words { align-self: center; }
 .side-words { flex: 1; min-width: 0; }
 .side-title { font: 600 24px/1.2 var(--title); color: var(--heading); text-wrap: balance; }
 .side-title:focus { outline: none; } /* focused only as the drawer opens, for a screen reader to start from */
@@ -73,8 +80,8 @@ button.side-expand[hidden] { display: none; }
 .side-line:empty { display: none; }
 button.side-close { flex: none; display: grid; place-items: center; width: 36px; height: 36px; margin-top: -4px; padding: 0; background: none; border: 0; color: var(--text-dim); }
 button.side-close:hover { color: var(--text); background: var(--button-hover); }
+@media (pointer: coarse) { button.side-close { width: 44px; height: 44px; } } /* a finger's target */
 .side-close svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-
 
 /* Shut: the tab on the right edge, 24 px across (WCAG 2.2, 2.5.8); the page's padding keeps it off the cards.
    Where both show, the Ledger's stands just above Needs you's. */

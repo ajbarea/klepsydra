@@ -59,7 +59,6 @@
   .bar { visibility: hidden; }
   .caption-grip { z-index: 20; background: var(--wall-bg); }
 }
-.own-bar #whatsnew { top: var(--cap-h); height: calc(100dvh - var(--cap-h)); }
 .own-bar #portrait { max-height: calc(100vh - 2 * var(--cap-h) - 8px); }
 
 /* Settings has its own top: it starts under the strip, and so do its sticky parts, which the strip hides as they pass. */

@@ -275,15 +275,15 @@ const icon = (d) => {
   return svg;
 };
 
-/** Build the shell in `dialog`, around `content`. */
-function shell(dialog, name, title, content) {
+/** Build the shell in `dialog`, around `content`; `art`, if any, stands beside the title. */
+function shell(dialog, name, title, content, art) {
   const grip = make("div", "side-grip", { role: "separator", "aria-orientation": "vertical", "aria-label": `${title} panel width`, "aria-controls": dialog.id, tabindex: "0" });
   const expand = make("button", "side-expand", { type: "button", "aria-label": "Full screen", "aria-pressed": "false" }, icon("M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"));
   const heading = make("h2", "side-title", { id: `${name}-title`, tabindex: "-1" }, title);
   const line = make("p", "side-line", { id: `${name}-line` });
-  const close = make("button", "side-close", { type: "button", "aria-label": "Close", title: "Close (Esc)" }, icon("M6 6l12 12M18 6 6 18"));
+  const close = make("button", "side-close", { type: "button", "aria-label": "Close", title: "Close (Esc)", "data-phone": "" }, icon("M6 6l12 12M18 6 6 18"));
   const zoomed = make("div", "side-content", {}, content);
-  const head = make("header", "side-head", {}, make("div", "side-words", {}, heading, line), close);
+  const head = make("header", "side-head", {}, ...(art ? [make("div", "side-art", { "aria-hidden": "true" }, art)] : []), make("div", "side-words", {}, heading, line), close);
   const body = make("div", "side-body", {}, head, make("div", "side-room", {}, zoomed)); // the header inside, so the wheel, the keys and a finger on it scroll the drawer
   const live = make("p", "side-live visually-hidden", { role: "status" });
   dialog.classList.add("side-panel");
@@ -295,19 +295,20 @@ function shell(dialog, name, title, content) {
 
 /**
  * Wire the drawer `name`, headed `title`, into the empty `<dialog>` `dialog`
- * around `content`. `button` toggles it (`wireButton` false: its owner does)
+ * around `content`, with `art` beside the title if it is given. `button` toggles it (`wireButton` false: its owner does)
  * and `tab`, where it has one, opens it from the page's right edge.
  * `active()` says whether it is a drawer now (Needs you is a page in two of its
  * layouts); `returnTo()` is where focus goes when closed (×, Esc, outside);
- * `onOpen()`, `onShut(forGood, byButton)` (`forGood` false when shut for a
- * while, as Settings does) and `onLayout()` run at those points. The api's
+ * `onOpen(byItself)` (true as the page loads or Settings lets go),
+ * `onShut(forGood, byButton)` (`forGood` false when shut for a while, as
+ * Settings does) and `onLayout()` run at those points. The api's
  * `line` is the header's one plain line, for the drawer to fill.
  */
 export function createSidePanel({
-  name, title, dialog, content, button, tab = null, edge = createEdge(), returnTo = () => button,
+  name, title, dialog, content, art = null, button, tab = null, edge = createEdge(), returnTo = () => button,
   active = () => true, wireButton = true, onOpen = () => {}, onShut = () => {}, onLayout = () => {},
 }) {
-  const { grip, expand, head, heading, line, close, zoomed, body, live } = shell(dialog, name, title, content);
+  const { grip, expand, head, heading, line, close, zoomed, body, live } = shell(dialog, name, title, content, art);
   const VIEW = STORE.view(name);
   const wide = matchMedia(`(min-width: ${DOCK_MIN_PX}px)`);
   const roomy = matchMedia(`(min-width: ${COVER + 1}px)`); // full screen is more than the drawer already is
@@ -394,6 +395,7 @@ export function createSidePanel({
    * another panel) moves no focus: the panel opening takes it.
    */
   function setView(next, focus = next !== "shut", { quiet = false, remember = true, byButton = false } = {}) {
+    letGo?.(); // its edge in hand when a key or another drawer changes the view: that drag is over, and its release lands nowhere
     const had = dialog.contains(document.activeElement);
     const was = view;
     const replaces = edge.othersOpen(api);
@@ -403,7 +405,7 @@ export function createSidePanel({
     if (remember) store(VIEW, view);
     if (was === "shut" && view !== "shut") {
       dialog.classList.toggle("side-arrives", !quiet && !replaces); // it slides in when asked for: not in another's place, back from Settings or as the page loads
-      onOpen();
+      onOpen(quiet);
     }
     place(view === "shut" ? false : focus);
     edge.changed(api);
@@ -558,6 +560,7 @@ export function createSidePanel({
     const range = () => body.scrollHeight - body.clientHeight;
     const share = range() > 0 ? body.scrollTop / range() : 0;
     zoomed.style.zoom = String(edge.textSize);
+    dialog.style.setProperty("--side-text", String(edge.textSize));
     body.scrollTop = share * range();
   }
   function stepTo(size) {

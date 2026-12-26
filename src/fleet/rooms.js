@@ -834,6 +834,11 @@ export function createRooms({
     const was = layout;
     const held = inside(doc.activeElement) ? doc.activeElement : null;
     layout = parseLayout(next);
+    // A page as the window widens, under a drawer opened over it since: that one stays, and Needs you is shut.
+    if (inDrawer() && at.open && edge.othersOpen(panel)) {
+      at = { ...at, open: false };
+      panel.forget();
+    }
     settle(); // the room moves into its drawer before that opens, and out of it before that shuts
     if (inDrawer() && at.open) panel.open(false);
     else panel.sync();
@@ -919,7 +924,7 @@ export function createRooms({
       // Today's own pool rises with Answer in it, so no room takes its place while it can be seen and pressed.
       if (first.kind === "blocked" && !modal && poolShows() && !over()) return;
       const name = c?.name ?? "A session";
-      if (first.kind === "blocked" && autoOpens({ layout, typing, modal })) {
+      if (first.kind === "blocked" && autoOpens({ layout, typing: typing || edge.resizing, modal })) { // a drawer's edge in hand is as busy as typing
         setView("needs", { focus: false });
         focusRow(`s:${first.id}`);
         return;

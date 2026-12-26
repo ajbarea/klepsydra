@@ -259,7 +259,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
 /* The phone: bottom tabs replace the pills; every layout is one full page. */
 .phone-tabs { display: none; }
 @media (max-width: 640px) {
-  .rooms-nav > :not(.size-switch), .bar[data-tuck="all"] .rooms-nav, .served .rooms-nav { display: none; } /* the tabs pick the view; the size is still the bar's */
+  .rooms-nav > :not(.size-switch), .bar:is([data-tuck="all"], [data-tuck="news"]) .rooms-nav, .served .rooms-nav { display: none; } /* the tabs pick the view; the size is still the bar's */
   .phone-tabs {
     display: grid; grid-template-columns: 1fr 1fr 0.8fr; position: fixed; z-index: 50; left: 0; right: 0; bottom: 0;
     padding: var(--space-3) var(--space-5) calc(var(--space-3) + env(safe-area-inset-bottom)); gap: var(--space-3);

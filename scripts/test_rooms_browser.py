@@ -951,11 +951,11 @@ def beside_streams(run, browser, port, needs):
     page.keyboard.press("Home")
     s = page.evaluate(BESIDE)
     run.check(s["room"]["width"] == 320 and kept(was, s) and s["seen"]["room"] == s["seen"]["streams"], "E, Streams: Home on the separator narrows the drawer and leaves the hours be", s)
-    grip = page.locator("#needs .side-grip").bounding_box()
+    x, y = browser_suite.grip(page, "needs")
     page.evaluate("void window.__watch(40)")
-    page.mouse.move(grip["x"] + 6, grip["y"] + 250)
+    page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(1920 - 700, grip["y"] + 250, steps=14)
+    page.mouse.move(1920 - 700, y, steps=14)
     page.mouse.up()
     page.wait_for_function("window.__paints.length === 40")
     s, paints = page.evaluate(BESIDE), page.evaluate("window.__paints")
@@ -1295,8 +1295,7 @@ def flow_e(run, browser, port, needs):
         docked_e,
     )
     # 3. Drag resize + limits + double-click reset + prefs persistence.
-    grip = page.locator("#needs .side-grip").bounding_box()
-    gx, gy = grip["x"] + grip["width"] / 2, grip["y"] + 250
+    gx, gy = browser_suite.grip(page, "needs")
     page.mouse.move(gx, gy)
     page.mouse.down()
     page.mouse.move(1920 - 650, gy, steps=12)
@@ -1314,8 +1313,7 @@ def flow_e(run, browser, port, needs):
         dragged,
     )
     # Double-click resets width to 480.
-    grip = page.locator("#needs .side-grip").bounding_box()
-    page.mouse.dblclick(grip["x"] + grip["width"] / 2, grip["y"] + 250)
+    page.mouse.dblclick(*browser_suite.grip(page, "needs"))
     page.wait_for_timeout(150)
     dbl = page.evaluate("({ w: Math.round(document.getElementById('needs').getBoundingClientRect().width), saved: window.__drawerWidth })")
     run.check(dbl["w"] == 480 and dbl["saved"] == 480, "E: double-click on handle resets width to 480", dbl)
@@ -1390,8 +1388,7 @@ def flow_e(run, browser, port, needs):
     })""")
     run.check(fill_back["mode"] == "docked" and fill_back["pressed"] == "false", "E: pressed again it steps back to docked", fill_back)
 
-    grip = page.locator("#needs .side-grip").bounding_box()
-    gx, gy = grip["x"] + grip["width"] / 2, grip["y"] + 250
+    gx, gy = browser_suite.grip(page, "needs")
     page.mouse.move(gx, gy)
     page.mouse.down()
     page.mouse.move(10, gy, steps=12)
@@ -1613,6 +1610,29 @@ def flow_e(run, browser, port, needs):
             pw.wait_for_timeout(200)
         pw.close()
 
+    # The drawer opened last stays as the window widens past the phone's page under it.
+    pw = open_wall(browser, port, "E", 620, 900, needs)
+    pw.click("#phone-tabs [data-view=needs]")
+    pw.evaluate("document.getElementById('ledger-open').click()")
+    pw.wait_for_timeout(200)
+    pw.set_viewport_size({"width": 1300, "height": 900})
+    pw.wait_for_timeout(250)
+    got = pw.evaluate("[[...document.querySelectorAll('dialog[open]')].map((d) => d.id), localStorage.getItem('klepsydra.ledger.view'), localStorage.getItem('klepsydra.needs.view'), document.getElementById('needs-pill').getAttribute('aria-expanded')]")
+    run.check(got == [["ledger"], "docked", "shut", "false"], "E: a Ledger opened over the Needs you page is still the open drawer in a wide window", got)
+    pw.close()
+
+    # The pointer that came over the edge still reaches the words: a click and the wheel where they begin.
+    pw = open_wall(browser, port, "E", 1500, 420, needs)
+    pw.click("#needs-pill")
+    pw.wait_for_timeout(250)
+    left = pw.locator("#needs").bounding_box()["x"]
+    room = pw.evaluate("Math.ceil(document.querySelector('#needs .side-content').getBoundingClientRect().left)")
+    for x in range(int(left) - 12, room + 3):
+        pw.mouse.move(x, 330)
+    got = pw.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('.side-edge, .side-content')?.className", [room + 2, 330])
+    run.check(got == "side-content", "E: past the edge, the words are under the pointer where they begin", [got, left, room])
+    pw.close()
+
     # In full screen the edge is caught beside the header too.
     pw = open_wall(browser, port, "E", 1500, 900, needs)
     pw.click("#needs-pill")
@@ -1644,7 +1664,18 @@ def flow_e(run, browser, port, needs):
     pw.close()
 
     # Whatever scrolls, on the header, the × or the edge, moves the drawer's list or nothing, never the page.
-    moved = """() => new Promise((done) => setTimeout(() => done([scrollY, Math.round(document.querySelector('dialog[open] .side-body').scrollTop)]), 250))"""
+    # Read once nothing has moved for 200 ms: a scroll by key is animated, and slow on a busy machine.
+    moved = """async () => {
+      const now = () => [scrollY, Math.round(document.querySelector('dialog[open] .side-body').scrollTop)];
+      let last = now();
+      for (let still = 0, turn = 0; turn < 60 && (turn < 6 || still < 4); turn++) {
+        await new Promise((next) => setTimeout(next, 50));
+        const at = now();
+        still = String(at) === String(last) ? still + 1 : 0;
+        last = at;
+      }
+      return last;
+    }"""
     for width in (1300, 900):
         ph = open_wall(browser, port, "E", width, 420, needs)
         for name, button in (("needs", "#needs-pill"), ("ledger", "#ledger-open")):

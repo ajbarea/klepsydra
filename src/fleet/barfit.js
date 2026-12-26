@@ -21,23 +21,24 @@ export const collide = (a, b) => a.some((p) => b.some((q) => p.left < q.right &&
 
 /**
  * The ways to lay out a bar `width` px wide, best first: `rows` it may take and what More holds (`tuck`: "none",
- * "tools", or "all", the size switch too). `tools` is how many tools show: More takes the room of one, so a lone one
- * goes only with the size switch.
+ * "tools"; "all", the size switch too; or "news", What's new as well, the last to go). `tools` is how many tools show:
+ * More takes the room of one, so a lone one goes only with the size switch. Under ONE_ROW a row is kept where the
+ * first of these alone keeps it.
  */
 export function barTries(width, tools) {
-  const tucks = tools > 1 ? ["none", "tools", "all"] : ["none", "all"];
+  const tucks = tools > 1 ? ["none", "tools", "all", "news"] : ["none", "all", "news"];
   if (width >= ONE_ROW) return tucks.map((tuck) => ({ rows: 1, tuck }));
-  return [{ rows: 1, tuck: "none" }, ...tucks.map((tuck) => ({ rows: 2, tuck }))];
+  return [...tucks.slice(0, 2).map((tuck) => ({ rows: 1, tuck })), ...tucks.map((tuck) => ({ rows: 2, tuck }))];
 }
 
-/** The first of `tries` that fits, or, where none does, the one in the fewest rows; `lay(t)` lays one out and says { rows, clear }. */
+/** The first of `tries` that fits, or, where none does, the one in the fewest rows, then the lowest; `lay(t)` lays one out and says { rows, clear, tall }. */
 export function pickBar(tries, lay) {
   let least = null;
   for (const t of tries) {
     const got = lay(t);
     if (got.clear && got.rows <= t.rows) return t;
     // Spoiled first: a row more costs less than controls over one another.
-    const cost = got.rows + (got.clear ? 0 : 100);
+    const cost = got.rows + (got.clear ? 0 : 100) + (got.tall ?? 0) / 10_000;
     if (!least || cost < least.cost) least = { t, cost };
   }
   return least.t;

@@ -736,7 +736,7 @@ def bar_of_comfortable(wall):
     width = next(
         (
             w
-            for w in range(800, 1500, 5)
+            for w in range(700, 1500, 5)
             if page.set_viewport_size({"width": w, "height": 2000}) is None
             and (h := page.evaluate(BARS))["comfortable"] > h["compact"] + 10
         ),
@@ -811,7 +811,7 @@ def ledger_view(**changes):
 
 
 def open_drawer(page):
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector("#ledger .ledger-content table, #ledger .empty-state")
 
 
@@ -3898,7 +3898,7 @@ def one_bar(wall):
         # The Ledger, docked, full and over a narrow wall: its own list scrolled takes nothing from what moves the window.
         for width in (1440, 1000):
             page = open_app(wall, width, 900, motion="reduce")
-            page.click("#ledger-open")
+            press_ledger(page)
             page.wait_for_selector("#ledger[open]")
             for size in ("as opened", "full"):
                 if size == "full":
@@ -4778,7 +4778,7 @@ def menu_keeps_its_focus(wall):
         page.wait_for_function("document.getElementById('portrait').open")
 
     def ledger():
-        page.click("#ledger-open")
+        press_ledger(page)
         page.wait_for_function("document.querySelector('#ledger').matches(':modal')")
 
     def by_key():
@@ -5701,9 +5701,18 @@ LEDGER_SHUT = "!document.getElementById('ledger').open && document.getElementByI
 LEDGER_READ = "#ledger[open] .ledger-content table"
 
 
+def press_ledger(page):
+    """Press the Ledger's button, in the bar or, where the bar has no room for it, under More; the id of the one in the bar, which has the focus again when the Ledger shuts."""
+    if page.locator("#ledger-open").is_visible():
+        page.click("#ledger-open")
+        return "ledger-open"
+    page.click("#more-open")
+    page.click("#more-menu [data-for=ledger-open]")
+    return "more-open"
+
+
 def ledger_grip(page):
-    box = page.locator("#ledger .side-grip").bounding_box()
-    return box["x"] + box["width"] / 2, box["y"] + 300
+    return browser_suite.grip(page, "ledger", 300)
 
 
 def tabs_stacked(st):
@@ -5765,7 +5774,7 @@ def ledger_gives_auto_its_room(wall):
     never scrolls. A drag of its separator measures once, on release."""
     page = wall.open(1920, 1000, 12)
     before = page.evaluate(STATE)
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     page.wait_for_timeout(SETTLE_MS)
     page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'")  # Auto looks once the Ledger has slid in
@@ -5802,6 +5811,46 @@ def ledger_gives_auto_its_room(wall):
     page.wait_for_timeout(SETTLE_MS * 3)
     into = page.evaluate(STATE) | {"measures": page.evaluate("window.__measures")}
     wall.check(not into["scrolls"] and 1 <= into["measures"] <= 2, "a drag into the split view's width settles in two measures", into)
+    page.close()
+
+
+def a_drag_outlasts_the_updates(wall):
+    """Between the last move of a drag and its release the wall hears new sessions, What's new and the counts, and a
+    session starts to need you, for which Needs you opens by itself: the drag still lands, and a message says who instead.
+    A drawer asked for by key while the edge is held takes over, and the release of that edge brings nothing back."""
+    said = "() => [...document.querySelectorAll('.side-panel[open]')].map((d) => [d.id, d.dataset.mode])"
+    for to, want, kept in ((10, "full", None), (1300, "docked", "620"), (1915, "shut", None)):
+        page = open_app(wall)
+        calm = json.loads(json.dumps(page.snapshot))
+        for s in calm["sessions"]:
+            s["status"] = "working" if s["status"] == "needs_you" else s["status"]
+        page.evaluate("(s) => window.__channel.onmessage(s)", calm)
+        page.click("#ledger-tab")
+        page.wait_for_selector("#ledger[open]")
+        x, y = ledger_grip(page)
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(900, y, steps=5)
+        page.mouse.move(to, y, steps=3)
+        page.evaluate("([s, ci]) => { window.__channel.onmessage(s); window.__ci.onmessage(ci); window.__whatsnew.onmessage({ day: '2026-12-24', new: 0, changes: [] }); }", [page.snapshot, OPEN_WORK])
+        laid(page)
+        toast = page.evaluate("[...document.querySelectorAll('.rt-item')].map((t) => t.textContent).join()")
+        page.mouse.up()
+        page.wait_for_timeout(SETTLE_MS)
+        got = [page.evaluate(said), page.evaluate("localStorage.getItem('klepsydra.side.width')"), "needs you" in toast]
+        wall.check(got == [[] if want == "shut" else [["ledger", want]], kept, True], f"a drag released at {to} px as a session starts to need you lands {want}, and a message says who", [got, toast])
+        page.close()
+    page = open_app(wall)
+    page.click("#ledger-tab")
+    page.wait_for_selector("#ledger[open]")
+    drag(page, ledger_grip(page), 1300)
+    page.keyboard.press("n")
+    laid(page)
+    page.mouse.move(1200, 300, steps=3)
+    page.mouse.up()
+    page.wait_for_timeout(SETTLE_MS)
+    got = [page.evaluate(said), page.evaluate("localStorage.getItem('klepsydra.side.width')")]
+    wall.check(got == [[["needs", "docked"]], None], "N with the Ledger's edge in hand opens Needs you, which stays when the edge is let go", got)
     page.close()
 
 
@@ -5876,7 +5925,7 @@ def ledger_separator_snaps_by_keyboard(wall):
     tab and Enter there restores it; Home at the narrowest shuts it, End at
     the widest fills the window, and Enter in full docks it."""
     page = wall.open(1920, 1000, 8)
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     sep = page.locator("#ledger [role=separator]")
     sep.focus()
@@ -5937,7 +5986,7 @@ def drawer_text_size(wall):
     page.keyboard.press("Control+Equal")
     closed = page.evaluate(LEDGER_STATE)
     wall.check(closed["zoom"] == "1" and closed["text"] is None, "with every drawer shut Ctrl+= changes nothing", closed)
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     page.wait_for_timeout(SETTLE_MS)
     def name():
@@ -5989,7 +6038,7 @@ def drawer_text_size(wall):
     wall.check(every == ["1.25"] * 3 and shown == "125%" and picked == [["1.5"] * 3, "1.5"], "every drawer has the one size, Settings shows it, and one picked there is every drawer's", [every, shown, picked])
     page.close()
     page = wall.open(945, 1000, 8)
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     page.keyboard.press("Control+Equal")
     modal = page.evaluate(LEDGER_STATE)
@@ -6031,7 +6080,7 @@ def ledger_chip_opens_on_a_session(wall):
         "another chip turns the open Ledger to its session, which full and back keep; Close returns focus to that chip",
         [turned["scope"], back],
     )
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     unfiltered = page.evaluate(LEDGER_STATE)["scope"]
     seen = wall.ledger_requests
@@ -6040,7 +6089,7 @@ def ledger_chip_opens_on_a_session(wall):
         page.wait_for_timeout(250)
         waited += 250
     read_again = wall.ledger_requests > seen
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_function(LEDGER_SHUT)
     toggled = page.evaluate(LEDGER_STATE)
     wall.check(
@@ -6093,7 +6142,7 @@ def ledger_old_and_narrow_state(wall):
     page = at(945, {"klepsydra.ledger.view": "full", "klepsydra.side.width": "700"})
     start = page.evaluate(LEDGER_STATE)
     wall.check(not start["open"] and start["tab"] is None and start["view"] == "full", "at 945 a stored full Ledger starts shut, with no tab, and is not forgotten", start)
-    page.click("#ledger-open")
+    pressed = press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     dialog = page.evaluate(LEDGER_STATE)
     browser_suite.expand(page, "ledger")
@@ -6109,17 +6158,17 @@ def ledger_old_and_narrow_state(wall):
         dialog["modal"] and dialog["mode"] == "modal" and dialog["width"] == 600
         and full["modal"] and full["mode"] == "full" and full["width"] == 945 and not full["hscroll"]
         and esc["modal"] and esc["width"] == 600
-        and not shut["open"] and shut["tab"] is None and shut["active"] == "ledger-open" and shut["stored"] == "700",
+        and not shut["open"] and shut["tab"] is None and shut["active"] == pressed and shut["stored"] == "700",
         "at 945 the Ledger is the 600 px dialog, Full screen the whole window, Esc steps back to the dialog then shut, its width kept",
         [dialog, full, esc, shut],
     )
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     page.mouse.click(10, 500)  # the backdrop
     page.wait_for_function(LEDGER_SHUT)
     backdrop = page.evaluate(LEDGER_STATE)
     wide = wall.resize(page, 1920, 1000) and page.evaluate(LEDGER_STATE)
-    wall.check(backdrop["active"] == "ledger-open" and tabs_stacked(wide), "the backdrop shuts the dialog, focus on the button; widened, its tab shows", [backdrop, wide])
+    wall.check(backdrop["active"] == pressed and tabs_stacked(wide), "the backdrop shuts the dialog, focus on the button; widened, its tab shows", [backdrop, wide])
     page.close()
 
 
@@ -6161,7 +6210,7 @@ def ledger_button_keeps_focus(wall):
     chip = page.locator(".card[data-key='demo-2-af_bella'] .chip")
     chip.click()
     page.wait_for_selector("#ledger .scope")
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_function(LEDGER_SHUT)
     toggled = page.evaluate(ACTIVE)
     chip.click()
@@ -6247,7 +6296,7 @@ def ledger_reflows_at_every_size(wall):
 
     def opened(width):
         page = wall.open(width, 1000, 8)
-        page.click("#ledger-open")
+        press_ledger(page)
         page.wait_for_selector(LEDGER_READ)
         return page
 
@@ -6314,7 +6363,7 @@ def ledger_reads_bounded(wall):
         return fetch('/scripts/fixtures/ledger-demo.json').then((r) => r.json()).then(({ at, ...v }) => v);
       };
     }""")
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     opened = page.evaluate("window.__reads")
     for _ in range(20):
@@ -6323,7 +6372,7 @@ def ledger_reads_bounded(wall):
     burst = page.evaluate("window.__reads") - opened
     page.wait_for_timeout(4000)
     caught = page.evaluate("window.__reads") - opened
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_function(LEDGER_SHUT)
     shut = page.evaluate("window.__reads")
     for _ in range(5):
@@ -6372,7 +6421,7 @@ def ledger_rolls_over_at_midnight(wall):
     })()""")
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
     page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     page.clock.pause_at(datetime.datetime(2026, 10, 27, 23, 59, 30, tzinfo=utc))
 
@@ -6412,7 +6461,7 @@ def ledger_rolls_over_at_midnight(wall):
     }""")
     page.wait_for_timeout(100)
     shown = reads()
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_function(LEDGER_SHUT)
     page.clock.fast_forward("24:00:00")
     page.wait_for_timeout(100)
@@ -7384,7 +7433,7 @@ def theme_everywhere(wall):
     Tokens by character and in the empty wall's keeper."""
     page = wall.open(1920, 1000, 16)
     pick(page, "comfortable")
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector("#ledger section[aria-labelledby=ledger-characters]")
     page.wait_for_timeout(SETTLE_MS)
     worn = {s["session_id"]: s.get("face") for s in json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())["sessions"]}
@@ -7426,7 +7475,7 @@ def ledger_back_from_settings(wall):
     chosen there, with no read for the theme; it reads once, 5 s after its last
     read, for what it missed, and never goes blank meanwhile."""
     page = wall.open(1920, 1000, 16)
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_selector("#ledger section[aria-labelledby=ledger-characters]")
     page.evaluate("""() => {
       window.__blank = 0;
@@ -8526,7 +8575,7 @@ def calm_moves(wall):
     # A pointer at rest on one stream, the keyboard on others: each focused stream keeps its own card as the band scrolls to it.
     page = open_calm(wall, 958, 560, calm_day(13, 3), motion="reduce")
     page.mouse.move(500, 400)
-    page.focus("#more-open")
+    page.focus("#settings-open")
     wrong, band = [], 0
     for _ in range(31):
         page.keyboard.press("Tab")
@@ -8792,7 +8841,7 @@ def size_per_view(wall):
         page.click("#more-open")
         seen.append(page.evaluate(worn))
         page.keyboard.press("Escape")
-    wall.check(seen == [["all", "comfortable"], ["all", "auto"]], "More checks the size of the view on screen", seen)
+    wall.check([d for _, d in seen] == ["comfortable", "auto"] and all(t in ("all", "news") for t, _ in seen), "More checks the size of the view on screen", seen)
     page.close()
 
 
@@ -9009,7 +9058,7 @@ def account_in_sight(wall):
 
 
 BAR_NOW = """() => { const seen = (s) => document.querySelector(s).checkVisibility(); const b = document.querySelector('.bar').dataset;
-  return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), work: seen('#work-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
+  return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), work: seen('#work-open'), news: seen('#whatsnew-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
 IN_MORE = "[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).map((i) => i.textContent.trim())"
 
 
@@ -9084,7 +9133,7 @@ def account_at_every_branch(wall):
 
 def bar_overflow(wall):
     """#1090: nothing of the bar is behind a menu while the window has room for it. A narrow one shows More,
-    holding only what does not fit: Split and Ledger first, then the sizes. On Agents and on Streams."""
+    holding only what does not fit: Split and Ledger first, then the sizes, and What's new last. On Agents and on Streams."""
     plain = wall.browser.new_page
     wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
     try:
@@ -9097,18 +9146,18 @@ def bar_overflow(wall):
                 laid(page)
                 laid(page)
                 got = page.evaluate(BAR_NOW)
-                whole.append([width, got["tuck"]])
-                want = {"none": (False, True, True, True), "tools": (True, False, False, True), "all": (True, False, False, False)}[got["tuck"]]
-                if (got["more"], got["split"], got["ledger"], got["size"]) != want or not got["work"]:
+                whole.append([width, got["tuck"], got["rows"]])
+                want = {"none": (False, True, True, True), "tools": (True, False, False, True), "all": (True, False, False, False), "news": (True, False, False, False)}[got["tuck"]]
+                if (got["more"], got["split"], got["ledger"], got["size"]) != want or not got["work"] or got["news"] != (got["tuck"] != "news"):
                     held.append([width, got])
             wall.check(not held, f"{view}: More shows exactly when it holds something, what it holds is out of the bar, and Open work never is", held[:3])
-            wide = [w for w in whole if w[0] >= 960 and w[1] != "none"]
-            wall.check(not wide and whole[-1] == [1920, "none"], f"{view}: from 960 px everything is in the bar", wide[:4])
+            wide = [w for w in whole if w[0] >= 960 and w[1] != "none" and w[1:] != ["tools", "1"]]
+            wall.check(not wide and whole[-1] == [1920, "none", "1"], f"{view}: from 960 px everything is in the bar, but for Split and Ledger where that keeps it in one row", wide[:4])
             tight = [w for w in whole if w[1] != "none"]
-            at = {w: t for w, t in whole}
-            wall.check(all(at[w] == t for w, t in whole), f"{view}: a width gives one bar, narrowing or widening", len(whole))
+            at = {w: t for w, t, _ in whole}
+            wall.check(all(at[w] == t for w, t, _ in whole), f"{view}: a width gives one bar, narrowing or widening", len(whole))
             wall.check(tight, f"{view}: a narrow window has a More", tight[:3])
-            narrow = max(w for w, t in tight)
+            narrow = max(w for w, _, _ in tight)
             page.set_viewport_size({"width": 1920, "height": 1000})
             laid(page)
             page.focus("#ledger-open")
@@ -9118,8 +9167,8 @@ def bar_overflow(wall):
             moved = page.evaluate(BAR_NOW)["focus"]
             page.keyboard.press("ArrowDown")
             words = page.evaluate(IN_MORE)
-            sizes = page.evaluate("document.querySelector('.bar').dataset.tuck") == "all"
-            wall.check(moved == "more-open" and words[:2] == ["Split with terminal", "Ledger"] and len(words) == (5 if sizes else 2) and "Wrap up\u2026" not in words,
+            held = {"tools": 2, "all": 5, "news": 6}[page.evaluate("document.querySelector('.bar').dataset.tuck")]
+            wall.check(moved == "more-open" and words[:2] == ["Split with terminal", "Ledger"] and len(words) == held and "Wrap up\u2026" not in words,
                        f"{view} at {narrow}: the focus goes to More, which holds only what left the bar", [moved, words])
             walked = []
             for key in ("End", "ArrowDown", "ArrowUp", "Home", "ArrowDown"):
@@ -9143,7 +9192,7 @@ def bar_overflow(wall):
             page.set_viewport_size({"width": 440, "height": 1000})
             laid(page)
             laid(page)
-            if page.evaluate(BAR_NOW)["tuck"] == "all":
+            if page.evaluate(BAR_NOW)["tuck"] in ("all", "news"):
                 page.click("#more-open")
                 page.click("#more-menu [data-density=compact]")
                 page.set_viewport_size({"width": 1920, "height": 1000})
@@ -9173,6 +9222,43 @@ def bar_overflow(wall):
             wall.check([s[0] for s in steps] == ["1", "2", "1"] and steps[0] == steps[2] != steps[1] and steps[1][2] >= steps[0][2] and all(s[3] == 0 for s in steps),
                        f"chips that come and go in a still window, {count or 'all'} cards at {height}: the bar makes room and takes it back, the cards never scroll, and are as large again after", steps)
         page.close()
+    finally:
+        wall.browser.new_page = plain
+
+
+def more_presses_what_it_holds(wall):
+    """#1072: under More, the Ledger and Split with terminal work by mouse, by Enter and by Space, each from the button on."""
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    chips = "() => { for (const [id, words] of [['ci-open', 'CI failing'], ['health-open', 'Fleet failing']]) { const b = document.getElementById(id); b.hidden = false; b.textContent = words; } }"
+    now = "[document.getElementById('more-menu').hidden, document.getElementById('ledger').open, document.getElementById('split').getAttribute('aria-pressed'), document.activeElement.id]"
+    try:
+        for width in (960, 450):
+            page = open_app(wall, 1500, 1000, motion="reduce")
+            page.click("#day-pill")
+            page.evaluate(chips)
+            page.set_viewport_size({"width": width, "height": 1000})
+            laid(page)
+            laid(page)
+            for item, words, want in (("ledger-open", "Ledger", [True, True, "false", "ledger-title"]), ("split", "Split with terminal", [True, False, "true", "more-open"])):
+                for how in ("mouse", "Enter", "Space"):
+                    if how == "mouse":
+                        page.click("#more-open")
+                        page.click(f"#more-menu [data-for={item}]")
+                    else:
+                        page.focus("#more-open")
+                        page.keyboard.press(how)
+                        page.keyboard.press("Home" if item == "split" else "ArrowDown")
+                        page.keyboard.press(how)
+                    page.wait_for_timeout(200)
+                    got = page.evaluate(now)
+                    wall.check(got == want, f"at {width}, More then {words} by {how}", got)
+                    if item == "split":  # and off again
+                        page.evaluate("document.getElementById('split').click()")
+                    else:
+                        page.keyboard.press("Escape")
+                    page.wait_for_timeout(200)
+            page.close()
     finally:
         wall.browser.new_page = plain
 
@@ -10109,13 +10195,11 @@ def amber_door_sidepanel(wall):
         "Amber Door docked narrows the wall so Auto re-measures to compact without scrolling",
         [before, docked],
     )
-    box = page.locator("#needs .side-grip").bounding_box()
-    drag(page, (box["x"] + box["width"] / 2, box["y"] + 250), 1920 - 660, steps=15)
+    drag(page, browser_suite.grip(page, "needs"), 1920 - 660, steps=15)
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS)
     widened = page.evaluate("localStorage.getItem('klepsydra.side.width')")
-    box2 = page.locator("#needs .side-grip").bounding_box()
-    page.mouse.dblclick(box2["x"] + box2["width"] / 2, box2["y"] + 250)
+    page.mouse.dblclick(*browser_suite.grip(page, "needs"))
     page.wait_for_timeout(SETTLE_MS)
     reset = page.evaluate("localStorage.getItem('klepsydra.side.width')")
     wall.check(abs(int(widened or 0) - 660) <= 2 and reset == "480", "Amber Door drag resizes and double-click resets width", [widened, reset])
@@ -10629,7 +10713,7 @@ def settings_by_hash(wall):
     # Under 1200 px a panel is a modal dialog: the page shuts it (no hidden modal holds the
     # focus), keeps Ctrl+Alt+L from opening one, and reopens it on Back.
     page = open_app(wall, 945, 1000, init=SETTINGS_ANSWERS)
-    page.click("#ledger-open")
+    press_ledger(page)
     page.wait_for_timeout(SETTLE_MS)
     modal = page.evaluate("document.querySelector('dialog:modal')?.id ?? null")
     page.evaluate("location.hash = '#settings'")
@@ -11764,6 +11848,7 @@ def main() -> int:
             ledger_docks_wide_and_is_a_dialog_narrow,
             ledger_gives_auto_its_room,
             ledger_snaps_by_drag,
+            a_drag_outlasts_the_updates,
             ledger_separator_snaps_by_keyboard,
             drawer_text_size,
             ledger_chip_opens_on_a_session,
@@ -11813,6 +11898,7 @@ def main() -> int:
             account_in_sight,
             account_at_every_branch,
             bar_overflow,
+            more_presses_what_it_holds,
             calm_ask,
             calm_bar,
             calm_ink,

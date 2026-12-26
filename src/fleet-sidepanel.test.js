@@ -250,6 +250,19 @@ test("Escape during a drag of the edge takes the drag back and closes nothing; s
   assert.deepEqual([h.panel.view, h.dialog.modal, h.panel.resizing], ["docked", true, false], "what was let go lands nowhere");
 });
 
+test("a drawer replaced while its edge is held lets go of it: the release brings nothing back", () => {
+  const h = drawer();
+  h.button.send("click");
+  const grip = h.part("grip");
+  grip.setPointerCapture = () => {};
+  grip.send("pointerdown", { button: 0, clientX: 1440, pointerId: 1 });
+  grip.send("pointermove", { clientX: 1200 });
+  h.edge.opening({});
+  assert.deepEqual([h.panel.view, h.panel.resizing], ["shut", false]);
+  grip.send("pointerup", { clientX: 1200 });
+  assert.deepEqual([h.panel.view, h.edge.width], ["shut", 480]);
+});
+
 test("asked for while Settings shows, it opens after it and is left open for the next start", () => {
   const h = drawer({ name: "needs" });
   h.edge.hold();
@@ -257,6 +270,18 @@ test("asked for while Settings shows, it opens after it and is left open for the
   assert.equal(h.panel.isOpen, false);
   h.edge.release();
   assert.deepEqual([h.panel.view, h.kept["klepsydra.needs.view"]], ["docked", "docked"]);
+});
+
+test("a figure stands in the header where a drawer has one, and it is told when it opens by itself", () => {
+  const art = new El("span");
+  const told = [];
+  const h = drawer({ name: "whatsnew", art, onOpen: (byItself) => told.push(byItself) });
+  assert.deepEqual([h.part("art").contains(art), h.part("art").getAttribute("aria-hidden")], [true, "true"]);
+  h.button.send("click");
+  h.edge.hold();
+  h.edge.release();
+  assert.deepEqual(told, [false, true]);
+  assert.equal(drawer({ name: "work" }).part("art"), null, "the others have none");
 });
 
 test("a page that starts on Settings: the drawer left open waits for it, as it was", () => {
@@ -459,7 +484,7 @@ test("#809: the drawer's default width keeps chip, title and Done in one row; it
   const shell = await readFile(new URL("./fleet/sidepanel.css", import.meta.url), "utf8");
   assert.match(rooms, /\.side-panel \.needs-room \{[^}]*padding: 0 0 64px;[^}]*container: needs \/ inline-size;/, "the container is the room");
   assert.match(shell, /--side-pad: var\(--space-8\);/);
-  assert.match(shell, /\.side-room \{[^}]*padding: var\(--space-3\) var\(--space-8\) 32px var\(--side-pad\);/, "inside the padded body");
+  assert.match(shell, /\.side-room \{[^}]*padding: var\(--space-3\) var\(--space-8\) calc\([^;]*\) var\(--side-pad\);/, "inside the padded body");
   assert.ok(narrow > 0 && pad > 0, `${narrow} ${pad}`);
   assert.ok(side.WIDTH.initial - 2 * pad > narrow, `default content ${side.WIDTH.initial - 2 * pad}px stays one row above ${narrow}px`);
   assert.ok(side.WIDTH.min - 2 * pad <= narrow, `the ${side.WIDTH.min}px minimum stacks`);

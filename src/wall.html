@@ -44,7 +44,8 @@
       <button type="button" id="ci-open" popovertarget="ci" data-phone hidden>CI</button>
       <button type="button" id="health-open" popovertarget="health" data-phone hidden>Fleet</button>
       <button type="button" class="look-open" data-phone aria-haspopup="dialog" aria-label="Settings" hidden></button>
-      <button type="button" id="whatsnew-open" aria-haspopup="dialog" data-phone hidden><span class="wn-stack" aria-hidden="true"></span><span class="wn-label">What's new</span></button>
+      <!-- The phone's, in its status sheet while something is new (phonetop.js); the app's is the icon on the right. -->
+      <button type="button" id="whatsnew-mark" data-phone hidden><span class="wn-stack" aria-hidden="true"></span><span class="wn-label">What's new</span></button>
       <p class="wrapup-bar" hidden>
         <span class="wrapup-count"></span>
         <span class="wrapup-safe" hidden>Safe to restart</span>
@@ -67,8 +68,10 @@
       <div class="bar-icons">
         <!-- Open work: GitHub's mark (icons.js, drawn by workdrawer.js), in the bar at every width. -->
         <button type="button" id="work-open" class="bar-icon" aria-label="Open work" aria-controls="work" aria-expanded="false"><span class="vs-tip" aria-hidden="true">Open work</span></button>
+        <!-- What's new (whatsnew.js), the last to go under More; its dot says something came in. -->
+        <button type="button" id="whatsnew-open" class="bar-icon" aria-label="What's new" aria-controls="whatsnew" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5"/><rect x="3" y="7" width="18" height="4" rx="1"/></svg><span class="bi-dot" aria-hidden="true" hidden></span><span class="vs-tip" aria-hidden="true">What's new</span></button>
         <!-- More holds what a narrow window has no room for, and is gone where all of it fits (barfit.js). -->
-        <button type="button" id="more-open" class="bar-icon more-open" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span class="vs-tip" aria-hidden="true">More</span></button>
+        <button type="button" id="more-open" class="bar-icon more-open" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span class="bi-dot" aria-hidden="true" hidden></span><span class="vs-tip" aria-hidden="true">More</span></button>
         <div class="tools">
           <button type="button" id="split" class="bar-icon" aria-label="Split with terminal" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M11 4v16M14.5 9.5 17 12l-2.5 2.5"/></svg><span class="vs-tip" aria-hidden="true">Split with terminal</span></button>
           <button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v16M20 19a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4a5 5 0 0 0-4 2 5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg><span class="vs-tip" aria-hidden="true">Ledger</span></button>
@@ -222,6 +225,7 @@
   <dialog id="ledger" class="ledger"></dialog>
   <button type="button" id="ledger-tab" class="side-tab" aria-label="Open Ledger" aria-controls="ledger" aria-expanded="false" title="Open Ledger" hidden>Ledger</button>
   <dialog id="work" class="ledger work"></dialog>
+  <dialog id="whatsnew"></dialog>
 
   <div id="session-menu" class="session-menu" role="menu" hidden>
     <button type="button" role="menuitem" tabindex="-1" data-act="interrupt">Interrupt</button>
@@ -233,6 +237,7 @@
   <div id="more-menu" class="session-menu more-menu" role="menu" aria-label="More" hidden>
     <button type="button" role="menuitemcheckbox" tabindex="-1" data-for="split" aria-checked="false">Split with terminal</button>
     <button type="button" role="menuitem" tabindex="-1" data-for="ledger-open">Ledger</button>
+    <button type="button" role="menuitem" tabindex="-1" data-for="whatsnew-open">What's new</button>
     <hr role="separator" />
     <div role="group" class="more-sizes" aria-labelledby="more-density">
       <span class="more-head" id="more-density">Density</span>
@@ -368,7 +373,6 @@
     <ul class="health-checks"></ul>
     <p class="health-note"></p>
   </section>
-  <section id="whatsnew" popover></section>
   <div id="room-toast" class="room-toast" role="status" aria-live="polite"></div>
   <nav id="phone-tabs" class="phone-tabs" aria-label="Views">
     <button type="button" data-view="needs" aria-pressed="false"><span class="pt-name">Needs you</span> <span class="pt-count">0</span></button>

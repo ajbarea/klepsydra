@@ -1,11 +1,12 @@
-// What's new (#950): the header's mark, and the sheet it opens, one plain line
-// per pull request that came in since AJ last looked, on a river that runs
-// through the faces of whoever made each. The view comes from the app
+// What's new (#950): the bar's icon, and the side drawer it opens (sidepanel.js),
+// one plain line per pull request that came in since AJ last looked, on a river
+// that runs through the faces of whoever made each. The view comes from the app
 // (whatsnew_subscribe, src-tauri/fleet/src/whatsnew.rs) or the phone's
 // /whatsnew.json. The first half of this file is free of the DOM.
 
-import { focusLost, openInApp } from "./dom.js";
+import { openInApp, usable } from "./dom.js";
 import { bothTones } from "./model.js";
+import { createSidePanel } from "./sidepanel.js";
 
 const FACES_ON_MARK = 3;
 const DAY_MS = 86_400_000;
@@ -18,11 +19,17 @@ export const covers = (seen, held) => ["app", "fleet"].every((p) => (held?.[p] ?
 /** The later of two looks for each part: a look at an older build takes nothing back. */
 export const later = (a, b) => Object.fromEntries(["app", "fleet"].map((p) => [p, Math.max(a?.[p] ?? 0, b?.[p] ?? 0) || null]));
 
-/** Whether the header's mark shows for `view`, and its words: only for what came in since the last look, or before a first one. */
+/** Whether the mark of something new shows for `view`, and its words: only for what came in since the last look, or before a first one. */
 export function markView(view, seen = null) {
   const fresh = view?.mark !== false && (view?.new > 0 || view?.first === true) && !covers(seen, view?.held);
   if (!fresh) return { hidden: true, title: "" };
   return { hidden: false, title: view.new > 0 ? `${count(view.new, "change")} since you last looked` : "What changed in klepsydra lately" };
+}
+
+/** `view`, which came while the list `shown` is being read: what is new in either stays marked. */
+export function joined(view, shown) {
+  const kept = new Set((shown?.changes ?? []).filter((c) => c.new).map((c) => c.pr));
+  return { ...view, changes: (view.changes ?? []).map((c) => (kept.has(c.pr) ? { ...c, new: true } : c)) };
 }
 
 /** "Hermes", "Hermes and Daphne", "Hermes, Daphne and 3 more": whoever made the most first. */
@@ -37,7 +44,7 @@ export function makers(changes, nameOf) {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 }
 
-/** The sheet's one line: what came in, and who made it. */
+/** The header's one line: what came in, and who made it. */
 export function summary(view, nameOf, phone = false) {
   const all = Array.isArray(view?.changes) ? view.changes : [];
   const fresh = all.filter((c) => c.new);
@@ -117,34 +124,50 @@ const svg = (tag, props = {}) => {
 };
 
 /**
- * Wire the header's `button` to the `sheet`. `person(face, id)` is a face in
+ * Wire What's new to the empty `<dialog>` `dialog`, on the drawers' `edge`, toggled
+ * by `button`: the bar's icon, whose dot and tip say something is new, or the
+ * phone's pill, there only while something is. `person(face, id)` is a face in
  * the cast worn now ({ name, face, face2x, accent }); `host()` the orchestrator
  * on duty, whose loop `stand(slot, who)` plays, or false; `open(pr, url)` opens
  * a pull request in the app (null: the link opens itself); `read()` fetches the
  * list where it does not come with the view (the phone); `looked(held)` keeps
- * that AJ has looked, `seen()` what this page alone remembers of that. `home()`
- * takes the focus when the sheet closes and the mark that opened it is gone.
+ * that AJ has looked, or answers false where it could not; `seen()` is what
+ * this page alone remembers of that. `home()`
+ * takes the focus when the drawer closes and what opened it is gone.
  */
-export function createWhatsNew({ button, sheet, person, host, stand, open = null, read = null, looked, seen = () => null, home, phone = false, now = Date.now }) {
+export function createWhatsNew({ button, dialog, edge, person, host, stand, open = null, read = null, looked, seen = () => null, home, phone = false, now = Date.now }) {
   let view = null; // the latest: what the mark tells
-  let turn = 0; // one a time the sheet opens: a list that comes late for the last one is dropped
+  let shown = null; // the one on show, whose new changes stay marked while they are read
+  let shownDay = ""; // the date it was filled on, which its days are named by
+  let arrival = 0; // one a time the river plays in
+  let playedIn = null; // the drawer's mode as it last did
+  let told = null; // what the last look kept here covered
+  let turn = 0; // one a time the drawer opens: a list that comes late for the last one is dropped
+  let resuming = false; // shut for a while (Settings): the list waits as it is
+  let from = null; // what opened it, if not its button
 
-  const close = make("button", { type: "button", className: "wn-close", ariaLabel: "Close" });
-  close.dataset.phone = "";
-  close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-  close.autofocus = true;
-  close.addEventListener("click", () => sheet.hidePopover());
   const slot = make("span", { className: "wn-host" });
-  slot.setAttribute("aria-hidden", "true");
-  const sum = make("p", { className: "wn-sum", id: "wn-sum" });
   const note = make("p", { className: "wn-note" }); // why a link did not open
   note.setAttribute("role", "status");
-  const title = make("h2", { id: "wn-title", textContent: "What's new" });
-  const body = make("div", { className: "wn-body", tabIndex: -1 });
-  sheet.setAttribute("role", "dialog");
-  sheet.setAttribute("aria-labelledby", "wn-title");
-  sheet.setAttribute("aria-describedby", "wn-sum");
-  sheet.replaceChildren(make("header", { className: "wn-top" }, slot, make("div", { className: "wn-words" }, title, sum, note), close), body);
+  const body = make("div", { className: "wn-body" });
+  const panel = createSidePanel({
+    name: "whatsnew", title: "What's new", dialog, content: make("div", {}, note, body), art: slot, button, edge,
+    returnTo: () => [from, button].find(usable) ?? home(),
+    onOpen: () => show(),
+    onLayout: () => {
+      if (body.classList.contains("wn-arrive") && dialog.dataset.mode !== playedIn) settle();
+    },
+    onShut: (forGood) => {
+      turn++;
+      settle();
+      slot.replaceChildren(); // its loop with it
+      resuming = !forGood;
+      if (resuming) return;
+      look(); // what came in while it was open was on show
+      from = null;
+    },
+  });
+  const sum = panel.line;
 
   const nameOf = (face) => person(face, face).name;
   const tone = (el, accent) => accent && el.style.setProperty("--maker", bothTones(accent));
@@ -186,14 +209,17 @@ export function createWhatsNew({ button, sheet, person, host, stand, open = null
       return { x: li.offsetLeft + f.offsetLeft + f.offsetWidth / 2, y: li.offsetTop + f.offsetTop + f.offsetHeight / 2 };
     });
     const height = run.offsetHeight;
+    const tones = rows.map((li) => li.style.getPropertyValue("--maker"));
+    const key = JSON.stringify([points, height, tones]);
+    if (river.dataset.key === key) return; // the same river: it flows on
+    river.dataset.key = key;
     river.setAttribute("height", height);
     const paths = riverPaths(points, 0, height);
     river.replaceChildren(
       ...["bed", "flow"].flatMap((kind) =>
         paths.map((d, i) => {
           const p = svg("path", { d, class: kind });
-          const from = rows[Math.max(0, i - 1)];
-          p.style.setProperty("--maker", from.style.getPropertyValue("--maker") || "var(--tone-quiet)");
+          p.style.setProperty("--maker", tones[Math.max(0, i - 1)] || "var(--tone-quiet)");
           return p;
         }),
       ),
@@ -201,8 +227,37 @@ export function createWhatsNew({ button, sheet, person, host, stand, open = null
   }
   new ResizeObserver(drawRiver).observe(body);
 
-  /** Fill the sheet with view `v`, kept as it is until the sheet closes, so what was new stays marked while it is read. */
-  function fill(v) {
+  /**
+   * Where the reader is in the list: the days they unfolded or shut, the link or the day that has the focus, and the
+   * row at the top. `back()` puts them there again once the list was filled anew.
+   */
+  function place() {
+    const days = new Map([...body.querySelectorAll(".wn-day")].map((d) => [d.dataset.key, d.open]));
+    const has = body.contains(document.activeElement) ? document.activeElement : null;
+    const [href, day] = [has?.href, has?.closest("summary")?.parentElement.dataset.key];
+    const scroller = body.closest(".side-body");
+    const keyed = () => [...body.querySelectorAll("[data-key]")].filter((el) => el.checkVisibility());
+    const top = (el) => el.getBoundingClientRect().top;
+    const head = scroller.firstElementChild.getBoundingClientRect().bottom;
+    const row = scroller.scrollTop > 0 ? keyed().find((el) => top(el) >= head) : null;
+    const was = row && top(row);
+    return {
+      days,
+      back() {
+        const now = row && keyed().find((el) => el.dataset.key === row.dataset.key);
+        if (now) scroller.scrollTop += top(now) - was;
+        if (!has) return;
+        const same = day ? body.querySelector(`.wn-day[data-key="${day}"] > summary`) : [...body.querySelectorAll("a")].find((a) => a.href === href && a.checkVisibility());
+        (same ?? panel.title).focus({ preventScroll: true });
+      },
+    };
+  }
+
+  /** Fill the drawer with view `v`; `arrive` plays the river in from the top, else the reader keeps their place. */
+  function fill(v, arrive) {
+    const reader = arrive ? null : place();
+    shown = v;
+    shownDay = new Date(now()).toDateString();
     const all = v?.changes ?? [];
     const fresh = all.filter((c) => c.new);
     const past = all.filter((c) => !c.new);
@@ -227,19 +282,59 @@ export function createWhatsNew({ button, sheet, person, host, stand, open = null
     if (past.length) {
       parts.push(make("h3", { className: "wn-past", textContent: v.first ? "The last 30 days" : "Past updates" }));
       byDay(past, now()).forEach((d, i) => {
-        const days = make("details", { className: "wn-day", open: !fresh.length && i === 0 });
+        const days = make("details", { className: "wn-day", open: reader?.days.get(d.key) ?? (!fresh.length && i === 0) });
+        days.dataset.key = d.key;
         const list = make("ol", { className: "wn-bed" }, ...d.rows.map((c) => row(v.repo, c, { hour: "numeric", minute: "2-digit" })));
         days.append(make("summary", {}, make("span", { textContent: d.label }), make("span", { className: "wn-n", textContent: count(d.total, "change") })), list);
         parts.push(days);
       });
     }
     body.replaceChildren(...parts);
-    body.scrollTop = 0;
     drawRiver();
-    // Played once a time it opens, never again for a resize.
-    sheet.classList.remove("wn-arrive");
-    void sheet.offsetWidth;
-    sheet.classList.add("wn-arrive");
+    settle();
+    reader?.back();
+    if (arrive) playIn();
+  }
+
+  /** The river has arrived, or need not: every row stands. */
+  function settle() {
+    arrival++;
+    body.classList.remove("wn-arrive");
+  }
+
+  /**
+   * Play the river in from the top, once a time the drawer opens. A drawer put in another mode is shut and shown anew,
+   * which would play it again and empty a list being read: that settles it, as shutting does (onLayout, onShut).
+   */
+  async function playIn() {
+    const mine = ++arrival;
+    await null; // filled as it opens, it is on screen only now: hidden, nothing scrolls or plays
+    if (mine !== arrival || !panel.isOpen) return;
+    drawRiver(); // before it flows: a stretch drawn anew ends it
+    body.closest(".side-body").scrollTop = 0;
+    void body.offsetWidth;
+    playedIn = dialog.dataset.mode;
+    body.classList.add("wn-arrive");
+    await Promise.allSettled(body.getAnimations({ subtree: true }).map((a) => a.finished));
+    if (mine === arrival) settle();
+  }
+
+  /** Bring what is on show up to date in place: with what came in since, in the cast worn now, its days named as of today. */
+  function refresh() {
+    if (view && !read && !(shown && covers(shown.held, view.held))) fill(joined(view, shown), !shown);
+    else if (shown) fill(shown, false);
+    else if (!read) none();
+  }
+
+  /** Keep that what is on show was looked at. */
+  function look() {
+    if (!shown || (told && covers(told, shown.held))) return;
+    const [was, mine] = [told, shown.held];
+    told = mine;
+    Promise.resolve(looked(mine)).then((kept) => {
+      if (kept === false && told === mine) told = was; // the next look tells it again
+    });
+    paint(); // the phone's own memory of the look, at once
   }
 
   function standHost() {
@@ -249,10 +344,23 @@ export function createWhatsNew({ button, sheet, person, host, stand, open = null
     slot.replaceChildren(make("img", { src: who.figure?.src ?? who.face2x ?? who.face, alt: "" }));
   }
 
+  const none = () => {
+    sum.textContent = read ? "The list could not be read. Close this and try again." : "No list yet: the next fleet install or app build writes it.";
+    body.replaceChildren();
+  };
+
+  /** The drawer opens. As the page loads there is no list yet: what comes is looked at once the drawer is shut (onShut). */
   async function show() {
     const mine = ++turn;
-    note.textContent = "";
     standHost();
+    if (resuming) {
+      resuming = false;
+      await null; // on screen, so the reader's place in it can be told
+      if (mine === turn) refresh();
+      return;
+    }
+    note.textContent = "";
+    shown = null;
     let v = view;
     if (read) {
       sum.textContent = "Reading what changed…";
@@ -261,17 +369,23 @@ export function createWhatsNew({ button, sheet, person, host, stand, open = null
       if (mine !== turn) return;
     }
     if (!v) {
-      sum.textContent = read ? "The list could not be read. Close this and try again." : "No list yet: the next fleet install or app build writes it.";
-      body.replaceChildren();
+      none();
       return;
     }
-    fill(v);
-    looked(v.held);
-    paint(); // the phone's own memory of the look, at once
+    fill(v, true);
+    look();
   }
 
   function paint() {
     const m = markView(view, seen());
+    if (!phone) {
+      const by = makers((view?.changes ?? []).filter((c) => c.new), nameOf);
+      const news = m.hidden ? "" : `${m.title}${by ? `, made by ${by}` : ""}`;
+      button.querySelector(".bi-dot").hidden = m.hidden;
+      button.querySelector(".vs-tip").textContent = news ? `What's new: ${news}` : "What's new";
+      button.setAttribute("aria-label", news ? `What's new: ${news}` : "What's new");
+      return;
+    }
     button.hidden = m.hidden;
     if (m.hidden) return;
     button.title = m.title;
@@ -288,27 +402,30 @@ export function createWhatsNew({ button, sheet, person, host, stand, open = null
     }));
   }
 
-  sheet.addEventListener("toggle", (e) => {
-    if (e.newState === "open") show();
-    else {
-      turn++;
-      slot.replaceChildren(); // its loop with it
-      // The mark went with the look, so the browser has nothing to give the focus back to, and
-      // leaves it in the sheet while that slides out.
-      if (button.hidden && (focusLost() || sheet.contains(document.activeElement))) home().focus({ preventScroll: true });
-    }
-  });
-  button.addEventListener("click", () => sheet.showPopover({ source: button }));
-
   return {
-    /** The newest view; null once there is none. The sheet, if open, keeps what it shows. */
+    /** The newest view; null once there is none. An open drawer adds what came in since it was filled, and drops nothing. */
     take(v) {
       view = v;
       paint();
+      if (read || !panel.isOpen) return;
+      if (v && !(shown && covers(shown.held, v.held))) fill(joined(v, shown), !shown);
+      else if (!v && !shown) none();
     },
-    /** Open the sheet from elsewhere: `from` gets the focus back. */
-    open: (from) => sheet.showPopover({ source: from }),
-    /** The cast changed: the mark's faces with it. */
-    dress: paint,
+    /** Open the drawer from elsewhere: `opener`, if given, gets the focus back. */
+    open(opener = null) {
+      panel.open();
+      from = opener;
+    },
+    /** The cast changed: the mark's faces with it, and an open drawer's. */
+    dress() {
+      paint();
+      if (!panel.isOpen) return;
+      standHost();
+      if (shown) refresh();
+    },
+    /** The date may have moved on: an open drawer names its days anew. */
+    checkDay() {
+      if (panel.isOpen && shown && new Date(now()).toDateString() !== shownDay) refresh();
+    },
   };
 }

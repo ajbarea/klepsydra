@@ -1,5 +1,19 @@
 # IMPL: klepsydra main
 
+## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
+- **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
+  pill in its status sheet. A list that lands while the drawer is open joins it; a drawer that opens with the page is no look until it is shut.
+- **Bar**: `barfit.js` tucks `none, tools, all, news`; under 1360 px it also tries one row with Split and Ledger under More, and of equal rows it takes the lowest. So the icon makes the bar no taller at any width `work_icon_costs_no_row` measures.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_whatsnew_browser.py`; the wall suite's `work_icon_costs_no_row`, `bar_overflow`, `more_presses_what_it_holds`, `calm_moves`, `calm_bar`, `one_bar`.
+- **From #1142's fifth review** (clean, two nits, fixed here): the strip beside the edge ends where the content starts; a drawer opened over the Needs you page stays open as the window widens.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (the list emptied and replayed at each change of mode; an open drawer kept the old character set; a list that landed folded the days being read and moved the focus) and 7 nits, all fixed but one:
+  with CI red and Fleet failing the bar's two rows are 11 px taller from about 1150 to 1175 px, still two rows, left as it is.
+- **More** (asked after the install): Ledger and Split work from it by mouse, Enter, Space and `click()` with no focus; `more_presses_what_it_holds` keeps the first three.
+- **A drag of the edge** (CI went red once in `ledger_snaps_by_drag`): the test took hold of the edge while the drawer was still sliding in, so the press landed on the words 48 px beside it (the failure's picture shows them selected). `browser_suite.grip` waits for the slide.
+  Looking for a real loss found one: a session that starts to need you opened Needs you over a drag in hand, and the release threw it out again. An edge in hand now counts as busy, like typing (a message says who), and a drawer replaced mid-drag lets go of its edge; `a_drag_outlasts_the_updates` holds both.
+  That fix's review (fresh Opus): clean, two wording nits, fixed.
+- **Next**: #1143 is open: green CI, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
+
 ## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
 - **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or
   header code) and one browser test of every rule on all four at 1920, 1280, 960 and 450.
@@ -10,7 +24,7 @@
 - **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (messages under a covering drawer, the expand button on touch, the focus at 640 px, Ctrl+wheel over the header, a drawer closed as a page, 320 px at 200%), all fixed. r2: no Blocking,
   2 Should-fix (the wheel over the header moved the page; the focus from the header's buttons at 640 px) and 5 nits, all fixed. r3: no Blocking, 4 Should-fix (keys and touch on the header moved the page, so the header now scrolls with its list; the focus from the edge at 640 px, and its test, which could not fail;
   Needs you after a start on Settings) and 4 nits, all fixed. r4: no Blocking, 1 Should-fix (a drawer shut while scrolled opened with its row under the header, whose height was measured a moment late) and 5 nits, all fixed.
-- **Next**: a clean review of #1142, merge; slice 2 (on `feat/one-drawer-news-1072`, stacked on this); hold the behaviour table against `review/duet-1222/side-panel-behavior-research.md` (Sat 12-26) before the last review.
+- **Next**: merged as #1142. Slices 2 and 3 follow; hold the behaviour table against `review/duet-1222/side-panel-behavior-research.md` (Sat 12-26) before the last review.
 
 ## Branch feat/open-work-flow-777 (#777, part 2): one timeout hides nothing, and the day shows its work
 - **Slice**: `ci_watch.py` `poll` tries a repo once more at the end of the pass (`worth_a_retry`: never after a rate limit, nor with more than `RETRY_MOST` unread), and `open_work` keeps each repo's last good counts in `ci/open-work.json`.
