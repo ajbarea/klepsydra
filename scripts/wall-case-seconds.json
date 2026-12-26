@@ -73,6 +73,7 @@
 "ledger_rolls_over_at_midnight": 2.2,
 "ledger_separator_snaps_by_keyboard": 2.8,
 "ledger_snaps_by_drag": 9.8,
+"a_drag_outlasts_the_updates": 14.0,
 "drawer_text_size": 5.0,
 "living_backdrop_and_arrival_motifs": 2.5,
 "long_folder_fits": 3.1,

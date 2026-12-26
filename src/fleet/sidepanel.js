@@ -395,6 +395,7 @@ export function createSidePanel({
    * another panel) moves no focus: the panel opening takes it.
    */
   function setView(next, focus = next !== "shut", { quiet = false, remember = true, byButton = false } = {}) {
+    letGo?.(); // its edge in hand when a key or another drawer changes the view: that drag is over, and its release lands nowhere
     const had = dialog.contains(document.activeElement);
     const was = view;
     const replaces = edge.othersOpen(api);

@@ -951,11 +951,11 @@ def beside_streams(run, browser, port, needs):
     page.keyboard.press("Home")
     s = page.evaluate(BESIDE)
     run.check(s["room"]["width"] == 320 and kept(was, s) and s["seen"]["room"] == s["seen"]["streams"], "E, Streams: Home on the separator narrows the drawer and leaves the hours be", s)
-    grip = page.locator("#needs .side-grip").bounding_box()
+    x, y = browser_suite.grip(page, "needs")
     page.evaluate("void window.__watch(40)")
-    page.mouse.move(grip["x"] + 6, grip["y"] + 250)
+    page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(1920 - 700, grip["y"] + 250, steps=14)
+    page.mouse.move(1920 - 700, y, steps=14)
     page.mouse.up()
     page.wait_for_function("window.__paints.length === 40")
     s, paints = page.evaluate(BESIDE), page.evaluate("window.__paints")
@@ -1295,8 +1295,7 @@ def flow_e(run, browser, port, needs):
         docked_e,
     )
     # 3. Drag resize + limits + double-click reset + prefs persistence.
-    grip = page.locator("#needs .side-grip").bounding_box()
-    gx, gy = grip["x"] + grip["width"] / 2, grip["y"] + 250
+    gx, gy = browser_suite.grip(page, "needs")
     page.mouse.move(gx, gy)
     page.mouse.down()
     page.mouse.move(1920 - 650, gy, steps=12)
@@ -1314,8 +1313,7 @@ def flow_e(run, browser, port, needs):
         dragged,
     )
     # Double-click resets width to 480.
-    grip = page.locator("#needs .side-grip").bounding_box()
-    page.mouse.dblclick(grip["x"] + grip["width"] / 2, grip["y"] + 250)
+    page.mouse.dblclick(*browser_suite.grip(page, "needs"))
     page.wait_for_timeout(150)
     dbl = page.evaluate("({ w: Math.round(document.getElementById('needs').getBoundingClientRect().width), saved: window.__drawerWidth })")
     run.check(dbl["w"] == 480 and dbl["saved"] == 480, "E: double-click on handle resets width to 480", dbl)
@@ -1390,8 +1388,7 @@ def flow_e(run, browser, port, needs):
     })""")
     run.check(fill_back["mode"] == "docked" and fill_back["pressed"] == "false", "E: pressed again it steps back to docked", fill_back)
 
-    grip = page.locator("#needs .side-grip").bounding_box()
-    gx, gy = grip["x"] + grip["width"] / 2, grip["y"] + 250
+    gx, gy = browser_suite.grip(page, "needs")
     page.mouse.move(gx, gy)
     page.mouse.down()
     page.mouse.move(10, gy, steps=12)

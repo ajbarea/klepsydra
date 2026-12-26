@@ -77,9 +77,21 @@ WATCH = """(sel) => {
 WATCHED = "() => { const w = window.__watch; delete window.__watch; return w; }"
 
 
+def slid_in(page, drawer):
+    """Wait for the side drawer of id `drawer` to stand still: aimed at while it slides in, a press lands 48 px beside its edge."""
+    page.wait_for_function("(id) => document.getElementById(id).getAnimations().length === 0", arg=drawer)
+
+
+def grip(page, drawer, down=250):
+    """Where to take hold of the edge of the side drawer of id `drawer`, `down` px from its top, once it stands still."""
+    slid_in(page, drawer)
+    box = page.locator(f"#{drawer} .side-grip").bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + down
+
+
 def expand(page, drawer):
     """Press the full screen button of the side drawer of id `drawer` as a pointer does: it shows once its edge is pointed at."""
-    page.wait_for_function("(id) => document.getElementById(id).getAnimations().length === 0", arg=drawer)  # it has slid in
+    slid_in(page, drawer)
     if page.get_attribute(f"#{drawer} .side-expand", "aria-pressed") == "false":
         page.hover(f"#{drawer} .side-edge", position={"x": 9, "y": 200})
     page.click(f"#{drawer} .side-expand")

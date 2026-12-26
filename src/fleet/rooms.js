@@ -924,7 +924,7 @@ export function createRooms({
       // Today's own pool rises with Answer in it, so no room takes its place while it can be seen and pressed.
       if (first.kind === "blocked" && !modal && poolShows() && !over()) return;
       const name = c?.name ?? "A session";
-      if (first.kind === "blocked" && autoOpens({ layout, typing, modal })) {
+      if (first.kind === "blocked" && autoOpens({ layout, typing: typing || edge.resizing, modal })) { // a drawer's edge in hand is as busy as typing
         setView("needs", { focus: false });
         focusRow(`s:${first.id}`);
         return;
