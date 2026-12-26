@@ -1,16 +1,14 @@
 # IMPL: klepsydra main
 
 ## Branch feat/one-drawer-rules-1072 (#1072, slice 3): two tests hold the one drawer
-- **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing else opens as a panel on the right edge; its second test plants 25 breaches, each found. The wall suite's `every_drawer`
+- **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing it can recognise opens as a panel on the right edge; 77 planted breaches of 20 kinds are each found, and 20 lines that must stay allowed are. The wall suite's `every_drawer`
   runs every row of #1072's table on all four drawers at 1920, 1280, 960 and 450. A new drawer is named in both.
 - **From #1143's second review** (clean, five nits) and an older bug it found, all fixed here: Settings gave back a drawer scrolled to its foot 63 px higher (`placeDoor()` now runs before `edge.release()`); two days' dependency rows shared one key;
   `onLayout(anew)` says the dialog was shown again, so What's new never plays in twice; what waits for a build is said as it changes; `onOpen` has no argument.
 - **Verify**: `node --test src/fleet-drawers.test.js`; the wall suite's `every_drawer`.
 - **Reviewed**: r1 (fresh Opus): no app bug, 4 Should-fix, all gaps in the two tests: a fixed `<aside>` at the edge, a close button of a drawer's own, no restart check for What's new and Open work, none for the expand button on focus. All closed:
-  the source check knows more spellings and has a list of what must stay allowed; `every_drawer` also reads what stands at the edge (`EDGE_NOW`), the shell's parts and look (`SHELL_NOW`), a restart, and the expand button. Ten breaks of the app each fail it.
-- **Open, 12-26 03:40**: #1143 (slice 2, clean review, 69331ecb) is red in CI at wall 4/6, `ledger_snaps_by_drag` ("released past 350 px from the left", stayed docked at 480, nothing stored; run 51918575574). It passed at 1e645c1d with the same app code, so it is timing:
-  find whether the app can lose a drag (`undo` from pointercancel, lostpointercapture, Escape or `letGo()`), force it with a snapshot or news landing before the release under CPU load, and fix the app if it can. Not to be settled by a rerun.
-- **Next**: that, on slice 2's branch; merge #1143; merge main here; hold the table against `review/duet-1222/side-panel-behavior-research.md` (due 12-26 about 07:00); a clean review after that; PR (text in the scratchpad's `pr3.md`), merge; it closes #1072.
+  the source check knows more spellings and has a list of what must stay allowed; `every_drawer` also reads what stands at the edge (`EDGE_NOW`), the shell's parts and look (`SHELL_NOW`), a restart, and the expand button. Nine breaks of the app each fail it; a tenth, without the second `edge.start()`, changes only the moment What's new reopens.
+- **Next**: merge #1143 (its last commit, the drag fix, is merged here); merge main here; hold the table against `review/duet-1222/side-panel-behavior-research.md` (due 12-26 about 07:00); a clean review after that; PR (text in the scratchpad's `pr3.md`), merge; it closes #1072.
 
 ## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
 - **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
