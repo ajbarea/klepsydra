@@ -112,7 +112,7 @@ test("what names no colour and makes no button is let through", () => {
     [NEW, "go(); /* <button> #fff */"], [NEW, "const c = a + b // #fff"], [NEW, 'const s = "See #1125";'], [NEW, 'const box = $("#feed");'], [NEW, 'root.querySelector("#add");'], [NEW, "this.#feed = 1;"],
     [NEW, 'log.warn("button", id);'], [NEW, 'const has = names.includes("button");'], [NEW, 'doc.getElementsByTagName("button");'], [NEW, 'const u = "https://x.y/#fade-in";'],
     ...["color: var(--text)", "color: rgb(var(--panel-rgb) / 0.5)", "color: rgb(var(--panel-rgb)  /  var(--a))", "color: rgb(var(--panel-rgb))", "color: oklch(from var(--text) l c h / 50%)", "color: color-mix(in oklab, var(--text) 40%, transparent)", "color: currentColor", "animation: red-alert 1s", "background: url(\"data:image/svg+xml;%23fff\")", "content: \"#fff red\"", "white-space: nowrap", "width: calc(1px * tan(4deg))"].map((d) => [CSS, `.notes { ${d}; }`]),
-    [CSS, "/* #fff, #1125 */"], [CSS, "#fade:hover { color: var(--text); }"], [CSS, "a:hover #add { color: var(--text); }"], [CSS, ':root { --mine: #c9a24a; }'], [CSS, ':root[data-scheme="light"] { --mine: #c9a24a; }'], [CSS, "@media print { :root { --mine: #fff } }"], [CSS, ":root { @media print { --mine: #fff; } }"], [CSS, ":root, .served { --mine: #fff; }"], [CSS, ":root:not(.served) { --mine: #fff; }"], [CSS, ":root.served { --mine: #fff; }"],
+    [CSS, "/* #fff, #1125 */"], [CSS, "#fade:hover { color: var(--text); }"], [CSS, "a:hover #add { color: var(--text); }"], [CSS, ':root { --mine: #c9a24a; }'], [CSS, ':root[data-scheme="light"] { --mine: #c9a24a; }'], [CSS, "@media print { :root { --mine: #fff } }"], [CSS, ":root { @media print { --mine: #fff; } }"], [CSS, ":root { .notes { top: 0; } --mine: #fff; }"], [CSS, ":root, .served { --mine: #fff; }"], [CSS, ":root:not(.served) { --mine: #fff; }"], [CSS, ":root.served { --mine: #fff; }"],
     [CSS, '@property --mine { syntax: "<color>"; inherits: true; initial-value: #fff; }'],
   ];
   for (const [file, text] of fine) assert.deepEqual(adds(file, text), [], text);
@@ -156,9 +156,10 @@ test("a count only goes down, and moves only when told", () => {
   const made = (n) => 'make("button");\n'.repeat(n);
   assert.throws(() => counted(app(rows(2), { [A]: made(1) }), was), /a\.js: buttons made by hand: 1, and 0 allowed/, "one less there buys none here");
   assert.match(counted(app(rows(2), { [A]: made(1) }), was, [[WALL, A]]).button[A], /^1 /, "a move");
-  assert.throws(() => counted(app(rows(2), { [A]: made(2) }), was, [[WALL, A]]), /2, and 1 allowed/, "a move brings no more than it took");
+  assert.throws(() => counted(app(rows(2), { [A]: made(2) }), was, [[WALL, A]]), /a\.js: buttons made by hand: 2, and 1 allowed/, "a move brings no more than it took");
   const two = counted(app(rows(0), { [A]: made(1), [B]: made(2) }), was, [[WALL, A], [WALL, B]]).button;
   assert.deepEqual([two[WALL], Number.parseInt(two[A], 10), Number.parseInt(two[B], 10)], [undefined, 1, 2], "one file split into two");
+  assert.throws(() => counted(app(rows(0), { [A]: made(2), [B]: made(2) }), was, [[WALL, A], [WALL, B]]), /b\.js: buttons made by hand: 2, and 1 allowed/, "nor do two moves together");
 
   const files = app(rows(3), { [A]: "" });
   assert.deepEqual(movesOf(["--write", "--moved", WALL, A, "--moved", WALL, A], files, was), [[WALL, A], [WALL, A]]);
