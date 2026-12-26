@@ -1692,7 +1692,7 @@ pull request; dependency updates share one line, and the days before, up to 30, 
 below. Opening it counts as looking, so the dot then goes until the next
 update. An update that lands while it is open joins the list. For no dot at all, turn off **What's new** in Settings;
 **Past updates** there goes back to the wall and opens the list. The phone wall shows the same list, behind a dot on its status button,
-and keeps its own note of what you have seen. [Watch it for 13 seconds](assets/whats-new.mp4).
+and keeps its own note of what you have seen. [Watch it for 15 seconds](assets/whats-new.mp4).
 
 <p align="center">
   <img src="assets/whats-new.png" alt="The What's new drawer beside the wall: Hephaestus beside the title and the line '17 changes came in since you last looked', then one line per change, each with the face of the worker who made it on a river running down the left" width="800">

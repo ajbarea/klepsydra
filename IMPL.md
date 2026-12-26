@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
+- **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
+  pill in its status sheet. A list that lands while the drawer is open joins it; a drawer that opens with the page is no look until it is shut.
+- **Bar**: `barfit.js` tucks `none, tools, all, news`; under 1360 px it also tries one row with Split and Ledger under More, and of equal rows it takes the lowest. So the icon makes the bar no taller at any width `work_icon_costs_no_row` measures.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_whatsnew_browser.py`; the wall suite's `work_icon_costs_no_row`, `bar_overflow`, `calm_moves`, `calm_bar`, `one_bar`.
+- **Next**: PR once #1142 is merged, a clean review, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
+
 ## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
 - **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or
   header code) and one browser test of every rule on all four at 1920, 1280, 960 and 450.
