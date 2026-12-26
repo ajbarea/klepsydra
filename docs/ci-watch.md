@@ -72,22 +72,23 @@ that repo's list on GitHub. The page asks for it by the repo's name, and the app
 opens it (`open_work_list`) only for a repo in the last reading, under the owner
 GitHub gave (`full_name` in `ci.json`); a reading with no owner shows plain
 numbers. The mark's tooltip and the table's small figures, under "24 h", are what was opened, closed and
-merged: `+56 / −14` for issues, `29 merged / 25 new` for PRs. Nothing in the day is blank, and what is not known is `?`. PRs closed
-without merging are in a figure's tooltip and in the line below the table. What is missing never takes the table away:
+merged: `+56 / −14` for issues, `29 merged / 25 new` for PRs. A repo with none in the day has no small figure; one whose figures are not known has `?`. The line below the table
+says what the signs mean and names the repos that closed PRs without merging; a screen reader hears each figure in words. What is missing never takes the table away:
 
 | Reading | On the mark | In the panel |
 | --- | --- | --- |
 | Whole | nothing | the totals, and the small figures |
 | A repo missed for up to three passes | nothing | its last good counts and "read 5m ago" by its name; the total "with 1 older count" |
-| A repo missed for four passes in a row or more | a clock | the same, and the repo's name below |
+| A repo missed for four passes in a row or more | a clock | the same, and the repo's name below; the mark's name and tooltip have it too |
+| Only the 24-hour figures of a repo missed | nothing | its counts are new; the line below names it with the figures' age, or "not known" |
 | A repo never read | a question mark | `?` in its row, the total of the rest as "at least", and its name below |
 | No report for 15 minutes | a clock | how long ago the counts were read |
 | No repo read | a question mark | "No repository was read" |
 | None yet | a question mark | "No reading yet" |
 
 The last good counts are in `ci/open-work.json` in the state folder, so a restart keeps them; a repo that leaves
-`techne.toml` goes from it. The 24-hour figures of a repo not read for a day are dropped, its counts are not. Four passes
-(`MISSED_WARN`), about 10 minutes, comes from the watcher's log of 2026-10-29 to 12-25: of 3,055 runs of misses 3,013
+`techne.toml` goes from it. Its 24-hour figures are dropped after an hour (`FLOW_KEEP_S`), so "24 h" is never off by more, and show `?`; its counts stay.
+Four passes (`MISSED_WARN`), about 12 minutes, comes from the watcher's log of 2026-10-29 to 12-25: of 3,055 runs of misses 3,013
 ended within three passes, none after four or five, and the 42 longer ones were three outages.
 
 The phone's table is in its status sheet: the most first, a repo with nothing left out, each repo's own net change, and the age of an older count.

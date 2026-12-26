@@ -83,21 +83,21 @@ such a name (`tokens=512`) is masked too, so give it with `:=`. The rules are th
 The Python scripts write the same line through `fleet/applog.py`, a copy of techne's shared
 logger: change that one in techne. `FLEET_LOG_LEVEL=debug` logs more.
 
-The CI watch (`fleet/ci_watch.py`, `fleet-ci-watch.service`) reads every active repo about every 2.5 minutes and writes `ci.json`
+The CI watch (`fleet/ci_watch.py`, `fleet-ci-watch.service`) reads every active repo about every 3 minutes and writes `ci.json`
 for the wall and the phone: red runs, and the open issues and PRs of each repo with what was opened, closed and merged in the last 24 hours, by
-GitHub's own dates. A repo it cannot read is tried once more in the same pass, but never after a rate limit, and then keeps its last
+GitHub's own dates. A repo it cannot read is tried once more in the same pass, but not after a rate limit, and then keeps its last
 good counts with their age; only after four missed passes in a row does the wall warn. A repo never read shows `?`, not 0
 ([ci-watch.md](ci-watch.md)).
 
 More timers run beside the resume service. `fleet-sync-briefing` commits and
-pushes the private fleet-briefing repo every 5 minutes after a gitleaks scan, and
+pushes the private briefing folder every 5 minutes after a gitleaks scan, and
 mirrors it to Drive when `FLEET_BRIEFING_DRIVE` names an rclone remote, only while
 the clone holds origin's commit. On a failing run it tracks the streak in
 `sync-briefing.state`, alerts the orchestrator's pane once on the third failure
 in a row, and clears on the next good run; `fleet doctor` warns on one or two
 failures and fails from the third with the reason and start time. The briefing folder is `FLEET_BRIEFING` when set,
-else `/mnt/c/Users/ajbar/fleet-briefing` when it exists (WSL), else
-`~/fleet-briefing` when it exists (Debian), else the WSL path; `fleet/lib.sh` resolves it, briefs and fresh-start
+else the Windows home's copy when it exists (WSL), else the one in the Linux home
+when it exists (Debian), else the Windows path; `fleet/lib.sh` resolves it, briefs and fresh-start
 prompts name it, and `fleet install` writes it into the CI watch unit, so rerun
 the install after cloning the briefing on a new machine.
 `fleet-tmux-watch` checks the fleet's tmux server every minute. `fleet-keepalive` runs `fleet keepalive` every 10 minutes (at :02, :12 and so on). `fleet-schedule` runs `fleet schedule tick` each minute. `fleet-tidy` runs `fleet tidy report --save` each day at 05:45. `fleet-accounts-sync` runs `fleet accounts sync`

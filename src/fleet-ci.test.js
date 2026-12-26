@@ -171,6 +171,7 @@ const work = (over = {}) => ({
   ],
   ...over,
 });
+const KEY = "Small figures, the last 24 h: issues opened (+) and closed (−), PRs merged and opened (new).";
 /** That reading with REPO's counts kept from MINUTES before. */
 const older = (repo, minutes, more = {}) => work({ repos: work().repos.map((r) => (r.repo === repo ? { ...r, behind_minutes: minutes, ...more } : r)) });
 
@@ -194,13 +195,15 @@ test("Open work shows what was opened, closed and merged, never the net of them"
   assert.deepEqual([v.total.issuesFlow, v.total.prsFlow, v.window], ["+56 / −14", "29 merged / 25 new", "24 h"]);
   assert.deepEqual([v.rows[0].issuesTitle, v.rows[0].prsTitle], ["Last 24 h: 55 opened, 14 closed", "Last 24 h: 29 merged, 25 opened, 1 closed without merging"]);
   assert.equal(v.rows[1].prsTitle, "Last 24 h: not known");
-  assert.deepEqual(v.notes, ["Small figures: the last 24 h. 3 PRs were closed without merging."]);
+  assert.equal(v.rows[3].issuesTitle, "Last 24 h: 0 opened, 0 closed");
+  assert.deepEqual(v.notes, [`${KEY} 3 PRs were closed without merging: ldqis 2, busy 1.`, "24 h figures not up to date: arete, not known."], "a repo's own are in sight where others merged");
   assert.equal(v.tip, "Open work: 13 issues, 4 PRs\n24 h: issues +56 / −14, PRs 29 merged / 25 new");
   assert.equal(v.name, "Open work: 13 issues and 4 pull requests open. In 24 h: 56 issues opened and 14 closed, 29 pull requests merged and 25 opened");
   assert.doesNotMatch(JSON.stringify(v), /−3|−5/, "no net change");
   const still = workView(work({ flow_24h: flow(0, 0, 0, 0) }));
-  assert.deepEqual([still.total.issuesFlow, still.total.prsFlow, still.notes], ["+0 / −0", "0 merged / 0 new", ["Small figures: the last 24 h."]], "a total of none says none");
-  assert.deepEqual(workView(work({ flow_24h: flow(0, 0, 0, 0, 1) })).notes, ["Small figures: the last 24 h. 1 PR was closed without merging."]);
+  assert.deepEqual([still.total.issuesFlow, still.total.prsFlow, still.notes[0]], ["+0 / −0", "0 merged / 0 new", KEY + " 3 PRs were closed without merging: ldqis 2, busy 1."], "a total of none says none");
+  const one = (n) => workView(work({ repos: [{ repo: "a", issues: 1, prs: 1, flow_24h: flow(0, 0, 0, 0, n) }], flow_24h: flow(0, 0, 0, 0, n) })).notes;
+  assert.deepEqual([one(0), one(1)], [[KEY], [`${KEY} 1 PR was closed without merging: a 1.`]]);
 });
 
 test("a figure for the day that is not known never looks like none", () => {
@@ -209,7 +212,7 @@ test("a figure for the day that is not known never looks like none", () => {
     assert.deepEqual([v.total.issuesFlow, v.total.prsFlow, v.window], ["?", "?", "24 h"]);
     assert.match(v.tip, /\n24 h: not known$/);
     assert.match(v.name, /\. In 24 h: not known$/);
-    assert.deepEqual(v.notes, ["Small figures: the last 24 h."]);
+    assert.equal(v.notes[0], `${KEY} At least 3 PRs were closed without merging: ldqis 2, busy 1.`);
   }
   const bare = work({ flow_24h: null, repos: work().repos.map((r) => ({ ...r, flow_24h: null })) });
   for (const [why, v, note] of [
@@ -231,14 +234,33 @@ test("a repo missed for a pass keeps its counts and its age, and the totals stan
   assert.equal(v.sum, "13 issues and 4 PRs open, with 1 older count");
   assert.match(v.name, /open, with 1 older count\. In 24 h/);
   assert.match(v.tip, /4 PRs, with 1 older count\n/);
-  assert.deepEqual([v.tone, v.notes.length], ["ok", 1], "one miss is no warning");
+  assert.deepEqual([v.tone, v.notes.length], ["ok", 2], "one miss is no warning");
   assert.equal(workView(work()).total.age, "");
   assert.equal(workView(older("busy", 12), { stale: true, ageMinutes: 30 }).rows[0].age, "read 42m ago", "and it grows with the reading's own age");
 });
 
+test("24-hour figures that are older than the counts have an age of their own, and say so", () => {
+  const v = workView(older("busy", null, { flow_behind_minutes: 12 }));
+  assert.deepEqual([v.rows[0].age, v.total.age, v.tone], ["", "", "ok"], "its counts are new");
+  assert.equal(v.notes[1], "24 h figures not up to date: busy, read 12m ago; arete, not known.");
+  assert.equal(workView(older("busy", 12, { flow_behind_minutes: 12 })).notes[1], "24 h figures not up to date: arete, not known.", "the row's own age says it");
+  assert.match(workView(older("busy", 3, { flow_behind_minutes: 12 })).notes[1], /: busy, read 12m ago;/);
+});
+
+test("the day's figures are in words for a screen reader, and the signs are not read out", () => {
+  const drawer = read("./fleet/workdrawer.js");
+  assert.match(drawer, /className: "visually-hidden", textContent: `\$\{r\[title\]\}\. `/);
+  assert.match(drawer, /setAttribute\("aria-hidden", "true"\)/);
+});
+
 test("only a repo missed for several passes is a warning, on the mark and in words", () => {
   const v = workView(older("busy", 14, { late: true }));
-  assert.deepEqual([v.tone, v.notes[0]], ["stale", "GitHub has not answered for several passes: busy."]);
+  assert.deepEqual([v.tone, v.notes[0]], ["stale", "Not read for several passes: busy."]);
+  assert.match(v.name, /open, with 1 older count\. Not read for several passes: busy\. In 24 h: /);
+  assert.match(v.tip, /25 new\nNot read for several passes: busy$/);
+  const all = workView(work({ repos: ["a", "b", "c", "d", "e"].map((repo) => ({ repo, issues: 1, prs: 0, behind_minutes: 14, late: true })) }));
+  assert.match(all.tip, /passes: a, b, c and 2 more$/, "a whole outage does not fill the tooltip");
+  assert.equal(all.notes[0], "Not read for several passes: a, b, c, d, e.");
   assert.equal(v.total.issues, 13);
   assert.equal(workView({ ...older("busy", 14, { late: true }), unread: 1, unread_repos: ["x"] }).tone, "partial", "a count that is missing is worse than an old one");
 });
@@ -251,7 +273,7 @@ test("a repo that was not read leaves the rest whole: a floor for the total, and
   assert.deepEqual([v.total.partial, v.total.issues, v.total.prs], [true, 13, 4]);
   assert.equal(v.sum, "At least 13 issues and 4 PRs open");
   assert.deepEqual([v.total.issuesFlow, v.total.prsFlow, v.rows[0].issuesFlow], ["?", "?", "+55 / −14"]);
-  assert.deepEqual(v.notes, ["Not read yet: phalanx-fl.", "Small figures: the last 24 h."]);
+  assert.deepEqual([v.notes[0], v.notes.length], ["Not read yet: phalanx-fl.", 3]);
   assert.equal(v.name, "Open work: at least 13 issues and 4 pull requests open, 1 repository not read. In 24 h: not known");
   assert.deepEqual(workView(work({ unread: 2, unread_repos: undefined })).notes.slice(0, 1), ["Not read yet: 2 repositories."], "an app that names none counts them");
   assert.deepEqual(workView(work({ unread: 3, unread_repos: ["a", "b"] })).notes.slice(0, 1), ["Not read yet: a, b, 1 more repository."]);
@@ -290,7 +312,7 @@ test("with no reading Open work says so and claims no count", () => {
 
 test("a repo's row takes only what is a count, a change or a name", () => {
   const [r, ...rest] = repoRows({ repos: [{ repo: "a", issues: -1, prs: "4", issues_change: 1.5, behind_minutes: 0, late: "no" }, { repo: "" }, { issues: 3 }, null] });
-  assert.deepEqual([r, rest], [{ repo: "a", fullName: null, issues: null, prs: null, issuesChange: null, prsChange: null, flow: null, behind: null, late: false }, []]);
+  assert.deepEqual([r, rest], [{ repo: "a", fullName: null, issues: null, prs: null, issuesChange: null, prsChange: null, flow: null, behind: null, flowBehind: null, late: false }, []]);
   assert.equal(workView(work({ repos: [{ repo: "a", issues: null, prs: 1 }] })).tone, "partial");
 });
 

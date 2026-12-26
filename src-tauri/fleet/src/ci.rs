@@ -124,18 +124,20 @@ fn flow(v: &Value) -> Value {
 }
 
 /// One repo's counts, with its own 24-hour changes only while the TRENDS as a whole can be trusted.
-/// `behind_minutes` is the age of counts kept from an earlier pass, null for counts of this one.
+/// `behind_minutes` is the age of counts kept from an earlier pass, null for counts of this one;
+/// `flow_behind_minutes` is the same for its 24-hour figures.
 fn backlog_repo(r: &Value, trends: bool) -> Option<Value> {
     let repo = r["repo"].as_str().filter(|s| !s.is_empty())?;
     let issues = r["issues"].as_u64()?;
     let prs = r["prs"].as_u64()?;
     let by = |k: &str| if trends { change(&r[k]) } else { Value::Null };
+    let age = |k: &str| r[k].as_u64().filter(|s| *s > 0).map(|s| (s / 60).max(1));
     Some(json!({
         "repo": text(&Value::from(repo)), "full_name": crate::whatsnew::repo(&r["full_name"]),
         "issues": issues, "prs": prs,
         "issues_change": by("issues_change"), "prs_change": by("prs_change"),
         "flow_24h": flow(&r["flow_24h"]),
-        "behind_minutes": r["behind_s"].as_u64().filter(|s| *s > 0).map(|s| (s / 60).max(1)),
+        "behind_minutes": age("behind_s"), "flow_behind_minutes": age("flow_behind_s"),
         "late": r["late"] == true,
     }))
 }
@@ -237,6 +239,7 @@ pub fn for_phone(view: &Value) -> Value {
         for row in rows.into_iter().flatten().filter_map(Value::as_object_mut) {
             row.remove("full_name");
             row.remove("flow_24h");
+            row.remove("flow_behind_minutes");
         }
     }
     view
@@ -353,7 +356,7 @@ mod tests {
                 "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
                 "flow_24h": flow_of(5),
                 "repos": [
-                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "flow_24h": flow_of(5), "behind_s": 0, "late": false, "discard": "not forwarded"},
+                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "flow_24h": flow_of(5), "behind_s": 0, "flow_behind_s": 200, "late": false, "discard": "not forwarded"},
                     {"repo": "keryx", "issues": 9, "prs": 3, "issues_change": "4"},
                 ],
                 "discard": "not forwarded"
@@ -379,8 +382,8 @@ mod tests {
                 "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
                 "flow_24h": flow_of(5),
                 "repos": [
-                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "flow_24h": flow_of(5), "behind_minutes": null, "late": false},
-                    {"repo": "keryx", "full_name": null, "issues": 9, "prs": 3, "issues_change": null, "prs_change": null, "flow_24h": null, "behind_minutes": null, "late": false},
+                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "flow_24h": flow_of(5), "behind_minutes": null, "flow_behind_minutes": 3, "late": false},
+                    {"repo": "keryx", "full_name": null, "issues": 9, "prs": 3, "issues_change": null, "prs_change": null, "flow_24h": null, "behind_minutes": null, "flow_behind_minutes": null, "late": false},
                 ]
             })
         );
@@ -497,6 +500,7 @@ mod tests {
         assert!(full["backlog"]["repos"][0]["full_name"].is_string());
         for row in cut["backlog"]["repos"].as_array().unwrap() {
             assert!(row.get("full_name").is_none() && row.get("flow_24h").is_none());
+            assert!(row.get("flow_behind_minutes").is_none());
         }
         assert!(cut["backlog"].get("unread_repos").is_none());
         assert!(cut["backlog"].get("flow_24h").is_none());

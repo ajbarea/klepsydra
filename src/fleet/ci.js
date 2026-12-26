@@ -51,7 +51,8 @@ const flowOf = (flow) => (FLOW.every((k) => count(flow?.[k]) !== null) ? flow : 
 
 /**
  * Each repo ci.json counted: the biggest backlog first, then by name. A count or a change that is not known is
- * null; `behind` is the age in minutes of counts kept from an earlier pass, null for this one's.
+ * null; `behind` is the age in minutes of counts kept from an earlier pass, null for this one's, and `flowBehind`
+ * that of its 24-hour figures.
  */
 export function repoRows(backlog) {
   return (Array.isArray(backlog?.repos) ? backlog.repos : [])
@@ -59,7 +60,7 @@ export function repoRows(backlog) {
     .map((r) => ({
       repo: r.repo, fullName: r.full_name ?? null, issues: count(r.issues), prs: count(r.prs),
       issuesChange: whole(r.issues_change), prsChange: whole(r.prs_change), flow: flowOf(r.flow_24h),
-      behind: count(r.behind_minutes) || null, late: r.late === true,
+      behind: count(r.behind_minutes) || null, flowBehind: count(r.flow_behind_minutes) || null, late: r.late === true,
     }))
     .sort((a, b) => b.issues + b.prs - (a.issues + a.prs) || a.repo.localeCompare(b.repo));
 }
@@ -69,6 +70,14 @@ const DAY = "24 h";
 const counted = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** "read 12m ago" for counts MINUTES old. */
 export const readAgo = (minutes) => `read ${duration(minutes)} ago`;
+
+/** What the small figures are, and which repos closed PRs without merging: the table has no room for those beside others. */
+function flowKey(rows, whole) {
+  const closed = rows.filter((r) => r.flow?.prs_closed).sort((a, b) => b.flow.prs_closed - a.flow.prs_closed);
+  const n = closed.reduce((sum, r) => sum + r.flow.prs_closed, 0);
+  const said = n ? ` ${whole ? "" : "At least "}${counted(n, "PR was", "PRs were")} closed without merging: ${closed.map((r) => `${r.repo} ${r.flow.prs_closed}`).join(", ")}.` : "";
+  return `Small figures, the last ${DAY}: issues opened (+) and closed (−), PRs merged and opened (new).${said}`;
+}
 
 const issuesFlow = (f) => `+${f.issues_opened} / −${f.issues_closed}`;
 const prsFlow = (f) => `${f.prs_merged} merged / ${f.prs_opened} new`;
@@ -121,19 +130,25 @@ export function workView(backlog, { stale = false, ageMinutes = null } = {}) {
     const nameless = missing - unread.length;
     notes.push(`Not read yet: ${[...unread, nameless && counted(nameless, unread.length ? "more repository" : "repository", unread.length ? "more repositories" : "repositories")].filter(Boolean).join(", ")}.`);
   }
-  if (late.length) notes.push(`GitHub has not answered for several passes: ${late.join(", ")}.`);
-  if (known) notes.push(`Small figures: the last ${DAY}.${flow?.prs_closed ? ` ${counted(flow.prs_closed, "PR was", "PRs were")} closed without merging.` : ""}`);
-  else if (!notes.length) notes.push(`What was opened, closed and merged in ${DAY} is not known yet.`);
+  const lateSaid = late.length ? `Not read for several passes: ${late.join(", ")}` : "";
+  if (lateSaid) notes.push(`${lateSaid}.`);
+  if (known) {
+    notes.push(flowKey(rows, flow !== null));
+    // A row's own age says it where its counts are as old.
+    const behind = rows.filter((r) => !r.flow || r.flowBehind > (r.behind ?? 0));
+    if (behind.length) notes.push(`${DAY} figures not up to date: ${behind.map((r) => `${r.repo}, ${r.flow ? readAgo(r.flowBehind) : "not known"}`).join("; ")}.`);
+  } else if (!notes.length) notes.push(`What was opened, closed and merged in ${DAY} is not known yet.`);
   const said = (prs1, joint) => (none ? "no repository was read" : `${floor}${counted(issues, "issue")}${joint}${counted(prs, prs1)}`);
   const open = none ? "" : " open";
   const sum = `${said("PR", " and ")}${open}${when}`;
   const day = flow
     ? [`issues ${issuesFlow(flow)}, PRs ${prsFlow(flow)}`, `${counted(flow.issues_opened, "issue")} opened and ${flow.issues_closed} closed, ${counted(flow.prs_merged, "pull request")} merged and ${flow.prs_opened} opened`]
     : ["not known", "not known"];
+  const lateTip = late.length ? `\nNot read for several passes: ${late.slice(0, 3).join(", ")}${late.length > 3 ? ` and ${late.length - 3} more` : ""}` : "";
   return {
     tone: stale ? "stale" : partial ? "partial" : late.length ? "stale" : "ok",
-    name: `${OPEN_WORK}: ${said("pull request", " and ")}${open}${when}${missing && !none ? `, ${counted(missing, "repository", "repositories")} not read` : ""}${known ? `. In ${DAY}: ${day[1]}` : ""}`,
-    tip: `${OPEN_WORK}: ${said("PR", ", ")}${when}${known ? `\n${DAY}: ${day[0]}` : ""}`,
+    name: `${OPEN_WORK}: ${said("pull request", " and ")}${open}${when}${missing && !none ? `, ${counted(missing, "repository", "repositories")} not read` : ""}${lateSaid && `. ${lateSaid}`}${known ? `. In ${DAY}: ${day[1]}` : ""}`,
+    tip: `${OPEN_WORK}: ${said("PR", ", ")}${when}${known ? `\n${DAY}: ${day[0]}` : ""}${lateTip}`,
     sum: sum[0].toUpperCase() + sum.slice(1),
     rows: rows.map((r) => ({
       repo: r.repo, fullName: r.fullName, issues: r.issues, prs: r.prs, ...flowCells(stale ? null : r.flow, known),

@@ -43,7 +43,11 @@ export function createWorkDrawer({ dialog, button, edge, open, onResized, saveWi
   function cell(r, [key, list, by, title]) {
     const n = r[key];
     const td = make("td", { className: `num${n === 0 ? " is-zero" : ""}` });
-    if (r[by]) td.append(make("span", { className: "by", textContent: r[by], title: r[title] }), " ");
+    if (r[by]) {
+      const small = make("span", { className: "by", textContent: r[by], title: r[title] });
+      small.setAttribute("aria-hidden", "true"); // a screen reader hears it in words
+      td.append(small, make("span", { className: "visually-hidden", textContent: `${r[title]}. ` }), " ");
+    }
     if (!r.fullName || n === null) td.append(String(n ?? "?"));
     else {
       const a = make("a", { href: `https://github.com/${r.fullName}/${list}`, target: "_blank", rel: "noopener noreferrer", textContent: String(n) });

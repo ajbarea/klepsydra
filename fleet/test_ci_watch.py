@@ -871,6 +871,7 @@ class Poll(unittest.TestCase):
                         "full_name": "o/good",
                         "flow_24h": flow(0, 0, 0, 0, 0),
                         "behind_s": 0,
+                        "flow_behind_s": 0,
                         "late": False,
                     }
                 ],
@@ -2069,28 +2070,45 @@ class OpenWork(unittest.TestCase):
         got = self.poll(gh, {})
         self.assertEqual([r["repo"] for r in got["dependabot"]], ["a", "b"])
 
+    def test_a_rate_limit_on_a_second_try_ends_the_second_tries(self):
+        slow = TimeoutError("timed out")
+        for error, asked in ((http_error(429), [2, 1, 1]), (http_error(403, "secondary rate limit"), [2, 1, 1]), (http_error(404), [2, 2, 2])):
+            gh = Flaky({"/o/a": [slow, error], "/o/b": [slow] * 2, "/o/c": [slow] * 2})
+            got = self.poll(gh, {}, repos=["a", "b", "c"])
+            self.assertEqual([len([c for c in gh.calls if c.startswith(f"/repos/o/{r}")]) for r in "abc"], asked, error)
+            self.assertEqual([e["repo"] for e in got["errors"]], ["a", "b", "c"], "each is still said to be unread")
+
     def test_missing_24_hour_figures_cost_neither_the_counts_nor_the_ci_watch(self):
         held = {}
         with self.assertLogs(ci_watch.log, "WARNING") as logs:
             got = self.poll(self.down("/b/issues"), held)
         self.assertEqual((got["errors"], got["backlog"]["issues"], got["backlog"]["flow_24h"]), ([], 14, None))
         self.assertEqual(got["backlog"]["repos"][1]["flow_24h"], None, "unknown, not 0")
-        self.assertEqual(got["backlog"]["repos"][1]["behind_s"], 0, "its counts are new")
         self.assertEqual([r.getMessage() for r in logs.records], ["24-hour figures not read"])
         self.poll(Fake([], items=[item(1, 0)]), held)
         gh = self.down("/b/issues")
-        got = self.poll(gh, held, at=1_800_000_150)["backlog"]
-        self.assertEqual((got["repos"][1]["issues"], got["repos"][1]["behind_s"]), (7, 150), "the older of the two")
+        self.poll(gh, held, at=1_800_000_150)
         self.assertEqual(len([c for c in gh.calls if c == "/repos/o/b"]), 1, "the second try asks only for what is missing")
 
-    def test_24_hour_figures_a_day_old_are_dropped_and_the_counts_kept(self):
+    def test_a_repo_is_older_and_late_by_its_counts_and_its_figures_have_an_age_of_their_own(self):
         held = {}
-        day = ci_watch.BACKLOG_TREND_S
         self.poll(Fake([]), held)
-        row = self.poll(self.down(), held, at=1_800_000_000 + day - 1)["backlog"]["repos"][1]
-        self.assertEqual(row["flow_24h"], flow(0, 0, 0, 0, 0))
-        row = self.poll(self.down(), held, at=1_800_000_000 + day)["backlog"]["repos"][1]
-        self.assertEqual((row["flow_24h"], row["issues"], row["behind_s"]), (None, 5, day))
+        for n in range(1, ci_watch.MISSED_WARN + 2):
+            row = self.poll(self.down("/b/issues"), held, at=1_800_000_000 + n * 180)["backlog"]["repos"][1]
+            self.assertEqual((row["behind_s"], row["flow_behind_s"], row["late"]), (0, n * 180, False))
+        row = self.poll(self.down(), held, at=1_800_002_000)["backlog"]["repos"][1]
+        self.assertEqual((row["behind_s"], row["flow_behind_s"], row["late"]), (1100, 2000, False), "one missed count")
+
+    def test_24_hour_figures_are_kept_for_an_hour_and_the_counts_for_good(self):
+        keep = ci_watch.FLOW_KEEP_S
+        self.assertLessEqual(keep, 3600, "the last 24 h, give or take an hour")
+        for at, want in ((keep, flow(0, 0, 0, 0, 0)), (keep + 1, None), (-keep - 1, None)):
+            held = {}
+            self.poll(Fake([]), held)
+            got = self.poll(self.down(), held, at=1_800_000_000 + at)["backlog"]
+            row = got["repos"][1]
+            self.assertEqual((row["flow_24h"], got["flow_24h"], row["issues"], got["issues"]), (want, want, 5, 12), at)
+            self.assertEqual(row["flow_behind_s"], keep if want else 0, at)
 
     def test_a_clock_set_back_does_not_pass_an_older_count_as_new(self):
         held = {}
@@ -2434,7 +2452,8 @@ class Conditional(unittest.TestCase):
                     )
                 )
                 if self.headers.get("If-None-Match") == '"v1"':
-                    self.send_response(304)
+                    self.send_response_only(304)
+                    self.send_header("Date", "Fri, 25 Dec 2026 10:02:00 GMT")
                     self.end_headers()
                     return
                 body = b'{"default_branch": "main", "big": "' + b"x" * 1000 + b'"}'
@@ -2464,6 +2483,7 @@ class Conditional(unittest.TestCase):
         server.server_close()
         self.assertEqual((a, b), ({"default_branch": "main"},) * 2)
         self.assertEqual(seen, [(None, "Bearer t0ken"), ('"v1"', "Bearer t0ken")])
+        self.assertEqual(gh.date, "Fri, 25 Dec 2026 10:02:00 GMT", "GitHub's clock moves on with a 304 too")
         self.assertEqual(gh.poll_s, 300, "x-poll-interval is honoured")
         gh.save()
         kept = (TMP / "etags.json").read_text()

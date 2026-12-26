@@ -79,10 +79,12 @@ BACKLOG_KEEP_S = 90 * 86400
 BACKLOG_SAMPLE_S = 3600
 BACKLOG_TREND_S = 24 * 3600
 OPEN_PRS = STATE / "ci" / "open-prs.json"
-# A repo's older count is a warning after this many missed passes in a row, about 10 minutes.
+# A repo's older count is a warning after this many missed passes in a row, about 12 minutes.
 # The log of 2026-10-29 to 12-25 has 3013 runs of misses of 1 to 3 passes, none of 4 or 5, and
 # 42 of 6 to 15, all in three outages.
 MISSED_WARN = 4
+# Older 24-hour figures than this are unknown again: they would no longer be the last 24 hours'.
+FLOW_KEEP_S = 3600
 # With more repos than this unread, GitHub or the network is down: a second try of each would
 # only hold ci.json back, 30 s a repo.
 RETRY_MOST = 4
@@ -1317,7 +1319,7 @@ def worth_a_retry(e: Exception) -> bool:
 
 def held_row(row: object) -> dict:
     """What ci/open-work.json keeps of a repo, less what is damaged: its last counts (`at`), its last
-    24-hour figures (`flow_at`) and how many passes in a row missed one of them."""
+    24-hour figures (`flow_at`) and how many passes in a row missed its counts."""
     row = row if isinstance(row, dict) else {}
     out: dict = {"missed": row["missed"] if is_count(row.get("missed")) else 0}
     if all(is_count(row.get(k)) for k in ("issues", "prs", "at")):
@@ -1335,7 +1337,11 @@ def held_row(row: object) -> dict:
 def open_work(repos: list[str], counts: dict, flows: dict, held: dict, now: int) -> dict:
     """The backlog ci.json shows: what this pass read of REPOS (COUNTS and FLOWS, by name), else the
     last good reading in HELD, which is brought up to date in place. A repo whose counts were never
-    read has no row and leaves the totals unknown."""
+    read has no row and leaves the totals unknown. `behind_s` and `late` are about the counts alone."""
+
+    def age(at: int) -> int:  # a clock set back leaves a reading from "later"; that is old too
+        return 0 if at == now else max(1, now - at)
+
     rows = []
     for repo in repos:
         row = held_row(held.get(repo))
@@ -1343,12 +1349,11 @@ def open_work(repos: list[str], counts: dict, flows: dict, held: dict, now: int)
             row |= counts[repo] | {"at": now}
         if repo in flows:
             row |= {"flow_24h": flows[repo], "flow_at": now}
-        elif abs(now - row.get("flow_at", now)) >= BACKLOG_TREND_S:  # no hour of it is in the last 24
+        elif abs(now - row.get("flow_at", now)) > FLOW_KEEP_S:
             del row["flow_24h"], row["flow_at"]
-        row["missed"] = 0 if repo in counts and repo in flows else row["missed"] + 1
+        row["missed"] = 0 if repo in counts else row["missed"] + 1
         held[repo] = row
         if "at" in row:
-            read = (row["at"], row.get("flow_at", now))
             rows.append(
                 {
                     "repo": repo,
@@ -1356,8 +1361,8 @@ def open_work(repos: list[str], counts: dict, flows: dict, held: dict, now: int)
                     "prs": row["prs"],
                     "full_name": row["full_name"],
                     "flow_24h": row.get("flow_24h"),
-                    # The age of its oldest figure; a clock set back leaves one from "later".
-                    "behind_s": max((max(1, now - t) for t in read if t != now), default=0),
+                    "behind_s": age(row["at"]),
+                    "flow_behind_s": age(row.get("flow_at", now)),
                     "late": row["missed"] >= MISSED_WARN,
                 }
             )
@@ -1387,7 +1392,7 @@ def poll(
 ) -> dict:
     """One pass: the red runs that count, triaged once each, the Dependabot reds, and the open work
     (HELD keeps each repo's last good count from pass to pass). A repo that fails anywhere is tried
-    once more after the others, then skipped for this pass and logged; its CI does not wait on its
+    once more after the others, until a rate limit, then skipped for this pass and logged; its CI does not wait on its
     24-hour figures."""
     held = {} if held is None else held
     passes: dict[str, tuple] = {}
@@ -1408,6 +1413,8 @@ def poll(
             again = read(repo)
             if again:
                 missed[repo] = again
+                if rate_limited(again):
+                    break
                 continue
             del missed[repo]
             event(

@@ -6652,7 +6652,7 @@ OPEN_WORK = {
     "backlog": {
         "issues": 631, "prs": 13, "queue": 70, "yours": 10, "unread": 0, "unread_repos": [], "complete": True,
         "changes": {"issues": 42, "prs": -4, "queue": 0, "yours": 3, "window_s": 89000}, "flow_24h": day_flow(56, 14, 29, 25, 3),
-        "repos": [{"repo": f"quiet-{n:02}", "full_name": f"ajbarea/quiet-{n:02}", "issues": 0, "prs": 0, "flow_24h": day_flow(0, 0, 0, 0), "behind_minutes": None, "late": False} for n in range(1, 15)] + [
+        "repos": [{"repo": f"quiet-{n:02}", "full_name": f"ajbarea/quiet-{n:02}", "issues": 0, "prs": 0, "flow_24h": day_flow(0, 0, 0, 0), "behind_minutes": None, "flow_behind_minutes": None, "late": False} for n in range(1, 15)] + [
             {"repo": "no-owner", "full_name": None, "issues": 8, "prs": 0, "flow_24h": day_flow(0, 0, 0, 0), "behind_minutes": None, "late": False},
             {"repo": "keryx", "full_name": "ajbarea/keryx", "issues": 9, "prs": 1, "flow_24h": day_flow(0, 0, 0, 0, 1), "behind_minutes": None, "late": False},
             {"repo": "klepsydra", "full_name": "ajbarea/klepsydra", "issues": 361, "prs": 7, "flow_24h": day_flow(38, 9, 21, 18, 2), "behind_minutes": None, "late": False},
@@ -6663,13 +6663,18 @@ OPEN_WORK = {
     },
 }
 WORK = """() => { const d = document.getElementById('work'), b = document.getElementById('work-open'), body = d.querySelector('.work-body'), m = b.querySelector('.bi-mark'), says = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
+  const spoken = [...d.querySelectorAll('.work-table td .visually-hidden')], aloud = spoken.map((e) => e.textContent), dumb = [...d.querySelectorAll('.work-table td .by')].every((e) => e.ariaHidden === 'true');
+  for (const e of spoken) e.style.display = 'none'; // the table as it is seen
   const rows = [...d.querySelectorAll('tbody tr')], seen = (e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; };
-  return { open: d.open, mode: d.dataset.mode ?? null, icon: seen(b) && !!b.querySelector('svg path'), name: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-expanded'), words: b.innerText.trim(), mark: m.checkVisibility() ? m.dataset.tone : null,
+  const got = { open: d.open, mode: d.dataset.mode ?? null, aloud: aloud.slice(0, 2), dumb, icon: seen(b) && !!b.querySelector('svg path'), name: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-expanded'), words: b.innerText.trim(), mark: m.checkVisibility() ? m.dataset.tone : null,
     sum: says(d.querySelector('.work-sum')), rows: rows.map(says), total: says(d.querySelector('tfoot')), notes: [...d.querySelectorAll('.work-notes p')].map(says), failed: says(d.querySelector('.work-failed')),
     links: [...d.querySelectorAll('td a')].map((a) => a.getAttribute('href')), small: [...d.querySelectorAll('td a')].filter((a) => { const r = a.getBoundingClientRect(); return r.width < 24 || r.height < 24; }).length,
     all: rows.length > 0 && [...rows, d.querySelector('tfoot tr')].every(seen) && body.scrollHeight <= body.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth,
     head: [...d.querySelectorAll('thead th')].map(says), tip: b.querySelector('.vs-tip').textContent,
-    focus: document.activeElement.dataset?.at ?? document.activeElement.id, needs: !document.getElementById('needs-room').hidden, ledger: document.getElementById('ledger').open }; }"""
+    focus: document.activeElement.dataset?.at ?? document.activeElement.id, needs: !document.getElementById('needs-room').hidden, ledger: document.getElementById('ledger').open };
+  for (const e of spoken) e.style.display = '';
+  return got; }"""
+WORK_KEY = "Small figures, the last 24 h: issues opened (+) and closed (\u2212), PRs merged and opened (new)."
 
 
 def open_work(wall):
@@ -6695,7 +6700,8 @@ def open_work(wall):
             wall.check(got["rows"][:7] == ["klepsydra +38 / \u22129 361 21 merged / 18 new 7", "techne +18 / \u22124 211 8 merged / 7 new 5", "ldqis +0 / \u22121 23 0", "talks 19 0", "keryx 9 1 closed 1", "no-owner 8 0", "quiet-01 0 0"]
                        and got["total"] == "Total +56 / \u221214 631 29 merged / 25 new 13" and got["sum"] == "631 issues and 13 PRs open" and got["head"] == ["Repository", "24 h Issues", "24 h PRs"],
                        f"{view} at {width}: the biggest backlog first, then by name, the empty ones too, and the total", [got["rows"][:7], got["total"], got["sum"], got["head"]])
-            wall.check(got["notes"] == ["Small figures: the last 24 h. 3 PRs were closed without merging."], f"{view} at {width}: the note names the window and the PRs closed without merging", got["notes"])
+            wall.check(got["notes"] == [f"{WORK_KEY} 3 PRs were closed without merging: klepsydra 2, keryx 1."] and got["aloud"] == ["Last 24 h: 38 opened, 9 closed. ", "Last 24 h: 21 merged, 18 opened, 2 closed without merging. "] and got["dumb"],
+                       f"{view} at {width}: one line says what the small figures are and which PRs closed without merging, and a screen reader hears each in words", [got["notes"], got["aloud"], got["dumb"]])
             page.keyboard.press("Escape")
             laid(page)
             got = page.evaluate(WORK)
@@ -6743,7 +6749,7 @@ def open_work(wall):
     older["backlog"]["repos"][19].update(behind_minutes=12, late=True)
     page.evaluate("(v) => window.__ci.onmessage(v)", older)
     got = page.evaluate(WORK)
-    wall.check(got["mark"] == "stale" and got["notes"][0] == "GitHub has not answered for several passes: techne." and "with 1 older count" in got["name"], "missed for several passes: a clock on the icon, and the repo's name in words", [got["mark"], got["notes"], got["name"]])
+    wall.check(got["mark"] == "stale" and got["notes"][0] == "Not read for several passes: techne." and "with 1 older count. Not read for several passes: techne." in got["name"] and got["tip"].endswith("\nNot read for several passes: techne"), "missed for several passes: a clock on the icon, and the repo's name in words", [got["mark"], got["notes"], got["name"]])
 
     missed = json.loads(json.dumps(OPEN_WORK))
     missed["unread"] = 1
@@ -6772,14 +6778,13 @@ def open_work(wall):
     wall.check([w[0] for w in wide[::2]] == [320, 384, 448] and all(w[2] <= (7 if w[1] == "200%" else 0) and not w[3] for w in wide), "the day's figures and an older count's age fit a narrow panel, at 100% and at 200% text", wide)
     page.click(".work-reset")
     page.keyboard.press("Escape")
-    page.evaluate("(v) => window.__ci.onmessage(v)", OPEN_WORK)
     for width in (1920, 960, 480, 420, 340):
         page.set_viewport_size({"width": width, "height": 1000})
         laid(page)
         page.hover("#work-open")
         page.wait_for_function("document.querySelector('#work-open').classList.contains('tip-on')")
         tip = page.evaluate("""() => { const t = document.querySelector('#work-open .vs-tip'), r = t.getBoundingClientRect(); return [t.innerText, r.left >= 0 && r.right <= document.documentElement.clientWidth, Math.round(r.left), Math.round(r.right)]; }""")
-        wall.check(tip[0] == "Open work: 631 issues, 13 PRs\n24 h: issues +56 / \u221214, PRs 29 merged / 25 new" and tip[1], f"at {width}: the icon's name shows the day's work, whole, inside the window", tip)
+        wall.check(tip[0] == "Open work: 631 issues, 13 PRs, with 1 older count\n24 h: issues +56 / \u221214, PRs 29 merged / 25 new\nNot read for several passes: techne" and tip[1], f"at {width}: the icon's name shows the day's work and the late repo, whole, inside the window", tip)
         page.mouse.move(5, 900)
     page.set_viewport_size({"width": 1920, "height": 1032})
     laid(page)
