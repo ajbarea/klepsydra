@@ -215,7 +215,8 @@ def runs_that_count(
     the default branch or at an open PR's head, the default branch, and each open
     PR's head commit by number. Each is asked for by branch or by head, so a busy
     repo cannot page one out. Also return the open issue and PR counts from the
-    metadata and all open-PR pages, and the open PRs (slim_pulls)."""
+    metadata and all open-PR pages with the repo's `owner/name` as GitHub gives it
+    (the wall links to its lists by it), and the open PRs (slim_pulls)."""
     meta_path = f"/repos/{user}/{repo}"
     cache = getattr(gh, "cache", None)
     held = cache.get(meta_path) if isinstance(cache, dict) else None
@@ -267,6 +268,7 @@ def runs_that_count(
     backlog = {
         "issues": max(0, meta["open_issues_count"] - len(pulls)),
         "prs": len(pulls),
+        "full_name": meta["full_name"],
     }
     return (
         list(newest.values()),

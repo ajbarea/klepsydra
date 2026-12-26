@@ -112,13 +112,25 @@ fn backlog_repo(r: &Value, trends: bool) -> Option<Value> {
     let prs = r["prs"].as_u64()?;
     let by = |k: &str| if trends { change(&r[k]) } else { Value::Null };
     Some(json!({
-        "repo": text(&Value::from(repo)), "issues": issues, "prs": prs,
+        "repo": text(&Value::from(repo)), "full_name": crate::whatsnew::repo(&r["full_name"]),
+        "issues": issues, "prs": prs,
         "issues_change": by("issues_change"), "prs_change": by("prs_change"),
     }))
 }
 
-fn backlog(v: &Value) -> Option<Value> {
+/// The backlog of `ci.json`; `errors` names the repos the pass could not read, which have no counts.
+fn backlog(v: &Value, errors: &Value) -> Option<Value> {
     v.as_object()?;
+    let unread_repos: Vec<Value> = errors
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|e| text(&e["repo"]))
+                .filter(|name| name.as_str().is_some_and(|s| !s.is_empty()))
+                .take(MAX_BACKLOG_REPOS)
+                .collect()
+        })
+        .unwrap_or_default();
     let changes = &v["changes"];
     let unread = count(&v["unread"]);
     let repo_incomplete = unread.as_u64().unwrap_or(0) > 0;
@@ -157,6 +169,7 @@ fn backlog(v: &Value) -> Option<Value> {
         "queue": count(&v["queue"]),
         "yours": count(&v["yours"]),
         "unread": unread,
+        "unread_repos": unread_repos,
         "complete": complete,
         "changes": changes,
         "repos": repos,
@@ -181,8 +194,34 @@ pub fn view(raw: &str, now: i64) -> Option<Value> {
         "red": red,
         "dependabot": v["dependabot"].as_array().map_or(0, Vec::len),
         "unread": v["errors"].as_array().map_or(0, Vec::len),
-        "backlog": v.get("backlog").and_then(backlog),
+        "backlog": v.get("backlog").and_then(|b| backlog(b, &v["errors"])),
     }))
+}
+
+/// The view as the phone gets it: its Open work table links nowhere and names no
+/// unread repo, so neither those names nor any repo's owner leaves the PC.
+pub fn for_phone(view: &Value) -> Value {
+    let mut view = view.clone();
+    if let Some(backlog) = view.get_mut("backlog").and_then(Value::as_object_mut) {
+        backlog.remove("unread_repos");
+        let rows = backlog.get_mut("repos").and_then(Value::as_array_mut);
+        for row in rows.into_iter().flatten().filter_map(Value::as_object_mut) {
+            row.remove("full_name");
+        }
+    }
+    view
+}
+
+/// The page on GitHub that lists `repo`'s open `list` ("issues" or "pulls"), when
+/// `view` counts that repo and says which one it is.
+pub fn open_list(view: &Value, repo: &str, list: &str) -> Option<String> {
+    let list = ["issues", "pulls"].into_iter().find(|l| *l == list)?;
+    let row = view["backlog"]["repos"]
+        .as_array()?
+        .iter()
+        .find(|r| r["repo"].as_str() == Some(repo))?;
+    let name = crate::whatsnew::repo(&row["full_name"])?;
+    Some(format!("https://github.com/{name}/{list}"))
 }
 
 /// Follows a report file in the data folder that carries an `observed_at`
@@ -279,7 +318,7 @@ mod tests {
                 "complete": true,
                 "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
                 "repos": [
-                    {"repo": "pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "discard": "not forwarded"},
+                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "discard": "not forwarded"},
                     {"repo": "keryx", "issues": 9, "prs": 3, "issues_change": "4"},
                 ],
                 "discard": "not forwarded"
@@ -300,11 +339,12 @@ mod tests {
             json!({
                 "issues": 11, "prs": 4, "queue": 3, "yours": 1,
                 "unread": 0,
+                "unread_repos": [],
                 "complete": true,
                 "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
                 "repos": [
-                    {"repo": "pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1},
-                    {"repo": "keryx", "issues": 9, "prs": 3, "issues_change": null, "prs_change": null},
+                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1},
+                    {"repo": "keryx", "full_name": null, "issues": 9, "prs": 3, "issues_change": null, "prs_change": null},
                 ]
             })
         );
@@ -321,12 +361,17 @@ mod tests {
     #[test]
     fn a_partial_backlog_hides_fleet_totals_and_all_trends() {
         let mut s = sample();
-        s["errors"] = json!([{"repo": "unread"}]);
+        s["errors"] = json!([{"repo": "phalanx-fl", "error": "TimeoutError: read timed out"}, {"error": "no name"}]);
         s["backlog"]["unread"] = Value::from(1);
 
         let backlog = view(&s.to_string(), 1100).unwrap()["backlog"].clone();
 
         assert_eq!(backlog["unread"], 1);
+        assert_eq!(
+            backlog["unread_repos"],
+            json!(["phalanx-fl"]),
+            "its name, never the error"
+        );
         assert_eq!(backlog["complete"], false);
         assert!(
             backlog["repos"][0]["issues_change"].is_null(),
@@ -338,6 +383,59 @@ mod tests {
         for key in ["issues", "prs", "queue", "yours", "window_s"] {
             assert!(backlog["changes"][key].is_null(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_repos_open_lists_are_named_only_from_the_view() {
+        let v = view(&sample().to_string(), 1100).unwrap();
+        assert_eq!(
+            open_list(&v, "pharos", "issues").as_deref(),
+            Some("https://github.com/ajbarea/pharos/issues")
+        );
+        assert_eq!(
+            open_list(&v, "pharos", "pulls").as_deref(),
+            Some("https://github.com/ajbarea/pharos/pulls")
+        );
+        assert_eq!(
+            open_list(&v, "pharos", "settings"),
+            None,
+            "only the two lists"
+        );
+        assert_eq!(open_list(&v, "keryx", "issues"), None, "no owner, no guess");
+        assert_eq!(
+            open_list(&v, "elsewhere", "issues"),
+            None,
+            "not in the view"
+        );
+        assert_eq!(open_list(&Value::Null, "pharos", "issues"), None);
+    }
+
+    #[test]
+    fn a_full_name_that_is_no_github_repo_is_dropped() {
+        for bad in ["pharos", "a/b/c", "../x", "a/b?q", "a b/c", "a/"] {
+            let mut s = sample();
+            s["backlog"]["repos"][0]["full_name"] = Value::from(bad);
+            let v = view(&s.to_string(), 1100).unwrap();
+            assert!(v["backlog"]["repos"][0]["full_name"].is_null(), "{bad}");
+            assert_eq!(open_list(&v, "pharos", "issues"), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_phone_gets_no_owner_and_no_unread_name() {
+        let mut s = sample();
+        s["errors"] = json!([{"repo": "phalanx-fl"}]);
+        s["backlog"]["unread"] = Value::from(1);
+        let full = view(&s.to_string(), 1100).unwrap();
+        let cut = for_phone(&full);
+        assert!(full["backlog"]["repos"][0]["full_name"].is_string());
+        for row in cut["backlog"]["repos"].as_array().unwrap() {
+            assert!(row.get("full_name").is_none());
+        }
+        assert!(cut["backlog"].get("unread_repos").is_none());
+        assert_eq!(cut["backlog"]["unread"], 1);
+        assert_eq!(cut["red"], full["red"]);
+        assert_eq!(for_phone(&Value::Null), Value::Null);
     }
 
     #[test]

@@ -64,6 +64,21 @@ pub fn ci_subscribe(
     feed.0.subscribe(window.label(), Webview(on_message));
 }
 
+/// Open `repo`'s open `list` ("issues" or "pulls") on GitHub, one the Open work
+/// drawer shows, in the default browser.
+#[tauri::command]
+pub async fn open_work_list(app: AppHandle, repo: String, list: String) -> Result<(), String> {
+    let url = app
+        .state::<CiFeed>()
+        .0
+        .with_latest(|v| klepsydra_fleet::ci::open_list(v, &repo, &list))
+        .flatten()
+        .ok_or("That repository's list is not in Open work.")?;
+    tauri::async_runtime::spawn_blocking(move || crate::launch::open_link(&url))
+        .await
+        .map_err(|e| format!("Could not open the link: {e}"))?
+}
+
 /// Follow a report file in the data folder for as long as the app runs,
 /// handing each change of its view to `send`.
 fn follow_report(
@@ -927,7 +942,10 @@ fn panel_width_key(panel: &str) -> Result<&'static str, String> {
     match panel {
         "ledger" => Ok("ledger_width"),
         "needs" => Ok("needs_width"),
-        _ => Err(format!("unknown panel {panel:?}; one of ledger, needs")),
+        "work" => Ok("work_width"),
+        _ => Err(format!(
+            "unknown panel {panel:?}; one of ledger, needs, work"
+        )),
     }
 }
 
@@ -965,13 +983,13 @@ pub fn set_needs_layout(app: AppHandle, layout: String) -> Result<(), String> {
     Ok(())
 }
 
-/// The saved docked width of side panel `panel` (`"ledger"` or `"needs"`), if valid.
+/// The saved docked width of side panel `panel` (a name [`panel_width_key`] knows), if valid.
 #[tauri::command]
 pub fn get_panel_width(app: AppHandle, panel: String) -> Option<u32> {
     panel_width_of(crate::read_prefs(&app).as_ref(), &panel)
 }
 
-/// Save the docked width of side panel `panel` (`"ledger"` or `"needs"`) in `prefs.json`.
+/// Save the docked width of side panel `panel` (a name [`panel_width_key`] knows) in `prefs.json`.
 #[tauri::command]
 pub fn set_panel_width(app: AppHandle, panel: String, width: u32) -> Result<(), String> {
     let key = panel_width_key(&panel)?;
@@ -1319,6 +1337,7 @@ mod tests {
         for (panel, key, w) in [
             ("ledger", "ledger_width", 480),
             ("needs", "needs_width", 520),
+            ("work", "work_width", 640),
         ] {
             let p = prefs(serde_json::json!({ key: panel_width_value(w).unwrap() }));
             assert_eq!(panel_width_of(Some(&p), panel), Some(w));

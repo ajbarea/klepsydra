@@ -82,7 +82,7 @@ pub fn version(version: &str, stamp: Option<&str>) -> String {
 }
 
 /// `owner/name` when it can only be a repository on github.com.
-fn repo(v: &Value) -> Option<&str> {
+pub(crate) fn repo(v: &Value) -> Option<&str> {
     let s = v.as_str()?;
     let (owner, name) = s.split_once('/')?;
     let clean = |p: &str| {

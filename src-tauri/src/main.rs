@@ -1174,6 +1174,7 @@ fn main() {
             whatsnew::whatsnew_subscribe,
             whatsnew::whatsnew_seen,
             whatsnew::whatsnew_open,
+            fleet::open_work_list,
             whatsnew::get_whatsnew_mark,
             whatsnew::set_whatsnew_mark,
             fleet::open_wall,
