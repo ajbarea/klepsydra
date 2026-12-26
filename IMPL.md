@@ -8,6 +8,20 @@
 - **Verify**: `fleet heavy bash fleet/guard/test_all.sh checks`; in `test_guard.py` the rows from `GREP =` on (`APART` and its `TWINS`, where the text runs or might) and the last 17 mutants.
 - **Next**: a third independent review, then merge; the installed guard follows by its own step.
 
+## Branch feat/one-drawer-rules-1072 (#1072, slice 3): two tests hold the one drawer
+- **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing it can recognise opens as a panel on the right edge; 77 planted breaches of 20 kinds are each found, and 20 lines that must stay allowed are. The wall suite's `every_drawer`
+  runs every row of #1072's table on all four drawers at 1920, 1280, 960 and 450. A new drawer is named in both.
+- **From #1143's second review** (clean, five nits) and an older bug it found, all fixed here: Settings gave back a drawer scrolled to its foot 63 px higher (`placeDoor()` now runs before `edge.release()`); two days' dependency rows shared one key;
+  `onLayout(anew)` says the dialog was shown again, so What's new never plays in twice; what waits for a build is said as it changes; `onOpen` has no argument.
+- **Verify**: `node --test src/fleet-drawers.test.js`; the wall suite's `every_drawer`.
+- **Reviewed**: r1 (fresh Opus): no app bug, 4 Should-fix, all gaps in the two tests: a fixed `<aside>` at the edge, a close button of a drawer's own, no restart check for What's new and Open work, none for the expand button on focus. All closed:
+  the source check knows more spellings and has a list of what must stay allowed; `every_drawer` also reads what stands at the edge (`EDGE_NOW`), the shell's parts and look (`SHELL_NOW`), a restart, and the expand button. Nine breaks of the app each fail it; a tenth, without the second `edge.start()`, changes only the moment What's new reopens.
+- **Held against the research table** (`review/duet-1222/side-panel-behavior-research.md`, 22 rows, run on all four): one change, the edge is 24 px wide (WCAG 2.5.8), half in the page's gap and half in the drawer's padding. `every_drawer` now also holds the edge's size, value and arrow keys, Escape in the page, a window that narrows and widens, and 320 px.
+  Kept, with a reason: Escape shuts a docked drawer the focus is in (no standard forbids it, #1072's table asks for it); Needs you also from the page, as it is a view with page keys, which the rooms suite holds; the title takes the focus only when a narrowing window leaves it behind the drawer; a native `<dialog>` and not a region (ARIA in HTML allows it no such role).
+  r2 (fresh Opus): no Blocking, 1 Should-fix (Today's streams had no gap, so the wider edge took their last 12 px: a click there resized the drawer) and 4 nits, all fixed but one: Today ends where the edge begins; over the page the edge stands inside the drawer;
+  it keeps the distance it was taken hold of at, and a press that does not move changes nothing; on touch the words keep clear of the button. r3 (fresh Opus): no Blocking, 1 Should-fix (the phone wall's own padding beat Today's gap in a wide window) and 2 nits, all fixed. r4 (fresh Opus): clean, 717 states swept; it found two things on the phone wall beside a docked What's new, both fixed: the × of a stream's sheet lay under the drawer (since #1143) and the usage row's end under its edge; the phone suite's `check_beside_a_drawer` holds them. Left: in full screen 12 px of the edge are on screen, and the 28 px button there does the same.
+- **Next**: PR #1144 is open; a look at r4's two fixes, green CI, merge; it closes #1072.
+
 ## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
 - **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
   pill in its status sheet. A list that lands while the drawer is open joins it; a drawer that opens with the page is no look until it is shut.
@@ -20,7 +34,7 @@
 - **A drag of the edge** (CI went red once in `ledger_snaps_by_drag`): the test took hold of the edge while the drawer was still sliding in, so the press landed on the words 48 px beside it (the failure's picture shows them selected). `browser_suite.grip` waits for the slide.
   Looking for a real loss found one: a session that starts to need you opened Needs you over a drag in hand, and the release threw it out again. An edge in hand now counts as busy, like typing (a message says who), and a drawer replaced mid-drag lets go of its edge; `a_drag_outlasts_the_updates` holds both.
   That fix's review (fresh Opus): clean, two wording nits, fixed.
-- **Next**: #1143 is open: green CI, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
+- **Next**: merged as #1143; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
 
 ## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
 - **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or

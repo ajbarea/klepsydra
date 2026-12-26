@@ -20,6 +20,7 @@
 .served #main > .limits .route-badge { display: none; } /* where work goes next is the sheet's */
 #usage-open { position: absolute; inset: var(--space-2) 0 0; display: flex; align-items: center; justify-content: flex-end; min-height: 44px; padding: 0 calc(var(--wall-pad-right) - 4px) 0 0; background: none; border: 0; border-radius: 10px; color: var(--text-dim); -webkit-tap-highlight-color: transparent; }
 #usage-open[hidden] { display: none; }
+.side-docked #usage-open { right: 12px; } /* clear of the drawer's edge (sidepanel.css) */
 #usage-open:hover:not([aria-disabled="true"]) { background: none; }
 #usage-open:active:not([aria-disabled="true"]) { background: color-mix(in oklab, var(--text) 8%, transparent); } /* after :hover, which a press matches too */
 #usage-open:focus-visible { outline: 2px solid var(--card-focus); outline-offset: -2px; }

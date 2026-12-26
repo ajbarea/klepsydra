@@ -5819,7 +5819,7 @@ def a_drag_outlasts_the_updates(wall):
     session starts to need you, for which Needs you opens by itself: the drag still lands, and a message says who instead.
     A drawer asked for by key while the edge is held takes over, and the release of that edge brings nothing back."""
     said = "() => [...document.querySelectorAll('.side-panel[open]')].map((d) => [d.id, d.dataset.mode])"
-    for to, want, kept in ((10, "full", None), (1300, "docked", "620"), (1915, "shut", None)):
+    for to, want, kept in ((10, "full", 0), (1300, "docked", 620), (1915, "shut", 0)):
         page = open_app(wall)
         calm = json.loads(json.dumps(page.snapshot))
         for s in calm["sessions"]:
@@ -5838,7 +5838,7 @@ def a_drag_outlasts_the_updates(wall):
         page.mouse.up()
         page.wait_for_timeout(SETTLE_MS)
         got = [page.evaluate(said), page.evaluate("localStorage.getItem('klepsydra.side.width')"), "needs you" in toast]
-        wall.check(got == [[] if want == "shut" else [["ledger", want]], kept, True], f"a drag released at {to} px as a session starts to need you lands {want}, and a message says who", [got, toast])
+        wall.check(got[0] == ([] if want == "shut" else [["ledger", want]]) and abs(int(got[1] or 0) - kept) <= 2 and got[2], f"a drag released at {to} px as a session starts to need you lands {want}, and a message says who", [got, toast])
         page.close()
     page = open_app(wall)
     page.click("#ledger-tab")
@@ -10178,6 +10178,279 @@ def theme_renames_the_queue_file_keeper(wall):
     page.close()
 
 
+# A drawer of the right edge: its button in the bar, its title, and its tab at the edge where it has one.
+DRAWERS = (("needs", "needs-pill", "Needs you", "needs-tab"), ("ledger", "ledger-open", "Ledger", "ledger-tab"), ("work", "work-open", "Open work", None), ("whatsnew", "whatsnew-open", "What's new", None))
+DRAWER_NOW = """(name) => { const d = document.getElementById(name), $ = (s) => d.querySelector(s), box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); };
+  const title = $('.side-title'), x = $('.side-close'), css = getComputedStyle(title), line = $('.side-line'), tabs = [...document.querySelectorAll('.side-tab')].filter((t) => t.checkVisibility()).map((t) => t.id);
+  const bar = [...document.querySelectorAll('.bar button')].filter((b) => b.checkVisibility()).map((b) => `${b.id || b.dataset.value || b.className} ${Math.round(b.getBoundingClientRect().left)}`).join(', ');
+  return { open: [...document.querySelectorAll('dialog[open]')].map((o) => o.id), mode: d.dataset.mode ?? null, modal: d.matches(':modal'), box: d.open ? box(d) : null, page: box(document.getElementById('wall')), docked: document.body.classList.contains('side-docked'),
+    dim: d.matches(':modal') ? getComputedStyle(d, '::backdrop').backgroundColor : null, art: !!$('.side-art'), bar, tabs, view: document.body.dataset.view, sideways: document.documentElement.scrollWidth > innerWidth,
+    head: d.open ? { title: title.textContent, look: [css.fontSize, css.fontWeight, css.fontFamily, css.color].join(' '), titles: d.querySelectorAll('.side-head h2, .side-head h1').length, line: line.textContent.trim(), under: line.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1,
+      way: x.getAttribute('aria-label'), x: [innerWidth - box(x)[2], box(x)[1] - box(d)[1], box(x)[2] - box(x)[0]].join(' '), closes: d.querySelectorAll('.side-close').length } : null,
+    zoom: d.open ? Number($('.side-content').style.zoom || 1) : null, focus: document.activeElement.id }; }"""
+
+
+# What stands at the right edge from top to bottom and is no drawer, shown or not, whoever put it there.
+EDGE_NOW = """() => [...document.querySelectorAll('body *')].filter((e) => {
+  const s = getComputedStyle(e), px = (v) => parseFloat(v);
+  if (s.position !== 'fixed' || s.pointerEvents === 'none' || ['ledger', 'needs', 'whatsnew', 'work'].includes(e.id)) return false;
+  if (e.checkVisibility()) { const r = e.getBoundingClientRect(); return r.right >= innerWidth - 1 && r.height >= innerHeight * 0.7 && r.left > 1; }
+  const tall = (s.top !== 'auto' && s.bottom !== 'auto') || px(s.height) >= 100 && /%|vh/.test(s.height);
+  return tall && s.right !== 'auto' && (s.left === 'auto' || s.marginLeft === 'auto' || (px(s.left) !== 0 && s.left !== s.right));
+}).map((e) => e.id || e.className || e.tagName)"""
+# How the shell itself looks in a drawer, and what stands in it: the same in all four, whatever stylesheet or script reaches it.
+SHELL_NOW = """(name) => { const d = document.getElementById(name), of = (e) => [...e.children].map((c) => c.className.split(' ')[0] || c.id || c.tagName);
+  const css = (sel, props) => { const s = getComputedStyle(d.querySelector(sel)); return props.map((p) => s[p]).join(' | '); }, box = ['display', 'paddingTop', 'paddingRight', 'paddingLeft', 'marginTop', 'marginRight', 'marginLeft', 'backgroundColor', 'color'], type = ['fontSize', 'fontWeight', 'fontFamily', 'lineHeight', 'letterSpacing', 'textTransform'];
+  const says = (b) => (b.getAttribute('aria-label') || b.textContent || b.title).trim();
+  return { look: Object.fromEntries(['.side-head', '.side-words', '.side-title', '.side-line', '.side-close', '.side-body', '.side-room'].map((p) => [p, css(p, [...box, 'paddingBottom', ...(p === '.side-title' || p === '.side-line' ? type : [])])])),
+    parts: [of(d).filter((c) => c.startsWith('side-')), of(d.querySelector('.side-body')), of(d.querySelector('.side-head')).filter((c) => c !== 'side-art'), of(d.querySelector('.side-words')), of(d.querySelector('.side-room'))],
+    ways: [...d.querySelectorAll('button, [role=button]')].filter((b) => b.checkVisibility() && (!says(b) || /^(close|hide|dismiss|shut|×|✕)( (the |this )?(panel|drawer|list|ledger|needs you|open work|what's new))?$/i.test(says(b)) || /^(close|hide|dismiss)( panel| drawer)?$/i.test(b.title))).map((b) => b.className || says(b)) }; }"""
+
+
+# The edge: its size (WCAG 2.2, 2.5.8 asks for 24 px both ways), how far its middle is from the drawer's side, what a press
+# on it would take from the page or the drawer under it, and what it says its width is.
+EDGE_AT = """(name) => { const d = document.getElementById(name), g = d.querySelector('.side-grip'), r = g.getBoundingClientRect(), b = d.querySelector('.side-expand').getBoundingClientRect(), under = new Set();
+  for (let y = r.top + 2; y < Math.min(r.bottom, innerHeight); y += 6) for (let x = r.left + 1; x < r.right; x += 3)
+    for (const e of document.elementsFromPoint(x, y)) { const c = e.closest('button, a[href], input, select, summary, .card, #wc-plot, [role=button], [role=menuitem]'); if (c && !c.closest('.side-edge')) under.add(c.id || c.className); }
+  return { least: Math.round(Math.min(r.width, r.height, b.width, b.height)), off: Math.abs(r.left + r.width / 2 - d.getBoundingClientRect().left) <= 1, under: [...under], says: Number(g.getAttribute('aria-valuenow')), wide: Math.round(d.getBoundingClientRect().width) }; }"""
+
+
+def every_drawer(wall):
+    """#1072: one drawer. Every rule of the issue's table, on all four, at 1920, 1280, 960 and 450 wide: the page narrows beside
+    it or is dimmed under it, one width, one text size, one header, the same ways out, one open at a time, a tab for two."""
+    news = json.loads((ROOT / "scripts/fixtures/whatsnew-demo.json").read_text())
+    for width in (1920, 1280, 960, 450):
+        page = open_app(wall, width, 900, motion="reduce", scheme="dark")
+        fed = "([v, ci]) => { window.__whatsnew.onmessage(v); window.__ci.onmessage(ci); }"
+        page.evaluate(fed, [news, OPEN_WORK])
+        laid(page)
+        wide, covers_all = width >= 1200, width <= 600
+        shown = [d for d in DRAWERS if width > 640 or d[0] != "needs"]  # Needs you is a page of the phone's there
+        now = lambda name: page.evaluate(DRAWER_NOW, name)  # noqa: E731
+        gone = lambda name: page.wait_for_function("(n) => !document.getElementById(n).open", arg=name)  # noqa: E731
+
+        def ask(name, button):
+            """Its button, or its line under More where the bar has no room for it."""
+            if page.locator(f"#{button}").is_visible():
+                page.click(f"#{button}")
+            else:
+                page.click("#more-open")
+                page.click(f"#more-menu [data-for={button}]")
+            page.wait_for_function("(n) => document.getElementById(n).open", arg=name)
+            laid(page)
+
+        looks, shells, bare = {}, {}, now("ledger")
+        want_tabs = ["ledger-tab", "needs-tab"] if wide else []
+        wall.check(not bare["open"] and sorted(bare["tabs"]) == want_tabs, f"at {width}: shut, {'Needs you and the Ledger leave' if wide else 'no drawer leaves'} a tab on the edge", bare["tabs"])
+        for name, button, title, _ in shown:
+            ask(name, button)
+            st = now(name)
+            head = st["head"]
+            shell = page.evaluate(SHELL_NOW, name)
+            shells[name] = [shell["look"], shell["parts"]]
+            wall.check(shell["ways"] == ["side-close"], f"{title} at {width}: no other button says it closes it, and each says something", shell["ways"])
+            looks[name] = [head["look"], head["x"], st["box"][0], st["box"][2] - st["box"][0], st["dim"]]
+            wall.check(st["open"] == [name] and st["view"] == bare["view"] and not st["sideways"], f"{title} at {width}: it opens, and the view behind it stays", st)
+            wall.check(head["title"] == title and head["titles"] == 1 and head["closes"] == 1 and head["way"] == "Close" and head["line"] and head["under"] and st["art"] == (name == "whatsnew"),
+                       f"{title} at {width}: one title, one plain line under it, one ×, and a character in What's new alone", st)
+            if wide:
+                wall.check(st["mode"] == "docked" and not st["modal"] and st["docked"] and st["tabs"] == [] and st["page"][2] <= st["box"][0] and st["box"][2] == width and st["bar"] == bare["bar"],
+                           f"{title} at {width}: the page narrows beside it, no tab shows, and nothing in the bar moves", [st, bare["bar"]])
+            else:
+                wall.check(st["mode"] == "modal" and st["modal"] and not st["docked"] and st["page"] == bare["page"] and st["dim"] == "rgba(0, 0, 0, 0.6)" and st["box"][2] - st["box"][0] == min(600, width),
+                           f"{title} at {width}: it covers the page, which is dimmed and keeps its place", [st, bare["page"]])
+            if wide:
+                edge = [page.evaluate(EDGE_AT, name)]
+                page.focus(f"#{name} .side-grip")
+                page.keyboard.press("ArrowLeft")
+                edge.append(page.evaluate(EDGE_AT, name))
+                page.keyboard.press("ArrowRight")
+                edge.append(page.evaluate(EDGE_AT, name))
+                wall.check(all(e["least"] >= 24 and e["off"] and e["under"] == [] and e["says"] == e["wide"] for e in edge) and [e["wide"] - edge[0]["wide"] for e in edge] == [0, 16, 0],
+                           f"{title} at {width}: the edge is 24 px wide over nothing to press, its arrow keys move it, and it says the width it has", edge)
+                # With the focus in the page Escape is the page's: a drawer beside it stays, but Needs you, which is one of the page's views too.
+                page.focus("#new-session")
+                page.keyboard.press("Escape")
+                laid(page)
+                left = now(name)["open"]
+                wall.check(left == ([] if name == "needs" else [name]), f"{title} at {width}: Escape in the page {'leaves the view' if name == 'needs' else 'leaves the drawer open'}", left)
+                if not left:
+                    ask(name, button)
+                page.focus(f"#{name} .side-title")
+            if width == 1280:
+                # The window narrows and widens with it open: over the page and beside it again, the focus where it was, or on the title where the page can no longer hold it.
+                forms = []
+                for at in ("#new-session", f"#{name} .side-close"):
+                    page.focus(at)
+                    for to in (960, 1280):
+                        page.set_viewport_size({"width": to, "height": 900})
+                        page.wait_for_function("([n, m]) => document.getElementById(n).dataset.mode === m", arg=[name, "modal" if to == 960 else "docked"])
+                        laid(page)
+                        forms.append([now(name)["open"], page.evaluate("document.activeElement.id || document.activeElement.className")])
+                wall.check(forms == [[[name], f"{name}-title"]] * 2 + [[[name], "side-close"]] * 2, f"{title}: a window that narrows and widens keeps it open and the focus with it", forms)
+            if width == 450:
+                page.set_viewport_size({"width": 320, "height": 700})
+                laid(page)
+                over = page.evaluate("(n) => { const b = document.querySelector(`#${n} .side-body`); return [document.documentElement.scrollWidth - innerWidth, b.scrollWidth - b.clientWidth, Math.round(b.getBoundingClientRect().width)]; }", name)
+                wall.check(over[:2] == [0, 0] and over[2] == 320, f"{title} at 320: nothing scrolls sideways", over)
+                page.set_viewport_size({"width": 450, "height": 900})
+                laid(page)
+            back = {button, "more-open"}
+            page.keyboard.press("Escape")
+            gone(name)
+            by_key = now(name)["focus"]
+            ask(name, button)
+            page.click(f"#{name} .side-close")
+            gone(name)
+            by_x = now(name)["focus"]
+            wall.check(by_key in back and by_x in back, f"{title} at {width}: Escape and × shut it, and the focus goes back to its button", [by_key, by_x])
+            if not covers_all:
+                ask(name, button)
+                box = page.locator(f"#{button}").bounding_box()
+                if box["x"] + box["width"] < st["box"][0] or wide:  # a drawer over the page may lie over its own button
+                    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                    gone(name)
+                    ask(name, button)
+                # Settings gives it back as it was, scrolled to its foot too.
+                foot = """(n) => { const b = document.querySelector(`#${n} .side-body`); b.scrollTop = 99999; return [b.scrollTop, Boolean(document.getElementById(n).open)]; }"""
+                page.add_style_tag(content=".side-room { min-height: 1600px; }")
+                was = page.evaluate(foot, name)
+                page.evaluate("location.hash = 'settings'")
+                page.wait_for_function("(n) => !document.getElementById('settings').hidden && !document.getElementById(n).open", arg=name)
+                page.keyboard.press("Escape")
+                page.wait_for_function("(n) => document.getElementById(n).open", arg=name)
+                laid(page)
+                kept = page.evaluate("(n) => [document.querySelector(`#${n} .side-body`).scrollTop, document.getElementById(n).open]", name)
+                wall.check(was[0] > 500 and kept == was, f"{title} at {width}: Settings gives it back, scrolled as it was", [was, kept])
+                page.mouse.click(st["box"][0] - (40 if wide else 4), 880)  # the page's foot, clear of the cards' buttons; where it lies over the page, right beside it
+                laid(page)
+                still = now(name)["open"]
+                wall.check(still == ([name] if wide else []), f"{title} at {width}: its button shuts it, and a click outside {'leaves it' if wide else 'does too'}", still)
+                if wide:
+                    page.click(f"#{name} .side-close")
+                    gone(name)
+        wall.check(len({json.dumps(v) for v in looks.values()}) == 1, f"at {width}: every drawer has the same title, ×, place and width", looks)
+        differ = {part: {n: s[0][part] for n, s in shells.items()} for part in shells["ledger"][0] if len({s[0][part] for s in shells.values()}) > 1}
+        parts = {json.dumps(s[1]) for s in shells.values()}
+        wall.check(not differ and parts == {json.dumps([["side-edge", "side-body", "side-live"], ["side-head", "side-room"], ["side-words", "side-close"], ["side-title", "side-line"], ["side-content"]])},
+                   f"at {width}: the header and the frame hold the same parts in every drawer, and look the same", [differ, sorted(parts)])
+        beside = page.evaluate(EDGE_NOW)
+        wall.check(beside == [], f"at {width}: nothing but the drawers stands at the right edge from top to bottom", beside)
+
+        # One text size, whichever drawer it is set in.
+        name, button, *_ = shown[0]
+        ask(name, button)
+        page.keyboard.press("Control+=")
+        sizes = {name: now(name)["zoom"]}
+        page.click(f"#{name} .side-close")
+        for name, button, *_ in shown[1:]:
+            ask(name, button)
+            sizes[name] = now(name)["zoom"]
+            page.click(f"#{name} .side-close")
+        if wide:
+            # Today's streams end where the edge begins, and a press on the edge that goes nowhere moves nothing.
+            ask("ledger", "ledger-open")
+            page.click("#day-pill")
+            page.wait_for_function("document.getElementById('wc-plot').checkVisibility() && document.getElementById('wc-plot').getBoundingClientRect().width > 0")
+            laid(page)
+            today = page.evaluate(EDGE_AT, "ledger")
+            box = now("ledger")["box"]
+            for beside in (-9, 9):
+                page.mouse.click(box[0] + beside, 450)
+                laid(page)
+            wall.check(today["under"] == [] and today["least"] >= 24 and now("ledger")["box"] == box, f"at {width}: beside Today's streams the edge is over nothing to press, and a click on it changes no width", [today, box, now("ledger")["box"]])
+            page.click("#agents-pill")
+            page.click("#ledger .side-close")
+        wall.check(set(sizes.values()) == {1.1}, f"at {width}: Ctrl + in one drawer is every drawer's text", sizes)
+
+        if wide:
+            # One takes the other's place; the edge dragged on one is every one's width; full by drag and by button; its tab.
+            held, widths = [], {}
+            for name, button, *_ in shown:
+                ask(name, button)
+                held.append(now(name)["open"])
+            wall.check(held == [[d[0]] for d in shown], f"at {width}: opening one replaces the other", held)
+            for at, (name, button, title, tab) in enumerate(shown):
+                if not page.evaluate("(n) => document.getElementById(n).open", name):
+                    ask(name, button)
+                before = now(name)["box"]
+                to = width - 360 - 40 * at
+                drag(page, (before[0], 450), to)
+                page.mouse.up()
+                laid(page)
+                other = shown[(at + 1) % len(shown)]
+                ask(other[0], other[1])
+                widths[name] = [now(other[0])["box"][0], to]
+                ask(name, button)
+                drag(page, (now(name)["box"][0], 450), 60)
+                page.mouse.up()
+                laid(page)
+                full = [now(name)["mode"], *now(name)["box"][::2]]
+                page.keyboard.press("Escape")
+                laid(page)
+                # The expand button: out of sight until the pointer or the keyboard is at the edge.
+                sight = "(n) => getComputedStyle(document.querySelector(`#${n} .side-expand`)).opacity"
+                page.mouse.move(200, 880)
+                page.focus(f"#{name} .side-close")
+                seen = [page.evaluate(sight, name)]
+                page.focus(f"#{name} .side-grip")
+                seen.append(page.evaluate(sight, name))
+                page.keyboard.press("Tab")
+                seen += [page.evaluate(sight, name), page.evaluate("document.activeElement.className")]
+                page.focus(f"#{name} .side-close")
+                page.mouse.move(now(name)["box"][0] + 2, 300)
+                seen.append(page.evaluate(sight, name))
+                wall.check(seen == ["0", "1", "1", "side-expand", "1"], f"{title} at {width}: the edge shows its expand button to the pointer and to the keyboard, and only then", seen)
+                page.click(f"#{name} .side-expand")
+                laid(page)
+                full += [now(name)["mode"], *now(name)["box"][::2]]
+                page.click(f"#{name} .side-expand")
+                laid(page)
+                wall.check(full == ["full", 0, width, "full", 0, width] and now(name)["mode"] == "docked", f"{title} at {width}: a drag to the far left fills the window, and so does the button at its edge", full)
+            wall.check(all(abs(got - to) <= 2 for got, to in widths.values()), f"at {width}: the edge dragged on one drawer is the next one's width", widths)
+            for name, _, title, tab in shown:
+                if tab:
+                    page.keyboard.press("Escape")
+                    for d in now(name)["open"]:
+                        page.click(f"#{d} .side-close")
+                    page.click(f"#{tab}")
+                    laid(page)
+                    wall.check(now(name)["open"] == [name], f"{title} at {width}: its tab opens it", now(name)["open"])
+        # A restart: as it was left where it docks; over the page it would hide the wall, so it waits.
+        if width in (1280, 960):
+            for name, button, title, _ in shown:
+                for left in ("open", "shut"):
+                    if (name in now(name)["open"]) != (left == "open"):
+                        if left == "shut":
+                            page.click(f"#{name} .side-close")
+                        else:
+                            ask(name, button)
+                    page.reload()
+                    painted(page, "document.querySelectorAll('#wall > .card').length > 0")
+                    page.evaluate(fed, [news, OPEN_WORK])
+                    laid(page)
+                    got = now(name)["open"]
+                    if wide:
+                        wall.check(got == ([name] if left == "open" else []), f"{title} at {width}: left {left}, it is {left} after a restart", got)
+                    elif left == "open":
+                        wall.check(got == [], f"{title} at {width}: over the page it does not open by itself after a restart", got)
+        page.close()
+    # The phone wall in a window wide enough to dock What's new, a tablet's: its streams leave the edge its gap too.
+    page = wall.browser.new_page(viewport={"width": 1366, "height": 1024}, reduced_motion="reduce")
+    watch(page)
+    as_served(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.click("#day-pill")
+    day_drawn(page)
+    page.evaluate("document.getElementById('whatsnew-past').click()")  # its mark there waits for something new
+    page.wait_for_function("document.getElementById('whatsnew').dataset.mode === 'docked'")
+    laid(page)
+    edge = page.evaluate(EDGE_AT, "whatsnew")
+    wall.check(edge["off"] and edge["under"] == [], "on the phone wall at 1366 the edge is over nothing of Today's streams", edge)
+    page.close()
+
+
 def amber_door_sidepanel(wall):
     """Amber Door (#600) shares sidepanel.js with the Ledger: docked push at
     1920, Auto density re-measures, double-click resets width, a dialog over the page at 945."""
@@ -11885,6 +12158,7 @@ def main() -> int:
             theme_retry_waits_before_loading,
             living_backdrop_and_arrival_motifs,
             amber_door_sidepanel,
+            every_drawer,
             water_clock,
             water_clock_wheel,
             water_clock_line_under_mouse,

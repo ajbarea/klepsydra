@@ -1664,11 +1664,12 @@ def flow_e(run, browser, port, needs):
     pw.close()
 
     # Whatever scrolls, on the header, the × or the edge, moves the drawer's list or nothing, never the page.
-    # Read once nothing has moved for 200 ms: a scroll by key is animated, and slow on a busy machine.
-    moved = """async () => {
+    # Read once nothing has moved for 200 ms: a scroll by key is animated, and slow on a busy machine. Where something must
+    # move (`must`), not before it has begun, within the 3 s.
+    moved = """async (must) => {
       const now = () => [scrollY, Math.round(document.querySelector('dialog[open] .side-body').scrollTop)];
       let last = now();
-      for (let still = 0, turn = 0; turn < 60 && (turn < 6 || still < 4); turn++) {
+      for (let still = 0, turn = 0; turn < 60 && (turn < 6 || still < 4 || (must && String(last) === '0,0')); turn++) {
         await new Promise((next) => setTimeout(next, 50));
         const at = now();
         still = String(at) === String(last) ? still + 1 : 0;
@@ -1699,13 +1700,13 @@ def flow_e(run, browser, port, needs):
             at = ph.locator(f"#{name} .side-title").bounding_box()
             ph.mouse.move(at["x"] + 20, at["y"] + 10)
             ph.mouse.wheel(0, 200)
-            got["wheel"] = ph.evaluate(moved)
+            got["wheel"] = ph.evaluate(moved, True)
             for part in (".side-title", ".side-close"):
                 for key in ("PageDown", "End") + (("ArrowDown",) if name == "ledger" else ()) + ((" ",) if part == ".side-title" else ()):  # Needs you's arrows walk its items
                     ph.evaluate("(n) => (document.querySelector(`#${n} .side-body`).scrollTop = 0)", name)
                     ph.focus(f"#{name} {part}")
                     ph.keyboard.press(key)
-                    got[f"{part} {key}"] = ph.evaluate(moved)
+                    got[f"{part} {key}"] = ph.evaluate(moved, True)
             run.check(room > 100 and all(y == 0 and top > 20 for y, top in got.values()), f"E at {width}: the wheel and the keys on {name}'s header scroll the drawer and not the page", [room, got])
             ph.add_style_tag(content=f"#{name} .side-room {{ min-height: 0; height: 40px; overflow: hidden; }}")
             still = {}
@@ -1731,9 +1732,9 @@ def flow_e(run, browser, port, needs):
     pt.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
     pt.tap("#ledger-open")
     pt.wait_for_timeout(200)
-    got = pt.evaluate("(() => { const b = document.querySelector('#ledger .side-expand'), c = getComputedStyle(b); return [matchMedia('(hover: none)').matches, c.opacity, c.pointerEvents]; })()")
+    got = pt.evaluate("(() => { const b = document.querySelector('#ledger .side-expand'), c = getComputedStyle(b); return [matchMedia('(hover: none)').matches, c.opacity, c.pointerEvents, b.getBoundingClientRect().right < document.querySelector('#ledger .side-title').getBoundingClientRect().left]; })()")
     pt.tap("#ledger .side-expand")
-    run.check(got == [True, "1", "auto"] and pt.evaluate("document.getElementById('ledger').dataset.mode") == "full", "on a touch screen the full screen button shows and works", got)
+    run.check(got == [True, "1", "auto", True] and pt.evaluate("document.getElementById('ledger').dataset.mode") == "full", "on a touch screen the full screen button shows, beside the words and not over them, and works", got)
     ctx.close()
 
     # Nothing waiting (no ask, no blocked session): opening the panel focuses its title.
