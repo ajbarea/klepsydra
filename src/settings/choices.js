@@ -22,6 +22,7 @@ const LAYOUT_ART = {
  * The control for `row`, of type "seg" or "cards". `run(value, busy)` applies a pick, `labelled(el)` names
  * a group after its row, `flush` saves a pick still waiting as the group lets go of the focus, and
  * `faces(id)` resolves with a cast's faces. Returns its elements (`parts`), `pick(value)` and `show(view)`.
+ * @part Setting's choices: the choices of one setting, as a row or as cards with pictures. Not: a choice outside the settings.
  */
 export function choices({ row, labelled, run, flush, faces }) {
   const { type } = row.control;

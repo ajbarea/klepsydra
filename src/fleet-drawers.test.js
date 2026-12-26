@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { code } from "../scripts/ui-parts.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHELL = "src/fleet/sidepanel.js";
@@ -40,9 +41,6 @@ function split(s, at) {
 /** What each selector of a rule styles, without what it only asks about: `.a > .b:has(.c)` is `.b`. */
 const subjects = (selector) => split(selector, ",").map((s) => split(s, " >+~\n\t").at(-1) ?? "")
   .map((s) => s.replace(/:(has|not)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, ""));
-
-/** A script without its comments, each of which stands on lines of its own or ends one after two spaces or a semicolon. */
-const code = (js) => js.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "").replace(/(^[ \t]*|[;,{})] )\/\/.*$/gm, "$1");
 
 const rules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
   .map(([, selector, body]) => ({ selector: selector.trim(), body: body.split(";").map((d) => d.trim()).filter(Boolean) }));

@@ -16,6 +16,7 @@ export const heldEnter = (e) => e.repeat && e.key === "Enter";
 /**
  * Arrows walk `menu`'s items and wrap, Home and End go to the ends, Escape shuts it with the focus back on its button,
  * and Tab shuts it and moves on. `close(refocus)` shuts it.
+ * @part Menu's keys: a `role="menu"` list of actions under a button; you write its `role="menuitem"` buttons. Not: a choice that stays on screen.
  */
 export function wireMenuKeys(menu, close) {
   menu.addEventListener("keydown", (e) => {
