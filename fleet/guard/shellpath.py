@@ -130,7 +130,6 @@ class Seg:
 
     def __init__(self, parent=None, scope=0, groups=()):
         self.words, self.strings, self.bodies, self.redirs = [], [], [], []
-        self.typed = []  # of its heredoc bodies, those bash passes on as typed (<<'E')
         self.dups = []  # [n]>&digit, >&-, <&digit: a descriptor copied or closed, never a file
         self.subst_words = set()  # indexes of words holding a substitution
         self.glob_words = set()  # indexes of words with an unquoted * ? [ or {
@@ -518,8 +517,6 @@ class Lexer:
             if not quoted:
                 self.expansions(text, (seg, -1))
                 text = unescape_dq(text)  # what a shell reading the body gets
-            elif not strip:
-                seg.typed.append(text)
             seg.bodies.append(text)
         return min(i, n)
 

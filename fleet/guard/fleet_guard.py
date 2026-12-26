@@ -288,11 +288,13 @@ NARROW = way("narrow", "Name the files or folders inside it that you mean, none 
 NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
 FULL_PATH = way("name-folder", "Name the file by its absolute path: the guard takes a cd as one that may fail, which leaves the file here.")
+IN_SCRIPT = way("name-folder", "If the script writes it in another folder, name it there by its absolute path, in one string.")
 FULL_REPO = way("name-folder", "Name the repository in the git command itself, git -C DIR with its absolute path: the guard takes a cd as one that may fail, which leaves git here.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
 READ_SETTING = way("read", "claude has no config command now, so its words would be a prompt: to read a setting, use the Read tool on its settings file.")
 ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
+APART = way("text", "If that is only text (a search pattern, a heredoc's lines), it counts as code because a shell runs in the same call: give the shell a call of its own", "bash FILE", ", and read what it wrote in the next")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
 END_OWN = way("end-own", "To end processes you started, type their numbers out, in a call of its own", "kill PID")
@@ -412,6 +414,15 @@ class Ctx:
         self.make_left -= steps
         if self.make_left < 0:
             raise TooMuch
+
+    def add_way(self, way, since):
+        """Put WAY first among the ways out of each refusal after the first SINCE."""
+        for i in range(since, len(self.findings)):
+            kind, reason = self.findings[i]
+            ways = self.details[i]["ways"]
+            if ways and way not in ways:
+                self.findings[i] = (kind, reason.replace(ways[0][1], f"{way[1]} {ways[0][1]}", 1))
+                self.details[i]["ways"] = (way, *ways)
 
     def deny(self, kind, reason, *ways, path=None):
         """A refusal: what is wrong, then the WAYS out. It ends with the folders the
@@ -833,37 +844,6 @@ def defined_functions(segs):
     return {f for f in out if re.fullmatch(r"[A-Za-z_][\w.-]*", f)}
 
 
-# Programs that can only print what they read, whatever their words say, by their plain names (./head is any program).
-PRINTERS = {"grep", "egrep", "fgrep", "echo", "cat", "head", "tail", "cut", "wc", "tr", "ls"}
-# A way for one command's words to reach the next: $_, by any name for it, and the call's own text in $BASH_COMMAND or /proc.
-CARRIED = re.compile(r"\$\{!|(?<!\w)_(?!\w)|BASH_|/proc/")
-
-
-def printed_only(cmd, segs, every, ctx):
-    """ids of the commands of SEGS whose words only reach the terminal, so no shell beside them
-    can run one (#1140): in `bash t.sh | grep -o 'a request.\\{0,90\\}'` the pattern is text.
-    A command counts when it and the rest of its pipeline are PRINTERS and write no file. The
-    call must be a flat list (EVERY: SEGS with the empty ones, whose operators count) of
-    PRINTERS, `bash FILE`s, awk, gh, git log, git worktree and NAME=VALUEs: none gives a
-    program's name a new meaning, and no word is carried over."""
-    if ctx.renames or CARRIED.search(cmd) or any(s.sep == "(" or s.words[:1] and s.words[0] in shellpath.KEYWORDS for s in every):
-        return set()
-    out, prints, piped = set(), True, False  # PIPED: into the command read just before (SEGS from their end)
-    for s in segs[::-1]:
-        pi = program_index(s.words)
-        name = s.words[pi] if pi < len(s.words) else ""
-        git = name == "git" and s.words[pi + 3 if s.words[pi + 1 : pi + 2] == ["-C"] else pi + 1 :][:1] in (["log"], ["worktree"])
-        if not (git or name in PRINTERS or name in ("", "awk", "gh") or name in ("bash", "sh") and run_file_index(s.words, pi) is not None):
-            return set()
-        if s.parent is None:  # (a substitution's output goes into another command's words)
-            files = any(">" in op and t != "/dev/null" for op, t in s.redirs) or any(fd not in ("1", "2") for _, fd in s.dups)
-            prints = (prints or not piped) and not files and name in PRINTERS
-            piped = s.sep in ("|", "|&")
-            if prints:
-                out.add(id(s))
-    return out
-
-
 def run_code(s, pi):
     """The code a shell the command at PI of S starts runs: (its program, a
     pattern that may name a shell read as sh; the texts it is given as code;
@@ -971,7 +951,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         # (bash -n FILE runs nothing, so beside programs that only read, the text is no command)
         reads = all(i < len(w) and (parse_only(w, i) or w[i] in XARGS_READS) for w, i in progs)
         runner = not reads and any(base(w[i]) in RUNNERS for w, i in progs if i < len(w))
-    texty, printed = {}, set()
+    texty = {}
 
     def text_ok(seg):
         """Whether SEG's quoted parts and heredoc bodies are only text."""
@@ -979,7 +959,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             return texty[id(seg)]
         pi = program_index(seg.words)
         here_s, env_s = where.get(id(seg), start), walked.env_at.get(id(seg), env)  # (check_sed's own key)
-        ok = (not runner or id(seg) in printed) and kind_of(seg, pi, ctx, here_s, env_s) == "no-exec"  # a confused lexer set runner
+        ok = not runner and kind_of(seg, pi, ctx, here_s, env_s) == "no-exec"  # a confused lexer set runner
         if ok and seg.parent is not None:
             psg, idx = seg.parent
             if idx == -1:  # in a redirect target or a heredoc body: text if its owner's are
@@ -1033,8 +1013,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
         ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
-    if runner and lx.ok and depth == 0:
-        printed = printed_only(cmd, segs, lx.segs, ctx)
     names = protected_names(segs, ctx, where, env, shell, walked.env_at)
     if depth == 0 or real:  # at every level a shell runs (bash -c, a heredoc bash reads)
         check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok, shell)
@@ -1085,7 +1063,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 ctx.posix = True  # (os.system runs sh)
                 ctx.held = True  # (check_heavy reads what the shell runs, not an interpreter's strings)
                 for text in texts:
-                    check_code(text, ctx, here, depth, env_s, langs, depth == 0 and s is segs[0] and is_script(s, text))  # (first: nothing ran before it to move a path)
+                    check_code(text, ctx, here, depth, env_s, langs)
                     ctx.at, ctx.careful = here, s.careful or here
                 ctx.held, ctx.posix = held, posix
             if not CODE.match(effective_program(words, pi)):
@@ -1098,11 +1076,15 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 whole = ep in ("ssh", "su", "wsl", "wsl.exe", "at", "batch")
                 texts += [w for w in dict.fromkeys([*code, *fed]) if w not in texts and re.search(r"[\s;&|()<>$`'\"\\*?[{]", w)]
                 ctx.held = held or (pi < len(words) and takes_slot(words, pi))
+                apart = runner and lx.ok and kind_of(s, pi, ctx, here, env_s) == "no-exec"  # (text, were no shell beside it)
                 script, ctx.script = ctx.script, ctx.script or ep == "sed" or (ep == "watch" and any("sed" in t for t in texts))
                 for text in texts:
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     ctx.posix = posix or ((real_text or not free) and ep not in ("bash", "zsh", "eval"))  # (watch, at and tmux run sh)
+                    before = len(ctx.findings)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
+                    if apart:
+                        ctx.add_way(APART, before)
                     ctx.at, ctx.careful = here, s.careful or here
                 ctx.script, ctx.posix = script, posix
                 ctx.held = held
@@ -1584,159 +1566,11 @@ def spawn_args(text):
     return out
 
 
-# What a Python script may use for script_writes to follow it: syntax, built-in functions,
-# modules, methods that only read or work on text, and attributes that are data.
-PY_NODES = set("""
-Module Expr Assign AugAssign FunctionDef arguments arg Return For While If With withitem Assert Pass Break Continue Global
-Import ImportFrom alias Call keyword Name Attribute Constant BinOp BoolOp UnaryOp Compare IfExp Subscript Slice List Tuple
-Dict Set JoinedStr FormattedValue Starred ListComp SetComp DictComp GeneratorExp comprehension Load Store
-""".split())
-PY_CALLS = set("print len str int float bool list dict set tuple sorted enumerate zip range min max sum any all repr isinstance".split())
-PY_MODULES = {"json", "os", "pathlib", "re", "sys"}
-PY_METHODS = set("""
-read read_text read_bytes readlines splitlines split strip lstrip rstrip count find rfind index rindex join format startswith endswith
-lower upper append extend insert pop items keys values get sub search match findall finditer compile fullmatch group groups escape
-load loads dump dumps write exists is_file encode decode
-""".split())
-PY_DATA = {"stdout", "stderr", "name", "stem", "suffix", "DOTALL", "MULTILINE", "M", "S"}
-
-
-def script_writes(text):
-    """The files Python script TEXT writes, as it names them, or None unless the guard can follow
-    every one (#1140): M = Path('/a/memory'), then sub('x.md', ..) writing M / f, is /a/memory/x.md.
-    A name stands for every text the script gives it anywhere. A call, module, attribute or
-    syntax not listed above, or a file named by anything but literal texts joined, is None."""
-    import ast  # (here: only a script about to be refused pays for them)
-    from pathlib import PurePosixPath
-
-    if any(re.match(r"\s*#.*coding[:=]", x) for x in text.split("\n")[:2]):
-        return None  # (a coding line makes other code of the same bytes)
-    try:
-        nodes = list(ast.walk(ast.parse(text)))
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return None
-    if any(type(n).__name__ not in PY_NODES and not isinstance(n, (ast.operator, ast.unaryop, ast.boolop, ast.cmpop)) for n in nodes):
-        return None
-    calls = [n for n in nodes if isinstance(n, ast.Call)]
-    called = {id(c.func) for c in calls}
-    owners = {id(n.value) for n in nodes if isinstance(n, ast.Attribute)}
-    defs, bound, imported = {}, {}, set()  # BOUND: name -> each expression it is set to (None: not followed)
-    for n in nodes:
-        if isinstance(n, ast.FunctionDef):
-            if n.name in defs or n.args.posonlyargs or n.args.kwonlyargs:
-                return None
-            defs[n.name] = n
-        elif isinstance(n, (ast.Import, ast.ImportFrom)):
-            ok = PY_MODULES if isinstance(n, ast.Import) else {"Path"} if n.module == "pathlib" else ()
-            if any(a.asname or a.name not in ok for a in n.names):
-                return None
-            imported |= {a.name for a in n.names}
-    single = {id(t): n.value for n in nodes if isinstance(n, ast.Assign) for t in n.targets}
-    for n in nodes:
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
-            bound.setdefault(n.id, []).append(single.get(id(n)))
-    for f in defs.values():
-        for x in (f.args.vararg, f.args.kwarg):
-            if x:
-                bound.setdefault(x.arg, []).append(None)
-        for i, x in enumerate(f.args.args):
-            got = bound.setdefault(x.arg, [])
-            for c in calls:
-                if isinstance(c.func, ast.Name) and c.func.id == f.name:
-                    plain = i < len(c.args) and not any(isinstance(y, ast.Starred) for y in c.args)
-                    got.append(c.args[i] if plain else None)
-    own = {*bound, *defs}
-    if own & (PY_CALLS | PY_MODULES | {"open", "Path"}):
-        return None  # (a name of two meanings)
-
-    def path_call(n):
-        f = n.func
-        return isinstance(f, ast.Name) and f.id == "Path" or isinstance(f, ast.Attribute) and f.attr == "Path" and isinstance(f.value, ast.Name) and f.value.id == "pathlib"
-
-    left = [5000]  # steps, so a chain of names each used twice ends
-
-    def texts(n, inside=()):
-        """Every text expression N may stand for, or None."""
-        left[0] -= 1
-        if left[0] < 0:
-            return None
-        if isinstance(n, ast.Constant) and isinstance(n.value, str):
-            return {n.value}
-        if isinstance(n, ast.Name) and n.id in bound and n.id not in inside:
-            each = [texts(x, (*inside, n.id)) for x in bound[n.id]]
-            return None if None in each else set().union(*each)
-        whole, parts = False, []  # WHOLE: a Path, which drops a last / (f"{Path('/a/b/')}c" is /a/bc)
-        if isinstance(n, ast.Call) and path_call(n) and len(n.args) == 1:
-            whole, parts = True, n.args
-        elif isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Div, ast.Add)):
-            whole, parts = isinstance(n.op, ast.Div), [n.left, n.right]
-        elif isinstance(n, ast.JoinedStr):
-            parts = [x.value if isinstance(x, ast.FormattedValue) and x.conversion == -1 and not x.format_spec else x for x in n.values]
-        else:
-            return None
-        out = {""}
-        for x in parts:
-            got = texts(x, inside)
-            if got is None or len(out) * len(got) > 500:
-                return None
-            out = {str(PurePosixPath(a, b)) if whole else a + b for a in out for b in got}
-        return out
-
-    files = []
-    for n in nodes:
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
-            use = id(n) in owners if n.id in PY_MODULES else id(n) in called if n.id in defs or n.id in ("open", "Path") else True
-            if not use or n.id not in own | imported | PY_CALLS | {"open"}:
-                return None
-        elif isinstance(n, ast.Attribute):
-            on = n.value.id if isinstance(n.value, ast.Name) else ""
-            if not (id(n) in called or n.attr in PY_DATA or (on, n.attr) == ("os", "path")):
-                return None
-        elif isinstance(n, ast.Call):
-            f, args = n.func, n.args
-            name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
-            on = f.value.id if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) else ""
-            if name == "open" and on not in PY_MODULES:
-                args = args if isinstance(f, ast.Name) else [f.value, *args]
-                mode = [k.value for k in n.keywords if k.arg == "mode"] + args[1:2]
-                if any(isinstance(x, ast.Starred) for x in args) or any(k.arg not in ("mode", "encoding", "errors", "newline") for k in n.keywords):
-                    return None
-                if mode and not (isinstance(mode[0], ast.Constant) and re.fullmatch("[rbt]+", str(mode[0].value))):
-                    files += args[:1] or [None]
-            elif name in ("write_text", "write_bytes") and isinstance(f, ast.Attribute):
-                files.append(f.value)
-            elif (on, name) == ("os", "replace"):
-                files += args if len(args) == 2 else [None]
-            elif name == "replace" and isinstance(f, ast.Attribute):
-                if len(args) < 2 or any(isinstance(x, ast.Starred) for x in args):  # (Path.replace(target) renames a file)
-                    return None
-            elif not (path_call(n) or (name in PY_METHODS if isinstance(f, ast.Attribute) else name in PY_CALLS or name in defs)):
-                return None
-    named = [texts(n) for n in files]
-    return None if None in named else set().union(*named)
-
-
-def writes_elsewhere(text, ctx):
-    """Whether every file Python script TEXT writes is known, absolute and not protected."""
-    files = script_writes(text)
-    return files is not None and not any(
-        not q.startswith("/") or DEVICE_PATH.match(q) or protected_path(q, ctx) or holds_protected(q, ctx) for f in files for q in (shellpath.normpath(f), realpath(f))
-    )
-
-
-def is_script(s, text):
-    """Whether TEXT is, as typed, the whole program the command S runs: python3 - <<'E'."""
-    typed = s.bodies == s.typed == [text] and not s.redirs and not s.piped
-    return typed and re.fullmatch(r"(/usr/bin/)?python3(\.\d+)?", s.words[0]) is not None and set(s.words[1:]) <= {"-", "-I", "-B", "-S", "-u"}
-
-
-def check_code(text, ctx, bases, depth=0, env=None, langs=(), script=False):
+def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     """Another language's code (python3 -c, node -e, a heredoc for them). With a
     process start in it, each string and each list of strings (an argv) is
     read as a shell command, call by call. With a file write in it, a string
-    that is a path is resolved from every folder the code may run in, unless TEXT is a whole
-    Python SCRIPT and the guard can follow each file it writes to its place (script_writes)."""
-    typed = text
+    that is a path is resolved from every folder the code may run in."""
     # The code runs where its shell stands (BASES, after the command's cd); a
     # cwd= it passes is where its commands stand, and a chdir to a literal
     # folder moves it there.
@@ -1863,7 +1697,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=(), script=False):
         # A relative path from a folder known only at run time: where it lands
         # is unknown, whatever the other folders would make of it.
         if not outright and ("/" in lit or "." in lit.rsplit("/", 1)[-1]) and any(q.startswith(UNKNOWN_DIR + "/") for q in qs):
-            return script and writes_elsewhere(typed, ctx) or deny_unknown(ctx, lit, env)
+            return deny_unknown(ctx, lit, env)
         for q in qs:
             # Any file of the main checkout only when the string names a path (a /
             # or ., a file that exists): a bare word such as "a" is no file there.
@@ -1877,7 +1711,11 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=(), script=False):
             named = named and not (strict and (q == ctx.checkout or not outright))
             hit = protected_path(q, ctx, whole=named)
             if hit or (wipes and holds_protected(q, ctx)):
-                return script and writes_elsewhere(typed, ctx) or deny_protected(ctx, q, holder=not hit)
+                before = len(ctx.findings)
+                deny_protected(ctx, q, holder=not hit)
+                if not outright and in_main_checkout(q, ctx):
+                    ctx.add_way(IN_SCRIPT, before)
+                return
 
 
 # claude options that take the next word as their value (claude --model -p is no -p).

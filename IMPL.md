@@ -1,11 +1,12 @@
 # IMPL: klepsydra main
 
-## Branch fix/guard-1140 (#1140): two harmless calls from the main checkout pass
-- **Slice**: `fleet_guard.py` `printed_only` (beside a `bash FILE`, the words of a pipeline of `PRINTERS` in a flat list are text, unless `CARRIED`) and `script_writes` / `writes_elsewhere` (a whole `python3 - <<'E'` first in the call passes when every file it writes is known, absolute and unprotected);
-  `shellpath.py` `Seg.typed` (the heredoc bodies bash passes on as typed). Both only turn a refusal round: `script_writes` runs when `check_code` is about to refuse.
-- **Decided**: a name stands for every value the script gives it anywhere; anything not on the lists is unknown and stays refused. Quoted text written to a file beside a shell stays code: the shell may run that file.
-- **Verify**: `make test-guard`; the rows from `READ =` on and the mutants from "words printed beside a shell read with a renamed program" on hold each decision.
-- **Next**: review, green CI, merge; the installed guard changes at the next install.
+## Branch fix/guard-1140 (#1140): two harmless calls stay refused, and their refusals name a way that works
+- **Slice**: no verdict changes. `APART` (text beside a shell: give the shell a call of its own) and `IN_SCRIPT` (a relative name in a script: write the absolute path in one string) lead the ways out, put there by `Ctx.add_way`.
+- **Decided**: two rules that let the calls pass were built and dropped. The first review broke both (`${X:=...}`, a split `${!X}`, `0<&3`, `os.name = 'nt'`, a link moved while the script waits), and they helped 6 of 1,046 logged refusals;
+  versions small enough to trust would help 4. A text beside a shell can reach it in more ways than a list can hold. The tries are in the PR's history (d5d1d4cb).
+- **Measured** on the logged refusals that main still refuses: 163 get `APART`, and 151 of them pass once the shell is in another call; 7 get `IN_SCRIPT`.
+- **Verify**: `fleet heavy bash fleet/guard/test_all.sh checks`; the rows from `GREP =` on and the last 7 mutants in `test_guard.py`.
+- **Next**: a second independent review, then merge; the installed guard follows by its own step.
 
 ## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
 - **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's

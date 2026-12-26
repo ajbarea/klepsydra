@@ -52,11 +52,9 @@ It reads the command as text and runs nothing. It splits it wherever bash could
 start a command, and reads every quoted string, heredoc body and comment as code
 unless bash certainly treats it as text: an argument of a program that runs
 nothing, such as `grep`, `git commit -m` or `gh pr create --body`. A command it
-cannot split is read as code throughout. Beside a shell (`bash t.sh | grep -o 'a.*b'`)
-quoted text counts as code too, because the shell may run it, except the words of `grep`,
-`cat`, `head` and the few others that can only print (`PRINTERS`), when their pipeline ends
-on the terminal, the call is a plain list of these, `bash FILE`, `awk`, `gh`, `git log` and
-`git worktree`, and nothing such as `$_` carries a word on (#1140). A path resolves where bash stands at
+cannot split is read as code throughout. Beside a shell (`bash t.sh | grep -o 'a.*b'`) every quoted
+text counts as code, because a variable, an array or a descriptor can carry it to that shell: the refusal
+says to give the shell a call of its own (#1140). A path resolves where bash stands at
 that point (`shellpath.py`): after each earlier `cd`, inside a `( )` or `$(...)`
 only until it closes, and for inline interpreter code, from its shell's folder.
 `2>&1`, `>&-` and `<&3` name no file. sed is read as GNU sed reads it: its
@@ -109,11 +107,8 @@ guarded calls. Marking changes no verdict: the call stays refused.
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
 reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
-strings name. One case is followed further (#1140): a Python script given whole as the call's first
-command, `python3 - <<'E'`. It passes when every file it writes is built from literal
-text, absolute and unprotected, so `M = Path('/tmp/notes')`, then `(M / 'x.md').write_text(s)`,
-is a write to `/tmp/notes/x.md` wherever the call stands. A call, module or syntax outside a
-short list, or a folder from the environment, a program or the current folder, keeps it refused. The needs-you check runs at every level a shell runs.
+strings name. A relative name counts as one in the folder the call stands in, even when the script
+joins it to another folder, so the refusal asks for the absolute path in one string (#1140). The needs-you check runs at every level a shell runs.
 
 A poll is judged by its loop, not by its words. A `while`, `until` or `watch` that reads
 the same PR each round is refused; a `for`, `select` or `while read` only when it also
