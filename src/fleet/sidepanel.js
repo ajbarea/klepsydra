@@ -299,9 +299,9 @@ function shell(dialog, name, title, content, art) {
  * and `tab`, where it has one, opens it from the page's right edge.
  * `active()` says whether it is a drawer now (Needs you is a page in two of its
  * layouts); `returnTo()` is where focus goes when closed (×, Esc, outside);
- * `onOpen(byItself)` (true as the page loads or Settings lets go),
- * `onShut(forGood, byButton)` (`forGood` false when shut for a while, as
- * Settings does) and `onLayout()` run at those points. The api's
+ * `onOpen()`, `onShut(forGood, byButton)` (`forGood` false when shut for a
+ * while, as Settings does) and `onLayout(anew)` (`anew`: the dialog was shut
+ * and shown again, in another mode or not) run at those points. The api's
  * `line` is the header's one plain line, for the drawer to fill.
  */
 export function createSidePanel({
@@ -324,7 +324,7 @@ export function createSidePanel({
     if (head.offsetHeight) dialog.style.setProperty("--side-head", `${head.offsetHeight}px`);
   };
 
-  function layout() {
+  function layout(anew = false) {
     const want = dragged ?? edge.width;
     width = clampWidth(want, innerWidth);
     const max = clampWidth(Infinity, innerWidth);
@@ -353,7 +353,7 @@ export function createSidePanel({
     if (on) button.setAttribute("aria-expanded", String(view !== "shut"));
     else if (!wireButton) button.removeAttribute("aria-expanded");
     edge.mark();
-    onLayout();
+    onLayout(anew);
   }
 
   /** Where the focus of a shut panel goes: its tab while that shows. */
@@ -372,7 +372,7 @@ export function createSidePanel({
     dialog.dataset.mode = mode;
     if (mode === "docked") dialog.show();
     else dialog.showModal();
-    layout();
+    layout(true);
     measureHead(); // now: what opens the drawer may bring a row into view before the observer runs
     // show() focuses the first control inside; a panel reopened at load
     // leaves focus where it was, and one over the page starts at its title.
@@ -405,7 +405,7 @@ export function createSidePanel({
     if (remember) store(VIEW, view);
     if (was === "shut" && view !== "shut") {
       dialog.classList.toggle("side-arrives", !quiet && !replaces); // it slides in when asked for: not in another's place, back from Settings or as the page loads
-      onOpen(quiet);
+      onOpen();
     }
     place(view === "shut" ? false : focus);
     edge.changed(api);
@@ -460,7 +460,7 @@ export function createSidePanel({
     place(dialog.contains(at) ? at : false);
     edge.changed(api);
   });
-  addEventListener("resize", layout);
+  addEventListener("resize", () => layout());
   // A key acts unless another dialog is in front: a modal keeps the focus
   // inside itself, so focus elsewhere means another. A panel on the same
   // edge does not count: opening this one shuts it.
@@ -492,8 +492,10 @@ export function createSidePanel({
     grip.setPointerCapture(e.pointerId);
     resizing = true;
     const had = dialog.contains(document.activeElement);
+    // The edge keeps the distance it was taken hold of at, so it does not jump to the pointer, and a press alone moves nothing.
     let x = e.clientX;
-    const reach = () => document.documentElement.clientWidth - x;
+    const off = view === "full" ? 0 : x - (document.documentElement.clientWidth - width);
+    const reach = () => document.documentElement.clientWidth - x + off;
     const move = (m) => {
       x = m.clientX;
       if (frame) return;
@@ -528,7 +530,7 @@ export function createSidePanel({
       else layout();
       edge.onResized();
     };
-    const done = () => end(true);
+    const done = () => end(x !== e.clientX);
     const undo = () => end(false);
     // Escape takes the drag back and does nothing else, wherever the focus is.
     const escape = (k) => {
@@ -601,7 +603,7 @@ export function createSidePanel({
     takes: 0,
     covers: false,
     fills: false,
-    layout,
+    layout: () => layout(),
     showText,
     /**
      * Open as it was left, at the page's start (the edge calls it once all are wired). Only where it docks:

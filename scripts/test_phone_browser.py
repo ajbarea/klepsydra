@@ -431,6 +431,35 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
     (folder / "ci.json").unlink()
 
 
+def check_beside_a_drawer(run, browser, addr, folder, snapshot, shot):
+    """#1072: in a window wide enough to dock What's new, a tablet's, what the page had to press stays clear of the
+    drawer and of its edge: the usage row, and the × of a stream's sheet, at the default width and the widest."""
+    snapshot_file(snapshot)
+    for width in (1200, 1366, 1920):
+        ctx = browser.new_context(viewport={"width": width, "height": 1024}, is_mobile=True, has_touch=True, reduced_motion="reduce")
+        page = ctx.new_page()
+        page.goto(f"http://{addr}/")
+        wait_until(page, "document.querySelectorAll('#wall > .card').length > 0 && document.getElementById('usage-open')?.checkVisibility()", 15)
+        page.evaluate("document.getElementById('whatsnew-past').click()")  # its mark in the status sheet waits for something new
+        docked = wait_until(page, "document.getElementById('whatsnew').dataset.mode === 'docked'", 5)
+        edge = "document.querySelector('#whatsnew .side-grip').getBoundingClientRect().left"
+        row = page.evaluate(f"document.getElementById('usage-open').getBoundingClientRect().right - {edge}")
+        page.locator("#day-pill").tap()
+        wait_until(page, "document.querySelector('#water-clock .src[data-key]')?.checkVisibility()", 10)
+        page.locator("#water-clock .src[data-key]").first.tap()
+        wait_until(page, "document.getElementById('wc-detail').checkVisibility()", 5)
+        got = []
+        for way in ("", "End"):
+            if way:
+                page.focus("#whatsnew .side-grip")
+                page.keyboard.press(way)
+                page.wait_for_timeout(300)
+            got.append(page.evaluate(f"""(() => {{ const d = document.getElementById('wc-detail'), b = [...d.querySelectorAll('button')].find((x) => /close/i.test(x.getAttribute('aria-label') ?? '')), r = b.getBoundingClientRect();
+              return [d.getBoundingClientRect().right <= document.getElementById('whatsnew').getBoundingClientRect().left + 1, r.right <= {edge}, b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))]; }})()"""))
+        run.check(docked and row <= 1 and got == [[True] * 3] * 2, f"at {width}, beside What's new, the usage row and a stream's sheet with its × are clear of the drawer", [docked, row, got])
+        ctx.close()
+
+
 def check_header(run, browser, addr, folder, snapshot, shot):
     """#927: the header is one row whatever it has to say, in both orientations
     and both schemes, and its button opens the one sheet that says it all."""
@@ -1525,6 +1554,7 @@ def main() -> int:
                 check_streams(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 check_look(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 check_look_edges(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
+                check_beside_a_drawer(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 check_header(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 snapshot_file(snapshot)
 

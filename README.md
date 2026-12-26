@@ -1518,6 +1518,8 @@ open from the right edge in one shared drawer (`src/fleet/sidepanel.js` and
 - **Full screen.** Point at the edge, or Tab to it, and a small button appears
   that fills the window without a drag. Esc, the same button, or a drag of the
   edge back to the right returns it to where it was.
+- **Esc beside the page.** It shuts a drawer the focus is in. Pressed in the page it
+  leaves the drawer open, except Needs you, which is also one of the wall's views.
 - **From the keyboard.** On the focused edge, Enter shuts the drawer and moves
   focus to its tab, where Enter or Space opens it again. Home at the
   narrowest width shuts it, End at the widest fills the window. In full,

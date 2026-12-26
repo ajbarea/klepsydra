@@ -3401,6 +3401,7 @@ function showView() {
     showDensity(); // measured again: the cards had no size while hidden
     scrollTo(0, wallScroll);
     settingsButton.focus({ preventScroll: true });
+    placeDoor(); // the bar is back: a drawer given back too tall would lose its place at the foot
     edge.release();
   }
 }

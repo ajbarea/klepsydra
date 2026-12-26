@@ -140,7 +140,6 @@ export function createWhatsNew({ button, dialog, edge, person, host, stand, open
   let shown = null; // the one on show, whose new changes stay marked while they are read
   let shownDay = ""; // the date it was filled on, which its days are named by
   let arrival = 0; // one a time the river plays in
-  let playedIn = null; // the drawer's mode as it last did
   let told = null; // what the last look kept here covered
   let turn = 0; // one a time the drawer opens: a list that comes late for the last one is dropped
   let resuming = false; // shut for a while (Settings): the list waits as it is
@@ -154,8 +153,8 @@ export function createWhatsNew({ button, dialog, edge, person, host, stand, open
     name: "whatsnew", title: "What's new", dialog, content: make("div", {}, note, body), art: slot, button, edge,
     returnTo: () => [from, button].find(usable) ?? home(),
     onOpen: () => show(),
-    onLayout: () => {
-      if (body.classList.contains("wn-arrive") && dialog.dataset.mode !== playedIn) settle();
+    onLayout: (anew) => {
+      if (anew && body.classList.contains("wn-arrive")) settle();
     },
     onShut: (forGood) => {
       turn++;
@@ -236,15 +235,16 @@ export function createWhatsNew({ button, dialog, edge, person, host, stand, open
     const has = body.contains(document.activeElement) ? document.activeElement : null;
     const [href, day] = [has?.href, has?.closest("summary")?.parentElement.dataset.key];
     const scroller = body.closest(".side-body");
-    const keyed = () => [...body.querySelectorAll("[data-key]")].filter((el) => el.checkVisibility());
+    const rows = () => [...body.querySelectorAll(".wn-row, .wn-day")].filter((el) => el.checkVisibility());
+    const id = (el) => [el.closest(".wn-day")?.dataset.key, el.dataset.key].join(); // each day may fold its own dependency updates
     const top = (el) => el.getBoundingClientRect().top;
     const head = scroller.firstElementChild.getBoundingClientRect().bottom;
-    const row = scroller.scrollTop > 0 ? keyed().find((el) => top(el) >= head) : null;
-    const was = row && top(row);
+    const row = scroller.scrollTop > 0 ? rows().find((el) => top(el) >= head) : null;
+    const [was, key] = row ? [top(row), id(row)] : [];
     return {
       days,
       back() {
-        const now = row && keyed().find((el) => el.dataset.key === row.dataset.key);
+        const now = row && rows().find((el) => id(el) === key);
         if (now) scroller.scrollTop += top(now) - was;
         if (!has) return;
         const same = day ? body.querySelector(`.wn-day[data-key="${day}"] > summary`) : [...body.querySelectorAll("a")].find((a) => a.href === href && a.checkVisibility());
@@ -303,8 +303,9 @@ export function createWhatsNew({ button, dialog, edge, person, host, stand, open
   }
 
   /**
-   * Play the river in from the top, once a time the drawer opens. A drawer put in another mode is shut and shown anew,
-   * which would play it again and empty a list being read: that settles it, as shutting does (onLayout, onShut).
+   * Play the river in from the top, once a time the drawer opens. A drawer put in another mode, or in the same one for
+   * another width, is shut and shown anew, which would play it again and empty a list being read: that settles it, as
+   * shutting does (onLayout, onShut).
    */
   async function playIn() {
     const mine = ++arrival;
@@ -313,7 +314,6 @@ export function createWhatsNew({ button, dialog, edge, person, host, stand, open
     drawRiver(); // before it flows: a stretch drawn anew ends it
     body.closest(".side-body").scrollTop = 0;
     void body.offsetWidth;
-    playedIn = dialog.dataset.mode;
     body.classList.add("wn-arrive");
     await Promise.allSettled(body.getAnimations({ subtree: true }).map((a) => a.finished));
     if (mine === arrival) settle();
@@ -322,7 +322,7 @@ export function createWhatsNew({ button, dialog, edge, person, host, stand, open
   /** Bring what is on show up to date in place: with what came in since, in the cast worn now, its days named as of today. */
   function refresh() {
     if (view && !read && !(shown && covers(shown.held, view.held))) fill(joined(view, shown), !shown);
-    else if (shown) fill(shown, false);
+    else if (shown) fill(view && !read ? { ...shown, waiting: view.waiting, unknown: view.unknown } : shown, false);
     else if (!read) none();
   }
 
@@ -408,8 +408,7 @@ export function createWhatsNew({ button, dialog, edge, person, host, stand, open
       view = v;
       paint();
       if (read || !panel.isOpen) return;
-      if (v && !(shown && covers(shown.held, v.held))) fill(joined(v, shown), !shown);
-      else if (!v && !shown) none();
+      if (v ? !shown || !covers(shown.held, v.held) || leftOut(v).join() !== leftOut(shown).join() : !shown) refresh();
     },
     /** Open the drawer from elsewhere: `opener`, if given, gets the focus back. */
     open(opener = null) {
