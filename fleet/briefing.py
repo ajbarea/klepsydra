@@ -97,14 +97,17 @@ def links(text: str) -> set[tuple[str, int]]:
 
 def names_more(text: str, named: set[tuple[str, int]]) -> bool:
     """It names work on GitHub that is not in NAMED, so nobody knows whether all is closed: another
-    page there, or a #123 (repo#123) that no link of the item goes to."""
+    page there, or a #123 that no link of the item goes to. A bare one counts as linked only when
+    all the links go to one repo, and one with a name before it when that is the link's repo."""
     rest = LINK.sub(" ", text)
     if "github.com" in rest.lower():
         return True
-    known = {(repo, str(n)) for slug, n in named for repo in ("", slug.split("/")[1].lower())}
+    slugs = {slug.lower() for slug, _ in named}
+    known = {(repo, str(n)) for slug, n in named for repo in (slug.lower(), slug.split("/")[1].lower())}
+    known |= {("", str(n)) for _, n in named if len(slugs) == 1}
     for hit in NUMBER.finditer(rest):
-        before = rest[max(0, hit.start() - 101) : hit.start()]  # a repo's name has at most 100
-        if (re.split(r"[^\w.-]", before)[-1].lower(), hit[1]) not in known:
+        before = rest[max(0, hit.start() - 141) : hit.start()]  # an owner has at most 39, a repo 100
+        if (re.split(r"[^\w./-]", before)[-1].lower(), hit[1]) not in known:
             return True
     return False
 
@@ -132,7 +135,9 @@ def closed(asked: set[tuple[str, int]]) -> set[tuple[str, int]]:
             for name, one in names.items()
             if ((data.get(name) or {}).get("it") or {}).get("state") in ("CLOSED", "MERGED")
         }
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:  # its text is the whole command
+        raise Unread(f"GitHub did not say in {GH_TIMEOUT} s which links are closed") from exc
+    except OSError as exc:
         raise Unread(f"GitHub was not asked which links are closed: {exc}") from exc
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         said = out.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["it said nothing"]
@@ -209,7 +214,12 @@ cfg = cleanup.load_config(at)
 cfg.transient, cfg.keep = ["**"], [*cfg.keep, *keep]
 found = cleanup.transient_status(at, cfg, datetime.date.fromisoformat(today))
 shut = []
-for _ in os.walk(at, onerror=lambda exc: shut.append(os.path.relpath(exc.filename, at))): pass
+for folder, _, files in os.walk(at, onerror=lambda exc: shut.append(os.path.relpath(exc.filename, at) + "/")):
+    for name in files:
+        path = os.path.join(folder, name)
+        if name.endswith(".md") and os.path.isfile(path):  # techne reads one it cannot open as undated
+            try: open(path, "rb").close()
+            except OSError: shut.append(os.path.relpath(path, at))
 print(json.dumps({"bare": found.bare, "stale": found.stale, "shut": shut, "errors": cfg.errors}))
 """
 
@@ -225,8 +235,10 @@ def undated(at: Path, today: dt.date) -> tuple[list[str], list[str]]:
         out = subprocess.run(
             cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=CHECK_TIMEOUT
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise Unread(f"techne's cleanup check did not answer: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise Unread(f"techne's cleanup check did not answer in {CHECK_TIMEOUT} s") from exc
+    except OSError as exc:
+        raise Unread(f"techne's cleanup check did not start: {exc}") from exc
     try:
         said = json.loads(out.stdout)
         counts: dict[str, int] = {}
@@ -237,7 +249,7 @@ def undated(at: Path, today: dt.date) -> tuple[list[str], list[str]]:
             *(f"{top}: {n} file(s) with no owner and end date" for top, n in sorted(counts.items())),
             *(f"{where}: {why}" for where, why in sorted(said["stale"].items())),
         ]
-        return found, [*(f"{where}/: cannot be read" for where in sorted(said["shut"])), *said["errors"]]
+        return found, [*(f"{where}: cannot be read" for where in sorted(said["shut"])), *said["errors"]]
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         why = out.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["it said nothing"]
         raise Unread(f"techne's cleanup check ({script}) did not answer: {why[0]}") from exc

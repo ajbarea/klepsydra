@@ -152,13 +152,14 @@ class Briefing(unittest.TestCase):
         for more in (
             "https://www.github.com/me/a/issues/3", "http://GitHub.com/me/a/pull/3", "https://GitHub.com/me/a/milestone/2",
             f"https://github.com/me/a/issues/{'1' * 5000}", "#3", "(#3)", "me/a#3", "a#3", "[a list](https://github.com/me/a/issues)",
-            "b#1", "[#1](https://example.org)/#3", f"[#1 and #3]({'https://github.com/me/a/issues/1'})", "[#3 waits](x)",
+            "b#1", "you/a#1", "[#1](https://example.org)/#3", f"[#1 and #3]({'https://github.com/me/a/issues/1'})", "[#3 waits](x)",
             f"{'r' * 200}#1", "x\n#3 is next", "x\n#nothing, then #3",
         ):  # fmt: skip
             with self.subTest(more[:60]):
                 self.assertEqual(self.queue(f"{done} and {more}"), [])
                 self.assertEqual(self.queue(f"- ✅ **a** {more}"), [])
-        self.assertEqual(len(self.queue(f"{done}, #1, a#1, (A#1)", "# 3 is a heading, and #3 not the item's")), 1)
+        self.assertEqual(self.queue(f"{done} {link('me/b.c', 1)}, and #1 of who knows"), [])
+        self.assertEqual(len(self.queue(f"{done}, #1, a#1, (A#1), ME/a#1", "# 3 is a heading, and #3 not the item's")), 1)
 
     def test_a_very_long_line_is_read_at_once(self):
         for long in ("-" * 200_000, "a." * 100_000, "#1 " * 60_000, "[" * 200_000, "https://github.com/" * 10_000):
@@ -173,7 +174,7 @@ class Briefing(unittest.TestCase):
             with self.subTest(text), self.assertRaises(briefing.Unread):
                 self.queue(f"- ✅ **a** {link('me/a', 1)}")
         self.gh("#!/bin/sh\nexec sleep 60\n")
-        with mock.patch.object(briefing, "GH_TIMEOUT", 0.2), self.assertRaises(briefing.Unread):
+        with mock.patch.object(briefing, "GH_TIMEOUT", 0.2), self.assertRaisesRegex(briefing.Unread, r"^.{,60}$"):
             self.queue(f"- ✅ **a** {link('me/a', 1)}")
         self.gh("#!/bin/sh\nexit 9\n")
         self.assertEqual(self.queue("- ✅ **a** no link, so nobody is asked"), [(1, "marked done")])
@@ -269,14 +270,15 @@ class Briefing(unittest.TestCase):
                     self.assertEqual(said.count("not looked at"), 1)
 
     def test_the_whole_report_ends_with_1_when_the_briefing_did(self):
-        for work, brief in ((0, 0), (0, 1), (1, 0)):
+        for work, built, brief in ((0, 0, 0), (0, 0, 1), (0, 1, 0), (1, 0, 0)):
             with (
-                self.subTest(work=work, brief=brief),
+                self.subTest(work=work, built=built, brief=brief),
                 mock.patch.object(tidy, "work_report", return_value=work),
+                mock.patch.object(tidy, "stages_report", return_value=built),
                 mock.patch.object(tidy, "briefing_report", return_value=brief),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                self.assertEqual(tidy.report(), work | brief)
+                self.assertEqual(tidy.report(), work | built | brief)
 
     def test_a_folder_that_cannot_be_read_and_an_odd_name_are_said(self):
         self.techne(CLEANUP.replace('"": ["x.txt"]', '"a\\x1b[2J": ["x.txt"]'))
@@ -287,6 +289,16 @@ class Briefing(unittest.TestCase):
         self.assertIn("briefing files: not looked at: review/: cannot be read", said)
         self.assertIn("  a\\x1b[2J/: 1 file(s)", said)
         self.assertNotIn("\x1b", said)
+
+    def test_a_file_that_cannot_be_read_is_said(self):
+        (self.at / "review").mkdir()
+        (self.at / "review/README.md").touch(0o000)
+        os.mkfifo(self.at / "pipe.md")  # never opened: it would wait for a writer
+        no = "import builtins\nreal = open\ndef no(p, *a, **k):\n    if str(p).endswith('README.md'): raise PermissionError(13, 'no', str(p))\n    return real(p, *a, **k)\nbuiltins.open = no\n"
+        asked = mock.patch.object(briefing, "ASKED", no + briefing.ASKED)  # root may read any mode
+        with asked, mock.patch.object(briefing, "CHECK_TIMEOUT", 15):
+            code, said = self.said()
+        self.assertEqual((code, said.splitlines()[-1]), (1, "briefing files: not looked at: review/README.md: cannot be read"))
 
     def test_a_rule_that_techne_cannot_read_ends_with_1(self):
         self.techne(CLEANUP.replace("errors=[]", 'errors=["a bad\\x1b rule"]'))
@@ -320,7 +332,7 @@ class Briefing(unittest.TestCase):
 
     def test_a_techne_that_hangs_is_no_answer(self):
         self.techne("import time; time.sleep(60)")
-        with mock.patch.object(briefing, "CHECK_TIMEOUT", 0.5), self.assertRaises(briefing.Unread):
+        with mock.patch.object(briefing, "CHECK_TIMEOUT", 0.5), self.assertRaisesRegex(briefing.Unread, r"^.{,60}$"):
             briefing.undated(self.at, TODAY)
 
 
@@ -345,8 +357,12 @@ BROKEN = [
     ("another page of GitHub", 'if "github.com" in rest.lower():', "if False:"),
     ("another page's spelling", "rest.lower()", "rest"),
     ("a number no link goes to", ", hit[1]) not in known:", ", hit[1]) in ():"),
-    ("another repo's number", 'for repo in ("", slug', 'for repo in ("", "b", slug'),
-    ("a number of its own link", 'for repo in ("", slug.split("/")[1].lower())', 'for repo in ("",)'),
+    ("another repo's number", 'for repo in (slug.lower(),', 'for repo in ("b", slug.lower(),'),
+    ("a number of its own link", ', slug.split("/")[1].lower())', ",)"),
+    ("another owner's repo", 'r"[^\\w./-]"', 'r"[^\\w.-]"'),
+    ("a bare number of two repos", " if len(slugs) == 1}", "}"),
+    ("a file that cannot be opened", "except OSError: shut.append", "except OSError: list"),
+    ("a pipe among the files", " and os.path.isfile(path)", ""),
     ("a repo's name in capitals", "before)[-1].lower()", "before)[-1]"),
     ("a part still open", " and not open_later(item)", ""),
     ("the first mark is the line's own", "body[len(first) :]", "body"),
@@ -365,11 +381,12 @@ BROKEN = [
     ("bytes that are no text", 'errors="surrogateescape"', 'errors="strict"'),
     ("any error of a part", "(briefing.Unread, finished.Unread, OSError, ValueError)", "(briefing.Unread,)", T),
     ("an unread list ends with 1", "            failed = 1\n            continue", "            continue", T),
+    ("the build folders' own end", "failed |= stages_report(asked)", "stages_report(asked)", T),
     ("the briefing's own end", "failed |= briefing_report()", "briefing_report()", T),
     ("a code in a file's name", 'print(f"  {shown(said)}")', 'print(f"  {said}")', T),
     ("a code in an error", 'print(f"{name}: not looked at: {shown(exc)}")', 'print(f"{name}: not looked at: {exc}")', T),
-    ("no answer from GitHub", "raise Unread(f\"GitHub did not say", "return set()\n        raise Unread(f\"GitHub did not say"),
-    ("a GitHub that hangs", "    except (OSError, subprocess.TimeoutExpired) as exc:\n        raise Unread(f\"GitHub", "    except OSError as exc:\n        raise Unread(f\"GitHub"),
+    ("no answer from GitHub", "raise Unread(f\"GitHub did not say which", "return set()\n        raise Unread(f\"GitHub did not say which"),
+    ("a GitHub that hangs", "raise Unread(f\"GitHub did not say in {GH_TIMEOUT} s which links are closed\")", "raise Unread(str(exc) * 9)"),
     ("today", "day < today", "day <= today"),
     ("the last of two dates", "return max(found)", "return min(found)"),
     ("a date in the text", "DAY.findall(lead[1]) if lead", "DAY.findall(text) if lead"),
@@ -382,7 +399,7 @@ BROKEN = [
     ("what stays without a date", '[*cfg.keep, *keep]', "keep"),
     ("a folder below", 'inside.split("/")[:2]', 'inside.split("/")'),
     ("a date that passed", 'for where, why in sorted(said["stale"].items())', "for where, why in ()"),
-    ("a techne that hangs", "    except (OSError, subprocess.TimeoutExpired) as exc:\n        raise Unread(f\"techne", "    except OSError as exc:\n        raise Unread(f\"techne"),
+    ("a techne that hangs", "raise Unread(f\"techne's cleanup check did not answer in {CHECK_TIMEOUT} s\")", "raise Unread(str(exc) * 9)"),
 ]  # fmt: skip
 
 
