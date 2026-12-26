@@ -10151,13 +10151,31 @@ DRAWER_NOW = """(name) => { const d = document.getElementById(name), $ = (s) => 
     zoom: d.open ? Number($('.side-content').style.zoom || 1) : null, focus: document.activeElement.id }; }"""
 
 
+# What stands at the right edge from top to bottom and is no drawer, shown or not, whoever put it there.
+EDGE_NOW = """() => [...document.querySelectorAll('body *')].filter((e) => {
+  const s = getComputedStyle(e), px = (v) => parseFloat(v);
+  if (s.position !== 'fixed' || s.pointerEvents === 'none' || ['ledger', 'needs', 'whatsnew', 'work'].includes(e.id)) return false;
+  if (e.checkVisibility()) { const r = e.getBoundingClientRect(); return r.right >= innerWidth - 1 && r.height >= innerHeight * 0.7 && r.left > 1; }
+  const tall = (s.top !== 'auto' && s.bottom !== 'auto') || px(s.height) >= 100 && /%|vh/.test(s.height);
+  return tall && s.right !== 'auto' && (s.left === 'auto' || s.marginLeft === 'auto' || (px(s.left) !== 0 && s.left !== s.right));
+}).map((e) => e.id || e.className || e.tagName)"""
+# How the shell itself looks in a drawer, and what stands in it: the same in all four, whatever stylesheet or script reaches it.
+SHELL_NOW = """(name) => { const d = document.getElementById(name), of = (e) => [...e.children].map((c) => c.className.split(' ')[0] || c.id || c.tagName);
+  const css = (sel, props) => { const s = getComputedStyle(d.querySelector(sel)); return props.map((p) => s[p]).join(' | '); }, box = ['display', 'paddingTop', 'paddingRight', 'paddingLeft', 'marginTop', 'marginRight', 'marginLeft', 'backgroundColor', 'color'], type = ['fontSize', 'fontWeight', 'fontFamily', 'lineHeight', 'letterSpacing', 'textTransform'];
+  const says = (b) => (b.getAttribute('aria-label') || b.textContent || b.title).trim();
+  return { look: Object.fromEntries(['.side-head', '.side-words', '.side-title', '.side-line', '.side-close', '.side-body', '.side-room'].map((p) => [p, css(p, [...box, 'paddingBottom', ...(p === '.side-title' || p === '.side-line' ? type : [])])])),
+    parts: [of(d).filter((c) => c.startsWith('side-')), of(d.querySelector('.side-body')), of(d.querySelector('.side-head')).filter((c) => c !== 'side-art'), of(d.querySelector('.side-words')), of(d.querySelector('.side-room'))],
+    ways: [...d.querySelectorAll('button, [role=button]')].filter((b) => b.checkVisibility() && (!says(b) || /^(close|hide|dismiss|shut|×|✕)( (the |this )?(panel|drawer|list|ledger|needs you|open work|what's new))?$/i.test(says(b)) || /^(close|hide|dismiss)( panel| drawer)?$/i.test(b.title))).map((b) => b.className || says(b)) }; }"""
+
+
 def every_drawer(wall):
     """#1072: one drawer. Every rule of the issue's table, on all four, at 1920, 1280, 960 and 450 wide: the page narrows beside
     it or is dimmed under it, one width, one text size, one header, the same ways out, one open at a time, a tab for two."""
     news = json.loads((ROOT / "scripts/fixtures/whatsnew-demo.json").read_text())
     for width in (1920, 1280, 960, 450):
         page = open_app(wall, width, 900, motion="reduce", scheme="dark")
-        page.evaluate("([v, ci]) => { window.__whatsnew.onmessage(v); window.__ci.onmessage(ci); }", [news, OPEN_WORK])
+        fed = "([v, ci]) => { window.__whatsnew.onmessage(v); window.__ci.onmessage(ci); }"
+        page.evaluate(fed, [news, OPEN_WORK])
         laid(page)
         wide, covers_all = width >= 1200, width <= 600
         shown = [d for d in DRAWERS if width > 640 or d[0] != "needs"]  # Needs you is a page of the phone's there
@@ -10174,20 +10192,23 @@ def every_drawer(wall):
             page.wait_for_function("(n) => document.getElementById(n).open", arg=name)
             laid(page)
 
-        looks, bare = {}, now("ledger")
+        looks, shells, bare = {}, {}, now("ledger")
         want_tabs = ["ledger-tab", "needs-tab"] if wide else []
         wall.check(not bare["open"] and sorted(bare["tabs"]) == want_tabs, f"at {width}: shut, {'Needs you and the Ledger leave' if wide else 'no drawer leaves'} a tab on the edge", bare["tabs"])
         for name, button, title, _ in shown:
             ask(name, button)
             st = now(name)
             head = st["head"]
+            shell = page.evaluate(SHELL_NOW, name)
+            shells[name] = [shell["look"], shell["parts"]]
+            wall.check(shell["ways"] == ["side-close"], f"{title} at {width}: no other button says it closes it, and each says something", shell["ways"])
             looks[name] = [head["look"], head["x"], st["box"][0], st["box"][2] - st["box"][0], st["dim"]]
             wall.check(st["open"] == [name] and st["view"] == bare["view"] and not st["sideways"], f"{title} at {width}: it opens, and the view behind it stays", st)
             wall.check(head["title"] == title and head["titles"] == 1 and head["closes"] == 1 and head["way"] == "Close" and head["line"] and head["under"] and st["art"] == (name == "whatsnew"),
                        f"{title} at {width}: one title, one plain line under it, one ×, and a character in What's new alone", st)
             if wide:
-                wall.check(st["mode"] == "docked" and not st["modal"] and st["docked"] and st["page"][2] <= st["box"][0] and st["box"][2] == width and st["bar"] == bare["bar"],
-                           f"{title} at {width}: the page narrows beside it, and nothing in the bar moves", [st, bare["bar"]])
+                wall.check(st["mode"] == "docked" and not st["modal"] and st["docked"] and st["tabs"] == [] and st["page"][2] <= st["box"][0] and st["box"][2] == width and st["bar"] == bare["bar"],
+                           f"{title} at {width}: the page narrows beside it, no tab shows, and nothing in the bar moves", [st, bare["bar"]])
             else:
                 wall.check(st["mode"] == "modal" and st["modal"] and not st["docked"] and st["page"] == bare["page"] and st["dim"] == "rgba(0, 0, 0, 0.6)" and st["box"][2] - st["box"][0] == min(600, width),
                            f"{title} at {width}: it covers the page, which is dimmed and keeps its place", [st, bare["page"]])
@@ -10226,6 +10247,12 @@ def every_drawer(wall):
                     page.click(f"#{name} .side-close")
                     gone(name)
         wall.check(len({json.dumps(v) for v in looks.values()}) == 1, f"at {width}: every drawer has the same title, ×, place and width", looks)
+        differ = {part: {n: s[0][part] for n, s in shells.items()} for part in shells["ledger"][0] if len({s[0][part] for s in shells.values()}) > 1}
+        parts = {json.dumps(s[1]) for s in shells.values()}
+        wall.check(not differ and parts == {json.dumps([["side-edge", "side-body", "side-live"], ["side-head", "side-room"], ["side-words", "side-close"], ["side-title", "side-line"], ["side-content"]])},
+                   f"at {width}: the header and the frame hold the same parts in every drawer, and look the same", [differ, sorted(parts)])
+        beside = page.evaluate(EDGE_NOW)
+        wall.check(beside == [], f"at {width}: nothing but the drawers stands at the right edge from top to bottom", beside)
 
         # One text size, whichever drawer it is set in.
         name, button, *_ = shown[0]
@@ -10240,7 +10267,7 @@ def every_drawer(wall):
         wall.check(set(sizes.values()) == {1.1}, f"at {width}: Ctrl + in one drawer is every drawer's text", sizes)
 
         if wide:
-            # One takes the other's place; the edge dragged on one is every one's width; full by drag and by button; its tab, and a restart.
+            # One takes the other's place; the edge dragged on one is every one's width; full by drag and by button; its tab.
             held, widths = [], {}
             for name, button, *_ in shown:
                 ask(name, button)
@@ -10261,16 +10288,28 @@ def every_drawer(wall):
                 drag(page, (now(name)["box"][0], 450), 60)
                 page.mouse.up()
                 laid(page)
-                full = [now(name)["mode"], now(name)["box"][0]]
+                full = [now(name)["mode"], *now(name)["box"][::2]]
                 page.keyboard.press("Escape")
                 laid(page)
+                # The expand button: out of sight until the pointer or the keyboard is at the edge.
+                sight = "(n) => getComputedStyle(document.querySelector(`#${n} .side-expand`)).opacity"
+                page.mouse.move(200, 880)
+                page.focus(f"#{name} .side-close")
+                seen = [page.evaluate(sight, name)]
+                page.focus(f"#{name} .side-grip")
+                seen.append(page.evaluate(sight, name))
+                page.keyboard.press("Tab")
+                seen += [page.evaluate(sight, name), page.evaluate("document.activeElement.className")]
+                page.focus(f"#{name} .side-close")
                 page.mouse.move(now(name)["box"][0] + 2, 300)
+                seen.append(page.evaluate(sight, name))
+                wall.check(seen == ["0", "1", "1", "side-expand", "1"], f"{title} at {width}: the edge shows its expand button to the pointer and to the keyboard, and only then", seen)
                 page.click(f"#{name} .side-expand")
                 laid(page)
-                full += [now(name)["mode"], now(name)["box"][0]]
+                full += [now(name)["mode"], *now(name)["box"][::2]]
                 page.click(f"#{name} .side-expand")
                 laid(page)
-                wall.check(full == ["full", 0, "full", 0] and now(name)["mode"] == "docked", f"{title} at {width}: a drag to the far left fills the window, and so does the button at its edge", full)
+                wall.check(full == ["full", 0, width, "full", 0, width] and now(name)["mode"] == "docked", f"{title} at {width}: a drag to the far left fills the window, and so does the button at its edge", full)
             wall.check(all(abs(got - to) <= 2 for got, to in widths.values()), f"at {width}: the edge dragged on one drawer is the next one's width", widths)
             for name, _, title, tab in shown:
                 if tab:
@@ -10280,6 +10319,24 @@ def every_drawer(wall):
                     page.click(f"#{tab}")
                     laid(page)
                     wall.check(now(name)["open"] == [name], f"{title} at {width}: its tab opens it", now(name)["open"])
+        # A restart: as it was left where it docks; over the page it would hide the wall, so it waits.
+        if width in (1280, 960):
+            for name, button, title, _ in shown:
+                for left in ("open", "shut"):
+                    if (name in now(name)["open"]) != (left == "open"):
+                        if left == "shut":
+                            page.click(f"#{name} .side-close")
+                        else:
+                            ask(name, button)
+                    page.reload()
+                    painted(page, "document.querySelectorAll('#wall > .card').length > 0")
+                    page.evaluate(fed, [news, OPEN_WORK])
+                    laid(page)
+                    got = now(name)["open"]
+                    if wide:
+                        wall.check(got == ([name] if left == "open" else []), f"{title} at {width}: left {left}, it is {left} after a restart", got)
+                    elif left == "open":
+                        wall.check(got == [], f"{title} at {width}: over the page it does not open by itself after a restart", got)
         page.close()
 
 
