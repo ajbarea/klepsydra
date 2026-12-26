@@ -105,7 +105,26 @@ fn change(v: &Value) -> Value {
     v.as_i64().map_or(Value::Null, Value::from)
 }
 
+/// What was opened, closed and merged in 24 hours: whole, or null when any figure is missing.
+fn flow(v: &Value) -> Value {
+    let mut out = Map::new();
+    for k in [
+        "issues_opened",
+        "issues_closed",
+        "prs_opened",
+        "prs_merged",
+        "prs_closed",
+    ] {
+        let Some(n) = v[k].as_u64() else {
+            return Value::Null;
+        };
+        out.insert(k.into(), n.into());
+    }
+    Value::Object(out)
+}
+
 /// One repo's counts, with its own 24-hour changes only while the TRENDS as a whole can be trusted.
+/// `behind_minutes` is the age of counts kept from an earlier pass, null for counts of this one.
 fn backlog_repo(r: &Value, trends: bool) -> Option<Value> {
     let repo = r["repo"].as_str().filter(|s| !s.is_empty())?;
     let issues = r["issues"].as_u64()?;
@@ -115,18 +134,26 @@ fn backlog_repo(r: &Value, trends: bool) -> Option<Value> {
         "repo": text(&Value::from(repo)), "full_name": crate::whatsnew::repo(&r["full_name"]),
         "issues": issues, "prs": prs,
         "issues_change": by("issues_change"), "prs_change": by("prs_change"),
+        "flow_24h": flow(&r["flow_24h"]),
+        "behind_minutes": r["behind_s"].as_u64().filter(|s| *s > 0).map(|s| (s / 60).max(1)),
+        "late": r["late"] == true,
     }))
 }
 
-/// The backlog of `ci.json`; `errors` names the repos the pass could not read, which have no counts.
+/// The backlog of `ci.json`; of the repos `errors` says the pass could not read, those with no
+/// earlier count to show are `unread_repos`.
 fn backlog(v: &Value, errors: &Value) -> Option<Value> {
     v.as_object()?;
+    let has_row = |name: &Value| {
+        let rows = v["repos"].as_array();
+        rows.is_some_and(|all| all.iter().any(|r| text(&r["repo"]) == *name))
+    };
     let unread_repos: Vec<Value> = errors
         .as_array()
         .map(|all| {
             all.iter()
                 .map(|e| text(&e["repo"]))
-                .filter(|name| name.as_str().is_some_and(|s| !s.is_empty()))
+                .filter(|name| name.as_str().is_some_and(|s| !s.is_empty()) && !has_row(name))
                 .take(MAX_BACKLOG_REPOS)
                 .collect()
         })
@@ -172,6 +199,7 @@ fn backlog(v: &Value, errors: &Value) -> Option<Value> {
         "unread_repos": unread_repos,
         "complete": complete,
         "changes": changes,
+        "flow_24h": if repo_incomplete { Value::Null } else { flow(&v["flow_24h"]) },
         "repos": repos,
     }))
 }
@@ -198,15 +226,17 @@ pub fn view(raw: &str, now: i64) -> Option<Value> {
     }))
 }
 
-/// The view as the phone gets it: its Open work table links nowhere and names no
-/// unread repo, so neither those names nor any repo's owner leaves the PC.
+/// The view as the phone gets it: its Open work table links nowhere, names no unread
+/// repo and has no 24-hour figures, so none of those leaves the PC.
 pub fn for_phone(view: &Value) -> Value {
     let mut view = view.clone();
     if let Some(backlog) = view.get_mut("backlog").and_then(Value::as_object_mut) {
         backlog.remove("unread_repos");
+        backlog.remove("flow_24h");
         let rows = backlog.get_mut("repos").and_then(Value::as_array_mut);
         for row in rows.into_iter().flatten().filter_map(Value::as_object_mut) {
             row.remove("full_name");
+            row.remove("flow_24h");
         }
     }
     view
@@ -301,6 +331,10 @@ impl Follower {
 mod tests {
     use super::*;
 
+    fn flow_of(n: u64) -> Value {
+        json!({"issues_opened": n, "issues_closed": 1, "prs_opened": 2, "prs_merged": 3, "prs_closed": 0})
+    }
+
     fn sample() -> Value {
         json!({
             "v": 1, "observed_at": 1000, "repos": 14,
@@ -317,8 +351,9 @@ mod tests {
                 "issues": 11, "prs": 4, "queue": 3, "yours": 1, "unread": 0,
                 "complete": true,
                 "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
+                "flow_24h": flow_of(5),
                 "repos": [
-                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "discard": "not forwarded"},
+                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "flow_24h": flow_of(5), "behind_s": 0, "late": false, "discard": "not forwarded"},
                     {"repo": "keryx", "issues": 9, "prs": 3, "issues_change": "4"},
                 ],
                 "discard": "not forwarded"
@@ -342,9 +377,10 @@ mod tests {
                 "unread_repos": [],
                 "complete": true,
                 "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460},
+                "flow_24h": flow_of(5),
                 "repos": [
-                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1},
-                    {"repo": "keryx", "full_name": null, "issues": 9, "prs": 3, "issues_change": null, "prs_change": null},
+                    {"repo": "pharos", "full_name": "ajbarea/pharos", "issues": 2, "prs": 1, "issues_change": -1, "prs_change": 1, "flow_24h": flow_of(5), "behind_minutes": null, "late": false},
+                    {"repo": "keryx", "full_name": null, "issues": 9, "prs": 3, "issues_change": null, "prs_change": null, "flow_24h": null, "behind_minutes": null, "late": false},
                 ]
             })
         );
@@ -380,8 +416,38 @@ mod tests {
         assert_eq!(backlog["repos"][0]["issues"], 2);
         assert!(backlog["issues"].is_null());
         assert!(backlog["prs"].is_null());
+        assert!(backlog["flow_24h"].is_null());
         for key in ["issues", "prs", "queue", "yours", "window_s"] {
             assert!(backlog["changes"][key].is_null(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_repo_missed_this_pass_keeps_its_row_its_age_and_the_totals() {
+        let mut s = sample();
+        s["errors"] = json!([{"repo": "pharos", "error": "TimeoutError: read timed out"}]);
+        for (behind, minutes) in [(59, 1), (150, 2), (7200, 120)] {
+            s["backlog"]["repos"][0]["behind_s"] = Value::from(behind);
+            s["backlog"]["repos"][0]["late"] = Value::Bool(behind > 600);
+            let backlog = view(&s.to_string(), 1100).unwrap()["backlog"].clone();
+            assert_eq!(backlog["repos"][0]["behind_minutes"], minutes);
+            assert_eq!(backlog["repos"][0]["late"], behind > 600);
+            assert_eq!(backlog["repos"][0]["flow_24h"], flow_of(5));
+            assert_eq!(backlog["issues"], 11);
+            assert_eq!(backlog["unread_repos"], json!([]), "it has a count");
+        }
+    }
+
+    #[test]
+    fn a_24_hour_figure_that_is_missing_or_no_count_leaves_none_of_them() {
+        for bad in [Value::Null, Value::from(-1), Value::from("3")] {
+            let mut s = sample();
+            s["backlog"]["flow_24h"]["prs_merged"] = bad.clone();
+            s["backlog"]["repos"][0]["flow_24h"]["prs_merged"] = bad;
+            let backlog = view(&s.to_string(), 1100).unwrap()["backlog"].clone();
+            assert!(backlog["flow_24h"].is_null());
+            assert!(backlog["repos"][0]["flow_24h"].is_null());
+            assert_eq!(backlog["repos"][0]["issues"], 2);
         }
     }
 
@@ -430,9 +496,10 @@ mod tests {
         let cut = for_phone(&full);
         assert!(full["backlog"]["repos"][0]["full_name"].is_string());
         for row in cut["backlog"]["repos"].as_array().unwrap() {
-            assert!(row.get("full_name").is_none());
+            assert!(row.get("full_name").is_none() && row.get("flow_24h").is_none());
         }
         assert!(cut["backlog"].get("unread_repos").is_none());
+        assert!(cut["backlog"].get("flow_24h").is_none());
         assert_eq!(cut["backlog"]["unread"], 1);
         assert_eq!(cut["red"], full["red"]);
         assert_eq!(for_phone(&Value::Null), Value::Null);
