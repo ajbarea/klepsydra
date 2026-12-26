@@ -14,7 +14,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -46,7 +48,7 @@ sys.exit(1 if None in data.values() else 0)
 CLEANUP = """
 import types
 from pathlib import Path
-def load_config(at): return types.SimpleNamespace(transient=["own"], keep=["mine"], errors=["a rule it cannot read"])
+def load_config(at): return types.SimpleNamespace(transient=["own"], keep=["mine"], errors=[])
 def transient_status(at, cfg, today):
     assert cfg.transient == ["**"] and cfg.keep[0] == "mine" and "queue.md" in cfg.keep and "shots/**" in cfg.keep
     assert str(today) == "2026-12-25" and (at / "queue.md").is_file()
@@ -128,6 +130,11 @@ class Briefing(unittest.TestCase):
             [(2, closed + done), (3, closed + not_done), (9, done)],
         )
 
+    def test_a_part_still_marked_open_leaves_the_line_open(self):
+        a = link("me/a", 1)
+        self.assertEqual(self.queue(f"- 📋 **x** ✅ {a} merged. 📋 Next: y", f"- ✅ **x** {a}", "  ⏳ y", f"- **x** {a} 🔄 y"), [])
+        self.assertEqual([n for n, _ in self.queue(f"- 📋 **x** ✅ {a} merged.", f"- 🔴 {a}", f"- **x** {a} ✅")], [1, 2, 3])
+
     def test_the_lines_that_belong_to_an_item_count_with_it(self):
         self.assertEqual(self.queue(f"- ✅ **a** {link('me/a', 1)}", f"  - then {link('me/a', 3)}"), [])
         self.assertEqual(self.queue("- ✅ **a**\r", "\t📋 the rest\r"), [])
@@ -143,12 +150,22 @@ class Briefing(unittest.TestCase):
         done = f"- ✅ **a** {link('me/a', 1)}"
         self.assertEqual(len(self.queue(f"{done} and http://www.GitHub.com/me/a/issues/1")), 1)
         for more in (
-            "https://www.github.com/me/a/issues/3", "http://GitHub.com/me/a/pull/3", "https://github.com/me/a/milestone/2",
+            "https://www.github.com/me/a/issues/3", "http://GitHub.com/me/a/pull/3", "https://GitHub.com/me/a/milestone/2",
             f"https://github.com/me/a/issues/{'1' * 5000}", "#3", "(#3)", "me/a#3", "a#3", "[a list](https://github.com/me/a/issues)",
+            "b#1", "[#1](https://example.org)/#3", f"[#1 and #3]({'https://github.com/me/a/issues/1'})", "[#3 waits](x)",
+            f"{'r' * 200}#1", "x\n#3 is next", "x\n#nothing, then #3",
         ):  # fmt: skip
             with self.subTest(more[:60]):
                 self.assertEqual(self.queue(f"{done} and {more}"), [])
                 self.assertEqual(self.queue(f"- ✅ **a** {more}"), [])
+        self.assertEqual(len(self.queue(f"{done}, #1, a#1, (A#1)", "# 3 is a heading, and #3 not the item's")), 1)
+
+    def test_a_very_long_line_is_read_at_once(self):
+        for long in ("-" * 200_000, "a." * 100_000, "#1 " * 60_000, "[" * 200_000, "https://github.com/" * 10_000):
+            with self.subTest(long[:5]):
+                began = time.monotonic()
+                self.queue(f"- ✅ **a** {link('me/a', 1)} {long}")
+                self.assertLess(time.monotonic() - began, 5)  # it took minutes
 
     def test_no_answer_from_github_names_no_line(self):
         for text in ("#!/bin/sh\necho no login >&2; exit 4\n", "#!/bin/sh\necho '{\"data\": null}'\n", "#!/bin/sh\necho '[]'\n"):
@@ -210,12 +227,11 @@ class Briefing(unittest.TestCase):
             "  line 2: all it links is closed on GitHub; marked done: - ✅ **a**",
             "needs-you.md: 1 lines to look at:",
             "  line 2: its date, Thu 12-24, has passed: - 📋 **Thu 12-24: call\\x1b[2J**",
-            "briefing files: 5 places with no end date, or past it:",
+            "briefing files: 4 places with no end date, or past it:",
             "  at the top: 1 file(s) with no owner and end date",
             "  review/: 2 file(s) with no owner and end date",
             "  review/deep/: 3 file(s) with no owner and end date",
             "  review/old.md: expired 2026-12-01",
-            "  a rule it cannot read",
         ):
             self.assertIn(line, said)
         self.assertNotIn("needs-you.md: 1,", said)
@@ -266,10 +282,22 @@ class Briefing(unittest.TestCase):
         self.techne(CLEANUP.replace('"": ["x.txt"]', '"a\\x1b[2J": ["x.txt"]'))
         (self.at / "review").mkdir()
         with mock.patch.object(briefing, "ASKED", "import os\nreal = os.scandir\ndef no(at):\n    if str(at).endswith('review'): raise PermissionError(13, 'no', str(at))\n    return real(at)\nos.scandir = no\n" + briefing.ASKED):
-            said = self.said()[1]
-        self.assertIn("  review/: cannot be read", said)
+            code, said = self.said()
+        self.assertEqual(code, 1)
+        self.assertIn("briefing files: not looked at: review/: cannot be read", said)
         self.assertIn("  a\\x1b[2J/: 1 file(s)", said)
         self.assertNotIn("\x1b", said)
+
+    def test_a_rule_that_techne_cannot_read_ends_with_1(self):
+        self.techne(CLEANUP.replace("errors=[]", 'errors=["a bad\\x1b rule"]'))
+        code, said = self.said()
+        self.assertEqual((code, said.splitlines()[-1]), (1, "briefing files: not looked at: a bad\\x1b rule"))
+        self.assertIn("briefing files: 4 places", said)
+
+    def test_each_mutants_text_is_in_its_file_once(self):
+        for what, old, _, *name in BROKEN:
+            with self.subTest(what):
+                self.assertEqual((HERE / (name or ["briefing.py"])[0]).read_text().count(old), 1)
 
     def test_the_folder_the_dispatcher_resolved_comes_first(self):
         with mock.patch.dict(os.environ, BRIEFING_DIR=str(self.at), FLEET_BRIEFING="/nowhere"):
@@ -307,15 +335,21 @@ BROKEN = [
     ("a check mark somewhere", ".startswith(DONE)", ".count(DONE)"),
     ("a check mark and an open link", "elif checked(item) and not named:", "elif checked(item):"),
     ("the lines below an item", 'line[:1] in (" ", "\\t") or', "False or"),
-    ("the next line, not indented", '(near and line[:1] != "#")', "False"),
-    ("a heading", 'near and line[:1] != "#"', "near"),
+    ("the next line, not indented", '(near and not HEADING.match(line))', "False"),
+    ("a heading", 'near and not HEADING.match(line)', "near"),
+    ("a number at the start of a line", 'HEADING.match(line)', 'line.startswith("#")'),
     ("a new paragraph", "            near = False\n        elif going", "            pass\n        elif going"),
     ("the end of an item", "        else:\n            going = near = False", "        else:\n            pass"),
     ("a numbered item", "|\\d{1,9}[.)]", ""),
-    ("work it cannot read", "if names_more(item):", "if False:"),
-    ("another page of GitHub", 'r"github\\.com|', 'r"'),
-    ("a bare number", '|(?<![\\w/])(?:[\\w.-]+(?:/[\\w.-]+)?)?#\\d", re.I', '", re.I'),
-    ("a link's own label", 'LABEL.sub(" ", text)', "text"),
+    ("work it cannot read", "if names_more(item, named):", "if False:"),
+    ("another page of GitHub", 'if "github.com" in rest.lower():', "if False:"),
+    ("another page's spelling", "rest.lower()", "rest"),
+    ("a number no link goes to", ", hit[1]) not in known:", ", hit[1]) in ():"),
+    ("another repo's number", 'for repo in ("", slug', 'for repo in ("", "b", slug'),
+    ("a number of its own link", 'for repo in ("", slug.split("/")[1].lower())', 'for repo in ("",)'),
+    ("a repo's name in capitals", "before)[-1].lower()", "before)[-1]"),
+    ("a part still open", " and not open_later(item)", ""),
+    ("the first mark is the line's own", "body[len(first) :]", "body"),
     ("another spelling of a link", "https?://(?:www\\.)?github", "https://github"),
     ("a number too long", "(\\d{1,9})(?!\\d)", "(\\d+)"),
     ("a budget of commas", "(\\d[\\d,]{0,11})", "([\\d,]+)"),
@@ -324,10 +358,12 @@ BROKEN = [
     ("one that is no date", " and all(found) else None", " and any(found) else None"),
     ("the installed techne", '"-I", "-B", "-c"', '"-I", "-c"'),
     ("a folder that cannot be read", 'sorted(said["shut"])', "()"),
-    ("a rule techne cannot read", '            *said["errors"],\n', ""),
+    ("a rule techne cannot read", ', *said["errors"]]', "]"),
+    ("an unread folder ends with 1", "return 1 if shut else failed", "return failed", T),
+    ("a code in an unread name", 'print(f"briefing files: not looked at: {shown(said)}")', 'print(f"briefing files: not looked at: {said}")', T),
     ("the dispatcher's folder", 'os.environ.get("BRIEFING_DIR") or ', ""),
     ("bytes that are no text", 'errors="surrogateescape"', 'errors="strict"'),
-    ("any error of a part", "finished.Unread, OSError, ValueError)", ")", T),
+    ("any error of a part", "(briefing.Unread, finished.Unread, OSError, ValueError)", "(briefing.Unread,)", T),
     ("an unread list ends with 1", "            failed = 1\n            continue", "            continue", T),
     ("the briefing's own end", "failed |= briefing_report()", "briefing_report()", T),
     ("a code in a file's name", 'print(f"  {shown(said)}")', 'print(f"  {said}")', T),
@@ -350,29 +386,31 @@ BROKEN = [
 ]  # fmt: skip
 
 
+def broken(top: str, i: int, name: str, old: str, new: str) -> subprocess.CompletedProcess[str]:
+    at = Path(top, str(i))
+    at.mkdir()
+    for f in HERE.glob("*.py"):
+        shutil.copy(f, at)
+    text = (HERE / name).read_text()
+    (at / name).write_text(text.replace(old, new) if old else text)
+    cmd = [sys.executable, "-I", __file__, "-f"]
+    return subprocess.run(cmd, env=os.environ | {"TIDY_CODE": str(at)}, capture_output=True, text=True, timeout=120)
+
+
 def mutate() -> int:
     """How many of BROKEN no case sees; the unbroken copy must pass them first."""
-    bad = 0
-    with tempfile.TemporaryDirectory(prefix="fleet-briefing-") as top:
-        for i, (what, old, new, *other) in enumerate([("nothing", "", ""), *BROKEN]):
-            name = other[0] if other else "briefing.py"
-            text = (HERE / name).read_text()
-            if old and text.count(old) != 1:
-                sys.exit(f"{what}: {text.count(old)} times in {name}: {old}")
-            at = Path(top, str(i))
-            at.mkdir()
-            for f in HERE.glob("*.py"):
-                shutil.copy(f, at)
-            (at / name).write_text(text.replace(old, new) if old else text)
-            run = subprocess.run(
-                [sys.executable, "-I", __file__, "-f"], env=os.environ | {"TIDY_CODE": str(at)},
-                capture_output=True, text=True, timeout=120,
-            )  # fmt: skip
-            if not old and run.returncode:
-                sys.exit(f"the unbroken file fails its own tests:\n{run.stderr[-1500:]}")
-            if old:
-                print(f"{'caught  ' if run.returncode else 'SURVIVED'}  {what}", flush=True)
-                bad += not run.returncode
+    rows, bad = [(what, old, new, *(name or ["briefing.py"])) for what, old, new, *name in BROKEN], 0
+    for what, old, _, name in rows:
+        if (n := (HERE / name).read_text().count(old)) != 1:
+            sys.exit(f"{what}: {n} times in {name}: {old}")
+    with tempfile.TemporaryDirectory(prefix="fleet-briefing-") as top, ThreadPoolExecutor(4) as pool:
+        if (run := broken(top, 0, "briefing.py", "", "")).returncode:
+            sys.exit(f"the unbroken file fails its own tests:\n{run.stderr[-1500:]}")
+        runs = [pool.submit(broken, top, i, name, old, new) for i, (_, old, new, name) in enumerate(rows, 1)]
+        for (what, *_), one in zip(rows, runs, strict=True):
+            caught = one.result().returncode
+            print(f"{'caught  ' if caught else 'SURVIVED'}  {what}", flush=True)
+            bad += not caught
     print(f"{len(BROKEN) - bad} of {len(BROKEN)} caught")
     return 1 if bad else 0
 
