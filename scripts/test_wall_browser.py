@@ -8427,7 +8427,7 @@ def calm_moves(wall):
     page.mouse.move(500, 400)
     page.focus("#more-open")
     wrong, band = [], 0
-    for _ in range(30):
+    for _ in range(31):
         page.keyboard.press("Tab")
         laid(page)
         at = page.evaluate("(() => { const s = document.activeElement.closest('#wc-band .src'), t = document.getElementById('wc-tip'); return s && [s.querySelector('.nm').textContent, t.hidden ? null : t.querySelector('h4').textContent]; })()")
