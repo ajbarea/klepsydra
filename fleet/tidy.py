@@ -1,7 +1,8 @@
 """tidy.py (`fleet tidy`): the fleet's one cleanup.
 
 Usage:
-    fleet tidy report        what is finished, and what looks finished but is held; it moves nothing
+    fleet tidy report        what is finished, what looks finished but is held, and what in the
+                             briefing is done or has no end date; it moves nothing
     fleet tidy held          what cleanup moved to the holding folder, and the command for each
     fleet tidy undo ID ...   put it back exactly where it was; whatever stands there now stays
 
@@ -22,6 +23,7 @@ sys.path.append(
     str(Path(__file__).resolve().parent)
 )  # -I leaves it out; last, as this folder has a trace.py too
 import applog  # noqa: E402
+import briefing  # noqa: E402
 import finished  # noqa: E402
 import holding  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
@@ -41,12 +43,66 @@ def day(stamp: float) -> str:
     return f"{dt.datetime.fromtimestamp(stamp):%a %m-%d}"
 
 
+def cut(text: str, most: int = 90) -> str:
+    return text if len(text) <= most else f"{text[:most].rstrip()}..."
+
+
+def briefing_report() -> int:
+    """Print what in the briefing looks finished or has no end date. Each part stands alone: one
+    that cannot be read says so and hides no other."""
+    failed = 0
+    unread = (briefing.Unread, finished.Unread, OSError, ValueError)  # lists written by hand
+    try:
+        at = briefing.folder()
+    except unread as exc:
+        print(f"briefing: not looked at: {shown(exc)}")
+        return 1
+    today = dt.datetime.fromtimestamp(NOW).date()
+    for name, find in (
+        ("queue.md", briefing.queue_lines),
+        ("needs-you.md", lambda text: briefing.needs_you_lines(text, today)),
+    ):
+        try:
+            text = briefing.read(at / name)
+            if over := briefing.over_budget(name, text):
+                print(over)
+            found = find(text)
+        except unread as exc:
+            print(f"{name}: not looked at: {shown(exc)}")
+            failed = 1
+            continue
+        print(f"{name}: {len(found)} lines to look at" + (":" if found else ""))
+        for line in found:
+            print(f"  line {line.number}: {shown(line.why)}: {shown(cut(line.text))}")
+    try:
+        files, shut = briefing.undated(at, today)
+    except unread as exc:
+        print(f"briefing files: not looked at: {shown(exc)}")
+        return 1
+    print(f"briefing files: {len(files)} places with no end date, or past it" + (":" if files else ""))
+    if files:
+        print("  (a README.md with `owner:` and `expires:` covers its folder; or move the files to their repo)")
+    for said in files:
+        print(f"  {shown(said)}")
+    for said in shut:
+        print(f"briefing files: not looked at: {shown(said)}")
+    return 1 if shut else failed
+
+
 def report() -> int:
     """Print what cleanup would take and what it would leave, and move nothing."""
+    failed = work_report()
+    failed |= briefing_report()
+    print("Nothing was moved: this is a report.")
+    return failed
+
+
+def work_report() -> int:
+    """The worktrees and branches of every repo."""
     try:
         done, kept, rest, remote, unread = finished.survey()
     except finished.Unread as exc:
-        print(f"fleet tidy: {shown(exc)}; nothing counts as finished", file=sys.stderr)
+        print(f"fleet tidy: {shown(exc)}; no worktree or branch counts as finished", file=sys.stderr)
         return 1
     print(f"{len(done)} finished" + (":" if done else ""))
     for f in done:
@@ -58,7 +114,6 @@ def report() -> int:
     print(f"{remote} more branches on GitHub, which this never touches")
     for repo, why in unread:
         print(f"{shown(repo)}: not looked at, so all of it stays: {shown(why)}")
-    print("Nothing was moved: this is a report.")
     return 1 if unread else 0
 
 
