@@ -30,6 +30,7 @@ export function ciView(view) {
 }
 
 const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const whole = (value) => (Number.isSafeInteger(value) ? value : null);
 /** "+3", "−2", "0", or "?" for a change that is not known. */
 export const delta = (value) => {
   if (!Number.isSafeInteger(value)) return "?";
@@ -44,10 +45,76 @@ const duration = (minutes) => {
   return hours ? `${hours}h${rest ? ` ${rest}m` : ""}` : `${minutes}m`;
 };
 
-/** The backlog line and its per-repository popover rows, hidden until ci.json has backlog data; its `tone` says whether the counts can be trusted. */
+/** Each repo ci.json counted: the biggest backlog first, then by name. A count or a change that is not known is null. */
+export function repoRows(backlog) {
+  return (Array.isArray(backlog?.repos) ? backlog.repos : [])
+    .filter((r) => typeof r?.repo === "string" && r.repo)
+    .map((r) => ({ repo: r.repo, fullName: r.full_name ?? null, issues: count(r.issues), prs: count(r.prs), issuesChange: whole(r.issues_change), prsChange: whole(r.prs_change) }))
+    .sort((a, b) => b.issues + b.prs - (a.issues + a.prs) || a.repo.localeCompare(b.repo));
+}
+
+const OPEN_WORK = "Open work";
+const counted = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The Open work drawer and its button: `sum` is the line under the title, `rows` every repo, `unread` those with
+ * no count this time, `total` of the ones read, `notes` what a reader must know of the reading. `tone` is "ok",
+ * "partial" (some repo was not read: its counts are a floor), "stale", or "none" with no reading; `name` and `tip`
+ * say the same for the button. Changes show only when the whole reading, and one of a day before it, can be trusted.
+ */
+export function workView(backlog, { stale = false, ageMinutes = null } = {}) {
+  if (!backlog || typeof backlog !== "object" || Array.isArray(backlog)) {
+    return {
+      tone: "none", name: `${OPEN_WORK}: no reading yet`, tip: `${OPEN_WORK}: no reading yet`, sum: "No reading yet",
+      rows: [], unread: [], total: null, notes: ["The fleet's CI watch counts these and has not written a reading yet."], window: "",
+    };
+  }
+  const rows = repoRows(backlog);
+  const unread = (Array.isArray(backlog.unread_repos) ? backlog.unread_repos : []).filter((r) => typeof r === "string" && r);
+  const missing = Math.max(count(backlog.unread) ?? 0, unread.length);
+  const none = !rows.length && (missing > 0 || count(backlog.issues) === null || count(backlog.prs) === null);
+  const partial = none || missing > 0 || rows.some((r) => r.issues === null || r.prs === null);
+  // With a repo missing the app gives no total; what was read is still a floor.
+  const total = (key) => (partial ? null : count(backlog[key])) ?? rows.reduce((n, r) => n + (r[key] ?? 0), 0);
+  const issues = total("issues");
+  const prs = total("prs");
+  const minutes = count(backlog.changes?.window_s) === null ? null : Math.floor(backlog.changes.window_s / 60);
+  const known = !stale && !partial && backlog.complete !== false && minutes !== null;
+  const change = (n) => (known && whole(n) ? delta(n) : "");
+  // Blank is no change; "?" is a repo with no count of a day before, where the others have one.
+  const sampled = known && rows.some((r) => r.issuesChange !== null);
+  const rowChange = (n) => (sampled && n === null ? delta(n) : change(n));
+  const age = duration(count(ageMinutes)) ?? "at least 15m";
+  const floor = partial ? "at least " : "";
+  const when = stale ? `, last read ${age} ago` : "";
+  const notes = [];
+  if (stale) notes.push("The CI watch stopped reporting, so this reading may be out of date.");
+  if (missing) {
+    const nameless = missing - unread.length;
+    notes.push(`Not read this time: ${[...unread, nameless && counted(nameless, unread.length ? "more repository" : "repository", unread.length ? "more repositories" : "repositories")].filter(Boolean).join(", ")}.`);
+  }
+  if (!notes.length && known) notes.push("Small figures: the change in about 24 hours.");
+  else if (!notes.length) notes.push(backlog.complete === false ? "The reading is not whole, so the day's change is left out." : "The change in 24 hours shows once there is a reading from a day before.");
+  const said = (prs1, joint) => (none ? "no repository was read" : `${floor}${counted(issues, "issue")}${joint}${counted(prs, prs1)}`);
+  const open = none ? "" : " open";
+  const sum = `${said("PR", " and ")}${open}${when}`;
+  return {
+    tone: stale ? "stale" : partial ? "partial" : "ok",
+    name: `${OPEN_WORK}: ${said("pull request", " and ")}${open}${when}${missing && !none ? `, ${counted(missing, "repository", "repositories")} not read` : ""}`,
+    tip: `${OPEN_WORK}: ${said("PR", ", ")}${when}`,
+    sum: sum[0].toUpperCase() + sum.slice(1),
+    rows: rows.map((r) => ({ ...r, issuesChange: rowChange(r.issuesChange), prsChange: rowChange(r.prsChange) })),
+    unread,
+    total: none ? null : { partial, issues, prs, issuesChange: change(backlog.changes?.issues), prsChange: change(backlog.changes?.prs) },
+    notes,
+    window: known ? `Compared with the counts of ${duration(minutes)} ago.` : "",
+  };
+}
+
+/** The phone's backlog line, hidden until ci.json has backlog data; its `tone` says whether the counts can be trusted. */
 export function backlogView(backlog, { stale = false, ageMinutes = null } = {}) {
   if (!backlog || typeof backlog !== "object" || Array.isArray(backlog)) {
-    return { hidden: true, label: "", tone: "", title: "", rows: [] };
+    return { hidden: true, label: "", tone: "", title: "" };
   }
   const unread = count(backlog.unread) ?? 0;
   const repoIncomplete = unread > 0;
@@ -60,9 +127,6 @@ export function backlogView(backlog, { stale = false, ageMinutes = null } = {}) 
     const total = repoIncomplete && (key === "issues" || key === "prs") ? null : count(backlog[key]);
     return `${total ?? "?"} ${name} (${delta(incomplete || stale ? null : backlog.changes?.[key])})`;
   };
-  const rows = (Array.isArray(backlog.repos) ? backlog.repos : [])
-    .filter((r) => typeof r?.repo === "string" && r.repo)
-    .map((r) => ({ repo: r.repo, issues: count(r.issues), prs: count(r.prs) }));
   return {
     hidden: false,
     tone: stale ? "stale" : incomplete ? "warn" : "ok",
@@ -76,7 +140,6 @@ export function backlogView(backlog, { stale = false, ageMinutes = null } = {}) 
       : window
         ? `Changes compare complete samples ${window} apart.`
         : "24-hour changes appear after a complete history sample is available.",
-    rows,
   };
 }
 

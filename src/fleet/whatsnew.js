@@ -4,7 +4,7 @@
 // (whatsnew_subscribe, src-tauri/fleet/src/whatsnew.rs) or the phone's
 // /whatsnew.json. The first half of this file is free of the DOM.
 
-import { focusLost } from "./dom.js";
+import { focusLost, openInApp } from "./dom.js";
 import { bothTones } from "./model.js";
 
 const FACES_ON_MARK = 3;
@@ -154,18 +154,7 @@ export function createWhatsNew({ button, sheet, person, host, stand, open = null
     const el = make("a", { textContent: text });
     if (!repo) return el;
     Object.assign(el, { href: `https://github.com/${repo}/pull/${pr}`, target: "_blank", rel: "noopener noreferrer" });
-    if (open) {
-      const go = (e) => {
-        e.preventDefault();
-        if (e.type === "auxclick" && e.button !== 1) return;
-        open(pr).then(
-          () => (note.textContent = ""),
-          (err) => (note.textContent = `Not opened: ${typeof err === "string" ? err : (err?.message ?? err)}`),
-        );
-      };
-      el.addEventListener("click", go);
-      el.addEventListener("auxclick", go);
-    }
+    if (open) openInApp(el, () => open(pr), note);
     return el;
   }
 

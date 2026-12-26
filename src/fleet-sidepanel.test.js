@@ -310,6 +310,28 @@ test("a non-dialog sidepanel supports active(), push vs overlay, dblclick reset,
   }
 });
 
+test("#777: a panel without an edge tab works the same, and its shut leaves the focus on its button", () => {
+  const h = domPanelHarness({ wideMatches: true, width: 1920 });
+  try {
+    const edge = side.createEdge();
+    const other = fake(edge, "ledger", "docked");
+    const panel = side.createSidePanel({ name: "needs", dialog: h.room, button: h.button, edge, persistView: false });
+    assert.equal(h.classes.has("needs-tabbed"), false, "no tab, so the wall keeps no room for one");
+    h.button.dispatch("click");
+    assert.deepEqual([panel.view, other.view], ["docked", "shut"], "opening it shuts the panel that was open");
+    h.title.focus();
+    h.room.dispatch("keydown", { key: "Escape" });
+    assert.deepEqual([panel.view, h.doc.activeElement === h.button], ["shut", true]);
+    panel.open();
+    h.grip.focus();
+    h.grip.dispatch("keydown", { key: "Enter" });
+    assert.deepEqual([panel.view, h.doc.activeElement === h.button], ["shut", true], "Enter on the separator");
+    assert.equal(h.classes.has("needs-tabbed"), false);
+  } finally {
+    h.restore();
+  }
+});
+
 test("#809: the drawer's default width keeps chip, title and Done in one row; its minimum stacks them", async () => {
   const { readFile } = await import("node:fs/promises");
   const rooms = await readFile(new URL("./fleet/rooms.css", import.meta.url), "utf8");

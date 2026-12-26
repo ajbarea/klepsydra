@@ -246,13 +246,13 @@ class Counts(unittest.TestCase):
         backlog = ci_watch.runs_that_count(
             "o", "r", Fake([], pulls=[pr(7, "p"), pr(8, "q")], open_issues_count=9)
         )[3]
-        self.assertEqual(backlog, {"issues": 7, "prs": 2})
+        self.assertEqual(backlog, {"issues": 7, "prs": 2, "full_name": "o/r"})
 
     def test_issue_count_does_not_go_negative_if_the_repo_read_races(self):
         backlog = ci_watch.runs_that_count(
             "o", "r", Fake([], pulls=[pr(7, "p"), pr(8, "q")], open_issues_count=1)
         )[3]
-        self.assertEqual(backlog, {"issues": 0, "prs": 2})
+        self.assertEqual(backlog, {"issues": 0, "prs": 2, "full_name": "o/r"})
 
     def test_open_pr_list_paginates_before_subtracting_issue_count(self):
         pulls = [pr(number, f"sha-{number}") for number in range(120)]
@@ -260,8 +260,14 @@ class Counts(unittest.TestCase):
 
         backlog = ci_watch.runs_that_count("o", "r", gh)[3]
 
-        self.assertEqual(backlog, {"issues": 30, "prs": 120})
+        self.assertEqual(backlog, {"issues": 30, "prs": 120, "full_name": "o/r"})
         self.assertIn("/repos/o/r/pulls?state=open&per_page=100&page=2", gh.calls)
+
+    def test_a_transferred_repo_is_named_under_its_new_owner(self):
+        gh = Fake([], full_name="lab/r")
+        self.assertEqual(
+            ci_watch.runs_that_count("o", "r", gh)[3]["full_name"], "lab/r"
+        )
 
     def test_old_repo_metadata_cache_is_refetched_for_the_issue_count(self):
         gh = Fake([], open_issues_count=7)
@@ -826,7 +832,9 @@ class Poll(unittest.TestCase):
                 "issues": None,
                 "prs": None,
                 "unread": 1,
-                "repos": [{"repo": "good", "issues": 8, "prs": 0}],
+                "repos": [
+                    {"repo": "good", "issues": 8, "prs": 0, "full_name": "o/good"}
+                ],
             },
         )
         self.assertIn("repo not read", [record.getMessage() for record in logs.records])
