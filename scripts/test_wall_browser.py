@@ -6192,33 +6192,35 @@ def ledger_button_keeps_focus(wall):
     page.close()
 
 
-REFLOW = """() => {
-  const body = document.querySelector('#ledger .ledger-body');
+REFLOW = """(id) => {
+  const panel = document.getElementById(id), body = panel.querySelector('.ledger-body'), content = panel.querySelector(`.${id}-content`);
   const edge = body.getBoundingClientRect().right;
-  const over = [...document.querySelectorAll('#ledger .ledger-content *')]
+  const over = [...content.querySelectorAll('*')]
     .filter((el) => el.getClientRects().length && el.getBoundingClientRect().right > edge + 0.5)
     .map((el) => el.tagName + '.' + el.className + ':' + Math.round(el.getBoundingClientRect().right - edge));
+  const name = [...content.querySelectorAll('tbody th')].find((th) => th.textContent === 'klepsydra');
+  const line = name && document.createRange();
+  line?.selectNodeContents(name);
   return {
-    zoom: document.querySelector('#ledger .ledger-content').style.zoom,
-    width: Math.round(document.getElementById('ledger').getBoundingClientRect().width),
+    zoom: content.style.zoom,
+    width: Math.round(panel.getBoundingClientRect().width),
     sideways: body.scrollWidth - body.clientWidth,
     over: over.slice(0, 4),
+    lines: line ? line.getClientRects().length : 1,
   };
 }"""
 
 
-def ledger_reflows_at_every_size(wall):
-    """No text size from 75% to 200% scrolls the Ledger sideways, docked at
-    320 and 480 px or as the 600 px dialog: figures and tables reflow."""
+def side_panel_reflows(wall, panel, opened):
+    """No text size from 75% to 200% scrolls side panel PANEL sideways, docked at 320 and 480 px or as the 600 px dialog, or
+    breaks a short repo name in two. OPENED gives a page of a width with it open."""
     bad = []
     seen = 0
-    for width, cards, at in ((1920, 8, (320, 480)), (945, 8, (600,))):
-        page = wall.open(width, 1000, cards)
-        page.click("#ledger-open")
-        page.wait_for_selector(LEDGER_READ)
+    for width, at in ((1920, (320, 480)), (945, (600,))):
+        page = opened(width)
         for want in at:
             if width == 1920:
-                sep = page.locator("#ledger [role=separator]")
+                sep = page.locator(f"#{panel} [role=separator]")
                 sep.focus()
                 now = int(sep.get_attribute("aria-valuenow"))
                 for _ in range(abs(want - now) // 16):
@@ -6228,12 +6230,37 @@ def ledger_reflows_at_every_size(wall):
             for step in range(9):
                 if step:
                     page.keyboard.press("Control+Equal")
-                st = page.evaluate(REFLOW)
+                st = page.evaluate(REFLOW, panel)
                 seen += 1
-                if st["width"] != want or st["sideways"] > 0 or st["over"]:
+                if st["width"] != want or st["sideways"] > 0 or st["over"] or st["lines"] != 1:
                     bad.append(st)
         page.close()
-    wall.check(seen == 27 and not bad, "no text size from 75% to 200% scrolls the Ledger sideways at 320, 480 or 600 px", bad[:4] or seen)
+    wall.check(seen == 27 and not bad, f"no text size from 75% to 200% scrolls #{panel} sideways or breaks a short name at 320, 480 or 600 px", bad[:4] or seen)
+
+
+def ledger_reflows_at_every_size(wall):
+    """The Ledger's figures and tables reflow at every text size."""
+
+    def opened(width):
+        page = wall.open(width, 1000, 8)
+        page.click("#ledger-open")
+        page.wait_for_selector(LEDGER_READ)
+        return page
+
+    side_panel_reflows(wall, "ledger", opened)
+
+
+def work_reflows_at_every_size(wall):
+    """So does the Open work table, a change standing over its number where a line is too short for both (#777)."""
+
+    def opened(width):
+        page = open_app(wall, width, 1000, motion="reduce")
+        page.evaluate("(v) => window.__ci.onmessage(v)", OPEN_WORK)
+        page.click("#work-open")
+        laid(page)
+        return page
+
+    side_panel_reflows(wall, "work", opened)
 
 
 def github_links_open_through_the_app(wall):
@@ -6613,6 +6640,147 @@ def ci_watch(wall):
     calls = page.evaluate("window.__calls.filter(([c]) => c === 'ci_subscribe')")
     wall.check(calls == [], "subscribing is a read, not an action", calls)
     page.close()
+
+
+# Twenty repos, more than the fleet has: the biggest backlog first is not their order here.
+OPEN_WORK = {
+    "observed_at": 0, "age_minutes": 1, "stale": False, "repos": 20, "red": [], "dependabot": 0, "unread": 0,
+    "backlog": {
+        "issues": 631, "prs": 13, "queue": 70, "yours": 10, "unread": 0, "unread_repos": [], "complete": True,
+        "changes": {"issues": -4, "prs": 2, "queue": 0, "yours": 3, "window_s": 89000},
+        "repos": [{"repo": f"quiet-{n:02}", "full_name": f"ajbarea/quiet-{n:02}", "issues": 0, "prs": 0, "issues_change": 0, "prs_change": 0} for n in range(1, 15)] + [
+            {"repo": "hestia", "full_name": None, "issues": 8, "prs": 0, "issues_change": 0, "prs_change": 0},
+            {"repo": "keryx", "full_name": "ajbarea/keryx", "issues": 9, "prs": 1, "issues_change": 0, "prs_change": 0},
+            {"repo": "klepsydra", "full_name": "ajbarea/klepsydra", "issues": 361, "prs": 7, "issues_change": -12, "prs_change": 1},
+            {"repo": "ldqis", "full_name": "ldqis/ldqis", "issues": 23, "prs": 0, "issues_change": 0, "prs_change": 0},
+            {"repo": "talks", "full_name": "ajbarea/talks", "issues": 19, "prs": 0, "issues_change": 0, "prs_change": 0},
+            {"repo": "techne", "full_name": "ajbarea/techne", "issues": 211, "prs": 5, "issues_change": 4, "prs_change": 1},
+        ],
+    },
+}
+WORK = """() => { const d = document.getElementById('work'), b = document.getElementById('work-open'), body = d.querySelector('.work-body'), m = b.querySelector('.bi-mark'), says = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
+  const rows = [...d.querySelectorAll('tbody tr')], seen = (e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; };
+  return { open: d.open, mode: d.dataset.mode ?? null, icon: seen(b) && !!b.querySelector('svg path'), name: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-expanded'), words: b.innerText.trim(), mark: m.checkVisibility() ? m.dataset.tone : null,
+    sum: says(d.querySelector('.work-sum')), rows: rows.map(says), total: says(d.querySelector('tfoot')), notes: [...d.querySelectorAll('.work-notes p')].map(says), failed: says(d.querySelector('.work-failed')),
+    links: [...d.querySelectorAll('td a')].map((a) => a.getAttribute('href')), small: [...d.querySelectorAll('td a')].filter((a) => { const r = a.getBoundingClientRect(); return r.width < 24 || r.height < 24; }).length,
+    all: rows.length > 0 && [...rows, d.querySelector('tfoot tr')].every(seen) && body.scrollHeight <= body.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth,
+    focus: document.activeElement.dataset?.at ?? document.activeElement.id, needs: !document.getElementById('needs-room').hidden, ledger: document.getElementById('ledger').open }; }"""
+
+
+def open_work(wall):
+    """#777: the bar's GitHub mark opens every repo's open issues and PRs, on Agents and on Streams, in the drawer the Ledger
+    and Needs you use: all of it in sight, each number the way to its list. A repo that was not read, a watch that stopped
+    and no reading at all each show on the mark by its sign and in words, and never take the table away."""
+    for width, mode in ((1920, "docked"), (960, "modal")):
+        page = open_app(wall, width, 1032, motion="reduce")
+        got = page.evaluate(WORK)
+        wall.check(got["icon"] and got["mark"] == "none" and got["name"] == "Open work: no reading yet" and not got["open"], f"at {width}: the icon is there before any reading, and says there is none", got)
+        page.evaluate("(v) => window.__ci.onmessage(v)", OPEN_WORK)
+        for view in ("agents", "day"):
+            page.click(f"#{view}-pill")
+            laid(page)
+            shut = page.evaluate(WORK)
+            page.click("#work-open")
+            laid(page)
+            got = page.evaluate(WORK)
+            wall.check(shut["icon"] and shut["mark"] is None and shut["words"] == "" and shut["name"] == "Open work: 631 issues and 13 pull requests open",
+                       f"{view} at {width}: the bar has the icon, no number or word, and its name has the totals", shut)
+            wall.check(got["open"] and got["mode"] == mode and got["pressed"] == "true" and got["focus"] == "work-title" and not got["sideways"], f"{view} at {width}: one click opens the drawer, {mode}, at its title", got)
+            wall.check(got["all"] and len(got["rows"]) == 20 and got["small"] == 0, f"{view} at {width}: twenty repos and the total are in sight with nothing to scroll, each link 24 px or more", [got["all"], len(got["rows"]), got["small"]])
+            wall.check(got["rows"][:7] == ["klepsydra \u221212 361 +1 7", "techne +4 211 +1 5", "ldqis 23 0", "talks 19 0", "keryx 9 1", "hestia 8 0", "quiet-01 0 0"] and got["total"] == "Total \u22124 631 +2 13" and got["sum"] == "631 issues and 13 PRs open",
+                       f"{view} at {width}: the biggest backlog first, then by name, the empty ones too, and the total", [got["rows"][:7], got["total"], got["sum"]])
+            page.keyboard.press("Escape")
+            laid(page)
+            got = page.evaluate(WORK)
+            wall.check(not got["open"] and got["focus"] == "work-open", f"{view} at {width}: Escape shuts it and the icon has the focus", got)
+        page.close()
+
+    page = open_app(wall, 1920, 1032, motion="reduce")
+    page.evaluate("(v) => window.__ci.onmessage(v)", OPEN_WORK)
+    page.click("#work-open")
+    got = page.evaluate(WORK)
+    wall.check(got["links"][:6] == [f"https://github.com/{r}/{w}" for r in ("ajbarea/klepsydra", "ajbarea/techne", "ldqis/ldqis") for w in ("issues", "pulls")] and not any("hestia" in a for a in got["links"]) and len(got["links"]) == 38,
+               "a number links to its repo's list under the owner GitHub gave, and to nothing where that is not known", got["links"][:6])
+    page.evaluate("window.__calls.length = 0")
+    page.click("[data-at='ldqis issues']")
+    page.focus("[data-at='klepsydra pulls']")
+    page.keyboard.press("Enter")
+    laid(page)
+    calls = page.evaluate("window.__calls.filter(([c]) => c === 'open_work_list').map(([, a]) => a)")
+    wall.check(calls == [{"repo": "ldqis", "list": "issues"}, {"repo": "klepsydra", "list": "pulls"}] and len(page.context.pages) == 1, "the app opens it, by the repo's name and never an address", calls)
+    page.evaluate("window.__fails = { open_work_list: 'Windows could not open the link: no browser' }")
+    page.keyboard.press("Enter")
+    laid(page)
+    wall.check(page.evaluate(WORK)["failed"] == "Not opened: Windows could not open the link: no browser", "a list that did not open says so", page.evaluate(WORK)["failed"])
+    moved = json.loads(json.dumps(OPEN_WORK))
+    moved["backlog"]["repos"][16]["prs"] = 8
+    page.evaluate("(v) => window.__ci.onmessage(v)", moved)
+    got = page.evaluate(WORK)
+    wall.check(got["focus"] == "klepsydra pulls" and got["rows"][0].endswith("8"), "a new reading under the reader leaves the focus on the same link", [got["focus"], got["rows"][0]])
+
+    seen = []
+    for press in ("#ledger-open", "#work-open", "#needs-pill", "#work-open", "#work-open"):
+        page.click(press)
+        laid(page)
+        got = page.evaluate(WORK)
+        seen.append([got["ledger"], got["open"], got["needs"]])
+    wall.check(seen == [[True, False, False], [False, True, False], [False, False, True], [False, True, False], [False, False, False]], "it takes turns with the Ledger and Needs you on the one edge, and its icon shuts it", seen)
+    page.click("#work-open")
+
+    missed = json.loads(json.dumps(OPEN_WORK))
+    missed["unread"] = 1
+    missed["backlog"].update(issues=None, prs=None, unread=1, unread_repos=["keryx"], complete=False, changes=dict.fromkeys(("issues", "prs", "queue", "yours", "window_s")))
+    missed["backlog"]["repos"] = [{**r, "issues_change": None, "prs_change": None} for r in OPEN_WORK["backlog"]["repos"] if r["repo"] != "keryx"]
+    page.evaluate("(v) => window.__ci.onmessage(v)", missed)
+    got = page.evaluate(WORK)
+    wall.check(len(got["rows"]) == 20 and got["rows"][0] == "klepsydra 361 7" and got["rows"][-1] == "keryx ? ?" and got["total"] == "Total, at least 622 12" and got["notes"] == ["Not read this time: keryx."] and got["all"],
+               "one repo not read: the table stands, the repo keeps a row, the total is a floor, and one line below names it", [got["rows"][-1], got["total"], got["notes"]])
+    wall.check(got["mark"] == "partial" and got["name"].endswith("1 repository not read") and got["words"] == "?", "and the icon has its small mark, and the words in its name", [got["mark"], got["name"]])
+    page.evaluate("(v) => window.__ci.onmessage(v)", {**OPEN_WORK, "stale": True, "age_minutes": 42})
+    got = page.evaluate(WORK)
+    wall.check(got["mark"] == "stale" and got["sum"] == "631 issues and 13 PRs open, last read 42m ago" and "out of date" in got["notes"][0] and got["rows"][0] == "klepsydra 361 7" and got["words"] == "",
+               "a watch that stopped: a clock on the icon, the age in words, and no change claimed", [got["mark"], got["sum"], got["notes"]])
+    page.evaluate("() => window.__ci.onmessage(null)")
+    got = page.evaluate(WORK)
+    wall.check(got["open"] and got["mark"] == "none" and got["sum"] == "No reading yet" and got["rows"] == [], "the reading gone: it says so, and shows no old number", got)
+    page.close()
+
+
+def work_icon_costs_no_row(wall):
+    """#777: the bar is no taller for Open work's icon, on either view, with CI red and Fleet failing or with neither, under
+    Windows' own buttons and without them. Each height is what the bar had before the icon, at the widths where it had the
+    least room to spare; and nothing lies over anything."""
+    red = {"repo": "pharos", "workflow": "CI", "branch": "main", "conclusion": "failure", "at": None, "pr": None, "url": None, "failing": None, "triage": None}
+    plain = wall.browser.new_page
+    try:
+        for state, ci, was, own in (
+            ("quiet", OPEN_WORK, {"day": {1240: 42, 480: 72, 460: 72}, "agents": {750: 101}}, True),
+            ("CI red and Fleet failing", {**OPEN_WORK, "red": [red] * 3}, {"day": {1360: 42, 460: 106, 420: 146}, "agents": {1360: 66}}, True),
+            ("no reading", None, {"agents": {1310: 45, 540: 79}}, True),
+            ("quiet", OPEN_WORK, {"agents": {1160: 84, 760: 119}}, False),
+            ("CI red and Fleet failing", {**OPEN_WORK, "red": [red] * 3}, {"day": {1320: 48}, "agents": {760: 143}}, False),
+        ):
+            wall.browser.new_page = (lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})) if own else plain
+            page = open_app(wall, 1920, 1000, motion="reduce")
+            page.evaluate("(v) => window.__ci.onmessage(v)", ci)
+            if "Fleet" in state:
+                page.evaluate("(v) => window.__health.onmessage(v)", HEALTH)
+            bad = []
+            for view, widths in was.items():
+                page.set_viewport_size({"width": 1920, "height": 1000})
+                page.click(f"#{view}-pill")
+                for width, tall in widths.items():
+                    page.set_viewport_size({"width": width, "height": 1000})
+                    laid(page)
+                    laid(page)
+                    got = page.evaluate("""() => { const at = [...document.querySelectorAll('.bar button')].filter((b) => b.checkVisibility()).map((b) => b.getBoundingClientRect());
+                      return [document.querySelector('.bar').offsetHeight, at.some((a, i) => at.slice(i + 1).some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1))]; }""")
+                    if got[0] > tall + 1 or got[1]:
+                        bad.append([view, width, tall, got])
+            wall.check(not bad, f"{state}, {'under' if own else 'without'} Windows' buttons: the bar is no taller than it was, and none of its buttons lie over another", bad)
+            page.close()
+    finally:
+        wall.browser.new_page = plain
 
 
 HEALTH = {
@@ -8259,7 +8427,7 @@ def calm_moves(wall):
     page.mouse.move(500, 400)
     page.focus("#more-open")
     wrong, band = [], 0
-    for _ in range(30):
+    for _ in range(31):
         page.keyboard.press("Tab")
         laid(page)
         at = page.evaluate("(() => { const s = document.activeElement.closest('#wc-band .src'), t = document.getElementById('wc-tip'); return s && [s.querySelector('.nm').textContent, t.hidden ? null : t.querySelector('h4').textContent]; })()")
@@ -8740,7 +8908,7 @@ def account_in_sight(wall):
 
 
 BAR_NOW = """() => { const seen = (s) => document.querySelector(s).checkVisibility(); const b = document.querySelector('.bar').dataset;
-  return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
+  return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), work: seen('#work-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
 IN_MORE = "[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).map((i) => i.textContent.trim())"
 
 
@@ -8830,9 +8998,9 @@ def bar_overflow(wall):
                 got = page.evaluate(BAR_NOW)
                 whole.append([width, got["tuck"]])
                 want = {"none": (False, True, True, True), "tools": (True, False, False, True), "all": (True, False, False, False)}[got["tuck"]]
-                if (got["more"], got["split"], got["ledger"], got["size"]) != want:
+                if (got["more"], got["split"], got["ledger"], got["size"]) != want or not got["work"]:
                     held.append([width, got])
-            wall.check(not held, f"{view}: More shows exactly when it holds something, and what it holds is out of the bar", held[:3])
+            wall.check(not held, f"{view}: More shows exactly when it holds something, what it holds is out of the bar, and Open work never is", held[:3])
             wide = [w for w in whole if w[0] >= 960 and w[1] != "none"]
             wall.check(not wide and whole[-1] == [1920, "none"], f"{view}: from 960 px everything is in the bar", wide[:4])
             tight = [w for w in whole if w[1] != "none"]
@@ -8954,8 +9122,8 @@ def calm_bar(wall):
     aside there and only there; the range and Details sit in it at every width, and
     over the streams on the phone wall; the docked Ledger's tab stays off the now line; the first visit's line answers."""
     page = open_calm(wall, 1920, 1000, calm_day(3, 2))
-    page.evaluate("""() => { for (const [id, tone] of [['ci-open', 'ok'], ['backlog-open', 'ok'], ['health-open', 'ok']]) { const b = document.getElementById(id); b.hidden = false; b.dataset.tone = tone; } }""")
-    chips = "['ci-open', 'backlog-open', 'health-open', 'ledger-open', 'more-open'].map((id) => document.getElementById(id).checkVisibility())"
+    page.evaluate("""() => { for (const [id, tone] of [['ci-open', 'ok'], ['health-open', 'ok']]) { const b = document.getElementById(id); b.hidden = false; b.dataset.tone = tone; } }""")
+    chips = "['ci-open', 'health-open', 'work-open', 'ledger-open', 'more-open'].map((id) => document.getElementById(id).checkVisibility())"
     tally = "[...document.querySelectorAll('.tally > span')].filter((e) => e.checkVisibility()).map((e) => e.textContent.trim())"
     calm = [page.evaluate(chips), page.evaluate(tally)]
     page.evaluate("document.getElementById('ci-open').dataset.tone = 'error'")
@@ -8963,7 +9131,7 @@ def calm_bar(wall):
     page.keyboard.press("t")
     page.wait_for_timeout(SETTLE_MS)
     agents = [page.evaluate(chips), len(page.evaluate(tally))]
-    wall.check(calm == [[False, False, False, True, False], ["3 working"]] and red[0], "Today's bar: only what has something to say, and a red CI comes back", [calm, red])
+    wall.check(calm == [[False, False, True, True, False], ["3 working"]] and red[0], "Today's bar: only what has something to say, and a red CI comes back", [calm, red])
     wall.check(agents == [[True, True, True, True, False], 4], "Agents keeps its counts, chips and tools", agents)
     page.keyboard.press("t")
     page.wait_for_timeout(SETTLE_MS)
@@ -11504,6 +11672,9 @@ def main() -> int:
             split_toggle,
             one_toast_no_header_shift,
             ci_watch,
+            open_work,
+            work_reflows_at_every_size,
+            work_icon_costs_no_row,
             themes_switch_live,
             gauge_opacity_slider,
             themes_keeper_and_portrait,

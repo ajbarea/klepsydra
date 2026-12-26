@@ -171,7 +171,7 @@ const store = (key, value) => {
 
 /**
  * Wire the panel `name` to its `dialog` (a `<dialog>` or a region element such
- * as `#needs-room`), toggled by `button` and reopened from `tab`. The container
+ * as `#needs-room`), toggled by `button` and reopened from `tab`, where it has one. The container
  * holds `#<name>-title` and elements classed `<name>-body`, `-content` (optional:
  * the text size zooms each, and a `.list-scroll` around one keeps its place),
  * `-resize`, `-smaller`, `-reset`, `-larger`, `-full`, `-close` and `-live`.
@@ -184,7 +184,7 @@ const store = (key, value) => {
  * `onLayout()`, and `onResized()` run at those lifecycle points.
  */
 export function createSidePanel({
-  name, dialog, button, tab, edge = createEdge(), returnTo = () => button,
+  name, dialog, button, tab = null, edge = createEdge(), returnTo = () => button,
   active = () => true, persistView = true, wireButton = true, saveWidth = () => {}, dismissOutside = () => true,
   onOpen = () => {}, onShut = () => {}, onLayout = () => {}, onResized = () => {},
 }) {
@@ -231,9 +231,9 @@ export function createSidePanel({
     document.body.classList.toggle(`${name}-docked`, taking);
     // The tab needs an edge to spare: none when inactive, on the phone, in a half-screen
     // window, or while another panel holds the edge.
-    const tabbed = on && view === "shut" && wide.matches && !served && !edge.othersOpen(api);
+    const tabbed = Boolean(tab) && on && view === "shut" && wide.matches && !served && !edge.othersOpen(api);
     document.body.classList.toggle(`${name}-tabbed`, tabbed);
-    tab.hidden = !tabbed;
+    if (tab) tab.hidden = !tabbed;
     if (!on) {
       delete dialog.dataset.mode;
       delete dialog.dataset.snap;
@@ -252,6 +252,9 @@ export function createSidePanel({
     else if (!wireButton) button.removeAttribute("aria-expanded");
     onLayout();
   }
+
+  /** Where the focus of a shut panel goes: its tab while that shows. */
+  const outside = () => (tab && !tab.hidden ? tab : returnTo());
 
   /** Show the panel in the mode the view and the window's width call for; `focus` as setView's. */
   function place(focus) {
@@ -309,7 +312,7 @@ export function createSidePanel({
     edge.changed(api);
     if (view !== "shut") return;
     if (focus instanceof HTMLElement) focus.focus();
-    else if (had && !quiet) (tab.hidden ? returnTo() : tab).focus();
+    else if (had && !quiet) outside().focus();
     if (was !== "shut") onShut(remember, byButton);
   }
 
@@ -317,7 +320,7 @@ export function createSidePanel({
   const toggle = () => (view === "shut" ? setView("docked") : setView("shut", button, { byButton: true }));
 
   if (wireButton) button.addEventListener("click", toggle);
-  tab.addEventListener("click", () => setView("docked"));
+  tab?.addEventListener("click", () => setView("docked"));
   fill?.addEventListener("click", () => setView(view === "full" ? "docked" : "full", fill));
   part("close")?.addEventListener("click", () => setView("shut", returnTo()));
   // A modal closes itself on Esc; the docked/overlay panel shuts on it too, and full
@@ -444,7 +447,7 @@ export function createSidePanel({
       // Shut, the separator goes with the panel, so the focus moves to the tab once it shows.
       if (to !== view) {
         setView(to, to !== "shut" && had ? grip : false);
-        if (to === "shut" && had) (tab.hidden ? returnTo() : tab).focus();
+        if (to === "shut" && had) outside().focus();
       }
       else layout();
       onResized();

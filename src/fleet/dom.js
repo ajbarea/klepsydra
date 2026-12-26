@@ -74,6 +74,20 @@ export async function press(button, note, call, pending) {
   }
 }
 
+/** A link the app opens (its window opens no other): a click or a middle click runs `open`, and `note` says why one did not open. */
+export function openInApp(link, open, note) {
+  const go = (e) => {
+    e.preventDefault();
+    if (e.type === "auxclick" && e.button !== 1) return;
+    open().then(
+      () => (note.textContent = ""),
+      (err) => (note.textContent = `Not opened: ${typeof err === "string" ? err : (err?.message ?? err)}`),
+    );
+  };
+  link.addEventListener("click", go);
+  link.addEventListener("auxclick", go);
+}
+
 /** A live region's announcer. The same words twice in a row are announced again: cleared, then set. */
 export function announcer(live) {
   let again = 0; // a repeat waiting to be set; a newer announcement cancels it

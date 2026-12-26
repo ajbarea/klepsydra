@@ -15,7 +15,7 @@ const BROWSER_WAIT_MS: u32 = 10_000;
 /// Every key the app writes to prefs.json (settings.test.js holds it to the
 /// code): what a reset clears. Any other key, such as the distro set by hand,
 /// stays.
-const APP_KEYS: [&str; 26] = [
+const APP_KEYS: [&str; 27] = [
     crate::meter::KEY,
     crate::fleet::DENSITY_KEY,
     crate::fleet::STREAMS_KEY,
@@ -42,6 +42,7 @@ const APP_KEYS: [&str; 26] = [
     "last",
     "ledger_width",
     "needs_width",
+    "work_width",
 ];
 
 /// Whether this run renders on the GPU; `None` where the app cannot switch it.
