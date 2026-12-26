@@ -368,7 +368,8 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
   .served #water-clock.is-speaking > .top { grid-area: 1 / 2; justify-self: start; max-width: 100%; padding-block: 0; }
   .served #water-clock .pool { padding-block: 0; }
 }
-/* The sheet: what a pointer's card says, and how the stream's day was spent. */
+/* The sheet: what a pointer's card says, and how the stream's day was spent. Beside a docked drawer it stands in the room left. */
+.served .side-docked #water-clock .detail { right: var(--dock-w); --clear: max(0px, (100vw - var(--dock-w) - 720px) / 2); }
 .served #water-clock .detail {
   position: fixed; z-index: 4; inset: auto 0 0; margin: 0 auto; max-width: 720px;
   max-height: 60vh; max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain;
