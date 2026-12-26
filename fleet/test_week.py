@@ -301,6 +301,8 @@ class Week(unittest.TestCase):
         self.assertEqual((len(good), len(named)), (1, len(bad) + 1), named)
         self.assertEqual(week.doctor(T0)[0], "warn")
         self.assertIn(f"{len(bad) + 1} saved report(s) do not count: 2020-01-02-000000.json cannot be read, in {self.at}; {week.day(T0)}, 1 day(s)", week.doctor(T0)[1])
+        with mock.patch.object(json, "loads", side_effect=RecursionError):  # how deep is too deep differs by Python and stack
+            self.assertEqual([len(x) for x in week.saved(T0)], [0, len(bad) + 2])
 
     def test_the_doctors_line(self):
         self.assertEqual(week.doctor(T0)[0], "warn")
