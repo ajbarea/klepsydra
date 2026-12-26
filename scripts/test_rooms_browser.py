@@ -1599,6 +1599,35 @@ def flow_e(run, browser, port, needs):
         run.check(got is not shut, f"E: Needs you {'closed' if shut else 'left open'} at a phone's width is {'shut' if shut else 'open'} after a restart in a wide window", got)
     pw.close()
 
+    # Shut with its list scrolled, it opens on its first row again, whole, under the header.
+    for width in (1500, 1000):
+        pw = open_wall(browser, port, "E", width, 420, needs)
+        for turn in (1, 2):
+            pw.click("#needs-pill")
+            pw.wait_for_timeout(250)
+            under = pw.evaluate("""() => { const a = document.activeElement, head = document.querySelector('#needs .side-head').getBoundingClientRect(), r = a.getBoundingClientRect();
+              return [a.classList.contains('ny-row'), Math.round(r.top - head.bottom), document.querySelector('#needs .side-body').scrollTop]; }""")
+            run.check(under[0] and under[1] >= 0, f"E at {width}, opened {turn}: the row that has the focus stands clear of the header", under)
+            pw.evaluate("document.querySelector('#needs .side-body').scrollTop = 9999")
+            pw.click("#needs .side-close")
+            pw.wait_for_timeout(200)
+        pw.close()
+
+    # In full screen the edge is caught beside the header too.
+    pw = open_wall(browser, port, "E", 1500, 900, needs)
+    pw.click("#needs-pill")
+    pw.wait_for_timeout(200)
+    browser_suite.expand(pw, "needs")
+    pw.wait_for_timeout(200)
+    pw.mouse.move(2, 30)
+    pw.mouse.down()
+    pw.mouse.move(1000, 30, steps=8)
+    pw.mouse.up()
+    pw.wait_for_timeout(200)
+    got = pw.evaluate("[document.getElementById('needs').dataset.mode, document.getElementById('needs').offsetWidth]")
+    run.check(got == ["docked", 500], "E: a drag from the top of a full screen's edge docks it where it is let go", got)
+    pw.close()
+
     # The wall starts on Settings, as the tray's Settings opens it: the drawer left open waits behind it.
     pw = open_wall(browser, port, "E", 1400, 900, needs)
     pw.click("#needs-pill")
@@ -1630,6 +1659,12 @@ def flow_e(run, browser, port, needs):
               body.scrollTop = 9999; const far = body.scrollTop > 700; row.focus();
               const out = [far, head.getBoundingClientRect().top === was, row.getBoundingClientRect().top >= head.getBoundingClientRect().bottom, row.getBoundingClientRect().bottom <= innerHeight]; row.remove(); body.scrollTop = 0; return out; }""", name)
             run.check(stays == [True] * 4, f"E at {width}: {name}'s header stays as it scrolls, and a row that takes the focus stops under it", stays)
+            ph.evaluate("(n) => (document.querySelector(`#${n} .side-body`).scrollTop = 200)", name)
+            ph.focus(f"#{name} .side-expand")
+            ph.keyboard.press("Tab")
+            tabbed = [*ph.evaluate(moved), ph.evaluate("document.activeElement.className")]
+            run.check(tabbed == [0, 200, "side-close"], f"E at {width}: Tab to {name}'s × scrolls nothing", tabbed)
+            ph.evaluate("(n) => (document.querySelector(`#${n} .side-body`).scrollTop = 0)", name)
             at = ph.locator(f"#{name} .side-title").bounding_box()
             ph.mouse.move(at["x"] + 20, at["y"] + 10)
             ph.mouse.wheel(0, 200)

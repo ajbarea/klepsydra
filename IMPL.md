@@ -19,10 +19,10 @@
 - **Slice 1**: `createEdge` holds what drawers share (one width, one text size, one open at a time, Settings' hold, the toasts over a modal one), `createSidePanel` builds the shell (edge, expand button, title, line, ×). Docked at 1200 px and wider,
   a modal dialog narrower, full on demand. The bar keeps its full width, so no icon moves. `carried()` and `drawer_width_of` (fleet.rs) take the largest of the old saved values until the shared key is saved; the old keys stay.
 - **Decided**: Needs you stays a page at 640 px and under, and in Two rooms and Inbox and Floor; What's new and Open work get no edge tab; text size is the Settings row `drawer_text` and the Ctrl keys, no buttons in the header.
-- **Verify**: `node --test src/*.test.js`; `scripts/test_rooms_browser.py`; the wall suite's `ledger_*`, `drawer_*`, `work_*`, `amber_door_sidepanel`, `panels_reduced_motion`, `one_bar`; `KLEPSYDRA_STAGE=klepsydra-build-drawer1072 bash scripts/build-windows.sh --check`.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_rooms_browser.py`; the wall suite's `ledger_*`, `drawer_*`, `work_*`, `open_work`, `theme_list_is_dark`, `amber_door_sidepanel`, `panels_reduced_motion`, `one_bar`; `KLEPSYDRA_STAGE=klepsydra-build-drawer1072 bash scripts/build-windows.sh --check`.
 - **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (messages under a covering drawer, the expand button on touch, the focus at 640 px, Ctrl+wheel over the header, a drawer closed as a page, 320 px at 200%), all fixed. r2: no Blocking,
   2 Should-fix (the wheel over the header moved the page; the focus from the header's buttons at 640 px) and 5 nits, all fixed. r3: no Blocking, 4 Should-fix (keys and touch on the header moved the page, so the header now scrolls with its list; the focus from the edge at 640 px, and its test, which could not fail;
-  Needs you after a start on Settings) and 4 nits, all fixed.
+  Needs you after a start on Settings) and 4 nits, all fixed. r4: no Blocking, 1 Should-fix (a drawer shut while scrolled opened with its row under the header, whose height was measured a moment late) and 5 nits, all fixed.
 - **Next**: a clean review of #1142, merge; slice 2 (on `feat/one-drawer-news-1072`, stacked on this); hold the behaviour table against `review/duet-1222/side-panel-behavior-research.md` (Sat 12-26) before the last review.
 
 ## Branch feat/open-work-flow-777 (#777, part 2): one timeout hides nothing, and the day shows its work
