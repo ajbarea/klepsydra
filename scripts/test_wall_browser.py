@@ -6660,29 +6660,39 @@ def ci_watch(wall):
     page.close()
 
 
+def day_flow(opened, closed, merged, new, dropped=0):
+    return {"issues_opened": opened, "issues_closed": closed, "prs_opened": new, "prs_merged": merged, "prs_closed": dropped}
+
+
 # Twenty repos, more than the fleet has: the biggest backlog first is not their order here.
 OPEN_WORK = {
     "observed_at": 0, "age_minutes": 1, "stale": False, "repos": 20, "red": [], "dependabot": 0, "unread": 0,
     "backlog": {
         "issues": 631, "prs": 13, "queue": 70, "yours": 10, "unread": 0, "unread_repos": [], "complete": True,
-        "changes": {"issues": -4, "prs": 2, "queue": 0, "yours": 3, "window_s": 89000},
-        "repos": [{"repo": f"quiet-{n:02}", "full_name": f"ajbarea/quiet-{n:02}", "issues": 0, "prs": 0, "issues_change": 0, "prs_change": 0} for n in range(1, 15)] + [
-            {"repo": "hestia", "full_name": None, "issues": 8, "prs": 0, "issues_change": 0, "prs_change": 0},
-            {"repo": "keryx", "full_name": "ajbarea/keryx", "issues": 9, "prs": 1, "issues_change": 0, "prs_change": 0},
-            {"repo": "klepsydra", "full_name": "ajbarea/klepsydra", "issues": 361, "prs": 7, "issues_change": -12, "prs_change": 1},
-            {"repo": "ldqis", "full_name": "ldqis/ldqis", "issues": 23, "prs": 0, "issues_change": 0, "prs_change": 0},
-            {"repo": "talks", "full_name": "ajbarea/talks", "issues": 19, "prs": 0, "issues_change": 0, "prs_change": 0},
-            {"repo": "techne", "full_name": "ajbarea/techne", "issues": 211, "prs": 5, "issues_change": 4, "prs_change": 1},
+        "changes": {"issues": 42, "prs": -4, "queue": 0, "yours": 3, "window_s": 89000}, "flow_24h": day_flow(56, 14, 29, 25, 3),
+        "repos": [{"repo": f"quiet-{n:02}", "full_name": f"ajbarea/quiet-{n:02}", "issues": 0, "prs": 0, "flow_24h": day_flow(0, 0, 0, 0), "behind_minutes": None, "flow_behind_minutes": None, "late": False} for n in range(1, 15)] + [
+            {"repo": "no-owner", "full_name": None, "issues": 8, "prs": 0, "flow_24h": day_flow(0, 0, 0, 0), "behind_minutes": None, "late": False},
+            {"repo": "keryx", "full_name": "ajbarea/keryx", "issues": 9, "prs": 1, "flow_24h": day_flow(0, 0, 0, 0, 1), "behind_minutes": None, "late": False},
+            {"repo": "klepsydra", "full_name": "ajbarea/klepsydra", "issues": 361, "prs": 7, "flow_24h": day_flow(38, 9, 21, 18, 2), "behind_minutes": None, "late": False},
+            {"repo": "ldqis", "full_name": "ldqis/ldqis", "issues": 23, "prs": 0, "flow_24h": day_flow(0, 1, 0, 0), "behind_minutes": None, "late": False},
+            {"repo": "talks", "full_name": "ajbarea/talks", "issues": 19, "prs": 0, "flow_24h": day_flow(0, 0, 0, 0), "behind_minutes": None, "late": False},
+            {"repo": "techne", "full_name": "ajbarea/techne", "issues": 211, "prs": 5, "flow_24h": day_flow(18, 4, 8, 7), "behind_minutes": None, "late": False},
         ],
     },
 }
 WORK = """() => { const d = document.getElementById('work'), b = document.getElementById('work-open'), body = d.querySelector('.side-body'), m = b.querySelector('.bi-mark'), says = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
+  const spoken = [...d.querySelectorAll('.work-table td .visually-hidden')], aloud = spoken.map((e) => e.textContent), dumb = [...d.querySelectorAll('.work-table td .by')].every((e) => e.ariaHidden === 'true');
+  for (const e of spoken) e.style.display = 'none'; // the table as it is seen
   const rows = [...d.querySelectorAll('tbody tr')], seen = (e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; };
-  return { open: d.open, mode: d.dataset.mode ?? null, icon: seen(b) && !!b.querySelector('svg path'), name: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-expanded'), words: b.innerText.trim(), mark: m.checkVisibility() ? m.dataset.tone : null,
+  const got = { open: d.open, mode: d.dataset.mode ?? null, aloud: aloud.slice(0, 2), dumb, icon: seen(b) && !!b.querySelector('svg path'), name: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-expanded'), words: b.innerText.trim(), mark: m.checkVisibility() ? m.dataset.tone : null,
     sum: says(d.querySelector('.side-line')), rows: rows.map(says), total: says(d.querySelector('tfoot')), notes: [...d.querySelectorAll('.work-notes p')].map(says), failed: says(d.querySelector('.work-failed')),
     links: [...d.querySelectorAll('td a')].map((a) => a.getAttribute('href')), small: [...d.querySelectorAll('td a')].filter((a) => { const r = a.getBoundingClientRect(); return r.width < 24 || r.height < 24; }).length,
     all: rows.length > 0 && [...rows, d.querySelector('tfoot tr')].every(seen) && body.scrollHeight <= body.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth,
-    focus: document.activeElement.dataset?.at ?? document.activeElement.id, needs: document.getElementById('needs').open, ledger: document.getElementById('ledger').open }; }"""
+    head: [...d.querySelectorAll('thead th')].map(says), tip: b.querySelector('.vs-tip').textContent,
+    focus: document.activeElement.dataset?.at ?? document.activeElement.id, needs: document.getElementById('needs').open, ledger: document.getElementById('ledger').open };
+  for (const e of spoken) e.style.display = '';
+  return got; }"""
+WORK_KEY = "Small figures, the last 24 h: issues opened (+) and closed (\u2212), PRs merged and opened (new)."
 
 
 def open_work(wall):
@@ -6701,12 +6711,15 @@ def open_work(wall):
             page.click("#work-open")
             laid(page)
             got = page.evaluate(WORK)
-            wall.check(shut["icon"] and shut["mark"] is None and shut["words"] == "" and shut["name"] == "Open work: 631 issues and 13 pull requests open",
+            wall.check(shut["icon"] and shut["mark"] is None and shut["words"] == "" and shut["name"] == "Open work: 631 issues and 13 pull requests open. In 24 h: 56 issues opened and 14 closed, 29 pull requests merged and 25 opened",
                        f"{view} at {width}: the bar has the icon, no number or word, and its name has the totals", shut)
             wall.check(got["open"] and got["mode"] == mode and got["pressed"] == "true" and got["focus"] == "work-title" and not got["sideways"], f"{view} at {width}: one click opens the drawer, {mode}, at its title", got)
             wall.check(got["all"] and len(got["rows"]) == 20 and got["small"] == 0, f"{view} at {width}: twenty repos and the total are in sight with nothing to scroll, each link 24 px or more", [got["all"], len(got["rows"]), got["small"]])
-            wall.check(got["rows"][:7] == ["klepsydra \u221212 361 +1 7", "techne +4 211 +1 5", "ldqis 23 0", "talks 19 0", "keryx 9 1", "hestia 8 0", "quiet-01 0 0"] and got["total"] == "Total \u22124 631 +2 13" and got["sum"] == "631 issues and 13 PRs open",
-                       f"{view} at {width}: the biggest backlog first, then by name, the empty ones too, and the total", [got["rows"][:7], got["total"], got["sum"]])
+            wall.check(got["rows"][:7] == ["klepsydra +38 / \u22129 361 21 merged / 18 new 7", "techne +18 / \u22124 211 8 merged / 7 new 5", "ldqis +0 / \u22121 23 0", "talks 19 0", "keryx 9 1 closed 1", "no-owner 8 0", "quiet-01 0 0"]
+                       and got["total"] == "Total +56 / \u221214 631 29 merged / 25 new 13" and got["sum"] == "631 issues and 13 PRs open" and got["head"] == ["Repository", "24 h Issues", "24 h PRs"],
+                       f"{view} at {width}: the biggest backlog first, then by name, the empty ones too, and the total", [got["rows"][:7], got["total"], got["sum"], got["head"]])
+            wall.check(got["notes"] == [f"{WORK_KEY} 3 PRs were closed without merging: klepsydra 2, keryx 1."] and got["aloud"] == ["Last 24 h: 38 opened, 9 closed. ", "Last 24 h: 21 merged, 18 opened, 2 closed without merging. "] and got["dumb"],
+                       f"{view} at {width}: one line says what the small figures are and which PRs closed without merging, and a screen reader hears each in words", [got["notes"], got["aloud"], got["dumb"]])
             page.keyboard.press("Escape")
             laid(page)
             got = page.evaluate(WORK)
@@ -6717,7 +6730,7 @@ def open_work(wall):
     page.evaluate("(v) => window.__ci.onmessage(v)", OPEN_WORK)
     page.click("#work-open")
     got = page.evaluate(WORK)
-    wall.check(got["links"][:6] == [f"https://github.com/{r}/{w}" for r in ("ajbarea/klepsydra", "ajbarea/techne", "ldqis/ldqis") for w in ("issues", "pulls")] and not any("hestia" in a for a in got["links"]) and len(got["links"]) == 38,
+    wall.check(got["links"][:6] == [f"https://github.com/{r}/{w}" for r in ("ajbarea/klepsydra", "ajbarea/techne", "ldqis/ldqis") for w in ("issues", "pulls")] and not any("no-owner" in a for a in got["links"]) and len(got["links"]) == 38,
                "a number links to its repo's list under the owner GitHub gave, and to nothing where that is not known", got["links"][:6])
     page.evaluate("window.__calls.length = 0")
     page.click("[data-at='ldqis issues']")
@@ -6745,19 +6758,89 @@ def open_work(wall):
     wall.check(seen == [[True, False, False], [False, True, False], [False, False, True], [False, True, False], [False, False, False]], "it takes turns with the Ledger and Needs you on the one edge, and its icon shuts it", seen)
     page.click("#work-open")
 
+    older = json.loads(json.dumps(OPEN_WORK))
+    older["backlog"]["repos"][19].update(behind_minutes=5)
+    page.evaluate("(v) => window.__ci.onmessage(v)", older)
+    got = page.evaluate(WORK)
+    wall.check(got["rows"][1] == "techne read 5m ago +18 / \u22124 211 8 merged / 7 new 5" and got["total"] == "Total with 1 older count +56 / \u221214 631 29 merged / 25 new 13" and got["mark"] is None and got["all"],
+               "a repo missed for a pass keeps its counts, with their age, the total stands and says so, and the icon has no mark", [got["rows"][1], got["total"], got["mark"]])
+    older["backlog"]["repos"][19].update(behind_minutes=12, late=True)
+    page.evaluate("(v) => window.__ci.onmessage(v)", older)
+    got = page.evaluate(WORK)
+    wall.check(got["mark"] == "stale" and got["notes"][0] == "Not read for several passes: techne." and "with 1 older count. Not read for several passes: techne." in got["name"] and got["tip"].endswith("\nNot read for several passes: techne"), "missed for several passes: a clock on the icon, and the repo's name in words", [got["mark"], got["notes"], got["name"]])
+
     missed = json.loads(json.dumps(OPEN_WORK))
     missed["unread"] = 1
-    missed["backlog"].update(issues=None, prs=None, unread=1, unread_repos=["keryx"], complete=False, changes=dict.fromkeys(("issues", "prs", "queue", "yours", "window_s")))
-    missed["backlog"]["repos"] = [{**r, "issues_change": None, "prs_change": None} for r in OPEN_WORK["backlog"]["repos"] if r["repo"] != "keryx"]
+    missed["backlog"].update(issues=None, prs=None, flow_24h=None, unread=1, unread_repos=["keryx"], complete=False, changes=dict.fromkeys(("issues", "prs", "queue", "yours", "window_s")))
+    missed["backlog"]["repos"] = [r for r in OPEN_WORK["backlog"]["repos"] if r["repo"] != "keryx"]
     page.evaluate("(v) => window.__ci.onmessage(v)", missed)
     got = page.evaluate(WORK)
-    wall.check(len(got["rows"]) == 20 and got["rows"][0] == "klepsydra 361 7" and got["rows"][-1] == "keryx ? ?" and got["total"] == "Total, at least 622 12" and got["notes"] == ["Not read this time: keryx."] and got["all"],
-               "one repo not read: the table stands, the repo keeps a row, the total is a floor, and one line below names it", [got["rows"][-1], got["total"], got["notes"]])
-    wall.check(got["mark"] == "partial" and got["name"].endswith("1 repository not read") and got["words"] == "?", "and the icon has its small mark, and the words in its name", [got["mark"], got["name"]])
+    wall.check(len(got["rows"]) == 20 and got["rows"][-1] == "keryx ? ?" and got["total"] == "Total, at least ? 622 ? 12" and got["notes"][0] == "Not read yet: keryx." and got["all"],
+               "one repo never read: the table stands, the repo keeps a row, the total is a floor, and one line below names it", [got["rows"][-1], got["total"], got["notes"]])
+    wall.check(got["mark"] == "partial" and "1 repository not read" in got["name"] and got["words"] == "?", "and the icon has its small mark, and the words in its name", [got["mark"], got["name"]])
     page.evaluate("(v) => window.__ci.onmessage(v)", {**OPEN_WORK, "stale": True, "age_minutes": 42})
     got = page.evaluate(WORK)
-    wall.check(got["mark"] == "stale" and got["sum"] == "631 issues and 13 PRs open, last read 42m ago" and "out of date" in got["notes"][0] and got["rows"][0] == "klepsydra 361 7" and got["words"] == "",
+    wall.check(got["mark"] == "stale" and got["sum"] == "631 issues and 13 PRs open, last read 42m ago" and "out of date" in got["notes"][0] and got["rows"][0] == "klepsydra 361 7" and got["head"] == ["Repository", "Issues", "PRs"] and got["words"] == "",
                "a watch that stopped: a clock on the icon, the age in words, and no change claimed", [got["mark"], got["sum"], got["notes"]])
+    page.evaluate("(v) => window.__ci.onmessage(v)", older)
+    wide = []
+    for keys in (["Home"], ["ArrowLeft"] * 4, ["ArrowLeft"] * 4):  # 320, 384 and 448 px
+        page.focus("#work .side-grip")
+        for key in keys:
+            page.keyboard.press(key)
+        for size in ("100%", "200%"):
+            page.keyboard.press("Control+0")
+            while size == "200%" and page.evaluate("document.querySelector('#work .side-content').style.zoom") != "2":
+                page.keyboard.press("Control+=")
+            laid(page)
+            wide.append(page.evaluate("""() => { const c = document.querySelector('.work-content'), t = c.querySelector('table'); return [document.getElementById('work').offsetWidth, `${100 * document.querySelector('#work .side-content').style.zoom}%`, Math.max(0, t.scrollWidth - c.clientWidth), [...t.querySelectorAll('.by, .age')].filter((e) => e.scrollWidth > e.parentElement.clientWidth + 1).length]; }"""))
+    wall.check([w[0] for w in wide[::2]] == [320, 384, 448] and all(w[2] == 0 and not w[3] for w in wide), "the day's figures and an older count's age fit a narrow panel, at 100% and at 200% text", wide)
+    page.keyboard.press("Control+0")
+    page.keyboard.press("Escape")
+    page.mouse.move(5, 900)
+    for width in (1920, 960, 480, 420, 340):
+        page.set_viewport_size({"width": width, "height": 1000})
+        laid(page)
+        page.hover("#work-open")
+        page.wait_for_function("document.querySelector('#work-open').classList.contains('tip-on')")
+        tip = page.evaluate("""() => { const t = document.querySelector('#work-open .vs-tip'), r = t.getBoundingClientRect(); return [t.innerText, r.left >= 0 && r.right <= document.documentElement.clientWidth, Math.round(r.left), Math.round(r.right)]; }""")
+        wall.check(tip[0] == "Open work: 631 issues, 13 PRs, with 1 older count\n24 h: issues +56 / \u221214, PRs 29 merged / 25 new\nNot read for several passes: techne" and tip[1], f"at {width}: the icon's name shows the day's work and the late repo, whole, inside the window", tip)
+        page.mouse.move(5, 900)
+    # An outage names three repos and counts the rest; long names, and one no line has room for, wrap inside the tip.
+    outages = {"ten late repos": [f"quiet-{n:02}" for n in range(1, 11)], "three long names": [f"{n}-federated-learning-execution-framework" for n in ("first", "second", "third")],
+               "five very long names": [f"{n}-{'a-name-as-long-as-github-lets-it-be-' * 2}" for n in "abcde"], "a name with no place to break": ["x" * 90]}
+    for what, names in outages.items():
+        out = json.loads(json.dumps(OPEN_WORK))
+        for row, name in zip(out["backlog"]["repos"], names):
+            row.update(repo=name, behind_minutes=70, late=True)
+        page.evaluate("(v) => window.__ci.onmessage(v)", out)
+        bad = []
+        for view in ("agents", "day"):
+            page.set_viewport_size({"width": 1920, "height": 1000})
+            page.click(f"#{view}-pill")
+            for width in (1920, 960, 700, 450):
+                page.set_viewport_size({"width": width, "height": 1000})
+                laid(page)
+                shut = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.hover("#work-open")
+                page.wait_for_function("document.querySelector('#work-open').classList.contains('tip-on')")
+                tip = page.evaluate("""() => { const t = document.querySelector('#work-open .vs-tip'), r = t.getBoundingClientRect(), all = document.createRange(); all.selectNodeContents(t); const w = all.getBoundingClientRect();
+                  return [r.left >= 0 && r.right <= document.documentElement.clientWidth, w.left >= r.left && w.right <= r.right && w.bottom <= r.bottom, document.documentElement.scrollWidth <= innerWidth, Math.round(r.left), Math.round(r.right)]; }""")
+                if not (shut and all(tip[:3])):
+                    bad.append([view, width, shut, *tip])
+                page.mouse.move(5, 900)
+        wall.check(not bad, f"{what}: the icon's tip is whole, inside the window, and never widens the page", bad)
+    gone = json.loads(json.dumps(OPEN_WORK))
+    gone["backlog"]["flow_24h"] = None
+    for row in gone["backlog"]["repos"]:
+        row.update(flow_24h=None, behind_minutes=70, late=True)
+    page.evaluate("(v) => window.__ci.onmessage(v)", gone)
+    page.set_viewport_size({"width": 1920, "height": 1032})
+    laid(page)
+    page.click("#work-open")
+    laid(page)
+    got = page.evaluate(WORK)
+    wall.check(got["notes"][-1] == "What was opened, closed and merged in 24 h is not known." and len(got["notes"]) == 2 and got["head"] == ["Repository", "Issues", "PRs"], "an outage of over an hour: the day's figures are gone, and the panel says they are not known", [got["notes"], got["head"]])
     page.evaluate("() => window.__ci.onmessage(null)")
     got = page.evaluate(WORK)
     wall.check(got["open"] and got["mark"] == "none" and got["sum"] == "No reading yet" and got["rows"] == [], "the reading gone: it says so, and shows no old number", got)
@@ -9800,13 +9883,13 @@ LIST_COLOURS = """() => {
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
   const opts = [...document.querySelectorAll('#settings select option')];
   return {
-    options: opts.map((o) => { const s = getComputedStyle(o); return { chosen: o.selected, bg: s.backgroundColor, fg: s.color, ratio: Math.round(ratio(s.color, s.backgroundColor) * 10) / 10, light: lum(s.backgroundColor) > 0.2 }; }),
+    options: opts.map((o) => { const s = getComputedStyle(o); return { list: o.closest('select').getAttribute('aria-labelledby') ?? o.closest('select').id, chosen: o.selected, bg: s.backgroundColor, fg: s.color, ratio: Math.round(ratio(s.color, s.backgroundColor) * 10) / 10, light: lum(s.backgroundColor) > 0.2 }; }),
   };
 }"""
 
 
 def theme_list_is_dark(wall):
-    """The settings page's native list, New session's engines, opens in the
+    """The settings page's native lists, New session's engines and the side panels' text size, open in the
     page's scheme (#151, #247). Windows draws it from the options' own
     colours, so each wears the card's, its text at 4.5:1 or more: a dark list
     in the dark scheme, a light one in the light."""
@@ -9827,10 +9910,12 @@ def theme_list_is_dark(wall):
             o["bg"] == tokens["card"] and o["light"] == (scheme == "light") and o["ratio"] >= 4.5
             for o in got["options"]
         )
-        chosen = sum(o["chosen"] for o in got["options"])
-        wall.check(len(got["options"]) >= 2 and chosen == 1 and fits,
-                   f"{scheme}: every engine in the native list wears the card's colour, its text at 4.5:1 or more",
-                   [got["options"], tokens])
+        lists = {}
+        for o in got["options"]:
+            lists.setdefault(o["list"], []).append(o["chosen"])
+        wall.check(len(lists) == 2 and all(len(chosen) >= 2 and sum(chosen) == 1 for chosen in lists.values()) and fits,
+                   f"{scheme}: every line of each native list wears the card's colour, its text at 4.5:1 or more",
+                   [lists, got["options"], tokens])
     page.close()
 
 

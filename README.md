@@ -1692,7 +1692,7 @@ pull request; dependency updates share one line, and the days before, up to 30, 
 below. Opening it counts as looking, so the dot then goes until the next
 update. An update that lands while it is open joins the list. For no dot at all, turn off **What's new** in Settings;
 **Past updates** there goes back to the wall and opens the list. The phone wall shows the same list, behind a dot on its status button,
-and keeps its own note of what you have seen. [Watch it for 13 seconds](assets/whats-new.mp4).
+and keeps its own note of what you have seen. [Watch it for 15 seconds](assets/whats-new.mp4).
 
 <p align="center">
   <img src="assets/whats-new.png" alt="The What's new drawer beside the wall: Hephaestus beside the title and the line '17 changes came in since you last looked', then one line per change, each with the face of the worker who made it on a river running down the left" width="800">
@@ -1793,7 +1793,7 @@ app reads the file capped, cuts a longer text at its last word before 300 charac
 only when it is a GitHub Actions run, so a local path never reaches the phone.
 The same watcher counts what is left to clear: the bar's GitHub mark opens **Open work**, a [side panel](#side-panels) with every
 active repo's open issues and PRs, the biggest backlog first and a total under them, each number a link to that list
-on GitHub, with its change over about 24 hours beside it (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
+on GitHub, with what was opened, closed and merged in the last 24 hours beside it (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
 
 `make install-fleet` installs the watcher as the `fleet-ci-watch.service` user
 unit, and `fleet cutover` starts it. It logs one JSON line per decision to

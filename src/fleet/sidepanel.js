@@ -1,5 +1,5 @@
 // The side drawer: one shell for every panel on the wall's right edge (#1072).
-// It builds the edge, the header (title, one line, ×) and the scrolled body, and
+// It builds the edge and the scrolled body, whose header (title, one line, ×) stays at its top, and
 // holds every rule they share; a drawer brings its name, its title and its content.
 // Beside the page in a wide window, over it (a modal dialog, the page dimmed) in a
 // narrow one, or full over the whole window. The drawers share one width and one
@@ -205,14 +205,19 @@ export function createEdge({ saveWidth = () => {}, onResized = () => {}, onText 
     release() {
       const open = held ?? [];
       held = null;
-      for (const [p, view, asked] of open) if (p.canOpen) p.restore(view, asked);
+      for (const [p, view, asked] of open) p.restore(view, asked);
     },
     get held() {
       return held !== null;
     },
-    /** `panel` was asked to open while held: it opens on release. */
-    later(panel) {
-      held = [...held.filter(([p]) => p !== panel), [panel, "docked", true]];
+    /** `panel` is to open on release, in the view it was held in or else in `view`; `asked`: someone asked for it, and it is remembered. */
+    later(panel, view = "docked", asked = true) {
+      const was = held.find(([p]) => p === panel);
+      held = [...held.filter((h) => h !== was), [panel, was?.[1] ?? view, asked]];
+    },
+    /** Whether a panel waits for `release`. */
+    get waits() {
+      return Boolean(held?.length);
     },
     /** Shut every panel but `panel`, leaving focus to the one that opens. */
     opening(panel) {
@@ -278,13 +283,14 @@ function shell(dialog, name, title, content, art) {
   const line = make("p", "side-line", { id: `${name}-line` });
   const close = make("button", "side-close", { type: "button", "aria-label": "Close", title: "Close (Esc)", "data-phone": "" }, icon("M6 6l12 12M18 6 6 18"));
   const zoomed = make("div", "side-content", {}, content);
-  const body = make("div", "side-body", {}, zoomed);
+  const head = make("header", "side-head", {}, ...(art ? [make("div", "side-art", { "aria-hidden": "true" }, art)] : []), make("div", "side-words", {}, heading, line), close);
+  const body = make("div", "side-body", {}, head, make("div", "side-room", {}, zoomed)); // the header inside, so the wheel, the keys and a finger on it scroll the drawer
   const live = make("p", "side-live visually-hidden", { role: "status" });
   dialog.classList.add("side-panel");
   dialog.setAttribute("aria-labelledby", heading.id);
   dialog.setAttribute("aria-describedby", line.id);
-  dialog.replaceChildren(make("div", "side-edge", {}, grip, expand), make("header", "side-head", {}, ...(art ? [make("div", "side-art", { "aria-hidden": "true" }, art)] : []), make("div", "side-words", {}, heading, line), close), body, live);
-  return { grip, expand, heading, line, close, zoomed, body, live };
+  dialog.replaceChildren(make("div", "side-edge", {}, make("div", "side-strip"), grip, expand), body, live);
+  return { grip, expand, head, heading, line, close, zoomed, body, live };
 }
 
 /**
@@ -302,7 +308,7 @@ export function createSidePanel({
   name, title, dialog, content, art = null, button, tab = null, edge = createEdge(), returnTo = () => button,
   active = () => true, wireButton = true, onOpen = () => {}, onShut = () => {}, onLayout = () => {},
 }) {
-  const { grip, expand, heading, line, close, zoomed, body, live } = shell(dialog, name, title, content, art);
+  const { grip, expand, head, heading, line, close, zoomed, body, live } = shell(dialog, name, title, content, art);
   const VIEW = STORE.view(name);
   const wide = matchMedia(`(min-width: ${DOCK_MIN_PX}px)`);
   const roomy = matchMedia(`(min-width: ${COVER + 1}px)`); // full screen is more than the drawer already is
@@ -329,7 +335,10 @@ export function createSidePanel({
     if (tab) tab.hidden = !api.tabbed;
     if (on && preview) dialog.dataset.snap = preview;
     else delete dialog.dataset.snap;
+    // Nothing to drag, or to expand to: a hidden control would drop the focus it has.
+    if ([[grip, wide], [expand, roomy]].some(([part, fits]) => !fits.matches && part === document.activeElement)) heading.focus({ preventScroll: true });
     grip.hidden = !wide.matches;
+    expand.hidden = !roomy.matches;
     grip.setAttribute("aria-valuemin", String(WIDTH.min));
     grip.setAttribute("aria-valuemax", String(max));
     grip.setAttribute("aria-valuenow", String(view === "full" ? max : width));
@@ -545,6 +554,7 @@ export function createSidePanel({
     const range = () => body.scrollHeight - body.clientHeight;
     const share = range() > 0 ? body.scrollTop / range() : 0;
     zoomed.style.zoom = String(edge.textSize);
+    dialog.style.setProperty("--side-text", String(edge.textSize));
     body.scrollTop = share * range();
   }
   function stepTo(size) {
@@ -564,14 +574,7 @@ export function createSidePanel({
   dialog.addEventListener(
     "wheel",
     (e) => {
-      if (e.target === dialog) return; // what it dims, outside its parts
-      if (!e.ctrlKey) {
-        // Over the header, which does not scroll, or a list that all fits, it would scroll the page.
-        if (body.contains(e.target) && body.scrollHeight > body.clientHeight) return;
-        e.preventDefault();
-        body.scrollTop += wheelPixels(e.deltaY, e.deltaMode);
-        return;
-      }
+      if (!e.ctrlKey || e.target === dialog) return; // the target is the dialog itself over what it dims
       e.preventDefault();
       const turn = wheelStep(wheel, wheelPixels(e.deltaY, e.deltaMode), e.timeStamp);
       wheel = turn.state;
@@ -580,6 +583,8 @@ export function createSidePanel({
     { passive: false },
   );
   showText();
+  // A row brought into view stops under the header, however many lines that has.
+  new ResizeObserver(() => dialog.style.setProperty("--side-head", `${head.offsetHeight}px`)).observe(head);
 
   const api = {
     dialog,
@@ -600,12 +605,17 @@ export function createSidePanel({
      */
     start() {
       const left = parseView(stored(VIEW));
-      if (left !== "shut" && view === "shut" && active() && wide.matches && !served && !edge.held && !edge.othersOpen(api)) api.restore(left);
+      if (left === "shut" || view !== "shut" || !active() || !wide.matches || served || edge.othersOpen(api)) return;
+      if (!edge.held) api.restore(left);
+      else if (!edge.waits) edge.later(api, left, false); // the page started on Settings
     },
     /** Shut by another panel opening, or for a while (`remember` false: kept as it was for the next start): no focus moves. */
     shut: (remember = true) => setView("shut", false, { quiet: true, remember }),
-    /** Back to `view` after a shut that was not remembered, moving no focus; `remember` where someone asked for it meanwhile. */
-    restore: (to, remember = false) => setView(to, false, { quiet: true, remember }),
+    /** Back to `to` after a shut that was not remembered, moving no focus; `remember` where someone asked for it meanwhile. A page by now, it keeps that for when it is a drawer again. */
+    restore(to, remember = false) {
+      if (active()) setView(to, false, { quiet: true, remember });
+      else parted = to;
+    },
     /** shut, docked or full. */
     get view() {
       return view;
@@ -613,7 +623,7 @@ export function createSidePanel({
     /** Open docked (or over the page when narrow) if shut; an open panel keeps its view and focuses `focus` if given. While Settings holds the edge, it opens once that lets go. */
     open(focus = true) {
       if (!active()) return;
-      if (edge.held) edge.later(api);
+      if (edge.held) edge.later(api, parted ?? "docked");
       else if (view === "shut") setView(parted ?? "docked", focus);
       else if (focus === true) heading.focus();
       else if (focus instanceof HTMLElement) focus.focus();
@@ -645,10 +655,6 @@ export function createSidePanel({
     /** True while the separator is being dragged. */
     get resizing() {
       return resizing;
-    },
-    /** Whether this panel acts as an edge panel now (its layout may have changed while held). */
-    get canOpen() {
-      return active();
     },
     get isOpen() {
       return active() && view !== "shut";

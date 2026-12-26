@@ -16,7 +16,7 @@
 .wn-host { position: relative; width: 104px; height: 118px; display: flex; align-items: flex-end; justify-content: center; }
 .wn-host::before { content: ""; position: absolute; inset: 0 -14px; background: radial-gradient(closest-side, color-mix(in oklab, var(--maker, var(--band-gold)) 34%, transparent), transparent); }
 .wn-host :is(img, video) { position: relative; display: block; height: 100%; max-width: 100%; object-fit: contain; object-position: bottom; }
-.wn-note { position: sticky; top: 0; z-index: 1; padding-block: var(--space-2); background: var(--card-bg); font-size: 13px; color: var(--text-error); }
+.wn-note { position: sticky; top: calc(var(--side-head, 0px) / var(--side-text, 1)); z-index: 1; padding-block: var(--space-2); background: var(--card-bg); font-size: 13px; color: var(--text-error); }
 .wn-note:empty { display: none; }
 .wn-body ol { list-style: none; }
 

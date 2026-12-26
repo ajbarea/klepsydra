@@ -96,6 +96,9 @@ export function page({ width = 1920, kept = {} } = {}) {
       queries.push(media);
       return media;
     },
+    ResizeObserver: class {
+      observe() {}
+    },
     innerWidth: width,
     addEventListener: onPage.addEventListener.bind(onPage),
     removeEventListener: onPage.removeEventListener.bind(onPage),

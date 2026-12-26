@@ -271,6 +271,83 @@ test("a figure stands in the header where a drawer has one, and it is told when 
   assert.equal(drawer({ name: "work" }).part("art"), null, "the others have none");
 });
 
+test("a page that starts on Settings: the drawer left open waits for it, as it was", () => {
+  let on = false;
+  const h = drawer({ name: "needs", at: { kept: { "klepsydra.needs.view": "full" } }, active: () => on });
+  h.edge.start();
+  h.edge.hold();
+  on = true; // its layout is known only now
+  h.panel.sync();
+  h.edge.start();
+  assert.equal(h.panel.view, "shut", "not over Settings");
+  h.edge.release();
+  assert.equal(h.panel.view, "full");
+
+  const other = drawer({ name: "work", tab: null, at: { kept: { "klepsydra.work.view": "docked" } } });
+  const asked = drawer({ edge: other.edge });
+  other.edge.hold();
+  asked.panel.open();
+  other.edge.start();
+  other.edge.release();
+  assert.deepEqual([asked.panel.view, other.panel.view], ["docked", "shut"], "one asked for since comes first");
+});
+
+test("full under Settings, a drawer is full after it, whatever its content did meanwhile", () => {
+  let on = true;
+  const h = drawer({ name: "needs", active: () => on });
+  const turn = (to) => {
+    on = to;
+    h.panel.sync();
+  };
+  h.button.send("click");
+  h.part("expand").send("click");
+  h.edge.hold();
+  turn(false);
+  turn(true);
+  h.panel.open(false);
+  h.edge.release();
+  assert.deepEqual([h.panel.view, h.kept["klepsydra.needs.view"]], ["full", "full"], "a page and back while Settings showed");
+  h.edge.hold();
+  turn(false);
+  h.edge.release();
+  assert.equal(h.dialog.open, false, "a page as Settings leaves");
+  turn(true);
+  h.panel.open(false);
+  assert.equal(h.panel.view, "full", "and a drawer again later");
+});
+
+test("shut by its reader, or closed as a page, a drawer that was full opens docked", () => {
+  let on = true;
+  const h = drawer({ name: "needs", active: () => on });
+  const page = (then) => {
+    h.panel.open();
+    if (h.panel.view !== "full") h.part("expand").send("click");
+    on = false;
+    h.panel.sync();
+    then?.();
+    on = true;
+    h.panel.sync();
+    h.panel.open();
+    return h.panel.view;
+  };
+  assert.equal(page(), "full");
+  h.part("close").send("click");
+  h.panel.open();
+  assert.equal(h.panel.view, "docked", "shut since");
+  assert.equal(page(() => h.panel.forget()), "docked", "closed as a page");
+});
+
+test("the focus leaves the edge before the edge goes, for the title", () => {
+  for (const [part, from, to] of [["grip", 1300, 960], ["expand", 960, 600], ["expand", 1300, 600]]) {
+    const h = drawer({ at: { width: from } });
+    h.button.send("click");
+    h.part(part).focus();
+    h.resize(to);
+    assert.equal(document.activeElement, h.part("title"), `${part}, ${from} to ${to}`);
+    assert.equal(h.part(part).hidden, true);
+  }
+});
+
 test("closed as a page, its drawer starts shut next time", () => {
   const h = drawer({ name: "needs" });
   h.button.send("click");
@@ -368,7 +445,7 @@ test("#809: the drawer's default width keeps chip, title and Done in one row; it
   const shell = await readFile(new URL("./fleet/sidepanel.css", import.meta.url), "utf8");
   assert.match(rooms, /\.side-panel \.needs-room \{[^}]*padding: 0 0 64px;[^}]*container: needs \/ inline-size;/, "the container is the room");
   assert.match(shell, /--side-pad: var\(--space-8\);/);
-  assert.match(shell, /\.side-body \{[^}]*padding: var\(--space-3\) var\(--space-8\) calc\([^;]*\) var\(--side-pad\);/, "inside the padded body");
+  assert.match(shell, /\.side-room \{[^}]*padding: var\(--space-3\) var\(--space-8\) calc\([^;]*\) var\(--side-pad\);/, "inside the padded body");
   assert.ok(narrow > 0 && pad > 0, `${narrow} ${pad}`);
   assert.ok(side.WIDTH.initial - 2 * pad > narrow, `default content ${side.WIDTH.initial - 2 * pad}px stays one row above ${narrow}px`);
   assert.ok(side.WIDTH.min - 2 * pad <= narrow, `the ${side.WIDTH.min}px minimum stacks`);

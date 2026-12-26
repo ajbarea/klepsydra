@@ -1,7 +1,7 @@
 // What the phone wall's one-row header and its sheets say: which counts lead,
 // what the status button names, whose usage shows, what a card's title is.
 // Free of the DOM so it can be unit tested; phonetop.js draws it.
-import { delta, repoRows } from "./ci.js";
+import { delta, readAgo, repoRows } from "./ci.js";
 import { POLLED_HARNESSES, STALE_AFTER_MS } from "../gauge.js";
 import { rowAge } from "./chips.js";
 
@@ -88,7 +88,7 @@ export function openRows(backlog, { stale = false } = {}) {
   const moved = (n) => known && Boolean(n);
   const rows = repos
     .filter((r) => r.issues !== 0 || r.prs !== 0 || moved(r.issuesChange) || moved(r.prsChange))
-    .map(({ repo, issues, prs, issuesChange, prsChange }) => ({ repo, issues, prs, issuesChange: change(issuesChange), prsChange: change(prsChange) }));
+    .map(({ repo, issues, prs, issuesChange, prsChange, behind }) => ({ repo, issues, prs, issuesChange: change(issuesChange), prsChange: change(prsChange), age: behind ? readAgo(behind) : "" }));
   return { rows, known };
 }
 

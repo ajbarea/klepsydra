@@ -130,6 +130,7 @@ test("Open work lists the most first, each repo with its own change, and no repo
   const old = openRows({ repos }, { stale: true });
   assert.deepEqual([old.known, old.rows.map((r) => r.repo), old.rows[0].issuesChange], [false, ["big", "a", "b"], ""], "a stale reading claims no change");
   assert.equal(openRows({ repos: [{ repo: "a", issues: 2, prs: 0 }] }).known, false);
+  assert.deepEqual(openRows({ repos: [{ repo: "a", issues: 2, prs: 0, behind_minutes: 12 }, { repo: "b", issues: 1, prs: 0, behind_minutes: null }] }).rows.map((r) => r.age), ["read 12m ago", ""]);
   for (const odd of [null, {}, { repos: { a: 1 } }]) assert.deepEqual(openRows(odd), { rows: [], known: false });
 });
 

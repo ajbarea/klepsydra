@@ -23,12 +23,15 @@ pushed, merged or re-run.
 
 ci.json (in klepsydra's data folder) is what the wall and the phone show. The
 log is JSON lines in the fleet log folder, one per decision. No error stops
-the watch: a repo that cannot be read is skipped for the pass and logged, and
+the watch: a repo that cannot be read is tried once more in the pass, then skipped
+and logged (its open issues and PRs keep their last count, with its age), and
 what it has triaged is saved as soon as it is, so a restart triages no finished
 red twice.
 """
 
 import datetime as dt
+import email.utils
+import http.client
 import json
 import logging
 import os
@@ -53,6 +56,7 @@ DECISIVE = RED + ("success",)
 KEEP_REPORTS_S = 14 * 86400
 POLL_S = 120
 PULLS_PER_PAGE = 100
+ITEMS_PER_PAGE = 100
 DEPENDABOT = "dependabot[bot]"
 HOME = Path.home()
 STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
@@ -75,6 +79,16 @@ BACKLOG_KEEP_S = 90 * 86400
 BACKLOG_SAMPLE_S = 3600
 BACKLOG_TREND_S = 24 * 3600
 OPEN_PRS = STATE / "ci" / "open-prs.json"
+# A repo's older count is a warning after this many missed passes in a row, about 12 minutes.
+# The log of 2026-10-29 to 12-25 has 3013 runs of misses of 1 to 3 passes, none of 4 or 5, and
+# 42 of 6 to 15, all in three outages.
+MISSED_WARN = 4
+# Older 24-hour figures than this are unknown again: they would no longer be the last 24 hours'.
+FLOW_KEEP_S = 3600
+# With more repos than this unread, GitHub or the network is down: a second try of each would
+# only hold ci.json back, 30 s a repo.
+RETRY_MOST = 4
+FLOW = ("issues_opened", "issues_closed", "prs_opened", "prs_merged", "prs_closed")
 BOOT_ID = Path(os.environ.get("FLEET_BOOT_ID", "/proc/sys/kernel/random/boot_id"))
 
 log = logging.getLogger("fleet::ci")
@@ -282,6 +296,60 @@ def runs_that_count(
         backlog,
         pulls,
     )
+
+
+def slim_items(body: list) -> list[dict]:
+    """Issues and PRs (GitHub lists a PR as an issue too), cut to when each was opened, closed and merged."""
+    return [
+        {
+            "number": i["number"],
+            "pr": bool(i.get("pull_request")),
+            "opened": epoch(i["created_at"]),
+            "closed": epoch(i.get("closed_at")) if i["state"] == "closed" else None,
+            "merged": epoch((i.get("pull_request") or {}).get("merged_at")),
+            "updated": epoch(i["updated_at"]),
+        }
+        for i in body
+    ]
+
+
+def repo_flow(user: str, repo: str, gh) -> dict[str, int]:
+    """How many issues and PRs were opened, closed and merged in the last 24 hours, by GitHub's own
+    dates and clock. Opening, closing and merging each move an item to the top of the list sorted by
+    update, so the pages down to the first item last updated before that hold them all."""
+    # research(2026-12): not the search API (docs.github.com/en/rest/search/search): 30 requests a
+    # minute, and a query that runs out of time answers with fewer matches. This list
+    # (docs.github.com/en/rest/issues/issues) keeps one address, so an unchanged one is a free 304.
+    path = f"/repos/{user}/{repo}/issues?state=all&sort=updated&direction=desc&per_page={ITEMS_PER_PAGE}"
+    for _ in range(3):
+        first = body = gh.get(path, keep=slim_items)
+        date = getattr(gh, "date", None)
+        now = email.utils.parsedate_to_datetime(date).timestamp() if date else time.time()
+        since = now - BACKLOG_TREND_S
+        items, page = list(body), 1
+        while len(body) == ITEMS_PER_PAGE and body[-1]["updated"] >= since:
+            page += 1
+            body = gh.get(f"{path}&page={page}", keep=slim_items)
+            items += body
+        # An item updated between two pages jumps from one not read yet to the first: read again.
+        if page == 1 or gh.get(path, keep=slim_items) == first:
+            break
+    else:
+        raise RuntimeError("its issues kept changing while they were read")
+
+    def count(pr: bool, when: str, but: str | None = None) -> int:
+        return sum(
+            i["pr"] is pr and (i[when] or 0) >= since and not (but and i[but])
+            for i in items
+        )
+
+    return {
+        "issues_opened": count(False, "opened"),
+        "issues_closed": count(False, "closed"),
+        "prs_opened": count(True, "opened"),
+        "prs_merged": count(True, "merged"),
+        "prs_closed": count(True, "closed", but="merged"),
+    }
 
 
 def workflow_ids(user: str, repo: str, gh) -> list[int]:
@@ -959,6 +1027,10 @@ def write_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
+def is_count(n: object) -> bool:
+    return type(n) is int and n >= 0
+
+
 def repo_counts(rows: object) -> dict:
     """{repo: [issues, prs]} of a history sample's `repos`, less what is damaged."""
     if not isinstance(rows, dict):
@@ -968,14 +1040,15 @@ def repo_counts(rows: object) -> dict:
         for repo, pair in rows.items()
         if isinstance(pair, list)
         and len(pair) == 2
-        and all(type(n) is int and n >= 0 for n in pair)
+        and all(map(is_count, pair))
     }
 
 
 def record_backlog_history(
-    path: Path, backlog: dict, now: int, *, complete: bool = True
+    path: Path, backlog: dict, now: int, *, complete: bool = True, sample: bool = True
 ) -> dict:
-    """Keep 90 days of hourly totals and return changes plus their sample interval.
+    """Keep 90 days of hourly totals and return changes plus their sample interval; without SAMPLE
+    (a count in BACKLOG is an older one) this pass is not kept.
     Each row of BACKLOG's `repos` that the older sample also counted gains its own
     `issues_change` and `prs_change`; a sample keeps its repos only while a trend can use them."""
     metrics = ("issues", "prs", "queue", "yours")
@@ -1012,10 +1085,10 @@ def record_backlog_history(
             )
             rewrite = True
             continue
-        sample = {key: row[key] for key in ("ts", *metrics)}
+        kept = {key: row[key] for key in ("ts", *metrics)}
         if by_repo := repo_counts(row.get("repos")):
-            sample["repos"] = by_repo
-        rows.append(sample)
+            kept["repos"] = by_repo
+        rows.append(kept)
     # A sample more than one interval ahead of the clock came from a clock that
     # ran ahead, and goes; a nearer one (a small step back) is kept, unused,
     # until the clock passes it. A fast clock and a slow one look alike, so a
@@ -1052,7 +1125,7 @@ def record_backlog_history(
             row["issues_change"] = row["issues"] - issues
             row["prs_change"] = row["prs"] - prs
 
-    if all(type(backlog.get(key)) is int and backlog[key] >= 0 for key in metrics) and (
+    if sample and all(is_count(backlog.get(key)) for key in metrics) and (
         not (past := [row for row in history if row["ts"] <= now])
         or now - past[-1]["ts"] >= BACKLOG_SAMPLE_S
     ):
@@ -1090,10 +1163,9 @@ def record_backlog_history(
 
 
 def backlog_is_complete(backlog: dict) -> bool:
-    """Whether all active repos and both briefing sources were read."""
+    """Whether every active repo has a count, an older one too, and both briefing files were read."""
     return backlog.get("unread") == 0 and all(
-        type(backlog.get(key)) is int and backlog[key] >= 0
-        for key in ("issues", "prs", "queue", "yours")
+        is_count(backlog.get(key)) for key in ("issues", "prs", "queue", "yours")
     )
 
 
@@ -1231,45 +1303,150 @@ def route_and_escalate(
         save_known()
 
 
-def poll(
-    user: str, repos: list[str], gh: GitHub, known: dict, save_known=lambda: None
-) -> dict:
-    """One pass: the red runs that count, triaged once each, and the Dependabot reds.
-    A repo that fails anywhere is skipped for this pass and logged."""
-    red, dependabot, errors, backlog_repos, fix_in_flight = [], [], [], [], []
+def rate_limited(e: Exception) -> bool:
+    return isinstance(e, urllib.error.HTTPError) and (
+        e.code == 429 or (e.code == 403 and "rate limit" in str(e).lower())
+    )
+
+
+def worth_a_retry(e: Exception) -> bool:
+    """A timeout, a dropped connection or GitHub's own failure; not an answer such as a 404 or a rate
+    limit, nor a failure that says when to come back (Retry-After)."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500 and not (e.headers or {}).get("Retry-After")
+    return isinstance(e, (OSError, http.client.HTTPException))
+
+
+def held_row(row: object) -> dict:
+    """What ci/open-work.json keeps of a repo, less what is damaged: its last counts (`at`), its last
+    24-hour figures (`flow_at`) and how many passes in a row missed its counts."""
+    row = row if isinstance(row, dict) else {}
+    out: dict = {"missed": row["missed"] if is_count(row.get("missed")) else 0}
+    if all(is_count(row.get(k)) for k in ("issues", "prs", "at")):
+        out |= {k: row.get(k) for k in ("issues", "prs", "at", "full_name")}
+    flow = row.get("flow_24h")
+    if (
+        isinstance(flow, dict)
+        and is_count(row.get("flow_at"))
+        and all(is_count(flow.get(k)) for k in FLOW)
+    ):
+        out |= {"flow_24h": {k: flow[k] for k in FLOW}, "flow_at": row["flow_at"]}
+    return out
+
+
+def open_work(repos: list[str], counts: dict, flows: dict, held: dict, now: int) -> dict:
+    """The backlog ci.json shows: what this pass read of REPOS (COUNTS and FLOWS, by name), else the
+    last good reading in HELD, which is brought up to date in place. A repo whose counts were never
+    read has no row and leaves the totals unknown. `behind_s` and `late` are about the counts alone."""
+
+    def age(at: int) -> int:  # a clock set back leaves a reading from "later"; that is old too
+        return 0 if at == now else max(1, now - at)
+
+    rows = []
     for repo in repos:
-        try:
-            red_here, dep_here, counts, flight_here = repo_pass(
-                user, repo, gh, known, save_known
+        row = held_row(held.get(repo))
+        if repo in counts:
+            row |= counts[repo] | {"at": now}
+        if repo in flows:
+            row |= {"flow_24h": flows[repo], "flow_at": now}
+        elif abs(now - row.get("flow_at", now)) > FLOW_KEEP_S:
+            del row["flow_24h"], row["flow_at"]
+        row["missed"] = 0 if repo in counts else row["missed"] + 1
+        held[repo] = row
+        if "at" in row:
+            rows.append(
+                {
+                    "repo": repo,
+                    "issues": row["issues"],
+                    "prs": row["prs"],
+                    "full_name": row["full_name"],
+                    "flow_24h": row.get("flow_24h"),
+                    "behind_s": age(row["at"]),
+                    "flow_behind_s": age(row.get("flow_at", now)),
+                    "late": row["missed"] >= MISSED_WARN,
+                }
             )
+    for gone in held.keys() - set(repos):
+        del held[gone]
+    rows.sort(key=lambda row: row["repo"])
+    unread = len(repos) - len(rows)
+    flow = [row["flow_24h"] for row in rows]
+    return {
+        "issues": None if unread else sum(row["issues"] for row in rows),
+        "prs": None if unread else sum(row["prs"] for row in rows),
+        "flow_24h": None
+        if unread or None in flow
+        else {k: sum(f[k] for f in flow) for k in FLOW},
+        "unread": unread,
+        "repos": rows,
+    }
+
+
+def poll(
+    user: str,
+    repos: list[str],
+    gh: GitHub,
+    known: dict,
+    save_known=lambda: None,
+    held: dict | None = None,
+) -> dict:
+    """One pass: the red runs that count, triaged once each, the Dependabot reds, and the open work
+    (HELD keeps each repo's last good count from pass to pass). A repo that fails anywhere is tried
+    once more after the others, until a rate limit, then skipped for this pass and logged; its CI does not wait on its
+    24-hour figures."""
+    held = {} if held is None else held
+    passes: dict[str, tuple] = {}
+    flows: dict[str, dict] = {}
+
+    def read(repo: str) -> Exception | None:
+        try:
+            if repo not in passes:
+                passes[repo] = repo_pass(user, repo, gh, known, save_known)
+            flows[repo] = repo_flow(user, repo, gh)
         except Exception as e:  # noqa: BLE001 — one repo never stops the watch
-            errors.append({"repo": repo, "error": f"{type(e).__name__}: {e}"[:200]})
+            return e
+        return None
+
+    missed = {repo: e for repo in repos if (e := read(repo))}
+    if len(missed) <= RETRY_MOST and not any(map(rate_limited, missed.values())):
+        for repo, e in [m for m in missed.items() if worth_a_retry(m[1])]:
+            again = read(repo)
+            if again:
+                missed[repo] = again
+                if rate_limited(again):
+                    break
+                continue
+            del missed[repo]
             event(
-                logging.WARNING,
-                "ci.repo_not_read",
-                "repo not read",
+                logging.INFO,
+                "ci.repo_read_again",
+                "repo read on the second try",
                 repo=repo,
                 error=f"{type(e).__name__}: {e}"[:200],
             )
+    errors = []
+    for repo, e in missed.items():
+        why = f"{type(e).__name__}: {e}"[:200]
+        if repo in passes:
+            event(
+                logging.WARNING,
+                "ci.flow_not_read",
+                "24-hour figures not read",
+                repo=repo,
+                error=why,
+            )
             continue
-        red += red_here
-        dependabot += dep_here
-        fix_in_flight += flight_here
-        backlog_repos.append({"repo": repo} | counts)
-    backlog_repos.sort(key=lambda row: row["repo"])
+        errors.append({"repo": repo, "error": why})
+        event(logging.WARNING, "ci.repo_not_read", "repo not read", repo=repo, error=why)
+    got = [passes[repo] for repo in repos if repo in passes]
     return {
-        "red": red,
-        "dependabot": dependabot,
-        "fix_in_flight": fix_in_flight,
+        "red": [r for red, _, _, _ in got for r in red],
+        "dependabot": [r for _, dependabot, _, _ in got for r in dependabot],
+        "fix_in_flight": [r for _, _, _, flight in got for r in flight],
         "errors": errors,
-        "backlog": {
-            "issues": sum(row["issues"] for row in backlog_repos)
-            if not errors
-            else None,
-            "prs": sum(row["prs"] for row in backlog_repos) if not errors else None,
-            "unread": len(errors),
-            "repos": backlog_repos,
-        },
+        "backlog": open_work(
+            repos, {repo: p[2] for repo, p in passes.items()}, flows, held, int(time.time())
+        ),
     }
 
 
@@ -1597,6 +1774,12 @@ def main(argv: list[str]) -> int:
         repos=len(repos),
         poll_s=POLL_S,
     )
+    held_path = STATE / "ci" / "open-work.json"
+    try:
+        held = json.loads(held_path.read_text())
+        held = held if isinstance(held, dict) else {}
+    except (OSError, ValueError):
+        held = {}
     sweep_path = STATE / "ci" / "sweep.json"
     try:
         last_sweep = json.loads(sweep_path.read_text())
@@ -1627,7 +1810,7 @@ def main(argv: list[str]) -> int:
 
     while True:
         try:
-            state = poll(user, repos, gh, known, save_known)
+            state = poll(user, repos, gh, known, save_known, held)
             now = int(time.time())
             backlog = state.get(
                 "backlog", {"issues": None, "prs": None, "unread": 1, "repos": []}
@@ -1643,6 +1826,7 @@ def main(argv: list[str]) -> int:
                     backlog,
                     now,
                     complete=backlog_complete,
+                    sample=not state["errors"],
                 )
             except OSError:
                 event(
@@ -1692,6 +1876,7 @@ def main(argv: list[str]) -> int:
             ]:
                 del known[key]
             save_known()
+            write_json(held_path, held)
             gh.save()
             prune_reports(STATE / "ci", time.time())
         except Exception:  # noqa: BLE001 — logged; the next pass tries again
