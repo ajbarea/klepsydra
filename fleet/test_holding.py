@@ -1864,8 +1864,8 @@ def mutate(only: list[str]) -> int:
 
     def suite(file: str = "", old: str = "", new: str = "") -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory(prefix="fleet-tidy-mutant-") as d:
-            for n in ("applog.py", "finished.py", "fleet_version.py", H, T):
-                shutil.copy(HERE / n, d)
+            for f in HERE.glob("*.py"):  # all: a list would miss the next one tidy.py imports
+                shutil.copy(f, d)
             if old:
                 broken = texts[file].replace(old, new)
                 (Path(d) / file).write_text(broken, encoding="utf-8")

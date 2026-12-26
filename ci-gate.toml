@@ -310,6 +310,22 @@ paths = ["**"]
 run = "python3 -I fleet/test_prune_shots.py"
 
 [[check]]
+id = "briefing"
+class = "tests"
+ci = ["ci.yml/test/Briefing report tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_briefing.py && python3 -I fleet/test_briefing.py --mutate"
+fast = "python3 -I fleet/test_briefing.py"  # CI also breaks each rule in turn
+
+[[check]]
+id = "stages"
+class = "tests"
+ci = ["ci.yml/test/Windows build folder tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_stages.py && python3 -I fleet/test_stages.py --mutate"
+fast = "python3 -I fleet/test_stages.py"  # CI also breaks each rule in turn
+
+[[check]]
 id = "holding"
 class = "tests"
 ci = ["ci.yml/test/Holding folder tests"]

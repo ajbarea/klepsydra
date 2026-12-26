@@ -280,6 +280,9 @@ rsync -a --delete \
   --exclude 'src-tauri/target/' --exclude 'node_modules/' --exclude '.git' \
   --exclude 'src/dev-fixture.json' --exclude 'src/dev-fleet.json' --exclude '.claude/' \
   "$repo"/ "$stage"/
+# The branch it was copied from, for `fleet tidy report`; empty for a bare commit.
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+  git -C "$repo" symbolic-ref -q --short HEAD >"$stage/.klepsydra-stage" 2>/dev/null || true
 
 # WSL builds its Windows PATH at startup, so tools installed since then are
 # missing from any powershell.exe we spawn. Put them back explicitly.
