@@ -8,8 +8,21 @@
 - **Decided**: Needs you stays a page at 640 px and under, and in Two rooms and Inbox and Floor; What's new and Open work get no edge tab; text size is the Settings row `drawer_text` and the Ctrl keys, no buttons in the header.
 - **Verify**: `node --test src/*.test.js`; `scripts/test_rooms_browser.py`; the wall suite's `ledger_*`, `drawer_*`, `work_*`, `amber_door_sidepanel`, `panels_reduced_motion`, `one_bar`; `KLEPSYDRA_STAGE=klepsydra-build-drawer1072 bash scripts/build-windows.sh --check`.
 - **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (messages under a covering drawer, the expand button on touch, the focus at 640 px, Ctrl+wheel over the header, a drawer closed as a page, 320 px at 200%), all fixed. r2: no Blocking,
-  2 Should-fix (the wheel over the header moved the page; the focus from the header's buttons at 640 px) and 5 nits, all fixed; each fix's test fails without it.
-- **Next**: PR, a clean review, merge; slice 2 (on `feat/one-drawer-news-1072`, stacked on this); hold the behaviour table against `review/duet-1222/side-panel-behavior-research.md` (Sat 12-26) before the last review.
+  2 Should-fix (the wheel over the header moved the page; the focus from the header's buttons at 640 px) and 5 nits, all fixed. r3: no Blocking, 4 Should-fix (keys and touch on the header moved the page, so the header now scrolls with its list; the focus from the edge at 640 px, and its test, which could not fail;
+  Needs you after a start on Settings) and 4 nits, all fixed.
+- **Next**: a clean review of #1142, merge; slice 2 (on `feat/one-drawer-news-1072`, stacked on this); hold the behaviour table against `review/duet-1222/side-panel-behavior-research.md` (Sat 12-26) before the last review.
+
+## Branch feat/open-work-flow-777 (#777, part 2): one timeout hides nothing, and the day shows its work
+- **Slice**: `ci_watch.py` `poll` tries a repo once more at the end of the pass (`worth_a_retry`: never after a rate limit, nor with more than `RETRY_MOST` unread), and `open_work` keeps each repo's last good counts in `ci/open-work.json`.
+  `repo_flow` counts opened, closed and merged in 24 h from GitHub's issue list by update, not the search API. `ci.rs` passes `flow_24h`, `behind_minutes`, `flow_behind_minutes` and `late` to the wall (the phone gets neither of the `flow_` ones);
+  `ci.js` `workView` turns them into the mark's tooltip, the table's small figures and the notes; `workdrawer.js` changes in its rows, header cells and total only.
+- **Decided**: the mark warns after 4 missed passes (`MISSED_WARN`): the log since 10-29 has no run of misses of 4 or 5 passes, only of 1 to 3 or of 6 and more. A repo's CI does not wait on its 24-hour figures.
+  A repo's age and its warning are about its counts alone; its 24-hour figures have an age of their own, in the line below the table, and are dropped after an hour. A rate limit, on a first or a second try, ends the second tries.
+  An older count is never kept as an hourly sample. The phone keeps its net change, and gains the age of an older count.
+- **Verify**: `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-ci.test.js src/fleet-phonebar.test.js`; `cargo test -p klepsydra-fleet ci::`; the wall suite's `open_work`, `work_icon_costs_no_row`.
+- **Reviewed**: r1 (fresh reader): no Blocking, 5 Should-fix (a second try's rate limit did not stop the rest; late figures made the row and the phone look late; the late note's wording; the signs were explained on hover only; a private name in the docs), 4 nits, all fixed, each held by a test but the wording of docs.
+- **Reviewed**: r2 (fresh reader): r1 settled, no Blocking, 2 Should-fix (long names were cut in the mark's tooltip and widened the page; after a long outage empty columns read as "none"), 4 nits, all fixed. One repo late for over an hour makes the day's total `?`, on purpose.
+- **Next**: verify pass on r2's fixes, merge; then the watcher restarts and the app is installed (an app from before shows a missed repo twice, once as not read).
 
 ## Branch feat/pr-wait (#1133): one wait for CI that never says ready early
 - **Slice**: `fleet/pr_wait.py` (`fleet pr-wait N --repo OWNER/REPO`) asks the base branch's protection and rulesets which checks it requires and waits for them, listed yet or not. It reads GitHub through `ci_watch.GitHub`
@@ -20,7 +33,7 @@
 - **Verify**: `python3 -I fleet/test_pr_wait.py`, then `--mutate` (each decision broken in a copy).
 - **Reviewed**: r1: 2 Blocking (a run still going was ignored; so was an older run still going), 5 Should-fix, 3 nits, all fixed, each with a test that fails on a1a805f0.
 - **Reviewed**: r2: 1 Blocking (a label's run that skipped `test` hid its failure), 4 Should-fix, 2 nits, all fixed, with tests that fail on 28d15ff7. The special cases for re-runs, older runs and whole skipped runs are gone.
-- **Reviewed**: r3: 0 Blocking, 2 Should-fix, both a wrong exit 3 on a healthy PR (hestia#107: no workflow covers its files; ldqis: checks skipped by a job's `if` after a draft), the second fixed by reading the workflow file at GitHub's trial merge. A failed line now names every failed check.
+- **Reviewed**: r3: 0 Blocking, 2 Should-fix, both a wrong exit 3 on a healthy PR (a repo whose workflows only cover certain files; ldqis: checks skipped by a job's `if` after a draft), the second fixed by reading the workflow file at GitHub's trial merge. A failed line now names every failed check.
 - **Reviewed**: r4: 1 Blocking (r3's exit 0 without a run also hid a dropped one). Decided: no run is always exit 3, and the code that read path filters is gone.
 - **Next**: verify pass on r4, merge. techne's phylax still names the old command (a change of its own there).
 
@@ -32,8 +45,7 @@
 - **Verify**: `node --test src/fleet-ci.test.js src/fleet-sidepanel.test.js`; the wall suite's `open_work`, `work_icon_costs_no_row`, `work_reflows_at_every_size`, `bar_overflow`, `calm_bar`, `one_bar`; `cargo test -p klepsydra-fleet ci::`; `python3 -I fleet/test_ci_watch.py`.
 - **Reviewed**: r1 (fresh Opus): no Blocking, 4 Should-fix (a settings reset kept the panel's width; the bar grew at a few widths; the gear lay over New session's caret near 420; large text broke the names) and 6 nits, all fixed, each held by a test but the wording of comments.
 - **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (the gap rules reached only the bar with Windows' own title bar), 5 nits, all fixed but one: at 320 px and 200% text the table runs 7 px into the panel's padding, nothing cut.
-- **Not here**: opened, closed and merged counts, and a repo's last good count with its age: both need new data from `ci_watch.py` (#777, part 2).
-- **Next**: PR, review, merge; then the watcher restarts so `ci.json` has the owners (until then numbers show without links), and the live look.
+- **Next**: merged as #1134; part 2 is the section above.
 
 ## Branch fix/windows-home-1118 (#1118): the two fixed Windows paths can be moved by a test
 - **Slice**: `lib.sh`, `ci_watch.py`, `trace.py` and `prune_shots.py` build the app's data folder and the briefing folder under `FLEET_WINDOWS_HOME` when it is set. Only `fleet/tests/isolate.py` sets it, so the running fleet keeps today's paths.

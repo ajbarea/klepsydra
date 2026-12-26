@@ -224,6 +224,10 @@ button.bar-icon:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(-
 /* GitHub's mark is a filled shape, not a line drawing; its small mark says by its sign, not its colour, that the
    counts are old (a clock) or some are missing (a question mark). */
 #work-open > svg { fill: currentColor; stroke: none; }
+/* Its lines wrap: a hidden tip as wide as a few long names would widen the page. */
+#work-open > .vs-tip { width: max-content; max-width: 300px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+/* In a narrow window the mark stands near the left edge, where a centred tip would be cut: it starts at the edge. */
+@media (width < 500px) { #work-open > .vs-tip { position: fixed; top: auto; left: 8px; align-self: start; margin-top: 40px; transform: none; } }
 .bi-mark { position: absolute; right: 1px; bottom: 1px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--wall-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--text-dim); font: 700 9px/1 var(--font); }
 .bi-mark[hidden] { display: none; }
 .bi-mark svg { width: 13px; height: 13px; stroke-width: 1.4; }
@@ -1581,15 +1585,16 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
 .work-table tfoot :is(th, td) { color: var(--text); font-weight: 650; border-bottom: 0; }
 .work-table .num { width: 1%; padding-left: var(--space-7); }
 .work-table .by { margin-right: var(--space-3); line-height: 1; color: var(--text-dim); font-size: 11.5px; font-weight: 400; }
-/* Large text in a narrow panel: the name keeps room for a word, and a change stands over its number. */
+.work-table .age { color: var(--text-dim); font-size: 11.5px; font-weight: 400; }
+/* Large text in a narrow panel: the name keeps room for a word, and the day's figures stand under their number. */
 .work-table :is(thead th:first-child, tbody th) { min-width: 5.3em; }
-@container work (width < 300px) {
+@container work (width < 400px) {
   .work-table :is(thead, tbody, tfoot) :is(th, td) { padding-right: 6px; }
   .work-table :is(thead, tbody, tfoot) tr > :last-child { padding-right: 0; }
   .work-table .num { padding-left: 0; }
-  .work-table .by { display: block; margin: 6px 0 0; }
+  .work-table .by { display: block; margin: 6px 0 0; white-space: normal; }
 }
-.work-table a { display: inline-block; min-width: 24px; color: inherit; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
+.work-table a { display: inline-block; min-width: 28px; color: inherit; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
 .work-table a:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
 .work-table :is(.is-zero, .is-unread th, .is-unread td) { color: var(--text-faint); }
 .ledger .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
