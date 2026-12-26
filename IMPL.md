@@ -3,6 +3,8 @@
 ## Branch feat/one-drawer-rules-1072 (#1072, slice 3): two tests hold the one drawer
 - **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing else opens as a panel on the right edge; its second test plants 25 breaches, each found. The wall suite's `every_drawer`
   runs every row of #1072's table on all four drawers at 1920, 1280, 960 and 450. A new drawer is named in both.
+- **From #1143's second review** (clean, five nits) and an older bug it found, all fixed here: Settings gave back a drawer scrolled to its foot 63 px higher (`placeDoor()` now runs before `edge.release()`); two days' dependency rows shared one key;
+  `onLayout(anew)` says the dialog was shown again, so What's new never plays in twice; what waits for a build is said as it changes; `onOpen` has no argument.
 - **Verify**: `node --test src/fleet-drawers.test.js`; the wall suite's `every_drawer`.
 - **Next**: PR once slice 2 is merged, a clean review, merge; it closes #1072.
 

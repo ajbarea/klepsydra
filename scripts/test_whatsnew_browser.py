@@ -251,6 +251,38 @@ def it_arrives_once(wall):
     page.close()
 
 
+def its_place_is_its_own(wall):
+    """Each day may fold its own dependency updates into one row: the reader's is the one that stays. What still waits is said as it changes. Full screen on both sides of 1200 px plays nothing again."""
+    page = open_app(wall, 1500, 600)
+    view(page, {**SEEN, "changes": [{**c, "deps": True} for c in SEEN["changes"]]})
+    opened(page)
+    page.evaluate("for (const d of document.querySelectorAll('.wn-day')) d.open = true")
+    top = """(i) => { const b = document.querySelector('#whatsnew .side-body'), rows = [...document.querySelectorAll('.wn-row')];
+      if (i !== null) b.scrollTop += rows[i].getBoundingClientRect().top - b.querySelector('.side-head').getBoundingClientRect().bottom - 2;
+      return [rows.length, rows.filter((r) => r.dataset.key === 'deps').length, Math.round(b.scrollTop)]; }"""
+    was = page.evaluate(top, 2)
+    page.click("#settings-open")
+    page.wait_for_timeout(100)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    now = page.evaluate(top, None)
+    wall.check(was[1] > 3 and was[2] > 50 and now == was, "among days of dependency updates the one being read stays", [was, now])
+    view(page, {**SEEN, "waiting": {"app": 3, "fleet": 0}})
+    left = page.evaluate(STATE)["left"]
+    wall.check(left == ["3 more changes arrive with the next app build."], "what waits for the next build is said once it does", left)
+    page.close()
+    page = open_app(wall, 1500, 1000, init="localStorage.setItem('klepsydra.whatsnew.view', 'full');")
+    view(page, VIEW)
+    # Read as the drawer is shown again, once all that ran with it is done.
+    before = page.evaluate("""() => { const d = document.getElementById('whatsnew'), plays = () => [d.dataset.mode, document.querySelector('.wn-body').classList.contains('wn-arrive')], show = d.showModal;
+      d.showModal = function () { show.call(d); queueMicrotask(() => (window.__shown = plays())); }; return plays(); }""")
+    page.set_viewport_size({"width": 1000, "height": 1000})
+    page.wait_for_function("window.__shown")
+    got = [before, page.evaluate("window.__shown")]
+    wall.check(got == [["full", True], ["full", False]], "full on both sides of 1200 px it arrives once", got)
+    page.close()
+
+
 def an_open_drawer_follows(wall):
     """What an open drawer shows follows the character set, the date and what lands meanwhile, and the reader keeps the days they unfolded and the focus."""
     faces = "[...document.querySelectorAll('#whatsnew .wn-row img')].map((i) => i.getAttribute('src'))"
@@ -606,6 +638,7 @@ CASES = (
     drawer_opens_reads_and_closes,
     left_open_it_keeps_up_and_waits,
     it_arrives_once,
+    its_place_is_its_own,
     an_open_drawer_follows,
     the_narrowest_holds_it,
     days_turn_over,

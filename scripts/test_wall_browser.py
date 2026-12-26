@@ -10207,6 +10207,17 @@ def every_drawer(wall):
                     page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
                     gone(name)
                     ask(name, button)
+                # Settings gives it back as it was, scrolled to its foot too.
+                foot = """(n) => { const b = document.querySelector(`#${n} .side-body`); b.scrollTop = 99999; return [b.scrollTop, Boolean(document.getElementById(n).open)]; }"""
+                page.add_style_tag(content=".side-room { min-height: 1600px; }")
+                was = page.evaluate(foot, name)
+                page.evaluate("location.hash = 'settings'")
+                page.wait_for_function("(n) => !document.getElementById('settings').hidden && !document.getElementById(n).open", arg=name)
+                page.keyboard.press("Escape")
+                page.wait_for_function("(n) => document.getElementById(n).open", arg=name)
+                laid(page)
+                kept = page.evaluate("(n) => [document.querySelector(`#${n} .side-body`).scrollTop, document.getElementById(n).open]", name)
+                wall.check(was[0] > 500 and kept == was, f"{title} at {width}: Settings gives it back, scrolled as it was", [was, kept])
                 page.mouse.click(st["box"][0] - 40, 880)  # the page's foot, clear of the cards' buttons
                 laid(page)
                 still = now(name)["open"]

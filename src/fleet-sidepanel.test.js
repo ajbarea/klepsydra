@@ -259,15 +259,10 @@ test("asked for while Settings shows, it opens after it and is left open for the
   assert.deepEqual([h.panel.view, h.kept["klepsydra.needs.view"]], ["docked", "docked"]);
 });
 
-test("a figure stands in the header where a drawer has one, and it is told when it opens by itself", () => {
+test("a figure stands in the header where a drawer has one", () => {
   const art = new El("span");
-  const told = [];
-  const h = drawer({ name: "whatsnew", art, onOpen: (byItself) => told.push(byItself) });
+  const h = drawer({ name: "whatsnew", art });
   assert.deepEqual([h.part("art").contains(art), h.part("art").getAttribute("aria-hidden")], [true, "true"]);
-  h.button.send("click");
-  h.edge.hold();
-  h.edge.release();
-  assert.deepEqual(told, [false, true]);
   assert.equal(drawer({ name: "work" }).part("art"), null, "the others have none");
 });
 
