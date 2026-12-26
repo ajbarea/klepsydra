@@ -220,6 +220,44 @@ test("Ctrl with +, - and 0 set the one text size while a drawer is open", () => 
   assert.deepEqual(zooms(), ["1.5", "1.5"]);
 });
 
+test("Ctrl with the wheel sets it over the whole drawer, header too, and not over the page it dims", () => {
+  const h = drawer({ at: { width: 960 } });
+  h.button.send("click");
+  const turn = (target) => {
+    const e = Object.assign(new Event("wheel", { cancelable: true }), { ctrlKey: true, deltaY: -100, deltaMode: 0 });
+    Object.defineProperty(e, "target", { value: target });
+    h.dialog.dispatchEvent(e);
+    return [e.defaultPrevented, h.edge.textSize];
+  };
+  assert.deepEqual(turn(h.dialog), [false, 1]);
+  assert.deepEqual(turn(h.part("head")), [true, 1.1]);
+});
+
+test("Escape during a drag of the edge takes the drag back and closes nothing; so does a window that stops docking it", () => {
+  const h = drawer();
+  h.button.send("click");
+  const grip = h.part("grip");
+  grip.setPointerCapture = () => {};
+  const start = () => (grip.send("pointerdown", { button: 0, clientX: 1440, pointerId: 1 }), grip.send("pointermove", { clientX: 1200 }));
+  start();
+  const e = h.key({ key: "Escape" });
+  grip.send("pointerup", { clientX: 1200 });
+  assert.deepEqual([e.defaultPrevented, h.panel.view, h.edge.width, h.panel.resizing], [true, "docked", 480, false]);
+  assert.equal(h.key({ key: "Escape" }).defaultPrevented, false, "only during the drag");
+  start();
+  h.resize(960);
+  grip.send("pointerup", { clientX: 940 });
+  assert.deepEqual([h.panel.view, h.dialog.modal, h.panel.resizing], ["docked", true, false]);
+});
+
+test("closed as a page, its drawer starts shut next time", () => {
+  const h = drawer({ name: "needs" });
+  h.button.send("click");
+  assert.equal(h.kept["klepsydra.needs.view"], "docked");
+  h.panel.forget();
+  assert.equal(h.kept["klepsydra.needs.view"], "shut");
+});
+
 test("opening one drawer replaces the other, and Settings gives back the one it shut", () => {
   const a = drawer();
   const b = drawer({ edge: a.edge, name: "work", tab: null });
@@ -284,6 +322,11 @@ test("the messages stay in reach: inside a drawer that makes the page inert, els
   assert.equal(toast.parent, h.dialog);
   h.panel.close();
   assert.equal(toast.parent, p.body);
+  // A shut drawer wired after the open one has no say in it, as the window narrows under both.
+  drawer({ edge, name: "work", tab: null });
+  h.button.send("click");
+  p.resize(960);
+  assert.deepEqual([h.dialog.modal, toast.parent === h.dialog], [true, true]);
 });
 
 test("#777: a drawer without an edge tab works the same, and its shut leaves the focus on its button", () => {

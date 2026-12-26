@@ -1551,6 +1551,44 @@ def flow_e(run, browser, port, needs):
               "E at 450: Needs you fits the page, no overlay shadow, a tap below it keeps it open", ph)
     page450.close()
 
+    # The focus stays on its row as the window crosses a phone's width, either way (#1072).
+    pw = open_wall(browser, port, "E", 700, 900, needs)
+    pw.click("#needs-pill")
+    pw.wait_for_timeout(150)
+    pw.keyboard.press("j")
+    at = pw.evaluate("document.activeElement.dataset.key")
+    seen = []
+    for w in (600, 700, 600, 1300):
+        pw.set_viewport_size({"width": w, "height": 900})
+        pw.wait_for_timeout(200)
+        seen.append(pw.evaluate("document.activeElement.dataset?.key ?? document.activeElement.tagName"))
+    run.check(at is not None and seen == [at] * 4, "E: the focus stays on its row from 700 to 600, back, and to 1300", [at, seen])
+    # Closed as the phone's page, it is shut in a wide window after a restart; left open, it is open again.
+    for shut in (True, False):
+        pw.set_viewport_size({"width": 600, "height": 900})
+        pw.wait_for_timeout(150)
+        pw.click(f"#phone-tabs [data-view={'agents' if shut else 'needs'}]")
+        pw.set_viewport_size({"width": 1300, "height": 900})
+        pw.wait_for_timeout(200)
+        pw.reload()
+        pw.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
+        pw.wait_for_timeout(300)
+        got = pw.evaluate("document.getElementById('needs').open")
+        run.check(got is not shut, f"E: Needs you {'closed' if shut else 'left open'} at a phone's width is {'shut' if shut else 'open'} after a restart in a wide window", got)
+    pw.close()
+
+    # With nothing to point with, the full screen button always shows.
+    ctx = browser.new_context(viewport={"width": 1024, "height": 768}, is_mobile=True, has_touch=True, color_scheme="dark", reduced_motion="reduce")
+    pt = ctx.new_page()
+    pt.goto(f"http://127.0.0.1:{port}/src/wall.html?demo=8")
+    pt.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
+    pt.tap("#ledger-open")
+    pt.wait_for_timeout(200)
+    got = pt.evaluate("(() => { const b = document.querySelector('#ledger .side-expand'), c = getComputedStyle(b); return [matchMedia('(hover: none)').matches, c.opacity, c.pointerEvents]; })()")
+    pt.tap("#ledger .side-expand")
+    run.check(got == [True, "1", "auto"] and pt.evaluate("document.getElementById('ledger').dataset.mode") == "full", "on a touch screen the full screen button shows and works", got)
+    ctx.close()
+
     # Nothing waiting (no ask, no blocked session): opening the panel focuses its title.
     pe = open_wall(browser, port, "E", 1920, 1080, "# Needs you\n", calm=True)
     pe.click("#needs-pill")

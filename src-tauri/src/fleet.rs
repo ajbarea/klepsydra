@@ -937,7 +937,7 @@ pub fn set_character_motion(app: AppHandle, on: bool) -> Result<(), String> {
 /// The one docked width of the wall's side drawers (`sidepanel.js`) in `prefs.json`,
 /// and the keys each kept its own under before they shared it (#1072).
 pub const DRAWER_KEY: &str = "drawer_width";
-pub const OLD_DRAWER_KEYS: [&str; 3] = ["ledger_width", "needs_width", "work_width"];
+const OLD_DRAWER_KEYS: [&str; 3] = ["ledger_width", "needs_width", "work_width"];
 const DRAWER_WIDTH: std::ops::RangeInclusive<u32> = 320..=900;
 
 /// The saved width, else the largest of the old ones (as `sidepanel.js` `carried`), if valid.

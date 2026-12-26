@@ -6252,6 +6252,20 @@ def ledger_reflows_at_every_size(wall):
     side_panel_reflows(wall, "ledger", opened)
 
 
+def needs_reflows_at_every_size(wall):
+    """So does Needs you, whose rows hold buttons that do not break (#1072)."""
+
+    def opened(width):
+        page = open_app(wall, width, 1000, motion="reduce", init="window.__layout = 'E';")
+        page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", (ROOT / "scripts/fixtures/needs-demo.md").read_text())
+        page.click("#needs-pill")
+        page.wait_for_selector("#needs[open] .ny-blocked .ny-acts")
+        laid(page)
+        return page
+
+    side_panel_reflows(wall, "needs", opened)
+
+
 def work_reflows_at_every_size(wall):
     """So does the Open work table, a change standing over its number where a line is too short for both (#777)."""
 
@@ -9997,6 +10011,7 @@ def amber_door_sidepanel(wall):
     page = wall.open(1920, 1000, 12, query="&layout=E")
     before = page.evaluate(STATE)
     page.click("#needs-tab")
+    page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'")  # Auto looks once the drawer has slid in
     page.wait_for_timeout(SETTLE_MS)
     docked = page.evaluate(STATE)
     wall.check(
@@ -11677,6 +11692,7 @@ def main() -> int:
             ci_watch,
             open_work,
             work_reflows_at_every_size,
+            needs_reflows_at_every_size,
             work_icon_costs_no_row,
             themes_switch_live,
             gauge_opacity_slider,

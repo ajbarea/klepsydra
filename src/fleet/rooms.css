@@ -187,6 +187,13 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
     body[data-layout="E"] .ny-blocked .ny-acts { grid-column: 2; justify-content: flex-start; }
     body[data-layout="E"] .ny-blocked .ny-said { text-align: left; }
   }
+  /* Its narrowest at large text: one column, and what does not fit a line goes under it. */
+  @container needs (max-width: 239.98px) {
+    body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr); }
+    body[data-layout="E"] .ny-item :is(.ny-lead, .ny-acts, .ny-main, .ny-main > .ny-title), body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-area: auto / 1; }
+    body[data-layout="E"] .ny-blocked .ny-acts { grid-column: 1 / -1; }
+    .ny-due { white-space: normal; }
+  }
 }
 
 /* The wall's status lanes. */

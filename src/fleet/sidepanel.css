@@ -24,6 +24,7 @@
 /* A held drag previews where it will land (data-snap). Inset, not 100vw: a classic scrollbar is in 100vw, and the edge would sit off screen. */
 .side-panel:is([data-mode="full"]:not([data-snap]), [data-snap="full"]) { inset: var(--cap-top, 0px) 0 0; width: auto; border-left: 0; }
 .side-panel[data-mode="full"]:not([data-snap])::backdrop { background: none; } /* only the window's strip is left of the page, and that stays lit */
+.side-panel[data-snap="full"] { z-index: 3; } /* over the bar too, as it will be let go */
 .side-panel[data-snap="shut"] { width: 0; }
 .side-panel[data-snap="shut"] > :not(.side-edge) { visibility: hidden; }
 
@@ -49,7 +50,7 @@ button.side-expand:hover { color: var(--text); background: var(--button-hover); 
 .side-panel:is([data-mode="full"]:not([data-snap]), [data-snap="full"]) { --side-pad: 48px; }
 @media (hover: none) {
   .side-panel { --side-pad: 40px; }
-  .side-expand { opacity: 1; pointer-events: auto; }
+  button.side-expand { opacity: 1; pointer-events: auto; }
 }
 /* A drawer that already fills the window has nothing to expand to (sidepanel.js COVER). */
 @media (width <= 600px) { button.side-expand { display: none; } }

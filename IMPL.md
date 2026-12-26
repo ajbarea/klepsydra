@@ -175,7 +175,7 @@
 
 ## Branch feat/needs-streams (#1067): Needs you opens beside Streams
 - **Slice**: `rooms.js` keeps the view in the wall's place (`base`) and whether Needs you is open as two states (`go`, `viewOf`). `body[data-view]` is the view in the
-  wall's place; `body[data-drawer]` is Amber Door's drawer beside it. In Two rooms, Inbox and Floor and at phone width Needs you still covers the view, and shutting it goes back there.
+  wall's place; `#needs[open]` is Amber Door's drawer beside it. In Two rooms, Inbox and Floor and at phone width Needs you still covers the view, and shutting it goes back there.
   `clock.js` refits in the frame a panel moves (`ruler`, a line of no height it watches), and leaves the drawer its own keys and Escape (`keyTaken`).
 - **Also** (AJ, 12-24): midnight on the hours says "00:00 Thu 24 Dec" in the text ink, the date alone where that does not fit (`calm.js` `axisLabels`); the lock's card says what its gold bands are.
 - **Kept**: `poolShows()`: over live Streams a new ask raises the pool and no drawer; in a replay the drawer opens beside them.

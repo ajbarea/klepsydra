@@ -2784,6 +2784,7 @@ if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () =>
 if (inTauri) window.__TAURI__.core.invoke("get_streams_density").then(chooseStreams, () => {});
 if (inTauri) tauri("get_needs_layout").then((l) => {
   rooms.setLayout(l);
+  edge.start(); // Needs you may be a drawer only now that its layout is known
   settingsController?.sync("needs_layout");
 }, () => {});
 if (inTauri) tauri("get_drawer_width").then((w) => edge.setWidth(w), () => {});

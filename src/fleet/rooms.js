@@ -391,10 +391,8 @@ export function createRooms({
   /** Put the room where it stands now: in its drawer, or on the page just before it. */
   function house() {
     if (panel.dialog.contains(room) === inDrawer()) return;
-    const held = room.contains(doc.activeElement) ? doc.activeElement : null;
     if (inDrawer()) slot.append(room);
     else panel.dialog.before(room);
-    held?.focus({ preventScroll: true });
   }
 
   /** A row's due chip, or nothing. */
@@ -612,8 +610,10 @@ export function createRooms({
   /** Move `to` needs, agents, day or back. A view picked behind a full-screen drawer would change unseen, so the drawer docks (`dock`). */
   function setView(to, { focus = true, focusTo = null, dock = true } = {}) {
     const inRoom = inside(doc.activeElement);
+    const was = at.open;
     at = go(at, to, covers());
     settle();
+    if (was && !at.open && !inDrawer()) panel.forget();
     if (inDrawer()) {
       if (to === "needs") panel.open(false);
       else if (!at.open) panel.close(focusTo ?? needsPill);
@@ -832,10 +832,14 @@ export function createRooms({
 
   function setLayout(next) {
     const was = layout;
+    const held = inside(doc.activeElement) ? doc.activeElement : null;
     layout = parseLayout(next);
     settle(); // the room moves into its drawer before that opens, and out of it before that shuts
     if (inDrawer() && at.open) panel.open(false);
     else panel.sync();
+    // Moved, the room lost the focus, and only now is it live again. The drawer's own × has no place on the page.
+    held?.focus({ preventScroll: true });
+    if (held && doc.activeElement !== held && at.open) (inDrawer() ? panel.title : room).focus({ preventScroll: true });
     if (layout !== was) onLayout(layout);
   }
 

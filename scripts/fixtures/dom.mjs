@@ -98,6 +98,7 @@ export function page({ width = 1920, kept = {} } = {}) {
     },
     innerWidth: width,
     addEventListener: onPage.addEventListener.bind(onPage),
+    removeEventListener: onPage.removeEventListener.bind(onPage),
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {},
     localStorage: { getItem: (k) => kept[k] ?? null, setItem: (k, v) => (kept[k] = String(v)) },

@@ -147,6 +147,14 @@ export function createEdge({ saveWidth = () => {}, onResized = () => {}, onText 
   const layAll = () => {
     for (const p of panels) p.layout();
   };
+  /** Keep the guests in `to`: the drawer that makes the page around it inert, else the page. */
+  const host = (to) => {
+    for (const g of guests) {
+      if (g.parentElement === to) continue;
+      to.append(g);
+      g.dispatchEvent(new Event("pointerleave")); // a pointer over it when it moved is told nothing, and a toast would wait on it for good
+    }
+  };
   return {
     join(panel) {
       panels.add(panel);
@@ -220,9 +228,10 @@ export function createEdge({ saveWidth = () => {}, onResized = () => {}, onText 
     changed(panel) {
       for (const p of panels) if (p !== panel) p.layout();
     },
-    /** Say on the page what stands at its right edge now: a docked drawer, tabs, or a drawer over all of it. */
+    /** Say on the page what stands at its right edge now: a docked drawer, tabs, or a drawer over all of it, which takes the guests in. */
     mark() {
       const all = [...panels];
+      host(all.find((p) => p.covers)?.dialog ?? document.body);
       const docked = all.find((p) => p.takes > 0);
       if (docked) document.documentElement.style.setProperty("--dock-w", `${docked.takes}px`);
       document.body.classList.toggle("side-docked", Boolean(docked));
@@ -231,15 +240,6 @@ export function createEdge({ saveWidth = () => {}, onResized = () => {}, onText 
       if (now === full) return;
       full = now;
       onFull(full);
-    },
-    /** Move the guests into `dialog` while it makes the page around it inert, or with null back to the page. */
-    host(dialog) {
-      const to = dialog ?? document.body;
-      for (const g of guests) {
-        if (g.parentElement === to) continue;
-        to.append(g);
-        g.dispatchEvent(new Event("pointerleave")); // a pointer over it when it moved is told nothing, and a toast would wait on it for good
-      }
     },
     /** Whether `dialog` is one of the edge's panels. */
     holds: (dialog) => [...panels].some((p) => p.dialog === dialog),
@@ -322,6 +322,7 @@ export function createSidePanel({
     // window, or while another panel holds the edge.
     api.tabbed = Boolean(tab) && on && view === "shut" && wide.matches && !served && !edge.othersOpen(api);
     api.takes = docked() && preview !== "shut" ? width : 0;
+    api.covers = on && view !== "shut" && dialog.dataset.mode !== "docked";
     api.fills = on && view !== "shut" && (preview ?? dialog.dataset.mode) === "full";
     if (tab) tab.hidden = !api.tabbed;
     if (on && preview) dialog.dataset.snap = preview;
@@ -349,7 +350,6 @@ export function createSidePanel({
     if (dialog.open) dialog.close();
     if (!active() || view === "shut") {
       delete dialog.dataset.mode;
-      edge.host(null);
       layout();
       return;
     }
@@ -357,13 +357,14 @@ export function createSidePanel({
     dialog.dataset.mode = mode;
     if (mode === "docked") dialog.show();
     else dialog.showModal();
-    edge.host(mode === "docked" ? null : dialog);
     layout();
     // show() focuses the first control inside; a panel reopened at load
     // leaves focus where it was, and one over the page starts at its title.
     if (focus === true || (!focus && mode !== "docked")) heading.focus({ preventScroll: true });
-    else if (focus) focus.focus();
-    else if (dialog.contains(document.activeElement)) {
+    else if (focus) {
+      focus.focus({ preventScroll: true });
+      if (document.activeElement !== focus) heading.focus({ preventScroll: true }); // the edge, where there is none to drag
+    } else if (dialog.contains(document.activeElement)) {
       if (before && !dialog.contains(before)) before.focus({ preventScroll: true });
       if (dialog.contains(document.activeElement)) document.activeElement.blur();
     }
@@ -432,11 +433,13 @@ export function createSidePanel({
     if (e.target === dialog && pressed === dialog && dialog.dataset.mode === "modal") setView("shut", returnTo());
   });
   wide.addEventListener("change", () => {
+    letGo?.(); // there is no edge to drag on the other side of it
     if (!active()) {
       layout();
       return;
     }
-    place(dialog.contains(document.activeElement));
+    const at = document.activeElement;
+    place(dialog.contains(at) ? at : false);
     edge.changed(api);
   });
   addEventListener("resize", layout);
@@ -451,6 +454,7 @@ export function createSidePanel({
   // A drag moves the panel once a frame and settles once, on release: the
   // wall's Auto measure skips the frames in between (`resizing`).
   let resizing = false;
+  let letGo = null; // puts a held drag back where it began
   let frame = 0;
   grip.addEventListener("keydown", (e) => {
     const to = separatorKey(e.key, view, width, clampWidth(Infinity, innerWidth));
@@ -488,8 +492,10 @@ export function createSidePanel({
       grip.removeEventListener("pointerup", done);
       grip.removeEventListener("pointercancel", undo);
       grip.removeEventListener("lostpointercapture", undo);
+      removeEventListener("keydown", escape, { capture: true });
       cancelAnimationFrame(frame);
       frame = 0;
+      letGo = null;
       resizing = false;
       preview = null;
       dragged = null;
@@ -506,6 +512,15 @@ export function createSidePanel({
     };
     const done = () => end(true);
     const undo = () => end(false);
+    // Escape takes the drag back and does nothing else, wherever the focus is.
+    const escape = (k) => {
+      if (k.key !== "Escape") return;
+      k.preventDefault();
+      k.stopPropagation();
+      undo();
+    };
+    letGo = undo;
+    addEventListener("keydown", escape, { capture: true });
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", done);
     grip.addEventListener("pointercancel", undo);
@@ -543,10 +558,10 @@ export function createSidePanel({
   });
   // Ctrl+wheel over the panel (not the page around it), a notch a step; touchpad pinches add up to one.
   let wheel = null;
-  body.addEventListener(
+  dialog.addEventListener(
     "wheel",
     (e) => {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey || e.target === dialog) return; // the dialog itself is what it dims, outside its parts
       e.preventDefault();
       const turn = wheelStep(wheel, wheelPixels(e.deltaY, e.deltaMode), e.timeStamp);
       wheel = turn.state;
@@ -561,9 +576,10 @@ export function createSidePanel({
     title: heading,
     /** The header's one plain line. */
     line,
-    /** What layout() last found: whether the tab shows, the px a docked panel takes from the page, and whether it covers all of it. */
+    /** What layout() last found: whether the tab shows, the px a docked panel takes from the page, whether it lies over the page, and whether it fills the window. */
     tabbed: false,
     takes: 0,
+    covers: false,
     fills: false,
     layout,
     showText,
@@ -574,7 +590,7 @@ export function createSidePanel({
      */
     start() {
       const left = parseView(stored(VIEW));
-      if (left !== "shut" && active() && wide.matches && !served && !edge.othersOpen(api)) api.restore(left);
+      if (left !== "shut" && view === "shut" && active() && wide.matches && !served && !edge.held && !edge.othersOpen(api)) api.restore(left);
     },
     /** Shut by another panel opening, or for a while (`remember` false: kept as it was for the next start): no focus moves. */
     shut: (remember = true) => setView("shut", false, { quiet: true, remember }),
@@ -600,6 +616,8 @@ export function createSidePanel({
     close(focus = returnTo()) {
       if (view !== "shut") setView("shut", focus);
     },
+    /** Its content was closed while it stood as a page: the drawer starts shut next time. */
+    forget: () => store(VIEW, "shut"),
     /** Re-sync after `active()` changes (e.g. layout switch in Settings). */
     sync() {
       if (!active() && view !== "shut") {
