@@ -2638,6 +2638,7 @@ REFUSED += [(f"echo '- {x}' >> needs-you.md", "ajsoftworks/fleet-briefing", "nee
     "The merge is ready for your call", "Both are ready for your call with this one", "Ready for your call at the end")]
 ALLOWED += [
     ("python3 - <<'E'\nhead = 'a'\ntop = \"\"\"One thing.\"\"\" + '\\n\\n</details>\\n'\nopen('/tmp/x.md', 'w').write(head + top)\nE", KM),
+    ("python3 - x <<'E'\nhead = 'a'\ntop = \"\"\"One thing.\"\"\" + '\\n\\n</details>\\n'\nopen('/tmp/x.md', 'w').write(head + top)\nE", KM),  # (with an argument, so script_writes does not follow it)
     ("ls | cat; cd /tmp && X=/tmp/x; rm -rf $X/fleet", KM),
     ("git -C ~/ajsoftworks/other worktree add /tmp/zz9; cd /tmp/zz9 && git remote remove origin", ""), ("cp -r ~/ajsoftworks/other /tmp/zz9; cd /tmp/zz9 && git remote remove origin", ""),
     *((f"mkdir -p /tmp/zz9 && {x} /tmp/zz9/ && cd /tmp/zz9 && git init -q -b main && git config commit.gpgsign false && git remote add origin /tmp/o.git", d) for x, d in (
