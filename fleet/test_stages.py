@@ -242,6 +242,8 @@ class Stages(unittest.TestCase):
 
     def test_the_report(self):
         self.assertEqual(self.said("#!/bin/sh\nexit 9\n"), (0, f"Windows build folders: none in {self.c}\n"))
+        with mock.patch.dict(os.environ, KLEPSYDRA_STAGE_ROOT="/nowhere"):
+            self.assertEqual(self.said(), (0, "Windows build folders: none in /nowhere, which is not there\n"))
         self.stage("a\x1b[2J", **{"new": "mine"})
         self.stage("b", **{"src-tauri/target/x": ""})
         os.truncate(self.c / "klepsydra-build-b/src-tauri/target/x", 280_000_000)

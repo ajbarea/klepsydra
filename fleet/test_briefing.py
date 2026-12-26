@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -327,7 +328,7 @@ BROKEN = [
     ("a rule techne cannot read", '            *said["errors"],\n', ""),
     ("the dispatcher's folder", 'os.environ.get("BRIEFING_DIR") or ', ""),
     ("bytes that are no text", 'errors="surrogateescape"', 'errors="strict"'),
-    ("any error of a part", "finished.Unread, OSError, ValueError)", ")", T),
+    ("any error of a part", "(briefing.Unread, finished.Unread, OSError, ValueError)", "(briefing.Unread,)", T),
     ("an unread list ends with 1", "            failed = 1\n            continue", "            continue", T),
     ("the briefing's own end", "failed |= briefing_report()", "briefing_report()", T),
     ("a code in a file's name", 'print(f"  {shown(said)}")', 'print(f"  {said}")', T),
@@ -350,29 +351,31 @@ BROKEN = [
 ]  # fmt: skip
 
 
+def broken(top: str, i: int, name: str, old: str, new: str) -> subprocess.CompletedProcess[str]:
+    at = Path(top, str(i))
+    at.mkdir()
+    for f in HERE.glob("*.py"):
+        shutil.copy(f, at)
+    text = (HERE / name).read_text()
+    (at / name).write_text(text.replace(old, new) if old else text)
+    cmd = [sys.executable, "-I", __file__, "-f"]
+    return subprocess.run(cmd, env=os.environ | {"TIDY_CODE": str(at)}, capture_output=True, text=True, timeout=120)
+
+
 def mutate() -> int:
     """How many of BROKEN no case sees; the unbroken copy must pass them first."""
-    bad = 0
-    with tempfile.TemporaryDirectory(prefix="fleet-briefing-") as top:
-        for i, (what, old, new, *other) in enumerate([("nothing", "", ""), *BROKEN]):
-            name = other[0] if other else "briefing.py"
-            text = (HERE / name).read_text()
-            if old and text.count(old) != 1:
-                sys.exit(f"{what}: {text.count(old)} times in {name}: {old}")
-            at = Path(top, str(i))
-            at.mkdir()
-            for f in HERE.glob("*.py"):
-                shutil.copy(f, at)
-            (at / name).write_text(text.replace(old, new) if old else text)
-            run = subprocess.run(
-                [sys.executable, "-I", __file__, "-f"], env=os.environ | {"TIDY_CODE": str(at)},
-                capture_output=True, text=True, timeout=120,
-            )  # fmt: skip
-            if not old and run.returncode:
-                sys.exit(f"the unbroken file fails its own tests:\n{run.stderr[-1500:]}")
-            if old:
-                print(f"{'caught  ' if run.returncode else 'SURVIVED'}  {what}", flush=True)
-                bad += not run.returncode
+    rows, bad = [(what, old, new, *(name or ["briefing.py"])) for what, old, new, *name in BROKEN], 0
+    for what, old, _, name in rows:
+        if (n := (HERE / name).read_text().count(old)) != 1:
+            sys.exit(f"{what}: {n} times in {name}: {old}")
+    with tempfile.TemporaryDirectory(prefix="fleet-briefing-") as top, ThreadPoolExecutor(4) as pool:
+        if (run := broken(top, 0, "briefing.py", "", "")).returncode:
+            sys.exit(f"the unbroken file fails its own tests:\n{run.stderr[-1500:]}")
+        runs = [pool.submit(broken, top, i, name, old, new) for i, (_, old, new, name) in enumerate(rows, 1)]
+        for (what, *_), one in zip(rows, runs, strict=True):
+            caught = one.result().returncode
+            print(f"{'caught  ' if caught else 'SURVIVED'}  {what}", flush=True)
+            bad += not caught
     print(f"{len(BROKEN) - bad} of {len(BROKEN)} caught")
     return 1 if bad else 0
 

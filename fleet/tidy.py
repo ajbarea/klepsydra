@@ -113,7 +113,8 @@ def stages_report(asked: Future[list[stages.Stage]]) -> int:
         print(f"Windows build folders: not looked at, so all stay: {shown(exc)}")
         return 1
     if not found:
-        print(f"Windows build folders: none in {shown(stages.root())}")
+        there = "" if stages.root().is_dir() else ", which is not there"  # C: may not be mounted
+        print(f"Windows build folders: none in {shown(stages.root())}{there}")
         return 0
     made = sum(s.target or 0 for s in found)
     size = sum(s.source for s in found) + made
