@@ -2245,7 +2245,7 @@ check "#621: a machine with no cleanup timer and no saved report gets no line on
 mkdir -p "$FLEET_STATE/tidy"
 check "#621: with neither yet saved, the doctor says how to save one" \
   "$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor | grep -c '^warn cleanup report: no report yet; `fleet tidy report --save`')" "1"
-printf '{"v": 1, "at": %s, "work": {"finished": [], "kept": [], "rest": [], "unread": [], "repos": []}, "stages": [{"name": "b", "why": "w", "stays": true, "source": 1000000, "target": 2000000000}]}\n' "$(date +%s)" >"$FLEET_STATE/tidy/2026-01-01-000000.json"
+printf '{"v": 1, "at": %s, "work": {"finished": [], "kept": [], "rest": [], "unread": [], "repos": []}, "stages": [{"name": "b", "why": "w", "stays": true, "source": 1000000, "target": 2000000000, "judged": true}]}\n' "$(date +%s)" >"$FLEET_STATE/tidy/2026-01-01-000000.json"
 check "#621: the last one's room on C: is in the doctor's line" \
   "$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor | grep -c '^ok   cleanup report: .*1 Windows build folders with 2.0 GB, 0 can go')" "1"
 rm -rf -- "${FLEET_STATE:?}/tidy"

@@ -76,6 +76,8 @@ def saved(now: float) -> tuple[list[Record], list[str]]:
             lists = [one["work"][k] for k in ("finished", "kept", "rest", "unread", "repos")] if one["work"] else []
             if not all(isinstance(x, list) for x in (*lists, [] if one["stages"] is None else one["stages"])):
                 raise ValueError("a part that is no list")
+            if one["work"] and not all(isinstance(x, str) for x in (*one["work"]["unread"], *one["work"]["repos"])):
+                raise ValueError("a repo with no name")
             day(one["at"]), stages.size(one["stages"] or []), compare([one, one])  # each reads what it needs
         except (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError, RecursionError):
             bad.append(f"{name} cannot be read")
@@ -93,7 +95,12 @@ def blind(one: Record) -> list[str]:
         *([] if one["work"] else [TREES]),
         *(one["work"] or {"unread": []})["unread"],
         *([BUILDS] if one["stages"] is None else []),
+        *sorted({some(repo) for repo, _, _ in staying(one, judged=False)}),
     ]
+
+
+def some(repo: str) -> str:
+    return f"some {TREES if repo else BUILDS}"
 
 
 def unasked(one: Record, repo: str) -> str:
@@ -116,43 +123,54 @@ def taken(one: Record) -> dict[What, str]:
     return out
 
 
-def staying(one: Record) -> dict[tuple[str, str, str], str]:
-    """{(repo, "at", path) and (repo, "on", branch): what is there and why} for all that ONE keeps.
+def staying(one: Record, judged: bool = True) -> dict[tuple[str, str, str], str]:
+    """{(repo, "at", path) and (repo, "on", branch): what is there and why} for all that ONE keeps,
+    or with JUDGED false for what it could not read.
     Work goes on in the same folder, or on the same branch in another place. A branch with a new name,
     and a moved folder with a new branch, are not known again."""
     out = {}
     work = one["work"] or {"rest": [], "kept": []}
     for f in (*work["rest"], *work["kept"]):
-        if f["kind"] in OWN:
+        if f["kind"] in OWN and f["judged"] is judged:
             for how, name in (("at", f["path"]), ("on", f["branch"])):
                 if name:
                     out[f["repo"], how, name] = f" as {f['kind']} {f['name']}: {f['why']}"
     for s in one["stages"] or []:
-        if s["stays"]:
+        if s["stays"] and s["judged"] is judged:
             out["", "at", s["name"]] = f": {s['why']}"
     return out
 
 
+def match(what: What, there: dict[tuple[str, str, str], str]) -> str:
+    repo, path, branch = what
+    return there.get((repo, "at", path)) or there.get((repo, "on", branch)) or ""
+
+
 def compare(records: list[Record]) -> tuple[list[str], dict[str, int]]:
     """(what one of RECORDS, the oldest first, would have let go and a later one keeps; how many the
-    last one cannot speak of, by what it did not look at). What is gone since is no news."""
+    last one cannot speak of, by what it did not look at). What one of them saw gone is no news, and
+    neither is new work that has its name later."""
     first: dict[What, tuple[str, float]] = {}
-    waiting: set[What] = set()  # finished when last looked at
     back: dict[tuple[str, str], str] = {}
     for one in records:
-        gone, stays = taken(one), staying(one)
-        for what, (words, at) in first.items():
+        gone, stays, unread = taken(one), staying(one), staying(one, judged=False)
+        unseen: Counter[str] = Counter()
+        for what, (words, at) in list(first.items()):
             repo, path, branch = what
-            if what in gone or unasked(one, repo):
+            now, name = match(what, stays), (repo, branch or path)
+            if what in gone:
                 continue
-            waiting.discard(what)
-            if now := stays.get((repo, "at", path)) or stays.get((repo, "on", branch)):
+            if why := unasked(one, repo) or (some(repo) if not now and match(what, unread) else ""):
+                unseen[why] += name not in back  # one already named needs no more said
+                continue
+            if now:
                 line = f"{words}: finished on {day(at)}, and on {day(one['at'])} it stays{now}"
-                back.setdefault((repo, branch or path), line)
+                back.setdefault(name, line)
+            else:
+                del first[what]
         for what, words in gone.items():
             first.setdefault(what, (words, one["at"]))
-            waiting.add(what)
-    return list(back.values()), Counter(why for what in waiting if (why := unasked(records[-1], what[0])))
+    return list(back.values()), {why: n for why, n in unseen.items() if n}
 
 
 def compared(now: Record, earlier: list[Record], bad: list[str]) -> list[str]:
@@ -171,7 +189,7 @@ def compared(now: Record, earlier: list[Record], bad: list[str]) -> list[str]:
                 f"({TREES} in {trees} reports, {BUILDS} in {builds})" + (":" if back else "")
             )
             out += [f"  {line}" for line in back]
-        out += [f"{n} called finished before are not compared: {what} not looked at now" for what, n in sorted(unseen.items())]
+        out += [f"{n} called finished before are not compared, as this was not looked at now: {what}" for what, n in sorted(unseen.items())]
     return out + [f"not counted: {line}, in {folder()}" for line in bad]
 
 

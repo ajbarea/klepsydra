@@ -552,6 +552,11 @@ class Rules(unittest.TestCase):
         (self.at / "sub").chmod(0)
         self.addCleanup((self.at / "sub").chmod, 0o700)
         self.assertIn("cannot tell when", self.held())
+        self.assertEqual([k.judged for k in self.answer().kept], [False])
+        self.assertEqual([k.judged for k in self.answer(path="/nowhere").kept], [False])
+        (self.at / "sub").chmod(0o700)
+        self.touch(60, self.at / "a")  # just written: that is a verdict
+        self.assertEqual([k.judged for k in self.answer().kept], [True])
 
     def test_a_path_with_no_worktree_stays(self):
         (self.at / ".git").unlink()
@@ -640,7 +645,7 @@ class Rules(unittest.TestCase):
         for error in (OSError(), subprocess.TimeoutExpired("git", 60)):
             with self.subTest(error), mock.patch.object(self.it.subprocess, "run", side_effect=error):
                 found = self.answer()
-                self.assertEqual((found.finished, [k.why for k in found.kept]), ([], [why]))
+                self.assertEqual((found.finished, [(k.why, k.judged) for k in found.kept]), ([], [(why, False)]))
         shutil.rmtree(self.top / "repo/.git")
         self.assertEqual([k.why for k in self.answer().kept], [why])
         self.assertEqual(len(self.answer(kind="local-branch", path="").finished), 1, "no worktree has it")
@@ -767,6 +772,8 @@ BROKEN = [
     ("a path with no worktree", 'if not stat.S_ISREG((top / ".git").lstat().st_mode):', "if False:"),
     ("an answer that is not true", 'item["auto"] is True', 'item["auto"]'),
     ("an item that names nothing", "if one.kind in TAKEN and not sound(one):", "if False:"),
+    ("what is no verdict", "judged=not held.startswith(UNKNOWN)", "judged=True"),
+    ("a verdict", "judged=not held.startswith(UNKNOWN)", "judged=False"),
     ("a branch that is no text", "isinstance(one.branch, str) and", "True and"),
     ("a tip that is no text", " and isinstance(one.sha, str)", ""),
     ("the branch of a worktree", 'if item["kind"] == "local-branch" else item["branch"]', 'if item["branch"] is not None else None'),

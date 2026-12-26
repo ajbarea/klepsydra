@@ -115,6 +115,25 @@ class Week(unittest.TestCase):
             with self.subTest(later):
                 self.assertEqual(self.back((work([branch("a"), tree("t")]), []), (later, [])), [])
 
+    def test_new_work_with_the_name_of_what_is_gone_is_no_news(self):
+        full, gone, new = (work([tree("a")]), [build("x", False)]), (work(), []), (work(rest=[tree("a", "open")]), [build("x", True)])
+        self.assertEqual(self.back(full, gone, new), [])
+        self.assertEqual(len(self.back(full, gone, full, new)), 2)
+        self.assertEqual(len(self.back(full, (None, None), new)), 2)
+
+    def test_what_could_not_be_read_is_not_judged(self):
+        full, new = (work([tree("a")]), [build("x", False)]), (work(rest=[tree("a", "open")]), [build("x", True)])
+        blur = work(kept=[tree("a", "cannot tell")._replace(judged=False)]), [build("x", True)._replace(judged=False)]
+        some = {"some worktrees and branches": 1, "some Windows build folders": 1}
+        self.assertEqual(week.compare(self.series(full, blur)), ([], some))
+        self.assertEqual(week.compare(self.series(full, blur, full)), ([], {}))
+        self.assertEqual([len(x) for x in week.compare(self.series(full, blur, new))], [2, 0])
+        self.assertEqual(week.compare(self.series((work(), []), blur)), ([], {}))
+        self.assertEqual([len(x) for x in week.compare(self.series(full, new, blur))], [2, 0])
+        self.assertEqual([week.blind(one) for one in self.series(full, blur)], [[], sorted(some)])
+        two = work(rest=[tree("a", "open")], kept=[tree("b", at="/w/b")._replace(branch="a", judged=False)]), []
+        self.assertEqual(len(self.back((work([tree("a")]), []), two)), 1)
+
     def test_no_answer_is_no_news_and_is_said(self):
         full, none = (work([tree("a"), branch("b", repo="other")]), [build("x", False)]), (None, None)
         unread = work(unread=[("repo", "no")], repos=["other"]), []
@@ -144,15 +163,15 @@ class Week(unittest.TestCase):
         ])  # fmt: skip
         self.assertEqual(said(full, none), [
             f"1 {since}, 1 of them whole", "nothing to compare: no two reports looked at the same things",
-            "1 called finished before are not compared: Windows build folders not looked at now",
-            "1 called finished before are not compared: worktrees and branches not looked at now",
+            "1 called finished before are not compared, as this was not looked at now: Windows build folders",
+            "1 called finished before are not compared, as this was not looked at now: worktrees and branches",
         ])  # fmt: skip
         self.assertIn("in 2 reports, Windows build folders in 0)", said((work(), None), (work(), None))[1])
         self.assertEqual(said(none, none, full)[:2], [f"2 {since}, 0 of them whole", "nothing to compare: no two reports looked at the same things"])
         self.assertEqual(said(full, (None, []), part), [
             f"2 {since}, 1 of them whole",
             "0 called finished by one report and kept by a later one (worktrees and branches in 2 reports, Windows build folders in 3)",
-            "1 called finished before are not compared: repo not looked at now",
+            "1 called finished before are not compared, as this was not looked at now: repo",
         ])  # fmt: skip
 
     def test_a_saved_report_is_read_back(self):
@@ -220,6 +239,8 @@ class Week(unittest.TestCase):
         week.save(week.record(T0 + 90, work(), []), "x")
         self.assertEqual(week.saved(T0), ([], []))
         self.assertEqual(len(week.saved(T0 + 90)[0]), 1)
+        self.assertEqual(week.saved(T0 + 90 - 3600), ([], []))
+        self.assertEqual(len(week.saved(T0 + 90 - 3601)[1]), 1)
 
     def test_records_from_a_clock_ahead_take_no_place(self):
         with mock.patch.object(week, "KEPT", 2):
@@ -239,6 +260,16 @@ class Week(unittest.TestCase):
             tidy.save_report()
         self.assertEqual(len(list(self.at.glob("*.json"))), 1)
 
+    def test_a_report_that_breaks_off_shows_what_it_had(self):
+        def breaks(_):
+            print("so far")
+            raise RuntimeError("a bug")
+
+        out = io.StringIO()
+        with mock.patch.object(tidy, "report", breaks), contextlib.redirect_stdout(out), self.assertRaisesRegex(RuntimeError, "a bug"):
+            tidy.save_report()
+        self.assertEqual((out.getvalue(), self.at.exists()), ("so far\n", False))
+
     def test_a_clock_that_was_ahead(self):
         for at in (T0, T0 + 90 * DAY):
             week.save(week.record(at, work(), []), "x")
@@ -256,10 +287,11 @@ class Week(unittest.TestCase):
             "{", "[]", "3", "{}", json.dumps(whole | {"v": 2}), json.dumps(whole | {"at": "x"}), json.dumps(whole | {"at": 1e300}),
             json.dumps(whole | {"work": {"finished": [{}]}}), json.dumps(whole | {"work": {"finished": []}}), json.dumps(whole | {"stages": [1]}),
             *(json.dumps(whole | {"work": {k: v for k, v in whole["work"].items() if k != part}}) for part in whole["work"]),
-            json.dumps(whole | {"stages": [{"name": "x", "why": "w", "stays": True}]}), "[" * 100_000,
+            json.dumps(whole | {"stages": [{"name": "x", "why": "w", "stays": True, "judged": True}]}), "[" * 100_000,
             *(json.dumps(whole | {"stages": no}) for no in ({}, "", False)),
             *(json.dumps(whole | {"work": whole["work"] | {part: "text"}}) for part in ("repos", "unread")),
-            *(json.dumps(whole | {"work": whole["work"] | {part: [{}]}}) for part in ("finished", "kept", "rest")),
+            *(json.dumps(whole | {"work": whole["work"] | {part: [{}]}}) for part in whole["work"]),
+            *(json.dumps(whole | {"work": whole["work"] | {part: {}}}) for part in whole["work"]),
         ]  # fmt: skip
         for i, text in enumerate(bad):
             (self.at / f"2020-01-01-0000{i:02}.json").write_text(text)
@@ -273,7 +305,7 @@ class Week(unittest.TestCase):
         self.assertEqual(week.doctor(T0)[0], "warn")
         self.assertIn("no report yet", week.doctor(T0)[1])
         week.save(week.record(T0, work([tree("a"), tree("b")]), [build("x", False)]), "x")
-        week.save(week.record(T0 + 60, work([tree("a")]), []), "x")  # the same day
+        week.save(week.record(T0 + 60, work([tree("a")]), [build("x", False)]), "x")  # the same day
         builds = [build("x", True, 1_000_000, 3_000_000_000), build("y", False, 5_000_000, None), build("z", False, 6_000_000)]
         week.save(week.record(T0 + DAY, work([tree("b")], [tree("a"), tree("c")]), builds), "x")
         when = week.day(T0 + DAY)
@@ -369,26 +401,35 @@ T = "tidy.py"
 BROKEN = [
     ("what is kept now", '(*work["rest"], *work["kept"])', 'work["rest"]'),
     ("what is open now", '(*work["rest"], *work["kept"])', 'work["kept"]'),
-    ("a branch on GitHub", 'if f["kind"] in OWN:', "if True:"),
+    ("a branch on GitHub", 'if f["kind"] in OWN and', "if"),
     ("a folder that is gone or moved", '"local-branch", "prune")', '"local-branch")'),
-    ("the same folder", 'stays.get((repo, "at", path)) or ', ""),
-    ("the same branch", ' or stays.get((repo, "on", branch))', ""),
-    ("still finished itself", "if what in gone or unasked(one, repo):", "if unasked(one, repo):"),
-    ("no answer is no news", "if what in gone or unasked(one, repo):", "if what in gone:"),
-    ("what is gone since", "            waiting.discard(what)\n", ""),
-    ("what was not looked at now", "            waiting.add(what)\n", ""),
+    ("the same folder", 'there.get((repo, "at", path)) or ', ""),
+    ("the same branch", ' or there.get((repo, "on", branch))', ""),
+    ("still finished itself", "            if what in gone:\n                continue\n", ""),
+    ("no answer is no news", "if why := unasked(one, repo) or (", "if why := ("),
+    ("not judged is no news", "(some(repo) if not now and match(what, unread) else \"\")", '""'),
+    ("judged in one place", "if not now and match(", "if match("),
+    ("a worktree not judged", ' and f["judged"] is judged', ""),
+    ("a build folder not judged", ' and s["judged"] is judged', ""),
+    ("a day with some not judged", "        *sorted({some(repo) for repo, _, _ in staying(one, judged=False)}),\n", ""),
+    ("new work with an old name", "                del first[what]\n", "                pass\n"),
+    ("what was not looked at now", "unseen[why] += name not in back", "pass"),
+    ("one already named", "unseen[why] += name not in back", "unseen[why] += 1"),
     ("a repo it does not name", '"" if repo in one["work"]["repos"] else repo', '""'),
     ("every day of the series", "for one in records:\n        gone", "for one in (records[0], records[-1]):\n        gone"),
     ("a day with a gap", "sum(not blind(one) for one in earlier)", "len(earlier)"),
     ("nothing to compare", "if max(trees, builds) < 2:", "if False:"),
     ("one half compared", "if max(trees, builds) < 2:", "if min(trees, builds) < 2:"),
-    ("a build folder that stays", '        if s["stays"]:\n            out', "        if False:\n            out"),
+    ("a build folder that stays", '        if s["stays"] and', "        if False and"),
     ("a build folder that can go", 'if not s["stays"]:\n            out', "if True:\n            out"),
     ("the first report", "first.setdefault(what, (words, one[\"at\"]))", "first[what] = (words, one[\"at\"])"),
-    ("named once", "back.setdefault((repo, branch or path), line)", "back.setdefault(what, line)"),
+    ("named once", "back.setdefault(name, line)", "back.setdefault(what, line)"),
     ("another version", 'if one["v"] != 1:', "if False:"),
     ("a time that is none", 'day(one["at"]), ', ""),
     ("a part that is no list", "if not all(isinstance(x, list)", "if not all(True"),
+    ("a part that is an empty object", '("finished", "kept", "rest", "unread", "repos")', '("unread", "repos")'),
+    ("a repo with no name", "not all(isinstance(x, str) for x in", "not all(True for x in"),
+    ("a longer allowance", "MEANWHILE = 60 * 60", "MEANWHILE = 61 * 60"),
     ("a record with no size", 'stages.size(one["stages"] or []), compare', "compare"),
     ("a record with a part missing", ", compare([one, one])", ""),
     ("a record with no list of repos", ', "unread", "repos")', ', "unread")'),
@@ -416,7 +457,7 @@ BROKEN = [
     ("a late one", "> LATE", "> 2 * LATE"),
     ("not yet late", "> LATE", "> LATE / 2"),
     ("a repo not looked at", '*(one["work"] or {"unread": []})["unread"],', ""),
-    ("build folders not looked at", 'if one["stages"] is None else []),\n    ]', "if False else []),\n    ]"),
+    ("build folders not looked at", '*([BUILDS] if one["stages"] is None else []),', ""),
     ("worktrees not looked at", '*([] if one["work"] else [TREES]),', ""),
     ("no answer is no empty list", "None if builds is None else [", "[] if builds is None else ["),
     ("the days", "dt.date.fromtimestamp(r[\"at\"])", 'r["at"]'),
@@ -426,6 +467,7 @@ BROKEN = [
     ("a half with no answer", "seen.get('stages')), said", "seen.get('stages') or []), said", T),
     ("a report that was not saved", "            failed = 1\n    finally:", "    finally:", T),
     ("a report nobody reads to its end", "    try:\n        with contextlib.redirect_stdout(said):\n            failed = report(seen)\n", "    try:\n        with contextlib.redirect_stdout(said):\n            failed = report(seen)\n        print(said.getvalue())\n", T),
+    ("a report that breaks off", "    finally:\n        print(said.getvalue() + end, end=\"\")\n", "    finally:\n        pass\n    print(said.getvalue() + end, end=\"\")\n", T),
     ("the end of a saved report", "    return failed\n\n\ndef before", "    return 0\n\n\ndef before", T),
     ("a code in a reason", "print(shown(line))", "print(line)", T),
     ("earlier ones not read", "    return 1 if bad else 0\n\n\ndef stages", "    return 0\n\n\ndef stages", T),

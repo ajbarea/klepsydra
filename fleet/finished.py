@@ -24,6 +24,7 @@ from typing import NamedTuple
 QUIET = 2 * 60 * 60  # seconds without a write before a folder counts as left
 SURVEY_TIMEOUT = 900  # seconds: some twenty repos, each asking GitHub and reading its worktrees
 TAKEN = ("worktree", "local-branch")
+UNKNOWN = ("cannot tell", "git does not say")  # how a reason starts that is no verdict
 PLUGIN = "techne@techne"
 
 
@@ -39,6 +40,7 @@ class Found(NamedTuple):
     why: str
     branch: str = ""
     sha: str = ""  # its tip
+    judged: bool = True  # False: kept only because something here could not be read
 
 
 class Survey(NamedTuple):
@@ -173,7 +175,7 @@ def survey(clock: Callable[[], float] = time.time) -> Survey:
                     elif one.kind == "worktree" and one.path in said:  # techne names an older lock itself
                         held = "locked since the survey began"
                     if held:
-                        kept.append(one._replace(why=f"{one.why}; {held}"))
+                        kept.append(one._replace(why=f"{one.why}; {held}", judged=not held.startswith(UNKNOWN)))
                     else:
                         done.append(one)
                 elif one.kind in TAKEN and item["group"] == "remove":

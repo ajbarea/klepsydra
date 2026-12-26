@@ -46,6 +46,7 @@ class Stage(NamedTuple):
     stays: bool
     source: int  # bytes
     target: int | None  # bytes of compiled output; None when it could not be measured
+    judged: bool = True  # False: it stays only because something could not be read
 
 
 def root() -> Path:
@@ -199,7 +200,7 @@ def branch_of(top: Path) -> str:
 
 def judge(top: Path, asked: list[dict], known: set[str], now: Callable[[], float]) -> Stage | None:
     """What to say about TOP; None when it is no folder."""
-    why, size, made, stays = [], 0, None, True
+    why, doubt, size, made, stays = [], [], 0, None, True
     try:
         mode = os.lstat(top).st_mode
         if stat.S_ISLNK(mode):
@@ -208,7 +209,7 @@ def judge(top: Path, asked: list[dict], known: set[str], now: Callable[[], float
             return None
         made, built = compiled(top)
         if made is None:
-            why.append("its compiled output could not be measured")
+            doubt.append("its compiled output could not be measured")
         if is_checkout(top):
             why.append("a git checkout stands there")
         if top.name in REUSED:
@@ -230,12 +231,12 @@ def judge(top: Path, asked: list[dict], known: set[str], now: Callable[[], float
             why.append(f"changed {int(ago // 60)} min ago")
         if not ids:
             why.append("it holds no source file")
-        if not why:
+        if not why and not doubt:
             stays = False
             why.append("all its source files are merged" + (f", with {branch}" if own else ""))
     except (Unread, OSError, UnicodeError) as exc:
-        why.append(f"it cannot be read: {exc}")
-    return Stage(top.name, "; ".join(why), stays, size, made)
+        doubt.append(f"it cannot be read: {exc}")
+    return Stage(top.name, "; ".join(why + doubt), stays, size, made, bool(why))
 
 
 def survey(now: Callable[[], float] = time.time) -> list[Stage]:

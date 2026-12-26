@@ -262,7 +262,11 @@ class Stages(unittest.TestCase):
         at = self.stage("a")
         self.stage("b")
         os.mkfifo(at / "pipe")
-        self.assertEqual([(s.stays, s.why.partition(":")[0]) for s in self.ask()][0], (True, "it cannot be read"))
+        self.assertEqual([(s.stays, s.judged, s.why.partition(":")[0]) for s in self.ask()][0], (True, False, "it cannot be read"))
+        self.assertTrue(self.ask()[1].judged)
+        (at / ".git").mkdir()  # a verdict all the same
+        self.assertEqual((self.ask()[0].judged, self.ask()[0].why.partition(";")[0]), (True, "a git checkout stands there"))
+        (at / ".git").rmdir()
         (at / "pipe").unlink()
         (at / ".klepsydra-stage").write_bytes(b"\xff")
         self.assertEqual([s.stays for s in self.ask()], [True, False])
@@ -354,6 +358,7 @@ class Stages(unittest.TestCase):
         unread = "klepsydra-build-b (0 MB and more): stays: its compiled output could not be measured\n"
         with mock.patch.object(stages, "SIZE_LIMIT", 0):
             self.assertIn(unread, self.said()[1])
+            self.assertEqual([s.judged for s in self.ask()], [True, False, True])
         (self.top / "bin").mkdir()
         (self.top / "bin/du").write_text("#!/bin/sh\necho 5 5; exit 1\n")  # a folder it may not read
         (self.top / "bin/du").chmod(0o755)
@@ -413,6 +418,8 @@ BROKEN = [
     ("a link to a folder", "if stat.S_ISLNK(mode):", "if False:"),
     ("a file of that name", "if not stat.S_ISDIR(mode):", "if False:"),
     ("a build started by hand", "max(newest, built)", "newest"),
+    ("a folder with no verdict", "size, made, bool(why))", "size, made, True)"),
+    ("a doubt is no yes", "if not why and not doubt:", "if not why:"),
     ("output not measured", "if made is None:", "if False:"),
     ("a file named like a made folder", "(is_folder and name in MADE)", "(name in MADE)"),
     ("a record that is no file", "except FileNotFoundError:\n        return \"\"", "except OSError:\n        return \"\""),
