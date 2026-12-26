@@ -24,7 +24,10 @@ export function syncChildren(parent, items, key, make, update) {
 export const NOTE_MS = 8000;
 const timers = new WeakMap();
 
-/** Show `text` in `note` for `ms`, or until replaced when `ms` is 0; a newer text restarts the clock. The note says `noted` as its words come and as they go. */
+/**
+ * Show `text` in `note` for `ms`, or until replaced when `ms` is 0; a newer text restarts the clock. The note says `noted` as its words come and as they go.
+ * @part Note: a line beside a button that says a result, then clears itself. Not: a call from a button, whose answer writes its own note.
+ */
 export function say(note, text, ms = NOTE_MS, opts = undefined) {
   if (!note) return;
   if (typeof note.say === "function") {
@@ -54,7 +57,10 @@ export function setWaiting(button, waiting) {
   refresh(button);
 }
 
-/** Mark `button` unavailable or not; it stays off while a call runs either way. */
+/**
+ * Mark `button` unavailable or not; it stays off while a call runs either way.
+ * @part Button off: a button that cannot act now; it keeps the focus and can still say why. Not: the `disabled` property, which drops the focus.
+ */
 export function setOff(button, off) {
   if (off) button.dataset.off = "1";
   else delete button.dataset.off;

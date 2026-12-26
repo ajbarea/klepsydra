@@ -3,7 +3,9 @@
 //
 //   node scripts/ui-parts.mjs                   say what is wrong, and exit 1 if anything is
 //   node scripts/ui-parts.mjs --write           write the lists; lower the counts to today's. It never raises one
-//   node scripts/ui-parts.mjs --write --moved src/OLD src/NEW   code moved: NEW takes over what OLD's count lost
+//   node scripts/ui-parts.mjs --write --moved src/OLD src/NEW   code moved: NEW takes over what OLD's count lost;
+//                                               give --moved again for each further file
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,8 +15,13 @@ export const GUIDE = "src/AGENTS.md";
 export const COUNTS = "scripts/ui-raw-counts.json";
 export const MAX_LINES = 150;
 
-/** Modules that draw, and that two or more files import, but that hold no part. */
-export const NO_PART = { "src/gaugeview.js": "two files share how it reads the ramp's colours; only the phone wall uses its rows" };
+/** What two or more files share from a module that draws, and that is no part: a helper, with its reason. */
+export const NO_PART = {
+  "src/fleet/dom.js": { NOTE_MS: "how long a note stays", OVERLAYS: "what page-wide keys yield to", usable: "asks whether the focus can go there", focusLost: "asks whether the focus is lost" },
+  "src/fleet/sidepanel.js": { createEdge: "the one edge the side drawers share; the page makes it once" },
+  "src/gaugeview.js": { readMode: "reads the ramp's setting", readStops: "reads the ramp's colours" },
+  "src/settings/choices.js": { make: "builds any element" },
+};
 
 /** Where a colour gets its name: a custom property set in a `:root` rule of one of these. */
 export const TOKEN_FILES = ["src/fleet/wall.css", "src/style.css", "src/fleet/badge.css"];
@@ -29,10 +36,10 @@ export function sources(root = ROOT) {
 }
 
 const blank = (s) => s.replace(/[^\n]/g, " ");
-/** A script without its comments, each of which stands on lines of its own or ends one after two spaces, or after a space and one of `;,{})]`. Every character keeps its place. */
-export const code = (js) => js.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, blank).replace(/(^[ \t]*|[;,{})\]][ \t]+|[ \t]{2,})(\/\/.*)$/gm, (_, before, said) => before + blank(said));
+/** A script without its comments: `/* … *\/` that starts a line or follows a space or a bracket, and `//` likewise. Every character keeps its place. */
+export const code = (js) => js.replace(/(^|[\s;,(){}[\]])(\/\*[\s\S]*?\*\/)/g, (_, before, said) => before + blank(said)).replace(/(^|[\s;,(){}[\]])(\/\/.*)$/gm, (_, before, said) => before + blank(said));
 
-/** The parts the scripts declare: `@part Name: what for. Not: what else.` in the comment over an export, and `@draws KIND` where the file makes that part's own. */
+/** The parts the scripts declare: `@part Name: what for. Not: what else.` in the comment over an export, and `@draws button` where the part makes buttons for you. */
 export function parts(files) {
   const found = [];
   const wrong = [];
@@ -41,7 +48,7 @@ export function parts(files) {
     const marks = text.split("@part ").length - 1;
     const here = [...text.matchAll(/\/\*\*(?:(?!\*\/)[\s\S])*?@part (?:(?!\*\/)[\s\S])*\*\/\n(?:export (?:async )?(?:function|const) ([\w$]+))?/g)].map(([doc, symbol]) => {
       const [, name, use, not] = /@part ([^:\n]+): (\S.*?)\. Not: (\S.*?)\.?(?: \*\/)?$/m.exec(doc) ?? [];
-      return { file, symbol, name, use, not, draws: /@draws (\w+)/.exec(doc)?.[1] ?? null };
+      return { file, symbol, name, use, not, draws: /@draws button\b/.test(doc) };
     });
     if (here.length !== marks || here.some((p) => !p.symbol || !p.name)) wrong.push(`${file}: an @part that is not "@part Name: what for. Not: what else." in the comment right over an export`);
     found.push(...here.filter((p) => p.symbol && p.name));
@@ -62,7 +69,7 @@ function imports(files) {
 }
 
 const DRAWS = /\bcreateElement(NS)?\(|\.innerHTML\b|insertAdjacentHTML\(/;
-/** What is wrong with the parts: one that fewer than two places use, or a module that draws for two files and declares none. */
+/** What is wrong with the parts: one that fewer than two places use, or a thing two files share from a module that draws, and that is neither a part nor in NO_PART. */
 export function unshared(files, list) {
   const wrong = [];
   const all = imports(files);
@@ -72,38 +79,45 @@ export function unshared(files, list) {
     const others = [...all].flatMap(([f, got]) => got.filter((i) => i.from === p.file && i.name === p.symbol).map((i) => uses(code(files.get(f)), i.as)));
     if ([own, ...others].reduce((a, b) => a + b) < 2) wrong.push(`${p.file}: ${p.symbol} (${p.name}) is no shared part: fewer than two places use it`);
   }
-  for (const [file, text] of files) {
-    if (!/\.m?js$/.test(file) || !DRAWS.test(code(text)) || list.some((p) => p.file === file)) continue;
-    const by = [...all].filter(([, got]) => got.some((i) => i.from === file)).map(([f]) => f);
-    const shared = [...all].flatMap(([, got]) => [...new Set(got.filter((i) => i.from === file).map((i) => i.name))]).some((n, i, names) => names.indexOf(n) !== i);
-    if (shared && !(file in NO_PART)) wrong.push(`${file}: ${by.length} files share it and it draws, so it holds a part: give it an @part, or a reason in NO_PART (scripts/ui-parts.mjs)`);
+  const shared = new Map();
+  for (const [f, got] of all) for (const i of got) if (DRAWS.test(code(files.get(i.from) ?? ""))) shared.set(`${i.from} ${i.name}`, (shared.get(`${i.from} ${i.name}`) ?? new Set()).add(f));
+  for (const [key, by] of shared) {
+    const [file, name] = key.split(" ");
+    if (by.size > 1 && !NO_PART[file]?.[name] && !list.some((p) => p.file === file && p.symbol === name)) wrong.push(`${file}: ${by.size} files share ${name}: give it an @part, or a reason in NO_PART (scripts/ui-parts.mjs)`);
   }
   return wrong;
 }
 
-const HEX = "#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\\w-])";
+/** `#1125` is an issue, not a colour; `#feed` after a dot is a private field, and in a call such as `$("#feed")` an id. */
+const HEX = "(?<![.\\w]|(?:\\$|closest|matches|querySelector(?:All)?)\\(\\s*[\"'`])#(?![1-9]\\d{3}(?![\\w-]))(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\\w-])";
 /** A colour function given numbers of its own; `rgb(var(--x) / 0.5)` and `oklch(from var(--x) l c h)` only mix a token. */
-const MIXED = "(?<![\\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\(\\s*(?:(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\s+)?(?:[-.\\d]|\\$\\{)";
-const NAMED = "(?<![\\w-])(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|dark[a-z]+|deeppink|deepskyblue|dim[ge]r[ae]y|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gr[ae]y|green|greenyellow|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|light(?:blue|coral|cyan|goldenrodyellow|gr[ae]y|green|pink|salmon|seagreen|skyblue|slategr[ae]y|steelblue|yellow)|lime|limegreen|linen|magenta|maroon|medium[a-z]+|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|pale[a-z]+|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategr[ae]y|snow|springgreen|steelblue|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)(?![\\w(-])";
+const MIXED = "(?<![\\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\(\\s*(?:(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\s+)?(?:[-.\\d]|\\$\\{|none\\b|var\\([^()]*\\)\\s+[-.\\dvn])";
+const NAMED = "(?<![\\w-])(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|dark[a-z]+|deeppink|deepskyblue|dim[ge]r[ae]y|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gr[ae]y|green|greenyellow|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|light(?:blue|coral|cyan|goldenrodyellow|gr[ae]y|green|pink|salmon|seagreen|skyblue|slategr[ae]y|steelblue|yellow)|lime|limegreen|linen|magenta|maroon|medium[a-z]+|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|pale[a-z]+|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategr[ae]y|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)(?![\\w(-])";
 const COLOUR = new RegExp(`${HEX}|${MIXED}`, "gi");
 const COLOUR_CSS = new RegExp(`${HEX}|${MIXED}|${NAMED}`, "gi");
-const ASKS = new Set(["closest", "matches", "querySelector", "querySelectorAll", "is"]);
 
 /** Where each match of `re` in `text` starts, moved by `by`. */
 const at = (text, re, by = 0) => [...text.matchAll(re)].map((m) => m.index + by);
+
+/** The page itself, whatever it wears: `:root`, `:root[data-scheme="light"]`, `:root:not(.served)`. */
+const ROOT_RULE = /^:root(\[[^\]]*\]|:[\w-]+(\([^)]*\))?|\.[\w-]+)*$/;
 
 /** The colours of a stylesheet's declarations; a custom property set in a `:root` rule is a token when `tokens`. */
 function cssColours(css, tokens, by = 0) {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, blank);
   const out = [];
-  let rule = "";
+  const open = []; // the rules and queries around the declaration
   // A rule's or a query's head, or one declaration: whichever `{`, `}` or `;` ends the run.
   for (const m of text.matchAll(/((?:"[^"]*"|'[^']*'|url\((?:"[^"]*"|'[^']*'|[^)"']*)\)|[^{};])*)([{};]|$)/g)) {
-    if (m[2] === "{") rule = m[1].trim();
+    const rule = open.findLast((h) => !/^@(?!property\b)/.test(h)) ?? "";
+    if (m[2] === "{") open.push(m[1].trim());
     const [head, prop] = /^\s*([\w-]+)\s*:/.exec(m[1]) ?? [];
-    if (m[2] === "{" || !head || (tokens && prop.startsWith("--") && /^:root(\[[^\]]*\]|:not\([^)]*\))*$/.test(rule))) continue;
-    const value = m[1].slice(head.length).replace(/"[^"]*"|'[^']*'|url\([^)]*\)/g, blank);
-    out.push(...at(value, COLOUR_CSS, by + m.index + head.length));
+    const token = tokens && (rule.startsWith("@property") || (prop?.startsWith("--") && rule.split(",").some((s) => ROOT_RULE.test(s.trim()))));
+    if (m[2] !== "{" && head && !token) {
+      const value = m[1].slice(head.length).replace(/"[^"]*"|'[^']*'|url\([^)]*\)/g, blank);
+      out.push(...at(value, COLOUR_CSS, by + m.index + head.length));
+    }
+    if (m[2] === "}") open.pop();
   }
   return out;
 }
@@ -122,17 +136,18 @@ function found(file, raw) {
     return { button: tags(text), color: [...styles, ...attrs] };
   }
   const text = code(raw);
-  const made = [...text.matchAll(/([\w$]+)\(\s*(?:[\w$.]+\s*,\s*)?["'`]button["'`]/g)].filter(([, f]) => !ASKS.has(f)).map((m) => m.index);
+  // A bare helper given the tag, `make("button")` or `el(doc, "button")`, or any createElement, also after a `? "a" :`.
+  const made = at(text, /(?:(?<![\w$.])[\w$]+|\bcreateElement)\(\s*(?:[\w$.]+\s*,\s*)?(?:[^(),;"'`]*\?\s*(?:["'`][\w-]*["'`]\s*:\s*)?)?["'`]button["'`]/g);
   const roles = at(text, /(?<!<[^>]*|\[)\brole["'`]?\s*[:=,]\s*["'`]button["'`]/g);
   return { button: [...made, ...roles, ...tags(text)], color: at(text, COLOUR) };
 }
 
 const WAIVER = /(?:\/\/|\/\*|<!--).*?\braw-ok:[ \t]*(.*?)[ \t]*(?:\*\/|-->|$)/;
 /**
- * What is made by hand outside the parts that draw it: { button: { file: [line] }, color: … }, and what is wrong with
+ * What is made by hand, in the parts' own files too: { button: { file: [line] }, color: … }, and what is wrong with
  * the exceptions. A comment `raw-ok: why` excuses its own line, or the next one where it stands alone.
  */
-export function raw(files, list) {
+export function raw(files) {
   const lines = { button: {}, color: {} };
   const wrong = [];
   for (const [file, text] of files) {
@@ -147,27 +162,29 @@ export function raw(files, list) {
     });
     const used = new Set();
     for (const [kind, starts] of Object.entries(found(file, text))) {
-      const drawn = list.some((p) => p.file === file && p.draws === kind);
       const here = starts.sort((a, b) => a - b).map((i) => text.slice(0, i).split("\n").length).filter((n) => {
         if (excused.has(n)) used.add(n);
         return !excused.has(n);
       });
-      if (here.length && !drawn) lines[kind][file] = here;
+      if (here.length) lines[kind][file] = here;
     }
     for (const [n, said] of excused) if (!used.has(n)) wrong.push(`${file}:${said}: raw-ok excuses nothing here`);
   }
   return { lines, wrong };
 }
 
-const tally = (lines) => Object.fromEntries(Object.entries(lines).map(([kind, by]) => [kind, Object.fromEntries(Object.entries(by).map(([f, l]) => [f, l.length]))]));
+/** A count as it is kept: the number, and a mark of the lines behind it. Nothing checks the mark: it makes two branches that each lower one count conflict in git, instead of merging into a number that is wrong. */
+const kept = (rows, lines) => `${lines.length} ${createHash("sha256").update(lines.map((n) => rows[n - 1].trim()).join("\n")).digest("hex").slice(0, 8)}`;
+const count = (said) => Number.parseInt(said ?? 0, 10);
 /** How today's `lines` differ from the kept `counts`: more is a new one, fewer lowers the count. */
 export function drift(lines, counts) {
   const [more, fewer] = [[], []];
   for (const kind of Object.keys(lines)) {
     for (const file of new Set([...Object.keys(lines[kind]), ...Object.keys(counts[kind] ?? {})])) {
-      const [now, was] = [lines[kind][file]?.length ?? 0, counts[kind]?.[file] ?? 0];
-      if (now > was) more.push(`${file}: ${kind}s made by hand: ${now}, and ${was} allowed (lines ${[...new Set(lines[kind][file])].join(", ")}). Use a shared part or a token: ${GUIDE}`);
-      if (now < was) fewer.push(`${file}: ${kind}s made by hand: ${now}, and ${was} counted. Lower it: node scripts/ui-parts.mjs --write`);
+      const [now, was] = [lines[kind][file]?.length ?? 0, count(counts[kind]?.[file])];
+      const said = `${file}: ${kind}s made by hand: ${now}, and ${was}`;
+      if (now > was) more.push(`${said} allowed. Use a shared part or a token, or say why not: ${GUIDE}. Your diff shows the new one${now > 12 ? "" : `; they are on lines ${lines[kind][file].join(", ")}`}`);
+      if (now < was) fewer.push(`${said} counted. Lower it: node scripts/ui-parts.mjs --write`);
     }
   }
   return { more, fewer };
@@ -177,11 +194,11 @@ const block = (id, body) => `<!-- ${id}: written by node scripts/ui-parts.mjs --
 /** The two lists `src/AGENTS.md` takes from the code. */
 export function lists(list) {
   const where = (p) => `\`${p.symbol}\` in \`${p.file}\``;
-  const drawn = list.filter((p) => p.draws === "button").map((p) => p.name);
+  const drawn = list.filter((p) => p.draws).map((p) => p.name);
   return {
     parts: block("parts", ["| Part | Where | Use it for | Not for |", "| --- | --- | --- | --- |", ...list.map((p) => `| ${p.name} | ${where(p)} | ${p.use} | ${p.not} |`)].join("\n")),
     banned: block("banned", ["| By hand | Instead |", "| --- | --- |",
-      `| a button: \`<button>\`, \`createElement("button")\`, \`role="button"\` | a part that draws its own: ${drawn.join(", ")} |`,
+      `| a button: \`<button>\`, \`createElement("button")\`, \`role="button"\` | a part that makes it for you: ${drawn.join(", ")} |`,
       `| a color: \`#c9a24a\`, \`rgb(0 0 0)\`, \`white\` | a token, \`var(--text)\`: the \`:root\` rules of ${TOKEN_FILES.map((f) => `\`${f}\``).join(", ")} |`].join("\n")),
   };
 }
@@ -201,22 +218,41 @@ export function guideFaults(guide, list, read) {
   return wrong;
 }
 
-/** The counts to keep: today's where they are lower, else as they were; `moved` ([old, new]) hands on what the old file lost. Throws on a rise. */
-export function lowered(lines, counts, moved = null) {
-  const now = tally(lines);
+/**
+ * The counts to keep: today's where they are lower, else as they were. Each of `moves` ([old, new]) hands on what the
+ * old file lost, as far as the new one needs it. Throws on a rise.
+ */
+export function lowered(files, lines, counts, moves = []) {
   const next = {};
-  for (const kind of Object.keys(now)) {
-    const room = { ...counts[kind] };
-    if (moved) {
-      const [from, to] = moved;
-      const lost = (room[from] ?? 0) - (now[kind][from] ?? 0);
-      if (lost > 0) room[to] = (room[to] ?? 0) + lost;
+  for (const kind of Object.keys(lines)) {
+    const today = (f) => lines[kind][f]?.length ?? 0;
+    const room = Object.fromEntries(Object.entries(counts[kind]).map(([f, said]) => [f, count(said)]));
+    for (const [from, to] of moves) {
+      const goes = Math.max(0, Math.min((room[from] ?? 0) - today(from), today(to) - (room[to] ?? 0)));
+      room[from] = (room[from] ?? 0) - goes;
+      room[to] = (room[to] ?? 0) + goes;
     }
     const { more } = drift({ [kind]: lines[kind] }, { [kind]: room });
     if (more.length) throw new Error(more.join("\n"));
-    next[kind] = now[kind];
+    next[kind] = Object.fromEntries(Object.entries(lines[kind]).map(([f, l]) => [f, l.length === count(counts[kind][f]) ? counts[kind][f] : kept(files.get(f).split("\n"), l)]));
   }
   return next;
+}
+
+/** The moves a command names. Throws where one lacks a file, or names one that never had a count or is not there. */
+export function movesOf(args, files, counts) {
+  return args.flatMap((a, i) => (a === "--moved" ? [args.slice(i + 1, i + 3)] : [])).map(([from, to]) => {
+    if (!Object.values(counts).some((by) => from in by)) throw new Error(`--moved OLD NEW: ${from ?? "OLD"} has no count`);
+    if (!files.has(to)) throw new Error(`--moved OLD NEW: there is no ${to ?? "NEW"}`);
+    return [from, to];
+  });
+}
+
+/** The kept counts of the tree at `root`. */
+export function countsOf(root = ROOT) {
+  const said = readFileSync(join(root, COUNTS), "utf8");
+  if (/^<<<<<<< /m.test(said)) throw new Error(`${COUNTS} has git's conflict marks: two branches lowered one count. Take main's file (git checkout origin/main -- ${COUNTS}), then node scripts/ui-parts.mjs --write`);
+  return JSON.parse(said);
 }
 
 /** What `guideFaults` reads files with. */
@@ -232,27 +268,34 @@ export const reader = (root = ROOT) => (path) => {
 export function faults(root = ROOT) {
   const files = sources(root);
   const { parts: list, wrong } = parts(files);
-  const { lines, wrong: excuses } = raw(files, list);
-  const { more, fewer } = drift(lines, JSON.parse(readFileSync(join(root, COUNTS), "utf8")));
-  return [...wrong, ...unshared(files, list), ...guideFaults(readFileSync(join(root, GUIDE), "utf8"), list, reader(root)), ...excuses, ...more, ...fewer];
+  const { lines, wrong: excuses } = raw(files);
+  const { more, fewer } = drift(lines, countsOf(root));
+  const gone = TOKEN_FILES.filter((f) => !files.has(f)).map((f) => `${f} is gone: name the file that has its :root rules now in TOKEN_FILES (scripts/ui-parts.mjs)`);
+  return [...gone, ...wrong, ...unshared(files, list), ...guideFaults(readFileSync(join(root, GUIDE), "utf8"), list, reader(root)), ...excuses, ...more, ...fewer];
+}
+
+/** What the command does with `args`; returns what is wrong after it. */
+function main(args) {
+  if (args.includes("--write")) {
+    const files = sources();
+    const was = countsOf();
+    writeFileSync(join(ROOT, GUIDE), written(readFileSync(join(ROOT, GUIDE), "utf8"), parts(files).parts));
+    try {
+      writeFileSync(join(ROOT, COUNTS), `${JSON.stringify(lowered(files, raw(files).lines, was, movesOf(args, files, was)), null, 1)}\n`);
+    } catch (e) {
+      return [`The counts stay as they were. ${e.message}`];
+    }
+  }
+  return faults();
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (args.includes("--write")) {
-    const files = sources();
-    const { parts: list } = parts(files);
-    const { lines } = raw(files, list);
-    const i = args.indexOf("--moved");
-    try {
-      const counts = lowered(lines, JSON.parse(readFileSync(join(ROOT, COUNTS), "utf8")), i < 0 ? null : args.slice(i + 1, i + 3));
-      writeFileSync(join(ROOT, COUNTS), `${JSON.stringify(counts, null, 1)}\n`);
-    } catch (e) {
-      console.error(`The counts stay as they were:\n${e.message}`);
-    }
-    writeFileSync(join(ROOT, GUIDE), written(readFileSync(join(ROOT, GUIDE), "utf8"), list));
+  let wrong;
+  try {
+    wrong = main(process.argv.slice(2));
+  } catch (e) {
+    wrong = [e.message];
   }
-  const wrong = faults();
   if (wrong.length) console.error(wrong.join("\n"));
   process.exitCode = wrong.length ? 1 : 0;
 }

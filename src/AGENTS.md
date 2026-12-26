@@ -19,11 +19,13 @@ This list comes from the code. Each part's own comment says how to call it.
 | --- | --- | --- | --- |
 | Account's mark | `mark` in `src/fleet/chipview.js` | the logo or letters that stand for an account | a session, which has a face |
 | Bottom sheet | `createSheet` in `src/fleet/phonetop.js` | a panel on the phone wall | the desktop, which has the side drawer |
+| Button off | `setOff` in `src/fleet/dom.js` | a button that cannot act now; it keeps the focus and can still say why | the `disabled` property, which drops the focus |
 | Button's answer | `press` in `src/fleet/dom.js` | a button that calls the app, waits, and says what came of it | a switch that shows its new state at once |
 | Face | `showFace` in `src/fleet/face.js` | a session's character in an `<img>`, sharp at any size | an account, which has a mark |
 | Live list | `syncChildren` in `src/fleet/dom.js` | a list repainted as its data changes, so a row keeps its focus | a list drawn once |
 | Maker's logo | `MAKER_ICONS` in `src/fleet/icons.js` | the logo of an engine, a model's maker or GitHub | an icon of the app's own |
 | Menu's keys | `wireMenuKeys` in `src/fleet/menu.js` | a `role="menu"` list of actions under a button; you write its `role="menuitem"` buttons | a choice that stays on screen |
+| Note | `say` in `src/fleet/dom.js` | a line beside a button that says a result, then clears itself | a call from a button, whose answer writes its own note |
 | Palette | `wear` in `src/fleet/palette.js` | the colors of every surface, text and accent, worn by a page as tokens | a status color, which no palette changes |
 | Pick one | `radioGroup` in `src/fleet/radios.js` | a few choices side by side, one of them on | on or off, or a row on the settings page |
 | Setting | `ROWS` in `src/settings/registry.js` | anything a person sets and the app keeps | what one view remembers for itself, such as a drawer's width |
@@ -53,23 +55,24 @@ These still exist in several versions. The issue decides which one stays.
 <!-- banned: written by node scripts/ui-parts.mjs --write -->
 | By hand | Instead |
 | --- | --- |
-| a button: `<button>`, `createElement("button")`, `role="button"` | a part that draws its own: Pick one, Side drawer, Toast |
+| a button: `<button>`, `createElement("button")`, `role="button"` | a part that makes it for you: Bottom sheet, Pick one, Side drawer, Toast |
 | a color: `#c9a24a`, `rgb(0 0 0)`, `white` | a token, `var(--text)`: the `:root` rules of `src/fleet/wall.css`, `src/style.css`, `src/fleet/badge.css` |
 
 <!-- /banned -->
 
-`scripts/ui-raw-counts.json` holds how many each file had on Dec 26, 2026. A count may only go down.
+This counts everywhere, the parts' own files too. `scripts/ui-raw-counts.json` holds how many each file had on Dec 26, 2026, and a count may only go down.
 
-- **You removed some, or added a part:** `node scripts/ui-parts.mjs --write` lowers the counts and updates the lists here. It never raises a count.
-- **You moved code to another file:** add `--moved src/OLD src/NEW`.
-- **Never edit the counts by hand.** The test cannot tell, so a reviewer checks that no number in that file went up.
+- **You removed some, or added a part:** `node scripts/ui-parts.mjs --write` lowers the counts and updates the lists here. It never raises one.
+- **You moved code to another file:** add `--moved src/OLD src/NEW`, once for each new file.
+- **Git reports a conflict in the counts:** another branch lowered the same one. Take main's file, then run `--write`.
+- **Never edit the counts by hand.** The test cannot tell. A reviewer checks that a number went up only for a move the pull request names.
 
 ## Colors and sizes
 
 - Use a token by what it is for: `--text`, `--text-dim`, `--card-bg`, `--card-line`, `--tone-needs`. A palette or the light scheme then changes it for you.
 - Amber (`--tone-needs`) means "needs you" and nothing else.
 - For a softer color, mix a token: `color-mix(in oklab, var(--text) 40%, transparent)`.
-- A new token goes in one of the `:root` rules named above, with its light value beside it.
+- A new token goes in one of the `:root` rules named above. If the light scheme needs another value, set it in the same file's `:root[data-scheme="light"]` rule.
 - For gaps, use the steps `--space-1` (4px) to `--space-9` (28px) in `src/fleet/wall.css`.
 
 ## Adding a part
@@ -77,12 +80,12 @@ These still exist in several versions. The issue decides which one stays.
 A part is worth it when a second place needs the same thing.
 
 1. Put it in a file of its own in `src/fleet/`, with its look in one stylesheet.
-2. Write `@part Name: what for. Not: what else.` in the comment right over its export. Add `@draws button` if it makes its own buttons.
+2. Write `@part Name: what for. Not: what else.` in the comment right over its export. Add `@draws button` on its own line if it makes buttons for its user. Each button in its code needs an exception (below).
 3. Move every place that had its own version over, in the same pull request.
 4. Give it a test that fails when someone builds a second one. `src/fleet-drawers.test.js` shows how.
 5. Run `node scripts/ui-parts.mjs --write`.
 
-A part that fewer than two places use fails the test: it is not shared yet.
+A part that fewer than two places use fails the test: it is not shared yet. So does a thing that two files share from a module that draws, until it is a part or `NO_PART` in `scripts/ui-parts.mjs` says why not.
 
 ## Exceptions
 
@@ -94,14 +97,19 @@ A button or color that no part covers needs a comment on its line, or alone on t
 
 A reviewer reads each reason. "Needed" is not one.
 
+The phone wall hides every button without `data-phone`. Give it only to a button that changes nothing on the PC.
+
 ## What the test cannot see
 
 Look for these yourself, in your own work and in review:
 
 - a new part that copies an old one under another name
-- a button made by a helper that is given the tag name, such as `viewButton` in `src/fleet/clock.js`
+- one more call to a helper that makes the button inside, such as `viewButton` in `src/fleet/clock.js`
+- one button or color taken out and another put in, in the same file
+- a `role="menuitem"` or `role="radio"` button that never gets the keys of Menu's keys or Pick one
 - a `div` that only acts like a button, with a click handler and no role
-- a color named in a script (`"red"`), or built from pieces
+- a color a script names in words (`"red"`) or builds from pieces
+- a new token that has no light value and needs one
 - a time, tooltip or shortcut written one more way
 
 ## Before you finish
