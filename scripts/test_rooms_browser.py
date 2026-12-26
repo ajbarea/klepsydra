@@ -1228,6 +1228,7 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
         "Agents": ([], ["A"]),
         "Streams": ([day], ["Escape", "T"]),
         "Streams, a stream pinned": ([day, pinned], ["T"]),
+        "Streams, a stream's card open": ([day, "document.querySelector(\"#water-clock .src[data-key^='r:']\").focus()"], ["T"]),
         "Streams, a message up": ([day, "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }))"], ["T"]),
         "Streams, the Ledger open": ([day, ledger], ["T"]),
         "Streams, the Ledger open and the focus outside": ([day, ledger, blur], ["Escape", "T"]),
