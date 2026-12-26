@@ -11,7 +11,8 @@
 - **More** (asked after the install): Ledger and Split work from it by mouse, Enter, Space and `click()` with no focus; `more_presses_what_it_holds` keeps the first three.
 - **A drag of the edge** (CI went red once in `ledger_snaps_by_drag`): the test took hold of the edge while the drawer was still sliding in, so the press landed on the words 48 px beside it (the failure's picture shows them selected). `browser_suite.grip` waits for the slide.
   Looking for a real loss found one: a session that starts to need you opened Needs you over a drag in hand, and the release threw it out again. An edge in hand now counts as busy, like typing (a message says who), and a drawer replaced mid-drag lets go of its edge; `a_drag_outlasts_the_updates` holds both.
-- **Next**: #1143 is open: a clean review of that fix, green CI, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
+  That fix's review (fresh Opus): clean, two wording nits, fixed.
+- **Next**: #1143 is open: green CI, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
 
 ## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
 - **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or

@@ -5816,7 +5816,7 @@ def ledger_gives_auto_its_room(wall):
 
 def a_drag_outlasts_the_updates(wall):
     """Between the last move of a drag and its release the wall hears new sessions, What's new and the counts, and a
-    session starts to need you, for which Needs you opens by itself: the drag still lands, and Needs you waits for it.
+    session starts to need you, for which Needs you opens by itself: the drag still lands, and a message says who instead.
     A drawer asked for by key while the edge is held takes over, and the release of that edge brings nothing back."""
     said = "() => [...document.querySelectorAll('.side-panel[open]')].map((d) => [d.id, d.dataset.mode])"
     for to, want, kept in ((10, "full", None), (1300, "docked", "620"), (1915, "shut", None)):
