@@ -29,6 +29,7 @@ BUILD = REPO / "scripts/build-windows.sh"
 GH = os.environ.get("FLEET_GH", "gh")
 LIMIT = 60  # seconds, for each question to git or GitHub
 SIZE_LIMIT = 300  # seconds: 20 GB of compiled output takes one
+CHUNK = 1 << 24  # bytes read at once; nearly every file fits
 WORKERS = 16  # they wait for C:, which answers slowly, and use little of the processor
 REUSED = ("klepsydra-build", "klepsydra-build-deploy")  # the default folder, and each install's
 NAME = re.compile(r"klepsydra-build(-|$)")
@@ -97,12 +98,23 @@ def merged_blobs(asked: list[dict]) -> set[str]:
     return {line[:40].decode() for line in said.splitlines()}
 
 
+def there(at: Path) -> bool:
+    """Whether something stands at AT. Only "no such file" is a no: os.path.lexists says no to any
+    error, so one failed look at C: would hide a checkout or a build."""
+    try:
+        os.lstat(at)
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def is_checkout(top: Path) -> bool:
     """The rule build-windows.sh refuses a folder by: a .git of any kind that is not shown to be a
     stale copy. An older build brought the .git file of the worktree it copied."""
-    if not os.path.lexists(top / ".git"):
+    if not there(top / ".git"):
         return False
-    ask = '. "$1" || exit; if is_checkout "$2" "$3"; then echo yes; else echo no; fi'
+    # Only 1 is its no: 127 is a script without that rule.
+    ask = '. "$1" || exit; is_checkout "$2" "$3" && echo yes || { [[ $? == 1 ]] && echo no; }'
     cmd = ["bash", "-c", ask, "bash", str(BUILD), str(top), str(REPO)]
     return run(cmd, "nobody said whether it is a git checkout") != b"no\n"
 
@@ -112,8 +124,11 @@ def blob(path: str, told: os.stat_result) -> str:
     if stat.S_ISLNK(told.st_mode):
         data = os.fsencode(os.readlink(path))
     elif stat.S_ISREG(told.st_mode):
+        done = hashlib.sha1(b"blob %d\0" % told.st_size, usedforsecurity=False)
         with open(path, "rb", buffering=0) as f:  # fewer questions to C: than a buffered read
-            data = f.read()
+            while data := f.read(CHUNK):
+                done.update(data)
+        return done.hexdigest()
     else:
         raise OSError(f"{path} is no file")
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
@@ -134,6 +149,8 @@ def read(top: Path) -> tuple[dict[str, str], int, float]:
             at = os.path.normpath(os.path.join(inside, name))
             told = os.lstat(path)
             is_folder = stat.S_ISDIR(told.st_mode)
+            if is_folder and name in files:  # os.walk could not see what it is, and never enters it
+                raise OSError(f"{path} was not looked into")
             newest = max(newest, told.st_mtime, told.st_ctime)
             if at in MADE_AT or (is_folder and name in MADE):
                 continue
@@ -157,9 +174,9 @@ def compiled(top: Path) -> tuple[int | None, float]:
     """The bytes of its compiled output, None when du did not say, and when any of it last changed:
     a build started by hand writes nowhere else."""
     at = top / TARGET
-    if not os.path.lexists(at):
-        return 0, 0
     try:
+        if not there(at):
+            return 0, 0
         out = subprocess.run(
             ["du", "-s", "-B1", "--apparent-size", "--time", "--time-style=+%s", "--", str(at)],
             capture_output=True, stdin=subprocess.DEVNULL, timeout=SIZE_LIMIT,

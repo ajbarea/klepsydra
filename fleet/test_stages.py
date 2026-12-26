@@ -9,10 +9,10 @@ import io
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -201,6 +201,52 @@ class Stages(unittest.TestCase):
         )  # fmt: skip
         with mock.patch.object(stages, "BUILD", self.top / "none.sh"):  # nobody to ask
             self.assertEqual([s.name[16:] for s in self.ask() if not s.stays], [])
+        for text in ("", "is_checkout() { return 1; }\nif\n"):  # without the rule, or cut off after it
+            (self.top / "half.sh").write_text(text)
+            with self.subTest(text), mock.patch.object(stages, "BUILD", self.top / "half.sh"):
+                self.assertEqual([s.name[16:] for s in self.ask() if not s.stays], [])
+
+    def test_a_git_file_below_the_top_counts(self):
+        self.stage(**{"sub/.git": "gitdir: /nowhere\n"})
+        self.assertEqual(self.why(), (True, "1 file(s) in no merged work this clone has: sub/.git"))
+
+    def test_the_repo_that_is_built_is_asked_about_its_worktrees(self):
+        at = self.c / "klepsydra-build-edited"
+        self.git("worktree", "add", "-q", "--detach", str(at))
+        (at / ".git").write_text("gitdir: /nowhere\n")  # git still lists it: only this repo can say so
+        self.assertEqual(self.why(), (True, "a git checkout stands there"))
+
+    def test_one_failed_look_at_the_drive_keeps_it(self):
+        merged, look = stages.read(self.stage()), os.lstat  # each later look works: only its files are read
+        for name in (".git", "target"):
+
+            def lstat(path, name=name, **more):
+                if os.path.basename(path) == name:
+                    raise OSError(5, "no", str(path))
+                return look(path, **more)
+
+            with self.subTest(name), mock.patch.object(stages, "read", return_value=merged):
+                self.assertFalse(self.why()[0])
+                with mock.patch.object(os, "lstat", lstat):
+                    self.assertTrue(self.why()[0])
+
+    def test_a_folder_that_was_taken_for_a_file_keeps_it(self):
+        self.stage(**{"src/new.js": "mine"})
+        real = os.walk
+
+        def walk(top, **more):
+            for folder, subs, files in real(top, **more):
+                files += [s for s in subs if s == "src"]  # what os.walk does when it cannot see the kind
+                subs[:] = [s for s in subs if s != "src"]
+                yield folder, subs, files
+
+        with mock.patch.object(os, "walk", walk):
+            self.assertRegex(self.why()[1], "^it cannot be read: .*/src was not looked into$")
+
+    def test_a_large_file_is_read_in_parts(self):
+        self.stage()
+        with mock.patch.object(stages, "CHUNK", 3):
+            self.assertFalse(self.why()[0])
 
     def test_a_link_in_it_is_what_it_points_to_as_text(self):
         at = self.stage()
@@ -222,9 +268,17 @@ class Stages(unittest.TestCase):
         self.assertEqual([s.stays for s in self.ask()], [True, False])
         (at / ".klepsydra-stage").unlink()
         os.mkfifo(at / ".klepsydra-stage")  # never opened: it would wait for a writer
-        signal.alarm(20)  # which ends this run
+        over = threading.Event()
+        self.addCleanup(over.set)
+
+        def let_go() -> None:  # a reader that waits there gets an empty file, so a broken copy fails and ends
+            while not over.wait(0.05):
+                with contextlib.suppress(OSError):  # nobody reads
+                    os.close(os.open(at / ".klepsydra-stage", os.O_WRONLY | os.O_NONBLOCK))
+
+        threading.Thread(target=let_go, daemon=True).start()
         self.assertEqual([s.stays for s in self.ask()], [True, False])
-        signal.alarm(0)
+        over.set()
         (at / ".klepsydra-stage").unlink()
         look = os.lstat
 
@@ -337,8 +391,13 @@ BROKEN = [
     ("the folders of every build", "if top.name in REUSED:", "if False:"),
     ("another folder", '(-|$)")', '")'),
     ("a checkout", "if is_checkout(top):", "if False:"),
+    ("one failed look", "    except FileNotFoundError:\n        return False", "    except OSError:\n        return False"),
+    ("a build script without the rule", "[[ $? == 1 ]] && echo no;", "echo no;"),
+    ("the worktrees of this repo", "str(top), str(REPO)]", "str(top)]"),
+    ("a folder taken for a file", "if is_folder and name in files:", "if False:"),
+    ("a file larger than one read", "while data := f.read(CHUNK):", "if data := f.read(CHUNK):"),
     ("every .git is a checkout", ') != b"no\\n"', ") != b''"),
-    ("a build script that is not there", '. "$1" || exit; ', '. "$1"; '),
+    ("a build script that is cut off", '. "$1" || exit; ', '. "$1"; '),
     ("a build script that says nothing", 'raise Unread(f"{what}: {said[0]}")', 'return b"no\\n"'),
     ("one that nobody can judge", "except (Unread, OSError, UnicodeError)", "except (OSError, UnicodeError)"),
     ("a link to a folder", "if stat.S_ISLNK(kind):", "if False:"),
