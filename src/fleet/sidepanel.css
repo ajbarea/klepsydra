@@ -29,14 +29,15 @@
 .side-panel[data-snap="shut"] > :not(.side-edge) { visibility: hidden; }
 
 /* The edge: drag it, use its arrow keys, or double-click it for the default width. Pointing at it, or tabbing to it,
-   shows the button that does by one press what a drag to the far left does (WCAG 2.2, 2.5.7). */
-.side-edge { position: absolute; z-index: 3; /* over the header too */ inset: 0 auto 0 -6px; width: 12px; }
+   shows the button that does by one press what a drag to the far left does (WCAG 2.2, 2.5.7). It is 24 px wide (2.5.8),
+   half in the gap the page leaves beside a docked drawer and half in the drawer's own padding, so it lies over nothing to press. */
+.side-edge { position: absolute; z-index: 3; /* over the header too */ inset: 0 auto 0 -12px; width: 24px; }
 .side-grip { position: absolute; inset: 0; cursor: col-resize; touch-action: none; }
-.side-grip::after { content: ""; position: absolute; inset: 0 5px; background: transparent; }
+.side-grip::after { content: ""; position: absolute; inset: 0 11px; background: transparent; }
 .side-grip:is(:hover, :focus-visible)::after { background: var(--text-dim); }
 .side-grip:focus-visible { outline: 2px solid var(--card-focus); outline-offset: -2px; }
 button.side-expand {
-  position: absolute; top: 50%; left: 12px; translate: 0 -50%;
+  position: absolute; top: 50%; left: 24px; translate: 0 -50%;
   display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%;
   background: var(--card-bg); border: 1px solid var(--button-line); color: var(--text-dim); box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
   opacity: 0; pointer-events: none;
@@ -44,7 +45,7 @@ button.side-expand {
 .side-edge:is(:hover, :focus-within) > .side-expand, .side-expand[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
 /* While the pointer is on the edge, the empty side of the drawer beside it counts as the edge, so any way from there to the button keeps it shown. */
 .side-strip { position: absolute; inset: 0; }
-.side-edge:hover > .side-strip { right: calc(6px - var(--side-pad)); } /* as far as the content, no further */
+.side-edge:hover > .side-strip { right: calc(12px - var(--side-pad)); } /* as far as the content, no further */
 button.side-expand:hover { color: var(--text); background: var(--button-hover); }
 .side-expand svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* Its way back stands there for good in full screen, and always without a mouse to point with: the words keep clear of it. */

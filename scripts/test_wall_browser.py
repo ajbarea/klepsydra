@@ -10207,6 +10207,14 @@ SHELL_NOW = """(name) => { const d = document.getElementById(name), of = (e) => 
     ways: [...d.querySelectorAll('button, [role=button]')].filter((b) => b.checkVisibility() && (!says(b) || /^(close|hide|dismiss|shut|×|✕)( (the |this )?(panel|drawer|list|ledger|needs you|open work|what's new))?$/i.test(says(b)) || /^(close|hide|dismiss)( panel| drawer)?$/i.test(b.title))).map((b) => b.className || says(b)) }; }"""
 
 
+# The edge: its size (WCAG 2.2, 2.5.8 asks for 24 px both ways), how far its middle is from the drawer's side, what a press
+# on it would take from the page or the drawer under it, and what it says its width is.
+EDGE_AT = """(name) => { const d = document.getElementById(name), g = d.querySelector('.side-grip'), r = g.getBoundingClientRect(), b = d.querySelector('.side-expand').getBoundingClientRect(), under = new Set();
+  for (let y = r.top + 2; y < Math.min(r.bottom, innerHeight); y += 6) for (let x = r.left + 1; x < r.right; x += 3)
+    for (const e of document.elementsFromPoint(x, y)) { const c = e.closest('button, a[href], input, select, summary, .card, [role=button], [role=menuitem]'); if (c && !c.closest('.side-edge')) under.add(c.id || c.className); }
+  return { least: Math.round(Math.min(r.width, r.height, b.width, b.height)), off: Math.abs(r.left + r.width / 2 - d.getBoundingClientRect().left) <= 1, under: [...under], says: Number(g.getAttribute('aria-valuenow')), wide: Math.round(d.getBoundingClientRect().width) }; }"""
+
+
 def every_drawer(wall):
     """#1072: one drawer. Every rule of the issue's table, on all four, at 1920, 1280, 960 and 450 wide: the page narrows beside
     it or is dimmed under it, one width, one text size, one header, the same ways out, one open at a time, a tab for two."""
@@ -10251,6 +10259,42 @@ def every_drawer(wall):
             else:
                 wall.check(st["mode"] == "modal" and st["modal"] and not st["docked"] and st["page"] == bare["page"] and st["dim"] == "rgba(0, 0, 0, 0.6)" and st["box"][2] - st["box"][0] == min(600, width),
                            f"{title} at {width}: it covers the page, which is dimmed and keeps its place", [st, bare["page"]])
+            if wide:
+                edge = [page.evaluate(EDGE_AT, name)]
+                page.focus(f"#{name} .side-grip")
+                page.keyboard.press("ArrowLeft")
+                edge.append(page.evaluate(EDGE_AT, name))
+                page.keyboard.press("ArrowRight")
+                edge.append(page.evaluate(EDGE_AT, name))
+                wall.check(all(e["least"] >= 24 and e["off"] and e["under"] == [] and e["says"] == e["wide"] for e in edge) and [e["wide"] - edge[0]["wide"] for e in edge] == [0, 16, 0],
+                           f"{title} at {width}: the edge is 24 px wide over nothing to press, its arrow keys move it, and it says the width it has", edge)
+                # With the focus in the page Escape is the page's: a drawer beside it stays, but Needs you, which is one of the page's views too.
+                page.focus("#new-session")
+                page.keyboard.press("Escape")
+                laid(page)
+                left = now(name)["open"]
+                wall.check(left == ([] if name == "needs" else [name]), f"{title} at {width}: Escape in the page {'leaves the view' if name == 'needs' else 'leaves the drawer open'}", left)
+                if not left:
+                    ask(name, button)
+                page.focus(f"#{name} .side-title")
+            if width == 1280:
+                # The window narrows and widens with it open: over the page and beside it again, the focus where it was, or on the title where the page can no longer hold it.
+                forms = []
+                for at in ("#new-session", f"#{name} .side-close"):
+                    page.focus(at)
+                    for to in (960, 1280):
+                        page.set_viewport_size({"width": to, "height": 900})
+                        page.wait_for_function("([n, m]) => document.getElementById(n).dataset.mode === m", arg=[name, "modal" if to == 960 else "docked"])
+                        laid(page)
+                        forms.append([now(name)["open"], page.evaluate("document.activeElement.id || document.activeElement.className")])
+                wall.check(forms == [[[name], f"{name}-title"]] * 2 + [[[name], "side-close"]] * 2, f"{title}: a window that narrows and widens keeps it open and the focus with it", forms)
+            if width == 450:
+                page.set_viewport_size({"width": 320, "height": 700})
+                laid(page)
+                over = page.evaluate("(n) => { const b = document.querySelector(`#${n} .side-body`); return [document.documentElement.scrollWidth - innerWidth, b.scrollWidth - b.clientWidth, Math.round(b.getBoundingClientRect().width)]; }", name)
+                wall.check(over[:2] == [0, 0] and over[2] == 320, f"{title} at 320: nothing scrolls sideways", over)
+                page.set_viewport_size({"width": 450, "height": 900})
+                laid(page)
             back = {button, "more-open"}
             page.keyboard.press("Escape")
             gone(name)
