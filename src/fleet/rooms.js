@@ -5,7 +5,7 @@
 // open only through the app's checked command.
 import { build } from "./queue.js";
 import { dueLabel, dueNow, isTodaySection, needsModel } from "./needs.js";
-import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren } from "./dom.js";
+import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren, usable } from "./dom.js";
 import { startedNeeding } from "./model.js";
 import { createEdge, createSidePanel } from "./sidepanel.js";
 import { mark } from "./chipview.js";
@@ -837,9 +837,9 @@ export function createRooms({
     settle(); // the room moves into its drawer before that opens, and out of it before that shuts
     if (inDrawer() && at.open) panel.open(false);
     else panel.sync();
-    // Moved, the room lost the focus, and only now is it live again. The drawer's own × has no place on the page.
+    // Moved, the room lost the focus, and only now is it live again. The drawer's title and buttons have no place on the page.
     held?.focus({ preventScroll: true });
-    if (held && doc.activeElement !== held && at.open) (inDrawer() ? panel.title : room).focus({ preventScroll: true });
+    if (held && at.open && !(doc.activeElement === held && usable(held))) (inDrawer() ? panel.title : room).focus({ preventScroll: true });
     if (layout !== was) onLayout(layout);
   }
 

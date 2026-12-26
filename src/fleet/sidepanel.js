@@ -205,14 +205,14 @@ export function createEdge({ saveWidth = () => {}, onResized = () => {}, onText 
     release() {
       const open = held ?? [];
       held = null;
-      for (const [p, view] of open) if (p.canOpen) p.restore(view);
+      for (const [p, view, asked] of open) if (p.canOpen) p.restore(view, asked);
     },
     get held() {
       return held !== null;
     },
     /** `panel` was asked to open while held: it opens on release. */
     later(panel) {
-      held = [...held.filter(([p]) => p !== panel), [panel, "docked"]];
+      held = [...held.filter(([p]) => p !== panel), [panel, "docked", true]];
     },
     /** Shut every panel but `panel`, leaving focus to the one that opens. */
     opening(panel) {
@@ -306,6 +306,7 @@ export function createSidePanel({
   const wide = matchMedia(`(min-width: ${DOCK_MIN_PX}px)`);
   const roomy = matchMedia(`(min-width: ${COVER + 1}px)`); // full screen is more than the drawer already is
   let view = "shut";
+  let parted = null; // the view it had when its content became a page, to come back to
   let preview = null; // where a held drag would land
   let dragged = null; // the width a held drag shows, before it is anyone's to keep
   let width = clampWidth(edge.width, innerWidth);
@@ -384,6 +385,7 @@ export function createSidePanel({
     const replaces = edge.othersOpen(api);
     if (next !== "shut") edge.opening(api);
     view = next;
+    parted = null;
     if (remember) store(VIEW, view);
     if (was === "shut" && view !== "shut") {
       dialog.classList.toggle("side-arrives", !quiet && !replaces); // it slides in when asked for: not in another's place, back from Settings or as the page loads
@@ -561,7 +563,14 @@ export function createSidePanel({
   dialog.addEventListener(
     "wheel",
     (e) => {
-      if (!e.ctrlKey || e.target === dialog) return; // the dialog itself is what it dims, outside its parts
+      if (e.target === dialog) return; // what it dims, outside its parts
+      if (!e.ctrlKey) {
+        // Over the header, which does not scroll, or a list that all fits, it would scroll the page.
+        if (body.contains(e.target) && body.scrollHeight > body.clientHeight) return;
+        e.preventDefault();
+        body.scrollTop += wheelPixels(e.deltaY, e.deltaMode);
+        return;
+      }
       e.preventDefault();
       const turn = wheelStep(wheel, wheelPixels(e.deltaY, e.deltaMode), e.timeStamp);
       wheel = turn.state;
@@ -594,8 +603,8 @@ export function createSidePanel({
     },
     /** Shut by another panel opening, or for a while (`remember` false: kept as it was for the next start): no focus moves. */
     shut: (remember = true) => setView("shut", false, { quiet: true, remember }),
-    /** Back to `view` after a shut that was not remembered, moving no focus. */
-    restore: (to) => setView(to, false, { quiet: true, remember: false }),
+    /** Back to `view` after a shut that was not remembered, moving no focus; `remember` where someone asked for it meanwhile. */
+    restore: (to, remember = false) => setView(to, false, { quiet: true, remember }),
     /** shut, docked or full. */
     get view() {
       return view;
@@ -604,7 +613,7 @@ export function createSidePanel({
     open(focus = true) {
       if (!active()) return;
       if (edge.held) edge.later(api);
-      else if (view === "shut") setView("docked", focus);
+      else if (view === "shut") setView(parted ?? "docked", focus);
       else if (focus === true) heading.focus();
       else if (focus instanceof HTMLElement) focus.focus();
     },
@@ -617,10 +626,14 @@ export function createSidePanel({
       if (view !== "shut") setView("shut", focus);
     },
     /** Its content was closed while it stood as a page: the drawer starts shut next time. */
-    forget: () => store(VIEW, "shut"),
+    forget() {
+      parted = null;
+      store(VIEW, "shut");
+    },
     /** Re-sync after `active()` changes (e.g. layout switch in Settings). */
     sync() {
       if (!active() && view !== "shut") {
+        parted = view;
         view = "shut";
         place(false);
       } else layout();

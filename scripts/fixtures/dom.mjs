@@ -85,7 +85,7 @@ export function page({ width = 1920, kept = {} } = {}) {
       createElementNS: (_, t) => new El(t),
       createTextNode: (t) => t,
       body,
-      documentElement: new El("html"),
+      documentElement: Object.defineProperty(new El("html"), "clientWidth", { get: () => innerWidth }),
       activeElement: body,
       addEventListener() {},
       querySelector: () => null,
