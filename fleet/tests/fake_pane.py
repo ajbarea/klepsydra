@@ -31,6 +31,8 @@ test can wait for it.
              exit dialog's key hints in lower case, as 2.1.341's changelog says
              (their 2.1.352 text is not captured)
   limit_delay  seconds a "limit" submit spins before its synthetic error record and banner
+  limit_when  a file: a "limit" submit spins until it exists (30 s at most), whatever
+             limit_delay says, so a test sets the order by an event, not by a time
   login_delay  seconds a "login" submit spins before its error record and banner
   busy_delay seconds before a submitted turn's spinner shows
   thinking   a "busy" turn writes no assistant record (still thinking: no answer yet)
@@ -322,7 +324,8 @@ class Pane:
         elif then == "limit":
             # As Claude Code does: the prompt record, a spinner while the API refuses, then a
             # synthetic assistant record (isApiErrorMessage) and the banner.
-            delay = float(self.state.get("limit_delay", 0))
+            held = self.state.get("limit_when")
+            delay = 30 if held else float(self.state.get("limit_delay", 0))
             if delay:
                 self.limit_at = time.time() + delay
                 self.state["busy"] = True
@@ -483,7 +486,10 @@ class Pane:
             self.state.setdefault("above", []).append(LIMIT_BANNER)
 
     def tick(self):
-        if self.limit_at is not None and time.time() >= self.limit_at:
+        held = self.state.get("limit_when")
+        if self.limit_at is not None and (
+            time.time() >= self.limit_at or (held and os.path.exists(held))
+        ):
             self.limit_at = None
             self.state["busy"] = False
             self.limited(banner=False)
