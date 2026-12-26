@@ -60,11 +60,11 @@ These still exist in several versions. The issue decides which one stays.
 
 <!-- /banned -->
 
-This counts everywhere, the parts' own files too. `scripts/ui-raw-counts.json` holds how many each file had on Dec 26, 2026, and a count may only go down.
+This counts everywhere, the parts' own files too. `scripts/ui-raw-counts.json` holds how many each file has. It began with the counts of Dec 26, 2026, and a count may only go down.
 
 - **You removed some, or added a part:** `node scripts/ui-parts.mjs --write` lowers the counts and updates the lists here. It never raises one.
 - **You moved code to another file:** add `--moved src/OLD src/NEW`, once for each new file.
-- **Git reports a conflict in the counts:** another branch lowered the same one. Take main's file, then run `--write`, with your `--moved` again if you had one.
+- **Git reports a conflict in the counts:** another branch lowered one too. Take main's file, then run `--write`, with your `--moved` again if you had one.
 - **Never edit the counts by hand.** The test cannot tell. A reviewer checks that a number went up only for a move the pull request names.
 
 ## Colors and sizes
@@ -72,7 +72,7 @@ This counts everywhere, the parts' own files too. `scripts/ui-raw-counts.json` h
 - Use a token by what it is for: `--text`, `--text-dim`, `--card-bg`, `--card-line`, `--tone-needs`. A palette or the light scheme then changes it for you.
 - In new work, amber (`--tone-needs`) means "needs you" and nothing else.
 - For a softer color, mix a token: `color-mix(in oklab, var(--text) 40%, transparent)`.
-- A new token goes in a `:root` rule of `src/fleet/wall.css` for the wall, `src/style.css` for the meter, or `src/fleet/badge.css` for both. If the light scheme needs another value, set it in that file's `:root[data-scheme="light"]` rule.
+- A new token goes in a `:root` rule of `src/fleet/wall.css` for the wall, `src/style.css` for the meter, or `src/fleet/badge.css` for both. If the light scheme needs another value, set it in that file's `:root[data-scheme="light"]` rule, or add that rule if the file has none.
 - For gaps, use the steps `--space-1` (4px) to `--space-9` (28px) in `src/fleet/wall.css`.
 
 ## Adding a part
@@ -80,12 +80,12 @@ This counts everywhere, the parts' own files too. `scripts/ui-raw-counts.json` h
 A part is worth it when a second place needs the same thing.
 
 1. Put it in a file of its own in `src/fleet/`, with its look in one stylesheet.
-2. Write `@part Name: what for. Not: what else.` in the comment right over its export. Add `@draws button` on its own line if it makes buttons for its user. Each button in its code needs an exception (below).
+2. Write `@part Name: what for. Not: what else.` in the comment right over its export. Add `@draws button` on its own line if it makes buttons for its user. Add `@once why` if one call serves every place. Each button in its code needs an exception (below).
 3. Move every place that had its own version over, in the same pull request.
 4. Give it a test that fails when someone builds a second one. `src/fleet-drawers.test.js` shows how.
-5. Run `node scripts/ui-parts.mjs --write`.
+5. Delete its row under "Not one part yet", then run `node scripts/ui-parts.mjs --write`.
 
-A part that fewer than two places use fails the test: it is not shared yet. So does a thing that two files share from a module that draws, until it is a part or `NO_PART` in `scripts/ui-parts.mjs` says why not.
+A part that fewer than two places use fails the test: it is not shared yet, unless `@once` says why one call is enough. So does a thing that two files share from a module that draws, until it is a part or `NO_PART` in `scripts/ui-parts.mjs` says why not.
 
 ## Exceptions
 
@@ -107,7 +107,7 @@ Look for these yourself, in your own work and in review:
 
 - a new part that copies an old one under another name
 - one more call to a helper that makes the button inside, such as `viewButton` in `src/fleet/clock.js`
-- a button whose tag or role arrives in a variable, set by an `if` or by its caller
+- a button whose tag or role arrives in a variable, set by an `if` or by its caller, or whose helper is a method, such as `ui.make("button")`
 - one button or color taken out and another put in, in the same file
 - a `role="menuitem"` or `role="radio"` button that never gets the keys of Menu's keys or Pick one
 - a `div` that only acts like a button, with a click handler and no role

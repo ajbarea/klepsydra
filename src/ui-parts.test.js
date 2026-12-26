@@ -52,6 +52,9 @@ test("a guide that has drifted is found", () => {
   assert.match(wrong(`${GUIDE_TEXT}\nSee \`src/fleet/gone.js\`.\n`), /no src\/fleet\/gone\.js/);
   assert.match(wrong(`${GUIDE_TEXT}\nSee \`clockWas\` in \`src/fleet/chips.js\`.\n`), /no clockWas in src\/fleet\/chips\.js/);
   assert.match(wrong(`${GUIDE_TEXT}\nSee \`log\` in \`${GUIDE}\` and \`src/fleet/\`.\n`.replace("`log`", "`shared`")), /^$/, "a name that is there, and a folder");
+  const read = (text) => guideFaults(`${GUIDE_TEXT}\nSee \`wireTips\` in \`src/x.js\`.\n`, LIST, (path) => (path === "src/x.js" ? text : reader()(path))).join();
+  assert.equal(read("export function wireTips() {}"), "");
+  assert.match(read('import { wireTips } from "./tips.js";\nwireTips();'), /wireTips has moved out of src\/x\.js/, "a name that moved to a part");
   const spare = MAX_LINES - GUIDE_TEXT.trimEnd().split("\n").length;
   assert.equal(wrong(`${GUIDE_TEXT.trimEnd()}${"\nx".repeat(spare)}\n`), "", `${MAX_LINES} lines are allowed`);
   assert.match(wrong(`${GUIDE_TEXT.trimEnd()}${"\nx".repeat(spare + 1)}\n`), /151 lines, 150 at most/);
@@ -67,12 +70,17 @@ test("a part that is not one is found", () => {
   const use = (n) => ["src/fleet/wall.js", "src/fleet/rooms.js"].slice(0, n).reduce((files, f) => files.set(f, `import { keepNote } from "./notes.js";\n${FILES.get(f)}\nkeepNote();\n`), new Map(FILES));
   assert.equal(check(FILES), "");
   assert.match(check(use(0).set(NEW, part)), /keepNote \(Notes\) is no shared part/, "nobody uses it");
-  for (const wrapped of ["Notes: words\n * kept. Not: a list.", "Notes: words kept.\n * Not: a list.", "Notes: words kept. Not: a\n * list.", "Notes: words kept. Not: a list.\n * @draws button"]) {
+  for (const wrapped of ["Notes: words\n * kept. Not: a list.", "Notes: words kept.\n * Not: a list.", "Notes: words kept. Not: a\n * list.", "Notes: words kept. Not: a list.\n * @draws button", "Notes: words kept. Not: a list.\n *\n * It moves rows."]) {
     const [got] = parts(new Map([[NEW, part.replace("Notes: words kept. Not: a list.", wrapped)]])).parts;
     assert.deepEqual([got.name, got.use, got.not], ["Notes", "words kept", "a list"], wrapped);
   }
   assert.match(check(use(1).set(NEW, part)), /keepNote \(Notes\) is no shared part/, "one place uses it");
   assert.equal(check(use(2).set(NEW, part)), "", "two do");
+  const once = (why) => part.replace("a list.", `a list.\n * @once ${why}`);
+  assert.equal(check(use(1).set(NEW, once("one call serves every note"))), "", "one call for the whole page");
+  assert.match(check(use(1).set(NEW, once("yes"))), /fewer than two places use it\. If one call/, "it needs its reason");
+  assert.match(check(use(0).set(NEW, once("one call serves every note"))), /nothing uses it/);
+  assert.match(lists(parts(new Map([[NEW, part.replace("words kept", "a | b")]])).parts).parts, /\| a \\\| b \| a list \|/, "a bar stays inside its cell");
   assert.match(check(use(1).set(NEW, `// notes\n${part}// keepNote() is good\n`)), /is no shared part/, "a comment is no use");
   const twice = use(2).set(NEW, part);
   const other = twice.get("src/fleet/rooms.js");
@@ -96,7 +104,8 @@ test("a button or a colour made by hand is found, however it is written", () => 
     [NEW, 'const b = document.createElement("button");'], [NEW, "const b = doc.createElement('button');"], [NEW, "const b = document.createElement(\n  \"button\"\n);"], [NEW, 'const b = make("button", { type: "button" });'], [NEW, 'const b = el(doc, "button", "go");'],
     [NEW, "box.innerHTML = `<button>${name}</button>`;"], [NEW, 'el.setAttribute("role", "button");'], [NEW, 'el.role = "button";'], ["src/fleet/dom.js", 'const b = document.createElement("button");'],
     [NEW, "box.innerHTML = '<b role=\"button\">x</b>';"], [NEW, 'const b = document.createElement(link ? "a" : "button");'], [NEW, 'const b = make(link ? "button" : "a");'], [NEW, 'const b = ui.doc.createElement("button");'],
-    [NEW, 'const b = make(link(row) ? "a" : "button");'], [NEW, 'const opens = here ? "button" : null;'], [NEW, 'const tag = row.kind === "x" ? "a" : "button";'], [NEW, 'b.setAttribute("role", on ? "button" : "link");'],
+    [NEW, 'const b = make(link(row) ? "a" : "button");'], [NEW, 'const opens = here ? "button" : null;'], [NEW, 'const tag = row.kind === "x" ? "a" : "button";'], [NEW, 'b.setAttribute("role", on ? "button" : "link");'], [NEW, 'b.setAttribute("role", on ? undefined : "button");'], [NEW, 'make(link ? null : "button");'], [NEW, 'make(tag ?? "button");'],
+    [NEW, 'if (a < b) return;\nel.role = "button";'], [NEW, 'for (let i = 0; i < n; i++) { d.setAttribute("role", "button"); }'],
     [WALL, '<button type="button" class="x" aria-label="menuitem">Go</button>'],
   ];
   for (const [file, text] of button) assert.deepEqual(adds(file, text), ["button 1"], text);
@@ -118,7 +127,7 @@ test("what names no colour and makes no button is let through", () => {
     [NEW, 'if (e.target.closest("button")) go();'], [NEW, 'const all = root.querySelectorAll("button");'], [NEW, 'el.closest("[role=\'button\']");'], [NEW, "// a <button> in #fff, #1125"], [NEW, "go();  // #1125"], [NEW, "/** `<button>` #1125 */"],
     [NEW, 'const c = "var(--text)";'], [NEW, "const l = oklab(hex);"], [NEW, 'const id = "gray";'], [NEW, "const s = `#${n}`;"],
     [NEW, "go(); /* <button> #fff */"], [NEW, "const c = a + b // #fff"], [NEW, 'const s = "See #1125";'], [NEW, 'const box = $("#feed");'], [NEW, 'root.querySelector("#add");'], [NEW, "this.#feed = 1;"],
-    [NEW, 'log.warn("button", id);'], [NEW, 'if (opens === "button") go();'], [NEW, 'el.closest?.("#feed");'], [CSS, ".notes { animation: snow 2s; view-transition-name: gold; }"], [NEW, 'const has = names.includes("button");'], [NEW, 'doc.getElementsByTagName("button");'], [NEW, 'const u = "https://x.y/#fade-in";'],
+    [NEW, 'log.warn("button", id);'], [NEW, 'if (opens === "button") go();'], [NEW, 'b.type = submit ? "submit" : "button";'], [NEW, 'b.type = o.type ?? "button";'], [NEW, 'const o = { type: on ? "button" : "submit" };'], [NEW, 'el.closest?.("#feed");'], [CSS, ".notes { animation: snow 2s; view-transition-name: gold; }"], [NEW, 'const has = names.includes("button");'], [NEW, 'doc.getElementsByTagName("button");'], [NEW, 'const u = "https://x.y/#fade-in";'],
     ...["color: var(--text)", "color: rgb(var(--panel-rgb) / 0.5)", "color: rgb(var(--panel-rgb)  /  var(--a))", "color: rgb(var(--panel-rgb))", "color: oklch(from var(--text) l c h / 50%)", "color: color-mix(in oklab, var(--text) 40%, transparent)", "color: currentColor", "animation: red-alert 1s", "background: url(\"data:image/svg+xml;%23fff\")", "content: \"#fff red\"", "white-space: nowrap", "width: calc(1px * tan(4deg))"].map((d) => [CSS, `.notes { ${d}; }`]),
     [CSS, "/* #fff, #1125 */"], [CSS, "#fade:hover { color: var(--text); }"], [CSS, "a:hover #add { color: var(--text); }"], [CSS, ':root { --mine: #c9a24a; }'], [CSS, ':root[data-scheme="light"] { --mine: #c9a24a; }'], [CSS, "@media print { :root { --mine: #fff } }"], [CSS, ":root { @media print { --mine: #fff; } }"], [CSS, ":root { .notes { top: 0; } --mine: #fff; }"], [CSS, ":root, .served { --mine: #fff; }"], [CSS, ":root:not(.served) { --mine: #fff; }"], [CSS, ":root.served { --mine: #fff; }"],
     [CSS, '@property --mine { syntax: "<color>"; inherits: true; initial-value: #fff; }'],

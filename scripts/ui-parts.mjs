@@ -39,7 +39,7 @@ const blank = (s) => s.replace(/[^\n]/g, " ");
 /** A script without its comments: `/* … *\/` that starts a line or follows a space or a bracket, and `//` likewise. Every character keeps its place. */
 export const code = (js) => js.replace(/(^|[\s;,(){}[\]])(\/\*[\s\S]*?\*\/)/g, (_, before, said) => before + blank(said)).replace(/(^|[\s;,(){}[\]])(\/\/.*)$/gm, (_, before, said) => before + blank(said));
 
-/** The parts the scripts declare: `@part Name: what for. Not: what else.` in the comment over an export, and `@draws button` where the part makes buttons for you. */
+/** The parts the scripts declare: `@part Name: what for. Not: what else.` in the comment over an export, `@draws button` where the part makes buttons for you, and `@once why` where one call serves every place. */
 export function parts(files) {
   const found = [];
   const wrong = [];
@@ -47,10 +47,10 @@ export function parts(files) {
     if (!/\.m?js$/.test(file)) continue;
     const marks = text.split("@part ").length - 1;
     const here = [...text.matchAll(/\/\*\*(?:(?!\*\/)[\s\S])*?@part (?:(?!\*\/)[\s\S])*\*\/\n(?:export (?:async )?(?:function|const) ([\w$]+))?/g)].map(([doc, symbol]) => {
-      // It runs to the next tag or the comment's end, over as many lines as it needs.
-      const said = /@part ([\s\S]*?)\s*(?:\n\s*\*\s*@|\*\/)/.exec(doc)[1].replace(/\s*\n\s*\*\s*/g, " ");
+      // It runs to the next tag, an empty line or the comment's end, over as many lines as it needs.
+      const said = /@part ([\s\S]*?)\s*(?:\n[ \t]*\*[ \t]*(?:@|\n)|\*\/)/.exec(doc)[1].replace(/\s*\n\s*\*\s*/g, " ");
       const [, name, use, not] = /^([^:]+): (\S.*?)\. Not: (\S.*?)\.?$/.exec(said) ?? [];
-      return { file, symbol, name, use, not, draws: /@draws button\b/.test(doc) };
+      return { file, symbol, name, use, not, draws: /@draws button\b/.test(doc), once: /@once \S.{11,}/.test(doc) };
     });
     if (here.length !== marks || here.some((p) => !p.symbol || !p.name)) wrong.push(`${file}: an @part that is not "@part Name: what for. Not: what else." in the comment right over an export`);
     found.push(...here.filter((p) => p.symbol && p.name));
@@ -79,7 +79,7 @@ export function unshared(files, list, noPart = NO_PART) {
   for (const p of list) {
     const own = uses(code(files.get(p.file)), p.symbol) - 1; // less its declaration
     const others = [...all].flatMap(([f, got]) => got.filter((i) => i.from === p.file && i.name === p.symbol).map((i) => uses(code(files.get(f)), i.as)));
-    if ([own, ...others].reduce((a, b) => a + b) < 2) wrong.push(`${p.file}: ${p.symbol} (${p.name}) is no shared part: fewer than two places use it`);
+    if ([own, ...others].reduce((a, b) => a + b) < (p.once ? 1 : 2)) wrong.push(`${p.file}: ${p.symbol} (${p.name}) is no shared part: ${p.once ? "nothing uses it" : "fewer than two places use it. If one call serves every place, say so under its @part: @once why"}`);
   }
   const shared = new Map();
   for (const [f, got] of all) for (const i of got) if (DRAWS.test(code(files.get(i.from) ?? ""))) shared.set(`${i.from} ${i.name}`, (shared.get(`${i.from} ${i.name}`) ?? new Set()).add(f));
@@ -143,8 +143,8 @@ function found(file, raw) {
   const text = code(raw);
   // A bare helper given the tag, `make("button")` or `el(doc, "button")`, or any createElement; then a tag or a role chosen by `? "a" : "button"`.
   const made = at(text, /(?:(?<![\w$.])[\w$]+|\bcreateElement)\(\s*(?:[\w$.]+\s*,\s*)?["'`]button["'`]/g);
-  const chosen = at(text, /\?\s*(?:["'`][\w-]*["'`]\s*:\s*)?["'`]button["'`]/g);
-  const roles = at(text, /(?<!<[^>]*|\[)\brole["'`]?\s*[:=,]\s*["'`]button["'`]/g);
+  const chosen = at(text, /(?<!\btype["'`]?\s*[:=][^,;\n]*)\?\s*(?:(?:["'`][\w-]*["'`]|[\w$.]+)\s*:\s*)?["'`]button["'`]/g);
+  const roles = at(text, /(?<!<[a-z][^<>;]*|\[)\brole["'`]?\s*[:=,]\s*["'`]button["'`]/g);
   return { button: [...made, ...chosen, ...roles, ...tags(text)], color: at(text, COLOUR) };
 }
 
@@ -202,7 +202,7 @@ export function lists(list) {
   const where = (p) => `\`${p.symbol}\` in \`${p.file}\``;
   const drawn = list.filter((p) => p.draws).map((p) => p.name);
   return {
-    parts: block("parts", ["| Part | Where | Use it for | Not for |", "| --- | --- | --- | --- |", ...list.map((p) => `| ${p.name} | ${where(p)} | ${p.use} | ${p.not} |`)].join("\n")),
+    parts: block("parts", ["| Part | Where | Use it for | Not for |", "| --- | --- | --- | --- |", ...list.map((p) => `| ${p.name} | ${where(p)} | ${[p.use, p.not].map((s) => s.replaceAll("|", "\\|")).join(" | ")} |`)].join("\n")),
     banned: block("banned", ["| By hand | Instead |", "| --- | --- |",
       `| a button: \`<button>\`, \`createElement("button")\`, \`role="button"\` | a part that makes it for you: ${drawn.join(", ")} |`,
       `| a color: \`#c9a24a\`, \`rgb(0 0 0)\`, \`white\` | a token, \`var(--text)\`: the \`:root\` rules of ${TOKEN_FILES.map((f) => `\`${f}\``).join(", ")} |`].join("\n")),
@@ -222,7 +222,13 @@ export function guideFaults(guide, list, read) {
     else if (has !== body) wrong.push(`${GUIDE}: its ${id} list is not what the code says: node scripts/ui-parts.mjs --write`);
   }
   for (const path of new Set([...guide.matchAll(/`((?:src|scripts|docs|fleet)\/[\w./-]+)`/g)].map((m) => m[1]))) if (read(path) === null) wrong.push(`${GUIDE}: no ${path}`);
-  for (const [, symbol, path] of guide.matchAll(/`([\w$-]+)` in `((?:src|scripts)\/[\w./-]+)`/g)) if (read(path) !== null && !new RegExp(`(?<![\\w$-])${symbol.replaceAll("$", "\\$")}(?![\\w$-])`).test(read(path))) wrong.push(`${GUIDE}: no ${symbol} in ${path}`);
+  for (const [, symbol, path] of guide.matchAll(/`([\w$-]+)` in `((?:src|scripts)\/[\w./-]+)`/g)) {
+    const text = read(path);
+    if (text === null) continue;
+    const named = new RegExp(`(?<![\\w$-])${symbol.replaceAll("$", "\\$")}(?![\\w$-])`);
+    if (!named.test(text)) wrong.push(`${GUIDE}: no ${symbol} in ${path}`);
+    else if ([...text.matchAll(IMPORT)].some(([, names]) => named.test(names))) wrong.push(`${GUIDE}: ${symbol} has moved out of ${path}, which only imports it now`);
+  }
   const length = guide.trimEnd().split("\n").length;
   if (length > MAX_LINES) wrong.push(`${GUIDE}: ${length} lines, ${MAX_LINES} at most`);
   return wrong;
@@ -261,7 +267,7 @@ export function movesOf(args, files, counts) {
 /** The kept counts of the tree at `root`. */
 export function countsOf(root = ROOT) {
   const said = readFileSync(join(root, COUNTS), "utf8");
-  if (/^<<<<<<< /m.test(said)) throw new Error(`${COUNTS} has git's conflict marks: two branches lowered one count. Take main's file (git checkout origin/main -- ${COUNTS}), then node scripts/ui-parts.mjs --write, with your --moved again if you had one`);
+  if (/^<<<<<<< /m.test(said)) throw new Error(`${COUNTS} has git's conflict marks: another branch lowered a count too. Take main's file (git checkout origin/main -- ${COUNTS}), then node scripts/ui-parts.mjs --write, with your --moved again if you had one`);
   try {
     return JSON.parse(said);
   } catch (e) {
