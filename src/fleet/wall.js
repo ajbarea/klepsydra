@@ -1753,8 +1753,10 @@ const whatsNew = createWhatsNew({
   home: () => (served ? whatsNewPast : moreButton),
   looked: (held) => {
     if (inTauri) {
-      tauri("whatsnew_seen", { held }).catch((err) => log.warn("the look at What's new was not kept", err));
-      return;
+      return tauri("whatsnew_seen", { held }).catch((err) => {
+        log.warn("the look at What's new was not kept", err);
+        return false;
+      });
     }
     whatsNewLook = later(whatsNewLook, held);
     if (!served) return;
@@ -3061,9 +3063,12 @@ setInterval(() => {
   if (said.length) announce(said.join(". "));
   refillPortrait(); // its age too
   drawer.checkDay();
+  whatsNew.checkDay();
 }, TICK_MS);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) drawer.checkDay();
+  if (document.hidden) return;
+  drawer.checkDay();
+  whatsNew.checkDay();
 });
 
 // The settings page: a view of the wall window, opened from the gear, Ctrl+,

@@ -9187,6 +9187,43 @@ def bar_overflow(wall):
         wall.browser.new_page = plain
 
 
+def more_presses_what_it_holds(wall):
+    """#1072: under More, the Ledger and Split with terminal work by mouse, by Enter and by Space, each from the button on."""
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    chips = "() => { for (const [id, words] of [['ci-open', 'CI failing'], ['health-open', 'Fleet failing']]) { const b = document.getElementById(id); b.hidden = false; b.textContent = words; } }"
+    now = "[document.getElementById('more-menu').hidden, document.getElementById('ledger').open, document.getElementById('split').getAttribute('aria-pressed'), document.activeElement.id]"
+    try:
+        for width in (960, 450):
+            page = open_app(wall, 1500, 1000, motion="reduce")
+            page.click("#day-pill")
+            page.evaluate(chips)
+            page.set_viewport_size({"width": width, "height": 1000})
+            laid(page)
+            laid(page)
+            for item, words, want in (("ledger-open", "Ledger", [True, True, "false", "ledger-title"]), ("split", "Split with terminal", [True, False, "true", "more-open"])):
+                for how in ("mouse", "Enter", "Space"):
+                    if how == "mouse":
+                        page.click("#more-open")
+                        page.click(f"#more-menu [data-for={item}]")
+                    else:
+                        page.focus("#more-open")
+                        page.keyboard.press(how)
+                        page.keyboard.press("Home" if item == "split" else "ArrowDown")
+                        page.keyboard.press(how)
+                    page.wait_for_timeout(200)
+                    got = page.evaluate(now)
+                    wall.check(got == want, f"at {width}, More then {words} by {how}", got)
+                    if item == "split":  # and off again
+                        page.evaluate("document.getElementById('split').click()")
+                    else:
+                        page.keyboard.press("Escape")
+                    page.wait_for_timeout(200)
+            page.close()
+    finally:
+        wall.browser.new_page = plain
+
+
 def calm_ask(wall):
     """#1016, live in the app: an ask brings the amber pool over the streams with
     Answer, which opens that session's terminal; the same streams glide down
@@ -11823,6 +11860,7 @@ def main() -> int:
             account_in_sight,
             account_at_every_branch,
             bar_overflow,
+            more_presses_what_it_holds,
             calm_ask,
             calm_bar,
             calm_ink,

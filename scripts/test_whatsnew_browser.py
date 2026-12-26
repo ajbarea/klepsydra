@@ -27,6 +27,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import browser_suite  # noqa: E402
 import test_phone_browser as phone_suite  # noqa: E402
 import test_wall_browser as wall_suite  # noqa: E402
 from test_wall_browser import open_app  # noqa: E402
@@ -35,6 +36,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 VIEW = json.loads((ROOT / "scripts/fixtures/whatsnew-demo.json").read_text())
 FRESH = [c for c in VIEW["changes"] if c["new"]]
 SEEN = {**VIEW, "new": 0, "changes": [{**c, "new": False} for c in VIEW["changes"]]}
+OLDER = {**VIEW, "held": {"app": 1, "fleet": 1}, "new": 14, "changes": VIEW["changes"][3:]}
+NEWER = {**VIEW, "new": 3, "changes": [{**c, "new": i < 3} for i, c in enumerate(VIEW["changes"])]}
 SHOT = os.environ.get("KLEPSYDRA_WHATSNEW_SHOT")
 BACKLOG = {"observed_at": 1, "age_minutes": 0, "stale": False, "repos": 14, "red": [], "dependabot": 0, "unread": 0,
            "backlog": {"issues": 112, "prs": 14, "queue": 33, "yours": 11, "unread": 0, "complete": True,
@@ -168,15 +171,18 @@ def drawer_opens_reads_and_closes(wall):
 
 def left_open_it_keeps_up_and_waits(wall):
     """A drawer beside the wall may stand there all day: what comes in joins the list, Settings leaves it as it was, and one that opens with the page is no look."""
-    older = {**VIEW, "held": {"app": 1, "fleet": 1}, "new": 14, "changes": VIEW["changes"][3:]}
     page = open_app(wall, 1920, 1000)
-    view(page, older)
+    view(page, OLDER)
     opened(page)
     page.evaluate("document.querySelector('#whatsnew .side-body').scrollTop = 200")
-    view(page, {**VIEW, "new": 3, "changes": [{**c, "new": i < 3} for i, c in enumerate(VIEW["changes"])]})
+    at = """() => { const head = document.querySelector('#whatsnew .side-head').getBoundingClientRect().bottom, row = [...document.querySelectorAll('#whatsnew .wn-row')].find((r) => r.getBoundingClientRect().top >= head);
+      return [row.dataset.key, Math.round(row.getBoundingClientRect().top)]; }"""
+    was = page.evaluate(at)
+    view(page, NEWER)
     got = page.evaluate(STATE)
-    top = page.evaluate("document.querySelector('#whatsnew .side-body').scrollTop")
-    wall.check(got["fresh"] == [c["line"] for c in FRESH] and got["mark"] and top == 200, "what comes in while it is open joins the list, which loses nothing and stays where it was", [len(got["fresh"]), got["mark"], top])
+    now = page.evaluate(at)
+    wall.check(got["fresh"] == [c["line"] for c in FRESH] and got["mark"], "what comes in while it is open joins the list, which loses nothing", [len(got["fresh"]), got["mark"]])
+    wall.check(now[0] == was[0] and abs(now[1] - was[1]) <= 1, "and the row being read stays where it was", [was, now])
     view(page, SEEN)
     page.click("#settings-open")
     page.wait_for_timeout(100)
@@ -188,7 +194,7 @@ def left_open_it_keeps_up_and_waits(wall):
     page.click("#whatsnew .side-close")
     page.wait_for_timeout(100)
     now = page.evaluate(CALLS, "whatsnew_seen")
-    wall.check(looks == [{"held": older["held"]}] and now == [*looks, {"held": VIEW["held"]}], "closing it is the look of what came in meanwhile", [looks, now])
+    wall.check(looks == [{"held": OLDER["held"]}] and now == [*looks, {"held": VIEW["held"]}], "closing it is the look of what came in meanwhile", [looks, now])
     page.close()
     page = open_app(wall, 1920, 1000, init="localStorage.setItem('klepsydra.whatsnew.view', 'docked');")
     was = page.evaluate(STATE)
@@ -196,6 +202,162 @@ def left_open_it_keeps_up_and_waits(wall):
     got = page.evaluate(STATE)
     looks = page.evaluate(CALLS, "whatsnew_seen")
     wall.check(was["open"] and len(got["fresh"]) == 17 and got["mark"] and looks == [], "left open, it opens with the page, fills as the list comes, and that is no look", [was["open"], len(got["fresh"]), looks])
+    page.close()
+
+
+def it_arrives_once(wall):
+    """The river plays in as the drawer opens, and nothing after that empties a list being read: full screen, back, a narrower window, Settings."""
+    page = open_app(wall, 1500, 1000)
+    view(page, VIEW)
+    page.click("#whatsnew-open")
+    arrives = page.evaluate("document.querySelector('.wn-body').classList.contains('wn-arrive')")
+    page.wait_for_timeout(2600)
+    flows = page.evaluate("document.querySelector('.wn-body').getAnimations({ subtree: true }).length")
+    wall.check(arrives and flows > 0, "it plays in as it opens, and the river flows on for a while", [arrives, flows])
+    once = page.evaluate("""() => { const b = document.querySelector('.wn-body'), was = b.classList.contains('wn-arrive'); document.querySelector('#whatsnew .side-expand').click(); return [was, b.classList.contains('wn-arrive')]; }""")
+    page.keyboard.press("Escape")
+    wall.check(once == [True, False], "another mode ends it there and then", once)
+    # The least any row shows in the half second after each step.
+    least = """() => new Promise((done) => { let least = 1; const until = performance.now() + 500;
+      const look = () => { const rows = [...document.querySelectorAll('.wn-run .wn-row')]; if (rows.length) least = Math.min(least, ...rows.map((r) => Number(getComputedStyle(r).opacity)));
+        performance.now() < until ? requestAnimationFrame(look) : done(least); }; look(); })"""
+
+    def back_from_settings():
+        page.click("#settings-open")
+        page.wait_for_timeout(150)
+        page.keyboard.press("Escape")
+
+    for what, step in (
+        ("full screen", lambda: browser_suite.expand(page, "whatsnew")),
+        ("Escape from it", lambda: page.keyboard.press("Escape")),
+        ("a narrower window", lambda: page.set_viewport_size({"width": 1000, "height": 1000})),
+        ("and a wide one", lambda: page.set_viewport_size({"width": 1500, "height": 1000})),
+        ("Settings and back", back_from_settings),
+    ):
+        step()
+        shown = page.evaluate(least)
+        got = page.evaluate(STATE)
+        wall.check(got["open"] and len(got["fresh"]) == 17 and shown == 1, f"{what}: every row stays in sight", [got["open"], got["mode"], shown])
+    # Settings gives the drawer back where it was scrolled to; opened anew it starts at the top.
+    scrolled = "document.querySelector('#whatsnew .side-body').scrollTop"
+    page.evaluate(f"{scrolled} = 300")
+    back_from_settings()
+    page.wait_for_timeout(200)
+    kept = page.evaluate(scrolled)
+    for _ in range(2):
+        page.click("#whatsnew-open")
+        page.wait_for_timeout(200)
+    wall.check([kept, page.evaluate(scrolled)] == [300, 0], "back from Settings it is scrolled as it was, and opened anew it starts at the top", [kept, page.evaluate(scrolled)])
+    page.close()
+
+
+def an_open_drawer_follows(wall):
+    """What an open drawer shows follows the character set, the date and what lands meanwhile, and the reader keeps the days they unfolded and the focus."""
+    faces = "[...document.querySelectorAll('#whatsnew .wn-row img')].map((i) => i.getAttribute('src'))"
+    page = open_app(wall, 1500, 1000, theme="kourai")
+    view(page, OLDER)
+    opened(page)
+    page.click(".wn-day >> nth=1 >> summary")
+    page.click(".wn-day >> nth=2 >> summary")
+    page.focus(".wn-day >> nth=2 >> summary")
+    focused = "() => { const a = document.activeElement; return [a.tagName, a.closest('.wn-day')?.dataset.key ?? null, a.getAttribute('href')]; }"
+    unfolded = "[...document.querySelectorAll('.wn-day[open]')].map((d) => d.dataset.key)"
+    days, had = page.evaluate(unfolded), page.evaluate(focused)
+    view(page, NEWER)
+    now = [page.evaluate(unfolded), page.evaluate(focused)]
+    wall.check(len(days) == 2 and had[0] == "SUMMARY" and now == [days, had] and len(page.evaluate(STATE)["fresh"]) == 17, "a list that lands leaves the days unfolded and the focus on its day", [days, had, now])
+    page.focus(".wn-day[open] >> nth=1 >> a >> nth=0")
+    had = page.evaluate(focused)
+    was = [page.evaluate(STATE)["sum"], page.evaluate(faces)]
+    page.evaluate("window.__theme.onmessage('professions')")
+    page.wait_for_function("document.documentElement.dataset.theme === 'professions'")
+    page.wait_for_timeout(100)
+    now = [page.evaluate(STATE)["sum"], page.evaluate(faces)]
+    names = [[n.strip(",") for n in s.split("made by ")[1].split()[:2]] for s in (was[0], now[0])]
+    wall.check(not set(names[0]) & set(names[1]) and len(now[1]) == len(was[1]) and not set(now[1]) & set(was[1]), "another character set: its names and faces in the open drawer too", [was[0], now[0], len(set(now[1]) & set(was[1]))])
+    wall.check([page.evaluate(unfolded), page.evaluate(focused)] == [days, had] and had[0] == "A", "and the days and the link that has the focus stay", [had, page.evaluate(focused)])
+    page.close()
+
+    # What lands while Settings stands in the wall's place is there on the way back.
+    page = open_app(wall, 1500, 1000)
+    page.click("#whatsnew-open")
+    page.wait_for_timeout(100)
+    empty = page.evaluate(STATE)["sum"]
+    for v, fresh in ((OLDER, 14), (NEWER, 17)):
+        page.click("#settings-open")
+        page.wait_for_timeout(100)
+        view(page, v)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(200)
+        got = page.evaluate(STATE)
+        wall.check(empty.startswith("No list yet") and got["open"] and len(got["fresh"]) == fresh, f"a list that landed under Settings is there on the way back, {fresh} new", [empty, got["open"], len(got["fresh"])])
+    page.close()
+
+    # Started on Settings with the drawer left open: it opens by itself, list and all, and that is no look.
+    page = open_app(wall, 1500, 1000, init="localStorage.setItem('klepsydra.whatsnew.view', 'docked');", path="src/wall.html#settings")
+    view(page, VIEW)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    got = page.evaluate(STATE)
+    looks = page.evaluate(CALLS, "whatsnew_seen")
+    wall.check(got["open"] and len(got["fresh"]) == 17 and got["mark"] and looks == [], "after a start on Settings it opens by itself, which is no look", [got["open"], len(got["fresh"]), got["mark"], looks])
+    page.close()
+
+    # A look the app could not keep is told again.
+    page = open_app(wall, 1500, 1000)
+    view(page, VIEW)
+    page.evaluate("window.__fails = { whatsnew_seen: 'prefs.json is locked' }")
+    opened(page)
+    page.evaluate("window.__fails = null")
+    for _ in range(2):
+        page.click("#whatsnew-open")
+        page.wait_for_timeout(200)
+    looks = page.evaluate(CALLS, "whatsnew_seen")
+    wall.check(looks == [{"held": VIEW["held"]}] * 2, "a look the app did not keep is told once more, and then no more", looks)
+    page.close()
+
+
+def the_narrowest_holds_it(wall):
+    """At 320 px with the text at 200% nothing scrolls sideways, the days unfolded or not."""
+    page = open_app(wall, 320, 900, init="localStorage.setItem('klepsydra.side.text', '2');")
+    view(page, VIEW)
+    page.evaluate("document.getElementById('whatsnew-open').click()")
+    page.wait_for_timeout(400)
+    folded = page.evaluate(STATE)
+    page.evaluate("for (const d of document.querySelectorAll('.wn-day')) d.open = true")
+    wide = page.evaluate(STATE)["wide"]
+    size = page.evaluate("document.querySelector('#whatsnew .side-content').style.zoom")
+    wall.check(folded["open"] and size == "2" and folded["wide"] <= 0 and wide <= 0, "at 320 px and 200% nothing scrolls sideways", [size, folded["wide"], wide])
+    page.close()
+
+
+def days_turn_over(wall):
+    """Left open over midnight, today's changes are yesterday's by the wall's next tick."""
+    import datetime
+
+    now = datetime.datetime(2026, 10, 27, 23, 59, 0, tzinfo=datetime.UTC)
+    shift = int(now.timestamp()) - 3600 - max(c["at"] for c in SEEN["changes"])
+    page = open_app(wall, 1500, 1000, before=lambda p: p.clock.install(time=now))
+    zone = page.evaluate("new Date().getTimezoneOffset()") * 60
+    page.clock.set_system_time(now + datetime.timedelta(seconds=zone))
+    view(page, {**SEEN, "changes": [{**c, "at": c["at"] + shift + zone} for c in SEEN["changes"]]})
+    page.click("#whatsnew-open")
+    page.wait_for_timeout(200)
+    was = page.evaluate(STATE)["days"][0]
+    page.clock.set_system_time(now + datetime.timedelta(seconds=zone + 90))
+    page.clock.run_for(16000)
+    page.wait_for_timeout(100)
+    got = page.evaluate(STATE)["days"][0]
+    wall.check(was.startswith("Today") and got.startswith("Yesterday"), "past midnight an open drawer calls today's changes yesterday's", [was, got])
+    page.close()
+
+
+def the_dot_in_forced_colours(wall):
+    page = open_app(wall, 1500, 1000)
+    page.emulate_media(forced_colors="active")
+    view(page, VIEW)
+    got = page.evaluate("""() => { const d = document.querySelector('#whatsnew-open .bi-dot'); return [getComputedStyle(d).backgroundColor, getComputedStyle(d.parentElement).backgroundColor, getComputedStyle(document.body).backgroundColor]; }""")
+    wall.check(got[0] not in got[1:], "in forced colours the dot is seen", got)
     page.close()
 
 
@@ -443,6 +605,11 @@ CASES = (
     the_dot_moves_nothing,
     drawer_opens_reads_and_closes,
     left_open_it_keeps_up_and_waits,
+    it_arrives_once,
+    an_open_drawer_follows,
+    the_narrowest_holds_it,
+    days_turn_over,
+    the_dot_in_forced_colours,
     drawer_says_what_it_leaves_out,
     links_open_through_the_app,
     settings_hold_the_switch_and_past_updates,
