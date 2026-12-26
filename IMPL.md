@@ -3,12 +3,13 @@
 ## Branch feat/pr-wait (#1133): one wait for CI that never says ready early
 - **Slice**: `fleet/pr_wait.py` (`fleet pr-wait N --repo OWNER/REPO`) asks the base branch's protection and rulesets which checks it requires and waits for them, listed yet or not. It reads GitHub through `ci_watch.GitHub`
   (ETags, so an unchanged round costs no rate limit). The agent card, the guard's `wait-checks` advice and the docs name it; `gh pr checks --watch` still passes the guard.
-- **Decided**: exit 0 means nothing failed and nothing still runs, required or not; only a failed required check ends the wait at once. A repo that requires nothing gets 3 minutes for its runs to appear; no run at all is
-  exit 3 when the repo has workflows, and exit 0 with "no test ran" when it has none. An older run of a workflow drops out once it is done, and a run skipped whole replaces none. A required check nothing will report is exit 3.
+- **Decided**: exit 0 means nothing failed and nothing still runs, required or not; only a failed required check ends the wait at once. One rule sets results aside (`newest`): a newer result of the same check, workflow,
+  event and branch that really ran. `judge` reads one snapshot and GitHub's own clock, nothing else. No ready within a minute of a change to the pull request (`updated_at`), 3 minutes where nothing is required or no run is listed.
   Three 401, 404 or 403 (no rate limit) answers in a row end the wait with exit 3, so a wrong number does not wait an hour.
 - **Verify**: `python3 -I fleet/test_pr_wait.py`, then `--mutate` (each decision broken in a copy).
 - **Reviewed**: r1: 2 Blocking (a run still going was ignored; so was an older run still going), 5 Should-fix, 3 nits, all fixed, each with a test that fails on a1a805f0.
-- **Next**: review round 2, merge. techne's phylax still names the old command (a change of its own there).
+- **Reviewed**: r2: 1 Blocking (a label's run that skipped `test` hid its failure), 4 Should-fix, 2 nits, all fixed, with tests that fail on 28d15ff7. The special cases for re-runs, older runs and whole skipped runs are gone.
+- **Next**: review round 3, merge. techne's phylax still names the old command (a change of its own there).
 
 ## Branch feat/open-work-777 (#777, part 1): Open work is one icon and the shared side panel
 - **Slice**: `ci.js` `workView` says what the bar's GitHub mark and the drawer show; `workdrawer.js` draws both on `sidepanel.js`, which no longer needs an edge tab. The long Open line and its popover are gone; `#backlog` stays for the

@@ -3,8 +3,12 @@
 `gh pr checks N --watch` ends once the checks listed so far are done, and right after a push the
 real jobs are not listed yet. This asks the base branch which checks it requires (its protection
 and its rulesets), and one of those that is not listed yet is waited for. Every other check,
-status and workflow run of the commit must finish and pass too. A commit with no run yet, or in a
-repo that requires nothing, first gets 3 minutes (START_S) for its runs to appear.
+status and workflow run of the commit must finish and pass too. A result is set aside only by a
+newer one of the same check that really ran.
+
+After a change to the pull request (a push, a label, leaving draft) it is ready one minute later at
+the earliest, as the change can start another run. A commit with no run yet, or in a repo that
+requires nothing, gets 3 minutes for its runs to appear.
 
 It prints one line and exits
   0  ready: on the newest commit nothing failed and nothing still runs, required or not. The line
@@ -14,7 +18,8 @@ It prints one line and exits
      the wait at once, another one once the rest is done
   2  the command was typed wrong
   3  cannot finish: conflicts, a draft, closed, no run started, a run that waits for approval or
-     could not start, a required check that nothing will report, or GitHub cannot be asked
+     could not start, or GitHub cannot be asked. Or a required check is still not reported when
+     nothing else has run for 3 minutes (15 if it need not come from GitHub Actions)
   8  the time limit came first; the line names what is still waited for
 130  stopped with Ctrl-C
 
@@ -32,6 +37,12 @@ log/pr-wait.log in the fleet's state folder.
 # - rest/using-the-rest-api: a 304 costs no rate limit; after a 403 or 429 wait for retry-after,
 #   or for x-ratelimit-reset once x-ratelimit-remaining is 0. A secondary limit can come with
 #   neither, and then only its message says so.
+# Read live, 2026-12-25, in busy public repos:
+# - a pull request's updated_at is the second of its ready_for_review event (4 of 4) and of a force
+#   push (8 of 8 where nothing came later); that push's runs were listed at most 7 s after it.
+# - the combined status lists each name once, its newest (20 commits).
+# - of 200 jobs cancelled before a runner took them, 164 "completed" no later than they "started";
+#   no job that ran did. The rest count as if they ran, which can only end in exit 1.
 
 import argparse
 import http.client
@@ -43,6 +54,8 @@ import sys
 import time
 import urllib.error
 import urllib.parse
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 sys.path.append(
@@ -63,11 +76,22 @@ FAILING = (
     "startup_failure",
     "stale",
 )
-# How a workflow run ends that never ran a job: none of its checks will appear.
-STUCK = {"action_required": "waits for approval", "startup_failure": "could not start"}
-# What a new commit's workflow runs get to appear, and a required check once every run is done.
-# They take seconds; GitHub names no limit.
-START_S = 180
+# How a workflow run stands that goes no further by itself.
+STUCK = {
+    "waiting": "waits for approval",
+    "action_required": "waits for approval",
+    "startup_failure": "could not start",
+}
+UNSTARTED = (
+    "GitHub started no workflow run for this commit: it missed the push, or no workflow is for "
+    "these files"
+)
+ACTIONS = 15368  # GitHub Actions' app id
+# What a change to the pull request gets for the runs it starts to be listed: SETTLE_S when there
+# are runs already and the required checks are named, else START_S. A required check gets START_S
+# more once nothing else runs, or OUTSIDE_S when another app than GitHub Actions may set it.
+# Runs take seconds to be listed; GitHub names no limit.
+SETTLE_S, START_S, OUTSIDE_S = 60, 180, 900
 BACKOFF_MAX_S = 900
 # Rounds in a row GitHub may refuse to show it: a pull request made just now can be one of them.
 REFUSALS = 3
@@ -103,6 +127,18 @@ def every_row(gh, path: str, key: str, cut) -> list[dict]:
         page += 1
 
 
+def pages(gh, path: str, cut) -> list:
+    """All pages of a list that does not give its total."""
+    rows, page = [], 1
+    while True:
+        # [:], as an odd answer, {}, is no empty list
+        got = gh.get(f"{path}?per_page=100&page={page}", keep=lambda b: [cut(r) for r in b[:]])
+        rows += got
+        if len(got) < 100:
+            return rows
+        page += 1
+
+
 def pull(gh, repo: str, number: int) -> dict:
     return gh.get(
         f"/repos/{repo}/pulls/{number}",
@@ -115,6 +151,7 @@ def pull(gh, repo: str, number: int) -> dict:
             "merged": b["merged"],
             "draft": b["draft"],
             "mergeable": b["mergeable"],
+            "updated": b["updated_at"],
         },
     )
 
@@ -142,28 +179,23 @@ def required(gh, repo: str, base: str) -> tuple[set, bool]:
 
     branch = urllib.parse.quote(base, safe="")
     needed = set(gh.get(f"/repos/{repo}/branches/{branch}", keep=protection))
-    workflows, page = False, 1
-    while True:
-        rules = gh.get(
-            f"/repos/{repo}/rules/branches/{branch}?per_page=100&page={page}",
-            keep=lambda b: [(r["type"], r.get("parameters") or {}) for r in b],
-        )
-        for kind, given in rules:
-            workflows |= kind == "workflows"
-            if kind == "required_status_checks":
-                needed |= {one(c["context"], c.get("integration_id")) for c in given[kind]}
-        if len(rules) < 100:
-            return needed, workflows
-        page += 1
+    rules = pages(
+        gh, f"/repos/{repo}/rules/branches/{branch}", lambda r: (r["type"], r.get("parameters"))
+    )
+    for kind, given in rules:
+        if kind == "required_status_checks":
+            needed |= {one(c["context"], c.get("integration_id")) for c in given[kind]}
+    return needed, any(kind == "workflows" for kind, _ in rules)
 
 
-def checks_of(gh, repo: str, head: str) -> tuple[list[dict], list[dict]]:
-    """The commit's checks (check runs and statuses) and its workflow runs, the newest of each:
-    a re-run, or a second run of one workflow for one event, takes the place of the first. An
-    older run that still goes is listed beside it, without its checks: they stop to count when it
-    ends. A run that was skipped whole says nothing about the commit, so it replaces no other.
-    The runs are read last, so a run that starts meanwhile still sets its older checks aside."""
-    at = f"/repos/{repo}/commits/{head}"
+def snapshot(gh, repo: str, number: int, pr: dict, now: str) -> dict:
+    """All that judge() needs, as GitHub gives it. The runs are read last, so one that starts
+    meanwhile is seen. Times are GitHub's own, never this machine's."""
+    needed, workflows = required(gh, repo, pr["base"])
+    events = pages(
+        gh, f"/repos/{repo}/issues/{number}/events", lambda e: (e["event"], e["created_at"])
+    )
+    at = f"/repos/{repo}/commits/{pr['head']}"
     checks = every_row(
         gh,
         f"{at}/check-runs?",
@@ -175,6 +207,7 @@ def checks_of(gh, repo: str, head: str) -> tuple[list[dict], list[dict]]:
             "suite": (c["check_suite"] or {}).get("id"),
             "status": c["status"],
             "conclusion": c["conclusion"],
+            "began": c["started_at"],
             "done": c["completed_at"] or "",
             "url": c["html_url"],
         },
@@ -184,45 +217,44 @@ def checks_of(gh, repo: str, head: str) -> tuple[list[dict], list[dict]]:
         f"{at}/status?",
         "statuses",
         lambda s: {
-            "id": s["id"],
             "name": s["context"],
             "app": None,
             "suite": None,
             "status": "pending" if s["state"] == "pending" else "completed",
             "conclusion": s["state"],
+            "done": s["updated_at"],
             "url": s["target_url"],
         },
     )
-    all_runs = every_row(
+    runs = every_row(
         gh,
-        f"/repos/{repo}/actions/runs?head_sha={head}&",
+        f"/repos/{repo}/actions/runs?head_sha={pr['head']}&",
         "workflow_runs",
         lambda r: {
             "id": r["id"],
             "name": r["name"] or "a workflow run",
-            "of": (r["workflow_id"], r["event"]),
+            "of": (r["workflow_id"], r["event"], r["head_branch"]),
             "suite": r["check_suite_id"],
             "status": r["status"],
             "conclusion": r["conclusion"],
-            "began": r.get("run_started_at") or r["created_at"],  # of its latest attempt
+            "began": r["run_started_at"],  # of its latest attempt
+            "done": r["updated_at"],
             "url": r["html_url"],
         },
     )
-    in_turn = sorted(all_runs, key=lambda r: (r["conclusion"] != "skipped", r["began"], r["id"]))
-    runs = {r["of"]: r for r in in_turn}
-    by_suite = {r["suite"]: r for r in all_runs}
-    newest = {("status", s["name"]): s for s in sorted(statuses, key=lambda s: s["id"])}
-    for c in sorted(checks, key=lambda c: c["id"]):
-        run = by_suite.get(c["suite"])
-        if run and runs[run["of"]] is not run:
-            continue
-        # While a run is going, a check that ended before its latest attempt began may run again.
-        again = run and run["status"] != "completed" and c["done"] < run["began"]
-        if again and c["status"] == "completed":
-            c = c | {"status": "of an earlier attempt"}
-        newest[run["of"] if run else c["app"], c["name"]] = c
-    counted = [r for r in in_turn if runs[r["of"]] is r or r["status"] != "completed"]
-    return list(newest.values()), counted
+    return {
+        "now": now,
+        "pr": pr,
+        "needed": needed,
+        "workflows": workflows,
+        "left_draft": max(
+            (when for what, when in events if what == "ready_for_review"), default=""
+        ),
+        "checks": checks,
+        "statuses": statuses,
+        "runs": runs,
+        "has_workflow": bool(runs or ci_watch.workflow_ids(*repo.split("/"), gh)),
+    }
 
 
 # --- what it means ---
@@ -247,93 +279,147 @@ def names(checks: list[dict], link: bool = False) -> str:
     return "; ".join(said[:NAMED]) + more
 
 
-def verdict(
-    needed: set, workflows: bool, checks: list[dict], runs: list[dict], waited, has_workflow
-) -> tuple:
-    """(exit code, why), or (None, what is waited for). WAITED(going) gives two spans in seconds:
-    since this commit was first seen here, and since nothing of it was going any more.
-    HAS_WORKFLOW asks GitHub whether the repo has an active one."""
+def newest(results: list[dict]) -> list[dict]:
+    """A result is set aside only by a newer one of the same name that really ran. When none of
+    them did, all of them stand."""
+    named = {}
+    for r in sorted(results, key=lambda r: r["order"]):
+        named.setdefault(r["of"], []).append(r)
+    return [r for rows in named.values() for r in [r for r in rows if r["ran"]][-1:] or rows]
 
-    def those(result: bool | None) -> list[dict]:
-        """The checks that stand so, and the runs of which no check does: a job says more."""
-        found = [c for c in checks if passed(c) is result]
+
+def standing(checks: list[dict], runs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The check runs and the workflow runs that count. One name is one check only within one
+    workflow, event and head branch; another app's check goes by its app. A run that still goes
+    always counts, and what it may yet replace is marked "again"."""
+    going = [r for r in runs if r["status"] != "completed"]
+    by_suite = {r["suite"]: r for r in runs}
+    placed = []
+    for c in checks:
+        began = c["began"] or c["done"]
+        idle = c["conclusion"] in ("cancelled", "neutral") and began >= c["done"]
+        said = {"ran": c["conclusion"] != "skipped" and not idle, "again": False, "since": began}
+        if run := by_suite.get(c["suite"]):
+            # A re-run lists the checks it leaves alone once more, with the times they had.
+            since = min(run["began"], began or run["began"])
+            said |= {
+                "since": since,
+                "of": (run["of"], c["name"]),
+                "order": (since, run["id"], c["id"]),
+            }
+            said["again"] = any(
+                r["of"] == run["of"] and (r["began"], r["id"]) > said["order"][:2] for r in going
+            )
+        else:
+            said |= {"of": (c["app"], c["name"]), "order": ("", 0, c["id"])}
+        placed.append(c | said)
+    worked = {c["suite"] for c in placed if c["ran"]}
+    finished = [
+        r
+        | {
+            "order": (r["began"], r["id"]),
+            "ran": r["conclusion"] != "skipped"
+            and (r["conclusion"] != "cancelled" or r["suite"] in worked),
+        }
+        for r in runs
+        if r["status"] == "completed"
+    ]
+    return newest(placed), going + newest(finished)
+
+
+def seconds(since: str, until: str) -> float:
+    return (datetime.fromisoformat(until) - datetime.fromisoformat(since)).total_seconds()
+
+
+def ended(pr: dict) -> str:
+    """Why the pull request itself ends the wait, or ""."""
+    if not pr["open"]:
+        return "it is merged" if pr["merged"] else "it is closed"
+    if pr["draft"]:
+        return "it is a draft"
+    if pr["mergeable"] is False:
+        return f"it conflicts with {pr['base']}, so GitHub does not run its tests"
+    return ""
+
+
+def judge(s: dict) -> tuple:
+    """(exit code, why), or (None, what is waited for), from one snapshot and nothing else."""
+    pr, needed = s["pr"], s["needed"]
+    checks, runs = standing(s["checks"], s["runs"])
+    checks += s["statuses"]
+
+    def those(rows: list[dict], fits) -> list[dict]:
+        """The checks that fit, and the runs that do but have no such check: a job says more."""
+        found = [c for c in checks if fits(c)]
         told = {c["suite"] for c in found}
-        return found + [r for r in runs if passed(r) is result and r["suite"] not in told]
+        return found + [r for r in rows if fits(r) and r["suite"] not in told]
 
     must, missing = [], []
     for name, app in sorted(needed, key=str):
-        named = [c for c in checks if c["name"] == name]
-        # A status does not say which app set it, so it alone never meets a rule that names one.
-        if not any(app in (None, c["app"]) for c in named):
-            missing.append({"name": name, "status": "not listed yet", "url": None})
-        must += [c for c in named if app is None or c["app"] in (None, app)]
-    if bad := [c for c in must if passed(c) is False]:
+        named = [c for c in checks if c["name"] == name and app in (None, c["app"])]
+        # Skipped because it was a draft, it says nothing about what left the draft.
+        real = [c for c in named if c["conclusion"] != "skipped" or c["since"] >= s["left_draft"]]
+        if not real:
+            word = "skipped while it was a draft" if named else "not listed yet"
+            grace = START_S if app == ACTIONS else OUTSIDE_S
+            missing.append({"name": name, "status": word, "url": None, "grace": grace})
+        # A status does not say which app set it: it never meets a rule that names one, but it
+        # must pass beside the check.
+        must += real + [c for c in s["statuses"] if c["name"] == name]
+    if bad := [c for c in must if passed(c) is False and not c.get("again")]:
         return FAILED, names(bad, link=True)
-    going = those(None)
-    seen_s, quiet_s = waited(bool(going))
-    if going:
+    stuck = [r for r in runs if (r["conclusion"] or r["status"]) in STUCK]
+    others = [r for r in runs if r not in stuck]
+    held = {(r["suite"], "waiting") for r in stuck}
+    if going := those(
+        others, lambda c: passed(c) is None and (c["suite"], c["status"]) not in held
+    ):
         return None, names(missing + going)
-    bad = those(False)
-    stuck = [r for r in bad if r["conclusion"] in STUCK and r in runs]
-    if failed := [c for c in bad if c not in stuck]:
+    if failed := those(others, lambda c: passed(c) is False):
         # A ruleset's required workflows are not named, so one of these may be required after all.
-        return FAILED, ("" if workflows else "not required: ") + names(failed, link=True)
+        return FAILED, ("" if s["workflows"] else "not required: ") + names(failed, link=True)
     if stuck:
-        how = STUCK[stuck[0]["conclusion"]]
-        alike = [r for r in stuck if STUCK[r["conclusion"]] == how]
+        how = STUCK[stuck[0]["conclusion"] or stuck[0]["status"]]
+        alike = [r for r in stuck if STUCK[r["conclusion"] or r["status"]] == how]
         return CANNOT, f"a workflow run {how}: {names(alike, link=True)}"
-    if missing and quiet_s < START_S:
-        return None, names(missing)
-    all_named = needed and not workflows
-    if seen_s < START_S and not (runs and all_named):
-        return None, "workflow runs that may still appear"
-    if not runs and (missing or not all_named) and has_workflow():
-        lost = f"; required: {names(missing)}" if missing else ""
+    unstarted = UNSTARTED if s["has_workflow"] and not runs else ""
+    last = max([pr["updated"], *(r["done"] for r in s["checks"] + s["statuses"] + s["runs"])])
+    if late := [m for m in missing if seconds(last, s["now"]) >= m["grace"]]:
         return CANNOT, (
-            f"GitHub started no workflow run for this commit in {seen_s / 60:.0f} min: it missed "
-            f"the push, or no workflow is for these files{lost}"
+            f"{unstarted and unstarted + '; '}required, but not reported yet after "
+            f"{late[0]['grace'] // 60} min in which nothing else ran: {names(late)}"
         )
     if missing:
-        return CANNOT, (
-            f"required, but nothing will report it: {names(missing)}. Every workflow run has "
-            "finished; its own may not be for these files"
-        )
+        return None, names(missing)
+    all_named = needed and not s["workflows"]
+    if seconds(pr["updated"], s["now"]) < (SETTLE_S if runs and all_named else START_S):
+        return None, "workflow runs that the last change to the pull request may still start"
+    if unstarted and not all_named:
+        return CANNOT, unstarted
+    if pr["mergeable"] is not True:
+        return None, "GitHub to say whether it merges cleanly"
     if all_named:
         return READY, f"{len(needed)} required checks passed, and nothing else failed or still runs"
     if not runs:
         return READY, f"no test ran, as the repo has no workflow; {len(checks)} other checks passed"
-    rule = "" if needed or workflows else "; its base branch requires no check"
+    rule = "" if s["workflows"] else "; its base branch requires no check"
     return READY, f"all {len(runs)} workflow runs and {len(checks)} checks passed{rule}"
 
 
-def look(gh, repo: str, number: int, waited) -> tuple[str, int | None, str]:
-    """One round: the head commit, then the verdict. WAITED(head, going): see verdict()."""
+def look(gh, repo: str, number: int) -> tuple[str, int | None, str]:
+    """One round: (head commit, exit code or None, why)."""
     pr = pull(gh, repo, number)
-    head = pr["head"]
-    if not pr["open"]:
-        return head, CANNOT, "it is merged" if pr["merged"] else "it is closed"
-    if pr["draft"]:
-        return head, CANNOT, "it is a draft"
-    if pr["mergeable"] is False:
-        code, why = CANNOT, f"it conflicts with {pr['base']}, so GitHub does not run its tests"
+    now = parsedate_to_datetime(gh.date).isoformat()
+    if why := ended(pr):
+        code = CANNOT
     else:
-        needed, workflows = required(gh, repo, pr["base"])
-        checks, runs = checks_of(gh, repo, head)
-        code, why = verdict(
-            needed,
-            workflows,
-            checks,
-            runs,
-            lambda going: waited(head, going),
-            lambda: ci_watch.workflow_ids(*repo.split("/"), gh),
-        )
-    if code == READY and pr["mergeable"] is not True:
-        return head, None, "GitHub to say whether it merges cleanly"
-    if code is not None and pull(gh, repo, number) != pr:
-        return head, None, "the pull request, which changed while it was read"
-    if code is not None and lags(gh, pr):
-        return head, None, "the pull request to show the newest commit of its branch"
-    return head, code, why
+        code, why = judge(snapshot(gh, repo, number, pr, now))
+    if code is not None and pr["open"]:
+        if pull(gh, repo, number) != pr:
+            return pr["head"], None, "the pull request, which changed while it was read"
+        if lags(gh, pr):
+            return pr["head"], None, "the pull request to show the newest commit of its branch"
+    return pr["head"], code, why
 
 
 # --- the wait ---
@@ -362,34 +448,17 @@ def wait(
 ) -> tuple:
     """Rounds until there is an answer: (exit code, head commit or "", why)."""
     end = clock() + limit
-    head, since, quiet, why = "", 0.0, None, "a first answer from GitHub"
-    unread = refused = 0
-
-    def waited(sha: str, going: bool) -> tuple[float, float]:
-        nonlocal head, since, quiet
-        if sha != head:
-            if head:
-                event(
-                    logging.INFO,
-                    "pr_wait.new_commit",
-                    "a new commit: the wait starts again",
-                    repo=repo,
-                    pr=number,
-                    head=sha,
-                    was=head,
-                )
-            head, since, quiet = sha, clock(), None
-        quiet = None if going else clock() if quiet is None else quiet
-        return clock() - since, 0 if quiet is None else clock() - quiet
-
+    head, why, unread, refused = "", "a first answer from GitHub", 0, 0
     while True:
+        asked = 0
         try:
-            sha, code, now = look(gh, repo, number, waited)
+            sha, code, now = look(gh, repo, number)
         except UNREAD as e:
             unread += 1
             refused = refused + 1 if is_refusal(e) else 0
             said = ci_watch.one_line(f"{type(e).__name__}: {e}", 200)
-            hold = max(min(every * 2**unread, BACKOFF_MAX_S), every, asked_to_wait(e))
+            asked = asked_to_wait(e)
+            hold = max(min(every * 2**unread, BACKOFF_MAX_S), every, asked)
             event(
                 logging.WARNING,
                 "pr_wait.not_read",
@@ -406,7 +475,7 @@ def wait(
             unread = refused = 0
             if code is not None:
                 return code, sha, now
-            if now != why:
+            if (sha, now) != (head, why):
                 event(
                     logging.INFO,
                     "pr_wait.waiting",
@@ -416,13 +485,13 @@ def wait(
                     head=sha,
                     waiting_for=now,
                 )
-            why, hold, unsure = now, every, ""
-        left = end - clock()
-        if hold >= left:
+            head, why, hold, unsure = sha, now, every, ""
+        left = max(end - clock(), 0)
+        if not left or asked > left:  # else the last sleep is cut short, and one more read follows
+            sleep(left)
             spent = f"{limit} s" if limit % 60 else f"{limit // 60} min"
-            sleep(max(left, 0))
             return LIMIT, head, f"after {spent}, still waiting for: {why}{unsure}"
-        sleep(hold)
+        sleep(min(hold, left))
 
 
 def login() -> str:
