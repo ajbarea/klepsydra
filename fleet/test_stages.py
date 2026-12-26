@@ -332,14 +332,14 @@ class Stages(unittest.TestCase):
 
     def test_the_report(self):
         self.assertEqual(self.said("#!/bin/sh\nexit 9\n"), (0, f"Windows build folders: none in {self.c}\n"))
-        with mock.patch.dict(os.environ, KLEPSYDRA_STAGE_ROOT="/nowhere"):
-            self.assertEqual(self.said(), (0, "Windows build folders: none in /nowhere, which is not there\n"))
-        for kernel, want in (
-            ("6.18-microsoft-standard-WSL2", (1, "Windows build folders: not looked at, so all stay: /nowhere/me is not there; C: is not mounted\n")),
-            ("7.0.0-generic", (0, "Windows build folders: none in /nowhere/me, which is not there\n")),  # no Windows side
+        wsl, plain = "6.18-microsoft-standard-WSL2", "7.0.0-generic"  # named here, as CI has no WSL kernel
+        for kernel, at, want in (
+            (wsl, "/nowhere", (0, "Windows build folders: none in /nowhere, which is not there\n")),
+            (wsl, "/nowhere/me", (1, "Windows build folders: not looked at, so all stay: /nowhere/me is not there; C: is not mounted\n")),
+            (plain, "/nowhere/me", (0, "Windows build folders: none in /nowhere/me, which is not there\n")),  # no Windows side
         ):
             system = mock.patch.object(os, "uname", return_value=mock.Mock(release=kernel))
-            with self.subTest(kernel), system, mock.patch.dict(os.environ, KLEPSYDRA_STAGE_ROOT="/nowhere/me"):
+            with self.subTest(kernel, at=at), system, mock.patch.dict(os.environ, KLEPSYDRA_STAGE_ROOT=at):
                 self.assertEqual(self.said(), want)
         self.stage("a\x1b[2J", **{"new": "mine"})
         self.stage("b", **{"src-tauri/target/x": ""})
