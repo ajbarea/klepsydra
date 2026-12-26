@@ -8441,7 +8441,7 @@ def calm_moves(wall):
     # A pointer at rest on one stream, the keyboard on others: each focused stream keeps its own card as the band scrolls to it.
     page = open_calm(wall, 958, 560, calm_day(13, 3), motion="reduce")
     page.mouse.move(500, 400)
-    page.focus("#more-open")
+    page.focus("#settings-open")
     wrong, band = [], 0
     for _ in range(31):
         page.keyboard.press("Tab")
@@ -8924,7 +8924,7 @@ def account_in_sight(wall):
 
 
 BAR_NOW = """() => { const seen = (s) => document.querySelector(s).checkVisibility(); const b = document.querySelector('.bar').dataset;
-  return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), work: seen('#work-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
+  return { rows: b.rows, tuck: b.tuck, more: seen('#more-open'), work: seen('#work-open'), news: seen('#whatsnew-open'), split: seen('#split'), ledger: seen('#ledger-open'), size: seen('#size-switch'), focus: document.activeElement.id }; }"""
 IN_MORE = "[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).map((i) => i.textContent.trim())"
 
 
@@ -8999,7 +8999,7 @@ def account_at_every_branch(wall):
 
 def bar_overflow(wall):
     """#1090: nothing of the bar is behind a menu while the window has room for it. A narrow one shows More,
-    holding only what does not fit: Split and Ledger first, then the sizes. On Agents and on Streams."""
+    holding only what does not fit: Split and Ledger first, then the sizes, and What's new last. On Agents and on Streams."""
     plain = wall.browser.new_page
     wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
     try:
@@ -9012,18 +9012,18 @@ def bar_overflow(wall):
                 laid(page)
                 laid(page)
                 got = page.evaluate(BAR_NOW)
-                whole.append([width, got["tuck"]])
-                want = {"none": (False, True, True, True), "tools": (True, False, False, True), "all": (True, False, False, False)}[got["tuck"]]
-                if (got["more"], got["split"], got["ledger"], got["size"]) != want or not got["work"]:
+                whole.append([width, got["tuck"], got["rows"]])
+                want = {"none": (False, True, True, True), "tools": (True, False, False, True), "all": (True, False, False, False), "news": (True, False, False, False)}[got["tuck"]]
+                if (got["more"], got["split"], got["ledger"], got["size"]) != want or not got["work"] or got["news"] != (got["tuck"] != "news"):
                     held.append([width, got])
             wall.check(not held, f"{view}: More shows exactly when it holds something, what it holds is out of the bar, and Open work never is", held[:3])
-            wide = [w for w in whole if w[0] >= 960 and w[1] != "none"]
-            wall.check(not wide and whole[-1] == [1920, "none"], f"{view}: from 960 px everything is in the bar", wide[:4])
+            wide = [w for w in whole if w[0] >= 960 and w[1] != "none" and w[1:] != ["tools", "1"]]
+            wall.check(not wide and whole[-1] == [1920, "none", "1"], f"{view}: from 960 px everything is in the bar, but for Split and Ledger where that keeps it in one row", wide[:4])
             tight = [w for w in whole if w[1] != "none"]
-            at = {w: t for w, t in whole}
-            wall.check(all(at[w] == t for w, t in whole), f"{view}: a width gives one bar, narrowing or widening", len(whole))
+            at = {w: t for w, t, _ in whole}
+            wall.check(all(at[w] == t for w, t, _ in whole), f"{view}: a width gives one bar, narrowing or widening", len(whole))
             wall.check(tight, f"{view}: a narrow window has a More", tight[:3])
-            narrow = max(w for w, t in tight)
+            narrow = max(w for w, _, _ in tight)
             page.set_viewport_size({"width": 1920, "height": 1000})
             laid(page)
             page.focus("#ledger-open")
@@ -9033,8 +9033,8 @@ def bar_overflow(wall):
             moved = page.evaluate(BAR_NOW)["focus"]
             page.keyboard.press("ArrowDown")
             words = page.evaluate(IN_MORE)
-            sizes = page.evaluate("document.querySelector('.bar').dataset.tuck") == "all"
-            wall.check(moved == "more-open" and words[:2] == ["Split with terminal", "Ledger"] and len(words) == (5 if sizes else 2) and "Wrap up\u2026" not in words,
+            held = {"tools": 2, "all": 5, "news": 6}[page.evaluate("document.querySelector('.bar').dataset.tuck")]
+            wall.check(moved == "more-open" and words[:2] == ["Split with terminal", "Ledger"] and len(words) == held and "Wrap up\u2026" not in words,
                        f"{view} at {narrow}: the focus goes to More, which holds only what left the bar", [moved, words])
             walked = []
             for key in ("End", "ArrowDown", "ArrowUp", "Home", "ArrowDown"):
@@ -9058,7 +9058,7 @@ def bar_overflow(wall):
             page.set_viewport_size({"width": 440, "height": 1000})
             laid(page)
             laid(page)
-            if page.evaluate(BAR_NOW)["tuck"] == "all":
+            if page.evaluate(BAR_NOW)["tuck"] in ("all", "news"):
                 page.click("#more-open")
                 page.click("#more-menu [data-density=compact]")
                 page.set_viewport_size({"width": 1920, "height": 1000})

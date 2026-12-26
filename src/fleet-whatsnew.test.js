@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { byDay, covers, fold, later, leftOut, makers, markView, riverPaths, summary } from "./fleet/whatsnew.js";
 
 globalThis.window ??= {}; // feed.js asks it whether the app is there
+const { byDay, covers, fold, joined, later, leftOut, makers, markView, riverPaths, summary } = await import("./fleet/whatsnew.js");
 const { demoWhatsNewUrl } = await import("./fleet/feed.js");
 
 const NOW = new Date(2026, 11, 22, 15, 0).getTime();
@@ -78,6 +78,13 @@ test("the river is one stretch a face and one to the end, each starting where th
   const ends = paths.map((p) => p.match(/^M(\S+ \S+)C.* (\S+ \S+)$/).slice(1));
   assert.deepEqual(ends, [["46 0", "34 40"], ["34 40", "58 110"], ["58 110", "46 150"]]);
   assert.deepEqual(riverPaths([], 0, 10), []);
+});
+
+test("what comes in while the list is read joins it, and what was new stays new", () => {
+  const shown = { changes: [change(2), change(1, { new: false })] };
+  const next = { held: { app: 9 }, changes: [change(3), change(2, { new: false }), change(1, { new: false })] };
+  assert.deepEqual(joined(next, shown).changes.map((c) => c.new), [true, true, false]);
+  assert.deepEqual(joined(next, null).changes.map((c) => c.new), [true, false, false]);
 });
 
 test("the sample shows only where it is asked for", () => {

@@ -1244,7 +1244,7 @@ Credits: the Professions glyphs are from [Lucide](https://lucide.dev)
 Guide's compass, the Researcher's magnifier and the Timekeeper's clock,
 which Lucide derives from [Feather](https://feathericons.com) (MIT licence,
 Copyright (c) 2013-present Cole Bemis). The wall header draws
-Lucide's `users`, `waves`, `expand`, `book-open` and `ellipsis` glyphs (ISC) from the same
+Lucide's `users`, `waves`, `expand`, `book-open`, `ellipsis` and `gift` glyphs (ISC) from the same
 `lucide-static@1.55.0`, and GitHub's mark from [Simple Icons](https://simpleicons.org) (CC0 1.0), the one the cards have. Both licences ship beside the faces
 in `src/fleet/faces/professions/LICENSE-lucide.txt`. The DiceBear
 faces are [DiceBear](https://www.dicebear.com)'s Lorelei style, a remix of

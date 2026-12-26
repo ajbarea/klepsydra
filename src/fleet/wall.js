@@ -1644,7 +1644,7 @@ const status = served
   ? createStatus({
       lead: document.querySelector(".lead"),
       panels: { ci: ciPanel, health: document.getElementById("health"), backlog: document.getElementById("backlog") },
-      news: document.getElementById("whatsnew-open"),
+      news: document.getElementById("whatsnew-mark"),
     })
   : null;
 function showBacklog(backlog, stale, ageMinutes) {
@@ -1727,7 +1727,7 @@ function showHealth(view) {
 }
 if (inTauri) follow("health_subscribe", showHealth).catch(() => {});
 
-// What's new (whatsnew.js): the bar's mark and its sheet. The app's view comes
+// What's new (whatsnew.js): the bar's icon and its drawer. The app's view comes
 // through whatsnew_subscribe; the phone's snapshot says how much is new, and
 // /whatsnew.json holds the list. The phone writes nothing back: that it was
 // looked at there stays in its own storage, and hides only its own mark.
@@ -1740,8 +1740,9 @@ if (served) {
   } catch {} // no storage, or not ours: the mark shows
 }
 const whatsNew = createWhatsNew({
-  button: document.getElementById("whatsnew-open"),
-  sheet: document.getElementById("whatsnew"),
+  button: document.getElementById(served ? "whatsnew-mark" : "whatsnew-open"),
+  dialog: document.getElementById("whatsnew"),
+  edge,
   person: (face, id) => identity({ session_id: id, face }, cast),
   host: () => identity(roleHolder(sessions) ?? { session_id: "host", face: ORCHESTRATOR_FACES[0] }, cast),
   stand: (slot, who) => stageLoop(slot, who),
@@ -1749,7 +1750,7 @@ const whatsNew = createWhatsNew({
   open: inTauri ? (pr) => tauri("whatsnew_open", { pr }) : null,
   read: served ? () => fetch("/whatsnew.json", { cache: "no-store" }).then((res) => (res.ok ? res.json() : null)) : null,
   seen: () => whatsNewLook,
-  home: () => (served ? whatsNewPast : document.getElementById("settings-open")),
+  home: () => (served ? whatsNewPast : moreButton),
   looked: (held) => {
     if (inTauri) {
       tauri("whatsnew_seen", { held }).catch((err) => log.warn("the look at What's new was not kept", err));
@@ -1770,11 +1771,13 @@ const setWhatsNewMark = async (on) => {
 };
 const showWhatsNew = (view) => {
   whatsNew.take(view);
+  markMore();
   if (typeof view?.mark === "boolean") whatsNewMark = view.mark;
   whatsNewPast.hidden = !view;
   settingsController?.sync("whatsnew_mark");
 };
 whatsNewPast.addEventListener("click", () => whatsNew.open(whatsNewPast));
+edge.start(); // the one drawer wired after the first call
 if (inTauri) follow("whatsnew_subscribe", showWhatsNew).catch((err) => log.warn("whatsnew_subscribe failed, so no What's new shows", err));
 else if (!served) demoWhatsNew().then((v) => v && showWhatsNew(v));
 
@@ -2025,11 +2028,11 @@ function closeMore(refocus) {
 function openMore(last = false) {
   for (const item of moreMenu.querySelectorAll("[data-for]")) {
     const tool = document.getElementById(item.dataset.for);
-    item.hidden = tool.hidden;
+    item.hidden = tool.hidden || usable(tool); // in the bar itself
     setOff(item, tool.getAttribute("aria-disabled") === "true");
     if (tool.hasAttribute("aria-pressed")) item.setAttribute("aria-checked", tool.getAttribute("aria-pressed"));
   }
-  const sized = bar.dataset.tuck === "all"; // else the switch itself is in the bar
+  const sized = !usable(sizeSwitch); // else the switch itself is in the bar
   for (const part of moreMenu.querySelectorAll("hr, .more-sizes")) part.hidden = !sized;
   for (const item of moreMenu.querySelectorAll("[data-density]")) {
     item.setAttribute("aria-checked", String(item.dataset.density === sizeWorn()));
@@ -2723,6 +2726,12 @@ function paintSizes() {
 
 // What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.
 let barFor = ""; // what the last fit was made for
+/** More says something is new while it holds What's new. */
+function markMore() {
+  const news = bar.dataset.tuck === "news" && !document.querySelector("#whatsnew-open > .bi-dot").hidden;
+  moreButton.querySelector(".bi-dot").hidden = !news;
+  moreButton.setAttribute("aria-label", news ? "More. Something new" : "More");
+}
 function fitBar() {
   if (served || !bar.offsetWidth) return;
   const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
@@ -2739,10 +2748,11 @@ function fitBar() {
       wear(t);
       const [lead, tail] = [parts(".lead"), parts(".bar-right")];
       const boxes = [...lead, ...tail];
-      return { rows: rowsOf(boxes), clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0) };
+      return { rows: rowsOf(boxes), tall: bar.offsetHeight, clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0) };
     }),
   );
   if (bar.dataset.tuck !== tucked) closeMore(false);
+  markMore();
   if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
 }
 // A branch its card's one line leaves out can still be tabbed to, and the line scrolls to show it: back to the repo as the focus goes.
@@ -3242,7 +3252,10 @@ const settingsPage = () => (settingsController ??= mountSettings({
     whatsNew: {
       view: inApp(() => ({ value: whatsNewMark ?? true })),
       write: setWhatsNewMark,
-      press: (from) => whatsNew.open(from),
+      press: () => {
+        leaveSettings(); // the list is a drawer beside the wall
+        whatsNew.open();
+      },
     },
     newSession: { view: inApp(nsView), write: (id) => setDefault(id || null) },
   },

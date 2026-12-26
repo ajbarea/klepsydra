@@ -301,7 +301,7 @@ export const ROWS = [
     id: "whatsnew_mark",
     section: "system",
     label: "What's new",
-    description: "A small mark on the wall when an install brought changes. Off, they wait here.",
+    description: "A dot on its icon when an install brought changes. Off, they wait there without one.",
     words: "updates changelog release notes changes version",
     control: { type: "toggle", button: "Past updates" },
     bind: "whatsNew",

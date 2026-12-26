@@ -22,8 +22,8 @@ test("the bar's two ends collide only where they lie over one another", () => {
 });
 
 test("one row from 1360 px, two under it, and More only when the rest is not enough", () => {
-  assert.deepEqual(barTries(ONE_ROW, 2), [{ rows: 1, tuck: "none" }, { rows: 1, tuck: "tools" }, { rows: 1, tuck: "all" }]);
-  assert.deepEqual(barTries(ONE_ROW - 1, 2), [{ rows: 1, tuck: "none" }, { rows: 2, tuck: "none" }, { rows: 2, tuck: "tools" }, { rows: 2, tuck: "all" }]);
+  assert.deepEqual(barTries(ONE_ROW, 2), [{ rows: 1, tuck: "none" }, { rows: 1, tuck: "tools" }, { rows: 1, tuck: "all" }, { rows: 1, tuck: "news" }]);
+  assert.deepEqual(barTries(ONE_ROW - 1, 2).map((t) => `${t.rows} ${t.tuck}`), ["1 none", "1 tools", "2 none", "2 tools", "2 all", "2 news"]);
   assert.ok(!barTries(900, 1).some((t) => t.tuck === "tools"), "More for one icon alone would save nothing");
 });
 
@@ -34,6 +34,7 @@ test("the first that fits is taken, and none that puts a control under the windo
   assert.deepEqual(seen, ["none"], "and no other is laid out");
   assert.equal(pickBar(barTries(1440, 2), lay({ none: { rows: 1, clear: false }, tools: { rows: 1, clear: true } })).tuck, "tools");
   // Nothing fits: the fewest rows, the least hidden among equals.
-  assert.equal(pickBar(barTries(1440, 2), lay({ none: { rows: 3, clear: true }, tools: { rows: 2, clear: true }, all: { rows: 2, clear: true } })).tuck, "tools");
-  assert.equal(pickBar(barTries(1440, 2), lay({ none: { rows: 2, clear: false }, tools: { rows: 3, clear: false }, all: { rows: 4, clear: true } })).tuck, "all");
+  assert.equal(pickBar(barTries(1440, 2), lay({ none: { rows: 3, clear: true }, tools: { rows: 2, clear: true }, all: { rows: 2, clear: true }, news: { rows: 2, clear: true } })).tuck, "tools");
+  assert.equal(pickBar(barTries(420, 2), lay({ none: { rows: 3, clear: true, tall: 156 }, tools: { rows: 3, clear: true, tall: 156 }, all: { rows: 3, clear: true, tall: 156 }, news: { rows: 3, clear: true, tall: 146 } })).tuck, "news", "then the lowest");
+  assert.equal(pickBar(barTries(1440, 2), lay({ none: { rows: 2, clear: false }, tools: { rows: 3, clear: false }, all: { rows: 4, clear: true }, news: { rows: 5, clear: true } })).tuck, "all");
 });

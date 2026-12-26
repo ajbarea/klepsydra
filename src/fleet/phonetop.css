@@ -70,7 +70,7 @@ html:has(.sheet[open]) { overflow: hidden; }
 .sheet #backlog .backlog-table thead th:not(:first-child) { text-align: right; }
 .sheet #backlog .backlog-table tbody th { color: var(--text); font-weight: 500; }
 .sheet .backlog-table .by { color: var(--text-dim); font-size: 13px; }
-.sheet #whatsnew-open { display: flex; min-height: 44px; margin-top: var(--space-6); padding: 0 var(--space-6) 0 var(--space-3); border-top: 1px solid var(--button-line); font-size: 14px; }
-.sheet #whatsnew-open[hidden] { display: none; }
+.sheet #whatsnew-mark { display: flex; min-height: 44px; margin-top: var(--space-6); padding: 0 var(--space-6) 0 var(--space-3); border-top: 1px solid var(--button-line); font-size: 14px; }
+.sheet #whatsnew-mark[hidden] { display: none; }
 .sheet .limits { padding: 0; }
 .sheet .limit-rows { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-5) var(--space-6); }

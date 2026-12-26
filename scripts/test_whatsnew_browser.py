@@ -1,11 +1,11 @@
-"""What's new in a real browser (#950): the header's mark and the sheet it
-opens, in the app (against the wall suite's stubbed runtime) and on the phone
-(against the real phone wall server).
+"""What's new in a real browser (#950): the bar's icon and the side drawer it
+opens (#1072), in the app (against the wall suite's stubbed runtime) and on the
+phone (against the real phone wall server).
 
-The mark shows only for what came in since the last look, costs the bar no
-height, and opens nothing by itself. The sheet names what came in, keeps it
+The icon is always in the bar; its dot shows only for what came in since the
+last look, moves nothing, and opens nothing by itself. The drawer names what came in, keeps it
 marked while it is read, says when it was looked at, opens a pull request
-through the app, and gives the focus back. Off in Settings, the mark goes and
+through the app, and gives the focus back. Off in Settings, the dot goes and
 the list stays reachable. The phone reads the same list and writes nothing back.
 
     uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py [CASE...]
@@ -41,16 +41,17 @@ BACKLOG = {"observed_at": 1, "age_minutes": 0, "stale": False, "repos": 14, "red
                        "changes": {"issues": -1, "prs": 2, "queue": 0, "yours": -3, "window_s": 86460}, "repos": []}}  # fmt: skip
 
 STATE = """() => {
-  const b = document.getElementById('whatsnew-open'), s = document.getElementById('whatsnew');
+  const served = document.documentElement.classList.contains('served');
+  const b = document.getElementById(served ? 'whatsnew-mark' : 'whatsnew-open'), s = document.getElementById('whatsnew');
   const lines = (sel) => [...s.querySelectorAll(sel)].map((e) => e.textContent.replace(/\\s+/g, ' ').trim());
   return {
-    mark: !b.hidden && b.checkVisibility(), title: b.title, faces: [...b.querySelectorAll('img')].map((i) => i.getAttribute('src')),
-    open: s.matches(':popover-open'), sum: s.querySelector('.wn-sum').textContent,
+    mark: served ? !b.hidden && b.checkVisibility() : b.querySelector('.bi-dot').checkVisibility(), icon: b.checkVisibility(), name: b.getAttribute('aria-label'),
+    open: s.open, mode: s.dataset.mode ?? null, sum: s.querySelector('.side-line').textContent,
     fresh: lines('.wn-run .wn-line'), past: s.querySelectorAll('.wn-bed .wn-row').length, days: lines('summary'),
     openDays: s.querySelectorAll('details[open]').length, left: lines('.wn-left'), note: s.querySelector('.wn-note').textContent,
     focus: document.activeElement.id || document.activeElement.className || document.activeElement.tagName,
     bar: document.querySelector('.bar').getBoundingClientRect().height,
-    wide: Math.max(document.documentElement.scrollWidth - innerWidth, s.querySelector('.wn-body').scrollWidth - s.querySelector('.wn-body').clientWidth),
+    wide: Math.max(document.documentElement.scrollWidth - innerWidth, s.querySelector('.side-body').scrollWidth - s.querySelector('.side-body').clientWidth),
   };
 }"""
 
@@ -68,7 +69,7 @@ CONTRAST = """() => {
     return up.reduce((on, css) => rgb(css, on), [0, 0, 0]);
   };
   const ratios = [];
-  for (const el of document.querySelectorAll('#whatsnew *, #whatsnew-open *')) {
+  for (const el of document.querySelectorAll('#whatsnew *, #whatsnew-mark *')) {
     if (![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || !el.checkVisibility()) continue;
     const on = ground(el), ink = rgb(getComputedStyle(el).color, on);
     const [a, b] = [light(on), light(ink)].sort((x, y) => y - x);
@@ -86,7 +87,7 @@ def view(page, v):
 
 
 def opened(page):
-    """Click the mark and wait out the sheet's slide."""
+    """Click the icon and wait out the drawer's slide."""
     page.click("#whatsnew-open")
     page.wait_for_function("document.querySelector('#whatsnew .wn-body').childElementCount > 0")
     page.wait_for_timeout(320)
@@ -96,45 +97,47 @@ def opened(page):
 def mark_shows_only_what_is_new(wall):
     page = open_app(wall, 1920, 1000)
     got = page.evaluate(STATE)
-    wall.check(not got["mark"], "no list, no mark", got["mark"])
+    wall.check(got["icon"] and not got["mark"] and got["name"] == "What's new", "no list: the icon, and no dot", got)
     for v, shows, what in (
-        (SEEN, False, "nothing new: no mark"),
-        (VIEW, True, "something new: the mark"),
-        ({**VIEW, "mark": False}, False, "off in Settings: no mark"),
-        ({**SEEN, "first": True}, True, "before a first look: the mark"),
-        (None, False, "the list gone: no mark"),
+        (SEEN, False, "nothing new: no dot"),
+        (VIEW, True, "something new: the dot"),
+        ({**VIEW, "mark": False}, False, "off in Settings: no dot"),
+        ({**SEEN, "first": True}, True, "before a first look: the dot"),
+        (None, False, "the list gone: no dot"),
         (VIEW, True, "and back"),
     ):
         view(page, v)
         got = page.evaluate(STATE)
-        wall.check(got["mark"] == shows and not got["open"], f"{what}, and nothing opens by itself", got)
-    wall.check(got["title"] == "17 changes since you last looked" and len(got["faces"]) == 3, "it says how many, with the faces of who made them", got)
-    was = got["faces"]
+        wall.check(got["icon"] and got["mark"] == shows and (got["name"] != "What's new") == shows and not got["open"], f"{what}, said in its name too, and nothing opens by itself", got)
+    said = "What's new: 17 changes since you last looked, made by "
+    wall.check(got["name"].startswith(said) and page.text_content("#whatsnew-open .vs-tip") == got["name"], "its name and its tip say how many, and who made them", got["name"])
+    was = got["name"]
     page.evaluate("window.__theme.onmessage('professions')")
     page.wait_for_function("document.documentElement.dataset.theme === 'professions'")
-    got = page.evaluate(STATE)["faces"]
-    wall.check(len(got) == 3 and all("professions" in f for f in got) and got != was, "its faces follow the character set", got)
+    got = page.evaluate(STATE)["name"]
+    wall.check(got.startswith(said) and got != was, "the names follow the character set", got)
     page.close()
 
 
-def mark_costs_the_bar_no_height(wall):
-    """The mark never makes a bar of two rows taller; at 1300 px it may start the second row, as Open work's text line did on its own before #777."""
+def the_dot_moves_nothing(wall):
+    """The icon is there at every width, news or none, and its dot takes no room (what the icon costs: the wall suite's work_icon_costs_no_row)."""
+    at = "[...document.querySelectorAll('.bar button')].filter((b) => b.checkVisibility()).map((b) => { const r = b.getBoundingClientRect(); return [b.id, r.x, r.y, r.width]; })"
     for width in (1920, 1300, 1100, 945, 420):
         page = open_app(wall, width, 1000)
         page.evaluate("(v) => window.__ci.onmessage(v)", BACKLOG)
         page.wait_for_timeout(100)
-        before = page.evaluate(STATE)["bar"]
+        icon, before = page.evaluate(STATE)["icon"], page.evaluate(at)
         view(page, VIEW)
         got = page.evaluate(STATE)
-        wall.check(got["mark"] and got["bar"] <= (max(before, 95) if width == 1300 else before) and got["wide"] <= 0, f"at {width} px the mark leaves the bar as tall as it was, or in two rows at 1300", [before, got["bar"], got["wide"]])
+        wall.check(icon and got["mark"] and page.evaluate(at) == before and got["wide"] <= 0, f"at {width} px the icon stands in the bar and its dot moves nothing", [icon, got["mark"], got["wide"]])
         page.close()
 
 
-def sheet_opens_reads_and_closes(wall):
+def drawer_opens_reads_and_closes(wall):
     page = open_app(wall, 1920, 1000)
     view(page, VIEW)
     got = opened(page)
-    wall.check(got["open"] and got["focus"] == "wn-close", "the click opens it, the focus on Close", got["focus"])
+    wall.check(got["mode"] == "docked" and got["focus"] == "whatsnew-title", "the click opens the drawer beside the wall, the focus on its title", got["focus"])
     wall.check(got["sum"].startswith("17 changes came in since you last looked, made by "), "one line first", got["sum"])
     wall.check(got["fresh"] == [c["line"] for c in FRESH], "a line a pull request, newest first", got["fresh"][:3])
     wall.check(got["openDays"] == 0 and len(got["days"]) > 1, "past days stay folded under it", got["days"])
@@ -145,24 +148,58 @@ def sheet_opens_reads_and_closes(wall):
     # The app's answer to the look: what is on show stays marked while it is read.
     view(page, SEEN)
     got = page.evaluate(STATE)
-    wall.check(len(got["fresh"]) == 17 and not got["mark"], "read, the mark goes and the sheet keeps what was new", [len(got["fresh"]), got["mark"]])
+    wall.check(len(got["fresh"]) == 17 and not got["mark"], "read, the dot goes and the drawer keeps what was new", [len(got["fresh"]), got["mark"]])
     page.keyboard.press("Escape")
     page.wait_for_timeout(350)
     got = page.evaluate(STATE)
-    wall.check(not got["open"] and got["focus"] == "settings-open", "Escape closes it, and the focus has a place to go", got["focus"])
-    # Opened again from the keyboard with something newer, then shut by a click beside it.
+    wall.check(not got["open"] and got["focus"] == "whatsnew-open", "Escape closes it, and its icon has the focus", got["focus"])
+    # Opened again from the keyboard with something newer, over the page of a narrow window, then shut by a click beside it.
+    page.set_viewport_size({"width": 945, "height": 1000})
     view(page, VIEW)
     page.focus("#whatsnew-open")
     page.keyboard.press("Enter")
     page.wait_for_timeout(350)
-    wall.check(page.evaluate(STATE)["open"], "Enter opens it too", None)
-    page.mouse.click(300, 40)
+    wall.check(page.evaluate(STATE)["mode"] == "modal", "Enter opens it too, over the page where that is narrow", None)
+    page.mouse.click(150, 500)
     page.wait_for_timeout(350)
     wall.check(not page.evaluate(STATE)["open"], "a click beside it closes it", None)
     page.close()
 
 
-def sheet_says_what_it_leaves_out(wall):
+def left_open_it_keeps_up_and_waits(wall):
+    """A drawer beside the wall may stand there all day: what comes in joins the list, Settings leaves it as it was, and one that opens with the page is no look."""
+    older = {**VIEW, "held": {"app": 1, "fleet": 1}, "new": 14, "changes": VIEW["changes"][3:]}
+    page = open_app(wall, 1920, 1000)
+    view(page, older)
+    opened(page)
+    page.evaluate("document.querySelector('#whatsnew .side-body').scrollTop = 200")
+    view(page, {**VIEW, "new": 3, "changes": [{**c, "new": i < 3} for i, c in enumerate(VIEW["changes"])]})
+    got = page.evaluate(STATE)
+    top = page.evaluate("document.querySelector('#whatsnew .side-body').scrollTop")
+    wall.check(got["fresh"] == [c["line"] for c in FRESH] and got["mark"] and top == 200, "what comes in while it is open joins the list, which loses nothing and stays where it was", [len(got["fresh"]), got["mark"], top])
+    view(page, SEEN)
+    page.click("#settings-open")
+    page.wait_for_timeout(100)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    got = page.evaluate(STATE)
+    wall.check(got["open"] and len(got["fresh"]) == 17, "back from Settings it is as it was", [got["open"], len(got["fresh"])])
+    looks = page.evaluate(CALLS, "whatsnew_seen")
+    page.click("#whatsnew .side-close")
+    page.wait_for_timeout(100)
+    now = page.evaluate(CALLS, "whatsnew_seen")
+    wall.check(looks == [{"held": older["held"]}] and now == [*looks, {"held": VIEW["held"]}], "closing it is the look of what came in meanwhile", [looks, now])
+    page.close()
+    page = open_app(wall, 1920, 1000, init="localStorage.setItem('klepsydra.whatsnew.view', 'docked');")
+    was = page.evaluate(STATE)
+    view(page, VIEW)
+    got = page.evaluate(STATE)
+    looks = page.evaluate(CALLS, "whatsnew_seen")
+    wall.check(was["open"] and len(got["fresh"]) == 17 and got["mark"] and looks == [], "left open, it opens with the page, fills as the list comes, and that is no look", [was["open"], len(got["fresh"]), looks])
+    page.close()
+
+
+def drawer_says_what_it_leaves_out(wall):
     page = open_app(wall, 945, 1000)
     bumps = [{**c, "deps": True} for c in FRESH[:3]]
     for v, want in (
@@ -232,11 +269,12 @@ def settings_hold_the_switch_and_past_updates(wall):
     past.click()
     page.wait_for_timeout(350)
     got = page.evaluate(STATE)
-    wall.check(got["open"] and got["sum"] == "Nothing new since you last looked." and got["openDays"] == 1 and got["past"] > 20, "Past updates opens the list, its newest day unfolded", got)
+    left = page.evaluate("document.getElementById('settings').hidden")
+    wall.check(left and got["open"] and got["sum"] == "Nothing new since you last looked." and got["openDays"] == 1 and got["past"] > 20, "Past updates goes back to the wall with the list open, its newest day unfolded", [left, got])
     page.keyboard.press("Escape")
     page.wait_for_timeout(350)
-    got = page.evaluate("[document.getElementById('settings').hidden, document.getElementById('whatsnew').matches(':popover-open'), document.activeElement.textContent]")
-    wall.check(got == [False, False, "Past updates"], "Escape closes the list alone and gives the focus back", got)
+    got = page.evaluate(STATE)
+    wall.check(not got["open"] and got["focus"] == "whatsnew-open", "Escape closes the list, its icon in reach", got["focus"])
     page.close()
 
 
@@ -306,10 +344,9 @@ def words_stand_out(wall):
             page = open_app(wall, width, height, scheme=scheme)
             view(page, {**VIEW, "waiting": {"app": 2, "fleet": 0}})
             shot(page, f"mark-{width}-{scheme}", clip={"x": 0, "y": 0, "width": width, "height": 240})
-            least = page.evaluate(CONTRAST)
             opened(page)
             page.evaluate("document.querySelector('#whatsnew details').open = true")
-            least = min(least, page.evaluate(CONTRAST))
+            least = page.evaluate(CONTRAST)
             wall.check(least[0] >= 4.5, f"every word keeps 4.5:1, {scheme} at {width}", least)
             page.wait_for_timeout(1300)
             page.evaluate("document.querySelector('#whatsnew details').open = false")
@@ -361,7 +398,7 @@ def phone_reads_and_never_writes(wall):
                 wall.check(bar <= alone, "phone: the mark costs the one-row bar no height", [bar, alone])
                 shot(page, f"mark-390-{scheme}", clip={"x": 0, "y": 0, "width": 390, "height": 240})
                 page.tap("#status-open")
-                page.tap("#whatsnew-open")
+                page.tap("#whatsnew-mark")
                 page.wait_for_selector(".wn-run")
                 page.wait_for_timeout(1600)
                 wall.check(page.evaluate("!document.querySelector('.sheet[open]') && document.getElementById('whatsnew').contains(document.activeElement)"), "phone: it opens in the status sheet's place, with the focus", None)
@@ -369,14 +406,14 @@ def phone_reads_and_never_writes(wall):
                 wall.check(got["fresh"] == [c["line"] for c in FRESH] and "since you last looked on the PC" in got["sum"], "phone: the same list", [len(got["fresh"]), got["sum"]])
                 box = page.evaluate("(({ width, height }) => [width, height])(document.getElementById('whatsnew').getBoundingClientRect())")
                 wall.check(box == [390, 844] and got["wide"] <= 0, "phone: the whole screen, nothing cut off", [box, got["wide"]])
-                small = page.evaluate("""[...document.querySelectorAll('#whatsnew button, #whatsnew summary')].map((b) => b.getBoundingClientRect())
+                small = page.evaluate("""[...document.querySelectorAll('#whatsnew button, #whatsnew summary')].filter((b) => b.checkVisibility()).map((b) => b.getBoundingClientRect())
                   .filter((r) => r.width < 44 || r.height < 44).length""")
                 least = page.evaluate(CONTRAST)
                 wall.check(small == 0 and least[0] >= 4.5, f"phone: finger-size targets and 4.5:1 words, {scheme}", [small, least])
                 link = page.evaluate("(({ href, target, rel }) => [href, target, rel])(document.querySelector('.wn-run a.wn-line'))")
                 wall.check(link == [f"https://github.com/ajbarea/klepsydra/pull/{FRESH[0]['pr']}", "_blank", "noopener noreferrer"], "phone: a line links its pull request", link)
                 shot(page, f"sheet-390-{scheme}")
-                page.tap(".wn-close")
+                page.tap("#whatsnew .side-close")
                 page.wait_for_timeout(350)
                 wall.check(not page.evaluate(STATE)["mark"] and not page.locator("#status-open[data-news]").count(), "phone: looked at, its mark goes, and the dot", None)
                 page.reload()
@@ -396,9 +433,10 @@ def phone_reads_and_never_writes(wall):
 
 CASES = (
     mark_shows_only_what_is_new,
-    mark_costs_the_bar_no_height,
-    sheet_opens_reads_and_closes,
-    sheet_says_what_it_leaves_out,
+    the_dot_moves_nothing,
+    drawer_opens_reads_and_closes,
+    left_open_it_keeps_up_and_waits,
+    drawer_says_what_it_leaves_out,
     links_open_through_the_app,
     settings_hold_the_switch_and_past_updates,
     switch_works_before_any_list,

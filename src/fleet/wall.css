@@ -227,12 +227,15 @@ button.bar-icon:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(-
 .bi-mark { position: absolute; right: 1px; bottom: 1px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--wall-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--text-dim); font: 700 9px/1 var(--font); }
 .bi-mark[hidden] { display: none; }
 .bi-mark svg { width: 13px; height: 13px; stroke-width: 1.4; }
+.bi-dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px var(--wall-bg); } /* something new; never amber, which means needs you */
+.bi-dot[hidden] { display: none; }
 .bi-mark[data-tone="stale"] { box-shadow: inset 0 0 0 1px var(--tone-needs); }
 /* What a narrow window has no room for goes under More (barfit.js picks). */
 .more-open svg { stroke-width: 3; }
-.bar:not([data-tuck="tools"], [data-tuck="all"]) .more-open,
-.bar:is([data-tuck="tools"], [data-tuck="all"]) .tools,
-.bar[data-tuck="all"] .size-switch { display: none; }
+.bar:not([data-tuck="tools"], [data-tuck="all"], [data-tuck="news"]) .more-open,
+.bar:is([data-tuck="tools"], [data-tuck="all"], [data-tuck="news"]) .tools,
+.bar:is([data-tuck="all"], [data-tuck="news"]) .size-switch,
+.bar[data-tuck="news"] #whatsnew-open { display: none; }
 .tally { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: baseline; color: var(--text-dim); }
 /* The room Open work's icon takes on Agents (clock.css has Streams'), so under Windows' own buttons no window gets a taller bar for it. */
 @media (width < 1440px) {

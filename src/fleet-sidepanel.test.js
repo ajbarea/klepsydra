@@ -250,6 +250,18 @@ test("Escape during a drag of the edge takes the drag back and closes nothing; s
   assert.deepEqual([h.panel.view, h.dialog.modal, h.panel.resizing], ["docked", true, false]);
 });
 
+test("a figure stands in the header where a drawer has one, and it is told when it opens by itself", () => {
+  const art = new El("span");
+  const told = [];
+  const h = drawer({ name: "whatsnew", art, onOpen: (byItself) => told.push(byItself) });
+  assert.deepEqual([h.part("art").contains(art), h.part("art").getAttribute("aria-hidden")], [true, "true"]);
+  h.button.send("click");
+  h.edge.hold();
+  h.edge.release();
+  assert.deepEqual(told, [false, true]);
+  assert.equal(drawer({ name: "work" }).part("art"), null, "the others have none");
+});
+
 test("closed as a page, its drawer starts shut next time", () => {
   const h = drawer({ name: "needs" });
   h.button.send("click");
@@ -347,7 +359,7 @@ test("#809: the drawer's default width keeps chip, title and Done in one row; it
   const shell = await readFile(new URL("./fleet/sidepanel.css", import.meta.url), "utf8");
   assert.match(rooms, /\.side-panel \.needs-room \{[^}]*padding: 0 0 64px;[^}]*container: needs \/ inline-size;/, "the container is the room");
   assert.match(shell, /--side-pad: var\(--space-8\);/);
-  assert.match(shell, /\.side-body \{[^}]*padding: var\(--space-3\) var\(--space-8\) 32px var\(--side-pad\);/, "inside the padded body");
+  assert.match(shell, /\.side-body \{[^}]*padding: var\(--space-3\) var\(--space-8\) calc\([^;]*\) var\(--side-pad\);/, "inside the padded body");
   assert.ok(narrow > 0 && pad > 0, `${narrow} ${pad}`);
   assert.ok(side.WIDTH.initial - 2 * pad > narrow, `default content ${side.WIDTH.initial - 2 * pad}px stays one row above ${narrow}px`);
   assert.ok(side.WIDTH.min - 2 * pad <= narrow, `the ${side.WIDTH.min}px minimum stacks`);
