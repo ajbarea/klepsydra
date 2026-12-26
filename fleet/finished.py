@@ -42,7 +42,7 @@ class Found(NamedTuple):
 class Survey(NamedTuple):
     finished: list[Found]
     kept: list[Found]  # merged, closed or all in the default branch, and still not taken
-    rest: int  # worktrees and branches not named above: open, unfinished, locked or in use, or
+    rest: list[Found]  # worktrees and branches not named above: open, unfinished, locked or in use, or
     # not settled, as some branch has changed on GitHub since the last fetch
     remote: int  # branches on GitHub that none of these names; cleanup never touches one
     unread: list[tuple[str, str]]  # (repo, why)
@@ -148,7 +148,7 @@ def sound(one: Found) -> bool:
 
 def survey(clock: Callable[[], float] = time.time) -> Survey:
     """What techne calls finished now. It goes out of date at once: ask again before acting on it."""
-    done, kept, unread, rest, remote = [], [], [], 0, 0
+    done, kept, unread, rest, remote = [], [], [], [], 0
     try:
         for repo in ask():
             if repo["error"]:
@@ -175,7 +175,7 @@ def survey(clock: Callable[[], float] = time.time) -> Survey:
                 elif item["left"] or item["pr_number"]:  # the last: merged, and in use now
                     kept.append(one)
                 elif one.kind in TAKEN:
-                    rest += 1
+                    rest.append(one)
                 elif one.kind == "remote-branch":
                     remote += 1
     except (LookupError, TypeError, AttributeError, ValueError) as exc:

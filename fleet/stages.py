@@ -16,7 +16,7 @@ import re
 import stat
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -134,6 +134,15 @@ def read(top: Path) -> tuple[dict[str, str], int, float]:
                 size += told.st_size
         subs[:] = [s for s in subs if s not in MADE and os.path.normpath(os.path.join(inside, s)) not in MADE_AT]
     return ids, size, newest
+
+
+def size(found: Iterable[dict]) -> int:
+    """The bytes of FOUND, each a Stage as a dict; what could not be measured counts as none."""
+    return sum(s["source"] + (s["target"] or 0) for s in found)
+
+
+def gb(size: int) -> str:
+    return f"{size / 1e9:.1f} GB" if size >= 1e8 else f"{size / 1e6:.0f} MB"
 
 
 def compiled(top: Path) -> int | None:

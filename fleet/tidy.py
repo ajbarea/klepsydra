@@ -3,7 +3,8 @@
 Usage:
     fleet tidy report        what is finished, what looks finished but is held, which Windows
                              build folders can go, and what in the briefing is done or has no
-                             end date; it moves nothing
+                             end date; it moves nothing. With --save (the daily timer) it is
+                             also kept in $FLEET_STATE/tidy, and compared with those before
     fleet tidy held          what cleanup moved to the holding folder, and the command for each
     fleet tidy undo ID ...   put it back exactly where it was; whatever stands there now stays
 
@@ -14,7 +15,9 @@ and nothing removes it there yet: a date that passed is only said.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
+import io
 import os
 import sys
 import time
@@ -29,6 +32,7 @@ import briefing  # noqa: E402
 import finished  # noqa: E402
 import holding  # noqa: E402
 import stages  # noqa: E402
+import week  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
 
 NOW = float(os.environ.get("FLEET_NOW") or time.time())
@@ -90,54 +94,91 @@ def briefing_report() -> int:
     return failed
 
 
-def report() -> int:
-    """Print what cleanup would take and what it would leave, and move nothing."""
+def report(seen: dict | None = None) -> int:
+    """Print what cleanup would take and what it would leave, and move nothing. SEEN is given what
+    each half found."""
+    seen = {} if seen is None else seen
     with ThreadPoolExecutor(1) as pool:  # each of the two takes a minute or more
         asked = pool.submit(stages.survey)
-        failed = work_report()
-        failed |= stages_report(asked)
+        failed = work_report(seen)
+        failed |= stages_report(asked, seen)
+    failed |= before_report(seen)
     failed |= briefing_report()
     print("Nothing was moved: this is a report.")
     return failed
 
 
-def gb(size: int) -> str:
-    return f"{size / 1e9:.1f} GB" if size >= 1e8 else f"{size / 1e6:.0f} MB"
+def save_report() -> int:
+    """The same, kept with those of the days before."""
+    seen: dict = {}
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said):
+            failed = report(seen)
+    finally:
+        print(said.getvalue(), end="")
+    try:
+        at = week.save(week.record(NOW, seen.get("work"), seen.get("stages")), said.getvalue())
+    except OSError as exc:
+        print(f"fleet tidy: the report was not saved: {shown(exc)}", file=sys.stderr)
+        return 1
+    print(f"Saved as {shown(at)}")
+    return failed
 
 
-def stages_report(asked: Future[list[stages.Stage]]) -> int:
+def before_report(seen: dict) -> int:
+    """What a saved report called finished and this one does not."""
+    try:
+        earlier, bad = week.saved()
+    except OSError as exc:
+        print(f"earlier reports: not looked at: {shown(exc)}")
+        return 1
+    back = week.taken_back(week.record(NOW, seen.get("work"), seen.get("stages")), earlier)
+    if earlier or bad:
+        print(f"{len(back)} called finished by one of {len(earlier)} earlier reports, and not now" + (":" if back else ""))
+    for line in back:
+        print(f"  {shown(line)}")
+    for name in bad:
+        print(f"  {shown(name)} in {shown(week.folder())} cannot be read")
+    return 1 if bad else 0
+
+
+def stages_report(asked: Future[list[stages.Stage]], seen: dict | None = None) -> int:
     """The Windows build folders on C:."""
     try:
         found = asked.result()
     except (finished.Unread, OSError, ValueError) as exc:
         print(f"Windows build folders: not looked at, so all stay: {shown(exc)}")
         return 1
+    if seen is not None:
+        seen["stages"] = found
     if not found:
         print(f"Windows build folders: none in {shown(stages.root())}")
         return 0
     made = sum(s.target or 0 for s in found)
     size = sum(s.source for s in found) + made
-    print(f"Windows build folders: {len(found)} with {gb(size)}, of it {gb(made)} compiled output:")
+    print(f"Windows build folders: {len(found)} with {stages.gb(size)}, of it {stages.gb(made)} compiled output:")
     for s in sorted(found, key=lambda s: s.stays):
-        big = f"{gb(s.source + (s.target or 0))}{'' if s.target is not None else ' and more'}"
+        big = f"{stages.gb(s.source + (s.target or 0))}{'' if s.target is not None else ' and more'}"
         print(f"  {shown(s.name)} ({big}): {'stays' if s.stays else 'can go'}: {shown(s.why)}")
     return 0
 
 
-def work_report() -> int:
+def work_report(seen: dict) -> int:
     """The worktrees and branches of every repo."""
     try:
-        done, kept, rest, remote, unread = finished.survey()
+        seen["work"] = found = finished.survey()
     except finished.Unread as exc:
-        print(f"fleet tidy: {shown(exc)}; no worktree or branch counts as finished", file=sys.stderr)
+        print(f"fleet tidy: {shown(exc)}; no worktree or branch counts as finished")
         return 1
+    done, kept, rest, remote, unread = found
     print(f"{len(done)} finished" + (":" if done else ""))
     for f in done:
         print(f"  {shown(f.repo)}: {f.kind} {shown(f.name)}: {shown(f.why)}")
     print(f"{len(kept)} kept, though merged, closed, moved or in the default branch" + (":" if kept else ""))
     for f in kept:
         print(f"  {shown(f.repo)}: {f.kind} {shown(f.name)}: {shown(f.why)}")
-    print(f"{rest} more worktrees and branches are open, unfinished, in use or not settled")
+    print(f"{len(rest)} more worktrees and branches are open, unfinished, in use or not settled")
     print(f"{remote} more branches on GitHub, which this never touches")
     for repo, why in unread:
         print(f"{shown(repo)}: not looked at, so all of it stays: {shown(why)}")
@@ -189,7 +230,8 @@ def main(argv: list[str]) -> int:
         prog="fleet tidy", description="The fleet's one cleanup. It deletes nothing."
     )
     sub = ap.add_subparsers(dest="cmd", metavar="report | held | undo")
-    sub.add_parser("report", help="what is finished and what is held; it moves nothing")
+    p = sub.add_parser("report", help="what is finished and what is held; it moves nothing")
+    p.add_argument("--save", action="store_true", help="keep it, as the daily timer does")
     sub.add_parser("held", help="what is in the holding folder, and how to get it back")
     p = sub.add_parser("undo", help="put held items back exactly where they were")
     p.add_argument("ids", nargs="*", metavar="ID")  # "*": an unknown flag is named, not "ID"
@@ -203,7 +245,9 @@ def main(argv: list[str]) -> int:
         applog.setup("fleet", fleet_version(), file=holding.state_dir() / "log/tidy.log")
         if args.cmd == "undo":
             return undo(args.ids)
-        return report() if args.cmd == "report" else held()
+        if args.cmd == "report":
+            return save_report() if args.save else report()
+        return held()
     except holding.Refused as exc:
         print(f"fleet tidy: {shown(exc)}", file=sys.stderr)
         return 1

@@ -43,7 +43,8 @@
 #                         --if-changed only a mode not yet applied, --check only report
 #   fleet pause NAME WHY  set aside an agent whose session is gone (paused.tsv keeps its row)
 #   fleet unpause NAME    put it back; the next fleet recover launches it
-#   fleet tidy report     what is finished in every repo and in the briefing, and what is held and why; it moves nothing (#621)
+#   fleet tidy report     what is finished in every repo and in the briefing, and what is held and why; it moves nothing (#621);
+#                         --save keeps it beside those of the days before, as the daily timer does
 #   fleet tidy held | undo ID...  what cleanup moved to the holding folder, and the way back (#621)
 #   fleet shots [--apply] prune the briefing's decided and old screenshots (dry run without --apply)
 #   fleet push-guard install [DIR] | handoff PR [-R OWNER/REPO]
