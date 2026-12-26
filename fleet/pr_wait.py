@@ -4,10 +4,11 @@
 real jobs are not listed yet. This asks the base branch which checks it requires (its protection
 and its rulesets), and one of those that is not listed yet is waited for. Where nothing is
 required, every workflow run, check and status of the commit must finish, and a new commit first
-gets START_S for its runs to appear.
+gets 3 minutes (START_S) for its runs to appear.
 
 It prints one line and exits
-  0  ready: every required check passed on the newest commit
+  0  ready: every required check passed on the newest commit (or the repo has no workflow, and the
+     line says that no test ran)
   1  failed: a check failed; the line names it, with a link
   2  the command was typed wrong
   3  cannot finish: conflicts, a draft, closed, no run started, or GitHub cannot be asked
@@ -15,7 +16,8 @@ It prints one line and exits
 
 It reads once a minute for at most an hour: FLEET_PR_WAIT_EVERY and FLEET_PR_WAIT_TIMEOUT, in
 seconds, change that. A new push starts the wait again on the new commit, within the same limit.
-A read that fails decides nothing. It only reads; each round goes to log/pr-wait.log.
+A read that fails decides nothing. It only reads GitHub. What it waits for goes to
+log/pr-wait.log in the fleet's state folder.
 """
 # research(2026-12), docs.github.com:
 # - troubleshooting-required-status-checks: success, skipped and neutral pass; the newest commit
