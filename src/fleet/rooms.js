@@ -9,6 +9,7 @@ import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren, usabl
 import { startedNeeding } from "./model.js";
 import { createEdge, createSidePanel } from "./sidepanel.js";
 import { mark } from "./chipview.js";
+import { keyFor, keyRow, keysTo, wearKeys } from "./keys.js";
 
 export const LAYOUTS = ["B", "D", "E"];
 export const DEFAULT_LAYOUT = "B";
@@ -101,8 +102,10 @@ export function go({ base, open }, to, covers) {
 }
 export const viewOf = ({ base, open }, covers) => (open && covers ? "needs" : base);
 
-/** Focus sits in a text field, whose keys are its own. */
-export const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
+/** Inputs that take no text: a switch or a slider. */
+const NO_TEXT = /^(checkbox|radio|range|color|file|button|submit|reset|image)$/;
+/** Focus sits in a text field, whose keys are its own; a list's letters pick in it. */
+export const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(TEXTAREA|SELECT)$/.test(a.tagName) || (a.tagName === "INPUT" && !NO_TEXT.test(a.type))));
 
 /**
  * Whether a key press is the page's to act on: no other handler took it, no
@@ -115,24 +118,14 @@ export function pageKey(e, ctx) {
 }
 
 /**
- * The room's action for a key press, or null to leave it alone. `ctx`:
+ * The room's action for a key press (keys.js has the list), or null to leave it alone. `ctx`:
  * `view` ("needs" while Needs you is open, else "agents" or "day"), `typing` (focus in a text field), `modal` (a
  * dialog, popover or menu is open), `control` (focus on a button, link or
  * summary, whose Enter and Space are its own) and `jump` (a jump toast is up).
  */
 export function keyAction(e, ctx) {
   if (!pageKey(e, ctx)) return null;
-  const k = e.key;
-  const steps = { j: "down", ArrowDown: "down", k: "up", ArrowUp: "up" };
-  if (ctx.view === "needs" && steps[k] && !(ctx.control && k.startsWith("Arrow"))) return steps[k];
-  if (e.repeat) return null;
-  if (k === "n" || k === "N") return "needs";
-  if (k === "a" || k === "A") return "agents";
-  if (k === "t" || k === "T") return "day";
-  if (k === "Escape") return ctx.view === "needs" || ctx.view === "day" ? "back" : null;
-  if (k === "Enter") return ctx.control ? null : ctx.jump ? "jump" : ctx.view === "needs" ? "open" : null;
-  if (ctx.view !== "needs") return null;
-  return { o: "open", e: "done", u: "undo", c: "copy" }[k] ?? null;
+  return keyRow(e, "rooms", ctx.view, (r) => (r.held || !e.repeat) && !(r.free && ctx.control) && (r.act !== "jump" || ctx.jump))?.act ?? null;
 }
 
 /**
@@ -200,16 +193,6 @@ const button = (doc, cls, text, label) => {
   if (label) b.setAttribute("aria-label", label);
   return b;
 };
-
-/** Say on `button` that `key` presses it: to a screen reader and in its tooltip; no key when null. */
-function nameKey(button, key) {
-  if (key) button.setAttribute("aria-keyshortcuts", key);
-  else button.removeAttribute("aria-keyshortcuts");
-  const cap = button.querySelector("kbd");
-  if (!cap) return;
-  cap.hidden = !key;
-  cap.textContent = key === "Escape" ? "Esc" : key;
-}
 
 /** A hover waits this long before naming a segment, so a pointer passing over shows nothing. */
 export const TIP_HOVER_MS = 400;
@@ -295,7 +278,8 @@ export function wireTips(segs, doc = document) {
  * `onView(view)` after the view in the wall's place changes, which Amber
  * Door's drawer opening or shutting beside it does not;
  * `poolShows()` whether Today is on screen with its amber pool, which then
- * answers a new ask itself, unless the drawer lies over it.
+ * answers a new ask itself, unless the drawer lies over it; `escapeHeld()`
+ * whether Today takes Escape for itself first (a card, a pinned stream).
  */
 export function createRooms({
   doc = document,
@@ -314,6 +298,7 @@ export function createRooms({
   onLayout = () => {},
   onView = () => {},
   poolShows = () => false,
+  escapeHeld = () => false,
   countAll = null, // how many cards are under the tab, where it counts them all and not only the working ones
   now = () => new Date(),
 }) {
@@ -347,6 +332,8 @@ export function createRooms({
     name: "needs", title: "Needs you", dialog: drawer, content: slot, button: needsPill, tab, edge,
     active: () => inDrawer(),
     wireButton: false,
+    // Its Escape is the page's too, and an open row's first.
+    escapes: () => !(expandedKey && room.contains(doc.activeElement)),
     onOpen: () => {
       at = go(at, "needs", covers());
       settle();
@@ -385,15 +372,31 @@ export function createRooms({
     const view = shown();
     agentsPill.setAttribute("aria-pressed", String(view === "agents"));
     dayPill?.setAttribute("aria-pressed", String(view === "day"));
-    // In Streams, A moves the picture and T leaves (#1129): the way back is Esc, and Today names no key.
-    nameKey(agentsPill, view === "day" ? "Escape" : "A");
-    if (dayPill) nameKey(dayPill, view === "day" ? null : "T");
+    paintKeys();
     for (const t of tabs.querySelectorAll("[data-view]")) {
       t.setAttribute("aria-pressed", String(t.dataset.view === view));
       t.classList.toggle("is-amber", t.dataset.view === "needs" && n > 0);
       const badge = t.querySelector(".pt-count");
       if (badge) badge.textContent = t.dataset.view === "needs" ? String(n) : String(agents);
     }
+  }
+
+  /** Whether Esc has something else to do before it leaves Today: a drawer, a card, a pinned stream or a message. */
+  const escTaken = () => (at.open && inDrawer()) || escapeHeld() || toastCtl.count() > 0 || Boolean(doc.activeElement?.closest?.("dialog[open]"));
+  /** The keys the header's buttons name: those that do on this view, as it stands, what the button does (#1129). */
+  function paintKeys() {
+    const view = shown();
+    const to = (goes) => keysTo(goes, view).filter((r) => r.key !== "Escape" || !escTaken());
+    wearKeys(needsPill, to("needs"), "Needs you");
+    wearKeys(agentsPill, to("agents"));
+    if (dayPill) wearKeys(dayPill, to("day"));
+  }
+  /** Done and Answer name their key on the row the keys act on, and on no other. */
+  function rowKeys(row, current) {
+    const [done, answer] = [row.querySelector(".ny-done"), row.querySelector(".ny-answer")];
+    const to = (goes) => (current ? keysTo(goes, "needs") : []);
+    if (done) wearKeys(done, writer ? to("done") : [], writer ? "Remove this item from the Needs you file" : "Marking done writes the file in the app only");
+    if (answer) wearKeys(answer, answer.dataset.why ? [] : to("open"), answer.dataset.why || "Open its terminal");
   }
 
   function paintBody() {
@@ -475,7 +478,6 @@ export function createRooms({
       (inLinks ? links : acts).append(c);
     }
     const done = button(doc, "ny-done", "Done", `Done: ${item.title}`);
-    done.title = writer ? "Remove this item from the Needs you file (E)" : "Marking done writes the file in the app only";
     if (!writer) setOff(done, true);
     acts.append(done);
     row.append(lead, main, acts);
@@ -498,7 +500,7 @@ export function createRooms({
     main.append(who, el(doc, "p", "ny-detail", c.ask ?? c.pill?.label ?? "Waiting on you"));
     const acts = el(doc, "div", "ny-acts");
     const answer = button(doc, "ny-answer", "Answer", `Answer ${c.name} in its terminal`);
-    answer.title = c.jump?.why ?? "Open its terminal (Enter)";
+    answer.dataset.why = c.jump?.why ?? "";
     setOff(answer, !invoke || !c.jump?.enabled);
     const show = button(doc, "ny-card", "Show card", `Show ${c.name}'s card`);
     const said = el(doc, "span", "ny-said");
@@ -594,6 +596,7 @@ export function createRooms({
             }
             row.classList.toggle("is-focused", layout === "E" ? r.key === expandedKey : r.key === focusKey);
             row.setAttribute("aria-current", String(r.key === focusKey));
+            rowKeys(row, r.key === focusKey);
             const toggle = row.querySelector(".ny-title-toggle");
             if (toggle) toggle.setAttribute("aria-expanded", String(r.key === expandedKey));
           },
@@ -645,11 +648,13 @@ export function createRooms({
     for (const r of rows()) {
       r.classList.toggle("is-focused", layout === "E" ? r.dataset.key === expandedKey : r === row);
       r.setAttribute("aria-current", String(r === row));
+      rowKeys(r, r === row);
       const toggle = r.querySelector(".ny-title-toggle");
       if (toggle) toggle.setAttribute("aria-expanded", String(r.dataset.key === expandedKey));
     }
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: "nearest" });
+    panel.markKeys(); // an open row has Escape before the drawer
     return row;
   }
 
@@ -670,6 +675,7 @@ export function createRooms({
     expandedKey = expandedKey === key ? null : key;
     paintRoom();
     rows().find((r) => r.dataset.key === key)?.focus({ preventScroll: true });
+    panel.markKeys();
     if (live) live.textContent = `${item.title} ${expandedKey === key ? "expanded" : "collapsed"}`;
   }
 
@@ -692,7 +698,7 @@ export function createRooms({
   function open(item) {
     const link = item?.links.find((l) => l.opens);
     if (link) openUrl(link.url);
-    else showToast(item?.links.length ? "This link opens from the file only; C copies it." : "This item has no link to open.");
+    else showToast(item?.links.length ? `This link opens from the file only; ${keyFor("copy")} copies it.` : "This item has no link to open.");
   }
 
   /** The model of `text`; a file the room cannot read is a problem line, never a frozen room. */
@@ -843,6 +849,10 @@ export function createRooms({
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: inside(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
   if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill, ...named].filter(Boolean), doc);
+  // A message has Escape first, and so has a drawer the focus is in.
+  toastCtl.watch?.(paintKeys);
+  doc.addEventListener("focusin", paintKeys);
+  doc.addEventListener("focusout", () => queueMicrotask(paintKeys));
   for (const t of tabs.querySelectorAll("[data-view]")) t.addEventListener("click", () => setView(t.dataset.view));
 
   function setLayout(next) {
@@ -877,7 +887,7 @@ export function createRooms({
     const a = doc.activeElement;
     // A message's Show card has Enter first, as in the other layouts.
     if (layout === "E" && at.open && !modalOpen() && !(e.key === "Enter" && toastCtl.jumpId())) {
-      if (a?.classList?.contains("ny-row") && !e.ctrlKey && !e.metaKey && !e.altKey && ["Enter", " "].includes(e.key)) {
+      if (a?.classList?.contains("ny-row") && !e.altKey && keyRow(e, "row", "needs")) {
         e.preventDefault();
         if (!e.repeat && a.classList.contains("ny-item")) toggleDetails(a.dataset.key);
         return;
@@ -974,6 +984,10 @@ export function createRooms({
     },
     /** Whether key press `e` is the open drawer's and not the streams' beside it: any in the drawer or while it hides them, and Escape anywhere. */
     takesKey: (e) => at.open && (inside(e.target) || e.key === "Escape" || panel.view === "full"),
+    /** What took Escape in Today changed: the header's keys again. */
+    paintKeys,
+    /** What the "?" sheet asks: the view the keys act on, and the one a drawer over it leaves in sight. */
+    keysAt: () => ({ view: at.open ? "needs" : at.base, beside: at.open && inDrawer() ? at.base : null, layout }),
     /** The header's count, as the pills show it. */
     count,
   };

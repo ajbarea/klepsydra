@@ -12,6 +12,8 @@ import { createWorkDrawer } from "./workdrawer.js";
 import { createQueueFile, followNeeds } from "./queuepanel.js";
 import { DEFAULT_LAYOUT, createRooms, lanes, pageKey, typingIn } from "./rooms.js";
 import { createClock } from "./clock.js";
+import { fillCaps, keyFor, keyRow, keysTo, wearKeys } from "./keys.js";
+import { createKeySheet } from "./keysheet.js";
 import { at as dayAt, fleetDay, replayAt, shiftDay } from "./day.js";
 import { safeHref } from "./queue.js";
 import { TEXT_SIZES, createEdge } from "./sidepanel.js";
@@ -545,6 +547,7 @@ let dayView = null;
 let replay = null; // epoch seconds while replaying, else null
 let askedAt = new URLSearchParams(location.search).get("at");
 let clockDrawn = 0;
+fillCaps(document); // before the rooms, which name the keys of the view they start in
 const clock = createClock({
   root: clockRoot,
   log,
@@ -554,7 +557,9 @@ const clock = createClock({
     paintSizes();
     settingsController?.sync("streams_density"); // it names what Auto picked
   },
-  keyTaken: (e) => rooms.takesKey(e),
+  // Escape is any drawer's the focus is in, and Needs you's from beside it too.
+  keyTaken: (e) => rooms.takesKey(e) || (e.key === "Escape" && Boolean(e.target.closest?.("dialog[open]"))),
+  onEscape: () => rooms.paintKeys(),
   onAnswer: inTauri
     ? (id, button, note) => {
         const c = latest.cards.find((x) => x.id === id);
@@ -684,6 +689,7 @@ const rooms = createRooms({
   // The phone's tab counts the cards under it: none while a wall of ended sessions is folded away.
   countAll: served ? () => (wallState(sessions) === "ended" && !revealed ? 0 : sessions.length) : null,
   // A replay shows the asks of its own moment, not the new one.
+  escapeHeld: () => clock.shown && clock.escapeHeld,
   poolShows: () => document.body.classList.contains("streams-calm") && replay == null,
   onLayout: () => {
     render();
@@ -3579,17 +3585,29 @@ function showView() {
 }
 settingsButton.addEventListener("click", () => openSettings());
 addEventListener("hashchange", showView);
+wearKeys(settingsButton, served ? [] : keysTo("settings", "agents"), "Settings");
+/** Where the keys act now, for the "?" sheet: the settings page, or the wall's view. */
+const keysNow = () => ({ ...(settingsEl.hidden ? rooms.keysAt() : { view: "settings", layout: rooms.layout }), has: (where) => (where === "app" ? inTauri : !served) });
+const keySheet = createKeySheet({ dialog: document.getElementById("keys-sheet"), now: keysNow });
 addEventListener("keydown", (e) => {
-  if (e.key === "," && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !served) {
+  const act = keyRow(e, "wall", "agents")?.act; // the wall's own keys are the same on every view
+  if (act === "settings" && !e.altKey && !e.shiftKey && !served) {
     e.preventDefault();
     openSettings();
     return;
   }
-  // M: the meter away or back, from the wall.
-  if (!inTauri || e.repeat || e.key.toLowerCase() !== "m" || !pageKey(e, { typing: typingIn(document.activeElement), modal: Boolean(document.querySelector(OVERLAYS)) })) return;
+  // The sheet opens over the settings page too; nothing else here does.
+  const modal = [...document.querySelectorAll(OVERLAYS)].some((o) => o !== settingsEl || act !== "keys");
+  if (e.repeat || !pageKey(e, { typing: typingIn(document.activeElement), modal })) return;
+  if (act === "keys" && !served) {
+    e.preventDefault();
+    keySheet.open();
+    return;
+  }
+  if (act !== "meter" || !inTauri) return;
   e.preventDefault();
   setMeter(!meterShown).then(
-    () => toast.show(meterShown ? "The meter is back." : "The meter is hidden. Press M to bring it back."),
+    () => toast.show(meterShown ? "The meter is back." : `The meter is hidden. Press ${keyFor("meter")} to bring it back.`),
     (err) => toast.show(`The meter did not change: ${err}`),
   );
 });

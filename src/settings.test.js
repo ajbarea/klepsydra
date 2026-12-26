@@ -365,7 +365,7 @@ test("every setting has one home: the old controls and menu items are gone", () 
   for (const gone of ['id="theme"', 'name="density"', 'id="needs-layout"', 'id="gauge-opacity"', 'details class="gear"', "eng-default", "eng-reset", 'id="gear-settings-open"', "density-note", "opacity-note"]) {
     assert.ok(!html.includes(gone), `${gone} left the wall`);
   }
-  assert.match(html, /<button type="button" id="settings-open" class="gear" aria-label="Settings" aria-keyshortcuts="Control\+Comma"/, "the gear opens the page");
+  assert.match(html, /<button type="button" id="settings-open" class="gear" aria-label="Settings"/, "the gear opens the page");
   // The tray keeps actions; it holds no setting but the two windows' own Show and Hide (tray.rs tests its entries).
   const tray = read("src-tauri/src/tray.rs").split("#[cfg(test)]")[0];
   assert.doesNotMatch(tray, /CheckMenuItem|Compact|Voices|Characters|Ping|Phone wall|Start with|Choose/, "no setting is left in the tray");

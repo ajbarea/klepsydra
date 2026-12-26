@@ -1,0 +1,116 @@
+// The one list of shortcuts (#1129): the handlers obey it, and no key is named by hand beside it. That each key a button
+// names does what a click on it does, in the running page, is `keys-*` in scripts/test_rooms_browser.py.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { KEYS, capsOf, keyFor, keyRow, keySheet, keysTo, wearKeys } from "./fleet/keys.js";
+
+globalThis.window ??= {};
+const { keyAction, typingIn } = await import("./fleet/rooms.js");
+const { textKey } = await import("./fleet/sidepanel.js");
+
+const press = (row, more = {}) => ({ key: row.key, ctrlKey: Boolean(row.ctrl), metaKey: false, altKey: false, repeat: false, defaultPrevented: false, ...more });
+const VIEWS = ["agents", "day", "needs"];
+
+test("a key does one thing on a view", () => {
+  for (const view of [...VIEWS, "settings", "drawer"])
+    for (const layout of ["B", "D", "E"]) {
+      const seen = new Map();
+      for (const r of KEYS.filter((k) => k.on.includes(view) && k.act !== "jump" && (!k.layouts || k.layouts.includes(layout)))) {
+        // In Today Escape is the clock's first, by what it holds, and one row says both.
+        const key = `${r.ctrl ? "Ctrl+" : ""}${r.key}`;
+        assert.equal(seen.get(key) ?? r.act, r.act, `${view}, ${layout}: ${key}`);
+        seen.set(key, r.act);
+      }
+    }
+});
+
+test("the rooms do what the list says, on its views and no other", () => {
+  for (const view of VIEWS)
+    for (const r of KEYS.filter((k) => k.by === "rooms")) {
+      const ctx = { view, typing: false, modal: false, control: false, jump: r.act === "jump" };
+      const same = KEYS.some((k) => k.by === "rooms" && k.key === r.key && k.act === r.act && k.on.includes(view));
+      const got = keyAction(press(r), ctx);
+      if (same) assert.equal(got, r.act, `${view}: ${r.key}`);
+      else assert.notEqual(got, r.act, `${view}: ${r.key}`);
+    }
+  // Today's A is the clock's: the rooms leave it alone.
+  assert.equal(keyAction(press({ key: "a" }), { view: "day" }), null);
+});
+
+test("a drawer's text keys are those the list names", () => {
+  for (const [act, by] of [["text-up", 1], ["text-down", -1], ["text-reset", 0]]) assert.equal(textKey(press(KEYS.find((r) => r.act === act))), by, act);
+});
+
+test("a letter is itself with Caps Lock or Shift; Ctrl makes it another key", () => {
+  assert.equal(keyRow(press({ key: "E" }), "rooms", "needs")?.act, "done");
+  assert.equal(keyRow(press({ key: "e", ctrl: true }), "rooms", "needs"), null);
+  assert.equal(keyRow(press({ key: ",", ctrl: true }), "wall", "agents")?.act, "settings");
+  assert.equal(keyRow(press({ key: "," }), "wall", "agents"), null);
+  assert.equal(keyRow({}, "wall", "agents"), null, "a press with no key");
+});
+
+test("a switch or a slider takes no letters, so keys work beside it; a field and a list do", () => {
+  const input = (type) => ({ tagName: "INPUT", type });
+  for (const type of ["checkbox", "radio", "range"]) assert.equal(typingIn(input(type)), false, type);
+  for (const at of [input("text"), input("search"), input("number"), { tagName: "TEXTAREA" }, { tagName: "SELECT" }, { tagName: "DIV", isContentEditable: true }]) assert.equal(typingIn(at), true, at.type ?? at.tagName);
+});
+
+function fakeButton({ cap = true } = {}) {
+  const attrs = new Map();
+  const kbd = { textContent: "", hidden: false };
+  return {
+    title: "", kbd, querySelector: () => (cap ? kbd : null),
+    getAttribute: (k) => attrs.get(k) ?? null, setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k),
+  };
+}
+
+test("a button wears the keys that do what it does, and none when none does", () => {
+  const b = fakeButton();
+  wearKeys(b, keysTo("agents", "day"), "Agents");
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.textContent, b.kbd.hidden, b.title], ["Escape T", "Esc", false, "Agents (Esc)"]);
+  wearKeys(b, keysTo("agents", "agents"), "Agents");
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.textContent, b.title], ["A", "A", "Agents (A)"]);
+  wearKeys(b, keysTo("day", "day"), "Today");
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.hidden, b.title], [null, true, "Today"], "T leaves Today, so its button names no key there");
+  wearKeys(b, keysTo("settings", "agents"), "Settings");
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.title], ["Control+,", "Settings (Ctrl+,)"]);
+});
+
+test("the sheet lists every key once, this view's first", () => {
+  for (const view of [...VIEWS, "settings"]) {
+    const groups = keySheet(view);
+    assert.equal(groups[0].view, view);
+    const caps = groups.flatMap((g) => g.rows.flatMap((r) => r.keys.map((k) => `${k.join("+")}: ${r.does}`)));
+    assert.equal(new Set(caps).size, caps.length, `${view}: no row twice`);
+    assert.equal(caps.length, KEYS.length, `${view}: none left out`);
+    const own = KEYS.filter((r) => r.on.includes(view)).map((r) => capsOf(r).join("+"));
+    assert.deepEqual(new Set(groups[0].rows.flatMap((r) => r.keys.map((k) => k.join("+")))), new Set(own), `${view}: all of its own on top`);
+  }
+  const first = (view, at) => keySheet(view, at)[0].rows.flatMap((r) => r.keys.map((k) => k.join("+")));
+  assert.ok(!first("agents", { has: (w) => w !== "app" }).includes("M"), "no meter outside the app");
+  assert.ok(first("needs", { layout: "B" }).includes("Enter") && !first("needs", { layout: "B" }).includes("Space"));
+  assert.ok(first("needs", { layout: "E" }).includes("Space"));
+  assert.ok(!first("needs", { layout: "E", beside: "day" }).includes("A"), "beside Needs you the streams take A");
+});
+
+/** The keys `text` names by hand: in `aria-keyshortcuts`, in a `<kbd>`, or at the end of a title. */
+function byHand(text) {
+  const found = [];
+  for (const [, key] of text.matchAll(/aria-keyshortcuts\s*["']?\s*[=:,]\s*["'`]([^"'`]+)/g)) found.push(key);
+  for (const [, attrs, cap] of text.matchAll(/<kbd([^>]*)>([^<]*)<\/kbd>/g)) {
+    const act = /data-act="([\w-]+)"/.exec(attrs)?.[1];
+    if (act ? cap && cap !== keyFor(act) : cap && cap !== "Ctrl") found.push(cap); // Ctrl with the wheel is no key of the list
+  }
+  for (const [, key] of text.matchAll(/title["']?\s*[=:]\s*["'`][^"'`]*\((Esc|Escape|Enter|Space|Tab|(?:Ctrl|Cmd|Alt|Shift)\b[^)]*|.)\)["'`]/g)) found.push(key);
+  for (const [, key] of text.matchAll(/["'`][^"'`]*\((Esc|Enter|Ctrl\+[^)]+)\)["'`]/g)) found.push(key);
+  return found;
+}
+
+test("no key is named by hand: a button wears it from the list", () => {
+  const files = ["src/wall.html", ...["src/fleet", "src/settings"].flatMap((d) => readdirSync(new URL(`../${d}`, import.meta.url)).filter((f) => f.endsWith(".js")).map((f) => `${d}/${f}`))];
+  for (const file of files) if (file !== "src/fleet/keys.js") assert.deepEqual(byHand(readFileSync(new URL(`../${file}`, import.meta.url), "utf8")), [], file);
+  for (const planted of ['<button aria-keyshortcuts="A">', 'b.setAttribute("aria-keyshortcuts", "A")', "<kbd>A</kbd>", '<kbd data-act="done">D</kbd>', 'b.title = "Close (Esc)";', 'title="Needs you (N)"', '{ title: "Settings (Ctrl+,)" }', 'open ? "Leave full screen (Esc)" : "Full screen"'])
+    assert.equal(byHand(planted).length > 0, true, planted);
+  for (const fine of ['<kbd data-act="done">E</kbd>', "<kbd>Ctrl</kbd> + scroll", 'title="Sessions (all)"']) assert.deepEqual(byHand(fine), [], fine);
+});

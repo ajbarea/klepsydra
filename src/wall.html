@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="fleet/phonetop.css" />
 <link rel="stylesheet" href="fleet/caption.css" />
 <link rel="stylesheet" href="fleet/phonelook.css" />
+<link rel="stylesheet" href="fleet/keysheet.css" />
 </head>
 <body>
   <!-- Windows' own title bar is this page's to draw (caption.js): the strip the window is dragged by, first so what lies over it is taken back out of it. -->
@@ -29,11 +30,11 @@
     <div class="lead">
       <div class="tally" role="group" aria-label="Session counts"></div>
       <div class="rooms-nav">
-        <button type="button" id="needs-pill" class="room-pill rp-needs" aria-pressed="false" aria-controls="needs-room" aria-keyshortcuts="N" title="Needs you (N)"><span class="rp-name">Needs you</span> <span class="rp-count">0</span><kbd aria-hidden="true">N</kbd></button>
+        <button type="button" id="needs-pill" class="room-pill rp-needs" aria-pressed="false" aria-controls="needs-room"><span class="rp-name">Needs you</span> <span class="rp-count">0</span><kbd data-act="needs" aria-hidden="true">N</kbd></button>
         <!-- Two views of the fleet, one shown: a segmented control of toggle buttons. Icons: users and waves, README Credits. -->
         <div class="view-switch" role="group" aria-label="View">
-          <button type="button" data-phone id="agents-pill" class="vs-seg" aria-pressed="true" aria-label="Agents" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg><span class="vs-tip" aria-hidden="true">Agents <kbd>A</kbd></span></button>
-          <button type="button" data-phone id="day-pill" class="vs-seg" aria-pressed="false" aria-label="Today" aria-keyshortcuts="T"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span class="vs-tip" aria-hidden="true">Today: the fleet's day <kbd>T</kbd></span></button>
+          <button type="button" data-phone id="agents-pill" class="vs-seg" aria-pressed="true" aria-label="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg><span class="vs-tip" aria-hidden="true">Agents <kbd data-act="agents">A</kbd></span></button>
+          <button type="button" data-phone id="day-pill" class="vs-seg" aria-pressed="false" aria-label="Today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span class="vs-tip" aria-hidden="true">Today: the fleet's day <kbd data-act="day">T</kbd></span></button>
         </div>
         <!-- The cards' size, and the streams': the one saved choice, as Settings has it. Icons: README Credits. -->
         <div class="size-switch" id="size-switch" role="radiogroup" aria-label="Density">
@@ -79,7 +80,7 @@
         </div>
       </div>
       <span class="new-split" role="group" aria-label="New session"><button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"></span><span class="new-label">+ New session</span><span class="mono" hidden></span></button><button type="button" id="new-kind" class="primary caret" popovertarget="new-menu" aria-expanded="false" aria-label="Other engines" title="Other engines" hidden><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button></span>
-      <button type="button" id="settings-open" class="gear" aria-label="Settings" aria-keyshortcuts="Control+Comma" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
+      <button type="button" id="settings-open" class="gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
     </div>
   </header>
   <div class="caption-buttons" role="group" aria-label="Window">
@@ -114,7 +115,7 @@
       <canvas id="wc-ov" aria-hidden="true"></canvas>
       <div class="band-scroll" id="wc-scroll"><div class="band" id="wc-band"></div></div>
       <div id="wc-plot" tabindex="0" role="application" data-focus="plot"
-           aria-label="Timeline. W and S zoom, as do Ctrl with the wheel and a pinch; A and D pan, drag to pan, click a river to pin it, Escape unpins, 0 shows the whole day.">
+           aria-label="Timeline">
         <div class="cross" id="wc-cross" hidden><span></span></div>
       </div>
       <div class="tip" id="wc-tip" hidden></div>
@@ -148,7 +149,7 @@
       <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><path d="M8 3l5 6-5 6-5-6z" fill="var(--lg-gold, #c9a24a)" stroke="var(--lg-rim, #0e0c0a)"/></svg>PR merged</div>
       <div><svg class="sm" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 4l10 10M13 4 3 14" stroke="var(--red)" stroke-width="2.4" stroke-linecap="round"/></svg>CI red</div>
       <p class="how is-touch">Each agent is a river, flowing left to right into now. Drag sideways to move through the day, pinch to zoom, tap a river for its details, and tap Day for the whole day.</p>
-      <p class="how is-keys">Each agent is a river, flowing left to right into now. Drag or <kbd>A</kbd> <kbd>D</kbd> to pan, <kbd>Ctrl</kbd> + wheel, pinch or <kbd>W</kbd> <kbd>S</kbd> to zoom, click a river or its source to pin it, click the hours to replay that moment, <kbd>Esc</kbd> to unpin, <kbd>0</kbd> for the whole day.</p>
+      <p class="how is-keys">Each agent is a river, flowing left to right into now. Drag or <kbd data-act="earlier">A</kbd> <kbd data-act="later">D</kbd> to pan, <kbd>Ctrl</kbd> + wheel, pinch or <kbd data-act="zoom-in">W</kbd> <kbd data-act="zoom-out">S</kbd> to zoom, click a river or its source to pin it, click the hours to replay that moment, <kbd data-act="back">Esc</kbd> to unpin, <kbd data-act="whole-day">0</kbd> for the whole day<span class="keys-hint">, <kbd data-act="keys">?</kbd> for every key</span>.</p>
     </div>
   </section>
   <section id="empty" class="empty" aria-labelledby="empty-title" hidden>
@@ -188,7 +189,7 @@
       <p class="ny-clear-title">Nothing waits on you.</p>
       <p class="ny-clear-sub">New asks and sessions waiting on you land here first.</p>
     </div>
-    <p class="ny-keys" aria-hidden="true"><kbd>J</kbd><kbd>K</kbd> move · <kbd>O</kbd> open · <kbd>C</kbd> copy link · <kbd>E</kbd> done · <kbd>U</kbd> undo · <kbd>Esc</kbd> back</p>
+    <p class="ny-keys" aria-hidden="true"><kbd data-act="down">J</kbd><kbd data-act="up">K</kbd> move · <kbd data-act="open">O</kbd> open · <kbd data-act="copy">C</kbd> copy link · <kbd data-act="done">E</kbd> done · <kbd data-act="undo">U</kbd> undo · <kbd data-act="back">Esc</kbd> back<span class="keys-hint"> · <kbd data-act="keys">?</kbd> every key</span></p>
     <p class="needs-live visually-hidden" role="status"></p>
   </section>
   <!-- The side drawers (sidepanel.js draws each one whole): one shell, one width, one open at a time. -->
@@ -256,6 +257,19 @@
         <button type="button" class="end-cancel">Cancel</button>
         <button type="button" class="end-confirm"></button>
       </div>
+    </div>
+  </dialog>
+
+  <!-- The "?" sheet (keysheet.js fills it): every shortcut, this view's first. -->
+  <dialog id="keys-sheet" class="keys-sheet" aria-labelledby="keys-title" closedby="any">
+    <div class="ks-body">
+      <header class="ks-head">
+        <h2 id="keys-title">Keyboard shortcuts</h2>
+        <!-- raw-ok: a dialog's own close, and the app has no shared dialog yet (#1125) -->
+        <form method="dialog"><button type="submit" class="ks-close" autofocus>Close <kbd data-act="back">Esc</kbd></button></form>
+      </header>
+      <div class="ks-groups"></div>
+      <p class="ks-note">Keys without Ctrl rest while you type, and while a menu or a dialog is open.</p>
     </div>
   </dialog>
 
