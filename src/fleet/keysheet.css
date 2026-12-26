@@ -15,14 +15,15 @@
 }
 .ks-close:hover { background: var(--button-hover); }
 .ks-close:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
-.ks-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8) var(--space-9); min-height: 0; overflow: auto; padding: var(--space-1) var(--space-9) var(--space-6); }
+.ks-groups { columns: 2; column-gap: var(--space-9); min-height: 0; overflow: auto; padding: var(--space-1) var(--space-9) var(--space-6); }
+.ks-group { break-inside: avoid; margin-bottom: var(--space-8); }
 .ks-group h3 { display: flex; align-items: baseline; gap: var(--space-4); margin-bottom: var(--space-3); font: 650 13px/1.3 var(--font); color: var(--text-dim); }
-.ks-group.is-here { grid-column: 1 / -1; padding: var(--space-6) var(--space-7); border: 1px solid var(--card-line); border-radius: 10px; background: var(--card-quiet); }
+.ks-group.is-here { column-span: all; padding: var(--space-6) var(--space-7); border: 1px solid var(--card-line); border-radius: 10px; background: var(--card-quiet); }
 .ks-group.is-here h3 { font: 600 17px/1.3 var(--title); color: var(--heading); }
 .ks-here { font: 500 12px/1.3 var(--font); color: var(--text-dim); }
 .ks-rows { display: grid; gap: var(--space-2) var(--space-9); }
 .ks-group.is-here .ks-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.ks-row { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: var(--space-5); align-items: center; min-height: 26px; }
+.ks-row { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: var(--space-5); align-items: center; min-height: 26px; }
 .ks-row dt { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .ks-row dd { margin: 0; font-size: 13.5px; line-height: 1.35; color: var(--text-dim); }
 .ks-group.is-here dd { color: var(--text); }
@@ -37,7 +38,8 @@
 @keyframes ks-in { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .keys-sheet[open] { animation: none; } }
 @media (width < 700px) {
-  .ks-groups, .ks-group.is-here .ks-rows { grid-template-columns: minmax(0, 1fr); }
+  .ks-groups { columns: 1; }
+  .ks-group.is-here .ks-rows { grid-template-columns: minmax(0, 1fr); }
 }
 /* The phone wall has no sheet, so nothing there names its key. */
 .served .keys-hint { display: none; }

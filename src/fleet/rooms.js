@@ -121,11 +121,11 @@ export function pageKey(e, ctx) {
  * The room's action for a key press (keys.js has the list), or null to leave it alone. `ctx`:
  * `view` ("needs" while Needs you is open, else "agents" or "day"), `typing` (focus in a text field), `modal` (a
  * dialog, popover or menu is open), `control` (focus on a button, link or
- * summary, whose Enter and Space are its own) and `jump` (a jump toast is up).
+ * summary, whose Enter and Space are its own) and `jump` (a jump toast is up, and Enter is its).
  */
 export function keyAction(e, ctx) {
   if (!pageKey(e, ctx)) return null;
-  return keyRow(e, "rooms", ctx.view, (r) => (r.held || !e.repeat) && !(r.free && ctx.control) && (r.act !== "jump" || ctx.jump))?.act ?? null;
+  return keyRow(e, "rooms", ctx.view, (r) => (r.held || !e.repeat) && !(r.free && ctx.control) && (r.key !== "Enter" || (r.act === "jump") === Boolean(ctx.jump)))?.act ?? null;
 }
 
 /**

@@ -1543,8 +1543,15 @@ two icons picks **Agents** (people) or **Today** (waves), the shown one
 filled, each named on hover and on keyboard focus. The tally already counts
 who is working, so the switch carries no number. Press **N** to open or shut
 Needs you, **A** for Agents, **T** for Today; **Esc** shuts Needs you, back to
-the view it was opened from, then leaves Today. On a phone-width window they
-become tabs at the bottom.
+the view it was opened from, then leaves Today. In Today **A** moves the
+streams, so there the Agents button names **Esc**, or **T** while Esc has
+something nearer to shut. On a phone-width window they become tabs at the
+bottom.
+
+**Every shortcut.** Press **?** on the wall or in Settings for the whole list,
+the keys of the view you are in first. **Esc**, **?** again or a press outside
+shuts it. A button names a key only while that key does what a click on it
+does; both read one list, `src/fleet/keys.js`. The phone wall has no such list.
 
 | Room | Shows | From |
 |---|---|---|

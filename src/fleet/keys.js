@@ -25,7 +25,6 @@ export const KEYS = [
   { key: "k", on: ["needs"], by: "rooms", act: "up", held: true, does: "Next and previous" },
   { key: "ArrowDown", on: ["needs"], by: "rooms", act: "down", held: true, free: true, does: "Next and previous" },
   { key: "ArrowUp", on: ["needs"], by: "rooms", act: "up", held: true, free: true, does: "Next and previous" },
-  { key: "Enter", on: WALL, by: "rooms", act: "jump", free: true, does: "Show the card a new message names" },
   { key: "o", on: ["needs"], by: "rooms", act: "open", goes: "open", does: "Open its link, or its terminal" },
   { key: "Enter", on: ["needs"], by: "rooms", act: "open", free: true, layouts: ["B", "D"], does: "Open its link, or its terminal" },
   { key: "Enter", on: ["needs"], by: "row", act: "details", layouts: ["E"], does: "Show or hide its details" },
@@ -40,7 +39,7 @@ export const KEYS = [
 
   { key: "+", ctrl: true, on: ["drawer"], by: "drawer", act: "text-up", does: "Larger and smaller text" },
   { key: "-", ctrl: true, on: ["drawer"], by: "drawer", act: "text-down", does: "Larger and smaller text" },
-  { key: "0", ctrl: true, on: ["drawer"], by: "drawer", act: "text-reset", does: "Text back to its own size" },
+  { key: "0", ctrl: true, on: ["drawer"], by: "drawer", act: "text-reset", does: "Text back to 100%" },
   { key: "ArrowLeft", on: ["drawer"], by: "drawer", act: "wider", does: "Wider and narrower, from its edge" },
   { key: "ArrowRight", on: ["drawer"], by: "drawer", act: "narrower", does: "Wider and narrower, from its edge" },
   { key: "Escape", on: ["drawer"], by: "drawer", act: "shut", goes: "shut", does: "Leave full screen, then close" },
@@ -50,6 +49,7 @@ export const KEYS = [
   { key: "n", on: WALL, by: "rooms", act: "needs", goes: "needs", does: "Open or close Needs you" },
   { key: "m", on: WALL, by: "wall", act: "meter", where: "app", does: "Hide the meter, or bring it back" },
   { key: ",", ctrl: true, on: WALL, by: "wall", act: "settings", goes: "settings", where: "pc", does: "Open Settings" },
+  { key: "Enter", on: WALL, by: "rooms", act: "jump", free: true, does: "Show the card a message is about" },
   { key: "?", on: [...WALL, "settings"], by: "wall", act: "keys", where: "pc", does: "Show or close this list" },
 ];
 

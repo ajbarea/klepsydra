@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch feat/keys-1129 (#1129, part of #1125): every shown shortcut is true, and ? lists them all
+- **Slice**: `src/fleet/keys.js` is the one list. The handlers in `rooms.js`, `clock.js`, `wall.js` and `settings.js` look keys up in it; `wearKeys` puts them on a button (cap, title, `aria-keyshortcuts`); `keysheet.js` + `keysheet.css` draw the "?" sheet.
+- **Decided**: in Streams the Agents button names Esc, and T while a pinned stream, a card, a message or a drawer has Esc first. A drawer's x names Esc only while Esc shuts it. The sheet is a dialog of its own: a side drawer is one at a time and shut under Settings, and there is no shared dialog yet (said on #1125).
+- **Left out**: arrow keys inside a menu, a radio group or a slider (each control's standard keys). WCAG 2.1.4 (single letters need an off switch or a remap) is an issue of its own.
+- **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_rooms_browser.py --only sheet`, and `keys-b`, `keys-e`, `keys-e2`, `keys-e3` side by side. Three planted breaks (A back on the Agents button in Streams, a pinned stream forgotten, a key set by hand) each turn them red.
+- **Next**: fresh Opus review to clean, `make pre-push`, PR, green CI, merge. The app needs a build.
+
 ## Branch test/limit-order-836 (#1149): two fleet tests set their order by an event, not by a time
 - **Slice**: tests only. `lqs4` holds the fake pane's limit (`limit_when`, `fleet/tests/fake_pane.py`) until `await_answer` is called, so it always lands after `await_turn` took its screen; `lqs2` waits up to 30 s, as its record and the default wait were both 1.5 s.
 - **Left**: `rl3`, `agent2b` and `agent2c` read a limit in either order; the other `login_delay` cases read the login in either order and leave the record 0.5 s or more inside the wait.
