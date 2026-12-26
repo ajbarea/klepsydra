@@ -1667,7 +1667,18 @@ def flow_e(run, browser, port, needs):
     pw.close()
 
     # Whatever scrolls, on the header, the × or the edge, moves the drawer's list or nothing, never the page.
-    moved = """() => new Promise((done) => setTimeout(() => done([scrollY, Math.round(document.querySelector('dialog[open] .side-body').scrollTop)]), 250))"""
+    # Read once nothing has moved for 200 ms: a scroll by key is animated, and slow on a busy machine.
+    moved = """async () => {
+      const now = () => [scrollY, Math.round(document.querySelector('dialog[open] .side-body').scrollTop)];
+      let last = now();
+      for (let still = 0, turn = 0; turn < 60 && (turn < 6 || still < 4); turn++) {
+        await new Promise((next) => setTimeout(next, 50));
+        const at = now();
+        still = String(at) === String(last) ? still + 1 : 0;
+        last = at;
+      }
+      return last;
+    }"""
     for width in (1300, 900):
         ph = open_wall(browser, port, "E", width, 420, needs)
         for name, button in (("needs", "#needs-pill"), ("ledger", "#ledger-open")):
