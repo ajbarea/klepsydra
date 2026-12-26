@@ -89,9 +89,10 @@ export const READS = { width: 420, height: 190, words: 210 };
 export const BAR = 42;
 const GAP = 22; // between two columns: a figure may stand 10 px out of its card
 const FOOT = 12; // under the last row
+const HEAD = 6; // between the bar and the highest figure
 const FRAME = 6; // the orchestrator's double frame, a side
 const WORKER = 9 / 16; // a worker's picture, wide to high (tight.js CANVAS)
-const LOW = 300; // the orchestrator's crest stands beside his name in a card lower than this
+const LOW = 300; // the orchestrator's crest stands on his frame, over the card's top edge, in a card lower than this
 const WIDE = 1.4; // a room this much wider than high is a whole window, not half of one
 const ALIKE = 0.9; // a shape whose figures come this close to the largest ones' is as good: then the fewest columns
 const between = (least, x, most) => Math.min(most, Math.max(least, x));
@@ -111,10 +112,10 @@ export function shapesFor(n, width, height) {
   return shapes;
 }
 
-/** How high a card's words stand at their own size in `w` px: a name, a task of 40 letters, the labels, an ask's line and a message of 220. `lead`: his crest and his larger name. */
+/** How high a card's words stand at their own size in `w` px: a name, a task of 40 letters, the labels, an ask's line and a message of 220. `lead`: what his crest and his larger name take, for a worker's name. */
 function wordsHeight(w, lead, message = true) {
   const lines = (letters, px) => Math.ceil((letters * px) / w);
-  return 20 + (lead ? 76 : 20) + 4 + lines(40, 8.8) * 22 + 8 + (w < 330 ? 54 : 24) + 36 + (message ? 8 + lines(220, 7) * 21 : 0);
+  return 20 + (lead || 20) + 4 + lines(40, 8.8) * 22 + 8 + (w < 330 ? 54 : 24) + 36 + (message ? 8 + lines(220, 7) * 21 : 0);
 }
 
 /** The largest scale, from 1 to `most`, at which `holds(scale)` is true. */
@@ -126,13 +127,13 @@ function scaleFor(most, holds) {
 
 /** One worker's cell: the largest figure that reaches the base and leaves the words their room; in a cell higher than wide it stands under them. */
 function workerCell(w, h, over) {
-  const bar = between(1, h / 330, 1.35);
+  const bar = between(1, Math.min(h / 330, w / 420), 1.35); // as wide as its words need, and as high
   const tall = h - BAR * bar;
   const upright = h > w * 1.35;
   const reach = (tall + over) * WORKER; // the figure that stands on the base and rises `over` the card's edge
   const fig = upright ? Math.min(w * 0.72, tall * 0.6 * WORKER) : reach > w * 0.46 ? w * 0.46 : Math.max(reach, Math.min(w * 0.42, reach / 0.7));
   const room = upright ? w : w - fig;
-  const words = scaleFor(2.1, (t) => (room - 26) / t >= 200 && wordsHeight((room - 26) / t, false) * t <= (upright ? tall - fig / WORKER : tall));
+  const words = scaleFor(2.1, (t) => (room - 26) / t >= 200 && wordsHeight((room - 26) / t, 0) * t <= (upright ? tall - fig / WORKER : tall));
   return { w, h, bar, fig, room, words, form: upright ? "upright" : "side" };
 }
 
@@ -140,6 +141,7 @@ function workerCell(w, h, over) {
 function leadCell(w, h, over, bar, aspect, split) {
   const [lw, lh] = [w - 2 * FRAME, h - 2 * FRAME];
   const tall = lh - BAR * bar;
+  const plate = h < LOW ? 44 : 76;
   const large = lw > 800;
   const broad = !split && lw > 1000;
   const beside = Math.min((tall + over) * aspect, lw * (split ? 0.6 : broad ? 0.42 : 0.47));
@@ -147,15 +149,15 @@ function leadCell(w, h, over, bar, aspect, split) {
   if (!split && under > beside) { // under his words he stands larger
     const fig = under;
     const above = tall - fig / aspect;
-    const words = scaleFor(3, (t) => (lw - 32) / t >= 220 && wordsHeight((lw - 32) / t, true, !large) * t <= above && (!large || Math.ceil((220 * 7 * t) / (lw - fig - 40)) * 21 * t <= fig / aspect - 16));
+    const words = scaleFor(3, (t) => (lw - 32) / t >= 220 && wordsHeight((lw - 32) / t, plate, !large) * t <= above && (!large || Math.ceil((220 * 7 * t) / (lw - fig - 40)) * 21 * t <= fig / aspect - 16));
     return { w, h, bar, fig, words, form: large ? "pair" : "upright" };
   }
   const fig = beside;
   const room = lw - fig - 32;
   const words = scaleFor(3, (t) => {
-    if (!broad) return room / t >= 210 && wordsHeight(room / t, true) * t <= tall;
+    if (!broad) return room / t >= 210 && wordsHeight(room / t, plate) * t <= tall;
     const col = (room - 40) / 2 / t;
-    return col >= 220 && wordsHeight(col, true, false) * t <= tall && Math.ceil((220 * 7) / col) * 21 * t + 20 * t <= tall;
+    return col >= 220 && wordsHeight(col, plate, false) * t <= tall && Math.ceil((220 * 7) / col) * 21 * t + 20 * t <= tall;
   });
   return { w, h, bar, fig, words, form: broad ? "broad" : "side" };
 }
@@ -165,7 +167,7 @@ function layOut({ cols, rows, block }, { n, width, height, lead, aspect }) {
   if (block[0] * block[1] + n - 1 !== cols * rows) return null; // a hole
   const over = between(26, (height / rows) * 0.15, 64); // how far a figure rises over its card's edge
   const gy = over + 10;
-  const h = (height - over - FOOT - (rows - 1) * gy) / rows;
+  const h = (height - HEAD - over - FOOT - (rows - 1) * gy) / rows;
   const split = lead && n === 2 && cols === 2 && width > height * WIDE;
   const w = split ? (width - GAP) * 0.4 : (width - (cols - 1) * GAP) / cols;
   const cell = workerCell(w, h, over);
@@ -174,7 +176,7 @@ function layOut({ cols, rows, block }, { n, width, height, lead, aspect }) {
   if (w < Math.min(READS.width, width) || firstW < READS.width - 60 || h < READS.height || (n > 1 && cell.room < READS.words)) return null;
   // Without an orchestrator the first card is a worker's: its figure and its words keep their one size (#824).
   const first = lead ? leadCell(firstW, firstH, over, cell.bar, aspect, split) : { ...cell, w: firstW, h: firstH, form: "side", ...(cell.form === "upright" && n === 1 ? { form: "upright" } : {}) };
-  return { cols, rows, block, split, low: lead && firstH < LOW, gx: GAP, gy, over, foot: FOOT, cell, first };
+  return { cols, rows, block, split, low: lead && firstH < LOW, gx: GAP, gy, over, head: HEAD, foot: FOOT, cell, first };
 }
 
 /**

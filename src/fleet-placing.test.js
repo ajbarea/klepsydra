@@ -46,7 +46,7 @@ test("no hole in any wall: the first card's block and the others fill the grid",
           // It fills the room to the pixel, and what is in a card fits the card.
           const wide = p.split ? p.first.w + p.gx + p.cell.w : p.cols * p.cell.w + (p.cols - 1) * p.gx;
           assert.ok(Math.abs(wide - width) < 0.01, `${n} in ${width}x${height}: ${wide}`);
-          assert.ok(Math.abs(p.over + p.rows * p.cell.h + (p.rows - 1) * p.gy + p.foot - height) < 0.01);
+          assert.ok(Math.abs(p.head + p.over + p.rows * p.cell.h + (p.rows - 1) * p.gy + p.foot - height) < 0.01);
           assert.ok(p.gy >= p.over + 8, "a figure stands clear of the card above it");
           if (n > 1) assert.ok(p.cell.h >= READS.height && p.cell.room >= READS.words && p.cell.fig > 0 && p.cell.words >= 1, `${n} in ${width}x${height}: ${JSON.stringify(p.cell)}`);
           assert.ok(p.first.fig > 0 && p.first.fig < p.first.w && p.first.words >= 1, `${n} in ${width}x${height}: ${JSON.stringify(p.first)}`);

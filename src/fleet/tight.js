@@ -36,7 +36,7 @@ export function fitCards(cards, over, wear) {
 /** Whether what is in a card of a set height (cardfit.js placeWall) pushes its bar past its foot. */
 const spills = (card) => {
   const bar = card.querySelector(".actions");
-  return bar.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom - card.clientTop * card.currentCSSZoom + 1;
+  return bar.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom - card.clientTop * (card.currentCSSZoom ?? 1) + 1;
 };
 
 /** Whether `card` runs past the foot of its figure, as the shared canvas draws it. */
@@ -69,8 +69,12 @@ function wordsOf(card) {
   return [before, acct.dataset.full, rest].join("|");
 }
 
+let fonts = 0;
+/** A font came in: every word may be as wide as it was not, so each card is measured again. */
+export const refit = () => void fonts++;
+
 /** All that a card's height comes from: its words, seen or not, its kind, and the widths of card and figure. */
-const looksOf = (card) => [card.parentElement.dataset.placed, card.offsetWidth, card.offsetHeight, card.querySelector(".figure").offsetWidth, card.className, wordsOf(card)].join("|");
+const looksOf = (card) => [fonts, card.parentElement.dataset.placed, card.offsetWidth, card.offsetHeight, card.querySelector(".figure").offsetWidth, card.className, wordsOf(card)].join("|");
 const fitted = new WeakMap(); // each tight card's looks once fitted: with the same ones, its steps stand unmeasured
 
 /** `copy` is a clone of `card`: it stands as fitted as `card` does, so an unseen copy of the wall is measured only where it differs. */
