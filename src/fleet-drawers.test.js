@@ -70,7 +70,7 @@ function breaches(files) {
       named.push(...names);
       if (file === SHELL) continue;
       const own = (what, re) => re.test(text) && found.push(`${file}: ${what}`);
-      own("builds a part of the shell", /side-(art|close|edge|expand|grip|head|line|panel|tab|title|words)\b/);
+      own("builds a part of the shell", /side-(art|close|edge|expand|grip|head|line|panel|room|strip|tab|title|words)\b/);
       own("sets a drawer's width", /--(panel|dock)-w\b|col-resize/);
       own("keeps a width or text size of its own", new RegExp(`klepsydra\\.(${DRAWERS.join("|")}|side)\\.(width|text)\\b`));
       if (!BUILDERS.includes(file)) own("builds a dialog", /["'`]dialog["'`]\s*[,)]|<dialog[\s>]/);

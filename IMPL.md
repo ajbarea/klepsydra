@@ -1,5 +1,11 @@
 # IMPL: klepsydra main
 
+## Branch feat/one-drawer-rules-1072 (#1072, slice 3): two tests hold the one drawer
+- **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing else opens as a panel on the right edge; its second test plants 25 breaches, each found. The wall suite's `every_drawer`
+  runs every row of #1072's table on all four drawers at 1920, 1280, 960 and 450. A new drawer is named in both.
+- **Verify**: `node --test src/fleet-drawers.test.js`; the wall suite's `every_drawer`.
+- **Next**: PR once slice 2 is merged, a clean review, merge; it closes #1072.
+
 ## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
 - **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
   pill in its status sheet. A list that lands while the drawer is open joins it; a drawer that opens with the page is no look until it is shut.
