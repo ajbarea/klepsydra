@@ -141,9 +141,11 @@ class GitHub:
                 self.poll_s = max(POLL_S, int(r.headers.get("X-Poll-Interval") or 0))
                 return body
         except urllib.error.HTTPError as e:
-            with e:  # its body is never read: close the response it holds
+            with e:  # closes the response it holds
                 if e.code == 304 and held:
                     return held["body"]
+                if e.code in (403, 429):  # GitHub's reason: a missing right, or a rate limit
+                    e.msg = f"{e.msg}: {e.read(300).decode(errors='replace')}"
                 raise
 
     def save(self) -> None:
@@ -282,7 +284,7 @@ def workflow_ids(user: str, repo: str, gh) -> list[int]:
     return gh.get(
         f"/repos/{user}/{repo}/actions/workflows?per_page=100",
         keep=lambda b: [
-            w["id"] for w in b.get("workflows", []) if w.get("state") == "active"
+            w["id"] for w in b["workflows"] if w.get("state") == "active"
         ],
     )
 

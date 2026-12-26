@@ -1540,6 +1540,13 @@ class Route(unittest.TestCase):
             )
         self.assertEqual((self.alerts(), known), ([], {}))
 
+    def test_an_answer_without_a_workflow_list_is_not_no_workflow(self):
+        """#1133: `{}` read as "every workflow is gone", which lets every red go."""
+        gh = Fake([])
+        gh.get = lambda path, keep: keep({})
+        with self.assertRaises(KeyError):
+            ci_watch.workflow_ids("o", "r", gh)
+
     def test_a_forks_red_let_go_and_listed_again_stays_unrouted(self):
         """#329 review 3: queued is the fork's guard against routing; a let-go
         keeps it, and with no queue file it warns nobody."""

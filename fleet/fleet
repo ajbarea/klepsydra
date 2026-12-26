@@ -34,7 +34,7 @@
 #   fleet prs [--json | --cap | --unlabelled | --labels]  the review queue per engine: open PRs,
 #                         median age, review rounds; --cap: may a free-engine PR job start (#618)
 #   fleet pr-wait N --repo OWNER/REPO  wait for a pull request's CI, a required check that is not listed
-#                         yet included; one line, exit 0 ready, 1 failed, 3 cannot finish, 8 time limit (#1133)
+#                         yet included; one line, exit 0 ready, 1 a check failed, 3 cannot finish, 8 time limit (#1133)
 #   fleet headless NAME BRIEF [--budget USD] [--model M] [--repo DIR] [--wait]  run a job as `claude -p` on the API credit, capped (docs/headless.md); --status lists jobs and costs
 #   fleet done [NAME] "REPORT"  mark an agent finished (default: this pane's), so nothing relaunches it,
 #                         and send the one-line REPORT to the orchestrator (- reads stdin)

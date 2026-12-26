@@ -3,10 +3,12 @@
 ## Branch feat/pr-wait (#1133): one wait for CI that never says ready early
 - **Slice**: `fleet/pr_wait.py` (`fleet pr-wait N --repo OWNER/REPO`) asks the base branch's protection and rulesets which checks it requires and waits for them, listed yet or not. It reads GitHub through `ci_watch.GitHub`
   (ETags, so an unchanged round costs no rate limit). The agent card, the guard's `wait-checks` advice and the docs name it; `gh pr checks --watch` still passes the guard.
-- **Decided**: a repo that requires nothing gets 3 minutes for its runs to appear, then all of them must pass; no run at all is exit 3 when the repo has workflows, and exit 0 with "no test ran" when it has none.
-  Three 401 or 404 answers in a row end the wait with exit 3, so a wrong number does not wait an hour.
+- **Decided**: exit 0 means nothing failed and nothing still runs, required or not; only a failed required check ends the wait at once. A repo that requires nothing gets 3 minutes for its runs to appear; no run at all is
+  exit 3 when the repo has workflows, and exit 0 with "no test ran" when it has none. An older run of a workflow drops out once it is done, and a run skipped whole replaces none. A required check nothing will report is exit 3.
+  Three 401, 404 or 403 (no rate limit) answers in a row end the wait with exit 3, so a wrong number does not wait an hour.
 - **Verify**: `python3 -I fleet/test_pr_wait.py`, then `--mutate` (each decision broken in a copy).
-- **Next**: review, merge. techne's phylax still names the old command (a change of its own there).
+- **Reviewed**: r1: 2 Blocking (a run still going was ignored; so was an older run still going), 5 Should-fix, 3 nits, all fixed, each with a test that fails on a1a805f0.
+- **Next**: review round 2, merge. techne's phylax still names the old command (a change of its own there).
 
 ## Branch fix/windows-home-1118 (#1118): the two fixed Windows paths can be moved by a test
 - **Slice**: `lib.sh`, `ci_watch.py`, `trace.py` and `prune_shots.py` build the app's data folder and the briefing folder under `FLEET_WINDOWS_HOME` when it is set. Only `fleet/tests/isolate.py` sets it, so the running fleet keeps today's paths.
