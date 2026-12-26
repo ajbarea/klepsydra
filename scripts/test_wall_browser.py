@@ -9800,13 +9800,13 @@ LIST_COLOURS = """() => {
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
   const opts = [...document.querySelectorAll('#settings select option')];
   return {
-    options: opts.map((o) => { const s = getComputedStyle(o); return { chosen: o.selected, bg: s.backgroundColor, fg: s.color, ratio: Math.round(ratio(s.color, s.backgroundColor) * 10) / 10, light: lum(s.backgroundColor) > 0.2 }; }),
+    options: opts.map((o) => { const s = getComputedStyle(o); return { list: o.closest('select').getAttribute('aria-labelledby') ?? o.closest('select').id, chosen: o.selected, bg: s.backgroundColor, fg: s.color, ratio: Math.round(ratio(s.color, s.backgroundColor) * 10) / 10, light: lum(s.backgroundColor) > 0.2 }; }),
   };
 }"""
 
 
 def theme_list_is_dark(wall):
-    """The settings page's native list, New session's engines, opens in the
+    """The settings page's native lists, New session's engines and the side panels' text size, open in the
     page's scheme (#151, #247). Windows draws it from the options' own
     colours, so each wears the card's, its text at 4.5:1 or more: a dark list
     in the dark scheme, a light one in the light."""
@@ -9827,10 +9827,12 @@ def theme_list_is_dark(wall):
             o["bg"] == tokens["card"] and o["light"] == (scheme == "light") and o["ratio"] >= 4.5
             for o in got["options"]
         )
-        chosen = sum(o["chosen"] for o in got["options"])
-        wall.check(len(got["options"]) >= 2 and chosen == 1 and fits,
-                   f"{scheme}: every engine in the native list wears the card's colour, its text at 4.5:1 or more",
-                   [got["options"], tokens])
+        lists = {}
+        for o in got["options"]:
+            lists.setdefault(o["list"], []).append(o["chosen"])
+        wall.check(len(lists) == 2 and all(len(chosen) >= 2 and sum(chosen) == 1 for chosen in lists.values()) and fits,
+                   f"{scheme}: every line of each native list wears the card's colour, its text at 4.5:1 or more",
+                   [lists, got["options"], tokens])
     page.close()
 
 

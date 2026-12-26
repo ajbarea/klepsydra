@@ -1563,15 +1563,18 @@ def flow_e(run, browser, port, needs):
         pw.wait_for_timeout(200)
         seen.append(pw.evaluate("document.activeElement.dataset?.key ?? document.activeElement.tagName"))
     run.check(at is not None and seen == [at] * 4, "E: the focus stays on its row from 700 to 600, back, and to 1300", [at, seen])
-    # From the drawer's own buttons, which the page does not have, it goes to the page, never to nowhere.
-    for part in (".side-title", ".side-close"):
-        pw.set_viewport_size({"width": 900, "height": 900})
-        pw.wait_for_timeout(200)
-        pw.focus(f"#needs {part}")
-        pw.set_viewport_size({"width": 620, "height": 900})
-        pw.wait_for_timeout(200)
-        got = pw.evaluate("document.activeElement.id")
-        run.check(got == "needs-room", f"E: the focus goes from the drawer's {part} to the page as the window narrows to 620", got)
+    # From the drawer's own parts, which the page does not have, it goes to the page, never to nowhere: on a page that
+    # was no narrower before, in one step, as Windows snaps a window to half the screen.
+    for part, start, to in ((".side-title", 900, 620), (".side-close", 900, 620), (".side-expand", 900, 600), (".side-grip", 1280, 640), (".side-grip", 1300, 600), (".side-expand", 1300, 600)):
+        ps = open_wall(browser, port, "E", start, 900, needs)
+        ps.click("#needs-pill")
+        ps.wait_for_timeout(200)
+        ps.focus(f"#needs {part}")
+        ps.set_viewport_size({"width": to, "height": 900})
+        ps.wait_for_timeout(200)
+        got = ps.evaluate("document.activeElement.id")
+        run.check(got == "needs-room", f"E: the focus goes from the drawer's {part} to the page as the window narrows from {start} to {to}", got)
+        ps.close()
     # Full screen it is full screen again.
     pw.set_viewport_size({"width": 900, "height": 900})
     pw.wait_for_timeout(200)
@@ -1596,17 +1599,57 @@ def flow_e(run, browser, port, needs):
         run.check(got is not shut, f"E: Needs you {'closed' if shut else 'left open'} at a phone's width is {'shut' if shut else 'open'} after a restart in a wide window", got)
     pw.close()
 
-    # The wheel over the drawer's header moves its list, never the page.
+    # The wall starts on Settings, as the tray's Settings opens it: the drawer left open waits behind it.
+    pw = open_wall(browser, port, "E", 1400, 900, needs)
+    pw.click("#needs-pill")
+    pw.wait_for_timeout(200)
+    pw.evaluate("location.hash = '#settings'")
+    pw.reload()
+    pw.wait_for_function("!document.getElementById('settings').hidden")
+    pw.wait_for_timeout(400)
+    under = pw.evaluate("document.getElementById('needs').open")
+    pw.click("#settings-back")
+    pw.wait_for_timeout(300)
+    got = [under, pw.evaluate("document.getElementById('needs').dataset.mode")]
+    run.check(got == [False, "docked"], "E: Needs you left open is back after a start on Settings", got)
+    pw.close()
+
+    # Whatever scrolls, on the header, the × or the edge, moves the drawer's list or nothing, never the page.
+    moved = """() => new Promise((done) => setTimeout(() => done([scrollY, Math.round(document.querySelector('dialog[open] .side-body').scrollTop)]), 250))"""
     for width in (1300, 900):
         ph = open_wall(browser, port, "E", width, 420, needs)
-        ph.click("#needs-pill")
-        ph.wait_for_timeout(300)
-        at = ph.locator("#needs .side-title").bounding_box()
-        ph.mouse.move(at["x"] + 20, at["y"] + 10)
-        ph.mouse.wheel(0, 200)
-        ph.wait_for_timeout(200)
-        got = ph.evaluate("[scrollY, document.querySelector('#needs .side-body').scrollTop > 100]")
-        run.check(got == [0, True], f"E at {width}: the wheel over the drawer's header scrolls the drawer and not the page", got)
+        for name, button in (("needs", "#needs-pill"), ("ledger", "#ledger-open")):
+            ph.click(button)
+            ph.wait_for_timeout(300)
+            ph.add_style_tag(content=f"#{name} .side-room {{ min-height: 1500px; }}")
+            room = ph.evaluate("document.documentElement.scrollHeight - innerHeight")
+            got = {}
+            at = ph.locator(f"#{name} .side-title").bounding_box()
+            ph.mouse.move(at["x"] + 20, at["y"] + 10)
+            ph.mouse.wheel(0, 200)
+            got["wheel"] = ph.evaluate(moved)
+            for part in (".side-title", ".side-close"):
+                for key in ("PageDown", "End") + (("ArrowDown",) if name == "ledger" else ()) + ((" ",) if part == ".side-title" else ()):  # Needs you's arrows walk its items
+                    ph.evaluate("(n) => (document.querySelector(`#${n} .side-body`).scrollTop = 0)", name)
+                    ph.focus(f"#{name} {part}")
+                    ph.keyboard.press(key)
+                    got[f"{part} {key}"] = ph.evaluate(moved)
+            run.check(room > 100 and all(y == 0 and top > 20 for y, top in got.values()), f"E at {width}: the wheel and the keys on {name}'s header scroll the drawer and not the page", [room, got])
+            ph.add_style_tag(content=f"#{name} .side-room {{ min-height: 0; height: 40px; overflow: hidden; }}")
+            still = {}
+            for what, part in (("header", ".side-title"), ("list", ".side-body"), ("edge", ".side-edge")):
+                at = ph.locator(f"#{name} {part}").bounding_box()
+                ph.evaluate("scrollTo(0, 0)")
+                ph.mouse.move(at["x"] + (3 if part == ".side-edge" else 60), at["y"] + at["height"] - 4)
+                ph.mouse.wheel(0, 200)
+                still[what] = ph.evaluate(moved)
+            for part in (".side-title", ".side-expand"):
+                ph.evaluate("scrollTo(0, 0)")
+                ph.focus(f"#{name} {part}")
+                ph.keyboard.press("PageDown")
+                still[f"{part} PageDown"] = ph.evaluate(moved)
+            run.check(all(v == [0, 0] for v in still.values()), f"E at {width}: where all of {name} fits, they move nothing, the page neither", still)
+            ph.click(f"#{name} .side-close")
         ph.close()
 
     # With nothing to point with, the full screen button always shows.

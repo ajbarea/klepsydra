@@ -43,7 +43,8 @@ button.side-expand {
 }
 .side-edge:is(:hover, :focus-within) > .side-expand, .side-expand[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
 /* While the pointer is on the edge, the empty side of the drawer beside it counts as the edge, so any way from there to the button keeps it shown. */
-.side-edge:hover::before { content: ""; position: absolute; inset: 0 -28px 0 100%; }
+.side-strip { position: absolute; inset: 0; }
+.side-edge:hover > .side-strip { right: -28px; }
 button.side-expand:hover { color: var(--text); background: var(--button-hover); }
 .side-expand svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* Its way back stands there for good in full screen, and always without a mouse to point with: the words keep clear of it. */
@@ -53,10 +54,17 @@ button.side-expand:hover { color: var(--text); background: var(--button-hover); 
   button.side-expand { opacity: 1; pointer-events: auto; }
 }
 /* A drawer that already fills the window has nothing to expand to (sidepanel.js COVER). */
-@media (width <= 600px) { button.side-expand { display: none; } }
+button.side-expand[hidden] { display: none; }
 
-/* The header: a large title, one plain line, and the way out. It stays as the content scrolls. */
-.side-head { flex: none; display: flex; align-items: flex-start; gap: var(--space-5); padding: var(--space-7) var(--space-5) var(--space-5) var(--side-pad); }
+/* What scrolls is all of it, the header held at its top, so the wheel, the keys and a finger act on the drawer wherever
+   they are. overscroll-behavior keeps the page behind still, also where all of it fits; so it does on the edge. The
+   gutter keeps × in one place with a scrollbar and without. --side-head is the header's height (sidepanel.js). */
+.side-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding-block: calc(var(--side-head, 0px) + var(--space-6)) var(--space-6); }
+.side-room { padding: var(--space-3) var(--space-8) 32px var(--side-pad); }
+.side-strip, .side-grip, button.side-expand { overflow: hidden; overscroll-behavior: contain; }
+
+/* The header: a large title, one plain line, and the way out. */
+.side-head { position: sticky; z-index: 2; top: 0; background: var(--card-bg); display: flex; align-items: flex-start; gap: var(--space-5); padding: var(--space-7) var(--space-5) var(--space-5) var(--side-pad); }
 .side-words { flex: 1; min-width: 0; }
 .side-title { font: 600 24px/1.2 var(--title); color: var(--heading); text-wrap: balance; }
 .side-title:focus { outline: none; } /* focused only as the drawer opens, for a screen reader to start from */
@@ -66,8 +74,6 @@ button.side-close { flex: none; display: grid; place-items: center; width: 36px;
 button.side-close:hover { color: var(--text); background: var(--button-hover); }
 .side-close svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 
-/* What it holds, scrolled on its own; --space-6 at the ends keeps a row brought into view clear of them. */
-.side-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3) var(--space-8) 32px var(--side-pad); scroll-padding-block: var(--space-6); }
 
 /* Shut: the tab on the right edge, 24 px across (WCAG 2.2, 2.5.8); the page's padding keeps it off the cards.
    Where both show, the Ledger's stands just above Needs you's. */
