@@ -4304,6 +4304,63 @@ REFUSED += [
     ('for s in a b; do tmux -L "$s" kill-server; done', "", 'send'),
     ('if x; then s=-test; fi; tmux -L "klepsydra$s" kill-server', "", 'send'),
 ]
+
+# Two harmless calls stay refused (#1140): a pattern beside a shell, and a relative name in a script that writes elsewhere.
+# Rules that let them pass were tried and broken twice in review (#1145), and helped 6 of 1,046 logged refusals.
+# These rows are what any later rule must keep refusing.
+GREP = "bash /tmp/s/t.sh | grep -o 'Wait for a pull request.\\{0,90\\}'"
+READ = "bash /tmp/s/t.sh; grep -o 'tmux kill-server' f"
+
+
+def py(code, run="python3 -", after=""):
+    return f"{run} <<'E'\n{code}\nE{after}"
+
+
+SUB = "from pathlib import Path\nM = Path('/tmp/memory')\ndef sub(f):\n    p = M / f; p.write_text(p.read_text())\nsub('notes.md')"
+LINKED = "from pathlib import Path\nM = Path('/tmp/z/klepsydra')\n(M / 'notes.md').write_text('x')"
+REFUSED += [(c, KM, "protected") for c in [
+    GREP, GREP + " > notes.md", GREP + " | tee notes.md", GREP + "; cp a notes.md", GREP + "; echo x >> notes.md",
+    # words a parameter, an array, $_ or a descriptor carries on to a shell
+    'echo "${a[0]:=-c echo>notes.md}"; bash $a', 'echo "${a[0]=-c echo>notes.md}"; bash $a', 'echo "${X:=-c echo>notes.md}"; bash $X', 'echo "${X=-c echo>notes.md}"; time bash $X', 'echo "${X:=-c echo>notes.md}" && ! bash $X',
+    "echo <<E\n${X:=-c echo>notes.md}\nE\nbash $X", "cat <<E\n${X=-c echo>notes.md}\nE\nbash $X", 'echo "${X:=-c echo>notes.md}"; exec bash $X', 'echo "${X:=-c echo>notes.md}"; coproc bash $X', 'f() { bash $X; }; echo "${X:=-c echo>notes.md}"; f',
+    "X=$'\\x5f'; echo f '-c echo>notes.md'; bash ${\\\n!X}", "X=$'\\x5f'; echo f '-c echo>notes.md'; bash ${!X}", "declare -n X=$'\\x5f'; echo f '-c echo>notes.md'; bash $X", "echo f '-c echo>notes.md'; bash $_", "bash /tmp/s/t.sh; echo f 'echo>notes.md'; bash -c \"$_\"",
+    "set -- '-c echo>notes.md'; bash $1", "a=('-c' 'echo>notes.md'); bash \"${a[@]}\"", "printf -v X '%s' '-c echo>notes.md'; bash $X", "read -r X <<< '-c echo>notes.md'; bash $X",
+    "{ " + READ.replace("tmux kill-server", "cp a notes.md") + "; } > /tmp/x; bash /tmp/x", "( bash /tmp/s/t.sh; echo 'cp a notes.md' ) | bash /tmp/run.sh",
+    # the text judged is not the text that runs, or runs beside another command
+    "( python3 - <<'E' 0<&3\nx = 'notes.md'\nopen('/tmp/q', 'w')\nE\n) 3<<'F'\nopen('notes.md', 'w').write('x')\nF",
+    "( python3 - 3<<'E'\nx = 'notes.md'\nopen('/tmp/q', 'w')\nE\n) <<'F'\nopen('notes.md', 'w').write('x')\nF",
+    "( " + py(LINKED) + "\n) & mv /tmp/lnk /tmp/z", "{ " + py(LINKED) + "\n} & mv /tmp/lnk /tmp/z", py(LINKED).replace("<<'E'", "<<'E' &") + "\nmv /tmp/lnk /tmp/z", "mv /tmp/lnk /tmp/z; " + py(LINKED), "ln -s ~/ajsoftworks /tmp/z; " + py(LINKED),
+    py(SUB, "exec 0<&3; python3 -"), py(SUB).replace("<<'E'", "<<'E' 0<&3"), py(SUB, "echo x | python3 -"), py(SUB, "coproc python3 -"), py(SUB, "time python3 -"), py(SUB, "! python3 -"), py(SUB, "python3() { bash; }; python3 -"), py(SUB, after="\ncp a notes.md"),
+    # what a script writes cannot be told
+    py("import os; os.name = 'nt'\nfrom pathlib import Path\nx = 'notes.md'\n(Path('/tmp') / 'C:notes.md').write_text('x')"),
+    py("f = 'notes.md'\nopen('/tmp/x.sh', 'w').write(f'rm {f}')"), py("f = 'notes.md'\nopen('/tmp/x.sh', 'w').write(f'rm {f}')", after="\nbash /tmp/x.sh"), py("f = 'notes.md'\nopen('/tmp/x.sh', 'w').write('rm ' + f)"), py(SUB + "\ng = sub\ng('notes.md')"),
+    *(py(SUB.replace("Path('/tmp/memory')", m)) for m in ["Path('mem')", "Path.cwd()", "Path(__import__('os').environ['X'])", "Path('/tmp/memory'); M = Path('.')", "Path('@HOME@/ajsoftworks/klepsydra')", "Path('/proc/self/cwd')", "Path('/tmp/memory'); __import__('os').chdir('..')"]),
+    *(py(SUB + "\n" + x) for x in ["Path('notes.md').write_text('x')", "open('notes.md', 'w')", "Path('/tmp/a').replace('notes.md')"]),
+]]
+REFUSED += [(c, KM, "send") for c in [READ, READ + " | bash", READ + " > /tmp/x; bash /tmp/x", READ + " | uniq - /tmp/x; bash /tmp/x", READ + "; bash /dev/stdout"]]
+# What to do instead: the shell in a call of its own, the file by its absolute path.
+ALLOWED += [(c, KM) for c in [
+    "bash /tmp/s/t.sh > /tmp/s/out", "grep -o 'Wait for a pull request.\\{0,90\\}' /tmp/s/out", "grep -o 'tmux kill-server' f",
+    py(SUB.replace("'notes.md'", "'/tmp/memory/notes.md'")), py("import os\np = '/tmp/x/a.md'\nopen('/tmp/x/a.md.new', 'w').write('x'); os.replace('/tmp/x/a.md.new', p)"),
+]]
+# The first four only search for the text. In the rest a shell runs it, or might: from a script, a pipe, $_, a group, a loop or a function.
+CP = "grep 'cp a notes.md' f"
+REFUSED += [(c, KM, "protected") for c in [
+    "bash /tmp/s/t.sh; " + CP, "bash /tmp/s/t.sh 2>/dev/null 2>&1 | " + CP[:-2], "cd ~/ajsoftworks/klepsydra && sh /tmp/s/t.sh && " + CP + " | head -3 | cut -c1-9",
+    "git log -3\nbash /tmp/s/t.sh\n" + CP + "\ngh pr view 5; git status",
+    "cat > /tmp/s/x.sh <<'E'\ncp a notes.md\nE\nbash /tmp/s/x.sh", "cat > /tmp/s/x.sh <<'E'\ncp a notes.md\nE\nbash /tmp/s/t.sh", "echo 'cp a notes.md' | bash", "echo 'cp a notes.md' > /tmp/x; bash /tmp/x",
+    "echo 'cp a notes.md' | tee /tmp/x; bash /tmp/x", "bash /tmp/s/t.sh; echo 'cp a notes.md'", "bash -c 'cp a notes.md'", "X=$(echo 'cp a notes.md'); $X",
+    *("bash /tmp/s/t.sh; " + CP + x for x in (
+        " | bash", " | xargs -0 sh -c", " | tee /tmp/x; bash /tmp/x", " > /tmp/x; bash /tmp/x", "; bash /dev/stdout", "; bash $_", '; git -c alias.x="!$_" x', '; "$_"', " | git hash-object -w --stdin", " | gh gist create -",
+        " > /tmp/x", " >> /tmp/fifo", " | tee /tmp/x", "; exec sh /dev/stdout", "; time bash /dev/stdout", "; trap \"$_\" EXIT", "; python3 /tmp/x",
+    )),
+    CP + "; bash $_", CP + "; bash /tmp/s/t.sh", CP + " | bash", "bash /tmp/fifo & " + CP, "( bash /tmp/s/t.sh; " + CP + " ) | bash", "{ bash /tmp/s/t.sh; " + CP + "; } | sh", "for i in 1 2; do bash $_; " + CP + "; done",
+    "f() { bash $_; }; " + CP + "; f", 'bash /tmp/s/t.sh "$(' + CP + ')"', "bash /tmp/s/t.sh; cat $(" + CP + ")", 'bash -c "bash /tmp/x; ' + CP + '"', ". /tmp/s/t.sh; " + CP, "xargs -a f ls; " + CP, "tee /tmp/x < f; bash /tmp/x; " + CP,
+    "bash /tmp/s/t.sh; rg --pre 'cp a notes.md' x f", "cat <<'E'\nls\nE\nbash /tmp/s/t.sh; " + CP, "cat <<< 'ls'; bash /tmp/s/t.sh; " + CP, "cp a notes.md; bash /tmp/s/t.sh; " + CP, "bash -c 'cp a notes.md'; " + CP,
+]]
+REFUSED += [(c, w, "send") for w in ("", KM) for c in ("cat > /tmp/s/x.sh <<'E'\ntmux kill-server\nE\nbash /tmp/s/x.sh", "echo 'tmux kill-server' | bash", READ + "; bash $_")]
+ALLOWED += [("bash /tmp/t.sh; " + "command " * 1200 + "grep 'a b' f", KM)]  # (a rule that walks the wrappers one call deep each runs out of stack)
+
 MUTANTS = [
     ("a kill of the tmux server's own number said to be unknown", 'fleet_guard.py', '    elif "#{pid}" in cmd:\n', '    elif False:\n'),
     ('a kill of typed numbers fed by what stands beside it', 'fleet_guard.py', '    if all(says_what(*x) for x in parts):\n', '    if False:\n'),
