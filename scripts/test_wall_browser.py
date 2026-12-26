@@ -10435,6 +10435,20 @@ def every_drawer(wall):
                     elif left == "open":
                         wall.check(got == [], f"{title} at {width}: over the page it does not open by itself after a restart", got)
         page.close()
+    # The phone wall in a window wide enough to dock What's new, a tablet's: its streams leave the edge its gap too.
+    page = wall.browser.new_page(viewport={"width": 1366, "height": 1024}, reduced_motion="reduce")
+    watch(page)
+    as_served(page)
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.click("#day-pill")
+    day_drawn(page)
+    page.evaluate("document.getElementById('whatsnew-past').click()")  # its mark there waits for something new
+    page.wait_for_function("document.getElementById('whatsnew').dataset.mode === 'docked'")
+    laid(page)
+    edge = page.evaluate(EDGE_AT, "whatsnew")
+    wall.check(edge["off"] and edge["under"] == [], "on the phone wall at 1366 the edge is over nothing of Today's streams", edge)
+    page.close()
 
 
 def amber_door_sidepanel(wall):

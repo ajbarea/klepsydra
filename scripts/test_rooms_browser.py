@@ -1732,9 +1732,9 @@ def flow_e(run, browser, port, needs):
     pt.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
     pt.tap("#ledger-open")
     pt.wait_for_timeout(200)
-    got = pt.evaluate("(() => { const b = document.querySelector('#ledger .side-expand'), c = getComputedStyle(b); return [matchMedia('(hover: none)').matches, c.opacity, c.pointerEvents]; })()")
+    got = pt.evaluate("(() => { const b = document.querySelector('#ledger .side-expand'), c = getComputedStyle(b); return [matchMedia('(hover: none)').matches, c.opacity, c.pointerEvents, b.getBoundingClientRect().right < document.querySelector('#ledger .side-title').getBoundingClientRect().left]; })()")
     pt.tap("#ledger .side-expand")
-    run.check(got == [True, "1", "auto"] and pt.evaluate("document.getElementById('ledger').dataset.mode") == "full", "on a touch screen the full screen button shows and works", got)
+    run.check(got == [True, "1", "auto", True] and pt.evaluate("document.getElementById('ledger').dataset.mode") == "full", "on a touch screen the full screen button shows, beside the words and not over them, and works", got)
     ctx.close()
 
     # Nothing waiting (no ask, no blocked session): opening the panel focuses its title.

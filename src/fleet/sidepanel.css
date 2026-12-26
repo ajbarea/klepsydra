@@ -7,7 +7,7 @@
 
 /* The page narrows beside it; the bar above it keeps its width, so opening a drawer moves none of its icons. */
 .side-docked { padding-right: var(--dock-w); }
-.side-docked #water-clock { padding-right: 12px; } /* the streams end where the edge begins; the cards have a gap of their own */
+body.side-docked #water-clock { padding-right: 12px; } /* the streams end where the edge begins; the cards have a gap of their own. `body`: over the phone wall's own padding (clock.css) */
 .side-docked > .bar { margin-right: calc(-1 * var(--dock-w)); }
 
 .side-panel {
