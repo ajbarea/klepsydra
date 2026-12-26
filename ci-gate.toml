@@ -310,6 +310,14 @@ paths = ["**"]
 run = "python3 -I fleet/test_prune_shots.py"
 
 [[check]]
+id = "pr-wait"
+class = "tests"
+ci = ["ci.yml/test/Pull request wait tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_pr_wait.py && python3 -I fleet/test_pr_wait.py --mutate"
+fast = "python3 -I fleet/test_pr_wait.py"  # CI also breaks each decision in turn
+
+[[check]]
 id = "briefing"
 class = "tests"
 ci = ["ci.yml/test/Briefing report tests"]

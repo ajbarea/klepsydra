@@ -121,6 +121,7 @@ class GitHub:
         except (OSError, ValueError):
             self.cache = {}
         self.poll_s = POLL_S
+        self.date = None  # GitHub's clock, as its last answer gave it
 
     def get(self, path: str, keep=None):
         """GET PATH; with KEEP (the body cut to what is read), its ETag and that cut are kept."""
@@ -138,12 +139,16 @@ class GitHub:
                     body = keep(body)
                     if r.headers.get("ETag"):
                         self.cache[path] = {"etag": r.headers["ETag"], "body": body}
+                self.date = r.headers.get("Date")
                 self.poll_s = max(POLL_S, int(r.headers.get("X-Poll-Interval") or 0))
                 return body
         except urllib.error.HTTPError as e:
-            with e:  # its body is never read: close the response it holds
+            with e:  # closes the response it holds
                 if e.code == 304 and held:
+                    self.date = e.headers.get("Date")
                     return held["body"]
+                if e.code in (403, 429):  # GitHub's reason: a missing right, or a rate limit
+                    e.msg = f"{e.msg}: {e.read(300).decode(errors='replace')}"
                 raise
 
     def save(self) -> None:
@@ -284,7 +289,7 @@ def workflow_ids(user: str, repo: str, gh) -> list[int]:
     return gh.get(
         f"/repos/{user}/{repo}/actions/workflows?per_page=100",
         keep=lambda b: [
-            w["id"] for w in b.get("workflows", []) if w.get("state") == "active"
+            w["id"] for w in b["workflows"] if w.get("state") == "active"
         ],
     )
 

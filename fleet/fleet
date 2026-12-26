@@ -33,6 +33,8 @@
 #   fleet delegate [OPTIONS] TASK-FILE  hand read-only research, drafts, PR review or CI triage to agy or Copilot (fleet delegate --help)
 #   fleet prs [--json | --cap | --unlabelled | --labels]  the review queue per engine: open PRs,
 #                         median age, review rounds; --cap: may a free-engine PR job start (#618)
+#   fleet pr-wait N --repo OWNER/REPO  wait for a pull request's CI, a required check that is not listed
+#                         yet included; one line, exit 0 ready, 1 a check failed, 3 cannot finish, 8 time limit (#1133)
 #   fleet headless NAME BRIEF [--budget USD] [--model M] [--repo DIR] [--wait]  run a job as `claude -p` on the API credit, capped (docs/headless.md); --status lists jobs and costs
 #   fleet done [NAME] "REPORT"  mark an agent finished (default: this pane's), so nothing relaunches it,
 #                         and send the one-line REPORT to the orchestrator (- reads stdin)
@@ -67,6 +69,7 @@ case $cmd in
   headless) exec bash "$here/headless.sh" "$@" ;;
   delegate) exec bash "$here/delegate.sh" "$@" ;;
   prs) exec bash "$here/prs.sh" "$@" ;;
+  pr-wait) exec python3 -I "$here/pr_wait.py" "$@" ;;
   brief) exec bash "$here/brief.sh" "$@" ;;
   install) exec bash "$here/install.sh" "$@" ;;
   recover) exec bash "$here/recover.sh" "$@" ;;
