@@ -97,7 +97,7 @@
    --kept is what the message's line needs over it: its own line, or a Play with no words beside it. */
 :root:not(.served) .wall[data-placed="filled"] > .card.tone-error:not(.open-text) .said:has(.error:not([hidden])) { --kept: 0px; container-type: size; min-height: calc(1lh + var(--kept)); }
 :root:not(.served) .wall[data-placed="filled"] > .card.tone-error:not(.open-text) .said:has(.play.playing),
-:root:not(.served) .wall[data-placed="filled"]:not([data-fit="brief"]) > .card.tone-error:not(.open-text) .said:has(.play:not([hidden])) { --kept: 26px; }
+:root:not(.served) .wall[data-placed="filled"]:not([data-fit="brief"]) > .card.tone-error:not(.open-text) .said:has(.play:not([hidden])) { --kept: 20px; }
 :root:not(.served) .wall.wall[data-placed="filled"] > .card.tone-error:not(.open-text) .said:has(.reply:not(:empty)) { --kept: calc(1lh + 2px); }
 :root:not(.served) .wall[data-placed="filled"] > .card.tone-error:not(.open-text) .said .error { flex: none; -webkit-line-clamp: clamp(1, round(down, (100cqh - var(--kept)) / 1lh + 0.02), 2); }
 :root:not(.served) .wall.wall[data-placed] > .card.card:not(.open-text) .said p.reply { -webkit-line-clamp: max(1, round(down, 100cqh / 1lh + 0.02)); }
@@ -275,10 +275,8 @@
   margin: auto calc(-1 * var(--space-6) * var(--un)) 0 calc(-1 * var(--text-from) * var(--un));
 }
 
-/* While an End may be undone the state keeps its word, and its mark gives up the room. */
-#wall[data-placed="grown"] > .card:has(.ending:not([hidden])) .pill .mark { display: none; }
-#wall[data-placed="grown"] > .card:has(.ending:not([hidden])) .jump { padding-inline: 6px; }
-#wall[data-placed="grown"] > .card:has(.ending:not([hidden])) .actions { column-gap: var(--space-1); }
+/* While an End may be undone the state keeps its word, and its mark and its reason give up the room. */
+#wall[data-placed="grown"] > .card:has(.ending:not([hidden])) .pill :is(.mark, .label-why) { display: none; }
 /* An action's answer keeps to two lines there: its title holds it all. */
 #wall[data-placed="grown"] > .card > .actions .note:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 

@@ -537,10 +537,10 @@ def cards_take_the_table(wall):
         for n in (7, 6):
             refill(page, crowd(n))
         wall.check(page.evaluate(PLACES)["px"] == six, f"{width}: a seventh card that comes and goes leaves six in AJ's shape", [six, page.evaluate(PLACES)["px"]])
-        for n in (2, 4, 6) if width == 945 else ():
+        for n, why in ((2, None), (2, "overloaded"), (2, "authentication failed"), (4, "rate limit"), (6, "overloaded")) if width == 945 else ():
             snap = crowd(n)
-            if n > 2:
-                snap["sessions"][0] |= {"status": "error", "error": "API Error: rate limit reached", "reason": "rate limit"}
+            if why:
+                snap["sessions"][0] |= {"status": "error", "error": f"API Error: {why}", "reason": why}
             refill(page, snap)
             page.locator("#wall > .card.orchestrator .menu").click()
             page.locator('#session-menu [data-act="end"]').click()
@@ -549,7 +549,7 @@ def cards_take_the_table(wall):
             page.locator(".end-confirm").click()
             page.wait_for_timeout(300)
             got = [page.locator("#wall .undo:visible").count(), page.evaluate(FITTED)["cut"]]
-            wall.check(got == [1, []], f"{n} at half a window: his state is whole while his End may be undone", got)
+            wall.check(got == [1, []], f"{n} at half a window, {why or 'asking'}: his state is whole while his End may be undone", got)
             page.locator("#wall > .card.orchestrator .undo").click()
             page.wait_for_timeout(300)
         page.close()
@@ -643,6 +643,14 @@ def cards_fill_odd_windows(wall):
                 bad.append((width, height, n, wrong, fold, said))
         page.close()
     wall.check(not bad, "low, square and narrow windows: no scrollbar, no name or crest cut, no message past the third fold", bad[:4])
+    # Where the bar takes two rows over full cards and one over small ones, the small ones are measured under their own.
+    small = []
+    for width, height, n, want in ((1100, 900, 8, ["compact", None, None]), (1100, 720, 20, ["compact", "brief", None])):
+        page = app_wall(wall, width, height, crowd(n), "B")
+        if (got := page.evaluate("(() => { const d = document.getElementById('wall').dataset; return [d.density, d.fit ?? null, d.fold ?? null]; })()")) != want:
+            small.append((width, height, n, got))
+        page.close()
+    wall.check(not small, "the small cards are measured under the bar they stand under", small)
     # Two accounts: a card is fitted by its account's whole label, so the form it then wears never pushes its bar out.
     bad = []
     for width, height, counts in ((1440, 900, (6, 8)), (1360, 900, (8,)), (1100, 850, (5, 6)), (1620, 800, (8,)), (1920, 900, (9,)), (1080, 1000, (5,))):
@@ -687,7 +695,7 @@ def one_card_shrinks_no_wall(wall):
     wall.check(not shrunk, "one card's error or ask shrinks no other card", shrunk[:4])
     # In the small sizes the error takes its second line wherever its card has the room, a message beside it or none.
     short = []
-    for width, height, n in ((1280, 800, 14), (1440, 900, 10), (1440, 900, 24), (700, 850, 14), (1920, 1000, 16)):
+    for width, height, n in ((1280, 800, 14), (1440, 900, 10), (1440, 900, 24), (700, 850, 14), (1920, 1000, 16), (1440, 930, 10), (1920, 930, 16), (945, 965, 8)):
         page = app_wall(wall, width, height, crowd(1), "B")
         for reply, clip in ((None, None), (None, int(time.time()) - 50), ({"text": "Read the plan.", "at": time.time() - 60}, None)):
             snap = crowd(n)
@@ -1814,6 +1822,8 @@ def cards_read(wall, look):
             page.evaluate("(q) => { document.querySelector(q + ' .note').textContent = 'That window is gone'; }", card)
             page.wait_for_timeout(SETTLE_MS)  # the undo's own line is off the screen by then, on a busy machine too
             read(f"light, {'asking' if card == asking else 'in error'}, a note")
+            # The app clears a note after 8 s, which on a busy machine fell into the next card's reading.
+            page.evaluate("(q) => { document.querySelector(q + ' .note').textContent = ''; }", card)
         page.close()
 
 

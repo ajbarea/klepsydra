@@ -2657,8 +2657,12 @@ function showDensity({ settled = false, afresh = false } = {}) {
       for (const el of wall.children) el.style.removeProperty("--more");
     }
     if (was === "comfortable" && before?.grown && !grown) wall.style.removeProperty("--fill");
-    const probe = n && !grown ? wallProbe() : null;
     const steps = stepsFor(choice, hasGroups(wall), !served && n > 0);
+    if (n && !grown && !served) { // the bar the small sizes stand under, not the one the full cards were tried with: the copy is made of it
+      bar.dataset.density = steps[0].size === "comfortable" ? "comfortable" : "compact";
+      dressBar();
+    }
+    const probe = n && !grown ? wallProbe() : null;
     if (!grown) try {
       const columns = new Map(); // by size: the width does not change under one look
       const at = (size) => columns.get(size) ?? columns.set(size, probe.columns(size, n)).get(size);
