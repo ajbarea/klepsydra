@@ -34,7 +34,10 @@ function pip(row, lead, opts, big = lead) {
   return p;
 }
 
-/** An account's mark (chips.js markOf): its engine's logo, or its organisation's monogram. */
+/**
+ * An account's mark (chips.js markOf): its engine's logo, or its organisation's monogram.
+ * @part Account's mark: the logo or letters that stand for an account. Not: a session, which has a face.
+ */
 export function mark(chip) {
   const m = el("span", "mark");
   m.setAttribute("aria-hidden", "true");

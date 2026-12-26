@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch docs/design-rules-1125 (#1125, step 3): the shared parts are written down, and a test holds them
+- **Slice**: `src/AGENTS.md` (150 lines at most) lists the shared parts, what is not one part yet, and what may not be made by hand; the top `AGENTS.md` sends its reader there. `scripts/ui-parts.mjs` reads both lists from `@part`, `@draws` and `@once` comments in the code, counts hand-made buttons and colors per file (`scripts/ui-raw-counts.json`), and writes both with `--write`; `src/ui-parts.test.js` holds it. The app itself changes in comments only.
+- **Decided**: a Node test and not a Biome rule: Biome 2.6.3 lints only this repo's scripts, misses `createElement("button")` (tried), and has no count per file. A count that is too high fails too, as ESLint's unused suppressions do, so a removed button makes no room for a new one. `role="menuitem"` and `role="radio"` buttons belong to their parts. An exception is a `raw-ok: why` comment.
+  The parts' own files are counted too. A count is kept with a mark of its lines, so two branches that lower the same one conflict in git; without it both write the same number, git merges it, and main goes red. The tests hold none of today's numbers, so lowering a count never breaks them.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (the test held today's numbers, so the guide's own steps turned it red), 5 Should-fix (two branches at once, a file split in two, ways past the check that the guide did not name, a shared thing beside a listed part, a renamed token file) and 5 nits, all fixed; `Button off` and `Note` joined the list.
+  r2 (fresh Opus): no Blocking, 2 Should-fix (an `@part` that wraps was cut short in silence; a tag or role chosen by `? :` was missed, and `wall.js` has one) and 11 nits, all fixed but the rare false alarms on a three-digit issue number and an id outside a selector, which a `raw-ok` covers.
+  r3 (fresh Opus): no Blocking, 1 Should-fix (a part that one call wires for the whole page, as #1127's tooltip will be, could not be listed: `@once why` says so now) and 7 nits, all fixed; a row left under "Not one part yet" after its part has moved now fails.
+  r4 (fresh Opus): clean; it did a first version of #1126 by the guide alone and nothing misled it. Four of its five nits are fixed.
+- **Measured** (Claude Code 2.1.357, a probe file in `src/settings/`): `cat` on a file there did not load the folder's `AGENTS.md`; the Read tool did. Its docs say the same of `AGENTS.md`.
+- **Verify**: `node --test src/ui-parts.test.js src/fleet-drawers.test.js`; `node scripts/ui-parts.mjs`.
+- **Next**: `make pre-push`, green CI, merge; then #1126 to #1129, one worker each.
+
 ## Branch fix/guard-1140 (#1140): two harmless calls stay refused, and tests hold why
 - **Slice**: tests and one paragraph in `docs/fleet-guard.md`; the guard's code is main's. 115 refused rows and 6 allowed ones in `test_guard.py`, from `GREP =` on.
 - **Decided**: no rule for either call. Rules that let them pass helped 6 of 1,046 logged refusals and review broke both (d5d1d4cb); advice that led their refusals reached 9, and its first form led to the write itself (72ec37fc, 2b0f963f).

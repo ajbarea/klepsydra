@@ -1,0 +1,37 @@
+{
+ "button": {
+  "src/fleet/clock.js": "2 0af5a10b",
+  "src/fleet/dom.js": "2 cf181ff4",
+  "src/fleet/drawer.js": "1 16ecfbc0",
+  "src/fleet/phonelook.js": "2 9466f230",
+  "src/fleet/phonetop.js": "1 53d14b90",
+  "src/fleet/queue.js": "1 6d4197ac",
+  "src/fleet/radios.js": "1 6d4197ac",
+  "src/fleet/rooms.js": "1 ade38417",
+  "src/fleet/settings.js": "13 d0c2fca1",
+  "src/fleet/sidepanel.js": "2 96e6afa1",
+  "src/fleet/signin.js": "2 b86f8660",
+  "src/fleet/strip.js": "1 15b0a0cb",
+  "src/fleet/wall.js": "1 a0df037d",
+  "src/index.html": "1 bffc86a9",
+  "src/wall.html": "54 a6e93d96"
+ },
+ "color": {
+  "src/fleet/caption.css": "3 014e3f4b",
+  "src/fleet/clock.css": "46 edf7e93f",
+  "src/fleet/clock.js": "46 a66b8bbf",
+  "src/fleet/contrast.js": "6 5c4dc574",
+  "src/fleet/medallion.js": "52 a64a99c3",
+  "src/fleet/model.js": "10 5c18987e",
+  "src/fleet/palette.js": "22 fd45fd51",
+  "src/fleet/phonelook.css": "1 e2054ec5",
+  "src/fleet/phonetop.css": "1 b2b4b581",
+  "src/fleet/rooms.css": "1 ff52f602",
+  "src/fleet/settings.css": "19 a41258ac",
+  "src/fleet/sidepanel.css": "3 6c825ffb",
+  "src/fleet/speaking.js": "2 9b612df3",
+  "src/fleet/wall.css": "35 7a2b5ff7",
+  "src/style.css": "27 7d1007ae",
+  "src/wall.html": "27 be31f32c"
+ }
+}

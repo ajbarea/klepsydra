@@ -1,6 +1,9 @@
-// Keep `parent`'s children in step with `items`, one element per item, matched
-// by key: elements are reused, moved only when out of place, and removed when
-// their item is gone. `make(item)` builds an element; `update(el, item)` fills it.
+/**
+ * Keep `parent`'s children in step with `items`, one element per item, matched
+ * by key: elements are reused, moved only when out of place, and removed when
+ * their item is gone. `make(item)` builds an element; `update(el, item)` fills it.
+ * @part Live list: a list repainted as its data changes, so a row keeps its focus. Not: a list drawn once.
+ */
 export function syncChildren(parent, items, key, make, update) {
   const existing = new Map([...parent.children].map((el) => [el.dataset.key, el]));
   items.forEach((item, i) => {
@@ -21,7 +24,10 @@ export function syncChildren(parent, items, key, make, update) {
 export const NOTE_MS = 8000;
 const timers = new WeakMap();
 
-/** Show `text` in `note` for `ms`, or until replaced when `ms` is 0; a newer text restarts the clock. The note says `noted` as its words come and as they go. */
+/**
+ * Show `text` in `note` for `ms`, or until replaced when `ms` is 0; a newer text restarts the clock. The note says `noted` as its words come and as they go.
+ * @part Note: a line beside a button that says a result, then clears itself. Not: a call from a button, whose answer writes its own note.
+ */
 export function say(note, text, ms = NOTE_MS, opts = undefined) {
   if (!note) return;
   if (typeof note.say === "function") {
@@ -51,14 +57,20 @@ export function setWaiting(button, waiting) {
   refresh(button);
 }
 
-/** Mark `button` unavailable or not; it stays off while a call runs either way. */
+/**
+ * Mark `button` unavailable or not; it stays off while a call runs either way.
+ * @part Button off: a button that cannot act now; it keeps the focus and can still say why. Not: the `disabled` property, which drops the focus.
+ */
 export function setOff(button, off) {
   if (off) button.dataset.off = "1";
   else delete button.dataset.off;
   refresh(button);
 }
 
-/** Run `call` for `button`, one at a time, and show its result or error in `note`. */
+/**
+ * Run `call` for `button`, one at a time, and show its result or error in `note`.
+ * @part Button's answer: a button that calls the app, waits, and says what came of it. Not: a switch that shows its new state at once.
+ */
 export async function press(button, note, call, pending) {
   if (button.getAttribute("aria-disabled") === "true") return;
   button.dataset.busy = "1";
@@ -74,7 +86,10 @@ export async function press(button, note, call, pending) {
   }
 }
 
-/** A link the app opens (its window opens no other): a click or a middle click runs `open`, and `note` says why one did not open. */
+/**
+ * A link the app opens (its window opens no other): a click or a middle click runs `open`, and `note` says why one did not open.
+ * @part Web link: a link to a page outside the app, such as a pull request. Not: a button that changes something.
+ */
 export function openInApp(link, open, note) {
   const go = (e) => {
     e.preventDefault();
@@ -121,6 +136,8 @@ export const MAX_TOASTS = 3;
  * region): newest on top, at most MAX_TOASTS stacked, error toasts marked
  * `role="alert"`, timers paused on hover and focus, each with a close button,
  * and Escape dismissing when no overlay is open.
+ * @part Toast: a short message over the page that leaves by itself, with one action at most. Not: an answer that has a note beside its button.
+ * @draws button
  */
 export function createToast(root, doc = root?.ownerDocument) {
   const active = [];

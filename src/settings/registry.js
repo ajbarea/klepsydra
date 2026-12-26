@@ -67,6 +67,10 @@ const offer = (palettes) => palettes.map((p) => ({ value: p.id, label: p.name, .
 /** A place as a reset's question and its button say it; one that is not home, the meter's own words say (`placeSaid` in fleet/meterhand.js). */
 const spotWords = (value) => (value === "home" ? "its home" : "where it is");
 
+/**
+ * The settings: a new one is a row here, and the page draws it, as the phone's sheet does where the row says `phone`.
+ * @part Setting: anything a person sets and the app keeps. Not: what one view remembers for itself, such as a drawer's width.
+ */
 export const ROWS = [
   {
     id: "palette",

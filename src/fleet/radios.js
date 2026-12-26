@@ -1,7 +1,11 @@
 // A group of radio buttons as the WAI-ARIA APG has it (https://www.w3.org/WAI/ARIA/apg/patterns/radio/):
 // one tab stop, and the arrows, Home and End move and choose. Settings' rows and the bar's size switch are both one.
 
-/** Wire `group`: `choose(value)` is a pick of another, `draw(button, option)` fills a radio `list` makes. */
+/**
+ * Wire `group`: `choose(value)` is a pick of another, `draw(button, option)` fills a radio `list` makes.
+ * @part Pick one: a few choices side by side, one of them on. Not: on or off, or a row on the settings page.
+ * @draws button
+ */
 export function radioGroup(group, choose, draw = () => {}) {
   const doc = group.ownerDocument;
   group.setAttribute("role", "radiogroup");

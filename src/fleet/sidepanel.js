@@ -303,6 +303,8 @@ function shell(dialog, name, title, content, art) {
  * while, as Settings does) and `onLayout(anew)` (`anew`: the dialog was shut
  * and shown again, in another mode or not) run at those points. The api's
  * `line` is the header's one plain line, for the drawer to fill.
+ * @part Side drawer: a list or a detail beside the wall, opened from the bar. Not: a question, a menu, or the phone's own sheets.
+ * @draws button
  */
 export function createSidePanel({
   name, title, dialog, content, art = null, button, tab = null, edge = createEdge(), returnTo = () => button,
