@@ -5839,6 +5839,8 @@ def ledger_snaps_by_drag(wall):
     page.wait_for_selector(LEDGER_READ)
     drag(page, ledger_grip(page), 340, steps=20)
     held = page.evaluate(LEDGER_STATE)
+    over = page.evaluate("[...document.querySelectorAll('#ledger :is(.side-title, .side-close)')].map((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + 8, r.y + 8)?.closest('#ledger') !== null; })")
+    wall.check(over == [True, True], "previewed full, its title and its × lie over the bar", over)
     page.mouse.move(10, 300, steps=5)
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS)

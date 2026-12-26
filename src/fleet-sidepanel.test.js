@@ -246,8 +246,17 @@ test("Escape during a drag of the edge takes the drag back and closes nothing; s
   assert.equal(h.key({ key: "Escape" }).defaultPrevented, false, "only during the drag");
   start();
   h.resize(960);
-  grip.send("pointerup", { clientX: 940 });
-  assert.deepEqual([h.panel.view, h.dialog.modal, h.panel.resizing], ["docked", true, false]);
+  grip.send("pointerup", { clientX: 100 });
+  assert.deepEqual([h.panel.view, h.dialog.modal, h.panel.resizing], ["docked", true, false], "what was let go lands nowhere");
+});
+
+test("asked for while Settings shows, it opens after it and is left open for the next start", () => {
+  const h = drawer({ name: "needs" });
+  h.edge.hold();
+  h.panel.open();
+  assert.equal(h.panel.isOpen, false);
+  h.edge.release();
+  assert.deepEqual([h.panel.view, h.kept["klepsydra.needs.view"]], ["docked", "docked"]);
 });
 
 test("a figure stands in the header where a drawer has one, and it is told when it opens by itself", () => {

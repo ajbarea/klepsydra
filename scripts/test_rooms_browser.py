@@ -691,8 +691,8 @@ def show_card(run, browser, port, needs, part=0, parts=1):
     ):
         for start in starts:
             for way in ("click", "Enter", "gauge"):
-                # A dialog, or a Ledger that is modal or full screen, holds the pointer and the keys: only the gauge asks then.
-                if start in ("ledger", "ledger full", "portrait", "question") and way != "gauge":
+                # A dialog holds the pointer and the keys: only the gauge asks then. A Ledger over the page holds the keys, and has the messages in it to click.
+                if (start in ("portrait", "question") and way != "gauge") or (start in ("ledger", "ledger full") and way == "Enter"):
                     continue
                 cell += 1
                 if cell % parts != part:
@@ -1155,7 +1155,7 @@ HEAD = """() => {
 def drawer_head(run, browser, port, needs):
     """The drawer's title and its × share a row at every width, the count on its line under the title."""
     sizes = {}
-    for name, width, panel in (("320", 1920, 320), ("360", 1920, 360), ("480", 1920, 480), ("700", 1920, 700), ("over the page", 945, None)):
+    for name, width, panel in (("320", 1920, 320), ("360", 1920, 360), ("480", 1920, 480), ("560", 1920, 560), ("700", 1920, 700), ("over the page", 945, None)):
         page = open_wall(browser, port, "E", width, 1000, needs, drawer_width=panel)
         page.click("#needs-pill")
         page.wait_for_timeout(200)
@@ -1527,9 +1527,9 @@ def flow_e(run, browser, port, needs):
         run.check(False, "E at 945: the demo wall has a card control to click", box)
     page945.keyboard.press("Escape")
     page945.wait_for_timeout(100)
-    ov_esc = page945.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id })")
+    ov_esc = page945.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id, dimmed: document.querySelector('dialog:modal') !== null })")
     run.check(
-        ov["mode"] == "modal" and not ov["docked"] and not ov["gripVis"] and ov["wallRight"] > ov["panelLeft"] and ov["dim"] == DIM and ov_esc["view"] == "agents" and ov_esc["active"] == "needs-pill",
+        ov["mode"] == "modal" and not ov["docked"] and not ov["gripVis"] and ov["wallRight"] > ov["panelLeft"] and ov["dim"] == DIM and ov_esc["view"] == "agents" and ov_esc["active"] == "needs-pill" and not ov_esc["dimmed"],
         "E at 945: lies over the dimmed wall without pushing it, nothing to drag, Escape returns focus",
         [ov, ov_esc],
     )
@@ -1563,6 +1563,25 @@ def flow_e(run, browser, port, needs):
         pw.wait_for_timeout(200)
         seen.append(pw.evaluate("document.activeElement.dataset?.key ?? document.activeElement.tagName"))
     run.check(at is not None and seen == [at] * 4, "E: the focus stays on its row from 700 to 600, back, and to 1300", [at, seen])
+    # From the drawer's own buttons, which the page does not have, it goes to the page, never to nowhere.
+    for part in (".side-title", ".side-close"):
+        pw.set_viewport_size({"width": 900, "height": 900})
+        pw.wait_for_timeout(200)
+        pw.focus(f"#needs {part}")
+        pw.set_viewport_size({"width": 620, "height": 900})
+        pw.wait_for_timeout(200)
+        got = pw.evaluate("document.activeElement.id")
+        run.check(got == "needs-room", f"E: the focus goes from the drawer's {part} to the page as the window narrows to 620", got)
+    # Full screen it is full screen again.
+    pw.set_viewport_size({"width": 900, "height": 900})
+    pw.wait_for_timeout(200)
+    browser_suite.expand(pw, "needs")
+    for w in (600, 900):
+        pw.set_viewport_size({"width": w, "height": 900})
+        pw.wait_for_timeout(200)
+    got = pw.evaluate("[document.getElementById('needs').dataset.mode, localStorage.getItem('klepsydra.needs.view')]")
+    run.check(got == ["full", "full"], "E: a full screen drawer is one again after a stay at a phone's width", got)
+    pw.keyboard.press("Escape")
     # Closed as the phone's page, it is shut in a wide window after a restart; left open, it is open again.
     for shut in (True, False):
         pw.set_viewport_size({"width": 600, "height": 900})
@@ -1576,6 +1595,19 @@ def flow_e(run, browser, port, needs):
         got = pw.evaluate("document.getElementById('needs').open")
         run.check(got is not shut, f"E: Needs you {'closed' if shut else 'left open'} at a phone's width is {'shut' if shut else 'open'} after a restart in a wide window", got)
     pw.close()
+
+    # The wheel over the drawer's header moves its list, never the page.
+    for width in (1300, 900):
+        ph = open_wall(browser, port, "E", width, 420, needs)
+        ph.click("#needs-pill")
+        ph.wait_for_timeout(300)
+        at = ph.locator("#needs .side-title").bounding_box()
+        ph.mouse.move(at["x"] + 20, at["y"] + 10)
+        ph.mouse.wheel(0, 200)
+        ph.wait_for_timeout(200)
+        got = ph.evaluate("[scrollY, document.querySelector('#needs .side-body').scrollTop > 100]")
+        run.check(got == [0, True], f"E at {width}: the wheel over the drawer's header scrolls the drawer and not the page", got)
+        ph.close()
 
     # With nothing to point with, the full screen button always shows.
     ctx = browser.new_context(viewport={"width": 1024, "height": 768}, is_mobile=True, has_touch=True, color_scheme="dark", reduced_motion="reduce")
