@@ -34,16 +34,9 @@ import holding  # noqa: E402
 import stages  # noqa: E402
 import week  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
+from holding import shown  # noqa: E402
 
 NOW = float(os.environ.get("FLEET_NOW") or time.time())
-
-
-def shown(text: object) -> str:
-    """TEXT for a terminal: a control character or a byte that is no UTF-8 shows as its code."""
-    return "".join(
-        c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode()
-        for c in str(text)
-    )
 
 
 def day(stamp: float) -> str:
@@ -121,7 +114,7 @@ def save_report() -> int:
         print(said.getvalue(), end="")
     try:
         at = week.save(week.record(NOW, seen.get("work"), seen.get("stages")), said.getvalue())
-    except OSError as exc:
+    except (OSError, holding.Refused) as exc:
         print(f"fleet tidy: the report was not saved: {shown(exc)}", file=sys.stderr)
         return 1
     print(f"Saved as {shown(at)}")
@@ -129,19 +122,14 @@ def save_report() -> int:
 
 
 def before_report(seen: dict) -> int:
-    """What a saved report called finished and this one does not."""
+    """What one of the saved reports called finished and a later one, or this one, keeps."""
     try:
-        earlier, bad = week.saved()
-    except OSError as exc:
+        earlier, bad = week.saved(NOW)
+        for line in week.compared(week.record(NOW, seen.get("work"), seen.get("stages")), earlier, bad):
+            print(shown(line))
+    except (OSError, holding.Refused) as exc:
         print(f"earlier reports: not looked at: {shown(exc)}")
         return 1
-    back = week.taken_back(week.record(NOW, seen.get("work"), seen.get("stages")), earlier)
-    if earlier or bad:
-        print(f"{len(back)} called finished by one of {len(earlier)} earlier reports, and not now" + (":" if back else ""))
-    for line in back:
-        print(f"  {shown(line)}")
-    for name in bad:
-        print(f"  {shown(name)} in {shown(week.folder())} cannot be read")
     return 1 if bad else 0
 
 
@@ -174,7 +162,7 @@ def work_report(seen: dict) -> int:
     except finished.Unread as exc:
         print(f"fleet tidy: {shown(exc)}; no worktree or branch counts as finished")
         return 1
-    done, kept, rest, remote, unread = found
+    done, kept, rest, remote, unread, _ = found
     print(f"{len(done)} finished" + (":" if done else ""))
     for f in done:
         print(f"  {shown(f.repo)}: {f.kind} {shown(f.name)}: {shown(f.why)}")

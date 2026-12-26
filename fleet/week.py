@@ -1,19 +1,21 @@
-"""week.py: the saved reports of `fleet tidy report --save`, and doctor's line about the last one.
+"""week.py: the saved reports of `fleet tidy report --save`, and doctor's line about them.
 
 Cleanup may take things away only after a week in which its list was right. So a timer saves the
-report once a day, as text and as a record, and each new one names what an earlier one called
-finished and this one does not: work someone went on with, or a wrong judgement. Either would have
-been taken away.
+report once a day, as text and as a record, and each new one names what one of them called finished
+and a later one keeps: work someone went on with, or a wrong judgement. Either would have been taken
+away. A day that gave no answer is said, never counted as a good one.
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import os
 import re
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -21,16 +23,21 @@ sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out
 import finished  # noqa: E402
 import holding  # noqa: E402
 import stages  # noqa: E402
+from holding import shown  # noqa: E402
 
 KEPT = 30  # reports; the oldest go
 LATE = 36 * 60 * 60  # seconds: one is due each day
 NAME = re.compile(r"\d{4}-\d\d-\d\d-\d{6}\.json")
+OURS = re.compile(r"\.?(\d{4}-\d\d-\d\d-\d{6})\.(?:txt|json)(?:\.\d+)?")  # a part file too
+TREES, BUILDS = "worktrees and branches", "Windows build folders"
+OWN = ("worktree", "local-branch", "prune")  # a prune is a worktree whose folder is gone or moved
 
 Record = dict[str, Any]
+What = tuple[str, str, str]  # (repo, path, branch); a build folder has only a path
 
 
-def folder() -> Path:
-    return holding.state_dir() / "tidy"
+def folder(make: bool = False) -> Path:
+    return holding.private("tidy", make)  # the report quotes the private briefing
 
 
 def record(at: float, work: finished.Survey | None, builds: list[stages.Stage] | None) -> Record:
@@ -47,13 +54,14 @@ def record(at: float, work: finished.Survey | None, builds: list[stages.Stage] |
             "kept": named(work.kept),
             "rest": named(work.rest),
             "unread": [repo for repo, _ in work.unread],
+            "repos": work.repos,
         },
         "stages": None if builds is None else [s._asdict() for s in builds],
     }  # fmt: skip
 
 
-def saved() -> tuple[list[Record], list[str]]:
-    """(every saved record, oldest first; the names of those that cannot be read)."""
+def saved(now: float) -> tuple[list[Record], list[str]]:
+    """(every saved record, oldest first; what is wrong with those that do not count)."""
     out, bad = [], []
     try:
         names = sorted(n for n in os.listdir(folder()) if NAME.fullmatch(n))
@@ -64,44 +72,103 @@ def saved() -> tuple[list[Record], list[str]]:
             one = json.loads((folder() / name).read_text())
             if one["v"] != 1:
                 raise ValueError("another version")
-            taken(one), staying(one), day(one["at"])  # each reads what it needs
-            out.append(one)
+            day(one["at"]), blind(one), stages.size(one["stages"] or [])  # each reads what it needs
+            compare([one, one]), unasked(one, "a repo")
         except (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError):
-            bad.append(name)
-    return out, bad
+            bad.append(f"{name} cannot be read")
+            continue
+        if one["at"] > now:  # a clock that was ahead: it would stay the last one, and be never late
+            bad.append(f"{name} is dated in the future")
+        else:
+            out.append(one)
+    return sorted(out, key=lambda one: one["at"]), bad
 
 
-def taken(one: Record) -> dict[tuple[str, str, str], str]:
+def blind(one: Record) -> list[str]:
+    """What ONE could not look at; a whole report has none."""
+    return [
+        *([] if one["work"] else [TREES]),
+        *(one["work"] or {"unread": []})["unread"],
+        *([BUILDS] if one["stages"] is None else []),
+    ]
+
+
+def unasked(one: Record, repo: str) -> str:
+    """Why ONE says nothing about what stands in REPO ("" is C:), or ""."""
+    if not repo:
+        return BUILDS if one["stages"] is None else ""
+    if not one["work"]:
+        return TREES
+    return "" if repo in one["work"]["repos"] else repo
+
+
+def taken(one: Record) -> dict[What, str]:
     """{what: how to say it} for all that ONE would have let go."""
     out = {}
     for f in (one["work"] or {"finished": []})["finished"]:
-        out[f["repo"], f["kind"], f["path"] or f["name"]] = f"{f['repo']}: {f['kind']} {f['name']}"
+        out[f["repo"], f["path"], f["branch"]] = f"{f['repo']}: {f['kind']} {f['name']}"
     for s in one["stages"] or []:
         if not s["stays"]:
-            out["", "build folder", s["name"]] = f"build folder {s['name']}"
+            out["", s["name"], ""] = f"build folder {s['name']}"
     return out
 
 
 def staying(one: Record) -> dict[tuple[str, str, str], str]:
-    """{what: why} for all that ONE leaves where it is."""
+    """{(repo, "at", path) and (repo, "on", branch): what is there and why} for all that ONE keeps.
+    Work goes on in the same folder, or on the same branch in another place."""
     out = {}
     work = one["work"] or {"rest": [], "kept": []}
     for f in (*work["rest"], *work["kept"]):
-        out[f["repo"], f["kind"], f["path"] or f["name"]] = f["why"]
+        if f["kind"] in OWN:
+            for how, name in (("at", f["path"]), ("on", f["branch"])):
+                if name:
+                    out[f["repo"], how, name] = f" as {f['kind']} {f['name']}: {f['why']}"
     for s in one["stages"] or []:
         if s["stays"]:
-            out["", "build folder", s["name"]] = s["why"]
+            out["", "at", s["name"]] = f": {s['why']}"
     return out
 
 
-def taken_back(now: Record, earlier: list[Record]) -> list[str]:
-    """What an earlier report would have let go and NOW keeps. What is gone since is no news."""
-    stays, out = staying(now), {}
-    for one in earlier:  # the oldest first, and it is the one named
-        for what, words in taken(one).items():
-            if what in stays:
-                out.setdefault(what, f"{words}: finished on {day(one['at'])}, and now: {stays[what]}")
-    return list(out.values())
+def compare(records: list[Record]) -> tuple[list[str], dict[str, int]]:
+    """(what one of RECORDS, the oldest first, would have let go and a later one keeps; how many the
+    last one cannot speak of, by what it did not look at). What is gone since is no news."""
+    first: dict[What, tuple[str, float]] = {}
+    waiting: set[What] = set()  # finished when last looked at
+    back: dict[tuple[str, str], str] = {}
+    for one in records:
+        gone, stays = taken(one), staying(one)
+        for what, (words, at) in first.items():
+            repo, path, branch = what
+            if what in gone or unasked(one, repo):
+                continue
+            waiting.discard(what)
+            if now := stays.get((repo, "at", path)) or stays.get((repo, "on", branch)):
+                line = f"{words}: finished on {day(at)}, and on {day(one['at'])} it stays{now}"
+                back.setdefault((repo, branch or path), line)
+        for what, words in gone.items():
+            first.setdefault(what, (words, one["at"]))
+            waiting.add(what)
+    return list(back.values()), Counter(why for what in waiting if (why := unasked(records[-1], what[0])))
+
+
+def compared(now: Record, earlier: list[Record], bad: list[str]) -> list[str]:
+    """What the report says of those before it."""
+    every, out = [*earlier, now], []
+    if earlier:
+        whole = sum(not blind(one) for one in earlier)
+        out.append(f"{len(earlier)} earlier reports since {day(earlier[0]['at'])}, {whole} of them whole")
+        back, unseen = compare(every)
+        trees, builds = (sum(one[half] is not None for one in every) for half in ("work", "stages"))
+        if max(trees, builds) < 2:
+            out.append("nothing to compare: no two reports looked at the same things")
+        else:
+            out.append(
+                f"{len(back)} called finished by one report and kept by a later one "
+                f"({TREES} in {trees} reports, {BUILDS} in {builds})" + (":" if back else "")
+            )
+            out += [f"  {line}" for line in back]
+        out += [f"{n} called finished before are not compared: {what} not looked at now" for what, n in sorted(unseen.items())]
+    return out + [f"not counted: {line}, in {folder()}" for line in bad]
 
 
 def day(at: float) -> str:
@@ -109,9 +176,9 @@ def day(at: float) -> str:
 
 
 def save(one: Record, text: str) -> Path:
-    """Write the report as text and its record, whole or not at all, and drop the oldest."""
-    at = folder()
-    at.mkdir(mode=0o700, parents=True, exist_ok=True)  # it quotes the private briefing
+    """Write the report as text and then its record, whole or not at all, and drop the oldest. What
+    a kill leaves behind goes with those of its age."""
+    at = folder(make=True)
     stem = f"{dt.datetime.fromtimestamp(one['at']):%Y-%m-%d-%H%M%S}"
     for name, content in ((f"{stem}.txt", text), (f"{stem}.json", json.dumps(one))):
         temp = at / f".{name}.{os.getpid()}"
@@ -120,22 +187,28 @@ def save(one: Record, text: str) -> Path:
             os.replace(temp, at / name)
         finally:
             temp.unlink(missing_ok=True)
-    for old in sorted(n for n in os.listdir(at) if NAME.fullmatch(n))[:-KEPT]:
-        (at / old).unlink(missing_ok=True)
-        (at / old).with_suffix(".txt").unlink(missing_ok=True)
+    every = os.listdir(at)
+    records = sorted(n for n in every if NAME.fullmatch(n))
+    if len(records) > KEPT:
+        for name in every:
+            if (own := OURS.fullmatch(name)) and own[1] < records[-KEPT][:-5]:
+                with contextlib.suppress(IsADirectoryError):  # none of ours
+                    (at / name).unlink(missing_ok=True)
     return at / f"{stem}.txt"
 
 
 def doctor(now: float) -> tuple[str, str]:
-    """(ok or warn, what to say) of the last saved report."""
-    records, bad = saved()
-    if bad:
-        return "warn", f"{len(bad)} saved report(s) in {folder()} cannot be read: {bad[-1]}"
+    """(ok or warn, what to say) of the saved reports."""
+    try:
+        records, bad = saved(now)
+    except (OSError, holding.Refused) as exc:
+        return "warn", f"the saved reports cannot be read: {exc}"
+    said, warn = [f"{len(bad)} saved report(s) do not count: {bad[-1]}, in {folder()}"] if bad else [], bool(bad)
     if not records:
-        return "warn", "no report yet; `fleet tidy report --save` writes one, and then the timer does each day"
+        return "warn", "; ".join([*said, "no report yet; `fleet tidy report --save` writes one, and then the timer does each day"])
     last = records[-1]
-    days = len({dt.date.fromtimestamp(r["at"]) for r in records})
-    said, warn = [f"{day(last['at'])}, {days} day(s) of reports"], False
+    days, whole = ({dt.date.fromtimestamp(r["at"]) for r in some} for some in (records, [r for r in records if not blind(r)]))
+    said.append(f"{day(last['at'])}, {len(days)} day(s) of reports, {len(whole)} of them whole")
     if last["work"]:
         said.append(f"{len(last['work']['finished'])} worktrees and branches finished, {len(last['work']['kept'])} kept")
     if last["stages"] is not None:
@@ -144,15 +217,10 @@ def doctor(now: float) -> tuple[str, str]:
             f"{len(last['stages'])} Windows build folders with {stages.gb(stages.size(last['stages']))}, "
             f"{len(go)} can go ({stages.gb(stages.size(go))})"
         )
-    if back := taken_back(last, records[:-1]):
-        said.append(f"{len(back)} called finished before are not now")
-    blind = [
-        *([] if last["work"] else ["worktrees and branches"]),
-        *(last["work"] or {"unread": []})["unread"],
-        *(["the Windows build folders"] if last["stages"] is None else []),
-    ]
-    if blind:
-        said.append(f"not looked at: {', '.join(blind)}")
+    if back := compare(records)[0]:
+        said.append(f"{len(back)} called finished by one report and kept by a later one")
+    if missing := blind(last):
+        said.append(f"not looked at: {', '.join(missing)}")
         warn = True
     if now - last["at"] > LATE:
         said.append("none since: see `systemctl --user status fleet-tidy.service`")
@@ -162,4 +230,4 @@ def doctor(now: float) -> tuple[str, str]:
 
 if __name__ == "__main__":  # for doctor.sh
     status, detail = doctor(float(os.environ.get("FLEET_NOW") or time.time()))
-    print(status, " ".join(detail.split()), sep="\t")
+    print(status, shown(detail), sep="\t")

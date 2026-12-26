@@ -98,23 +98,22 @@ def merged_blobs(asked: list[dict]) -> set[str]:
     return {line[:40].decode() for line in said.splitlines()}
 
 
-def there(at: Path) -> bool:
-    """Whether something stands at AT. Only "no such file" is a no: os.path.lexists says no to any
-    error, so one failed look at C: would hide a checkout or a build."""
+def kind(at: Path) -> int:
+    """The mode of what stands at AT, 0 for nothing. Only "no such file" is nothing: os.path.lexists
+    says no to any error, so one failed look at C: would hide a checkout or a build."""
     try:
-        os.lstat(at)
+        return os.lstat(at).st_mode
     except FileNotFoundError:
-        return False
-    return True
+        return 0
 
 
 def is_checkout(top: Path) -> bool:
     """The rule build-windows.sh refuses a folder by: a .git of any kind that is not shown to be a
     stale copy. An older build brought the .git file of the worktree it copied."""
-    if not there(top / ".git"):
+    if not kind(top / ".git"):
         return False
     # Only 1 is its no: 127 is a script without that rule.
-    ask = '. "$1" || exit; is_checkout "$2" "$3" && echo yes || { [[ $? == 1 ]] && echo no; }'
+    ask = '. "$1" || exit; git_is_live "$2" "$3" && echo yes || { [[ $? == 1 ]] && echo no; }'
     cmd = ["bash", "-c", ask, "bash", str(BUILD), str(top), str(REPO)]
     return run(cmd, "nobody said whether it is a git checkout") != b"no\n"
 
@@ -175,7 +174,7 @@ def compiled(top: Path) -> tuple[int | None, float]:
     a build started by hand writes nowhere else."""
     at = top / TARGET
     try:
-        if not there(at):
+        if not kind(at):
             return 0, 0
         out = subprocess.run(
             ["du", "-s", "-B1", "--apparent-size", "--time", "--time-style=+%s", "--", str(at)],
@@ -202,10 +201,10 @@ def judge(top: Path, asked: list[dict], known: set[str], now: Callable[[], float
     """What to say about TOP; None when it is no folder."""
     why, size, made, stays = [], 0, None, True
     try:
-        kind = os.lstat(top).st_mode
-        if stat.S_ISLNK(kind):
+        mode = os.lstat(top).st_mode
+        if stat.S_ISLNK(mode):
             return Stage(top.name, "a link", True, 0, 0)
-        if not stat.S_ISDIR(kind):
+        if not stat.S_ISDIR(mode):
             return None
         made, built = compiled(top)
         if made is None:
@@ -245,6 +244,8 @@ def survey(now: Callable[[], float] = time.time) -> list[Stage]:
     try:
         tops = sorted(p for p in at.iterdir() if NAME.match(p.name))
     except FileNotFoundError:
+        if "microsoft" in os.uname().release.lower() and not at.parent.is_dir():
+            raise Unread(f"{at} is not there; C: is not mounted") from None  # no answer, not "none"
         return []
     except OSError as exc:
         raise Unread(f"{at}: {exc}") from exc

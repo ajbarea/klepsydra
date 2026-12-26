@@ -25,6 +25,7 @@ CODE = os.environ.get("TIDY_CODE") or str(HERE)  # a broken copy, for --mutate
 isolate.here()  # before anything reads a default: never this machine's own folders
 sys.path.insert(1, CODE)
 import finished  # noqa: E402
+import holding  # noqa: E402
 import stages  # noqa: E402
 import tidy  # noqa: E402
 import week  # noqa: E402
@@ -33,16 +34,16 @@ T0 = 1_798_000_000.0
 DAY = 86400.0
 
 
-def tree(name: str, why: str = "merged") -> finished.Found:
-    return finished.Found("repo", "worktree", name, f"/w/{name}", why)
+def tree(name: str, why: str = "merged", at: str = "", kind: str = "worktree") -> finished.Found:
+    return finished.Found("repo", kind, name, at or f"/w/{name}", why, "" if kind == "prune" else name)
 
 
 def branch(name: str, why: str = "merged", repo: str = "repo") -> finished.Found:
-    return finished.Found(repo, "local-branch", name, "", why)
+    return finished.Found(repo, "local-branch", name, "", why, name)
 
 
-def work(done=(), kept=(), rest=(), unread=()) -> finished.Survey:
-    return finished.Survey(list(done), list(kept), list(rest), 0, list(unread))
+def work(done=(), kept=(), rest=(), unread=(), repos=("repo", "other")) -> finished.Survey:
+    return finished.Survey(list(done), list(kept), list(rest), 0, list(unread), list(repos))
 
 
 def build(name: str, stays: bool, source: int = 10, target: int | None = 0) -> stages.Stage:
@@ -59,10 +60,14 @@ class Week(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.at = self.top / "state/tidy"
+        self.at.parent.mkdir()
 
-    def back(self, now, *earlier) -> list[str]:
-        records = [week.record(T0 + i * DAY, *e) for i, e in enumerate(earlier)]
-        return week.taken_back(week.record(T0 + 9 * DAY, *now), json.loads(json.dumps(records)))
+    def back(self, *found) -> list[str]:
+        """What a series of reports, a day apart, says was finished and then kept."""
+        return week.compare(self.series(*found))[0]
+
+    def series(self, *found) -> list[week.Record]:
+        return json.loads(json.dumps([week.record(T0 + i * DAY, *one) for i, one in enumerate(found)]))
 
     def test_what_is_worked_on_again_is_named_with_its_reason_now(self):
         before = work([tree("a"), tree("b"), tree("c"), branch("d"), tree("e")]), [build("x", False), build("y", False), build("z", True)]
@@ -70,50 +75,104 @@ class Week(unittest.TestCase):
             work([tree("e")], kept=[tree("a", "2 uncommitted changes")], rest=[branch("d", "open")]),
             [build("x", True), build("y", False), build("z", True)],
         )  # b and c are gone
-        when = week.day(T0)
+        when = f"finished on {week.day(T0)}, and on {week.day(T0 + DAY)} it stays"
         self.assertEqual(
-            self.back(now, before),
+            self.back(before, now),
             [
-                f"repo: worktree a: finished on {when}, and now: 2 uncommitted changes",
-                f"repo: local-branch d: finished on {when}, and now: open",
-                f"build folder x: finished on {when}, and now: its reason",
+                f"repo: worktree a: {when} as worktree a: 2 uncommitted changes",
+                f"repo: local-branch d: {when} as local-branch d: open",
+                f"build folder x: {when}: its reason",
             ],
         )
 
-    def test_each_is_named_once_with_the_first_report(self):
-        one = work([tree("a")]), []
-        self.assertEqual(
-            self.back((work(rest=[tree("a", "open")]), []), one, one),
-            [f"repo: worktree a: finished on {week.day(T0)}, and now: open"],
-        )
+    def test_work_goes_on_in_another_place_or_kind(self):
+        """fleet/test_finished.py has the same with real repos."""
+        for one, later in (
+            (branch("a"), tree("a", "open")),
+            (tree("a"), tree("a", "open", at="/else/a")),
+            (tree("a"), tree("a", "gone or moved", kind="prune")),
+            (tree("a"), branch("a", "open")),
+            (tree("a"), tree("b", "open", at="/w/a")),  # another branch in the same folder
+        ):
+            with self.subTest(one=one.kind, later=later):
+                (line,) = self.back((work([one]), []), (work(rest=[later]), []))
+                self.assertIn(f"it stays as {later.kind} {later.name}: {later.why}", line)
 
-    def test_the_same_name_elsewhere_is_another_thing(self):
-        now = work(rest=[branch("a", repo="other"), branch("t"), finished.Found("repo", "worktree", "t", "/else/t", "w")])
-        self.assertEqual(self.back((now, []), (work([branch("a"), tree("t")]), [])), [])
+    def test_each_is_named_once_and_still_when_it_is_finished_again(self):
+        one, other = (work([tree("a")]), []), (work(rest=[tree("a", "open")]), [])
+        want = [f"repo: worktree a: finished on {week.day(T0 + DAY)}, and on {week.day(T0 + 3 * DAY)} it stays as worktree a: open"]
+        self.assertEqual(self.back(other, one, one, other, other, one), want)
+        self.assertEqual(self.back((work([tree("a"), branch("a")]), []), (work(rest=[tree("a", "open")]), []))[1:], [])
 
-    def test_a_half_with_no_answer_takes_nothing_back(self):
-        full = work([tree("a")]), [build("x", False)]
-        self.assertEqual(self.back((None, None), full), [])
-        self.assertEqual(self.back((work(rest=[tree("a")]), [build("x", True)]), (None, None)), [])
+    def test_what_is_another_thing_or_no_news(self):
+        for later in (
+            work(rest=[branch("a", repo="other"), tree("t", at="/else/x")._replace(branch="u")]),
+            work(kept=[finished.Found("repo", "remote-branch", "a", "", "w", "a"), finished.Found("repo", "pr", "#1", "", "w", "a")]),
+            work([tree("t")], rest=[tree("t2")._replace(branch="t")]),  # still finished itself
+        ):
+            with self.subTest(later):
+                self.assertEqual(self.back((work([branch("a"), tree("t")]), []), (later, [])), [])
+
+    def test_no_answer_is_no_news_and_is_said(self):
+        full, none = (work([tree("a"), branch("b", repo="other")]), [build("x", False)]), (None, None)
+        unread = work(unread=[("repo", "no")], repos=["other"]), []
+        for now, unseen in (
+            (none, {week.TREES: 2, week.BUILDS: 1}), (unread, {"repo": 1}), (full, {}),
+            ((work(repos=["other"]), []), {"repo": 1}),  # a repo it does not even name
+        ):  # fmt: skip
+            with self.subTest(unseen):
+                self.assertEqual(week.compare(self.series(full, now)), ([], unseen))
+        gone = work(), []
+        self.assertEqual(week.compare(self.series(full, gone, none)), ([], {}))
+        self.assertEqual(len(self.back(full, none, (work(rest=[tree("a")]), [build("x", True)]))), 2)
+
+    def test_what_the_report_says_of_those_before(self):
+        full, none = (work([tree("a")]), [build("x", False)]), (None, None)
+        part = work(unread=[("repo", "no")], repos=[]), []
+
+        def said(*found) -> list[str]:
+            *earlier, now = self.series(*found)
+            return week.compared(now, earlier, [])
+
+        since = f"earlier reports since {week.day(T0)}"
+        self.assertEqual(said(full), [])
+        self.assertEqual(said(full, full), [
+            f"1 {since}, 1 of them whole",
+            "0 called finished by one report and kept by a later one (worktrees and branches in 2 reports, Windows build folders in 2)",
+        ])  # fmt: skip
+        self.assertEqual(said(full, none), [
+            f"1 {since}, 1 of them whole", "nothing to compare: no two reports looked at the same things",
+            "1 called finished before are not compared: Windows build folders not looked at now",
+            "1 called finished before are not compared: worktrees and branches not looked at now",
+        ])  # fmt: skip
+        self.assertIn("in 2 reports, Windows build folders in 0)", said((work(), None), (work(), None))[1])
+        self.assertEqual(said(none, none, full)[:2], [f"2 {since}, 0 of them whole", "nothing to compare: no two reports looked at the same things"])
+        self.assertEqual(said(full, (None, []), part), [
+            f"2 {since}, 1 of them whole",
+            "0 called finished by one report and kept by a later one (worktrees and branches in 2 reports, Windows build folders in 3)",
+            "1 called finished before are not compared: repo not looked at now",
+        ])  # fmt: skip
 
     def test_a_saved_report_is_read_back(self):
-        one = week.record(T0, work([tree("a\udcff")], unread=[("r", "no")]), [build("x", True, target=None)])
+        one = week.record(T0, work([tree("a\udcff")._replace(sha="c0")], unread=[("r", "no")]), [build("x", True, target=None)])
         said = week.save(one, "line \udcff\n")
         self.assertEqual((said.parent, said.read_text()), (self.at, "line \\udcff\n"))
-        self.assertEqual(week.saved(), ([one], []))
+        self.assertEqual(week.saved(T0), ([one], []))
+        self.assertEqual((one["work"]["finished"][0]["branch"], one["work"]["finished"][0]["sha"]), ("a\udcff", "c0"))
         self.assertEqual(one["work"]["unread"], ["r"])
         self.assertEqual(self.at.stat().st_mode & 0o777, 0o700)
         self.assertEqual(len(list(self.at.iterdir())), 2)  # no part file is left
 
     def test_two_in_one_day_are_both_kept_and_the_oldest_go(self):
-        self.at.mkdir(parents=True)
+        self.at.mkdir()
         others = {"2020-01-01.json", "notes.txt", "x2020-01-01-000000.json"}
         for name in others:
             (self.at / name).write_text("mine")
         with mock.patch.object(week, "KEPT", 3):
             for i in range(5):
                 week.save(week.record(T0 + i * 60, None, None), "x")
-        self.assertEqual([r["at"] for r in week.saved()[0]], [T0 + 120, T0 + 180, T0 + 240])
+                self.assertEqual(len(week.saved(T0 + 240)[0]), min(i + 1, 3))
+        self.assertEqual([r["at"] for r in week.saved(T0 + 240)[0]], [T0 + 120, T0 + 180, T0 + 240])
         self.assertEqual(len(list(self.at.glob("*.txt"))), 4)
         self.assertTrue(others <= {p.name for p in self.at.iterdir()})
 
@@ -121,6 +180,42 @@ class Week(unittest.TestCase):
         with mock.patch.object(os, "replace", side_effect=OSError(28, "full")), self.assertRaises(OSError):
             week.save(week.record(T0, None, None), "x")
         self.assertEqual(list(self.at.iterdir()), [])
+        real = os.replace
+        with mock.patch.object(os, "replace", side_effect=[mock.DEFAULT, OSError(28, "full")], wraps=real), self.assertRaises(OSError):
+            week.save(week.record(T0, None, None), "x")
+        self.assertEqual([p.suffix for p in self.at.iterdir()], [".txt"])  # no record without its text
+
+    def test_what_a_kill_left_goes_with_its_age(self):
+        self.at.mkdir()
+        left = ("2020-01-01-000000.txt", ".2020-01-01-000000.json.77", ".2020-01-01-000000.txt.7")
+        for name in left:
+            (self.at / name).write_text("x")
+        (self.at / "2020-01-02-000000.json").mkdir()  # none of ours
+        with mock.patch.object(week, "KEPT", 2):
+            week.save(week.record(T0, None, None), "x")
+            self.assertTrue(set(left) <= {p.name for p in self.at.iterdir()})  # another save may run now
+            week.save(week.record(T0 + 60, None, None), "x")
+        self.assertEqual([p.name for p in self.at.iterdir() if p.name.startswith((".", "2020"))], ["2020-01-02-000000.json"])
+
+    def test_an_open_folder_is_closed_and_a_link_refused(self):
+        self.at.mkdir(mode=0o755)
+        week.save(week.record(T0, None, None), "x")
+        self.assertEqual(self.at.stat().st_mode & 0o777, 0o700)
+        self.at.rename(self.top / "else")
+        self.at.symlink_to(self.top / "else")
+        with self.assertRaises(holding.Refused):
+            week.save(week.record(T0, None, None), "x")
+        self.assertEqual(week.doctor(T0)[0], "warn")
+
+    def test_a_clock_that_was_ahead(self):
+        for at in (T0, T0 + 90 * DAY):
+            week.save(week.record(at, work(), []), "x")
+        self.assertEqual([r["at"] for r in week.saved(T0 + 60)[0]], [T0])
+        st, said = week.doctor(T0 + 60 * DAY)
+        self.assertEqual(st, "warn")
+        self.assertRegex(said, r"^1 saved report\(s\) do not count: \S+ is dated in the future, in .*none since")
+        code, said = self.run_tidy("report", at=T0 + DAY)
+        self.assertEqual((code, "is dated in the future" in said, "1 earlier reports since" in said), (1, True, True))
 
     def test_a_record_that_cannot_be_read_is_named(self):
         week.save(week.record(T0, work(), []), "x")
@@ -128,14 +223,16 @@ class Week(unittest.TestCase):
         bad = [
             "{", "[]", "3", "{}", json.dumps(whole | {"v": 2}), json.dumps(whole | {"at": "x"}), json.dumps(whole | {"at": 1e300}),
             json.dumps(whole | {"work": {"finished": [{}]}}), json.dumps(whole | {"work": {"finished": []}}), json.dumps(whole | {"stages": [1]}),
+            *(json.dumps(whole | {"work": {k: v for k, v in whole["work"].items() if k != part}}) for part in whole["work"]),
+            json.dumps(whole | {"stages": [{"name": "x", "why": "w", "stays": True}]}),
         ]  # fmt: skip
         for i, text in enumerate(bad):
-            (self.at / f"2020-01-01-00000{i}.json").write_text(text)
+            (self.at / f"2020-01-01-0000{i:02}.json").write_text(text)
         (self.at / "2020-01-02-000000.json").mkdir()
-        good, named = week.saved()
+        good, named = week.saved(T0)
         self.assertEqual((len(good), len(named)), (1, len(bad) + 1), named)
         self.assertEqual(week.doctor(T0)[0], "warn")
-        self.assertIn(f"{len(bad) + 1} saved report(s)", week.doctor(T0)[1])
+        self.assertIn(f"{len(bad) + 1} saved report(s) do not count: 2020-01-02-000000.json cannot be read, in {self.at}; {week.day(T0)}, 1 day(s)", week.doctor(T0)[1])
 
     def test_the_doctors_line(self):
         self.assertEqual(week.doctor(T0)[0], "warn")
@@ -147,14 +244,15 @@ class Week(unittest.TestCase):
         when = week.day(T0 + DAY)
         self.assertEqual(
             week.doctor(T0 + DAY + 36 * 3600),
-            ("ok", f"{when}, 2 day(s) of reports; 1 worktrees and branches finished, 2 kept; "
-             "3 Windows build folders with 3.0 GB, 2 can go (11 MB); 2 called finished before are not now"),
+            ("ok", f"{when}, 2 day(s) of reports, 2 of them whole; 1 worktrees and branches finished, 2 kept; "
+             "3 Windows build folders with 3.0 GB, 2 can go (11 MB); 2 called finished by one report and kept by a later one"),
         )  # fmt: skip
         st, said = week.doctor(T0 + DAY + 36 * 3600 + 1)
         self.assertEqual((st, said.rpartition("; ")[2]), ("warn", "none since: see `systemctl --user status fleet-tidy.service`"))
         week.save(week.record(T0 + 2 * DAY, work(unread=[("talks", "why")]), None), "x")
         st, said = week.doctor(T0 + 2 * DAY)
-        self.assertEqual((st, said.rpartition("; ")[2]), ("warn", "not looked at: talks, the Windows build folders"))
+        self.assertEqual((st, said.rpartition("; ")[2]), ("warn", "not looked at: talks, Windows build folders"))
+        self.assertIn("3 day(s) of reports, 2 of them whole", said)
         week.save(week.record(T0 + 3 * DAY, None, []), "x")
         st, said = week.doctor(T0 + 3 * DAY)
         self.assertEqual((st, said.rpartition("; ")[2]), ("warn", "not looked at: worktrees and branches"))
@@ -164,6 +262,11 @@ class Week(unittest.TestCase):
             [sys.executable, "-I", f"{CODE}/week.py"], env=os.environ | {"FLEET_NOW": str(T0)}, capture_output=True, text=True, check=True
         ).stdout  # fmt: skip
         self.assertEqual((said[:20], said.count("\t"), said.count("\n")), ("warn\tno report yet; ", 1, 1))
+        week.save(week.record(T0, work(unread=[("r\x1b[2J\n", "why")]), []), "x")
+        said = subprocess.run(
+            [sys.executable, "-I", f"{CODE}/week.py"], env=os.environ | {"FLEET_NOW": str(T0)}, capture_output=True, text=True, check=True
+        ).stdout  # fmt: skip
+        self.assertEqual(said.rpartition("; ")[2], "not looked at: r\\x1b[2J\\n\n")
 
     def run_tidy(self, *args: str, found=None, builds=(), at: float = T0) -> tuple[int, str]:
         """`fleet tidy ARGS` on a machine where the surveys answer FOUND and BUILDS, or raise."""
@@ -184,39 +287,37 @@ class Week(unittest.TestCase):
         return code, out.getvalue()
 
     def test_only_save_writes_a_report(self):
-        (self.top / "state").mkdir()
         self.assertEqual(self.run_tidy("report")[0], 0)
         self.assertFalse(self.at.exists())
         code, said = self.run_tidy("report", "--save", found=work([tree("a")]), builds=[build("x", False)])
         text = next(self.at.glob("*.txt"))
         self.assertEqual((code, said), (0, text.read_text() + f"Saved as {text}\n"))
-        self.assertNotIn("called finished by", said)
+        self.assertNotIn("earlier reports", said)
         code, said = self.run_tidy("report", found=work(rest=[tree("a", "op\x1ben")]), builds=[build("x", True)], at=T0 + DAY)
         self.assertEqual(code, 0)
         self.assertIn(
-            "2 called finished by one of 1 earlier reports, and not now:\n"
-            f"  repo: worktree a: finished on {week.day(T0)}, and now: op\\x1ben\n"
-            f"  build folder x: finished on {week.day(T0)}, and now: its reason\n",
+            f"1 earlier reports since {week.day(T0)}, 1 of them whole\n"
+            "2 called finished by one report and kept by a later one (worktrees and branches in 2 reports, Windows build folders in 2):\n"
+            f"  repo: worktree a: finished on {week.day(T0)}, and on {week.day(T0 + DAY)} it stays as worktree a: op\\x1ben\n"
+            f"  build folder x: finished on {week.day(T0)}, and on {week.day(T0 + DAY)} it stays: its reason\n",
             said,
         )
-        self.assertEqual(len(week.saved()[0]), 1)
+        self.assertEqual(len(week.saved(T0 + DAY)[0]), 1)
 
     def test_a_half_that_fails_is_saved_as_no_answer(self):
-        (self.top / "state").mkdir()
         self.assertEqual(self.run_tidy("report", "--save", found=finished.Unread("no"))[0], 1)
         self.assertEqual(self.run_tidy("report", "--save", builds=finished.Unread("no"), at=T0 + 1)[0], 1)
-        self.assertEqual([(r["work"] is None, r["stages"] is None) for r in week.saved()[0]], [(True, False), (False, True)])
+        self.assertEqual([(r["work"] is None, r["stages"] is None) for r in week.saved(T0 + 1)[0]], [(True, False), (False, True)])
         self.assertIn("no worktree or branch counts as finished", sorted(self.at.glob("*.txt"))[0].read_text())
 
     def test_what_cannot_be_saved_or_read_ends_with_1(self):
-        (self.top / "state").mkdir()
         with mock.patch.object(week, "save", side_effect=OSError(28, "full")):
             code, said = self.run_tidy("report", "--save")
         self.assertEqual((code, "the report was not saved" in said, "Nothing was moved" in said), (1, True, True))
         self.at.mkdir()
         (self.at / "2020-01-01-000000.json").write_text("{")
         code, said = self.run_tidy("report")
-        self.assertEqual((code, f"2020-01-01-000000.json in {self.at} cannot be read" in said), (1, True))
+        self.assertEqual((code, f"not counted: 2020-01-01-000000.json cannot be read, in {self.at}" in said), (1, True))
         shutil.rmtree(self.at)
         self.at.write_text("a file")
         code, said = self.run_tidy("report")
@@ -233,34 +334,56 @@ T = "tidy.py"
 BROKEN = [
     ("what is kept now", '(*work["rest"], *work["kept"])', 'work["rest"]'),
     ("what is open now", '(*work["rest"], *work["kept"])', 'work["kept"]'),
-    ("a build folder that stays", 'if s["stays"]:', "if False:"),
+    ("a branch on GitHub", 'if f["kind"] in OWN:', "if True:"),
+    ("a folder that is gone or moved", '"local-branch", "prune")', '"local-branch")'),
+    ("the same folder", 'stays.get((repo, "at", path)) or ', ""),
+    ("the same branch", ' or stays.get((repo, "on", branch))', ""),
+    ("still finished itself", "if what in gone or unasked(one, repo):", "if unasked(one, repo):"),
+    ("no answer is no news", "if what in gone or unasked(one, repo):", "if what in gone:"),
+    ("what is gone since", "            waiting.discard(what)\n", ""),
+    ("what was not looked at now", "            waiting.add(what)\n", ""),
+    ("a repo it does not name", '"" if repo in one["work"]["repos"] else repo', '""'),
+    ("every day of the series", "for one in records:\n        gone", "for one in (records[0], records[-1]):\n        gone"),
+    ("a day with a gap", "sum(not blind(one) for one in earlier)", "len(earlier)"),
+    ("nothing to compare", "if max(trees, builds) < 2:", "if False:"),
+    ("one half compared", "if max(trees, builds) < 2:", "if min(trees, builds) < 2:"),
+    ("a build folder that stays", '        if s["stays"]:\n            out', "        if False:\n            out"),
     ("a build folder that can go", 'if not s["stays"]:\n            out', "if True:\n            out"),
-    ("the first report", "out.setdefault(what, ", "out.__setitem__(what, "),
-    ("a worktree by its path", 'out[f["repo"], f["kind"], f["path"] or f["name"]] = f["why"]', 'out[f["repo"], f["kind"], f["name"]] = f["why"]'),
+    ("the first report", "first.setdefault(what, (words, one[\"at\"]))", "first[what] = (words, one[\"at\"])"),
+    ("named once", "back.setdefault((repo, branch or path), line)", "back.setdefault(what, line)"),
     ("another version", 'if one["v"] != 1:', "if False:"),
-    ("a time that is none", 'staying(one), day(one["at"])', "staying(one)"),
-    ("a record with a part missing", "taken(one), staying(one), ", "taken(one), "),
+    ("a time that is none", 'day(one["at"]), blind(one), ', "blind(one), "),
+    ("a record with no unread list", 'blind(one), stages.size', "stages.size"),
+    ("a record with no size", 'stages.size(one["stages"] or [])  #', "0  #"),
+    ("a record with a part missing", 'compare([one, one]), ', ""),
+    ("a record with no list of repos", ', unasked(one, "a repo")', ""),
     ("a time out of range", ", OverflowError", ""),
-    ("the private folder", "mode=0o700, ", ""),
+    ("a clock that was ahead", 'if one["at"] > now:', "if False:"),
+    ("the private folder", 'holding.private("tidy", make)', 'holding.state_dir() / "tidy"'),
     ("a byte that is no text", 'errors="backslashreplace"', 'errors="strict"'),
     ("a part file", "temp.unlink(missing_ok=True)", "pass"),
-    ("the oldest", "[:-KEPT]", "[:0]"),
-    ("the oldest's text", '        (at / old).with_suffix(".txt").unlink(missing_ok=True)\n', ""),
-    ("someone's own file", "sorted(n for n in os.listdir(at) if NAME.fullmatch(n))", 'sorted(n for n in os.listdir(at) if n.endswith(".json"))'),
+    ("the text first", '((f"{stem}.txt", text), (f"{stem}.json", json.dumps(one)))', '((f"{stem}.json", json.dumps(one)), (f"{stem}.txt", text))'),
+    ("the oldest", "if len(records) > KEPT:", "if False:"),
+    ("another save that runs", "if len(records) > KEPT:", "if len(records) >= 1:"),
+    ("one too many", "< records[-KEPT][:-5]", "<= records[-KEPT][:-5]"),
+    ("what a kill left", 'r"\\.?(', 'r"('),
+    ("a folder that is none of ours", "contextlib.suppress(IsADirectoryError)", "contextlib.suppress(ZeroDivisionError)"),
     ("two in one day", "%Y-%m-%d-%H%M%S", "%Y-%m-%d-000000"),
-    ("one that cannot be read", "    if bad:\n        return", "    if False:\n        return"),
+    ("one that cannot be read", "if bad else [], bool(bad)", "if bad else [], False"),
     ("a late one", "> LATE", "> 2 * LATE"),
     ("not yet late", "> LATE", "> LATE / 2"),
-    ("a repo not looked at", '*(last["work"] or {"unread": []})["unread"],', ""),
-    ("build folders not looked at", 'if last["stages"] is None else []),\n    ]', "if False else []),\n    ]"),
-    ("worktrees not looked at", '*([] if last["work"] else ["worktrees and branches"]),', ""),
+    ("a repo not looked at", '*(one["work"] or {"unread": []})["unread"],', ""),
+    ("build folders not looked at", 'if one["stages"] is None else []),\n    ]', "if False else []),\n    ]"),
+    ("worktrees not looked at", '*([] if one["work"] else [TREES]),', ""),
     ("no answer is no empty list", "None if builds is None else [", "[] if builds is None else ["),
     ("the days", "dt.date.fromtimestamp(r[\"at\"])", 'r["at"]'),
-    ("the report before", "taken_back(last, records[:-1])", "taken_back(last, records[-1:])"),
+    ("the whole days", "[r for r in records if not blind(r)]", "records"),
+    ("a code in a repo's name", "shown(detail)", "detail"),
+    ("a folder doctor cannot read", "except (OSError, holding.Refused) as exc:\n        return \"warn\"", "except OSError as exc:\n        return \"warn\""),
     ("a half with no answer", 'week.record(NOW, seen.get("work"), seen.get("stages")), said', "week.record(NOW, seen.get(\"work\"), seen.get(\"stages\") or []), said", T),
     ("a report that was not saved", "        print(f\"fleet tidy: the report was not saved: {shown(exc)}\", file=sys.stderr)\n        return 1", "        print(f\"fleet tidy: the report was not saved: {shown(exc)}\", file=sys.stderr)", T),
     ("the end of a saved report", "    return failed\n\n\ndef before", "    return 0\n\n\ndef before", T),
-    ("a code in a reason", 'print(f"  {shown(line)}")', 'print(f"  {line}")', T),
+    ("a code in a reason", "print(shown(line))", "print(line)", T),
     ("earlier ones not read", "    return 1 if bad else 0\n\n\ndef stages", "    return 0\n\n\ndef stages", T),
     ("a folder not read", "        print(f\"earlier reports: not looked at: {shown(exc)}\")\n        return 1", "        print(f\"earlier reports: not looked at: {shown(exc)}\")\n        return 0", T),
     ("only --save saves", "save_report() if args.save else report()", "save_report()", T),

@@ -201,7 +201,7 @@ class Stages(unittest.TestCase):
         )  # fmt: skip
         with mock.patch.object(stages, "BUILD", self.top / "none.sh"):  # nobody to ask
             self.assertEqual([s.name[16:] for s in self.ask() if not s.stays], [])
-        for text in ("", "is_checkout() { return 1; }\nif\n"):  # without the rule, or cut off after it
+        for text in ("", "git_is_live() { return 1; }\nif\n"):  # without the rule, or cut off after it
             (self.top / "half.sh").write_text(text)
             with self.subTest(text), mock.patch.object(stages, "BUILD", self.top / "half.sh"):
                 self.assertEqual([s.name[16:] for s in self.ask() if not s.stays], [])
@@ -330,6 +330,13 @@ class Stages(unittest.TestCase):
         self.assertEqual(self.said("#!/bin/sh\nexit 9\n"), (0, f"Windows build folders: none in {self.c}\n"))
         with mock.patch.dict(os.environ, KLEPSYDRA_STAGE_ROOT="/nowhere"):
             self.assertEqual(self.said(), (0, "Windows build folders: none in /nowhere, which is not there\n"))
+        for kernel, want in (
+            ("6.18-microsoft-standard-WSL2", (1, "Windows build folders: not looked at, so all stay: /nowhere/me is not there; C: is not mounted\n")),
+            ("7.0.0-generic", (0, "Windows build folders: none in /nowhere/me, which is not there\n")),  # no Windows side
+        ):
+            system = mock.patch.object(os, "uname", return_value=mock.Mock(release=kernel))
+            with self.subTest(kernel), system, mock.patch.dict(os.environ, KLEPSYDRA_STAGE_ROOT="/nowhere/me"):
+                self.assertEqual(self.said(), want)
         self.stage("a\x1b[2J", **{"new": "mine"})
         self.stage("b", **{"src-tauri/target/x": ""})
         os.truncate(self.c / "klepsydra-build-b/src-tauri/target/x", 280_000_000)
@@ -391,7 +398,10 @@ BROKEN = [
     ("the folders of every build", "if top.name in REUSED:", "if False:"),
     ("another folder", '(-|$)")', '")'),
     ("a checkout", "if is_checkout(top):", "if False:"),
-    ("one failed look", "    except FileNotFoundError:\n        return False", "    except OSError:\n        return False"),
+    ("one failed look", "    except FileNotFoundError:\n        return 0", "    except OSError:\n        return 0"),
+    ("C: not mounted", 'if "microsoft" in os.uname().release.lower() and not at.parent.is_dir():', "if False:"),
+    ("a machine with no Windows side", 'if "microsoft" in os.uname().release.lower() and', "if"),
+    ("a user with no folder on C:", " and not at.parent.is_dir():", ":"),
     ("a build script without the rule", "[[ $? == 1 ]] && echo no;", "echo no;"),
     ("the worktrees of this repo", "str(top), str(REPO)]", "str(top)]"),
     ("a folder taken for a file", "if is_folder and name in files:", "if False:"),
@@ -400,8 +410,8 @@ BROKEN = [
     ("a build script that is cut off", '. "$1" || exit; ', '. "$1"; '),
     ("a build script that says nothing", 'raise Unread(f"{what}: {said[0]}")', 'return b"no\\n"'),
     ("one that nobody can judge", "except (Unread, OSError, UnicodeError)", "except (OSError, UnicodeError)"),
-    ("a link to a folder", "if stat.S_ISLNK(kind):", "if False:"),
-    ("a file of that name", "if not stat.S_ISDIR(kind):", "if False:"),
+    ("a link to a folder", "if stat.S_ISLNK(mode):", "if False:"),
+    ("a file of that name", "if not stat.S_ISDIR(mode):", "if False:"),
     ("a build started by hand", "max(newest, built)", "newest"),
     ("output not measured", "if made is None:", "if False:"),
     ("a file named like a made folder", "(is_folder and name in MADE)", "(name in MADE)"),
