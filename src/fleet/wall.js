@@ -8,6 +8,7 @@ import { asking, isReady, readiness, wrapupAnnouncements, wrapupLines } from "./
 import { demoDayUrl, demoWhatsNew, inTauri, served, subscribe, subscribeTheme, todayLedger } from "./feed.js";
 import { DEFAULT_THEME, THEME_LABELS, THEME_SAVE_MS, THEME_WAIT_MS, keeperOf, loadTheme, loadedTheme, themeFile, themeId } from "./theme.js";
 import { createDrawer } from "./drawer.js";
+import { createWorkDrawer } from "./workdrawer.js";
 import { createQueueFile, followNeeds } from "./queuepanel.js";
 import { DEFAULT_LAYOUT, createRooms, lanes, pageKey, typingIn } from "./rooms.js";
 import { createClock } from "./clock.js";
@@ -513,6 +514,15 @@ const drawer = createDrawer({
   cast: () => cast,
   fetchToday: todayLedger,
   saveWidth: savePanelWidth("ledger"),
+  onResized: () => showDensity(),
+});
+// Open work: the bar's GitHub mark and its drawer, on the same edge.
+const work = createWorkDrawer({
+  dialog: document.getElementById("work"),
+  button: document.getElementById("work-open"),
+  edge,
+  open: inTauri ? (repo, list) => tauri("open_work_list", { repo, list }) : null,
+  saveWidth: savePanelWidth("work"),
   onResized: () => showDensity(),
 });
 let latest = { state: "empty", cards: [] }; // the last render's, which a deferred sync reads
@@ -1630,37 +1640,20 @@ function showButton(button, panel, hidden) {
 // comes with each snapshot; the app's through ci_subscribe.
 const ciButton = document.getElementById("ci-open");
 const ciPanel = document.getElementById("ci");
-const backlogButton = document.getElementById("backlog-open");
-const backlogPanel = document.getElementById("backlog");
 const status = served
   ? createStatus({
       lead: document.querySelector(".lead"),
-      panels: { ci: ciPanel, health: document.getElementById("health"), backlog: backlogPanel },
+      panels: { ci: ciPanel, health: document.getElementById("health"), backlog: document.getElementById("backlog") },
       news: document.getElementById("whatsnew-open"),
     })
   : null;
 function showBacklog(backlog, stale, ageMinutes) {
-  const v = backlogView(backlog, { stale, ageMinutes });
-  if (status) {
-    if (!drawnAlready("backlog", [v, backlog?.repos, stale])) status.backlog(backlog, v, stale);
+  if (!status) {
+    work.show(backlog, { stale, ageMinutes });
     return;
   }
-  showButton(backlogButton, backlogPanel, v.hidden);
-  backlogButton.textContent = v.label;
-  backlogButton.title = v.title;
-  backlogButton.dataset.tone = v.tone;
-  backlogPanel.querySelector(".backlog-title").textContent = v.title;
-  backlogPanel.querySelector("tbody").replaceChildren(
-    ...v.rows.map((r) => {
-      const tr = document.createElement("tr");
-      for (const value of [r.repo, r.issues ?? "?", r.prs ?? "?"]) {
-        const td = document.createElement("td");
-        td.textContent = String(value);
-        tr.append(td);
-      }
-      return tr;
-    }),
-  );
+  const v = backlogView(backlog, { stale, ageMinutes });
+  if (!drawnAlready("backlog", [v, backlog?.repos, stale])) status.backlog(backlog, v, stale);
 }
 // The phone's CI and Fleet views come whole with every snapshot, each with its own time: a list whose words
 // are the same is not drawn again, so a link in the sheet keeps the focus and a screen reader its place.
@@ -2796,6 +2789,7 @@ if (inTauri) tauri("get_needs_layout").then((l) => {
 if (inTauri) {
   tauri("get_panel_width", { panel: "ledger" }).then((w) => drawer.setWidth(w), () => {});
   tauri("get_panel_width", { panel: "needs" }).then((w) => rooms.setPanelWidth(w), () => {});
+  tauri("get_panel_width", { panel: "work" }).then((w) => work.setWidth(w), () => {});
 }
 
 // Amber Door's panel stands beside the wall, under the bar (a standard side sheet):

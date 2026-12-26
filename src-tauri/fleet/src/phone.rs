@@ -940,9 +940,9 @@ impl Server {
         self.feed.update(|p| p.motion = Some(on));
     }
 
-    /// Show every phone the CI watch's view (`ci::view`); null clears it.
+    /// Show every phone the CI watch's view (`ci::view`), as `ci::for_phone` cuts it; null clears it.
     pub fn set_ci(&self, view: &Value) {
-        let view = view.clone();
+        let view = crate::ci::for_phone(view);
         self.feed.update(|p| p.ci = Some(view));
     }
 
@@ -2351,6 +2351,23 @@ mod tests {
             data(&next_item(&mut r))["density"],
             "comfortable",
             "a new choice is the next event, without a new fleet snapshot"
+        );
+    }
+
+    /// The page needs no repo's owner and no unread repo's name, so none is sent.
+    #[test]
+    fn the_ci_view_leaves_its_names_on_the_pc() {
+        let p = serve(QUICK);
+        p.server.publish(&snapshot(1));
+        p.server.set_ci(
+            &json!({"red": [], "backlog": {"unread_repos": ["gone"], "repos": [
+            {"repo": "r", "full_name": "o/r", "issues": 1, "prs": 0}]}}),
+        );
+        let (_, _, body) = get(p.server.addr(), "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            v["ci"],
+            json!({"red": [], "backlog": {"repos": [{"repo": "r", "issues": 1, "prs": 0}]}})
         );
     }
 

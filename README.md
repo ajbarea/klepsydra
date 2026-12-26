@@ -1245,7 +1245,7 @@ Guide's compass, the Researcher's magnifier and the Timekeeper's clock,
 which Lucide derives from [Feather](https://feathericons.com) (MIT licence,
 Copyright (c) 2013-present Cole Bemis). The wall header draws
 Lucide's `users`, `waves`, `expand`, `book-open` and `ellipsis` glyphs (ISC) from the same
-`lucide-static@1.55.0`. Both licences ship beside the faces
+`lucide-static@1.55.0`, and GitHub's mark from [Simple Icons](https://simpleicons.org) (CC0 1.0), the one the cards have. Both licences ship beside the faces
 in `src/fleet/faces/professions/LICENSE-lucide.txt`. The DiceBear
 faces are [DiceBear](https://www.dicebear.com)'s Lorelei style, a remix of
 [Lorelei](https://www.dicebear.com/styles/lorelei/) by Lisa Wischofsky,
@@ -1787,10 +1787,9 @@ the desktop). The
 app reads the file capped, cuts a longer text at its last word before 300 characters
 (ending it in "…") and keeps a link
 only when it is a GitHub Actions run, so a local path never reaches the phone.
-Beside it, an **Open** line counts open issues and PRs across the active repos,
-the briefing's 📋 queue items and AJ's 📋 to-dos, each with its change over
-about 24 hours, from hourly samples kept 90 days in `backlog.jsonl`; it opens a
-table per repo (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
+The same watcher counts what is left to clear: the bar's GitHub mark opens **Open work**, a side panel with every
+active repo's open issues and PRs, the biggest backlog first and a total under them, each number a link to that list
+on GitHub, with its change over about 24 hours beside it (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
 
 `make install-fleet` installs the watcher as the `fleet-ci-watch.service` user
 unit, and `fleet cutover` starts it. It logs one JSON line per decision to
@@ -1833,6 +1832,8 @@ localStorage's `klepsydra.debug` set to `1`.
 ## Fleet engine
 
 <!-- budget: 450 words -->
+[The Forge](https://ajbarea.github.io/techne/forge/) shows how the fleet works with the techne plugins, step by step.
+
 `fleet/` holds the scripts that run an orchestrated fleet of Claude Code
 sessions in the `fleet` tmux session: they start agents, resume them after a
 usage limit, and check the fleet's health. `make install-fleet` links each one
@@ -1848,6 +1849,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 |---|---|
 | `fleet doctor` | One line per check, one verdict per agent; exits non-zero on a failure. `--json FILE` writes a report, which the wall and phone show as a **Fleet** button. `--prune` drops finished agents' rows. |
 | `fleet log [N]` | The last N decisions (default 30). |
+| `fleet trace` | One timeline from every fleet log, for a session, agent, pull request or run; `--failures` lists what went wrong. |
 | `fleet prs [--json]` | The review queue per engine label: open PRs, median age, Opus review rounds. `--cap` is the free-engine PR cap (#618): agy's and Copilot's hooks deny a free engine's `gh pr create` and `fleet delegate --kind draft` refuses at 10 open agy and Copilot PRs. |
 | `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits and room (spent after a refused run until the 1st), and the API credit's spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`. |
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |

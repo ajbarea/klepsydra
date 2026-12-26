@@ -444,11 +444,13 @@ test("a reset clears every key the app saves, and only those", () => {
   const list = code["src-tauri/src/early.rs"].match(/const APP_KEYS: \[&str; \d+\] = \[([^\]]+)\]/)[1];
   const cleared = list.split(",").map((k) => k.trim()).filter(Boolean).flatMap((k) => text(k, "src-tauri/src/early.rs"));
   // The two whose key is worked out from an argument.
-  const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: ["ledger_width", "needs_width"] };
+  const widths = [...code["src-tauri/src/fleet.rs"].match(/fn panel_width_key\([\s\S]*?\n\}/)[0].matchAll(/=> Ok\("(\w+)"\)/g)].map((m) => m[1]);
+  assert.ok(widths.length >= 3, "each side panel's width has its key");
+  const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: widths };
   const saved = files.flatMap((f) =>
     [...code[f].matchAll(/(?<!fn )\b(?:(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\))|crate::(?:write|change)_pref_at\(\s*path),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
   );
-  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(|crate::(?:write|change)_pref_at\(/g)].length + 2, "every write_pref and change_pref call was read, and each made at a path");
+  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(|crate::(?:write|change)_pref_at\(/g)].length + Object.values(worked).reduce((n, keys) => n + keys.length - 1, 0), "every write_pref and change_pref call was read, and each made at a path");
   assert.deepEqual([...new Set(cleared)].sort(), [...new Set(saved)].sort());
 });
 
