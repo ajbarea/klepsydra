@@ -14,7 +14,7 @@ import { DEFAULT_LAYOUT, createRooms, lanes, pageKey, typingIn } from "./rooms.j
 import { createClock } from "./clock.js";
 import { at as dayAt, fleetDay, replayAt, shiftDay } from "./day.js";
 import { safeHref } from "./queue.js";
-import { createEdge } from "./sidepanel.js";
+import { TEXT_SIZES, createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
@@ -495,13 +495,17 @@ function wearPalette() {
 }
 let request = null; // the snapshot's wrap-up, while one is shown
 let native = false; // the snapshot's flag for a native Linux app, which reaches tmux itself (launch.rs NATIVE)
-// The Ledger and the Queue share the right edge, one open at a time. Docked,
-// a panel narrows the wall, and Auto measures again (its ResizeObserver).
-const savePanelWidth = (panel) => (width) =>
-  inTauri
-    ? tauri("set_panel_width", { panel, width }).catch((err) => log.warnRepeat(`panel_width:${panel}`, `set_panel_width ${panel} failed`, err))
-    : Promise.resolve();
-const edge = createEdge();
+// The side drawers share the right edge, one open at a time. Docked, one
+// narrows the wall, and Auto measures again (its ResizeObserver).
+const edge = createEdge({
+  saveWidth: (width) => {
+    if (inTauri) tauri("set_drawer_width", { width }).catch((err) => log.warnRepeat("drawer_width", "set_drawer_width failed", err));
+  },
+  onResized: () => showDensity(),
+  onText: () => settingsController?.sync("drawer_text"),
+  onFull: (on) => clock.cover(on),
+  guests: [document.getElementById("room-toast")],
+});
 const moreButton = document.getElementById("more-open"); // in a narrow window it holds the bar's tools, and takes back the focus theirs would
 const ledgerButton = document.getElementById("ledger-open");
 const drawer = createDrawer({
@@ -513,8 +517,6 @@ const drawer = createDrawer({
   sessions: () => sessions,
   cast: () => cast,
   fetchToday: todayLedger,
-  saveWidth: savePanelWidth("ledger"),
-  onResized: () => showDensity(),
 });
 // Open work: the bar's GitHub mark and its drawer, on the same edge.
 const work = createWorkDrawer({
@@ -522,8 +524,6 @@ const work = createWorkDrawer({
   button: document.getElementById("work-open"),
   edge,
   open: inTauri ? (repo, list) => tauri("open_work_list", { repo, list }) : null,
-  saveWidth: savePanelWidth("work"),
-  onResized: () => showDensity(),
 });
 let latest = { state: "empty", cards: [] }; // the last render's, which a deferred sync reads
 // The queue file folds under the Agents wall; the phone has no queue file to show.
@@ -639,6 +639,7 @@ const rooms = createRooms({
     agentsPill: document.getElementById("agents-pill"),
     tabs: document.getElementById("phone-tabs"),
     room: document.getElementById("needs-room"),
+    drawer: document.getElementById("needs"),
     tab: document.getElementById("needs-tab"),
     toast,
     dayPill: document.getElementById("day-pill"),
@@ -680,13 +681,10 @@ const rooms = createRooms({
     }
     return inTauri ? tauri("set_needs_layout", { layout }) : Promise.resolve();
   },
-  savePanelWidth: savePanelWidth("needs"),
-  onPanelResized: () => showDensity(),
   // The phone's tab counts the cards under it: none while a wall of ended sessions is folded away.
   countAll: served ? () => (wallState(sessions) === "ended" && !revealed ? 0 : sessions.length) : null,
   // A replay shows the asks of its own moment, not the new one.
   poolShows: () => document.body.classList.contains("streams-calm") && replay == null,
-  onFull: (on) => clock.cover(on),
   onLayout: () => {
     render();
     showDensity();
@@ -696,6 +694,8 @@ const rooms = createRooms({
     showDensity(); // back on the wall: decided before it paints
   },
 });
+
+edge.start(); // a drawer left open in a wide window is open again
 
 // The phone wall serves no file: its Needs you lists the sessions blocked on you.
 if (served) rooms.updateNeeds({ text: null, calm: true, problem: "Your to-do list stays in the app on the PC; sessions blocked on you show here." });
@@ -2784,13 +2784,10 @@ if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () =>
 if (inTauri) window.__TAURI__.core.invoke("get_streams_density").then(chooseStreams, () => {});
 if (inTauri) tauri("get_needs_layout").then((l) => {
   rooms.setLayout(l);
+  edge.start(); // Needs you may be a drawer only now that its layout is known
   settingsController?.sync("needs_layout");
 }, () => {});
-if (inTauri) {
-  tauri("get_panel_width", { panel: "ledger" }).then((w) => drawer.setWidth(w), () => {});
-  tauri("get_panel_width", { panel: "needs" }).then((w) => rooms.setPanelWidth(w), () => {});
-  tauri("get_panel_width", { panel: "work" }).then((w) => work.setWidth(w), () => {});
-}
+if (inTauri) tauri("get_drawer_width").then((w) => edge.setWidth(w), () => {});
 
 // Amber Door's panel stands beside the wall, under the bar (a standard side sheet):
 // its top follows the bar's foot as the bar wraps or scrolls away. An observer and
@@ -3202,6 +3199,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
     density: { view: () => ({ value: choice, labels: { auto: autoWords(choice, measured) } }), write: pickDensity },
     streams: { view: () => ({ value: streamsChoice, labels: { auto: autoWords(streamsChoice, streamsMeasured()) } }), write: pickStreams },
     layout: { view: () => ({ value: rooms.layout }), write: rooms.pickLayout },
+    drawerText: { view: () => ({ value: String(edge.textSize), options: TEXT_SIZES.map((s) => ({ value: String(s), label: `${Math.round(s * 100)}%` })) }), write: (size) => edge.setText(size) },
     theme: {
       view: () => ({
         value: themeShown,

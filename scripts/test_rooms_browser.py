@@ -45,7 +45,7 @@ HOSTILE = (
 
 STUB = """
 window.__calls = [];
-window.__panelWidths = %(panel_widths)s;
+window.__drawerWidth = %(drawer_width)s;
 window.__needsText = %(needs)s;
 window.__layout = %(layout)s;
 const send = (ch, v) => setTimeout(() => ch && ch.onmessage(v), 0);
@@ -67,13 +67,13 @@ window.__TAURI__ = { core: {
     if (cmd === 'plugin:log|log') return Promise.resolve();
     if (cmd === 'get_wall_density' || cmd === 'get_streams_density') return Promise.resolve('auto');
     if (cmd === 'get_needs_layout') return Promise.resolve(window.__layout);
-    if (cmd === 'get_panel_width') return Promise.resolve(window.__panelWidths[args.panel] ?? null);
+    if (cmd === 'get_drawer_width') return Promise.resolve(window.__drawerWidth);
     if (cmd === 'read_usage') return Promise.resolve([]);
     if (cmd === 'ledger_today') return fetch('/scripts/fixtures/ledger-demo.json').then((r) => r.json()).then(({ at, ...v }) => v);
     if (cmd === 'engines_status') return Promise.resolve({ claude: [], agy: false, copilot: false });
     if (cmd === 'new_session_prefs') return Promise.resolve({ default: null, last: null });
     window.__calls.push([cmd, JSON.parse(JSON.stringify(args ?? null))]);
-    if (cmd === 'set_panel_width') { window.__panelWidths[args.panel] = args.width; return Promise.resolve(); }
+    if (cmd === 'set_drawer_width') { window.__drawerWidth = args.width; return Promise.resolve(); }
     if (cmd === 'needs_done') {
       // needs.rs remove: only while the file is the text the wall rendered, exactly the lines at `line`.
       if (args.seen !== window.__needsText) return Promise.reject('The Needs you file changed since the wall showed it.');
@@ -140,7 +140,7 @@ STATE = """() => {
   const rows = [...room.querySelectorAll('.ny-row')].filter((r) => r.checkVisibility());
   return {
     layout: document.body.dataset.layout, view: document.body.dataset.view,
-    open: document.body.dataset.view === 'needs' || 'drawer' in document.body.dataset,
+    open: document.body.dataset.view === 'needs' || document.getElementById('needs').open,
     pill: document.querySelector('#needs-pill .rp-count').textContent,
     tab: document.querySelector('#phone-tabs [data-view=needs] .pt-count').textContent,
     rows: rows.length, items: rows.filter((r) => r.classList.contains('ny-item')).length,
@@ -167,7 +167,7 @@ def calmed(v):
     return v
 
 
-def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_widths=None, calm=False, motion="reduce", query="", init=None, zone=None):
+def open_wall(browser, port, layout, width, height, needs, scheme="dark", drawer_width=None, calm=False, motion="reduce", query="", init=None, zone=None):
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
     snapshot = shifted(fixture, int(time.time()) - at)
@@ -181,7 +181,7 @@ def open_wall(browser, port, layout, width, height, needs, scheme="dark", panel_
     page.add_init_script(
         STUB
         % {
-            "panel_widths": json.dumps(panel_widths or {}),
+            "drawer_width": json.dumps(drawer_width),
             "needs": json.dumps(needs),
             "layout": json.dumps(layout),
             "snapshot": json.dumps(snapshot),
@@ -229,7 +229,7 @@ def checks(run, browser, port, needs, shots):
             n = int(s["pill"])
             run.check(s["open"] and s["room"] and s["view"] == ("agents" if layout == "E" and width > 640 else "needs"), f"{tag}: Needs you opens, beside the agents in Amber Door and in their place elsewhere", [s["open"], s["view"]])
             if layout != "E" or width <= 640:
-                run.check(not page.locator("#needs-room .needs-full").is_visible(), f"{tag}: the side-panel Fill control is hidden outside Amber Door desktop", None)
+                run.check(not page.locator("#needs .side-expand").is_visible(), f"{tag}: the side-panel Fill control is hidden outside Amber Door desktop", None)
             run.check(n == s["rows"] == int(s["tab"]) and s["sub"].startswith(f"{n} open"), f"{tag}: pill, tab, list and subtitle show one number", [s["pill"], s["tab"], s["rows"], s["sub"]])
             want_blocked = sum(x["status"] == "needs_you" for x in page.snapshot["sessions"])
             lead = page.evaluate("[...document.querySelectorAll('#needs-room .ny-row')].slice(0, %d).every((r) => r.classList.contains('ny-blocked'))" % want_blocked)
@@ -241,7 +241,7 @@ def checks(run, browser, port, needs, shots):
             run.check(s["unsafe"] == 0 and s["pwned"] is None, f"{tag}: the file's text is text: no link, image or script runs", [s["unsafe"], s["pwned"]])
             run.check(not s["hscroll"], f"{tag}: no sideways scroll", s["hscroll"])
             # At every width, and in E's side panel too: nothing in the bar covers the room's title.
-            head = page.evaluate("document.getElementById('needs-title').getBoundingClientRect().top >= document.querySelector('.bar').getBoundingClientRect().bottom - 1")
+            head = page.evaluate("document.querySelector('#needs[open] #needs-title, body:not(:has(#needs[open])) #needs-page-title').getBoundingClientRect().top >= document.querySelector('.bar').getBoundingClientRect().bottom - 1")
             run.check(head, f"{tag}: the room's title sits below the header", head)
             if width <= 640:
                 cols = page.evaluate("[...document.querySelectorAll('#needs-room .ny-row')].map((r) => getComputedStyle(r).gridTemplateColumns.split(' ').length)")
@@ -259,13 +259,17 @@ def checks(run, browser, port, needs, shots):
                 flow_e_wrap(run, browser, port, needs, width, height)
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
-    flow_dates(run, browser, port)
-    view_switch(run, browser, port, needs)
-    show_card(run, browser, port, needs)
-    beside_streams(run, browser, port, needs)
-    streams_words(run, browser, port, needs)
-    drawer_head(run, browser, port, needs)
     return blocks
+
+
+# The suite's parts, which share nothing: `--only PART` runs one, so they can run side by side.
+PARTS = {
+    "layouts": lambda run, browser, port, needs, shots: checks(run, browser, port, needs, shots),
+    "switch": lambda run, browser, port, needs, _: (flow_dates(run, browser, port), view_switch(run, browser, port, needs)),
+    "cards": lambda run, browser, port, needs, _: show_card(run, browser, port, needs),
+    "streams": lambda run, browser, port, needs, _: beside_streams(run, browser, port, needs),
+    "words": lambda run, browser, port, needs, _: (streams_words(run, browser, port, needs), drawer_head(run, browser, port, needs)),
+}
 
 
 SWITCH = """() => {
@@ -338,7 +342,10 @@ def view_switch(run, browser, port, needs):
         else:
             run.check(s["view"] == "needs" and s["needsPressed"] == "true" and s["needsExpanded"] is None, f"{tag}: Needs you opens its room, announced pressed", s)
             run.check(s["agents"] == "false" and s["day"] == "false", f"{tag}: neither view is shown while the room covers the wall", s)
-        page.click("#needs-pill")
+        if page.evaluate("document.getElementById('needs').matches(':modal')"):
+            page.mouse.click(20, 500)  # over the page, dimmed: a click on the button is one outside it
+        else:
+            page.click("#needs-pill")
         page.wait_for_timeout(150)
         s = page.evaluate(SWITCH)
         shut = s["needsExpanded"] == "false" if layout == "E" else s["needsPressed"] == "false"
@@ -525,7 +532,7 @@ def flow_b(run, page, needs):
     first = next(x for x in page.snapshot["sessions"] if x["status"] == "needs_you")
     run.check(jumps == [{"id": first["session_id"], "name": first["name"]}], f"{tag}: Answer jumps to the session's terminal", jumps)
     # Move to the first ask with j, past the two blocked rows.
-    page.click("#needs-title")
+    page.click("#needs-page-title")
     for _ in range(3):
         page.keyboard.press("j")
     s = state(page)
@@ -632,7 +639,7 @@ def flow_b(run, page, needs):
     victim["status"] = "needs_you"
     victim["reason"] = "approve Bash"
     victim["status_at"] = int(time.time())
-    page.click("#needs-title")
+    page.click("#needs-page-title")
     page.evaluate("(s) => window.__channel.onmessage(s)", snap)
     page.wait_for_timeout(300)
     s = state(page)
@@ -684,8 +691,8 @@ def show_card(run, browser, port, needs, part=0, parts=1):
     ):
         for start in starts:
             for way in ("click", "Enter", "gauge"):
-                # A dialog, or a Ledger that is modal or full screen, holds the pointer and the keys: only the gauge asks then.
-                if start in ("ledger", "ledger full", "portrait", "question") and way != "gauge":
+                # A dialog holds the pointer and the keys: only the gauge asks then. A Ledger over the page holds the keys, and has the messages in it to click.
+                if (start in ("portrait", "question") and way != "gauge") or (start in ("ledger", "ledger full") and way == "Enter"):
                     continue
                 cell += 1
                 if cell % parts != part:
@@ -712,14 +719,14 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                     elif step == "question":
                         ask_end(page)
                     elif step == "full":
-                        page.click("#ledger .ledger-full" if start.startswith("ledger") else "#needs-room .needs-full")
+                        browser_suite.expand(page, "ledger" if start.startswith("ledger") else "needs")
                         if start == "needs full":  # off its button, whose Enter is its own
                             page.focus("#needs-room .ny-row")
                     page.wait_for_timeout(200)
                 last = start.split()[-1]
                 opened = {"agents": "true", "day": "document.body.dataset.view === 'day'", "needs": "document.querySelector('#needs-room').checkVisibility()",
                           "settings": "document.documentElement.classList.contains('settings-open')", "ledger": "document.querySelector('#ledger').open",
-                          "full": "Boolean(document.querySelector('#ledger[data-mode=full], #needs-room[data-mode=full]'))",
+                          "full": "Boolean(document.querySelector('#ledger[data-mode=full], #needs[data-mode=full]'))",
                           "portrait": "document.querySelector('#portrait').open", "question": "document.querySelector('#end-dialog').open"}
                 run.check(page.evaluate(opened[last]), f"{tag}: the start is as said")
                 if not dialog:
@@ -792,27 +799,28 @@ window.__painted = () => new Promise((done) => requestAnimationFrame(() => {
   const o = new ResizeObserver(() => { o.disconnect(); done(window.__seen()); }); o.observe(document.body); }));
 window.__watch = async (n) => { window.__paints = []; while (n--) window.__paints.push(await window.__painted()); };
 window.__seen = () => {
-  const root = document.getElementById('water-clock'), cs = getComputedStyle(root), ov = document.getElementById('wc-ov'), room = document.getElementById('needs-room');
+  const root = document.getElementById('water-clock'), cs = getComputedStyle(root), ov = document.getElementById('wc-ov'), room = document.getElementById('needs');
   if (root.hidden) return null;
   const px = ov.getContext('2d').getImageData(0, 0, ov.width, Math.min(ov.height, 60)).data;
   let drawn = false; for (let i = 3; i < px.length && !drawn; i += 4) drawn = px[i] > 0;
   return { room: root.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), streams: ov.offsetLeft + ov.offsetWidth, drawn,
-    gap: room.checkVisibility() ? Math.round(room.getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) : 0 };
+    gap: room.dataset.mode === 'docked' ? Math.round(room.getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) : 0 };
 };
 """
+DIM = "rgba(0, 0, 0, 0.6)"  # what stands behind a drawer over the page (sidepanel.css)
 BESIDE = """async () => {
   const seen = await window.__painted();
-  const seg = (id) => document.getElementById(id).getAttribute('aria-pressed'), room = document.getElementById('needs-room'), root = document.getElementById('water-clock');
+  const seg = (id) => document.getElementById(id).getAttribute('aria-pressed'), needs = document.getElementById('needs'), room = needs.open ? needs : document.getElementById('needs-room'), root = document.getElementById('water-clock');
   const box = (e) => { const r = e.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) }; };
   return {
-    view: document.body.dataset.view, drawer: 'drawer' in document.body.dataset, panel: room.checkVisibility(), mode: room.dataset.mode ?? null,
+    view: document.body.dataset.view, drawer: needs.open, panel: room.checkVisibility(), mode: needs.dataset.mode ?? null, dim: needs.matches(':modal') ? getComputedStyle(needs, '::backdrop').backgroundColor : null,
     streams: root.checkVisibility(), wall: document.getElementById('wall').checkVisibility(),
     agents: seg('agents-pill'), day: seg('day-pill'), expanded: document.getElementById('needs-pill').getAttribute('aria-expanded'), pressed: document.getElementById('needs-pill').getAttribute('aria-pressed'),
     pinned: document.querySelector('#water-clock .src[aria-pressed=true]')?.dataset.key ?? null,
     t0: window.__clockView?.t0, t1: window.__clockView?.t1, plot: window.__clockLayout?.plotW, seen,
     stage: box(document.getElementById('wc-stage')), room: box(room), frames: window.__frames.length, now: Date.now(),
     active: document.activeElement?.dataset?.key ?? document.activeElement?.id ?? null, inside: room.contains(document.activeElement),
-    hscroll: document.documentElement.scrollWidth > innerWidth, filter: getComputedStyle(root).filter,
+    hscroll: document.documentElement.scrollWidth > innerWidth,
   };
 }"""
 
@@ -876,8 +884,8 @@ def beside_streams(run, browser, port, needs):
                 run.check(on["mode"] == "docked" and on["stage"]["right"] <= on["room"]["left"] and on["plot"] < was["plot"] - 300 and not on["hscroll"],
                           f"{tag}: {way}: the streams narrow to end at the drawer", on)
             else:
-                run.check(on["mode"] == "overlay" and on["plot"] == was["plot"] and on["filter"] != "none", f"{tag}: {way}: the drawer covers part of the dimmed streams", on)
-            run.check(all(fits(p) for p in paints), f"{tag}: {way}: every frame painted is drawn, at the width it has, the drawer under the bar", paints)
+                run.check(on["mode"] == "modal" and on["plot"] == was["plot"] and on["dim"] == DIM, f"{tag}: {way}: the drawer covers part of the dimmed streams", on)
+            run.check(all(fits(p) for p in paints), f"{tag}: {way}: every frame painted is drawn, at the width it has, a docked drawer under the bar", paints)
             page.evaluate("() => { window.__watch(6); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }")
             page.wait_for_function("window.__paints.length === 6")
             off, paints = page.evaluate(BESIDE), page.evaluate("window.__paints")
@@ -908,14 +916,16 @@ def beside_streams(run, browser, port, needs):
         # Switching views leaves the drawer open, by the pills and by the keys.
         page.click("#needs-pill")
         views = []
-        for do in (lambda: page.click("#day-pill"), lambda: page.click("#agents-pill"), lambda: page.keyboard.press("t"), lambda: page.keyboard.press("t")):
+        # Over the page, dimmed, only the keys reach the switch: a click there is one outside the drawer.
+        t = lambda: page.keyboard.press("t")  # noqa: E731
+        for do in ((lambda: page.click("#day-pill"), lambda: page.click("#agents-pill"), t, t) if docks else (t, t, t, t)):
             do()
             page.wait_for_timeout(150)
             s = page.evaluate(BESIDE)
             views.append([s["view"], s["drawer"] and s["panel"], s["day"], s["agents"]])
         run.check(views == [["day", True, "true", "false"], ["agents", True, "false", "true"]] * 2, f"{tag}: the switch and T change the view under an open drawer", views)
         # Show card: the card is on Agents. The drawer stays where it docks, and gives way where it covers.
-        page.click("#day-pill")
+        page.keyboard.press("t")
         page.click("#needs-room .ny-blocked .ny-card >> nth=0")
         page.wait_for_timeout(300)
         s = page.evaluate(BESIDE)
@@ -924,7 +934,10 @@ def beside_streams(run, browser, port, needs):
         if s["drawer"]:
             page.click("#needs-pill")
         page.click("#needs-pill")
-        page.click("#needs-pill")
+        if docks:
+            page.click("#needs-pill")
+        else:
+            page.mouse.click(20, 500)
         s = page.evaluate(BESIDE)
         run.check(s["view"] == "agents" and not s["drawer"] and s["active"] == "needs-pill", f"{tag}: from Agents it opens and shuts there", s)
         run.check(page.errors == [], f"{tag}: no page error", page.errors)
@@ -934,11 +947,11 @@ def beside_streams(run, browser, port, needs):
     page = open_streams(browser, port, "E", 1920, 1000, needs)
     was = page.evaluate(BESIDE)
     page.click("#needs-pill")
-    page.focus("#needs-room .needs-resize")
+    page.focus("#needs .side-grip")
     page.keyboard.press("Home")
     s = page.evaluate(BESIDE)
     run.check(s["room"]["width"] == 320 and kept(was, s) and s["seen"]["room"] == s["seen"]["streams"], "E, Streams: Home on the separator narrows the drawer and leaves the hours be", s)
-    grip = page.locator("#needs-room .needs-resize").bounding_box()
+    grip = page.locator("#needs .side-grip").bounding_box()
     page.evaluate("void window.__watch(40)")
     page.mouse.move(grip["x"] + 6, grip["y"] + 250)
     page.mouse.down()
@@ -948,7 +961,7 @@ def beside_streams(run, browser, port, needs):
     s, paints = page.evaluate(BESIDE), page.evaluate("window.__paints")
     run.check(abs(s["room"]["width"] - 700) <= 6 and s["stage"]["right"] <= s["room"]["left"] and kept(was, s), "E, Streams: a drag of the separator moves both, the hours stay", s)
     run.check(len({p["room"] for p in paints}) > 2 and all(fits(p) for p in paints), "E, Streams: the streams keep to the separator in every frame of the drag", [p for p in paints if not fits(p)][:3])
-    page.click("#needs-room .needs-full")
+    browser_suite.expand(page, "needs")
     page.keyboard.press("Escape")
     s = page.evaluate(BESIDE)
     run.check(s["mode"] == "docked" and s["view"] == "day" and kept(was, s), "E, Streams: filled and back, the same hours", s)
@@ -1007,15 +1020,15 @@ def beside_streams(run, browser, port, needs):
         snap = json.loads(json.dumps(page.snapshot))
         page.click("#needs-pill")
         if fill:
-            page.click("#needs-room .needs-full")
-        page.evaluate("document.querySelector('#needs-room .needs-body').scrollTop = 9999")
-        far = page.evaluate("document.querySelector('#needs-room .needs-body').scrollTop")
+            browser_suite.expand(page, "needs")
+        page.evaluate("document.querySelector('#needs .side-body').scrollTop = 9999")
+        far = page.evaluate("document.querySelector('#needs .side-body').scrollTop")
         next(x for x in snap["sessions"] if x["session_id"] == who).update(status="needs_you", status_at=int(time.time()))
         page.evaluate("(s) => window.__channel.onmessage(s)", snap)
         page.wait_for_timeout(300)
         s = page.evaluate(BESIDE)
-        seen = page.evaluate("(key) => { const e = document.querySelector(`#needs-room .ny-row[data-key=\"${key}\"]`)?.getBoundingClientRect(); const b = document.querySelector('#needs-room .needs-body').getBoundingClientRect(); return e ? [e.top - b.top, b.bottom - e.bottom] : null; }", f"s:{who}")
-        run.check(far > 100 and s["active"] == f"s:{who}" and seen and min(seen) >= 0 and s["drawer"] and s["view"] == "day" and s["mode"] == ("full" if fill else "overlay"),
+        seen = page.evaluate("(key) => { const e = document.querySelector(`#needs-room .ny-row[data-key=\"${key}\"]`)?.getBoundingClientRect(); const b = document.querySelector('#needs .side-body').getBoundingClientRect(); return e ? [e.top - b.top, b.bottom - e.bottom] : null; }", f"s:{who}")
+        run.check(far > 100 and s["active"] == f"s:{who}" and seen and min(seen) >= 0 and s["drawer"] and s["view"] == "day" and s["mode"] == ("full" if fill else "modal"),
                   f"E, {name} over Streams, scrolled down: a new block takes the focus to its row, in sight", [far, seen, s])
         page.close()
 
@@ -1026,7 +1039,7 @@ def beside_streams(run, browser, port, needs):
     for way, act, view in (("A in the drawer", lambda: page.keyboard.press("a"), "agents"), ("T in the drawer", lambda: page.keyboard.press("t"), "day"),
                            ("A with the focus on the page", lambda: page.evaluate("document.activeElement.blur()") or page.keyboard.press("a"), "agents"),
                            ("the view switch", lambda: page.evaluate("document.getElementById('day-pill').click()"), "day")):
-        page.click("#needs-room .needs-full")
+        browser_suite.expand(page, "needs")
         full = page.evaluate(BESIDE)
         act()
         page.wait_for_timeout(250)
@@ -1037,7 +1050,7 @@ def beside_streams(run, browser, port, needs):
             run.check(kept(was, s) and fits(s["seen"]), f"E, full screen: {way}: the same streams, at the width they have", [was, s])
     # Nobody sees the streams behind it: their loop rests, and goes on once they show.
     count = "window.__frames.length"
-    page.click("#needs-room .needs-full")
+    browser_suite.expand(page, "needs")
     page.wait_for_timeout(300)
     a = page.evaluate(count)
     page.wait_for_timeout(1500)
@@ -1049,7 +1062,7 @@ def beside_streams(run, browser, port, needs):
     c = page.evaluate(count)
     run.check(b == a and s["mode"] == "docked" and kept(was, s) and fits(s["seen"]), "E, full screen: the streams rest behind the drawer, and Escape docks it beside a fresh frame", [a, b, c, s])
     # Show card goes to the card itself, with nothing over it.
-    page.click("#needs-room .needs-full")
+    browser_suite.expand(page, "needs")
     page.click("#needs-room .ny-blocked .ny-card >> nth=0")
     page.wait_for_timeout(300)
     s = page.evaluate(BESIDE)
@@ -1068,7 +1081,7 @@ def beside_streams(run, browser, port, needs):
     page.mouse.up()
     page.wait_for_timeout(150)
     s = page.evaluate(BESIDE)
-    run.check(before["drawer"] and not s["drawer"] and s["pinned"] is None and s["view"] == "day" and s["filter"] == "none", "E at 945: a click on the dimmed streams shuts the drawer and pins no stream", [before["drawer"], s])
+    run.check(before["drawer"] and not s["drawer"] and s["pinned"] is None and s["view"] == "day" and before["dim"] == DIM, "E at 945: a click on the dimmed streams shuts the drawer and pins no stream", [before["drawer"], s])
     page.close()
 
     # Phone width: a page of its own, as on Agents, and the streams at rest under it; as the window narrows, too.
@@ -1092,7 +1105,7 @@ def beside_streams(run, browser, port, needs):
         page.wait_for_timeout(250)
         s = page.evaluate(BESIDE)
         seen.append([s["view"], s["streams"], s["panel"], s["mode"], kept(was, s) and (s["seen"] is None or fits(s["seen"]))])
-    run.check(seen == [["day", True, True, "docked", True], ["needs", False, True, "overlay", True], ["day", True, True, "overlay", True], ["day", True, True, "docked", True]],
+    run.check(seen == [["day", True, True, "docked", True], ["needs", False, True, None, True], ["day", True, True, "modal", True], ["day", True, True, "docked", True]],
               "E: the window narrows to a phone's width and back with the drawer open", seen)
     run.check(page.errors == [], "E at 450 and back: no page error", page.errors)
     page.close()
@@ -1131,36 +1144,33 @@ AXIS = """() => {
 
 
 HEAD = """() => {
-  const box = (s) => { const e = document.querySelector('#needs-room ' + s), r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, mid: (r.top + r.bottom) / 2, size: [Math.round(r.width), Math.round(r.height)] }; };
-  const h = document.getElementById('needs-title'), text = document.createRange(), body = document.querySelector('#needs-room .needs-body');
+  const box = (s) => { const r = document.querySelector('#needs ' + s).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, size: [Math.round(r.width), Math.round(r.height)] }; };
+  const h = document.getElementById('needs-title'), text = document.createRange(), body = document.querySelector('#needs .side-body'), panel = document.getElementById('needs').getBoundingClientRect();
   text.selectNodeContents(h);
-  return { title: { ...box('#needs-title'), lines: Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)), ink: text.getBoundingClientRect().right },
-    sub: box('.ny-sub'), full: box('.needs-full'), close: box('.needs-close'), edge: body.getBoundingClientRect().left + body.clientWidth, sideways: body.scrollWidth - body.clientWidth };
+  return { title: { ...box('.side-title'), lines: Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)), ink: text.getBoundingClientRect().right },
+    line: box('.side-line'), close: box('.side-close'), edge: panel.right, sideways: body.scrollWidth - body.clientWidth };
 }"""
 
 
 def drawer_head(run, browser, port, needs):
-    """The drawer's title, full screen and Close share a row at every width; the count goes under the title where it has no room beside it."""
+    """The drawer's title and its × share a row at every width, the count on its line under the title."""
     sizes = {}
-    for name, width, panel in (("320", 1920, 320), ("320 less a scrollbar", 1920, 320), ("360", 1920, 360), ("480", 1920, 480), ("560", 1920, 560), ("700", 1920, 700), ("overlay", 945, None)):
-        page = open_wall(browser, port, "E", width, 1000, needs, panel_widths={"needs": panel} if panel else {})
+    for name, width, panel in (("320", 1920, 320), ("360", 1920, 360), ("480", 1920, 480), ("560", 1920, 560), ("700", 1920, 700), ("over the page", 945, None)):
+        page = open_wall(browser, port, "E", width, 1000, needs, drawer_width=panel)
         page.click("#needs-pill")
-        if "scrollbar" in name:  # the app's, 15 px of the drawer; a headless browser's takes none
-            page.add_style_tag(content="#needs-room .needs-body { border-right: 15px solid transparent; }")
         page.wait_for_timeout(200)
         for words in (None, "28 open, 12 blocked"):
             if words:
-                page.evaluate("(t) => { document.querySelector('#needs-room .ny-sub').textContent = t; }", words)
+                page.evaluate("(t) => { document.querySelector('#needs .side-line').textContent = t; }", words)
             h = page.evaluate(HEAD)
-            t, sub, full, close = h["title"], h["sub"], h["full"], h["close"]
+            t, line, close = h["title"], h["line"], h["close"]
             tag = f"E, the drawer's head at {name}{', a long count' if words else ''}"
-            run.check(t["lines"] == 1 and max(abs(t["mid"] - full["mid"]), abs(t["mid"] - close["mid"])) <= 2, f"{tag}: the title, full screen and Close share a row", h)
-            run.check(t["ink"] <= full["left"] and full["right"] < close["left"] and close["right"] <= h["edge"] and h["sideways"] <= 0, f"{tag}: none lies over another or runs out of the drawer", h)
-            beside = sub["top"] < t["bottom"] - 4
-            run.check(beside == (name in ("560", "700", "overlay")) and (sub["right"] <= full["left"] if beside else abs(sub["left"] - t["left"]) <= 1), f"{tag}: the count stands {'beside' if beside else 'under'} the title", h)
-            sizes[tag] = [full["size"], close["size"]]
+            run.check(t["lines"] == 1 and close["top"] < t["bottom"] and t["top"] < close["bottom"], f"{tag}: the title and the × share a row", h)
+            run.check(t["ink"] <= close["left"] and close["right"] <= h["edge"] and h["sideways"] <= 0, f"{tag}: neither lies over the other or runs out of the drawer", h)
+            run.check(line["top"] >= t["bottom"] and abs(line["left"] - t["left"]) <= 1, f"{tag}: the count stands under the title", h)
+            sizes[tag] = close["size"]
         page.close()
-    run.check(len({str(s) for s in sizes.values()}) == 1, "E, the drawer's head: both buttons keep their size at every width", sizes)
+    run.check({str(s) for s in sizes.values()} == {"[36, 36]"}, "E, the drawer's head: the × keeps its size at every width", sizes)
 
 
 def midday():
@@ -1216,7 +1226,7 @@ def capture_streams_shots(browser, port, needs, out_dir):
             page.wait_for_timeout(300)
             page.screenshot(path=str(out_dir / f"klepsydra-1067-{width}-{theme}-open.png"))
             if width == 1920:
-                page.focus("#needs-room .needs-resize")
+                page.focus("#needs .side-grip")
                 page.keyboard.press("Home")
                 page.wait_for_timeout(300)
                 page.screenshot(path=str(out_dir / f"klepsydra-1067-{width}-{theme}-least.png"))
@@ -1233,7 +1243,7 @@ def flow_e(run, browser, port, needs):
       return {
         nt: [Math.round(nt.left), Math.round(nt.top), Math.round(nt.right), Math.round(nt.bottom)],
         lt: [Math.round(lt.left), Math.round(lt.top), Math.round(lt.right), Math.round(lt.bottom)],
-        tabbed: document.body.classList.contains('needs-tabbed'),
+        tabbed: document.body.classList.contains('side-tabbed'),
         cardsRight: Math.round(Math.max(...cards.map((c) => c.right))),
         wallWidthBefore: Math.round(document.getElementById('wall').getBoundingClientRect().width),
       };
@@ -1247,47 +1257,45 @@ def flow_e(run, browser, port, needs):
         "E: shut edge tabs stack cleanly clear of the cards",
         shut_e,
     )
-    # 2. Clicking the edge tab opens docked (push), complementary landmark, no dimming, wall reflows.
+    # 2. Clicking the edge tab opens docked (push), a dialog by name, no dimming, wall reflows.
     page.click("#needs-tab")
     page.wait_for_timeout(150)
     docked_e = page.evaluate("""() => {
-      const r = document.getElementById('needs-room');
+      const r = document.getElementById('needs');
       const rb = r.getBoundingClientRect();
       const wb = document.getElementById('wall').getBoundingClientRect();
-      const grip = r.querySelector('.needs-resize').getBoundingClientRect();
+      const grip = r.querySelector('.side-grip').getBoundingClientRect();
       return {
         mode: r.dataset.mode,
-        role: r.getAttribute('role'),
-        docked: document.body.classList.contains('needs-docked'),
+        docked: document.body.classList.contains('side-docked'),
         width: Math.round(rb.width),
         wallWidth: Math.round(wb.width),
         wallRight: Math.round(wb.right),
         panelLeft: Math.round(rb.left),
-        filter: getComputedStyle(document.getElementById('wall')).filter,
+        modal: r.matches(':modal'),
         gripWidth: Math.round(grip.width),
-        gripVis: r.querySelector('.needs-resize').checkVisibility(),
+        gripVis: r.querySelector('.side-grip').checkVisibility(),
         ledgerTabVis: document.getElementById('ledger-tab').checkVisibility(),
         hscroll: document.documentElement.scrollWidth > innerWidth,
       };
     }""")
     run.check(
         docked_e["mode"] == "docked"
-        and docked_e["role"] == "complementary"
-        and page.get_by_role("complementary", name="Needs you").count() == 1
+        and page.get_by_role("dialog", name="Needs you").count() == 1
         and docked_e["docked"]
         and docked_e["width"] == 480
         and docked_e["wallWidth"] < shut_e["wallWidthBefore"]
         and docked_e["wallRight"] <= docked_e["panelLeft"]
-        and docked_e["filter"] == "none"
+        and not docked_e["modal"]
         and docked_e["gripWidth"] >= 10
         and docked_e["gripVis"]
         and not docked_e["ledgerTabVis"]
         and not docked_e["hscroll"],
-        "E: docked panel pushes and reflows wall without dimming, wide grab zone, complementary role",
+        "E: docked panel pushes and reflows wall without dimming, wide grab zone, a dialog named Needs you",
         docked_e,
     )
     # 3. Drag resize + limits + double-click reset + prefs persistence.
-    grip = page.locator("#needs-room .needs-resize").bounding_box()
+    grip = page.locator("#needs .side-grip").bounding_box()
     gx, gy = grip["x"] + grip["width"] / 2, grip["y"] + 250
     page.mouse.move(gx, gy)
     page.mouse.down()
@@ -1295,31 +1303,31 @@ def flow_e(run, browser, port, needs):
     page.mouse.up()
     page.wait_for_timeout(150)
     dragged = page.evaluate("""() => ({
-      width: Math.round(document.getElementById('needs-room').getBoundingClientRect().width),
-      saved: window.__panelWidths.needs,
+      width: Math.round(document.getElementById('needs').getBoundingClientRect().width),
+      saved: window.__drawerWidth,
       wallRight: Math.round(document.getElementById('wall').getBoundingClientRect().right),
-      panelLeft: Math.round(document.getElementById('needs-room').getBoundingClientRect().left),
+      panelLeft: Math.round(document.getElementById('needs').getBoundingClientRect().left),
     })""")
     run.check(
         abs(dragged["width"] - 650) <= 2 and abs(dragged["saved"] - 650) <= 2 and dragged["wallRight"] <= dragged["panelLeft"],
-        "E: drag resize updates width, pushes wall, and persists via set_panel_width",
+        "E: drag resize updates width, pushes wall, and persists via set_drawer_width",
         dragged,
     )
     # Double-click resets width to 480.
-    grip = page.locator("#needs-room .needs-resize").bounding_box()
+    grip = page.locator("#needs .side-grip").bounding_box()
     page.mouse.dblclick(grip["x"] + grip["width"] / 2, grip["y"] + 250)
     page.wait_for_timeout(150)
-    dbl = page.evaluate("({ w: Math.round(document.getElementById('needs-room').getBoundingClientRect().width), saved: window.__panelWidths.needs })")
+    dbl = page.evaluate("({ w: Math.round(document.getElementById('needs').getBoundingClientRect().width), saved: window.__drawerWidth })")
     run.check(dbl["w"] == 480 and dbl["saved"] == 480, "E: double-click on handle resets width to 480", dbl)
     # Keyboard resize on focused handle (ArrowLeft, Home to min, End to max).
-    page.locator("#needs-room .needs-resize").focus()
+    page.locator("#needs .side-grip").focus()
     page.keyboard.press("ArrowLeft")
     page.keyboard.press("ArrowLeft")
-    kbd_up = page.evaluate("Math.round(document.getElementById('needs-room').getBoundingClientRect().width)")
+    kbd_up = page.evaluate("Math.round(document.getElementById('needs').getBoundingClientRect().width)")
     page.keyboard.press("Home")
-    kbd_min = page.evaluate("({ w: Math.round(document.getElementById('needs-room').getBoundingClientRect().width), sw: document.querySelector('#needs-room .needs-body').scrollWidth - document.querySelector('#needs-room .needs-body').clientWidth })")
+    kbd_min = page.evaluate("({ w: Math.round(document.getElementById('needs').getBoundingClientRect().width), sw: document.querySelector('#needs .side-body').scrollWidth - document.querySelector('#needs .side-body').clientWidth })")
     page.keyboard.press("End")
-    kbd_max = page.evaluate("({ w: Math.round(document.getElementById('needs-room').getBoundingClientRect().width), mode: document.getElementById('needs-room').dataset.mode })")
+    kbd_max = page.evaluate("({ w: Math.round(document.getElementById('needs').getBoundingClientRect().width), mode: document.getElementById('needs').dataset.mode })")
     run.check(
         kbd_up == 512 and kbd_min["w"] == 320 and kbd_min["sw"] <= 0 and kbd_max["w"] == 900 and kbd_max["mode"] == "docked",
         "E: keyboard resize steps, hits min (320, no overflow) and max (900, stays docked)",
@@ -1327,13 +1335,13 @@ def flow_e(run, browser, port, needs):
     )
     page.keyboard.press("End")
     kbd_full = page.evaluate("""() => {
-      const r = document.getElementById('needs-room');
-      const grip = r.querySelector('.needs-resize');
+      const r = document.getElementById('needs');
+      const grip = r.querySelector('.side-grip');
       return {
         mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
-        left: Math.round(r.getBoundingClientRect().left), docked: document.body.classList.contains('needs-docked'),
+        left: Math.round(r.getBoundingClientRect().left), docked: document.body.classList.contains('side-docked'),
         paddingRight: getComputedStyle(document.body).paddingRight,
-        fullPressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+        fullPressed: r.querySelector('.side-expand').getAttribute('aria-pressed'),
         valueText: grip.getAttribute('aria-valuetext'),
         hscroll: document.documentElement.scrollWidth > innerWidth,
       };
@@ -1348,10 +1356,10 @@ def flow_e(run, browser, port, needs):
     if kbd_full["mode"] == "full":
         page.keyboard.press("Escape")
     kbd_back = page.evaluate("""() => ({
-      mode: document.getElementById('needs-room').dataset.mode,
-      width: Math.round(document.getElementById('needs-room').getBoundingClientRect().width),
-      docked: document.body.classList.contains('needs-docked'),
-      valueText: document.querySelector('#needs-room .needs-resize').getAttribute('aria-valuetext'),
+      mode: document.getElementById('needs').dataset.mode,
+      width: Math.round(document.getElementById('needs').getBoundingClientRect().width),
+      docked: document.body.classList.contains('side-docked'),
+      valueText: document.querySelector('#needs .side-grip').getAttribute('aria-valuetext'),
     })""")
     run.check(
         kbd_back["mode"] == "docked" and kbd_back["width"] == 900 and kbd_back["docked"] and kbd_back["valueText"] is None,
@@ -1360,35 +1368,29 @@ def flow_e(run, browser, port, needs):
     )
 
     page.emulate_media(reduced_motion="reduce")
-    page.click("#needs-room .needs-full")
+    browser_suite.expand(page, "needs")
     fill_full = page.evaluate("""() => {
-      const r = document.getElementById('needs-room');
+      const r = document.getElementById('needs');
       return {
         mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
-        pressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+        pressed: r.querySelector('.side-expand').getAttribute('aria-pressed'),
         transition: getComputedStyle(r).transitionDuration,
       };
     }""")
     run.check(
         fill_full["mode"] == "full" and fill_full["width"] == 1920 and fill_full["pressed"] == "true"
         and fill_full["transition"] == "0s",
-        "E: Fill opens full screen and reduced motion disables width transitions",
+        "E: the expand button opens full screen and reduced motion disables width transitions",
         fill_full,
     )
-    gap = page.evaluate("""() => {
-      const f = document.querySelector('#needs-room .needs-full').getBoundingClientRect();
-      const c = document.querySelector('#needs-room .needs-close').getBoundingClientRect();
-      return c.width ? Math.round(c.left - f.right) : null;
-    }""")
-    run.check(gap is not None and 0 <= gap <= 24, "E: at full screen, Fill sits beside Close at the right edge", gap)
-    page.click("#needs-room .needs-full")
+    browser_suite.expand(page, "needs")
     fill_back = page.evaluate("""() => ({
-      mode: document.getElementById('needs-room').dataset.mode,
-      pressed: document.querySelector('#needs-room .needs-full').getAttribute('aria-pressed'),
+      mode: document.getElementById('needs').dataset.mode,
+      pressed: document.querySelector('#needs .side-expand').getAttribute('aria-pressed'),
     })""")
-    run.check(fill_back["mode"] == "docked" and fill_back["pressed"] == "false", "E: Fill toggles full screen back to docked", fill_back)
+    run.check(fill_back["mode"] == "docked" and fill_back["pressed"] == "false", "E: pressed again it steps back to docked", fill_back)
 
-    grip = page.locator("#needs-room .needs-resize").bounding_box()
+    grip = page.locator("#needs .side-grip").bounding_box()
     gx, gy = grip["x"] + grip["width"] / 2, grip["y"] + 250
     page.mouse.move(gx, gy)
     page.mouse.down()
@@ -1396,11 +1398,11 @@ def flow_e(run, browser, port, needs):
     page.mouse.up()
     page.wait_for_timeout(150)
     drag_full = page.evaluate("""() => {
-      const r = document.getElementById('needs-room');
+      const r = document.getElementById('needs');
       return {
         mode: r.dataset.mode, width: Math.round(r.getBoundingClientRect().width),
         left: Math.round(r.getBoundingClientRect().left),
-        pressed: r.querySelector('.needs-full').getAttribute('aria-pressed'),
+        pressed: r.querySelector('.side-expand').getAttribute('aria-pressed'),
       };
     }""")
     run.check(
@@ -1410,13 +1412,13 @@ def flow_e(run, browser, port, needs):
     )
     if drag_full["mode"] == "full":
         page.keyboard.press("Escape")
-    drag_back = page.evaluate("document.getElementById('needs-room').dataset.mode")
+    drag_back = page.evaluate("document.getElementById('needs').dataset.mode")
     run.check(drag_back == "docked", "E: Escape from a drag-filled panel returns to docked", drag_back)
 
     # 4. Escape closes and returns focus to #needs-pill; pill toggles open/shut.
     page.keyboard.press("Escape")
     page.wait_for_timeout(100)
-    esc = page.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id, docked: document.body.classList.contains('needs-docked') })")
+    esc = page.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id, docked: document.body.classList.contains('side-docked') })")
     run.check(esc["view"] == "agents" and esc["active"] == "needs-pill" and not esc["docked"], "E: Escape closes panel and returns focus to toggle", esc)
     page.click("#needs-pill")
     page.wait_for_timeout(100)
@@ -1432,13 +1434,14 @@ def flow_e(run, browser, port, needs):
     page.wait_for_timeout(150)
     ledger_took = page.evaluate("({ ledgerOpen: document.getElementById('ledger').open, view: document.body.dataset.view, needsTab: document.getElementById('needs-tab').checkVisibility() })")
     run.check(ledger_took["ledgerOpen"] and ledger_took["view"] == "agents" and not ledger_took["needsTab"], "E: opening Ledger shuts Needs you and hides its tab", ledger_took)
-    ledger_grip = page.locator("#ledger .ledger-resize")
+    ledger_grip = page.locator("#ledger .side-grip")
     ledger_grip.focus()
+    page.keyboard.press("ArrowRight")  # one width for all: Needs you left it at the widest
     page.keyboard.press("End")
     ledger_max = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width) })")
     page.keyboard.press("End")
     page.wait_for_timeout(150)
-    ledger_full = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width), pressed: document.querySelector('#ledger .ledger-full').getAttribute('aria-pressed') })")
+    ledger_full = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width), pressed: document.querySelector('#ledger .side-expand').getAttribute('aria-pressed') })")
     page.keyboard.press("Enter")
     page.wait_for_timeout(150)
     ledger_back = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width) })")
@@ -1446,7 +1449,7 @@ def flow_e(run, browser, port, needs):
         ledger_max["mode"] == "docked" and ledger_max["width"] == 900
         and ledger_full["mode"] == "full" and ledger_full["width"] == 1920 and ledger_full["pressed"] == "true"
         and ledger_back["mode"] == "docked" and ledger_back["width"] == 900,
-        "E: Ledger keeps its existing two-End-to-full and Enter-to-docked keyboard behavior",
+        "E: the Ledger takes the width Needs you had, and the same two End to full and Enter to docked",
         [ledger_max, ledger_full, ledger_back],
     )
     page.click("#ledger-open")
@@ -1475,35 +1478,35 @@ def flow_e(run, browser, port, needs):
     page.close()
 
     # 7. Saved width from prefs.json loads on startup + 1280 push limit (580 max leaving 700 for wall).
-    page1280 = open_wall(browser, port, "E", 1280, 800, needs, panel_widths={"needs": 540})
+    page1280 = open_wall(browser, port, "E", 1280, 800, needs, drawer_width=540)
     page1280.click("#needs-pill")
     page1280.wait_for_timeout(150)
-    at1280 = page1280.evaluate("({ w: Math.round(document.getElementById('needs-room').getBoundingClientRect().width), mode: document.getElementById('needs-room').dataset.mode, wallRight: Math.round(document.getElementById('wall').getBoundingClientRect().right), panelLeft: Math.round(document.getElementById('needs-room').getBoundingClientRect().left), hscroll: document.documentElement.scrollWidth > innerWidth })")
-    page1280.locator("#needs-room .needs-resize").focus()
+    at1280 = page1280.evaluate("({ w: Math.round(document.getElementById('needs').getBoundingClientRect().width), mode: document.getElementById('needs').dataset.mode, wallRight: Math.round(document.getElementById('wall').getBoundingClientRect().right), panelLeft: Math.round(document.getElementById('needs').getBoundingClientRect().left), hscroll: document.documentElement.scrollWidth > innerWidth })")
+    page1280.locator("#needs .side-grip").focus()
     page1280.keyboard.press("End")
-    max1280 = page1280.evaluate("Math.round(document.getElementById('needs-room').getBoundingClientRect().width)")
+    max1280 = page1280.evaluate("Math.round(document.getElementById('needs').getBoundingClientRect().width)")
     run.check(at1280["w"] == 540 and at1280["mode"] == "docked" and at1280["wallRight"] <= at1280["panelLeft"] and not at1280["hscroll"] and max1280 == 580, "E at 1280: loads saved width from prefs, pushes wall, max leaves 700 px for cards", [at1280, max1280])
     page1280.close()
 
-    # 8. Narrow desktop (< 1200, > 640): overlay mode, handle hidden, wall dimmed, Escape returns focus.
+    # 8. Narrow desktop (< 1200, > 640): over the page, dimmed, nothing to drag, Escape returns focus.
     page945 = open_wall(browser, port, "E", 945, 1000, needs)
     page945.click("#needs-pill")
     page945.wait_for_timeout(200)
     ov = page945.evaluate("""() => {
-      const r = document.getElementById('needs-room');
+      const r = document.getElementById('needs');
       const rb = r.getBoundingClientRect();
       const wb = document.getElementById('wall').getBoundingClientRect();
       return {
         mode: r.dataset.mode,
-        docked: document.body.classList.contains('needs-docked'),
-        gripVis: r.querySelector('.needs-resize').checkVisibility(),
+        docked: document.body.classList.contains('side-docked'),
+        gripVis: r.querySelector('.side-grip').checkVisibility(),
         wallWidth: Math.round(wb.width),
         wallRight: Math.round(wb.right),
         panelLeft: Math.round(rb.left),
-        filter: getComputedStyle(document.getElementById('wall')).filter,
+        dim: r.matches(':modal') ? getComputedStyle(r, '::backdrop').backgroundColor : null,
       };
     }""")
-    # A click on a dimmed card's control shuts the overlay and does nothing else.
+    # A click on a dimmed card's control shuts the drawer and does nothing else.
     # Auto's small cards keep Open terminal, not the repo's link; the overlay covers those on its side.
     boxes = [b.bounding_box() for b in page945.locator("#wall > .card :is(.gh, .jump):visible").all()]
     box = next((b for b in boxes if b["x"] + b["width"] <= ov["panelLeft"]), None)
@@ -1511,7 +1514,7 @@ def flow_e(run, browser, port, needs):
         before = page945.evaluate("window.__calls.length")
         page945.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         page945.wait_for_timeout(150)
-        hit = page945.evaluate(f"({{ open: 'drawer' in document.body.dataset, calls: window.__calls.slice({before}).map(([c]) => c).filter((c) => c !== 'read_usage') }})")
+        hit = page945.evaluate(f"({{ open: document.getElementById('needs').open, calls: window.__calls.slice({before}).map(([c]) => c).filter((c) => c !== 'read_usage') }})")
         run.check(not hit["open"] and not any(c.startswith(("open_", "jump_")) for c in hit["calls"]),
                   "E at 945: a click on a dimmed card's control shuts Needs you and opens nothing", hit)
         page945.click("#needs-pill")
@@ -1524,10 +1527,10 @@ def flow_e(run, browser, port, needs):
         run.check(False, "E at 945: the demo wall has a card control to click", box)
     page945.keyboard.press("Escape")
     page945.wait_for_timeout(100)
-    ov_esc = page945.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id })")
+    ov_esc = page945.evaluate("({ view: document.body.dataset.view, active: document.activeElement?.id, dimmed: document.querySelector('dialog:modal') !== null })")
     run.check(
-        ov["mode"] == "overlay" and not ov["docked"] and not ov["gripVis"] and ov["wallRight"] > ov["panelLeft"] and ov["filter"] != "none" and ov_esc["view"] == "agents" and ov_esc["active"] == "needs-pill",
-        "E at 945: overlays dimmed wall without pushing, hides resize handle, Escape returns focus",
+        ov["mode"] == "modal" and not ov["docked"] and not ov["gripVis"] and ov["wallRight"] > ov["panelLeft"] and ov["dim"] == DIM and ov_esc["view"] == "agents" and ov_esc["active"] == "needs-pill" and not ov_esc["dimmed"],
+        "E at 945: lies over the dimmed wall without pushing it, nothing to drag, Escape returns focus",
         [ov, ov_esc],
     )
     page945.close()
@@ -1547,6 +1550,160 @@ def flow_e(run, browser, port, needs):
     run.check(ph["view"] == "needs" and ph["w"] <= 450 and ph["shadow"] == "none" and not ph["hscroll"],
               "E at 450: Needs you fits the page, no overlay shadow, a tap below it keeps it open", ph)
     page450.close()
+
+    # The focus stays on its row as the window crosses a phone's width, either way (#1072).
+    pw = open_wall(browser, port, "E", 700, 900, needs)
+    pw.click("#needs-pill")
+    pw.wait_for_timeout(150)
+    pw.keyboard.press("j")
+    at = pw.evaluate("document.activeElement.dataset.key")
+    seen = []
+    for w in (600, 700, 600, 1300):
+        pw.set_viewport_size({"width": w, "height": 900})
+        pw.wait_for_timeout(200)
+        seen.append(pw.evaluate("document.activeElement.dataset?.key ?? document.activeElement.tagName"))
+    run.check(at is not None and seen == [at] * 4, "E: the focus stays on its row from 700 to 600, back, and to 1300", [at, seen])
+    # From the drawer's own parts, which the page does not have, it goes to the page, never to nowhere: on a page that
+    # was no narrower before, in one step, as Windows snaps a window to half the screen.
+    for part, start, to in ((".side-title", 900, 620), (".side-close", 900, 620), (".side-expand", 900, 600), (".side-grip", 1280, 640), (".side-grip", 1300, 600), (".side-expand", 1300, 600)):
+        ps = open_wall(browser, port, "E", start, 900, needs)
+        ps.click("#needs-pill")
+        ps.wait_for_timeout(200)
+        ps.focus(f"#needs {part}")
+        ps.set_viewport_size({"width": to, "height": 900})
+        ps.wait_for_timeout(200)
+        got = ps.evaluate("document.activeElement.id")
+        run.check(got == "needs-room", f"E: the focus goes from the drawer's {part} to the page as the window narrows from {start} to {to}", got)
+        ps.close()
+    # Full screen it is full screen again.
+    pw.set_viewport_size({"width": 900, "height": 900})
+    pw.wait_for_timeout(200)
+    browser_suite.expand(pw, "needs")
+    for w in (600, 900):
+        pw.set_viewport_size({"width": w, "height": 900})
+        pw.wait_for_timeout(200)
+    got = pw.evaluate("[document.getElementById('needs').dataset.mode, localStorage.getItem('klepsydra.needs.view')]")
+    run.check(got == ["full", "full"], "E: a full screen drawer is one again after a stay at a phone's width", got)
+    pw.keyboard.press("Escape")
+    # Closed as the phone's page, it is shut in a wide window after a restart; left open, it is open again.
+    for shut in (True, False):
+        pw.set_viewport_size({"width": 600, "height": 900})
+        pw.wait_for_timeout(150)
+        pw.click(f"#phone-tabs [data-view={'agents' if shut else 'needs'}]")
+        pw.set_viewport_size({"width": 1300, "height": 900})
+        pw.wait_for_timeout(200)
+        pw.reload()
+        pw.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
+        pw.wait_for_timeout(300)
+        got = pw.evaluate("document.getElementById('needs').open")
+        run.check(got is not shut, f"E: Needs you {'closed' if shut else 'left open'} at a phone's width is {'shut' if shut else 'open'} after a restart in a wide window", got)
+    pw.close()
+
+    # Shut with its list scrolled, it opens on its first row again, whole, under the header.
+    for width in (1500, 1000):
+        pw = open_wall(browser, port, "E", width, 420, needs)
+        for turn in (1, 2):
+            pw.click("#needs-pill")
+            pw.wait_for_timeout(250)
+            under = pw.evaluate("""() => { const a = document.activeElement, head = document.querySelector('#needs .side-head').getBoundingClientRect(), r = a.getBoundingClientRect();
+              return [a.classList.contains('ny-row'), Math.round(r.top - head.bottom), document.querySelector('#needs .side-body').scrollTop]; }""")
+            run.check(under[0] and under[1] >= 0, f"E at {width}, opened {turn}: the row that has the focus stands clear of the header", under)
+            pw.evaluate("document.querySelector('#needs .side-body').scrollTop = 9999")
+            pw.click("#needs .side-close")
+            pw.wait_for_timeout(200)
+        pw.close()
+
+    # In full screen the edge is caught beside the header too.
+    pw = open_wall(browser, port, "E", 1500, 900, needs)
+    pw.click("#needs-pill")
+    pw.wait_for_timeout(200)
+    browser_suite.expand(pw, "needs")
+    pw.wait_for_timeout(200)
+    pw.mouse.move(2, 30)
+    pw.mouse.down()
+    pw.mouse.move(1000, 30, steps=8)
+    pw.mouse.up()
+    pw.wait_for_timeout(200)
+    got = pw.evaluate("[document.getElementById('needs').dataset.mode, document.getElementById('needs').offsetWidth]")
+    run.check(got == ["docked", 500], "E: a drag from the top of a full screen's edge docks it where it is let go", got)
+    pw.close()
+
+    # The wall starts on Settings, as the tray's Settings opens it: the drawer left open waits behind it.
+    pw = open_wall(browser, port, "E", 1400, 900, needs)
+    pw.click("#needs-pill")
+    pw.wait_for_timeout(200)
+    pw.evaluate("location.hash = '#settings'")
+    pw.reload()
+    pw.wait_for_function("!document.getElementById('settings').hidden")
+    pw.wait_for_timeout(400)
+    under = pw.evaluate("document.getElementById('needs').open")
+    pw.click("#settings-back")
+    pw.wait_for_timeout(300)
+    got = [under, pw.evaluate("document.getElementById('needs').dataset.mode")]
+    run.check(got == [False, "docked"], "E: Needs you left open is back after a start on Settings", got)
+    pw.close()
+
+    # Whatever scrolls, on the header, the × or the edge, moves the drawer's list or nothing, never the page.
+    moved = """() => new Promise((done) => setTimeout(() => done([scrollY, Math.round(document.querySelector('dialog[open] .side-body').scrollTop)]), 250))"""
+    for width in (1300, 900):
+        ph = open_wall(browser, port, "E", width, 420, needs)
+        for name, button in (("needs", "#needs-pill"), ("ledger", "#ledger-open")):
+            ph.click(button)
+            ph.wait_for_timeout(300)
+            ph.add_style_tag(content=f"#{name} .side-room {{ min-height: 1500px; }}")
+            room = ph.evaluate("document.documentElement.scrollHeight - innerHeight")
+            got = {}
+            # The header stays, and what the focus brings into view stops under it.
+            stays = ph.evaluate("""(n) => { const d = document.getElementById(n), body = d.querySelector('.side-body'), head = d.querySelector('.side-head'), was = head.getBoundingClientRect().top;
+              const row = document.createElement('button'); row.textContent = 'a row'; row.style.cssText = 'display: block; margin-top: 700px'; d.querySelector('.side-room').prepend(row);
+              body.scrollTop = 9999; const far = body.scrollTop > 700; row.focus();
+              const out = [far, head.getBoundingClientRect().top === was, row.getBoundingClientRect().top >= head.getBoundingClientRect().bottom, row.getBoundingClientRect().bottom <= innerHeight]; row.remove(); body.scrollTop = 0; return out; }""", name)
+            run.check(stays == [True] * 4, f"E at {width}: {name}'s header stays as it scrolls, and a row that takes the focus stops under it", stays)
+            ph.evaluate("(n) => (document.querySelector(`#${n} .side-body`).scrollTop = 200)", name)
+            ph.focus(f"#{name} .side-expand")
+            ph.keyboard.press("Tab")
+            tabbed = [*ph.evaluate(moved), ph.evaluate("document.activeElement.className")]
+            run.check(tabbed == [0, 200, "side-close"], f"E at {width}: Tab to {name}'s × scrolls nothing", tabbed)
+            ph.evaluate("(n) => (document.querySelector(`#${n} .side-body`).scrollTop = 0)", name)
+            at = ph.locator(f"#{name} .side-title").bounding_box()
+            ph.mouse.move(at["x"] + 20, at["y"] + 10)
+            ph.mouse.wheel(0, 200)
+            got["wheel"] = ph.evaluate(moved)
+            for part in (".side-title", ".side-close"):
+                for key in ("PageDown", "End") + (("ArrowDown",) if name == "ledger" else ()) + ((" ",) if part == ".side-title" else ()):  # Needs you's arrows walk its items
+                    ph.evaluate("(n) => (document.querySelector(`#${n} .side-body`).scrollTop = 0)", name)
+                    ph.focus(f"#{name} {part}")
+                    ph.keyboard.press(key)
+                    got[f"{part} {key}"] = ph.evaluate(moved)
+            run.check(room > 100 and all(y == 0 and top > 20 for y, top in got.values()), f"E at {width}: the wheel and the keys on {name}'s header scroll the drawer and not the page", [room, got])
+            ph.add_style_tag(content=f"#{name} .side-room {{ min-height: 0; height: 40px; overflow: hidden; }}")
+            still = {}
+            for what, part in (("header", ".side-title"), ("list", ".side-body"), ("edge", ".side-edge")):
+                at = ph.locator(f"#{name} {part}").bounding_box()
+                ph.evaluate("scrollTo(0, 0)")
+                ph.mouse.move(at["x"] + (3 if part == ".side-edge" else 60), at["y"] + at["height"] - 4)
+                ph.mouse.wheel(0, 200)
+                still[what] = ph.evaluate(moved)
+            for part in (".side-title", ".side-expand"):
+                ph.evaluate("scrollTo(0, 0)")
+                ph.focus(f"#{name} {part}")
+                ph.keyboard.press("PageDown")
+                still[f"{part} PageDown"] = ph.evaluate(moved)
+            run.check(all(v == [0, 0] for v in still.values()), f"E at {width}: where all of {name} fits, they move nothing, the page neither", still)
+            ph.click(f"#{name} .side-close")
+        ph.close()
+
+    # With nothing to point with, the full screen button always shows.
+    ctx = browser.new_context(viewport={"width": 1024, "height": 768}, is_mobile=True, has_touch=True, color_scheme="dark", reduced_motion="reduce")
+    pt = ctx.new_page()
+    pt.goto(f"http://127.0.0.1:{port}/src/wall.html?demo=8")
+    pt.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
+    pt.tap("#ledger-open")
+    pt.wait_for_timeout(200)
+    got = pt.evaluate("(() => { const b = document.querySelector('#ledger .side-expand'), c = getComputedStyle(b); return [matchMedia('(hover: none)').matches, c.opacity, c.pointerEvents]; })()")
+    pt.tap("#ledger .side-expand")
+    run.check(got == [True, "1", "auto"] and pt.evaluate("document.getElementById('ledger').dataset.mode") == "full", "on a touch screen the full screen button shows and works", got)
+    ctx.close()
 
     # Nothing waiting (no ask, no blocked session): opening the panel focuses its title.
     pe = open_wall(browser, port, "E", 1920, 1080, "# Needs you\n", calm=True)
@@ -1734,10 +1891,10 @@ def flow_e_wrap(run, browser, port, needs, width, height):
     """#809: Amber Door's titles wrap in full, long tokens break, and the chip and Done hold the first line."""
     long_needs = needs.replace("## Coming up\n\n", "## Coming up\n\n" + LONG, 1)
     # The overlay is Amber Door between the phone and the docking width (sidepanel.js DOCK_MIN_PX).
-    cases = [("docked", width, {}), ("narrow", width, {"needs": 320}), ("overlay", 1024, {})] if width > 640 else [("phone", width, {})]
-    for name, width, panel_widths in cases:
+    cases = [("docked", width, None), ("narrow", width, 320), ("overlay", 1024, None)] if width > 640 else [("phone", width, None)]
+    for name, width, drawer_width in cases:
         tag = f"E {width} {name}"
-        page = open_wall(browser, port, "E", width, height, long_needs, panel_widths=panel_widths)
+        page = open_wall(browser, port, "E", width, height, long_needs, drawer_width=drawer_width)
         if width > 640:
             page.click("#needs-pill")
         else:
@@ -1846,7 +2003,7 @@ def main():
     ap.add_argument("--amber-shots", type=pathlib.Path)
     ap.add_argument("--issue-shots", type=pathlib.Path)
     ap.add_argument("--streams-shots", type=pathlib.Path)
-    ap.add_argument("--only", choices=["streams"], help="run one part of the suite")
+    ap.add_argument("--only", choices=list(PARTS), help="run one part of the suite")
     ap.add_argument("--needs", type=pathlib.Path)
     args = ap.parse_args()
     base = scrub(args.needs.read_text()) if args.needs else (ROOT / "scripts/fixtures/needs-demo.md").read_text()
@@ -1864,12 +2021,9 @@ def main():
                 capture_amber_shots(browser, port, needs, args.amber_shots)
             elif args.streams_shots:
                 capture_streams_shots(browser, port, needs, args.streams_shots)
-            elif args.only == "streams":
-                beside_streams(run, browser, port, needs)
-                streams_words(run, browser, port, needs)
-                drawer_head(run, browser, port, needs)
             else:
-                checks(run, browser, port, needs, args.shots)
+                for part in [args.only] if args.only else PARTS:
+                    PARTS[part](run, browser, port, needs, args.shots)
             browser.close()
     finally:
         httpd.shutdown()

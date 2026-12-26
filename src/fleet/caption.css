@@ -7,6 +7,7 @@
   --cap-w: 138px;
   --cap-room: var(--cap-w); /* what the bar keeps clear for them */
   --cap-h: 32px;
+  --cap-top: var(--cap-h); /* where a drawer over the page starts (sidepanel.css) */
   scroll-padding-top: calc(var(--bar-foot, 56px) + 6px); /* what is brought into view, or tabbed to, stops under the bar, its focus ring too */
 }
 .own-bar.settings-open { scroll-padding-top: var(--cap-h); } /* no bar there, and its rows keep clear of the section tabs themselves */
@@ -26,9 +27,9 @@
 /* The bar: one row at the window's top, which it is moved by wherever nothing else takes the press. It stays as the wall scrolls. */
 .own-bar .bar { position: sticky; top: 0; z-index: 20; padding-block: 6px 4px; padding-right: calc(var(--cap-room) + var(--space-5)); app-region: drag; }
 /* Only what can lie over the bar: Chromium takes these boxes out of the drag area wherever they are, under the bar too, as a page scrolled past it is. */
-.own-bar :is(.bar :is(button, a, input, kbd, .wrapup-bar, [role="menu"]), dialog, [popover], .ledger, #session-menu, #more-menu) { app-region: no-drag; }
+.own-bar :is(.bar :is(button, a, input, kbd, .wrapup-bar, [role="menu"]), dialog, [popover], #session-menu, #more-menu) { app-region: no-drag; }
 /* Each is one box: what has scrolled out of it would be taken out too, for Chromium does not clip these areas (its `none` means no-drag, its initial value neither). */
-.own-bar :is(dialog, [popover], .ledger, #session-menu, #more-menu) > * { app-region: initial; }
+.own-bar :is(dialog, [popover], #session-menu, #more-menu) > * { app-region: initial; }
 @supports (animation-timeline: scroll()) {
   /* Clear over the wall's own light; once cards pass under it, solid. */
   .own-bar .bar { animation: bar-ground linear both; animation-timeline: scroll(); animation-range: 0 16px; }
@@ -36,15 +37,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) { .own-bar .bar { animation: none; background: var(--wall-bg); } }
-/* A docked panel has the corner, and the buttons stand over it. */
-.own-bar body:is(.ledger-docked, .needs-docked, .work-docked) { --cap-room: max(0px, calc(var(--cap-w) - var(--dock-w, 0px))); }
-
 /* One row, the buttons as tall as the bar, as Windows' own tall title bars have them. */
 @media (width >= 1360px) { .own-bar { --cap-h: 46px; } }
 /* Two rows (barfit.js): only the first keeps clear of the buttons, and the bar's right stands in the second. */
 @media (width > 480px) {
   .own-bar body:not(.streams-calm) .bar[data-rows="2"] { padding-right: var(--wall-pad); }
-  .own-bar body:not(.streams-calm, .ledger-docked, .needs-docked, .work-docked) .bar[data-rows="2"] .bar-right { margin-top: calc(var(--cap-h) + 2px); }
+  .own-bar body:not(.streams-calm) .bar[data-rows="2"] .bar-right { margin-top: calc(var(--cap-h) + 2px); }
 }
 @media (width <= 480px) {
   .own-bar body:not(.streams-calm) .bar { padding-right: var(--wall-pad); }
@@ -54,22 +52,12 @@
 /* A card's menu may open upward, over the bar. */
 .own-bar .session-menu { z-index: 40; }
 
-/* What stands at the right edge starts under the buttons. */
-.own-bar .ledger { top: var(--bar-foot, var(--cap-h)); height: auto; }
-.own-bar .ledger:is([data-mode="modal"], [data-mode="full"]:not([data-snap]), [data-snap="full"]) { top: var(--cap-h); }
-/* A panel at full size covers all but the buttons' strip: the bar under it goes, whole, and the strip, solid over what has scrolled there, moves the window.
+/* What stands at the right edge starts under the buttons: a docked drawer under the bar, one over the page under their strip.
+   A drawer at full size covers all but that strip: the bar under it goes, whole, and the strip, solid over what has scrolled there, moves the window.
    While its edge is dragged (data-snap) it is as large as it would be let go. */
-.own-bar body:has(> .ledger[open]:is([data-mode="full"]:not([data-snap]), [data-snap="full"])) {
+.own-bar body:has(> .side-panel[open]:is([data-mode="full"]:not([data-snap]), [data-snap="full"])) {
   .bar { visibility: hidden; }
   .caption-grip { z-index: 20; background: var(--wall-bg); }
-}
-@media (width > 640px) { /* below it Needs you is a page of its own (rooms.css) */
-  .own-bar body[data-layout="E"] .needs-room[data-mode="full"] { top: var(--bar-foot, var(--cap-h)); }
-  .own-bar body[data-layout="E"] .needs-room:is([data-mode="full"]:not([data-snap]), [data-snap="full"]) { top: var(--cap-h); }
-  .own-bar body[data-layout="E"]:has(> .needs-room:not([hidden]):is([data-mode="full"]:not([data-snap]), [data-snap="full"])) {
-    .bar { visibility: hidden; }
-    .caption-grip { z-index: 20; background: var(--wall-bg); }
-  }
 }
 .own-bar #whatsnew { top: var(--cap-h); height: calc(100dvh - var(--cap-h)); }
 .own-bar #portrait { max-height: calc(100vh - 2 * var(--cap-h) - 8px); }

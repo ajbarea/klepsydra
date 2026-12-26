@@ -66,7 +66,7 @@ answers with fewer matches. The list costs one conditional request a repo and pa
 [free when nothing changed](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate).
 
 On the desktop the bar's GitHub mark opens it, on Agents and on Streams, in the
-side panel the Ledger uses (`workdrawer.js`): a row for every repo, one with
+side drawer it shares with the Ledger (`workdrawer.js`): a row for every repo, one with
 nothing open too, the most first and then by name, and a total. A number is a link to
 that repo's list on GitHub. The page asks for it by the repo's name, and the app
 opens it (`open_work_list`) only for a repo in the last reading, under the owner

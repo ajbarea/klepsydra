@@ -114,6 +114,16 @@ export const ROWS = [
     stage: "needs",
   },
   {
+    id: "drawer_text",
+    section: "appearance",
+    label: "Side panel text",
+    description: "One size for every panel that opens from the right. Ctrl + and Ctrl - change it there too.",
+    words: "zoom font size bigger larger smaller drawer ledger open work needs you",
+    control: { type: "select" },
+    bind: "drawerText",
+    fallback: "1",
+  },
+  {
     id: "character_theme",
     section: "characters",
     label: "Character set",

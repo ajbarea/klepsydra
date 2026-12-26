@@ -5,9 +5,9 @@
 // open only through the app's checked command.
 import { build } from "./queue.js";
 import { dueLabel, dueNow, isTodaySection, needsModel } from "./needs.js";
-import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren } from "./dom.js";
+import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren, usable } from "./dom.js";
 import { startedNeeding } from "./model.js";
-import { createSidePanel } from "./sidepanel.js";
+import { createEdge, createSidePanel } from "./sidepanel.js";
 import { mark } from "./chipview.js";
 
 export const LAYOUTS = ["B", "D", "E"];
@@ -273,7 +273,7 @@ export function wireTips(segs, doc = document) {
 /**
  * Wire the rooms. `nodes`: Needs you's toggle (`needsPill`), the view
  * switch's segments (`agentsPill`, `dayPill`), the bar's other icons with a name to show (`named`), the phone tabs,
- * the Needs you room and the toast.
+ * the Needs you room, the empty dialog that is its drawer in Amber Door (`drawer`) with its `tab`, and the toast.
  * `cards()` is the wall's last painted cards; `makeFace(card)` a portrait
  * element for a blocked row; `focusCard(id)` shows a card on the wall;
  * `showAccount(id)` its row in Settings;
@@ -283,14 +283,13 @@ export function wireTips(segs, doc = document) {
  * `onView(view)` after the view in the wall's place changes, which Amber
  * Door's drawer opening or shutting beside it does not;
  * `poolShows()` whether Today is on screen with its amber pool, which then
- * answers a new ask itself, unless the drawer lies over it; `onFull(on)` runs
- * as Amber Door's drawer comes to fill the window, and as it no longer does.
+ * answers a new ask itself, unless the drawer lies over it.
  */
 export function createRooms({
   doc = document,
   body = document.body,
   nodes,
-  edge = null,
+  edge = createEdge(),
   cards = () => [],
   makeFace = () => null,
   focusCard = () => {},
@@ -300,23 +299,19 @@ export function createRooms({
   copy = (text) => navigator.clipboard.writeText(text),
   savedLayout = DEFAULT_LAYOUT,
   saveLayout = () => Promise.resolve(),
-  savePanelWidth = () => {},
-  onPanelResized = () => {},
   onLayout = () => {},
   onView = () => {},
   poolShows = () => false,
-  onFull = () => {},
   countAll = null, // how many cards are under the tab, where it counts them all and not only the working ones
   now = () => new Date(),
 }) {
-  const { needsPill, agentsPill, dayPill = null, named = [], tabs, room, tab, toast } = nodes;
+  const { needsPill, agentsPill, dayPill = null, named = [], tabs, room, drawer, tab, toast } = nodes;
   const groupsBox = room.querySelector(".ny-groups");
   const sub = room.querySelector(".ny-sub");
   const problemLine = room.querySelector(".ny-problem");
   const nextLine = room.querySelector(".ny-next");
   const clear = room.querySelector(".ny-clear");
   const live = room.querySelector(".needs-live");
-  const closeButton = room.querySelector(".needs-close");
   const writer = invoke ? createDone(invoke) : null;
 
   let layout = parseLayout(savedLayout);
@@ -324,6 +319,7 @@ export function createRooms({
   let told = "agents"; // the view onView last heard of
   const phone = matchMedia("(max-width: 640px)"); // rooms.css: there the tabs pick, and each view is the page
   const covers = () => layout !== "E" || phone.matches;
+  const inDrawer = () => !covers(); // Amber Door's: beside the view, or over it, never in its place
   const shown = () => viewOf(at, covers());
   let needs = { items: [], count: 0, next: null };
   let fileState = { text: null, problem: null, calm: false };
@@ -333,7 +329,24 @@ export function createRooms({
   let before = null; // statuses at the last look
   const toastCtl = typeof toast?.show === "function" ? toast : createToast(toast, doc);
   let activeUndoToast = null;
-  let panel = null;
+
+  const slot = el(doc, "div", "needs-slot"); // where the drawer holds the room
+  const panel = createSidePanel({
+    name: "needs", title: "Needs you", dialog: drawer, content: slot, button: needsPill, tab, edge,
+    active: () => inDrawer(),
+    wireButton: false,
+    onOpen: () => {
+      at = go(at, "needs", covers());
+      settle();
+    },
+    onShut: (forGood) => {
+      // Shut for Settings, it stays open: another layout may show it in the wall's place on the way back.
+      if (!forGood) return;
+      at = { ...at, open: false };
+      settle();
+      edge.onResized();
+    },
+  });
 
   const blocked = () => cards().filter((c) => isBlocked(c.status));
   let logins = []; // the sign-ins that need you (signin.js loginsDue)
@@ -351,10 +364,10 @@ export function createRooms({
     needsPill.querySelector(".rp-count").textContent = String(n);
     needsPill.classList.toggle("is-amber", n > 0);
     needsPill.setAttribute("aria-label", `Needs you, ${n === 0 ? "all clear" : n}`);
-    if (tab) tab.classList.toggle("is-amber", n > 0);
+    tab.classList.toggle("is-amber", n > 0);
     // Needs you is a drawer in Amber Door (the side panel sets aria-expanded)
     // and an on/off room otherwise; never both states on one button.
-    if (layout === "E") needsPill.removeAttribute("aria-pressed");
+    if (inDrawer()) needsPill.removeAttribute("aria-pressed");
     else needsPill.setAttribute("aria-pressed", String(at.open));
     // The view switch says what the wall shows, beside an open drawer too.
     const view = shown();
@@ -371,12 +384,15 @@ export function createRooms({
   function paintBody() {
     body.dataset.layout = layout;
     body.dataset.view = shown();
-    body.toggleAttribute("data-drawer", at.open && !covers());
-    const isE = layout === "E";
-    if (isE) room.setAttribute("role", "complementary");
-    else room.removeAttribute("role");
-    if (closeButton) closeButton.hidden = !isE;
-    if (!panel || !isE) room.hidden = !at.open;
+    house();
+    room.hidden = !at.open && !inDrawer(); // in the drawer, that shows and hides it
+  }
+
+  /** Put the room where it stands now: in its drawer, or on the page just before it. */
+  function house() {
+    if (panel.dialog.contains(room) === inDrawer()) return;
+    if (inDrawer()) slot.append(room);
+    else panel.dialog.before(room);
   }
 
   /** A row's due chip, or nothing. */
@@ -515,6 +531,7 @@ export function createRooms({
     if (!order.some((r) => r.kind === "item" && r.key === expandedKey)) expandedKey = null;
     const n = order.length;
     sub.textContent = n === 0 ? "" : `${n} open${blocked().length ? `, ${blocked().length} blocked` : ""}`;
+    panel.line.textContent = sub.textContent || "All clear";
     problemLine.hidden = !fileState.problem;
     problemLine.classList.toggle("is-calm", fileState.calm);
     problemLine.textContent = fileState.problem ?? "";
@@ -585,19 +602,24 @@ export function createRooms({
     told = shown();
     onView(told);
   }
-  phone.addEventListener("change", settle);
+  // At phone width Needs you is a page in every layout, and the drawer again past it.
+  phone.addEventListener("change", () => setLayout(layout));
+  /** Whether `node` is in Needs you, its drawer's header and edge included. */
+  const inside = (node) => room.contains(node) || panel.dialog.contains(node);
 
   /** Move `to` needs, agents, day or back. A view picked behind a full-screen drawer would change unseen, so the drawer docks (`dock`). */
   function setView(to, { focus = true, focusTo = null, dock = true } = {}) {
-    const inRoom = room.contains(doc.activeElement);
+    const inRoom = inside(doc.activeElement);
+    const was = at.open;
     at = go(at, to, covers());
     settle();
-    if (panel && layout === "E") {
+    if (was && !at.open && !inDrawer()) panel.forget();
+    if (inDrawer()) {
       if (to === "needs") panel.open(false);
       else if (!at.open) panel.close(focusTo ?? needsPill);
       else if (dock) panel.dock();
     } else if (!at.open && inRoom) (focusTo || needsPill).focus({ preventScroll: true }); // the room hid its focus
-    if (to === "needs" && focus && !focusRow(focusKey)) ((layout === "E" && panel?.title) || room).focus({ preventScroll: true });
+    if (to === "needs" && focus && !focusRow(focusKey)) (inDrawer() ? panel.title : room).focus({ preventScroll: true });
   }
   const toggleNeeds = () => setView(at.open ? "back" : "needs", { focusTo: needsPill });
 
@@ -729,8 +751,8 @@ export function createRooms({
 
   /** The agents in the wall's place; Amber Door's drawer stays, and `edge` shuts it if it lies over them. */
   const showWall = () => setView("agents", { focus: false, dock: false });
-  /** Amber Door's drawer lies over the wall or the streams: dimming them (overlay) or hiding them (full). */
-  const over = () => layout === "E" && at.open && room.dataset.mode !== "docked";
+  /** Amber Door's Needs you lies over the wall or the streams: dimming them, or hiding them whole. */
+  const over = () => layout === "E" && at.open && panel.dialog.dataset.mode !== "docked";
 
   room.addEventListener("click", (e) => {
     const t = e.target;
@@ -803,19 +825,22 @@ export function createRooms({
   });
 
   needsPill.addEventListener("click", toggleNeeds);
-  agentsPill.addEventListener("click", () => setView("agents", { focusTo: room.contains(doc.activeElement) ? agentsPill : false }));
+  agentsPill.addEventListener("click", () => setView("agents", { focusTo: inside(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
   if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill, ...named].filter(Boolean), doc);
   for (const t of tabs.querySelectorAll("[data-view]")) t.addEventListener("click", () => setView(t.dataset.view));
 
   function setLayout(next) {
+    const was = layout;
+    const held = inside(doc.activeElement) ? doc.activeElement : null;
     layout = parseLayout(next);
-    if (panel) {
-      if (layout === "E" && at.open) panel.open(false);
-      else panel.sync();
-    }
-    settle();
-    onLayout(layout);
+    settle(); // the room moves into its drawer before that opens, and out of it before that shuts
+    if (inDrawer() && at.open) panel.open(false);
+    else panel.sync();
+    // Moved, the room lost the focus, and only now is it live again. The drawer's title and buttons have no place on the page.
+    held?.focus({ preventScroll: true });
+    if (held && at.open && !(doc.activeElement === held && usable(held))) (inDrawer() ? panel.title : room).focus({ preventScroll: true });
+    if (layout !== was) onLayout(layout);
   }
 
   /** Show `next` and save it, for the settings page; rejects when it could not be saved. */
@@ -824,7 +849,8 @@ export function createRooms({
     await saveLayout(layout);
   }
 
-  const modalOpen = () => Boolean(doc.querySelector(OVERLAYS));
+  /** An overlay other than Needs you's own drawer, whose keys work over the page as beside it. */
+  const modalOpen = () => [...doc.querySelectorAll(OVERLAYS)].some((o) => o !== panel.dialog);
   const onControl = (a) => Boolean(a && a !== room && a.closest?.("button, a, summary, [role='menuitem'], [role='button']"));
 
   doc.addEventListener("keydown", (e) => {
@@ -841,7 +867,7 @@ export function createRooms({
     if (!act) return;
     e.preventDefault();
     if (act === "needs") toggleNeeds();
-    else if (act === "agents") setView("agents", { focusTo: room.contains(a) ? agentsPill : false });
+    else if (act === "agents") setView("agents", { focusTo: inside(a) ? agentsPill : false });
     else if (act === "back") setView("back", { focusTo: needsPill });
     else if (act === "day") setView(shown() === "day" ? "agents" : "day", { focusTo: false });
     else if (act === "jump") jumpTo(toastCtl.jumpId());
@@ -861,37 +887,6 @@ export function createRooms({
       else if (item) showToast("This item has no link to copy.");
     }
   });
-
-  if (tab) {
-    panel = createSidePanel({
-      name: "needs",
-      dialog: room,
-      button: needsPill,
-      tab,
-      edge: edge ?? undefined,
-      active: () => layout === "E",
-      // At phone width Needs you is the whole page, not an overlay: a tap on it never shuts it.
-      dismissOutside: () => !phone.matches,
-      persistView: false,
-      wireButton: false,
-      saveWidth: savePanelWidth,
-      returnTo: () => needsPill,
-      onOpen: () => {
-        at = go(at, "needs", covers());
-        settle();
-      },
-      onShut: (forGood) => {
-        // Shut for Settings, it stays open: another layout may show it in the wall's place on the way back.
-        if (!forGood) return;
-        at = { ...at, open: false };
-        settle();
-        onPanelResized();
-      },
-      onResized: onPanelResized,
-      // A drag of the separator shows where it would land before it does.
-      onLayout: () => onFull(layout === "E" && (room.dataset.snap ?? room.dataset.mode) === "full"),
-    });
-  }
 
   paint();
 
@@ -941,7 +936,6 @@ export function createRooms({
     pickLayout,
     setView,
     showWall,
-    setPanelWidth: (w) => panel?.setWidth(w),
     /** Open Needs you on session `id`'s blocked row. */
     showBlocked(id) {
       setView("needs", { focus: false });
@@ -959,7 +953,7 @@ export function createRooms({
       return at.base;
     },
     /** Whether key press `e` is the open drawer's and not the streams' beside it: any in the drawer or while it hides them, and Escape anywhere. */
-    takesKey: (e) => at.open && (room.contains(e.target) || e.key === "Escape" || panel?.view === "full"),
+    takesKey: (e) => at.open && (inside(e.target) || e.key === "Escape" || panel.view === "full"),
     /** The header's count, as the pills show it. */
     count,
   };

@@ -1015,7 +1015,7 @@ def drawer_opens_and_returns_focus(wall):
     scope = page.inner_text("#ledger .scope")
     blocked = page.locator("#ledger-blocked-table tbody tr")
     who = {c.inner_text() for c in page.locator("#ledger-blocked-table tbody tr td:nth-child(2)").all()}
-    page.click("#ledger .ledger-close")
+    page.click("#ledger .side-close")
     page.wait_for_function(DRAWER_SHUT)
     from_chip = page.evaluate(ACTIVE)
     ok = (
@@ -1443,9 +1443,9 @@ def cards_read(wall, look):
             page.evaluate("(s) => window.__channel.onmessage(s)", with_wrapup(snap, asked) if asked else snap)
             drawn(page)
             page.wait_for_timeout(200)
-            if page.evaluate("'drawer' in document.body.dataset && !document.body.classList.contains('needs-docked')"):
+            if page.evaluate("document.getElementById('needs').matches(':modal')"):
                 page.keyboard.press("Escape")
-                page.wait_for_function("!('drawer' in document.body.dataset)")
+                page.wait_for_function("!document.getElementById('needs').open")
                 page.wait_for_timeout(250)
 
         def read(at, held=False):
@@ -3861,37 +3861,39 @@ def one_bar(wall):
             under = page.evaluate(WINDOW_BAR)["free"]
             wall.check(page.evaluate("scrollY") >= 200 and top >= 60 and under == top, f"{width}: with Needs you scrolled under it the bar moves the window as before", [page.evaluate("scrollY"), top, under])
             page.close()
-        # Beside a docked panel the bar keeps no room for buttons that stand over the panel; a full panel leaves nothing of the bar.
+        # A docked drawer stands under the bar, whose buttons keep their places; a full one leaves nothing of the bar.
         page = open_app(wall, 1440, 900, motion="reduce")
         page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", NEEDS_MANY)
+        places = "[...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return [e.id, Math.round(r.left), Math.round(r.top)]; })"
+        before = page.evaluate(places)
         page.click("#needs-pill")
-        page.wait_for_selector("body.needs-docked")
+        page.wait_for_selector("body.side-docked")
         page.wait_for_timeout(300)
-        got = page.evaluate("""() => { const c = (q) => document.querySelector(q).getBoundingClientRect(); return { right: Math.max(...[...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right)), panel: c('#needs-room').left }; }""")
-        wall.check(0 <= got["panel"] - got["right"] <= 40, "beside a docked panel the bar runs up to it", got)
+        got = page.evaluate("document.getElementById('needs').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom")
+        wall.check(len(before) > 5 and page.evaluate(places) == before and abs(got) <= 1, "a docked drawer stands right under the bar and moves none of its buttons", [before, page.evaluate(places), got])
         for width in (1440, 1000):
             page.set_viewport_size({"width": width, "height": 500})
             page.evaluate("scrollTo(0, 85)")
-            page.evaluate("document.querySelector('#needs-room .needs-full').click()")
-            page.wait_for_function("(document.getElementById('needs-room').dataset.snap ?? document.getElementById('needs-room').dataset.mode) === 'full'")
+            page.evaluate("document.querySelector('#needs .side-expand').click()")
+            page.wait_for_function("(document.getElementById('needs').dataset.snap ?? document.getElementById('needs').dataset.mode) === 'full'")
             page.wait_for_timeout(300)
-            got = page.evaluate("""() => { const cap = document.querySelector('.caption-buttons').getBoundingClientRect(), room = document.getElementById('needs-room').getBoundingClientRect();
-              return { bar: [...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility({ visibilityProperty: true })).length, seen: [innerWidth > 1300 || scrollY > 50, ...[8, 300, 600].map((x) => document.elementFromPoint(x, 16).className), getComputedStyle(document.querySelector('.caption-grip')).backgroundColor === getComputedStyle(document.body).backgroundColor], top: room.top - cap.bottom, left: room.left, right: innerWidth - room.right }; }""")
-            free = page.evaluate(WINDOW_BAR)["free"]
-            wall.check(got == {"bar": 0, "seen": [True, "caption-grip", "caption-grip", "caption-grip", True], "top": 0, "left": 0, "right": 0} and free >= width - 138 - 4, f"{width}: a full panel covers all but the buttons' strip, which moves the window", [got, free])
-            shut = page.evaluate("() => { const r = document.getElementById('needs-room'); r.dataset.snap = 'shut'; const seen = document.getElementById('needs-pill').checkVisibility({ visibilityProperty: true }); delete r.dataset.snap; return seen; }")
+            got = page.evaluate("""() => { const cap = document.querySelector('.caption-buttons').getBoundingClientRect(), room = document.getElementById('needs').getBoundingClientRect();
+              return { bar: [...document.querySelectorAll('.bar button')].filter((e) => e.checkVisibility({ visibilityProperty: true })).length, seen: [innerWidth > 1300 || scrollY > 50, getComputedStyle(document.querySelector('.caption-grip')).backgroundColor === getComputedStyle(document.body).backgroundColor, getComputedStyle(document.getElementById('needs'), '::backdrop').backgroundColor], top: room.top - cap.bottom, left: room.left, right: innerWidth - room.right }; }""")
+            drags = page.evaluate(WINDOW_BAR)["drags"]
+            wall.check(got == {"bar": 0, "seen": [True, True, "rgba(0, 0, 0, 0)"], "top": 0, "left": 0, "right": 0} and drags >= width - 138 - 4, f"{width}: a full panel covers all but the buttons' strip, which stays lit and moves the window", [got, drags])
+            shut = page.evaluate("() => { const r = document.getElementById('needs'); r.dataset.snap = 'shut'; const seen = document.getElementById('needs-pill').checkVisibility({ visibilityProperty: true }); delete r.dataset.snap; return seen; }")
             wall.check(shut, f"{width}: the bar is there again as the panel's edge is dragged shut", shut)
-            page.evaluate("document.querySelector('#needs-room .needs-full').click()")
+            page.evaluate("document.querySelector('#needs .side-expand').click()")
             page.wait_for_timeout(300)
             back = page.locator("#needs-pill").is_visible()
             wall.check(back, f"{width}: and the bar is back when the panel is not full", back)
-        # A full panel on a window made narrow is a page like any other there: the bar stays, and it starts right under it.
-        page.evaluate("document.querySelector('#needs-room .needs-full').click()")
+        # A full drawer on a window made as narrow as a phone is a page like any other there: the bar stays, and it starts right under it.
+        page.evaluate("document.querySelector('#needs .side-expand').click()")
         page.set_viewport_size({"width": 620, "height": 700})
         page.evaluate("scrollTo(0, 0)")
         page.wait_for_timeout(300)
-        gap = page.evaluate("[document.getElementById('needs-room').dataset.mode, document.getElementById('needs-room').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom, getComputedStyle(document.querySelector('.bar')).visibility]")
-        wall.check(gap[0] == "full" and abs(gap[1]) <= 1 and gap[2] == "visible", "620: a full Needs you is a page right under the bar", gap)
+        gap = page.evaluate("[document.getElementById('needs').open, document.getElementById('needs-room').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom, getComputedStyle(document.querySelector('.bar')).visibility]")
+        wall.check(gap[0] is False and abs(gap[1]) <= 1 and gap[2] == "visible", "620: a full Needs you is a page right under the bar", gap)
         page.close()
         # The Ledger, docked, full and over a narrow wall: its own list scrolled takes nothing from what moves the window.
         for width in (1440, 1000):
@@ -3900,18 +3902,18 @@ def one_bar(wall):
             page.wait_for_selector("#ledger[open]")
             for size in ("as opened", "full"):
                 if size == "full":
-                    page.evaluate("document.querySelector('#ledger .ledger-full').click()")
+                    page.evaluate("document.querySelector('#ledger .side-expand').click()")
                     page.wait_for_function("document.getElementById('ledger').dataset.mode === 'full'")
-                page.evaluate("""() => { const b = document.querySelector('#ledger .ledger-body'); if (!document.getElementById('tall')) { const t = document.createElement('div'); t.id = 'tall'; t.innerHTML = '<p>a line</p>'.repeat(200); b.append(t); } b.scrollTop = 0; }""")
+                page.evaluate("""() => { const b = document.querySelector('#ledger .side-body'); if (!document.getElementById('tall')) { const t = document.createElement('div'); t.id = 'tall'; t.innerHTML = '<p>a line</p>'.repeat(200); b.append(t); } b.scrollTop = 0; }""")
                 page.wait_for_timeout(300)
                 top = page.evaluate(WINDOW_BAR)["drags"]
-                page.evaluate("document.querySelector('#ledger .ledger-body').scrollTop = 400")
+                page.evaluate("document.querySelector('#ledger .side-body').scrollTop = 400")
                 page.wait_for_timeout(200)
-                got = page.evaluate("[document.querySelector('#ledger .ledger-body').scrollTop, getComputedStyle(document.querySelector('.bar')).visibility]")
+                got = page.evaluate("[document.querySelector('#ledger .side-body').scrollTop, getComputedStyle(document.querySelector('.bar')).visibility]")
                 under = page.evaluate(WINDOW_BAR)["drags"]
                 wall.check(got[0] == 400 and under == top >= (width - 142 if size == "full" else 60), f"{width}: the Ledger {size}, scrolled, leaves the window its strip", [got, top, under])
                 wall.check(got[1] == ("hidden" if size == "full" else "visible"), f"{width}: the bar beside the Ledger {size}", got)
-            page.evaluate("document.querySelector('#ledger .ledger-full').click()")
+            page.evaluate("document.querySelector('#ledger .side-expand').click()")
             page.wait_for_timeout(200)
             back = page.evaluate("getComputedStyle(document.querySelector('.bar')).visibility")
             wall.check(back == "visible", f"{width}: the bar is back when the Ledger is not full", back)
@@ -4453,7 +4455,7 @@ def narrow_window_keeps_cards_inside(wall):
                 page = open_app(wall, width=width, height=900 if width < 1000 else 1000, before=before)
                 pick(page, density)
                 if tabbed:
-                    page.evaluate("document.body.classList.add('ledger-tabbed')")
+                    page.evaluate("document.body.classList.add('side-tabbed')")
                 page.wait_for_timeout(1500)  # past an arrival's spring over the frame
                 got = page.evaluate(NARROW)
                 tab = " with a panel tab" if tabbed else ""
@@ -5674,16 +5676,11 @@ LEDGER_STATE = """() => {
     width: Math.round(r.width),
     left: Math.round(r.left),
     view: localStorage.getItem('klepsydra.ledger.view'),
-    stored: localStorage.getItem('klepsydra.ledger.width'),
-    text: localStorage.getItem('klepsydra.ledger.text'),
-    zoom: d.querySelector('.ledger-content').style.zoom,
-    reset: d.querySelector('.ledger-reset').textContent,
-    smallerOff: d.querySelector('.ledger-smaller').getAttribute('aria-disabled'),
-    largerOff: d.querySelector('.ledger-larger').getAttribute('aria-disabled'),
-    queueStored: localStorage.getItem('klepsydra.queue.width'),
-    queueText: localStorage.getItem('klepsydra.queue.text'),
+    stored: localStorage.getItem('klepsydra.side.width'),
+    text: localStorage.getItem('klepsydra.side.text'),
+    zoom: d.querySelector('.side-content').style.zoom,
+    says: d.querySelector('.side-live').textContent,
     tab,
-    queueTab: null,
     tabName: lt.getAttribute('aria-label'),
     tabHit: hit(lt, tab),
     tabCovers: covers(tab),
@@ -5694,9 +5691,8 @@ LEDGER_STATE = """() => {
     expanded: document.getElementById('ledger-open').getAttribute('aria-expanded'),
     active: document.activeElement.id || document.activeElement.className,
     hscroll: document.documentElement.scrollWidth > innerWidth,
-    docked: document.body.classList.contains('ledger-docked'),
-    full: d.querySelector('.ledger-full').getAttribute('aria-pressed'),
-    textButtons: [...d.querySelectorAll('.ledger-text button')].every((b) => b.checkVisibility()),
+    docked: document.body.classList.contains('side-docked'),
+    full: d.querySelector('.side-expand').getAttribute('aria-pressed'),
     now: Number(d.querySelector('[role=separator]').getAttribute('aria-valuenow')),
     scope: d.querySelector('.scope')?.textContent ?? null,
   };
@@ -5706,7 +5702,7 @@ LEDGER_READ = "#ledger[open] .ledger-content table"
 
 
 def ledger_grip(page):
-    box = page.locator("#ledger .ledger-resize").bounding_box()
+    box = page.locator("#ledger .side-grip").bounding_box()
     return box["x"] + box["width"] / 2, box["y"] + 300
 
 
@@ -5789,10 +5785,10 @@ def ledger_gives_auto_its_room(wall):
     # To a wall where the orchestrator's card keeps its shape: where it takes its row, Auto looks once more.
     drag(page, ledger_grip(page), 1920 - 560, steps=20)
     page.wait_for_timeout(SETTLE_MS)
-    during = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.ledger.width') })")
+    during = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.side.width') })")
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS)
-    after = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.ledger.width') })")
+    after = page.evaluate("({ measures: window.__measures, stored: localStorage.getItem('klepsydra.side.width') })")
     wall.check(
         during["measures"] == 0 and during["stored"] is None and abs(int(after["stored"] or 0) - 560) <= 2 and after["measures"] == 1,
         "a drag of the Ledger's separator stores its width and measures Auto once, on release",
@@ -5819,8 +5815,8 @@ def ledger_snaps_by_drag(wall):
     opened = page.evaluate(LEDGER_STATE)
     wall.check(
         opened["open"] and opened["mode"] == "docked" and opened["width"] == 480 and opened["tab"] is None
-        and opened["queueTab"] is None and opened["active"] == "ledger-title" and opened["view"] == "docked",
-        "a click on the Ledger's tab docks it and focuses its title; both tabs go while it holds the edge",
+        and opened["active"] == "ledger-title" and opened["view"] == "docked",
+        "a click on the Ledger's tab docks it and focuses its title; its tab goes while it holds the edge",
         opened,
     )
     drag(page, ledger_grip(page), 1920 - 170)
@@ -5843,21 +5839,23 @@ def ledger_snaps_by_drag(wall):
     page.wait_for_selector(LEDGER_READ)
     drag(page, ledger_grip(page), 340, steps=20)
     held = page.evaluate(LEDGER_STATE)
+    over = page.evaluate("[...document.querySelectorAll('#ledger :is(.side-title, .side-close)')].map((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + 8, r.y + 8)?.closest('#ledger') !== null; })")
+    wall.check(over == [True, True], "previewed full, its title and its × lie over the bar", over)
     page.mouse.move(10, 300, steps=5)
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS)
     full = page.evaluate(LEDGER_STATE)
     wall.check(
         held["width"] == 1920 and full["open"] and full["modal"] and full["mode"] == "full" and full["width"] == 1920
-        and full["left"] == 0 and full["full"] == "true" and full["textButtons"] and full["view"] == "full"
+        and full["left"] == 0 and full["full"] == "true" and full["view"] == "full"
         and full["stored"] is None and not full["hscroll"],
-        "a drag past 350 px from the left previews full, and on release fills the window as a modal with its text controls",
+        "a drag past 350 px from the left previews full, and on release fills the window as a modal",
         [held["width"], full],
     )
     page.keyboard.press("Escape")
     page.wait_for_timeout(SETTLE_MS)
     esc = page.evaluate(LEDGER_STATE)
-    page.click("#ledger .ledger-full")
+    browser_suite.expand(page, "ledger")
     page.wait_for_timeout(SETTLE_MS)
     drag(page, ledger_grip(page), 1100, steps=20)
     page.mouse.up()
@@ -5866,7 +5864,7 @@ def ledger_snaps_by_drag(wall):
     wall.check(
         esc["mode"] == "docked" and not esc["modal"] and esc["width"] == 480 and esc["active"] == "ledger-title"
         and dropped["mode"] == "docked" and dropped["width"] == 820 and dropped["stored"] == "820"
-        and dropped["active"] == "ledger-resize",
+        and dropped["active"] == "side-grip",
         "Esc in full docks it; a drag right out of full docks it where it drops, focus kept on its separator",
         [esc, dropped],
     )
@@ -5892,10 +5890,10 @@ def ledger_separator_snaps_by_keyboard(wall):
     page.wait_for_selector(LEDGER_READ)
     restored = page.evaluate(LEDGER_STATE)
     wall.check(
-        wider["width"] == 512 and wider["stored"] == "512" and wider["queueStored"] is None
+        wider["width"] == 512 and wider["stored"] == "512"
         and not entered["open"] and entered["active"] == "ledger-tab" and tabs_stacked(entered)
         and restored["open"] and restored["width"] == 512 and restored["active"] == "ledger-title",
-        "arrows step the Ledger alone; Enter on its separator shuts it to its tab, Enter on the tab restores it",
+        "arrows step its width; Enter on its separator shuts it to its tab, Enter on the tab restores it",
         [wider, entered, restored],
     )
     sep.focus()
@@ -5924,22 +5922,21 @@ def ledger_separator_snaps_by_keyboard(wall):
     out = page.evaluate(LEDGER_STATE)
     wall.check(
         end["now"] == 900 and not end["modal"]
-        and end2["mode"] == "full" and end2["modal"] and end2["width"] == 1920 and end2["active"] == "ledger-resize"
-        and out["mode"] == "docked" and out["width"] == 900 and out["active"] == "ledger-resize",
+        and end2["mode"] == "full" and end2["modal"] and end2["width"] == 1920 and end2["active"] == "side-grip"
+        and out["mode"] == "docked" and out["width"] == 900 and out["active"] == "side-grip",
         "End reaches 900, a second End fills the window with focus kept on the separator, and Enter docks it again",
         [end, end2, out],
     )
     page.close()
 
 
-def ledger_text_size(wall):
-    """A-/A+ and the percentage set the Ledger's text size from 75% to 200%;
-    Ctrl+= / Ctrl+- / Ctrl+0 act while it is open, Ctrl+wheel over it steps
-    it, the cards never change, and the Queue's size is its own."""
+def drawer_text_size(wall):
+    """One text size for every drawer, 75% to 200%: Ctrl+= / Ctrl+- / Ctrl+0 step it while one is open, Ctrl+wheel over it
+    too, Settings holds the same number, and the cards never change."""
     page = wall.open(1920, 1000, 8)
     page.keyboard.press("Control+Equal")
     closed = page.evaluate(LEDGER_STATE)
-    wall.check(closed["zoom"] == "1" and closed["text"] is None and closed["queueText"] is None, "with both panels shut Ctrl+= changes nothing", closed)
+    wall.check(closed["zoom"] == "1" and closed["text"] is None, "with every drawer shut Ctrl+= changes nothing", closed)
     page.click("#ledger-open")
     page.wait_for_selector(LEDGER_READ)
     page.wait_for_timeout(SETTLE_MS)
@@ -5949,32 +5946,28 @@ def ledger_text_size(wall):
     card_name = name()
     page.keyboard.press("Control+Equal")
     page.keyboard.press("Control+Equal")
+    page.wait_for_function("document.querySelector('#ledger .side-live').textContent !== ''")
     up = page.evaluate(LEDGER_STATE)
     page.keyboard.press("Control+Minus")
     down = page.evaluate(LEDGER_STATE)["zoom"]
     page.keyboard.press("Control+0")
     reset = page.evaluate(LEDGER_STATE)
     wall.check(
-        up["zoom"] == "1.25" and up["reset"] == "125%" and up["text"] == "1.25" and up["queueText"] is None
+        up["zoom"] == "1.25" and "125%" in up["says"] and up["text"] == "1.25"
         and name() == card_name and down == "1.1" and reset["zoom"] == "1" and reset["text"] == "1",
-        "Ctrl+= steps the Ledger 110% then 125%, Ctrl+- back, Ctrl+0 resets; the cards and the Queue keep their size",
+        "Ctrl+= steps the drawer's text to 110% then 125%, and says so, Ctrl+- back, Ctrl+0 resets; the cards keep their size",
         [up, down, reset],
     )
-    for _ in range(6):
-        page.click("#ledger .ledger-larger", force=True)
+    for _ in range(7):
+        page.keyboard.press("Control+Equal")
     most = page.evaluate(LEDGER_STATE)
-    page.click("#ledger .ledger-reset")
-    for _ in range(4):
-        page.click("#ledger .ledger-smaller", force=True)
+    page.keyboard.press("Control+0")
+    for _ in range(5):
+        page.keyboard.press("Control+Minus")
     least = page.evaluate(LEDGER_STATE)
-    wall.check(
-        most["zoom"] == "2" and most["largerOff"] == "true" and most["smallerOff"] == "false" and not most["hscroll"]
-        and least["zoom"] == "0.75" and least["smallerOff"] == "true",
-        "A+ stops at 200% and A- at 75%, each turning off there; nothing scrolls sideways",
-        [most, least],
-    )
-    page.click("#ledger .ledger-reset")
-    box = page.locator("#ledger .ledger-content").bounding_box()
+    wall.check(most["zoom"] == "2" and not most["hscroll"] and least["zoom"] == "0.75", "it stops at 200% and at 75%; nothing scrolls sideways", [most, least])
+    page.keyboard.press("Control+0")
+    box = page.locator("#ledger .side-content").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 40)
     page.keyboard.down("Control")
     page.mouse.wheel(0, -100)
@@ -5983,20 +5976,17 @@ def ledger_text_size(wall):
     page.keyboard.up("Control")
     page.wait_for_timeout(100)
     wheeled = page.evaluate(LEDGER_STATE)["zoom"]
-    wall.check(wheeled == "1.25", "Ctrl+wheel over the Ledger steps a notch at a time", wheeled)
-    page.locator("#ledger [role=separator]").focus()
-    page.keyboard.press("Home")
-    narrow = page.evaluate("""() => {
-      const d = document.getElementById('ledger').getBoundingClientRect();
-      const h = document.getElementById('ledger-title').getBoundingClientRect();
-      const t = document.querySelector('#ledger .ledger-tools').getBoundingClientRect();
-      return {
-        inside: [...document.querySelectorAll('#ledger .ledger-tools button')].every((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.left >= d.left && r.right <= d.right; }),
-        apart: h.right <= t.left || h.bottom <= t.top,
-        sideways: document.querySelector('#ledger .ledger-body').scrollWidth > document.querySelector('#ledger .ledger-body').clientWidth,
-      };
-    }""")
-    wall.check(narrow["inside"] and narrow["apart"] and not narrow["sideways"], "at 320 px the Ledger's header buttons stay inside it, clear of the title, at 125%", narrow)
+    wall.check(wheeled == "1.25", "Ctrl+wheel over the drawer steps a notch at a time", wheeled)
+    sizes = "['needs', 'ledger', 'work'].map((id) => document.querySelector(`#${id} .side-content`).style.zoom)"
+    every = page.evaluate(sizes)
+    page.keyboard.press("Control+,")
+    page.wait_for_selector("#row-drawer_text select")
+    shown = page.evaluate("document.querySelector('#row-drawer_text select').selectedOptions[0].textContent")
+    page.select_option("#row-drawer_text select", "1.5")
+    page.click("#settings-back")
+    page.wait_for_selector(LEDGER_READ)
+    picked = [page.evaluate(sizes), page.evaluate(LEDGER_STATE)["text"]]
+    wall.check(every == ["1.25"] * 3 and shown == "125%" and picked == [["1.5"] * 3, "1.5"], "every drawer has the one size, Settings shows it, and one picked there is every drawer's", [every, shown, picked])
     page.close()
     page = wall.open(945, 1000, 8)
     page.click("#ledger-open")
@@ -6027,12 +6017,12 @@ def ledger_chip_opens_on_a_session(wall):
     page.wait_for_function("(who) => document.querySelector('#ledger .scope')?.textContent.includes(`Showing ${who} only`)", arg=who)
     turned = page.evaluate(LEDGER_STATE)
     # Full and back keep the session and the opener: docked to full is no shut.
-    page.click("#ledger .ledger-full")
+    browser_suite.expand(page, "ledger")
     page.wait_for_timeout(SETTLE_MS)
     page.keyboard.press("Escape")
     page.wait_for_timeout(SETTLE_MS)
     turned["scope"] = page.evaluate("document.querySelector('#ledger .scope')?.textContent ?? null")
-    page.click("#ledger .ledger-close")
+    page.click("#ledger .side-close")
     page.wait_for_function(LEDGER_SHUT)
     back = page.evaluate(ACTIVE)
     wall.check(
@@ -6074,25 +6064,39 @@ def ledger_old_and_narrow_state(wall):
         page.wait_for_timeout(SETTLE_MS)
         return page
 
-    page = at(1920, {"klepsydra.ledger.view": "banana", "klepsydra.ledger.width": "abc", "klepsydra.ledger.text": "x"})
+    page = at(1920, {"klepsydra.ledger.view": "banana", "klepsydra.side.width": "abc", "klepsydra.side.text": "x"})
     bad = page.evaluate(LEDGER_STATE)
     page.click("#ledger-tab")
     page.wait_for_selector(LEDGER_READ)
     bad_open = page.evaluate(LEDGER_STATE)
     wall.check(not bad["open"] and tabs_stacked(bad) and bad_open["width"] == 480 and bad_open["zoom"] == "1", "a corrupt Ledger view is shut with its tab; a corrupt width opens at 480, a corrupt size at 100%", [bad, bad_open])
     page.close()
-    page = at(1920, {"klepsydra.ledger.view": "docked", "klepsydra.ledger.width": "5000"})
+    page = at(1920, {"klepsydra.ledger.view": "docked", "klepsydra.side.width": "5000"})
     big = page.evaluate(LEDGER_STATE)
     wall.check(big["open"] and big["mode"] == "docked" and big["width"] == 900 and not big["hscroll"], "a stored docked Ledger reopens at load; a width past the maximum is held to 900", big)
     page.close()
 
-    page = at(945, {"klepsydra.ledger.view": "full", "klepsydra.ledger.width": "700"})
+    # What each drawer kept of its own before they shared one (#1072): the roomiest of each, until one is saved.
+    page = at(1920, {"klepsydra.ledger.view": "docked", "klepsydra.needs.width": "400", "klepsydra.ledger.width": "620", "klepsydra.work.width": "560", "klepsydra.ledger.text": "1.1", "klepsydra.needs.text": "1.25"})
+    page.wait_for_selector(LEDGER_READ)
+    kept = page.evaluate(LEDGER_STATE)
+    page.locator("#ledger [role=separator]").focus()
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("Control+Minus")
+    page.reload()
+    page.wait_for_selector(LEDGER_READ)
+    after = page.evaluate(LEDGER_STATE)
+    wall.check([kept["width"], kept["zoom"]] == [620, "1.25"] and [after["width"], after["zoom"], after["stored"], after["text"]] == [604, "1.1", "604", "1.1"],
+               "the widest width and the largest text the drawers had of their own carry over, and the shared ones win once saved", [kept, after])
+    page.close()
+
+    page = at(945, {"klepsydra.ledger.view": "full", "klepsydra.side.width": "700"})
     start = page.evaluate(LEDGER_STATE)
-    wall.check(not start["open"] and start["tab"] is None and start["queueTab"] is None and start["view"] == "full", "at 945 a stored full Ledger starts shut, with no tab, and is not forgotten", start)
+    wall.check(not start["open"] and start["tab"] is None and start["view"] == "full", "at 945 a stored full Ledger starts shut, with no tab, and is not forgotten", start)
     page.click("#ledger-open")
     page.wait_for_selector(LEDGER_READ)
     dialog = page.evaluate(LEDGER_STATE)
-    page.click("#ledger .ledger-full")
+    browser_suite.expand(page, "ledger")
     page.wait_for_timeout(SETTLE_MS)
     full = page.evaluate(LEDGER_STATE)
     page.keyboard.press("Escape")
@@ -6102,8 +6106,8 @@ def ledger_old_and_narrow_state(wall):
     page.wait_for_function(LEDGER_SHUT)
     shut = page.evaluate(LEDGER_STATE)
     wall.check(
-        dialog["modal"] and dialog["mode"] == "modal" and dialog["width"] == 600 and dialog["textButtons"]
-        and full["modal"] and full["mode"] == "full" and full["width"] == 945 and full["textButtons"] and not full["hscroll"]
+        dialog["modal"] and dialog["mode"] == "modal" and dialog["width"] == 600
+        and full["modal"] and full["mode"] == "full" and full["width"] == 945 and not full["hscroll"]
         and esc["modal"] and esc["width"] == 600
         and not shut["open"] and shut["tab"] is None and shut["active"] == "ledger-open" and shut["stored"] == "700",
         "at 945 the Ledger is the 600 px dialog, Full screen the whole window, Esc steps back to the dialog then shut, its width kept",
@@ -6115,7 +6119,7 @@ def ledger_old_and_narrow_state(wall):
     page.wait_for_function(LEDGER_SHUT)
     backdrop = page.evaluate(LEDGER_STATE)
     wide = wall.resize(page, 1920, 1000) and page.evaluate(LEDGER_STATE)
-    wall.check(backdrop["active"] == "ledger-open" and tabs_stacked(wide), "the backdrop shuts the dialog, focus on the button; widened, both tabs show", [backdrop, wide])
+    wall.check(backdrop["active"] == "ledger-open" and tabs_stacked(wide), "the backdrop shuts the dialog, focus on the button; widened, its tab shows", [backdrop, wide])
     page.close()
 
 
@@ -6127,7 +6131,7 @@ def panels_reduced_motion(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8")
     page.wait_for_function("document.querySelectorAll('#wall > .card').length === 8")
     # Any transition a panel or tab might gain later; the reduced-motion rule must still win.
-    page.add_style_tag(content=".ledger, .ledger-tab, .ledger-body { transition: width 400ms, left 400ms, opacity 400ms, translate 400ms; }")
+    page.add_style_tag(content=".side-panel, .side-tab, .side-body { transition: width 400ms, left 400ms, opacity 400ms, translate 400ms; }")
     moving = """() => {
       const parts = ['#ledger', '#ledger-tab'].map((s) => document.querySelector(s));
       const ours = document.getAnimations().filter((a) => parts.some((p) => p.contains(a.effect?.target)));
@@ -6181,7 +6185,7 @@ def ledger_button_keeps_focus(wall):
     escaped = page.evaluate(ACTIVE)
     chip.click()
     page.wait_for_selector("#ledger .scope")
-    page.click("#ledger .ledger-close")
+    page.click("#ledger .side-close")
     page.wait_for_function(LEDGER_SHUT)
     closed = page.evaluate(ACTIVE)
     wall.check(
@@ -6193,7 +6197,7 @@ def ledger_button_keeps_focus(wall):
 
 
 REFLOW = """(id) => {
-  const panel = document.getElementById(id), body = panel.querySelector('.ledger-body'), content = panel.querySelector(`.${id}-content`);
+  const panel = document.getElementById(id), body = panel.querySelector('.side-body'), content = panel.querySelector('.side-content');
   const edge = body.getBoundingClientRect().right;
   const over = [...content.querySelectorAll('*')]
     .filter((el) => el.getClientRects().length && el.getBoundingClientRect().right > edge + 0.5)
@@ -6248,6 +6252,20 @@ def ledger_reflows_at_every_size(wall):
         return page
 
     side_panel_reflows(wall, "ledger", opened)
+
+
+def needs_reflows_at_every_size(wall):
+    """So does Needs you, whose rows hold buttons that do not break (#1072)."""
+
+    def opened(width):
+        page = open_app(wall, width, 1000, motion="reduce", init="window.__layout = 'E';")
+        page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", (ROOT / "scripts/fixtures/needs-demo.md").read_text())
+        page.click("#needs-pill")
+        page.wait_for_selector("#needs[open] .ny-blocked .ny-acts")
+        laid(page)
+        return page
+
+    side_panel_reflows(wall, "needs", opened)
 
 
 def work_reflows_at_every_size(wall):
@@ -6662,16 +6680,16 @@ OPEN_WORK = {
         ],
     },
 }
-WORK = """() => { const d = document.getElementById('work'), b = document.getElementById('work-open'), body = d.querySelector('.work-body'), m = b.querySelector('.bi-mark'), says = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
+WORK = """() => { const d = document.getElementById('work'), b = document.getElementById('work-open'), body = d.querySelector('.side-body'), m = b.querySelector('.bi-mark'), says = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
   const spoken = [...d.querySelectorAll('.work-table td .visually-hidden')], aloud = spoken.map((e) => e.textContent), dumb = [...d.querySelectorAll('.work-table td .by')].every((e) => e.ariaHidden === 'true');
   for (const e of spoken) e.style.display = 'none'; // the table as it is seen
   const rows = [...d.querySelectorAll('tbody tr')], seen = (e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; };
   const got = { open: d.open, mode: d.dataset.mode ?? null, aloud: aloud.slice(0, 2), dumb, icon: seen(b) && !!b.querySelector('svg path'), name: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-expanded'), words: b.innerText.trim(), mark: m.checkVisibility() ? m.dataset.tone : null,
-    sum: says(d.querySelector('.work-sum')), rows: rows.map(says), total: says(d.querySelector('tfoot')), notes: [...d.querySelectorAll('.work-notes p')].map(says), failed: says(d.querySelector('.work-failed')),
+    sum: says(d.querySelector('.side-line')), rows: rows.map(says), total: says(d.querySelector('tfoot')), notes: [...d.querySelectorAll('.work-notes p')].map(says), failed: says(d.querySelector('.work-failed')),
     links: [...d.querySelectorAll('td a')].map((a) => a.getAttribute('href')), small: [...d.querySelectorAll('td a')].filter((a) => { const r = a.getBoundingClientRect(); return r.width < 24 || r.height < 24; }).length,
     all: rows.length > 0 && [...rows, d.querySelector('tfoot tr')].every(seen) && body.scrollHeight <= body.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth,
     head: [...d.querySelectorAll('thead th')].map(says), tip: b.querySelector('.vs-tip').textContent,
-    focus: document.activeElement.dataset?.at ?? document.activeElement.id, needs: !document.getElementById('needs-room').hidden, ledger: document.getElementById('ledger').open };
+    focus: document.activeElement.dataset?.at ?? document.activeElement.id, needs: document.getElementById('needs').open, ledger: document.getElementById('ledger').open };
   for (const e of spoken) e.style.display = '';
   return got; }"""
 WORK_KEY = "Small figures, the last 24 h: issues opened (+) and closed (\u2212), PRs merged and opened (new)."
@@ -6767,17 +6785,19 @@ def open_work(wall):
     page.evaluate("(v) => window.__ci.onmessage(v)", older)
     wide = []
     for keys in (["Home"], ["ArrowLeft"] * 4, ["ArrowLeft"] * 4):  # 320, 384 and 448 px
-        page.focus(".work-resize")
+        page.focus("#work .side-grip")
         for key in keys:
             page.keyboard.press(key)
         for size in ("100%", "200%"):
-            while page.inner_text(".work-reset") != size:
-                page.click(".work-larger" if size == "200%" else ".work-smaller")
+            page.keyboard.press("Control+0")
+            while size == "200%" and page.evaluate("document.querySelector('#work .side-content').style.zoom") != "2":
+                page.keyboard.press("Control+=")
             laid(page)
-            wide.append(page.evaluate("""() => { const c = document.querySelector('.work-content'), t = c.querySelector('table'); return [document.getElementById('work').offsetWidth, document.querySelector('.work-reset').innerText, Math.max(0, t.scrollWidth - c.clientWidth), [...t.querySelectorAll('.by, .age')].filter((e) => e.scrollWidth > e.parentElement.clientWidth + 1).length]; }"""))
-    wall.check([w[0] for w in wide[::2]] == [320, 384, 448] and all(w[2] <= (7 if w[1] == "200%" else 0) and not w[3] for w in wide), "the day's figures and an older count's age fit a narrow panel, at 100% and at 200% text", wide)
-    page.click(".work-reset")
+            wide.append(page.evaluate("""() => { const c = document.querySelector('.work-content'), t = c.querySelector('table'); return [document.getElementById('work').offsetWidth, `${100 * document.querySelector('#work .side-content').style.zoom}%`, Math.max(0, t.scrollWidth - c.clientWidth), [...t.querySelectorAll('.by, .age')].filter((e) => e.scrollWidth > e.parentElement.clientWidth + 1).length]; }"""))
+    wall.check([w[0] for w in wide[::2]] == [320, 384, 448] and all(w[2] == 0 and not w[3] for w in wide), "the day's figures and an older count's age fit a narrow panel, at 100% and at 200% text", wide)
+    page.keyboard.press("Control+0")
     page.keyboard.press("Escape")
+    page.mouse.move(5, 900)
     for width in (1920, 960, 480, 420, 340):
         page.set_viewport_size({"width": width, "height": 1000})
         laid(page)
@@ -6820,7 +6840,7 @@ def open_work(wall):
     page.click("#work-open")
     laid(page)
     got = page.evaluate(WORK)
-    wall.check(got["notes"][-1] == "What was opened, closed and merged in 24 h is not known yet." and len(got["notes"]) == 2 and got["head"] == ["Repository", "Issues", "PRs"], "an outage of over an hour: the day's figures are gone, and the panel says they are not known", [got["notes"], got["head"]])
+    wall.check(got["notes"][-1] == "What was opened, closed and merged in 24 h is not known." and len(got["notes"]) == 2 and got["head"] == ["Repository", "Issues", "PRs"], "an outage of over an hour: the day's figures are gone, and the panel says they are not known", [got["notes"], got["head"]])
     page.evaluate("() => window.__ci.onmessage(null)")
     got = page.evaluate(WORK)
     wall.check(got["open"] and got["mark"] == "none" and got["sum"] == "No reading yet" and got["rows"] == [], "the reading gone: it says so, and shows no old number", got)
@@ -9148,8 +9168,9 @@ def bar_overflow(wall):
                 laid(page)
                 laid(page)
                 steps.append(page.evaluate(now))
-            rows = ["2", "2", "2"] if count == 12 else ["1", "2", "1"]  # more kinds of count, and the bar has two rows from the start
-            wall.check([s[0] for s in steps] == rows and steps[0] == steps[2] != steps[1] and steps[1][2] >= steps[0][2] and all(s[3] == 0 for s in steps),
+            if count == 12:  # among them a session newly blocked: Needs you opens beside the cards, and the bar keeps its width and its row
+                wall.check(page.evaluate("document.body.classList.contains('side-docked')"), f"12 cards at {height}: Needs you has opened", None)
+            wall.check([s[0] for s in steps] == ["1", "2", "1"] and steps[0] == steps[2] != steps[1] and steps[1][2] >= steps[0][2] and all(s[3] == 0 for s in steps),
                        f"chips that come and go in a still window, {count or 'all'} cards at {height}: the bar makes room and takes it back, the cards never scroll, and are as large again after", steps)
         page.close()
     finally:
@@ -9472,7 +9493,7 @@ def water_clock(wall):
     day_drawn(page)
     page.click("#needs-tab")
     page.wait_for_timeout(SETTLE_MS)
-    stands = "[document.getElementById('water-clock').hidden, document.body.dataset.view, 'drawer' in document.body.dataset]"
+    stands = "[document.getElementById('water-clock').hidden, document.body.dataset.view, document.getElementById('needs').open]"
     c = page.evaluate("window.__raf")
     page.wait_for_timeout(2500)
     tab = [*page.evaluate(stands), page.evaluate("window.__raf") - c >= 3]
@@ -9862,13 +9883,13 @@ LIST_COLOURS = """() => {
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
   const opts = [...document.querySelectorAll('#settings select option')];
   return {
-    options: opts.map((o) => { const s = getComputedStyle(o); return { chosen: o.selected, bg: s.backgroundColor, fg: s.color, ratio: Math.round(ratio(s.color, s.backgroundColor) * 10) / 10, light: lum(s.backgroundColor) > 0.2 }; }),
+    options: opts.map((o) => { const s = getComputedStyle(o); return { list: o.closest('select').getAttribute('aria-labelledby') ?? o.closest('select').id, chosen: o.selected, bg: s.backgroundColor, fg: s.color, ratio: Math.round(ratio(s.color, s.backgroundColor) * 10) / 10, light: lum(s.backgroundColor) > 0.2 }; }),
   };
 }"""
 
 
 def theme_list_is_dark(wall):
-    """The settings page's native list, New session's engines, opens in the
+    """The settings page's native lists, New session's engines and the side panels' text size, open in the
     page's scheme (#151, #247). Windows draws it from the options' own
     colours, so each wears the card's, its text at 4.5:1 or more: a dark list
     in the dark scheme, a light one in the light."""
@@ -9889,10 +9910,12 @@ def theme_list_is_dark(wall):
             o["bg"] == tokens["card"] and o["light"] == (scheme == "light") and o["ratio"] >= 4.5
             for o in got["options"]
         )
-        chosen = sum(o["chosen"] for o in got["options"])
-        wall.check(len(got["options"]) >= 2 and chosen == 1 and fits,
-                   f"{scheme}: every engine in the native list wears the card's colour, its text at 4.5:1 or more",
-                   [got["options"], tokens])
+        lists = {}
+        for o in got["options"]:
+            lists.setdefault(o["list"], []).append(o["chosen"])
+        wall.check(len(lists) == 2 and all(len(chosen) >= 2 and sum(chosen) == 1 for chosen in lists.values()) and fits,
+                   f"{scheme}: every line of each native list wears the card's colour, its text at 4.5:1 or more",
+                   [lists, got["options"], tokens])
     page.close()
 
 
@@ -10071,29 +10094,30 @@ def theme_renames_the_queue_file_keeper(wall):
 
 def amber_door_sidepanel(wall):
     """Amber Door (#600) shares sidepanel.js with the Ledger: docked push at
-    1920, Auto density re-measures, double-click resets width, overlay at 945."""
+    1920, Auto density re-measures, double-click resets width, a dialog over the page at 945."""
     page = wall.open(1920, 1000, 12, query="&layout=E")
     before = page.evaluate(STATE)
     page.click("#needs-tab")
+    page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'")  # Auto looks once the drawer has slid in
     page.wait_for_timeout(SETTLE_MS)
     docked = page.evaluate(STATE)
     wall.check(
         before["density"] == "comfortable"
         and docked["density"] == "compact"
         and not docked["scrolls"]
-        and page.evaluate("document.body.classList.contains('needs-docked')"),
+        and page.evaluate("document.body.classList.contains('side-docked')"),
         "Amber Door docked narrows the wall so Auto re-measures to compact without scrolling",
         [before, docked],
     )
-    box = page.locator("#needs-room .needs-resize").bounding_box()
+    box = page.locator("#needs .side-grip").bounding_box()
     drag(page, (box["x"] + box["width"] / 2, box["y"] + 250), 1920 - 660, steps=15)
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS)
-    widened = page.evaluate("localStorage.getItem('klepsydra.needs.width')")
-    box2 = page.locator("#needs-room .needs-resize").bounding_box()
+    widened = page.evaluate("localStorage.getItem('klepsydra.side.width')")
+    box2 = page.locator("#needs .side-grip").bounding_box()
     page.mouse.dblclick(box2["x"] + box2["width"] / 2, box2["y"] + 250)
     page.wait_for_timeout(SETTLE_MS)
-    reset = page.evaluate("localStorage.getItem('klepsydra.needs.width')")
+    reset = page.evaluate("localStorage.getItem('klepsydra.side.width')")
     wall.check(abs(int(widened or 0) - 660) <= 2 and reset == "480", "Amber Door drag resizes and double-click resets width", [widened, reset])
     page.keyboard.press("Escape")
     page.wait_for_timeout(SETTLE_MS)
@@ -10104,8 +10128,8 @@ def amber_door_sidepanel(wall):
     narrow = wall.open(945, 1000, 8, query="&layout=E")
     narrow.click("#needs-pill")
     narrow.wait_for_timeout(SETTLE_MS)
-    ov = narrow.evaluate("({ mode: document.getElementById('needs-room').dataset.mode, docked: document.body.classList.contains('needs-docked'), grip: document.querySelector('.needs-resize').checkVisibility() })")
-    wall.check(ov["mode"] == "overlay" and not ov["docked"] and not ov["grip"], "Amber Door at 945 overlays without pushing and hides the resize handle", ov)
+    ov = narrow.evaluate("({ mode: document.getElementById('needs').dataset.mode, docked: document.body.classList.contains('side-docked'), grip: document.querySelector('#needs .side-grip').checkVisibility() })")
+    wall.check(ov["mode"] == "modal" and not ov["docked"] and not ov["grip"], "Amber Door at 945 lies over the page without pushing it, with nothing to drag", ov)
     narrow.close()
 
 
@@ -10146,7 +10170,7 @@ SETTINGS_STATE = """() => {
     knobOff: knob('ping'),
     fillOff: getComputedStyle(tog('ping')).backgroundColor,
     wide: document.documentElement.scrollWidth > innerWidth,
-    tabs: ['ledger-tab', 'needs-tab', 'needs-room'].filter((id) => document.getElementById(id).checkVisibility()),
+    tabs: ['ledger-tab', 'needs-tab', 'needs', 'needs-room'].filter((id) => document.getElementById(id).checkVisibility()),
     voices: s.querySelector('#row-voices_mode [aria-checked="true"]')?.dataset.value ?? null,
     voicesNote: s.querySelector('#note-voices_mode').textContent,
     autostart: s.querySelector('#label-autostart').textContent,
@@ -10168,7 +10192,7 @@ def open_settings(wall, width=1920, height=1000, scheme="light", init="", path="
     return page
 
 
-SETTINGS_ROWS = 20  # on Windows; Ping has no row elsewhere
+SETTINGS_ROWS = 21  # on Windows; Ping has no row elsewhere
 
 
 def settings_view(wall):
@@ -11741,7 +11765,7 @@ def main() -> int:
             ledger_gives_auto_its_room,
             ledger_snaps_by_drag,
             ledger_separator_snaps_by_keyboard,
-            ledger_text_size,
+            drawer_text_size,
             ledger_chip_opens_on_a_session,
             ledger_old_and_narrow_state,
             panels_reduced_motion,
@@ -11755,6 +11779,7 @@ def main() -> int:
             ci_watch,
             open_work,
             work_reflows_at_every_size,
+            needs_reflows_at_every_size,
             work_icon_costs_no_row,
             themes_switch_live,
             gauge_opacity_slider,

@@ -136,7 +136,7 @@ export function workView(backlog, { stale = false, ageMinutes = null } = {}) {
     // A row's own age says it where its counts are as old.
     const behind = rows.filter((r) => !r.flow || r.flowBehind > (r.behind ?? 0));
     if (behind.length) notes.push(`${DAY} figures not up to date: ${behind.map((r) => `${r.repo}, ${r.flow ? readAgo(r.flowBehind) : "not known"}`).join("; ")}.`);
-  } else if (!stale) notes.push(`What was opened, closed and merged in ${DAY} is not known yet.`);
+  } else if (!stale) notes.push(`What was opened, closed and merged in ${DAY} is not known.`);
   const said = (prs1, joint) => (none ? "no repository was read" : `${floor}${counted(issues, "issue")}${joint}${counted(prs, prs1)}`);
   const open = none ? "" : " open";
   const sum = `${said("PR", " and ")}${open}${when}`;

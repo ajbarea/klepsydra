@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="fleet/badge.css" />
 <link rel="stylesheet" href="fleet/wall.css" />
 <link rel="stylesheet" href="fleet/cards.css" />
+<link rel="stylesheet" href="fleet/sidepanel.css" />
 <link rel="stylesheet" href="fleet/rooms.css" />
 <link rel="stylesheet" href="fleet/clock.css" />
 <link rel="stylesheet" href="fleet/settings.css" />
@@ -170,27 +171,25 @@
   </section>
   <button type="button" id="whatsnew-past" data-phone hidden>What's new and past updates</button>
   </main>
-  <section id="needs-room" class="needs-room" aria-labelledby="needs-title" tabindex="-1" hidden>
-    <div class="needs-resize" role="separator" aria-orientation="vertical" aria-label="Needs you panel width" aria-controls="needs-room" tabindex="0" hidden></div>
-    <div class="needs-body">
-      <header class="ny-head">
-        <h2 id="needs-title" tabindex="-1">Needs you</h2>
-        <p class="ny-sub"></p>
-        <button type="button" class="needs-full" aria-pressed="false" aria-label="Full screen" title="Full screen (Esc to leave)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
-        <button type="button" class="needs-close" hidden>Close</button>
-      </header>
-      <p class="ny-problem" role="status" hidden></p>
-      <p class="ny-next" hidden></p>
-      <div class="ny-groups"></div>
-      <div class="ny-clear" hidden>
-        <p class="ny-clear-title">Nothing waits on you.</p>
-        <p class="ny-clear-sub">New asks and sessions waiting on you land here first.</p>
-      </div>
-      <p class="ny-keys" aria-hidden="true"><kbd>J</kbd><kbd>K</kbd> move · <kbd>O</kbd> open · <kbd>C</kbd> copy link · <kbd>E</kbd> done · <kbd>U</kbd> undo · <kbd>Esc</kbd> back</p>
-      <p class="needs-live visually-hidden" role="status"></p>
+  <!-- Needs you's content: a page in the wall's place, or in Amber Door the drawer's under it (rooms.js moves it). -->
+  <section id="needs-room" class="needs-room" aria-labelledby="needs-page-title" tabindex="-1" hidden>
+    <header class="ny-head">
+      <h2 id="needs-page-title">Needs you</h2>
+      <p class="ny-sub"></p>
+    </header>
+    <p class="ny-problem" role="status" hidden></p>
+    <p class="ny-next" hidden></p>
+    <div class="ny-groups"></div>
+    <div class="ny-clear" hidden>
+      <p class="ny-clear-title">Nothing waits on you.</p>
+      <p class="ny-clear-sub">New asks and sessions waiting on you land here first.</p>
     </div>
+    <p class="ny-keys" aria-hidden="true"><kbd>J</kbd><kbd>K</kbd> move · <kbd>O</kbd> open · <kbd>C</kbd> copy link · <kbd>E</kbd> done · <kbd>U</kbd> undo · <kbd>Esc</kbd> back</p>
+    <p class="needs-live visually-hidden" role="status"></p>
   </section>
-  <button type="button" id="needs-tab" class="needs-tab" aria-label="Open Needs you" aria-controls="needs-room" aria-expanded="false" title="Open Needs you" hidden>Needs you</button>
+  <!-- The side drawers (sidepanel.js draws each one whole): one shell, one width, one open at a time. -->
+  <dialog id="needs"></dialog>
+  <button type="button" id="needs-tab" class="side-tab" aria-label="Open Needs you" aria-controls="needs" aria-expanded="false" title="Open Needs you" hidden>Needs you</button>
   <main id="settings" class="settings-view" aria-labelledby="settings-title" hidden></main>
   <p id="live" class="visually-hidden" aria-live="polite"></p>
   <dialog id="portrait" aria-labelledby="portrait-name">
@@ -220,51 +219,9 @@
     </div>
   </dialog>
 
-  <dialog id="ledger" class="ledger" aria-labelledby="ledger-title">
-    <div class="ledger-resize" role="separator" aria-orientation="vertical" aria-label="Ledger panel width" aria-controls="ledger" tabindex="0"></div>
-    <div class="ledger-body">
-      <header class="ledger-head">
-        <div>
-          <h2 id="ledger-title" tabindex="-1">Ledger</h2>
-          <p class="ledger-day"></p>
-        </div>
-        <div class="ledger-tools">
-          <div class="ledger-text" role="group" aria-label="Text size">
-            <button type="button" class="ledger-smaller" aria-label="Smaller text" title="Smaller text (Ctrl+-)">A&minus;</button>
-            <button type="button" class="ledger-reset" title="Reset text size (Ctrl+0)">100%</button>
-            <button type="button" class="ledger-larger" aria-label="Larger text" title="Larger text (Ctrl+=)">A+</button>
-          </div>
-          <button type="button" class="ledger-full" aria-pressed="false" aria-label="Full screen" title="Full screen (Esc to leave)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
-          <button type="button" class="ledger-close">Close</button>
-        </div>
-      </header>
-      <div class="ledger-content"></div>
-      <p class="ledger-live visually-hidden" role="status"></p>
-    </div>
-  </dialog>
-  <button type="button" id="ledger-tab" class="ledger-tab" aria-label="Open Ledger" aria-controls="ledger" aria-expanded="false" title="Open Ledger" hidden>Ledger</button>
-
-  <!-- Open work (workdrawer.js): the Ledger's panel and header, by its classes too, so the two look and act alike. -->
-  <dialog id="work" class="ledger work" aria-labelledby="work-title">
-    <div class="ledger-resize work-resize" role="separator" aria-orientation="vertical" aria-label="Open work panel width" aria-controls="work" tabindex="0"></div>
-    <div class="ledger-body work-body">
-      <header class="ledger-head">
-        <div><h2 id="work-title" tabindex="-1">Open work</h2></div>
-        <div class="ledger-tools">
-          <div class="ledger-text" role="group" aria-label="Text size">
-            <button type="button" class="ledger-smaller work-smaller" aria-label="Smaller text" title="Smaller text (Ctrl+-)">A&minus;</button>
-            <button type="button" class="ledger-reset work-reset" title="Reset text size (Ctrl+0)">100%</button>
-            <button type="button" class="ledger-larger work-larger" aria-label="Larger text" title="Larger text (Ctrl+=)">A+</button>
-          </div>
-          <button type="button" class="ledger-full work-full" aria-pressed="false" aria-label="Full screen" title="Full screen (Esc to leave)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
-          <button type="button" class="ledger-close work-close">Close</button>
-        </div>
-        <p class="ledger-day work-sum"></p>
-      </header>
-      <div class="work-content"></div>
-      <p class="work-live visually-hidden" role="status"></p>
-    </div>
-  </dialog>
+  <dialog id="ledger" class="ledger"></dialog>
+  <button type="button" id="ledger-tab" class="side-tab" aria-label="Open Ledger" aria-controls="ledger" aria-expanded="false" title="Open Ledger" hidden>Ledger</button>
+  <dialog id="work" class="ledger work"></dialog>
 
   <div id="session-menu" class="session-menu" role="menu" hidden>
     <button type="button" role="menuitem" tabindex="-1" data-act="interrupt">Interrupt</button>

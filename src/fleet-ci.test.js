@@ -216,7 +216,7 @@ test("a figure for the day that is not known never looks like none", () => {
   }
   const bare = work({ flow_24h: null, repos: work().repos.map((r) => ({ ...r, flow_24h: null })) });
   for (const [why, v, note] of [
-    ["a watcher from before", workView(bare), "What was opened, closed and merged in 24 h is not known yet."],
+    ["a watcher from before", workView(bare), "What was opened, closed and merged in 24 h is not known."],
     ["stale", workView(work(), { stale: true, ageMinutes: 17 }), "The CI watch stopped reporting, so this reading may be out of date and the last 24 h are not shown."],
   ]) {
     assert.ok([v.total, ...v.rows].every((r) => r.issuesFlow === "" && r.prsFlow === ""), why);
@@ -228,7 +228,7 @@ test("a figure for the day that is not known never looks like none", () => {
 
 test("after a long outage, with no figure for the day left, the panel says they are not known beside whatever else it says", () => {
   const out = (over) => workView(work({ flow_24h: null, repos: work().repos.map((r) => ({ ...r, flow_24h: null, behind_minutes: 70, late: true })), ...over }));
-  const unknown = "What was opened, closed and merged in 24 h is not known yet.";
+  const unknown = "What was opened, closed and merged in 24 h is not known.";
   assert.deepEqual(out().notes, ["Not read for several passes: busy, arete, ldqis, quiet.", unknown]);
   assert.deepEqual(out({ unread: 1, unread_repos: ["x"] }).notes, ["Not read yet: x.", "Not read for several passes: busy, arete, ldqis, quiet.", unknown]);
   assert.ok(!workView(work()).notes.includes(unknown), "not while some are");
@@ -337,11 +337,8 @@ test("the bar's one Open work control is an icon outside what More tucks away, a
   assert.ok(html.indexOf('id="work-open"') < html.indexOf('<div class="tools">') && !tools.slice(0, tools.indexOf("</div>")).includes("work-open"));
   assert.doesNotMatch(html, /backlog-open|data-for="work-open"/);
   assert.match(html, /<section id="backlog" aria-label="Open work by repository" hidden>/, "the phone's table is no popover");
-  const start = html.indexOf('<dialog id="work"');
-  const dialog = html.slice(start, html.indexOf("</dialog>", start));
-  for (const part of ["resize", "body", "smaller", "reset", "larger", "full", "close"]) assert.match(dialog, new RegExp(`class="ledger-${part} work-${part}"`), `the Ledger's ${part}, by its style`);
   const drawer = read("./fleet/workdrawer.js");
-  assert.match(drawer, /createSidePanel\(\{ name: "work", dialog, button, edge,/, "the shared side panel, not a copy");
+  assert.match(drawer, /createSidePanel\(\{ name: "work", title: "Open work", dialog, content, button, edge,/, "the shared side panel, not a copy");
   assert.match(drawer, /insertAdjacentHTML\("afterbegin", MAKER_ICONS\.github\)/, "the cards' own GitHub mark");
   assert.match(read("./fleet/wall.js"), /open: inTauri \? \(repo, list\) => tauri\("open_work_list", \{ repo, list \}\) : null,/, "the app opens a list; the page names a repo, never an address");
   assert.match(read("../src-tauri/src/main.rs"), /fleet::open_work_list,/);

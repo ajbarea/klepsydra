@@ -1374,7 +1374,7 @@ mark in `src-tauri/icons/`.
 ### The ledger
 
 <p align="center">
-  <img src="assets/ledger.png" alt="The Ledger docked beside the wall, with its text size, full screen and Close buttons: totals for today (tokens, input, output, cache, lines, commits, pull requests, active time), tokens by character as bars, and tokens by model with the list-price estimate" width="420">
+  <img src="assets/ledger.png" alt="The Ledger docked beside the wall, its title, one plain line and Close at the top: totals for today (tokens, input, output, cache, lines, commits, pull requests, active time), tokens by character as bars, and tokens by model with the list-price estimate" width="420">
 </p>
 
 With the `env` block above, every Claude Code session sends its
@@ -1484,48 +1484,51 @@ Code redacts third-party plugin and skill names, and MCP servers you
 configured, so the drawer labels those "third-party" and "custom". The
 drawer is local and reads only today's file.
 
-The drawer is a side panel (`src/fleet/sidepanel.js`). It docks on the right
-at 1200 px and wider and is a dialog when the window is narrower. It can be
-shut to a **Ledger** tab or filled to the whole window, and it remembers its
-width, view and text size. A chip opens it docked on
-that card's session, a chip pressed while it is open turns it to that
-session, and Close or Esc gives focus back to the chip, while the **Ledger**
-button that shuts it keeps the focus. While it is open, new snapshots from
-the fleet make it read the ledger again, at most once every 5 seconds.
+A chip opens the drawer on that card's session, a chip pressed while it is
+open turns it to that session, and Close or Esc gives focus back to the chip,
+while the **Ledger** button that shuts it keeps the focus. While it is open,
+new snapshots from the fleet make it read the ledger again, at most once every
+5 seconds.
 
-- **Shut, docked or full.** At 1200 px wide and more the panel docks on the
-  right and the cards make room; narrower, it opens as a dialog over the
-  wall. Drag its left edge, or focus that edge and use the
-  arrow keys (Home and End for the narrowest and widest), to resize it.
-  Drag the edge right past half the narrowest width (160 px from the window's
-  edge) and the panel snaps shut; drag it left to within 350 px of the
-  window's left edge (half the 700 px it leaves the cards) and it fills the
-  window. Either snap shows while you hold the drag, and dragging back over
-  the line undoes it, as VS Code's panels and macOS split views do.
-- **The tab.** Shut, the panel leaves a small **Ledger** tab at the middle of
-  the right edge, in the wall's margin. Click it to open
-  the panel again at its last width. **Close**, Esc and the **Ledger** button
-  shut it to the tab as well. Below 1200 px there is no margin to spare, so a
-  shut panel shows no tab and the **Ledger** button opens it.
-- **Full screen.** The **Full screen** button in the panel's header (beside
-  Close) fills the window, keeping the text-size controls; Esc, the same
-  button, or a drag of the left edge back to the right returns it to docked.
-  Below 1200 px the button widens the dialog to the whole window, and Esc
-  steps back to the dialog.
-- **From the keyboard.** On the focused edge, Enter shuts the panel and moves
+### Side panels
+
+**Needs you** (in Amber Door), the **Ledger** and **Open work** open from the
+right edge in one shared drawer (`src/fleet/sidepanel.js` and
+`sidepanel.css`), so all of them behave alike:
+
+| | At 1200 px wide and more | Narrower |
+|---|---|---|
+| Opens | beside the page, which makes room | over the page, which is dimmed |
+| Shuts | **×**, Esc or its button in the bar | the same, or a click outside it |
+| Its width | drag the edge: one width for all | 600 px at most |
+| After a restart | as you left it | shut, the choice kept |
+
+- **One at a time.** Opening one shuts the other. None of them changes the
+  view behind it or moves the bar's buttons.
+- **The tab.** Shut in a wide window, Needs you and the Ledger leave a small
+  tab at the middle of the right edge, which opens them again. Open work opens
+  from its icon alone.
+- **The edge.** Drag it, or focus it and use the arrow keys (Home and End for
+  the narrowest and widest); a double-click goes back to 480 px. Drag it right
+  past half the narrowest width (160 px from the window's edge) and the drawer
+  shuts; drag it left to within 350 px of the window's left edge (half the
+  700 px it leaves the cards) and it fills the window. Either snap shows while
+  you hold the drag, and dragging back over the line undoes it, as VS Code's
+  panels and macOS split views do.
+- **Full screen.** Point at the edge, or Tab to it, and a small button appears
+  that fills the window without a drag. Esc, the same button, or a drag of the
+  edge back to the right returns it to where it was.
+- **From the keyboard.** On the focused edge, Enter shuts the drawer and moves
   focus to its tab, where Enter or Space opens it again. Home at the
   narrowest width shuts it, End at the widest fills the window. In full,
   Enter docks it at its width, Home at the narrowest, and the Right arrow or
   Page Down at the widest.
-- **Remembered.** The width and whether the panel is shut, docked or full
-  are kept across restarts. A window under 1200 px starts with it shut (a
-  dialog at launch would hide the wall), without forgetting the choice.
-- **Text size.** **A−** and **A+** in the panel's header make its text
-  smaller or larger, from 75% to 200%, and the percentage between them resets
-  it to 100%. While the panel is open, Ctrl+= and Ctrl+- do the same, Ctrl+0
-  resets, and Ctrl with the mouse wheel over the panel steps it a notch at a
-  time. Only the panel's text changes, never the cards, and the size is
-  remembered.
+- **Text size.** One size for all of them, 75% to 200%: **Side panel text** in
+  [Settings](#settings), or Ctrl+= and Ctrl+- while one is open, Ctrl+0 for
+  100%, and Ctrl with the mouse wheel over it. The cards never change.
+
+On a phone-width window Needs you is a page of its own, with the tabs at the
+bottom.
 
 ### Needs you and Agents
 
@@ -1581,7 +1584,7 @@ sessions and points to the app for the to-do file.
 |---|---|---|
 | **Two rooms** (default) | a full-page list, every row with its detail and links | lanes Blocked, Errors, Working, Finished, Idle |
 | **Inbox and Floor** | one line a row; the focused row opens to its detail | lanes Working, Needs you, Errors, Finished, Idle; a blocked card links to its row |
-| **Amber Door** | a docked right-edge panel (`sidepanel.js`), resizable from its inner edge, that opens beside Agents or Today and stays as you switch between them, pushing the view on wide screens and lying over it on narrow ones, and docks from full screen when you pick a view; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
+| **Amber Door** | a [side panel](#side-panels) that opens beside Agents or Today, stays as you switch between them, and docks from full screen when you pick a view; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
 
 When a session blocks or finishes while you are in Needs you, a toast names
 it, and **Enter** shows its card. The view never switches itself, except in
@@ -1787,7 +1790,7 @@ the desktop). The
 app reads the file capped, cuts a longer text at its last word before 300 characters
 (ending it in "…") and keeps a link
 only when it is a GitHub Actions run, so a local path never reaches the phone.
-The same watcher counts what is left to clear: the bar's GitHub mark opens **Open work**, a side panel with every
+The same watcher counts what is left to clear: the bar's GitHub mark opens **Open work**, a [side panel](#side-panels) with every
 active repo's open issues and PRs, the biggest backlog first and a total under them, each number a link to that list
 on GitHub, with what was opened, closed and merged in the last 24 hours beside it (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
 

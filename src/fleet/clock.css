@@ -75,8 +75,6 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 #water-clock:focus { outline: none; }
 #water-clock button { font: inherit; color: inherit; }
 #water-clock :focus-visible { outline: 2px solid var(--ivory); outline-offset: 2px; }
-/* The Ledger's and Needs you's tabs stand on the right edge: the streams, and their now line, end before them. */
-body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--edge-tab) + var(--space-2)); }
 
 /* Over the streams, only while it has something to say: the pool of whoever waits on you, or a replay. */
 #water-clock .top { display: none; }

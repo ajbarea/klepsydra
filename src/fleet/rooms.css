@@ -77,22 +77,12 @@
 .tip-on > .vs-tip { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 120ms ease; }
 @media (prefers-reduced-motion: reduce) { .tip-on > .vs-tip { transition: none; } }
 
-/* Which room shows. data-view is the one in the wall's place; data-drawer is E's Needs you beside it:
-   docked, it pushes the wall or the streams; on narrow screens it lies over them, dimmed. */
+/* Which room shows: data-view is the one in the wall's place. */
 body[data-view="needs"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { display: none !important; }
-body[data-drawer]:not(.needs-docked) :is(#wall, #done-strip, #empty, .limits, #queue-file, #water-clock) { filter: brightness(0.55) saturate(0.8); transition: filter 160ms ease; }
-/* The streams answer a press, not a click: under the drawer it only shuts the drawer (sidepanel.js). */
-body[data-drawer]:not(.needs-docked) #water-clock { pointer-events: none; }
 
 .needs-room { position: relative; z-index: 1; max-width: 920px; margin: 0 auto; padding: var(--space-7) var(--wall-pad) 96px; outline: none; }
 .needs-room[hidden] { display: none; }
 .ny-head { display: flex; align-items: baseline; gap: var(--space-4) var(--space-6); flex-wrap: wrap; margin-bottom: var(--space-6); }
-.needs-close { margin-left: auto; }
-.needs-full { display: inline-flex; align-items: center; margin-left: auto; padding: 0 var(--space-4); }
-.needs-full + .needs-close { margin-left: var(--space-3); } /* one group at the right edge */
-body:not([data-layout="E"]) .needs-full { display: none; }
-.needs-full svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.needs-full[aria-pressed="true"] { background: var(--button-hover); border-color: var(--text-dim); }
 .ny-head h2 { font: 600 32px/1.15 var(--title); letter-spacing: 0.02em; color: var(--text); }
 .ny-sub { color: var(--text-dim); font-size: 14px; font-variant-numeric: tabular-nums; }
 .ny-problem { padding: 10px 12px; border-left: 3px solid var(--tone-error); background: var(--card-quiet); border-radius: 0 8px 8px 0; margin-bottom: var(--space-6); }
@@ -165,27 +155,10 @@ body[data-layout="D"] .ny-row:not(.is-focused):not(.ny-blocked) .ny-title { whit
 .card .to-needs { margin-left: var(--space-3); height: 22px; padding: 0 var(--space-3); border-radius: 6px; border: 1px solid currentColor; background: transparent; color: inherit; font: 600 11.5px/1 var(--font); cursor: pointer; }
 .card .to-needs[hidden] { display: none; }
 
-/* E, Amber Door: right-edge panel on sidepanel.js — docked push on wide screens, overlay on narrow ones. */
-body[data-layout="E"] .needs-room {
-  position: fixed; z-index: 30; top: var(--bar-foot, 0px); right: 0; bottom: 0;
-  width: var(--panel-w, 480px); max-width: 100vw; margin: 0; padding: 0;
-  background: var(--wall-bg); border-left: 2px solid var(--tone-needs);
-}
-body[data-layout="E"] .needs-room[data-mode="overlay"] {
-  width: min(600px, 100vw);
-  box-shadow: -24px 0 48px rgb(0 0 0 / 35%);
-}
-body[data-layout="E"] .needs-room:is([data-mode="full"], [data-snap="full"]) { inset: 0; width: auto; }
-body[data-layout="E"] .needs-room[data-snap="docked"] { left: auto; width: var(--panel-w); }
-body[data-layout="E"] .needs-room[data-snap="shut"] { left: auto; width: 0; }
-body[data-layout="E"] .needs-room[data-snap="shut"] .needs-body { visibility: hidden; }
-body[data-layout="E"] .needs-body {
-  height: 100%; overflow-y: auto; overscroll-behavior: contain;
-  padding: var(--space-6) var(--space-8) 96px;
-  scroll-padding-block: var(--space-6); /* a row brought into view stands clear of the edge */
-  container: needs / inline-size;
-}
-body[data-layout="E"] .ny-head { align-items: center; }
+/* E, Amber Door: the room is what the side drawer holds, whose header has its title and its count. */
+.side-panel .needs-room { max-width: none; margin: 0; padding: 0 0 64px; container: needs / inline-size; }
+.side-panel .ny-head { display: none; }
+.side-panel .ny-group:first-child { margin-top: 0; }
 body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
 body[data-layout="E"] .ny-item:not(.is-focused) :is(.ny-detail, .ny-more, .ny-links) { display: none; }
 body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
@@ -203,7 +176,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   /* With no chip, the text starts at the row's edge, where the chips start. */
   body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-column: 1 / 3; }
   /* A narrow panel: the chip and Done share the top line and the text takes the row's width under them.
-     The default panel (sidepanel.js WIDTH.initial, less .needs-body's padding) stays above it: fleet-sidepanel.test.js. */
+     The default panel (sidepanel.js WIDTH.initial, less .side-room's padding) stays above it: fleet-sidepanel.test.js. */
   @container needs (max-width: 399.98px) {
     body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr) auto; }
     body[data-layout="E"] .ny-item .ny-acts { grid-area: 1 / 2; }
@@ -214,13 +187,12 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
     body[data-layout="E"] .ny-blocked .ny-acts { grid-column: 2; justify-content: flex-start; }
     body[data-layout="E"] .ny-blocked .ny-said { text-align: left; }
   }
-  /* The title and its buttons keep one row at every width. Where the count has no room between them it goes under
-     the title; toward the panel's least width the title's type gives way, never a button. */
-  @container needs (max-width: 519.98px) {
-    body[data-layout="E"] .ny-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 var(--space-3); }
-    body[data-layout="E"] .ny-head h2 { font-size: min(32px, 9cqi); white-space: nowrap; }
-    body[data-layout="E"] .ny-sub { grid-area: 2 / 1 / auto / -1; }
-    body[data-layout="E"] .ny-head :is(.needs-full, .needs-close) { margin-left: 0; }
+  /* Its narrowest at large text: one column, and what does not fit a line goes under it. */
+  @container needs (max-width: 239.98px) {
+    body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr); }
+    body[data-layout="E"] .ny-item :is(.ny-lead, .ny-acts, .ny-main, .ny-main > .ny-title), body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-area: auto / 1; }
+    body[data-layout="E"] .ny-blocked .ny-acts { grid-column: 1 / -1; }
+    .ny-due { white-space: normal; }
   }
 }
 
@@ -299,9 +271,6 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   .phone-tabs button[data-view="needs"].is-amber { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); }
   .phone-tabs button[data-view="needs"].is-amber .pt-count { color: var(--needs-ink); }
   body { padding-bottom: 72px; }
-  body[data-layout="E"] :is(.needs-room, .needs-room[data-mode="overlay"]) { position: relative; inset: auto; width: auto; border-left: 0; box-shadow: none; padding: var(--space-5) var(--space-5) 96px; background: transparent; }
-  body[data-layout="E"] .needs-body { height: auto; overflow: visible; padding: 0; }
-  .needs-resize, .needs-full, .needs-close, .needs-tab { display: none !important; }
   .needs-room { padding: var(--space-5) var(--space-5) 96px; }
   .ny-head h2 { font-size: 26px; }
   /* One column in every layout: E's compact row grid is for its desktop panel. */

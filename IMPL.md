@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
+- **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or
+  header code) and one browser test of every rule on all four at 1920, 1280, 960 and 450.
+- **Slice 1**: `createEdge` holds what drawers share (one width, one text size, one open at a time, Settings' hold, the toasts over a modal one), `createSidePanel` builds the shell (edge, expand button, title, line, ×). Docked at 1200 px and wider,
+  a modal dialog narrower, full on demand. The bar keeps its full width, so no icon moves. `carried()` and `drawer_width_of` (fleet.rs) take the largest of the old saved values until the shared key is saved; the old keys stay.
+- **Decided**: Needs you stays a page at 640 px and under, and in Two rooms and Inbox and Floor; What's new and Open work get no edge tab; text size is the Settings row `drawer_text` and the Ctrl keys, no buttons in the header.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_rooms_browser.py`; the wall suite's `ledger_*`, `drawer_*`, `work_*`, `open_work`, `theme_list_is_dark`, `amber_door_sidepanel`, `panels_reduced_motion`, `one_bar`; `KLEPSYDRA_STAGE=klepsydra-build-drawer1072 bash scripts/build-windows.sh --check`.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (messages under a covering drawer, the expand button on touch, the focus at 640 px, Ctrl+wheel over the header, a drawer closed as a page, 320 px at 200%), all fixed. r2: no Blocking,
+  2 Should-fix (the wheel over the header moved the page; the focus from the header's buttons at 640 px) and 5 nits, all fixed. r3: no Blocking, 4 Should-fix (keys and touch on the header moved the page, so the header now scrolls with its list; the focus from the edge at 640 px, and its test, which could not fail;
+  Needs you after a start on Settings) and 4 nits, all fixed. r4: no Blocking, 1 Should-fix (a drawer shut while scrolled opened with its row under the header, whose height was measured a moment late) and 5 nits, all fixed.
+- **Next**: a clean review of #1142, merge; slice 2 (on `feat/one-drawer-news-1072`, stacked on this); hold the behaviour table against `review/duet-1222/side-panel-behavior-research.md` (Sat 12-26) before the last review.
+
 ## Branch feat/open-work-flow-777 (#777, part 2): one timeout hides nothing, and the day shows its work
 - **Slice**: `ci_watch.py` `poll` tries a repo once more at the end of the pass (`worth_a_retry`: never after a rate limit, nor with more than `RETRY_MOST` unread), and `open_work` keeps each repo's last good counts in `ci/open-work.json`.
   `repo_flow` counts opened, closed and merged in 24 h from GitHub's issue list by update, not the search API. `ci.rs` passes `flow_24h`, `behind_minutes`, `flow_behind_minutes` and `late` to the wall (the phone gets neither of the `flow_` ones);
@@ -177,7 +189,7 @@
 
 ## Branch feat/needs-streams (#1067): Needs you opens beside Streams
 - **Slice**: `rooms.js` keeps the view in the wall's place (`base`) and whether Needs you is open as two states (`go`, `viewOf`). `body[data-view]` is the view in the
-  wall's place; `body[data-drawer]` is Amber Door's drawer beside it. In Two rooms, Inbox and Floor and at phone width Needs you still covers the view, and shutting it goes back there.
+  wall's place; `#needs[open]` is Amber Door's drawer beside it. In Two rooms, Inbox and Floor and at phone width Needs you still covers the view, and shutting it goes back there.
   `clock.js` refits in the frame a panel moves (`ruler`, a line of no height it watches), and leaves the drawer its own keys and Escape (`keyTaken`).
 - **Also** (AJ, 12-24): midnight on the hours says "00:00 Thu 24 Dec" in the text ink, the date alone where that does not fit (`calm.js` `axisLabels`); the lock's card says what its gold bands are.
 - **Kept**: `poolShows()`: over live Streams a new ask raises the pool and no drawer; in a replay the drawer opens beside them.

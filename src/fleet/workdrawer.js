@@ -19,9 +19,8 @@ const make = (tag, props = {}, ...kids) => {
  * Wire the drawer to `dialog`, toggled by `button`, sharing `edge` with the other side panels. `open(repo, list)`
  * opens a repo's "issues" or "pulls" in the browser; without it (a page in a browser) the links do.
  */
-export function createWorkDrawer({ dialog, button, edge, open, onResized, saveWidth }) {
-  const content = dialog.querySelector(".work-content");
-  const sum = dialog.querySelector(".work-sum");
+export function createWorkDrawer({ dialog, button, edge, open }) {
+  const content = make("div", { className: "work-content" });
   const failed = make("p", { className: "hint work-failed" });
   failed.setAttribute("role", "status");
   const notes = make("div", { className: "work-notes" });
@@ -77,7 +76,7 @@ export function createWorkDrawer({ dialog, button, edge, open, onResized, saveWi
     if (held) ([...table.querySelectorAll("a")].find((a) => a.dataset.at === held) ?? panel.title).focus({ preventScroll: true });
   }
 
-  const panel = createSidePanel({ name: "work", dialog, button, edge, onResized, saveWidth, onShut: () => (failed.textContent = "") });
+  const panel = createSidePanel({ name: "work", title: "Open work", dialog, content, button, edge, onShut: () => (failed.textContent = "") });
 
   /** Show the CI watch's `backlog`; `stale` once the watch has not reported for `ageMinutes`. */
   function show(backlog, { stale, ageMinutes } = {}) {
@@ -89,11 +88,11 @@ export function createWorkDrawer({ dialog, button, edge, open, onResized, saveWi
       mark.dataset.tone = view.tone;
       mark.innerHTML = MARKS[view.tone] ?? "";
     }
-    sum.textContent = view.sum;
+    panel.line.textContent = view.sum;
     notes.replaceChildren(...view.notes.map((textContent) => make("p", { className: "hint", textContent })));
     draw(view);
   }
   show(null);
 
-  return { show, setWidth: (w) => panel.setWidth(w) };
+  return { show };
 }
