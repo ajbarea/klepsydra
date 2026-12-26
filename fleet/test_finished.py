@@ -78,6 +78,7 @@ class Machine:
             "FLEET_STATE": str(top / "state"),
             "FLEET_TECHNE": TECHNE,
             "FLEET_BRIEFING": str(top / "briefing"),
+            "KLEPSYDRA_STAGE_ROOT": str(top / "stage"),
             "LANG": "C.UTF-8",
         }
         for d in (self.home / ".claude", self.work, top / "bin", top / "state", top / "briefing/review/old"):
