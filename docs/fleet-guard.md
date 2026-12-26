@@ -53,8 +53,9 @@ start a command, and reads every quoted string, heredoc body and comment as code
 unless bash certainly treats it as text: an argument of a program that runs
 nothing, such as `grep`, `git commit -m` or `gh pr create --body`. A command it
 cannot split is read as code throughout. Beside a shell (`bash t.sh | grep -o 'a.*b'`) every quoted
-text counts as code, because a variable, an array or a descriptor can carry it to that shell: the refusal
-says to give the shell a call of its own (#1140). A path resolves where bash stands at
+text counts as code, because a variable, an array or a descriptor can carry it to that shell. The refusal
+says to give the shell a call of its own only for a `grep`'s own pattern in a flat call that saves nothing
+to a file and runs no shell after it (`text_apart`): where the text might run, two calls would do the write (#1140). A path resolves where bash stands at
 that point (`shellpath.py`): after each earlier `cd`, inside a `( )` or `$(...)`
 only until it closes, and for inline interpreter code, from its shell's folder.
 `2>&1`, `>&-` and `<&3` name no file. sed is read as GNU sed reads it: its

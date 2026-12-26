@@ -1,12 +1,12 @@
 # IMPL: klepsydra main
 
 ## Branch fix/guard-1140 (#1140): two harmless calls stay refused, and their refusals name a way that works
-- **Slice**: no verdict changes. `APART` (text beside a shell: give the shell a call of its own) and `IN_SCRIPT` (a relative name in a script: write the absolute path in one string) lead the ways out, put there by `Ctx.add_way`.
-- **Decided**: two rules that let the calls pass were built and dropped. The first review broke both (`${X:=...}`, a split `${!X}`, `0<&3`, `os.name = 'nt'`, a link moved while the script waits), and they helped 6 of 1,046 logged refusals;
-  versions small enough to trust would help 4. A text beside a shell can reach it in more ways than a list can hold. The tries are in the PR's history (d5d1d4cb).
-- **Measured** on the logged refusals that main still refuses: 163 get `APART`, and 151 of them pass once the shell is in another call; 7 get `IN_SCRIPT`.
-- **Verify**: `fleet heavy bash fleet/guard/test_all.sh checks`; the rows from `GREP =` on and the last 7 mutants in `test_guard.py`.
-- **Next**: a second independent review, then merge; the installed guard follows by its own step.
+- **Slice**: no verdict changes. `APART` (a grep's pattern beside a shell: give the shell a call of its own) and `IN_SCRIPT` (a relative name in a script: write the absolute path in one string) lead the ways out, put there by `Ctx.advise`, which swallows its own failures.
+- **Decided**: two rules that let the calls pass were built and dropped (d5d1d4cb). The first review broke both, and they helped 6 of 1,046 logged refusals; versions small enough to trust would help 4.
+- **Second review**: `APART` also led where the text really ran (`cat > x.sh <<'E'` then `bash x.sh`), so following it did the write. `text_apart` now gives it only to a grep's own pattern that no shell in the call can get; when in doubt it stays out.
+- **Measured** on the 1,046 logged refusals, with all 9 advised calls read by hand: `APART` leads 1 (7d481d86eecf, which passes once followed; it was 163, 155 of them with a heredoc), `IN_SCRIPT` 8. None of them writes a file and runs it.
+- **Verify**: `fleet heavy bash fleet/guard/test_all.sh checks`; in `test_guard.py` the rows from `GREP =` on (`APART` and its `TWINS`, where the text runs or might) and the last 17 mutants.
+- **Next**: a third independent review, then merge; the installed guard follows by its own step.
 
 ## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
 - **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
