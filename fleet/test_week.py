@@ -222,6 +222,11 @@ class Week(unittest.TestCase):
         code, said = self.run_tidy("report")
         self.assertEqual((code, "earlier reports: not looked at" in said), (1, True))
 
+    def test_each_mutants_text_is_in_its_file_once(self):
+        for what, old, _, *file in BROKEN:
+            with self.subTest(what):
+                self.assertEqual((HERE / (file or ["week.py"])[0]).read_text().count(old), 1)
+
 
 T = "tidy.py"
 # (what is broken, old, new, in tidy.py and not week.py): a case must then fail.

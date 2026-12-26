@@ -280,6 +280,11 @@ class Stages(unittest.TestCase):
         self.ask()
         self.assertEqual((everything(self.c), everything(self.repo)), before)
 
+    def test_each_mutants_text_is_in_its_file_once(self):
+        for what, old, _, *file in BROKEN:
+            with self.subTest(what):
+                self.assertEqual((HERE / (file or ["stages.py"])[0]).read_text().count(old), 1)
+
 
 # (what is broken in stages.py, old, new): a case must then fail.
 BROKEN = [

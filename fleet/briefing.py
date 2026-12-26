@@ -31,9 +31,8 @@ KEEP = ("README.md", "needs-you.md", "queue.md", "shots/**", ".gitignore", ".git
 DONE, OPEN = "✅", ("📋", "⏳", "🔄", "🔴")
 ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)]) +")
 LINK = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d{1,9})(?!\d)", re.I)
-# Open work an item may name in a way LINK does not read: another page of GitHub, or a bare #123.
-LABEL = re.compile(r"\[[^\]]*\]\(")
-OTHER = re.compile(r"github\.com|(?<![\w/])(?:[\w.-]+(?:/[\w.-]+)?)?#\d", re.I)
+NUMBER = re.compile(r"#(\d+)")
+HEADING = re.compile(r"#{1,6}(?:\s|$)")
 BUDGET = re.compile(r"<!--\s*budget:\s*(\d[\d,]{0,11})\s*words")
 LEAD = re.compile(r"\*\*(.+?)\*\*")
 WEEK = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -73,7 +72,7 @@ def items(text: str) -> list[tuple[int, str]]:
             going = near = True
         elif not line.strip():
             near = False
-        elif going and (line[:1] in (" ", "\t") or (near and line[:1] != "#")):
+        elif going and (line[:1] in (" ", "\t") or (near and not HEADING.match(line))):
             out[-1] = (out[-1][0], f"{out[-1][1]} {line.strip()}")
         else:
             going = near = False
@@ -85,13 +84,29 @@ def checked(text: str) -> bool:
     return ITEM.sub("", text, count=1).startswith(DONE) and not any(m in text for m in OPEN)
 
 
+def open_later(text: str) -> bool:
+    """A part of the item after its first words is marked open."""
+    body = ITEM.sub("", text, count=1)
+    first = next((m for m in (DONE, *OPEN) if body.startswith(m)), "")
+    return any(m in body[len(first) :] for m in OPEN)
+
+
 def links(text: str) -> set[tuple[str, int]]:
     return {(slug, int(number)) for slug, number in LINK.findall(text)}
 
 
-def names_more(text: str) -> bool:
-    """It names work on GitHub that links() cannot read, so nobody knows whether all is closed."""
-    return bool(OTHER.search(LINK.sub(" ", LABEL.sub(" ", text))))
+def names_more(text: str, named: set[tuple[str, int]]) -> bool:
+    """It names work on GitHub that is not in NAMED, so nobody knows whether all is closed: another
+    page there, or a #123 (repo#123) that no link of the item goes to."""
+    rest = LINK.sub(" ", text)
+    if "github.com" in rest.lower():
+        return True
+    known = {(repo, str(n)) for slug, n in named for repo in ("", slug.split("/")[1].lower())}
+    for hit in NUMBER.finditer(rest):
+        before = rest[max(0, hit.start() - 101) : hit.start()]  # a repo's name has at most 100
+        if (re.split(r"[^\w.-]", before)[-1].lower(), hit[1]) not in known:
+            return True
+    return False
 
 
 def closed(asked: set[tuple[str, int]]) -> set[tuple[str, int]]:
@@ -160,9 +175,9 @@ def queue_lines(text: str) -> list[Line]:
     out = []
     for number, item in found:
         named = links(item)
-        if names_more(item):
+        if names_more(item, named):
             continue
-        if named and named <= shut:
+        if named and named <= shut and not open_later(item):
             said = "marked done" if checked(item) else "not marked done"
             out.append(Line("queue.md", number, item, f"all it links is closed on GitHub; {said}"))
         elif checked(item) and not named:
@@ -199,10 +214,10 @@ print(json.dumps({"bare": found.bare, "stale": found.stale, "shut": shut, "error
 """
 
 
-def undated(at: Path, today: dt.date) -> list[str]:
-    """Each folder of the briefing with files that have no owner and end date, and each date that
-    has passed, as techne's cleanup check judges it. A folder below the second level counts with
-    the one above it: a README.md there covers all of it."""
+def undated(at: Path, today: dt.date) -> tuple[list[str], list[str]]:
+    """(each folder of the briefing with files that have no owner and end date, and each date that
+    has passed, as techne's cleanup check judges it; what it could not read). A folder below the
+    second level counts with the one above it: a README.md there covers all of it."""
     script = finished.script().parents[3] / "_shared/cleanup.py"
     # -B: techne's folder is an installed plugin, and stays as installed.
     cmd = [sys.executable, "-I", "-B", "-c", ASKED, str(script), str(at), today.isoformat(), *KEEP]
@@ -218,12 +233,11 @@ def undated(at: Path, today: dt.date) -> list[str]:
         for inside, names in said["bare"].items():
             top = "/".join(inside.split("/")[:2]) + "/" if inside else "at the top"
             counts[top] = counts.get(top, 0) + len(names)
-        return [
+        found = [
             *(f"{top}: {n} file(s) with no owner and end date" for top, n in sorted(counts.items())),
             *(f"{where}: {why}" for where, why in sorted(said["stale"].items())),
-            *(f"{where}/: cannot be read" for where in sorted(said["shut"])),
-            *said["errors"],
         ]
+        return found, [*(f"{where}/: cannot be read" for where in sorted(said["shut"])), *said["errors"]]
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         why = out.stderr.decode(errors="replace").strip().splitlines()[-1:] or ["it said nothing"]
         raise Unread(f"techne's cleanup check ({script}) did not answer: {why[0]}") from exc
