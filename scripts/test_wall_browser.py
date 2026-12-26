@@ -10007,6 +10007,139 @@ def theme_renames_the_queue_file_keeper(wall):
     page.close()
 
 
+# A drawer of the right edge: its button in the bar, its title, and its tab at the edge where it has one.
+DRAWERS = (("needs", "needs-pill", "Needs you", "needs-tab"), ("ledger", "ledger-open", "Ledger", "ledger-tab"), ("work", "work-open", "Open work", None), ("whatsnew", "whatsnew-open", "What's new", None))
+DRAWER_NOW = """(name) => { const d = document.getElementById(name), $ = (s) => d.querySelector(s), box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); };
+  const title = $('.side-title'), x = $('.side-close'), css = getComputedStyle(title), line = $('.side-line'), tabs = [...document.querySelectorAll('.side-tab')].filter((t) => t.checkVisibility()).map((t) => t.id);
+  const bar = [...document.querySelectorAll('.bar button')].filter((b) => b.checkVisibility()).map((b) => `${b.id || b.dataset.value || b.className} ${Math.round(b.getBoundingClientRect().left)}`).join(', ');
+  return { open: [...document.querySelectorAll('dialog[open]')].map((o) => o.id), mode: d.dataset.mode ?? null, modal: d.matches(':modal'), box: d.open ? box(d) : null, page: box(document.getElementById('wall')), docked: document.body.classList.contains('side-docked'),
+    dim: d.matches(':modal') ? getComputedStyle(d, '::backdrop').backgroundColor : null, art: !!$('.side-art'), bar, tabs, view: document.body.dataset.view, sideways: document.documentElement.scrollWidth > innerWidth,
+    head: d.open ? { title: title.textContent, look: [css.fontSize, css.fontWeight, css.fontFamily, css.color].join(' '), titles: d.querySelectorAll('.side-head h2, .side-head h1').length, line: line.textContent.trim(), under: line.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1,
+      way: x.getAttribute('aria-label'), x: [innerWidth - box(x)[2], box(x)[1] - box(d)[1], box(x)[2] - box(x)[0]].join(' '), closes: d.querySelectorAll('.side-close').length } : null,
+    zoom: d.open ? Number($('.side-content').style.zoom || 1) : null, focus: document.activeElement.id }; }"""
+
+
+def every_drawer(wall):
+    """#1072: one drawer. Every rule of the issue's table, on all four, at 1920, 1280, 960 and 450 wide: the page narrows beside
+    it or is dimmed under it, one width, one text size, one header, the same ways out, one open at a time, a tab for two."""
+    news = json.loads((ROOT / "scripts/fixtures/whatsnew-demo.json").read_text())
+    for width in (1920, 1280, 960, 450):
+        page = open_app(wall, width, 900, motion="reduce", scheme="dark")
+        page.evaluate("([v, ci]) => { window.__whatsnew.onmessage(v); window.__ci.onmessage(ci); }", [news, OPEN_WORK])
+        laid(page)
+        wide, covers_all = width >= 1200, width <= 600
+        shown = [d for d in DRAWERS if width > 640 or d[0] != "needs"]  # Needs you is a page of the phone's there
+        now = lambda name: page.evaluate(DRAWER_NOW, name)  # noqa: E731
+        gone = lambda name: page.wait_for_function("(n) => !document.getElementById(n).open", arg=name)  # noqa: E731
+
+        def ask(name, button):
+            """Its button, or its line under More where the bar has no room for it."""
+            if page.locator(f"#{button}").is_visible():
+                page.click(f"#{button}")
+            else:
+                page.click("#more-open")
+                page.click(f"#more-menu [data-for={button}]")
+            page.wait_for_function("(n) => document.getElementById(n).open", arg=name)
+            laid(page)
+
+        looks, bare = {}, now("ledger")
+        want_tabs = ["ledger-tab", "needs-tab"] if wide else []
+        wall.check(not bare["open"] and sorted(bare["tabs"]) == want_tabs, f"at {width}: shut, {'Needs you and the Ledger leave' if wide else 'no drawer leaves'} a tab on the edge", bare["tabs"])
+        for name, button, title, _ in shown:
+            ask(name, button)
+            st = now(name)
+            head = st["head"]
+            looks[name] = [head["look"], head["x"], st["box"][0], st["box"][2] - st["box"][0], st["dim"]]
+            wall.check(st["open"] == [name] and st["view"] == bare["view"] and not st["sideways"], f"{title} at {width}: it opens, and the view behind it stays", st)
+            wall.check(head["title"] == title and head["titles"] == 1 and head["closes"] == 1 and head["way"] == "Close" and head["line"] and head["under"] and st["art"] == (name == "whatsnew"),
+                       f"{title} at {width}: one title, one plain line under it, one ×, and a character in What's new alone", st)
+            if wide:
+                wall.check(st["mode"] == "docked" and not st["modal"] and st["docked"] and st["page"][2] <= st["box"][0] and st["box"][2] == width and st["bar"] == bare["bar"],
+                           f"{title} at {width}: the page narrows beside it, and nothing in the bar moves", [st, bare["bar"]])
+            else:
+                wall.check(st["mode"] == "modal" and st["modal"] and not st["docked"] and st["page"] == bare["page"] and st["dim"] == "rgba(0, 0, 0, 0.6)" and st["box"][2] - st["box"][0] == min(600, width),
+                           f"{title} at {width}: it covers the page, which is dimmed and keeps its place", [st, bare["page"]])
+            back = {button, "more-open"}
+            page.keyboard.press("Escape")
+            gone(name)
+            by_key = now(name)["focus"]
+            ask(name, button)
+            page.click(f"#{name} .side-close")
+            gone(name)
+            by_x = now(name)["focus"]
+            wall.check(by_key in back and by_x in back, f"{title} at {width}: Escape and × shut it, and the focus goes back to its button", [by_key, by_x])
+            if not covers_all:
+                ask(name, button)
+                box = page.locator(f"#{button}").bounding_box()
+                if box["x"] + box["width"] < st["box"][0] or wide:  # a drawer over the page may lie over its own button
+                    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                    gone(name)
+                    ask(name, button)
+                page.mouse.click(st["box"][0] - 40, 880)  # the page's foot, clear of the cards' buttons
+                laid(page)
+                still = now(name)["open"]
+                wall.check(still == ([name] if wide else []), f"{title} at {width}: its button shuts it, and a click outside {'leaves it' if wide else 'does too'}", still)
+                if wide:
+                    page.click(f"#{name} .side-close")
+                    gone(name)
+        wall.check(len({json.dumps(v) for v in looks.values()}) == 1, f"at {width}: every drawer has the same title, ×, place and width", looks)
+
+        # One text size, whichever drawer it is set in.
+        name, button, *_ = shown[0]
+        ask(name, button)
+        page.keyboard.press("Control+=")
+        sizes = {name: now(name)["zoom"]}
+        page.click(f"#{name} .side-close")
+        for name, button, *_ in shown[1:]:
+            ask(name, button)
+            sizes[name] = now(name)["zoom"]
+            page.click(f"#{name} .side-close")
+        wall.check(set(sizes.values()) == {1.1}, f"at {width}: Ctrl + in one drawer is every drawer's text", sizes)
+
+        if wide:
+            # One takes the other's place; the edge dragged on one is every one's width; full by drag and by button; its tab, and a restart.
+            held, widths = [], {}
+            for name, button, *_ in shown:
+                ask(name, button)
+                held.append(now(name)["open"])
+            wall.check(held == [[d[0]] for d in shown], f"at {width}: opening one replaces the other", held)
+            for at, (name, button, title, tab) in enumerate(shown):
+                if not page.evaluate("(n) => document.getElementById(n).open", name):
+                    ask(name, button)
+                before = now(name)["box"]
+                to = width - 360 - 40 * at
+                drag(page, (before[0], 450), to)
+                page.mouse.up()
+                laid(page)
+                other = shown[(at + 1) % len(shown)]
+                ask(other[0], other[1])
+                widths[name] = [now(other[0])["box"][0], to]
+                ask(name, button)
+                drag(page, (now(name)["box"][0], 450), 60)
+                page.mouse.up()
+                laid(page)
+                full = [now(name)["mode"], now(name)["box"][0]]
+                page.keyboard.press("Escape")
+                laid(page)
+                page.mouse.move(now(name)["box"][0] + 2, 300)
+                page.click(f"#{name} .side-expand")
+                laid(page)
+                full += [now(name)["mode"], now(name)["box"][0]]
+                page.click(f"#{name} .side-expand")
+                laid(page)
+                wall.check(full == ["full", 0, "full", 0] and now(name)["mode"] == "docked", f"{title} at {width}: a drag to the far left fills the window, and so does the button at its edge", full)
+            wall.check(all(abs(got - to) <= 2 for got, to in widths.values()), f"at {width}: the edge dragged on one drawer is the next one's width", widths)
+            for name, _, title, tab in shown:
+                if tab:
+                    page.keyboard.press("Escape")
+                    for d in now(name)["open"]:
+                        page.click(f"#{d} .side-close")
+                    page.click(f"#{tab}")
+                    laid(page)
+                    wall.check(now(name)["open"] == [name], f"{title} at {width}: its tab opens it", now(name)["open"])
+        page.close()
+
+
 def amber_door_sidepanel(wall):
     """Amber Door (#600) shares sidepanel.js with the Ledger: docked push at
     1920, Auto density re-measures, double-click resets width, a dialog over the page at 945."""
@@ -11715,6 +11848,7 @@ def main() -> int:
             theme_retry_waits_before_loading,
             living_backdrop_and_arrival_motifs,
             amber_door_sidepanel,
+            every_drawer,
             water_clock,
             water_clock_wheel,
             water_clock_line_under_mouse,
