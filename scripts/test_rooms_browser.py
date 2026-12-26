@@ -1624,6 +1624,12 @@ def flow_e(run, browser, port, needs):
             ph.add_style_tag(content=f"#{name} .side-room {{ min-height: 1500px; }}")
             room = ph.evaluate("document.documentElement.scrollHeight - innerHeight")
             got = {}
+            # The header stays, and what the focus brings into view stops under it.
+            stays = ph.evaluate("""(n) => { const d = document.getElementById(n), body = d.querySelector('.side-body'), head = d.querySelector('.side-head'), was = head.getBoundingClientRect().top;
+              const row = document.createElement('button'); row.textContent = 'a row'; row.style.cssText = 'display: block; margin-top: 700px'; d.querySelector('.side-room').prepend(row);
+              body.scrollTop = 9999; const far = body.scrollTop > 700; row.focus();
+              const out = [far, head.getBoundingClientRect().top === was, row.getBoundingClientRect().top >= head.getBoundingClientRect().bottom, row.getBoundingClientRect().bottom <= innerHeight]; row.remove(); body.scrollTop = 0; return out; }""", name)
+            run.check(stays == [True] * 4, f"E at {width}: {name}'s header stays as it scrolls, and a row that takes the focus stops under it", stays)
             at = ph.locator(f"#{name} .side-title").bounding_box()
             ph.mouse.move(at["x"] + 20, at["y"] + 10)
             ph.mouse.wheel(0, 200)
