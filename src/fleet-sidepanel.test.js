@@ -250,6 +250,19 @@ test("Escape during a drag of the edge takes the drag back and closes nothing; s
   assert.deepEqual([h.panel.view, h.dialog.modal, h.panel.resizing], ["docked", true, false], "what was let go lands nowhere");
 });
 
+test("a drawer replaced while its edge is held lets go of it: the release brings nothing back", () => {
+  const h = drawer();
+  h.button.send("click");
+  const grip = h.part("grip");
+  grip.setPointerCapture = () => {};
+  grip.send("pointerdown", { button: 0, clientX: 1440, pointerId: 1 });
+  grip.send("pointermove", { clientX: 1200 });
+  h.edge.opening({});
+  assert.deepEqual([h.panel.view, h.panel.resizing], ["shut", false]);
+  grip.send("pointerup", { clientX: 1200 });
+  assert.deepEqual([h.panel.view, h.edge.width], ["shut", 480]);
+});
+
 test("asked for while Settings shows, it opens after it and is left open for the next start", () => {
   const h = drawer({ name: "needs" });
   h.edge.hold();

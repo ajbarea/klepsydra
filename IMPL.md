@@ -9,7 +9,9 @@
 - **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (the list emptied and replayed at each change of mode; an open drawer kept the old character set; a list that landed folded the days being read and moved the focus) and 7 nits, all fixed but one:
   with CI red and Fleet failing the bar's two rows are 11 px taller from about 1150 to 1175 px, still two rows, left as it is.
 - **More** (asked after the install): Ledger and Split work from it by mouse, Enter, Space and `click()` with no focus; `more_presses_what_it_holds` keeps the first three.
-- **Next**: PR, a clean review, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
+- **A drag of the edge** (CI went red once in `ledger_snaps_by_drag`): the test took hold of the edge while the drawer was still sliding in, so the press landed on the words 48 px beside it (the failure's picture shows them selected). `browser_suite.grip` waits for the slide.
+  Looking for a real loss found one: a session that starts to need you opened Needs you over a drag in hand, and the release threw it out again. An edge in hand now counts as busy, like typing (a message says who), and a drawer replaced mid-drag lets go of its edge; `a_drag_outlasts_the_updates` holds both.
+- **Next**: #1143 is open: a clean review of that fix, green CI, merge; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
 
 ## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
 - **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or

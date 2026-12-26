@@ -5712,8 +5712,7 @@ def press_ledger(page):
 
 
 def ledger_grip(page):
-    box = page.locator("#ledger .side-grip").bounding_box()
-    return box["x"] + box["width"] / 2, box["y"] + 300
+    return browser_suite.grip(page, "ledger", 300)
 
 
 def tabs_stacked(st):
@@ -5812,6 +5811,46 @@ def ledger_gives_auto_its_room(wall):
     page.wait_for_timeout(SETTLE_MS * 3)
     into = page.evaluate(STATE) | {"measures": page.evaluate("window.__measures")}
     wall.check(not into["scrolls"] and 1 <= into["measures"] <= 2, "a drag into the split view's width settles in two measures", into)
+    page.close()
+
+
+def a_drag_outlasts_the_updates(wall):
+    """Between the last move of a drag and its release the wall hears new sessions, What's new and the counts, and a
+    session starts to need you, for which Needs you opens by itself: the drag still lands, and Needs you waits for it.
+    A drawer asked for by key while the edge is held takes over, and the release of that edge brings nothing back."""
+    said = "() => [...document.querySelectorAll('.side-panel[open]')].map((d) => [d.id, d.dataset.mode])"
+    for to, want, kept in ((10, "full", None), (1300, "docked", "620"), (1915, "shut", None)):
+        page = open_app(wall)
+        calm = json.loads(json.dumps(page.snapshot))
+        for s in calm["sessions"]:
+            s["status"] = "working" if s["status"] == "needs_you" else s["status"]
+        page.evaluate("(s) => window.__channel.onmessage(s)", calm)
+        page.click("#ledger-tab")
+        page.wait_for_selector("#ledger[open]")
+        x, y = ledger_grip(page)
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(900, y, steps=5)
+        page.mouse.move(to, y, steps=3)
+        page.evaluate("([s, ci]) => { window.__channel.onmessage(s); window.__ci.onmessage(ci); window.__whatsnew.onmessage({ day: '2026-12-24', new: 0, changes: [] }); }", [page.snapshot, OPEN_WORK])
+        laid(page)
+        toast = page.evaluate("[...document.querySelectorAll('.rt-item')].map((t) => t.textContent).join()")
+        page.mouse.up()
+        page.wait_for_timeout(SETTLE_MS)
+        got = [page.evaluate(said), page.evaluate("localStorage.getItem('klepsydra.side.width')"), "needs you" in toast]
+        wall.check(got == [[] if want == "shut" else [["ledger", want]], kept, True], f"a drag released at {to} px as a session starts to need you lands {want}, and a message says who", [got, toast])
+        page.close()
+    page = open_app(wall)
+    page.click("#ledger-tab")
+    page.wait_for_selector("#ledger[open]")
+    drag(page, ledger_grip(page), 1300)
+    page.keyboard.press("n")
+    laid(page)
+    page.mouse.move(1200, 300, steps=3)
+    page.mouse.up()
+    page.wait_for_timeout(SETTLE_MS)
+    got = [page.evaluate(said), page.evaluate("localStorage.getItem('klepsydra.side.width')")]
+    wall.check(got == [[["needs", "docked"]], None], "N with the Ledger's edge in hand opens Needs you, which stays when the edge is let go", got)
     page.close()
 
 
@@ -10156,13 +10195,11 @@ def amber_door_sidepanel(wall):
         "Amber Door docked narrows the wall so Auto re-measures to compact without scrolling",
         [before, docked],
     )
-    box = page.locator("#needs .side-grip").bounding_box()
-    drag(page, (box["x"] + box["width"] / 2, box["y"] + 250), 1920 - 660, steps=15)
+    drag(page, browser_suite.grip(page, "needs"), 1920 - 660, steps=15)
     page.mouse.up()
     page.wait_for_timeout(SETTLE_MS)
     widened = page.evaluate("localStorage.getItem('klepsydra.side.width')")
-    box2 = page.locator("#needs .side-grip").bounding_box()
-    page.mouse.dblclick(box2["x"] + box2["width"] / 2, box2["y"] + 250)
+    page.mouse.dblclick(*browser_suite.grip(page, "needs"))
     page.wait_for_timeout(SETTLE_MS)
     reset = page.evaluate("localStorage.getItem('klepsydra.side.width')")
     wall.check(abs(int(widened or 0) - 660) <= 2 and reset == "480", "Amber Door drag resizes and double-click resets width", [widened, reset])
@@ -11811,6 +11848,7 @@ def main() -> int:
             ledger_docks_wide_and_is_a_dialog_narrow,
             ledger_gives_auto_its_room,
             ledger_snaps_by_drag,
+            a_drag_outlasts_the_updates,
             ledger_separator_snaps_by_keyboard,
             drawer_text_size,
             ledger_chip_opens_on_a_session,
