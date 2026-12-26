@@ -1852,9 +1852,16 @@ MUTANTS = [
     ("times are not put on", H, "    os.utime(path, ns=(node.mtime_ns, node.mtime_ns), follow_symlinks=False)\n", ""),
     ("the coarse drive is not said", H, "finer = any(n.mtime_ns % grain for n in tree.values())", "finer = False"),
     ("a control character reaches the terminal", T, "c if c.isprintable() else", "c if True else"),
-    ("a refused undo exits 0", T, "            failed = 1", "            failed = 0"),
+    ("a refused undo exits 0", T, 'not put back: {shown(exc)}", file=sys.stderr)\n            failed = 1', 'not put back: {shown(exc)}", file=sys.stderr)\n            failed = 0'),
     ("leftovers are not named", T, "if e.aside:", "if False:"),
 ]  # fmt: skip
+
+
+class MutantTexts(unittest.TestCase):
+    def test_each_is_in_its_file_once(self):
+        for name, file, old, _ in MUTANTS:
+            with self.subTest(name):
+                self.assertEqual((HERE / file).read_text(encoding="utf-8").count(old), 1)
 
 
 def mutate(only: list[str]) -> int:
@@ -1864,8 +1871,8 @@ def mutate(only: list[str]) -> int:
 
     def suite(file: str = "", old: str = "", new: str = "") -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory(prefix="fleet-tidy-mutant-") as d:
-            for n in ("applog.py", "finished.py", "fleet_version.py", H, T):
-                shutil.copy(HERE / n, d)
+            for f in HERE.glob("*.py"):  # all: a list would miss the next one tidy.py imports
+                shutil.copy(f, d)
             if old:
                 broken = texts[file].replace(old, new)
                 (Path(d) / file).write_text(broken, encoding="utf-8")
@@ -1879,8 +1886,12 @@ def mutate(only: list[str]) -> int:
 
     def one(mutant: tuple[str, str, str, str]) -> tuple[bool, str]:
         name, file, old, new = mutant
-        if texts[file].count(old) != 1:
-            return False, f"BAD       {name}: its text is in {file} {texts[file].count(old)} times"
+        if (n := texts[file].count(old)) != 1:
+            at = [texts[file][: m.start()].count("\n") + 1 for m in re.finditer(re.escape(old), texts[file])]
+            said = f"{name}: its text is in {file} {n} times" + (f", at lines {at}" if at else "")
+            # GitHub shows such a line beside the change; anywhere else it is only noise.
+            mark = f"::error file=fleet/{file},line={(at or [1])[0]}::{said}\n" if os.environ.get("GITHUB_ACTIONS") else ""
+            return False, f"{mark}BAD       {said}"
         try:
             caught = suite(file, old, new).returncode != 0
         except subprocess.TimeoutExpired:  # no answer is no proof, and the others still count
