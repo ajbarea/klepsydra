@@ -240,7 +240,14 @@ def links_open_through_the_app(wall):
     first.click()
     page.wait_for_timeout(150)
     got = page.evaluate(STATE)["note"]
-    wall.check(got == "Not opened: Windows could not open the link: no browser", "a refusal is said in the sheet", got)
+    wall.check(got == "Not opened: Windows could not open the link: no browser", "a refusal is said in the drawer", got)
+    for _ in range(3):
+        page.keyboard.press("Control+=")
+    page.evaluate("document.querySelector('#whatsnew .side-body').scrollTop = 400")
+    page.wait_for_timeout(150)
+    seen = page.evaluate("""() => { const n = document.querySelector('.wn-note'), r = n.getBoundingClientRect(), head = document.querySelector('#whatsnew .side-head').getBoundingClientRect();
+      return [document.elementFromPoint(r.left + 8, r.top + r.height / 2) === n, Math.round(r.top - head.bottom), document.querySelector('#whatsnew .side-content').style.zoom]; }""")
+    wall.check(seen[0] and abs(seen[1]) <= 1 and seen[2] == "1.5", "and stays in sight right under the header, in a scrolled list and large text too", seen)
     page.close()
 
 

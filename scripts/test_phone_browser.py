@@ -508,7 +508,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
         run.check(sheet["dim"] == "rgba(0, 0, 0, 0.6)", f"{way}: the page behind it is dimmed", sheet["dim"])
         run.check(len(sheet["runs"]) == 1 and "tests/test_a.py:3" in sheet["runs"][0] and sheet["link"] == RED["url"], f"{way}: it holds the red run, its cause and its link", sheet)
         run.check([c.split()[0] for c in sheet["checks"]] == ["Failing", "Warning"] and sheet["folded"] == ["9 checks OK"], f"{way}: the checks that need a look, the rest folded", sheet)
-        run.check(sheet["open"] == ["klepsydra 385 \u22122 44 +1", f"{LONG_REPO} 3 ? 1 ?"] and sheet["sum"].startswith("388 issues (\u22122)"), f"{way}: open work, the most first, each repo's change or a ? with no day of samples yet, none with nothing", [sheet["open"], sheet["sum"]])
+        run.check(sheet["open"] == ["klepsydra read 5m ago 385 \u22122 44 +1", f"{LONG_REPO} 3 ? 1 ?"] and sheet["sum"].startswith("388 issues (\u22122)"), f"{way}: open work, the most first, each repo's change or a ? with no day of samples yet, none with nothing", [sheet["open"], sheet["sum"]])
         run.check(sheet["small"] == [] and sheet["sideways"] <= 0, f"{way}: the sheet's controls are 44 px and nothing scrolls sideways", sheet)
         page.evaluate("document.querySelector('.sheet[open] .ci-head').focus()")
         page.evaluate("document.querySelector('.sheet[open] .ci-runs li').dataset.mine = '1'")
@@ -960,7 +960,7 @@ LONG_REPO = "a-repository-name-long-enough-to-need-breaking-somewhere"
 # Most first; one with nothing open is no row; a change only where one is known.
 REPOS = [{"repo": "quiet", "issues": 0, "prs": 0, "issues_change": 0, "prs_change": 0},
          {"repo": LONG_REPO, "issues": 3, "prs": 1},
-         {"repo": "klepsydra", "issues": 385, "prs": 44, "issues_change": -2, "prs_change": 1}]
+         {"repo": "klepsydra", "issues": 385, "prs": 44, "issues_change": -2, "prs_change": 1, "behind_s": 300}]
 
 # The one-row header: what shows whole, what wrapped out of it, and where the page starts under it.
 HEADER = """() => {

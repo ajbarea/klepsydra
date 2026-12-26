@@ -168,6 +168,7 @@ export function createStatus({ lead, panels, news }) {
       backlog.querySelector("tbody").replaceChildren(
         ...rows.map((r) => {
           const name = make("th", { scope: "row", textContent: r.repo });
+          if (r.age) name.append(" ", make("span", { className: "by", textContent: r.age }));
           return make("tr", {}, name, cell(r.issues, r.issuesChange), cell(r.prs, r.prsChange));
         }),
       );

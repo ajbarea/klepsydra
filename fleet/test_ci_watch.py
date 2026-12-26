@@ -92,8 +92,10 @@ class Fake:
         workflows=(1, 2, 3),
         open_issues_count=5,
         comments=None,
+        items=(),
     ):
         self.runs, self.pulls = list(runs), list(pulls)
+        self.items = list(items)  # what the issue list holds, PRs too
         self.full_name, self.workflows = full_name, workflows
         self.open_issues_count = open_issues_count
         self.comments = comments or {}
@@ -124,6 +126,10 @@ class Fake:
             body = self.jobs
         elif m := re.search(r"/issues/(\d+)/comments$", url.path):
             body = self.comments.get(int(m.group(1)), [])
+        elif url.path.endswith("/issues"):
+            size, page = int(q["per_page"]), int(q.get("page", "1"))
+            listed = sorted(self.items, key=lambda i: i["updated_at"], reverse=True)
+            body = listed[(page - 1) * size : page * size]
         elif re.search(r"/pulls/\d+$", url.path):
             n = int(url.path.rsplit("/", 1)[1])
             body = pr(n, "x", fork=n in getattr(self, "forks", ())) | {
@@ -150,6 +156,30 @@ class Fake:
                 "open_issues_count": self.open_issues_count,
             }
         return keep(body) if keep else body
+
+
+def ago(hours):
+    """GitHub's time stamp for HOURS ago."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+
+
+def item(n, opened, closed=None, merged=None, pull=False, updated=None, state=None):
+    """An entry of GitHub's issue list; each time is hours ago."""
+    times = [t for t in (opened, closed, merged) if t is not None]
+    row = {
+        "number": n,
+        "state": state or ("open" if closed is None else "closed"),
+        "created_at": ago(opened),
+        "closed_at": None if closed is None else ago(closed),
+        "updated_at": ago(min(times) if updated is None else updated),
+    }
+    if pull:
+        row["pull_request"] = {"merged_at": None if merged is None else ago(merged)}
+    return row
+
+
+def flow(*counts):
+    return dict(zip(("issues_opened", "issues_closed", "prs_opened", "prs_merged", "prs_closed"), counts))
 
 
 def fresh(env, expr):
@@ -831,9 +861,19 @@ class Poll(unittest.TestCase):
             {
                 "issues": None,
                 "prs": None,
+                "flow_24h": None,
                 "unread": 1,
                 "repos": [
-                    {"repo": "good", "issues": 8, "prs": 0, "full_name": "o/good"}
+                    {
+                        "repo": "good",
+                        "issues": 8,
+                        "prs": 0,
+                        "full_name": "o/good",
+                        "flow_24h": flow(0, 0, 0, 0, 0),
+                        "behind_s": 0,
+                        "flow_behind_s": 0,
+                        "late": False,
+                    }
                 ],
             },
         )
@@ -1831,7 +1871,7 @@ class Held(unittest.TestCase):
             mock.patch.object(
                 ci_watch,
                 "poll",
-                side_effect=lambda u, r, gh, known, save: (
+                side_effect=lambda u, r, gh, known, save, held: (
                     seen.update(known) or {"red": [], "dependabot": [], "errors": []}
                 ),
             ),
@@ -1865,6 +1905,256 @@ class Held(unittest.TestCase):
         (TMP / "q.md").write_bytes(b"\xff\xfe## Needs you\n")
         got = ci_watch.poll("o", ["r"], Fake([run(5)]), {})
         self.assertEqual(([r["run_id"] for r in got["red"]], got["errors"]), ([5], []))
+
+
+def http_error(code, reason="", headers=None):
+    err = ci_watch.urllib.error.HTTPError("/", code, reason, headers or {}, None)
+    err.close()
+    return err
+
+
+class Flaky(Fake):
+    """Fails the reads whose path holds a key of FAILS, with the next of its errors, until none is left."""
+
+    def __init__(self, fails, **kw):
+        super().__init__([], **kw)
+        self.fails = {k: list(v) for k, v in fails.items()}
+
+    def get(self, path, keep=None):
+        for k, errors in self.fails.items():
+            if k in path and errors:
+                self.calls.append(path)
+                raise errors.pop(0)
+        return super().get(path, keep)
+
+
+class Flow(unittest.TestCase):
+    """What was opened, closed and merged in 24 hours (#777), from GitHub's own dates."""
+
+    def read(self, items, gh=None):
+        return ci_watch.repo_flow("o", "r", gh or Fake([], items=items))
+
+    def test_each_item_counts_where_its_own_dates_put_it(self):
+        for why, one, want in (
+            ("opened", item(1, 2), flow(1, 0, 0, 0, 0)),
+            ("closed, opened long ago", item(1, 300, closed=2), flow(0, 1, 0, 0, 0)),
+            ("opened and closed", item(1, 5, closed=2), flow(1, 1, 0, 0, 0)),
+            ("only a comment today", item(1, 300, updated=1), flow(0, 0, 0, 0, 0)),
+            ("closed long ago, a comment today", item(1, 300, closed=200, updated=1), flow(0, 0, 0, 0, 0)),
+            ("reopened today", item(1, 300, closed=3, state="open"), flow(0, 0, 0, 0, 0)),
+            ("just inside", item(1, 23.99), flow(1, 0, 0, 0, 0)),
+            ("just outside", item(1, 24.01, updated=1), flow(0, 0, 0, 0, 0)),
+            ("a PR opened", item(1, 2, pull=True), flow(0, 0, 1, 0, 0)),
+            ("a PR merged", item(1, 300, closed=2, merged=2, pull=True), flow(0, 0, 0, 1, 0)),
+            ("a PR opened and merged", item(1, 5, closed=2, merged=2, pull=True), flow(0, 0, 1, 1, 0)),
+            ("a PR closed unmerged", item(1, 300, closed=2, pull=True), flow(0, 0, 0, 0, 1)),
+        ):
+            self.assertEqual(self.read([one]), want, why)
+
+    def test_a_busy_day_is_read_past_the_first_page_and_no_further_than_it_must(self):
+        busy = [item(n, 300, closed=n / 100) for n in range(1, 251)]
+        gh = Fake([], items=busy + [item(n, 300, updated=200) for n in range(300, 900)])
+        self.assertEqual(self.read(None, gh)["issues_closed"], 250)
+        self.assertEqual([c.partition("&page=")[2] for c in gh.calls], ["", "2", "3", ""])
+        whole = Fake([], items=[item(n, 1) for n in range(100)])
+        self.assertEqual(self.read(None, whole)["issues_opened"], 100, "a last page that is full")
+        old = Fake([], items=[item(n, 300) for n in range(500)])
+        self.read(None, old)
+        self.assertEqual(len(old.calls), 1, "one call where the first page reaches past the day")
+
+    def test_an_item_that_moves_up_between_two_pages_is_not_lost(self):
+        class Moving(Fake):
+            def get(self, path, keep=None):
+                got = super().get(path, keep)
+                if len(self.calls) == 1:  # the last one is closed after page 1 was read
+                    self.items[-1] |= {"state": "closed", "closed_at": ago(0), "updated_at": ago(0)}
+                return got
+
+        items = [item(n, 300, updated=1 + n / 100) for n in range(150)]
+        self.assertEqual(self.read(None, Moving([], items=items))["issues_closed"], 1)
+
+        class Restless(Fake):
+            def get(self, path, keep=None):
+                self.items[-1]["updated_at"] = ago(-len(self.calls))
+                return super().get(path, keep)
+
+        with self.assertRaises(RuntimeError):
+            self.read(None, Restless([], items=items))
+
+    def test_the_day_is_measured_by_githubs_clock_not_this_pcs(self):
+        gh = Fake([], items=[item(1, 23)])
+        gh.date = time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(time.time()))
+        with mock.patch.object(ci_watch.time, "time", return_value=time.time() + 7200):
+            self.assertEqual(self.read(None, gh)["issues_opened"], 1)
+
+
+class OpenWork(unittest.TestCase):
+    """A repo that is not read keeps its last good counts, with their age (#777)."""
+
+    def poll(self, gh, held, repos=("a", "b"), at=1_800_000_000):
+        with mock.patch.object(ci_watch.time, "time", return_value=at):
+            return ci_watch.poll("o", list(repos), gh, {}, held=held)
+
+    def down(self, repo="/o/b", n=99, error=None):
+        return Flaky({repo: [error or TimeoutError("timed out")] * n}, open_issues_count=7)
+
+    def test_a_missed_repo_keeps_its_counts_and_the_totals_stand(self):
+        held = {}
+        self.poll(Fake([], open_issues_count=5, items=[]), held)
+        got = self.poll(self.down(), held, at=1_800_000_150)["backlog"]
+        self.assertEqual((got["issues"], got["prs"], got["unread"]), (12, 0, 0))
+        self.assertEqual(got["flow_24h"], flow(0, 0, 0, 0, 0))
+        self.assertEqual(
+            [(r["repo"], r["issues"], r["behind_s"], r["late"]) for r in got["repos"]],
+            [("a", 7, 0, False), ("b", 5, 150, False)],
+        )
+        got = self.poll(Fake([], open_issues_count=9), held, at=1_800_000_300)["backlog"]
+        self.assertEqual([(r["issues"], r["behind_s"]) for r in got["repos"]], [(9, 0), (9, 0)])
+
+    def test_the_warning_waits_for_missed_warn_passes_in_a_row(self):
+        held = {}
+        self.poll(Fake([]), held)
+        late = lambda gh: self.poll(gh, held)["backlog"]["repos"][1]["late"]  # noqa: E731
+        n = ci_watch.MISSED_WARN
+        self.assertGreater(n, 1)
+        self.assertEqual([late(self.down()) for _ in range(n + 1)], [False] * (n - 1) + [True] * 2)
+        self.assertEqual([late(Fake([])), late(self.down())], [False, False], "a good read starts it over")
+
+    def test_a_repo_never_read_is_unknown_and_never_zero(self):
+        got = self.poll(self.down(), {})["backlog"]
+        self.assertEqual([r["repo"] for r in got["repos"]], ["a"])
+        self.assertEqual((got["issues"], got["prs"], got["flow_24h"], got["unread"]), (None, None, None, 1))
+
+    def test_a_repo_off_the_list_does_not_linger(self):
+        held = {}
+        self.poll(Fake([]), held)
+        got = self.poll(self.down("/o/"), held, repos=["a"])["backlog"]
+        self.assertEqual(([r["repo"] for r in got["repos"]], list(held)), (["a"], ["a"]))
+
+    def test_one_failure_is_tried_again_in_the_same_pass(self):
+        dropped = ci_watch.http.client.IncompleteRead(b"{")
+        for error in (TimeoutError("timed out"), dropped, http_error(502), ci_watch.urllib.error.URLError("timed out")):
+            gh = self.down(n=1, error=error)
+            with self.assertLogs(ci_watch.log, "INFO") as logs:
+                got = self.poll(gh, {})
+            self.assertEqual((got["errors"], got["backlog"]["issues"]), ([], 14), error)
+            self.assertEqual([r.getMessage() for r in logs.records], ["repo read on the second try"])
+        gh = self.down()
+        self.poll(gh, {})
+        self.assertEqual(len([c for c in gh.calls if c.startswith("/repos/o/b")]), 2, "once more, no third time")
+
+    def test_a_rate_limit_or_a_plain_no_is_never_tried_again(self):
+        limit = "rate limit exceeded: You have exceeded a secondary rate limit"
+        for error in (http_error(429), http_error(403, limit), http_error(403), http_error(404), http_error(503, headers={"Retry-After": "60"})):
+            gh = self.down(error=error)
+            got = self.poll(gh, {})
+            self.assertEqual(len([c for c in gh.calls if c.startswith("/repos/o/b")]), 1, error)
+            self.assertEqual([e["repo"] for e in got["errors"]], ["b"])
+
+    def test_a_rate_limit_on_one_repo_holds_back_every_second_try(self):
+        for error, asked in ((http_error(429), 1), (http_error(403, "API rate limit exceeded"), 1), (http_error(403, "Resource not accessible"), 2), (http_error(404), 2)):
+            gh = Flaky({"/o/a": [TimeoutError("timed out")] * 9, "/o/b": [error] * 9})
+            self.poll(gh, {})
+            self.assertEqual(len([c for c in gh.calls if c.startswith("/repos/o/a")]), asked, error)
+
+    def test_with_github_down_no_repo_is_tried_twice(self):
+        for n, tries in ((ci_watch.RETRY_MOST, 2), (ci_watch.RETRY_MOST + 1, 1)):
+            repos = [f"r{i}" for i in range(n)]
+            gh = self.down("/o/")
+            self.poll(gh, {}, repos=repos)
+            self.assertEqual(len(gh.calls), n * tries)
+
+    def test_a_second_try_keeps_the_repos_order(self):
+        gh = Flaky({"/o/a": [TimeoutError("timed out")]}, full_name="o/r")
+        gh.runs = [run(5, conclusion="success"), run(6, workflow=2, actor=ci_watch.DEPENDABOT)]
+        got = self.poll(gh, {})
+        self.assertEqual([r["repo"] for r in got["dependabot"]], ["a", "b"])
+
+    def test_a_rate_limit_on_a_second_try_ends_the_second_tries(self):
+        slow = TimeoutError("timed out")
+        for error, asked in ((http_error(429), [2, 1, 1]), (http_error(403, "secondary rate limit"), [2, 1, 1]), (http_error(404), [2, 2, 2])):
+            gh = Flaky({"/o/a": [slow, error], "/o/b": [slow] * 2, "/o/c": [slow] * 2})
+            got = self.poll(gh, {}, repos=["a", "b", "c"])
+            self.assertEqual([len([c for c in gh.calls if c.startswith(f"/repos/o/{r}")]) for r in "abc"], asked, error)
+            self.assertEqual([e["repo"] for e in got["errors"]], ["a", "b", "c"], "each is still said to be unread")
+
+    def test_missing_24_hour_figures_cost_neither_the_counts_nor_the_ci_watch(self):
+        held = {}
+        with self.assertLogs(ci_watch.log, "WARNING") as logs:
+            got = self.poll(self.down("/b/issues"), held)
+        self.assertEqual((got["errors"], got["backlog"]["issues"], got["backlog"]["flow_24h"]), ([], 14, None))
+        self.assertEqual(got["backlog"]["repos"][1]["flow_24h"], None, "unknown, not 0")
+        self.assertEqual([r.getMessage() for r in logs.records], ["24-hour figures not read"])
+        self.poll(Fake([], items=[item(1, 0)]), held)
+        gh = self.down("/b/issues")
+        self.poll(gh, held, at=1_800_000_150)
+        self.assertEqual(len([c for c in gh.calls if c == "/repos/o/b"]), 1, "the second try asks only for what is missing")
+
+    def test_a_repo_is_older_and_late_by_its_counts_and_its_figures_have_an_age_of_their_own(self):
+        held = {}
+        self.poll(Fake([]), held)
+        for n in range(1, ci_watch.MISSED_WARN + 2):
+            row = self.poll(self.down("/b/issues"), held, at=1_800_000_000 + n * 180)["backlog"]["repos"][1]
+            self.assertEqual((row["behind_s"], row["flow_behind_s"], row["late"]), (0, n * 180, False))
+        row = self.poll(self.down(), held, at=1_800_002_000)["backlog"]["repos"][1]
+        self.assertEqual((row["behind_s"], row["flow_behind_s"], row["late"]), (1100, 2000, False), "one missed count")
+
+    def test_24_hour_figures_are_kept_for_an_hour_and_the_counts_for_good(self):
+        keep = ci_watch.FLOW_KEEP_S
+        self.assertLessEqual(keep, 3600, "the last 24 h, give or take an hour")
+        for at, want in ((keep, flow(0, 0, 0, 0, 0)), (keep + 1, None), (-keep - 1, None)):
+            held = {}
+            self.poll(Fake([]), held)
+            got = self.poll(self.down(), held, at=1_800_000_000 + at)["backlog"]
+            row = got["repos"][1]
+            self.assertEqual((row["flow_24h"], got["flow_24h"], row["issues"], got["issues"]), (want, want, 5, 12), at)
+            self.assertEqual(row["flow_behind_s"], keep if want else 0, at)
+
+    def test_a_clock_set_back_does_not_pass_an_older_count_as_new(self):
+        held = {}
+        self.poll(Fake([]), held)
+        row = self.poll(self.down(), held, at=1_800_000_000 - 3600)["backlog"]["repos"][1]
+        self.assertGreater(row["behind_s"], 0)
+
+    def test_a_damaged_record_is_as_if_never_read(self):
+        good = {"issues": 1, "prs": 2, "at": 1_799_999_000, "missed": 0}
+        for bad in (None, [], {"issues": 1}, good | {"prs": -1}, good | {"issues": True}, good | {"at": "x"}):
+            got = self.poll(self.down(), {"b": bad})["backlog"]
+            self.assertEqual((got["unread"], got["issues"]), (1, None), bad)
+        for more in ({}, {"missed": None}, {"flow_24h": {"prs_opened": 3}, "flow_at": 1_799_999_000}):
+            got = self.poll(self.down(), {"b": good | more})["backlog"]
+            self.assertEqual((got["issues"], got["repos"][1]["flow_24h"]), (8, None), more)
+
+    def test_the_last_good_counts_survive_a_restart_and_are_no_sample(self):
+        root = TMP / "restart"
+        (root / "ci").mkdir(parents=True)
+        for name in ("needs-you.md", "queue.md"):
+            (root / name).write_text("- \U0001f4cb one\n")
+
+        def once(gh):
+            with (
+                mock.patch.object(ci_watch, "GitHub", return_value=gh),
+                mock.patch.object(ci_watch.subprocess, "run", return_value=mock.Mock(stdout="t0ken")),
+                mock.patch.object(ci_watch, "sisters", return_value=("o", ["a", "b"])),
+                mock.patch.object(ci_watch, "KLEPSYDRA_DIR", root),
+                mock.patch.object(ci_watch, "STATE", root),
+                mock.patch.object(ci_watch, "OPEN_PRS", root / "ci/open-prs.json"),
+                mock.patch.object(ci_watch, "QUEUE", root / "needs-you.md"),
+                mock.patch.object(ci_watch, "BACKLOG_QUEUE", root / "queue.md"),
+            ):
+                gh.save, gh.poll_s = (lambda: None), 0
+                ci_watch.main(["ci_watch.py", "--once"])
+            return json.loads((root / "ci.json").read_text())["backlog"]
+
+        once(Fake([], open_issues_count=5))
+        (root / "backlog.jsonl").unlink()
+        got = once(self.down())
+        self.assertEqual((got["issues"], got["complete"], got["unread"]), (12, True, 0))
+        self.assertFalse((root / "backlog.jsonl").exists(), "an older count is not kept as this hour's")
+        once(Fake([]))
+        self.assertTrue((root / "backlog.jsonl").exists())
+        (root / "ci/open-work.json").write_text("[1]")
+        self.assertEqual(once(self.down())["unread"], 1, "a damaged file is no record")
 
 
 class Triage(unittest.TestCase):
@@ -2162,7 +2452,8 @@ class Conditional(unittest.TestCase):
                     )
                 )
                 if self.headers.get("If-None-Match") == '"v1"':
-                    self.send_response(304)
+                    self.send_response_only(304)
+                    self.send_header("Date", "Fri, 25 Dec 2026 10:02:00 GMT")
                     self.end_headers()
                     return
                 body = b'{"default_branch": "main", "big": "' + b"x" * 1000 + b'"}'
@@ -2192,6 +2483,7 @@ class Conditional(unittest.TestCase):
         server.server_close()
         self.assertEqual((a, b), ({"default_branch": "main"},) * 2)
         self.assertEqual(seen, [(None, "Bearer t0ken"), ('"v1"', "Bearer t0ken")])
+        self.assertEqual(gh.date, "Fri, 25 Dec 2026 10:02:00 GMT", "GitHub's clock moves on with a 304 too")
         self.assertEqual(gh.poll_s, 300, "x-poll-interval is honoured")
         gh.save()
         kept = (TMP / "etags.json").read_text()
