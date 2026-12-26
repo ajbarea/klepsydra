@@ -1252,4 +1252,5 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   r2 (fresh Opus): no Blocking, 3 Should-fix, all fixed: an account takes a larger form only while the card's bar stays inside (`accountfit.js`), the smaller cards follow a dragged foot (`followEdge`), an error in a small size asks for one line. Six cards return to their shape after a seventh leaves. Left: the bar's wrap shows one late look.
   r3 (fresh Opus): no Blocking, 2 Should-fix and a nit, fixed: an error with no message takes its second line (`--kept`), and a look that only tries the bar's other size (`dressBar`) shuts no menu and moves no focus (`fitBar` does, once).
   r4 (fresh Opus): no Blocking, 2 Should-fix and a nit, fixed: the small sizes are measured under their own bar, not the one the full cards were tried with, and a state gives up its reason, not its word, while an End may be undone. `cards_read_compact` failed now and then because the app clears a note after 8 s, between its pictures and its measuring; the test clears it first.
-- **Next**: PR #1151: review round 5 until clean (5 at most), green CI, merge; then #968, #824 and #388.
+  r5 (fresh Opus): clean; its two nits are in #1152.
+- **Next**: merged (#1151, 75a23cf5). The app needs a build; once it is installed and checked live, #968 and #824 close. #388 keeps the motion.
