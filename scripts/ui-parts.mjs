@@ -47,7 +47,9 @@ export function parts(files) {
     if (!/\.m?js$/.test(file)) continue;
     const marks = text.split("@part ").length - 1;
     const here = [...text.matchAll(/\/\*\*(?:(?!\*\/)[\s\S])*?@part (?:(?!\*\/)[\s\S])*\*\/\n(?:export (?:async )?(?:function|const) ([\w$]+))?/g)].map(([doc, symbol]) => {
-      const [, name, use, not] = /@part ([^:\n]+): (\S.*?)\. Not: (\S.*?)\.?(?: \*\/)?$/m.exec(doc) ?? [];
+      // It runs to the next tag or the comment's end, over as many lines as it needs.
+      const said = /@part ([\s\S]*?)\s*(?:\n\s*\*\s*@|\*\/)/.exec(doc)[1].replace(/\s*\n\s*\*\s*/g, " ");
+      const [, name, use, not] = /^([^:]+): (\S.*?)\. Not: (\S.*?)\.?$/.exec(said) ?? [];
       return { file, symbol, name, use, not, draws: /@draws button\b/.test(doc) };
     });
     if (here.length !== marks || here.some((p) => !p.symbol || !p.name)) wrong.push(`${file}: an @part that is not "@part Name: what for. Not: what else." in the comment right over an export`);
@@ -58,19 +60,19 @@ export function parts(files) {
   return { parts: found.sort((a, b) => (a.name < b.name ? -1 : 1)), wrong };
 }
 
-const IMPORT = /import\s*\{([^}]*)\}\s*from\s*["'](\.[^"']+)["'];?/g;
-/** Who imports what: each file's named imports as { from, name, as }. */
+const IMPORT = /(?:import|const|let)\s*\{([^}]*)\}\s*(?:from\s*|=\s*await import\(\s*)["'](\.[^"']+)["']\)?;?/g;
+/** Who imports what: each file's named imports, `const { a: b } = await import(…)` too, as { from, name, as }. */
 function imports(files) {
   return new Map([...files].filter(([f]) => /\.m?js$/.test(f)).map(([file, text]) => [file, [...text.matchAll(IMPORT)].flatMap(([, list, from]) =>
     list.split(",").map((s) => s.trim()).filter(Boolean).map((s) => {
-      const [name, as = name] = s.split(/\s+as\s+/);
+      const [name, as = name] = s.split(/\s+as\s+|\s*:\s*/);
       return { from: posix.join(dirname(file), from), name, as };
     }))]));
 }
 
 const DRAWS = /\bcreateElement(NS)?\(|\.innerHTML\b|insertAdjacentHTML\(/;
 /** What is wrong with the parts: one that fewer than two places use, or a thing two files share from a module that draws, and that is neither a part nor in NO_PART. */
-export function unshared(files, list) {
+export function unshared(files, list, noPart = NO_PART) {
   const wrong = [];
   const all = imports(files);
   const uses = (text, name) => [...text.replace(IMPORT, "").matchAll(new RegExp(`(?<![\\w$.-])${name.replace("$", "\\$")}(?![\\w$-])`, "g"))].length;
@@ -83,13 +85,13 @@ export function unshared(files, list) {
   for (const [f, got] of all) for (const i of got) if (DRAWS.test(code(files.get(i.from) ?? ""))) shared.set(`${i.from} ${i.name}`, (shared.get(`${i.from} ${i.name}`) ?? new Set()).add(f));
   for (const [key, by] of shared) {
     const [file, name] = key.split(" ");
-    if (by.size > 1 && !NO_PART[file]?.[name] && !list.some((p) => p.file === file && p.symbol === name)) wrong.push(`${file}: ${by.size} files share ${name}: give it an @part, or a reason in NO_PART (scripts/ui-parts.mjs)`);
+    if (by.size > 1 && !noPart[file]?.[name] && !list.some((p) => p.file === file && p.symbol === name)) wrong.push(`${file}: ${by.size} files share ${name}: give it an @part, or a reason in NO_PART (scripts/ui-parts.mjs)`);
   }
   return wrong;
 }
 
 /** `#1125` is an issue, not a colour; `#feed` after a dot is a private field, and in a call such as `$("#feed")` an id. */
-const HEX = "(?<![.\\w]|(?:\\$|closest|matches|querySelector(?:All)?)\\(\\s*[\"'`])#(?![1-9]\\d{3}(?![\\w-]))(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\\w-])";
+const HEX = "(?<![.\\w]|(?:\\$|closest|matches|querySelector(?:All)?)(?:\\?\\.)?\\(\\s*[\"'`])#(?![1-9]\\d{3}(?![\\w-]))(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\\w-])";
 /** A colour function given numbers of its own; `rgb(var(--x) / 0.5)` and `oklch(from var(--x) l c h)` only mix a token. */
 const MIXED = "(?<![\\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\(\\s*(?:(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\s+)?(?:[-.\\d]|\\$\\{|none\\b|var\\([^()]*\\)\\s+[-.\\dvn])";
 const NAMED = "(?<![\\w-])(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|dark[a-z]+|deeppink|deepskyblue|dim[ge]r[ae]y|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gr[ae]y|green|greenyellow|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|light(?:blue|coral|cyan|goldenrodyellow|gr[ae]y|green|pink|salmon|seagreen|skyblue|slategr[ae]y|steelblue|yellow)|lime|limegreen|linen|magenta|maroon|medium[a-z]+|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|pale[a-z]+|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategr[ae]y|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)(?![\\w(-])";
@@ -98,6 +100,9 @@ const COLOUR_CSS = new RegExp(`${HEX}|${MIXED}|${NAMED}`, "gi");
 
 /** Where each match of `re` in `text` starts, moved by `by`. */
 const at = (text, re, by = 0) => [...text.matchAll(re)].map((m) => m.index + by);
+
+/** Properties whose words are names, not colours: `animation: snow 2s`. */
+const NAMES = /^(?:animation|view-transition|container|font|grid)(?:-[\w-]+)?$/;
 
 /** The page itself, whatever it wears: `:root`, `:root[data-scheme="light"]`, `:root:not(.served)`. */
 const ROOT_RULE = /^:root(\[[^\]]*\]|:[\w-]+(\([^)]*\))?|\.[\w-]+)*$/;
@@ -113,7 +118,7 @@ function cssColours(css, tokens, by = 0) {
     if (m[2] === "{") open.push(m[1].trim());
     const [head, prop] = /^\s*([\w-]+)\s*:/.exec(m[1]) ?? [];
     const token = tokens && (rule.startsWith("@property") || (prop?.startsWith("--") && rule.split(",").some((s) => ROOT_RULE.test(s.trim()))));
-    if (m[2] !== "{" && head && !token) {
+    if (m[2] !== "{" && head && !token && !NAMES.test(prop)) {
       const value = m[1].slice(head.length).replace(/"[^"]*"|'[^']*'|url\([^)]*\)/g, blank);
       out.push(...at(value, COLOUR_CSS, by + m.index + head.length));
     }
@@ -136,10 +141,11 @@ function found(file, raw) {
     return { button: tags(text), color: [...styles, ...attrs] };
   }
   const text = code(raw);
-  // A bare helper given the tag, `make("button")` or `el(doc, "button")`, or any createElement, also after a `? "a" :`.
-  const made = at(text, /(?:(?<![\w$.])[\w$]+|\bcreateElement)\(\s*(?:[\w$.]+\s*,\s*)?(?:[^(),;"'`]*\?\s*(?:["'`][\w-]*["'`]\s*:\s*)?)?["'`]button["'`]/g);
+  // A bare helper given the tag, `make("button")` or `el(doc, "button")`, or any createElement; then a tag or a role chosen by `? "a" : "button"`.
+  const made = at(text, /(?:(?<![\w$.])[\w$]+|\bcreateElement)\(\s*(?:[\w$.]+\s*,\s*)?["'`]button["'`]/g);
+  const chosen = at(text, /\?\s*(?:["'`][\w-]*["'`]\s*:\s*)?["'`]button["'`]/g);
   const roles = at(text, /(?<!<[^>]*|\[)\brole["'`]?\s*[:=,]\s*["'`]button["'`]/g);
-  return { button: [...made, ...roles, ...tags(text)], color: at(text, COLOUR) };
+  return { button: [...made, ...chosen, ...roles, ...tags(text)], color: at(text, COLOUR) };
 }
 
 const WAIVER = /(?:\/\/|\/\*|<!--).*?\braw-ok:[ \t]*(.*?)[ \t]*(?:\*\/|-->|$)/;
@@ -210,7 +216,11 @@ export const written = (guide, list) => Object.entries(lists(list)).reduce((text
 /** What is wrong with the guide: a list that differs from the code, a path or a name in it that is not there, or too many lines. `read(path)` is a file's text, " " for a folder, null for neither. */
 export function guideFaults(guide, list, read) {
   const wrong = [];
-  for (const [id, body] of Object.entries(lists(list))) if (BLOCK(id).exec(guide)?.[0] !== body) wrong.push(`${GUIDE}: its ${id} list is not what the code says: node scripts/ui-parts.mjs --write`);
+  for (const [id, body] of Object.entries(lists(list))) {
+    const has = BLOCK(id).exec(guide)?.[0];
+    if (!has) wrong.push(`${GUIDE}: the ${id} list has lost a marker: put back <!-- ${id}: --> above it and <!-- /${id} --> below, then node scripts/ui-parts.mjs --write`);
+    else if (has !== body) wrong.push(`${GUIDE}: its ${id} list is not what the code says: node scripts/ui-parts.mjs --write`);
+  }
   for (const path of new Set([...guide.matchAll(/`((?:src|scripts|docs|fleet)\/[\w./-]+)`/g)].map((m) => m[1]))) if (read(path) === null) wrong.push(`${GUIDE}: no ${path}`);
   for (const [, symbol, path] of guide.matchAll(/`([\w$-]+)` in `((?:src|scripts)\/[\w./-]+)`/g)) if (read(path) !== null && !new RegExp(`(?<![\\w$-])${symbol.replaceAll("$", "\\$")}(?![\\w$-])`).test(read(path))) wrong.push(`${GUIDE}: no ${symbol} in ${path}`);
   const length = guide.trimEnd().split("\n").length;
@@ -242,7 +252,7 @@ export function lowered(files, lines, counts, moves = []) {
 /** The moves a command names. Throws where one lacks a file, or names one that never had a count or is not there. */
 export function movesOf(args, files, counts) {
   return args.flatMap((a, i) => (a === "--moved" ? [args.slice(i + 1, i + 3)] : [])).map(([from, to]) => {
-    if (!Object.values(counts).some((by) => from in by)) throw new Error(`--moved OLD NEW: ${from ?? "OLD"} has no count`);
+    if (!Object.values(counts).some((by) => from in by)) throw new Error(`--moved OLD NEW: ${from ?? "OLD"} has no count. If --write has run since the move, take main's counts first: git checkout origin/main -- ${COUNTS}`);
     if (!files.has(to)) throw new Error(`--moved OLD NEW: there is no ${to ?? "NEW"}`);
     return [from, to];
   });
@@ -251,8 +261,12 @@ export function movesOf(args, files, counts) {
 /** The kept counts of the tree at `root`. */
 export function countsOf(root = ROOT) {
   const said = readFileSync(join(root, COUNTS), "utf8");
-  if (/^<<<<<<< /m.test(said)) throw new Error(`${COUNTS} has git's conflict marks: two branches lowered one count. Take main's file (git checkout origin/main -- ${COUNTS}), then node scripts/ui-parts.mjs --write`);
-  return JSON.parse(said);
+  if (/^<<<<<<< /m.test(said)) throw new Error(`${COUNTS} has git's conflict marks: two branches lowered one count. Take main's file (git checkout origin/main -- ${COUNTS}), then node scripts/ui-parts.mjs --write, with your --moved again if you had one`);
+  try {
+    return JSON.parse(said);
+  } catch (e) {
+    throw new Error(`${COUNTS}: ${e.message}`);
+  }
 }
 
 /** What `guideFaults` reads files with. */
@@ -276,6 +290,8 @@ export function faults(root = ROOT) {
 
 /** What the command does with `args`; returns what is wrong after it. */
 function main(args) {
+  const known = (a, i) => (i === 0 ? a === "--write" : a === "--moved" || args[i - 1] === "--moved" || args[i - 2] === "--moved");
+  if (!args.every(known)) return [`Not a command: ${args.join(" ")}. It is: node scripts/ui-parts.mjs [--write [--moved src/OLD src/NEW]...]`];
   if (args.includes("--write")) {
     const files = sources();
     const was = countsOf();

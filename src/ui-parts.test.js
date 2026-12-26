@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { code, COUNTS, drift, faults, GUIDE, guideFaults, lists, lowered, MAX_LINES, movesOf, parts, raw, reader, ROOT, sources, TOKEN_FILES, unshared, written } from "../scripts/ui-parts.mjs";
+import { code, COUNTS, drift, faults, GUIDE, guideFaults, lists, lowered, MAX_LINES, movesOf, NO_PART, parts, raw, reader, ROOT, sources, TOKEN_FILES, unshared, written } from "../scripts/ui-parts.mjs";
 
 // Only the first two tests may lean on what the app holds today: the others must pass after any part is added, merged
 // or renamed, and after any count goes down.
@@ -30,6 +30,8 @@ test("the guide says what the code says, and nothing new is made by hand", () =>
   assert.ok(![...FILES.keys()].some((f) => f.startsWith("src/vendor/") || f.includes(".test.")), "neither others' code nor tests");
   assert.ok(LIST.length > 4, "the parts are found");
   assert.deepEqual(faults(), []);
+  const excused = Object.entries(NO_PART).flatMap(([file, names]) => Object.keys(names).map((name) => `${file} ${name}`));
+  assert.deepEqual(unshared(FILES, LIST, {}).map((w) => w.replace(/: \d+ files share ([\w$]+):.*/, " $1")).sort(), excused.sort(), "each NO_PART entry is still needed");
 });
 
 test("the top AGENTS.md sends its reader to the guide", () => {
@@ -45,7 +47,7 @@ test("a guide that has drifted is found", () => {
   assert.match(wrong(GUIDE_TEXT.replace(row, `${row}\n| Table | \`table\` in \`src/fleet/dom.js\` | rows | text |`)), /its parts list is not/, "a part that is not there");
   assert.match(wrong(GUIDE_TEXT, LIST.slice(1)), /its parts list is not/, "a part gone from the code");
   assert.match(wrong(GUIDE_TEXT, LIST.filter((p) => !p.draws)), /its banned list is not/, "nor what makes a button");
-  assert.match(wrong(GUIDE_TEXT.replace("<!-- /parts -->", "")), /its parts list is not/, "a list without its end");
+  assert.match(wrong(GUIDE_TEXT.replace("<!-- /parts -->", "")), /the parts list has lost a marker: put back/, "a list without its end");
   assert.match(wrong(GUIDE_TEXT.replace("| a color:", "| any color:")), /its banned list is not/);
   assert.match(wrong(`${GUIDE_TEXT}\nSee \`src/fleet/gone.js\`.\n`), /no src\/fleet\/gone\.js/);
   assert.match(wrong(`${GUIDE_TEXT}\nSee \`clockWas\` in \`src/fleet/chips.js\`.\n`), /no clockWas in src\/fleet\/chips\.js/);
@@ -65,6 +67,10 @@ test("a part that is not one is found", () => {
   const use = (n) => ["src/fleet/wall.js", "src/fleet/rooms.js"].slice(0, n).reduce((files, f) => files.set(f, `import { keepNote } from "./notes.js";\n${FILES.get(f)}\nkeepNote();\n`), new Map(FILES));
   assert.equal(check(FILES), "");
   assert.match(check(use(0).set(NEW, part)), /keepNote \(Notes\) is no shared part/, "nobody uses it");
+  for (const wrapped of ["Notes: words\n * kept. Not: a list.", "Notes: words kept.\n * Not: a list.", "Notes: words kept. Not: a\n * list.", "Notes: words kept. Not: a list.\n * @draws button"]) {
+    const [got] = parts(new Map([[NEW, part.replace("Notes: words kept. Not: a list.", wrapped)]])).parts;
+    assert.deepEqual([got.name, got.use, got.not], ["Notes", "words kept", "a list"], wrapped);
+  }
   assert.match(check(use(1).set(NEW, part)), /keepNote \(Notes\) is no shared part/, "one place uses it");
   assert.equal(check(use(2).set(NEW, part)), "", "two do");
   assert.match(check(use(1).set(NEW, `// notes\n${part}// keepNote() is good\n`)), /is no shared part/, "a comment is no use");
@@ -72,6 +78,7 @@ test("a part that is not one is found", () => {
   const other = twice.get("src/fleet/rooms.js");
   assert.match(check(twice.set("src/fleet/rooms.js", other.replace("\nkeepNote();", "\n// keepNote();"))), /is no shared part/, "nor where it is imported");
   assert.equal(check(twice.set("src/fleet/rooms.js", other.replace("{ keepNote }", "{ keepNote as keep }").replace("\nkeepNote();", "\nkeep();"))), "", "under another name");
+  assert.equal(check(twice.set("src/fleet/rooms.js", other.replace('import { keepNote } from "./notes.js";', 'const { keepNote: keep } = await import("./notes.js");').replace("\nkeepNote();", "\nkeep();"))), "", "loaded later");
   assert.match(check(use(2).set(NEW, part.replace(" Not: a list.", ""))), /an @part that is not/, "what it is not for");
   assert.match(check(use(2).set(NEW, part.replace("export ", ""))), /an @part that is not/, "over an export");
   assert.match(check(use(2).set(NEW, part.replace("/**\n * Notes.\n * ", "// ").replace("\n */", ""))), /an @part that is not/, "in the export's own comment");
@@ -89,6 +96,7 @@ test("a button or a colour made by hand is found, however it is written", () => 
     [NEW, 'const b = document.createElement("button");'], [NEW, "const b = doc.createElement('button');"], [NEW, "const b = document.createElement(\n  \"button\"\n);"], [NEW, 'const b = make("button", { type: "button" });'], [NEW, 'const b = el(doc, "button", "go");'],
     [NEW, "box.innerHTML = `<button>${name}</button>`;"], [NEW, 'el.setAttribute("role", "button");'], [NEW, 'el.role = "button";'], ["src/fleet/dom.js", 'const b = document.createElement("button");'],
     [NEW, "box.innerHTML = '<b role=\"button\">x</b>';"], [NEW, 'const b = document.createElement(link ? "a" : "button");'], [NEW, 'const b = make(link ? "button" : "a");'], [NEW, 'const b = ui.doc.createElement("button");'],
+    [NEW, 'const b = make(link(row) ? "a" : "button");'], [NEW, 'const opens = here ? "button" : null;'], [NEW, 'const tag = row.kind === "x" ? "a" : "button";'], [NEW, 'b.setAttribute("role", on ? "button" : "link");'],
     [WALL, '<button type="button" class="x" aria-label="menuitem">Go</button>'],
   ];
   for (const [file, text] of button) assert.deepEqual(adds(file, text), ["button 1"], text);
@@ -110,7 +118,7 @@ test("what names no colour and makes no button is let through", () => {
     [NEW, 'if (e.target.closest("button")) go();'], [NEW, 'const all = root.querySelectorAll("button");'], [NEW, 'el.closest("[role=\'button\']");'], [NEW, "// a <button> in #fff, #1125"], [NEW, "go();  // #1125"], [NEW, "/** `<button>` #1125 */"],
     [NEW, 'const c = "var(--text)";'], [NEW, "const l = oklab(hex);"], [NEW, 'const id = "gray";'], [NEW, "const s = `#${n}`;"],
     [NEW, "go(); /* <button> #fff */"], [NEW, "const c = a + b // #fff"], [NEW, 'const s = "See #1125";'], [NEW, 'const box = $("#feed");'], [NEW, 'root.querySelector("#add");'], [NEW, "this.#feed = 1;"],
-    [NEW, 'log.warn("button", id);'], [NEW, 'const has = names.includes("button");'], [NEW, 'doc.getElementsByTagName("button");'], [NEW, 'const u = "https://x.y/#fade-in";'],
+    [NEW, 'log.warn("button", id);'], [NEW, 'if (opens === "button") go();'], [NEW, 'el.closest?.("#feed");'], [CSS, ".notes { animation: snow 2s; view-transition-name: gold; }"], [NEW, 'const has = names.includes("button");'], [NEW, 'doc.getElementsByTagName("button");'], [NEW, 'const u = "https://x.y/#fade-in";'],
     ...["color: var(--text)", "color: rgb(var(--panel-rgb) / 0.5)", "color: rgb(var(--panel-rgb)  /  var(--a))", "color: rgb(var(--panel-rgb))", "color: oklch(from var(--text) l c h / 50%)", "color: color-mix(in oklab, var(--text) 40%, transparent)", "color: currentColor", "animation: red-alert 1s", "background: url(\"data:image/svg+xml;%23fff\")", "content: \"#fff red\"", "white-space: nowrap", "width: calc(1px * tan(4deg))"].map((d) => [CSS, `.notes { ${d}; }`]),
     [CSS, "/* #fff, #1125 */"], [CSS, "#fade:hover { color: var(--text); }"], [CSS, "a:hover #add { color: var(--text); }"], [CSS, ':root { --mine: #c9a24a; }'], [CSS, ':root[data-scheme="light"] { --mine: #c9a24a; }'], [CSS, "@media print { :root { --mine: #fff } }"], [CSS, ":root { @media print { --mine: #fff; } }"], [CSS, ":root { .notes { top: 0; } --mine: #fff; }"], [CSS, ":root, .served { --mine: #fff; }"], [CSS, ":root:not(.served) { --mine: #fff; }"], [CSS, ":root.served { --mine: #fff; }"],
     [CSS, '@property --mine { syntax: "<color>"; inherits: true; initial-value: #fff; }'],
@@ -166,7 +174,7 @@ test("a count only goes down, and moves only when told", () => {
   assert.throws(() => movesOf(["--moved", WALL], files, was), /there is no NEW/);
   assert.throws(() => movesOf(["--moved"], files, was), /OLD has no count/);
   assert.throws(() => movesOf(["--moved", WALL, "src/gone.js"], files, was), /there is no src\/gone\.js/);
-  assert.throws(() => movesOf(["--moved", "src/gone.js", A], files, was), /src\/gone\.js has no count/);
+  assert.throws(() => movesOf(["--moved", "src/gone.js", A], files, was), /src\/gone\.js has no count\. If --write has run/);
 });
 
 test("the command says every fault, writes the lists, lowers a count and never raises one", () => {
@@ -215,7 +223,14 @@ test("the command says every fault, writes the lists, lowers a count and never r
     assert.match(get(COUNTS), /"2 [0-9a-f]{8}"/);
     assert.equal(get(GUIDE), guide);
 
+    put(WALL, rows(1).join("\n"));
+    put("src/c.html", rows(1, 1).join("\n"));
+    assert.match(run("--write"), /c\.html: buttons made by hand: 1, and 0 allowed/);
+    assert.equal(run("--write", "--moved", WALL, "src/c.html"), "", "moved");
+    assert.match(get(COUNTS), /c\.html": "1 [\s\S]*wall\.html": "1 /);
+
     put(COUNTS, `<<<<<<< HEAD\n${get(COUNTS)}=======\n${counts}>>>>>>> other\n`);
+    for (const args of [["--wrte"], ["--moved", WALL, "src/a.js"], ["--write", WALL]]) assert.match(run(...args), /Not a command: /, args.join(" "));
     for (const args of [[], ["--write"]]) assert.match(run(...args), /conflict marks.*Take main's file/, "a conflict says what to do");
   } finally {
     rmSync(root, { recursive: true, force: true });

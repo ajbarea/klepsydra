@@ -64,15 +64,15 @@ This counts everywhere, the parts' own files too. `scripts/ui-raw-counts.json` h
 
 - **You removed some, or added a part:** `node scripts/ui-parts.mjs --write` lowers the counts and updates the lists here. It never raises one.
 - **You moved code to another file:** add `--moved src/OLD src/NEW`, once for each new file.
-- **Git reports a conflict in the counts:** another branch lowered the same one. Take main's file, then run `--write`.
+- **Git reports a conflict in the counts:** another branch lowered the same one. Take main's file, then run `--write`, with your `--moved` again if you had one.
 - **Never edit the counts by hand.** The test cannot tell. A reviewer checks that a number went up only for a move the pull request names.
 
 ## Colors and sizes
 
 - Use a token by what it is for: `--text`, `--text-dim`, `--card-bg`, `--card-line`, `--tone-needs`. A palette or the light scheme then changes it for you.
-- Amber (`--tone-needs`) means "needs you" and nothing else.
+- In new work, amber (`--tone-needs`) means "needs you" and nothing else.
 - For a softer color, mix a token: `color-mix(in oklab, var(--text) 40%, transparent)`.
-- A new token goes in one of the `:root` rules named above. If the light scheme needs another value, set it in the same file's `:root[data-scheme="light"]` rule.
+- A new token goes in a `:root` rule of `src/fleet/wall.css` for the wall, `src/style.css` for the meter, or `src/fleet/badge.css` for both. If the light scheme needs another value, set it in that file's `:root[data-scheme="light"]` rule.
 - For gaps, use the steps `--space-1` (4px) to `--space-9` (28px) in `src/fleet/wall.css`.
 
 ## Adding a part
@@ -95,6 +95,8 @@ A button or color that no part covers needs a comment on its line, or alone on t
 - `<!-- raw-ok: the row's own button, #1125 has no shared one yet -->`
 - `/* raw-ok: a mask reads only the alpha */`
 
+For a tag over several lines, put it above the first. A menu's or a pick-one's button that a script makes with `createElement` needs one too; in markup its `role` is enough.
+
 A reviewer reads each reason. "Needed" is not one.
 
 The phone wall hides every button without `data-phone`. Give it only to a button that changes nothing on the PC.
@@ -105,6 +107,7 @@ Look for these yourself, in your own work and in review:
 
 - a new part that copies an old one under another name
 - one more call to a helper that makes the button inside, such as `viewButton` in `src/fleet/clock.js`
+- a button whose tag or role arrives in a variable, set by an `if` or by its caller
 - one button or color taken out and another put in, in the same file
 - a `role="menuitem"` or `role="radio"` button that never gets the keys of Menu's keys or Pick one
 - a `div` that only acts like a button, with a click handler and no role
