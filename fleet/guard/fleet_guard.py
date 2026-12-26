@@ -194,10 +194,6 @@ RUNNERS = {
     "bash", "sh", "dash", "zsh", "ksh", "fish", "busybox", "eval", "source", ".", "xargs",
     "parallel", "ssh", "at", "batch", "crontab", "wsl", "wsl.exe", "su",
 }  # fmt: skip
-# What may stand beside a grep whose refusal says to give the shell a call of its own (text_apart).
-PLAIN_READS = XARGS_READS | {"cut", "tr"}
-PLAIN_SHELLS = {"bash", "sh", "dash", "zsh"}
-PLAIN = PLAIN_READS | PLAIN_SHELLS | {"cd", "git", "gh"}
 # find's primaries that take a value (-name sed names a file, runs no sed).
 FIND_VALUED = {
     "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-lname", "-ilname", "-regex", "-iregex",
@@ -292,13 +288,11 @@ NARROW = way("narrow", "Name the files or folders inside it that you mean, none 
 NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
 FULL_PATH = way("name-folder", "Name the file by its absolute path: the guard takes a cd as one that may fail, which leaves the file here.")
-IN_SCRIPT = way("name-folder", "If the script writes it in another folder, name it there by its absolute path, in one string.")
 FULL_REPO = way("name-folder", "Name the repository in the git command itself, git -C DIR with its absolute path: the guard takes a cd as one that may fail, which leaves git here.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
 WORKER = way("start-worker", "To start a worker, which holds the worker cap", f"bash {STATE}/launch.sh NAME BRIEF-FILE")
 READ_SETTING = way("read", "claude has no config command now, so its words would be a prompt: to read a setting, use the Read tool on its settings file.")
 ONE_ANSWER = way("one-answer", "For one answer with no session", "cd /tmp && claude -p 'PROMPT'", ", or fleet headless")
-APART = way("text", "The search pattern counts as code because a shell runs in the same call: give the shell a call of its own", "bash FILE", ", and read what it wrote in the next")
 TEXT = way("text", "If the word is only text (a commit message, a PR body, a heredoc), write the text to a file and pass that (git commit -F, gh's --body-file).")
 CLOSE = way("end-agent", "To close a finished agent", "fleet close NAME")
 END_OWN = way("end-own", "To end processes you started, type their numbers out, in a call of its own", "kill PID")
@@ -418,18 +412,6 @@ class Ctx:
         self.make_left -= steps
         if self.make_left < 0:
             raise TooMuch
-
-    def advise(self, way, since, fits):
-        """Put WAY first among the ways out of each refusal after the first SINCE, when FITS()
-        holds. Advice never changes a verdict: whatever fails here leaves the refusals as they were."""
-        try:
-            for i in range(since, len(self.findings) if len(self.findings) > since and fits() else since):
-                kind, reason = self.findings[i]
-                ways = self.details[i]["ways"]
-                self.findings[i] = (kind, reason.replace(ways[0][1], f"{way[1]} {ways[0][1]}", 1))
-                self.details[i]["ways"] = (way, *ways)
-        except Exception:  # noqa: BLE001, S110
-            pass
 
     def deny(self, kind, reason, *ways, path=None):
         """A refusal: what is wrong, then the WAYS out. It ends with the folders the
@@ -877,24 +859,6 @@ def run_code(s, pi):
     return ep, code, fed, found
 
 
-def text_apart(s, segs):
-    """Whether S is a grep whose words no shell in its call can get, so that a call without the
-    shell only searches for them: a flat list of PLAIN commands, nothing saved to a file, no
-    shell after S, S piped into readers only, and no variable after it ("$_" is its last word)."""
-    if any(x.sep in ("&", "(", ")") for x in segs):
-        return False
-    segs = [x for x in segs if x.words or x.redirs]
-    k = segs.index(s)
-    piped = itertools.takewhile(lambda x: x.sep in ("|", "|&"), segs[k + 1 :])
-    return (
-        s.words[0] in ("grep", "egrep", "fgrep")
-        and all(x.words and x.words[0] in PLAIN and not (x.parent or x.bodies or x.herestrings) for x in segs)
-        and all(t == "/dev/null" for x in segs for _, t in x.redirs)
-        and all(x.words[0] in PLAIN_READS for x in piped)
-        and not any(x.words[0] in PLAIN_SHELLS or x.var_words for x in segs[k + 1 :])
-    )
-
-
 def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     """Every finding for Bash command CMD, into ctx.findings. START: the folders
     it may stand in (the call's cwd at the top); ENV: the variables an outer
@@ -1105,10 +1069,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 for text in texts:
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     ctx.posix = posix or ((real_text or not free) and ep not in ("bash", "zsh", "eval"))  # (watch, at and tmux run sh)
-                    before = len(ctx.findings)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
-                    if depth == 0:
-                        ctx.advise(APART, before, lambda s=s: text_apart(s, segs))
                     ctx.at, ctx.careful = here, s.careful or here
                 ctx.script, ctx.posix = script, posix
                 ctx.held = held
@@ -1735,10 +1696,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             named = named and not (strict and (q == ctx.checkout or not outright))
             hit = protected_path(q, ctx, whole=named)
             if hit or (wipes and holds_protected(q, ctx)):
-                before = len(ctx.findings)
-                deny_protected(ctx, q, holder=not hit)
-                ctx.advise(IN_SCRIPT, before, lambda: not outright)
-                return
+                return deny_protected(ctx, q, holder=not hit)
 
 
 # claude options that take the next word as their value (claude --model -p is no -p).

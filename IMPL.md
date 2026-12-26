@@ -1,12 +1,10 @@
 # IMPL: klepsydra main
 
-## Branch fix/guard-1140 (#1140): two harmless calls stay refused, and their refusals name a way that works
-- **Slice**: no verdict changes. `APART` (a grep's pattern beside a shell: give the shell a call of its own) and `IN_SCRIPT` (a relative name in a script: write the absolute path in one string) lead the ways out, put there by `Ctx.advise`, which swallows its own failures.
-- **Decided**: two rules that let the calls pass were built and dropped (d5d1d4cb). The first review broke both, and they helped 6 of 1,046 logged refusals; versions small enough to trust would help 4.
-- **Second review**: `APART` also led where the text really ran (`cat > x.sh <<'E'` then `bash x.sh`), so following it did the write. `text_apart` now gives it only to a grep's own pattern that no shell in the call can get; when in doubt it stays out.
-- **Measured** on the 1,046 logged refusals, with all 9 advised calls read by hand: `APART` leads 1 (7d481d86eecf, which passes once followed; it was 163, 155 of them with a heredoc), `IN_SCRIPT` 8. None of them writes a file and runs it.
-- **Verify**: `fleet heavy bash fleet/guard/test_all.sh checks`; in `test_guard.py` the rows from `GREP =` on (`APART` and its `TWINS`, where the text runs or might) and the last 17 mutants.
-- **Next**: a third independent review, then merge; the installed guard follows by its own step.
+## Branch fix/guard-1140 (#1140): two harmless calls stay refused, and tests hold why
+- **Slice**: tests and one paragraph in `docs/fleet-guard.md`; the guard's code is main's. 115 refused rows and 6 allowed ones in `test_guard.py`, from `GREP =` on.
+- **Decided**: no rule for either call. Rules that let them pass helped 6 of 1,046 logged refusals and review broke both (d5d1d4cb); advice that led their refusals reached 9, and its first form led to the write itself (72ec37fc, 2b0f963f).
+- **Verify**: `fleet heavy bash fleet/guard/test_all.sh checks`. With text beside a shell read as text, or a script's relative names not judged, the rows turn red.
+- **Next**: green CI, merge; it closes #1140. Nothing to install.
 
 ## Branch feat/one-drawer-rules-1072 (#1072, slice 3): two tests hold the one drawer
 - **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing it can recognise opens as a panel on the right edge; 77 planted breaches of 20 kinds are each found, and 20 lines that must stay allowed are. The wall suite's `every_drawer`

@@ -52,10 +52,7 @@ It reads the command as text and runs nothing. It splits it wherever bash could
 start a command, and reads every quoted string, heredoc body and comment as code
 unless bash certainly treats it as text: an argument of a program that runs
 nothing, such as `grep`, `git commit -m` or `gh pr create --body`. A command it
-cannot split is read as code throughout. Beside a shell (`bash t.sh | grep -o 'a.*b'`) every quoted
-text counts as code, because a variable, an array or a descriptor can carry it to that shell. The refusal
-says to give the shell a call of its own only for a `grep`'s own pattern in a flat call that saves nothing
-to a file and runs no shell after it (`text_apart`): where the text might run, two calls would do the write (#1140). A path resolves where bash stands at
+cannot split is read as code throughout. A path resolves where bash stands at
 that point (`shellpath.py`): after each earlier `cd`, inside a `( )` or `$(...)`
 only until it closes, and for inline interpreter code, from its shell's folder.
 `2>&1`, `>&-` and `<&3` name no file. sed is read as GNU sed reads it: its
@@ -105,11 +102,17 @@ way it named fails; `--right` takes a mark back) and keeps the call, secrets red
 as a case for the guard's tests. `fleet guard misfires` judges the marked ones again with
 this checkout's guard, `log` lists the last refusals, and `stats` gives refusals per 100
 guarded calls. Marking changes no verdict: the call stays refused.
+
+Two harmless shapes stay refused (#1140). Beside a shell, any quoted text counts as code (`bash t.sh | grep -o 'a.*b'`),
+because a variable, a file or a descriptor can carry it to that shell. In a script, a relative name counts as a file in the
+folder the call stands in, even when the script joins it to another folder. Instead, give the shell a call of its own, but only
+when the text is not what it runs, and write a script's file as one absolute path in one string. Rules that let both shapes pass
+were tried and broken in review (#1145); `test_guard.py` keeps every way that broke them.
+
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
 reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
-strings name. A relative name counts as one in the folder the call stands in, even when the script
-joins it to another folder, so the refusal asks for the absolute path in one string (#1140). The needs-you check runs at every level a shell runs.
+strings name. The needs-you check runs at every level a shell runs.
 
 A poll is judged by its loop, not by its words. A `while`, `until` or `watch` that reads
 the same PR each round is refused; a `for`, `select` or `while read` only when it also
