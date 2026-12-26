@@ -175,7 +175,7 @@ function layOut({ cols, rows, block }, { n, width, height, lead, aspect }) {
   const firstH = h * block[1] + gy * (block[1] - 1);
   if (w < Math.min(READS.width, width) || firstW < READS.width - 60 || h < READS.height || (n > 1 && cell.room < READS.words)) return null;
   // Without an orchestrator the first card is a worker's: its figure and its words keep their one size (#824).
-  const first = lead ? leadCell(firstW, firstH, over, cell.bar, aspect, split) : { ...cell, w: firstW, h: firstH, form: "side", ...(cell.form === "upright" && n === 1 ? { form: "upright" } : {}) };
+  const first = lead ? leadCell(firstW, firstH, over, cell.bar, aspect, split) : { ...cell, w: firstW, h: firstH, form: block[0] * block[1] === 1 ? cell.form : "side" };
   return { cols, rows, block, split, low: lead && firstH < LOW, gx: GAP, gy, over, head: HEAD, foot: FOOT, cell, first };
 }
 

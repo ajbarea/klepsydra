@@ -91,6 +91,15 @@ test("with no orchestrator the cards are alike where the count allows, and the f
   assert.equal(five.first.words, five.cell.words, "and his words");
 });
 
+test("with no orchestrator cards of one size are laid out one way", () => {
+  for (const [w, h] of [...FULL, ...HALF]) {
+    for (let n = 1; n <= 24; n++) {
+      const p = at(n, w, h, { lead: false });
+      if (p && p.block.join() === "1,1") assert.equal(p.first.form, p.cell.form, `${n} cards in ${w}x${h}`);
+    }
+  }
+});
+
 test("a shape may be given (#1089): the cards take it, or none where they would not read", () => {
   const given = at(5, 1864, 850, { shape: { cols: 3, rows: 2, block: [2, 1] } });
   assert.deepEqual(shape(given), [3, 2, "2x1"]);

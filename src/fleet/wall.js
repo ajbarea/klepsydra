@@ -1307,9 +1307,7 @@ function render(snapshot) {
   const was = [...wall.children].map((el) => el.dataset.key).filter((k) => !k.startsWith("lane:"));
   const next = lanes(visibleCards(), wallLayout()).filter((x) => !x.lane).map((c) => c.id);
   // Over Today the cards are out of sight, and a slide of the whole page would shut its open card and hide its glide.
-  // Where the cards fill the window one more or one less moves them all: they slide to their new places too.
-  const reshaped = Boolean(snapshot && was.length && next.length && was.length !== next.length && wall.dataset.placed);
-  if ((reshaped || shouldSlide(was, next, snapshot)) && canSlide() && !clock.shown) {
+  if (shouldSlide(was, next, snapshot) && canSlide() && !clock.shown) {
     const done = document.startViewTransition(() => sync()).updateCallbackDone.finally(() => {
       if (drawing === done) drawing = null;
     });
