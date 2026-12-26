@@ -1789,7 +1789,7 @@ app reads the file capped, cuts a longer text at its last word before 300 charac
 only when it is a GitHub Actions run, so a local path never reaches the phone.
 The same watcher counts what is left to clear: the bar's GitHub mark opens **Open work**, a side panel with every
 active repo's open issues and PRs, the biggest backlog first and a total under them, each number a link to that list
-on GitHub, with its change over about 24 hours beside it (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
+on GitHub, with what was opened, closed and merged in the last 24 hours beside it (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
 
 `make install-fleet` installs the watcher as the `fleet-ci-watch.service` user
 unit, and `fleet cutover` starts it. It logs one JSON line per decision to

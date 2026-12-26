@@ -6,7 +6,7 @@ import { openInApp } from "./dom.js";
 import { MAKER_ICONS } from "./icons.js";
 import { createSidePanel } from "./sidepanel.js";
 
-const LISTS = [["issues", "issues", "issuesChange"], ["prs", "pulls", "prsChange"]];
+const LISTS = [["issues", "issues", "issuesFlow", "issuesTitle"], ["prs", "pulls", "prsFlow", "prsTitle"]];
 const MARKS = { stale: '<svg viewBox="0 0 12 12"><path d="M6 3.2V6l1.9 1.2"/></svg>', partial: "?", none: "?" };
 
 const make = (tag, props = {}, ...kids) => {
@@ -27,7 +27,8 @@ export function createWorkDrawer({ dialog, button, edge, open, onResized, saveWi
   const notes = make("div", { className: "work-notes" });
   const body = make("tbody");
   const foot = make("tfoot");
-  const head = make("tr", {}, ...["Repository", "Issues", "PRs"].map((text, i) => make("th", { scope: "col", className: i ? "num" : "", textContent: text })));
+  const spans = LISTS.map(() => make("span", { className: "by" }));
+  const head = make("tr", {}, make("th", { scope: "col", textContent: "Repository" }), ...["Issues", "PRs"].map((text, i) => make("th", { scope: "col", className: "num" }, spans[i], " ", text)));
   const table = make("table", { className: "work-table" }, make("thead", {}, head), body, foot);
   table.setAttribute("aria-labelledby", "work-title");
   content.replaceChildren(failed, table, notes);
@@ -38,11 +39,15 @@ export function createWorkDrawer({ dialog, button, edge, open, onResized, saveWi
   button.append(mark);
   const tip = button.querySelector(".vs-tip");
 
-  /** A count, its change since the day before in front of it, and the way to its list when the repo's owner is known. */
-  function cell(r, [key, list, by]) {
+  /** A count, what the day did to it in front, and the way to its list when the repo's owner is known. */
+  function cell(r, [key, list, by, title]) {
     const n = r[key];
     const td = make("td", { className: `num${n === 0 ? " is-zero" : ""}` });
-    if (r[by]) td.append(make("span", { className: "by", textContent: r[by] }), " ");
+    if (r[by]) {
+      const small = make("span", { className: "by", textContent: r[by], title: r[title] });
+      small.setAttribute("aria-hidden", "true"); // a screen reader hears it in words
+      td.append(small, make("span", { className: "visually-hidden", textContent: `${r[title]}. ` }), " ");
+    }
     if (!r.fullName || n === null) td.append(String(n ?? "?"));
     else {
       const a = make("a", { href: `https://github.com/${r.fullName}/${list}`, target: "_blank", rel: "noopener noreferrer", textContent: String(n) });
@@ -53,19 +58,21 @@ export function createWorkDrawer({ dialog, button, edge, open, onResized, saveWi
     }
     return td;
   }
-  const row = (name, cells, cls = "") => make("tr", { className: cls }, make("th", { scope: "row", textContent: name }), ...cells);
+  const row = (name, cells, { cls = "", age = "" } = {}) =>
+    make("tr", { className: cls }, make("th", { scope: "row" }, name, ...(age ? [" ", make("span", { className: "age", textContent: age })] : [])), ...cells);
 
   let drawn = "";
   /** Draw VIEW's table, unless it is the one on screen; a link that has the focus keeps it. */
   function draw(view) {
-    const key = JSON.stringify([view.rows, view.unread, view.total]);
+    const key = JSON.stringify([view.rows, view.unread, view.total, view.window]);
     if (key === drawn) return;
     drawn = key;
     const held = table.contains(document.activeElement) ? document.activeElement.dataset.at : null;
     const unknown = () => ["?", "?"].map((textContent) => make("td", { className: "num", textContent }));
-    body.replaceChildren(...view.rows.map((r) => row(r.repo, LISTS.map((l) => cell(r, l)))), ...view.unread.map((name) => row(name, unknown(), "is-unread")));
+    for (const span of spans) span.textContent = view.window;
+    body.replaceChildren(...view.rows.map((r) => row(r.repo, LISTS.map((l) => cell(r, l)), r)), ...view.unread.map((name) => row(name, unknown(), { cls: "is-unread" })));
     const { total } = view;
-    foot.replaceChildren(...(total ? [row(total.partial ? "Total, at least" : "Total", LISTS.map((l) => cell(total, l)))] : []));
+    foot.replaceChildren(...(total ? [row(total.partial ? "Total, at least" : "Total", LISTS.map((l) => cell(total, l)), total)] : []));
     table.hidden = !total;
     if (held) ([...table.querySelectorAll("a")].find((a) => a.dataset.at === held) ?? panel.title).focus({ preventScroll: true });
   }
@@ -83,7 +90,7 @@ export function createWorkDrawer({ dialog, button, edge, open, onResized, saveWi
       mark.innerHTML = MARKS[view.tone] ?? "";
     }
     sum.textContent = view.sum;
-    notes.replaceChildren(...view.notes.map((textContent) => make("p", { className: "hint", textContent, title: view.window })));
+    notes.replaceChildren(...view.notes.map((textContent) => make("p", { className: "hint", textContent })));
     draw(view);
   }
   show(null);
