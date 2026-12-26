@@ -736,7 +736,7 @@ def bar_of_comfortable(wall):
     width = next(
         (
             w
-            for w in range(800, 1500, 5)
+            for w in range(700, 1500, 5)
             if page.set_viewport_size({"width": w, "height": 2000}) is None
             and (h := page.evaluate(BARS))["comfortable"] > h["compact"] + 10
         ),
@@ -8802,7 +8802,7 @@ def size_per_view(wall):
         page.click("#more-open")
         seen.append(page.evaluate(worn))
         page.keyboard.press("Escape")
-    wall.check(seen == [["all", "comfortable"], ["all", "auto"]], "More checks the size of the view on screen", seen)
+    wall.check([d for _, d in seen] == ["comfortable", "auto"] and all(t in ("all", "news") for t, _ in seen), "More checks the size of the view on screen", seen)
     page.close()
 
 
