@@ -17,9 +17,9 @@ It prints one line and exits
      A required one ends the wait at once, another one once the rest is done
   2  the command was typed wrong
   3  cannot finish: conflicts, a draft, closed, no run started (in a repo that requires nothing
-     too), a run that waits for approval or could not start, or GitHub cannot be asked. Or a
-     required check is still not reported when nothing else has run for 3 minutes (15 if it need
-     not come from GitHub Actions).
+     too, where a run that skipped everything is none), a run that waits for approval or could
+     not start, or GitHub cannot be asked. Or a required check is still not reported when nothing
+     else has run for 3 minutes (15 if it need not come from GitHub Actions).
      One skipped because of the draft counts as not reported
   8  the time limit came first; the line names what is still waited for
 130  stopped with Ctrl-C
@@ -458,6 +458,8 @@ def judge(s: dict) -> tuple:
         return CANNOT, UNSTARTED if needed or s["workflows"] else UNTESTED
     if all_named:
         return READY, f"{len(needed)} required checks passed, and nothing else failed or still runs"
+    if all(r["conclusion"] == "skipped" for r in runs):
+        return CANNOT, "no test ran: every workflow run was skipped. See why before you merge."
     rule = "" if s["workflows"] else "; its base branch requires no check"
     return READY, f"all {len(runs)} workflow runs and {len(checks)} checks passed{rule}"
 

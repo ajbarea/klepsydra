@@ -331,6 +331,13 @@ class Verdicts(Case):
         self.hub.runs = []
         self.ends(3, 300, "started no workflow run")  # and no test ran
 
+    def test_a_run_that_skipped_everything_is_no_test_where_nothing_is_required(self):
+        self.hub.needs, self.hub.updated = [], stamp(0)
+        self.hub.checks, self.hub.runs = [check(2, "merge it", conclusion="skipped")], [run(1, conclusion="skipped")]
+        self.ends(3, 180, "no test ran: every workflow run was skipped")
+        self.now, self.hub.runs = 0, [run(1, conclusion="skipped"), run(2, of=2)]
+        self.ends(0, 180, "all 2 workflow runs")
+
     def test_a_run_that_goes_no_further_ends_it_once_the_rest_is_done(self):
         for how, reason in ((("completed", "startup_failure"), "could not start"), (("completed", "action_required"), "waits for approval"), (("waiting",), "waits for approval")):
             for needs in ([("test", ACTIONS)], []):
@@ -1038,6 +1045,8 @@ MUTANTS = [
     ("a closed one is waited for", 'if not pr["open"]:', "if False:"),
     ("no run at all is ready", "    if not runs:\n        return CANNOT, ", "    if not runs:\n        return READY, "),
     ("no run is fine when all that is required passed", "    if not runs:\n        return", "    if not runs and not all_named:\n        return"),
+    ("a run that skipped everything is a test", 'if all(r["conclusion"] == "skipped" for r in runs):', "if False:"),
+    ("one skipped run hides the others", 'if all(r["conclusion"] == "skipped" for r in runs):', 'if any(r["conclusion"] == "skipped" for r in runs):'),
     ("nothing is said to be required when a check is", 'UNSTARTED if needed or s["workflows"] else UNTESTED', 'UNSTARTED if s["workflows"] else UNTESTED'),
     ("or when a workflow is", 'UNSTARTED if needed or s["workflows"] else UNTESTED', "UNSTARTED if needed else UNTESTED"),
     ("a late check does not say that no run started", 'unstarted = "" if runs else', 'unstarted = "" if True else'),
