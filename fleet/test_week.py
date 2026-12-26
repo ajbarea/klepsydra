@@ -5,6 +5,7 @@
 """
 
 import contextlib
+import datetime as dt
 import io
 import json
 import os
@@ -109,6 +110,7 @@ class Week(unittest.TestCase):
             work(rest=[branch("a", repo="other"), tree("t", at="/else/x")._replace(branch="u")]),
             work(kept=[finished.Found("repo", "remote-branch", "a", "", "w", "a"), finished.Found("repo", "pr", "#1", "", "w", "a")]),
             work([tree("t")], rest=[tree("t2")._replace(branch="t")]),  # still finished itself
+            work(rest=[branch("z")]),  # neither has a path
         ):
             with self.subTest(later):
                 self.assertEqual(self.back((work([branch("a"), tree("t")]), []), (later, [])), [])
@@ -165,7 +167,8 @@ class Week(unittest.TestCase):
 
     def test_two_in_one_day_are_both_kept_and_the_oldest_go(self):
         self.at.mkdir()
-        others = {"2020-01-01.json", "notes.txt", "x2020-01-01-000000.json"}
+        copy = f"{dt.datetime.fromtimestamp(T0 + 180):%Y-%m-%d-%H%M%S}-copy.json"  # among the newest by its name
+        others = {"2020-01-01.json", "notes.txt", "x2020-01-01-000000.json", copy}
         for name in others:
             (self.at / name).write_text("mine")
         with mock.patch.object(week, "KEPT", 3):
@@ -207,6 +210,35 @@ class Week(unittest.TestCase):
             week.save(week.record(T0, None, None), "x")
         self.assertEqual(week.doctor(T0)[0], "warn")
 
+    def test_the_order_is_the_time_and_not_the_name(self):
+        for i, name in enumerate(("2026-01-01-030000", "2026-01-01-020000")):  # a clock set back an hour
+            self.at.mkdir(exist_ok=True)
+            (self.at / f"{name}.json").write_text(json.dumps(week.record(T0 + i, work(), [])))
+        self.assertEqual([r["at"] for r in week.saved(T0 + 9)[0]], [T0, T0 + 1])
+
+    def test_one_that_ends_while_another_runs_is_no_fault(self):
+        week.save(week.record(T0 + 90, work(), []), "x")
+        self.assertEqual(week.saved(T0), ([], []))
+        self.assertEqual(len(week.saved(T0 + 90)[0]), 1)
+
+    def test_records_from_a_clock_ahead_take_no_place(self):
+        with mock.patch.object(week, "KEPT", 2):
+            for i in range(3):
+                week.save(week.record(T0 + (90 + i) * DAY, None, None), "x")
+            for i in range(3):
+                self.assertTrue(week.save(week.record(T0 + i, None, None), "x").is_file())
+        self.assertEqual([r["at"] for r in week.saved(T0 + 9)[0]], [T0 + 1, T0 + 2])
+
+    def test_it_is_saved_though_nobody_reads_it_to_its_end(self):
+        class Closed(io.StringIO):
+            def write(self, text):
+                raise BrokenPipeError(32, "closed")
+
+        seen = mock.patch.multiple(tidy, work_report=lambda _: 0, stages_report=lambda *_: 0, before_report=lambda _: 0, briefing_report=lambda: 0)
+        with seen, mock.patch.object(stages, "survey", return_value=[]), contextlib.redirect_stdout(Closed()), self.assertRaises(BrokenPipeError):
+            tidy.save_report()
+        self.assertEqual(len(list(self.at.glob("*.json"))), 1)
+
     def test_a_clock_that_was_ahead(self):
         for at in (T0, T0 + 90 * DAY):
             week.save(week.record(at, work(), []), "x")
@@ -224,7 +256,10 @@ class Week(unittest.TestCase):
             "{", "[]", "3", "{}", json.dumps(whole | {"v": 2}), json.dumps(whole | {"at": "x"}), json.dumps(whole | {"at": 1e300}),
             json.dumps(whole | {"work": {"finished": [{}]}}), json.dumps(whole | {"work": {"finished": []}}), json.dumps(whole | {"stages": [1]}),
             *(json.dumps(whole | {"work": {k: v for k, v in whole["work"].items() if k != part}}) for part in whole["work"]),
-            json.dumps(whole | {"stages": [{"name": "x", "why": "w", "stays": True}]}),
+            json.dumps(whole | {"stages": [{"name": "x", "why": "w", "stays": True}]}), "[" * 100_000,
+            *(json.dumps(whole | {"stages": no}) for no in ({}, "", False)),
+            *(json.dumps(whole | {"work": whole["work"] | {part: "text"}}) for part in ("repos", "unread")),
+            *(json.dumps(whole | {"work": whole["work"] | {part: [{}]}}) for part in ("finished", "kept", "rest")),
         ]  # fmt: skip
         for i, text in enumerate(bad):
             (self.at / f"2020-01-01-0000{i:02}.json").write_text(text)
@@ -330,7 +365,7 @@ class Week(unittest.TestCase):
 
 
 T = "tidy.py"
-# (what is broken, old, new, in tidy.py and not week.py): a case must then fail.
+# (what is broken, old, new, T when it is in tidy.py and not in week.py): a case must then fail.
 BROKEN = [
     ("what is kept now", '(*work["rest"], *work["kept"])', 'work["rest"]'),
     ("what is open now", '(*work["rest"], *work["kept"])', 'work["kept"]'),
@@ -352,13 +387,21 @@ BROKEN = [
     ("the first report", "first.setdefault(what, (words, one[\"at\"]))", "first[what] = (words, one[\"at\"])"),
     ("named once", "back.setdefault((repo, branch or path), line)", "back.setdefault(what, line)"),
     ("another version", 'if one["v"] != 1:', "if False:"),
-    ("a time that is none", 'day(one["at"]), blind(one), ', "blind(one), "),
-    ("a record with no unread list", 'blind(one), stages.size', "stages.size"),
-    ("a record with no size", 'stages.size(one["stages"] or [])  #', "0  #"),
-    ("a record with a part missing", 'compare([one, one]), ', ""),
-    ("a record with no list of repos", ', unasked(one, "a repo")', ""),
+    ("a time that is none", 'day(one["at"]), ', ""),
+    ("a part that is no list", "if not all(isinstance(x, list)", "if not all(True"),
+    ("a record with no size", 'stages.size(one["stages"] or []), compare', "compare"),
+    ("a record with a part missing", ", compare([one, one])", ""),
+    ("a record with no list of repos", ', "unread", "repos")', ', "unread")'),
     ("a time out of range", ", OverflowError", ""),
-    ("a clock that was ahead", 'if one["at"] > now:', "if False:"),
+    ("one nested too deep", ", RecursionError", ""),
+    ("a clock that was ahead", 'if one["at"] > now + MEANWHILE:', "if False:"),
+    ("one that ended meanwhile", "now + MEANWHILE:", "now:"),
+    ("one that is later still", 'elif one["at"] <= now:', "else:"),
+    ("the order of time", 'return sorted(out, key=lambda one: one["at"]), bad', "return out, bad"),
+    ("a branch has no path", "                if name:\n", "                if True:\n"),
+    ("a clock ahead takes places", " and n[:-5] <= stem)", ")"),
+    ("the oldest's text", "(?:txt|json)", "(?:json)"),
+    ("someone's own file", "if NAME.fullmatch(n) and", 'if n.endswith(".json") and'),
     ("the private folder", 'holding.private("tidy", make)', 'holding.state_dir() / "tidy"'),
     ("a byte that is no text", 'errors="backslashreplace"', 'errors="strict"'),
     ("a part file", "temp.unlink(missing_ok=True)", "pass"),
@@ -380,8 +423,9 @@ BROKEN = [
     ("the whole days", "[r for r in records if not blind(r)]", "records"),
     ("a code in a repo's name", "shown(detail)", "detail"),
     ("a folder doctor cannot read", "except (OSError, holding.Refused) as exc:\n        return \"warn\"", "except OSError as exc:\n        return \"warn\""),
-    ("a half with no answer", 'week.record(NOW, seen.get("work"), seen.get("stages")), said', "week.record(NOW, seen.get(\"work\"), seen.get(\"stages\") or []), said", T),
-    ("a report that was not saved", "        print(f\"fleet tidy: the report was not saved: {shown(exc)}\", file=sys.stderr)\n        return 1", "        print(f\"fleet tidy: the report was not saved: {shown(exc)}\", file=sys.stderr)", T),
+    ("a half with no answer", "seen.get('stages')), said", "seen.get('stages') or []), said", T),
+    ("a report that was not saved", "            failed = 1\n    finally:", "    finally:", T),
+    ("a report nobody reads to its end", "    try:\n        with contextlib.redirect_stdout(said):\n            failed = report(seen)\n", "    try:\n        with contextlib.redirect_stdout(said):\n            failed = report(seen)\n        print(said.getvalue())\n", T),
     ("the end of a saved report", "    return failed\n\n\ndef before", "    return 0\n\n\ndef before", T),
     ("a code in a reason", "print(shown(line))", "print(line)", T),
     ("earlier ones not read", "    return 1 if bad else 0\n\n\ndef stages", "    return 0\n\n\ndef stages", T),

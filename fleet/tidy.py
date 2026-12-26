@@ -106,18 +106,17 @@ def report(seen: dict | None = None) -> int:
 def save_report() -> int:
     """The same, kept with those of the days before."""
     seen: dict = {}
-    said = io.StringIO()
+    said, end = io.StringIO(), ""
     try:
         with contextlib.redirect_stdout(said):
             failed = report(seen)
+        try:  # before it is printed, as nobody may read that to its end
+            end = f"Saved as {shown(week.save(week.record(NOW, seen.get('work'), seen.get('stages')), said.getvalue()))}\n"
+        except (OSError, holding.Refused) as exc:
+            print(f"fleet tidy: the report was not saved: {shown(exc)}", file=sys.stderr)
+            failed = 1
     finally:
-        print(said.getvalue(), end="")
-    try:
-        at = week.save(week.record(NOW, seen.get("work"), seen.get("stages")), said.getvalue())
-    except (OSError, holding.Refused) as exc:
-        print(f"fleet tidy: the report was not saved: {shown(exc)}", file=sys.stderr)
-        return 1
-    print(f"Saved as {shown(at)}")
+        print(said.getvalue() + end, end="")
     return failed
 
 

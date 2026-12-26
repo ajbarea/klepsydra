@@ -27,6 +27,7 @@ from holding import shown  # noqa: E402
 
 KEPT = 30  # reports; the oldest go
 LATE = 36 * 60 * 60  # seconds: one is due each day
+MEANWHILE = 60 * 60  # seconds: another save may end while this report still runs
 NAME = re.compile(r"\d{4}-\d\d-\d\d-\d{6}\.json")
 OURS = re.compile(r"\.?(\d{4}-\d\d-\d\d-\d{6})\.(?:txt|json)(?:\.\d+)?")  # a part file too
 TREES, BUILDS = "worktrees and branches", "Windows build folders"
@@ -72,14 +73,16 @@ def saved(now: float) -> tuple[list[Record], list[str]]:
             one = json.loads((folder() / name).read_text())
             if one["v"] != 1:
                 raise ValueError("another version")
-            day(one["at"]), blind(one), stages.size(one["stages"] or [])  # each reads what it needs
-            compare([one, one]), unasked(one, "a repo")
-        except (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError):
+            lists = [one["work"][k] for k in ("finished", "kept", "rest", "unread", "repos")] if one["work"] else []
+            if not all(isinstance(x, list) for x in (*lists, [] if one["stages"] is None else one["stages"])):
+                raise ValueError("a part that is no list")
+            day(one["at"]), stages.size(one["stages"] or []), compare([one, one])  # each reads what it needs
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError, RecursionError):
             bad.append(f"{name} cannot be read")
             continue
-        if one["at"] > now:  # a clock that was ahead: it would stay the last one, and be never late
+        if one["at"] > now + MEANWHILE:  # a clock that was ahead: it would stay the last, never late
             bad.append(f"{name} is dated in the future")
-        else:
+        elif one["at"] <= now:
             out.append(one)
     return sorted(out, key=lambda one: one["at"]), bad
 
@@ -115,7 +118,8 @@ def taken(one: Record) -> dict[What, str]:
 
 def staying(one: Record) -> dict[tuple[str, str, str], str]:
     """{(repo, "at", path) and (repo, "on", branch): what is there and why} for all that ONE keeps.
-    Work goes on in the same folder, or on the same branch in another place."""
+    Work goes on in the same folder, or on the same branch in another place. A branch with a new name,
+    and a moved folder with a new branch, are not known again."""
     out = {}
     work = one["work"] or {"rest": [], "kept": []}
     for f in (*work["rest"], *work["kept"]):
@@ -188,7 +192,7 @@ def save(one: Record, text: str) -> Path:
         finally:
             temp.unlink(missing_ok=True)
     every = os.listdir(at)
-    records = sorted(n for n in every if NAME.fullmatch(n))
+    records = sorted(n for n in every if NAME.fullmatch(n) and n[:-5] <= stem)  # none from a clock ahead
     if len(records) > KEPT:
         for name in every:
             if (own := OURS.fullmatch(name)) and own[1] < records[-KEPT][:-5]:
