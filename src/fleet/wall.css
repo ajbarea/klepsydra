@@ -88,6 +88,8 @@
   --band-gold: #c9a24a; /* a medallion's light */
   --heading: #e8c27a; /* a section's name on the settings page */
   --ivory: #f3ead7;
+  --hall: #6d57d6; /* the orchestrator's own ground: no worker's card and no state wears violet */
+  --hall-share: 40%; /* of it in his card, so words on it keep 4.5:1 */
   --working-ink: #000000; /* on --tone-working */
   --pill-mix: white; /* a pill's word: its tone lifted toward the ground's opposite */
   --glow-alpha: 62%;
@@ -2143,6 +2145,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   --text: #242220;
   --text-dim: #545250;
   --heading: #6b5110;
+  --hall-share: 26%;
   --fig-shadow: 0 5px 9px rgb(60 48 30 / 0.3); /* on paper a black one reads as smoke */
   --gold-ink: #7d5a00; /* the gold as ink: a line, a flag, a word */
   --text-needs: #8a5200;

@@ -1,0 +1,294 @@
+/* The cards grow into the window (#968), over cards.css's looks: cardfit.js placeWall reckons the grid and every size,
+   wall.js writes them here as custom properties. Two placings: "grown", the full cards, whose picture and words take the
+   room they have, and "filled", the smaller sizes in the same grid. In both every card is one size, no cell is empty, and the
+   first card (the orchestrator's) takes the cells to spare as one block. The phone's page has neither.
+   The orchestrator's own marks, at every size: a double frame, a crest with the word, a violet hall. */
+
+/* ---- His marks. None needs a figure to move, and none is amber or gold: amber means a session is asking. ---- */
+
+.crest { display: none; }
+:root:not(.served) .wall > .card.orchestrator {
+  --one: calc(1px / var(--t, 1)); /* a px of the window, whatever the card's own scale */
+  --hall-bg: color-mix(in oklab, var(--hall) var(--hall-share), var(--card-bg));
+  --frame: color-mix(in oklab, var(--text) 86%, var(--hall));
+}
+:root:not(.served) .wall > .card.orchestrator,
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator {
+  border: calc(3 * var(--one)) solid var(--frame);
+  border-radius: calc(16 * var(--one));
+  background: var(--hall-bg);
+  box-shadow: none;
+}
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { background: var(--hall-bg); }
+/* The frame's second line, and rays from behind him: drawn, never moving. */
+:root:not(.served) .wall > .card.orchestrator::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  inset: calc(2 * var(--one));
+  border: calc(1.5 * var(--one)) solid var(--frame);
+  border-radius: calc(11 * var(--one));
+  pointer-events: none;
+}
+:root:not(.served) .wall > .card.orchestrator::before,
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator::before {
+  --at: var(--hall-x, calc(var(--stand-in, 88px) / 2)) var(--hall-y, 72%);
+  content: "";
+  display: block;
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border: 0;
+  border-radius: calc(12 * var(--one));
+  background: repeating-conic-gradient(from 4deg at var(--at), color-mix(in oklab, var(--text) 13%, transparent) 0 5deg, transparent 5deg 15deg);
+  -webkit-mask-image: radial-gradient(circle var(--hall-r, 260px) at var(--at), #000 25%, transparent); /* raw-ok: a mask's full strength, no colour */
+  mask-image: radial-gradient(circle var(--hall-r, 260px) at var(--at), #000 25%, transparent); /* raw-ok: a mask's full strength, no colour */
+}
+:root:not(.served) .wall > .card.orchestrator .name { color: var(--text); } /* his character's gold would read as amber here */
+:root:not(.served) .wall > .card.orchestrator .crest {
+  grid-area: crest;
+  justify-self: start;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.18em 0.75em 0.18em 0.3em;
+  border: 1px solid var(--frame);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--hall) 34%, var(--card-bg));
+  color: var(--text);
+  font: 650 13px/1.3 var(--font);
+  white-space: nowrap;
+}
+.crest svg { flex: none; width: 1.4em; height: 1.4em; }
+.crest .star { fill: var(--hall); }
+.crest .shield { fill: currentColor; }
+/* On a full card the crest is over his name; in the smaller sizes beside it, or over his state. */
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) header,
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) header:has(.marks > :nth-child(4)) { grid-template-areas: "crest marks" "name name" "epithet epithet" "task task"; }
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator:not(.has-stand) header { grid-template-areas: "crest" "name" "task"; }
+
+/* ---- Filled: the smaller sizes. ---- */
+
+:root:not(.served) .wall[data-placed="filled"] {
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: none;
+  grid-auto-rows: 1fr; /* every row as high as the highest card needs, and an even share of what is left */
+  min-height: var(--fill, 0px);
+  box-sizing: border-box;
+}
+:root:not(.served) .wall.wall[data-placed="filled"] > .card.card { grid-column: auto; min-height: 0; }
+:root:not(.served) .wall.wall[data-placed="filled"] > .card.card[data-spare] { grid-column: span var(--spare-cols, 1); }
+/* A message ends at a whole line, wherever the card's own height ends it. */
+:root:not(.served) .wall[data-placed] > .card .said { display: flex; flex-direction: column; min-height: 0; }
+:root:not(.served) .wall[data-placed] > .card .said > * { flex: none; }
+:root:not(.served) .wall[data-placed] > .card .reply-line:has(.reply:not(:empty)) { flex: 1 1 0; min-height: 1lh; container-type: size; }
+:root:not(.served) .wall.wall[data-placed] > .card.card:not(.open-text) .said p.reply { -webkit-line-clamp: max(1, round(down, 100cqh / 1lh + 0.02)); }
+
+/* The orchestrator in a small size: the crest on a line of its own under his name, his state filled when he asks. */
+:root:not(.served) .wall[data-placed="filled"] > .card.orchestrator.orchestrator {
+  --hall-x: calc(var(--lead-w, 88px) / 2);
+  padding: calc(var(--space-2) + 3px) calc(var(--space-3) + 3px);
+  grid-template-rows: auto auto auto auto auto 1fr auto;
+  grid-template-areas:
+    "face name pill clear jump"
+    "face crest crest crest crest"
+    "face task task task task"
+    "meta meta meta meta meta"
+    "ask ask ask ask ask"
+    "said said said said said"
+    "menu note note note note";
+}
+:root:not(.served) .wall[data-placed="filled"][data-fit="brief"] > .card.orchestrator.orchestrator {
+  /* No row more than a worker's, or every row of the wall would grow by it: the crest shares his name's. */
+  padding-block: 3px;
+  grid-template-columns: var(--wall-face) fit-content(50%) minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto auto 1fr;
+  grid-template-areas:
+    "face name crest jump"
+    "face pill pill menu"
+    "task task task task"
+    "ask ask ask ask"
+    "said said said said";
+}
+/* One narrow cell: the crest says who he is, and to a screen reader the card's own label says his name. */
+:root:not(.served) .wall[data-placed="filled"][data-fit="brief"][data-lead-narrow] > .card.orchestrator .name { display: none; }
+:root:not(.served) .wall[data-placed="filled"][data-fit="brief"][data-lead-narrow] > .card.orchestrator .crest { grid-column: 2 / 4; padding-right: 0.5em; }
+:root:not(.served) .wall[data-placed="filled"][data-fit="brief"][data-lead-narrow] > .card.orchestrator { --lead-w: 68px; }
+:root:not(.served) .wall[data-placed="filled"][data-fit="brief"][data-lead-narrow] > .card.orchestrator .pill .mark { margin-right: 4px; }
+:root:not(.served) .wall[data-placed="filled"] > .card.orchestrator.has-loop:not(.dim) { padding-left: calc(var(--lead-w) + var(--space-3)); }
+:root:not(.served) .wall[data-placed="filled"] > .card.orchestrator .epithet.epithet { display: none; }
+:root:not(.served) .wall[data-placed="filled"] > .card.orchestrator .crest { margin-left: var(--head-gap); padding-block: 0; font-size: 12px; }
+:root:not(.served) .wall[data-placed="filled"] > .card.orchestrator.tone-needs .pill { background: var(--fill-needs); color: var(--needs-ink); padding-inline: 4px 6px; }
+:root:not(.served) .wall[data-placed="filled"] > .card.orchestrator.tone-error .pill { background: var(--danger-bg); color: var(--danger-ink); padding-inline: 4px 6px; }
+:root:not(.served) .wall[data-placed="filled"] > .card.orchestrator:is(.tone-needs, .tone-error) .pill :is(.age, .when) { color: inherit; }
+
+/* The last step before the page would scroll: a card with an ask or an error keeps one line of its task, so no row is higher for it. */
+:root:not(.served) .wall[data-placed="filled"][data-fold="4"] > .card:is(.asking, .tone-error, .orchestrator) .task { -webkit-line-clamp: 1; }
+
+/* ---- Grown: the full cards. Only the wall on screen is ever grown, never its unseen copy: its sizes are reckoned. ---- */
+
+#wall[data-placed="grown"] {
+  box-sizing: border-box;
+  height: calc(100vh - var(--outside)); /* follows a dragged edge by itself */
+  padding: var(--over) var(--wall-pad) var(--foot);
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  gap: var(--gy) var(--gx);
+}
+#wall[data-placed="grown"][data-split] { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+#wall[data-placed="grown"] > .card {
+  --t: var(--cell-t);
+  --fig: var(--cell-fig);
+  --cell-h: var(--cell-tall);
+  --one: calc(1px / var(--t));
+  --un: calc(var(--t) / var(--bar-t)); /* the bar's own scale, against the card's */
+  --bar-h: calc(42 * var(--bar-t) * var(--one));
+  --tall: calc(var(--cell-h) * var(--one) - var(--bar-h)); /* inside the card, over its bar */
+  --stand-w: calc(var(--fig) * var(--one));
+  --stand-h: calc(var(--fig) * var(--one) / var(--stand-a, 1));
+  --stand-out: calc(8 * var(--one));
+  --stand-in: calc((var(--fig) - 8) * var(--one));
+  --stand-over: min(var(--over-n) * var(--one), var(--stand-h) - var(--tall)); /* hung from over the card's edge, or stood on its bar */
+  --text-from: calc((var(--fig) - 8) * var(--one) + var(--space-3));
+  zoom: var(--t);
+  align-self: stretch;
+  min-height: 0;
+  margin-top: 0;
+  padding: var(--space-5) var(--space-6) 0 var(--text-from);
+  border-width: var(--one);
+}
+#wall[data-placed="grown"] > .card:is(.tone-needs, .tone-error):not(.orchestrator) { border-width: calc(2 * var(--one)); }
+#wall[data-placed="grown"] > .card[data-spare] {
+  --t: var(--first-t);
+  --fig: var(--first-fig);
+  --cell-h: var(--first-tall);
+  grid-column: span var(--spare-cols);
+  grid-row: span var(--spare-rows);
+}
+#wall[data-placed="grown"] > .card > * { flex: none; }
+#wall[data-placed="grown"] > .card > .meta > * { flex: none; }
+#wall[data-placed="grown"] > .card .said { flex: 1 1 0; min-height: auto; max-width: 74ch; font-size: 14.5px; line-height: 1.45; }
+#wall[data-placed="grown"] > .card .said .error { -webkit-line-clamp: 4; }
+#wall[data-placed="grown"] > .card .name { white-space: normal; overflow-wrap: anywhere; }
+#wall[data-placed="grown"] > .card.orchestrator .name { font-size: 26px; line-height: 1.05; }
+
+/* The nameplate: words alone, past the figure. What stands on the card is placed on the card itself. */
+#wall[data-placed="grown"] > .card header {
+  position: static;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name marks" "task task";
+  align-content: start;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+#wall[data-placed="grown"] > .card.has-menu header { padding-right: 24px; }
+#wall[data-placed="grown"] > .card.orchestrator header { grid-template-areas: "crest marks" "name name" "task task"; row-gap: var(--space-2); }
+#wall[data-placed="grown"] > .card :is(.epithet, .stage) { display: none; }
+#wall[data-placed="grown"] > .card .marks:not(:empty) {
+  position: static;
+  grid-area: marks;
+  justify-self: end;
+  align-self: center;
+  translate: none;
+  height: 15px;
+  margin-left: var(--space-3);
+  border-bottom: 1px solid var(--band-line);
+  border-radius: 6px;
+}
+#wall[data-placed="grown"] > .card .marks svg { width: 15px; height: 9px; flex: none; }
+#wall[data-placed="grown"] > .card .herald { left: var(--text-from); top: var(--space-5); bottom: auto; }
+
+/* A low card: the crest beside his name where both fit, else over it. */
+#wall[data-placed="grown"][data-low] > .card.orchestrator header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+#wall[data-placed="grown"][data-low] > .card.orchestrator .marks { order: 2; margin-left: 0; }
+#wall[data-placed="grown"][data-low] > .card.orchestrator .task { order: 3; flex: 1 0 100%; }
+
+/* An ask says all of its words while the card has the lines. */
+#wall[data-placed="grown"] > .card:not([data-tight~="4"]) .ask { flex-wrap: nowrap; align-items: flex-start; }
+#wall[data-placed="grown"] > .card:not([data-tight~="4"]) .ask .text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+#wall[data-placed="grown"] > .card:not([data-tight~="4"]) .ask .text > span { display: inline; }
+
+/* The figure's own box, wherever he stands: its light, its waves and its button go with it. */
+#wall[data-placed="grown"] > .card .look { left: 0; top: 0; right: auto; bottom: var(--bar-h); width: var(--stand-in); height: auto; scale: none; border-radius: 0; }
+#wall[data-placed="grown"] > .card.has-stand :is(.figure, video.loop) { left: calc(-1 * var(--stand-out)); top: calc(-1 * var(--stand-over)); width: var(--stand-w); height: var(--stand-h); }
+#wall[data-placed="grown"] > .card .aura { display: block; position: absolute; inset: auto; left: calc(-1 * var(--stand-out)); top: calc(-1 * var(--stand-over)); width: var(--stand-w); height: calc(var(--stand-hy, 0.5) * var(--stand-h) + var(--wall-face)); overflow: visible; }
+#wall[data-placed="grown"] > .card.orchestrator { --hall-r: calc(var(--stand-w) * 1.05); --hall-y: calc(var(--tall) - 0.3 * var(--stand-h)); }
+
+/* A theme of round portraits: the portrait stands in the figure's place, in the middle of its column. */
+#wall[data-placed="grown"] > .card:not(.has-stand) { --wall-face: min(var(--stand-w) * 0.74, var(--tall) * 0.7, 220 * var(--one)); }
+#wall[data-placed="grown"] > .card:not(.has-stand) .aura { display: contents; }
+#wall[data-placed="grown"] > .card:not(.has-stand) :is(.portrait, .look) {
+  position: absolute;
+  left: calc((var(--stand-w) - var(--wall-face)) / 2);
+  top: calc((var(--tall) - var(--wall-face)) / 2);
+  bottom: auto;
+  width: var(--wall-face);
+  height: var(--wall-face);
+  scale: none;
+  border-radius: 50%;
+}
+
+/* The state's bar, over the feet: as large on every card, whatever its words' scale. */
+#wall[data-placed="grown"] > .card > .actions {
+  zoom: calc(var(--bar-t) / var(--t));
+  min-height: 42px;
+  margin: auto calc(-1 * var(--space-6) * var(--un)) 0 calc(-1 * var(--text-from) * var(--un));
+}
+
+/* An action's answer keeps to two lines there: its title holds it all. */
+#wall[data-placed="grown"] > .card > .actions .note:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+/* A card higher than wide: the words, then the figure under them. */
+#wall[data-placed="grown"][data-cell="upright"] > .card:not([data-spare]),
+#wall[data-placed="grown"]:is([data-first="upright"], [data-first="pair"]) > .card[data-spare] { --text-from: var(--space-6); --stand-over: 0px; }
+#wall[data-placed="grown"][data-cell="upright"] > .card:not([data-spare]) .look,
+#wall[data-placed="grown"][data-first="upright"] > .card[data-spare] .look { top: auto; left: calc((100% - var(--stand-w)) / 2 + var(--stand-out)); height: var(--stand-h); }
+#wall[data-placed="grown"][data-cell="upright"] > .card:not([data-spare]) .aura,
+#wall[data-placed="grown"][data-first="upright"] > .card[data-spare] .aura { top: calc(var(--tall) - var(--stand-h)); left: calc((100% - var(--stand-w)) / 2); }
+#wall[data-placed="grown"][data-cell="upright"] > .card:not([data-spare]) > .actions,
+#wall[data-placed="grown"][data-first="upright"] > .card[data-spare] > .actions { margin-top: calc(var(--stand-h) * var(--un)); }
+#wall[data-placed="grown"][data-first="upright"] > .card.orchestrator { --hall-x: 50%; }
+#wall[data-placed="grown"][data-cell="upright"] > .card:not([data-spare]):not(.has-stand) :is(.portrait, .look),
+#wall[data-placed="grown"][data-first="upright"] > .card[data-spare]:not(.has-stand) :is(.portrait, .look) { left: calc((100% - var(--wall-face)) / 2); top: calc(var(--tall) - (var(--stand-h) + var(--wall-face)) / 2); }
+
+/* A large card nearly as high as wide: who and what across it, then the figure with the news at its side. */
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .look { top: auto; height: var(--stand-h); }
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .aura { top: calc(var(--tall) - var(--stand-h)); }
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare]:not(.has-stand) :is(.portrait, .look) { top: calc(var(--tall) - (var(--stand-h) + var(--wall-face)) / 2); }
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] :is(.said, .wrapup) { margin-left: calc(var(--stand-in) - var(--space-6) + var(--space-3)); padding-left: var(--space-5); border-left: var(--one) solid color-mix(in oklab, var(--frame) 45%, transparent); }
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .said { min-height: calc(var(--stand-h) - var(--space-7)); margin-top: var(--space-3); }
+
+/* A broad card: who and what in one column, the news in the next. */
+#wall[data-placed="grown"][data-first="broad"] > .card[data-spare] {
+  display: grid;
+  grid-template: "head said" auto "where said" auto "ask said" auto "wrap said" auto ". said" minmax(0, 1fr) "acts acts" auto / minmax(0, 1fr) minmax(0, 1.05fr);
+  column-gap: var(--space-7);
+}
+#wall[data-placed="grown"][data-first="broad"] > .card[data-spare] > header { grid-area: head; }
+#wall[data-placed="grown"][data-first="broad"] > .card[data-spare] .where { grid-area: where; }
+#wall[data-placed="grown"][data-first="broad"] > .card[data-spare] > .ask { grid-area: ask; }
+#wall[data-placed="grown"][data-first="broad"] > .card[data-spare] > .wrapup { grid-area: wrap; }
+#wall[data-placed="grown"][data-first="broad"] > .card[data-spare] > .said { grid-area: said; margin: 0 0 var(--space-3); padding: 0 24px 0 var(--space-7); border-left: var(--one) solid color-mix(in oklab, var(--frame) 45%, transparent); }
+#wall[data-placed="grown"][data-first="broad"] > .card[data-spare] > .actions { grid-area: acts; }
+
+/* His frame takes its own room inside the card. */
+#wall[data-placed="grown"] > .card.orchestrator { padding-right: calc(var(--space-6) + 3 * var(--one)); border-width: calc(3 * var(--one)); }
+#wall[data-placed="grown"] > .card.orchestrator > .actions { margin-inline: calc((3.5 * var(--one) - var(--text-from)) * var(--un)) calc((0.5 * var(--one) - var(--space-6)) * var(--un)); margin-bottom: calc(3.5 * var(--one) * var(--un)); border-radius: 0 0 8px 8px; }
+
+/* What a card too full gives up (tight.js): a message that goes leaves its Play on the ask's own line. */
+#wall[data-placed] > .card[data-tight]:is(.asking, .tone-error) .reply-line { flex: none; min-height: 0; container-type: normal; }
+#wall[data-placed="grown"] > .card[data-tight]:is(.asking, .tone-error) .said { display: grid; }
+
+/* An arrival's banner and light keep to the card's scale; a card moving between two shapes shows its new self at once and slides (wall.css). */
+@media (forced-colors: active) {
+  :root:not(.served) .wall > .card.orchestrator::before { display: none; }
+}

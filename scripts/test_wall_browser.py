@@ -251,20 +251,15 @@ def fit(wall):
 
 
 def grows(wall):
-    """A card that grows past the fold turns the wall compact."""
-    width, cards = 945, 4
-    need = comfortable_height(wall, width, cards)
-    page = wall.open(width, need + 20, cards)
-    before = page.evaluate(STATE)
-    # A button's note is the one text a comfortable card does not clamp; long enough to pass
-    # the fold when the footer takes the card's width under a figure (#821).
-    page.evaluate(
-        "() => { document.querySelector('.card .note').textContent = 'A long note. '.repeat(120); }"
-    )
+    """What a card has to say never resizes the wall (#968): a long note keeps to two lines, and a card too full for its words shows
+    them smaller. Smaller cards show only where full ones could not read."""
+    page = wall.open(945, 1000, 4)
+    sizes = "[...document.querySelectorAll('#wall > .card')].map((c) => { const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(); })"
+    before, was = page.evaluate(STATE), page.evaluate(sizes)
+    page.evaluate("() => { document.querySelector('.card .note').textContent = 'A long note. '.repeat(120); }")
     page.wait_for_timeout(SETTLE_MS)
     after = page.evaluate(STATE)
-    ok = before["density"] == "comfortable" and after["density"] == "compact"
-    wall.check(ok and not after["scrolls"], "a growing card re-checks Auto", after)
+    wall.check(before["density"] == after["density"] == "comfortable" and not after["scrolls"] and page.evaluate(sizes) == was, "a card with a long note moves nothing", [before, after])
     page.close()
 
 
@@ -295,9 +290,8 @@ def never_scrolls_comfortable(wall):
 
 
 def groups_pack_before_cards_shrink(wall):
-    """#968: where the wall groups its cards by state, each group starts a row. Before Auto takes a smaller card it drops
-    the groups' names and packs the cards, in the same order; a tall window shows the names, and so does a Comfortable
-    wall that must scroll."""
+    """#968: where the wall groups its cards by state, each group starts a row, which leaves holes. In Auto the cards fill one
+    grid, in the groups' order and without their names, at any height; a Comfortable wall that must scroll is read by its names."""
     look = """() => { const w = document.getElementById('wall'), cards = [...w.querySelectorAll(':scope > .card')].filter((c) => c.offsetHeight);
       return { density: w.dataset.density, brief: w.dataset.fit === 'brief', order: cards.map((c) => c.dataset.key), scrolls: document.documentElement.scrollHeight > innerHeight,
         heads: [...w.querySelectorAll(':scope > .lane-head')].filter((h) => h.offsetHeight).length, named: w.hasAttribute('data-lanes'),
@@ -309,7 +303,7 @@ def groups_pack_before_cards_shrink(wall):
     painted(page, "document.querySelectorAll('#wall > .card').length === 8")
     page.wait_for_timeout(SETTLE_MS)
     tall = page.evaluate(look)
-    wall.check(tall["heads"] >= 3 and tall["named"] and tall["density"] == "comfortable" and not tall["scrolls"], "a tall window shows the groups' names", tall)
+    wall.check(not tall["heads"] and not tall["named"] and tall["density"] == "comfortable" and not tall["scrolls"] and tall["empty"] < 100, "a tall window is filled, with no group's name in it", tall)
     page.set_viewport_size({"width": 1920, "height": 1000})
     page.wait_for_timeout(SETTLE_MS)
     packed = page.evaluate(look)
@@ -324,7 +318,7 @@ def groups_pack_before_cards_shrink(wall):
     page.set_viewport_size({"width": 1920, "height": 3000})
     page.wait_for_timeout(SETTLE_MS)
     back = page.evaluate(look)
-    wall.check(back == tall, "and the names come back with the room", [back, tall])
+    wall.check(back == tall, "and the full wall comes back with the room", [back, tall])
     page.close()
 
 
@@ -332,7 +326,7 @@ def picks_alike(wall, width):
     """#968: the size Auto picks for a window does not hang on the one shown before it. A wall that shows smaller cards
     rules a size far too tall out in one layout, which must never rule out one that fits: so just where each size of
     full card begins to fit, and a little over it, a wall that grew to that height wears what one that shrank to it
-    wears. In layout B, whose groups have names."""
+    wears."""
     look = "(() => { const w = document.getElementById('wall'); return [w.dataset.density, w.dataset.fit ?? '', w.hasAttribute('data-lanes'), w.dataset.cols, w.dataset.fold ?? '0'].join(' '); })()"
 
     def at(height, first):
@@ -343,7 +337,7 @@ def picks_alike(wall, width):
                 page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'", timeout=5000)
         return page.evaluate(look)
 
-    holds = {"names": lambda worn: worn.split(" ")[2] == "true", "full cards": lambda worn: worn.startswith("comfortable")}
+    holds = {"full cards": lambda worn: worn.startswith("comfortable")}
     page = app_wall(wall, width, 3000, crowd(3), "B")
     for n in (3, 8):
         for lead in (True, False):

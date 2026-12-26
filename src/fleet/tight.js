@@ -33,8 +33,15 @@ export function fitCards(cards, over, wear) {
   return left;
 }
 
+/** Whether what is in a card of a set height (cardfit.js placeWall) pushes its bar past its foot. */
+const spills = (card) => {
+  const bar = card.querySelector(".actions");
+  return bar.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom - card.clientTop * card.currentCSSZoom + 1;
+};
+
 /** Whether `card` runs past the foot of its figure, as the shared canvas draws it. */
 function over(card) {
+  if (card.parentElement.dataset.placed === "grown") return spills(card);
   const look = card.querySelector(".look");
   const art = look.querySelector(".figure");
   if (!look.clientHeight || !art.offsetWidth) return false;
@@ -63,7 +70,7 @@ function wordsOf(card) {
 }
 
 /** All that a card's height comes from: its words, seen or not, its kind, and the widths of card and figure. */
-const looksOf = (card) => [card.offsetWidth, card.offsetHeight, card.querySelector(".figure").offsetWidth, card.className, wordsOf(card)].join("|");
+const looksOf = (card) => [card.parentElement.dataset.placed, card.offsetWidth, card.offsetHeight, card.querySelector(".figure").offsetWidth, card.className, wordsOf(card)].join("|");
 const fitted = new WeakMap(); // each tight card's looks once fitted: with the same ones, its steps stand unmeasured
 
 /** `copy` is a clone of `card`: it stands as fitted as `card` does, so an unseen copy of the wall is measured only where it differs. */
@@ -80,7 +87,7 @@ export function carryFit(card, copy) {
  * button from under the pointer.
  */
 export function tighten(grid, only = [...grid.children]) {
-  const full = grid.dataset.density === "compact" ? [] : only.filter((el) => el.matches(FULL));
+  const full = grid.dataset.density === "compact" ? [] : only.filter((el) => el.matches(grid.dataset.placed === "grown" ? ".card" : FULL));
   const past = new Set();
   if (document.documentElement.classList.contains("served")) for (const card of full.filter(over)) past.add(card);
   else {
