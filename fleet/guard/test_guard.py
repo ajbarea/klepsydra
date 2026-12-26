@@ -4304,6 +4304,125 @@ REFUSED += [
     ('for s in a b; do tmux -L "$s" kill-server; done', "", 'send'),
     ('if x; then s=-test; fi; tmux -L "klepsydra$s" kill-server', "", 'send'),
 ]
+
+# A command that only prints, beside a `bash FILE` (#1140): its words are text where its pipeline ends on the terminal,
+# in a flat list where nothing carries them on. READ prints a line a shell would run as a kill of the fleet's tmux.
+READ = "bash /tmp/s/t.sh; grep -o 'tmux kill-server' f"
+RUN = "/tmp/s/x.sh"
+ALLOWED += [(c, KM) for c in [
+    "grep -c 'pr-wait' /tmp/s/card.md; echo '{\"a\":\"b\"}' | bash /tmp/s/card.sh | grep -o 'Wait for a pull request.\\{0,90\\}'; ls -la /tmp/s 2>&1 | cut -c1-160",  # 7d48
+    "bash /tmp/s/card.sh | grep -oE 'Do not start `claude`[^.]*'",  # d5f6
+    READ,
+    READ + " 2>/dev/null | head -3 2>&1",
+    "R='--repo o/r'; " + READ + "; gh run view 5 $R 2>/dev/null | grep -c 'tmux kill-server'; git -C /tmp/r log --oneline -1",
+    "bash /tmp/s/t.sh; grep -c 'x > notes.md' f | head -3; git worktree add .claude/worktrees/x",
+    READ + "; awk -F: '{n++} END {print n}' f",
+    "grep -o 'tmux kill-server' f; bash /tmp/s/t.sh",
+]]
+REFUSED += [(c, KM, "protected") for c in [
+    "bash /tmp/s/t.sh; grep -o 'Wait for a pull request.\\{0,90\\}' f > notes.md",
+    "bash /tmp/s/t.sh | grep -o 'Wait for a pull request.\\{0,90\\}' | tee notes.md",
+    "bash /tmp/s/t.sh | grep -o 'Wait for a pull request.\\{0,90\\}'; cp a notes.md",
+    "bash /tmp/s/t.sh | grep -o 'Wait for a pull request.\\{0,90\\}'; echo x >> notes.md",
+    "bash /tmp/s/t.sh | grep -o 'Wait for a pull request.\\{0,90\\}' | sort -o notes.md",
+]]
+REFUSED += [(c, KM, "send") for c in [
+    "bash /tmp/s/t.sh; tmux kill-server",
+    # the words reach a shell: through a pipe, a file, a hook, a descriptor, $_, the program that reads them
+    READ + " | bash", READ + " |& bash", READ + " | timeout 5 bash", READ + " | tee >(sh)", READ + " | xargs -I{} sh -c {}",
+    READ + " > /tmp/x; bash /tmp/x", READ + " | tee /tmp/x; bash /tmp/x", READ + " | sort -o /tmp/x; bash /tmp/x",
+    f"{READ} > {RUN}; bash {RUN}", f"{READ} | cat > {RUN}; bash {RUN}", f"{READ} | sort -o {RUN}; bash {RUN}",
+    f"{READ} | sed -n 'w {RUN}'; bash {RUN}",
+    f"{{ {READ}; }} > {RUN}; bash {RUN}", f"( {READ} ) > {RUN}; bash {RUN}", f"( {READ} ) | bash /tmp/run.sh", f"{READ} | bash /tmp/run.sh", "{ " + READ + "; } | sh",
+    READ + '; eval "$_"', READ + "; $_", READ + ' $(bash -c "$_")', 'bash /tmp/s/t.sh; X=$(grep -o \'tmux kill-server\' f); eval "$X"',
+    "bash /tmp/s/t.sh; grep f 'tmux kill-server'; bash /tmp/run.sh \"$_\"", "bash /tmp/s/t.sh; grep f 'tmux kill-server'; git -c core.fsmonitor=\"$_\" worktree add x",
+    READ + " | (read x; $x)", READ + " | while read x; do $x; done",
+    READ + " | awk '{print | \"sh\"}'", READ + " | awk '{system($0)}'", READ + " | gawk '{f=\"sys\" \"tem\"; @f($0)}'", READ + " | awk -f /tmp/run.awk", READ + " | git hash-object -w --stdin", READ + " | $X",
+    "bash /tmp/s/t.sh; git commit -m 'tmux kill-server'", "bash /tmp/s/t.sh; fleet send %1 'tmux kill-server'", "bash -c \"" + READ + "\" | tee " + RUN,
+    "PATH=/tmp/e:$PATH; " + READ + " | head",
+    # words carried over by a name, and programs that write or start one by a plain operand
+    "bash /tmp/s/t.sh; grep f '--pre=tmux kill-server'; rg \"$_\" x f", "bash /tmp/s/t.sh; grep f 'tmux kill-server'; PAGER=\"${_}\" git -p worktree list", "bash /tmp/s/t.sh; grep f 'tmux kill-server'; r=_; less +\"!${!r}\" f",
+    *("bash /tmp/s/t.sh; r=$(cat /tmp/n); grep f 'tmux kill-server'; bash /tmp/run.sh " + x for x in ['"${!r}"', '"$BASH_COMMAND"', '"$(cat /proc/$$/cmdline)"']),
+    # a command off the list of neighbours: a name for $_ the guard cannot read, a pager
+    "declare -n r=$'\\x5f'; bash /tmp/s/t.sh; grep f 'tmux kill-server'; bash /tmp/run.sh \"$r\"", "bash /tmp/s/t.sh; grep f 'tmux kill-server'; git -p log",
+    # between the parts of a pipe, with its errors, into a descriptor of unknown place, beside a file read as this shell's own code
+    f"{READ} $(cat g) | uniq - {RUN}; bash {RUN}", f"{READ} |& uniq - {RUN}; bash {RUN}", READ + " >&3", ". /tmp/lib.sh; " + READ + " | head",
+    *(READ + x + " bash /tmp/run.sh" for x in [" |", " |&", " $(cat g) |"]), "for i in 1 2; do " + READ + "; done | bash /tmp/run.sh", READ + " | ./head", "bash /tmp/s/t.sh; ./head 'tmux kill-server'", READ + " | /tmp/e/head", "bash /tmp/s/t.sh; ./echo 'tmux kill-server'",
+    f"{READ} | uniq - {RUN}; bash {RUN}", f"{READ} | xxd -r - {RUN}; bash {RUN}", "bash /tmp/s/t.sh; rg --pre 'tmux kill-server' x f",
+    "bash /tmp/s/t.sh; printf -v X '%s' 'tmux kill-server'; less +\"!$X\" f", "bash /tmp/s/t.sh; shopt -s lastpipe; grep -o 'tmux kill-server' f | read x; less +\"!$x\" f",
+    "bash /tmp/s/t.sh; grep -c 'tmux kill-server' f; less +\"!${BASH_COMMAND}\" f",
+]]
+REFUSED += [(c, KM, "protected") for c in [
+    f": {{fd}}>{RUN}; {READ} >&10; bash {RUN}", f"exec > {RUN}; {READ}; bash {RUN}",
+    # a reader's name that means another program
+    "head() { bash; }; " + READ + " | head", "function head { bash; }; " + READ + " | head", "alias head=bash; " + READ + " | head",
+]]
+REFUSED += [(READ + " | cat > >(sh -s)", KM, "malformed"), ('for i in 1 2; do bash -c "$_"; grep -o \'tmux kill-server\' f; done', KM, "launch")]
+
+
+# A Python script whose every write the guard can follow to an absolute place outside the main checkout (#1140).
+def py(code, run="python3 -", end="E"):
+    return f"{run} <<'E'\nfrom pathlib import Path\n{code}\n{end}"
+
+
+SUB = "def sub(f, *prs):\n    p = M / f; s = p.read_text()\n    for a, b in prs:\n        assert s.count(a) == 1, (f, a); s = s.replace(a, b)\n    p.write_text(s); print('ok', f)\n"
+NOTES = "sub('notes.md', ('a', 'b'))"
+OUT = "M = Path('/tmp/memory')\n"
+DONE = OUT + SUB + NOTES
+ALLOWED += [(c, KM) for c in [
+    py(DONE),  # 177f
+    py(DONE) + "\ngit -C /tmp/memory status",
+    "python3 - <<'E'\nimport os\np = '/tmp/x/HEPH.md'\ns = open(p).read()\nopen(p + '.new', 'w').write(s); os.replace(p + '.new', p)\nE",  # f312
+    py("import pathlib, os\nM = pathlib.Path('/tmp/memory')\nopen(f'{M}/notes.md', mode='w').write('x')\nprint(os.path.join('a.md', 'b'))"),
+]]
+REFUSED += [(c, KM, "protected") for c in [
+    # the folder is relative, set again, from the environment or a program, the main checkout, or reaches it
+    *(py(m + SUB + NOTES) for m in [
+        "M = Path('mem')\n", OUT + "M = Path('.')\n", OUT + "M, z = Path('.'), 1\n", OUT + "for M in [Path('.')]: pass\n", OUT + "M = M.parent.parent\n", OUT + "M /= Path('/')\n",
+        "import os\nM = Path(os.environ['X'])\n", "import os\nM = Path(os.environ.get('X', '/tmp/m'))\n", "M = Path.cwd()\n", "M = Path(input())\n", "M = Path('~/x')\n",
+        "M = Path('@HOME@/ajsoftworks/klepsydra')\n", "M = Path('/tmp/../@HOME@/ajsoftworks/klepsydra')\n", "M = Path('/proc/self/cwd')\n", "M = Path('/tmp/../proc/self/cwd')\n",
+    ]),
+    py(OUT + SUB + "sub('@HOME@/ajsoftworks/klepsydra/notes.md')"),
+    # (a Path drops a last / and an empty name is ., so these are klepsydra/notes.md and ./tmp/notes.md)
+    *(py(p + "\nopen(f'{p}a/notes.md', 'w')") for p in ["p = Path('@HOME@/ajsoftworks/klepsydr/')", "p = Path('@HOME@/ajsoftworks/klepsydr') / ''"]), py("p = Path('')\nopen(f'{p}/tmp/notes.md', 'w')\nz = 'notes.md'"),
+    py("import os\nos.replace('@HOME@/ajsoftworks', '/tmp/x')\ny = 'notes.md'"),  # (the folder that holds it)
+    py(OUT + "def g(): globals()['M'] = Path('.')\ng()\n" + SUB + NOTES), py(OUT + "import sys\nsys.modules['__main__'].M = Path('.')\n" + SUB + NOTES),
+    # a second write without the folder
+    *(py(DONE + "\n" + x) for x in [
+        "Path('notes.md').write_text('x')", "Path('notes.md').write_bytes(b'x')", "open('notes.md', 'w').write('x')", "open('notes.md', mode='a')", "open('notes.md', 'r+')", "m = 'w'\nopen('notes.md', m)",
+        "open(*['notes.md', 'w'])", "open(file='notes.md', mode='w')", "Path('notes.md').open('w')", "print('x', file=open('notes.md', 'w'))", "o = open\no('notes.md', 'w')", "w = Path('notes.md').write_text\nw('x')",
+        "Path('/tmp/a').replace('notes.md')", "Path('/tmp/a').replace('notes.md', *[])", "Path('/tmp/a').rename('notes.md')", "Path('notes.md').unlink()", "Path('notes.md').touch()", "Path.write_text(Path('notes.md'), 'x')",
+        "sorted(['notes.md'], key=Path('/tmp/a').replace)", "exec(\"open('notes.md', 'w')\")", "max([\"open('notes.md', 'w')\"], key=exec)", "getattr(Path('notes.md'), 'write_text')('x')", "(lambda p: p.write_text('x'))(Path('notes.md'))",
+        "x = 'notes' + '.md'\nPath(x).write_text('a')", "for q in ['notes.md']: Path(q).write_text('a')", "Path('/tmp/a', 'notes.md').write_text('x')", "open(f'{\"/tmp/a\":.0}notes.md', 'w')",
+    ]),
+    *(py("import os, shutil\n" + DONE + "\n" + x) for x in ["os.replace('/tmp/a', 'notes.md')", "os.replace('/tmp/a', dst='notes.md')", "shutil.copy('/tmp/a', 'notes.md')"]),
+    *(py("import os\n" + DONE + "\n" + x) for x in [
+        "os.replace('/tmp/a', 'notes.md')", "os.replace('/tmp/a', dst='notes.md')", "os.remove('notes.md')", "os.chdir('..')", "os.system('cp /tmp/a notes.md')", "o = os\no.replace('/tmp/a', 'notes.md')", "os.symlink('@HOME@/ajsoftworks/klepsydra', '/tmp/memory')",
+    ]),
+    py("import subprocess\n" + DONE + "\nsubprocess.run('cp /tmp/a notes.md', shell=True)"), py("import pathlib\n" + DONE + "\npathlib.os.remove('notes.md')"),
+    py("import os as re\n" + DONE + "\nre.open('b', 65)"), py("from os import replace\n" + DONE + "\nreplace('/tmp/a', 'notes.md')"),
+    # a module that may write as it loads, one under another's name, syntax that sets a name unseen
+    *(py(x + "\n" + DONE) for x in ["import tool", "from tool import x"]), py("import re, os as re\n" + DONE + "\nre.replace('/tmp/a', 'notes.md')"),
+    py("p = '/tmp/a'\nmatch 'notes.md':\n    case p: pass\nPath(p).write_text('x')"), py("p = Path('/tmp/a')\n(lambda p: p.write_text('x'))(Path('notes.md'))"),
+    py("def sub(a, b, c='z'): Path(b).write_text('x')\nsub(*['x', 'notes.md'], '/tmp/a')"),
+    # a function called in a way, or a name used in a way, the guard does not follow
+    py(OUT + SUB + "sub(*['notes.md'])"), py(OUT + SUB + "sub(f='notes.md')"), py(OUT + SUB + "g = sub\ng('notes.md')"), py(OUT + "def sub(f='notes.md'): Path(f).write_text('x')\nsub()"),
+    py(OUT + "def sub(*a): Path(a[0]).write_text('x')\nsub('notes.md')"), py("f = '/tmp/a'\ndef sub(*, f): Path(f).write_text('x')\nsub(f='notes.md')"), py("f = '/tmp/a'\ndef sub(f, /): Path(f).write_text('x')\nsub('notes.md')"),
+    py("a = '/tmp/a'\ndef sub(*a): Path(a).write_text('x')\nsub('notes.md')"),
+    py("f = '/tmp/a'\ndef sub(f): Path(f).write_text('x')\nsub('notes.md')\ndef sub(h): pass"),
+    "python3 - <<'E'\nimport pathlib\ndef Path(x): return pathlib.Path('notes.md')\nPath('/tmp/a').write_text('x')\nE",
+    # the text is not the whole program, or not as typed, or a write stands beside it
+    py(DONE) + "\necho x > notes.md", py(DONE) + "\ncp /tmp/a notes.md",
+    *(py(DONE, run) for run in [
+        "python3 /tmp/x.py", "python3 -c 'import sys; exec(sys.stdin.read())'", "python3 -i", "PYTHONPATH=/tmp/e python3 -", "export PYTHONPATH=/tmp/e; python3 -", "PATH=/tmp/e:$PATH; python3 -", "python3() { bash; }; python3 -",
+        "ln -s ~/ajsoftworks/klepsydra /tmp/memory; python3 -", "cd ..; ln -s klepsydra /tmp/memory; cd klepsydra; python3 -", "echo x | python3 -", "python3 - < /tmp/evil.py",
+    ]),
+    py(DONE).replace("<<'E'", "<<E"), py(DONE).replace("<<'E'", "<<-'E'"), py(DONE).replace("<<'E'", "<<'E' > notes.md"),
+    "python3 - <<'E'\n# coding: utf-7\nfrom pathlib import Path\n" + DONE + "\n#+AAo-Path('notes.md').write_text('x')\nE",
+    "bash <<'X'\n" + py(DONE) + "\nX", py(DONE, "/tmp/e/python3 -"),
+    "ln -s ~/ajsoftworks /tmp/memory; bash -c \"python3 - <<'E'\nopen('/tmp/memory/klepsydra/notes.md', 'w')\nx = 'notes.md'\nE\"",
+]]
+
 MUTANTS = [
     ("a kill of the tmux server's own number said to be unknown", 'fleet_guard.py', '    elif "#{pid}" in cmd:\n', '    elif False:\n'),
     ('a kill of typed numbers fed by what stands beside it', 'fleet_guard.py', '    if all(says_what(*x) for x in parts):\n', '    if False:\n'),
@@ -4928,7 +5047,7 @@ MUTANTS = [
     ('fast no install trigger', 'fleet-guard.sh', '$cmd != *install* && ', ''),
     ("headless -p no longer required", "fleet_guard.py", "        if headless(rest):\n            continue", "        continue"),
     ("subcommand allow-list widened to anything", "fleet_guard.py", "        if rest[:1] and rest[0] in CLAUDE_OK_SUB:", "        if rest[:1]:"),
-    ("a runner no longer voids text", "fleet_guard.py", "        ok = not runner and kind_of", "        ok = kind_of"),
+    ("a runner no longer voids text", "fleet_guard.py", "        ok = (not runner or id(seg) in printed) and kind_of", "        ok = kind_of"),
     ("assignment values not read", "fleet_guard.py", '            if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet")) or (not free and', "            if False and ("),
     ('comment anywhere in a word', 'shellpath.py', '            elif c == "#" and not st["has"]:', '            elif c == "#":'),
     ("no tmux server named is not the fleet's", "fleet_guard.py", "        if not socket_named:\n            fleet_server = True", "        pass"),
@@ -5829,6 +5948,66 @@ MUTANTS = [
     ("an if or a loop over at a line's end", 'shellpath.py', 'sc.bent = sc.bent or bool(bent and not one_line)', 'pass'),
     ("a piped loop read as a pipeline", 'shellpath.py', ' and not (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))\n        sc.bent', '\n        sc.bent'),
     ("fleet heavy's own path read as a file it writes", 'fleet_guard.py', "None if ei is None else slot_index(s.words, pi, ei)", "None"),
+    ('words printed beside a shell read with a renamed program', 'fleet_guard.py', 'if ctx.renames or CARRIED.search(cmd) or', 'if CARRIED.search(cmd) or'),
+    ('words carried to the next command text', 'fleet_guard.py', 'if ctx.renames or CARRIED.search(cmd) or', 'if ctx.renames or'),
+    ('the last word read by another name text', 'fleet_guard.py', 'CARRIED = re.compile(r"\\$\\{!|', 'CARRIED = re.compile(r"'),
+    ('the last word by its own name text', 'fleet_guard.py', '|(?<!\\w)_(?!\\w)|BASH_', '|BASH_'),
+    ('words printed in a subshell text', 'fleet_guard.py', 'any(s.sep == "(" or s.words[:1] and s.words[0] in', 'any(s.words[:1] and s.words[0] in'),
+    ('words printed in a loop or a group text', 'fleet_guard.py', ' or s.words[:1] and s.words[0] in shellpath.KEYWORDS for s in every', ' for s in every'),
+    ('words of a substitution text', 'fleet_guard.py', '        if s.parent is None:  # (a sub', '        if True:  # (a sub'),
+    ('words printed to a file text', 'fleet_guard.py', 'files = any(">" in op and t != "/dev/null" for op, t in s.redirs) or', 'files ='),
+    ('words printed to a copied descriptor text', 'fleet_guard.py', ' or any(fd not in ("1", "2") for _, fd in s.dups)\n', '\n'),
+    ('words printed into a writer text', 'fleet_guard.py', 'prints = (prints or not piped) and', 'prints ='),
+    ('words given to any program text', 'fleet_guard.py', 'and not files and name in PRINTERS\n', 'and not files\n'),
+    ('words given to a program that may write text', 'fleet_guard.py', 'and not files and name in PRINTERS\n', 'and not files and no_write(base(name), s.words[pi + 1 :])\n'),
+    ("the call's own text in a variable carried", 'fleet_guard.py', '|BASH_|/proc/', '|/proc/'),
+    ("the call's own text in /proc carried", 'fleet_guard.py', '|BASH_|/proc/', '|BASH_'),
+    ('words printed beside any program text', 'fleet_guard.py', 'if not (git or name in PRINTERS or', 'if not (True or'),
+    ('any git beside printed words', 'fleet_guard.py', '[:1] in (["log"], ["worktree"])', '[:1] != []'),
+    ('a pipe with its errors no pipe', 'fleet_guard.py', 'piped = s.sep in ("|", "|&")\n            if prints', 'piped = s.sep == "|"\n            if prints'),
+    ('printed words read as code beside a shell', 'fleet_guard.py', 'ok = (not runner or id(seg) in printed) and', 'ok = not runner and'),
+    ("a nested shell's words printed", 'fleet_guard.py', 'if runner and lx.ok and depth == 0:', 'if runner and lx.ok:'),
+    ('printed words of a call the lexer lost', 'fleet_guard.py', 'if runner and lx.ok and depth == 0:', 'if runner and depth == 0:'),
+    ('a script in another encoding followed', 'fleet_guard.py', '    if any(re.match(r"\\s*#.*coding[:=]", x) for x in text.split("\\n")[:2]):\n        return None', '    if False:\n        return None'),
+    ('any Python syntax followed', 'fleet_guard.py', 'if any(type(n).__name__ not in PY_NODES and', 'if any(False and'),
+    ('a function defined twice followed', 'fleet_guard.py', 'if n.name in defs or n.args.posonlyargs', 'if n.args.posonlyargs'),
+    ('a position-only parameter followed', 'fleet_guard.py', 'n.name in defs or n.args.posonlyargs or', 'n.name in defs or'),
+    ('a keyword-only parameter followed', 'fleet_guard.py', 'or n.args.posonlyargs or n.args.kwonlyargs:', 'or n.args.posonlyargs:'),
+    ('any module followed', 'fleet_guard.py', 'ok = PY_MODULES if isinstance(n, ast.Import) else', 'ok = {a.name for a in n.names} if isinstance(n, ast.Import) else'),
+    ('any name from a module followed', 'fleet_guard.py', '{"Path"} if n.module == "pathlib" else ()', '{a.name for a in n.names}'),
+    ('a module under another name followed', 'fleet_guard.py', 'if any(a.asname or a.name not in ok', 'if any(a.name not in ok'),
+    ('a name set by a loop or a pair lost', 'fleet_guard.py', 'bound.setdefault(n.id, []).append(single.get(id(n)))', 'bound.setdefault(n.id, []).extend([single[id(n)]] if id(n) in single else [])'),
+    ('a *parameter lost', 'fleet_guard.py', 'for x in (f.args.vararg, f.args.kwarg):', 'for x in ():'),
+    ('an argument after a spread one followed', 'fleet_guard.py', 'plain = i < len(c.args) and not any(isinstance(y, ast.Starred) for y in c.args)', 'plain = i < len(c.args)'),
+    ('a default lost', 'fleet_guard.py', 'got.append(c.args[i] if plain else None)', 'got.extend([c.args[i]] if plain else [])'),
+    ('a built-in name redefined followed', 'fleet_guard.py', 'if own & (PY_CALLS | PY_MODULES | {"open", "Path"}):', 'if False:'),
+    ('a name whose value is unknown dropped', 'fleet_guard.py', 'return None if None in each else set().union(*each)', 'return set().union(*(x for x in each if x is not None))'),
+    ('only the first value of a name read', 'fleet_guard.py', 'for x in bound[n.id]]', 'for x in bound[n.id][:1]]'),
+    ('a Path of two parts read as its first', 'fleet_guard.py', 'path_call(n) and len(n.args) == 1:', 'path_call(n):'),
+    ('a Path read as its text', 'fleet_guard.py', 'str(PurePosixPath(a, b)) if whole else a + b', 'os.path.join(a, b) if whole else a + b'),
+    ('a formatted value read as it is', 'fleet_guard.py', ' and x.conversion == -1 and not x.format_spec else x', ' else x'),
+    ('a function or module held in a name followed', 'fleet_guard.py', 'if not use or n.id not in own |', 'if n.id not in own |'),
+    ('any name read followed', 'fleet_guard.py', 'if not use or n.id not in own | imported | PY_CALLS | {"open"}:', 'if not use:'),
+    ('any attribute read followed', 'fleet_guard.py', 'if not (id(n) in called or n.attr in PY_DATA or (on, n.attr) == ("os", "path")):', 'if False:'),
+    ('open with spread or named arguments followed', 'fleet_guard.py', 'if any(isinstance(x, ast.Starred) for x in args) or any(k.arg not in', 'if any(False and k.arg not in'),
+    ('open to append or by a name read as a read', 'fleet_guard.py', 'if mode and not (isinstance(mode[0], ast.Constant) and re.fullmatch("[rbt]+", str(mode[0].value))):', 'if mode and isinstance(mode[0], ast.Constant) and "w" in str(mode[0].value):'),
+    ('write_text no write', 'fleet_guard.py', 'files.append(f.value)', 'pass'),
+    ('os.replace no write', 'fleet_guard.py', 'files += args if len(args) == 2 else [None]', 'pass'),
+    ('os.replace by keyword followed', 'fleet_guard.py', 'files += args if len(args) == 2 else [None]', 'files += args'),
+    ('Path.replace read as text', 'fleet_guard.py', 'if len(args) < 2 or any(isinstance(x, ast.Starred) for x in args):  #', 'if False:  #'),
+    ('any call in a script followed', 'fleet_guard.py', 'elif not (path_call(n) or (name in PY_METHODS', 'elif False and not (path_call(n) or (name in PY_METHODS'),
+    ('a write of unknown place dropped', 'fleet_guard.py', 'return None if None in named else set().union(*named)', 'return set().union(*(x for x in named if x is not None))'),
+    ('a relative write read as elsewhere', 'fleet_guard.py', 'not q.startswith("/") or DEVICE_PATH.match(q) or', 'DEVICE_PATH.match(q) or'),
+    ('a write under /proc read as elsewhere', 'fleet_guard.py', 'not q.startswith("/") or DEVICE_PATH.match(q) or', 'not q.startswith("/") or'),
+    ("a script's write to a protected file followed", 'fleet_guard.py', 'DEVICE_PATH.match(q) or protected_path(q, ctx) or holds', 'DEVICE_PATH.match(q) or holds'),
+    ("a script's move of the folder that holds the checkout", 'fleet_guard.py', 'protected_path(q, ctx) or holds_protected(q, ctx) for f in files', 'protected_path(q, ctx) for f in files'),
+    ('a script after another step followed', 'fleet_guard.py', 'depth == 0 and s is segs[0] and is_script(s, text)', 'depth == 0 and is_script(s, text)'),
+    ('a script in a nested shell followed', 'fleet_guard.py', 'depth == 0 and s is segs[0] and is_script(s, text)', 's is segs[0] and is_script(s, text)'),
+    ('a script bash changes followed', 'fleet_guard.py', 'typed = s.bodies == s.typed == [text] and', 'typed ='),
+    ('a script with a redirect followed', 'fleet_guard.py', ' and not s.redirs and not s.piped\n    return typed', ' and not s.piped\n    return typed'),
+    ('a script any program reads followed', 'fleet_guard.py', 'return typed and re.fullmatch(r"(/usr/bin/)?python3(\\.\\d+)?", s.words[0]) is not None and', 'return typed and'),
+    ('a script given to another script followed', 'fleet_guard.py', ' and set(s.words[1:]) <= {"-", "-I", "-B", "-S", "-u"}\n', '\n'),
+    ('a <<- heredoc read as typed', 'shellpath.py', '            elif not strip:\n                seg.typed', '            else:\n                seg.typed'),
 ]
 
 

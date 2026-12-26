@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch fix/guard-1140 (#1140): two harmless calls from the main checkout pass
+- **Slice**: `fleet_guard.py` `printed_only` (beside a `bash FILE`, the words of a pipeline of `PRINTERS` in a flat list are text, unless `CARRIED`) and `script_writes` / `writes_elsewhere` (a whole `python3 - <<'E'` first in the call passes when every file it writes is known, absolute and unprotected);
+  `shellpath.py` `Seg.typed` (the heredoc bodies bash passes on as typed). Both only turn a refusal round: `script_writes` runs when `check_code` is about to refuse.
+- **Decided**: a name stands for every value the script gives it anywhere; anything not on the lists is unknown and stays refused. Quoted text written to a file beside a shell stays code: the shell may run that file.
+- **Verify**: `make test-guard`; the rows from `READ =` on and the mutants from "words printed beside a shell read with a renamed program" on hold each decision.
+- **Next**: review, green CI, merge; the installed guard changes at the next install.
+
 ## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
 - **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
   pill in its status sheet. A list that lands while the drawer is open joins it; a drawer that opens with the page is no look until it is shut.
