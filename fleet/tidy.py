@@ -78,7 +78,7 @@ def briefing_report() -> int:
         for line in found:
             print(f"  line {line.number}: {shown(line.why)}: {shown(cut(line.text))}")
     try:
-        files = briefing.undated(at, today)
+        files, shut = briefing.undated(at, today)
     except unread as exc:
         print(f"briefing files: not looked at: {shown(exc)}")
         return 1
@@ -87,7 +87,9 @@ def briefing_report() -> int:
         print("  (a README.md with `owner:` and `expires:` covers its folder; or move the files to their repo)")
     for said in files:
         print(f"  {shown(said)}")
-    return failed
+    for said in shut:
+        print(f"briefing files: not looked at: {shown(said)}")
+    return 1 if shut else failed
 
 
 def report() -> int:
