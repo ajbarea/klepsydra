@@ -12,6 +12,12 @@
 - **Verify**: `node --test src/ui-parts.test.js src/fleet-drawers.test.js`; `node scripts/ui-parts.mjs`.
 - **Next**: `make pre-push`, green CI, merge; then #1126 to #1129, one worker each.
 
+## Branch fix/guard-1140 (#1140): two harmless calls stay refused, and tests hold why
+- **Slice**: tests and one paragraph in `docs/fleet-guard.md`; the guard's code is main's. 115 refused rows and 6 allowed ones in `test_guard.py`, from `GREP =` on.
+- **Decided**: no rule for either call. Rules that let them pass helped 6 of 1,046 logged refusals and review broke both (d5d1d4cb); advice that led their refusals reached 9, and its first form led to the write itself (72ec37fc, 2b0f963f).
+- **Verify**: `fleet heavy bash fleet/guard/test_all.sh checks`. With text beside a shell read as text, or a script's relative names not judged, the rows turn red.
+- **Next**: green CI, merge; it closes #1140. Nothing to install.
+
 ## Branch feat/one-drawer-rules-1072 (#1072, slice 3): two tests hold the one drawer
 - **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing it can recognise opens as a panel on the right edge; 77 planted breaches of 20 kinds are each found, and 20 lines that must stay allowed are. The wall suite's `every_drawer`
   runs every row of #1072's table on all four drawers at 1920, 1280, 960 and 450. A new drawer is named in both.

@@ -102,6 +102,13 @@ way it named fails; `--right` takes a mark back) and keeps the call, secrets red
 as a case for the guard's tests. `fleet guard misfires` judges the marked ones again with
 this checkout's guard, `log` lists the last refusals, and `stats` gives refusals per 100
 guarded calls. Marking changes no verdict: the call stays refused.
+
+Two harmless shapes stay refused (#1140). Beside a shell, any quoted text counts as code (`bash t.sh | grep -o 'a.*b'`),
+because a variable, a file or a descriptor can carry it to that shell. In a script, a relative name counts as a file in the
+folder the call stands in, even when the script joins it to another folder. Instead, give the shell a call of its own, but only
+when the text is not what it runs, and write a script's file as one absolute path in one string. Rules that let both shapes pass
+were tried and broken in review (#1145); `test_guard.py` keeps every way that broke them.
+
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
 reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
