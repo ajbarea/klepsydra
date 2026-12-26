@@ -4,7 +4,8 @@
 // way to a smaller one, the wall drops the names of its groups (rooms.js lanes) and packs the cards, still in the
 // groups' order: each group starts a row of its own, which costs far more room than a card. Past the smallest,
 // finished cards fold into one line, then resting ones keep only their name and state, then a working
-// card's message waits for its click, then the resting ones join the line. A card that is working, asking or in error never folds. Kept free of the DOM: `fits` measures (wall.js).
+// card's message waits for its click, then the resting ones join the line, and last the rows of the app's one grid (`placed`)
+// stop being even. A card that is working, asking or in error never folds. Kept free of the DOM: `fits` measures (wall.js).
 
 /** Each size's narrowest card, and the width past which another column is better than a wider card. */
 export const SIZES = {
@@ -15,7 +16,7 @@ export const SIZES = {
 /** A few cards may grow this much past `most`, so three fill a wide wall. */
 export const STRETCH = 1.35;
 
-/** The steps, largest first: the card's size, whether the groups are packed, and how much has folded (1: the finished; 2: the resting too; 3: and the working cards' messages; 4: the resting ones whole). */
+/** The steps, largest first: the card's size, whether the groups are packed, and how much has folded (1: the finished; 2: the resting too; 3: and the working cards' messages; 4: the resting ones whole; 5: and each row its own height, on the app's wall alone). */
 export const STEPS = [
   { size: "comfortable", packed: false, fold: 0 },
   { size: "comfortable", packed: true, fold: 0 },
@@ -26,10 +27,11 @@ export const STEPS = [
   { size: "brief", packed: true, fold: 2 },
   { size: "brief", packed: true, fold: 3 },
   { size: "brief", packed: true, fold: 4 },
+  { size: "brief", packed: true, fold: 5 },
 ];
 
 /** The steps a saved `choice` of density may take: Comfortable never shrinks, Compact starts there. A wall without `groups` has none to pack. `placed`: the app's wall, whose full cards are reckoned (placeWall) and whose smaller ones fill one grid, so no group starts a row. */
-export const stepsFor = (choice, groups = true, placed = false) => (placed && choice !== "comfortable" ? STEPS.filter((s) => s.packed && s.size !== "comfortable") : STEPS.filter((s) => (choice === "comfortable" ? s.size === "comfortable" : choice !== "compact" || s.size !== "comfortable") && (groups || !s.packed || s.size === "brief")));
+export const stepsFor = (choice, groups = true, placed = false) => (placed && choice !== "comfortable" ? STEPS.filter((s) => s.packed && s.size !== "comfortable") : STEPS.filter((s) => s.fold < 5 && (choice === "comfortable" ? s.size === "comfortable" : choice !== "compact" || s.size !== "comfortable") && (groups || !s.packed || s.size === "brief")));
 
 /**
  * The column counts to try for `n` cards of `size` in `width` px with `gap` between them, fewest first:

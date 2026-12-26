@@ -2283,6 +2283,8 @@ let shownRoom = ""; // the window's room the last fit was made for: its width le
 let measured = null; // the size Auto last measured for that room, for Settings to name; none before it has
 let laidHeight = -1; // the wall's height as the last look left it
 let laidWidth = -1; // and its width, all that a docked drawer changes where the cards fill the window
+let laidUnder = -1; // and the height of what stands under it
+const underWall = () => foldLine.offsetHeight + queueSection.offsetHeight;
 let [barTall, barWide] = [0, 0]; // the bar's height at the last look, and the window's width then
 let shownFit = null; // the last fit: { size, packed, fold, columns, fits }; none before the first look, or on a phone
 let foldOpen = false; // the finished cards' line was opened: they show again
@@ -2309,7 +2311,8 @@ function wearFit(grid, f) {
   const set = (name, value) => (value === null ? grid.removeAttribute(name) : grid.getAttribute(name) !== value && grid.setAttribute(name, value));
   grid.dataset.density = f?.size === "comfortable" ? "comfortable" : "compact";
   set("data-fit", f?.size === "brief" ? "brief" : null);
-  set("data-fold", f?.fold ? String(f.fold) : null);
+  set("data-fold", f?.fold ? String(Math.min(f.fold, 4)) : null);
+  grid.toggleAttribute("data-own-rows", f?.fold >= 5);
   set("data-cols", f?.columns ? String(f.columns) : null); // a phone says a size alone: its columns are the CSS's
   grid.toggleAttribute("data-lanes", !f?.packed && hasGroups(grid));
   if (f?.columns) grid.style.setProperty("--cols", f.columns);
@@ -2419,13 +2422,24 @@ function repaintRest() {
   }
 }
 
-/** While an edge is dragged the grown cards keep their places and follow it; the shape is looked at once the drag pauses. */
+/**
+ * While an edge is dragged the cards keep their places and follow it; the shape is looked at once the drag pauses. A window that
+ * jumps (a snap) may leave no room for the shape: the full cards are looked at now, and the smaller ones take the columns the
+ * width holds until they are, so the page never runs wide.
+ */
 function followEdge() {
-  if (!shownFit?.grown || !wall.offsetWidth) return;
+  if (!wall.dataset.placed || !shownFit || !wall.offsetWidth) return;
+  if (!shownFit.grown) {
+    const { width } = wallRoom();
+    const top = columnsFor(shownFit.size, wall.querySelectorAll(":scope > .card").length, width, parseFloat(getComputedStyle(wall).columnGap) || 0).at(-1);
+    if (top < shownFit.columns) wearFit(wall, (shownFit = { ...shownFit, columns: top }));
+    return;
+  }
   const { outside, ...room } = wallRoom([queueSection]);
   const { cols, rows, block } = shownFit.grown;
   const p = placeWall({ ...wallCards(), ...room, shape: { cols, rows, block } });
   if (p) wearPlacing(p, outside, shownFit.cut);
+  else showDensity();
 }
 
 /** The smaller sizes fill what the window has left, their rows even; under a hand-picked Compact a few cards stop at a card's height. */
@@ -2455,6 +2469,7 @@ function wallProbe() {
     return c;
   };
   const top = copy(bar);
+  if (edge.dockedWidth()) Object.assign(top.style, { boxSizing: "border-box", width: `${bar.offsetWidth}px` }); // it runs over the panel, where the wall does not
   const grid = copy(wall);
   [...wall.children].forEach((el, i) => carryFit(el, grid.children[i]));
   // Judged every card shut and at its least: an open Full text or a longer message never changes the size.
@@ -2645,7 +2660,7 @@ function showDensity({ settled = false, afresh = false } = {}) {
     }
     if (was === "comfortable" && before?.grown && !grown) wall.style.removeProperty("--fill");
     const probe = n && !grown ? wallProbe() : null;
-    const steps = stepsFor(choice, hasGroups(wall), !served);
+    const steps = stepsFor(choice, hasGroups(wall), !served && n > 0);
     if (!grown) try {
       const columns = new Map(); // by size: the width does not change under one look
       const at = (size) => columns.get(size) ?? columns.set(size, probe.columns(size, n)).get(size);
@@ -2690,7 +2705,7 @@ function showDensity({ settled = false, afresh = false } = {}) {
   syncNames();
   syncFullText();
   sizeLoops();
-  [laidHeight, laidWidth] = [wall.offsetHeight, wall.offsetWidth];
+  [laidHeight, laidWidth, laidUnder] = [wall.offsetHeight, wall.offsetWidth, underWall()];
 }
 
 /**
@@ -2925,12 +2940,18 @@ addEventListener("resize", () => {
 // wall's height without a card arriving: Auto looks again, once a frame. A
 // switch it makes changes the height too, and the hysteresis holds it there.
 new ResizeObserver(() => {
-  const wider = Boolean(shownFit?.grown) && wall.offsetWidth !== laidWidth;
+  const wider = Boolean(shownFit && wall.dataset.placed) && wall.offsetWidth !== laidWidth;
   if (wider) followEdge(); // a drawer beside them docks, shuts or is dragged
+  if (wider && innerWidth !== barWide) return; // the window's own edge: a resize asks for its own look
   if (edge.resizing) return; // a drag of a panel's separator measures once, on release
   if (wall.offsetHeight === laidHeight && !wider) return; // the last look's own doing
   lookAgain();
 }).observe(wall);
+// What stands under the wall takes room from it: the queue file's problem line, a queue edited while it is open, a finished line that wraps.
+const underSizes = new ResizeObserver(() => {
+  if (underWall() !== laidUnder && innerWidth === barWide) lookAgain();
+});
+if (!served) for (const el of [foldLine, queueSection]) underSizes.observe(el);
 if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () => {});
 if (inTauri) window.__TAURI__.core.invoke("get_streams_density").then(chooseStreams, () => {});
 if (inTauri) tauri("get_needs_layout").then((l) => {

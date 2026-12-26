@@ -31,8 +31,9 @@ test("three cards fill a wide wall, one does not stretch across it", () => {
 
 test("the choice of density bounds the steps", () => {
   assert.deepEqual(stepsFor("comfortable").map((s) => [s.size, s.packed]), [["comfortable", false], ["comfortable", true]]);
-  assert.deepEqual(stepsFor("compact"), STEPS.slice(2));
-  assert.deepEqual(stepsFor("auto"), STEPS);
+  assert.deepEqual(stepsFor("compact"), STEPS.slice(2, -1));
+  assert.deepEqual(stepsFor("auto"), STEPS.slice(0, -1), "uneven rows are the app's one grid's last step alone");
+  assert.deepEqual(stepsFor("auto", true, true).at(-1), STEPS.at(-1));
   assert.deepEqual(stepsFor("auto", false).filter((s) => s.size !== "brief").map((s) => [s.size, s.packed]), [["comfortable", false], ["compact", false]], "a wall without groups has none to pack");
 });
 
@@ -115,5 +116,5 @@ test("a Comfortable wall too full for its window scrolls with its groups named",
 
 test("nothing fits: the last step, and the page may scroll", () => {
   const got = pickFit(STEPS, at(24, 300), null, () => false);
-  assert.deepEqual([got.size, got.fold, got.fits], ["brief", 4, false]);
+  assert.deepEqual([got.size, got.fold, got.fits], ["brief", 5, false]);
 });

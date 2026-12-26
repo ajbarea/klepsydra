@@ -383,7 +383,7 @@ FITTED = """() => {
   // One grid (#968): no empty cell, every worker's card one size, the first over the cells to spare, and the lot down to the window's foot.
   const cols = getComputedStyle(wall).gridTemplateColumns.split(' ').length, rows = new Set(seen.map((c) => Math.round(box(c).top))).size;
   const span = (v) => Number(/span (\\d+)/.exec(v)?.[1] ?? 1), cells = (c) => span(getComputedStyle(c).gridColumn) * span(getComputedStyle(c).gridRow);
-  const rest = seen.filter((c) => !c.hasAttribute('data-spare')).map(box), spread = (k) => (rest.length ? Math.max(...rest.map((r) => r[k])) - Math.min(...rest.map((r) => r[k])) : 0);
+  const rest = seen.filter((c) => !c.hasAttribute('data-spare')).map(box), even = wall.hasAttribute('data-own-rows') ? ['width'] : ['width', 'height'], spread = (k) => (rest.length ? Math.max(...rest.map((r) => r[k])) - Math.min(...rest.map((r) => r[k])) : 0);
   const below = [strip, document.getElementById('queue-file')].filter((e) => e && shown(e)).reduce((n, e) => n + box(e).height, 0);
   // The orchestrator's marks, none of which needs a figure: the crest's word whole and clear of his name, a frame of three px or more that is not amber, a ground no other card has.
   const lead = seen.find((c) => c.classList.contains('orchestrator')), marks = [];
@@ -399,7 +399,7 @@ FITTED = """() => {
   }
   return {
     holes: cols * rows - seen.reduce((n, c) => n + cells(c), 0),
-    uneven: Math.max(spread('width'), spread('height')) > 1 ? [spread('width'), spread('height')] : 0,
+    uneven: Math.max(...even.map(spread)) > 1 ? even.map(spread) : 0,
     short: Math.max(0, Math.round(innerHeight - below - Math.max(...seen.map((c) => box(c).bottom))) - 40),
     marks: marks.length ? marks : 0,
     n: cards.length,
@@ -410,8 +410,8 @@ FITTED = """() => {
     wide: document.documentElement.scrollWidth > innerWidth,
     under: Math.max(...seen.map((c) => Math.round(box(c).bottom))) - innerHeight,
     spill: seen.filter((c) => holds(c).length).map((c) => `${c.querySelector('.name').textContent}: ${holds(c).map((el) => el.className)}`),
-    // A name or a state is never cut: its box holds its words.
-    cut: seen.flatMap((c) => ['.name', '.pill .label'].map((sel) => text(c, sel)).filter((el) => el && el.scrollWidth > el.clientWidth + 1 && el.clientWidth).map((el) => el.textContent)),
+    // A name or a state is never cut, across or down: its box holds its words.
+    cut: seen.flatMap((c) => ['.name', '.pill .label'].map((sel) => text(c, sel)).filter((el) => el && el.clientWidth && (el.scrollWidth > el.clientWidth + 1 || el.clientHeight < 0.9 * (parseFloat(getComputedStyle(el).lineHeight) || 0))).map((el) => el.textContent)),
     small: seen.flatMap((c) => ['.name', '.task', '.label', '.reply', '.ask'].map((sel) => text(c, sel)).filter((el) => el && parseFloat(getComputedStyle(el).fontSize) < 12).map((el) => el.className)),
     folded: folded.length,
     live: folded.filter((c) => c.matches('.asking, .tone-working, .tone-needs, .tone-error, .orchestrator')).length,
@@ -456,12 +456,12 @@ def app_wall(wall, width, height, snapshot, layout):
 GRID = ("scrolls", "wide", "spill", "cut", "small", "live", "holes", "uneven", "short", "marks")  # what is wrong with a wall, by FITTED
 
 
-def never_scrolls(wall, width, height, docked=24):
+def never_scrolls(wall, width, height):
     """Auto sizes 1 to 24 cards so the wall never scrolls (#968), with short text and with long text under status
     lanes, cards arriving one at a time and leaving again. The cards fill one grid down to the window's foot, no cell
     empty and every worker's card one size, and the orchestrator keeps his marks. A name, a state or the smallest size of
     its words is never the price, and only finished and resting cards ever fold. With short text the Needs you panel is docked
-    where the window has room for it; `docked` is the most cards that then fit, past which every fold is used first."""
+    where the window has room for it."""
     for long in (False, True):
         page = app_wall(wall, width, height, crowd(1, long), "B" if long else "E")
         bad, sizes = [], []
@@ -473,13 +473,10 @@ def never_scrolls(wall, width, height, docked=24):
             got = page.evaluate(FITTED)
             sizes.append((n, got["fit"], got["columns"], got["width"], got["folded"]))
             wrong = {k: got[k] for k in GRID if got[k]}
-            if not long and n > docked and page.evaluate("document.getElementById('wall').dataset.fold") == "4":
-                wrong.pop("scrolls", None)
-                got["under"] = 0
             if wrong or got["under"] > 0:
                 bad.append((n, got["fit"], got["columns"], wrong or got["under"]))
         words = "long" if long else "short"
-        wall.check(not bad, f"{width}x{height}, {words} text: 1 to {24 if long else docked} cards never scroll", bad[:6] or sizes[::4])
+        wall.check(not bad, f"{width}x{height}, {words} text: 1 to 24 cards never scroll", bad[:6] or sizes[::4])
         wall.check(sizes[0][3] >= sizes[23][3], f"{width}x{height}, {words} text: fewer cards are never smaller cards", [sizes[0], sizes[23]])
         page.close()
 
@@ -545,7 +542,7 @@ def cards_fill_with_nobody_leading(wall):
     for width, height in ((700, 1000), (960, 1000), (1280, 800), (1920, 1000), (2560, 1300)):
         bad = []
         page = app_wall(wall, width, height, crowd(1), "E")
-        for n in (1, 2, 3, 5, 7, 8, 11, 17, 21 if width == 1280 else 24):  # 1280x800 beside the panel holds 21, as in never_scrolls
+        for n in (1, 2, 3, 5, 7, 8, 11, 17, 24):
             snap = crowd(n)
             for one in snap["sessions"]:
                 one.update(orchestrator=False, face="af_bella" if one["face"] == "am_michael" else one["face"])
@@ -562,6 +559,18 @@ def cards_fill_with_nobody_leading(wall):
         page.close()
 
 
+def at_rest(page):
+    """The wall as it stays: read again until two looks 300 ms apart are the same, for a machine that is busy."""
+    read = "(() => { const w = document.getElementById('wall'); return w.getAttribute('style') + JSON.stringify(w.dataset) + [...w.children].map((c) => c.dataset.tight + c.offsetHeight + ',' + c.offsetWidth).join(); })()"
+    last = None
+    for _ in range(20):
+        now = page.evaluate(read)
+        if now == last:
+            return
+        last = now
+        page.wait_for_timeout(300)
+
+
 def cards_beside_a_drawer(wall):
     """#968: with the Ledger docked the cards fill what it leaves, and fill the window again once it is shut."""
     for width, height in ((1920, 1000), (2560, 1300)):
@@ -573,6 +582,7 @@ def cards_beside_a_drawer(wall):
             press_ledger(page)
             page.wait_for_selector(LEDGER_READ)
             page.wait_for_timeout(SETTLE_MS * 2)
+            at_rest(page)
             got, at = page.evaluate(FITTED), page.evaluate(PLACES)
             edge = page.evaluate("document.querySelector('#ledger').getBoundingClientRect().left")
             wrong = {k: got[k] for k in GRID if got[k]}
@@ -585,6 +595,72 @@ def cards_beside_a_drawer(wall):
             back = page.evaluate(WEARS)
             wall.check(edge < width - 300 and not wrong and clear and back == start, f"{n} cards at {width} beside the Ledger: the room it leaves is filled, and all of it once it shuts", [wrong, edge, at["room"], was["room"], start, back])
             page.close()
+
+
+def cards_fill_odd_windows(wall):
+    """#968: the grid holds in the windows and looks the sweep of never_scrolls leaves out: themes of round portraits,
+    windows low or nearly square, the smallest cards at their narrowest, and the last folds, whose cards say no message."""
+    def wrong_with(page, n):
+        refill(page, crowd(n))
+        got = page.evaluate(FITTED)
+        return {k: got[k] for k in GRID if got[k]}
+
+    for theme in ("professions", "dicebear"):
+        bad = []
+        for width, height in ((1920, 1000), (945, 1000), (1280, 800)):
+            page = open_app(wall, width, height, theme=theme, motion="reduce", init="window.__layout = 'B';")
+            for n in (1, 2, 3, 5, 8):
+                if wrong := wrong_with(page, n):
+                    bad.append((width, n, wrong))
+            page.close()
+        wall.check(not bad, f"{theme}: 1 to 8 cards fill the window and never scroll", bad[:4])
+    bad = []
+    for width, height, counts in ((1280, 1000, (5,)), (1100, 850, (5,)), (1280, 1300, (9,)), (1920, 600, (1,)), (1100, 720, (20,)), (1360, 700, (20, 24)), (880, 1000, (20,)), (820, 850, (24,)), (700, 850, (24,)), (1100, 600, (20, 24)), (945, 600, (16,))):
+        page = app_wall(wall, width, height, crowd(1), "B")
+        for n in counts:
+            wrong = wrong_with(page, n)
+            fold, said = page.evaluate("[Number(document.getElementById('wall').dataset.fold ?? 0), [...document.querySelectorAll('#wall > .card:not(.tone-error) .said')].filter((e) => e.checkVisibility()).length]")
+            if wrong or (fold >= 3 and said):
+                bad.append((width, height, n, wrong, fold, said))
+        page.close()
+    wall.check(not bad, "low, square and narrow windows: no scrollbar, no name or crest cut, no message past the third fold", bad[:4])
+
+
+def one_card_shrinks_no_wall(wall):
+    """#968: one long error, or one long ask under a long task, leaves every card the size it had: that card gives up
+    its own lines first. And what stands under the wall takes only its own room: the queue file's problem line, or its list."""
+    size = "(() => { const w = document.getElementById('wall').dataset; return [w.density, w.fit ?? '', w.fold ?? ''].join('/'); })()"
+    asks = {"status": "needs_you", "reason": "approve mcp__plugin_playwright_playwright__browser_take_screenshot_of_page",
+            "task": "Reconcile the ledger rows with the exported telemetry and check that every account matches its own reading in all windows"}
+    shrunk = []
+    for width, height, counts in ((1920, 1000, (10, 12)), (1600, 900, (7,)), (960, 1000, (5,)), (1280, 800, (5,)), (945, 900, (5, 6))):
+        page = app_wall(wall, width, height, crowd(1), "B")
+        for n in counts:
+            for what, change in (("an error", {"status": "error", "error": LINE * 2, "reason": None}), ("an ask", asks)):
+                calm, loud = crowd(n), crowd(n)
+                for one in (*calm["sessions"][1:], *loud["sessions"][1:]):
+                    one.update(status="working", reason=None)
+                loud["sessions"][1] |= change
+                refill(page, calm)
+                was = page.evaluate(size)
+                refill(page, loud)
+                now = page.evaluate(size)
+                if now != was or page.evaluate(OVER) > 0:
+                    shrunk.append((width, n, what, was, now))
+        page.close()
+    wall.check(not shrunk, "one card's error or ask shrinks no other card", shrunk[:4])
+    over = []
+    for width in (1920, 945):
+        for n in (1, 5, 16):
+            page = app_wall(wall, width, 1000, crowd(n), "B")
+            for view in ({"text": None, "problem": "No queue yet"}, {"text": "# Q\n\n- one", "problem": "The queue file could not be read"}, {"text": "# Q\n\n- one", "problem": None}):
+                page.evaluate("(v) => window.__queue.onmessage({ path: 'C:/q.md', kept_by: null, kept_voice: null, ...v })", view)
+                page.wait_for_timeout(300)
+                at_rest(page)
+                if page.evaluate(OVER) > 0:
+                    over.append((width, n, view, page.evaluate(OVER)))
+            page.close()
+    wall.check(not over, "the queue file's line under the wall never makes it scroll", over[:4])
 
 
 def cards_hold_still(wall):
@@ -817,7 +893,7 @@ def wall_never_scrolls_960(wall):
 
 
 def wall_never_scrolls_1280(wall):
-    never_scrolls(wall, 1280, 800, docked=21)  # the panel leaves the cards 790 by 670 px
+    never_scrolls(wall, 1280, 800)  # the panel leaves the cards 790 by 700 px
 
 
 def wall_never_scrolls_1920(wall):
@@ -833,12 +909,15 @@ def wall_fits_while_dragged(wall):
     way, settles with nothing wrong with it (GRID), and a second look at the same size changes nothing."""
     for n in (3, 7, 16, 24):
         page = app_wall(wall, 700, 1000, crowd(n), "B")
+        # Every frame painted wider than the window, the one right after a resize too: the settled look comes 100 ms later.
+        page.evaluate("""() => { window.__wide = []; addEventListener('resize', () => requestAnimationFrame(() => setTimeout(() => {
+          const d = document.documentElement, w = document.getElementById('wall').dataset; if (d.scrollWidth > innerWidth) window.__wide.push([innerWidth, d.scrollWidth, w.placed, w.cols]); }))); }""")
         bad = []
-        for width in [*range(700, 1960, 60), *range(1920, 690, -90)]:
+        for width in [*range(700, 1960, 60), *range(1920, 690, -90), 1920, 960, 700, 1920, 700]:  # dragged there and back, then snapped
             page.set_viewport_size({"width": width, "height": 1000})
             laid(page)
-            if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
-                bad.append((width, "runs wide on the way"))
+            if wide := page.evaluate("window.__wide.splice(0)"):
+                bad.append((width, "runs wide on the way", wide[0]))
             on = page.evaluate(FITTED)
             if on["holes"] or on["uneven"]:
                 bad.append((width, "on the way", on["holes"], on["uneven"]))
@@ -3989,7 +4068,8 @@ def one_bar(wall):
         got = page.evaluate("document.getElementById('needs').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom")
         wall.check(len(before) > 5 and page.evaluate(places) == before and abs(got) <= 1, "a docked drawer stands right under the bar and moves none of its buttons", [before, page.evaluate(places), got])
         for width in (1440, 1000):
-            page.set_viewport_size({"width": width, "height": 500})
+            page.set_viewport_size({"width": width, "height": 300})  # too low for the cards, so the page scrolls
+            page.wait_for_timeout(300)
             page.evaluate("scrollTo(0, 85)")
             page.evaluate("document.querySelector('#needs .side-expand').click()")
             page.wait_for_function("(document.getElementById('needs').dataset.snap ?? document.getElementById('needs').dataset.mode) === 'full'")
@@ -5903,6 +5983,7 @@ def ledger_gives_auto_its_room(wall):
     )
     page.route("**/fleet-demo.json", lambda _: None)  # no new snapshot from here: only the drag may ask for a measure
     page.wait_for_timeout(SETTLE_MS)
+    at_rest(page)
     page.evaluate("""() => {
       window.__measures = 0;
       // Each look at the smaller cards is taken on one unseen copy of the wall, put on the page once.
@@ -10423,7 +10504,7 @@ def every_drawer(wall):
                 laid(page)
                 kept = page.evaluate("(n) => [document.querySelector(`#${n} .side-body`).scrollTop, document.getElementById(n).open]", name)
                 wall.check(was[0] > 500 and kept == was, f"{title} at {width}: Settings gives it back, scrolled as it was", [was, kept])
-                page.mouse.click(st["box"][0] - (40 if wide else 4), 880)  # the page's foot, clear of the cards' buttons; where it lies over the page, right beside it
+                page.mouse.click(st["box"][0] - (10 if wide else 4), 60)  # the end of the bar's lower edge, clear of its buttons and the cards; where it lies over the page, right beside it
                 laid(page)
                 still = now(name)["open"]
                 wall.check(still == ([name] if wide else []), f"{title} at {width}: its button shuts it, and a click outside {'leaves it' if wide else 'does too'}", still)
@@ -12136,6 +12217,8 @@ def main() -> int:
             cards_fill_with_nobody_leading,
             cards_beside_a_drawer,
             cards_hold_still,
+            cards_fill_odd_windows,
+            one_card_shrinks_no_wall,
             served_lead_card_spans,
             bar_of_comfortable,
             note_clear_of_exchange,
