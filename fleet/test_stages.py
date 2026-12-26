@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -100,13 +101,16 @@ class Stages(unittest.TestCase):
         self.assertEqual(self.why(), (False, "all its source files are merged"))
 
     def test_what_a_build_makes_again_does_not_count(self):
-        made = ("src-tauri/target/release/x.exe", "src-tauri/gen/s.json", "fleet/tests/shards/a.sh", "package-lock.json",
+        made = ("src-tauri/target/release/x.exe", "src-tauri/gen/schemas/s.json", "fleet/tests/shards/a.sh", "package-lock.json",
                 "node_modules/m/i.js", "fleet/__pycache__/x.pyc", ".venv/bin/python", ".ruff_cache/1", ".pytest_cache/2")  # fmt: skip
         self.stage(**dict.fromkeys(made, "made"))
         self.assertEqual(self.why(), (False, "all its source files are merged"))
         shutil.rmtree(self.c / "klepsydra-build-x")
         self.stage(**{"docs/target/note.md": "mine", "docs/gen": "mine", "docs/package-lock.json": "mine"})
         self.assertIn("3 file(s) in no merged work this clone has: docs/gen, docs/package-lock.json, docs/target/note.md", self.why()[1])
+        shutil.rmtree(self.c / "klepsydra-build-x")
+        self.stage(**{"src-tauri/gen/android/Main.kt": "mine", ".venv": "a file"})
+        self.assertIn("2 file(s) in no merged work this clone has: .venv, src-tauri/gen/android/Main.kt", self.why()[1])
 
     def test_a_file_of_its_own_keeps_it(self):
         self.stage(**{"src/new.js": "mine\n", "a.txt": "changed\n"})
@@ -165,6 +169,12 @@ class Stages(unittest.TestCase):
         self.later = -600
         self.assertEqual(self.why(), (True, "a file in it is dated in the future"))
 
+    def test_a_build_started_by_hand_is_seen(self):
+        at = self.stage(**{"src-tauri/target/release/deps/x.o": "0"})
+        soon = time.time() + self.later - 600  # only this file is new: cargo writes far below target
+        os.utime(at / "src-tauri/target/release/deps/x.o", (soon, soon))
+        self.assertRegex(self.why()[1], r"^changed (9|10) min ago$")
+
     def test_the_folders_of_every_build_stay(self):
         self.stage("deploy")
         (self.c / "klepsydra-build-deploy").rename(self.c / "klepsydra-build")
@@ -179,11 +189,18 @@ class Stages(unittest.TestCase):
         self.git("worktree", "add", "-q", "--detach", str(self.c / "klepsydra-build-tree"))
         (self.stage("stale") / ".git").write_text("gitdir: /nowhere\n")  # an older build brought it
         (self.c / "klepsydra-build-link").symlink_to(self.c / "klepsydra-build-stale")
+        self.git("clone", "-q", str(self.repo), str(self.top / "other"))
+        for repo, name in ((self.top / "other", "others"), (self.repo, "moved")):
+            self.git("-C", str(repo), "worktree", "add", "-q", "--detach", str(self.c / f"klepsydra-build-{name}"))
+        (self.c / "klepsydra-build-moved").rename(self.c / "klepsydra-build-moved2")  # git lists the old place
         checkout = "a git checkout stands there"
         self.assertEqual(
             {s.name[16:]: s.why for s in self.ask()},
-            {"clone": checkout, "link": "a link", "stale": "all its source files are merged", "tree": checkout},
-        )
+            {"clone": checkout, "link": "a link", "moved2": checkout, "others": checkout,
+             "stale": "all its source files are merged", "tree": checkout},
+        )  # fmt: skip
+        with mock.patch.object(stages, "BUILD", self.top / "none.sh"):  # nobody to ask
+            self.assertEqual([s.name[16:] for s in self.ask() if not s.stays], [])
 
     def test_a_link_in_it_is_what_it_points_to_as_text(self):
         at = self.stage()
@@ -204,6 +221,20 @@ class Stages(unittest.TestCase):
         (at / ".klepsydra-stage").write_bytes(b"\xff")
         self.assertEqual([s.stays for s in self.ask()], [True, False])
         (at / ".klepsydra-stage").unlink()
+        os.mkfifo(at / ".klepsydra-stage")  # never opened: it would wait for a writer
+        signal.alarm(20)  # which ends this run
+        self.assertEqual([s.stays for s in self.ask()], [True, False])
+        signal.alarm(0)
+        (at / ".klepsydra-stage").unlink()
+        look = os.lstat
+
+        def lstat(path, **more):
+            if str(path).endswith("klepsydra-build-a"):
+                raise PermissionError(13, "no", path)
+            return look(path, **more)
+
+        with mock.patch.object(os, "lstat", lstat):  # as Windows does with one it is deleting
+            self.assertEqual([s.stays for s in self.ask()], [True, False])
         real = os.scandir
 
         def scandir(path):
@@ -220,7 +251,8 @@ class Stages(unittest.TestCase):
 
     def test_no_answer_means_no_folder_can_go(self):
         self.stage()
-        for gh in ("#!/bin/sh\necho no login >&2; exit 4\n", "#!/bin/sh\necho '{}x'\n", "#!/bin/sh\necho '[{\"number\": 1}]'\n"):
+        for gh in ("#!/bin/sh\necho no login >&2; exit 4\n", "#!/bin/sh\necho '{}x'\n", "#!/bin/sh\necho '[{\"number\": 1}]'\n",
+                   "#!/bin/sh\necho '" + json.dumps([self.pulls[0] | {"number": None}]) + "'\n"):  # fmt: skip
             with self.subTest(gh), self.assertRaises(stages.Unread):
                 self.ask(gh)
         with mock.patch.object(stages, "LIMIT", 0.2), self.assertRaises(stages.Unread):
@@ -258,13 +290,14 @@ class Stages(unittest.TestCase):
                 "  klepsydra-build-c (4 MB): stays: 1 file(s) in no merged work this clone has: a.txt",
             ]),
         )  # fmt: skip
+        unread = "klepsydra-build-b (0 MB and more): stays: its compiled output could not be measured\n"
         with mock.patch.object(stages, "SIZE_LIMIT", 0):
-            self.assertIn("klepsydra-build-b (0 MB and more): can go", self.said()[1])
+            self.assertIn(unread, self.said()[1])
         (self.top / "bin").mkdir()
-        (self.top / "bin/du").write_text("#!/bin/sh\necho 5; exit 1\n")  # a folder it may not read
+        (self.top / "bin/du").write_text("#!/bin/sh\necho 5 5; exit 1\n")  # a folder it may not read
         (self.top / "bin/du").chmod(0o755)
         with mock.patch.dict(os.environ, PATH=f"{self.top}/bin:{os.environ['PATH']}"):
-            self.assertIn("klepsydra-build-b (0 MB and more): can go", self.said()[1])
+            self.assertIn(unread, self.said()[1])
         with mock.patch.object(stages, "pulls", side_effect=OSError("n\x1bo")):
             self.assertEqual(self.said(), (1, "Windows build folders: not looked at, so all stay: n\\x1bo\n"))
         with mock.patch.dict(os.environ, USER="me"):
@@ -303,20 +336,30 @@ BROKEN = [
     ("one just built", "elif ago < QUIET:", "elif False:"),
     ("the folders of every build", "if top.name in REUSED:", "if False:"),
     ("another folder", '(-|$)")', '")'),
-    ("a clone", '(top / ".git").is_dir() or ', ""),
-    ("a worktree", " or os.path.realpath(top) in trees", ""),
-    ("a link to a folder", "if top.is_symlink():", "if False:"),
+    ("a checkout", "if is_checkout(top):", "if False:"),
+    ("every .git is a checkout", ') != b"no\\n"', ") != b''"),
+    ("a build script that is not there", '. "$1" || exit; ', '. "$1"; '),
+    ("a build script that says nothing", 'raise Unread(f"{what}: {said[0]}")', 'return b"no\\n"'),
+    ("one that nobody can judge", "except (Unread, OSError, UnicodeError)", "except (OSError, UnicodeError)"),
+    ("a link to a folder", "if stat.S_ISLNK(kind):", "if False:"),
+    ("a file of that name", "if not stat.S_ISDIR(kind):", "if False:"),
+    ("a build started by hand", "max(newest, built)", "newest"),
+    ("output not measured", "if made is None:", "if False:"),
+    ("a file named like a made folder", "(is_folder and name in MADE)", "(name in MADE)"),
+    ("a record that is no file", "except FileNotFoundError:\n        return \"\"", "except OSError:\n        return \"\""),
+    ("a record that is a pipe", "if not stat.S_ISREG(os.lstat(at).st_mode):", "if False:"),
+    ("a pull request with no number", 'if not all(isinstance(p["number"], int) for p in found):', "if False:"),
     ("a link in it", "if stat.S_ISLNK(told.st_mode):", "if False:"),
     ("a pipe", "        raise OSError(f\"{path} is no file\")", '        data = b"one\\n"'),
     ("a folder that cannot be read", "onerror=stop", "onerror=None"),
-    ("a record that cannot be read", "except (OSError, UnicodeError) as exc:\n        why", "except OSError as exc:\n        why"),
+    ("a record that cannot be read", "(Unread, OSError, UnicodeError)", "(Unread, OSError)"),
     ("an empty one", "if not ids:", "if False:"),
     ("a made name elsewhere", "if at in MADE_AT or", "if name in {os.path.basename(m) for m in MADE_AT} or"),
     ("a git that fails", "    if out.returncode:\n        said", "    if False:\n        said"),
     ("a GitHub that hangs", "except (OSError, subprocess.TimeoutExpired) as exc:\n        raise Unread(f\"{what}", "except OSError as exc:\n        raise Unread(f\"{what"),
     ("the caller's GIT_DIR", 'if not k.startswith("GIT_")', "if k"),
-    ("a size not measured", "return None if out.returncode", "return 0 if out.returncode"),
-    *((f"made again: {m}", f'"{m}"', '"-"') for m in ("node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".venv", "src-tauri/gen", "fleet/tests/shards", "package-lock.json")),
+    ("a size not measured", "return (None, 0) if out.returncode", "return (0, 0) if out.returncode"),
+    *((f"made again: {m}", f'"{m}"', '"-"') for m in ("node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".venv", "src-tauri/gen/schemas", "fleet/tests/shards", "package-lock.json")),
 ]  # fmt: skip
 
 
@@ -339,6 +382,8 @@ def mutate() -> int:
         if text.count(old) != 1:
             sys.exit(f"{what}: {text.count(old)} times in stages.py: {old}")
     with tempfile.TemporaryDirectory(prefix="fleet-stages-") as top, ThreadPoolExecutor(4) as pool:
+        Path(top, "scripts").mkdir()  # each copy is beside it, as fleet/ is
+        shutil.copy(HERE.parent / "scripts/build-windows.sh", Path(top, "scripts"))
         if (run := broken(top, 0, "", "")).returncode:
             sys.exit(f"the unbroken file fails its own tests:\n{run.stderr[-1500:]}")
         runs = [pool.submit(broken, top, i, old, new) for i, (_, old, new) in enumerate(BROKEN, 1)]

@@ -270,14 +270,16 @@ class Briefing(unittest.TestCase):
                     self.assertEqual(said.count("not looked at"), 1)
 
     def test_the_whole_report_ends_with_1_when_the_briefing_did(self):
-        for work, brief in ((0, 0), (0, 1), (1, 0)):
+        for work, built, before, brief in ((0, 0, 0, 0), (0, 0, 0, 1), (0, 0, 1, 0), (0, 1, 0, 0), (1, 0, 0, 0)):
             with (
-                self.subTest(work=work, brief=brief),
+                self.subTest(work=work, built=built, before=before, brief=brief),
                 mock.patch.object(tidy, "work_report", return_value=work),
+                mock.patch.object(tidy, "stages_report", return_value=built),
+                mock.patch.object(tidy, "before_report", return_value=before),
                 mock.patch.object(tidy, "briefing_report", return_value=brief),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                self.assertEqual(tidy.report(), work | brief)
+                self.assertEqual(tidy.report(), work | built | before | brief)
 
     def test_a_folder_that_cannot_be_read_and_an_odd_name_are_said(self):
         self.techne(CLEANUP.replace('"": ["x.txt"]', '"a\\x1b[2J": ["x.txt"]'))
@@ -380,6 +382,8 @@ BROKEN = [
     ("bytes that are no text", 'errors="surrogateescape"', 'errors="strict"'),
     ("any error of a part", "(briefing.Unread, finished.Unread, OSError, ValueError)", "(briefing.Unread,)", T),
     ("an unread list ends with 1", "            failed = 1\n            continue", "            continue", T),
+    ("the build folders' own end", "failed |= stages_report(asked, seen)", "stages_report(asked, seen)", T),
+    ("the earlier reports' own end", "failed |= before_report(seen)", "before_report(seen)", T),
     ("the briefing's own end", "failed |= briefing_report()", "briefing_report()", T),
     ("a code in a file's name", 'print(f"  {shown(said)}")', 'print(f"  {said}")', T),
     ("a code in an error", 'print(f"{name}: not looked at: {shown(exc)}")', 'print(f"{name}: not looked at: {exc}")', T),
