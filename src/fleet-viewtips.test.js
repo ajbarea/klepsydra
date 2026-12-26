@@ -15,6 +15,10 @@ function target(name, extra = {}) {
   return {
     name,
     tagName: "BUTTON",
+    keys: null, // its aria-keyshortcuts
+    getAttribute(name) {
+      return name === "aria-keyshortcuts" ? this.keys : null;
+    },
     ...extra,
     addEventListener(type, fn, capture = false) {
       (on[type] ??= []).push({ fn, capture });
@@ -140,12 +144,14 @@ function step(w, m, what, pick) {
     m.tabbed = false;
     // Escape belongs to the page only when nothing else had it: no handler, overlay, modifier or text field.
     const pages = !taken && what !== "escOverlay" && what !== "escMod" && w.focus !== field;
-    const spends = shownBefore !== null && pages;
-    if (spends) {
+    const hides = shownBefore !== null && pages;
+    if (hides) {
       m.armed = false;
       m.kbd = null;
     }
-    assert.equal(e.defaultPrevented, taken || spends, `Escape (${what}) is spent only on a shown tip`);
+    // A tip that names Esc as its button's key keeps its word: hidden, and the page's back key still goes.
+    const named = segs.find((s) => s.name === shownBefore)?.keys?.split(" ").includes("Escape") ?? false;
+    assert.equal(e.defaultPrevented, taken || (hides && !named), `Escape (${what}) is spent only on a shown tip that does not name it`);
   } else if (what === "key") {
     doc.fire("keydown", keyEvent(pick(["t", "a", "n", "x"])), "bubble");
     m.tabbed = false;
@@ -177,6 +183,7 @@ test("#879: the view switch names a segment exactly when the rules say, over ran
       const r = rng(seed);
       const pick = (xs) => xs[Math.floor(r() * xs.length)];
       const w = page();
+      w.segs[0].keys = [null, "A", "Escape", "Escape T"][seed % 4];
       const m = new Model();
       const trail = [];
       for (let i = 0; i < 40; i++) {

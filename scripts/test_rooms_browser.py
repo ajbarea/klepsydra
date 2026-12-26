@@ -268,6 +268,7 @@ PARTS = {
     "switch": lambda run, browser, port, needs, _: (flow_dates(run, browser, port), view_switch(run, browser, port, needs)),
     "cards": lambda run, browser, port, needs, _: show_card(run, browser, port, needs),
     "streams": lambda run, browser, port, needs, _: beside_streams(run, browser, port, needs),
+    "keys": lambda run, browser, port, needs, _: keys_do_what_they_say(run, browser, port, needs),
     "words": lambda run, browser, port, needs, _: (streams_words(run, browser, port, needs), drawer_head(run, browser, port, needs)),
 }
 
@@ -379,13 +380,24 @@ def view_switch(run, browser, port, needs):
         away()
         page.click("#day-pill")
         away()
-        page.hover("#agents-pill")
+        page.hover("#work-open")
         page.wait_for_timeout(700)
-        shown = page.evaluate(SWITCH)["agentsTip"]
+        tip = "getComputedStyle(document.querySelector('#work-open .vs-tip')).visibility"
+        shown = page.evaluate(tip)
         page.keyboard.press("Escape")
         s = page.evaluate(SWITCH)
-        run.check(shown == "visible" and s["agentsTip"] == "hidden" and s["view"] == "day", f"{tag}: Escape over a shown tip hides it and stays on Today", [shown, s["agentsTip"], s["view"]])
+        run.check([shown, page.evaluate(tip), s["view"]] == ["visible", "hidden", "day"], f"{tag}: Escape over a shown tip hides it and stays on Today", [shown, page.evaluate(tip), s["view"]])
+        # The one tip that names Esc keeps its word: it goes, and so does Today (#1129).
+        away()
+        page.hover("#agents-pill")
+        page.wait_for_timeout(700)
+        shown = [page.evaluate(SWITCH)["agentsTip"], page.evaluate("document.querySelector('#agents-pill kbd').textContent")]
+        page.keyboard.press("Escape")
+        s = page.evaluate(SWITCH)
+        run.check(shown == ["visible", "Esc"] and s["agentsTip"] == "hidden" and s["view"] == "agents", f"{tag}: over Agents' tip, which says Esc, Escape goes back to the agents", [shown, s["agentsTip"], s["view"]])
         # A click on the tip itself picks nothing.
+        away()
+        page.click("#day-pill")
         away()
         page.hover("#agents-pill")
         page.wait_for_timeout(700)
@@ -1150,6 +1162,67 @@ HEAD = """() => {
   return { title: { ...box('.side-title'), lines: Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)), ink: text.getBoundingClientRect().right },
     line: box('.side-line'), close: box('.side-close'), edge: panel.right, sideways: body.scrollWidth - body.clientWidth };
 }"""
+
+
+# Where the wall stands, for a key and a click to be compared by.
+STANDS = """() => ({
+  view: document.body.dataset.view,
+  open: [...document.querySelectorAll('dialog[open]')].map((d) => d.id),
+  settings: !document.getElementById('settings').hidden,
+})"""
+# Every key a button names, wherever it does: its key cap, its tooltip or title, aria-keyshortcuts.
+NAMES = """() => [...document.querySelectorAll('button')].filter((b) => b.checkVisibility()).flatMap((b) => {
+  const cap = [...b.querySelectorAll('kbd')].filter((k) => getComputedStyle(k).display !== 'none').map((k) => k.textContent);
+  const title = /\\(([^()]+)\\)$/.exec(b.title)?.[1];
+  const aria = (b.getAttribute('aria-keyshortcuts') ?? '').split(' ').filter(Boolean);
+  const says = [...cap, ...(title ? [title] : []), ...aria];
+  return says.length && b.id ? [[b.id, [...new Set(says)]]] : [];
+})"""
+# A key as a person reads it, as Playwright presses it.
+PRESSED = {"Esc": "Escape", "Ctrl+,": "Control+,", "Control+Comma": "Control+,"}
+
+
+def keys_do_what_they_say(run, browser, port, needs):
+    """#1129: each key a button names does what a click on that button does, in every state of each view."""
+
+    def fresh(page):
+        page.evaluate("""() => {
+          document.getElementById('settings-back')?.checkVisibility() && document.getElementById('settings-back').click();
+          for (const d of document.querySelectorAll('dialog[open]')) d.querySelector('.side-close')?.click();
+          document.querySelector('#water-clock .src[aria-pressed="true"]')?.click();
+          document.getElementById('agents-pill').click();
+          document.activeElement.blur();
+        }""")
+        page.mouse.move(3, 990)
+        page.wait_for_timeout(120)
+
+    def streams(page):
+        page.evaluate("document.getElementById('day-pill').click()")
+        page.wait_for_timeout(150)
+
+    states = {"Agents": lambda page: None, "Streams": streams}
+    for layout in ("B", "E"):
+        page = open_streams(browser, port, layout, 1920, 1000, needs, zoom=False)
+        for state, reach in states.items():
+            fresh(page)
+            reach(page)
+            for button, says in page.evaluate(NAMES):
+                fresh(page)
+                reach(page)
+                page.evaluate("(id) => document.getElementById(id).click()", button)
+                page.wait_for_timeout(150)
+                clicked = page.evaluate(STANDS)
+                for key in says:
+                    fresh(page)
+                    reach(page)
+                    page.hover(f"#{button}")
+                    page.wait_for_timeout(500)
+                    page.keyboard.press(PRESSED.get(key, key), delay=30)
+                    page.wait_for_timeout(150)
+                    pressed = page.evaluate(STANDS)
+                    run.check(pressed == clicked, f"{layout}, {state}: {key} does what a click on {button} does", {"click": clicked, "key": pressed})
+        run.check(page.errors == [], f"{layout}: no page error", page.errors)
+        page.close()
 
 
 def drawer_head(run, browser, port, needs):

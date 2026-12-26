@@ -201,6 +201,16 @@ const button = (doc, cls, text, label) => {
   return b;
 };
 
+/** Say on `button` that `key` presses it: to a screen reader and in its tooltip; no key when null. */
+function nameKey(button, key) {
+  if (key) button.setAttribute("aria-keyshortcuts", key);
+  else button.removeAttribute("aria-keyshortcuts");
+  const cap = button.querySelector("kbd");
+  if (!cap) return;
+  cap.hidden = !key;
+  cap.textContent = key === "Escape" ? "Esc" : key;
+}
+
 /** A hover waits this long before naming a segment, so a pointer passing over shows nothing. */
 export const TIP_HOVER_MS = 400;
 
@@ -211,7 +221,8 @@ export const TIP_HOVER_MS = 400;
  * focus leaves: focus that a click, or any other key before it, brought names
  * nothing, so a key after a click never pins one. Leaving, a pointer press or
  * blur hides it. Escape hides a shown tip and is spent on it when pageKey
- * lets it through; with no tip shown it stays the wall's back key.
+ * lets it through, unless the tip names Escape as its button's key: then it
+ * does that too (#1129). With no tip shown it stays the wall's back key.
  */
 export function wireTips(segs, doc = document) {
   let hovered = null; // the segment the pointer has rested on
@@ -234,11 +245,12 @@ export function wireTips(segs, doc = document) {
     tabbed = e.key === "Tab";
     if (e.key !== "Escape" || !shown) return;
     if (!pageKey(e, { typing: typingIn(doc.activeElement), modal: Boolean(doc.querySelector?.(OVERLAYS)) })) return;
+    const named = shown.getAttribute("aria-keyshortcuts")?.split(" ").includes("Escape");
     clearTimeout(timer);
     hovered = null;
     focused = null;
     paint();
-    e.preventDefault(); // spent: the rooms' back key reads defaultPrevented
+    if (!named) e.preventDefault(); // spent: the rooms' back key reads defaultPrevented
   });
   for (const seg of segs) {
     // A tap's pointerdown follows its pointerenter at once and clears the wait, so touch names nothing.
@@ -373,6 +385,9 @@ export function createRooms({
     const view = shown();
     agentsPill.setAttribute("aria-pressed", String(view === "agents"));
     dayPill?.setAttribute("aria-pressed", String(view === "day"));
+    // In Streams, A moves the picture and T leaves (#1129): the way back is Esc, and Today names no key.
+    nameKey(agentsPill, view === "day" ? "Escape" : "A");
+    if (dayPill) nameKey(dayPill, view === "day" ? null : "T");
     for (const t of tabs.querySelectorAll("[data-view]")) {
       t.setAttribute("aria-pressed", String(t.dataset.view === view));
       t.classList.toggle("is-amber", t.dataset.view === "needs" && n > 0);
