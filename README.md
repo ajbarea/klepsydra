@@ -1849,6 +1849,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet doctor` | One line per check, one verdict per agent; exits non-zero on a failure. `--json FILE` writes a report, which the wall and phone show as a **Fleet** button. `--prune` drops finished agents' rows. |
 | `fleet log [N]` | The last N decisions (default 30). |
 | `fleet prs [--json]` | The review queue per engine label: open PRs, median age, Opus review rounds. `--cap` is the free-engine PR cap (#618): agy's and Copilot's hooks deny a free engine's `gh pr create` and `fleet delegate --kind draft` refuses at 10 open agy and Copilot PRs. |
+| `fleet pr-wait N --repo OWNER/REPO` | Waits for a pull request's CI, a required check that is not listed yet included. One line; exit 0 ready, 1 failed, 3 cannot finish, 8 time limit. |
 | `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits and room (spent after a refused run until the 1st), and the API credit's spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`. |
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
@@ -1903,6 +1904,7 @@ bash scripts/test_measure_memory.sh      # the release memory check
 bash scripts/test_build_windows.sh       # the Windows build's stage-name check
 python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
 python3 -I fleet/test_prune_shots.py     # fleet shots, against a fake gh
+python3 -I fleet/test_pr_wait.py         # fleet pr-wait, against a fake GitHub and clock; --mutate breaks each decision
 python3 -I fleet/test_holding.py         # the holding folder and undo, killed at every step; --mutate breaks each guard
 bash scripts/ci-gate-finished.sh         # every kind of unfinished work, planted: cleanup keeps all of it (CI only: never beside real repos)
 python3 -I fleet/test_whatsnew.py        # What's new: the record of an install and the list, against a fake gh

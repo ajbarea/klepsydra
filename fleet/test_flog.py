@@ -848,6 +848,14 @@ class PythonScripts(unittest.TestCase):
         self.same_shape(lines, "fleet::shots")
         self.assertEqual([x["event"] for x in lines[1:-1]], ["shots.checked"])
 
+    def test_the_wait_for_a_pull_request(self) -> None:
+        lines = self.ran("pr_wait.py", "5", "--repo", "o/r", gh="")
+        self.assertEqual((self.code, self.log), (3, "pr-wait.log"), self.said)
+        self.same_shape(lines, "fleet::pr_wait")
+        self.assertEqual(
+            [x["event"] for x in lines[1:-1]], ["pr_wait.started", "pr_wait.ended"]
+        )
+
     def test_a_review_that_cannot_be_closed_names_no_address(self) -> None:
         repo = self.tmp / "briefing"
         (repo / "shots").mkdir(parents=True)

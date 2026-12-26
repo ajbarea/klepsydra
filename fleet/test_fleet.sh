@@ -9177,6 +9177,7 @@ FLAG_CASES=(
   "headless-pos|$here/fleet headless flagjob -"
   "prs|$here/fleet prs"
   "prs-json|$here/fleet prs --json"
+  "pr-wait|$here/fleet pr-wait"
   "shots|$here/fleet shots"
   "tidy|$here/fleet tidy"
   "tidy-held|$here/fleet tidy held"

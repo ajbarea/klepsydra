@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch feat/pr-wait (#1133): one wait for CI that never says ready early
+- **Slice**: `fleet/pr_wait.py` (`fleet pr-wait N --repo OWNER/REPO`) asks the base branch's protection and rulesets which checks it requires and waits for them, listed yet or not. It reads GitHub through `ci_watch.GitHub`
+  (ETags, so an unchanged round costs no rate limit). The agent card, the guard's `wait-checks` advice and the docs name it; `gh pr checks --watch` still passes the guard.
+- **Decided**: a repo that requires nothing gets 3 minutes for its runs to appear, then all of them must pass; no run at all is exit 3 when the repo has workflows, and exit 0 with "no test ran" when it has none.
+  Three 401 or 404 answers in a row end the wait with exit 3, so a wrong number does not wait an hour.
+- **Verify**: `python3 -I fleet/test_pr_wait.py`, then `--mutate` (each decision broken in a copy).
+- **Next**: review, merge. techne's phylax still names the old command (a change of its own there).
+
 ## Branch fix/windows-home-1118 (#1118): the two fixed Windows paths can be moved by a test
 - **Slice**: `lib.sh`, `ci_watch.py`, `trace.py` and `prune_shots.py` build the app's data folder and the briefing folder under `FLEET_WINDOWS_HOME` when it is set. Only `fleet/tests/isolate.py` sets it, so the running fleet keeps today's paths.
   `BRIEFING_WSL_DEFAULT` stays fixed: `briefing_paths` looks for that text in `brief-tail.md`.
