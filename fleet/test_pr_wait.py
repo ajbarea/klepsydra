@@ -2,6 +2,7 @@
 Run: python3 -I fleet/test_pr_wait.py            the cases
      python3 -I fleet/test_pr_wait.py --mutate   each decision broken in turn must turn a case red"""
 
+import base64
 import http.server
 import json
 import logging
@@ -34,7 +35,7 @@ import pr_wait  # noqa: E402
 pr_wait.log.addHandler(logging.NullHandler())  # not on this run's stderr
 
 ACTIONS, OTHER_APP = 15368, 46505
-A, B = "a" * 40, "b" * 40
+A, B, MERGED = "a" * 40, "b" * 40, "c" * 40
 T0, T9 = "2026-12-25T10:00:00Z", "2026-12-25T10:09:00Z"  # two hours before the test's clock starts
 LINK = "https://github.com/o/r/actions/runs/1/job/"
 
@@ -52,7 +53,7 @@ def run(n, status="completed", conclusion="success", *, of=1, event="pull_reques
     if status != "completed":
         conclusion = None
     return {
-        "id": n, "name": name, "workflow_id": of, "event": event, "head_branch": branch, "check_suite_id": n * 10, "status": status, "conclusion": conclusion,
+        "id": n, "name": name, "workflow_id": of, "path": f".github/workflows/w{of}.yml", "event": event, "head_branch": branch, "check_suite_id": n * 10, "status": status, "conclusion": conclusion,
         "created_at": T0, "run_started_at": began, "updated_at": stamp(60, began), "html_url": f"https://github.com/o/r/actions/runs/{n}",
     }  # fmt: skip
 
@@ -91,6 +92,7 @@ class Hub:
         self.needs = [("test", ACTIONS)]
         self.contexts = []  # names only the older field of the protection gives
         self.rules, self.checks, self.statuses, self.runs, self.workflows = [], [], [], [], [1]
+        self.files = {}  # workflow id -> its file's text
         self.short = False  # lists end before their total
         self.down = None  # (status, headers, body)
         self.after = {}  # path ending -> what happens once it has been read
@@ -104,7 +106,7 @@ class Hub:
         if path == "/repos/o/r/pulls/5":
             return {
                 "head": {"sha": self.head, "ref": self.branch, "repo": self.source and {"full_name": self.source}}, "base": {"ref": self.base}, "state": self.state,
-                "merged": self.merged, "draft": self.draft, "mergeable": self.mergeable, "updated_at": self.updated,
+                "merged": self.merged, "draft": self.draft, "mergeable": self.mergeable, "updated_at": self.updated, "merge_commit_sha": MERGED if self.mergeable else None,
             }  # fmt: skip
         if path == f"/repos/{self.source}/git/ref/heads/{quote(self.branch)}":
             return {"object": {"sha": self.tip or self.head}}
@@ -122,7 +124,11 @@ class Hub:
         if path == "/repos/o/r/actions/runs":
             return cut(self.runs, "workflow_runs")
         if path == "/repos/o/r/actions/workflows":
-            return {} if self.workflows is None else {"workflows": [{"id": w, "state": "active"} for w in self.workflows]}
+            rows = [{"id": w, "path": f".github/workflows/w{w}.yml" if isinstance(w, int) else w, "state": "active"} for w in self.workflows or []]
+            return {} if self.workflows is None else cut([*rows, {"id": 99, "path": ".github/workflows/w99.yml", "state": "disabled_manually"}], "workflows")
+        for w, text in self.files.items():
+            if path == f"/repos/o/r/contents/.github/workflows/w{w}.yml":
+                return text if isinstance(text, (dict, int)) else {"encoding": "base64", "content": base64.encodebytes(text.encode()).decode()}
         return None
 
 
@@ -149,12 +155,14 @@ def served(hub: Hub, case: unittest.TestCase) -> str:
             query = parse_qs(url.query)
             if "head_sha" in query and query["head_sha"] != [hub.head]:
                 got = {"total_count": 0, "workflow_runs": []}
+            elif "/contents/" in url.path and query.get("ref") != [MERGED]:
+                got = None
             else:
                 got = hub.answer(url.path, *(int(query.get(k, [usual])[0]) for k, usual in (("page", "1"), ("per_page", "30"))))
             body = json.dumps(got).encode()
             tag = f'"{hash(body)}"'
-            if got is None:
-                self.send(404, {}, b"{}")
+            if got is None or isinstance(got, int):
+                self.send(got or 404, {}, b"{}")
             elif self.headers.get("If-None-Match") == tag:
                 self.send(304, {}, b"")
             else:
@@ -295,7 +303,18 @@ class Verdicts(Case):
         self.hub.checks = [check(2, "test", "in_progress"), check(3, "extra", conclusion="failure"), check(4, "more", "queued")]
         self.at(60, checks=[check(2, "test", conclusion="failure"), *self.hub.checks[1:]])
         self.ends(1, 60, "test (failure)")
-        self.assertNotIn("extra", self.why)
+
+    def test_every_failed_check_is_named_and_the_first_to_fail_leads(self):
+        # klepsydra#1135: the required check only repeats that another job failed.
+        self.hub.checks = [check(2, "test", conclusion="failure", took=90), check(3, "installed for real", conclusion="failure"), check(4, "more", "queued"), check(5, "fine")]
+        self.ends(1, 0, f"installed for real (failure) {LINK}3; test (failure) {LINK}2")
+        self.assertNotIn("fine", self.why)
+        self.hub.statuses = [status(1, "ci/other", "failure") | {"updated_at": stamp(60, T0)}]
+        self.ends(1, 0, f"{LINK}3; ci/other (failure) https://ci.example/1; test (failure) {LINK}2")
+        self.assertNotIn("more", self.why)
+        self.hub.checks += [check(6, "x", conclusion="failure", took=95), check(7, "y", conclusion="failure", took=95)]
+        self.ends(1, 0, f"test (failure) {LINK}2; and 2 more")
+        self.assertNotIn("x (", self.why)
 
     def test_a_run_whose_jobs_are_not_listed_yet_is_waited_for(self):
         # The push's run has passed `test`; the pull request's own run has no job yet.
@@ -399,6 +418,30 @@ class Verdicts(Case):
         self.ends(0, 60)
         self.now, self.hub.checks, self.hub.runs = 0, [check(2, "test")], [run(1)]
         self.ends(0, 60)
+
+    def test_a_skip_that_has_nothing_to_do_with_the_draft_counts_after_it(self):
+        # A job's `if` skips the tests of a pull request that changes only text, and no run follows ready_for_review.
+        self.hub.events = [("ready_for_review", T9)]
+        plain = "on:\n  pull_request:\njobs:\n  test:\n    if: needs.changes.outputs.app == 'true'\n"
+        self.hub.runs = [run(1, of=3), run(2, conclusion="skipped")]
+        self.hub.checks = [check(2, "test", conclusion="skipped", of=2)]
+        for title, text, code in (
+            ("no word of it", plain, 0),
+            ("only in comments", "# Draft: tests don't run\n" + plain + "    steps: []  # not in a draft\n", 0),
+            ("in the job's if", plain + "    if: ${{ !github.event.pull_request.draft }}\n", 3),
+            ("in a script", plain + "    run: gh pr view --json isDraft\n", 3),
+            ("in quotes after a number sign", plain + "    run: echo ' # ' && test '$DRAFT'\n", 3),
+            ("it calls another workflow", plain + "    uses: ./.github/workflows/tests.yml\n", 3),
+            ("a file too large to be sent", {"encoding": "none", "content": ""}, 3),
+            ("no such file", None, 3),
+            ("a file this login may not see", 403, 3),
+        ):
+            with self.subTest(title):
+                self.hub.files = {3: plain} | ({} if text is None else {1: text})
+                self.ends(code, 0, *["skipped while it was a draft"][: code == 3])
+        self.hub.files, self.hub.checks = {1: plain, 3: plain}, [check(2, "test", conclusion="skipped", of=0)]
+        self.hub.needs = [("test", None)]
+        self.ends(3, 0, "skipped while it was a draft")  # another app's check: no file says why
 
     def test_the_newest_time_it_left_the_draft_counts(self):
         self.hub.checks = [check(2, "test", conclusion="skipped", at=stamp(-500))]
@@ -622,6 +665,11 @@ class Reruns(Case):
         self.hub.checks = [check(8, "lint"), check(9, "test", at=T9), check(5, "lint", conclusion="failure", of=2, at=stamp(60, T0)), check(6, "test", of=2, at=stamp(60, T0))]
         self.ends(1, 0, "lint (failure)")
 
+    def test_a_failure_whose_next_run_waits_for_approval_still_counts(self):
+        self.hub.runs = [run(1, conclusion="failure"), run(2, "waiting", began=T9)]
+        self.hub.checks = [check(2, "test"), check(3, "extra", conclusion="failure")]
+        self.ends(1, 0, "not required: extra (failure)")
+
     def test_an_older_run_started_again_is_the_newest(self):
         self.hub.runs = [run(1, conclusion="failure", began=T9), run(2)]
         self.hub.checks = [check(7, "test", conclusion="failure", at=T9), check(5, "test", of=2)]
@@ -679,6 +727,80 @@ class NothingRequired(Case):
 
     def test_a_repo_whose_workflows_did_not_start(self):
         self.ends(3, 180, "started no workflow run")
+
+    def test_only_github_s_own_dependabot_is_no_workflow(self):
+        self.hub.workflows = ["dynamic/dependabot/dependabot-updates"]
+        self.ends(0, 180, "no test ran")
+
+    def test_no_run_is_fine_when_each_workflow_only_covers_certain_files(self):
+        paths = "    paths:\n      - 'bin/push'\n"
+        on = "name: x\non:\n  pull_request:\n" + paths + "  push:\n    branches: [main]\n" + paths + "jobs:\n  test:\n    steps: []\n"
+
+        def push(*lines):
+            return "on:\n  pull_request:\n" + paths + "  push:\n" + "".join(f"    {x}\n" for x in lines) + "jobs: {}\n"
+
+        other = "on:\n  schedule:\n    - cron: '1 1 * * *'\njobs: {}\n"
+        self.hub.updated, self.hub.checks = T0, [SCAN]
+        for title, files, code in (
+            ("each has a filter", [on, on.replace("paths:", "paths-ignore:")], 0),
+            ("one is not for a push or a pull request", [on, other], 0),
+            ("nor in the short form", [on, "on: workflow_dispatch\n"], 0),
+            ("the word quoted, and comments", ["'on':\r\n  # any\r\n  'pull_request':  # some\r\n    paths: *some\r\n"], 0),
+            ("none is for a pull request", [other], 3),
+            ("one has no filter", [on, on.replace(paths, "")], 3),
+            ("only the push has one", ["on:\n  push:\n" + paths + "  pull_request:\njobs: {}\n"], 3),
+            ("only the pull request has one", ["on:\n  pull_request:\n" + paths + "  push:\njobs: {}\n"], 3),
+            ("its target form has none", [on, "on:\n  pull_request_target:\n    types: [opened]\n"], 3),
+            ("the filter is a comment", ["on:\n  pull_request:\n    # paths: [a]\n    branches: [main]\n"], 3),
+            ("the filter is a job's", ["on:\n  pull_request:\njobs:\n  test:\n    paths: a\n"], 3),
+            ("the short form", [on, "on: pull_request\n"], 3),
+            ("a list", [on, "on: [push, pull_request]\n"], 3),
+            ("a list in lines", [on, "on:\n- pull_request\njobs: {}\n"], 3),
+            ("no trigger found", [on, "jobs: {}\n"], 3),
+            ("a file too large to be sent", [on, {"encoding": "none", "content": ""}], 3),
+            ("no such file", [on, None], 3),
+            ("a file this login may not see", [on, 403], 3),
+            ("the push is main's", [push("branches: [main]", "tags: ['v*']")], 0),
+            ("in lines", [push("branches:", "  - main", "tags:", "  - 'v*'")], 0),
+            ("in lines that do not go deeper", [push("branches:", "- main", "- 'v*'")], 3),
+            ("the push is a tag's", [push("tags: ['v*']")], 0),
+            ("the push is any branch's", [push("branches: ['**']", "tags: [v1]")], 3),
+            ("any branch's, in lines", [push("branches:", "  - main", "  - 'feat/*'")], 3),
+            ("the push leaves out one branch", [push("branches-ignore: [gh-pages]")], 3),
+            ("the pull request's own branches are no filter", ["on:\n  pull_request:\n    branches: [main]\n"], 3),
+        ):
+            with self.subTest(title):
+                self.hub.workflows = [n + 1 for n in range(len(files))]
+                self.hub.files = {n + 1: text for n, text in enumerate(files) if text is not None}
+                self.ends(code, 0, "started no workflow run" if code else "no workflow ran: each one only covers certain files")
+        self.hub.workflows, self.hub.files = [1, "dynamic/dependabot/dependabot-updates"], {1: on}
+        self.ends(0, 0)
+        self.hub.workflows = [1, "dynamic/github-code-scanning/codeql"]
+        self.ends(3, 0, "started no workflow run")
+        self.hub.workflows, self.hub.checks = [1], [check(1, "scan", conclusion="failure", of=0, app=OTHER_APP)]
+        self.ends(1, 0, "scan (failure)")
+        self.hub.checks, self.hub.rules = [], [rule(kind="workflows")]
+        self.ends(3, 0, "started no workflow run")
+        self.hub.rules, self.hub.needs, self.hub.workflows = [], [("test", ACTIONS)], [1]
+        self.ends(3, 0, "test (not listed yet)")
+        self.hub.needs, self.hub.updated = [], stamp(0)
+        self.ends(0, 180)
+        self.hub.runs = [run(1)]
+        self.ends(0, 180, "all 1 workflow runs")
+
+    def test_the_workflow_files_are_not_judged_before_the_trial_merge_they_are_read_from(self):
+        text = "on:\n  pull_request:\n    paths: [a]\n"
+        self.hub.updated, self.hub.files, self.hub.workflows, self.hub.mergeable = T0, {1: text}, [1], None
+        self.at(60, mergeable=True)
+        self.ends(0, 60, "no workflow ran")
+        self.now, self.hub.mergeable, self.hub.needs = 0, None, [("test", ACTIONS)]
+        self.hub.events, self.hub.runs, self.hub.checks = [("ready_for_review", T9)], [run(1)], [check(2, "test", conclusion="skipped")]
+        self.at(60, mergeable=True)
+        self.ends(0, 60, "1 required checks passed")
+
+    def test_a_workflow_file_that_cannot_be_read_now_decides_nothing(self):
+        self.hub.updated, self.hub.files = T0, {1: {"encoding": "base64"}}
+        self.ends(8, 60, "could not be read", limit=60)
 
 
 class Moving(Case):
@@ -919,21 +1041,22 @@ MUTANTS = [
     ("an older run started again is not the newest", 'r["run_started_at"]', 'r["created_at"]'),
     ("an older run that still goes is dropped", "return newest(placed), going + newest(finished)", 'return newest(placed), newest([r | {"of": r["of"], "order": (r["began"], r["id"]), "ran": True} for r in runs])'),
     ("a failure that a run may replace ends it", 'and not c.get("again")', ""),
+    ("a failure that a run may replace never counts", "lambda c: passed(c) is False)\n", 'lambda c: passed(c) is False and not c.get("again"))\n'),
     ("any run that goes may replace a failure", 'r["of"] == run["of"] and (r["began"]', '(r["began"]'),
     ("an older run may replace a failure", ' and (r["began"], r["id"]) > said["order"][:2]', ""),
     ("a skipped run really ran", '"ran": r["conclusion"] != "skipped"', '"ran": True'),
     ("a run stopped in the queue really ran", '(r["conclusion"] != "cancelled" or r["suite"] in worked)', "True"),
     ("a run stopped half way never ran", ' or r["suite"] in worked', ""),
     ("a required check not listed is forgotten", "        if not real:\n", "        if False:\n"),
-    ("a check skipped in the draft counts", ' or c["since"] >= s["left_draft"]]', " or True]"),
-    ("a check skipped after the draft does not count", ' or c["since"] >= s["left_draft"]]', "]"),
-    ("the first time it left the draft counts", "\"left_draft\": max(", "\"left_draft\": min("),
+    ("a check skipped in the draft counts", '            or c["since"] >= s["left_draft"]\n', "            or True\n"),
+    ("a check skipped after the draft does not count", '            or c["since"] >= s["left_draft"]\n', ""),
+    ("the first time it left the draft counts", "left_draft = max(", "left_draft = min("),
     ("any app may set a pinned check", 'app in (None, c["app"])]', "True]"),
     ("a status beside a check is not judged", " + [c for c in s[\"statuses\"] if c[\"name\"] == name]", ""),
     ("a check from outside gets no more time", "if app == ACTIONS else OUTSIDE_S", "if True else OUTSIDE_S"),
     ("one from GitHub Actions gets as much", "START_S if app == ACTIONS else OUTSIDE_S", "OUTSIDE_S"),
-    ("a late check may not come", 'if seconds(last, s["now"]) >= m["grace"]]', "]"),
-    ("a check that never comes is waited out", 'if seconds(last, s["now"]) >= m["grace"]]', "if False]"),
+    ("a late check may not come", 'if tried and seconds(last, s["now"]) >= m["grace"]]', "if tried]"),
+    ("a check that never comes is waited out", 'if tried and seconds(last, s["now"]) >= m["grace"]]', "if False]"),
     ("the late check's time does not start again when a run ends", 's["checks"] + s["statuses"] + s["runs"])', 's["checks"] + s["statuses"])'),
     ("nor when a check ends", 's["checks"] + s["statuses"] + s["runs"])', 's["statuses"] + s["runs"])'),
     ("nor when a status is set", 's["checks"] + s["statuses"] + s["runs"])', 's["checks"] + s["runs"])'),
@@ -941,9 +1064,9 @@ MUTANTS = [
     ("what still runs is not waited for", "        return None, names(missing + going)\n", "        pass\n"),
     ("the runs still going are not judged", "if fits(r) and r[\"suite\"] not in told]", "if fits(r) and r[\"suite\"] not in told and r[\"status\"] == \"completed\"]"),
     ("a run is named beside its job", "if fits(r) and r[\"suite\"] not in told]", "if fits(r)]"),
-    ("a failure that is not required is ready", "if failed := those(others, lambda c: passed(c) is False):", "if failed := []:"),
-    ("any failure ends it at once", "if bad := [c for c in must if", "if bad := [c for c in checks if"),
-    ("a required failure waits for the rest", "if bad := [c for c in must if", "if bad := [c for c in [] if"),
+    ("a failure that is not required is ready", "    if failed:\n", "    if False:\n"),
+    ("any failure ends it at once", 'if any(c in must and not c.get("again") for c in failed):', "if failed:"),
+    ("a required failure waits for the rest", 'if any(c in must and not c.get("again") for c in failed):', "if False:"),
     ("a failure is not said to be not required", '"" if s["workflows"] else "not required: "', '""'),
     ("a run no ruleset names is said to be not required", '"" if s["workflows"] else "not required: "', '"not required: "'),
     ("a run that waits for a reviewer is waited out", '    "waiting": "waits for approval",\n', ""),
@@ -951,7 +1074,7 @@ MUTANTS = [
     ("a run that could not start failed", '    "startup_failure": "could not start",\n', ""),
     ("a job that waits is waited out with its run", 'and (c["suite"], c["status"]) not in held', ""),
     ("a job that waits is no job", '(c["suite"], c["status"]) not in held', 'c["status"] != "waiting"'),
-    ("a run that goes no further beats a failure", "if failed := those(others, lambda c: passed(c) is False):", "if not stuck and (failed := those(others, lambda c: passed(c) is False)):"),
+    ("a run that goes no further beats a failure", "    if failed:\n", "    if failed and not stuck:\n"),
     ("a new conclusion passes", "return True if c[\"conclusion\"] in PASSING else False if c[\"conclusion\"] in FAILING else None", "return c[\"conclusion\"] not in FAILING"),
     ("cancelled passes", '    "cancelled",\n', ""),
     ("rulesets replace the protection", "needed |= {one(c[", "needed = {one(c["),
@@ -974,13 +1097,48 @@ MUTANTS = [
     ("a fork's branch is looked for here", "/repos/{pr['source']}/git", "/repos/o/r/git"),
     ("the branch's name is not quoted", "urllib.parse.quote(pr['branch'])", "pr['branch']"),
     ("a deleted fork is asked for ever", 'if not pr["source"]:', "if False:"),
-    ("an unknown merge state is ready", 'if pr["mergeable"] is not True:', "if False:"),
+    ("an unknown merge state is ready", "    if not tried:\n", "    if False:\n"),
     ("a conflict is waited out", 'if pr["mergeable"] is False:', "if False:"),
     ("a draft is waited for", 'if pr["draft"]:', "if False:"),
     ("a closed one is waited for", 'if not pr["open"]:', "if False:"),
-    ("no run at all reads as no workflow", "if unstarted and not all_named:", "if False:"),
-    ("a check from elsewhere needs a run", "if unstarted and not all_named:", "if unstarted:"),
-    ("no workflow reads as tests passed", "    if not runs:\n", "    if False:\n"),
+    ("no run at all reads as no workflow", "if unstarted and not all_named and not fine:", "if False:"),
+    ("a check from elsewhere needs a run", "if unstarted and not all_named and not fine:", "if unstarted and not fine:"),
+    ("workflows that did not start are never fine", "if unstarted and not all_named and not fine:", "if unstarted and not all_named:"),
+    ("one filtered workflow is enough", "covers == {True}", "True in covers"),
+    ("a workflow for other events needs a filter", "for text in s[\"files\"].values()} - {None}", "for text in s[\"files\"].values()}"),
+    ("no workflow for a pull request is fine", "covers == {True}", "covers <= {True}"),
+    ("a ruleset's workflow need not run", 'and not needed and not s["workflows"]', "and not needed"),
+    ("a filter is said to be no workflow", '            if s["active"]\n', "            if False\n"),
+    ("a file is judged before the trial merge", "if tried and seconds(", "if seconds("),
+    ("a file is read from the main branch", "?ref={ref}", ""),
+    ("a file this login may not see stops it", "        if is_refusal(e):\n            return None\n", ""),
+    ("an empty file hides nothing", 'if b["encoding"] != "base64":', "if False:"),
+    ("a comment counts", "COMMENT.sub(\n            \"\", ", "str(\n            "),
+    ("a comment after text counts", "|[ \\t]#[^'\\\"\\n]*$", ""),
+    ("a number sign in quotes starts a comment", "#[^'\\\"\\n]*$", "#.*$"),
+    ("a turned off workflow counts", "if on and not p.startswith", "if not p.startswith"),
+    ("GitHub's own dependabot is a workflow", ' and not p.startswith("dynamic/dependabot/")', ""),
+    ("a file without a trigger is filtered", "    if not on:\n        return False\n", "    if not on:\n        return None\n"),
+    ("the short form is filtered", "return False if STARTS.search(on[2] + on[3]) else None", "return None"),
+    ("the short form always starts it", "return False if STARTS.search(on[2] + on[3]) else None", "return False"),
+    ("a push is not looked at", "(push|pull_request(_target)?)", "(pull_request(_target)?)"),
+    ("the target form is not looked at", "(_target)?)\\b", ")\\b"),
+    ("one trigger's filter is enough", "return all(is_filtered(x)", "return any(is_filtered(x)"),
+    ("paths-ignore is no filter", "paths(-ignore)?:\", trigger", "paths:\", trigger"),
+    ("a push needs paths", '    if not trigger.startswith("push"):', "    if True:"),
+    ("a pull request's branches are a filter", '    if not trigger.startswith("push"):', "    if False:"),
+    ("any list of branches will do", 'return "*" not in on[0] if on', "return True if on"),
+    ("only the first line of branches is read", 'branches:.*(\\n\\1[ -].*)*', "branches:.*"),
+    ("any push is filtered", 'bool(re.search(r"^ +tags:", trigger, re.M))', "True"),
+    ("no push is filtered by its tags", 'bool(re.search(r"^ +tags:", trigger, re.M))', "False"),
+    ("a skip counts whatever its file says", "return text is None or bool(", "return False and bool("),
+    ("a skip counts when its file is not known", "return text is None or bool(re.search(r\"draft|uses:.*\\.ya?ml\", text, re.I))", "return bool(re.search(r\"draft|uses:.*\\.ya?ml\", text or '', re.I))"),
+    ("a workflow it calls is not thought of", "|uses:.*\\.ya?ml", ""),
+    ("draft in capitals is not seen", "text, re.I))", "text))"),
+    ("a gate that failed last leads", '    failed.sort(key=lambda c: c["done"])\n', ""),
+    ("only the required failure is named", "return FAILED, names(failed, link=True)\n    held", "return FAILED, names([c for c in failed if c in must], link=True)\n    held"),
+    ("a failure names as many as the rest", "most = LINKED if link else NAMED", "most = NAMED"),
+    ("no workflow reads as tests passed", "    if not runs:\n        reason", "    if False:\n        reason"),
     ("a failed read ends it", "        except UNREAD as e:\n", "        except ZeroDivisionError as e:\n"),
     ("it does not back off", "min(every * 2**unread, BACKOFF_MAX_S)", "every"),
     ("it asks before GitHub allows", "BACKOFF_MAX_S), every, asked)", "BACKOFF_MAX_S), every)"),

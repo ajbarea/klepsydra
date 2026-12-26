@@ -9,7 +9,8 @@
 - **Verify**: `python3 -I fleet/test_pr_wait.py`, then `--mutate` (each decision broken in a copy).
 - **Reviewed**: r1: 2 Blocking (a run still going was ignored; so was an older run still going), 5 Should-fix, 3 nits, all fixed, each with a test that fails on a1a805f0.
 - **Reviewed**: r2: 1 Blocking (a label's run that skipped `test` hid its failure), 4 Should-fix, 2 nits, all fixed, with tests that fail on 28d15ff7. The special cases for re-runs, older runs and whole skipped runs are gone.
-- **Next**: review round 3, merge. techne's phylax still names the old command (a change of its own there).
+- **Reviewed**: r3: 0 Blocking, 2 Should-fix, both a wrong exit 3 on a healthy PR (hestia#107: no workflow covers its files; ldqis: checks skipped by a job's `if` after a draft), fixed by reading the workflow files at GitHub's trial merge. A failed line now names every failed check.
+- **Next**: verify pass on the r3 fixes, merge. techne's phylax still names the old command (a change of its own there).
 
 ## Branch feat/open-work-777 (#777, part 1): Open work is one icon and the shared side panel
 - **Slice**: `ci.js` `workView` says what the bar's GitHub mark and the drawer show; `workdrawer.js` draws both on `sidepanel.js`, which no longer needs an edge tab. The long Open line and its popover are gone; `#backlog` stays for the

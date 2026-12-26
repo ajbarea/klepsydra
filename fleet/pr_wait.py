@@ -13,13 +13,14 @@ requires nothing, gets 3 minutes for its runs to appear.
 It prints one line and exits
   0  ready: on the newest commit nothing failed and nothing still runs, required or not. The line
      has the whole commit id, for `gh pr merge --match-head-commit`. If the repo has no workflow,
-     it says that no test ran
-  1  failed: a check failed, required or not; the line names it, with a link. A required one ends
-     the wait at once, another one once the rest is done
+     or requires nothing and each of its workflows only covers certain files, it says none ran
+  1  failed: a check failed, required or not; the line names the first three that did, with links.
+     A required one ends the wait at once, another one once the rest is done
   2  the command was typed wrong
   3  cannot finish: conflicts, a draft, closed, no run started, a run that waits for approval or
      could not start, or GitHub cannot be asked. Or a required check is still not reported when
      nothing else has run for 3 minutes (15 if it need not come from GitHub Actions)
+     One skipped because of the draft counts as not reported
   8  the time limit came first; the line names what is still waited for
 130  stopped with Ctrl-C
 
@@ -45,6 +46,7 @@ log/pr-wait.log in the fleet's state folder.
 #   no job that ran did. The rest count as if they ran, which can only end in exit 1.
 
 import argparse
+import base64
 import http.client
 import logging
 import os
@@ -95,7 +97,11 @@ SETTLE_S, START_S, OUTSIDE_S = 60, 180, 900
 BACKOFF_MAX_S = 900
 # Rounds in a row GitHub may refuse to show it: a pull request made just now can be one of them.
 REFUSALS = 3
-NAMED = 8  # checks one line names
+NAMED, LINKED = 8, 3  # checks one line names, and names with a link
+# A comment in a workflow file. After other text it holds no quote, as it may be inside a string.
+COMMENT = re.compile(r"^[ \t]*#.*$|[ \t]#[^'\"\n]*$", re.M)
+# What starts a run on a pull request's commit.
+STARTS = re.compile(r"(push|pull_request(_target)?)\b")
 GH_S = 30  # what gh gets to print its token
 # What a failed, empty or odd answer raises while it is read. None of them says anything about CI.
 UNREAD = (OSError, http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError)
@@ -152,6 +158,7 @@ def pull(gh, repo: str, number: int) -> dict:
             "draft": b["draft"],
             "mergeable": b["mergeable"],
             "updated": b["updated_at"],
+            "merged_as": b["merge_commit_sha"],  # GitHub's trial merge, whose workflow files run
         },
     )
 
@@ -186,6 +193,27 @@ def required(gh, repo: str, base: str) -> tuple[set, bool]:
         if kind == "required_status_checks":
             needed |= {one(c["context"], c.get("integration_id")) for c in given[kind]}
     return needed, any(kind == "workflows" for kind, _ in rules)
+
+
+def workflow_file(gh, repo: str, path: str, ref: str | None) -> str | None:
+    """A workflow file without its comments; None when there is none to read, as for the
+    workflows GitHub makes up itself, a file over 1 MB, or one this login may not see."""
+
+    def text(b: dict) -> str | None:
+        if b["encoding"] != "base64":
+            return None
+        return COMMENT.sub(
+            "", base64.b64decode(b["content"]).decode(errors="replace").replace("\r", "")
+        )
+
+    if not ref or not path.startswith(".github/workflows/"):
+        return None
+    try:
+        return gh.get(f"/repos/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}", keep=text)
+    except urllib.error.HTTPError as e:
+        if is_refusal(e):
+            return None
+        raise
 
 
 def snapshot(gh, repo: str, number: int, pr: dict, now: str) -> dict:
@@ -234,6 +262,7 @@ def snapshot(gh, repo: str, number: int, pr: dict, now: str) -> dict:
             "id": r["id"],
             "name": r["name"] or "a workflow run",
             "of": (r["workflow_id"], r["event"], r["head_branch"]),
+            "path": r["path"].split("@")[0],
             "suite": r["check_suite_id"],
             "status": r["status"],
             "conclusion": r["conclusion"],
@@ -242,18 +271,29 @@ def snapshot(gh, repo: str, number: int, pr: dict, now: str) -> dict:
             "url": r["html_url"],
         },
     )
+    left_draft = max((when for what, when in events if what == "ready_for_review"), default="")
+    active = set()
+    if not runs:
+        listed = every_row(
+            gh,
+            f"/repos/{repo}/actions/workflows?",
+            "workflows",
+            lambda w: (w["path"], w["state"] == "active"),
+        )
+        # Dependabot's own job tests no pull request.
+        active = {p for p, on in listed if on and not p.startswith("dynamic/dependabot/")}
+    read = active or {r["path"] for r in runs if left_draft}
     return {
         "now": now,
         "pr": pr,
         "needed": needed,
         "workflows": workflows,
-        "left_draft": max(
-            (when for what, when in events if what == "ready_for_review"), default=""
-        ),
+        "left_draft": left_draft,
         "checks": checks,
         "statuses": statuses,
         "runs": runs,
-        "has_workflow": bool(runs or ci_watch.workflow_ids(*repo.split("/"), gh)),
+        "active": active,
+        "files": {path: workflow_file(gh, repo, path, pr["merged_as"]) for path in sorted(read)},
     }
 
 
@@ -275,8 +315,41 @@ def names(checks: list[dict], link: bool = False) -> str:
         url = f" {ci_watch.one_line(c['url'], 300)}" if link and c["url"] else ""
         said.append(f"{ci_watch.one_line(c['name'], 100)} ({word}){url}")
     said = list(dict.fromkeys(said))
-    more = f"; and {len(said) - NAMED} more" if len(said) > NAMED else ""
-    return "; ".join(said[:NAMED]) + more
+    most = LINKED if link else NAMED
+    more = f"; and {len(said) - most} more" if len(said) > most else ""
+    return "; ".join(said[:most]) + more
+
+
+def is_filtered(trigger: str) -> bool:
+    """Whether this trigger, with the lines under it, can leave a pull request without a run
+    because of what it changes, or is a push that is no pull request's."""
+    if re.search(r"^ +paths(-ignore)?:", trigger, re.M):
+        return True
+    if not trigger.startswith("push"):
+        return False
+    on = re.search(r"^( +)branches:.*(\n\1[ -].*)*", trigger, re.M)
+    return "*" not in on[0] if on else bool(re.search(r"^ +tags:", trigger, re.M))
+
+
+def only_some_files(text: str | None) -> bool | None:
+    """Whether each trigger of this workflow that a pull request's commit can set off is filtered.
+    None: it has no such trigger. False too when the file does not tell."""
+    on = re.search(r"^(['\"]?)on\1[ \t]*:(.*)((?:\n(?:[ \t-].*)?)*)", text or "", re.M)
+    if not on:
+        return False
+    block = [line for line in on[3].splitlines() if line.strip()]
+    if on[2].strip() or not block or block[0].lstrip().startswith("-"):  # a name, or a list
+        return False if STARTS.search(on[2] + on[3]) else None
+    indent = re.match(" *", block[0])[0]
+    triggers = re.split(rf"^{indent}(?! )", "\n".join(block), flags=re.M)
+    found = [x.lstrip("'\"") for x in triggers if STARTS.match(x.lstrip("'\""))]
+    return all(is_filtered(x) for x in found) if found else None
+
+
+def may_skip_a_draft(text: str | None) -> bool:
+    """Whether a job of this workflow can have been skipped because of the draft: it says so, or
+    leaves it to another file, or cannot be read."""
+    return text is None or bool(re.search(r"draft|uses:.*\.ya?ml", text, re.I))
 
 
 def newest(results: list[dict]) -> list[dict]:
@@ -298,12 +371,18 @@ def standing(checks: list[dict], runs: list[dict]) -> tuple[list[dict], list[dic
     for c in checks:
         began = c["began"] or c["done"]
         idle = c["conclusion"] in ("cancelled", "neutral") and began >= c["done"]
-        said = {"ran": c["conclusion"] != "skipped" and not idle, "again": False, "since": began}
+        said = {
+            "ran": c["conclusion"] != "skipped" and not idle,
+            "again": False,
+            "since": began,
+            "path": None,
+        }
         if run := by_suite.get(c["suite"]):
             # A re-run lists the checks it leaves alone once more, with the times they had.
             since = min(run["began"], began or run["began"])
             said |= {
                 "since": since,
+                "path": run["path"],
                 "of": (run["of"], c["name"]),
                 "order": (since, run["id"], c["id"]),
             }
@@ -358,7 +437,13 @@ def judge(s: dict) -> tuple:
     for name, app in sorted(needed, key=str):
         named = [c for c in checks if c["name"] == name and app in (None, c["app"])]
         # Skipped because it was a draft, it says nothing about what left the draft.
-        real = [c for c in named if c["conclusion"] != "skipped" or c["since"] >= s["left_draft"]]
+        real = [
+            c
+            for c in named
+            if c["conclusion"] != "skipped"
+            or c["since"] >= s["left_draft"]
+            or not may_skip_a_draft(s["files"].get(c["path"]))
+        ]
         if not real:
             word = "skipped while it was a draft" if named else "not listed yet"
             grace = START_S if app == ACTIONS else OUTSIDE_S
@@ -366,25 +451,30 @@ def judge(s: dict) -> tuple:
         # A status does not say which app set it: it never meets a rule that names one, but it
         # must pass beside the check.
         must += real + [c for c in s["statuses"] if c["name"] == name]
-    if bad := [c for c in must if passed(c) is False and not c.get("again")]:
-        return FAILED, names(bad, link=True)
     stuck = [r for r in runs if (r["conclusion"] or r["status"]) in STUCK]
     others = [r for r in runs if r not in stuck]
+    # The first to fail in front: a gate only repeats what failed before it.
+    failed = those(others, lambda c: passed(c) is False)
+    failed.sort(key=lambda c: c["done"])
+    if any(c in must and not c.get("again") for c in failed):
+        return FAILED, names(failed, link=True)
     held = {(r["suite"], "waiting") for r in stuck}
     if going := those(
         others, lambda c: passed(c) is None and (c["suite"], c["status"]) not in held
     ):
         return None, names(missing + going)
-    if failed := those(others, lambda c: passed(c) is False):
+    if failed:
         # A ruleset's required workflows are not named, so one of these may be required after all.
         return FAILED, ("" if s["workflows"] else "not required: ") + names(failed, link=True)
     if stuck:
         how = STUCK[stuck[0]["conclusion"] or stuck[0]["status"]]
         alike = [r for r in stuck if STUCK[r["conclusion"] or r["status"]] == how]
         return CANNOT, f"a workflow run {how}: {names(alike, link=True)}"
-    unstarted = UNSTARTED if s["has_workflow"] and not runs else ""
+    unstarted = UNSTARTED if s["active"] else ""
     last = max([pr["updated"], *(r["done"] for r in s["checks"] + s["statuses"] + s["runs"])])
-    if late := [m for m in missing if seconds(last, s["now"]) >= m["grace"]]:
+    # Until GitHub has merged it on trial, its workflow files cannot be read.
+    tried = pr["mergeable"] is True
+    if late := [m for m in missing if tried and seconds(last, s["now"]) >= m["grace"]]:
         return CANNOT, (
             f"{unstarted and unstarted + '; '}required, but not reported yet after "
             f"{late[0]['grace'] // 60} min in which nothing else ran: {names(late)}"
@@ -394,14 +484,21 @@ def judge(s: dict) -> tuple:
     all_named = needed and not s["workflows"]
     if seconds(pr["updated"], s["now"]) < (SETTLE_S if runs and all_named else START_S):
         return None, "workflow runs that the last change to the pull request may still start"
-    if unstarted and not all_named:
-        return CANNOT, unstarted
-    if pr["mergeable"] is not True:
+    if not tried:
         return None, "GitHub to say whether it merges cleanly"
+    covers = {only_some_files(text) for text in s["files"].values()} - {None}
+    fine = covers == {True} and not needed and not s["workflows"]
+    if unstarted and not all_named and not fine:
+        return CANNOT, unstarted
     if all_named:
         return READY, f"{len(needed)} required checks passed, and nothing else failed or still runs"
     if not runs:
-        return READY, f"no test ran, as the repo has no workflow; {len(checks)} other checks passed"
+        reason = (
+            "no workflow ran: each one only covers certain files"
+            if s["active"]
+            else "no test ran, as the repo has no workflow"
+        )
+        return READY, f"{reason}; {len(checks)} other checks passed"
     rule = "" if s["workflows"] else "; its base branch requires no check"
     return READY, f"all {len(runs)} workflow runs and {len(checks)} checks passed{rule}"
 
