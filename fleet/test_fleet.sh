@@ -1602,12 +1602,21 @@ check "#836 review 2: an expired login's record from before the prompt answers t
 # answer (await_answer, launch.sh's wait) and decides by it.
 check "#836 review 3: a spinner, then an expired login 0.4 s on: login-expired, the folder marked" \
   "$(lq_case lqs1 login "$work/lq-plain.txt" '{"login_delay": 0.4}')" "login-expired marked 1"
+# A wait of its own: the default is 1.5 s too, so a record a moment late would miss it
+# (lqs8 times the default).
 check "#836 review 3: and 1.5 s on, still inside the wait" \
-  "$(lq_case lqs2 login "$work/lq-plain.txt" '{"login_delay": 1.5}')" "login-expired marked 1"
+  "$(FLEET_SENT_ANSWER_WAIT=30 lq_case lqs2 login "$work/lq-plain.txt" '{"login_delay": 1.5}')" "login-expired marked 1"
 check "#836 review 3: a spinner, then a turn's own record: started, nothing marked" \
   "$(lq_case lqs3 busy "$work/lq-plain.txt")" "started unmarked 0"
+# The limit comes only once await_answer is called, when await_turn has taken its screen,
+# and the wait lasts until it is there: on a slow runner a limit 0.4 s on was already
+# on that screen, and blocked-by-limit was right. The last field: the limit did come.
+# shellcheck disable=SC2329 # deliver calls await_answer
+lim=$(eval "orig_$(declare -f await_answer)"
+  await_answer() { : >"$work/lqs4.waits"; orig_await_answer "$@"; }
+  FLEET_SENT_ANSWER_WAIT=30 lq_case lqs4 limit "$work/lq-plain.txt" "{\"limit_when\": \"$work/lqs4.waits\"}")
 check "#836 review 3: a spinner, then a limit, reads as it did before the wait" \
-  "$(lq_case lqs4 limit "$work/lq-plain.txt" '{"limit_delay": 0.4}')" "started unmarked 0"
+  "$lim $(grep -c '"error":"rate_limit"' "$work/cfg-b/projects/fake/lqs4-sid.jsonl")" "started unmarked 0 1"
 # The Enter that lands as the wait for it runs out: the next try finds the box
 # empty and reads the answer past where the transcript stood before the paste,
 # not an earlier prompt's expired login.

@@ -1,5 +1,11 @@
 # IMPL: klepsydra main
 
+## Branch test/limit-order-836 (#1149): two fleet tests set their order by an event, not by a time
+- **Slice**: tests only. `lqs4` holds the fake pane's limit (`limit_when`, `fleet/tests/fake_pane.py`) until `await_answer` is called, so it always lands after `await_turn` took its screen; `lqs2` waits up to 30 s, as its record and the default wait were both 1.5 s.
+- **Left**: `rl3`, `agent2b` and `agent2c` read a limit in either order; the other `login_delay` cases read the login in either order and leave the record 0.5 s or more inside the wait.
+- **Verify**: `make test-fleet FLEET_SHARD=launch`. With `await_turn` reading its screen after `sent_login`, `lqs4` turns red.
+- **Next**: green CI, merge; it closes #1149. Nothing to install.
+
 ## Branch docs/design-rules-1125 (#1125, step 3): the shared parts are written down, and a test holds them
 - **Slice**: `src/AGENTS.md` (150 lines at most) lists the shared parts, what is not one part yet, and what may not be made by hand; the top `AGENTS.md` sends its reader there. `scripts/ui-parts.mjs` reads both lists from `@part`, `@draws` and `@once` comments in the code, counts hand-made buttons and colors per file (`scripts/ui-raw-counts.json`), and writes both with `--write`; `src/ui-parts.test.js` holds it. The app itself changes in comments only.
 - **Decided**: a Node test and not a Biome rule: Biome 2.6.3 lints only this repo's scripts, misses `createElement("button")` (tried), and has no count per file. A count that is too high fails too, as ESLint's unused suppressions do, so a removed button makes no room for a new one. `role="menuitem"` and `role="radio"` buttons belong to their parts. An exception is a `raw-ok: why` comment.
