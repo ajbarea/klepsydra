@@ -99,6 +99,7 @@ files belong to: the JS guards scan hooks and scripts too.
 - `python3 -I fleet/test_flog.py`: the fleet log's writer against the shared schema and samples.
 - `python3 -I fleet/test_trace.py`: the trace reader.
 - `python3 -I fleet/test_prune_shots.py`: the briefing's screenshot prune against a fake gh.
+- `python3 -I fleet/test_pr_wait.py`: `fleet pr-wait` against a fake GitHub, gh and clock; `--mutate` breaks each decision in turn.
 - `python3 -I fleet/test_briefing.py`: what `fleet tidy report` says of the briefing folder, against a fake gh; `--mutate` breaks each rule in turn.
 - `python3 -I fleet/test_stages.py`: which Windows build folders the report says can go, against a small repo and a fake gh; `--mutate` breaks each rule in turn.
 - `python3 -I fleet/test_week.py`: the reports `fleet tidy report --save` keeps, what a later one takes back, and doctor's line; `--mutate` breaks each rule in turn.
