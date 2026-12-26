@@ -3,7 +3,8 @@
 scripts/build-windows.sh copies the repo to C:\\Users\\<you>\\klepsydra-build-<name> for each branch
 that builds there. Such a folder can go when every source file in it is in main's history or in a
 merged pull request, whatever its name or its age; what a build makes again does not count. This
-only reads. Unknown means keep.
+only reads. Unknown means keep. Every question to git, GitHub and du has a time limit; a plain read
+of C: has none, so a drive that hangs holds the report until it answers.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import NamedTuple
 from finished import QUIET, Unread
 
 REPO = Path(__file__).resolve().parent.parent
+BUILD = REPO / "scripts/build-windows.sh"
 GH = os.environ.get("FLEET_GH", "gh")
 LIMIT = 60  # seconds, for each question to git or GitHub
 SIZE_LIMIT = 300  # seconds: 20 GB of compiled output takes one
@@ -34,7 +36,7 @@ RECORD = ".klepsydra-stage"  # build-windows.sh writes the branch it copied here
 TARGET = "src-tauri/target"
 # Made again by a build, a test or a linter: the folders of these names anywhere, and these paths.
 MADE = {"node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".venv"}
-MADE_AT = {TARGET, "src-tauri/gen", "fleet/tests/shards", "package-lock.json", RECORD, ".git"}
+MADE_AT = {TARGET, "src-tauri/gen/schemas", "fleet/tests/shards", "package-lock.json", RECORD, ".git"}
 
 
 class Stage(NamedTuple):
@@ -75,6 +77,8 @@ def pulls() -> list[dict]:
         found = json.loads(said)
         if not all(isinstance(p[k], str) for p in found for k in fields.split(",")[1:]):
             raise ValueError("a pull request without a branch")
+        if not all(isinstance(p["number"], int) for p in found):
+            raise ValueError("a pull request without a number")
         return found
     except (ValueError, LookupError, TypeError) as exc:
         raise Unread(f"GitHub listed the pull requests in a form this does not know: {exc!r}") from exc
@@ -93,10 +97,14 @@ def merged_blobs(asked: list[dict]) -> set[str]:
     return {line[:40].decode() for line in said.splitlines()}
 
 
-def worktrees() -> set[str]:
-    cmd = ["git", "-C", str(REPO), "worktree", "list", "--porcelain", "-z"]
-    said = run(cmd, "git did not list the worktrees").split(b"\0")
-    return {os.path.realpath(os.fsdecode(x[9:])) for x in said if x.startswith(b"worktree ")}
+def is_checkout(top: Path) -> bool:
+    """The rule build-windows.sh refuses a folder by: a .git of any kind that is not shown to be a
+    stale copy. An older build brought the .git file of the worktree it copied."""
+    if not os.path.lexists(top / ".git"):
+        return False
+    ask = '. "$1" || exit; if is_checkout "$2" "$3"; then echo yes; else echo no; fi'
+    cmd = ["bash", "-c", ask, "bash", str(BUILD), str(top), str(REPO)]
+    return run(cmd, "nobody said whether it is a git checkout") != b"no\n"
 
 
 def blob(path: str, told: os.stat_result) -> str:
@@ -136,34 +144,47 @@ def read(top: Path) -> tuple[dict[str, str], int, float]:
     return ids, size, newest
 
 
-def compiled(top: Path) -> int | None:
+def compiled(top: Path) -> tuple[int | None, float]:
+    """The bytes of its compiled output, None when du did not say, and when any of it last changed:
+    a build started by hand writes nowhere else."""
     at = top / TARGET
     if not os.path.lexists(at):
-        return 0
+        return 0, 0
     try:
         out = subprocess.run(
-            ["du", "-s", "-B1", "--apparent-size", "--", str(at)],
+            ["du", "-s", "-B1", "--apparent-size", "--time", "--time-style=+%s", "--", str(at)],
             capture_output=True, stdin=subprocess.DEVNULL, timeout=SIZE_LIMIT,
         )  # fmt: skip
-        return None if out.returncode else int(out.stdout.split()[0])
-    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
-        return None
+        size, newest = out.stdout.split()[:2]
+        return (None, 0) if out.returncode else (int(size), int(newest))
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None, 0
 
 
 def branch_of(top: Path) -> str:
     """The branch the build recorded, or "": none was, or it built a bare commit."""
+    at = top / RECORD
     try:
-        return (top / RECORD).read_text().strip()
+        if not stat.S_ISREG(os.lstat(at).st_mode):  # reading a pipe would wait for a writer
+            raise OSError(f"{at} is no file")
+        return at.read_text().strip()
     except FileNotFoundError:
         return ""
 
 
-def judge(top: Path, asked: list[dict], known: set[str], trees: set[str], now: Callable[[], float]) -> Stage:
-    why, size, stays = [], 0, True
+def judge(top: Path, asked: list[dict], known: set[str], now: Callable[[], float]) -> Stage | None:
+    """What to say about TOP; None when it is no folder."""
+    why, size, made, stays = [], 0, None, True
     try:
-        if top.is_symlink():
+        kind = os.lstat(top).st_mode
+        if stat.S_ISLNK(kind):
             return Stage(top.name, "a link", True, 0, 0)
-        if (top / ".git").is_dir() or os.path.realpath(top) in trees:
+        if not stat.S_ISDIR(kind):
+            return None
+        made, built = compiled(top)
+        if made is None:
+            why.append("its compiled output could not be measured")
+        if is_checkout(top):
             why.append("a git checkout stands there")
         if top.name in REUSED:
             why.append("it is built in again and again")
@@ -177,7 +198,7 @@ def judge(top: Path, asked: list[dict], known: set[str], trees: set[str], now: C
         if new := sorted(at for at, one in ids.items() if one not in known):
             some = ", ".join(new[:3]) + (", ..." if len(new) > 3 else "")
             why.append(f"{len(new)} file(s) in no merged work this clone has: {some}")
-        ago = now() - newest
+        ago = now() - max(newest, built)
         if ago < 0:
             why.append("a file in it is dated in the future")
         elif ago < QUIET:
@@ -187,16 +208,16 @@ def judge(top: Path, asked: list[dict], known: set[str], trees: set[str], now: C
         if not why:
             stays = False
             why.append("all its source files are merged" + (f", with {branch}" if own else ""))
-    except (OSError, UnicodeError) as exc:
+    except (Unread, OSError, UnicodeError) as exc:
         why.append(f"it cannot be read: {exc}")
-    return Stage(top.name, "; ".join(why), stays, size, compiled(top))
+    return Stage(top.name, "; ".join(why), stays, size, made)
 
 
 def survey(now: Callable[[], float] = time.time) -> list[Stage]:
     """Every build folder. It goes out of date at once: ask again before acting on it."""
     at = root()
     try:
-        tops = sorted(p for p in at.iterdir() if NAME.match(p.name) and p.is_dir())
+        tops = sorted(p for p in at.iterdir() if NAME.match(p.name))
     except FileNotFoundError:
         return []
     except OSError as exc:
@@ -204,6 +225,6 @@ def survey(now: Callable[[], float] = time.time) -> list[Stage]:
     if not tops:
         return []
     asked = pulls()
-    known, trees = merged_blobs(asked), worktrees()
+    known = merged_blobs(asked)
     with ThreadPoolExecutor(WORKERS) as pool:
-        return list(pool.map(lambda top: judge(top, asked, known, trees, now), tops))
+        return [s for s in pool.map(lambda top: judge(top, asked, known, now), tops) if s]
