@@ -79,6 +79,7 @@ WATCHED = "() => { const w = window.__watch; delete window.__watch; return w; }"
 
 def expand(page, drawer):
     """Press the full screen button of the side drawer of id `drawer` as a pointer does: it shows once its edge is pointed at."""
+    page.wait_for_function("(id) => document.getElementById(id).getAnimations().length === 0", arg=drawer)  # it has slid in
     if page.get_attribute(f"#{drawer} .side-expand", "aria-pressed") == "false":
         page.hover(f"#{drawer} .side-edge", position={"x": 9, "y": 200})
     page.click(f"#{drawer} .side-expand")

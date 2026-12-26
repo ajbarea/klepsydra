@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
+- **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or
+  header code) and one browser test of every rule on all four at 1920, 1280, 960 and 450.
+- **Slice 1**: `createEdge` holds what drawers share (one width, one text size, one open at a time, Settings' hold, the toasts over a modal one), `createSidePanel` builds the shell (edge, expand button, title, line, ×). Docked at 1200 px and wider,
+  a modal dialog narrower, full on demand. The bar keeps its full width, so no icon moves. `carried()` and `drawer_width_of` (fleet.rs) take the largest of the old saved values until the shared key is saved; the old keys stay.
+- **Decided**: Needs you stays a page at 640 px and under, and in Two rooms and Inbox and Floor; What's new and Open work get no edge tab; text size is the Settings row `drawer_text` and the Ctrl keys, no buttons in the header.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_rooms_browser.py`; the wall suite's `ledger_*`, `drawer_*`, `work_*`, `amber_door_sidepanel`, `panels_reduced_motion`, `one_bar`; `KLEPSYDRA_STAGE=klepsydra-build-drawer1072 bash scripts/build-windows.sh --check`.
+- **Next**: pictures and clip, PR, review until clean, merge; slice 2; hold the behaviour table against `review/duet-1222/side-panel-behavior-research.md` (Sat 12-26) before the last review.
+
 ## Branch feat/open-work-777 (#777, part 1): Open work is one icon and the shared side panel
 - **Slice**: `ci.js` `workView` says what the bar's GitHub mark and the drawer show; `workdrawer.js` draws both on `sidepanel.js`, which no longer needs an edge tab. The long Open line and its popover are gone; `#backlog` stays for the
   phone's status sheet alone. `ci_watch.py` writes each repo's `full_name`; `ci.rs` passes it and the unread repos' names to the wall, never to the phone; `open_work_list` opens a list only for a repo in the last reading.

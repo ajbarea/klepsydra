@@ -259,13 +259,17 @@ def checks(run, browser, port, needs, shots):
                 flow_e_wrap(run, browser, port, needs, width, height)
             run.check(page.errors == [], f"{tag}: no page error", page.errors)
             page.close()
-    flow_dates(run, browser, port)
-    view_switch(run, browser, port, needs)
-    show_card(run, browser, port, needs)
-    beside_streams(run, browser, port, needs)
-    streams_words(run, browser, port, needs)
-    drawer_head(run, browser, port, needs)
     return blocks
+
+
+# The suite's parts, which share nothing: `--only PART` runs one, so they can run side by side.
+PARTS = {
+    "layouts": lambda run, browser, port, needs, shots: checks(run, browser, port, needs, shots),
+    "switch": lambda run, browser, port, needs, _: (flow_dates(run, browser, port), view_switch(run, browser, port, needs)),
+    "cards": lambda run, browser, port, needs, _: show_card(run, browser, port, needs),
+    "streams": lambda run, browser, port, needs, _: beside_streams(run, browser, port, needs),
+    "words": lambda run, browser, port, needs, _: (streams_words(run, browser, port, needs), drawer_head(run, browser, port, needs)),
+}
 
 
 SWITCH = """() => {
@@ -338,7 +342,10 @@ def view_switch(run, browser, port, needs):
         else:
             run.check(s["view"] == "needs" and s["needsPressed"] == "true" and s["needsExpanded"] is None, f"{tag}: Needs you opens its room, announced pressed", s)
             run.check(s["agents"] == "false" and s["day"] == "false", f"{tag}: neither view is shown while the room covers the wall", s)
-        page.click("#needs-pill")
+        if page.evaluate("document.getElementById('needs').matches(':modal')"):
+            page.mouse.click(20, 500)  # over the page, dimmed: a click on the button is one outside it
+        else:
+            page.click("#needs-pill")
         page.wait_for_timeout(150)
         s = page.evaluate(SWITCH)
         shut = s["needsExpanded"] == "false" if layout == "E" else s["needsPressed"] == "false"
@@ -1429,6 +1436,7 @@ def flow_e(run, browser, port, needs):
     run.check(ledger_took["ledgerOpen"] and ledger_took["view"] == "agents" and not ledger_took["needsTab"], "E: opening Ledger shuts Needs you and hides its tab", ledger_took)
     ledger_grip = page.locator("#ledger .side-grip")
     ledger_grip.focus()
+    page.keyboard.press("ArrowRight")  # one width for all: Needs you left it at the widest
     page.keyboard.press("End")
     ledger_max = page.evaluate("({ mode: document.getElementById('ledger').dataset.mode, width: Math.round(document.getElementById('ledger').getBoundingClientRect().width) })")
     page.keyboard.press("End")
@@ -1441,7 +1449,7 @@ def flow_e(run, browser, port, needs):
         ledger_max["mode"] == "docked" and ledger_max["width"] == 900
         and ledger_full["mode"] == "full" and ledger_full["width"] == 1920 and ledger_full["pressed"] == "true"
         and ledger_back["mode"] == "docked" and ledger_back["width"] == 900,
-        "E: Ledger keeps its existing two-End-to-full and Enter-to-docked keyboard behavior",
+        "E: the Ledger takes the width Needs you had, and the same two End to full and Enter to docked",
         [ledger_max, ledger_full, ledger_back],
     )
     page.click("#ledger-open")
@@ -1841,7 +1849,7 @@ def main():
     ap.add_argument("--amber-shots", type=pathlib.Path)
     ap.add_argument("--issue-shots", type=pathlib.Path)
     ap.add_argument("--streams-shots", type=pathlib.Path)
-    ap.add_argument("--only", choices=["streams"], help="run one part of the suite")
+    ap.add_argument("--only", choices=list(PARTS), help="run one part of the suite")
     ap.add_argument("--needs", type=pathlib.Path)
     args = ap.parse_args()
     base = scrub(args.needs.read_text()) if args.needs else (ROOT / "scripts/fixtures/needs-demo.md").read_text()
@@ -1859,12 +1867,9 @@ def main():
                 capture_amber_shots(browser, port, needs, args.amber_shots)
             elif args.streams_shots:
                 capture_streams_shots(browser, port, needs, args.streams_shots)
-            elif args.only == "streams":
-                beside_streams(run, browser, port, needs)
-                streams_words(run, browser, port, needs)
-                drawer_head(run, browser, port, needs)
             else:
-                checks(run, browser, port, needs, args.shots)
+                for part in [args.only] if args.only else PARTS:
+                    PARTS[part](run, browser, port, needs, args.shots)
             browser.close()
     finally:
         httpd.shutdown()

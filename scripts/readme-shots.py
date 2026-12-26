@@ -287,7 +287,7 @@ def main():
         page.keyboard.press("n")
         page.wait_for_selector("#needs-room .ny-row")
         page.wait_for_timeout(SETTLE_MS)
-        save(page.locator("#needs-room").screenshot(), "needs-you")
+        save(page.locator("#needs").screenshot(), "needs-you")
         page.close()
 
         save(today(browser, port), "today")

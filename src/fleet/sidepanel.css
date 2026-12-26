@@ -23,6 +23,7 @@
 .side-panel::backdrop { background: rgb(0 0 0 / 60%); }
 /* A held drag previews where it will land (data-snap). Inset, not 100vw: a classic scrollbar is in 100vw, and the edge would sit off screen. */
 .side-panel:is([data-mode="full"]:not([data-snap]), [data-snap="full"]) { inset: var(--cap-top, 0px) 0 0; width: auto; border-left: 0; }
+.side-panel[data-mode="full"]:not([data-snap])::backdrop { background: none; } /* only the window's strip is left of the page, and that stays lit */
 .side-panel[data-snap="shut"] { width: 0; }
 .side-panel[data-snap="shut"] > :not(.side-edge) { visibility: hidden; }
 
@@ -40,6 +41,8 @@ button.side-expand {
   opacity: 0; pointer-events: none;
 }
 .side-edge:is(:hover, :focus-within) > .side-expand, .side-expand[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
+/* While the pointer is on the edge, the empty side of the drawer beside it counts as the edge, so any way from there to the button keeps it shown. */
+.side-edge:hover::before { content: ""; position: absolute; inset: 0 -28px 0 100%; }
 button.side-expand:hover { color: var(--text); background: var(--button-hover); }
 .side-expand svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* Its way back stands there for good in full screen, and always without a mouse to point with: the words keep clear of it. */
