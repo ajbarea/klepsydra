@@ -1336,6 +1336,16 @@ def key_sheet(run, browser, port, needs):
     page.focus("#settings-search-input")
     got = press("?")
     run.check(not got["open"] and page.input_value("#settings-search-input") == "?", "the sheet: ? in a field types", got)
+    page.focus("#settings-back")
+    for width, height in ((1280, 720), (945, 600), (660, 700)):
+        page.set_viewport_size({"width": width, "height": height})
+        press("?")
+        fits = page.evaluate("""() => {
+          const body = document.querySelector('#keys-sheet .ks-body'), box = body.getBoundingClientRect();
+          const inside = [...body.querySelectorAll('.ks-row')].filter((r) => { const at = r.getBoundingClientRect(); return at.left >= box.left && at.right <= box.right; }).length;
+          return { sideways: body.scrollWidth - body.clientWidth, inside, rows: body.querySelectorAll('.ks-row').length, window: box.top >= 0 && box.bottom <= innerHeight }; }""")
+        run.check(fits["sideways"] <= 0 and fits["inside"] == fits["rows"] and fits["window"], f"the sheet at {width}x{height}: every key is in it, and it scrolls down only", fits)
+        press("Escape")
     run.check(page.errors == [], "the sheet: no page error", page.errors)
     page.close()
 

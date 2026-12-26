@@ -36,7 +36,7 @@ export function createKeySheet({ dialog, now }) {
       const { view, ...at } = now();
       box.replaceChildren(...keySheet(view, at).map((g) => groupIn(g, g.view === view)));
       dialog.showModal();
-      box.scrollTop = 0;
+      box.parentElement.scrollTop = 0;
     },
   };
 }
