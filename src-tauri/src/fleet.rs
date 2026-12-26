@@ -934,36 +934,30 @@ pub fn set_character_motion(app: AppHandle, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The side panels (`sidepanel.js`) whose docked width is kept in `prefs.json`.
-const PANEL_WIDTH_MIN: u32 = 320;
-const PANEL_WIDTH_MAX: u32 = 900;
+/// The one docked width of the wall's side drawers (`sidepanel.js`) in `prefs.json`,
+/// and the keys each kept its own under before they shared it (#1072).
+pub const DRAWER_KEY: &str = "drawer_width";
+pub const OLD_DRAWER_KEYS: [&str; 3] = ["ledger_width", "needs_width", "work_width"];
+const DRAWER_WIDTH: std::ops::RangeInclusive<u32> = 320..=900;
 
-fn panel_width_key(panel: &str) -> Result<&'static str, String> {
-    match panel {
-        "ledger" => Ok("ledger_width"),
-        "needs" => Ok("needs_width"),
-        "work" => Ok("work_width"),
-        _ => Err(format!(
-            "unknown panel {panel:?}; one of ledger, needs, work"
-        )),
-    }
+/// The saved width, else the largest of the old ones (as `sidepanel.js` `carried`), if valid.
+fn drawer_width_of(prefs: Option<&serde_json::Map<String, Value>>) -> Option<u32> {
+    let prefs = prefs?;
+    let width = |key: &str| {
+        let w = u32::try_from(prefs.get(key)?.as_u64()?).ok()?;
+        DRAWER_WIDTH.contains(&w).then_some(w)
+    };
+    width(DRAWER_KEY).or_else(|| OLD_DRAWER_KEYS.iter().filter_map(|k| width(k)).max())
 }
 
-fn panel_width_of(prefs: Option<&serde_json::Map<String, Value>>, panel: &str) -> Option<u32> {
-    let key = panel_width_key(panel).ok()?;
-    let n = prefs?.get(key)?.as_u64()?;
-    let w = u32::try_from(n).ok()?;
-    (PANEL_WIDTH_MIN..=PANEL_WIDTH_MAX)
-        .contains(&w)
-        .then_some(w)
-}
-
-fn panel_width_value(width: u32) -> Result<Value, String> {
-    if (PANEL_WIDTH_MIN..=PANEL_WIDTH_MAX).contains(&width) {
+fn drawer_width_value(width: u32) -> Result<Value, String> {
+    if DRAWER_WIDTH.contains(&width) {
         Ok(Value::from(width))
     } else {
         Err(format!(
-            "panel width {width} out of range ({PANEL_WIDTH_MIN}..={PANEL_WIDTH_MAX})"
+            "drawer width {width} out of range ({}..={})",
+            DRAWER_WIDTH.start(),
+            DRAWER_WIDTH.end()
         ))
     }
 }
@@ -983,18 +977,16 @@ pub fn set_needs_layout(app: AppHandle, layout: String) -> Result<(), String> {
     Ok(())
 }
 
-/// The saved docked width of side panel `panel` (a name [`panel_width_key`] knows), if valid.
+/// The saved docked width of the wall's side drawers, if there is one.
 #[tauri::command]
-pub fn get_panel_width(app: AppHandle, panel: String) -> Option<u32> {
-    panel_width_of(crate::read_prefs(&app).as_ref(), &panel)
+pub fn get_drawer_width(app: AppHandle) -> Option<u32> {
+    drawer_width_of(crate::read_prefs(&app).as_ref())
 }
 
-/// Save the docked width of side panel `panel` (a name [`panel_width_key`] knows) in `prefs.json`.
+/// Save the docked width of the wall's side drawers.
 #[tauri::command]
-pub fn set_panel_width(app: AppHandle, panel: String, width: u32) -> Result<(), String> {
-    let key = panel_width_key(&panel)?;
-    let val = panel_width_value(width)?;
-    if !crate::write_pref(&app, key, val) {
+pub fn set_drawer_width(app: AppHandle, width: u32) -> Result<(), String> {
+    if !crate::write_pref(&app, DRAWER_KEY, drawer_width_value(width)?) {
         return Err("prefs.json could not be saved, so the panel width is not kept.".to_string());
     }
     Ok(())
@@ -1328,23 +1320,21 @@ mod tests {
     }
 
     #[test]
-    fn panel_widths_validate_panel_and_bounds_and_read_back() {
-        assert_eq!(panel_width_of(None, "needs"), None);
-        assert_eq!(panel_width_of(None, "unknown"), None);
-        assert!(panel_width_key("other").is_err());
-        assert!(panel_width_value(319).is_err());
-        assert!(panel_width_value(901).is_err());
-        for (panel, key, w) in [
-            ("ledger", "ledger_width", 480),
-            ("needs", "needs_width", 520),
-            ("work", "work_width", 640),
-        ] {
-            let p = prefs(serde_json::json!({ key: panel_width_value(w).unwrap() }));
-            assert_eq!(panel_width_of(Some(&p), panel), Some(w));
+    fn the_drawers_share_one_width_and_carry_over_the_largest_old_one() {
+        assert_eq!(drawer_width_of(None), None);
+        assert!(drawer_width_value(319).is_err());
+        assert!(drawer_width_value(901).is_err());
+        let of = |v| drawer_width_of(Some(&prefs(v)));
+        assert_eq!(of(serde_json::json!({})), None);
+        for key in OLD_DRAWER_KEYS {
+            assert_eq!(of(serde_json::json!({ key: 520 })), Some(520), "{key}");
         }
-        let bad = prefs(serde_json::json!({ "needs_width": 100, "ledger_width": "480" }));
-        assert_eq!(panel_width_of(Some(&bad), "needs"), None);
-        assert_eq!(panel_width_of(Some(&bad), "ledger"), None);
+        let old =
+            serde_json::json!({ "needs_width": 520, "ledger_width": 640, "work_width": 4000 });
+        assert_eq!(of(old), Some(640), "the largest that is a width");
+        let own = serde_json::json!({ DRAWER_KEY: drawer_width_value(400).unwrap(), "ledger_width": 640 });
+        assert_eq!(of(own), Some(400), "its own once it is saved");
+        assert_eq!(of(serde_json::json!({ DRAWER_KEY: "480" })), None);
     }
 
     struct TempDir(PathBuf);

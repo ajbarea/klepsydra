@@ -254,11 +254,8 @@ test("the bar's one Open work control is an icon outside what More tucks away, a
   assert.ok(html.indexOf('id="work-open"') < html.indexOf('<div class="tools">') && !tools.slice(0, tools.indexOf("</div>")).includes("work-open"));
   assert.doesNotMatch(html, /backlog-open|data-for="work-open"/);
   assert.match(html, /<section id="backlog" aria-label="Open work by repository" hidden>/, "the phone's table is no popover");
-  const start = html.indexOf('<dialog id="work"');
-  const dialog = html.slice(start, html.indexOf("</dialog>", start));
-  for (const part of ["resize", "body", "smaller", "reset", "larger", "full", "close"]) assert.match(dialog, new RegExp(`class="ledger-${part} work-${part}"`), `the Ledger's ${part}, by its style`);
   const drawer = read("./fleet/workdrawer.js");
-  assert.match(drawer, /createSidePanel\(\{ name: "work", dialog, button, edge,/, "the shared side panel, not a copy");
+  assert.match(drawer, /createSidePanel\(\{ name: "work", title: "Open work", dialog, content, button, edge,/, "the shared side panel, not a copy");
   assert.match(drawer, /insertAdjacentHTML\("afterbegin", MAKER_ICONS\.github\)/, "the cards' own GitHub mark");
   assert.match(read("./fleet/wall.js"), /open: inTauri \? \(repo, list\) => tauri\("open_work_list", \{ repo, list \}\) : null,/, "the app opens a list; the page names a repo, never an address");
   assert.match(read("../src-tauri/src/main.rs"), /fleet::open_work_list,/);

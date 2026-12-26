@@ -77,6 +77,13 @@ WATCH = """(sel) => {
 WATCHED = "() => { const w = window.__watch; delete window.__watch; return w; }"
 
 
+def expand(page, drawer):
+    """Press the full screen button of the side drawer of id `drawer` as a pointer does: it shows once its edge is pointed at."""
+    if page.get_attribute(f"#{drawer} .side-expand", "aria-pressed") == "false":
+        page.hover(f"#{drawer} .side-edge", position={"x": 9, "y": 200})
+    page.click(f"#{drawer} .side-expand")
+
+
 def never_still(page, got):
     """What the page did in two seconds, when `got` is Playwright's word that an element was found and never seen at
     rest (the same place in two frames running); None for any other failure, a covered or disabled element included."""

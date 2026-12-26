@@ -711,26 +711,20 @@ test("the ledger sample is never reachable inside the app, and the drawer reads 
   assert.ok(existsSync(join(ROOT, "scripts/fixtures/ledger-demo.json")));
 });
 
-test("the Ledger is a labelled side panel dialog with a Close button that links nowhere", () => {
+test("each side drawer is an empty dialog that sidepanel.js draws, opened from its icon or its tab", () => {
   const html = read("src/wall.html");
-  const start = html.indexOf('<dialog id="ledger"');
-  const dialog = html.slice(start, html.indexOf("</dialog>", start));
-  assert.match(dialog, /^<dialog id="ledger" class="ledger" aria-labelledby="ledger-title">/);
-  assert.match(dialog, /<h2 id="ledger-title" tabindex="-1">Ledger<\/h2>/);
-  assert.match(dialog, /role="separator" aria-orientation="vertical" aria-label="Ledger panel width" aria-controls="ledger"/);
-  assert.match(dialog, /<button type="button" class="ledger-close">Close<\/button>/);
-  for (const part of ["smaller", "reset", "larger", "full", "content", "body", "live", "resize"]) {
-    assert.match(dialog, new RegExp(`class="ledger-${part}[" ]`), `the shared panel's ${part}`);
-  }
+  // Its header, close, edge and body are the module's alone: the page writes none of them.
+  for (const [id, cls] of [["needs", ""], ["ledger", ' class="ledger"'], ["work", ' class="ledger work"']]) assert.ok(html.includes(`<dialog id="${id}"${cls}></dialog>`), id);
   assert.match(html, /<button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false"><svg /);
-  // The shut panel's tab, outside the dialog.
-  assert.match(html, /<\/dialog>\s*<button type="button" id="ledger-tab" class="ledger-tab" aria-label="Open Ledger" aria-controls="ledger"[^>]*>Ledger<\/button>/);
+  for (const [id, name] of [["needs", "Needs you"], ["ledger", "Ledger"]]) {
+    assert.match(html, new RegExp(`</dialog>\\s*<button type="button" id="${id}-tab" class="side-tab" aria-label="Open ${name}" aria-controls="${id}"[^>]*>${name}</button>`), `${name}'s tab, outside its dialog`);
+  }
+  assert.equal(html.match(/class="side-tab"/g).length, 2, "the others open from the bar, where their icon always is");
   const drawer = read("src/fleet/drawer.js");
   assert.match(drawer, /createSidePanel\(\{\s*name: "ledger"/, "the shared side panel, not a copy");
   assert.match(drawer, /returnTo: \(\) => \[opener, button, standIn\]\.find\(usable\) \?\? button/, "focus returns to the opener, else the button, else what holds it (Today's More)");
   assert.match(read("src/fleet/sidepanel.js"), /dialog\.showModal\(\)/, "modal below the dock width and in full, so the wall behind it is inert");
   assert.doesNotMatch(drawer, /innerHTML|insertAdjacentHTML|href|<a\b|https?:/, "text nodes only, and no link to follow");
-  assert.doesNotMatch(dialog, /<a\b|href/);
 });
 
 test("the side panel module writes no markup, and the Ledger runs on it", () => {
@@ -987,7 +981,7 @@ test("the queue renderer never writes markup, follows an address or uses markdow
   assert.match(file, /^<section id="queue-file" class="queue-file" aria-labelledby="queue-file-title" hidden>/);
   assert.equal(file.match(/class="queue-content"/g).length, 1);
   const room = html.slice(html.indexOf('<section id="needs-room"'), html.indexOf("</section>", html.indexOf('<section id="needs-room"')));
-  assert.match(room, /aria-labelledby="needs-title"/);
+  assert.match(room, /aria-labelledby="needs-page-title"/);
   for (const part of [file, room]) assert.doesNotMatch(part, /<a\b|href|\u2014/);
 });
 

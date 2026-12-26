@@ -355,19 +355,12 @@ test("a drag snaps shut past half the panel's minimum and full past half the car
   assert.equal(snap(NaN, 1920), "docked", "no number snaps nowhere");
 });
 
-test("the stored view reads back safely, an older build's open flag standing in for a missing one", async () => {
+test("the stored view reads back safely", async () => {
   globalThis.window ??= {};
   const { parseView } = await import("./fleet/sidepanel.js");
-  assert.equal(parseView("shut", null), "shut");
-  assert.equal(parseView("docked", null), "docked");
-  assert.equal(parseView("full", "0"), "full", "the view wins over the old flag");
-  assert.equal(parseView(null, "1"), "docked", "an older build left it open");
-  assert.equal(parseView(null, "0"), "shut");
-  assert.equal(parseView(null, null), "shut", "first run: shut, its tab showing");
-  assert.equal(parseView("banana", null), "shut", "corrupt");
-  assert.equal(parseView("banana", "1"), "docked", "corrupt, with the old flag");
-  assert.equal(parseView("toString", null), "shut", "no value reads through to the prototype");
-  assert.equal(parseView(" full", null), "shut");
+  for (const view of ["shut", "docked", "full"]) assert.equal(parseView(view), view);
+  assert.equal(parseView(null), "shut", "first run: shut, its tab showing");
+  for (const bad of ["banana", "toString", " full"]) assert.equal(parseView(bad), "shut", bad);
 });
 
 test("the separator's keys: arrows step, Home and End reach the bounds then snap past them, Enter shuts or restores", async () => {

@@ -17,7 +17,7 @@
 }
 
 /* The page stands alone: what the wall keeps outside its cards waits behind it. */
-.settings-open :is(#ledger-tab, #needs-tab, #needs-room, #phone-tabs) { display: none !important; }
+.settings-open :is(.side-tab, #needs-room, #phone-tabs) { display: none !important; }
 
 /* Back, the title, the search. */
 .settings-top { display: flex; align-items: center; gap: 16px; }

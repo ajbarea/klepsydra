@@ -1,6 +1,5 @@
 // The Ledger: today's totals, tokens per character, attribution, the
-// guardrail log and errors, on the shared side panel (sidepanel.js: shut to
-// a tab, docked, or full). Every figure is set as text; the only markup is
+// guardrail log and errors, on the shared side drawer (sidepanel.js). Every figure is set as text; the only markup is
 // built here from constants.
 import { accentLight, drawerCharacters } from "./model.js";
 import { usable } from "./dom.js";
@@ -86,13 +85,11 @@ const FIGURES = (totals) => {
 /**
  * Wire a drawer to `dialog`, toggled by `button` (which takes focus back when
  * the opener is gone, or `standIn` where the button is not drawn) and reopened from `tab`, sharing `edge` with the other
- * side panels. `sessions()` gives the wall's current sessions, `cast()` the
- * character theme now worn, `fetchToday(session)` the ledger_today view;
- * `onResized()` runs once at the end of a drag of the separator.
+ * side drawers. `sessions()` gives the wall's current sessions, `cast()` the
+ * character theme now worn, `fetchToday(session)` the ledger_today view.
  */
-export function createDrawer({ dialog, button, standIn = null, tab, edge, sessions, cast, fetchToday, onResized, saveWidth }) {
-  const content = dialog.querySelector(".ledger-content");
-  const dayLabel = dialog.querySelector(".ledger-day");
+export function createDrawer({ dialog, button, standIn = null, tab, edge, sessions, cast, fetchToday }) {
+  const content = el("div", "ledger-content");
   let filter = null; // a session id, or null for all
   let opener = null;
   let view = null; // the last good view, held while a refetch runs
@@ -119,7 +116,7 @@ export function createDrawer({ dialog, button, standIn = null, tab, edge, sessio
     const shown = todaySessions(day, filter);
     const day_ = sumTotals(shown.map(([, t]) => t));
     const dayTokens = totalTokens(sumTotals(everyone.map(([, t]) => t)).tokens);
-    dayLabel.textContent = day.day ? `Today, ${day.day}` : "Today";
+    panel.line.textContent = day.day ? `Today, ${day.day}` : "Today";
     const out = [];
 
     if (receiver && !receiver.listening) {
@@ -306,7 +303,7 @@ export function createDrawer({ dialog, button, standIn = null, tab, edge, sessio
   const focusedId = () => (content.contains(document.activeElement) ? document.activeElement.id : "");
   // A control that went with a repaint (Show all) hands focus to the title, inside the dialog.
   const keepFocus = (id) => {
-    if (id) (document.getElementById(id) ?? dialog.querySelector("#ledger-title")).focus();
+    if (id) (document.getElementById(id) ?? panel.title).focus();
   };
 
   async function refresh() {
@@ -373,7 +370,7 @@ export function createDrawer({ dialog, button, standIn = null, tab, edge, sessio
   }
 
   const panel = createSidePanel({
-    name: "ledger", dialog, button, tab, edge, onResized, saveWidth,
+    name: "ledger", title: "Ledger", dialog, content, button, tab, edge,
     // Focus goes back to what opened it, or to the Ledger button once that is gone.
     returnTo: () => [opener, button, standIn].find(usable) ?? button,
     onOpen: () => (resuming ? resume() : start()),
@@ -387,18 +384,18 @@ export function createDrawer({ dialog, button, standIn = null, tab, edge, sessio
       // A card's chip the narrower wall had no room for: the wall takes its room back now, and the chip the focus,
       // unless the Ledger button shut it, which keeps the focus it was pressed with.
       if (!byButton && opener && !usable(opener) && [button, standIn].includes(document.activeElement)) {
-        onResized();
+        edge.onResized();
         if (usable(opener)) opener.focus({ preventScroll: true });
       }
       filter = null;
       opener = null;
     },
   });
+  panel.line.textContent = "Today";
 
   return {
     /** Paint the last read again, in the theme now worn: a theme switch reads nothing. */
     repaint: () => paint(),
-    setWidth: (w) => panel.setWidth(w),
     /** Open for all sessions, or for one `session`; `from` is the button to give focus back to. */
     open(session, from) {
       filter = session ?? null;

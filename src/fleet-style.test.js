@@ -298,7 +298,7 @@ test("the drawer's text wears text colours on the card's own surface, and a bar 
     assert.ok(contrast(token(css, fg), surface) >= 4.5, `${fg} on the drawer`);
   }
   assert.equal(token(css, "--card-bg"), token(css, "--card-bg"));
-  assert.match(css, /\.ledger \{[^}]*background: var\(--card-bg\)/, "the drawer sits on the card surface");
+  assert.match(read("./fleet/sidepanel.css"), /\.side-panel \{[^}]*background: var\(--card-bg\)/, "the drawer sits on the card surface");
   for (const c of everyCharacter()) {
     assert.ok(contrast(c.accent, surface) >= 3, `${c.name}'s bar on the drawer: ${contrast(c.accent, surface).toFixed(2)}`);
   }
