@@ -1,5 +1,11 @@
 # IMPL: klepsydra main
 
+## Branch feat/hall-color (#1156): the orchestrator's card takes its color from the theme
+- **Slice**: `--hall` is his ground itself, no longer a violet mixed into the card. `palette.js` `hallOf` gives it: the seed's own hue at L 0.32 C 0.06 (light: 0.86, 0.05), and copper (48) where that hue is near amber or red (`nearCall`). `wall.css` holds the two copper ones for Warm gray and Paper; Warm brown is near amber too.
+- **Decided**: near Material 3's `primaryContainer`, tone 30 dark and 90 light. The opposite hue gave the warm themes blue again, and a neighbor hue gave them a red that reads as an error. An error's words are 32% red, not 34%: on a ray at hue 153 they had 4.49:1.
+- **Verify**: `node --test src/fleet-palette.test.js`; the wall suite's `grows`, `orchestrator_pinned`, `palette_light`, `palette_everywhere`, `palette_studio`.
+- **Next**: fresh review, green CI, merge, build and install with #1153 and #1155.
+
 ## Branch test/limit-order-836 (#1149): two fleet tests set their order by an event, not by a time
 - **Slice**: tests only. `lqs4` holds the fake pane's limit (`limit_when`, `fleet/tests/fake_pane.py`) until `await_answer` is called, so it always lands after `await_turn` took its screen; `lqs2` waits up to 30 s, as its record and the default wait were both 1.5 s.
 - **Left**: `rl3`, `agent2b` and `agent2c` read a limit in either order; the other `login_delay` cases read the login in either order and leave the record 0.5 s or more inside the wait.

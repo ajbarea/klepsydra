@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { contrast, oklab, mixOklab } from "./fleet/contrast.js";
 import { accentLight, bandGrounds, bothTones, card } from "./fleet/model.js";
-import { CALLS, DARK, DEFAULT_PALETTE, LIGHTS, PALETTES, deepened, faint, hueOf, leastContrast, nearCall, paletteFor, paletteId, paletteOf, subscribePalette, swatch, tokensOf, twin, wear } from "./fleet/palette.js";
+import { CALLS, COPPER, DARK, DEFAULT_PALETTE, LIGHTS, PALETTES, deepened, faint, hallOf, hueOf, leastContrast, nearCall, paletteFor, paletteId, paletteOf, subscribePalette, swatch, tokensOf, twin, wear } from "./fleet/palette.js";
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 const css = read("src/fleet/wall.css");
@@ -248,6 +248,44 @@ test("a choice outranks the character set's palette, which outranks the default"
   assert.equal(paletteFor(null, { palette: "ocean" }), "ocean");
   assert.equal(paletteFor(null, {}), "gray");
   assert.equal(paletteFor("nonsense", null), "gray");
+});
+
+test("the orchestrator's ground is the palette's own hue, copper where that would read as amber or red", () => {
+  assert.deepEqual([token("--hall"), LIGHT_CSS["--hall"]], [hallOf(COPPER), hallOf(COPPER, true)], "the stylesheets' own two");
+  for (let hue = 0; hue < 360; hue++) for (const light of [false, true]) {
+    const h = lch(tokensOf(`hue:${hue}${light ? ":light" : ""}`)["--hall"]).h;
+    const off = Math.abs(((h - (nearCall(hue) ? COPPER : hue) + 540) % 360) - 180);
+    // A deep blue-green at this strength is past what a screen shows, so its hue moves a little.
+    assert.ok(off < 12, `hue ${hue}${light ? " light" : ""} gives ${h.toFixed(0)}`);
+  }
+});
+
+test("on the orchestrator's ground every word holds 4.5:1, rays or not, and it stands apart from a worker's card", () => {
+  const his = blockOf(read("src/fleet/grow.css"), ":root:not(.served) .wall > .card.orchestrator");
+  const needs = read("src/fleet/badge.css").match(/--badge-needs: (#[0-9a-f]{6});/)[1];
+  const house = Object.fromEntries(["--text", "--card-bg", "--hall", "--danger-bg"].map((n) => [n, token(n)]));
+  const parts = (v, page) => {
+    const m = v.match(/^color-mix\(in oklab, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)$/);
+    return m ? mixOklab(page[m[3]], page[m[1]], m[2] / 100) : v;
+  };
+  const rays = Number(read("src/fleet/grow.css").match(/repeating-conic-gradient\([^;]*var\(--text\) (\d+)%, transparent\)/)[1]) / 100;
+  for (const id of ["gray", ...EVERY, "paper", ...LIGHT_EVERY]) {
+    const { light } = paletteOf(id);
+    const page = { ...house, ...(light ? { "--danger-bg": house["--danger-bg"], ...LIGHT_CSS } : {}), ...tokensOf(id), "--fill-needs": needs };
+    const words = {
+      text: page["--text"],
+      dim: parts(his["--text-dim"], page),
+      error: parts(his["--text-error"], page),
+      ask: parts(light ? LIGHT_CSS["--hall-needs"] : css.match(/--hall-needs: ([^;]+);/)[1], page),
+    };
+    const hall = page["--hall"];
+    for (const [on, ground] of [["ground", hall], ["ray", mixOklab(hall, page["--text"], rays)]]) for (const [what, colour] of Object.entries(words)) {
+      assert.ok(contrast(colour, ground) >= 4.5, `${id} ${what} on his ${on}: ${contrast(colour, ground).toFixed(2)}`);
+    }
+    assert.ok(contrast(parts(his["--frame"], page), hall) >= 3, `${id} frame`);
+    const [p, q] = [oklab(hall), oklab(page["--card-bg"])];
+    assert.ok(Math.hypot(...p.map((v, i) => v - q[i])) >= 0.1, `${id}: his card looks like a worker's`);
+  }
 });
 
 test("wearing a palette takes the last one off, and a light one says so", () => {
