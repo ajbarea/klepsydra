@@ -49,10 +49,10 @@ for c in "${HOOK_COPIES[@]}"; do
   src=$root/${c%% *} name=${c#* }
   dest=$FLEET_HOOK_DIR/$name tmp=$FLEET_HOOK_DIR/$name.new.$$
   if [[ ! -f $src ]]; then
-    ilog ERROR "a copy's source is missing from this checkout; not installed" file="$dest" from="$src"; failed=1; continue
+    ilog ERROR "a copy's source is missing from this checkout; not installed" event=fleet.install.copy_failed file="$dest" from="$src"; failed=1; continue
   fi
   if [[ -e $dest && ! -f $dest ]]; then
-    ilog ERROR "a copy's place is not a file; left alone" file="$dest"; failed=1; continue
+    ilog ERROR "a copy's place is not a file; left alone" event=fleet.install.copy_failed file="$dest"; failed=1; continue
   fi
   cmp -s -- "$src" "$dest" && continue
   mode=644; [[ $src == *.sh ]] && mode=755
@@ -62,10 +62,10 @@ for c in "${HOOK_COPIES[@]}"; do
   if mkdir -p -- "${dest%/*}" &&
      { [[ ! -e $dest ]] || { mkdir -p -- "$archive/claude" && cp -p -- "$dest" "$archive/claude/${name//\//_}.$stamp"; }; } &&
      install -m "$mode" -- "$src" "$tmp" && mv -f -- "$tmp" "$dest"; then
-    ilog INFO "installed a copy" file="$dest" from="$src"
+    ilog INFO "installed a copy" event=fleet.install.copied file="$dest" from="$src"
   else
     rm -f -- "${FLEET_HOOK_DIR:?}/${name:?}.new.$$"
-    ilog ERROR "a copy was not installed; the old one stays" file="$dest" from="$src"
+    ilog ERROR "a copy was not installed; the old one stays" event=fleet.install.copy_failed file="$dest" from="$src"
     failed=1
   fi
 done
@@ -84,9 +84,9 @@ if [[ -d ${gemini_config%/*} || -d $gemini_config ]]; then
           merged=$(jq -s '.[0] + .[1]' "$agy_dest" "$agy_src" 2>/dev/null) &&
             printf '%s\n' "$merged" >"$agy_dest.tmp.$$" &&
             mv -f "$agy_dest.tmp.$$" "$agy_dest" &&
-            ilog INFO "updated agy hooks" file="$agy_dest" || failed=1
+            ilog INFO "updated agy hooks" event=fleet.install.hooks_installed file="$agy_dest" || failed=1
         else
-          cp -p "$agy_src" "$agy_dest" && ilog INFO "installed agy hooks" file="$agy_dest" || failed=1
+          cp -p "$agy_src" "$agy_dest" && ilog INFO "installed agy hooks" event=fleet.install.hooks_installed file="$agy_dest" || failed=1
         fi
       else
         failed=1
@@ -105,7 +105,7 @@ if [[ -d ${cop_hooks%/*} ]]; then
     printf 'would: configure Copilot hooks in %s\n' "$cop_dest"
   elif ! cmp -s -- "$cop_src" "$cop_dest"; then
     if mkdir -p -- "${cop_dest%/*}" && cp -- "$cop_src" "$cop_dest.tmp.$$" && mv -f -- "$cop_dest.tmp.$$" "$cop_dest"; then
-      ilog INFO "installed Copilot hooks" file="$cop_dest"
+      ilog INFO "installed Copilot hooks" event=fleet.install.hooks_installed file="$cop_dest"
     else
       failed=1
     fi
@@ -133,10 +133,10 @@ fi
 # stays 0600; `fleet accounts sync` carries it to the second folder.
 register_hook() { # NAME SCRIPT EVENT ENTRY WHICH settings.json (WHICH: a jq regex on the entry's command)
   local name=$1 script=$2 event=$3 entry=$4 which=$5 cfg=$6 real want tmp
-  [[ -f $cfg ]] || { ilog INFO "no Claude Code settings; the $name hook is not registered" file="$cfg"; return 0; }
+  [[ -f $cfg ]] || { ilog INFO "no Claude Code settings; the $name hook is not registered" event=fleet.install.hook_skipped file="$cfg"; return 0; }
   # A dry run installed no copy: it says what a real run would register.
   if (( !dry )) && ! cmp -s -- "$root/hooks/$script" "$FLEET_HOOK_DIR/$script"; then
-    ilog ERROR "the $name script's copy is not this checkout's; its hook is not registered" file="$FLEET_HOOK_DIR/$script"
+    ilog ERROR "the $name script's copy is not this checkout's; its hook is not registered" event=fleet.install.hook_not_registered file="$FLEET_HOOK_DIR/$script"
     return 1
   fi
   want=$(jq --arg ev "$event" --argjson e "$entry" --arg re "$which" '
@@ -148,18 +148,18 @@ register_hook() { # NAME SCRIPT EVENT ENTRY WHICH settings.json (WHICH: a jq reg
         | if (.value | has_ours) | not then .value
           else (if .key == $at then $e else empty end),
                (.value | .hooks |= map(select(ours | not)) | select(.hooks | length > 0)) end] end' "$cfg") ||
-    { ilog ERROR "settings did not parse; the $name hook is not registered" file="$cfg"; return 1; }
-  [[ -n $want ]] || { ilog ERROR "settings are empty; the $name hook is not registered" file="$cfg"; return 1; }
+    { ilog ERROR "settings did not parse; the $name hook is not registered" event=fleet.install.hook_not_registered file="$cfg"; return 1; }
+  [[ -n $want ]] || { ilog ERROR "settings are empty; the $name hook is not registered" event=fleet.install.hook_not_registered file="$cfg"; return 1; }
   [[ $want == "$(jq . "$cfg")" ]] && return 0
   if (( dry )); then printf 'would: register the %s hook in %s\n' "$name" "$cfg"; return 0; fi
   if ! real=$(readlink -f -- "$cfg") || ! tmp=$(mktemp -- "$real.XXXXXX"); then
-    ilog ERROR "the $name hook was not registered" file="$cfg"; return 1
+    ilog ERROR "the $name hook was not registered" event=fleet.install.hook_not_registered file="$cfg"; return 1
   fi
   if chmod --reference="$real" -- "$tmp" && printf '%s\n' "$want" >"$tmp" && mv -f -- "$tmp" "$real"; then
-    ilog INFO "registered the $name hook" file="$real"
+    ilog INFO "registered the $name hook" event=fleet.install.hook_registered file="$real"
   else
     rm -f -- "${tmp:?}"
-    ilog ERROR "the $name hook was not registered; the settings stay as they were" file="$real"
+    ilog ERROR "the $name hook was not registered; the settings stay as they were" event=fleet.install.hook_not_registered file="$real"
     return 1
   fi
 }
@@ -199,7 +199,7 @@ done
 for f in "${RETIRED[@]}"; do
   [[ -L $FLEET_STATE/$f ]] || continue
   do_ rm -f -- "${FLEET_STATE:?}/${f:?}"
-  ilog INFO "a retired script's link removed" link="$FLEET_STATE/$f"
+  ilog INFO "a retired script's link removed" event=fleet.install.retired_link_removed link="$FLEET_STATE/$f"
 done
 do_ ln -sfn -- "$here/fleet" "$BIN/fleet"
 
@@ -443,9 +443,9 @@ if caps=$(fleet_slice_caps); then
   read -r all workers margin <<<"$caps"
   unit "$FLEET_SLICE" "$(fleet_slice_unit "klepsydra fleet: every fleet scope's memory together, the orchestrator's included" "$all")"
   unit "$FLEET_WORKER_SLICE" "$(fleet_slice_unit "klepsydra fleet: the workers' memory, leaving the orchestrator its peak" "$workers")"
-  ilog INFO "memory slices sized" fleet_mb="$all" workers_mb="$workers" orchestrator_mb="$((all - workers))" margin_mb="$margin"
+  ilog INFO "memory slices sized" event=fleet.install.slices_sized fleet_mb="$all" workers_mb="$workers" orchestrator_mb="$((all - workers))" margin_mb="$margin"
 else
-  ilog ERROR "memory slices not sized: no MemTotal in /proc/meminfo, no orchestrator reading and no MEM_MAX size, or the orchestrator's peak leaves the workers nothing or all" mem_max="${MEM_MAX:-5G}"
+  ilog ERROR "memory slices not sized: no MemTotal in /proc/meminfo, no orchestrator reading and no MEM_MAX size, or the orchestrator's peak leaves the workers nothing or all" event=fleet.install.slices_not_sized mem_max="${MEM_MAX:-5G}"
   failed=1
 fi
 # Enabling and starting is the cut-over's: a transient unit of the same name
@@ -462,12 +462,12 @@ if (( ! dry )) && t has-session 2>/dev/null; then
 fi
 # The push gate in every repo under FLEET_DIR, pointing at this install.
 if (( ! dry )) && ! python3 -I "$here/ci_gate.py" ensure "${FLEET_DIR:-$HOME/ajsoftworks}"; then
-  ilog WARN "the CI gate's pre-push hook is not on in every repo; fleet ci-gate doctor lists where"
+  ilog WARN "the CI gate's pre-push hook is not on in every repo; fleet ci-gate doctor lists where" event=fleet.install.ci_gate_incomplete
 fi
-(( dry )) || flog INFO "fleet installed" from="$here" state="$FLEET_STATE" archive="$archive"
+(( dry )) || flog INFO "fleet installed" event=fleet.install.installed from="$here" state="$FLEET_STATE" archive="$archive"
 # The commit now in place, for the wall's What's new (#950). A failed install records nothing.
 if (( ! dry && ! failed )) && ! python3 -I "$here/whatsnew.py" installed; then
-  ilog WARN "the install is not recorded, so What's new on the wall stays as it was; its log is log/whatsnew.log"
+  ilog WARN "the install is not recorded, so What's new on the wall stays as it was; its log is log/whatsnew.log" event=fleet.install.not_recorded
 fi
 (( failed )) && exit 1
 (( dry )) && exit 0
@@ -475,11 +475,11 @@ fi
 # onto a live fleet cuts over at once, so the new scripts are the ones running.
 sc=${FLEET_SYSTEMCTL:-systemctl}
 if (( cut )) && command -v "$sc" >/dev/null && "$sc" --user is-active --quiet fleet-resume-at-reset.service 2>/dev/null; then
-  flog INFO "install cuts the running fleet over to the new scripts" from="$here"
+  flog INFO "install cuts the running fleet over to the new scripts" event=fleet.install.cutover_started from="$here"
   if bash "$here/cutover.sh"; then
     echo "installed from $here and cut over: the services run the new scripts"
   else
-    flog ERROR "install: the cut-over failed; the services may still run the old scripts" from="$here"
+    flog ERROR "install: the cut-over failed; the services may still run the old scripts" event=fleet.install.cutover_failed from="$here"
     err "installed, but the cut-over failed: run fleet cutover and read its log"
     exit 1
   fi

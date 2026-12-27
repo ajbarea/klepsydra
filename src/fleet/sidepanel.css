@@ -30,15 +30,11 @@ body.side-docked #water-clock { padding-right: 12px; } /* the streams end where 
 .side-panel[data-snap="shut"] { width: 0; }
 .side-panel[data-snap="shut"] > :not(.side-edge) { visibility: hidden; }
 
-/* The edge: drag it, use its arrow keys, or double-click it for the default width. Pointing at it, or tabbing to it,
+/* The edge, with its handle (grip.css): drag it, use its arrow keys, or double-click it for the default width. Pointing at it, or tabbing to it,
    shows the button that does by one press what a drag to the far left does (WCAG 2.2, 2.5.7). Beside the page it is
    24 px wide (2.5.8), half in the drawer's own padding and half (--edge-out) in the gap the page leaves, so it lies over nothing
    to press. Over the page and in full screen nothing of it stands outside. */
 .side-edge { position: absolute; z-index: 3; /* over the header too */ inset: 0 auto 0 calc(-1 * var(--edge-out)); width: calc(var(--edge-out) + 12px); }
-.side-grip { position: absolute; inset: 0; cursor: col-resize; touch-action: none; }
-.side-grip::after { content: ""; position: absolute; inset: 0 11px 0 auto; width: 2px; background: transparent; }
-.side-grip:is(:hover, :focus-visible)::after { background: var(--text-dim); }
-.side-grip:focus-visible { outline: 2px solid var(--card-focus); outline-offset: -2px; }
 button.side-expand {
   position: absolute; top: 50%; right: -28px; translate: 0 -50%;
   display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%;
@@ -108,7 +104,3 @@ button.side-close:hover { color: var(--text); background: var(--button-hover); }
 @keyframes side-in { from { translate: 48px 0; opacity: 0; } }
 @keyframes side-dim { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .side-arrives, .side-arrives::backdrop { animation: none; } }
-
-@media (forced-colors: active) {
-  .side-grip:is(:hover, :focus-visible)::after { background: Highlight; }
-}

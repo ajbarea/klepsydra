@@ -732,7 +732,7 @@ test("the side panel module writes no markup, and the Ledger runs on it", () => 
   const side = "src/fleet/sidepanel.js";
   assert.ok(FRONTEND.includes(side), `${side} is scanned`);
   assert.deepEqual(writesMarkup(read(side)), [], side);
-  // One implementation: the snap, separator and text-size code lives in sidepanel.js alone.
+  // One implementation: the snap and text-size code lives in sidepanel.js alone, the handle's in grip.js.
   for (const f of ["src/fleet/queuepanel.js", "src/fleet/drawer.js", "src/fleet/wall.js"]) {
     assert.doesNotMatch(read(f), /setPointerCapture|function separatorKey|function snap\(|TEXT_SIZES\s*=|matchMedia\(`\(min-width/, f);
   }

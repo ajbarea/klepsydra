@@ -2802,6 +2802,7 @@ rm -f "$work/health.json"; djson >/dev/null; : >"$FLEET_LOG"
 DOC_PREFS='{"phone_wall": false}' djson >/dev/null
 check "#328 review 1: a failing phone wall switched off logs that, not a recovery" \
   "$(jq -r 'select(.message | startswith("doctor: phone wall")) | .message' "$FLEET_LOG" | paste -sd'|')" "doctor: phone wall switched off"
+check "#1048: under an event name of its own" "$(jq -r 'select(.message == "doctor: phone wall switched off") | .event' "$FLEET_LOG")" "fleet.doctor.check_switched_off"
 
 # A Windows probe stall is debounced in --json like a refusal: a warning
 # the first time, FAIL on two runs in a row (never a warning forever).
@@ -5884,8 +5885,12 @@ t kill-window -t "$op_old"; settle
 out=$(hres "$op_new")
 check "#582: run again once the old pane is gone: its crons join fleet schedule, the watcher already runs" \
   "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(python3 -I "$here/schedule.py" list --json | jq -r '.[].id' | grep -cx cron-dx1) $(grep -c '^ok: the pane watcher unit runs' <<<"$out")" "1 1 1"
-printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}, {"cron": "bad", "prompt": "x"}]' >"$FLEET_STATE/cron-prompts-1205.json"
+printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}, {"cron": "bad", "prompt": "x"}, {"cron": "20 17 %s *", "prompt": "words of a prompt"}]' \
+  "$(date -d '2 days ago' '+%-d %-m')" >"$FLEET_STATE/cron-prompts-1205.json"
+: >"$FLEET_LOG"
 out=$(hres "$op_new"); rc=$?
+check "and its log line says which list was refused, with no word of a prompt" \
+  "$(grep -c 'words of a prompt' <<<"$out") $(jq -r 'select(.event == "fleet.handoff.step_failed") | .why' "$FLEET_LOG" | grep -c '^cron-prompts-1205.json not all added') $(grep -c 'words of a prompt' "$FLEET_LOG")" "1 1 0"
 check "#582: a cron-prompts file is added (each id from its content), a refusal named, the run fails" \
   "$(grep -c '^  added: cron-.* (18 7,10 \* \* \*, recurring)' <<<"$out") $(grep -c '^  refused: ' <<<"$out") rc=$rc" "1 1 rc=1"
 printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}]' >"$FLEET_STATE/cron-prompts-1205.json"
@@ -5934,6 +5939,9 @@ rm -f -- "$FLEET_STATE/orchestrator.crons"
 rm -f -- "$FLEET_STATE/cron-prompts-1205.json" "$FLEET_STATE/.cron-prompts-added" "$work/sc-unit"
 check "#582: with no cron file and no watcher unit, the run names the fix (fleet install)" \
   "$(hres "$op_new" | grep -c '^failed: no fleet-watch.service unit: run fleet install') $(hres "$op_new" | grep -c cron-prompts)" "1 0"
+check "#1048: and the fleet log names that step, not only how many failed" \
+  "$(jq -r 'select(.event == "fleet.handoff.step_failed") | [.level, .why] | join(" ")' "$FLEET_LOG" | tail -1)" \
+  "WARN no fleet-watch.service unit: run fleet install, then fleet handoff --resume again"
 t kill-window -t "$op_new"; t kill-window -t "$hw_run"; t kill-window -t "$hw_lim"
 rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator."* "$FLEET_STATE/cap.conf" "$FLEET_STATE/schedule.json" "$FLEET_STATE/.cron-prompts-ids" "$FLEET_STATE/task-cp42.src" "$FLEET_STATE/task-done-a.src" "$KLEPSYDRA_DIR/fleet/$NS.json" "$KLEPSYDRA_DIR/fleet/$OS.json" "$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
 : >"$REGISTRY"
@@ -9211,37 +9219,37 @@ mkdir -m 700 "$work/wr-own"
 check "#517: unset XDG_RUNTIME_DIR: nothing to wait for" "$(wr -u XDG_RUNTIME_DIR)" "0||none"
 check "#517: a folder of ours: no wait, no line" "$(wr XDG_RUNTIME_DIR="$work/wr-own/")" "0||none"
 out=$(wr XDG_RUNTIME_DIR="$work/wr-late" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 WR_DO="mkdir -m 700 '$work/wr-late'")
-check "#517: a folder made while it waits: one line, then on" "${out%|*}" "0|INFO waiting for the runtime folder before launching dir=$work/wr-late timeout_s=5"
+check "#517: a folder made while it waits: one line, then on" "${out%|*}" "0|INFO waiting for the runtime folder before launching event=fleet.runtime_dir.waiting dir=$work/wr-late timeout_s=5"
 # As soon as it comes: the tick it was made in is the last, and each is the one asked for.
 check "#517: as soon as it comes" "${out##*|}" "3x0.1"
 check "#517: never made: gives up at its timeout with a warning" \
   "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)" \
-  "1|INFO waiting for the runtime folder before launching dir=$work/wr-never timeout_s=1;WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=1|10x0.1"
+  "1|INFO waiting for the runtime folder before launching event=fleet.runtime_dir.waiting dir=$work/wr-never timeout_s=1;WARN the runtime folder did not appear; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-never timeout_s=1|10x0.1"
 check "#517: FLEET_RUNTIME_WAIT=0 gives up at once" "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=0)" \
-  "1|WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=0|none"
+  "1|WARN the runtime folder did not appear; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-never timeout_s=0|none"
 # Waiting cannot make a folder ours: warned at once, whatever the timeout.
 check "#517 N4: a foreign folder is no runtime folder, and no wait" "$(wr XDG_RUNTIME_DIR=/usr FLEET_RUNTIME_WAIT=5)" \
-  "1|WARN the runtime folder is not this user's own; launching anyway dir=/usr|none"
+  "1|WARN the runtime folder is not this user's own; launching anyway event=fleet.runtime_dir.not_ready dir=/usr|none"
 out=$(wr XDG_RUNTIME_DIR="$work/wr-late-link" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 WR_DO="ln -s '$work/wr-own' '$work/wr-late-link'")
 check "#517 N4: one that comes as a symlink ends the wait at once, warned" "${out#*;}" \
-  "WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-late-link|3x0.1"
+  "WARN the runtime folder is not this user's own; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-late-link|3x0.1"
 ln -s "$work/wr-own" "$work/wr-link"
 # Where systemd booted, the user manager's socket ends the wait, not the folder.
 mkdir -p "$work/wr-sd" "$work/wr-own/systemd"
 out=$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 \
   WR_DO="python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' '$work/wr-own/systemd/private'")
 check "#517 review: with systemd, the folder alone is not enough: waits for the user manager" "$out" \
-  "0|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=5 user_manager=$work/wr-own/systemd/private|3x0.1"
+  "0|INFO waiting for the runtime folder before launching event=fleet.runtime_dir.waiting dir=$work/wr-own timeout_s=5 user_manager=$work/wr-own/systemd/private|3x0.1"
 rm -f -- "$work/wr-own/systemd/private"
 check "#517 review: and a user manager that never starts is warned about at the timeout" \
   "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)" \
-  "1|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=1 user_manager=$work/wr-own/systemd/private;WARN the user manager did not start; launching anyway dir=$work/wr-own timeout_s=1|10x0.1"
+  "1|INFO waiting for the runtime folder before launching event=fleet.runtime_dir.waiting dir=$work/wr-own timeout_s=1 user_manager=$work/wr-own/systemd/private;WARN the user manager did not start; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-own timeout_s=1|10x0.1"
 rm -rf -- "${work:?}/wr-own/systemd" "${work:?}/wr-sd"
 check "#517 N4: nor a symlink, even to a folder of ours" "$(wr XDG_RUNTIME_DIR="$work/wr-link" FLEET_RUNTIME_WAIT=5)" \
-  "1|WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-link|none"
+  "1|WARN the runtime folder is not this user's own; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-link|none"
 for v in abc 1.5 -3 1234567; do
   check "#517 N1: FLEET_RUNTIME_WAIT=$v is warned about and taken as 180" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT="$v")" \
-    "0|WARN FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180 value=$v|none"
+    "0|WARN FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180 event=fleet.settings.number_refused value=$v|none"
 done
 check "#517 N1: a leading zero is still seconds" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT=08)" "0||none"
 # #518 N2: the wait runs on the time since boot (/proc/uptime), which a WSL

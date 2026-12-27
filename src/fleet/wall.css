@@ -1188,7 +1188,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    scrolls there alone if it must, with its buttons always in sight. */
 #portrait {
   --view-h: min(860px, 100vh - 48px);
-  --figure-w: min(var(--view-h) * 9 / 16, 40vw); /* the workers' tall canvas, whole */
+  --figure-w: min(var(--view-h) * 9 / 16, 40vw); /* the first split: the workers' tall canvas, whole. viewsplit.js writes where it was slid to */
   width: min(1240px, 100vw - 48px);
   height: var(--view-h);
   max-width: none;
@@ -1211,6 +1211,11 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait .stands { min-height: 0; background: radial-gradient(90% 60% at 50% 32%, color-mix(in oklab, var(--accent-ink, var(--band-gold)) 26%, var(--card-bg)), var(--card-bg)); }
 #portrait .full[hidden] { display: none; }
 #portrait .full { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
+#portrait .view-grip { inset: 0 auto 0 calc(var(--figure-w) - 12px); width: 24px; } /* half over the picture, half in the words' own padding */
+#portrait .view-grip:not(:hover, :focus-visible)::after { width: 1px; background: var(--card-line); } /* at rest as quiet as a drawer's edge */
+@media (forced-colors: active) {
+  #portrait .view-grip:not(:hover, :focus-visible)::after { background: CanvasText; }
+}
 #portrait .told { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #portrait .view-text { flex: 1; min-height: 0; overflow: auto; padding: var(--space-9) var(--space-9) var(--space-7); overflow-wrap: anywhere; outline-offset: -3px; }
 #portrait .view-text > * + * { margin-top: var(--space-7); }

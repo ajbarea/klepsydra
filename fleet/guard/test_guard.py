@@ -3862,6 +3862,7 @@ def refusal_log(run, home, shown, redact):
             fails.append(f"refusal log: secrets not redacted or command lost: {ev['command']!r}")
         if not ev.get("run_id") or not ev.get("ts", "").endswith("Z") or ev["path"] not in ev["reason"]:
             fails.append(f"refusal log: no run id, UTC time or reason naming the path: {ev}")
+        fails += log_keys(ev)
     except (ValueError, IndexError, KeyError) as e:
         fails.append(f"no refusal log line ({e.__class__.__name__}): {lines}")
     # A refusal standing in 60 long folders: every field capped, one whole line under 4 KB.
@@ -3890,6 +3891,19 @@ def refusal_log(run, home, shown, redact):
             fails.append(f"an unwritable log changed the verdict: {out.stdout[:160]!r} {out.stderr[:160]!r}")
     finally:
         lp.unlink()
+    return fails
+
+
+LOG_KEYS = ["ts", "level", "target", "event", "message", "service", "version", "run_id"]  # log_schema.json's `required`, in its order
+
+
+def log_keys(ev):
+    """What every line of the fleet log carries, in the shared log schema's own order. The
+    guard's two writers (fleet_guard.py, fleet-guard.sh) name the same service."""
+    fails = [] if list(ev)[: len(LOG_KEYS)] == LOG_KEYS else [f"refusal log: the line does not open with the log schema's keys: {list(ev)}"]
+    for k, rx in (("ts", r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z"), ("service", "fleet"), ("version", r"0\+[0-9a-f]{12}"), ("run_id", "[0-9a-f]{12}")):
+        if not re.fullmatch(rx, str(ev.get(k))):
+            fails.append(f"refusal log: {k} is {ev.get(k)!r}, not {rx}")
     return fails
 
 
@@ -3984,6 +3998,11 @@ def refusal_ids(run, home, shown, redact):
     want = {"event": "fleet.guard.refused", "rule": "malformed", "check": "entry", "session_id": "sid-2", "tool_use_id": "toolu_2"}
     if len(rows) != 1 or any(rows[0].get(k) != v for k, v in want.items()):
         fails.append(f"the entry's own refusal is not on record: {rows}")
+    else:
+        fails += log_keys(rows[0])
+        checked = last("echo x > fleet/cap.sh")[0][0].get("version")
+        if rows[0].get("version") != checked:
+            fails.append(f"the entry and the check name one guard two ways: {rows[0].get('version')}, {checked}")
     # Its ids are the call's own, not ones the tool's input holds.
     forged = '{"session_id": "sid-3", "no": "tool", "tool_input": {"agent_id": "bad", "tool_use_id": "bad", "x": "%s"}, "tool_use_id": "toolu_3"}'
     for pad in ("", "y" * 9000):
@@ -5431,6 +5450,8 @@ MUTANTS = [
     ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
+    ("a refusal's line without its version", 'fleet_guard.py', '        "version": guard_version(),\n', ''),
+    ("the entry's version from other files than the check's", 'fleet-guard.sh', '"$here/fleet_guard.py" "$here/shellpath.py" | sha256sum', '"$here/fleet_guard.py" | sha256sum'),
     ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
     ("a refusal's line without its call's id", 'fleet_guard.py', '        "tool_use_id": field("tool_use_id"),\n', ''),
     ("a refusal's line without its check", 'fleet_guard.py', '        "check": detail["check"],\n', ''),

@@ -40,9 +40,9 @@ if [[ $1 == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
 name=$(reg_field "$p" 2)
 if [[ -n $name ]] && ! cap_wake "$(pane_config "$p")" "$name" "$p" && [[ $CAP_WHY == full ]]; then
   said=$(cap_said "$(pane_config "$p")")
-  flog WARN "message not sent: the worker waits its turn under the worker cap" pane="$p" name="$name" said="$said"
+  flog WARN "message not sent: the worker waits its turn under the worker cap" event=fleet.send.not_sent pane="$p" name="$name" said="$said"
   err "$name in $p waits its turn: $said"
-  echo waiting
+  echo waiting # logcheck: ignore[stderr-for-errors] # the result line callers read; flog and err have it on stderr
   exit 1
 fi
 # Not inbox/: the resume service types every file there into its pane.
@@ -52,10 +52,10 @@ printf '%s' "$text" >"$f"
 got=$(inbox_deliver "$p" "$f" any)
 rm -f -- "${f:?}"
 if [[ $got == sent || $got == queued ]]; then
-  flog INFO "message sent" pane="$p" chars="${#text}" result="$got"
+  flog INFO "message sent" event=fleet.send.sent pane="$p" chars="${#text}" result="$got"
 else
   cap_repark # nothing started: it waits again
-  flog WARN "message not sent" pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
+  flog WARN "message not sent" event=fleet.send.not_sent pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
 fi
 echo "$got"
 [[ $got == sent || $got == queued ]]

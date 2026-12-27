@@ -174,7 +174,7 @@ if [[ -z $mode ]]; then
     else
       why="fleet voices applies it"
     fi
-    echo "$mode not applied (last applied: ${applied:-none}): $why"
+    echo "$mode not applied (last applied: ${applied:-none}): $why" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
     exit 1
   fi
   [[ $run == if-changed && $applied == "$mode" ]] && exit 0
@@ -217,7 +217,7 @@ bin=$(keryx_bin)
 if [[ -z $bin ]]; then
   # Said once: the service does not ask again until a keryx is installed.
   printf '%s %s missing \n' "$mode" "$(date +%s)" >"$FAILED"
-  flog WARN "voices: keryx is not installed; nothing to change" mode="$mode"
+  flog WARN "voices: keryx is not installed; nothing to change" event=fleet.voices.not_installed mode="$mode"
   echo "keryx is not installed"
   exit 0
 fi
@@ -278,10 +278,10 @@ if [[ -n $why ]]; then
   [[ $failed == "speak_only(keryx<0.12.0) " ]] && kind=old
   [[ -n $problem$said ]] && why+=": ${problem:-$said}"
   printf '%s %s %s %s\n%s\n' "$mode" "$(date +%s)" "$kind" "$bin" "$why" >"$FAILED"
-  flog ERROR "voices: keryx could not be set to the saved mode" mode="$mode" failed="${failed% }" changed="${changed% }" why="$why" keryx="$bin" timeout_s="$KERYX_WAIT_S"
+  flog ERROR "voices: keryx could not be set to the saved mode" event=fleet.voices.not_set mode="$mode" failed="${failed% }" changed="${changed% }" why="$why" keryx="$bin" timeout_s="$KERYX_WAIT_S"
   err "voices: $mode not fully applied: $why"
   exit 1
 fi
 record_applied "$mode"
-flog INFO "voices: keryx set to the saved mode" mode="$mode" changed="${changed% }" enabled="$want_on" speak_only="$want_only" was_enabled="$had_on" was_speak_only="$had_only" was_problem="$had_problem"
+flog INFO "voices: keryx set to the saved mode" event=fleet.voices.set mode="$mode" changed="${changed% }" enabled="$want_on" speak_only="$want_only" was_enabled="$had_on" was_speak_only="$had_only" was_problem="$had_problem"
 echo "voices: $mode (changed: ${changed% })"

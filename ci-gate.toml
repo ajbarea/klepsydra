@@ -40,6 +40,27 @@ run = "uvx ruff@0.17.3 check"
 requires = ["uvx"]
 
 [[check]]
+id = "log-events"
+class = "lint"
+ci = ["ci.yml/test/Log calls name their event"]
+paths = ["**"]
+run = "python3 -I scripts/check_log_events.py"
+
+[[check]]
+id = "logcheck"
+class = "lint"
+ci = ["ci.yml/test/Logging standard (techne's logcheck)"]
+paths = ["**"]
+run = "bash scripts/logcheck.sh"
+
+[[check]]
+id = "log-lints"
+class = "tests"
+ci = ["ci.yml/test/Log lint tests"]
+paths = ["**"]
+run = "python3 -I scripts/test_log_lints.py"
+
+[[check]]
 id = "shellcheck"
 class = "shellcheck"
 ci = ["ci.yml/forks/Shell lint"]

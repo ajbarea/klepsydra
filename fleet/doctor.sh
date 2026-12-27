@@ -106,14 +106,17 @@ report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged wit
   [[ $detail == "klepsydra is not running"* ]] && quit=1
   [[ -n $json && ${was[$key]-} == "$1" && ${was_quit[$key]-} == "$quit" ]] && return
   case $1 in
-    FAIL) flog ERROR "doctor: $check" detail="$detail" "${vals[@]}" ;;
-    warn) flog WARN "doctor: $check" detail="$detail" "${vals[@]}" ;;
+    FAIL) flog ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;
+    warn) flog WARN "doctor: $check" event=fleet.doctor.check_warned check="$check" detail="$detail" "${vals[@]}" ;;
     # An ok detail can be a Remote Control link, which opens a session: not logged.
     # A check AJ switched off (its values hold switched=off) did not recover.
     ok)
-      local how=recovered v
-      for v in "${vals[@]}"; do [[ $v == switched=off ]] && how="switched off"; done
-      [[ -n ${was[${check//[$'\t\n']/ }]-} ]] && flog INFO "doctor: $check $how" "${vals[@]}"
+      [[ -n ${was[$key]-} ]] || return 0
+      if [[ " ${vals[*]} " == *" switched=off "* ]]; then
+        flog INFO "doctor: $check switched off" event=fleet.doctor.check_switched_off check="$check" "${vals[@]}"
+      else
+        flog INFO "doctor: $check recovered" event=fleet.doctor.check_recovered check="$check" "${vals[@]}"
+      fi
       ;;
   esac
 }
@@ -170,7 +173,7 @@ if (( prune )); then
     exit 0
   fi
   if ! out=$(with_registry prune_now "${rows[@]%%$'\t'*}"); then
-    flog ERROR "doctor: prune failed" registry="$REGISTRY"
+    flog ERROR "doctor: prune failed" event=fleet.doctor.prune_failed registry="$REGISTRY"
     echo "could not prune $REGISTRY" >&2
     exit 1
   fi
@@ -181,10 +184,10 @@ if (( prune )); then
     where=" (${key%%/*})"; [[ ${key%%/*} == - ]] && where=""
     if printf '%s\n' "${done_keys[@]:1}" | grep -qxF -- "-/${key#*/}"; then
       echo "pruned: ${r#*$'\t'}$where"
-      flog INFO "doctor: pruned a finished agent's row" pane="${key%%/*}" session="${key#*/}" name="${r#*$'\t'}"
+      flog INFO "doctor: pruned a finished agent's row" event=fleet.doctor.row_pruned pane="${key%%/*}" session="${key#*/}" name="${r#*$'\t'}"
     else
       echo "kept: ${r#*$'\t'}$where: it runs again"
-      flog INFO "doctor: a row to prune runs again; kept" pane="${key%%/*}" session="${key#*/}" name="${r#*$'\t'}"
+      flog INFO "doctor: a row to prune runs again; kept" event=fleet.doctor.row_kept pane="${key%%/*}" session="${key#*/}" name="${r#*$'\t'}"
     fi
   done
   [[ $bak == none ]] || echo "backup: $(tilde "$bak")"
@@ -373,7 +376,7 @@ for p in $orch $panes; do
   # the check below would pass. A shell in front gets a second look (a starting
   # command shows one for a moment). A worker's verdict is the agents check's.
   if why=$(pane_dead_why "$p") && { [[ $why != *prompt* ]] || { sleep "${FLEET_DEAD_RECHECK_S:-1}"; why=$(pane_dead_why "$p"); }; }; then
-    flog WARN "doctor: pane open with its agent dead" pane="$p" who="$who" reason="$why"
+    flog WARN "doctor: pane open with its agent dead" event=fleet.doctor.agent_dead pane="$p" who="$who" reason="$why"
     dead[$p]=$why
     [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the pane is open but its agent is dead: $why"
     continue
@@ -438,7 +441,7 @@ phone() { # CHECK BASE
       return
     fi
     # A miss the FAIL above does not cover: logged each time, to show how often.
-    flog WARN "doctor: $1 answered only on the second try" url="$2/fleet.json" curl="$CURL"
+    flog WARN "doctor: $1 answered only on the second try" event=fleet.doctor.second_try url="$2/fleet.json" curl="$CURL"
   fi
   [[ -n $phone_body ]] || phone_body=$body
   report ok "$1" "answers at $2"
@@ -643,14 +646,14 @@ while IFS= read -r row; do
   # as recover's repair does, so the successor's own end decides.
   if [[ $state == running ]] && ! session_alive "$sid" && succ=$(row_successor "$p" "$sid") && [[ -n $succ ]]; then
     if set_session "$p" "$sid" "$succ"; then
-      flog INFO "registry repaired" pane="$p" name="$name" session="$succ" by=doctor
+      flog INFO "registry repaired" event=fleet.registry.repaired pane="$p" name="$name" session="$succ" by=doctor
     fi
   fi
   case $state in
     finished)
       done_+="$name "
       # Recorded on first sight, so the finish outlives the session's file.
-      with_registry record_finished "$row" || flog WARN "doctor: could not record a finished row" name="$name"
+      with_registry record_finished "$row" || flog WARN "doctor: could not record a finished row" event=fleet.registry.finish_not_recorded name="$name"
       ;;
     gone) gone+="$name${dead[$p]:+ (pane $p open, ${dead[$p]})} " ;;
   esac
@@ -1266,7 +1269,7 @@ lock_check() {
   grep -q '^# --- lock dir' "$src" 2>/dev/null || src=$root/hooks/klepsydra-fleet.sh
   # shellcheck disable=SC2016 # the inner shell expands its own variables
   live=$(bash -c 'eval "$(sed -n "/^# --- lock dir/,/^# --- end lock dir ---\$/p" "$1")"
-    if lock_dir; then printf "%s" "$LOCK_DIR"; else printf "%s" "$LOCK_WHY"; exit 1; fi' _ "$src" 2>/dev/null </dev/null)
+    if lock_dir; then printf "%s" "$LOCK_DIR"; else printf "%s" "$LOCK_WHY"; exit 1; fi' _ "$src" 2>/dev/null </dev/null) # logcheck: ignore[stderr-for-errors] # $live takes it for the report's line
   rc=$?
   [[ -n ${KLEPSYDRA_DIR:-} && -f $trace && ! -L $trace ]] && { read -r t why <"$trace"; } 2>/dev/null
   local proc_stat=$proc_root/stat
@@ -1459,9 +1462,9 @@ if [[ -n $json ]]; then
     mv -f -- "$tmp" "$json"
   else
     rm -f -- "${tmp:?}"
-    flog ERROR "doctor: could not write its report" path="$json"
+    flog ERROR "doctor: could not write its report" event=fleet.doctor.report_not_written path="$json"
   fi
 else
-  flog INFO "doctor ran" failed="$failed"
+  flog INFO "doctor ran" event=fleet.doctor.ran failed="$failed"
 fi
 exit "$failed"

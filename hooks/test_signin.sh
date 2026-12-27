@@ -42,7 +42,7 @@ folder() { # DIR ACCOUNT: a folder signed in to ACCOUNT, as Claude Code leaves i
   local json=$1/.claude.json
   [[ $1 == "$HOME/.claude" ]] && json=$HOME/.claude.json
   printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s"}}' "$2" "$MAIL" >"$json"
-  printf '{"token":"%s"}' "$TOKEN" >"$1/.credentials.json"
+  printf '{"token":"%s"}' "$TOKEN" >"$1/.credentials.json" # logcheck: ignore[secret-in-log] # made up, into the test's own folder: no log line
 }
 
 # claude: `auth status` prints $T/status.<folder name>; `auth login` does what
