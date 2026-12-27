@@ -240,21 +240,33 @@ def write_day(klepsydra):
     return day["end"]
 
 
-def served_day(addr, end, timeout_s=10):
-    """Wait until the server serves the day that ends at `end`: it reads
-    day.json again on its own loop, a moment after the file changes."""
+def served_when(addr, path, ready, timeout_s=10):
+    """Wait until what the server gives at `path` is `ready`: it reads its files again on its own loop, a moment after one changes."""
     import urllib.request
 
     stop = time.time() + timeout_s
     while time.time() < stop:
         try:
-            with urllib.request.urlopen(f"http://{addr}/day.json", timeout=2) as r:
-                if json.loads(r.read()).get("end") == end:
+            with urllib.request.urlopen(f"http://{addr}{path}", timeout=2) as r:
+                if ready(json.loads(r.read())):
                     return True
         except OSError:
             pass
-        time.sleep(0.1)
+        time.sleep(0.05)
     return False
+
+
+def served_day(addr, end):
+    """Wait until the server serves the day that ends at `end`."""
+    return served_when(addr, "/day.json", lambda day: day.get("end") == end)
+
+
+def served_fleet(addr, fleet):
+    """Wait until the server serves `fleet`, as snapshot_file gave it. A page opened sooner starts on the last one and then turns
+    to this one before the reader's eyes: cards slide, and those it lacked arrive, drawn from 0.55 to 1.16 of their size (wall.css)."""
+    def told(f):
+        return bool(f.get("wrapup")), sorted((s["session_id"], s["face"], s["status"], s["name"], (s.get("reply") or {}).get("text") or "") for s in f["sessions"])
+    return served_when(addr, "/fleet.json", lambda f: told(f) == told(fleet))
 
 
 # Today on the phone: its rivers and every visible control in it.
@@ -943,14 +955,16 @@ def check_lead(run, browser, addr, folder, snapshot, shot):
                 if name in ("a wrap-up", "Athena") and width not in (390, 844):
                     continue
                 way = f"{width}x{height}{' still, paper' if still else ''}, {name}"
-                snapshot_file(snapshot, lead_says(**says))
+                served = served_fleet(addr, snapshot_file(snapshot, lead_says(**says)))
                 there = f"document.querySelectorAll('#wall > .card').length === {1 if says.get('alone') else 16} && document.querySelector('.card.orchestrator.has-stand:not(.slim) .reply')?.textContent.startsWith({json.dumps(says['reply'][:9])})"
                 opened(page, f"http://{addr}/")
-                if not wait_until(page, there, 15):
+                if not served or not wait_until(page, there, 15):
                     opened(page, f"http://{addr}/")
-                    if not wait_until(page, there, 15):
-                        run.check(False, f"{way}: his card is there", page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.className)"))
+                    if not served or not wait_until(page, there, 15):
+                        run.check(False, f"{way}: his card is there", [served] + page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.className)"))
                         continue
+                if not still:  # his loop starts once it is loaded; one that never does fails below
+                    wait_until(page, "[...document.querySelectorAll('.card.orchestrator video')].some((v) => v.checkVisibility() && !v.paused)", 10)
                 page.wait_for_timeout(400)
                 page.add_style_tag(content='.card.orchestrator :is(*, ::before, ::after) { pointer-events: auto !important; }')  # so the figure and the shade count too
                 s = page.evaluate(LEAD)
@@ -978,11 +992,11 @@ def check_lead(run, browser, addr, folder, snapshot, shot):
 
     # Any of the cast may hold the role: each one's name is on one line, 5 px short of the column's end, also in two narrow
     # columns, beside a notch, and where the reader's text is a third larger.
-    snapshot_file(snapshot, lead_says(**LEAD_SAYS["long news"]))
+    served = served_fleet(addr, snapshot_file(snapshot, lead_says(**LEAD_SAYS["long news"])))
     ctx = browser.new_context(viewport={"width": 390, "height": 740}, is_mobile=True, has_touch=True, service_workers="block", bypass_csp=True, reduced_motion="reduce")
     page = ctx.new_page()
     opened(page, f"http://{addr}/")
-    wait_until(page, "document.querySelector('.card.orchestrator.has-stand')", 15)
+    run.check(served and wait_until(page, "document.querySelector('.card.orchestrator.has-stand')", 15), "his card is there to try the names on")
     inset = ctx.new_cdp_session(page)
     cast = [c["name"] for c in THEMES["kourai"]["characters"].values()]
     for scale in (100, 130):
