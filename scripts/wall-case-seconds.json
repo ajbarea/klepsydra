@@ -43,6 +43,7 @@
 "figure_stands_on_its_card": 13.4,
 "fit": 1.6,
 "fleet_health": 1.4,
+"frame_passes_behind_him": 91.0,
 "gauge_opacity_slider": 2.6,
 "gauge_palette": 1.5,
 "gauge_tray_after_hiding": 3.3,

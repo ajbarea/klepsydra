@@ -1,20 +1,9 @@
 # IMPL: klepsydra main
 
-## Branch fix/logs-repeats (#1048, stacked on fix/logs-standard): a repeated state is logged when it changes
-- **Slice**: `flog_change`, `flog_change_end` and `flog_change_sweep` in `fleet/lib.sh`, with a count per key in `repeats/` under the state folder. Used by `send.sh` (per pane and text), `doctor.sh` (per check, by hand and by timer), the resume service's held rotation and retries, and the briefing sync.
-- **Decided**: the count is in a file, as each send and each doctor run is a process of its own. No lock: a try that counts in the instant another process closes the key can leave it open, and the next is then only counted (3 of 400 tries with the two forced together). A repeat starts no process. After an hour without a try the same failure is a first one again. Only what the log has got is counted (`FLOG_LINE`), and the file holds that line, masked. WHY holds the pane's process and session (`pane_who`), as tmux uses pane ids again. doctor's WHY leaves out ages, sizes, times and run counts and keeps every other number; a trouble its run no longer finds is closed (`check_cleared`). The briefing sync compares what git said, not only its reason.
-- **Reviewed**: round 1 (a fresh reader) found four ways to lose a line, all fixed with a test each. Round 2 (another) found none that blocks: a folder nothing can be removed from ended a `set -e` caller, and a held move was closed only by the hourly sweep; both fixed. A verify round found two gaps in the masking of a WHY, fixed. CI showed that a failed push never named git's cause; a last verify round found that a moving address then counted as a new cause, fixed (`same_cause`). Every mutant of the helper is caught.
-- **Left**: `could not move` lines of the resume service, which its 15 min hold spaces already; `brief refreshed`, one line for each file of an install.
-- **Verify**: `python3 -I fleet/test_flog.py Repeats`; shards `doctor`, `brief`, `accounts-move` of `make test-fleet`.
-- **Next**: green CI, merge after fix/logs-standard.
-
-## Branch fix/logs-standard (#1048): every log line names its event, and lint and CI hold it
-- **Slice**: each `flog` call carries a fixed `event=fleet.AREA.WHAT` (398 added); `ci_gate.py` logs through `applog.py`; the guard's lines carry `service` and `version`; logcheck's 22 findings are settled; `make lint` and CI run `scripts/check_log_events.py` and `scripts/logcheck.sh`.
-- **Decided**: messages stay word for word, as tests and `cutover.sh` read them. `ci_gate.py` never rotates `fleet.log`: flog does, under another lock and other names. It logs a hook only when it wrote one. The guard's `version` is a hash of its files, since the installed copy stands beside no checkout. `logcheck.sh` fetches techne at a pinned commit, like `ci-gate-finished.sh`.
-- **Left out**: the wall page's own log lines (no event names); repeated states are the next branch, `fix/logs-repeats`.
-- **Verify**: `make lint`; `python3 -I scripts/test_log_lints.py`; `python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/guard/test_guard.py`.
-- **Reviewed**: an independent review of dac89324 found nothing that blocks. Fixed: the lints and their suite obeyed another repo's `GIT_DIR`; the handoff logged the start of session crons' prompts; `launch.sh` printed inline `FLEET_SETTINGS` with its key; and call forms the lint missed.
-- **Next**: green CI. The guard's change reaches the PC only by its own update line.
+## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
+- **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
+- **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.
+- **Next**: review, green CI, merge, build. #1164 then merges main; its copy of this change is the same.
 
 ## Branch feat/tips-cut-1127 (#1127, second half): text that is cut off is said whole
 - **Slice (PR 2)**: `tips.js` finds cut text by itself: what the page's style shortens (an ellipsis, a line clamp) and is short of room now says all of its words in the same tooltip, wider (`is-text`). No call per place, so task lines, names and Streams' labels have it too, which never had one. The last 20 browser `title`s of the wall page are gone; `ui-raw-counts.json` allows none.
@@ -62,6 +51,22 @@
   r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
   r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
 - **Next**: PR, green CI, merge. The app needs a build.
+
+## Branch fix/logs-repeats (#1048, stacked on fix/logs-standard): a repeated state is logged when it changes
+- **Slice**: `flog_change`, `flog_change_end` and `flog_change_sweep` in `fleet/lib.sh`, with a count per key in `repeats/` under the state folder. Used by `send.sh` (per pane and text), `doctor.sh` (per check, by hand and by timer), the resume service's held rotation and retries, and the briefing sync.
+- **Decided**: the count is in a file, as each send and each doctor run is a process of its own. No lock: a try that counts in the instant another process closes the key can leave it open, and the next is then only counted (3 of 400 tries with the two forced together). A repeat starts no process. After an hour without a try the same failure is a first one again. Only what the log has got is counted (`FLOG_LINE`), and the file holds that line, masked. WHY holds the pane's process and session (`pane_who`), as tmux uses pane ids again. doctor's WHY leaves out ages, sizes, times and run counts and keeps every other number; a trouble its run no longer finds is closed (`check_cleared`). The briefing sync compares what git said, not only its reason.
+- **Reviewed**: round 1 (a fresh reader) found four ways to lose a line, all fixed with a test each. Round 2 (another) found none that blocks: a folder nothing can be removed from ended a `set -e` caller, and a held move was closed only by the hourly sweep; both fixed. A verify round found two gaps in the masking of a WHY, fixed. CI showed that a failed push never named git's cause; a last verify round found that a moving address then counted as a new cause, fixed (`same_cause`). Every mutant of the helper is caught.
+- **Left**: `could not move` lines of the resume service, which its 15 min hold spaces already; `brief refreshed`, one line for each file of an install.
+- **Verify**: `python3 -I fleet/test_flog.py Repeats`; shards `doctor`, `brief`, `accounts-move` of `make test-fleet`.
+- **Next**: green CI, merge after fix/logs-standard.
+
+## Branch fix/logs-standard (#1048): every log line names its event, and lint and CI hold it
+- **Slice**: each `flog` call carries a fixed `event=fleet.AREA.WHAT` (398 added); `ci_gate.py` logs through `applog.py`; the guard's lines carry `service` and `version`; logcheck's 22 findings are settled; `make lint` and CI run `scripts/check_log_events.py` and `scripts/logcheck.sh`.
+- **Decided**: messages stay word for word, as tests and `cutover.sh` read them. `ci_gate.py` never rotates `fleet.log`: flog does, under another lock and other names. It logs a hook only when it wrote one. The guard's `version` is a hash of its files, since the installed copy stands beside no checkout. `logcheck.sh` fetches techne at a pinned commit, like `ci-gate-finished.sh`.
+- **Left out**: the wall page's own log lines (no event names); repeated states are the next branch, `fix/logs-repeats`.
+- **Verify**: `make lint`; `python3 -I scripts/test_log_lints.py`; `python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/guard/test_guard.py`.
+- **Reviewed**: an independent review of dac89324 found nothing that blocks. Fixed: the lints and their suite obeyed another repo's `GIT_DIR`; the handoff logged the start of session crons' prompts; `launch.sh` printed inline `FLEET_SETTINGS` with its key; and call forms the lint missed.
+- **Next**: green CI. The guard's change reaches the PC only by its own update line.
 
 ## Branch feat/hall-color (#1156): the orchestrator's card takes its color from the theme
 - **Slice**: `--hall` is his ground itself, no longer a violet mixed into the card. `palette.js` `hallOf` gives it: the seed's own hue at L 0.32 C 0.06 (light: 0.86, 0.05), and copper (48) where that hue is near amber or red (`nearCall`). `wall.css` holds the two copper ones for Warm gray and Paper; Warm brown is near amber too.
