@@ -41,10 +41,9 @@
 .look-body .tog i { top: 5px; left: 5px; width: 20px; height: 20px; }
 
 /* ---- Comfortable on a phone ---- */
-/* One size for every worker, the orchestrator's a quarter larger; each from its card's own width, so sideways columns do too. */
+/* The PC's full-screen shares (#1155): every worker 46% of its card's width, all at one size. The orchestrator's is below. */
 @media (max-width: 600px), (max-height: 500px) {
-  .served .wall:not([data-density="compact"]) > * { --stand-w: min(150px, 38cqi); }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: min(190px, 47cqi); --stand-over: calc(var(--stand-w) * 13 / 55); }
+  .served .wall:not([data-density="compact"]) > * { --stand-w: min(186px, 46cqi); }
   .served .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) header { padding-left: 132px; } /* past an icon and its glow */
   .served .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) .herald { left: 132px; } /* and who arrives is said where the name comes */
   .served .wall:not([data-density="compact"]) > .card { --bar-h: 52px; }
@@ -55,16 +54,94 @@
   .served .wall:not([data-density="compact"]) > .card:not(.slim, .orchestrator) .name { font-size: min(17px, 5.2cqi); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .name { font-size: min(21px, 5.7cqi); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .epithet span { white-space: normal; }
+  /* A worker's words, in the column the larger figure leaves, take a line more than the PC's. */
+  .served .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator) { --task-lines: 5; }
+  .served .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator, .open-text, .asking, .tone-error) .said p.reply { -webkit-line-clamp: 4; }
   /* The play button is two lines tall, so the news beside it has two at least. */
   .served .wall > .card:is(.asking, .slim) .said p.reply { -webkit-line-clamp: 2; }
-  /* The orchestrator's figure ends at the knees: past it, what he asks and says has the card's whole width. */
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header { grid-area: 1 / 1; align-self: start; }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta { grid-area: 2 / 1; display: flex; flex-direction: column; gap: inherit; } /* a box, or its lines pass the second row by */
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { content: ""; grid-area: 1 / 1 / span 2; width: 0; height: calc(var(--stand-h) - var(--stand-over)); pointer-events: none; }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup) { position: relative; margin-left: calc(var(--space-4) - var(--text-from)); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .epithet { font-size: min(11.5px, 3.4cqi); letter-spacing: 0.02em; }
   .served .wall:not([data-density="compact"]) > .card.orchestrator:not(.slim) .epithet .laurel { display: none; } /* its title keeps the line */
+}
+/* The orchestrator is the largest figure on the page (#1155). He stands on the bar whatever his card holds: his art is as tall
+   as the card, his head over its top edge, and grows with it up to --most. The art's last tenth fades out, so --foot of it is behind the bar. */
+@media (max-width: 600px), (max-height: 500px) {
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) {
+    --card-w: 100cqi;
+    --stand-w: min(380px, var(--card-w) * var(--share));
+    --share: 0.91; /* the PC's, in a split screen */
+    --stand-over: min(66px, var(--stand-w) * 0.22);
+    --foot: calc(var(--stand-h) / 10);
+    --stand-out: 12px; /* his elbow on the page's edge, his face clear of his name */
+    --most: min(400px, var(--card-w));
+    --text-from: calc(var(--card-w) * 0.53);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(clamp(0px, (var(--card-w) - 333px) * 2, var(--space-8)), 1fr) repeat(5, auto); /* nameplate, his chest, then what he says over his legs, and the bar */
+    row-gap: 0;
+    min-height: calc(var(--stand-h) - var(--foot) - var(--stand-over) + var(--bar-h));
+  }
+  /* The longest name on one line in the column beside his head, 7 px to spare on the narrowest phone, and whole when the reader's text is larger. */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .name { font-size: min(21px, var(--card-w) * 0.066 - 3px); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .look { bottom: var(--bar-h); height: auto; }
+  /* The waves (.aura) are measured from the card, as the art is; the words lie over the art, and the waves stay behind it. In a card
+     much taller than he is, his head stays 30px under its top edge, clear of the words, and the last of them pass under his feet. */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) :is(.figure, video.loop, .aura) {
+    --tall: 100%;
+    --base: 0px;
+    top: auto;
+    bottom: calc(var(--base) + max(-1 * var(--foot), var(--tall) - var(--most) - 30px));
+    width: auto;
+    height: min(var(--tall) + var(--stand-over) + var(--foot), var(--most));
+    aspect-ratio: var(--stand-a);
+  }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .aura { --tall: calc(100% - var(--bar-h)); --base: var(--bar-h); overflow: visible; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) header { position: static; isolation: auto; grid-row: 1; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .portrait { left: calc(var(--stand-hx) * 100% - var(--wall-face) / 2); top: calc(var(--stand-hy) * 100% - var(--wall-face) / 2); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .herald { top: var(--space-5); bottom: auto; left: var(--text-from); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) header > .marks { z-index: 2; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup) {
+    position: relative;
+    z-index: 2;
+    margin: var(--card-rows) 0 0 calc(var(--space-1) - var(--text-from) + var(--space-3));
+    --ring: var(--card-bg); /* each letter ringed, as his nameplate's are (wall.css): the art under them never takes their contrast */
+    text-shadow:
+      -1px -1px 0 var(--ring), 0 -1px 0 var(--ring), 1px -1px 0 var(--ring), -1px 0 0 var(--ring),
+      1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
+      0 0 4px var(--ring), 0 0 9px var(--ring);
+  }
+  /* The same ring for what is drawn, not written: the small icons, and the edge round a chip. The sign beside a question has one of its own. */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask svg { text-shadow: none; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta svg { filter: drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta :is(.acct, .browser-chip),
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta a.branch::before { box-shadow: 0 0 0 1px var(--ring), inset 0 0 0 1px var(--ring); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(header, .meta, .ask, .said, .wrapup, .actions) { grid-column: 1; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta { grid-row: 3; display: flex; flex-direction: column; gap: var(--card-rows); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask { grid-row: 4; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .said { grid-row: 5; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .wrapup { grid-row: 6; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .actions { grid-row: 7; margin-top: var(--card-rows); }
+  /* The card's own colour comes up behind the words: at the nameplate's side, and from what he says down to the bar. */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::before,
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { content: ""; display: block; position: relative; z-index: 1; inset: auto; border: 0; border-radius: 0; grid-column: 1; pointer-events: none; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::before { grid-row: 1; z-index: 2; margin: 0 calc(-1 * var(--space-8)) calc(-1 * var(--space-9)) calc(-1 * var(--space-9)); border-top-right-radius: 13px; background: radial-gradient(farthest-side at 100% 45%, color-mix(in oklab, var(--card-bg) var(--veil), transparent) 55%, transparent); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { grid-row: 3 / 7; margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-8)) calc(-1 * var(--card-rows)) calc(-1 * var(--text-from)); background: linear-gradient(transparent, color-mix(in oklab, var(--card-bg) var(--veil), transparent) 40px); }
+  .served .wall { --veil: 46%; }
+  :root[data-scheme="light"].served .wall { --veil: 76%; }
+  /* Two columns on its side. */
+  @container wall (min-width: 656px) and (max-width: 855.98px) {
+    .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --card-w: calc(50cqi - 8px); --share: 0.84; --stand-over: 50px; }
+  }
+  /* A card as wide as the page on its side: all he says is beside him. */
+  @container wall ((min-width: 600px) and (max-width: 655.98px)) or (min-width: 856px) {
+    .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 300px; --stand-out: 10px; --most: calc(var(--stand-h) * 1.15); --text-from: calc(var(--stand-in) + var(--space-3)); grid-template-rows: auto 0 repeat(4, auto) 1fr; }
+    .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup) { margin-left: 0; }
+    .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .actions { align-self: end; }
+    .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::before,
+    .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { display: none; }
+  }
+  @container wall (min-width: 856px) {
+    .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
+  }
 }
 /* What waits for an answer is read whole, a little past a phone's width too: the lead and the tool wrap as one sentence. */
 @media (max-width: 700px), (max-height: 500px) {
@@ -73,8 +150,8 @@
   .served .wall:not([data-density="compact"]) > .card:not(.slim) .ask .text > span { display: inline; max-width: none; white-space: normal; overflow: visible; }
 }
 @media (max-height: 500px) and (min-width: 601px) {
-  .served .wall:not([data-density="compact"]) > * { --stand-w: 122px; } /* of a 320 px column */
-  .served .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: 150px; }
+  .served .wall:not([data-density="compact"]) > * { --stand-w: min(170px, 21cqi); } /* 42% of one of two columns */
+  @container wall (max-width: 655.98px) { .served .wall:not([data-density="compact"]) > * { --stand-w: 150px; } }
 }
 /* A tablet held upright has one column too: he is a fifth larger than the workers under him, and stands on his base. */
 @media (min-width: 601px) and (min-height: 501px) {
