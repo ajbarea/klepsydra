@@ -2810,6 +2810,7 @@ djson_first >/dev/null; : >"$FLEET_LOG"
 DOC_PREFS='{"phone_wall": false}' djson >/dev/null
 check "#328 review 1: a failing phone wall switched off logs that, not a recovery" \
   "$(jq -r 'select(.message | startswith("doctor: phone wall")) | .message' "$FLEET_LOG" | paste -sd'|')" "doctor: phone wall switched off"
+check "#1048: under an event name of its own" "$(jq -r 'select(.message == "doctor: phone wall switched off") | .event' "$FLEET_LOG")" "fleet.doctor.check_switched_off"
 
 # A Windows probe stall is debounced in --json like a refusal: a warning
 # the first time, FAIL on two runs in a row (never a warning forever).
@@ -5945,6 +5946,9 @@ rm -f -- "$FLEET_STATE/orchestrator.crons"
 rm -f -- "$FLEET_STATE/cron-prompts-1205.json" "$FLEET_STATE/.cron-prompts-added" "$work/sc-unit"
 check "#582: with no cron file and no watcher unit, the run names the fix (fleet install)" \
   "$(hres "$op_new" | grep -c '^failed: no fleet-watch.service unit: run fleet install') $(hres "$op_new" | grep -c cron-prompts)" "1 0"
+check "#1048: and the fleet log names that step, not only how many failed" \
+  "$(jq -r 'select(.event == "fleet.handoff.step_failed") | [.level, .why] | join(" ")' "$FLEET_LOG" | tail -1)" \
+  "WARN no fleet-watch.service unit: run fleet install, then fleet handoff --resume again"
 t kill-window -t "$op_new"; t kill-window -t "$hw_run"; t kill-window -t "$hw_lim"
 rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator."* "$FLEET_STATE/cap.conf" "$FLEET_STATE/schedule.json" "$FLEET_STATE/.cron-prompts-ids" "$FLEET_STATE/task-cp42.src" "$FLEET_STATE/task-done-a.src" "$KLEPSYDRA_DIR/fleet/$NS.json" "$KLEPSYDRA_DIR/fleet/$OS.json" "$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
 : >"$REGISTRY"

@@ -598,6 +598,7 @@ class Gate(unittest.TestCase):
         self.gate("run", check=False)
         (r,) = self.logged("fleet.ci_gate.failed")
         self.assertEqual((r["outcome"], r["failed"]), ("failure", "unit"))
+        self.assertTrue(Path(r["logs"][0]).is_file(), r)  # where the check said why
         self.assertNotEqual(r["run_id"], "0123456789ab")
         self.write("new.txt", "x\n")
         self.gate("run", check=False)
