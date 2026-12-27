@@ -80,6 +80,11 @@ fixed text of the form `fleet.AREA.WHAT`, on every call (`make lint` and CI refu
 `[masked]`, in the log and on stderr; so does one inside a value that starts as JSON does. A count written as text under
 such a name (`tokens=512`) is masked too, so give it with `:=`. The rules are the log schema our repos share, and
 `fleet/test_flog.py` checks each line against its samples (`src-tauri/fleet/tests/fixtures/log/`).
+What is tried or read again and again goes through `flog_change KEY WHY LEVEL MESSAGE ...`: the first failure is logged, then
+only another WHY, and a closing line (`fleet.log.repeats_ended`, `times`, `first`, `last`) when it is over or an hour has passed
+without a try. One that goes on is said again once a day with `times` and `first`, as old logs go. Only a line the log has got is counted, so one it lost is logged at the next try. `fleet send`, `fleet doctor`, the
+resume service's retries and the briefing sync use it. WHY names the pane's process and session too, as tmux uses a pane id again.
+doctor leaves ages, sizes, times and run counts out of WHY, and closes a trouble its run no longer finds (`fleet.doctor.check_cleared`).
 The Python scripts write the same line through `fleet/applog.py`, a copy of techne's shared
 logger: change that one in techne. `FLEET_LOG_LEVEL=debug` logs more.
 

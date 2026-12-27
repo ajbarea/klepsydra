@@ -1012,7 +1012,7 @@ class Route(unittest.TestCase):
 
     tearDown = Poll.tearDown
 
-    def session(self, name, pane, branch, boot="boot-1", ended=None):
+    def session(self, name, pane, branch, boot="boot-1", ended=None, helpers=()):
         (TMP / "k" / "fleet" / f"{name}.json").write_text(
             json.dumps(
                 {
@@ -1020,6 +1020,9 @@ class Route(unittest.TestCase):
                     "host": {"boot": boot},
                     "ended": ended,
                     "where": {"repo": "r", "branch": branch},
+                    "helper_places": [
+                        {"repo": r, "branch": b, "at": 1} for r, b in helpers
+                    ],
                 }
             )
         )
@@ -1300,6 +1303,38 @@ class Route(unittest.TestCase):
             self.assertEqual(
                 (self.inbox(), [a["kind"] for a in self.alerts()]), ([], ["heph"])
             )
+
+    def test_a_pr_branch_only_a_subagent_edited_goes_to_its_session(self):
+        (TMP / "state" / "panes.tsv").write_text(
+            "%4\tklep\tb\ts\t/w\t\n%5\ttechne\tb\ts\t/w\t\n"
+        )
+        x = ("r", "feat/x")
+        for want, sessions in (
+            ("klep", [("%4", "main", [("r", "feat/y"), x])]),
+            (None, [("%4", "main", [("other", "feat/x"), ("r", "feat/y")])]),
+            ("techne", [("%4", "main", [x]), ("%5", "feat/x", [])]),
+            (None, [("%4", "main", [x]), ("%5", "main", [x])]),
+        ):
+            shutil.rmtree(TMP / "k" / "fleet")
+            (TMP / "k" / "fleet").mkdir()
+            for pane, branch, helpers in sessions:
+                self.session(pane[1:], pane, branch, helpers=helpers)
+            with self.subTest(sessions=sessions):
+                self.assertEqual(ci_watch.agent_on("r", "feat/x"), want)
+
+    def test_a_list_of_subagents_places_that_does_not_read_costs_only_itself(self):
+        good = {"repo": "r", "branch": "feat/x"}
+        for bad, want in (
+            ("feat/x", None),
+            (7, None),
+            ({"repo": "r"}, None),
+            (["feat/x", None, 7, good], "klep"),
+        ):
+            self.session("s1", "%4", "main")
+            f = TMP / "k" / "fleet" / "s1.json"
+            f.write_text(json.dumps(json.loads(f.read_text()) | {"helper_places": bad}))
+            with self.subTest(bad=bad):
+                self.assertEqual(ci_watch.agent_on("r", "feat/x"), want)
 
     def test_the_orchestrators_pane_or_two_agents_on_one_branch_go_to_heph(self):
         (TMP / "state" / "panes.tsv").write_text(

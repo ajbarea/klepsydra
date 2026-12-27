@@ -43,7 +43,7 @@
 # warning when none came for 36 hours or a part of it could not be looked at.
 # AJ's needs-you.md: a line that reads as a choice the fleet can settle is a warning.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
-# for the wall, and logs a check only when its status changed since FILE's run.
+# for the wall. A finding is logged when it is new or its detail changes, not at each run, by hand or by timer.
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
 # backup beside it, and runs no checks.
 set -u
@@ -92,6 +92,20 @@ if [[ -n $json && -f $json ]]; then
   done < <(jq -r '.checks[]? | [.check, .status, (.detail // "")] | @tsv' "$json" 2>/dev/null)
 fi
 results=()
+declare -A reported=() still=()
+
+# steady TEXT: TEXT without the numbers that move by themselves (an age, a size, a time of day, a count of
+# runs), in STEADY. Every other number stays: a pane, a pull request or an exit code tells one trouble from another.
+MOVING_RE='(^|[^A-Za-z0-9%#_./:-])(([0-9]{2}-[0-9]{2} )?[0-9]{1,2}:[0-9]{2}( [AP]M)?|[0-9]+/[0-9]+|([0-9]+ of ~?|[0-9]+ h )?[0-9]+(\.[0-9]+)? ?(s|min|h|days?|[MG]i?B|runs?|in line|waited))($|[^A-Za-z0-9/:-])'
+steady() {
+  local rest=$1
+  STEADY=""
+  while [[ $rest =~ $MOVING_RE ]]; do
+    STEADY+=${rest%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}
+    rest=${BASH_REMATCH[8]}${rest#*"${BASH_REMATCH[0]}"}
+  done
+  STEADY+=$rest
+}
 
 
 report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged with it
@@ -101,21 +115,25 @@ report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged wit
   printf '%-4s %s: %s\n' "$1" "$check" "$detail"
   results+=("$1"$'\t'"${check//[$'\t\n']/ }"$'\t'"${detail//[$'\t\n']/ }")
   [[ $1 == FAIL ]] && failed=1
-  # Unchanged since the last run is not logged again; a quit that turns into a miss is a change.
-  local key=${check//[$'\t\n']/ } quit=""
-  [[ $detail == "klepsydra is not running"* ]] && quit=1
-  [[ -n $json && ${was[$key]-} == "$1" && ${was_quit[$key]-} == "$quit" ]] && return
+  # The same trouble as at the last run, the timer's or one by hand, is not logged again; another
+  # detail is. A check with several findings in one run has one count for each.
+  local n=$(( ${reported["$check"]:-0} + 1 ))
+  reported["$check"]=$n
+  local key="doctor-$check-$n" why MET_F STEADY
+  steady "$detail"
+  why="$1 $STEADY"
+  flog_met_file "$key"
+  still["${MET_F##*/}"]=1
   case $1 in
-    FAIL) flog ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;
-    warn) flog WARN "doctor: $check" event=fleet.doctor.check_warned check="$check" detail="$detail" "${vals[@]}" ;;
+    FAIL) flog_change "$key" "$why" ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;
+    warn) flog_change "$key" "$why" WARN "doctor: $check" event=fleet.doctor.check_warned check="$check" detail="$detail" "${vals[@]}" ;;
     # An ok detail can be a Remote Control link, which opens a session: not logged.
     # A check AJ switched off (its values hold switched=off) did not recover.
     ok)
-      [[ -n ${was[$key]-} ]] || return 0
       if [[ " ${vals[*]} " == *" switched=off "* ]]; then
-        flog INFO "doctor: $check switched off" event=fleet.doctor.check_switched_off check="$check" "${vals[@]}"
+        flog_change_end "$key" INFO "doctor: $check switched off" event=fleet.doctor.check_switched_off check="$check" "${vals[@]}"
       else
-        flog INFO "doctor: $check recovered" event=fleet.doctor.check_recovered check="$check" "${vals[@]}"
+        flog_change_end "$key" INFO "doctor: $check recovered" event=fleet.doctor.check_recovered check="$check" "${vals[@]}"
       fi
       ;;
   esac
@@ -1455,6 +1473,20 @@ else
   gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
   report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad"
 fi
+# A trouble this run did not find is over: some checks say nothing when all is well, and one that found
+# two may find one. Closed now, so that one that returns within the hour is logged again.
+for f in "$FLEET_STATE/repeats/doctor-"*; do
+  f=${f##*/}
+  if [[ -n ${still["$f"]-} ]] || ! flog_met "$f"; then continue; fi
+  c=""
+  [[ ${MET[4]} =~ \"check\":\"([^\"\\]+)\" ]] && c=${BASH_REMATCH[1]}
+  if [[ -n $c && -z ${reported["$c"]-} ]]; then
+    flog_change_end "$f" INFO "doctor: $c no longer reported" event=fleet.doctor.check_cleared check="$c"
+  else
+    flog_change_end "$f"
+  fi
+done
+flog_change_sweep
 if [[ -n $json ]]; then
   tmp=$json.tmp.$$
   if printf '%s\n' "${results[@]}" | jq -R -s --argjson at "$now" --argjson failed "$failed" \

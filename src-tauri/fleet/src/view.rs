@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::ledger::{Receiver, Totals};
-use crate::session::{Claude, Kind, Place, Said, SessionFile, State, Tmux, Touched};
+use crate::session::{Claude, HelperPlace, Kind, Place, Said, SessionFile, State, Tmux, Touched};
 use crate::speaking::Speaking;
 
 /// No heartbeat and no event for this long, and a session is silent: three
@@ -79,6 +79,8 @@ pub struct View {
     #[serde(rename = "where")]
     pub place: Option<Place>,
     pub touched: Vec<Touched>,
+    /// Where its subagents worked, by repo and branch.
+    pub helper_places: Vec<HelperPlace>,
     pub prompt: Option<Said>,
     pub said: Option<Said>,
     pub reply: Option<Said>,
@@ -325,6 +327,14 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
                 at: at(t.at),
             })
             .collect(),
+        helper_places: f
+            .helper_places
+            .iter()
+            .map(|p| HelperPlace {
+                at: at(p.at),
+                ..p.clone()
+            })
+            .collect(),
         prompt,
         said,
         reply,
@@ -436,6 +446,7 @@ mod tests {
             state_at,
             place: None,
             touched: vec![],
+            helper_places: vec![],
             prompt: None,
             said: None,
             reply: None,
@@ -1214,6 +1225,11 @@ mod tests {
             repo: "t".into(),
             at: NOW - 350 + 600,
         }];
+        e.file.helper_places = vec![HelperPlace {
+            repo: "h".into(),
+            branch: Some("feat/h".into()),
+            at: NOW - 355 + 600,
+        }];
         e.file.reply = Some(Said {
             text: "r".into(),
             at: NOW - 360 + 600,
@@ -1222,6 +1238,14 @@ mod tests {
         assert_eq!(v.status_at, NOW - 400);
         assert_eq!(v.place.as_ref().unwrap().at, NOW - 300);
         assert_eq!(v.touched[0].at, NOW - 350);
+        assert_eq!(
+            v.helper_places,
+            vec![HelperPlace {
+                repo: "h".into(),
+                branch: Some("feat/h".into()),
+                at: NOW - 355
+            }]
+        );
         assert_eq!(v.reply.as_ref().unwrap().at, NOW - 360);
         assert_eq!(v.updated_at, NOW - 300, "place is the newest");
         e.file.state = State::Ended;
