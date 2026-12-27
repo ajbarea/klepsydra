@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch feat/view-names-1175 (#1175): the view Today is the Timeline
+- **Slice**: the view's name everywhere a person reads it (button, phone tab, shortcut list, screen reader, README and its phone picture); one pattern for a view's button: its name, then its key. "Today" stays where it means the date.
+- **Decided**: code names (`day`, `clock`, `assets/today.png`) and the key T stay. The README's heading is now `#timeline-the-water-clock`.
+- **Also**: on the scrolling Comfortable wall the orchestrator's bar has room for its buttons' focus ring over the cut (`grow.css`, a nit of #1173's review).
+- **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_wall_browser.py bar_clears_the_ring frame_passes_behind_him`; `scripts/test_rooms_browser.py`.
+- **Reviewed**: r1 (fresh Opus): 5 Should-fix (the old name in the screen reader's label, the Settings row, two docs, and the README's picture and clip), 1 nit; all fixed. r2 (fresh Opus, 65a01dc0): clean; nits fixed.
+- **Next**: green CI, merge, build.
+
 ## Branch fix/view-flash-1190 (#1190): cards that change places stay behind an open view
 - **Slice**: `render` in `src/fleet/wall.js` starts no view transition while anything in `OVERLAYS` (dom.js) is open, and `endUnderViews` skips a running one in the frame that a view opens in. A transition's pictures are painted over the whole page, the top layer included (MDN, `::view-transition`).
 - **Decided**:
@@ -9,7 +17,7 @@
 - **Verify**: `scripts/test_wall_browser.py views_stay_on_top` (on main, up to 98% of a view's pixels change); `node --test src/fleet-speaking.test.js src/guards.test.js`.
 - **Left**: at the start of a slide the cards also cross a toast in a short window, the phone's tabs and a tooltip, as on main; none is a view.
 - **Reviewed**: r1 (fresh Opus, ff8951b6): 2 Should-fix (a drawer that docks during a slide; an unhandled rejection when a slide ends before it begins), 1 nit; all fixed. r2 (fresh Opus, 6b11c8d3): clean; 2 nits fixed (a docked drawer held out over the page; a comment).
-- **Next**: green CI, merge, build.
+- **Next**: merged (#1194); build.
 
 ## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
 - **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
@@ -80,6 +88,21 @@
 - **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
 - **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left). r2 (fresh Opus, 8d15dd5d): clean, one nit (Left). CI on 5d1b36ee: four browser cases still read `title` (`ci_watch`, `partial_mark`, `drawer_tables`, `ask_keeps_the_tool_name`); they read the app's tooltip now, and `ci_watch` hovers it.
 - **Merged** Dec 27, 2026 (#1169); #1127 is closed. The app needs a build.
+
+## Branch fix/voices-1166 (#1166): Voices follows keryx 0.14.0
+- **Slice**: a `config.json` keryx cannot read is off. `voices.rs` reads the file by keryx's rules and shows Off with the reason; `voices.sh` asks `keryx status` before and after a change and records a mode only when keryx holds it.
+- **Decided**:
+  - `voices.sh` never parses keryx's config: `keryx status` takes about 0.5 s and starts no daemon. Its exit code is no answer (1 when any setup check fails), its JSON is.
+  - Settings does read the file: asking would start processes on each open. `src-tauri/fleet/tests/voices_rules.rs` runs keryx's `Config.load` on the same files; CI's Linux Rust job checks out keryx main for it, so a new keryx setting turns it red.
+  - What only Python's parser may read (NaN, half a surrogate pair, deep nesting) and a file over 64 KB show "unknown", never a guess.
+  - `voices.applied` goes before the first change, so a run that fails or is killed leaves no mode applied; who may speak is set before keryx is turned on.
+  - A click shows "Saved; keryx is being set."; `voices_settled` answers when the run ends and the row is read again.
+  - Off over a broken file still runs `keryx off`: keryx 0.13.0 in an open session takes that file as on.
+- **Verify**: `fleet heavy cargo test -p klepsydra-fleet voices` in `src-tauri`; `make test-fleet FLEET_SHARD=misc`.
+  - keryx's config says off before its daemon has ended, so `voices.sh` writes `off_failed` into `keryx-paths.json` before `keryx off` and takes it out once a mode is set; `missing` there says that no keryx is installed.
+- **Left**: a `keryx off` by hand that does not stop shows as Off in Settings (only `--check` asks keryx). A `fleet voices` that never starts (no WSL, no fleet commands) shows keryx's state beside the saved mode, its reason only in the app's log.
+- **Reviewed**: r1 (6b25f3b3): 2 Should-fix (a failed re-apply kept the mode applied; a click showed a mode keryx did not hold), 3 nits. r2 (50b593c0): 2 Should-fix (a failed Off shown as Off; an untested check), 2 nits. All fixed.
+- **Next**: PR #1176: a fresh review, green CI, merge. The app needs a build, the fleet scripts an install.
 
 ## Branch fix/plain-text: a message arrives as text, and a worker starts with no address or proxy of another's
 - **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. The same `plain_text` cleans what goes in without a paste: `launch.sh`'s brief (its copy in `send/brief-SESSION`), a headless brief, a delegate's `TASK.md`, and `handoff.py`'s render. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's Claude start, delegate and headless drop.

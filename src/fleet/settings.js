@@ -843,6 +843,21 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         }
       }
     };
+    let settling = 0;
+    /** Once what the app still does with the write it answered `raw` has ended, show what came of it, unless a newer choice was made. */
+    const settle = async (raw) => {
+      const mine = ++settling;
+      try {
+        if (!(await row.settled(invoke, raw)) || mine !== settling) return;
+        const counts = e.turns.read();
+        const view = await readRow(row, invoke, bindings);
+        if (counts()) show(row.id, view);
+      } catch (err) {
+        log.warn(`settings: ${row.id} was not read again`, err);
+        // What was chosen is no answer to what came of it.
+        if (mine === settling) show(row.id, { ...viewOf(row), note: `Not read: ${why(err)}` });
+      }
+    };
     const once = async (value) => {
       const others = row.shares ? ROWS.filter((r) => r !== row && r.shares === row.shares).map((r) => ({ r, landed: rows.get(r.id).turns.write() })) : [];
       try {
@@ -851,6 +866,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         if (!next) {
           show(row.id, { note: "", ...view });
           refuse(e, ""); // saved, though its words may still be in the field
+          if (row.settled) settle(raw);
         }
         for (const { r } of others) show(r.id, viewOf(r, raw));
         return view;

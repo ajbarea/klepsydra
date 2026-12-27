@@ -65,7 +65,7 @@ used: it allows 30 requests a minute, and [a query that runs out of time](https:
 answers with fewer matches. The list costs one conditional request a repo and pass,
 [free when nothing changed](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate).
 
-On the desktop the bar's GitHub mark opens it, on Agents and on Streams, in the
+On the desktop the bar's GitHub mark opens it, on Agents and on the Timeline, in the
 side drawer it shares with the Ledger (`workdrawer.js`): a row for every repo, one with
 nothing open too, the most first and then by name, and a total. A number is a link to
 that repo's list on GitHub. The page asks for it by the repo's name, and the app

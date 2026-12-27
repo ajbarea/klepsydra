@@ -28,7 +28,7 @@ export function paneKnown(s, native = false) {
 
 /**
  * Whether a session has a terminal of its own, whatever its status: a name
- * Jump can find its tab by, or a known pane. Jump adds "not ended"; Today
+ * Jump can find its tab by, or a known pane. Jump adds "not ended"; the Timeline
  * draws such a session as a river, else as a headless run.
  */
 export function terminalKnown(s, native = false) {
