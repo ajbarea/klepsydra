@@ -73,8 +73,10 @@ const LIGHT_GOLD = [0.5, 0.115]; // the accent as ink on a light page
 // its emphasized surface (primaryContainer: 30 dark, 90 light). research(2026-12)
 const HALL = [0.32, 0.06];
 const LIGHT_HALL = [0.86, 0.05];
-/** The orchestrator's hue where the seed's own would read as a call: copper, clear of amber. The stylesheets' own two wear it. */
+/** The orchestrator's hue where the seed's own would read as a call: copper, clear of amber and of an error's red fill, and at
+ *  this depth a brown, not the vermilion of the same hue. The stylesheets' own two wear it. */
 export const COPPER = 48;
+const RED = 29; // --danger-bg, an error's fill: a ground this near it reads as one
 
 /** The OKLCH hues that mean something: amber needs you, vermilion failed. An accent near one would read as it. */
 export const CALLS = { needs: 77, error: 48 };
@@ -84,8 +86,11 @@ const apart = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 /** Whether an accent at `hue` could be read as a call for you; it then stays the house gold. */
 export const nearCall = (hue) => Object.keys(CALLS).some((k) => apart(hue, CALLS[k]) <= NEAR[k]);
 
+/** The orchestrator's hue on a palette of `hue`: its own, or copper where that would read as amber or red. */
+export const hallHue = (hue) => (nearCall(hue) || apart(hue, RED) <= 11 ? COPPER : hue);
+
 /** The orchestrator's ground on a palette of `hue`, dark or light. */
-export const hallOf = (hue, light = false) => hex(...(light ? LIGHT_HALL : HALL), nearCall(hue) ? COPPER : hue);
+export const hallOf = (hue, light = false) => hex(...(light ? LIGHT_HALL : HALL), hallHue(hue));
 
 /** The palettes in the picker's order, the default first. */
 export const PALETTES = [

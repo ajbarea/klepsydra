@@ -11,7 +11,8 @@
   --one: calc(1px / var(--t, 1)); /* a px of the window, whatever the card's own scale */
   --frame: color-mix(in oklab, var(--text) 86%, var(--hall));
   --text-dim: color-mix(in oklab, var(--text) 84%, var(--hall)); /* what is quiet, or an error, still reads on his ground */
-  --text-error: color-mix(in oklab, var(--danger-bg) 32%, var(--text));
+  --text-error: color-mix(in oklab, var(--danger-bg) 30%, var(--text));
+  --text-done: color-mix(in oklab, var(--tone-done) 34%, var(--text));
   --text-needs: var(--hall-needs);
 }
 :root:not(.served) .wall > .card.orchestrator .ask .badge .shape { fill: var(--text-needs); stroke: none; }
