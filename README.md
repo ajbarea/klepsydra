@@ -770,8 +770,10 @@ three icons set the cards' size ([density](#density)). Split and Ledger, as icon
 Click a card anywhere outside its own buttons and links, or its figure from the keyboard, to open the
 whole session (#968): the character standing on the left, and on the right everything the card holds
 with its lines uncut: its latest message in full (up to 8,000 characters), your last prompt (its first
-300 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Escape, **Close** or
-a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
+300 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Drag the line between the two,
+or reach it with Tab and use Left, Right, Home and End, for more of the picture or more of the words (#1171): it stops where a face would
+be cut or the words would get too narrow, is kept for every character, and a double click puts it back. A narrow window stacks the
+two, with no line to drag. Escape, **Close** or a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
 

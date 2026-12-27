@@ -2119,6 +2119,156 @@ def session_view(wall):
     page.close()
 
 
+# The session view's split (#1171): the picture's column, its handle's place and values, and what is kept.
+SPLIT = """() => {
+  const v = document.getElementById('portrait'), g = v.querySelector('.view-grip'), s = v.querySelector('.stands').getBoundingClientRect(), t = v.querySelector('.view-text').getBoundingClientRect(), r = g.getBoundingClientRect();
+  const art = [...v.querySelectorAll('.full')].find((el) => el.checkVisibility()), a = art?.getBoundingClientRect();
+  return { open: v.open, picture: Math.round(s.width), words: Math.round(t.width), view: v.clientWidth, high: Math.round(s.height), stacked: s.bottom <= t.top + 1,
+    handle: g.checkVisibility() ? [Math.round(r.width), Math.round((r.left + r.right) / 2 - s.right)] : null, value: ['min', 'now', 'max'].map((k) => Number(g.getAttribute('aria-value' + k))),
+    filled: Boolean(a) && Math.abs(a.width - s.width) < 1 && Math.abs(a.height - s.height) < 1 && getComputedStyle(art).objectFit === 'cover',
+    kept: localStorage.getItem('klepsydra.session.split'), focus: document.activeElement.classList[0] ?? null, tip: g.matches('[data-tip-on]') };
+}"""
+
+TWO_FRAMES = "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
+
+def handle_at(page, down=300):
+    """The middle of the session view's handle, `down` px from its top."""
+    box = page.locator("#portrait .view-grip").bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + down
+
+
+def session_split(wall):
+    """The line between the figure and the words slides (#1171): by pointer and by key, between limits that keep a face whole
+    and the words readable, for every character's picture; kept as a share; the first split by a double click."""
+    opened = "document.getElementById('portrait').getAnimations().length === 0"
+
+    def open_card(page, n):
+        page.locator("#wall > .card .task").nth(n).click()
+        page.wait_for_function(opened)
+        return page.evaluate(SPLIT)
+
+    page = app_wall(wall, 1920, 1050, crowd(6, long=True), "E")
+    first = open_card(page, 1)
+    plain = page.evaluate("() => { const v = document.getElementById('portrait'), was = v.style.getPropertyValue('--figure-w'); v.style.removeProperty('--figure-w'); const w = v.querySelector('.stands').getBoundingClientRect().width; v.style.setProperty('--figure-w', was); return w; }")
+    wall.check(abs(first["picture"] - plain) <= 1 and first["handle"] == [24, 0] and first["kept"] is None and first["focus"] == "view-text" and first["filled"],
+               "the view opens as it did, a handle on its line, the focus on the words", [first, plain])
+    x, y = handle_at(page)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 60, y, steps=3)
+    page.mouse.move(x + 100, y + 40)
+    page.evaluate(TWO_FRAMES)
+    during = page.evaluate(SPLIT)
+    page.mouse.up()
+    after = page.evaluate(SPLIT)
+    wall.check(during["picture"] == after["picture"] == first["picture"] + 100 and during["kept"] is None and abs(float(after["kept"]) - after["picture"] / after["view"]) < 0.001,
+               "the picture follows the pointer, and is kept as a share of the view once it is let go", [first["picture"], during, after])
+    # Let go over the backdrop, far outside: the view stays, at its limit; and so at the other.
+    ends = {}
+    for name, to in (("widest", 1915), ("narrowest", 5)):
+        x, y = handle_at(page)
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(to, y, steps=6)
+        page.mouse.up()
+        ends[name] = {**page.evaluate(SPLIT), **{k: v for k, v in page.evaluate(VIEW).items() if k in ("cut", "side", "acts", "inside")}}
+    ok = all(e["open"] and e["filled"] and not e["cut"] and not e["side"] and e["acts"] and e["inside"] and e["words"] >= 400 for e in ends.values())
+    wall.check(ok and ends["widest"]["value"][1] == ends["widest"]["value"][2] and ends["narrowest"]["value"][1] == ends["narrowest"]["value"][0] and ends["narrowest"]["picture"] < first["picture"] < ends["widest"]["picture"],
+               "let go outside the view, it stops at each limit with every word and button in sight, and the view stays open", ends)
+    page.mouse.move(*handle_at(page))
+    page.mouse.down()
+    page.mouse.move(900, 400, steps=3)
+    page.keyboard.press("Escape")
+    back = page.evaluate(SPLIT)
+    page.mouse.up()
+    wall.check(back["open"] and back["picture"] == ends["narrowest"]["picture"] and page.evaluate(SPLIT) == back, "Escape during a drag puts it back and closes nothing", back)
+    page.mouse.dblclick(*handle_at(page))
+    reset = page.evaluate(SPLIT)
+    wall.check(reset["picture"] == first["picture"] and reset["kept"] is None, "a double click puts the first split back", reset)
+    page.mouse.move(5, 5)
+    page.locator("#portrait .view-text").focus()
+    page.keyboard.press("Shift+Tab")
+    on = page.evaluate(SPLIT)
+    said = page.evaluate(browser_suite.TIP)
+    steps = []
+    for key in ("ArrowRight", "ArrowLeft", "Home", "End"):
+        page.keyboard.press(key)
+        steps.append(page.evaluate(SPLIT)["picture"])
+    wall.check(on["focus"] == "grip" and on["tip"] and said and said["whole"] and "Double-click" in said["says"] and steps == [first["picture"] + 16, first["picture"], ends["narrowest"]["picture"], ends["widest"]["picture"]],
+               "Tab reaches it, its tooltip says the double click, and the arrows, Home and End move it", [on, said, steps])
+    page.keyboard.press("Escape")  # the tip
+    page.keyboard.press("Escape")
+    # One split for every character, and one that a smaller window shows less of keeps it.
+    other = open_card(page, 2)
+    page.set_viewport_size({"width": 945, "height": 1050})
+    page.evaluate(TWO_FRAMES)  # the page hears of its new size as it draws
+    half = page.evaluate(SPLIT)
+    page.set_viewport_size({"width": 740, "height": 1050})
+    page.evaluate(TWO_FRAMES)
+    stacked = page.evaluate(SPLIT)
+    page.set_viewport_size({"width": 1920, "height": 1050})
+    page.evaluate(TWO_FRAMES)
+    again = page.evaluate(SPLIT)
+    wall.check(other["picture"] == again["picture"] == ends["widest"]["picture"] and half["handle"] and half["words"] >= 400 and stacked["handle"] is None and stacked["stacked"] and other["kept"] == again["kept"],
+               "every character opens at it; half a screen holds it to its own limit, a narrow window stacks the two with no handle, and neither forgets it", [other, half, stacked, again])
+    page.keyboard.press("Escape")
+    # A double click on a card whose second click lands on the handle the first one brought there: slide the line over a card's words first.
+    spot = page.evaluate("() => [...document.querySelectorAll('#wall > .card .task')].map((t) => t.getBoundingClientRect()).map((r) => [Math.round(r.x + 30), Math.round(r.y + 8)]).find(([x, y]) => x > 620 && x < 1160 && y > 120 && y < 930) ?? null")
+    open_card(page, 1)
+    page.mouse.move(*handle_at(page))
+    page.mouse.down()
+    page.mouse.move(spot[0], 500, steps=4)
+    page.mouse.up()
+    line = page.evaluate(SPLIT)
+    page.keyboard.press("Escape")
+    page.mouse.dblclick(*spot)
+    landed = [page.evaluate("([x, y]) => document.elementFromPoint(x, y)?.classList.contains('view-grip') ?? false", spot), page.evaluate(SPLIT)]
+    wall.check(landed[0] and landed[1]["open"] and landed[1]["picture"] == line["picture"] and landed[1]["kept"] == line["kept"], "a double click on a card does not press the handle that comes under it", [spot, line, landed])
+    page.close()
+
+    # Every theme's pictures at both limits: they fill their column, which never cuts a face that fills its picture to less than half the height.
+    for theme, least in (("kourai", 0.3), ("dicebear", 0.5), ("professions", 0.5)):
+        for width in (1920, 945):
+            page = app_wall(wall, width, 1050, crowd(5), "E")
+            page.evaluate("(t) => window.__theme.onmessage(t)", theme)
+            page.wait_for_function("(t) => [...document.querySelectorAll('#wall > .card img')].some((i) => i.src.includes(`/faces/${t}/`))", arg=theme)
+            bad = []
+            for n in range(5):
+                open_card(page, n)
+                page.focus("#portrait .view-grip")
+                for key in ("Home", "End"):
+                    page.keyboard.press(key)
+                    got = page.evaluate(SPLIT)
+                    if not (got["filled"] and got["words"] >= 400 and got["picture"] <= got["high"] + 4 and got["picture"] >= least * got["high"] - 1):
+                        bad.append((n, key, got))
+                page.keyboard.press("Escape")
+                page.wait_for_function("!document.getElementById('portrait').open")
+            wall.check(not bad, f"{theme} at {width}: no picture leaves a band, loses its face or takes the words' room", bad[:2])
+            page.close()
+
+    # A moving figure keeps moving: the same video, never loaded again, while its line slides.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1050})
+    watch(page)
+    page.add_init_script("window.__layout = 'E';")
+    page.add_init_script(TAURI_STUB % json.dumps(crowd(3)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+    painted(page, "document.querySelectorAll('#wall > .card').length > 0")
+    open_card(page, 0)
+    page.wait_for_function("() => { const v = document.querySelector('#portrait video.full'); return v.checkVisibility() && v.currentTime > 0.1; }")
+    page.evaluate("() => { const v = window.__v = document.querySelector('#portrait video.full'); window.__again = []; for (const t of ['emptied', 'loadstart', 'pause', 'seeking']) v.addEventListener(t, () => window.__again.push(t)); window.__src = v.currentSrc; }")
+    x, y = handle_at(page)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    for i in range(30):
+        page.mouse.move(x + 10 * i, y)
+        page.wait_for_timeout(16)
+    page.mouse.up()
+    got = page.evaluate("[window.__v === document.querySelector('#portrait video.full'), window.__v.currentSrc === window.__src, window.__v.paused, window.__again.filter((t) => t !== 'seeking')]")
+    wall.check(got == [True, True, False, []], "a moving figure plays on while the line slides", got)
+    page.close()
+
+
 def portrait_dialog(wall):
     """The figure opens the full portrait: Enter, Space and a click open it;
     Escape, Close and the backdrop close it; focus goes back to the figure,
@@ -6143,7 +6293,7 @@ def ledger_snaps_by_drag(wall):
     wall.check(
         esc["mode"] == "docked" and not esc["modal"] and esc["width"] == 480 and esc["active"] == "ledger-title"
         and dropped["mode"] == "docked" and dropped["width"] == 820 and dropped["stored"] == "820"
-        and dropped["active"] == "side-grip",
+        and dropped["active"] == "grip side-grip",
         "Esc in full docks it; a drag right out of full docks it where it drops, focus kept on its separator",
         [esc, dropped],
     )
@@ -6201,8 +6351,8 @@ def ledger_separator_snaps_by_keyboard(wall):
     out = page.evaluate(LEDGER_STATE)
     wall.check(
         end["now"] == 900 and not end["modal"]
-        and end2["mode"] == "full" and end2["modal"] and end2["width"] == 1920 and end2["active"] == "side-grip"
-        and out["mode"] == "docked" and out["width"] == 900 and out["active"] == "side-grip",
+        and end2["mode"] == "full" and end2["modal"] and end2["width"] == 1920 and end2["active"] == "grip side-grip"
+        and out["mode"] == "docked" and out["width"] == 900 and out["active"] == "grip side-grip",
         "End reaches 900, a second End fills the window with focus kept on the separator, and Enter docks it again",
         [end, end2, out],
     )
@@ -12629,6 +12779,7 @@ def main() -> int:
             drawer_follows_snapshots,
             portrait_dialog,
             session_view,
+            session_split,
             idle_loop,
             idle_loop_beside,
             orchestrator_pinned,
