@@ -33,7 +33,7 @@
   position: absolute;
   inset: 0 auto 0 100%;
   width: calc(var(--art-w, var(--stand-w)) - var(--art-out, var(--stand-out)) - var(--stand-in));
-  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--hall) var(--veil), transparent) 28px);
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--hall) var(--veil), transparent) 28px calc(100% - 28px), transparent);
   pointer-events: none;
 }
 /* The frame's second line, and rays from behind him: drawn, never moving. The line lies under his figure, as the border does, so

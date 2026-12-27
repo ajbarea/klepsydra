@@ -891,6 +891,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   top: calc(var(--stand-hy) * var(--stand-h) - var(--wall-face) / 2);
 }
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) :is(.figure, video.loop, .aura) { left: calc(-1 * var(--art-out)); width: var(--art-w); }
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) header { position: static; isolation: auto; } /* its words over the art, its portrait and band under it */
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .portrait { left: calc(var(--stand-hx) * var(--art-w) - var(--wall-face) / 2); }
 /* A lane that starts with such a card names itself past the figure, which rises beside it. */
 .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.slim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }
@@ -911,7 +912,9 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta :is(.acct, .browser-chip),
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta a.branch::before { box-shadow: 0 0 0 1px var(--ring), inset 0 0 0 1px var(--ring); }
 .wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task),
-.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup) {
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta,
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta > * { /* .meta has no box of its own but on the phone */
   position: relative;
   z-index: 2;
   text-shadow:
