@@ -193,10 +193,10 @@ pin=""
 worker_tp=$(fleet_new_traceparent)
 worker_trace=${worker_tp:3:32}
 # The pane's shell reads the cleaned copy once its window is up, so it stays; one a day old goes.
-mkdir -p -- "$FLEET_STATE/send"
-find "$FLEET_STATE/send" -maxdepth 1 -type f -name 'brief-*' -mmin +1440 -delete 2>/dev/null
-txt=$FLEET_STATE/send/brief-$sid
-(umask 077 && printf '%s' "$PLAIN" >"$txt") || { rm -f -- "${txt:?}"; refuse "the brief could not be written whole in $FLEET_STATE/send, so nothing starts"; }
+mkdir -p -- "$FLEET_STATE/briefs"
+find "$FLEET_STATE/briefs" -maxdepth 1 -type f -name 'given-*.txt' -mmin +1440 -delete 2>/dev/null
+txt=$FLEET_STATE/briefs/given-$sid.txt
+(umask 077 && printf '%s' "$PLAIN" >"$txt") || { rm -f -- "${txt:?}"; refuse "the brief could not be written whole in $FLEET_STATE/briefs, so nothing starts"; }
 plain_said "name=$name"
 cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") KLEPSYDRA_SESSION=$sid TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=3 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
 tmax="" role=""

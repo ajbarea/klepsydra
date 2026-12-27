@@ -105,7 +105,7 @@
 - **Next**: PR #1176: a fresh review, green CI, merge. The app needs a build, the fleet scripts an install.
 
 ## Branch fix/plain-text: a message arrives as text, and a worker starts with no address or proxy of another's
-- **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. The same `plain_text` cleans what goes in without a paste: `launch.sh`'s brief (its copy in `send/brief-SESSION`), a headless brief, a delegate's `TASK.md`, and `handoff.py`'s render. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's Claude start, delegate and headless drop.
+- **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. The same `plain_text` cleans what goes in without a paste: `launch.sh`'s brief (its copy in `briefs/given-SESSION.txt`), a headless brief, a delegate's `TASK.md`, and `handoff.py`'s render. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's Claude start, delegate and headless drop.
 - **Decided**:
   - Written out, not dropped: the reader sees what was in a log. One character at a time, no sequence is parsed. A carriage return is a line break, as tmux sends every line break of a paste as one.
   - Invisible characters stay only where a script or an emoji needs them. Soft hyphens and a leading byte order mark go.
