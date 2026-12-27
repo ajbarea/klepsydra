@@ -1099,7 +1099,7 @@ rotate_orch() { # PANE CFG
       ;;
     held)
       # Numbers aside: his context and the minutes since the ask are in it.
-      flog_change "rotate-held-${p#%}" "${RP_WHY//[0-9]/}" WARN "orchestrator rotation held" event=fleet.orchestrator.rotate.held pane="$p" session="$RP_SID" tokens:="$RP_TOKS" why="$RP_WHY"
+      flog_change "rotate-held-${p#%}" "$RP_SID ${RP_WHY//[0-9]/}" WARN "orchestrator rotation held" event=fleet.orchestrator.rotate.held pane="$p" session="$RP_SID" tokens:="$RP_TOKS" why="$RP_WHY"
       return 1
       ;;
     *) return 1 ;;

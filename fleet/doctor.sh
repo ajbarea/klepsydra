@@ -92,6 +92,7 @@ if [[ -n $json && -f $json ]]; then
   done < <(jq -r '.checks[]? | [.check, .status, (.detail // "")] | @tsv' "$json" 2>/dev/null)
 fi
 results=()
+declare -A reported=()
 
 
 report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged with it
@@ -103,7 +104,10 @@ report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged wit
   [[ $1 == FAIL ]] && failed=1
   # The same trouble as at the last run, the timer's or one by hand, is not logged again; another
   # detail is. Its numbers do not count (an age, a size), but an exit or HTTP status does.
-  local key="doctor-$check" why="$1 ${detail//[0-9]/}"
+  # A check with several findings in one run has one count for each.
+  local n=$(( ${reported["$check"]:-0} + 1 ))
+  reported["$check"]=$n
+  local key="doctor-$check-$n" why="$1 ${detail//[0-9]/}"
   [[ $detail =~ (exit|code|status|HTTP|rc)[^A-Za-z0-9]*([0-9]+) ]] && why+=" ${BASH_REMATCH[2]}"
   case $1 in
     FAIL) flog_change "$key" "$why" ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;

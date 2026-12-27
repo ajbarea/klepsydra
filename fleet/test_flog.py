@@ -718,6 +718,11 @@ class Repeats(unittest.TestCase):
             self.assertEqual(self.run_("flog_change_sweep; flog_change_end send-7"), [])
             self.assertFalse(f.exists())
 
+    def test_a_count_that_can_no_longer_be_written_logs_every_time(self) -> None:
+        self.run_("try 1 a")
+        (self.tmp / "repeats/send-7").chmod(0o444)
+        self.assertEqual(self.run_("try 2 a; try 3 a"), [("not sent", None, "a")] * 2)
+
     def test_a_script_under_set_e_goes_on(self) -> None:
         got = self.run_("set -eu; flog_change_end send-7; flog_change_sweep; try 1 a; try 2 a; try 3 b; flog_change_sweep")
         self.assertEqual([w for _, _, w in got], ["a", "a", "b"])
