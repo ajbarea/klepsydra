@@ -271,7 +271,7 @@ flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
     fi
   fi
   flog "$@"
-  [[ -d ${MET_F%/*} ]] || mkdir -p -m 700 -- "${MET_F%/*}" 2>/dev/null || :
+  [[ -d ${MET_F%/*} ]] || { mkdir -p -- "${MET_F%/*}" && chmod 700 -- "${MET_F%/*}"; } 2>/dev/null || :
   { printf '%s\0' "$why" 1 "$now" "$now" "$@" >"$MET_F"; } 2>/dev/null || :
 }
 flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
