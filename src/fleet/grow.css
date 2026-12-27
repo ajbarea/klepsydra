@@ -28,7 +28,8 @@
 :root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { background: var(--hall); }
 :root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --over-art: var(--hall); }
 /* The ground comes up behind the words alone: under them the anvil stays as it is drawn. */
-:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) :is(.where, .ask, .said p:not(:empty), .wrapup) {
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) :is(.where, .ask, .wrapup),
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .said p:not(:empty) {
   --ground: color-mix(in oklab, var(--hall) var(--veil), transparent);
   background: var(--ground);
   box-shadow: 0 0 8px 6px var(--ground);

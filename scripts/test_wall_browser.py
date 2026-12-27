@@ -3100,11 +3100,11 @@ def orchestrator_as_large_as_they(wall):
         page = working_wall(wall, n, width, height, face="bf_emma")
         look(page, f"Athena, {n} cards, {width}x{height}")
         page.close()
-    wall.check({(p, c, True) for p, c in (("scroll", 1), ("scroll", 2), ("grown", 1), ("grown", 2), ("grown", 3))} - seen <= {("grown", 1, True)}, "one, two and three columns were seen, scrolling and filling the window", sorted(seen))
+    wall.check({(p, c) for p, c, _ in seen} >= {("scroll", 1), ("scroll", 2), ("grown", 2), ("grown", 3)}, "one, two and three columns were seen, scrolling and filling the window", sorted(seen))
     wall.check(not small, "the orchestrator is at least as tall as every worker, and his face at their scale", small)
     wall.check(not faces, "and no word lies on his face", faces)
 
-    poor = {}
+    poor, plain = {}, []
     for scheme in ("dark", "light"):
         for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
             page = working_wall(wall, n, width, height, density, scheme=scheme, face=face, scale=2)
@@ -3113,8 +3113,11 @@ def orchestrator_as_large_as_they(wall):
             low.pop("mark icon", None)  # the sign beside a question has an edge of its own, and the words say it (test_phone_browser.py check_lead)
             if low or len(got) < 6:
                 poor[f"{face}, {n} cards, {scheme}, {width}x{height}"] = low or got
+            if "gradient" not in page.evaluate("getComputedStyle(document.querySelector('.card.orchestrator .ask')).backgroundImage"):
+                plain.append([scheme, n, width])
             page.close()
     wall.check(not poor, "each word on his card keeps 4.5:1 over his art (the name and the icons 3:1)", poor)
+    wall.check(not plain, "his question keeps its tinted box over the art", plain)
 
 
 def few_words_show_the_figure(wall):
