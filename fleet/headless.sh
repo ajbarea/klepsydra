@@ -197,8 +197,10 @@ run_job() { # NAME
   local tp
   tp=$(jq -r '.traceparent // ""' <<<"$job")
   [[ $tp =~ ^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$ ]] || tp=$TRACEPARENT
-  local -a envargs=(-u FLEET_RUN_ID -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE -u CLAUDE_CODE_OAUTH_TOKEN
-    -u CLAUDECODE -u KERYX_ENABLED -u KLEPSYDRA_WORKER -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u FLEET_HEADLESS_IGNORE_CREDIT)
+  # A proxy comes from the credit folder's own settings.json, as for an interactive session.
+  local -a envargs
+  read -ra envargs <<<"$NO_KEY_ENV"
+  envargs+=(-u FLEET_RUN_ID -u CLAUDECODE -u KERYX_ENABLED -u KLEPSYDRA_WORKER -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u FLEET_HEADLESS_IGNORE_CREDIT)
   local v
   credential_unsets envargs
   while IFS= read -r v; do [[ -n $v ]] && envargs+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]

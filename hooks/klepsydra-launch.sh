@@ -388,6 +388,37 @@ engines() {
     '{claude: ([inputs | select(length > 0)] | unique), agy: $agy, copilot: $copilot}'
 }
 
+# --- outside api: identical in hooks/klepsydra-launch.sh and fleet/lib.sh ---
+# What an environment may hold that sends a session's requests elsewhere, or signs them with
+# another credential. A tmux server keeps the environment of whoever started it and gives it to
+# every later pane, so a variable meant for one command would reach sessions started days after.
+# Each start drops these. Claude Code reads the ones meant for it from its config folder's
+# settings.json, `env`, which its docs name as the one place that reaches every session.
+# By purpose, from Claude Code's own list: how a request is signed; which address, cloud or
+# account it goes to; and the way there (proxies, and the certificates that vouch for one).
+# research(2026-12): code.claude.com/docs/en/env-vars, /network-config, /authentication;
+# platform.claude.com/docs/en/manage-claude/wif-reference
+API_ENV=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE ANTHROPIC_CONFIG_DIR ANTHROPIC_CUSTOM_HEADERS
+  ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_ORGANIZATION_ID
+  ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID
+  CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES
+  ANTHROPIC_AWS_API_KEY ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN AWS_BEARER_TOKEN_BEDROCK
+  ANTHROPIC_BASE_URL ANTHROPIC_AWS_BASE_URL ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_BEDROCK_BASE_URL
+  ANTHROPIC_BEDROCK_MANTLE_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL ANTHROPIC_FOUNDRY_RESOURCE
+  ANTHROPIC_GOOGLE_CLOUD_BASE_URL ANTHROPIC_GOOGLE_CLOUD_LOCATION ANTHROPIC_GOOGLE_CLOUD_PROJECT
+  ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID
+  CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_BEDROCK
+  CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX
+  CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH CLAUDE_CODE_SKIP_BEDROCK_AUTH
+  CLAUDE_CODE_SKIP_FOUNDRY_AUTH CLAUDE_CODE_SKIP_MANTLE_AUTH CLAUDE_CODE_SKIP_VERTEX_AUTH
+  CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST)
+NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+  CLAUDE_CODE_PROXY_RESOLVES_HOSTS CLAUDE_CODE_CERT_STORE NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED
+  CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
+# shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
+printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
+# --- end outside api ---
+
 # --- config folders: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---
 # The config folders a Claude login may live in, one per line: FLEET_ACCOUNTS
 # when set (the fleet's own list), else the default folder and every ~/.claude-*.
@@ -536,10 +567,9 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
       fi
       [[ -n $cmodel ]] && cmd="$cmd --model $cmodel"
     fi
-    # Subscription only: no API key, token or named profile from this
-    # shell or the tmux server reaches an interactive session. The same list
-    # as NO_KEY_ENV in fleet/lib.sh (test_headless.sh pins the two together).
-    cmd="env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE $cmd"
+    # Subscription only, and straight to it: no credential, address or proxy from
+    # this shell or the tmux server reaches an interactive session.
+    cmd="env ${NO_KEY_ENV}$cmd"
     keycheck=1
   fi
   # The voice is this session's alone: into its command, and out of a tmux

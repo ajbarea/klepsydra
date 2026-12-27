@@ -185,6 +185,11 @@ jobs:
         run: |
           command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
           make test-launch FLEET_HEAVY_HELD=1
+      - name: Message text tests
+        # The second run takes out each condition in turn: a test must then fail.
+        run: python3 -I fleet/test_plain_text.py && python3 -I fleet/test_plain_text.py --mutate
+      - name: Worker environment tests
+        run: python3 -I fleet/test_worker_env.py && python3 -I fleet/test_worker_env.py --mutate
       - name: Delegate lane tests
         run: make test-delegate FLEET_HEAVY_HELD=1
       - name: Headless runner tests

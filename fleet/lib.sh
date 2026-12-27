@@ -245,6 +245,42 @@ flog() {
 # Claude Code's screen as capture-pane shows it, with its escapes.
 screen() { t capture-pane -e -p -t "$1" 2>/dev/null; }
 
+# stdin as plain text, whatever a pane would read as a key or a command written out, into
+# PLAIN, and how many characters that changed into PLAIN_CHANGED (plain_text.py has the rules,
+# and why). Printable ASCII, tabs and line breaks need no Python, so the fleet's own /exit goes
+# in without one. Fails, with PLAIN empty, when the text could not be cleaned.
+plain_text() {
+  local LC_ALL=C raw nul=1 got
+  PLAIN="" PLAIN_CHANGED=0
+  IFS= read -r -d '' raw || nul=0
+  if (( nul )); then :
+  elif [[ $raw != *[!$'\t\n'\ -~]* ]]; then PLAIN=$raw; return 0; fi
+  if got=$({ printf '%s' "$raw"; (( ! nul )) || { printf '\0'; cat; }; } | python3 -I "$FLEET_LIB_DIR/plain_text.py") &&
+    [[ ${got%%$'\n'*} =~ ^[0-9]+$ && $got == *x ]]; then
+    PLAIN_CHANGED=${got%%$'\n'*} got=${got#*$'\n'} PLAIN=${got%x}
+    return 0
+  fi
+  flog ERROR "a message could not be cleaned, so it is not sent" event=fleet.message.clean_failed bytes:="${#raw}"
+  return 1
+}
+# plain_text's change, in the log: how many characters, never the text.
+plain_said() { # PANE
+  (( PLAIN_CHANGED == 0 )) ||
+    flog WARN "control or invisible characters in a message were written out or dropped" event=fleet.message.cleaned pane="$1" count:="$PLAIN_CHANGED"
+}
+# Paste stdin into PANE as one bracketed paste, cleaned (PLAIN then holds what went in). The one
+# place a fleet script pastes: test_plain_text.py refuses another. From tmux 3.7 on tmux escapes
+# control characters too (paste-buffer without -S), a second layer.
+pane_paste() { # PANE
+  plain_text || return 1
+  plain_said "$1"
+  printf '%s' "$PLAIN" | t load-buffer -b "fleet-$$" - || return 1
+  # fleet schedule's send: from the paste on, a timeout may leave the text typed.
+  # A mark that cannot be written never stops the paste.
+  [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :
+  t paste-buffer -p -d -b "fleet-$$" -t "$1"
+}
+
 # Text with its escapes removed: SGR and other CSI, and OSC 8 links.
 plain() { sed -E $'s/\e\\][^\a\e]*(\a|\e\\\\)//g; s/\e\\[[0-9;?]*[A-Za-z]//g'; }
 
@@ -701,7 +737,10 @@ limit_menu() {
 # it. If it holds more (AJ typed meanwhile), the script's own characters are
 # backed out, leaving his, and it fails. Waits up to 5 s as wait_for does.
 type_exactly() { # PANE TEXT
-  local p=$1 text=$2
+  local p=$1 text
+  # Keys, not a paste: a line break would be an Enter, and a tab a completion.
+  plain_text < <(printf '%s' "$2") && text=${PLAIN//[$'\t\n']/ } || return 1
+  plain_said "$p"
   # Compared without whitespace: a long line wraps in the box.
   TYPED_WANT=${text//[[:space:]]/}
   t send-keys -t "$p" -l "$text"
@@ -832,7 +871,7 @@ deliver_brief() { # PANE FILE
   if [[ -z $(input_text "$s") ]]; then
     for _ in 1 2 3; do
       wait_for "$p" "$(capped 10)" idle_empty || continue
-      t load-buffer -b "fleet-$$" "$file" && t paste-buffer -p -d -b "fleet-$$" -t "$p"
+      pane_paste "$p" <"$file" || continue
       # A paste not yet drawn gets at least 3 s before another, whatever the deadline.
       wait_for "$p" "$(capped 10 3)" holds_input && break
     done
@@ -868,7 +907,9 @@ emptied() { busy "$1" || { has_input_box "$1" && [[ -z $(input_text "$1") ]]; };
 # expired login (sent_login) marks the pane's folder where it is known.
 await_turn() { # PANE FILE TP FROM
   local s
-  AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=$(echo_of "${2:-}")
+  AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=""
+  # The echo of what was pasted, which is not FILE's text where that had to be cleaned.
+  if [[ -f ${2:-} ]] && plain_text <"$2"; then squash "$PLAIN"; AT_ECHO=$SQUASHED; fi
   if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" turn_or_answer; then
     s=$(screen "$1")
     if sent_login "$1" "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM"; then echo login-expired
@@ -1050,13 +1091,9 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
-  t load-buffer -b "fleet-$$" "$file" || { echo not-pasted; return; }
-  # fleet schedule's send: from the paste on, a timeout may leave the text typed.
-  # A mark that cannot be written never stops the paste.
-  [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :
-  t paste-buffer -p -d -b "fleet-$$" -t "$p" || { echo not-pasted; return; }
+  pane_paste "$p" <"$file" || { echo not-pasted; return; }
+  text=$PLAIN # as it was pasted
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
-  text=$(cat -- "$file"; echo x) text=${text%x}
   s=$(screen "$p")
   msg_in_box "$s" "$text" || { echo mixed; return; }
   shown=$(input_text "$s")
@@ -2468,9 +2505,51 @@ config_env() { # DIR
 # settings' apiKeyHelper, then a profile named in ANTHROPIC_PROFILE, all above
 # the /login subscription (code.claude.com/docs/en/authentication, "Authentication
 # precedence"), so each of them must stay out of an interactive session's start.
-# The env(1) arguments that drop every such variable.
-# shellcheck disable=SC2034 # read by launch.sh
-NO_KEY_ENV='-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE '
+# --- outside api: identical in hooks/klepsydra-launch.sh and fleet/lib.sh ---
+# What an environment may hold that sends a session's requests elsewhere, or signs them with
+# another credential. A tmux server keeps the environment of whoever started it and gives it to
+# every later pane, so a variable meant for one command would reach sessions started days after.
+# Each start drops these. Claude Code reads the ones meant for it from its config folder's
+# settings.json, `env`, which its docs name as the one place that reaches every session.
+# By purpose, from Claude Code's own list: how a request is signed; which address, cloud or
+# account it goes to; and the way there (proxies, and the certificates that vouch for one).
+# research(2026-12): code.claude.com/docs/en/env-vars, /network-config, /authentication;
+# platform.claude.com/docs/en/manage-claude/wif-reference
+API_ENV=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE ANTHROPIC_CONFIG_DIR ANTHROPIC_CUSTOM_HEADERS
+  ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_ORGANIZATION_ID
+  ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID
+  CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES
+  ANTHROPIC_AWS_API_KEY ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN AWS_BEARER_TOKEN_BEDROCK
+  ANTHROPIC_BASE_URL ANTHROPIC_AWS_BASE_URL ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_BEDROCK_BASE_URL
+  ANTHROPIC_BEDROCK_MANTLE_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL ANTHROPIC_FOUNDRY_RESOURCE
+  ANTHROPIC_GOOGLE_CLOUD_BASE_URL ANTHROPIC_GOOGLE_CLOUD_LOCATION ANTHROPIC_GOOGLE_CLOUD_PROJECT
+  ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID
+  CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_BEDROCK
+  CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX
+  CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH CLAUDE_CODE_SKIP_BEDROCK_AUTH
+  CLAUDE_CODE_SKIP_FOUNDRY_AUTH CLAUDE_CODE_SKIP_MANTLE_AUTH CLAUDE_CODE_SKIP_VERTEX_AUTH
+  CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST)
+NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+  CLAUDE_CODE_PROXY_RESOLVES_HOSTS CLAUDE_CODE_CERT_STORE NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED
+  CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
+# shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
+printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
+# --- end outside api ---
+# The same for an engine that is not Claude Code and reads no settings.json. KEEP gets the proxy
+# and certificate variables ~/.claude/settings.json sets, as NAME=VALUE, so that one file says it
+# for every engine; DROP gets the names of all the others.
+engine_net() { # DROP KEEP
+  local -n _drop=$1 _keep=$2
+  local n v
+  _drop=() _keep=()
+  while IFS= read -r v; do [[ -n $v ]] && _keep+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
+    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
+    "$FLEET_DEFAULT_CONFIG/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
+  for n in "${API_ENV[@]}" "${NET_ENV[@]}"; do
+    for v in "${_keep[@]}"; do [[ ${v%%=*} != "$n" ]] || continue 2; done
+    _drop+=("$n")
+  done
+}
 # The config folder headless jobs run on: its settings.json holds an apiKeyHelper
 # that prints the ant profile's short-lived access token.
 FLEET_HEADLESS_CONFIG=$(nodir "${FLEET_HEADLESS_CONFIG:-$HOME/.claude-api}")

@@ -658,8 +658,9 @@ kill -CONT "$h"
 kill "$h" 2>/dev/null; wait "$h" 2>/dev/null
 
 echo "the tray's launcher drops the same variables as launch.sh"
-list=$(bash -c ". '$here/lib.sh' && printf %s \"\$NO_KEY_ENV\"")
-check "klepsydra-launch.sh starts claude without them" "$(grep -cF "cmd=\"env ${list}\$cmd\"" "$here/../hooks/klepsydra-launch.sh")" "1"
+# The list itself, and that both hold the same one, is test_worker_env.py's.
+# shellcheck disable=SC2016 # literal names, as the script spells them
+check "klepsydra-launch.sh starts claude without them" "$(grep -cF 'cmd="env ${NO_KEY_ENV}$cmd"' "$here/../hooks/klepsydra-launch.sh")" "1"
 
 check "both hold the same settings filter" "$(grep -cF "key_jq='$(bash -c ". '$here/lib.sh' && printf %s \"\$KEY_JQ\"")'" "$here/../hooks/klepsydra-launch.sh")" "1"
 mkdir -p "$work/tray/.claude"

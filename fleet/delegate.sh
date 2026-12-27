@@ -248,7 +248,10 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
     eng_settings "$kind" "$snap" "$settings" || { RUN_STATUS=error RUN_TEXT="the lock policy ($ENG_LOCK) cannot be read; nothing was started"; return; }
   fi
   eng_argv "$engine" print "$model" "$kind" "$settings" "$prompt" || { RUN_STATUS=error RUN_TEXT="no print lane for $engine"; return; }
-  (cd "$snap" && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
+  local -a drop keep
+  engine_net drop keep
+  # Exported, not on a command line, which anyone on the PC can read: a proxy's address may hold a password.
+  (cd "$snap" && unset -v "${drop[@]}" && { (( ! ${#keep[@]} )) || export "${keep[@]}"; } && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
   rc=$?
   RUN_TEXT=$(head -c "${FLEET_DELEGATE_OUT_MAX:-1048576}" "$dir/$engine.out" 2>/dev/null)
   if (( rc == 124 || rc == 137 )); then RUN_STATUS="timeout"; return; fi
@@ -348,13 +351,10 @@ lane_pane() { # ID
 # Paste TEXT into PANE as a bracketed paste, then Enter, and confirm the engine
 # started a turn; one more Enter if it did not. Only into an idle prompt.
 deliver() { # ENGINE PANE TEXT
-  local engine=$1 pane=$2 text=$3 f st
+  local engine=$1 pane=$2 text=$3 st
   st=$(eng_state "$engine" "$(pane_screen "$pane")")
   [[ $st == idle || $st == limit || $st == auth ]] || { echo "not-idle:$st"; return 1; }
-  f=$(mktemp "$FLEET_STATE/send/dlg-XXXXXX" 2>/dev/null || mktemp) || return 1
-  printf '%s' "$text" >"$f"
-  t load-buffer -b "dlg$$" "$f" && t paste-buffer -p -d -b "dlg$$" -t "$pane"
-  rm -f -- "${f:?}"
+  pane_paste "$pane" < <(printf '%s' "$text") || { echo not-delivered; return 1; }
   sleep 0.5
   local pre now
   for _ in 1 2; do
@@ -376,7 +376,7 @@ cmd_interactive() {
   local id dir snap engine model kind order e pane name settings st=""
   id=$(new_id) kind=$KIND
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
-  mkdir -p -- "$dir" "$FLEET_STATE/send" || die "cannot write in $DEL_ROOT"
+  mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
   local skipped=""
   if [[ $ENGINE == auto ]]; then auto_order "$kind"; order=$ORDER skipped=$SKIPPED; else order=$ENGINE; fi
   engine=""
@@ -393,12 +393,17 @@ cmd_interactive() {
   scope_prefix "$id"
   # Its own session, not the caller's helper: no agent's names in its window (t keeps
   # them out of a server it starts; docs/faces.md).
-  printf -v cmd '%q ' env -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_SUCCEEDS -u KERYX_VOICE \
+  # What the settings keep goes in with tmux's -e, not in the pane's command, which stays readable.
+  local -a drop keep pass=()
+  local v
+  engine_net drop keep
+  for v in "${keep[@]}"; do pass+=(-e "$v"); done
+  printf -v cmd '%q ' env "${drop[@]/#/-u}" -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_SUCCEEDS -u KERYX_VOICE \
     "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
   if t has-session -t "=$ENG_SESSION" 2>/dev/null; then
-    pane=$(t new-window -d -P -F '#{pane_id}' -t "=$ENG_SESSION:" -n "$name" -c "$snap" "$cmd")
+    pane=$(t new-window -d -P -F '#{pane_id}' "${pass[@]}" -t "=$ENG_SESSION:" -n "$name" -c "$snap" "$cmd")
   else
-    pane=$(t new-session -d -P -F '#{pane_id}' -s "$ENG_SESSION" -n "$name" -c "$snap" "$cmd")
+    pane=$(t new-session -d -P -F '#{pane_id}' "${pass[@]}" -s "$ENG_SESSION" -n "$name" -c "$snap" "$cmd")
   fi
   t resize-window -t "$pane" -x 200 -y 50 2>/dev/null
   [[ $pane =~ ^%[0-9]+$ ]] || { drop_snapshot "$snap"; report "$id" "$engine" "$model" error "$dir" "tmux could not open a window"; return 1; }
@@ -501,7 +506,10 @@ cmd_msg() { # ID TEXT
   shift
   valid_id "$id" || die "no lane $id" test=lane_exists asked="$id" # not id=: no such lane, no unit
   fleet_start_unit "$(meta_get "$id" trace_id)" # a follow-up is part of its lane's unit
-  if [[ ${1:-} == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
+  # Cleaned here too: the checks below, and the echo the turn's end is read from, are of what goes in.
+  plain_text < <(if [[ ${1:-} == - && $# -eq 1 ]]; then cat; else printf '%s' "$*"; fi) || die "the message could not be cleaned" test=msg_plain id="$id"
+  text=$PLAIN
+  plain_said "$(meta_get "$id" pane)"
   [[ -n ${text//[[:space:]]/} ]] || die "nothing to send" test=msg_nonempty id="$id"
   # One short line: both engines fold a long or multi-line paste into a placeholder, and the turn end is read from the echo.
   text=$(tr -s '[:space:]' ' ' <<<"$text" | sed 's/^ //; s/ $//')

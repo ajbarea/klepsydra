@@ -32,7 +32,7 @@ shift
 [[ $p =~ ^%[0-9]+$ ]] || { err "a pane is %N: $p"; exit 2; }
 # tmux 3.4 answers for a gone pane with an empty field and exit 0: the id decides.
 [[ $(t display-message -p -t "$p" '#{pane_id}' 2>/dev/null) == "$p" ]] || { err "no pane $p on the fleet's tmux server ($FLEET_SOCK)"; exit 2; }
-if [[ $1 == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
+if [[ $1 == - && $# -eq 1 ]]; then text=$(plain_text && plain_said "$p" && printf '%s' "$PLAIN") || exit 1; else text="$*"; fi
 [[ -n ${text//[[:space:]]/} ]] || { err "nothing to send"; exit 2; }
 # A worker parked at a limit wakes only into a free slot under the worker cap:
 # a message would start its turn. Otherwise it waits, and gets nothing.

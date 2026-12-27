@@ -1,5 +1,16 @@
 # IMPL: klepsydra main
 
+## Branch fix/plain-text: a message arrives as text, and a worker starts with no address or proxy of another's
+- **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's Claude start, delegate and headless drop.
+- **Decided**:
+  - Written out, not dropped: the reader sees what was in a log. One character at a time, no sequence is parsed. A carriage return is a line break, as tmux sends every line break of a paste as one.
+  - Invisible characters stay only where a script or an emoji needs them. Soft hyphens and a leading byte order mark go.
+  - tmux 3.7 escapes a paste itself, 3.4 (here) to 3.6 do not; no `-S`, which older versions refuse.
+  - A proxy is kept in `~/.claude/settings.json`'s `env`, where Claude Code's docs put it. agy and Copilot get its proxy and certificate variables from the same block, never on a command line.
+- **Left**: agy and Copilot sessions started from the wall by hand keep the tmux server's environment. A message that starts with `!` or `/` is still Claude Code's own command. A large message with letters past ASCII is slow to check in the box (bash; 80 KB took over 10 s, as before).
+- **Verify**: `python3 -I fleet/test_plain_text.py`, `python3 -I fleet/test_worker_env.py`, each with `--mutate`; `make test-cap`, `make test-delegate`, `make test-launch`, `make test-headless`.
+- **Next**: green CI, review, merge, `make install-fleet` (the launcher is a copy). The app needs no build.
+
 ## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
 - **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
 - **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.

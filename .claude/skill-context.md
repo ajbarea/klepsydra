@@ -104,6 +104,7 @@ files belong to: the JS guards scan hooks and scripts too.
 - `python3 -I fleet/test_ci_watch.py`: the CI watch against a fake GitHub.
 - `python3 -I fleet/test_flog.py`: the fleet log's writer against the shared schema and samples.
 - `python3 -I fleet/test_trace.py`: the trace reader.
+- `python3 -I fleet/test_plain_text.py`: what a pane is given for a sent message, a brief, an inbox file and a lane's follow-up, byte for byte, and that no script pastes or types past the shared cleaning. `python3 -I fleet/test_worker_env.py`: which variables each start drops. Each starts a private tmux server; `--mutate` takes out each condition in turn (CI runs both).
 - `python3 -I fleet/test_prune_shots.py`: the briefing's screenshot prune against a fake gh.
 - `python3 -I fleet/test_pr_wait.py`: `fleet pr-wait` against a fake GitHub, gh and clock; `--mutate` breaks each decision in turn.
 - `python3 -I fleet/test_briefing.py`: what `fleet tidy report` says of the briefing folder, against a fake gh; `--mutate` breaks each rule in turn.
