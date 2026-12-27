@@ -249,16 +249,18 @@ flog() {
 # For what is tried or read again and again (a send, a check that keeps failing), so that it is
 # logged when it changes and not each time. flog_change logs the first time KEY is met, and again
 # when WHY is another one or the last time is FLOG_SAME_S ago; between, it only counts, in a file
-# that outlives this process. flog_change_end closes KEY: one line with the count, if more than
+# that outlives this process. What goes on is said again each FLOG_AGAIN_S, with the count so far,
+# as the log keeps its first line for some days only. flog_change_end closes KEY: one line with the count, if more than
 # one was met. Given a line of its own (LEVEL MESSAGE event=...), it logs that one instead, count
 # or not. An open KEY nobody met for FLOG_SAME_S is closed by flog_change_sweep (fleet doctor's
 # timer). WHY is compared as it stands: leave out what changes by itself, such as an age, and put in
 # who it is about when KEY's name for it can be used again (pane_who). When the file cannot be kept
 # or the clock stepped back, a line is logged too often, never lost: only what the log has got is
-# counted. There is no lock: a try that counts in the instant another process closes KEY can leave it
-# open, and the next one is then only counted. The file holds the line as the log does, its secrets masked,
-# less its text: the words of a message are in the log once, and in no other file.
+# counted, and a count goes after its closing line is written. One process at a time changes a count;
+# one that waits 5 s for its turn, or has no flock, goes on without. The file holds the line as the log
+# does, its secrets masked, less its text: the words of a message are in the log, and in no other file.
 FLOG_SAME_S=3600
+FLOG_AGAIN_S=86400
 # What flog.jq may mask in a text (token_start, json_like): such a WHY is kept as its hash.
 FLOG_MASKED_RE='sk-ant-|gh[pousr]_|github_pat_|x(ox[a-z]|app|wfp)[.-]|A[KS]IA|[{[]'
 FLOG_TEXT_RE=',"text":"([^"\\]|\\.)*"'
@@ -276,15 +278,34 @@ flog_met() { # KEY: sets MET_F, its file, and MET (WHY TIMES FIRST LAST LINE); f
 flog_met_drop() { # MET_F goes, or is emptied where nothing can be removed: either way it is not open
   { rm -f -- "${MET_F:?}" || : >"$MET_F"; } 2>/dev/null || :
 }
+flog_met_alone() { # COMMAND...: runs it while no other process changes a count
+  local fd MET_ALONE=1
+  if { exec {fd}>>"$FLEET_STATE/.repeats.lock"; } 2>/dev/null; then
+    flock -w 5 "$fd" 2>/dev/null || :
+    "$@"
+    exec {fd}>&-
+  else
+    "$@"
+  fi
+}
 flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
-  local key=$1 why=$2 now=${FLEET_NOW:-$EPOCHSECONDS} line MET_F
+  [[ -n ${MET_ALONE:-} ]] || { flog_met_alone flog_change "$@"; return; }
+  local key=$1 why=$2 now=${FLEET_NOW:-$EPOCHSECONDS} line met_first MET_F
   local -a MET
   shift 2
   [[ ! $why =~ $FLOG_MASKED_RE ]] || why=$(sha256sum <<<"$why") || why="no hash $EPOCHREALTIME" # then each try is logged
   if flog_met "$key"; then
     if [[ ${MET[0]} == "$why" ]] && (( now >= MET[3] && now - MET[3] < FLOG_SAME_S )); then
-      MET[1]=$((MET[1] + 1)) MET[3]=$now
+      MET[1]=$((MET[1] + 1)) line=""
+      if (( (now - MET[2]) / FLOG_AGAIN_S > (MET[3] - MET[2]) / FLOG_AGAIN_S )); then
+        TZ=UTC0 printf -v met_first '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[2]}"
+        flog "$@" times:="${MET[1]}" first="$met_first"
+        line=$FLOG_LINE
+        [[ -n $line ]] || now=${MET[3]} # the log lost it: the next try says it
+      fi
+      MET[3]=$now
       { printf '%s\0' "${MET[@]}" >"$MET_F"; } 2>/dev/null && return
+      [[ -z $line ]] || return 0
     else
       flog_change_end "$key"
     fi
@@ -298,14 +319,13 @@ flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
 }
 flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
   local MET_F met_first met_last
+  flog_met_file "$1"
+  [[ -e $MET_F ]] || return 0 # nothing to close, as for most checks of a doctor run: no turn is waited for
+  [[ -n ${MET_ALONE:-} ]] || { flog_met_alone flog_change_end "$@"; return; }
   local -a MET met_rest=()
-  if ! flog_met "$1"; then
-    [[ ! -f $MET_F ]] || flog_met_drop
-    return 0
-  fi
+  flog_met "$1" || { flog_met_drop; return 0; }
   shift
-  flog_met_drop
-  (( $# || MET[1] > 1 )) || return 0
+  (( $# || MET[1] > 1 )) || { flog_met_drop; return 0; }
   TZ=UTC0 printf -v met_first '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[2]}"
   TZ=UTC0 printf -v met_last '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[3]}"
   if (( $# )); then
@@ -317,8 +337,8 @@ flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
       | .key, (if .value | type == "string" then "=\(.value)" else ":=\(.value | tojson)" end), "\u0000")' <<<"${MET[4]}" 2>/dev/null)
     flog INFO "${met_rest[0]:-a line}: ${MET[1]} times in all" event=fleet.log.repeats_ended repeated="${met_rest[1]:-}" times:="${MET[1]}" first="$met_first" last="$met_last" "${met_rest[@]:2}"
   fi
-  # The log did not take it: open again, for the next one that ends it.
-  [[ -n $FLOG_LINE || -s $MET_F ]] || { printf '%s\0' "${MET[@]}" >"$MET_F"; } 2>/dev/null || :
+  # Only now: when the log did not take it, or this process is killed here, the next one that ends it says it.
+  [[ -z $FLOG_LINE ]] || flog_met_drop
 }
 flog_change_sweep() {
   local f MET_F now=${FLEET_NOW:-$EPOCHSECONDS}

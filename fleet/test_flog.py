@@ -671,7 +671,7 @@ class Repeats(unittest.TestCase):
         self.rows = self.flog("INFO", "end", "event=fleet.a.end", set_=self.TRY + script, **env)
         for r in self.rows:
             self.assertEqual(set(SCHEMA["required"]) - set(r), set())
-            self.assertRegex(r["event"], r"^fleet\.[a-z_]+\.[a-z_]+$")
+            self.assertRegex(r["event"], r"^fleet(\.[a-z_]+){2,}$")
         self.assertEqual(self.rows[-1]["message"], "end")
         return [(r["message"], r.get("times"), r.get("why")) for r in self.rows[:-1]]
 
@@ -735,6 +735,43 @@ class Repeats(unittest.TestCase):
             got = self.run_(f"try 1 a; try 2 a; {broken} try 3 b; try 4 b; flog_change_end send-7")  # nor is a new reason
             self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a"), ("not sent", None, "b")], broken)
 
+    def test_what_goes_on_for_days_is_in_a_kept_log(self) -> None:
+        """The first line goes with the oldest log; each day has another one, with the count so far."""
+        noise = 'flog INFO "$(printf %01500d 0)" event=fleet.a.noise; '
+        self.run_(f"for i in {{0..89}}; do try $((1000 + i * 3000)) a; (( i % 3 )) || {noise} done", FLEET_LOG_MAX="4000")
+        logs = sorted((self.tmp / "log").glob("*.log"))
+        rows = [json.loads(x) for f in logs for x in f.read_text().splitlines()]
+        kept = [r for r in rows if r["event"] == "fleet.a.b"]
+        self.assertEqual(len(logs), 5)
+        self.assertEqual([(r["times"], r["first"], r["why"], r["level"]) for r in kept][-1:], [(88, "1970-01-01T00:16:40Z", "a", "WARN")])
+        self.assertNotIn(None, [r.get("times") for r in kept], "the first line is still there: the logs hold too much")
+        self.assertEqual(self.run_("flog_change_end send-7"), [("not sent: 90 times in all", 90, "a")])
+
+    def test_the_daily_line_comes_once_a_day_and_is_not_lost(self) -> None:
+        hours = "for i in {1..25} 25 26; do try $((i * 3500)) a; done"
+        self.assertEqual(self.run_(hours), [("not sent", None, "a"), ("not sent", 27, "a")])
+        got = self.run_("flog_change_end send-7; for i in {1..25}; do try $((i * 3500)) a; done; FLOG_JQ=nonsense try 91000 a; try 91001 a; try 91002 a; flog_change_end send-7")
+        self.assertEqual([t for _, t, _ in got], [27, None, 27, 28])
+        (self.tmp / "repeats").mkdir(exist_ok=True)
+        got = self.run_("for i in {1..25}; do try $((i * 3500)) a; done; chmod 444 $FLEET_STATE/repeats/send-7; try 91000 a")
+        self.assertEqual([t for _, t, _ in got], [None, 26])  # one line, though the count cannot be written
+
+    def test_tries_at_the_same_time_are_one_line_and_all_counted(self) -> None:
+        got = self.run_("for i in {1..60}; do try 1 a & done; wait; flog_change_end send-7")
+        self.assertEqual(got, [("not sent", None, "a"), ("not sent: 60 times in all", 60, "a")])
+        got = self.run_("ends() { for i in {1..20}; do flog_change_end send-7; done; }; for i in {1..40}; do try 1 a & done; ends & wait; flog_change_end send-7")
+        counted = sum(t if t else 0 for _, t, _ in got)
+        alone = sum(1 for (_, t, _), (_, after, _) in zip(got, [*got[1:], (None, None, None)]) if not t and not after)
+        self.assertEqual(counted + alone, 40)  # a first line with no closing one was met once
+
+    def test_a_lock_that_cannot_be_had_stops_nothing(self) -> None:
+        (self.tmp / ".repeats.lock").mkdir()
+        self.assertEqual(self.run_("set -eu; try 1 a; try 2 a; flog_change_end send-7"), [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a")])
+
+    def test_a_process_killed_as_it_closes_loses_no_closing_line(self) -> None:
+        got = self.run_("try 1 a; try 2 a; (flog() { exit 9; }; flog_change_end send-7); flog_change_end send-7")
+        self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a")])
+
     def test_a_folder_that_lets_nothing_go_loses_nothing(self) -> None:
         self.run_("try 1 a; try 2 a")
         folder = self.tmp / "repeats"
@@ -764,6 +801,43 @@ class Repeats(unittest.TestCase):
         last = self.rows[0] | {"times": self.rows[0]["times"]}
         self.assertEqual(last["message"], "m [masked]: 3 times in all")
         self.assertEqual([last[k] for k in ("said", "api_key", "n", "ok", "two")], ["it was [masked]", "[masked]", 3, True, "l 1\nl 2"])
+
+    def test_no_token_of_any_form_is_in_the_count(self) -> None:
+        starts = ("sk-ant-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xoxb-", "xoxp-", "xapp-", "xwfp-", "AKIA", "ASIA")
+        for start in starts:
+            token = start + "A1" * 8
+            with self.subTest(start):
+                got = self.run_(f"try 1 'it was {token}'; try 2 'it was {token}'; flog_change_sweep")
+                self.assertEqual([w for *_, w in got][:1], ["it was [masked]"])
+                self.run_(f"try 1 'it was {token}'")
+                self.assertNotIn(token, (self.tmp / "repeats/send-7").read_text())
+                self.run_("flog_change_end send-7")
+
+    def test_the_counts_are_the_users_alone_and_a_long_key_has_a_file(self) -> None:
+        call = f'FLEET_NOW=1 flog_change {"k" * 300} a WARN "not sent" event=fleet.a.b'
+        self.assertEqual(len(self.run_(f"umask 022; {call}; {call}")), 1)
+        self.assertEqual((self.tmp / "repeats").stat().st_mode & 0o777, 0o700)
+        self.assertEqual([len(f.name) for f in (self.tmp / "repeats").iterdir()], [200])
+
+    def test_the_resume_services_retries(self) -> None:
+        """Its own lines, run here: the name of each, one line for two tries, and the key that closes it."""
+        code = (HERE / "resume-at-reset.sh").read_text()
+        given = """p=%7 got=not-pasted ACTIVE=A orch=0 RP_SID=s RP_TOKS=5 cur_sid=s cur_toks=5 inbox_name=n msg=/x/m-1.txt
+            pane_who() { echo 1 s; }; account_label() { echo A; }; """
+        for key, event in (
+            ("remote-control", "fleet.remote_control.not_settled"),
+            ("ask-back", "fleet.move_back.ask_not_delivered"),
+            ("ci-alert", "fleet.ci_alert.not_delivered"),
+            ("rotate-ask", "fleet.orchestrator.rotate.ask_not_delivered"),
+            ("context-ask", "fleet.context_budget.ask_not_delivered"),
+        ):
+            with self.subTest(key):
+                [said] = re.findall(rf'flog_change "{key}-.*', code)
+                [ends] = re.findall(rf'flog_change_end "{key}-[^"]*"', code)
+                said = said.removesuffix(";;")
+                self.run_(f"{given}\ntwice() {{\n{said}\n{said}\n{ends}\n}}\ntwice 7 A B")
+                rows = [(r["event"], r["level"], r.get("repeated"), r.get("times"), r["pane"]) for r in self.rows[:-1]]
+                self.assertEqual(rows, [(event, "WARN", None, None, "%7"), ("fleet.log.repeats_ended", "INFO", event, 2, "%7")])
 
     def test_the_words_of_a_message_are_logged_once_and_kept_nowhere_else(self) -> None:
         said = 'he said "go", then \\ and ,"text":"x"'

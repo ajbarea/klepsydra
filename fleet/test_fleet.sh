@@ -8528,6 +8528,19 @@ bsync932 1700010026 >/dev/null
 check "#1048: an address that moves is no other cause, and a refused key is" \
   "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.reason or .repeated) | [.event, .times // .streak // .failures, (.said // "" | capture("(?<g>reset by|denied)").g // "")] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
   "fleet.briefing.sync_failed|1|reset by fleet.briefing.sync_failed|3|reset by fleet.log.repeats_ended|3|reset by fleet.briefing.sync_failed|4|denied fleet.briefing.sync_recovered|4|"
+# A recovery the log lost: the count stays, and the next failure closes it.
+: >"$FLEET_LOG"
+gone932() { printf 'q932-lost-%s\n' "$1" >"$work/brief/queue.md"; git -C "$work/brief" remote set-url origin "$work/gone-0.git"; bsync932 "$1" >/dev/null; }
+gone932 1700010030
+gone932 1700010031
+git -C "$work/brief" remote set-url origin "$url932"
+FLEET_LOG=/proc/none/fleet.log bsync932 1700010032 >/dev/null
+gone932 1700010033
+git -C "$work/brief" remote set-url origin "$url932"
+bsync932 1700010034 >/dev/null
+check "#1048: a recovery the log lost is closed by the next failure" \
+  "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.streak or .times or .failures) | [.event, .times // .streak // .failures] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.briefing.sync_failed|1 fleet.log.repeats_ended|2 fleet.briefing.sync_failed|1 fleet.briefing.sync_recovered|1"
 
 # A state file cut off before its last line is no streak.
 printf 'since=1700010000\ncount=3\nalerted=1\nreason=cut off\n' >"$FLEET_STATE/sync-briefing.state"

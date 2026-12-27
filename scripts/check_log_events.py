@@ -41,19 +41,23 @@ NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 CALL = re.compile(rf"(?<![\w$./\"'-])([\"']?)({'|'.join(WRITERS)})\1(?=[ \t]|\\\n)")
 HIDDEN = re.compile(rf"(?<![\w$\"'])(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]")
+REDIRECT = re.compile(r"(?:\d*|&|\{\w+\})(?:<<<|>>|<<|[<>])[&|]?")
+# What can stand between that and the command's name: blanks, a continued line, X=y, >file.
+AHEAD = re.compile(r"""(?:[ \t] | \\\n | (?<![^\s;&|({!]) (?: \w+= (?:"[^"]*"|'[^']*'|[^\s()"'])* | \d*(?:>>|[<>])[ \t]*[^\s()<>&;|]+ ) (?=[ \t]) )+$""", re.X)
 # What a command can follow on its line: an operator, a keyword, or the pattern of a case.
-BEFORE = re.compile(r"(?:^|[;&|{!]|(?<!=)\(|\b(?:if|elif|while|until|then|do|else)|(?:^|;;|\bin)[ \t]*[^\s()$;][^()$;]*\))$")
+BEFORE = re.compile(r"(?:^|[;&|{!]|(?<!=)\(|\b(?:if|elif|while|until|then|do|else|time)|(?:^|;;|\bin)[ \t]*\(?[^\s()$;][^()$;]*\))$")
 FUNCTION = re.compile(r"^([ \t]*)(?:function[ \t]+)?(\w+)[ \t]*(?:\(\))?[ \t]*\{(.*)$", re.M)
 LOGGERS = {"log", "logger", "logging", "LOG", "LOGGER", "_log", "_logger", "_LOG", "_LOGGER"}
 PLAIN = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 Finding = tuple[int, str]
 
 
-def word_end(text: str, at: int) -> int:
-    """Where the shell word that starts at AT ends: at a space or an operator that no quote,
-    backslash or $(...) covers."""
+def scan(text: str, at: int) -> Iterator[tuple[int, str, bool]]:
+    """Each character from AT on that no backslash covers: its place, the quote it stands in, if any,
+    and whether a $(...) begun since AT is open."""
     quote, outer = "", []
     while at < len(text):
+        yield at, quote, bool(outer)
         c = text[at]
         if quote == "'":
             quote = "" if c == "'" else quote
@@ -71,10 +75,16 @@ def word_end(text: str, at: int) -> int:
             quote = "" if c == quote else quote
         elif c in "\"'":
             quote = c
-        elif not outer and c in " \t\n;&|()":
-            return at
         at += 1
-    return at
+
+
+def word_end(text: str, at: int) -> int:
+    """Where the shell word that starts at AT ends: at a space or an operator that no quote,
+    backslash or $(...) covers. The & of 2>&1 is no operator."""
+    for i, quote, inner in scan(text, at):
+        if not quote and not inner and text[i] in " \t\n;&|()" and not (text[i] == "&" and i > at and text[i - 1] in "<>"):
+            return i
+    return len(text)
 
 
 def words(text: str, at: int) -> list[str]:
@@ -91,26 +101,23 @@ def words(text: str, at: int) -> list[str]:
             end = word_end(text, at)
             out.append(text[at:end])
             at = end
-    return out
+    # Less what sends its output elsewhere: 2>/dev/null, or > and the file after it.
+    return [w for n, w in enumerate(out) if not REDIRECT.match(w) and not (n and REDIRECT.fullmatch(out[n - 1]))]
 
 
-def in_comment(line: str, at: int) -> bool:
-    """Whether column AT of LINE stands in a comment, as far as the line alone can tell."""
-    quote = ""
-    for i, c in enumerate(line[:at]):
-        if quote:
-            quote = "" if c == quote and line[i - 1 : i] != "\\" else quote
-        elif c in "\"'" and line[i - 1 : i] != "\\":
-            quote = c
-        elif c == "#" and (i == 0 or line[i - 1] in " \t;"):
-            return True
-    return False
+def stands_in(line: str, at: int) -> str:
+    """What column AT of LINE is: code, quotes or a comment, as far as the line alone can tell."""
+    for i, quote, _ in scan(line, 0):
+        if i >= at:
+            return "quotes" if quote else "code"
+        if not quote and line[i] == "#" and (i == 0 or line[i - 1] in " \t;"):
+            return "comment"
+    return "code"
 
 
 def starts_command(text: str, at: int) -> bool:
     """Whether the word at AT is a command's first: not an argument on a continued line, nor in an array."""
-    # What stands before it, less the blanks, the continued lines and a command's own X=y.
-    before = re.sub(r"(?:[ \t]|\\\n|(?<![^\s;&|({!])\w+=[^\s()]*(?=[ \t]))+$", "", text[max(0, at - 2000) : at])
+    before = AHEAD.sub("", text[max(0, at - 2000) : at])
     array = before.rfind("=(")
     return bool(BEFORE.search(before[before.rfind("\n") + 1 :])) and (array < 0 or ")" in before[array:])
 
@@ -128,12 +135,12 @@ def function_at(text: str, at: int) -> str:
 def shell(text: str) -> Iterator[Finding]:
     for m in HIDDEN.finditer(text):
         begin = text.rfind("\n", 0, m.start(1)) + 1
-        if starts_command(text, m.start(1)) and not in_comment(text[begin:].split("\n", 1)[0], m.start(1) - begin):
+        if starts_command(text, m.start(1)) and stands_in(text[begin:].split("\n", 1)[0], m.start(1) - begin) == "code":
             yield text.count("\n", 0, m.start(1)) + 1, f"{m[1]} hides which log function this is: call it by its name"
     for m in CALL.finditer(text):
         begin = text.rfind("\n", 0, m.start()) + 1
         line = text[begin:].split("\n", 1)[0]
-        if in_comment(line, m.start() - begin):
+        if stands_in(line, m.start() - begin) == "comment":
             continue
         got = words(text, m.end())
         if got[:1] == ['"$@"'] and function_at(text, m.start()) in WRITERS:
