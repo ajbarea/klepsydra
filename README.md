@@ -554,6 +554,7 @@ each **Dark** or **Light** at one switch that keeps the hue; Warm gray's light t
 fixed lightness, so contrast stays the same all the way round; in a tinted palette
 the row says how much the faintest words keep. The colours that mean something (needs you, failed,
 done) never change, and a hue close to the amber or the red leaves the accents gold.
+The orchestrator's card is that hue too, deeper, and copper where it would read as amber or red.
 Light no longer follows the system. The choice is kept in `prefs.json` (`"palette"`),
 the gauge and the phone wall wear it too, and a character set may name a palette of its own, which your choice
 overrides.
