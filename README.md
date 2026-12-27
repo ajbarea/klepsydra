@@ -1937,6 +1937,7 @@ python3 -I fleet/test_ci_watch.py        # CI watch: which runs count, triage on
 node --test src/*.test.js                # ramp, countdown, reconciliation, fleet model, faces, guards, logger
 npm run lint                             # Biome: no console.log, info or debug; pages log through src/log.js
 uvx ruff check                           # the Python scripts, logging rules included
+make lint                                # those two, an event name on every log call, and techne's logging standard
 (cd src-tauri && cargo test -p klepsydra-fleet)   # fleet reader, OTLP receiver, phone wall server and ledger
 bash scripts/build-windows.sh --check    # clippy and every Rust test, on Windows
 bash scripts/visual-check.sh             # screenshots every state, the strip and wall included

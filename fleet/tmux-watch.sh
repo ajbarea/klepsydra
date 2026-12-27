@@ -44,7 +44,7 @@ run_recover() { # PID
     # Another recover (keepalive's, AJ's) holds the lock: its run counts, so this try does not.
     if (( rc != 0 )) && grep -q 'another fleet recover is running' <<<"$out"; then
       printf '%s %s\n' "$1" "$(( tries - 1 ))" >"$PENDING.$$" && mv -f -- "$PENDING.$$" "$PENDING"
-      flog INFO "fleet recover after the tmux crash waits: another fleet recover is running" pid="$1" tries="$(( tries - 1 ))"
+      flog INFO "fleet recover after the tmux crash waits: another fleet recover is running" event=fleet.tmux.recover_waiting pid="$1" tries="$(( tries - 1 ))"
       return 1
     fi
     (( rc == 0 )) && grep -q 'NOT STARTED' <<<"$out" && { rc=1; why="an agent was NOT STARTED"; }
@@ -52,14 +52,14 @@ run_recover() { # PID
   fi
   if (( rc == 0 )); then
     rm -f -- "$PENDING"
-    flog INFO "fleet recover after the tmux crash finished" pid="$1" tries="$tries" result="$(tr '\n' ';' <<<"$out")"
+    flog INFO "fleet recover after the tmux crash finished" event=fleet.tmux.recover_finished pid="$1" tries="$tries" result="$(tr '\n' ';' <<<"$out")"
     return 0
   fi
   if (( tries >= TRIES )); then
     rm -f -- "$PENDING"
-    flog ERROR "fleet recover after the tmux crash gave up; run fleet recover by hand" pid="$1" tries="$tries" why="$why" result="$(tr '\n' ';' <<<"$out")"
+    flog ERROR "fleet recover after the tmux crash gave up; run fleet recover by hand" event=fleet.tmux.recover_gave_up pid="$1" tries="$tries" why="$why" result="$(tr '\n' ';' <<<"$out")"
   else
-    flog ERROR "fleet recover after the tmux crash did not bring every agent back; trying again next minute" pid="$1" tries="$tries" why="$why" result="$(tr '\n' ';' <<<"$out")"
+    flog ERROR "fleet recover after the tmux crash did not bring every agent back; trying again next minute" event=fleet.tmux.recover_failed pid="$1" tries="$tries" why="$why" result="$(tr '\n' ';' <<<"$out")"
   fi
   return 1
 }
@@ -79,7 +79,7 @@ fi
 record() {
   if [[ -n $now_line ]]; then
     printf '%s\n' "$now_line" >"$STATE_F.$$" && mv -f -- "$STATE_F.$$" "$STATE_F"
-    flog INFO "watching the fleet's tmux server" pid="${now_line%% *}" socket="$FLEET_SOCK"
+    flog INFO "watching the fleet's tmux server" event=fleet.tmux.watching pid="${now_line%% *}" socket="$FLEET_SOCK"
   else
     rm -f -- "$STATE_F"
   fi
@@ -102,12 +102,12 @@ if [[ $was_boot != "$boot" ]]; then
   # was kept has no bound): an earlier tmux in that boot may have had its pid.
   prev=$($JOURNAL -b "${was_boot//-/}" ${was_epoch:+--since "@$was_epoch"} --no-pager -q 2>/dev/null | grep -E "CaptureCrash\): Capturing crash for pid: $was_pid, executable: !usr!bin!tmux," | tail -1)
   if [[ -n $prev ]]; then
-    flog ERROR "the fleet's tmux server crashed before the last shutdown; running fleet recover" pid="$was_pid" boot="$was_boot" journal="$prev"
+    flog ERROR "the fleet's tmux server crashed before the last shutdown; running fleet recover" event=fleet.tmux.crashed pid="$was_pid" boot="$was_boot" journal="$prev"
     rm -f -- "$PENDING"
     run_recover "$was_pid" || exit 1
     exit 0
   fi
-  flog INFO "the fleet's tmux server was from an earlier boot and no crash ended it; fleet keepalive recovers the agents at its next pass" pid="$was_pid"
+  flog INFO "the fleet's tmux server was from an earlier boot and no crash ended it; fleet keepalive recovers the agents at its next pass" event=fleet.tmux.earlier_boot pid="$was_pid"
   exit 0
 fi
 # The recorded server still runs (it did not answer this once): nothing yet.
@@ -122,10 +122,10 @@ dump=$(find "$CRASH_DIR" -maxdepth 1 -name "wsl-crash-*-$was_pid-*tmux-*.dmp" -p
 # another pid namespace, names another); -b keeps it to this boot.
 kernel=$($JOURNAL -b --since "@$since" --no-pager -q 2>/dev/null | grep -E "CaptureCrash\): Capturing crash for pid: $was_pid, executable: !usr!bin!tmux," | tail -1)
 if [[ -z $dump && -z $kernel ]]; then
-  flog WARN "the fleet's tmux server ended with no crash record (kill-server, its last pane closed, or a kill with no core such as the OOM killer's); not recovering" pid="$was_pid" new_pid="${now_line%% *}" crash_dir="$CRASH_DIR"
+  flog WARN "the fleet's tmux server ended with no crash record (kill-server, its last pane closed, or a kill with no core such as the OOM killer's); not recovering" event=fleet.tmux.ended pid="$was_pid" new_pid="${now_line%% *}" crash_dir="$CRASH_DIR"
   exit 0
 fi
 sig=$(grep -oE 'tmux-[0-9]+\.dmp$' <<<"$dump" | grep -oE '[0-9]+')
-flog ERROR "the fleet's tmux server crashed; running fleet recover" pid="$was_pid" new_pid="${now_line%% *}" signal="${sig:-unknown}" dump="${dump:-none}" journal="${kernel:-none}"
+flog ERROR "the fleet's tmux server crashed; running fleet recover" event=fleet.tmux.crashed pid="$was_pid" new_pid="${now_line%% *}" signal="${sig:-unknown}" dump="${dump:-none}" journal="${kernel:-none}"
 rm -f -- "$PENDING"
 run_recover "$was_pid" || exit 1

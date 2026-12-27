@@ -305,10 +305,10 @@ run_job() { # NAME
     outcome=stalled
     sid=$(jq -r '.session_id // "" | tostring' <<<"$res")
     if (( resumes >= max_resumes )); then break
-    elif ! [[ $sid =~ ^[A-Za-z0-9-]+$ ]]; then flog WARN "headless job not resumed: no session id" name="$name"; break
-    elif [[ $spent == null ]]; then flog WARN "headless job not resumed: its cost is unknown" name="$name"; break
+    elif ! [[ $sid =~ ^[A-Za-z0-9-]+$ ]]; then flog WARN "headless job not resumed: no session id" event=fleet.headless.not_resumed name="$name"; break
+    elif [[ $spent == null ]]; then flog WARN "headless job not resumed: its cost is unknown" event=fleet.headless.not_resumed name="$name"; break
     elif (( ! resumes )) && ! resumable_claude; then
-      flog WARN "headless job not resumed: claude is older than $RESUME_MIN_VERSION, so a resume would start the budget over" name="$name"; break
+      flog WARN "headless job not resumed: claude is older than $RESUME_MIN_VERSION, so a resume would start the budget over" event=fleet.headless.not_resumed name="$name"; break
     fi
     rem=$(awk -v b="$budget" -v s="$spent" 'BEGIN { r = int((b - s) * 100) / 100; if (r < 0) r = 0; printf "%.2f", r }')
     awk -v r="$rem" 'BEGIN { exit !(r < 0.01) }' && break
@@ -321,7 +321,7 @@ run_job() { # NAME
       said=${text: -200}
       if [[ $said == *[[:space:]]* ]]; then said=${said#*[[:space:]]}; else said=""; fi
     fi
-    flog WARN "headless job resumed: $why" name="$name" resume="$resumes/$max_resumes" \
+    flog WARN "headless job resumed: $why" event=fleet.headless.resumed name="$name" resume="$resumes/$max_resumes" \
       cost_usd="$spent" budget_left_usd="$rem" said="${said//$'\n'/ }"
   done
   trap - TERM INT HUP
@@ -348,7 +348,7 @@ run_job() { # NAME
   local -a creditlog=()
   [[ $outcome == stalled || $outcome == credit-exhausted ]] && level=WARN
   [[ -n $reset ]] && creditlog=(credit_reset="$reset" credit_reset_known="$reset_known")
-  flog "$level" "headless job ended" name="$name" model="$model" cost_usd="$(jq -r '.total_cost_usd // "unknown"' <<<"$rec")" \
+  flog "$level" "headless job ended" event=fleet.headless.ended name="$name" model="$model" cost_usd="$(jq -r '.total_cost_usd // "unknown"' <<<"$rec")" \
     budget_usd="$budget" secs="$secs" exit="$rc" result="$outcome" resumes="$resumes" reaped="${REAPED_ALL:-0}" "${creditlog[@]}"
   # A stalled job, or one the credit ended, did not finish, whatever its last run's exit.
   [[ $outcome == stalled || $outcome == credit-exhausted ]] && (( rc == 0 )) && rc=1
@@ -455,14 +455,14 @@ credit=$(credit_out "${FLEET_NOW:-$(date +%s)}")
 case $? in
   0) read -r at known job ended <<<"$credit"
      if [[ ${FLEET_HEADLESS_IGNORE_CREDIT:-0} == 1 ]]; then
-       flog WARN "headless job started over a spent credit: FLEET_HEADLESS_IGNORE_CREDIT=1" name="$name" credit_reset="$(date -u -d "@$at" +%FT%TZ)" credit_reset_known="$known" job="$job"
+       flog WARN "headless job started over a spent credit: FLEET_HEADLESS_IGNORE_CREDIT=1" event=fleet.headless.credit_ignored name="$name" credit_reset="$(date -u -d "@$at" +%FT%TZ)" credit_reset_known="$known" job="$job"
      else
        err "the API credit is spent until $(credit_label "$at" "$known"): job $job hit the spend limit at $ended. Jobs start again after that; once the limit is raised in the Console, FLEET_HEADLESS_IGNORE_CREDIT=1 starts one now"
-       flog WARN "headless job refused: the API credit is spent" name="$name" credit_reset="$(date -u -d "@$at" +%FT%TZ)" credit_reset_known="$known" job="$job"
+       flog WARN "headless job refused: the API credit is spent" event=fleet.headless.refused name="$name" credit_reset="$(date -u -d "@$at" +%FT%TZ)" credit_reset_known="$known" job="$job"
        exit 2
      fi ;;
   2) read -r _ _ job ended <<<"$credit"
-     flog WARN "headless: a credit-exhausted record has no reset or end time to read, so it blocks nothing" name="$name" job="$job" ended="$ended" ;;
+     flog WARN "headless: a credit-exhausted record has no reset or end time to read, so it blocks nothing" event=fleet.headless.credit_record_unread name="$name" job="$job" ended="$ended" ;;
 esac
 # The credit's login and helper, before anything is made.
 if ! command -v "${FLEET_ANT:-ant}" >/dev/null; then
@@ -472,11 +472,11 @@ fi
 login=0; headless_login || login=$?
 if (( login == 124 )); then
   err "ant did not answer within ${FLEET_ANT_TIMEOUT:-15} s for profile $FLEET_HEADLESS_PROFILE; check the network, then start the job again"
-  flog WARN "headless job refused: ant timed out" name="$name" profile="$FLEET_HEADLESS_PROFILE"
+  flog WARN "headless job refused: ant timed out" event=fleet.headless.refused name="$name" profile="$FLEET_HEADLESS_PROFILE"
   exit 2
 elif (( login )); then
   err "no ant login for profile $FLEET_HEADLESS_PROFILE; run: ant --profile $FLEET_HEADLESS_PROFILE auth login"
-  flog WARN "headless job refused: no ant login" name="$name" profile="$FLEET_HEADLESS_PROFILE"
+  flog WARN "headless job refused: no ant login" event=fleet.headless.refused name="$name" profile="$FLEET_HEADLESS_PROFILE"
   exit 2
 fi
 if ! jq -e '.apiKeyHelper // "" | length > 0' "$FLEET_HEADLESS_CONFIG/settings.json" >/dev/null 2>&1; then
@@ -494,7 +494,7 @@ branch=headless-$name
 fetched=1
 if git -C "$repo" remote get-url origin >/dev/null 2>&1 && ! timeout 60 git -C "$repo" fetch -q origin 2>/dev/null; then
   fetched=0
-  flog WARN "headless: fetch failed; the worktree starts from the last fetched default branch" name="$name"
+  flog WARN "headless: fetch failed; the worktree starts from the last fetched default branch" event=fleet.headless.fetch_failed name="$name"
 fi
 # The default branch: origin's HEAD, set from the remote when unset, else
 # origin/main or origin/master; with no origin at all, the local main. Never
@@ -538,7 +538,7 @@ if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   runner=(${FLEET_SYSTEMD_RUN:-systemd-run} --user --scope --collect --quiet --unit="$unit"
     $(fleet_slice_opts worker) -p "MemoryMax=${MEM_MAX:-5G}" -p "MemorySwapMax=${MEM_SWAP:-1G}" $tasks "${runner[@]}")
 fi
-flog INFO "headless job started" name="$name" model="$model" budget_usd="$budget" worktree="$wt"
+flog INFO "headless job started" event=fleet.headless.started name="$name" model="$model" budget_usd="$budget" worktree="$wt"
 # A runner that never wrote its record: the job reads failed, with the reason.
 failed_start() { # RC [REASON]
   # A number in the pid file: the runner started and died before its record,
@@ -549,7 +549,7 @@ failed_start() { # RC [REASON]
     mv -f -- "$dir/job.json.tmp" "$dir/job.json"
   ( flock 9; jq -c '{name, model, budget_usd, total_cost_usd, secs: 0, exit, result, started_at, ended_at: (now | todate), worktree}' "$dir/job.json" >>"$LEDGER" ) 9>>"$HDIR/.lock"
   job_day end
-  flog ERROR "headless job did not start" name="$name" said="$(head -c 300 "$dir/runner.log" 2>/dev/null)"
+  flog ERROR "headless job did not start" event=fleet.headless.not_started name="$name" said="$(head -c 300 "$dir/runner.log" 2>/dev/null)"
   err "the job failed: $what (exit $1)${2:+: $2}; its log: $(tilde "$dir")/runner.log"
 }
 if (( wait )); then

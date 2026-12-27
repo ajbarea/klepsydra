@@ -127,7 +127,7 @@ fn main() {
     let server = match Server::spawn(addr, assets, clips, messages, usage) {
         Ok(s) => s,
         Err(e) => {
-            log::error!("no phone wall on {addr}: {e}");
+            log::error!(event = "klepsydra.phone.not_started"; "no phone wall on {addr}: {e}");
             return;
         }
     };

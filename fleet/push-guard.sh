@@ -48,7 +48,7 @@ gh_slug() {
 }
 
 refuse() { # BRANCH WHY
-  flog WARN "push refused" branch="$1" why="$2"
+  flog WARN "push refused" event=fleet.push_guard.refused branch="$1" why="$2"
   printf 'refused: push to "%s": %s\n' "$1" "$2" >&2
   exit 1
 }
@@ -204,7 +204,7 @@ EOF
   else
     printf '%s\nh:%s\nx:%s\n' "$prev" "${HOME:-}" "${XDG_CONFIG_HOME:-}" >"$hooks/.prev"
   fi
-  flog INFO "push guard installed" worktree="$top"
+  flog INFO "push guard installed" event=fleet.push_guard.installed worktree="$top"
   printf 'push guard on in %s\n' "$top"
 }
 
@@ -223,7 +223,7 @@ handoff() { # PR [-R OWNER/REPO]
   out=$("$GH" label create "$LABEL" "${repo[@]}" --force --color "$LABEL_COLOR" --description "$LABEL_DESC" 2>&1) ||
     { err "push-guard: could not make label $LABEL: $out"; exit 1; }
   "$GH" pr edit "$pr" "${repo[@]}" --add-label "$LABEL" >/dev/null || { err "push-guard: could not label PR #$pr $LABEL"; exit 1; }
-  flog INFO "PR handed to review" pr="$pr" label="$LABEL"
+  flog INFO "PR handed to review" event=fleet.push_guard.handed_to_review pr="$pr" label="$LABEL"
   printf 'PR #%s labelled %s: from now on only its reviewer pushes to it (remove the label to hand it back)\n' "$pr" "$LABEL"
 }
 

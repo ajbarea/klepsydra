@@ -37,9 +37,12 @@ younger than FLEET_CI_GATE_WINDOW_MIN minutes (a CI run's length here), then goe
 logged warning: never a silent pass, never a block that outlives the outage.
 """
 
+import contextlib
 import datetime
+import functools
 import hashlib
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -77,17 +80,37 @@ class GateError(Exception):
     """A refusal or a broken setup, with the line to print."""
 
 
-def log(level, message, **kv):
-    """One JSON line in the fleet log (fleet log reads it); never fails the caller."""
+class Refused(GateError):
+    """A refused push that is in the log already."""
+
+
+@functools.cache
+def start_log():
+    """Log to the fleet's own file. It never rotates it: flog (lib.sh) does, under a lock of its own.
+    Set up at the first line there is to log, so a run with nothing to say adds no start and stop."""
+    sys.path.append(str(GATE.parent))  # -I leaves it out; last, as this folder has a trace.py too
+    import applog
+    from fleet_version import fleet_version
+
     state = Path(os.environ.get("FLEET_STATE", Path.home() / ".local/state/fleet-orchestrator"))
-    path = Path(os.environ.get("FLEET_LOG", state / "log/fleet.log"))
-    ts = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+    path = os.environ.get("FLEET_LOG") or str(state / "log/fleet.log")
+    # A run the fleet's own script started is part of that script's (lib.sh, FLEET_RUN_ID).
+    run = os.environ.get("FLEET_RUN_ID", "") if os.environ.get("TRACEPARENT") else ""
+    applog.setup("fleet", fleet_version(), file=False if path == os.devnull else path, stderr=False,
+                 max_bytes=1 << 40, run_id=run if len(run) == 12 and run.isalnum() else None)
+    return applog
+
+
+def event(level, name, message, /, **fields):
+    """One named line in the fleet log; never fails the caller, as a push must not wait on a log."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": ts, "level": level, "target": "fleet::ci-gate", "message": message, **kv}) + "\n")
-    except OSError:
-        pass
+        start_log().event(logging.getLogger("fleet::ci-gate"), level, name, message, **fields)
+    except Exception as e:
+        print(f"ci-gate: not in the fleet log ({name}): {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def ms(began):
+    return round((time.monotonic() - began) * 1000, 3)
 
 
 def git(*args, cwd=None, env=None, check=True, strip=True):
@@ -451,6 +474,7 @@ def cmd_run(args):
     bad = [a for a in args if a not in ("--no-cache", "--full")]
     if bad:
         raise GateError(f"usage: ci_gate.py run [--full] [--no-cache] (not {' '.join(bad)})")
+    began = time.monotonic()
     use_cache, full = "--no-cache" not in args, "--full" in args
     top = toplevel()
     m = load_manifest(top)
@@ -460,6 +484,7 @@ def cmd_run(args):
         print("ci-gate: ci-gate.toml is out of step with CI, so nothing is stamped:", file=sys.stderr)
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
+        event(logging.WARNING, "fleet.ci_gate.not_run", "pre-push gate not run: ci-gate.toml is out of step with CI", problems=problems[:5])
         return 1
     untracked = [f for f in git("ls-files", "--others", "--exclude-standard", "-z", cwd=top, strip=False).split("\0") if f]
     if untracked:
@@ -467,6 +492,7 @@ def cmd_run(args):
         print(f"ci-gate: untracked files ({listed}) would be in the stamped tree, but checks that read git's files "
               "(git grep, git ls-files) cannot see them; git add them, or ignore them, then run make pre-push again",
               file=sys.stderr)
+        event(logging.WARNING, "fleet.ci_gate.not_run", "pre-push gate not run: untracked files", files=untracked[:5], count=len(untracked))
         return 1
     tree = worktree_tree(top)
     head = git("rev-parse", "HEAD", cwd=top)
@@ -541,6 +567,8 @@ def cmd_run(args):
         print(f"ci-gate: the worktree changed while the checks ran ({', '.join(moved[:5])}), so nothing is stamped; run make pre-push again", file=sys.stderr)
         rec["passed"] = False
         rec["moved"] = moved
+        event(logging.WARNING, "fleet.ci_gate.failed", "pre-push gate: the worktree changed while the checks ran", outcome="failure",
+              duration_ms=ms(began), tree=tree, tier=tier, moved=moved[:5])
         write_atomic(sd / "trees" / f"{tree}.json", json.dumps(rec, indent=1))
         return 1
     rec["passed"] = not failed
@@ -552,7 +580,8 @@ def cmd_run(args):
         print(f"ci-gate: FAILED {len(failed)} check(s), {ran} run; this tree cannot be pushed:", file=sys.stderr)
         for r in failed:
             print(f"  - {r['id']} ({r['class']}): rerun with: {r['rerun']}   log: {r['log']}", file=sys.stderr)
-        log("WARN", "pre-push gate failed", tree=tree, tier=tier, failed=",".join(r["id"] for r in failed))
+        event(logging.WARNING, "fleet.ci_gate.failed", "pre-push gate failed", outcome="failure", duration_ms=ms(began), tree=tree, tier=tier, repo=str(top),
+              failed=",".join(r["id"] for r in failed), logs=[str(r["log"]) for r in failed])
         return 1
     print(f"ci-gate: passed ({ran} run, {cached} passed before, {unreached} not reached, {len(ci_only)} left to CI); tree {tree[:12]} stamped")
     if ci_only:
@@ -565,7 +594,7 @@ def cmd_run(args):
         print(f"ci-gate: WARNING: make pre-push FULL=1 found {', '.join(red)} red on this same tree; CI decides, and will block the merge if it agrees")
     if tree != git("rev-parse", "HEAD^{tree}", cwd=top):
         print("ci-gate: the stamp is for your working tree, which is not committed yet: commit all of it as it is, and the push is accepted")
-    log("INFO", "pre-push gate passed", tree=tree, tier=tier, ran=ran, cached=cached, left_to_ci=len(ci_only))
+    event(logging.INFO, "fleet.ci_gate.passed", "pre-push gate passed", outcome="success", duration_ms=ms(began), tree=tree, tier=tier, ran=ran, cached=cached, left_to_ci=len(ci_only))
     return 0
 
 
@@ -578,7 +607,7 @@ def cmd_status(args):
         print(f"stamped: tree {tree[:12]} passed make pre-push" + (f"; left to CI: {', '.join(left)}" if left else ""))
         return 0
     why = "failed" if rec else "has not run"
-    print(f"not stamped: make pre-push {why} on tree {tree[:12]}")
+    print(f"not stamped: make pre-push {why} on tree {tree[:12]}")  # logcheck: ignore[stderr-for-errors] # the answer `status` was asked for
     return 1
 
 
@@ -717,7 +746,7 @@ def offline_verdict(sd, slug, branch, rsha, why):
     since = (time.time() - float(rec.get("at", 0))) / 60
     if rec.get("sha") == rsha and since < WINDOW_MIN:
         until = time.strftime("%H:%M", time.localtime(float(rec["at"]) + WINDOW_MIN * 60))
-        log("WARN", "push held: GitHub unreachable inside the CI window", branch=branch, why=why)
+        event(logging.WARNING, "fleet.ci_gate.push_held", "push held: GitHub unreachable inside the CI window", branch=branch, why=why)
         return (
             f"cannot ask GitHub whether CI still runs on {rsha[:12]} ({why}), and this machine pushed it "
             f"{int(since)} min ago, inside the {WINDOW_MIN:g} min a CI run takes here; push after {until}, "
@@ -728,7 +757,7 @@ def offline_verdict(sd, slug, branch, rsha, why):
         "the push goes on the stamp alone",
         file=sys.stderr,
     )
-    log("WARN", "push let through: GitHub unreachable", branch=branch, why=why)
+    event(logging.WARNING, "fleet.ci_gate.push_unchecked", "push let through: GitHub unreachable", branch=branch, why=why)
     return None
 
 
@@ -743,8 +772,8 @@ def drops_manifest(top, remote, lsha):
 
 
 def refuse(branch, why):
-    log("WARN", "push refused", branch=branch, why=why)
-    raise GateError(f'refused: push to "{branch}": {why}')
+    event(logging.WARNING, "fleet.ci_gate.push_refused", "push refused", branch=branch, why=why)
+    raise Refused(f'refused: push to "{branch}": {why}')
 
 
 def cmd_hook(args):
@@ -902,13 +931,15 @@ def wrapper_path(common):
 
 
 def write_hook(path, text):
+    """Whether PATH had to be written: another text stood there, or none, or it could not run."""
     try:
         if path.read_text(encoding="utf-8") == text and os.access(path, os.X_OK):
-            return
+            return False
     except OSError:
         pass
     write_atomic(path, text)
     path.chmod(0o755)
+    return True
 
 
 def install_one(top):
@@ -919,7 +950,7 @@ def install_one(top):
     common = common_dir(top)
     text = hook_text()
     wrapper = wrapper_path(common)
-    write_hook(wrapper, text)
+    rewrapped = write_hook(wrapper, text)
     advice = f"open it with this block, right under its #! line, as it is:\n{REPO_BLOCK}"
     shared = git("config", "--file", str(common / "config"), "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
     glob_hp = git("config", "--global", "--get", "core.hooksPath", cwd=top, check=False).stdout.strip()
@@ -934,8 +965,8 @@ def install_one(top):
     if (target.exists() or target.is_symlink()) and not is_ours(target):
         # Never moved aside: a hook that finds its job through its own name ($0, as husky's do) would stop working.
         return f"{target} is the repo's own hook: {advice}"
-    write_hook(target, text)
-    log("INFO", "ci gate hook installed", repo=str(top))
+    if write_hook(target, text) or rewrapped:
+        event(logging.INFO, "fleet.ci_gate.hook_installed", "ci gate hook installed", repo=str(top), gate=str(gate))
     return None
 
 
@@ -1169,7 +1200,13 @@ def main(argv):
         return cmds[argv[0]](argv[1:])
     except GateError as e:
         print(e, file=sys.stderr)
+        if argv[0] == "hook" and not isinstance(e, Refused):
+            event(logging.WARNING, "fleet.ci_gate.push_refused", "push refused", why=str(e))
         return 1
+    except Exception:
+        with contextlib.suppress(Exception):
+            start_log()  # its hook logs what goes on from here, with the traceback
+        raise
 
 
 if __name__ == "__main__":

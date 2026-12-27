@@ -27,14 +27,14 @@ fn main() {
     let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(0);
     let (ledger, problems) = Ledger::open_local(dir.into(), unix_now());
     for p in problems {
-        log::error!("ledger: {p}");
+        log::error!(event = "klepsydra.ledger.problem"; "ledger: {p}");
     }
     let ledger: Shared = Arc::new(Mutex::new(ledger));
     let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
     match receiver::spawn(addr, ledger.clone()) {
         Ok(bound) => println!("listening on {bound}"),
         Err(e) => {
-            log::error!("no receiver on {addr}: {e}");
+            log::error!(event = "klepsydra.receiver.not_started"; "no receiver on {addr}: {e}");
             return;
         }
     }

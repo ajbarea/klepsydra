@@ -28,6 +28,12 @@ WATCH_UNIT=fleet-watch.service
 LOCK_WAIT_S=$(num_env FLEET_HANDOFF_LOCK_WAIT 90 0 600) || exit 2
 TL=""
 
+# A step of --resume that failed: a line of its report, whose steps read ok: or failed:, and one
+# in the fleet log, which otherwise holds only how many failed.
+failed() { # TEXT [KEY=VALUE...]
+  echo "failed: $1" # logcheck: ignore[stderr-for-errors] # the report the new orchestrator reads
+  flog WARN "handoff: a step of the resume failed" event=fleet.handoff.step_failed why="$1" "${@:2}" 2>/dev/null
+}
 indent() { local l; while IFS= read -r l; do printf '  %s\n' "$l"; done <<<"$1"; } # TEXT
 # One record file of the state folder, blanks stripped; nothing (and no error) when it is not there.
 rec() { [[ -r $FLEET_STATE/$1 ]] && tr -d '\r\n\t ' <"$FLEET_STATE/$1"; return 0; } # FILE
@@ -270,8 +276,8 @@ resume_previous() { # PANE SID ME
       got=$(bash "$here/close.sh" "$pane" 2>&1 {TL}>&-); then
       echo "ok: closed the last orchestrator's pane $pane"
     else
-      echo "failed: the last orchestrator's pane $pane did not close: ${got##*$'\n'} (fleet close --why $pane)"
-      [[ -n $psid ]] && { echo "failed: its session crons wait until the pane closes (run fleet handoff --resume again then)"; return 1; }
+      failed "the last orchestrator's pane $pane did not close: ${got##*$'\n'} (fleet close --why $pane)"
+      [[ -n $psid ]] && { failed "its session crons wait until the pane closes (run fleet handoff --resume again then)"; return 1; }
       return 0
     fi
   else
@@ -352,7 +358,7 @@ resume() {
   exec {TL}>>"$FLEET_STATE/.schedule-tick.lock"
   if ! flock -w "$LOCK_WAIT_S" "$TL"; then
     exec {TL}>&-
-    echo "failed: fleet schedule's tick lock stayed held ${LOCK_WAIT_S} s (a move of the orchestrator, a schedule send or a keepalive pass); run fleet handoff --resume again in a minute"
+    failed "fleet schedule's tick lock stayed held ${LOCK_WAIT_S} s (a move of the orchestrator, a schedule send or a keepalive pass); run fleet handoff --resume again in a minute"
     return 1
   fi
   resume_records "$me" "$sid" "$card"
@@ -370,22 +376,22 @@ resume() {
       sha256sum <"$newest" | cut -c1-64 >"$mark"
       echo "ok: ${newest##*/} added to fleet schedule:"; indent "$got"
     else
-      RC=1; echo "failed: ${newest##*/} not all added (each refusal below; add it by hand with fleet schedule add):"; indent "$got"
+      RC=1; failed "${newest##*/} not all added (each refusal below; add it by hand with fleet schedule add):"; indent "$got"
     fi
   fi
   # 5. The pane watcher unit runs: it reads panes.tsv and wakes whoever is on record.
   if ! "$SC" --user cat "$WATCH_UNIT" >/dev/null 2>&1; then
-    RC=1; echo "failed: no $WATCH_UNIT unit: run fleet install, then fleet handoff --resume again"
+    RC=1; failed "no $WATCH_UNIT unit: run fleet install, then fleet handoff --resume again"
   elif "$SC" --user is-active --quiet "$WATCH_UNIT" 2>/dev/null; then
     echo "ok: the pane watcher unit runs"
   elif "$SC" --user enable --now "$WATCH_UNIT" >/dev/null 2>&1 && "$SC" --user is-active --quiet "$WATCH_UNIT" 2>/dev/null; then
     flog INFO "handoff: pane watcher unit started" event=fleet.handoff.watcher unit="$WATCH_UNIT"
     echo "ok: started the pane watcher unit"
   else
-    RC=1; echo "failed: the pane watcher unit did not start: systemctl --user status $WATCH_UNIT"
+    RC=1; failed "the pane watcher unit did not start: systemctl --user status $WATCH_UNIT"
   fi
   # 6. The state, written from what is live now.
-  if write_state ""; then echo "ok: wrote $HANDOFF"; else RC=1; echo "failed: the handoff state was refused (above)"; fi
+  if write_state ""; then echo "ok: wrote $HANDOFF"; else RC=1; failed "the handoff state was refused (above)" file="$HANDOFF"; fi
   flog "$( ((RC)) && echo WARN || echo INFO)" "handoff: resume ran" event=fleet.handoff.resume pane="$me" session="$sid" rc="$RC"
   return "$RC"
 }
