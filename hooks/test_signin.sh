@@ -502,7 +502,7 @@ for who in "$B" ''; do
 done
 folder "$HOME/.claude-team" "$B"
 check "claude: which account is always said" "$(L signout "$team_key" 2>&1) $(grep -c logout "$T/calls")" "usage: klepsydra-launch.sh signout KEY WHO 0"
-check "claude signs out of the one folder" "$(L signout "$team_key" "$B") $(grep logout "$T/calls")" "Signed out. claude [$HOME/.claude-team] auth logout env=0"
+check "claude signs out of the one folder" "$(L signout "$team_key" "$B" && echo ok) $(grep logout "$T/calls")" "ok claude [$HOME/.claude-team] auth logout env=0"
 check "and the other stays signed in" "$(state "$home_key")" in
 row_of() { L signins | jq -c --arg k "$team_key" '.rows[] | select(.key == $k) | [.folder, .state, .account]'; }
 check "its row stays, signed out, on the account it was" "$(row_of)" "[\"~/.claude-team\",\"out\",\"$B\"]"
@@ -534,7 +534,7 @@ L signins >/dev/null; CLAUDE_CONFIG_DIR="$HOME/.claude-team" "$work/bin/claude" 
 check "signed out in a terminal, its row stays too" "$(row_of)" "[\"~/.claude-team\",\"out\",\"$B\"]"
 rm "$kept"; echo '{}' >"$HOME/.claude-team/.claude.json"; echo '{}' >"$HOME/.claude-team/.credentials.json"
 status .claude-team "$(claude_in null)"
-check "a login whose config names nobody is signed out and keeps its row" "$(L signout "$team_key" -) $(row_of)" "Signed out. [\"~/.claude-team\",\"out\",null]"
+check "a login whose config names nobody is signed out and keeps its row" "$(L signout "$team_key" - && echo ok) $(row_of)" "ok [\"~/.claude-team\",\"out\",null]"
 folder "$HOME/.claude-team" "$B"; status .claude-team "$(claude_in null)"; L signins >/dev/null
 echo '{}' >"$HOME/.claude-team/.claude.json"; L signins >/dev/null
 check "and nobody never takes a name's place" "$(cat "$kept")" "$B"
@@ -557,7 +557,7 @@ check "gh: nor one that did not" "$(L signout gh "$LOGIN" 2>&1)" "Its tool did n
 rm -f "$T/logout.stuck"
 touch "$T/logout.odd"
 check "a sign-out nobody can confirm says that" "$(L signout "$home_key" "$A" 2>&1)" "Could not confirm the sign-out. Check again."; rm -f "$T/logout.odd"
-check "agy signs out" "$(L signout agy -)" "Signed out."
+check "agy signs out" "$(L signout agy - && echo ok)" "ok"
 two() { gh_json "{\"state\":\"success\",\"active\":$1,\"login\":\"$LOGIN\",\"tokenSource\":\"keyring\"},{\"state\":\"success\",\"active\":$2,\"login\":\"grace-quarry\",\"tokenSource\":\"keyring\"}"; }
 for bad in '' - '--user' 'a b' "\$(id)"; do
   : >"$T/calls"; check "gh: '$bad' is no account to sign out" "$(L signout gh "$bad" 2>&1) $(grep -c logout "$T/calls")" "That is not a GitHub account name. 0"
@@ -566,7 +566,7 @@ two false true; : >"$T/calls"
 check "gh signs out of the account asked about, though another is in use now" "$(L signout gh "$LOGIN") $(grep 'auth logout' "$T/calls")" \
   "Signed out. Another GitHub account is still signed in. gh auth logout --hostname github.com --user $LOGIN"
 check "gh: the other one stays" "$(L signin-name gh)" grace-quarry
-check "gh: and then the last" "$(L signout gh grace-quarry) $(state gh)" "Signed out. out"
+check "gh: and then the last" "$(L signout gh grace-quarry && echo ok) $(state gh)" "ok out"
 check "gh: no call here could renew a login and be cut short" "$(grep '^gh auth status' "$T/calls" | grep -vc -- '--no-refresh') $(grep -c '^gh auth status' "$T/calls")" "0 4"
 two true false; touch "$T/logout.slow"
 check "gh: a slow sign-out is not cut short" "$(KLEPSYDRA_SIGNIN_ASK=1 L signout gh "$LOGIN" 2>&1)" "Signed out. Another GitHub account is still signed in."; rm -f "$T/logout.slow"

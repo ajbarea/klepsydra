@@ -4,7 +4,7 @@
 // Streams mockup (docs/mockups/2026-12-01-water-clock/streams); fed a fleet
 // day by day.js. One rAF loop, only while the clock shows, the page is
 // visible and motion is allowed; reduced motion gets one still frame.
-import { OVERLAYS } from "./dom.js";
+import { focusLost, OVERLAYS } from "./dom.js";
 import { keyFor, keyRow, typingIn } from "./keys.js";
 import { setTip } from "./tips.js";
 import { resting } from "./rest.js";
@@ -595,7 +595,7 @@ function keepFocus(rebuild) {
   const key = held?.dataset.focus, next = held?.dataset.focusNext;
   rebuild();
   if (key) queueMicrotask(() => {
-    if (root.contains(document.activeElement)) return;
+    if (!focusLost()) return; // still here, or handed on meanwhile, as to a new block's row in Needs you
     const find = (k) => k && root.querySelector(`[data-focus="${CSS.escape(k)}"]`);
     // Last, the timeline: a pinned river may have aged out with its Unpin.
     (find(key) || find(next) || find("plot"))?.focus({ preventScroll: true });
