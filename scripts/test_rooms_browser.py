@@ -670,7 +670,12 @@ def flow_b(run, page, needs):
     page.wait_for_timeout(300)
     s = state(page)
     run.check(s["view"] == "agents" and s["active"] == victim["session_id"], f"{tag}: Enter on the toast focuses that session's card", [s["view"], s["active"]])
+    run.check((s["toast"] or "").startswith("Done: "), f"{tag}: and the Undo from before waits on", s["toast"])
     page.keyboard.press("n")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)  # it leaves in 200 ms at most
+    s = state(page)
+    run.check(s["view"] == "needs" and not s["toast"], f"{tag}: Esc closes the message first", [s["view"], s["toast"]])
     page.keyboard.press("Escape")
     run.check(state(page)["view"] == "agents", f"{tag}: Esc returns to Agents", state(page)["view"])
 
