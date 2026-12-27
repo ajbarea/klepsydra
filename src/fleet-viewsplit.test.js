@@ -123,6 +123,19 @@ test("pressed or dragged on against a limit, what is kept stays", () => {
   assert.equal(h.kept[SPLIT], String(728 / 1240));
 });
 
+test("a window that shrinks during a drag, to a limit where the picture first stood, keeps what is let go", () => {
+  const h = view({ kept: { [SPLIT]: String(600 / 1240) } });
+  let frame = null;
+  globalThis.requestAnimationFrame = (fn) => ((frame = fn), 1);
+  h.grip.send("pointerdown", { button: 0, clientX: 900, pointerId: 1 });
+  h.grip.send("pointermove", { pointerId: 1, clientX: 1100 });
+  frame();
+  h.resize(1048);
+  assert.equal(h.at(), "600px");
+  h.grip.send("pointerup", { pointerId: 1, clientX: 1100 });
+  assert.deepEqual([h.at(), h.kept[SPLIT]], ["600px", "0.6"], "it does not jump as it is let go");
+});
+
 test("a stored value that is no share is no split", () => {
   for (const bad of ["junk", "", "0", "1", "-0.4", "684", "NaN", "Infinity"]) assert.equal(view({ kept: { [SPLIT]: bad } }).at(), "484px", bad);
 });
