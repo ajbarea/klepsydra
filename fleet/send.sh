@@ -53,9 +53,10 @@ if [[ -n $name ]] && ! cap_wake "$(pane_config "$p")" "$name" "$p" && [[ $CAP_WH
 fi
 # Not inbox/: the resume service types every file there into its pane.
 mkdir -p -- "$FLEET_STATE/send"
-f=$(mktemp "$FLEET_STATE/send/msg-XXXXXX") || { err "cannot write in $FLEET_STATE/send"; exit 1; }
+f=$(mktemp "$FLEET_STATE/send/msg-XXXXXX") || { cap_repark; err "cannot write in $FLEET_STATE/send"; exit 1; }
 printf '%s' "$text" >"$f" || {
   rm -f -- "${f:?}"
+  cap_repark # the worker woken for it waits again
   flog_change "$(try_key)" not-written ERROR "message not sent: it could not be written whole" event=fleet.send.not_written pane="$p" chars="${#text}"
   err "the message could not be written whole in $FLEET_STATE/send, so it is not sent"
   exit 1

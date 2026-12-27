@@ -45,6 +45,7 @@ M = [
     ("check: the doctor counts the queue as running", "    elif [[ -n $name ]] && (( due <= now ))", "    elif (( due <= now ))", "cap.sh"),
     ("resume: idle fresh lands where no slot was held", '"$name" "$brief" "" "$to"', '"$name" "$brief"', "resume-at-reset.sh"),
     ("resume: a failed idle fresh resumes in place into no slot", '&& ! cap_take "$(pane_config "$p")" "$a" "$p"; then', '&& false; then', "resume-at-reset.sh"),
+    ("send: a failed write keeps the slot", '  cap_repark # the worker woken for it waits again', "  :", "send.sh"),
     ("send: a failed send keeps the slot", "  cap_repark # nothing started: it waits again", "  :", "send.sh"),
     ("launch: --force unlogged", '&& flog WARN "launch over the worker cap: forced"', '&& : "launch over the worker cap: forced"', "launch.sh"),
     ("launch: --force with no reason", '[[ $force != *[![:space:]]* || $force == -* ]]', "false", "launch.sh"),
@@ -607,6 +608,10 @@ awk -F'\t' '$2 != "w2"' "$REGISTRY" >"$REGISTRY.n" && mv "$REGISTRY.n" "$REGISTR
 printf '{"above":["work"],"input":"half a line"}' >"$work/pk.json"; sleep 0.4
 out=$(bash "$here/send.sh" "$p" "carry on" 2>/dev/null)
 check "a send that fails after the wake (AJ's text in the box) parks it again" "$out $(cap_parked "$p" "$s" && echo parked)" "not-pasted parked"
+# As on a full disk: no file grows past 8 KiB, and a write that would fails.
+long=$(printf 'x%.0s' {1..9003})
+out=$(trap '' XFSZ; ulimit -f 8; bash "$here/send.sh" "$p" "$long" 2>/dev/null); rc=$?
+check "a message that cannot be written whole parks it again too, and leaves no file" "$out $rc $(cap_parked "$p" "$s" && echo parked) $(ls "$FLEET_STATE/send")" " 1 parked "
 printf '{"above":["work"],"clear":true}' >"$work/pk.json"; sleep 0.4
 out=$(bash "$here/send.sh" "$p" "carry on" 2>/dev/null)
 check "with a slot it is sent, and the worker counts as running" "$out $(cap_parked "$p" "$s" && echo parked || echo running)" "sent running"
