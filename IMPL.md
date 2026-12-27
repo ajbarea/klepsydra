@@ -1,12 +1,9 @@
 # IMPL: klepsydra main
 
-## Branch fix/logs-standard (#1048): every log line names its event, and lint and CI hold it
-- **Slice**: each `flog` call carries a fixed `event=fleet.AREA.WHAT` (398 added); `ci_gate.py` logs through `applog.py`; the guard's lines carry `service` and `version`; logcheck's 22 findings are settled; `make lint` and CI run `scripts/check_log_events.py` and `scripts/logcheck.sh`.
-- **Decided**: messages stay word for word, as tests and `cutover.sh` read them. `ci_gate.py` never rotates `fleet.log`: flog does, under another lock and other names. It logs a hook only when it wrote one. The guard's `version` is a hash of its files, since the installed copy stands beside no checkout. `logcheck.sh` fetches techne at a pinned commit, like `ci-gate-finished.sh`.
-- **Left out**: the wall page's own log lines (no event names); repeated states are the next branch, `fix/logs-repeats`.
-- **Verify**: `make lint`; `python3 -I scripts/test_log_lints.py`; `python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/guard/test_guard.py`.
-- **Reviewed**: an independent review of dac89324 found nothing that blocks. Fixed: the lints and their suite obeyed another repo's `GIT_DIR`; the handoff logged the start of session crons' prompts; `launch.sh` printed inline `FLEET_SETTINGS` with its key; and call forms the lint missed.
-- **Next**: green CI. The guard's change reaches the PC only by its own update line.
+## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
+- **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
+- **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.
+- **Next**: review, green CI, merge, build. #1164 then merges main; its copy of this change is the same.
 
 ## Branch feat/tips-cut-1127 (#1127, second half): text that is cut off is said whole
 - **Slice (PR 2)**: `tips.js` finds cut text by itself: what the page's style shortens (an ellipsis, a line clamp) and is short of room now says all of its words in the same tooltip, wider (`is-text`). No call per place, so task lines, names and Streams' labels have it too, which never had one. The last 20 browser `title`s of the wall page are gone; `ui-raw-counts.json` allows none.
@@ -54,6 +51,14 @@
   r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
   r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
 - **Next**: PR, green CI, merge. The app needs a build.
+
+## Branch fix/logs-standard (#1048): every log line names its event, and lint and CI hold it
+- **Slice**: each `flog` call carries a fixed `event=fleet.AREA.WHAT` (398 added); `ci_gate.py` logs through `applog.py`; the guard's lines carry `service` and `version`; logcheck's 22 findings are settled; `make lint` and CI run `scripts/check_log_events.py` and `scripts/logcheck.sh`.
+- **Decided**: messages stay word for word, as tests and `cutover.sh` read them. `ci_gate.py` never rotates `fleet.log`: flog does, under another lock and other names. It logs a hook only when it wrote one. The guard's `version` is a hash of its files, since the installed copy stands beside no checkout. `logcheck.sh` fetches techne at a pinned commit, like `ci-gate-finished.sh`.
+- **Left out**: the wall page's own log lines (no event names); repeated states are the next branch, `fix/logs-repeats`.
+- **Verify**: `make lint`; `python3 -I scripts/test_log_lints.py`; `python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/guard/test_guard.py`.
+- **Reviewed**: an independent review of dac89324 found nothing that blocks. Fixed: the lints and their suite obeyed another repo's `GIT_DIR`; the handoff logged the start of session crons' prompts; `launch.sh` printed inline `FLEET_SETTINGS` with its key; and call forms the lint missed.
+- **Next**: green CI. The guard's change reaches the PC only by its own update line.
 
 ## Branch feat/hall-color (#1156): the orchestrator's card takes its color from the theme
 - **Slice**: `--hall` is his ground itself, no longer a violet mixed into the card. `palette.js` `hallOf` gives it: the seed's own hue at L 0.32 C 0.06 (light: 0.86, 0.05), and copper (48) where that hue is near amber or red (`nearCall`). `wall.css` holds the two copper ones for Warm gray and Paper; Warm brown is near amber too.
