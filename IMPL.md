@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/chat-1172 (#1172): the session view scrolls back through the conversation
+- **Slice**: a read-only chat in the session view: what the person typed and what the agent answered, older messages in pieces as you scroll up. Beside the terminal in the wall (#221, #150), not instead of it.
+- **Found** (40 newest transcripts on one PC, kinds and sizes only):
+  - A file is 12 MB at the median and 354 MB at most; one line can be 4.7 MB. So it is read from its end, in pieces of a fixed size (`bounded::read_from`), and a line longer than a piece is stepped over.
+  - The person's words are `type: user`, text, `origin.kind: human`, and a `queued_command` attachment for what was typed while a turn ran. `task-notification`, `peer`, `isMeta` and `isCompactSummary` lines are a machine's.
+  - The agent's answers are `type: assistant` with `text`. `tool_use` lines are counted into one quiet line; `thinking` is not shown.
+  - The session's own file has `transcript_path` (a path in Linux; the app reads the data folder from Windows, so the path has to be mapped through that folder's own root). Antigravity and Copilot write files of other shapes.
+- **Next**: the reader in `src-tauri/fleet/src/chat.rs` with its limits and tests, then the command, then the view. Starts after #1186 is merged.
+
 ## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
 - **Slice**: `fleet/delegate.sh` keeps one `name` in `meta.json` (`--name`, else the task's first line with words; `plain_name`). `ls` and an interactive lane's pane title read it there. `hooks/klepsydra-engine.sh` finds the record beside the snapshot folder and hands the card's hook the name and the repo. The Timeline names each run with its engine and result, in its card and in the panel a click on the row opens.
 - **Decided**:
