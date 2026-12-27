@@ -66,7 +66,7 @@ record=/dev/null jobs=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/
 if [[ $input == */delegate/*/work* ]]; then
   cwd=$(printf '%s' "$input" | jq -r '.cwd // .workingDirectory // .workspacePaths[0] | strings' 2>/dev/null)
   id=${cwd%/}; id=${id#"$jobs/"}; id=${id%/work}
-  [[ $id =~ ^[0-9]{4}-[0-9]{6}-[0-9a-f]{4}$ && ${cwd%/} == "$jobs/$id/work" && -f $jobs/$id/meta.json ]] && record=$jobs/$id/meta.json
+  [[ $id =~ ^[0-9]{4}-[0-9]{6}-[0-9a-f]{4}$ && ${cwd%/} == "$jobs/$id/work" && -r $jobs/$id/meta.json ]] && record=$jobs/$id/meta.json
 fi
 
 # The reply goes in through a file descriptor: any user may read a command line.

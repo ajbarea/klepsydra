@@ -943,6 +943,12 @@ def assistant_text($line):
             ended: null, turns: 0, written_at: $now}) as $s
   | $s
   | .engine = (($ev.engine | strings | select(test("^[A-Za-z0-9._-]{1,32}$"))) // .engine // "claude")
+  # agy says PreInvocation before every call of the model, not once a prompt (antigravity.google/docs/hooks), and
+  # the engine hook passes each on as a prompt. In a turn that runs, on the same words, it is a sign of life: the
+  # turn, its prompt and what was said keep their times (#1191).
+  | (if $event == "UserPromptSubmit" and .engine == "agy" and $was.state == "working" and $was.reason == null
+        and $was.turn_at != null and (($ev.prompt | clip) as $p | $p == null or $p == $was.prompt.text)
+     then "ModelCall" else $event end) as $event
   | (if ($worktree != "" and $branch != "" and ($branch | IN("main", "master") | not)) then $branch
      elif ($brief_title != "") then $brief_title
      else null end) as $fallback_name

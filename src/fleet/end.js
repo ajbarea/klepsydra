@@ -28,9 +28,9 @@ export function paneKnown(s, native = false) {
 
 /**
  * Whether session `s` (or a day log's `who`) has a name Jump can find its tab
- * by. Only Claude Code titles its tab with the name (tabs.rs): a named agy or
- * Copilot session with no pane is a job of `fleet delegate`, which has no
- * terminal (#1185).
+ * by. Only Claude Code titles its tab with the name (tabs.rs). A named agy or
+ * Copilot session with no pane is a job of `fleet delegate`, or one started by
+ * hand outside tmux, whose tab nothing can find (#1185).
  */
 export const titlesTab = (s) => Boolean(s?.name) && (s.engine ?? "claude") === "claude";
 

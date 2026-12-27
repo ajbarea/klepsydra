@@ -68,6 +68,13 @@ for d in /repo "$jobs/1227-083807-361e" "$jobs/1227-083807-361e/work/sub" "$jobs
   check "$(job agy SessionStart "$d" ',"title":"own"')" "[\"own\",\"$d\"]"
 done
 
+check "$(job agy SessionStart "$jobs/1227-083807-361e" ',"title":"own","note":"/delegate/x/work"')" "[\"own\",\"$jobs/1227-083807-361e\"]"
+printf '%s' '{"dir":"klepsydra","name":"No full path"}' >"$jobs/1227-083807-0001/meta.json"
+check "$(job agy SessionStart "$jobs/1227-083807-0001/work")" "[\"No full path\",\"$jobs/1227-083807-0001/work\"]"
+chmod 000 "$jobs/1227-083807-0001/meta.json" # one that cannot be read: the card still hears the event
+check "$(job agy SessionStart "$jobs/1227-083807-0001/work" ',"title":"own"')" "[\"own\",\"$jobs/1227-083807-0001/work\"]"
+chmod 600 "$jobs/1227-083807-0001/meta.json"
+
 # AGY Stop and PostToolUse harvest assistant reply from transcript
 mkdir -p "$work/logs"
 cat >"$work/logs/transcript.jsonl" <<'EOF'

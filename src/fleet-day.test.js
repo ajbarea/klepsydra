@@ -472,6 +472,18 @@ test("a delegated job has a name and stays a run, on the wall and in the day log
   }
 });
 
+test("a PR stays with the run that opened it when an agent takes the branch over later (#1185)", () => {
+  const at = (start, end, engine, pane) => ({
+    states: [[start, "working"], ...(end ? [[end, "done"], [end + 60, "ended"]] : [])], tools: [], ships: [],
+    who: { name: pane ? "worker" : "job", engine, repo: "k", branch: "feat/x", pane, orch: false },
+  });
+  const [run, agent] = ["bbbbbbbb-1111-4222-8333-444444444444", "aaaaaaaa-1111-4222-8333-444444444444"];
+  const day = { v: 1, sessions: { [agent]: at(NOW - 3600, null, "claude", true), [run]: at(NOW - 9000, NOW - 7000, "copilot", false) },
+    branch_ships: [[NOW - 7500, "pr_open", "k", "feat/x", 7], [NOW - 600, "ci_red", "k", "feat/x", 7]] };
+  const got = fleetDay(day, [], [], NOW, TZ).agents.map((a) => [a.title, a.events.filter((e) => ["pr_open", "ci_red"].includes(e.kind)).map((e) => e.kind)]);
+  assert.deepEqual(got.sort(), [["job", ["pr_open"]], ["worker", ["ci_red"]]]);
+});
+
 test("a run never takes the PR or red CI of an agent on its branch (#1185)", () => {
   const on = (pane, t) => ({ states: [[t, "working"]], tools: [], ships: [], who: { name: "x", engine: pane ? "claude" : "agy", repo: "klepsydra", branch: "feat/x", pane, orch: false } });
   const ships = { branch_ships: [[NOW - 100, "pr_open", "klepsydra", "feat/x", 7]] };

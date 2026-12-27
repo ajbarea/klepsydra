@@ -8,6 +8,10 @@
   - On a branch, an agent goes before a run for a PR or red CI (`day.js`): the job a worker hands out starts later on the same branch and would take them.
   - tmux expands a pane title as a format, and `#(...)` in one is a shell command: every `#` is doubled.
 - **Left**: a job that ended before this has no name in the day log; its run says "work" until it leaves the 24 hours.
+- **With it, #1191**: agy says `PreInvocation` before every call of the model, and the card took each for a new prompt, so two jobs traded places and said "working <1m". In a running turn with the same words `klepsydra-fleet.sh` now takes it as a sign of life (`ModelCall`). The test drives two jobs through ten made-up minutes.
+- **Also decided**: an agy or Copilot run whose turn is over says "done", as its card does (`turnOver`), though its process is marked gone a minute later; one whose process went in mid-turn says "stopped early".
+- **Reviewed**: r1 (fresh Opus, 15e732b6): 0 Blocking, 2 Should-fix (a run's PR moved to an agent that came later; "it runs in no terminal" said of an agy started by hand), 7 nits; all fixed in the commit after it.
+- **Next**: read the results of `make test-delegate` and `hooks/test_fleet.sh` on the last commit; rerun `delegated_runs_named` and lint; mutation check of the #1191 condition; r2 by a fresh Opus reviewer; `make pre-push`; push; PR (closes #1185 and #1191). Needs `fleet install` and an app build.
 - **Verify**: `make test-delegate test-engine`; `node --test src/fleet-day.test.js src/fleet-model.test.js`; `scripts/test_wall_browser.py delegated_runs_named`.
 
 ## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides

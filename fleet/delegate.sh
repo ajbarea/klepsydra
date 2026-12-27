@@ -117,7 +117,8 @@ meta_set() { # ID KEY=VALUE...: merge string fields into meta.json
   jq -c "${a[@]}" '. + $ARGS.named' "$f" >"$f.tmp" && mv -f -- "$f.tmp" "$f"
 }
 # A job's name from stdin, as one plain line: the whole text, or with `task` the
-# first line that holds a letter or a digit, without its Markdown marks. Control
+# first line that holds a letter or a digit, without its Markdown marks, past any
+# front matter, comment and code fence (a line is read to 500 characters). Control
 # characters, and the marks that turn a line's direction, are taken out; past 60
 # characters it is cut at a word. Nothing when it holds no word.
 NAME_MAX=60
@@ -125,18 +126,23 @@ plain_name() { # [task]
   jq -Rsr --arg from "${1:-}" --argjson max "$NAME_MAX" '
     def plain: gsub("[\\p{Cc}\\s\u2028\u2029]+"; " ")
       | gsub("[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]"; "") | gsub("^ +| +$"; "");
-    def unmarked: plain | select(test("^<!--.*-->$") | not)
-      | sub("^((#{1,6}|>|[-*+]( \\[[ xX]\\])?) +)+"; "") | sub("^Task: +"; "") | gsub("\\*\\*|`"; "");
+    def unmarked: plain | select(test("^(```|~~~)") | not)
+      | sub("^((#{1,6}|>|[-*+]( \\[[ xX]\\])?) +)+"; "") | sub("^Task: +"; "") | gsub("(?<a>^|[ (])\\*\\*(?<w>[^* ]([^*]*[^* ])?)\\*\\*"; .a + .w) | gsub("`"; "");
     def cut: if length <= $max then . else
       (if .[$max:$max + 1] == " " then .[:$max] else .[:$max] | sub(" [^ ]*$"; "") end) + "…" end;
-    first((if $from == "task" then split("\n")[] | unmarked else plain end) | select(test("[\\p{L}\\p{N}]")) | cut) // empty'
+    # The task past its front matter and its comments; one left open hides nothing.
+    def body: .[:8000]
+      | (split("\n") | if (.[0] | rtrimstr("\r")) == "---" and (.[1:] | map(rtrimstr("\r")) | index("---")) != null
+          then .[(.[1:] | map(rtrimstr("\r")) | index("---")) + 2:] else . end | join("\n"))
+      | split("<!--") | .[0], (.[1:][] | index("-->") as $end | if $end then .[$end + 3:] else . end);
+    first((if $from == "task" then [body] | join("") | split("\n")[] | .[:500] | unmarked else .[:500] | plain end) | select(test("[\\p{L}\\p{N}]")) | cut) // empty'
 }
 # What a job is called, from its record: its name, else (a job from before names,
 # or a task with no words) its kind and engine. hooks/klepsydra-engine.sh says the
 # same on the card; test_delegate.sh holds the two together.
 CALLED_JQ='def called: (.name | strings | select(. != "")) // ([
-    {research: "Research", draft: "Draft", review: "Review", ci: "CI triage"}[.kind // ""],
-    {agy: "Antigravity", copilot: "Copilot"}[.engine // ""]] | map(strings) | join(", "));'
+    {research: "Research", draft: "Draft", review: "Review", ci: "CI triage"}[.kind | strings // ""],
+    {agy: "Antigravity", copilot: "Copilot"}[.engine | strings // ""]] | map(strings) | join(", "));'
 # The pid of lane ID's live watcher, or fails. A watcher exits after each turn, so
 # the recorded pid may be stale and reused: it counts only while its command line
 # still is this lane's `__watch`.
@@ -673,6 +679,8 @@ fi
 if (( NAMED )); then
   if looks_secret <<<"$NAME"; then die "--name holds what looks like a secret; nothing was sent" test=no_secret; fi
   NAME=$(printf '%s' "$NAME" | plain_name)
+  # Again: a mark that shows nothing, inside a token, hid it from the first look.
+  if looks_secret <<<"$NAME"; then die "--name holds what looks like a secret; nothing was sent" test=no_secret; fi
   [[ -n $NAME ]] || die "--name needs a letter or a digit"
 else
   NAME=$(plain_name task <"$TASK")

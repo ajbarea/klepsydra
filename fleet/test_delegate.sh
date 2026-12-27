@@ -436,11 +436,21 @@ check "a long --name is cut at a word, near 60 characters" "$(named 'one two thr
 check "one long word is cut at 60" "$(named "$(printf 'x%.0s' $(seq 90))")" "$(printf 'x%.0s' $(seq 60))…"
 check "without --name: the first line of the task that holds words, without its heading marks" "$(titled '\n---\n<!-- budget: 200 words -->\n## Task: **Bug hunt** in `src`\r\nMore\n')" "Bug hunt in src"
 check "a list line and a quote give their words; a # with no space stays" "$(titled '- [ ] first thing\n')|$(titled '> quoted\n')|$(titled '#1185 is next\n')" "first thing|quoted|#1185 is next"
+check "front matter, a comment over some lines and a code fence give no name" \
+  "$(titled '---\nkind: research\n---\n<!-- a\nbudget: 5\n-->\n```bash\n# Real words\n')" "Real words"
+check "a glob keeps its stars, bold words lose theirs" "$(titled 'Review src/**/*.js and **both** tests\n')" "Review src/**/*.js and both tests"
+sed -n '/^plain_name() {/,/^}/p' "$delegate" >"$work/plain_name.sh"
+slow=""
+for c in a '\t' '*' '-' '<'; do
+  head -c 60000 /dev/zero | tr '\0' "$c" >"$work/long.md"
+  timeout 3 bash -c 'NAME_MAX=60; . "$1"; plain_name task <"$2"' _ "$work/plain_name.sh" "$work/long.md" >/dev/null || slow+="$c "
+done
+check "one very long line is named at once, whatever it is made of" "[$slow]" "[]"
 check "letters of any script are words" "$(titled '日本語の調査\n')" "日本語の調査"
 check "a task with no words has no name" "$(titled '***\n!!!\n')" ""
 n0=$(runs)
 check "a --name with no words, and one that holds a secret, are refused and nothing runs" \
-  "$(for x in '' '!!' "ghp_$(printf 'a%.0s' $(seq 36))"; do bash "$delegate" --dir "$repo" --name "$x" "$work/task.md" >/dev/null 2>&1; echo -n "$? "; done)$(( $(runs) - n0 ))" "2 2 2 0"
+  "$(for x in '' '!!' "ghp_$(printf 'a%.0s' $(seq 36))" "ghp_$(printf 'a%.0s' $(seq 20))"$'\u200b'"$(printf 'a%.0s' $(seq 20))"; do bash "$delegate" --dir "$repo" --name "$x" "$work/task.md" >/dev/null 2>&1; echo -n "$? "; done)$(( $(runs) - n0 ))" "2 2 2 2 0"
 check "and the refusal does not repeat the secret" "$(bash "$delegate" --dir "$repo" --name "ghp_$(printf 'a%.0s' $(seq 36))" "$work/task.md" 2>&1 | grep -c ghp_)" "0"
 o=$(dl --engine agy --dir "$repo" --name 'Named job' "$work/task.md"); idn=$(field "$o" id)
 idold=0101-000000-aaaa; mkdir -p "$work/state/delegate/$idold"
@@ -464,6 +474,8 @@ for k in research draft review ci; do
   done
 done
 check "the hook and ls give an old job the same words, for every kind and engine" "[$same] $(hook_says agy "$idn")" "[] Named job"
+printf '{"kind":5,"mode":"print","engine":["agy"]}\n' >"$work/state/delegate/$idold/meta.json"
+check "a damaged record loses no line of ls" "$(bash "$delegate" ls 2>/dev/null | grep -c "^$idold ")" "1"
 rm -rf -- "${work:?}/state/delegate/${idold:?}" "${work:?}/state/delegate/${idnew:?}"
 
 echo "refusals"

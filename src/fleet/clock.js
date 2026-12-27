@@ -1682,7 +1682,7 @@ const JOB_END = { success: "done", stalled: "stalled", "credit-exhausted": "cred
 function apiCount(h) {
   return h.jobsRead ? `${h.famCount.api} API jobs` : "API jobs unknown";
 }
-/** An agy or Copilot job is one turn: that over, it is done, though the hook says its process ended only a minute later. */
+/** An agy or Copilot job is one turn: that over, it is done, as its card says, though the hook says its process ended only a minute later. */
 const turnOver = (run) => run.fam !== "api" && run.lastState === "idle" && run.segs.some((s) => s.state === "working");
 /** Whether `run`'s own lane says it runs now. */
 const laneLive = (run) => run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState) && !turnOver(run);
@@ -1692,6 +1692,8 @@ const runLive = (run) => laneLive(run) || run.job?.state === "running";
 function runResult(run) {
   const j = run.job, live = runLive(run);
   let end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
+  // Its process went in the middle of its turn: a job stopped at its time limit, or a crash.
+  if (!j && !live && run.lastState === "ended" && run.endState === "working") end = "stopped early";
   if (j && !live) end = j.state === "unknown" ? "end unknown" : JOB_END[j.result] ?? (j.result ? j.result.replaceAll("_", " ") : null);
   return end ?? null;
 }

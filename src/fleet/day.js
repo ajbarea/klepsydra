@@ -295,9 +295,8 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
   for (const [t, kind, repo, branch, pr] of day?.branch_ships ?? []) {
     if (!["pr_open", "pr_merge", "ci_red"].includes(kind)) continue;
     const all = onBranch.get(`${repo}\u0000${branch}`) ?? [];
-    const own = all.filter((a) => a.role === "agent");
-    const list = own.length ? own : all;
-    const on = list.findLast((a) => a.segments[0].start <= t) ?? list[0];
+    const begun = all.filter((a) => a.segments[0].start <= t);
+    const on = begun.findLast((a) => a.role === "agent") ?? begun.at(-1) ?? all[0];
     const ev = { at: t, kind, label: repo, pr: pr ?? null };
     if (on) on.events.push(ev);
     else loose.push(ev);
