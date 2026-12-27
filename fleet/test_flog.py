@@ -755,8 +755,11 @@ class Repeats(unittest.TestCase):
         self.assertEqual(len(got), 1)
         [f] = (self.tmp / "repeats").iterdir()
         self.assertNotRegex(f.read_text(), "sk-ant-a1|hunter2")
-        self.run_("try 1 '{\"api_key\": \"hunter2hunter\"}'")
-        self.assertNotIn("hunter2", (self.tmp / "repeats/send-7").read_text())
+        for why in ('{"api_key": "hunter2hunter"}', "[1, password=hunter2hunter]"):
+            self.run_(f"try 1 '{why}'")
+            self.assertNotIn("hunter2", (self.tmp / "repeats/send-7").read_text())
+        got = self.run_("set -eu; sha256sum() { return 127; }; try 1 '[a]'; try 2 '[b]'; try 3 '[b]'")
+        self.assertEqual([w for *_, w in got], ["[a]", "[b]", "[b]"])  # no hash: logged each time
         self.run_("flog_change_end k")
         last = self.rows[0] | {"times": self.rows[0]["times"]}
         self.assertEqual(last["message"], "m [masked]: 3 times in all")

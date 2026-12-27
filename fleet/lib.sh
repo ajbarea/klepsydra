@@ -259,7 +259,7 @@ flog() {
 # open, and the next one is then only counted. The file holds the line as the log does, its secrets masked.
 FLOG_SAME_S=3600
 # What flog.jq may mask in a text (token_start, json_like): such a WHY is kept as its hash.
-FLOG_MASKED_RE='sk-ant-|gh[pousr]_|github_pat_|x(ox[a-z]|app|wfp)[.-]|A[KS]IA|[{[].*["'\'']'
+FLOG_MASKED_RE='sk-ant-|gh[pousr]_|github_pat_|x(ox[a-z]|app|wfp)[.-]|A[KS]IA|[{[]'
 flog_met_file() { # KEY: sets MET_F
   local name=${1//[^A-Za-z0-9._-]/_}
   MET_F=$FLEET_STATE/repeats/${name:0:200}
@@ -278,7 +278,7 @@ flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
   local key=$1 why=$2 now=${FLEET_NOW:-$EPOCHSECONDS} MET_F
   local -a MET
   shift 2
-  [[ ! $why =~ $FLOG_MASKED_RE ]] || why=$(sha256sum <<<"$why")
+  [[ ! $why =~ $FLOG_MASKED_RE ]] || why=$(sha256sum <<<"$why") || why="no hash $EPOCHREALTIME" # then each try is logged
   if flog_met "$key"; then
     if [[ ${MET[0]} == "$why" ]] && (( now >= MET[3] && now - MET[3] < FLOG_SAME_S )); then
       MET[1]=$((MET[1] + 1)) MET[3]=$now
