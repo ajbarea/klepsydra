@@ -8,7 +8,8 @@
 - **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (states where a label was still untrue, and ? dead over a full or narrow Needs you) and 5 nits; all fixed but one: a menu open over the wall rests every page key, and the sheet's foot says so.
   r2 (fresh Opus): r1's fixes hold; 1 Should-fix (the search named "/" while it had the focus) and 3 nits, all fixed.
   r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
-- **Next**: r4 to clean, `make pre-push`, PR, green CI, merge. The app needs a build.
+  r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
+- **Next**: PR, green CI, merge. The app needs a build.
 
 ## Branch test/limit-order-836 (#1149): two fleet tests set their order by an event, not by a time
 - **Slice**: tests only. `lqs4` holds the fake pane's limit (`limit_when`, `fleet/tests/fake_pane.py`) until `await_answer` is called, so it always lands after `await_turn` took its screen; `lqs2` waits up to 30 s, as its record and the default wait were both 1.5 s.
