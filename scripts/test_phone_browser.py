@@ -852,31 +852,32 @@ LEAD = """() => {
     sideways: document.documentElement.scrollWidth - innerWidth };
 }"""
 
-# What the words on his card are drawn over: each one's own ink, as `ringed` looks for it.
-LEAD_WORDS = ".name, .epithet span, .task, .repo, a.branch span, .browser-chip span, .ask .text > span, .reply, .error"
+# What lies over his art on his card, each in its own ink, as `ringed` looks for it: the words, and the icons beside them.
+LEAD_WORDS = ".name, .epithet span, .task, .repo, a.branch span, .browser-chip span, .ask .text > span, .reply, .error, .wrapup"
+LEAD_ICONS = ".meta svg, .ask svg"
 
 
 def lead_pictures(page):
-    """The words on the orchestrator's card and where they are, a picture of it as it is, and one of the letters alone."""
+    """The words and icons on the orchestrator's card and where they are, a picture of it as it is, and one of them alone."""
     card = page.locator(".card.orchestrator").bounding_box()
     top, end = max(card["y"], 0), min(card["y"] + card["height"], page.viewport_size["height"])  # a card held sideways may pass the screen
     clip = {"x": card["x"], "y": top, "width": card["width"], "height": end - top}
     texts = page.evaluate("""([q, left, top]) => { const c = document.querySelector('.card.orchestrator'), g = document.createElement('canvas').getContext('2d');
-      const drawn = (e) => { g.fillStyle = getComputedStyle(e).color; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); }; // whatever space the colour is written in
-      return [...c.querySelectorAll(q)].filter((e) => e.checkVisibility() && e.textContent.trim()).map((e) => { const r = e.getBoundingClientRect(); return {
-        k: e.className || e.parentElement.className, color: drawn(e), box: [r.left - left, r.top - top, r.right - left, r.bottom - top].map((v) => v * devicePixelRatio) }; }); }""", [LEAD_WORDS, card["x"], top])
+      const drawn = (e) => { const shape = e.querySelector('.shape'); g.fillStyle = shape ? getComputedStyle(shape).fill : getComputedStyle(e).color; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); }; // whatever space the colour is written in
+      return [...c.querySelectorAll(q)].filter((e) => e.checkVisibility() && (e.matches('svg') || e.textContent.trim())).map((e) => { const r = e.getBoundingClientRect(); return {
+        k: e.matches('svg') ? `${e.parentElement.className} icon` : e.className || e.parentElement.className, color: drawn(e), box: [r.left - left, r.top - top, r.right - left, r.bottom - top].map((v) => v * devicePixelRatio) }; }); }""", [f"{LEAD_WORDS}, {LEAD_ICONS}", card["x"], top])
     _, _, page_as_is = png_rgb(page.screenshot(clip=clip))
-    mask = page.add_style_tag(content=f".card.orchestrator :is({LEAD_WORDS}) {{ color: #f0f !important; text-shadow: none !important; }} .card.orchestrator .look {{ visibility: hidden !important; }}")
+    mask = page.add_style_tag(content=f".card.orchestrator :is({LEAD_WORDS}, {LEAD_ICONS}) {{ color: #f0f !important; text-shadow: none !important; filter: none !important; }} .card.orchestrator .ask .shape {{ fill: #f0f !important; }} .card.orchestrator .look {{ visibility: hidden !important; }}")
     w, h, alone = png_rgb(page.screenshot(clip=clip))
     mask.evaluate("(s) => s.remove()")
     return texts, page_as_is, w, h, alone
 
 
 def ringed(page):
-    """The least contrast of each word on the orchestrator's card against what touches its letters, his art behind them
+    """The least contrast of each word and icon on the orchestrator's card against what touches it, his art behind it
     (test_wall_browser.py text_reads does it frame by frame for the nameplate): the letters are drawn alone to find them,
     then the pixels beside a wholly inked one are read in the page as it is."""
-    where = f"[...document.querySelectorAll('.card.orchestrator, .card.orchestrator :is({LEAD_WORDS})')].map((e) => Object.values(e.getBoundingClientRect().toJSON()).join()).join()"
+    where = f"[...document.querySelectorAll('.card.orchestrator, .card.orchestrator :is({LEAD_WORDS}, {LEAD_ICONS})')].map((e) => Object.values(e.getBoundingClientRect().toJSON()).join()).join()"
     page.evaluate("document.querySelector('.card.orchestrator').scrollIntoView({ block: 'center' })")
     for _ in range(5):  # two pictures of one page: taken again when it moved between them
         page.wait_for_timeout(200)
@@ -902,11 +903,15 @@ def lead_says(**says):
         him, *rest = fleet["sessions"]
         at = fleet["at"]
         him.update(status="working", reason=None, name="Running the fleet", remote_url=REMOTE, browser=True, touched=[], prompt=None, background={"agents": 1, "shells": 5})
+        him["face"] = says.get("face", him["face"])
         him["where"].update(worktree=says.get("worktree"), branch=f"feat/{says['worktree']}" if "worktree" in says else "main")
-        him.update({k: {"text": v, "at": at - 60} if k == "reply" else v for k, v in says.items() if k not in ("alone", "worktree")})
+        him.update({k: {"text": v, "at": at - 60} if k == "reply" else v for k, v in says.items() if k not in ("alone", "worktree", "face", "wrapup")})
         rest[0]["name"] = rest[2]["name"] = "A brief long enough to fill the four lines a worker's card gives its title, with some to spare"
         fleet["sessions"] = [him] if says.get("alone") else [him, *rest]
-        fleet.pop("wrapup", None)
+        if says.get("wrapup"):
+            with_wrapup(fleet)
+        else:
+            fleet.pop("wrapup", None)
     return change
 
 
@@ -916,7 +921,10 @@ LEAD_SAYS = {
     "a question": {"reply": LONG, "status": "needs_you", "reason": f"approve {MCP_TOOL}", "worktree": "comfortable-density-four-and-eight"},
     "an error": {"reply": LONG, "status": "error", "reason": "overloaded", "error": "API Error: 529 overloaded_error, tried three times. " * 3},
     "no workers": {"reply": LONG, "alone": True},
+    "a wrap-up": {"reply": LONG, "wrapup": True},
+    "Athena": {"reply": LONG, "face": "bf_emma"},  # the palest art under the same words
 }
+LEAD_READ = ("long news", "a question", "an error", "a wrap-up", "Athena")  # what is read pixel by pixel, at two sizes
 
 
 def check_lead(run, browser, addr, folder, snapshot, shot):
@@ -932,6 +940,8 @@ def check_lead(run, browser, addr, folder, snapshot, shot):
                 wear(ctx, palette="paper")
             page = ctx.new_page()
             for name, says in LEAD_SAYS.items():
+                if name in ("a wrap-up", "Athena") and width not in (390, 844):
+                    continue
                 way = f"{width}x{height}{' still, paper' if still else ''}, {name}"
                 snapshot_file(snapshot, lead_says(**says))
                 there = f"document.querySelectorAll('#wall > .card').length === {1 if says.get('alone') else 16} && document.querySelector('.card.orchestrator.has-stand:not(.slim) .reply')?.textContent.startsWith({json.dumps(says['reply'][:9])})"
@@ -953,15 +963,40 @@ def check_lead(run, browser, addr, folder, snapshot, shot):
                 run.check(s["under"] == [] and s["out"] == [] and {"name", "marks", "task", "repo", "reply"} <= {k.split()[0] for k in s["said"]}, f"{way}: every word on his card is over the figure and inside the card", s)
                 run.check(s["small"] == [] and s["sideways"] <= 0, f"{way}: his controls are 44 px, nothing sideways", [s["small"], s["sideways"]])
                 run.check(s["still"] == still, f"{way}: {'a still' if still else 'moving'}", s["still"])
-                if width in (390, 844) and name in ("long news", "a question", "an error"):
+                if width in (390, 844) and name in LEAD_READ:
                     got = ringed(page) if still else None
                     page.emulate_media(reduced_motion="reduce")  # the same picture both times it is read
                     page.wait_for_timeout(200)
                     got = got or ringed(page)
                     page.emulate_media(reduced_motion="reduce" if still else "no-preference")
-                    run.check(len(got) >= 7 and all(v and v >= (3 if k == "name" else 4.5) for k, v in got.items()), f"{way}: each word keeps 4.5:1 (the name 3:1) against what touches its letters", got)
+                    words, icons = ({k: v for k, v in got.items() if k.endswith(" icon") == drawn} for drawn in (False, True))
+                    run.check(len(words) >= 7 and all(v and v >= (3 if k == "name" else 4.5) for k, v in words.items()), f"{way}: each word keeps 4.5:1 (the name 3:1) against what touches its letters", words)
+                    # The sign beside a question is one orange in every scheme, with an edge of the card's colour: on a light card that is 2.09, art or none, and the words say it.
+                    run.check(len(icons) == (5 if name == "a question" else 4) and all(v and v >= (2 if still and k == "mark icon" else 3) for k, v in icons.items()), f"{way}: each icon keeps 3:1 against what touches it", icons)
             page.screenshot(path=str(shot.with_name(f"{shot.stem}-lead-{width}{'-still' if still else ''}{shot.suffix}")))
             ctx.close()
+
+    # Any of the cast may hold the role: each one's name is on one line, 5 px short of the column's end, also in two narrow
+    # columns, beside a notch, and where the reader's text is a third larger.
+    snapshot_file(snapshot, lead_says(**LEAD_SAYS["long news"]))
+    ctx = browser.new_context(viewport={"width": 390, "height": 740}, is_mobile=True, has_touch=True, service_workers="block", bypass_csp=True, reduced_motion="reduce")
+    page = ctx.new_page()
+    opened(page, f"http://{addr}/")
+    wait_until(page, "document.querySelector('.card.orchestrator.has-stand')", 15)
+    inset = ctx.new_cdp_session(page)
+    cast = [c["name"] for c in THEMES["kourai"]["characters"].values()]
+    for scale in (100, 130):
+        page.add_style_tag(content=f"html {{ -webkit-text-size-adjust: {scale}% !important; }}")
+        tight = []
+        for width, notch in [(w, 0) for w in (300, 320, 360, 390, 430, *range(640, 750, 10), 780, 844)] + [(812, 50), (844, 47), (852, 59)]:
+            page.set_viewport_size({"width": width, "height": 740 if width <= 430 else 375})
+            inset.send("Emulation.setSafeAreaInsetsOverride", {"insets": {"left": notch, "right": notch}})
+            page.wait_for_timeout(150)
+            tight += [[width, notch, *t] for t in page.evaluate("""(cast) => { const n = document.querySelector('.card.orchestrator .name'), was = n.textContent, t = document.createRange();
+              const left = cast.map((name) => { n.textContent = name; t.selectNodeContents(n); const b = [...t.getClientRects()]; return [name, b.length, Math.round(10 * (n.getBoundingClientRect().right - Math.max(...b.map((r) => r.right)))) / 10]; });
+              n.textContent = was; return left.filter(([, lines, spare]) => lines > 1 || spare < 5); }""", cast)]
+        run.check(len(cast) == 16 and tight == [], f"every name fits his card's column on one line, with room, at 300 to 852 px and text at {scale}%", tight)
+    ctx.close()
     prefs.write_text(kept) if kept is not None else prefs.unlink()
     snapshot_file(snapshot)
 

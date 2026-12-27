@@ -1262,9 +1262,9 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 
 ## Branch fix/phone-heph (#1155): the phone's figures take the PC's shares of their cards
 - **Slice**: `src/fleet/phonelook.css` only, plus tests. In Comfortable on a phone the orchestrator stands on his bar at 91% of his card's width upright (84% in a sideways column, 39% to 46% on a card as wide as the page, near the PC's when he is alone), his words over his art; workers take 46% (42% sideways).
-- **Decided**: his words lie over him and not beside him: at 58% of a phone's card, the PC's full-screen share, he would be only 40 px wider than before. A ring round each letter and a light veil of the card's color keep 4.5:1.
+- **Decided**: his words lie over him and not beside him: at 58% of a phone's card, the PC's full-screen share, he would be only 40 px wider than before. A ring round each letter and small icon and a light veil of the card's color keep 4.5:1 (icons 3:1). His name's size follows the card's width, so it never breaks beside his head.
 - **Measured on main**: PC at 1920, 59% and 46% of the card's width; at 960, 91% and 57%; he alone, 32% to 49%.
-- **Verify**: the phone suite's `check_lead`, `check_look`, `check_look_edges`. With main's `phonelook.css`, 158 of `check_lead`'s 432 turn red.
+- **Verify**: the phone suite's `check_lead`, `check_look`, `check_look_edges`. With main's `phonelook.css`, 183 of `check_lead`'s 518 turn red.
 - **Next**: green CI, a fresh review, merge; it closes #1155. Not seen in Safari or on a real iPhone.
 
 ## Branch feat/cards-grow-968 (#968, step 4): the cards grow into the window

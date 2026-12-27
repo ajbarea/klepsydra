@@ -76,10 +76,12 @@
     --text-from: calc(var(--card-w) * 0.53);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(clamp(0px, var(--card-w) - 330px, var(--space-8)), 1fr) repeat(5, auto); /* nameplate, his chest, then what he says over his legs, and the bar */
+    grid-template-rows: auto minmax(clamp(0px, (var(--card-w) - 333px) * 2, var(--space-8)), 1fr) repeat(5, auto); /* nameplate, his chest, then what he says over his legs, and the bar */
     row-gap: 0;
     min-height: calc(var(--stand-h) - var(--foot) - var(--stand-over) + var(--bar-h));
   }
+  /* The longest name on one line in the column beside his head, 7 px to spare on the narrowest phone, and whole when the reader's text is larger. */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .name { font-size: min(21px, var(--card-w) * 0.066 - 3px); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .look { bottom: var(--bar-h); height: auto; }
   /* The waves (.aura) are measured from the card, as the art is; the words lie over the art, and the waves stay behind it. In a card
      much taller than he is, his head stays 30px under its top edge, clear of the words, and the last of them pass under his feet. */
@@ -107,6 +109,11 @@
       1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
       0 0 4px var(--ring), 0 0 9px var(--ring);
   }
+  /* The same ring for what is drawn, not written: the small icons, and the edge round a chip. The sign beside a question has one of its own. */
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask svg { text-shadow: none; }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta svg { filter: drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta :is(.acct, .browser-chip),
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta a.branch::before { box-shadow: 0 0 0 1px var(--ring), inset 0 0 0 1px var(--ring); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(header, .meta, .ask, .said, .wrapup, .actions) { grid-column: 1; }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta { grid-row: 3; display: flex; flex-direction: column; gap: var(--card-rows); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask { grid-row: 4; }
