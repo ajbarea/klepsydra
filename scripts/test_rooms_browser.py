@@ -910,10 +910,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                     page.wait_for_timeout(300)
                 offer = page.locator("#room-toast .rt-action", has_text="Show card")
                 if start == "agents" or ((layout, width) == ("E", 1920) and start == "needs"):  # nothing is over the cards
-                    whole = page.evaluate("""(id) => {
-                      const box = document.querySelector(`#wall > .card[data-key="${id}"]`).getBoundingClientRect();
-                      return box.top >= 0 && box.bottom <= innerHeight + 1;
-                    }""", done["session_id"])
+                    whole = done["session_id"] in page.evaluate(WHOLE)
                     run.check(offer.count() == int(not whole), f"{tag}: a message only for a card out of sight", [whole, state(page)["toast"]])
                     if whole:
                         way = "gauge"
@@ -922,7 +919,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                 elif not offer.count():
                     run.check(False, f"{tag}: the message offers Show card", state(page)["toast"])
                 elif way == "click":
-                    offer.click(timeout=3000)
+                    offer.click(timeout=15000)  # on a busy PC the page takes over 3 s to answer it
                 else:
                     # Over Settings the page's own keys are off, so there Enter is the button's.
                     if start.endswith("settings"):
