@@ -59,10 +59,10 @@ gitleaks_reason() { # RAW_OUT RC
 }
 
 # Record a failing run: ERROR on start (count 1) and alert (count 3, unalerted),
-# INFO on a run between that fails for another reason; alert orchestrator.pane once from the 3rd failure (only
+# INFO on a run between that fails for another reason or with another word from git; alert orchestrator.pane once from the 3rd failure (only
 # if the state write succeeded), retrying on subsequent failing runs if send fails.
 sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
-  local reason log_msg since count alerted got was="" orch="" alert_msg wrote=0 tl
+  local reason log_msg since count alerted got level=INFO kv said="" orch="" alert_msg wrote=0 tl
   reason=$(briefing_clean "$1")
   [[ -n $reason ]] || reason="sync failed"
   log_msg=$2
@@ -71,7 +71,6 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
   if briefing_state_read "$STATE_F"; then
     since=$BSYNC_SINCE
     count=$((BSYNC_COUNT + 1))
-    was=$BSYNC_REASON
     alerted=$BSYNC_ALERTED
   else
     since=$now
@@ -85,12 +84,12 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     flog ERROR "briefing sync: could not write state file" event=fleet.briefing.state_not_written file="$STATE_F"
   fi
 
-  if (( count == 1 )); then
-    flog ERROR "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" reason="$reason"
-  elif (( count == 3 && alerted == 0 )); then
+  # The first of a streak is always logged; the same one again is only counted: sync_ok says how many.
+  (( count > 1 )) || { level=ERROR; flog_change_end briefing-sync; }
+  for kv in "$@"; do [[ $kv != said=* ]] || said=${kv#said=}; done
+  flog_change briefing-sync "$reason $log_msg $said" "$level" "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
+  if (( count == 3 && alerted == 0 )); then
     flog ERROR "briefing sync: failing $count times in a row since $(briefing_fmt_since "$since" "$now"): $reason" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
-  elif [[ $reason != "$was" ]]; then # the same one again is only counted: sync_ok says how many
-    flog INFO "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
   fi
 
   if (( wrote && count >= 3 && alerted == 0 )); then
@@ -128,6 +127,7 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
 sync_ok() {
   local dur
   flog_change_end briefing-alert
+  rm -f -- "$FLEET_STATE/repeats/briefing-sync" # the line below closes it, with the streak's count
   if briefing_state_read "$STATE_F"; then
     dur=$(( now - BSYNC_SINCE ))
     (( dur < 0 )) && dur=0

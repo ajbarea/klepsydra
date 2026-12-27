@@ -92,7 +92,20 @@ if [[ -n $json && -f $json ]]; then
   done < <(jq -r '.checks[]? | [.check, .status, (.detail // "")] | @tsv' "$json" 2>/dev/null)
 fi
 results=()
-declare -A reported=()
+declare -A reported=() still=()
+
+# steady TEXT: TEXT without the numbers that move by themselves (an age, a size, a time of day, a count of
+# runs), in STEADY. Every other number stays: a pane, a pull request or an exit code tells one trouble from another.
+MOVING_RE='(^|[^A-Za-z0-9%#_./:-])(([0-9]{2}-[0-9]{2} )?[0-9]{1,2}:[0-9]{2}( [AP]M)?|[0-9]+/[0-9]+|line [0-9]+|([0-9]+ of ~?|[0-9]+ h )?[0-9]+(\.[0-9]+)? ?(s|min|h|days?|[MG]i?B|runs?|in line|waited))($|[^A-Za-z0-9/:-])'
+steady() {
+  local rest=$1
+  STEADY=""
+  while [[ $rest =~ $MOVING_RE ]]; do
+    STEADY+=${rest%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}
+    rest=${BASH_REMATCH[8]}${rest#*"${BASH_REMATCH[0]}"}
+  done
+  STEADY+=$rest
+}
 
 
 report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged with it
@@ -103,12 +116,14 @@ report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged wit
   results+=("$1"$'\t'"${check//[$'\t\n']/ }"$'\t'"${detail//[$'\t\n']/ }")
   [[ $1 == FAIL ]] && failed=1
   # The same trouble as at the last run, the timer's or one by hand, is not logged again; another
-  # detail is. Its numbers do not count (an age, a size), but an exit or HTTP status does.
-  # A check with several findings in one run has one count for each.
+  # detail is. A check with several findings in one run has one count for each.
   local n=$(( ${reported["$check"]:-0} + 1 ))
   reported["$check"]=$n
-  local key="doctor-$check-$n" why="$1 ${detail//[0-9]/}"
-  [[ $detail =~ (exit|code|status|HTTP|rc)[^A-Za-z0-9]*([0-9]+) ]] && why+=" ${BASH_REMATCH[2]}"
+  local key="doctor-$check-$n" why MET_F STEADY
+  steady "$detail"
+  why="$1 $STEADY"
+  flog_met_file "$key"
+  still["${MET_F##*/}"]=1
   case $1 in
     FAIL) flog_change "$key" "$why" ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;
     warn) flog_change "$key" "$why" WARN "doctor: $check" event=fleet.doctor.check_warned check="$check" detail="$detail" "${vals[@]}" ;;
@@ -1458,6 +1473,19 @@ else
   gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
   report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad"
 fi
+# A trouble this run did not find is over: some checks say nothing when all is well, and one that found
+# two may find one. Closed now, so that one that returns within the hour is logged again.
+for f in "$FLEET_STATE/repeats/doctor-"*; do
+  f=${f##*/}
+  [[ -z ${still["$f"]-} ]] && flog_met "$f" || continue
+  c=""
+  [[ ${MET[4]} =~ \"check\":\"([^\"\\]+)\" ]] && c=${BASH_REMATCH[1]}
+  if [[ -n $c && -z ${reported["$c"]-} ]]; then
+    flog_change_end "$f" INFO "doctor: $c no longer reported" event=fleet.doctor.check_cleared check="$c"
+  else
+    flog_change_end "$f"
+  fi
+done
 flog_change_sweep
 if [[ -n $json ]]; then
   tmp=$json.tmp.$$

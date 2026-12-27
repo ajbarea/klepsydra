@@ -33,7 +33,7 @@ SHELL_NAME = re.compile(r"fleet(\.[a-z][a-z0-9_]*){2,}")
 NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 CALL = re.compile(rf"(?<![\w$./-])({'|'.join(WRITERS)})(?=[ \t])")
-FUNCTION = re.compile(r"^(\w+)\(\)", re.M)
+FUNCTION = re.compile(r"^([ \t]*)(?:function[ \t]+)?(\w+)[ \t]*(?:\(\))?[ \t]*\{(.*)$", re.M)
 LOGGERS = {"log", "logger", "logging", "LOG", "LOGGER"}
 PLAIN = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 Finding = tuple[int, str]
@@ -97,6 +97,16 @@ def in_comment(line: str, at: int) -> bool:
     return False
 
 
+def function_at(text: str, at: int) -> str:
+    """The function whose body holds AT: one written on a line ends with it, another at the } under its name."""
+    name = ""
+    for f in FUNCTION.finditer(text, 0, at):
+        end = f.end() if f[3].rstrip().endswith("}") else text.find(f"\n{f[1]}}}", f.end())
+        if end < 0 or at <= end:
+            name = f[2]
+    return name
+
+
 def shell(text: str) -> Iterator[Finding]:
     for m in CALL.finditer(text):
         begin = text.rfind("\n", 0, m.start()) + 1
@@ -104,8 +114,7 @@ def shell(text: str) -> Iterator[Finding]:
         if in_comment(line, m.start() - begin):
             continue
         got = words(text, m.end())
-        inside = [f[1] for f in FUNCTION.finditer(text, 0, m.end())]
-        if got[:1] == ['"$@"'] and inside and inside[-1] in WRITERS:
+        if got[:1] == ['"$@"'] and function_at(text, m.start()) in WRITERS:
             continue  # a writer that hands its arguments on: its callers are read
         got = got[WRITERS[m[1]] :]
         if m[1] == "flog_change_end" and not got:

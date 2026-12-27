@@ -2805,6 +2805,12 @@ chmod a-w "$work"; touch "$work/x" 2>/dev/null || {
     "$(djson; jq -r 'select(.message == "doctor: could not write its report") | .level' "$FLEET_LOG"; find "$work" -maxdepth 1 -name 'health.json.tmp.*' | wc -l)" $'1\nERROR\n0'
 }
 chmod u+w "$work"; rm -f "$work/x"
+# Some checks say nothing when all is well (prefs): one that returns within the hour is a first failure again.
+djson_first >/dev/null; : >"$FLEET_LOG"
+for i in 1 2; do DOC_PREFS='not json' djson >/dev/null; DOC_PREFS='not json' djson >/dev/null; djson >/dev/null; done
+check "#1048: a trouble gone without an ok closes, and one that comes back is logged again" \
+  "$(jq -r 'select(.check == "prefs") | "\(.event) \(.times // 0)"' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.doctor.check_warned 0 fleet.doctor.check_cleared 2 fleet.doctor.check_warned 0 fleet.doctor.check_cleared 2"
 # A wall AJ switches off while it fails is logged as switched off, not as recovered.
 djson_first >/dev/null; : >"$FLEET_LOG"
 DOC_PREFS='{"phone_wall": false}' djson >/dev/null
@@ -8489,6 +8495,20 @@ check "#932 r3: a push that hangs after the rebase times out and counts" \
   "1 reason=push timed out after 5s 1"
 bsync932 1700010009 >/dev/null
 
+# #1048: the reason is the same, what git said is not.
+url932=$(git -C "$work/brief" remote get-url origin)
+printf 'q932-1048\n' >"$work/brief/queue.md"
+: >"$FLEET_LOG"
+for i in 1 2 3 4 5 6; do
+  git -C "$work/brief" remote set-url origin "$work/gone-$(( i / 5 )).git"
+  bsync932 "$((1700010009 + i))" >/dev/null
+done
+git -C "$work/brief" remote set-url origin "$url932"
+bsync932 1700010016 >/dev/null
+check "#1048: the briefing sync logs another cause under the same reason at once, and its count" \
+  "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.reason or .repeated) | [.event, .streak // .times // .failures, (.said // "" | capture("(?<g>gone-.)").g // "")] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.briefing.sync_failed|1|gone-0 fleet.briefing.sync_failed|3|gone-0 fleet.log.repeats_ended|4|gone-0 fleet.briefing.sync_failed|5|gone-1 fleet.briefing.sync_recovered|6|"
+
 # A state file cut off before its last line is no streak.
 printf 'since=1700010000\ncount=3\nalerted=1\nreason=cut off\n' >"$FLEET_STATE/sync-briefing.state"
 check "#932 r3: a state file with no end line is not read as a streak" \
@@ -8646,6 +8666,13 @@ fsend "$p" "a last one" >/dev/null
 check "#1048: the first message that arrives closes what is open, with its count" \
   "$(tail -n +5 "$FLEET_LOG" | jq -r '[.event, .text // "", .times // 0] | join("|")' | paste -sd' ')" \
   "fleet.log.repeats_ended|another text|4 fleet.send.sent||0"
+: >"$FLEET_LOG"; state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
+fsend "$p" "same words" >/dev/null; fsend "$p" "same words" >/dev/null
+t respawn-pane -k -t "$p"; settle; settle
+fsend "$p" "same words" >/dev/null
+check "#1048: the same pane id with another process in it is a first failure again" \
+  "$(jq -r '[.event, .times // 0] | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.send.not_sent|0 fleet.log.repeats_ended|2 fleet.send.not_sent|0"
 check "#320: stdin as the message" "$(state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle; printf 'from stdin\n' | fsend "$p" -)" "sent"
 # #770 review: fleet schedule's mark is written once a paste begins, never for a send that typed nothing.
 state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle

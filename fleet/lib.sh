@@ -199,9 +199,12 @@ fleet_version() {
 # carries this process's trace and span ids and, run from a Claude Code session, that session's
 # id as caller_session (the session a line is about stays session_id). A long text reaches jq
 # in a file: Linux takes no argument over 128 KiB, and 30,000 characters are at most 120,000 bytes.
+# It never fails; FLOG_LINE holds the line once the log has it, and is empty when the log does not.
+FLOG_LINE=""
 flog() {
   local level=$1 message=$2 kv now=$EPOCHREALTIME ts out chars=${#2}
   shift 2
+  FLOG_LINE=""
   local -a own=() keys
   for kv in "$@"; do own+=("${kv%%=*}" "${kv#*=}") chars=$((chars + ${#kv})); done
   [[ -n $FLEET_VERSION ]] || fleet_version || :
@@ -226,18 +229,19 @@ flog() {
   fi
   [[ -d ${FLEET_LOG%/*} ]] || mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null || :
   # A subshell, so a trap that logs too cannot wait for the lock its own shell holds.
-  (
+  if (
     flock 9
-    exec 8>>"$FLEET_LOG" || exit 0 # bash has said why; fd 8 may still be the caller's
-    printf '%s\n' "${out%%$'\n'*}" >&8
-    local size=0 old
+    exec 8>>"$FLEET_LOG" || exit 1 # bash has said why; fd 8 may still be the caller's
+    local lost=0 size=0 old
+    printf '%s\n' "${out%%$'\n'*}" >&8 || lost=1
     IFS=$'\t' read -r _ size </proc/self/fdinfo/8 # where that write ended, so the log's size
     if (( size > FLEET_LOG_MAX )); then
       mv -- "$FLEET_LOG" "${FLEET_LOG%.log}_$(date -u +%Y%m%dT%H%M%S.%NZ).log"
       : >>"$FLEET_LOG"
       while IFS= read -r old; do rm -f -- "${old:?}"; done < <(find "${FLEET_LOG%/*}" -maxdepth 1 -name "$(basename "${FLEET_LOG%.log}")_*.log" -printf '%T@ %p\n' | sort -rn | tail -n +$((FLEET_LOG_KEEP + 1)) | cut -d' ' -f2-)
     fi
-  ) 9>>"${FLEET_LOG%/*}/.lock" || : # bash has said why; a script under set -e goes on
+    exit "$lost"
+  ) 9>>"${FLEET_LOG%/*}/.lock"; then FLOG_LINE=${out%%$'\n'*}; fi # else bash has said why
   # After the log, which keeps the line when a closed pipe ends the script here.
   printf '%(%F %T)T %s\n' "${now%[.,]*}" "${out#*$'\n'}" >&2 || :
 }
@@ -248,22 +252,30 @@ flog() {
 # that outlives this process. flog_change_end closes KEY: one line with the count, if more than
 # one was met. Given a line of its own (LEVEL MESSAGE event=...), it logs that one instead, count
 # or not. An open KEY nobody met for FLOG_SAME_S is closed by flog_change_sweep (fleet doctor's
-# timer). WHY is compared as it stands: leave out what changes by itself, such as an age. When the
-# file cannot be kept, or two processes write it at once, a line is logged too often, never lost.
+# timer). WHY is compared as it stands: leave out what changes by itself, such as an age, and put in
+# who it is about when KEY's name for it can be used again (pane_who). When the file cannot be kept,
+# the clock stepped back, or two processes write it at once, a line is logged too often, never lost:
+# only what the log has got is counted. The file holds the line as the log does, its secrets masked.
 FLOG_SAME_S=3600
-flog_met() { # KEY: sets MET_F, its file, and MET (WHY TIMES FIRST LAST LEVEL MESSAGE KEY=VALUE...); fails when none is open
+FLOG_TOKEN_RE='sk-ant-|gh[pousr]_|github_pat_|x(ox[a-z]|app|wfp)[.-]|A[KS]IA' # flog.jq's token_start
+flog_met_file() { # KEY: sets MET_F
   local name=${1//[^A-Za-z0-9._-]/_}
-  MET_F=$FLEET_STATE/repeats/${name:0:200} MET=()
+  MET_F=$FLEET_STATE/repeats/${name:0:200}
+}
+flog_met() { # KEY: sets MET_F, its file, and MET (WHY TIMES FIRST LAST LINE); fails when none is open
+  flog_met_file "$1"
+  MET=()
   [[ -f $MET_F ]] || return 1
   mapfile -d '' -t MET 2>/dev/null <"$MET_F"
-  (( ${#MET[@]} >= 6 )) && [[ ${MET[1]} =~ ^[1-9][0-9]{0,8}$ && ${MET[2]} =~ ^[1-9][0-9]{0,11}$ && ${MET[3]} =~ ^[1-9][0-9]{0,11}$ ]]
+  (( ${#MET[@]} == 5 )) && [[ ${MET[4]} == '{'*'}' && ${MET[1]} =~ ^[1-9][0-9]{0,8}$ && ${MET[2]} =~ ^[1-9][0-9]{0,11}$ && ${MET[3]} =~ ^[1-9][0-9]{0,11}$ ]]
 }
 flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
   local key=$1 why=$2 now=${FLEET_NOW:-$EPOCHSECONDS} MET_F
   local -a MET
   shift 2
+  [[ ! $why =~ $FLOG_TOKEN_RE ]] || why=$(sha256sum <<<"$why")
   if flog_met "$key"; then
-    if [[ ${MET[0]} == "$why" ]] && (( now - MET[3] < FLOG_SAME_S )); then
+    if [[ ${MET[0]} == "$why" ]] && (( now >= MET[3] && now - MET[3] < FLOG_SAME_S )); then
       MET[1]=$((MET[1] + 1)) MET[3]=$now
       { printf '%s\0' "${MET[@]}" >"$MET_F"; } 2>/dev/null && return
     else
@@ -271,11 +283,12 @@ flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
     fi
   fi
   flog "$@"
+  [[ -n $FLOG_LINE ]] || return 0 # the next one is logged as the first
   [[ -d ${MET_F%/*} ]] || { mkdir -p -- "${MET_F%/*}" && chmod 700 -- "${MET_F%/*}"; } 2>/dev/null || :
-  { printf '%s\0' "$why" 1 "$now" "$now" "$@" >"$MET_F"; } 2>/dev/null || :
+  { printf '%s\0' "$why" 1 "$now" "$now" "$FLOG_LINE" >"$MET_F"; } 2>/dev/null || :
 }
 flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
-  local MET_F met_first met_last kv met_name=""
+  local MET_F met_first met_last
   local -a MET met_rest=()
   if ! flog_met "$1"; then
     [[ ! -f $MET_F ]] || rm -f -- "${MET_F:?}"
@@ -288,19 +301,22 @@ flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
   TZ=UTC0 printf -v met_last '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[3]}"
   if (( $# )); then
     flog "$@" times:="${MET[1]}" first="$met_first" last="$met_last"
-    return
+  else
+    # The message, the event, then the line's own fields.
+    mapfile -d '' -t met_rest < <(jq -j '.message, "\u0000", .event, "\u0000", (del(.ts, .level, .target, .event, .message, .service,
+      .version, .run_id, .trace_id, .span_id, .parent_span_id, .caller_session, .parent_trace) | to_entries[]
+      | .key, (if .value | type == "string" then "=\(.value)" else ":=\(.value | tojson)" end), "\u0000")' <<<"${MET[4]}" 2>/dev/null)
+    flog INFO "${met_rest[0]:-a line}: ${MET[1]} times in all" event=fleet.log.repeats_ended repeated="${met_rest[1]:-}" times:="${MET[1]}" first="$met_first" last="$met_last" "${met_rest[@]:2}"
   fi
-  for kv in "${MET[@]:6}"; do
-    if [[ $kv == event=* ]]; then met_name=${kv#event=}; else met_rest+=("$kv"); fi
-  done
-  flog INFO "${MET[5]}: ${MET[1]} times in all" event=fleet.log.repeats_ended repeated="$met_name" times:="${MET[1]}" first="$met_first" last="$met_last" "${met_rest[@]}"
+  # The log did not take it: open again, for the next one that ends it.
+  [[ -n $FLOG_LINE || -e $MET_F ]] || { printf '%s\0' "${MET[@]}" >"$MET_F"; } 2>/dev/null || :
 }
 flog_change_sweep() {
   local f MET_F now=${FLEET_NOW:-$EPOCHSECONDS}
   local -a MET
   for f in "$FLEET_STATE/repeats/"*; do
     [[ -f $f ]] || continue
-    if flog_met "${f##*/}" && (( now - MET[3] < FLOG_SAME_S )); then continue; fi
+    if flog_met "${f##*/}" && (( now >= MET[3] && now - MET[3] < FLOG_SAME_S )); then continue; fi
     flog_change_end "${f##*/}"
   done
 }
@@ -1564,6 +1580,12 @@ finished_here() { # PANE
   awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$fin" 2>/dev/null || return 1
   sid=$(live_session "$1") || return 1
   awk -F'\t' -v p="$1" -v s="$sid" '$1 == p && $4 == s { f = 1 } END { exit !f }' "$fin" 2>/dev/null
+}
+
+# Who is in PANE now, for a WHY: its process and its live session. A pane id alone says neither: tmux
+# counts from %0 again after a restart, and a new agent can take an old one's pane.
+pane_who() { # PANE
+  printf '%s %s' "$(t display-message -p -t "$1" '#{pane_pid}' 2>/dev/null)" "$(live_session "$1")"
 }
 
 # The live session id klepsydra's fleet file shows in pane PANE, or nothing.

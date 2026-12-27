@@ -10,6 +10,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -723,6 +724,39 @@ class Repeats(unittest.TestCase):
         (self.tmp / "repeats/send-7").chmod(0o444)
         self.assertEqual(self.run_("try 2 a; try 3 a"), [("not sent", None, "a")] * 2)
 
+    def test_what_the_log_did_not_get_is_not_counted(self) -> None:
+        (self.tmp / "folder.log").mkdir()
+        (self.tmp / "full.log").symlink_to("/dev/full")
+        nowhere = ("/proc/none/fleet.log", self.tmp / "folder.log", self.tmp / "full.log")
+        for broken in (*(f"FLEET_LOG={x}" for x in nowhere), "FLOG_JQ=nonsense"):
+            shutil.rmtree(self.tmp / "repeats", ignore_errors=True)
+            got = self.run_(f"{broken} try 1 a; {broken} try 2 a; try 3 a; try 4 a; {broken} flog_change_end send-7; flog_change_end send-7")
+            self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a")], broken)
+            got = self.run_(f"try 1 a; try 2 a; {broken} try 3 b; try 4 b; flog_change_end send-7")  # nor is a new reason
+            self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a"), ("not sent", None, "b")], broken)
+
+    def test_a_clock_that_steps_back_hides_nothing(self) -> None:
+        self.assertEqual(self.run_("try 9000 a; try 5000 a; try 5001 a"), [("not sent", None, "a")] * 2)
+        self.assertEqual(self.run_("FLEET_NOW=10 flog_change_sweep"), [("not sent: 2 times in all", 2, "a")])
+
+    def test_the_count_holds_no_secret_and_the_closing_line_every_field(self) -> None:
+        key = "sk-ant-" + "a1" * 12
+        kv = f'said="it was {key}" api_key=hunter2hunter n:=3 ok:=true two=$\'l 1\nl 2\''
+        got = self.run_(f'for i in 1 2 3; do FLEET_NOW=$i flog_change k "why {key}" WARN "m {key}" event=fleet.a.b {kv}; done')
+        self.assertEqual(len(got), 1)
+        [f] = (self.tmp / "repeats").iterdir()
+        self.assertNotRegex(f.read_text(), "sk-ant-a1|hunter2")
+        self.run_("flog_change_end k")
+        last = self.rows[0] | {"times": self.rows[0]["times"]}
+        self.assertEqual(last["message"], "m [masked]: 3 times in all")
+        self.assertEqual([last[k] for k in ("said", "api_key", "n", "ok", "two")], ["it was [masked]", "[masked]", 3, True, "l 1\nl 2"])
+
+    def test_a_pane_id_used_again_is_another_pane(self) -> None:
+        fake = 't() { echo "$PROC"; }; live_session() { echo "$SID"; }; one() { FLEET_NOW=$1 PROC=$2 SID=$3; '
+        fake += 'FLEET_NOW=$1 flog_change send-7 "held $(pane_who %7)" WARN "not sent" event=fleet.a.b why="$2 $3"; }; '
+        got = self.run_(fake + "one 1 100 s1; one 2 100 s1; one 3 200 s1; one 4 200 s2; one 5 200 s2")
+        self.assertEqual([w for _, times, w in got if not times], ["100 s1", "200 s1", "200 s2"])
+
     def test_a_script_under_set_e_goes_on(self) -> None:
         got = self.run_("set -eu; flog_change_end send-7; flog_change_sweep; try 1 a; try 2 a; try 3 b; flog_change_sweep")
         self.assertEqual([w for _, _, w in got], ["a", "a", "b"])
@@ -730,6 +764,47 @@ class Repeats(unittest.TestCase):
     def test_a_repeat_starts_no_process(self) -> None:
         self.run_("try 1 a; PATH=/nonexistent; for i in {2..50}; do try $i a; done; PATH=/usr/bin:/bin; flog_change_end send-7")
         self.assertEqual(self.rows[1]["times"], 50)  # counted with no program to be had
+
+
+class DoctorDetails(unittest.TestCase):
+    """Which details doctor takes for the same trouble: those that differ in an age, a size or a time."""
+
+    def steady(self, text: str) -> str:
+        doctor = (HERE / "doctor.sh").read_text()
+        code = doctor[doctor.index("MOVING_RE=") : doctor.index("\n}\n", doctor.index("\nsteady() {")) + 3]
+        p = subprocess.run(["bash", "-c", code + 'steady "$1"; printf %s "$STEADY"', "x", text], capture_output=True, text=True, check=True)
+        return p.stdout
+
+    def test_the_same_trouble(self) -> None:
+        for a, b in (
+            ("observed 151 s ago while %116 runs a turn", "observed 9 s ago while %116 runs a turn"),
+            ("unread for over 30 min: x (%96, 24645 min), y (%97, 3 min): z", "unread for over 30 min: x (%96, 24646 min), y (%97, 4 min): z"),
+            ("failed 1 run in a row since 07:10 (1 min): push failed", "failed 12 runs in a row since 07:10 (1 h 5 min): push failed"),
+            ("it was quit at 4:05 PM, and", "it was quit at 11:51 AM, and"),
+            ("x overdue since Fri 12-25 09:52 (not-pasted)", "x overdue since Fri 12-25 10:52 (not-pasted)"),
+            ("the peak, 4342 MiB, passed the 3831 MiB", "the peak, 5076 MiB, passed the 4300 MiB"),
+            ("slot 2 (bash x, 37 min, 1069 of ~1024 MiB); 11 in line (first waiting 62 min); last 24 h: 501 runs, 460 waited 4086 min in all",
+             "slot 2 (bash x, 8 min, 9 of ~1024 MiB); 2 in line (first waiting 70 min); last 24 h: 7 runs, 1 waited 2.5 min in all"),
+            ("fleet-heph-9 7000/8745, x", "fleet-heph-9 7001/8745, x"),
+            ('line 41 ("Keep")', 'line 42 ("Keep")'),
+        ):  # fmt: skip
+            self.assertEqual(self.steady(a), self.steady(b))
+
+    def test_another_trouble(self) -> None:
+        for a, b in (
+            ("undelivered over an hour: kl-1048", "undelivered over an hour: kl-1129"),
+            ("no label: klepsydra#1167", "no label: klepsydra#1168"),
+            ("still at a limit: %3", "still at a limit: %7"),
+            ("on another account: %94 (x)", "on another account: %107 (x)"),
+            ("the probe failed (exit 28)", "the probe failed (exit 7)"),
+            ("HTTP 502 from the wall", "HTTP 404 from the wall"),
+            ("no answer from http://127.0.0.1:8318", "no answer from http://127.0.0.1:8319"),
+            ("stale: task-phone-927.src", "stale: task-phone-928.src"),
+            ("pid 3819386 (no session, idle 0 min)", "pid 1789420 (no session, idle 0 min)"),
+            ("2 differences: fleet accounts sync", "3 differences: fleet accounts sync"),
+            ("gone: a1 b2", "gone: a1 b3"),
+        ):
+            self.assertNotEqual(self.steady(a), self.steady(b))
 
 
 class PythonScripts(unittest.TestCase):

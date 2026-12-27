@@ -258,7 +258,7 @@ ask_back() { # PANE FROM TO
   rm -f -- "${f:?}"
   [[ $got == not-pasted ]] || flog_change_end "ask-back-${p#%}"
   case $got in
-    not-pasted) flog_change "ask-back-${p#%}" "$got" WARN "move-back request not delivered: the prompt was not idle and empty, or another send held the pane; trying again next pass" event=fleet.move_back.ask_not_delivered pane="$p" to="$(account_label "$3")" ;;
+    not-pasted) flog_change "ask-back-${p#%}" "$got $(pane_who "$p")" WARN "move-back request not delivered: the prompt was not idle and empty, or another send held the pane; trying again next pass" event=fleet.move_back.ask_not_delivered pane="$p" to="$(account_label "$3")" ;;
     mixed | held)
       asked[$p]=$NOW
       flog WARN "move-back request left in the prompt unsent; asked again in an hour" event=fleet.move_back.ask_not_delivered pane="$p" to="$(account_label "$3")" delivery="$got"
@@ -1094,7 +1094,7 @@ rotate_orch() { # PANE CFG
           flog_change_end "rotate-ask-${p#%}"
           flog INFO "orchestrator asked to hand over" event=fleet.orchestrator.rotate.asked pane="$p" session="$RP_SID" tokens:="$RP_TOKS" budget="$FLEET_ORCH_CONTEXT_BUDGET" result="$got"
           ;;
-        *) flog_change "rotate-ask-${p#%}" "$got" WARN "orchestrator rotation ask not delivered; trying again next pass" event=fleet.orchestrator.rotate.held pane="$p" tokens:="$RP_TOKS" result="$got" ;;
+        *) flog_change "rotate-ask-${p#%}" "$got $RP_SID" WARN "orchestrator rotation ask not delivered; trying again next pass" event=fleet.orchestrator.rotate.ask_not_delivered pane="$p" tokens:="$RP_TOKS" result="$got" ;;
       esac
       ;;
     held)
@@ -1186,7 +1186,7 @@ one() { # PANE
       flog_change_end "remote-control-${p#%}"
       flog INFO "remote control on" event=fleet.remote_control.on pane="$p" account="$ACTIVE" orchestrator="$orch"
     else
-      flog_change "remote-control-${p#%}" "$ACTIVE" WARN "remote control did not settle; trying again next pass" event=fleet.remote_control.not_settled pane="$p" account="$ACTIVE" orchestrator="$orch"
+      flog_change "remote-control-${p#%}" "$ACTIVE $(pane_who "$p")" WARN "remote control did not settle; trying again next pass" event=fleet.remote_control.not_settled pane="$p" account="$ACTIVE" orchestrator="$orch"
     fi
     return
   fi
@@ -1239,7 +1239,7 @@ one() { # PANE
   # Heph is never asked (AJ talks with him): background work other than
   # watchers keeps him where he is, logged when it starts and when it is over.
   if (( back_ok && orch )) && idle_empty "$s" && turn_settled "$p"; then
-    flog_change "move-held-${p#%}" "$pref_id" INFO "orchestrator stays: background work other than pane watchers is running" event=fleet.orchestrator.move.held pane="$p" from="$(account_label "${PANE_ID:-}")" to="$(account_label "$pref_id")" watchers="$(watcher_count "$p")" room_since_s="$((NOW - since))"
+    flog_change "move-held-${p#%}" "$pref_id $(pane_who "$p")" INFO "orchestrator stays: background work other than pane watchers is running" event=fleet.orchestrator.move.held pane="$p" from="$(account_label "${PANE_ID:-}")" to="$(account_label "$pref_id")" watchers="$(watcher_count "$p")" room_since_s="$((NOW - since))"
   fi
   # His rotation: past his context budget, a compaction, or asked for.
   if (( orch )) && [[ -z $limit && -z ${due[$p]:-} ]] && idle_empty "$s" && rotate_orch "$p" "$cfg"; then
@@ -1274,7 +1274,7 @@ one() { # PANE
     got=$(inbox_deliver "$p" "$msg")
     [[ $got == not-pasted ]] || flog_change_end "ci-alert-${p#%}-${msg##*/}"
     case $got in
-      not-pasted) flog_change "ci-alert-${p#%}-${msg##*/}" "$got" WARN "CI alert not delivered: the prompt was not idle and empty, or another send held the pane; trying again next pass" event=fleet.ci_alert.not_delivered pane="$p" name="$inbox_name" alert="${msg##*/}" ;;
+      not-pasted) flog_change "ci-alert-${p#%}-${msg##*/}" "$got $(pane_who "$p")" WARN "CI alert not delivered: the prompt was not idle and empty, or another send held the pane; trying again next pass" event=fleet.ci_alert.not_delivered pane="$p" name="$inbox_name" alert="${msg##*/}" ;;
       mixed)
         flog WARN "CI alert pasted beside text typed meanwhile; left in the prompt unsent" event=fleet.ci_alert.not_delivered pane="$p" name="$inbox_name" alert="${msg##*/}"
         rm -f -- "${msg:?}"
@@ -1322,7 +1322,7 @@ one() { # PANE
           flog_change_end "context-ask-${p#%}"
           flog WARN "context budget: asked the worker to write its resume state and stop" event=fleet.context_budget.asked pane="$p" name="$inbox_name" tokens:="$cur_toks" budget="$FLEET_CONTEXT_BUDGET" result="$got"
           ;;
-        *) flog_change "context-ask-${p#%}" "$got" WARN "context budget: the ask was not delivered; trying again next pass" event=fleet.context_budget.ask_not_delivered pane="$p" name="$inbox_name" tokens:="$cur_toks" result="$got" ;;
+        *) flog_change "context-ask-${p#%}" "$got $cur_sid" WARN "context budget: the ask was not delivered; trying again next pass" event=fleet.context_budget.ask_not_delivered pane="$p" name="$inbox_name" tokens:="$cur_toks" result="$got" ;;
       esac
       return
     fi
