@@ -779,7 +779,14 @@ check "#416 review 1: and the watcher sees background work" \
 agytree 78911:bash:Z 78912:npm:S
 state agybeat '{"above":["⣟ Running command... 3s","agy task running..."],"below":["esc to cancel"]}'
 aresume "$((noon + 250))"
-check "#416: the call ended mid-turn (busy footer): still working, the turn's own, no call counted" "$(afield '[.state, .reason, .shells_live]')" '["working",null,0]'
+check "#416: the call ended mid-turn (busy footer): still working, the turn's own, no call counted, its time as it was (#1191)" \
+  "$(afield '[.state, .reason, .shells_live, .state_at]')" "[\"working\",null,0,$((noon + 240))]"
+# And a call that starts in a turn at work: the reason comes and goes, the time stays (#1191).
+agytree 78911:bash:S 78912:npm:S
+aresume "$((noon + 252))"
+check "#1191: a call that starts while it works moves no time" "$(afield '[.state, .reason, .shells_live, .state_at]')" "[\"working\",\"background\",1,$((noon + 240))]"
+agytree 78911:bash:Z 78912:npm:S
+aresume "$((noon + 253))"
 # The status line alone (agy 1.5.12+) is no idle footer: eng_state decides, not ctx/5h text.
 state agybeat '{"above":["⣟ Running command... 3s","agy task running..."],"below":["Gemini 4 Hydrogen (High) · ctx 3% · 5h 6% · 7d 95%"]}'
 aresume "$((noon + 255))"

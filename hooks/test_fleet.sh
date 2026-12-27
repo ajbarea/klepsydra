@@ -892,11 +892,77 @@ check "agy engine title names it" "$(field .name)" '"custom-agy"'
 rm -f "$file"
 fire session-start.json '.engine = "agy"'
 check "agy worktree fallback names it" "$(field .name)" '"feat/fleet-visualizer"'
+at=$(field '[.where.repo, .where.worktree]')
+rm -f "$file"
+fire session-start.json '.engine = "agy" | .delegated = true | .session_title = "Review it"'
+check "#1185: a delegated job has the repo it was sent to and no branch of it" "$(field '[.name, .where.repo, .where.worktree, .where.branch]')" "$(jq -c '["Review it"] + . + [null]' <<<"$at")"
+fire session-start.json '.engine = "agy" | .delegated = true | .hook_event_name = "UserPromptSubmit" | .prompt = "go"'
+check "#1185: nor at a later event" "$(field .where.branch)" null
 
 rm -f "$file"
 fire session-start.json ".engine = \"agy\" | .cwd = \"$repos/klepsydra\""
 now=1792353520 fire user-prompt.json ".engine = \"agy\" | .cwd = \"$repos/klepsydra\" | .prompt = \"Read your brief at $work/briefs/brief.md\""
 check "agy brief first line fallback names it" "$(field .name)" '"Fix agy cards"'
+
+# agy says PreInvocation before every call of the model (#1191). Two jobs side by side, ten minutes through the
+# engine hook as agy calls it: each keeps the time its turn began, so their order never changes, and no gap between two
+# writes comes near the 90 s after which view.rs calls a session silent.
+twins=(a1910000-0000-4000-8000-000000000001 a1910000-0000-4000-8000-000000000002) t0=1792353600
+said() { # ENGINE SESSION EVENT NOW PROMPT_JSON [EXTRA JSON]
+  printf '{"conversationId":"%s","workspacePaths":["%s"],"lastUserInput":%s%s}' "$2" "$repos/klepsydra" "$5" "${6:-}" |
+    env KLEPSYDRA_DIR="$dir" KLEPSYDRA_NOW="$4" KLEPSYDRA_PROC="$work/proc" KLEPSYDRA_PID=600 XDG_RUNTIME_DIR="$work/no-runtime" \
+      KLEPSYDRA_CAST="$work/test-cast.json" TMUX= TMUX_PANE= WSL_DISTRO_NAME= CLAUDE_CONFIG_DIR="$work/nocfg" \
+      FLEET_STATE="$work/fleet-state" KLEPSYDRA_AGENT= KLEPSYDRA_ASK_WATCH=0 bash "$here/klepsydra-engine.sh" "$1" "$3" >/dev/null 2>&1
+}
+agy_says() { said agy "$1" "$2" "$3" "${4:-\"Read TASK.md\"}" "${5:-}"; } # SESSION EVENT NOW [PROMPT_JSON] [EXTRA JSON]
+twin() { jq -c "$2" "$dir/fleet/${twins[$1]}.json"; } # 0|1 JQ
+for i in 0 1; do agy_says "${twins[i]}" SessionStart $((t0 + i)); agy_says "${twins[i]}" PreInvocation $((t0 + 2 + i)); done
+moved="" quiet="" want="[\"working\",$((t0 + 2)),$((t0 + 2)),$((t0 + 2))] [\"working\",$((t0 + 3)),$((t0 + 3)),$((t0 + 3))]"
+call=',"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}},"lastAssistantMessage":"Looking."'
+for ((at = 55; at <= 600; at += 55)); do
+  for i in 0 1; do
+    agy_says "${twins[i]}" PreToolUse $((t0 + at + 3 * i)) "" "$call"
+    agy_says "${twins[i]}" PostToolUse $((t0 + at + 3 * i + 1)) "" "$call"
+    agy_says "${twins[i]}" PreInvocation $((t0 + at + 3 * i + 2))
+    [[ $(twin "$i" .written_at) == $((t0 + at + 3 * i + 2)) ]] || quiet+="$at/$i "
+  done
+  got="$(twin 0 '[.state, .state_at, .turn_at, .prompt.at]') $(twin 1 '[.state, .state_at, .turn_at, .prompt.at]')"
+  [[ $got == "$want" ]] || moved+="$at: $got; "
+done
+check "#1191: two agy jobs keep the time their turn began, whatever they report" "[$moved]" "[]"
+check "#1191: each call of the model is a sign of life at once, and leaves what was said" "[$quiet] $(twin 1 .said.text)" '[] "Looking."'
+# The service marks a turn whose command still runs (resume-at-reset.sh agy_state); a call of the model says it is over.
+jq -c '.reason = "background" | .shells_live = 1' "$dir/fleet/${twins[1]}.json" >"$work/twin.t" && mv -f "$work/twin.t" "$dir/fleet/${twins[1]}.json"
+agy_says "${twins[1]}" PreInvocation $((t0 + 700))
+check "#1191: a command that ran on in the turn moves no time either" "$(twin 1 '[.state, .reason, .state_at, .turn_at, .said.text]')" "[\"working\",null,$((t0 + 3)),$((t0 + 3)),\"Looking.\"]"
+agy_says "${twins[1]}" PreInvocation $((t0 + 705)) '""'
+check "#1191: a call that says no prompt is none" "$(twin 1 .turn_at)" "$((t0 + 3))"
+agy_says "${twins[0]}" Stop $((t0 + 710)) "" ',"fullyIdle":true'
+check "#1191: the turn ends" "$(twin 0 '[.state, .state_at]')" "[\"done\",$((t0 + 710))]"
+agy_says "${twins[0]}" PreInvocation $((t0 + 720))
+check "#1191: after its turn ended the same words are a new one" "$(twin 0 '[.state, .state_at, .turn_at]')" "[\"working\",$((t0 + 720)),$((t0 + 720))]"
+long="\"$(printf 'word %.0s' $(seq 400))\""
+agy_says "${twins[1]}" PreInvocation $((t0 + 730)) "$long"
+check "#1191: other words in a turn that was broken off are a new one" "$(twin 1 '[.prompt.text[:9], .state_at, .turn_at]')" "[\"word word\",$((t0 + 730)),$((t0 + 730))]"
+agy_says "${twins[1]}" PreInvocation $((t0 + 740)) "$long"
+check "#1191: a prompt longer than the card keeps is the same one again" "$(twin 1 .turn_at)" "$((t0 + 730))"
+# A Stop with a command still alive frees the prompt then, though the service may have marked the turn before.
+at=$((t0 + 800))
+for was in null '"background"'; do
+  jq -c --argjson w "$was" '.state = "working" | .reason = $w' "$dir/fleet/${twins[1]}.json" >"$work/twin.t" && mv -f "$work/twin.t" "$dir/fleet/${twins[1]}.json"
+  agy_says "${twins[1]}" Stop "$at" "$long" ',"fullyIdle":false,"backgroundTasks":[{"id":"s1","type":"shell","status":"running","command":"sleep 600"}]'
+  check "#1191: a turn that ends with a command still alive ends then, marked before as $was" "$(twin 1 '[.state, .reason, .state_at]')" "[\"working\",\"background\",$at]"
+  at=$((at + 100))
+done
+rm -f -- "${dir:?}/fleet/${twins[0]:?}.json" "${dir:?}/fleet/${twins[1]:?}.json"
+agy_says "${twins[0]}" PreToolUse "$t0" "" "$call"; agy_says "${twins[0]}" PreInvocation $((t0 + 5))
+check "#1191: a card first seen in the middle of a turn takes the first call as its prompt" "$(twin 0 '[.prompt.text, .turn_at]')" "[\"Read TASK.md\",$((t0 + 5))]"
+rm -f -- "${dir:?}/fleet/${twins[0]:?}.json"
+agy_says "${twins[0]}" PreToolUse "$t0" '""' "$call"; agy_says "${twins[0]}" PreInvocation $((t0 + 5)) '""'
+check "#1191: and with no prompt told, the turn begins at that call" "$(twin 0 .turn_at)" "$((t0 + 5))"
+said copilot "${twins[1]}" userPromptSubmitted "$t0" '"go on"'; said copilot "${twins[1]}" userPromptSubmitted $((t0 + 50)) '"go on"'
+check "#1191: Copilot says a prompt once, so the same words are a new one" "$(twin 1 '[.engine, .turn_at]')" "[\"copilot\",$((t0 + 50))]"
+rm -f -- "${dir:?}/fleet/${twins[0]:?}.json" "${dir:?}/fleet/${twins[1]:?}.json"
 
 # agy's tasks are its child shells. The tree as agy 1.5.17 draws it:
 # MCP servers as npm and uv, never a shell; each tool call as
