@@ -2,9 +2,10 @@
 
 ## Branch fix/queue-room (#1153, part of #968): an open Fleet queue leaves the cards their size
 - **Slice**: `wall.js` `underWall` says what stands under the wall and takes room: the finished cards' line, the Fleet queue's own line and its problem line, never the open list (`listTall`). `wallRoom`, `fillWall`, `followEdge` and the observer of what stands under the wall read it; the unseen copy (`wallProbe`) has its list folded; `runsOver` leaves the list out where a page too tall asks for a new look.
+- **Frame**: `grow.css` puts the frame's inner line under the orchestrator's figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it.
 - **Decided**: a click on the list measures nothing again, since it takes no room. The open list's scrollbar narrows the cards by its own width (15 px on Windows) and changes nothing else; hiding that under the wall's edge would put the Ledger's tab over a card.
 - **Left**: opening the list shows only its first line at the window's foot; the page does not move to it by itself. In a window so narrow that 15 px less puts the header on one more row (700 px), the cards move down by that row. Under 452 px a figure grows by 6 px beside the scrollbar.
-- **Verify**: `node --test src/*.test.js`; the wall suite's `open_list_moves_no_card`, `open_list_keeps_its_scrollbar`, `one_card_shrinks_no_wall`.
+- **Verify**: `node --test src/*.test.js`; the wall suite's `open_list_moves_no_card`, `open_list_keeps_its_scrollbar`, `frame_passes_behind_him`, `one_card_shrinks_no_wall`.
 - **Next**: review, green CI, merge; then the app is built and looked at with the list open.
 
 ## Branch test/limit-order-836 (#1149): two fleet tests set their order by an event, not by a time

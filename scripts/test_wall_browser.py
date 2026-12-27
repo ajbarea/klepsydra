@@ -3157,6 +3157,53 @@ def open_list_keeps_its_scrollbar(wall):
         seen.close()
 
 
+def frame_seen(page):
+    """How much of the frame's inner line shows on the orchestrator's card, in px: all of it, what something other than
+    his figure cuts, and what he hides. The line is drawn white, then black, on a page that stands still: a px that changes
+    fully is line, and one that does not has something over it."""
+    page.evaluate("() => { for (const v of document.querySelectorAll('video')) v.pause(); }")
+    box = page.locator("#wall > .card.orchestrator").bounding_box()
+    clip = {"x": int(box["x"]), "y": max(0, int(box["y"])), "width": int(box["width"]) + 1, "height": int(box["height"]) + 1}
+
+    shots = []
+    for more in ("#wall > .card.orchestrator > * { visibility: hidden !important; }", "#wall > .card.orchestrator .look { visibility: hidden !important; }", ""):
+        for ink in ("#fff", "#000"):
+            tag = page.add_style_tag(content=f"* {{ animation: none !important; transition: none !important; }} #wall .crest {{ visibility: hidden !important; }} #wall > .card.orchestrator::after {{ border-color: {ink} !important; }} {more}")
+            shots.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+            tag.evaluate("(e) => e.remove()")
+    return page.evaluate("""async (shots) => {
+      const px = await Promise.all(shots.map(async (s) => { const i = new Image(); i.src = 'data:image/png;base64,' + s; await i.decode();
+        const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return { w: i.width, d: c.getImageData(0, 0, i.width, i.height).data }; }));
+      const [line, bare, seen] = [0, 2, 4].map((k) => (at) => px[k].d[at] - px[k + 1].d[at]), got = { line: 0, cut: 0, at: [], hidden: 0 };
+      for (let at = 0; at < px[0].d.length; at += 4) {
+        if (line(at) < 250) continue;
+        got.line++;
+        if (bare(at) < 250) { got.cut++; if (got.at.length < 3) got.at.push([(at / 4) % px[0].w, Math.floor(at / 4 / px[0].w)]); } // not his doing: the bar, a plaque
+        else if (seen(at) < 60) got.hidden++;
+      }
+      return got;
+    }""", shots)
+
+
+def frame_passes_behind_him(wall):
+    """#1153: both lines of the orchestrator's frame pass behind his figure, and nothing but the crest, which stands on the
+    frame, cuts them: his head, over the card's edge on a grown card and on a scrolling one, hides the inner line, moving
+    or still, dark or light."""
+    for motion, scheme in (("reduce", "dark"), ("no-preference", "light")):
+        page = open_app(wall, 945, 510, motion=motion, scheme=scheme, init="window.__layout = 'B';")
+        for width, height, n, density, over in ((945, 510, 1, "auto", True), (945, 1000, 3, "auto", True), (1920, 1000, 5, "auto", False), (1920, 1000, 16, "comfortable", True), (945, 1000, 5, "compact", False), (1920, 1000, 20, "auto", False)):
+            page.set_viewport_size({"width": width, "height": height})
+            pick(page, density)
+            snap = crowd(n)
+            snap["sessions"][0]["background"] = {"agents": 2, "shells": 1}
+            refill(page, snap)
+            settled_in(page, snap)
+            worn = page.evaluate("(() => { const w = document.getElementById('wall').dataset; return [w.density, w.placed ?? '', w.fit ?? '', w.first ?? '']; })()")
+            got = frame_seen(page)
+            wall.check(got["line"] > 500 and not got["cut"] and (not over or got["hidden"] > 40), f"{n} at {width}x{height}, {density}, {motion}, {scheme}: the frame's line passes behind him and is whole elsewhere", [worn, got])
+        page.close()
+
+
 def hero_comes_back_from_compact(wall):
     """#388, #968: a wall shown compact (a short window) turns to full cards again once the window grows enough, in one
     step: no size in between is ever painted. Choosing Comfortable from Compact is one step too."""
@@ -12503,6 +12550,7 @@ def main() -> int:
             one_card_shrinks_no_wall,
             open_list_moves_no_card,
             open_list_keeps_its_scrollbar,
+            frame_passes_behind_him,
             served_lead_card_spans,
             bar_of_comfortable,
             note_clear_of_exchange,

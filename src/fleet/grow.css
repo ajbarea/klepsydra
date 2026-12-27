@@ -26,11 +26,12 @@
   box-shadow: none;
 }
 :root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { background: var(--hall-bg); }
-/* The frame's second line, and rays from behind him: drawn, never moving. */
+/* The frame's second line, and rays from behind him: drawn, never moving. The line lies under his figure, as the border does, so
+   neither crosses his face; what would lie over it at the card's foot, the bar and the crew's plaque, ends inside it. */
 :root:not(.served) .wall > .card.orchestrator::after {
   content: "";
   position: absolute;
-  z-index: 3;
+  z-index: 0;
   inset: calc(2 * var(--one));
   border: calc(1.5 * var(--one)) solid var(--frame);
   border-radius: calc(11 * var(--one));
@@ -50,6 +51,8 @@
   -webkit-mask-image: radial-gradient(circle var(--hall-r, 260px) at var(--at), #000 25%, transparent); /* raw-ok: a mask's full strength, no colour */
   mask-image: radial-gradient(circle var(--hall-r, 260px) at var(--at), #000 25%, transparent); /* raw-ok: a mask's full strength, no colour */
 }
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator > .actions { clip-path: inset(-4px 3.5px 3.5px round 0 0 8px 8px); }
+:root:not(.served) .wall[data-density="compact"] > .card.orchestrator .marks { clip-path: inset(0 0 3.5px 3.5px round 0 0 0 8px); }
 :root:not(.served) .wall > .card.orchestrator .name { color: var(--text); } /* his character's gold would read as amber here */
 :root:not(.served) .wall > .card.orchestrator .crest {
   grid-area: crest;
