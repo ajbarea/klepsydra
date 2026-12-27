@@ -32,7 +32,8 @@ export const KEYS = [
   { key: "c", on: ["needs"], by: "rooms", act: "copy", does: "Copy its link" },
   { key: "e", on: ["needs"], by: "rooms", act: "done", goes: "done", does: "Mark it done" },
   { key: "u", on: ["needs"], by: "rooms", act: "undo", does: "Undo that" },
-  { key: "Escape", on: ["needs"], by: "rooms", act: "back", does: "Close Needs you" },
+  { key: "Escape", on: ["needs"], by: "rooms", act: "back", layouts: ["B", "D"], does: "Close Needs you" },
+  { key: "Escape", on: ["needs"], by: "rooms", act: "back", layouts: ["E"], does: "Fold open details, then close Needs you" },
 
   { key: "/", on: ["settings"], by: "settings", act: "search", goes: "search", does: "Search the settings" },
   { key: "Escape", on: ["settings"], by: "settings", act: "back", goes: "wall", does: "Clear the search, then back to the wall" },
@@ -42,6 +43,11 @@ export const KEYS = [
   { key: "0", ctrl: true, on: ["drawer"], by: "drawer", act: "text-reset", does: "Text back to 100%" },
   { key: "ArrowLeft", on: ["drawer"], by: "drawer", act: "wider", does: "Wider and narrower, from its edge" },
   { key: "ArrowRight", on: ["drawer"], by: "drawer", act: "narrower", does: "Wider and narrower, from its edge" },
+  { key: "PageUp", on: ["drawer"], by: "drawer", act: "wider", does: "Wider and narrower, from its edge" },
+  { key: "PageDown", on: ["drawer"], by: "drawer", act: "narrower", does: "Wider and narrower, from its edge" },
+  { key: "Home", on: ["drawer"], by: "drawer", act: "narrowest", does: "Narrowest and widest, from its edge" },
+  { key: "End", on: ["drawer"], by: "drawer", act: "widest", does: "Narrowest and widest, from its edge" },
+  { key: "Enter", on: ["drawer"], by: "drawer", act: "edge-shut", does: "Close it, from its edge" },
   { key: "Escape", on: ["drawer"], by: "drawer", act: "shut", goes: "shut", does: "Leave full screen, then close" },
 
   { key: "a", on: ["agents", "needs"], by: "rooms", act: "agents", goes: "agents", does: "Show the agents" },
@@ -69,7 +75,7 @@ export function keyRow(e, by, view, may = () => true) {
 /** The keys that do on `view` what the button named `goes` does. */
 export const keysTo = (goes, view) => KEYS.filter((r) => r.on.includes(view) && (r.goes?.[view] ?? r.goes) === goes);
 
-const CAPS = { Escape: "Esc", ArrowLeft: "←", ArrowRight: "→", ArrowDown: "↓", ArrowUp: "↑", " ": "Space" };
+const CAPS = { Escape: "Esc", ArrowLeft: "←", ArrowRight: "→", PageUp: "PgUp", PageDown: "PgDn", ArrowDown: "↓", ArrowUp: "↑", " ": "Space" };
 /** `row`'s key as its caps say it: ["Ctrl", ","]. */
 export const capsOf = (row) => [...(row.ctrl ? ["Ctrl"] : []), CAPS[row.key] ?? (row.key.length === 1 ? row.key.toUpperCase() : row.key)];
 /** The first key that does `act`, in words: "Ctrl+,". */

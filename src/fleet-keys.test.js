@@ -7,7 +7,7 @@ import { KEYS, capsOf, keyFor, keyRow, keySheet, keysTo, typingIn, wearKeys } fr
 
 globalThis.window ??= {};
 const { keyAction } = await import("./fleet/rooms.js");
-const { textKey } = await import("./fleet/sidepanel.js");
+const { separatorKey, textKey } = await import("./fleet/sidepanel.js");
 
 const press = (row, more = {}) => ({ key: row.key, ctrlKey: Boolean(row.ctrl), metaKey: false, altKey: false, repeat: false, defaultPrevented: false, ...more });
 const VIEWS = ["agents", "day", "needs"];
@@ -40,6 +40,9 @@ test("the rooms do what the list says, on its views and no other", () => {
 
 test("a drawer's text keys are those the list names", () => {
   for (const [act, by] of [["text-up", 1], ["text-down", -1], ["text-reset", 0]]) assert.equal(textKey(press(KEYS.find((r) => r.act === act))), by, act);
+  const to = (row) => separatorKey(row.key, "docked", 500, 800);
+  const edge = { wider: (t) => t.width > 500 && t.width < 800, narrower: (t) => t.width < 500, narrowest: (t) => t.width < to({ key: "PageDown" }).width, widest: (t) => t.width === 800, "edge-shut": (t) => t.view === "shut" };
+  for (const [act, is] of Object.entries(edge)) for (const row of KEYS.filter((r) => r.act === act)) assert.ok(is(to(row)), `${act}: ${row.key}`);
 });
 
 test("a letter is itself with Caps Lock or Shift; Ctrl makes it another key", () => {
@@ -102,15 +105,15 @@ function byHand(text) {
     const act = /data-act="([\w-]+)"/.exec(attrs)?.[1];
     if (act ? cap && cap !== keyFor(act) : cap && cap !== "Ctrl") found.push(cap); // Ctrl with the wheel is no key of the list
   }
-  for (const [, key] of text.matchAll(/title["']?\s*[=:]\s*["'`][^"'`]*\((Esc|Escape|Enter|Space|Tab|(?:Ctrl|Cmd|Alt|Shift)\b[^)]*|.)\)["'`]/g)) found.push(key);
-  for (const [, key] of text.matchAll(/["'`][^"'`]*\((Esc|Enter|Ctrl\+[^)]+)\)["'`]/g)) found.push(key);
+  // Whatever the words are for: a string that ends in a key in brackets.
+  for (const [, key] of text.matchAll(/["'`][^"'`\n]*\((Esc|Escape|Enter|Space|Tab|Home|End|(?:Ctrl|Cmd|Alt|Shift)\b[^)"'`]*|[A-Z0-9/?,])\)["'`]/g)) found.push(key);
   return found;
 }
 
 test("no key is named by hand: a button wears it from the list", () => {
   const files = ["src/wall.html", ...["src/fleet", "src/settings"].flatMap((d) => readdirSync(new URL(`../${d}`, import.meta.url)).filter((f) => f.endsWith(".js")).map((f) => `${d}/${f}`))];
   for (const file of files) if (file !== "src/fleet/keys.js") assert.deepEqual(byHand(readFileSync(new URL(`../${file}`, import.meta.url), "utf8")), [], file);
-  for (const planted of ['<button aria-keyshortcuts="A">', 'b.setAttribute("aria-keyshortcuts", "A")', "<kbd>A</kbd>", '<kbd data-act="done">D</kbd>', 'b.title = "Close (Esc)";', 'title="Needs you (N)"', '{ title: "Settings (Ctrl+,)" }', 'open ? "Leave full screen (Esc)" : "Full screen"'])
+  for (const planted of ['<button aria-keyshortcuts="A">', 'b.setAttribute("aria-keyshortcuts", "A")', "<kbd>A</kbd>", '<kbd data-act="done">D</kbd>', 'b.title = "Close (Esc)";', 'title="Needs you (N)"', '{ title: "Settings (Ctrl+,)" }', 'open ? "Leave full screen (Esc)" : "Full screen"', 'done.title = writer ? "Remove this item (E)" : "Off"', 'b.setAttribute("title", "Done (E)")'])
     assert.equal(byHand(planted).length > 0, true, planted);
   for (const fine of ['<kbd data-act="done">E</kbd>', "<kbd>Ctrl</kbd> + scroll", 'title="Sessions (all)"']) assert.deepEqual(byHand(fine), [], fine);
 });

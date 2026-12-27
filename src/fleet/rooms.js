@@ -202,7 +202,7 @@ export const TIP_HOVER_MS = 400;
  * lets it through, unless the tip names Escape as its button's key: then it
  * does that too (#1129). With no tip shown it stays the wall's back key.
  */
-export function wireTips(segs, doc = document) {
+export function wireTips(segs, doc = document, onTip = () => {}) {
   let hovered = null; // the segment the pointer has rested on
   let focused = null; // the segment Tab brought focus to
   let shown = null;
@@ -211,6 +211,7 @@ export function wireTips(segs, doc = document) {
   const paint = () => {
     shown = hovered ?? focused;
     for (const s of segs) s.classList.toggle("tip-on", s === shown);
+    onTip();
   };
   doc.addEventListener(
     "pointerdown",
@@ -308,6 +309,7 @@ export function createRooms({
 
   let layout = parseLayout(savedLayout);
   let at = { base: "agents", open: false }; // go()'s state
+  const tipped = []; // the header's buttons that show a tip
   let told = "agents"; // the view onView last heard of
   const phone = matchMedia("(max-width: 640px)"); // rooms.css: there the tabs pick, and each view is the page
   const covers = () => layout !== "E" || phone.matches;
@@ -327,8 +329,8 @@ export function createRooms({
     name: "needs", title: "Needs you", dialog: drawer, content: slot, button: needsPill, tab, edge,
     active: () => inDrawer(),
     wireButton: false,
-    // Its Escape is the page's too: an open row has it first, and outside the drawer a message.
-    escapes: (modal) => !(expandedKey && room.contains(doc.activeElement)) && (modal || panel.dialog.contains(doc.activeElement) || !toastCtl.count()),
+    // Its Escape is the page's too: an open row has it first, and outside the drawer a message or a tip.
+    escapes: (modal) => !(expandedKey && room.contains(doc.activeElement)) && (modal || panel.dialog.contains(doc.activeElement) || !(toastCtl.count() || tipOff())),
     onOpen: () => {
       at = go(at, "needs", covers());
       settle();
@@ -376,9 +378,13 @@ export function createRooms({
     }
   }
 
-  /** Whether Esc has something else to do before it leaves Today: a drawer, a card, a pinned stream, a message, or the tip of another button Tab came to. */
+  /** Whether Esc has something else to do before it leaves Today: a drawer, a card, a pinned stream, a message, or the tip of another button. */
   const escTaken = () => (at.open && inDrawer()) || escapeHeld() || toastCtl.count() > 0 || Boolean(doc.activeElement?.closest?.("dialog[open]"))
-    || (doc.activeElement !== agentsPill && Boolean(doc.activeElement?.classList?.contains("tip-on")));
+    || tipOff(agentsPill);
+  /** Whether the header shows the tip of a button other than `mine`: Escape hides that first. */
+  function tipOff(mine = null) {
+    return tipped.some((s) => s !== mine && s.classList.contains("tip-on"));
+  }
   /** The keys the header's buttons name: those that do on this view, as it stands, what the button does (#1129). */
   function paintKeys() {
     const view = shown();
@@ -386,6 +392,11 @@ export function createRooms({
     wearKeys(needsPill, to("needs"), "Needs you");
     wearKeys(agentsPill, to("agents"));
     if (dayPill) wearKeys(dayPill, to("day"));
+  }
+  /** What has Escape first came or went. */
+  function paintEscape() {
+    paintKeys();
+    panel.markKeys();
   }
   /** Done and Answer name their key on the row the keys act on, and on no other. */
   function rowKeys(row, current) {
@@ -845,12 +856,12 @@ export function createRooms({
   needsPill.addEventListener("click", toggleNeeds);
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: inside(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
-  if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill, ...named].filter(Boolean), doc);
+  if (agentsPill.closest?.(".view-switch")) {
+    tipped.push(...[agentsPill, dayPill, ...named].filter(Boolean));
+    wireTips(tipped, doc, paintEscape);
+  }
   // A message has Escape first, and so has a drawer the focus is in.
-  toastCtl.watch?.(() => {
-    paintKeys();
-    panel.markKeys();
-  });
+  toastCtl.watch?.(paintEscape);
   doc.addEventListener("focusin", paintKeys);
   doc.addEventListener("focusout", () => queueMicrotask(paintKeys));
   for (const t of tabs.querySelectorAll("[data-view]")) t.addEventListener("click", () => setView(t.dataset.view));
