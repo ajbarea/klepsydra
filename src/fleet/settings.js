@@ -716,7 +716,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   markKeys();
 
   function onKeyDown(e) {
-    if (container.hidden || e.defaultPrevented || e.altKey || document.querySelector("dialog:modal, :popover-open")) return; // a question's keys are its own, and a sheet's over the page
+    if (container.hidden || e.defaultPrevented || e.altKey || document.querySelector("dialog:modal, :popover-open:not(.tip-box)")) return; // a question's keys are its own, and a sheet's over the page
     const at = e.target instanceof HTMLElement ? e.target : null;
     const act = keyRow(e, "settings", "settings")?.act;
     if (act === "search" && !typingIn(at)) {

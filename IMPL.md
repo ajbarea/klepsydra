@@ -1,5 +1,26 @@
 # IMPL: klepsydra main
 
+## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
+- **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.
+- **Decided**:
+  - `popover="manual"`: the top layer, over any drawer, and Escape stays ours (`hint` and `auto` shut themselves on it). The browser places it: `position-area`, `position-try-fallbacks`, `position-visibility` (Chromium 125 and later; WebView2 is evergreen, 155 here).
+  - The box takes no press: it lies over other buttons, so a press goes to what is under it and hides it, as with the browser's own. Whether the pointer is on it (or on the way there) is told by place, never by the event's target.
+  - A page key that opens a dialog over a tip takes the tip away. So does scrolling its button out of sight.
+  - The element is marked with `data-tip-on`, not a class: classes are the page's to read and to write.
+  - Escape is spent on a tip that shows, unless the tip names Esc as its button's key (#1129).
+  - A hover needs the pointer to move: a button that a new layout slides under a still pointer names nothing (Escape after a click in Streams was spent on such a tip). Focus that Tab brings shows its own tip over a hover's.
+  - The box is hidden from a screen reader: the element's own name has the words, and `aria-description` what they add.
+  - While a tip shows, one MutationObserver follows the page; none does otherwise. It must write nothing that is already so: the same `hidden` again was an endless loop.
+- **The count** (Dec 26, 2026; `title` by hand is counted per file in `scripts/ui-raw-counts.json` and may only go down):
+  - Moved in PR 1, in HTML: Rush, Other engines, Ignite the forge, the two edge tabs, a card's ledger chip, Clear, the browser chip. In code: New session, Settings, a card's GitHub mark, Open terminal, Session actions, Play, its ask, place row, engine and account, the session view's Open terminal, CI, Fleet, Needs you's link, Copy link, Done and Answer, Settings' search, back and clear, a drawer's full screen and close, sign-in's hold button, Streams' Pin, Unpin and Open terminal, the phone's What's new. New: a card's figure, the window's three caption buttons, a toast's Dismiss.
+  - Left for PR 2, text that is cut off or explained: `wall.js` 11 (voice, delegate, `+N more` twice, error, prompt and reply, wrap-up, why, receipt, partial, a CI run's address), `queue.js` 2, `queuepanel.js` 2, `clock.js` 1 (time spent), `dom.js` 1 (a note), `drawer.js` 1 (a row's name), `settings.js` 1 (a path), `workdrawer.js` 1; and the ring's svg `<title>`.
+  - Not moved: the meter (`index.html` 2, `strip.js`, `chipview.js`): its window is as small as its row, so a box in the page would be cut. #481 has it. Streams keeps its card.
+- **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_rules tooltips_wide tooltips_narrow`; `scripts/test_rooms_browser.py` (the view switch) and `--only keys-b`, `keys-e`, `keys-e2`, `keys-e3`.
+- **Reviewed**: r1 (fresh Opus, 22ba05f8): 1 Blocking (the tip swallowed clicks meant for the button under it), 3 Should-fix (gone after a card slide with motion on; Escape spent on a tip scrolled out of sight; an empty tip when the words went during the wait), 3 nits; all fixed.
+  r2 (fresh Opus, d1306c2c): r1's fixes hold; 3 Should-fix (a redraw that gave a button its focus back took a hover's tip away; the CI panel lay over a tip that then took the first Escape; a flaky wait in a browser case) and 3 nits (two rules no test held, spellings of `title`), all fixed. Two spellings stay unseen and are listed in `src/AGENTS.md`.
+  r3 (fresh Opus, 40ab43d3): 2 Should-fix from one line: `beforetoggle` hears dialogs too, so a drawer that opened by itself beside the page took a tip away, and it hid whether the dialog rule works. It minds popovers alone now; both cases are tests.
+- **Next**: PR #1165, review rounds (fresh Opus each, at most 5), green CI, merge; then PR 2. The app needs a build.
+
 ## Branch feat/keys-1129 (#1129, part of #1125): every shown shortcut is true, and ? lists them all
 - **Slice**: `src/fleet/keys.js` is the one list. The handlers in `rooms.js`, `clock.js`, `wall.js` and `settings.js` look keys up in it; `wearKeys` puts them on a button (cap, title, `aria-keyshortcuts`); `keysheet.js` + `keysheet.css` draw the "?" sheet.
 - **Decided**: in Streams the Agents button names Esc, and T while a pinned stream, a card, a message or a drawer has Esc first. A drawer's x names Esc only while Esc shuts it. The sheet is a dialog of its own: a side drawer is one at a time and shut under Settings, and there is no shared dialog yet (said on #1125).

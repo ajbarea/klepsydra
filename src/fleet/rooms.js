@@ -10,6 +10,7 @@ import { startedNeeding } from "./model.js";
 import { createEdge, createSidePanel } from "./sidepanel.js";
 import { mark } from "./chipview.js";
 import { keyFor, keyRow, keysTo, typingIn, wearKeys } from "./keys.js";
+import { setTip } from "./tips.js";
 
 export const LAYOUTS = ["B", "D", "E"];
 export const DEFAULT_LAYOUT = "B";
@@ -189,81 +190,9 @@ const button = (doc, cls, text, label) => {
   return b;
 };
 
-/** A hover waits this long before naming a segment, so a pointer passing over shows nothing. */
-export const TIP_HOVER_MS = 400;
-
-/**
- * The view switch's tooltips, one state in one place (WCAG 1.4.13). A tip
- * shows while a mouse or pen rests on its segment (after TIP_HOVER_MS), or
- * from when focus lands on it while the last key pressed was Tab until that
- * focus leaves: focus that a click, or any other key before it, brought names
- * nothing, so a key after a click never pins one. Leaving, a pointer press or
- * blur hides it. Escape hides a shown tip and is spent on it when pageKey
- * lets it through, unless the tip names Escape as its button's key: then it
- * does that too (#1129). With no tip shown it stays the wall's back key.
- */
-export function wireTips(segs, doc = document, onTip = () => {}) {
-  let hovered = null; // the segment the pointer has rested on
-  let focused = null; // the segment Tab brought focus to
-  let shown = null;
-  let tabbed = false; // the last input was Tab, so the next focus is the keyboard's
-  let timer = 0;
-  const paint = () => {
-    shown = hovered ?? focused;
-    for (const s of segs) s.classList.toggle("tip-on", s === shown);
-    onTip();
-  };
-  doc.addEventListener(
-    "pointerdown",
-    () => {
-      tabbed = false;
-    },
-    true,
-  );
-  doc.addEventListener("keydown", (e) => {
-    tabbed = e.key === "Tab";
-    if (e.key !== "Escape" || !shown) return;
-    if (!pageKey(e, { typing: typingIn(doc.activeElement), modal: Boolean(doc.querySelector?.(OVERLAYS)) })) return;
-    const named = shown.getAttribute("aria-keyshortcuts")?.split(" ").includes("Escape");
-    clearTimeout(timer);
-    hovered = null;
-    focused = null;
-    paint();
-    if (!named) e.preventDefault(); // spent: the rooms' back key reads defaultPrevented
-  });
-  for (const seg of segs) {
-    // A tap's pointerdown follows its pointerenter at once and clears the wait, so touch names nothing.
-    seg.addEventListener("pointerenter", () => {
-      timer = setTimeout(() => {
-        hovered = seg;
-        paint();
-      }, TIP_HOVER_MS);
-    });
-    seg.addEventListener("pointerleave", () => {
-      clearTimeout(timer);
-      if (hovered === seg) hovered = null;
-      paint();
-    });
-    seg.addEventListener("pointerdown", () => {
-      clearTimeout(timer);
-      hovered = null;
-      focused = null;
-      paint();
-    });
-    seg.addEventListener("focus", () => {
-      focused = tabbed ? seg : null;
-      paint();
-    });
-    seg.addEventListener("blur", () => {
-      if (focused === seg) focused = null;
-      paint();
-    });
-  }
-}
-
 /**
  * Wire the rooms. `nodes`: Needs you's toggle (`needsPill`), the view
- * switch's segments (`agentsPill`, `dayPill`), the bar's other icons with a name to show (`named`), the phone tabs,
+ * switch's segments (`agentsPill`, `dayPill`), the phone tabs,
  * the Needs you room, the empty dialog that is its drawer in Amber Door (`drawer`) with its `tab`, and the toast.
  * `cards()` is the wall's last painted cards; `makeFace(card)` a portrait
  * element for a blocked row; `focusCard(id)` shows a card on the wall;
@@ -275,7 +204,8 @@ export function wireTips(segs, doc = document, onTip = () => {}) {
  * Door's drawer opening or shutting beside it does not;
  * `poolShows()` whether Today is on screen with its amber pool, which then
  * answers a new ask itself, unless the drawer lies over it; `escapeHeld()`
- * whether Today takes Escape for itself first (a card, a pinned stream).
+ * whether Today takes Escape for itself first (a card, a pinned stream);
+ * `tips` is the page's tooltip (tips.js wireTips), which has Escape first while it shows.
  */
 export function createRooms({
   doc = document,
@@ -295,10 +225,11 @@ export function createRooms({
   onView = () => {},
   poolShows = () => false,
   escapeHeld = () => false,
+  tips = { shown: null, watch: () => {} },
   countAll = null, // how many cards are under the tab, where it counts them all and not only the working ones
   now = () => new Date(),
 }) {
-  const { needsPill, agentsPill, dayPill = null, named = [], tabs, room, drawer, tab, toast } = nodes;
+  const { needsPill, agentsPill, dayPill = null, tabs, room, drawer, tab, toast } = nodes;
   const groupsBox = room.querySelector(".ny-groups");
   const sub = room.querySelector(".ny-sub");
   const problemLine = room.querySelector(".ny-problem");
@@ -309,7 +240,6 @@ export function createRooms({
 
   let layout = parseLayout(savedLayout);
   let at = { base: "agents", open: false }; // go()'s state
-  const tipped = []; // the header's buttons that show a tip
   let told = "agents"; // the view onView last heard of
   const phone = matchMedia("(max-width: 640px)"); // rooms.css: there the tabs pick, and each view is the page
   const covers = () => layout !== "E" || phone.matches;
@@ -330,7 +260,7 @@ export function createRooms({
     active: () => inDrawer(),
     wireButton: false,
     // Its Escape is the page's too: an open row has it first, and outside the drawer a message or a tip.
-    escapes: (modal) => !(expandedKey && room.contains(doc.activeElement)) && (modal || panel.dialog.contains(doc.activeElement) || !(toastCtl.count() || tipOff())),
+    escapes: (modal, close) => !(expandedKey && room.contains(doc.activeElement)) && (modal || panel.dialog.contains(doc.activeElement) || !(toastCtl.count() || tipOff(close))),
     onOpen: () => {
       at = go(at, "needs", covers());
       settle();
@@ -381,9 +311,9 @@ export function createRooms({
   /** Whether Esc has something else to do before it leaves Today: a drawer, a card, a pinned stream, a message, or the tip of another button. */
   const escTaken = () => (at.open && inDrawer()) || escapeHeld() || toastCtl.count() > 0 || Boolean(doc.activeElement?.closest?.("dialog[open]"))
     || tipOff(agentsPill);
-  /** Whether the header shows the tip of a button other than `mine`: Escape hides that first. */
+  /** Whether a tip other than `mine`'s shows: Escape hides that first. */
   function tipOff(mine = null) {
-    return tipped.some((s) => s !== mine && s.classList.contains("tip-on"));
+    return Boolean(tips.shown) && tips.shown !== mine;
   }
   /** The keys the header's buttons name: those that do on this view, as it stands, what the button does (#1129). */
   function paintKeys() {
@@ -469,7 +399,7 @@ export function createRooms({
       for (const l of item.links) {
         // A link the app would not open (not https, or re-encoded from how the file writes it) copies instead.
         const b = button(doc, l.opens ? "ny-link" : "ny-link ny-link-copy", l.label, `${l.opens ? "Open" : "Copy"} ${l.label}`);
-        b.title = l.opens ? l.url : `${l.url} (copies; it opens from the file only as written)`;
+        setTip(b, l.opens ? l.url : `${l.url} (copies; it opens from the file only as written)`);
         b.dataset.url = l.url;
         links.append(b);
       }
@@ -481,7 +411,7 @@ export function createRooms({
       const inLinks = layout === "E";
       const c = button(doc, inLinks ? "ny-link ny-link-copy ny-copy" : "ny-copy", "Copy link", `Copy link: ${item.title}`);
       c.dataset.url = item.links[0].url;
-      c.title = item.links[0].url;
+      setTip(c, item.links[0].url);
       (inLinks ? links : acts).append(c);
     }
     const done = button(doc, "ny-done", "Done", `Done: ${item.title}`);
@@ -856,10 +786,7 @@ export function createRooms({
   needsPill.addEventListener("click", toggleNeeds);
   agentsPill.addEventListener("click", () => setView("agents", { focusTo: inside(doc.activeElement) ? agentsPill : false }));
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
-  if (agentsPill.closest?.(".view-switch")) {
-    tipped.push(...[agentsPill, dayPill, ...named].filter(Boolean));
-    wireTips(tipped, doc, paintEscape);
-  }
+  tips.watch(paintEscape);
   // A message has Escape first, and so has a drawer the focus is in.
   toastCtl.watch?.(paintEscape);
   doc.addEventListener("focusin", paintKeys);

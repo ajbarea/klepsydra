@@ -113,7 +113,7 @@ def mark_shows_only_what_is_new(wall):
         got = page.evaluate(STATE)
         wall.check(got["icon"] and got["mark"] == shows and (got["name"] != "What's new") == shows and not got["open"], f"{what}, said in its name too, and nothing opens by itself", got)
     said = "What's new: 17 changes since you last looked, made by "
-    wall.check(got["name"].startswith(said) and page.text_content("#whatsnew-open .vs-tip") == got["name"], "its name and its tip say how many, and who made them", got["name"])
+    wall.check(got["name"].startswith(said) and page.get_attribute("#whatsnew-open", "data-tip") == got["name"], "its name and its tip say how many, and who made them", got["name"])
     was = got["name"]
     page.evaluate("window.__theme.onmessage('professions')")
     page.wait_for_function("document.documentElement.dataset.theme === 'professions'")

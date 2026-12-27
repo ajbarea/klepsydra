@@ -51,8 +51,14 @@ function page() {
       heard,
       attrs: {},
       classList: { toggle: (c, on) => (on ? set.add(c) : set.delete(c)), contains: (c) => set.has(c) },
+      getAttribute(k) {
+        return this.attrs[k] ?? null;
+      },
       setAttribute(k, v) {
         this.attrs[k] = v;
+      },
+      removeAttribute(k) {
+        delete this.attrs[k];
       },
       addEventListener: (type, f) => (heard[type] = f),
       closest() {
@@ -113,7 +119,7 @@ test("a press is sent by name, the buttons' place once for each change, and a wi
     ["caption_press", { button: "close" }],
   ]);
   hear({ over: "maximize", down: false, maximized: true });
-  assert.deepEqual([buttons[1].classList.contains("over"), buttons[1].attrs["aria-label"], box.classList.contains("maximized")], [true, "Restore", true]);
+  assert.deepEqual([buttons[1].classList.contains("over"), buttons[1].attrs["aria-label"], buttons[1].attrs["data-tip"], box.classList.contains("maximized")], [true, "Restore", "Restore", true]);
   hear({ over: "close", down: true });
   assert.deepEqual([buttons[2].classList.contains("down"), buttons[1].classList.contains("over")], [true, false]);
   assert.ok(!box.classList.contains("asleep"));
