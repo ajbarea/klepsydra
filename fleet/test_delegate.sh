@@ -424,6 +424,48 @@ out=$(dl --kind review --dir "$repo" "$work/task.md")
 check "a mark whose reset has passed skips nothing" "$(field "$out" engine)" "copilot"
 rm -f "$spentf"
 
+echo "names (#1185)"
+mode agy ok; mode copilot ok
+name_of() { jq -r '.name // "none"' "$work/state/delegate/$1/meta.json"; } # ID
+named() { local o; o=$(dl --engine agy --dir "$repo" --name "$1" "$work/task.md"); name_of "$(field "$o" id)"; } # NAME: what the record keeps
+titled() { local o; printf '%b' "$1" >"$work/titled.md"; o=$(dl --engine agy --dir "$repo" "$work/titled.md"); name_of "$(field "$o" id)"; } # TASK TEXT, printf escapes
+check "--name is kept in the job's record" "$(named 'Papers on agent safety, Dec 27')" "Papers on agent safety, Dec 27"
+check "--name keeps a leading # and what looks like code, as text" "$(named '#1185 $(id) `id` <b>x</b> #{pane_pid} %s')" '#1185 $(id) `id` <b>x</b> #{pane_pid} %s'
+check "control characters, line breaks and direction marks leave --name" "$(named $'a\tb\nc\e]0;x\a d\u202ee\u0085f')" "a b c ]0;x de f"
+check "a long --name is cut at a word, near 60 characters" "$(named 'one two three four five six seven eight nine ten eleven twelve thirteen')" "one two three four five six seven eight nine ten eleven…"
+check "one long word is cut at 60" "$(named "$(printf 'x%.0s' $(seq 90))")" "$(printf 'x%.0s' $(seq 60))…"
+check "without --name: the first line of the task that holds words, without its heading marks" "$(titled '\n---\n<!-- budget: 200 words -->\n## Task: **Bug hunt** in `src`\r\nMore\n')" "Bug hunt in src"
+check "a list line and a quote give their words; a # with no space stays" "$(titled '- [ ] first thing\n')|$(titled '> quoted\n')|$(titled '#1185 is next\n')" "first thing|quoted|#1185 is next"
+check "letters of any script are words" "$(titled '日本語の調査\n')" "日本語の調査"
+check "a task with no words has no name" "$(titled '***\n!!!\n')" ""
+n0=$(runs)
+check "a --name with no words, and one that holds a secret, are refused and nothing runs" \
+  "$(for x in '' '!!' "ghp_$(printf 'a%.0s' $(seq 36))"; do bash "$delegate" --dir "$repo" --name "$x" "$work/task.md" >/dev/null 2>&1; echo -n "$? "; done)$(( $(runs) - n0 ))" "2 2 2 0"
+check "and the refusal does not repeat the secret" "$(bash "$delegate" --dir "$repo" --name "ghp_$(printf 'a%.0s' $(seq 36))" "$work/task.md" 2>&1 | grep -c ghp_)" "0"
+o=$(dl --engine agy --dir "$repo" --name 'Named job' "$work/task.md"); idn=$(field "$o" id)
+idold=0101-000000-aaaa; mkdir -p "$work/state/delegate/$idold"
+printf '{"kind":"ci","mode":"print","engine":"copilot","model":"m","status":"ok"}\n' >"$work/state/delegate/$idold/meta.json"
+idnew=0101-000000-bbbb; mkdir -p "$work/state/delegate/$idnew"
+printf '{"kind":"research","mode":"print","name":""}\n' >"$work/state/delegate/$idnew/meta.json"
+check "ls ends with the name; an old job says its kind and engine, one with no engine yet its kind" \
+  "$(bash "$delegate" ls 2>/dev/null | grep -E "^($idn|$idold|$idnew) " | sort | cut -d' ' -f2-)" \
+  $'print copilot m ok turn=0 CI triage, Copilot\nprint - - ? turn=0 Research\nprint agy gemini-4-hydrogen-high ok turn=0 Named job'
+# The card's name comes from the hook, which reads the same record: both say the same of an old job.
+hook_says() { # ENGINE ID: the title the engine hook gives a session in job ID's folder
+  printf '{"conversationId":"11111111-2222-4333-8444-555555555555","workspacePaths":["%s"]}' "$work/state/delegate/$2/work" |
+    KLEPSYDRA_FLEET_HOOK="$work/bin/cardhook" bash "$root/hooks/klepsydra-engine.sh" "$1" "$([[ $1 == agy ]] && echo SessionStart || echo sessionStart)" | jq -r .session_title
+}
+printf '#!/bin/sh\ncat\n' >"$work/bin/cardhook"
+same=""
+for k in research draft review ci; do
+  for e in agy copilot; do
+    printf '{"kind":"%s","mode":"print","engine":"%s"}\n' "$k" "$e" >"$work/state/delegate/$idold/meta.json"
+    [[ "$(bash "$delegate" ls 2>/dev/null | sed -n "s/^$idold .* turn=0 //p")" == "$(hook_says "$e" "$idold")" ]] || same+="$k/$e "
+  done
+done
+check "the hook and ls give an old job the same words, for every kind and engine" "[$same] $(hook_says agy "$idn")" "[] Named job"
+rm -rf -- "${work:?}/state/delegate/${idold:?}" "${work:?}/state/delegate/${idnew:?}"
+
 echo "refusals"
 n0=$(runs)
 out=$(FLEET_MIN_AVAIL_MB=999999999 bash "$delegate" --dir "$repo" "$work/task.md" 2>/dev/null); rc=$?
@@ -495,8 +537,11 @@ echo "interactive lane (agy)"
 wait_sent() { local _; for _ in $(seq 80); do grep -q -- "$1" "$work/sent.log" 2>/dev/null && return 0; sleep 0.5; done; return 1; } # PATTERN
 : >"$work/sent.log"
 out=$(KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION=11111111-2222-4333-8444-555555555555 KERYX_VOICE=bf_emma \
-  dl --interactive --engine agy --kind research --notify %5 --dir "$repo" "$work/task.md"); rc=$?
+  dl --interactive --engine agy --kind research --notify %5 --dir "$repo" --name "PR #7 #(touch $work/ran) #{pane_pid} #[fg=red]" "$work/task.md"); rc=$?
 id=$(field "$out" id)
+lane=$(jq -r .pane "$work/state/delegate/$id/meta.json")
+check "#1185: the window keeps its machine name; the readable one is the pane's title, never run or expanded by tmux" \
+  "$(tmux -L "$sock" display-message -p -t "$lane" '#{window_name}|#{pane_title}' | sed 's/##/#/g') $([[ -e $work/ran ]] && echo ran)" "eng-agy-$id|PR #7 #(touch $work/ran) #{pane_pid} #[fg=red] "
 check "launch: working, with the pane and window named" "$rc $(field "$out" status) $(has "$out" 'window=eng-agy-')" "0 working yes"
 check "#884: the engine's window wears none of the caller's agent names" "$(cat "$STUB_DIR/$(last)/names")" ""
 check "#884: nor the tmux server it started" "$(tmux -L "$FLEET_SOCK" show-environment -g 2>/dev/null | grep -cE '^(KLEPSYDRA_(AGENT|SESSION)|KERYX_VOICE)=')" "0"

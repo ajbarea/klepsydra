@@ -8524,6 +8524,70 @@ HEADLESS_SAID = """() => { const row = document.querySelector('#water-clock .src
   return [row.getAttribute('aria-label'), tag ? [tag.querySelector('.w').textContent, tag.querySelector('.d').textContent] : null]; }"""
 
 
+def delegated_runs_named(wall):
+    """#1185: a job of `fleet delegate` has a name, so its run on the Timeline does too: pointing at the folded row lists
+    what ran then, each by name and engine; unfolded, pointing at a run says its name, its engine and how it ended. A name
+    is text, whatever it holds."""
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end = day["end"]
+    name = "Papers <b>on</b> agent safety"
+    for i, (title, engine, states) in enumerate([
+        (name, "agy", [[end - 9000, "working"], [end - 5000, "done"], [end - 4900, "ended"]]),
+        ("First look at #1190", "copilot", [[end - 8000, "working"], [end - 5500, "error"], [end - 5400, "ended"]]),
+        ("Just over", "agy", [[end - 600, "new"], [end - 599, "working"], [end - 20, "done"]]),
+        ("Just begun", "agy", [[end - 1, "new"]]),
+    ]):
+        day["sessions"][f"0d000000-0000-4000-8000-00000000000{i}"] = {
+            "states": states, "tools": [], "ships": [],
+            "who": {"name": title, "engine": engine, "repo": "klepsydra", "branch": "main", "face": "af_bella", "pane": False, "orch": False}}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    day_drawn(page)
+    painted(page, "window.__clockRunLabels().length >= 7")
+    labels = page.evaluate("window.__clockRunLabels()")
+    wall.check("Just over \u00b7 done" in labels and "Just begun \u00b7 running" in labels and "ajsoftworks \u00b7 running" in labels, "a job whose turn is over is done before its process is marked gone", labels)
+    rivers = page.evaluate("[...document.querySelectorAll('#water-clock .src .nm')].map((e) => e.textContent)")
+    wall.check(rivers.count("Headless runs") == 1 and name not in rivers and "First look at #1190" not in rivers,
+               "a named job adds no river of its own", rivers)
+
+    def said(kind, ago, want):
+        """What the card says on the row of `kind` that has `want` there, `ago` seconds back."""
+        stage, plot = page.locator("#wc-stage").bounding_box(), page.locator("#wc-plot").bounding_box()
+        x = plot["x"] + page.evaluate("window.__clockLayout.plotW") * (1 - ago / 86400)
+        got = None
+        for y in page.evaluate("(k) => window.__clockLayout.rows.filter((r) => r.kind === k).map((r) => r.y + r.h / 2)", kind):
+            page.evaluate("(y) => { const s = document.getElementById('wc-scroll'); s.scrollTop = y - s.clientHeight / 2; }", y)
+            laid(page)
+            page.mouse.move(x, stage["y"] + y - page.evaluate("document.getElementById('wc-scroll').scrollTop"))
+            laid(page)
+            got = page.evaluate("(() => { const t = document.getElementById('wc-tip'); return t.hidden ? null : [t.innerText, t.querySelectorAll('b').length]; })()")
+            if got and want in got[0]:
+                break
+        return got
+
+    both = said("headless", 7000, "First look")
+    wall.check(both and f"{name}, Antigravity: working" in both[0] and "First look at #1190, Copilot: working" in both[0] and both[1] == 0,
+               "the folded row names each run at the pointer, with its engine", both)
+    page.locator("#water-clock .src[data-key=h]").dispatch_event("click")
+    page.wait_for_timeout(SETTLE_MS)
+    listed = page.evaluate("[...document.querySelectorAll('#wc-detail .runs li')].map((e) => e.textContent)")
+    wall.check(f"{name}, Antigravity: done" in listed and "First look at #1190, Copilot: error" in listed, "opened, the row lists the runs with how each ended", listed)
+    wall.check(page.evaluate("document.scrollingElement.scrollHeight <= innerHeight"), "and the page still fits", None)
+    page.keyboard.press("Escape")
+    page.click("#wc-legend-toggle")
+    page.locator("#water-clock button.more").click()
+    page.wait_for_timeout(SETTLE_MS)
+    first, second = said("lane", 7000, name), said("lane", 7000, "First look")
+    wall.check(first and first[0].startswith(name) and "Antigravity, klepsydra; ran " in first[0] and "Result: done" in first[0] and first[1] == 0,
+               "unfolded, a run says its name, its engine, its repo and its result", first)
+    wall.check(second and "Copilot, klepsydra; ran " in second[0] and "Result: error" in second[0], "and one that failed says so", second)
+    page.close()
+
+
 def water_clock_fits(wall):
     """Today fits one screen (#699, #1016): at 1920x1080 the page never scrolls
     and the rows share the height left; a first visit gets one line that says
@@ -13006,6 +13070,7 @@ def main() -> int:
             calm_bar,
             calm_ink,
             calm_flow,
+            delegated_runs_named,
             water_clock_fits,
             water_clock_orchestrator,
             water_clock_orchestrator_handovers,

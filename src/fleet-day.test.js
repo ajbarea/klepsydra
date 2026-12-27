@@ -455,6 +455,34 @@ test("a session's role is the same for every status: a name or a pane makes a ri
   }
 });
 
+test("a delegated job has a name and stays a run, on the wall and in the day log (#1185)", () => {
+  const states = [[NOW - 900, "working"], [NOW - 60, "done"], [NOW - 30, "ended"]];
+  for (const engine of ["agy", "copilot", "claude"]) {
+    const who = { name: "Bug hunt", engine, repo: "klepsydra", pane: false, orch: false };
+    const day = { v: 1, sessions: { [A]: { states, tools: [], ships: [], who } } };
+    const s = { session_id: A, name: "Bug hunt", engine, status: "ended", status_at: NOW - 30, where: { repo: "klepsydra" } };
+    // Only Claude Code titles its terminal with its name, so only its name says there is one.
+    const want = engine === "claude" ? "agent" : "run";
+    for (const [from, sessions] of [["the log", []], ["the wall", [s]], ["the wall, live", [{ ...s, status: "working" }]]]) {
+      const [a] = fleetDay(day, sessions, [], NOW, TZ).agents;
+      assert.deepEqual([a.role, a.title, a.repo, a.engine], [want, "Bug hunt", "klepsydra", engine], `${engine}, from ${from}`);
+    }
+    const [inPane] = fleetDay({ v: 1, sessions: { [A]: { states, tools: [], ships: [], who: { ...who, pane: true } } } }, [], [], NOW, TZ).agents;
+    assert.equal(inPane.role, "agent", "a locked window is a river, as before");
+  }
+});
+
+test("a run never takes the PR or red CI of an agent on its branch (#1185)", () => {
+  const on = (pane, t) => ({ states: [[t, "working"]], tools: [], ships: [], who: { name: "x", engine: pane ? "claude" : "agy", repo: "klepsydra", branch: "feat/x", pane, orch: false } });
+  const ships = { branch_ships: [[NOW - 100, "pr_open", "klepsydra", "feat/x", 7]] };
+  const kinds = (fd, id) => fd.agents.find((a) => a.id === id).events.filter((e) => e.kind === "pr_open").length;
+  // The job starts after the worker that handed it out: the latest on the branch, and still not whose PR it is.
+  const both = fleetDay({ v: 1, sessions: { [A]: on(true, NOW - 5000), [B]: on(false, NOW - 500) }, ...ships }, [], [], NOW, TZ);
+  assert.deepEqual([kinds(both, A), kinds(both, B)], [1, 0]);
+  const alone = fleetDay({ v: 1, sessions: { [B]: on(false, NOW - 500) }, ...ships }, [], [], NOW, TZ);
+  assert.equal(kinds(alone, B), 1, "a run alone on its branch, such as an API job, keeps its own");
+});
+
 test("an ask counts from its own second: a span cut at now still says who waits", () => {
   for (let lag = 0; lag <= 30; lag += 1) {
     const t = NOW - lag;

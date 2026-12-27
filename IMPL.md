@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
+- **Slice**: `fleet/delegate.sh` keeps one `name` in `meta.json` (`--name`, else the task's first line with words; `plain_name`). `ls` and an interactive lane's pane title read it there. `hooks/klepsydra-engine.sh` finds the record beside the snapshot folder and hands the card's hook the name and the repo. The Timeline names each run with its engine and result, in its card and in the panel a click on the row opens.
+- **Decided**:
+  - The engine hook, not `klepsydra-fleet.sh`: only agy and Copilot sessions pay for the read, and the card, the day log and the phone follow by themselves.
+  - A name says there is a terminal only for a Claude session (`titlesTab`): only Claude Code titles its tab with it (`tabs.rs`). Else a named job would become a river with an Open terminal button that finds nothing.
+  - On a branch, an agent goes before a run for a PR or red CI (`day.js`): the job a worker hands out starts later on the same branch and would take them.
+  - tmux expands a pane title as a format, and `#(...)` in one is a shell command: every `#` is doubled.
+- **Left**: a job that ended before this has no name in the day log; its run says "work" until it leaves the 24 hours.
+- **Verify**: `make test-delegate test-engine`; `node --test src/fleet-day.test.js src/fleet-model.test.js`; `scripts/test_wall_browser.py delegated_runs_named`.
+
 ## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides
 - **Slice**: `src/fleet/grip.js` + `grip.css` are the one handle, taken out of the side drawer, which uses it now; it knows a drag, a key and a double click, and nothing of sizes. `src/fleet/viewsplit.js` has the session view's limits and what is kept.
 - **Decided**:
@@ -14,12 +24,12 @@
 - **Left**: WCAG 2.5.7 wants a way without a drag for a pointer alone; a drawer has its Full screen button, this handle has only its double click. A face that fills its picture has no handle in a window under 926 px (at full height), where neither side can give 48 px. The "?" sheet has no part for the session view, so its handle's keys are in the README alone.
 - **Verify**: `node --test src/fleet-grip.test.js src/fleet-viewsplit.test.js src/fleet-sidepanel.test.js src/fleet-drawers.test.js`; `scripts/test_wall_browser.py session_split session_view every_drawer ledger_snaps_by_drag ledger_separator_snaps_by_keyboard`.
 - **Reviewed**: r1 (fresh Opus, 2a3c720e): 1 Should-fix (a finger down after a palm left the drag stuck), 7 nits (rules without a test, no line in high contrast at rest, docs); all fixed. r2 (94006d49): clean; 3 nits, two fixed (a key or a drag against a limit overwrote the kept share; no test held a second pointer off), one left (above).
-- **Next**: #1180: a look at r2's fixes, green CI, merge. The app needs a build.
+- **Merged** Dec 27, 2026 (#1180, `df75baab`); #1171 is closed.
 
 ## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
 - **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
 - **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.
-- **Next**: review, green CI, merge, build. #1164 then merges main; its copy of this change is the same.
+- **Merged** Dec 26, 2026 (#1173, `a2af7daa`). #1164 was closed unmerged.
 
 ## Branch feat/tips-cut-1127 (#1127, second half): text that is cut off is said whole
 - **Slice (PR 2)**: `tips.js` finds cut text by itself: what the page's style shortens (an ellipsis, a line clamp) and is short of room now says all of its words in the same tooltip, wider (`is-text`). No call per place, so task lines, names and Streams' labels have it too, which never had one. The last 20 browser `title`s of the wall page are gone; `ui-raw-counts.json` allows none.

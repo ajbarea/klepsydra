@@ -48,6 +48,26 @@ check "$(run agy '{"conversationId":"11111111-2222-4333-8444-555555555555","tool
 check "$(run agy '{"conversationId":"11111111-2222-4333-8444-555555555555","toolCall":{"name":"manage_task","args":{"Action":"kill","TaskId":"task-1"}}}' PostToolUse)" \
   '{"session_id":"11111111-2222-4333-8444-555555555555","hook_event_name":"PostToolUse","cwd":"","transcript_path":"","prompt":"","last_assistant_message":"","tool_name":"TaskStop","tool_input":{"Action":"kill","TaskId":"task-1","task_id":"task-1"},"tool_response":null,"agent_id":"","engine":"agy","source":""}'
 
+# A `fleet delegate` job (#1185): the card has the name in the job's record and the repo it was started for,
+# never its snapshot folder.
+jobs="$work/state/delegate"
+job() { # ENGINE EVENT CWD [EXTRA JSON]: [title, cwd] as the card's hook gets them
+  FLEET_STATE="$work/state" run "$1" "{\"conversationId\":\"11111111-2222-4333-8444-555555555555\",\"workspacePaths\":[\"$3\"]${4:-}}" "$2" | jq -c '[.session_title, .cwd]'
+}
+mkdir -p "$jobs/1227-083807-361e/work" "$jobs/1227-083807-0001" "$jobs/1227-083807-0002" "$jobs/1227-083807-0003"
+printf '%s' '{"kind":"research","dir":"/repo/klepsydra","name":"Papers <b>on</b> $(id), \"Dec 27\""}' >"$jobs/1227-083807-361e/meta.json"
+check "$(job agy SessionStart "$jobs/1227-083807-361e/work")" '["Papers <b>on</b> $(id), \"Dec 27\"","/repo/klepsydra"]'
+check "$(job agy PreInvocation "$jobs/1227-083807-361e/work/" ',"title":"what the engine calls it"')" '["Papers <b>on</b> $(id), \"Dec 27\"","/repo/klepsydra"]'
+printf '%s' '{"kind":"ci","dir":"/repo/x"}' >"$jobs/1227-083807-0001/meta.json"
+check "$(job copilot sessionStart "$jobs/1227-083807-0001/work")" '["CI triage, Copilot","/repo/x"]' # an old job
+printf '%s' '{"kind":' >"$jobs/1227-083807-0002/meta.json"
+check "$(job agy SessionStart "$jobs/1227-083807-0002/work")" "[\"Antigravity\",\"$jobs/1227-083807-0002/work\"]" # a damaged record
+check "$(job agy SessionStart "$jobs/1227-083807-0003/work")" "[null,\"$jobs/1227-083807-0003/work\"]"          # none
+# Any other folder keeps its own name and place, one that only looks like a job's too.
+for d in /repo "$jobs/1227-083807-361e" "$jobs/1227-083807-361e/work/sub" "$jobs/../delegate/1227-083807-361e/work" "/else/delegate/1227-083807-361e/work"; do
+  check "$(job agy SessionStart "$d" ',"title":"own"')" "[\"own\",\"$d\"]"
+done
+
 # AGY Stop and PostToolUse harvest assistant reply from transcript
 mkdir -p "$work/logs"
 cat >"$work/logs/transcript.jsonl" <<'EOF'
@@ -76,7 +96,8 @@ printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/jq-args.log"\nexec "%s" "$@"\n' 
 chmod +x "$work/jq-args/jq"
 printf '%s\n' '{"type":"PLANNER_RESPONSE","content":"said in private"}' >"$work/logs2/transcript.jsonl"
 check "$(PATH="$work/jq-args:$PATH" run agy "{\"conversationId\":\"11111111-2222-4333-8444-555555555555\",\"transcriptPath\":\"$work/logs2/transcript.jsonl\"}" Stop | jq -r .last_assistant_message)" "said in private"
-check "$(grep -c -- --rawfile "$work/jq-args.log") $(grep -c 'said in private' "$work/jq-args.log")" "1 0"
+# (two: the reply, and a job's record)
+check "$(grep -c -- --rawfile "$work/jq-args.log") $(grep -c 'said in private' "$work/jq-args.log")" "2 0"
 
 # Turn boundary stops the search: turn one reply does not leak into turn two narration
 mkdir -p "$work/logs3"

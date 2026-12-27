@@ -1655,7 +1655,8 @@ logged": it cannot see a plain `flock`, so it never says free. While an
 older `fleet/heavy.sh`, which logs a run only once it ends, wrote in the last 24
 hours (a worktree not yet rebased), it says "1 or more in use" or "Unknown".
 Commits, PRs opened and merged, and red CI runs sit on the rivers; headless
-and delegated runs share one river at the bottom, which unfolds into lanes.
+and delegated runs share one river at the bottom, which unfolds into lanes. Point
+at a run, or click the river, for each run's name, engine and result.
 
 The streams take the window. Each one shows a face, a name above its water and, only when
 there is something to say, a small tag at the now edge: an ask, an API error, a queue over

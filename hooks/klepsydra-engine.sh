@@ -60,16 +60,31 @@ if [[ "$engine" == "agy" && ( "$target_event" == "Stop" || "$target_event" == "P
   fi
 fi
 
+# A job of `fleet delegate` runs in the snapshot folder beside its record: its card takes the record's name
+# and the repo it was started for (fleet/delegate.sh; docs/engines.md).
+record=/dev/null jobs=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/delegate
+if [[ $input == */delegate/*/work* ]]; then
+  cwd=$(printf '%s' "$input" | jq -r '.cwd // .workingDirectory // .workspacePaths[0] | strings' 2>/dev/null)
+  id=${cwd%/}; id=${id#"$jobs/"}; id=${id%/work}
+  [[ $id =~ ^[0-9]{4}-[0-9]{6}-[0-9a-f]{4}$ && ${cwd%/} == "$jobs/$id/work" && -f $jobs/$id/meta.json ]] && record=$jobs/$id/meta.json
+fi
+
 # The reply goes in through a file descriptor: any user may read a command line.
 printf '%s' "$input" | jq -c \
   --arg engine "$engine" \
   --arg event "$target_event" \
-  --rawfile last_msg <(printf '%s' "$last_msg") '
+  --rawfile last_msg <(printf '%s' "$last_msg") \
+  --arg record "$record" --rawfile job "$record" '
   def text: if type == "string" then . else "" end;
-  {
+  # One with no name (from before names, or a task with no words) says its kind and engine, as `fleet delegate ls` does.
+  def called: (.name | strings | select(. != "")) // ([
+    {research: "Research", draft: "Draft", review: "Review", ci: "CI triage"}[.kind | text],
+    {agy: "Antigravity", copilot: "Copilot"}[$engine]] | map(strings) | join(", "));
+  (if $record == "/dev/null" then null else ($job | try fromjson catch {} | objects) // {} end) as $job
+  | {
     session_id: ((.conversationId // .sessionId // .session_id) | text),
     hook_event_name: $event,
-    cwd: ((.cwd // .workingDirectory // (.workspacePaths[0])) | text),
+    cwd: (($job.dir | strings | select(startswith("/"))) // ((.cwd // .workingDirectory // (.workspacePaths[0])) | text)),
     transcript_path: ((.transcriptPath // .transcript_path) | text),
     prompt: ((.lastUserInput // .prompt) | text),
     last_assistant_message:
@@ -102,7 +117,7 @@ printf '%s' "$input" | jq -c \
     agent_id: ((.agentId // .agent_id) | text),
     engine: $engine,
     source: ((.source // .reason) | text),
-    session_title: ((.sessionTitle // .session_title // .title) | text),
+    session_title: (if $job then $job | called else (.sessionTitle // .session_title // .title) | text end),
     background_tasks: (
       if $engine == "agy" and .fullyIdle == true then []
       elif (.backgroundTasks // .background_tasks) != null then (.backgroundTasks // .background_tasks)

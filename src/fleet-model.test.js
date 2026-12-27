@@ -669,6 +669,9 @@ test("a card carries pill, ask, tone, dim, place and its voice as a tooltip", ()
   assert.equal(quiet.dim, true);
   assert.equal(quiet.ask, null);
   assert.equal(quiet.task, "No session name yet");
+  // A delegated job (#1185): its name on the card, as text, and no terminal to open for it.
+  const job = card(session({ name: "Papers <b>on</b> safety", engine: "agy", tmux: null }), CAST, NOW);
+  assert.deepEqual([job.task, job.jump], ["Papers <b>on</b> safety", { enabled: false, why: "it runs in no terminal" }]);
   const idle = card(session({ status: "working", status_at: ago(900), quiet_since: ago(720) }), CAST, NOW);
   assert.deepEqual(idle.pill, { label: "working?", age: "no activity for 12m", when: "12m quiet" });
 });

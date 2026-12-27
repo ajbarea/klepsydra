@@ -262,7 +262,18 @@ break every worktree.
 | Follow-up | none (start another call) | `fleet delegate msg ID TEXT` |
 | Stop | timeout, or it ends | `fleet delegate stop ID` |
 
-`fleet delegate ls` lists the lanes and their state, and `fleet delegate read ID`
+**The name.** `--name "Papers on agent safety, Dec 27"` says what a job is called.
+Without it, the first line of the task that holds words is the name. It is kept once,
+as `name` in the job's `meta.json`, and the card, the Timeline and `fleet delegate ls`
+all read it there. The engine hook (`hooks/klepsydra-engine.sh`) finds the record beside the
+snapshot folder the engine runs in, and gives the card the repo the job was started
+for as well. A name is plain text everywhere: control characters are taken
+out, it is cut at a word near 60 characters, and nothing runs it or reads it as
+markup. A job with no name says its kind and engine ("Research, Antigravity"). An
+interactive lane's window is still called `eng-<engine>-<id>`, because the watcher
+finds it by that; its pane's title is the name, until the engine sets a title of its own.
+
+`fleet delegate ls` lists the lanes, their state and their names, and `fleet delegate read ID`
 prints a lane's latest answer. State lives in `$FLEET_STATE/delegate/<id>/`
 (`meta.json`, `answer.md`, the engine's stderr, the lane's settings and last
 screen). Each call writes one
