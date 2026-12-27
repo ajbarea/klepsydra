@@ -4,7 +4,7 @@
 //! share on Windows, so one call reads a bounded part of it. Nothing is kept or
 //! written, and the phone server has no way in.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -43,6 +43,8 @@ pub struct Page {
     pub newer: u64,
     /// There is more after `newer` already.
     pub more: bool,
+    /// Another file has taken the last one's place: what was shown is gone.
+    pub anew: bool,
 }
 
 /// Whose transcript it is: each engine writes a shape of its own.
@@ -103,6 +105,18 @@ fn words(content: Option<&Value>) -> String {
     }
 }
 
+/// What the person typed or pasted: Claude Code puts a paste between two lines of its own.
+fn typed(content: Option<&Value>) -> String {
+    let mark = |l: &str| {
+        let l = l.strip_prefix("</").or_else(|| l.strip_prefix('<'));
+        l.and_then(|l| l.strip_prefix("pasted_content")?.strip_suffix('>'))
+            .is_some_and(|id| id.is_empty() || (id.starts_with(" id=\"") && id.ends_with('"')))
+    };
+    let text = words(content);
+    let kept: Vec<&str> = text.lines().filter(|l| !mark(l)).collect();
+    kept.join("\n").trim().to_owned()
+}
+
 /// Only a line Claude Code marks as a human's is the person's: a task's notice,
 /// another session's message and a summary are `user` lines too.
 fn by_a_human(v: &Value) -> bool {
@@ -131,14 +145,14 @@ fn claude(v: &Value) -> Vec<Said> {
         }],
     };
     match v.get("type").and_then(Value::as_str) {
-        Some("user") if by_a_human(v) => you(words(v.pointer("/message/content"))),
+        Some("user") if by_a_human(v) => you(typed(v.pointer("/message/content"))),
         // Typed while a turn ran.
         Some("attachment") => match v.get("attachment") {
             Some(a)
                 if a.get("type").and_then(Value::as_str) == Some("queued_command")
                     && by_a_human(a) =>
             {
-                you(words(a.get("prompt")))
+                you(typed(a.get("prompt")))
             }
             _ => Vec::new(),
         },
@@ -244,6 +258,7 @@ pub fn older(path: &Path, shape: Shape, before: Option<u64>) -> Result<Page, Ref
         older: (end > 0).then_some(end),
         newer: newer.unwrap_or(0),
         more: false,
+        anew: false,
     })
 }
 
@@ -279,7 +294,70 @@ pub fn newer(path: &Path, shape: Shape, after: u64) -> Result<Option<Page>, Refu
         older: None,
         newer: at,
         more,
+        anew: false,
     }))
+}
+
+/// A session file larger than this is not read for its transcript's place.
+const MAX_SESSION_BYTES: u64 = 1024 * 1024;
+
+/// Where `session` keeps its transcript, as its own file in the data folder
+/// `dir` says, and the shape it is in. None for a session that names none, or
+/// whose engine's file is not read. `native` is a build on the same Linux; else
+/// the path is opened through the distro's file share.
+pub fn place(dir: &Path, session: &str, native: bool) -> Option<(PathBuf, Shape)> {
+    if !crate::session::is_session_id(session) {
+        return None;
+    }
+    let file = dir.join("fleet").join(format!("{session}.json"));
+    let text = crate::bounded::read_text(&file, MAX_SESSION_BYTES).ok()?;
+    let file: Value = serde_json::from_str(&text).ok()?;
+    let shape = Shape::of(file.get("engine").and_then(Value::as_str))?;
+    let path = file.get("transcript_path")?.as_str()?;
+    let distro = file.pointer("/host/distro").and_then(Value::as_str);
+    Some((opened_at(path, distro, native)?, shape))
+}
+
+/// `path`, a transcript's in Linux, as this side opens it.
+fn opened_at(path: &str, distro: Option<&str>, native: bool) -> Option<PathBuf> {
+    let plain = path.starts_with('/')
+        && path.ends_with(".jsonl")
+        && !path.contains(['\\', '\0'])
+        && path.split('/').all(|part| part != ".." && part != ".");
+    if !plain {
+        return None;
+    }
+    if native {
+        return Some(path.into());
+    }
+    let named = |d: &&str| {
+        (1..=64).contains(&d.len())
+            && d.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+            && !d.starts_with('.')
+    };
+    let distro = distro.filter(named)?;
+    Some(format!(r"\\wsl.localhost\{distro}{}", path.replace('/', r"\")).into())
+}
+
+/// A piece of `session`'s conversation: what is new since `after`, else what
+/// came before `before`, else the newest. None when it has no file to read.
+pub fn piece(
+    dir: &Path,
+    session: &str,
+    native: bool,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> Option<Result<Page, Refused>> {
+    let (path, shape) = place(dir, session, native)?;
+    let Some(after) = after else {
+        return Some(older(&path, shape, before));
+    };
+    Some(match newer(&path, shape, after) {
+        Ok(Some(page)) => Ok(page),
+        Ok(None) => older(&path, shape, None).map(|page| Page { anew: true, ..page }),
+        Err(e) => Err(e),
+    })
 }
 
 #[cfg(test)]
@@ -368,6 +446,18 @@ mod tests {
         ];
         assert_eq!(page.said, want);
         assert_eq!(page.older, None);
+    }
+
+    #[test]
+    fn a_paste_is_shown_without_the_lines_put_round_it() {
+        let dir = Scratch::new("chat-paste");
+        let lines = [
+            human("See:\n<pasted_content id=\"0f89\">\n<b>one</b>\ntwo\n</pasted_content id=\"0f89\">\nand say <pasted_content id=\"x\"> inline"),
+            human("<pasted_content id=\"0f89\">\n</pasted_content id=\"0f89\">"),
+        ];
+        let page = older(&file(&dir, &lines), Shape::Claude, None).unwrap();
+        let want = "See:\n<b>one</b>\ntwo\nand say <pasted_content id=\"x\"> inline";
+        assert_eq!(page.said, [you(want)]);
     }
 
     #[test]
@@ -460,6 +550,57 @@ mod tests {
         assert_eq!(got.newer, std::fs::metadata(&path).unwrap().len());
         std::fs::write(&path, "").unwrap();
         assert_eq!(newer(&path, Shape::Claude, got.newer).unwrap(), None);
+    }
+
+    #[test]
+    fn a_sessions_own_file_says_where_its_transcript_is() {
+        use crate::scan::tests::A;
+        let dir = Scratch::new("chat-place");
+        std::fs::create_dir_all(dir.0.join("fleet")).unwrap();
+        let path = file(&dir, &[human("a")]);
+        let says = |v: Value| {
+            let own = dir.0.join("fleet").join(format!("{A}.json"));
+            std::fs::write(own, v.to_string()).unwrap();
+        };
+        let ask = |after| piece(&dir.0, A, true, None, after);
+        assert!(ask(None).is_none(), "no session file");
+        says(serde_json::json!({"engine": "claude", "transcript_path": path}));
+        assert_eq!(ask(None).unwrap().unwrap().said, [you("a")]);
+        let page = ask(Some(9999)).unwrap().unwrap();
+        assert!(
+            page.anew && page.said == [you("a")],
+            "a shorter file begins anew"
+        );
+        says(serde_json::json!({"engine": "copilot", "transcript_path": path}));
+        assert!(ask(None).is_none(), "an engine whose file is not read");
+        says(serde_json::json!({"engine": "claude"}));
+        assert!(ask(None).is_none(), "names none");
+        assert!(piece(&dir.0, "../x", true, None, None).is_none());
+    }
+
+    #[test]
+    fn only_a_plain_transcript_path_is_opened_and_from_windows_through_its_distro() {
+        let from = |p, d, native| opened_at(p, d, native).map(|p| p.to_string_lossy().into_owned());
+        let p = "/home/a/.claude/projects/x/y.jsonl";
+        assert_eq!(from(p, None, true).as_deref(), Some(p));
+        assert_eq!(
+            from(p, Some("Ubuntu-24.04"), false).as_deref(),
+            Some(r"\\wsl.localhost\Ubuntu-24.04\home\a\.claude\projects\x\y.jsonl")
+        );
+        for distro in [None, Some(""), Some(".."), Some(r"a\b"), Some("a/b")] {
+            assert_eq!(from(p, distro, false), None, "{distro:?}");
+        }
+        for bad in [
+            "y.jsonl",
+            "/a/../y.jsonl",
+            "/a/.ssh/key",
+            r"/a\..\y.jsonl",
+            "",
+            "/a\0.jsonl",
+        ] {
+            assert_eq!(from(bad, Some("U"), false), None, "{bad:?}");
+            assert_eq!(from(bad, None, true), None, "{bad:?}");
+        }
     }
 
     #[test]
