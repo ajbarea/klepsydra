@@ -1212,6 +1212,7 @@ fn main() {
             palette::set_palette,
             voices::get_voices_mode,
             voices::set_voices_mode,
+            voices::voices_settled,
             get_autostart,
             set_autostart,
             get_ping,

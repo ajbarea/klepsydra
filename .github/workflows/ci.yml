@@ -527,7 +527,17 @@ jobs:
       - name: cargo clippy
         working-directory: src-tauri
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # The Voices row's reading of keryx's config is compared with keryx's own code.
+      - name: Checkout keryx (parity source)
+        if: runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ajbarea/keryx
+          path: keryx
+          persist-credentials: false
       # The job keeps its name: branch protection requires it by that name.
       - name: cargo test
         working-directory: src-tauri
+        env:
+          KERYX_SRC: ${{ runner.os == 'Linux' && format('{0}/keryx/src', github.workspace) || '' }}
         run: cargo test --workspace
