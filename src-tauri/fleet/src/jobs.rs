@@ -62,15 +62,20 @@ fn keys(p: &Parsed) -> Vec<(String, &'static str)> {
 struct Sight {
     /// None for a line that was there before the app kept a record.
     first: Option<i64>,
-    last: i64,
+    /// When a read first found it gone; None while it is in the file.
+    gone: Option<i64>,
     /// When it came to the lane it is in now, None as above, and that lane.
     moved: Option<i64>,
     lane: &'static str,
 }
 
-/// When the app saw each line, by its key: `[first, last, moved, lane]`.
+/// When the app saw each line of one queue file. Kept as the file's `path`,
+/// hashed, and `lines`: each one's `[first, gone, moved, lane]` by its key.
 #[derive(Default)]
-struct Seen(HashMap<String, Sight>);
+struct Seen {
+    path: String,
+    lines: HashMap<String, Sight>,
+}
 
 impl Seen {
     /// The record at `path`; none, or one that does not read, starts anew.
@@ -90,35 +95,55 @@ impl Seen {
         let sight = |v: &Value| {
             Some(Sight {
                 first: time(v.get(0)?)?,
-                last: v[1].as_i64()?,
+                gone: time(v.get(1)?)?,
                 moved: time(v.get(2)?)?,
                 lane: LANES.into_iter().find(|l| v[3] == *l)?,
             })
         };
         // One damaged row is a lost record: whose it was cannot be told.
-        let record = serde_json::from_str::<Map<String, Value>>(&text)
-            .ok()
-            .and_then(|m| m.into_iter().map(|(k, v)| Some((k, sight(&v)?))).collect());
-        Self(record.unwrap_or_else(|| {
+        let record = serde_json::from_str::<Value>(&text).ok().and_then(|v| {
+            let lines = v["lines"].as_object()?.iter();
+            Some(Self {
+                path: v["path"].as_str()?.to_owned(),
+                lines: lines
+                    .map(|(k, v)| Some((k.clone(), sight(v)?)))
+                    .collect::<Option<_>>()?,
+            })
+        });
+        record.unwrap_or_else(|| {
             log::warn!(event = "klepsydra.queue_seen.not_read"; "when the queue file's lines were first seen could not be parsed, so the ages of those there now are not known");
-            HashMap::new()
-        }))
+            Self::default()
+        })
     }
 
-    /// The lines with `keys`, each in its lane, are in the file at `now`: when
-    /// each was seen. With no record yet, how long they were there is not known.
-    fn note(&mut self, keys: &[(String, &'static str)], now: i64) -> Vec<Sight> {
-        let since = (!self.0.is_empty()).then_some(now);
+    /// The lines with `keys`, each in its lane, are in the file at `path` at
+    /// `now`: when each was seen. With no record of that file yet, how long they
+    /// were there is not known.
+    fn note(&mut self, path: &str, keys: &[(String, &'static str)], now: i64) -> Vec<Sight> {
+        let path = hash(path);
+        if self.path != path {
+            *self = Self {
+                path,
+                lines: HashMap::new(),
+            };
+        }
+        let since = (!self.lines.is_empty()).then_some(now);
+        // By when a read missed it, not by its last one: the app may have been off.
+        self.lines
+            .retain(|_, at| at.gone.is_none_or(|t| now - t <= FORGET_S));
+        for at in self.lines.values_mut() {
+            at.gone = Some(at.gone.map_or(now, |t| t.min(now)));
+        }
         let sights = keys
             .iter()
             .map(|(k, lane)| {
                 let new = Sight {
                     first: since,
-                    last: now,
+                    gone: None,
                     moved: since,
                     lane,
                 };
-                let at = self.0.entry(k.clone()).or_insert(new);
+                let at = self.lines.entry(k.clone()).or_insert(new);
                 let moved = if at.lane == *lane {
                     at.moved
                 } else {
@@ -133,19 +158,19 @@ impl Seen {
                 *at
             })
             .collect();
-        self.0.retain(|_, at| now - at.last <= FORGET_S);
         sights
     }
 
     /// Write the record: a new file renamed over the old.
     fn save(&self, path: &Path) -> std::io::Result<()> {
         let map: Map<String, Value> = self
-            .0
+            .lines
             .iter()
-            .map(|(k, s)| (k.clone(), json!([s.first, s.last, s.moved, s.lane])))
+            .map(|(k, s)| (k.clone(), json!([s.first, s.gone, s.moved, s.lane])))
             .collect();
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, Value::Object(map).to_string())?;
+        let record = json!({ "path": self.path, "lines": map });
+        std::fs::write(&tmp, record.to_string())?;
         std::fs::rename(&tmp, path)
     }
 }
@@ -240,7 +265,7 @@ impl Board {
         let keys = keys(&parsed);
         // A file that is gone or did not read says nothing of its lines.
         let seen = if view.text.is_some() {
-            self.note(&keys, now)
+            self.note(view.path.as_deref().unwrap_or_default(), &keys, now)
         } else {
             Vec::new()
         };
@@ -268,12 +293,12 @@ impl Board {
         self.changed()
     }
 
-    fn note(&mut self, keys: &[(String, &'static str)], now: i64) -> Vec<Sight> {
+    fn note(&mut self, file: &str, keys: &[(String, &'static str)], now: i64) -> Vec<Sight> {
         let path = self.dir.as_ref().map(|d| d.join(SEEN));
         let seen = self
             .seen
             .get_or_insert_with(|| path.as_deref().map(Seen::load).unwrap_or_default());
-        let sights = seen.note(keys, now);
+        let sights = seen.note(file, keys, now);
         if let Some(Err(e)) = path.map(|p| seen.save(&p)) {
             log::warn!(event = "klepsydra.queue_seen.not_saved"; "when the queue file's lines were first seen was not saved to {SEEN}, so a restart forgets the new ones: {e}");
         }
@@ -481,6 +506,26 @@ mod tests {
     }
 
     #[test]
+    fn another_queue_file_begins_a_record_of_its_own() {
+        let dir = Scratch::new("jobs-other");
+        let at = |path: &str, text: &str| QueueView {
+            path: Some(path.into()),
+            ..read(text)
+        };
+        let mut b = begun(Some(dir.0.clone()));
+        let old = "- 📋 **old**\n";
+        let v = b.queue(at("/q/other.md", old), None, NOW - 60).unwrap();
+        assert_eq!(ages(&v), [None], "how long it was there is not known");
+        let more = "- 📋 **old**\n- 📋 **new**\n";
+        let mut b = Board::new(Some(dir.0.clone()));
+        let v = b.queue(at("/q/other.md", more), None, NOW).unwrap();
+        assert_eq!(ages(&v), [None, Some(0)], "after a restart");
+        let mut b = Board::new(Some(dir.0.clone()));
+        let v = b.queue(read(old), None, NOW).unwrap();
+        assert_eq!(ages(&v), [None], "nor after a restart with another file");
+    }
+
+    #[test]
     fn a_job_says_since_when_it_is_in_its_lane() {
         let dir = Scratch::new("jobs-moved");
         let mut b = begun(Some(dir.0.clone()));
@@ -549,10 +594,23 @@ mod tests {
         assert_eq!(ages(&v), [Some(6 * 86_400); 2]);
         let mut b = begun(None);
         b.queue(read(text), None, NOW - 6 * 86_400);
+        // The app was off for longer than a week, and its first read finds the file half written.
+        let torn = "- 📋 **a**\n- 📋";
+        b.queue(read(torn), None, NOW + 2 * FORGET_S);
+        let v = b.queue(read(text), None, NOW + 2 * FORGET_S + 1).unwrap();
+        assert_eq!(ages(&v), [Some(6 * 86_400); 2]);
         // Gone for longer than a week: a new line when it comes back.
-        b.queue(read("- 📋 **a**\n"), None, NOW + FORGET_S + 1);
-        let v = b.queue(read(text), None, NOW + FORGET_S + 2).unwrap();
-        assert_eq!(ages(&v), [6 * 86_400, -FORGET_S - 2].map(Some));
+        let back = |after: i64| {
+            let mut b = begun(None);
+            b.queue(read(text), None, NOW - 60);
+            // Missed first by a clock a day ahead, then by two reads more.
+            for at in [NOW + 86_400, NOW, NOW + 60] {
+                b.queue(read("- 📋 **a**\n"), None, at);
+            }
+            ages(&b.queue(read(text), None, NOW + after).unwrap())
+        };
+        assert_eq!(back(FORGET_S), [Some(60); 2]);
+        assert_eq!(back(FORGET_S + 1), [60, -FORGET_S - 1].map(Some));
     }
 
     #[test]
@@ -581,18 +639,22 @@ mod tests {
             "",
             "[]",
             "{",
-            r#"{"x": [1, 2, 3, "next"], "y": ["a", 2, 3, "next"]}"#,
-            r#"{"x": [1, 2, 3, "next"], "y": [1, 2]}"#,
-            r#"{"x": 3, "y": [1, 2], "z": ["a", 2, 3, "next"], "w": [1, 2, 3, "attic"]}"#,
+            r#"{"path": "P", "lines": 3}"#,
+            r#"{"lines": {"x": [1, null, 3, "next"]}}"#,
+            r#"{"path": "P", "lines": {"x": [1, null, 3, "next"], "y": ["a", null, 3, "next"]}}"#,
+            r#"{"path": "P", "lines": {"x": [1, null, 3, "next"], "y": [1, null]}}"#,
+            r#"{"path": "P", "lines": {"x": [1, null, 3, "next"], "y": [1, null, 3, "attic"]}}"#,
         ] {
             let dir = Scratch::new("jobs-damaged");
-            dir.write(SEEN, bad);
+            dir.write(SEEN, &bad.replace('P', &hash("/q/queue.md")));
             let mut b = Board::new(Some(dir.0.clone()));
             let v = b.queue(read("- 📋 **a**\n"), None, NOW).unwrap();
             assert_eq!(ages(&v), [None], "{bad}");
             b.queue(read("- 📋 **a**\n- 📋 **b**\n"), None, NOW);
             let v = b.queue(read("- 📋 **b** x\n"), None, NOW - 60).unwrap();
             assert_eq!(ages(&v), [Some(60)], "{bad}");
+            let moved = v["lines"][0]["moved_at"].as_i64();
+            assert_eq!(moved, Some(NOW - 60), "nor one that moved tomorrow");
         }
         // A folder that takes no file: the ages are right until a restart.
         let mut b = begun(Some("/nowhere/at/all".into()));

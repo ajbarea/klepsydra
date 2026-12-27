@@ -188,6 +188,25 @@ fn code(rows: &[&str]) -> Option<usize> {
     rows[1..].iter().position(shuts).map(|i| i + 2)
 }
 
+/// How many of `rows` the comment that starts at the first one takes; None when
+/// nothing closes it before another one starts, so it hides no job between.
+fn comment_rows(rows: &[&str]) -> Option<usize> {
+    let ends = |(i, r): (usize, &&str)| {
+        let r = if i == 0 { &r[2..] } else { *r };
+        match (r.find("-->"), r.find("<!--")) {
+            (None, None) => None,
+            (Some(end), start) if start.is_none_or(|s| end < s) => Some(Some(i + 1)),
+            _ => Some(None),
+        }
+    };
+    rows.iter().enumerate().find_map(ends).flatten()
+}
+
+/// Whether `row` starts at the left edge, or one space from it.
+fn at_edge(row: &str) -> bool {
+    row.len() - lead(row).len() < 2 && !row.starts_with('\t')
+}
+
 fn blank(line: usize, kind: Kind, text: &str) -> Line {
     Line {
         line,
@@ -235,8 +254,6 @@ pub fn parse(text: &str) -> Parsed {
         .split('\n')
         .map(|r| r.strip_suffix('\r').unwrap_or(r))
         .collect();
-    // The last row that closes a comment: an opener past it closes nowhere.
-    let closes = rows.iter().rposition(|r| r.contains("-->"));
     // The shortest fence of each character that nothing below closes.
     let mut open: HashMap<u8, usize> = HashMap::new();
     let mut i = 0;
@@ -257,6 +274,7 @@ pub fn parse(text: &str) -> Parsed {
         let runs_on = match before {
             Before::Item { near } => {
                 !item
+                    && !(at_edge(row) && meant_as_job(row))
                     && (row.starts_with([' ', '\t'])
                         || (near && head.is_none() && !comment && fenced.is_none()))
             }
@@ -296,19 +314,25 @@ pub fn parse(text: &str) -> Parsed {
                     .push("starts a block of code that nothing closes: end it with a line of the same signs".into());
                 l
             }
-        } else if comment && closes.is_some_and(|last| last >= i - 1) {
-            before = Before::Nothing;
-            let from = i - 1;
-            while !rows[i - 1].contains("-->") {
-                i += 1;
-            }
-            let whole = rows[from..i].join("\n");
-            let kind = if strip(&whole).ends_with("-->") {
-                Kind::Comment
+        } else if comment {
+            if let Some(took) = comment_rows(&rows[i - 1..]) {
+                before = Before::Nothing;
+                let from = i - 1;
+                i = from + took;
+                let whole = rows[from..i].join("\n");
+                let kind = if strip(&whole).ends_with("-->") {
+                    Kind::Comment
+                } else {
+                    Kind::Text
+                };
+                blank(number, kind, &whole)
             } else {
-                Kind::Text
-            };
-            blank(number, kind, &whole)
+                before = Before::Text;
+                let mut l = blank(number, Kind::Text, row);
+                l.notes
+                    .push("starts a comment that nothing closes: end it with -->".into());
+                l
+            }
         } else if let Some((level, title)) = head {
             before = Before::Nothing;
             match (level, section) {

@@ -164,7 +164,7 @@ The parts, in order. Only the name is needed:
 | `after:` | the names of the jobs that come first | `after: quiet-start` |
 
 The sections are Running now, Next, Waiting and Later, and `###` headings group a section's lines. A count or a remark in brackets after a
-section's name changes nothing: `## Next (3)`. Any other section is kept under its own name.
+section's name changes nothing, for the board or the fleet's scripts: `## Next (3)`. Any other section is kept under its own name.
 
 **The mark counts.** Where a line's mark and its section disagree, the board goes by the mark, since it says what the job is doing now, and
 the job shows a note: a 📋 under Running now stands in Next, a ⏳ under Next in Waiting, and a ✅ in Done wherever it is. To do (📋) fits both
@@ -176,7 +176,8 @@ Next and Later. A line with 🔴 or no mark, and one in a section of another nam
 has `agnet:`, which is not a field: use agent, craft, project, until, for or after
 ```
 
-A line that is no job, and a block of code between two lines of ` ``` `, is shown as it is written.
+A line that is no job, and a block of code between two lines of ` ``` `, is shown as it is written. A job written wrong under another
+(`-📋`, or 📋 with no dash) is a line of its own with a note, and so is a comment or a block of code that never closes.
 
 **What the board gets** (`jobs.rs`, over `jobs_subscribe`; no page shows it yet). Every line in the file's order with its fields, notes and whole text; when the file was
 written; when the app first saw each line and since when it stands where it does, kept in `queue-seen.json` in the app data folder as hashes and
@@ -184,5 +185,17 @@ times, with no words, and null for a line that was there before that record bega
 ([ci-watch.md](ci-watch.md)). A pull request's body gives Done its result with one line of its own, `Result: the list opens in 0.4 s, not 3`. The app reads the
 file when it changes. Its text goes to the app's own windows alone: the phone gets the count of 📋 lines, as before.
 
-The format has one reader, `src-tauri/fleet/src/jobfile.rs`, tested against `src-tauri/fleet/tests/fixtures/queue.jsonl`, a case a line. The board
-says nothing of an issue's state: a ✅ beside a link is only text.
+The board says nothing of an issue's state: a ✅ beside a link is only text.
+
+**Who reads the file.** Only `src-tauri/fleet/src/jobfile.rs` reads the whole format; `src-tauri/fleet/tests/fixtures/queue.jsonl` has its cases, one a
+line. These read a part of it, by a line's mark or its section, and none of them reads the fields:
+
+| Reader | What it takes |
+|---|---|
+| `fleet/keepalive.sh` | how many 📋 lines stand under Now, Running now and Next: with none, and no other open work, it sends no nudge |
+| `fleet/lib.sh` (`queue_note`) | where Running now ends, to add an agent's report that did not reach the orchestrator |
+| `fleet/ci_watch.py` | how many 📋 lines there are, for the backlog, and whether a line not marked ✅ names a red run |
+| `fleet/briefing.py` | the lines that look finished, for `fleet tidy report` |
+| the wall's Queue (`src/fleet/queue.js`) | the file as markdown |
+
+The two shell scripts find a section by `QUEUE_LANE_AWK` in `lib.sh`, which reads a heading as `jobfile.rs` does.
