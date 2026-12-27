@@ -288,6 +288,16 @@ class Pane(unittest.TestCase):
         self.assertEqual((row["level"], row["pane"], row["count"]), ("WARN", self.pane, 3))
         self.assertNotIn("secretword", json.dumps(row))
 
+    def test_a_held_message_is_said_to_be_cleaned_once_it_arrives_not_at_each_try(self):
+        tmux("send-keys", "-t", self.pane, "-l", "words")
+        self.assertEqual(shell('wait_for "$1" 10 holds_input', self.pane).returncode, 0)
+        self.assertEqual([self.send(b"a\x1bb") for _ in range(2)], ["not-pasted"] * 2)
+        self.assertEqual(lines("fleet.message.cleaned"), [])
+        tmux("send-keys", "-t", self.pane, "-N", "5", "BSpace")
+        self.assertEqual(shell('wait_for "$1" 10 box_empty', self.pane).returncode, 0)
+        self.assertEqual(self.send(b"a\x1bb"), "sent")
+        self.assertEqual([x["count"] for x in lines("fleet.message.cleaned")], [1])
+
     def test_an_inbox_file_and_a_brief(self):
         f = TMP / "file.txt"
         data = b"one\x1b[201~\r\x15two\nthree\nfour\x00\xe2\x80\xae"
@@ -493,7 +503,9 @@ MUTANTS = [
     ("lib.sh", "&& text=${PLAIN//[$'\\t\\n']/ }", "&& text=$PLAIN", "Pane.test_typed_text_is_one_plain_line"),
     ("lib.sh", 'text=$PLAIN # as it was pasted', 'text=$(<"$file")', "Pane.test_an_inbox_file_and_a_brief"),
     ("lib.sh", 'squash "$PLAIN"', 'squash "$(<"$2")"', "Pane.test_a_brief_that_quotes_a_login_line_is_no_expired_login"),
-    ("send.sh", 'text=$(plain_text && plain_said "$p" && printf \'%s\' "$PLAIN")', "text=$(cat)", "Pane.test_the_log_says_how_many_and_never_what"),
+    ("send.sh", 'plain_text || exit 1; text=$(printf \'%s\' "$PLAIN")', "text=$(cat)", "Pane.test_the_log_says_how_many_and_never_what"),
+    ("send.sh", '  plain_said "$p" #', "  #", "Pane.test_the_log_says_how_many_and_never_what"),
+    ("send.sh", 'plain_text || exit 1; text=', 'plain_text || exit 1; plain_said "$p"; text=', "Pane.test_a_held_message_is_said_to_be_cleaned_once_it_arrives_not_at_each_try"),
     ("delegate.sh", "text=$PLAIN\n", 'text="$*"\n', "Lane.test_a_follow_up_is_cleaned_and_its_answer_still_found"),
 ]  # fmt: skip
 

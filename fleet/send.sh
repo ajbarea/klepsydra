@@ -32,7 +32,8 @@ shift
 [[ $p =~ ^%[0-9]+$ ]] || { err "a pane is %N: $p"; exit 2; }
 # tmux 3.4 answers for a gone pane with an empty field and exit 0: the id decides.
 [[ $(t display-message -p -t "$p" '#{pane_id}' 2>/dev/null) == "$p" ]] || { err "no pane $p on the fleet's tmux server ($FLEET_SOCK)"; exit 2; }
-if [[ $1 == - && $# -eq 1 ]]; then text=$(plain_text && plain_said "$p" && printf '%s' "$PLAIN") || exit 1; else text="$*"; fi
+PLAIN_CHANGED=0
+if [[ $1 == - && $# -eq 1 ]]; then plain_text || exit 1; text=$(printf '%s' "$PLAIN"); else text="$*"; fi
 [[ -n ${text//[[:space:]]/} ]] || { err "nothing to send"; exit 2; }
 # A worker parked at a limit wakes only into a free slot under the worker cap:
 # a message would start its turn. Otherwise it waits, and gets nothing.
@@ -59,6 +60,7 @@ rm -f -- "${f:?}"
 if [[ $got == sent || $got == queued ]]; then
   # The pane takes messages again: what did not reach it until now is closed first.
   for f in "$FLEET_STATE/repeats/send-${p#%}-"*; do [[ ! -f $f ]] || flog_change_end "${f##*/}"; done
+  plain_said "$p" # stdin's; the paste says it for words, and a held message is tried again
   flog INFO "message sent" event=fleet.send.sent pane="$p" chars="${#text}" result="$got"
 else
   cap_repark # nothing started: it waits again
