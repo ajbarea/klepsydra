@@ -8536,6 +8536,7 @@ def delegated_runs_named(wall):
         ("First look at #1190", "copilot", [[end - 8000, "working"], [end - 5500, "error"], [end - 5400, "ended"]]),
         ("Just over", "agy", [[end - 600, "new"], [end - 599, "working"], [end - 20, "done"]]),
         ("Just begun", "agy", [[end - 1, "new"]]),
+        ("Out of time", "agy", [[end - 7500, "working"], [end - 3900, "ended"]]),
     ]):
         day["sessions"][f"0d000000-0000-4000-8000-00000000000{i}"] = {
             "states": states, "tools": [], "ships": [],
@@ -8547,9 +8548,10 @@ def delegated_runs_named(wall):
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
     day_drawn(page)
-    painted(page, "window.__clockRunLabels().length >= 7")
+    painted(page, "window.__clockRunLabels().length >= 8")
     labels = page.evaluate("window.__clockRunLabels()")
     wall.check("Just over \u00b7 done" in labels and "Just begun \u00b7 running" in labels and "ajsoftworks \u00b7 running" in labels, "a job whose turn is over is done before its process is marked gone", labels)
+    wall.check("Out of time \u00b7 stopped early" in labels, "a job whose process went in the middle of its turn stopped early", labels)
     rivers = page.evaluate("[...document.querySelectorAll('#water-clock .src .nm')].map((e) => e.textContent)")
     wall.check(rivers.count("Headless runs") == 1 and name not in rivers and "First look at #1190" not in rivers,
                "a named job adds no river of its own", rivers)
