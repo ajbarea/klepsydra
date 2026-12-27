@@ -5885,8 +5885,12 @@ t kill-window -t "$op_old"; settle
 out=$(hres "$op_new")
 check "#582: run again once the old pane is gone: its crons join fleet schedule, the watcher already runs" \
   "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(python3 -I "$here/schedule.py" list --json | jq -r '.[].id' | grep -cx cron-dx1) $(grep -c '^ok: the pane watcher unit runs' <<<"$out")" "1 1 1"
-printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}, {"cron": "bad", "prompt": "x"}]' >"$FLEET_STATE/cron-prompts-1205.json"
+printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}, {"cron": "bad", "prompt": "x"}, {"cron": "20 17 %s *", "prompt": "words of a prompt"}]' \
+  "$(date -d '2 days ago' '+%-d %-m')" >"$FLEET_STATE/cron-prompts-1205.json"
+: >"$FLEET_LOG"
 out=$(hres "$op_new"); rc=$?
+check "and its log line says which list was refused, with no word of a prompt" \
+  "$(grep -c 'words of a prompt' <<<"$out") $(jq -r 'select(.event == "fleet.handoff.step_failed") | .why' "$FLEET_LOG" | grep -c '^cron-prompts-1205.json not all added') $(grep -c 'words of a prompt' "$FLEET_LOG")" "1 1 0"
 check "#582: a cron-prompts file is added (each id from its content), a refusal named, the run fails" \
   "$(grep -c '^  added: cron-.* (18 7,10 \* \* \*, recurring)' <<<"$out") $(grep -c '^  refused: ' <<<"$out") rc=$rc" "1 1 rc=1"
 printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}]' >"$FLEET_STATE/cron-prompts-1205.json"

@@ -620,6 +620,15 @@ class Gate(unittest.TestCase):
         p = self.push()
         self.assertEqual(p.returncode, 0, p.stderr)
 
+    def test_a_logger_that_cannot_start_holds_no_push(self):
+        gate = self.tmp / "gate"  # the gate without the logger beside it
+        gate.mkdir()
+        shutil.copy(GATE, gate / "ci_gate.py")
+        self.commit()
+        r = sh(sys.executable, "-I", str(gate / "ci_gate.py"), "run", cwd=self.repo, env=self.env, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ci-gate: not in the fleet log (fleet.ci_gate.passed): ModuleNotFoundError", r.stderr)
+
     def test_a_full_log_is_left_to_flog_to_rotate(self):
         f = self.tmp / "fleet.log"
         f.write_text("x" * (2 << 20) + "\n")

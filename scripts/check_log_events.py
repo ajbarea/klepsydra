@@ -14,12 +14,18 @@ service, version and run_id need no check: flog and applog put them on every lin
 calls have a test of their own (logfmt.rs, every_log_call_of_the_app_names_its_event). Tests,
 applog.py (techne's file) and what git does not track are not read. Prints one line a finding and
 exits 1, or 0 when there is none.
+
+What it does not see: a logger under a name that says nothing of it (it knows log, logger, _log and
+their like, a name given getLogger's answer, and applog and logging under an alias), one passed as an
+argument or read with getattr, a shell writer called through eval, xargs or an alias, or through a
+variable when no plain level follows, and a call inside the text of another script.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import os
 import re
 import subprocess
 import sys
@@ -30,9 +36,10 @@ WRITERS = ("flog", "ilog")  # shell functions that take LEVEL MESSAGE KEY=VALUE.
 SHELL_NAME = re.compile(r"fleet(\.[a-z][a-z0-9_]*){2,}")
 NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
-CALL = re.compile(rf"(?<![\w$./-])({'|'.join(WRITERS)})(?=[ \t])")
+CALL = re.compile(rf"(?<![\w$./\"'-])([\"']?)({'|'.join(WRITERS)})\1(?=[ \t]|\\\n)")
+HIDDEN = re.compile(rf"(?:^|[;&|({{]|\b(?:then|do|else))[ \t]*(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]", re.M)
 DEFINES = re.compile(rf"^\s*(?:{'|'.join(WRITERS)})\(\)")
-LOGGERS = {"log", "logger", "logging", "LOG", "LOGGER"}
+LOGGERS = {"log", "logger", "logging", "LOG", "LOGGER", "_log", "_logger", "_LOG", "_LOGGER"}
 PLAIN = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 Finding = tuple[int, str]
 
@@ -96,6 +103,10 @@ def in_comment(line: str, at: int) -> bool:
 
 
 def shell(text: str) -> Iterator[Finding]:
+    for m in HIDDEN.finditer(text):
+        begin = text.rfind("\n", 0, m.start(1)) + 1
+        if not in_comment(text[begin:].split("\n", 1)[0], m.start(1) - begin):
+            yield text.count("\n", 0, m.start(1)) + 1, f"{m[1]} hides which log function this is: call it by its name"
     for m in CALL.finditer(text):
         begin = text.rfind("\n", 0, m.start()) + 1
         line = text[begin:].split("\n", 1)[0]
@@ -106,19 +117,38 @@ def shell(text: str) -> Iterator[Finding]:
             continue  # a writer that hands its arguments on: its callers are read
         n = text.count("\n", 0, m.start()) + 1
         if not got or not (got[0] in LEVELS or got[0].startswith('"$')):
-            yield n, f"{m[1]} takes a level first ({', '.join(LEVELS)}), not {got[0] if got else 'nothing'}"
+            yield n, f"{m[2]} takes a level first ({', '.join(LEVELS)}), not {got[0] if got else 'nothing'}"
         names = [w.removeprefix("event=") for w in got[1:] if w.startswith("event=")]
         if len(names) != 1:
-            yield n, f"{m[1]} has {'no' if not names else 'more than one'} event: add event=fleet.AREA.WHAT after the message"
+            yield n, f"{m[2]} has {'no' if not names else 'more than one'} event: add event=fleet.AREA.WHAT after the message"
         elif not SHELL_NAME.fullmatch(names[0]):
             yield n, f"event={names[0]} is no fixed name of the form fleet.AREA.WHAT (lower case, words joined by _)"
 
 
-def is_logger(node: ast.expr) -> bool:
+def names_of(tree: ast.Module) -> tuple[set[str], set[str], dict[str, tuple[int | None, str]], set[str]]:
+    """What this file calls a logger, applog, applog's two writers, and logging's own plain ones."""
+    loggers, applogs, writers, plain = set(LOGGERS), {"applog", "start_log"}, {}, set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                {"logging": loggers, "applog": applogs}.get(a.name, set()).add(a.asname or a.name)
+        elif isinstance(node, ast.ImportFrom) and node.module in ("applog", "logging"):
+            for a in node.names:
+                name = a.asname or a.name
+                if node.module == "applog" and a.name in ("event", "unit"):
+                    writers[name] = (2 if a.name == "event" else 1, "")
+                elif node.module == "logging" and a.name in PLAIN:
+                    plain.add(name)
+        elif isinstance(node, ast.Assign) and is_logger(node.value, set()):
+            loggers |= {t.id if isinstance(t, ast.Name) else t.attr for t in node.targets if isinstance(t, ast.Name | ast.Attribute)}
+    return loggers, applogs, writers, plain
+
+
+def is_logger(node: ast.expr, loggers: set[str]) -> bool:
     if isinstance(node, ast.Call):
         node = node.func
         return isinstance(node, ast.Attribute) and node.attr == "getLogger"
-    return isinstance(node, ast.Name) and node.id in LOGGERS
+    return (node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None) in loggers
 
 
 def given(call: ast.Call, place: int | None, keyword: str) -> ast.expr | None:
@@ -148,7 +178,7 @@ def python(text: str) -> Iterator[Finding]:
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
     # What takes an event's name, and where: applog's two, a flog of the file's own (it is the
     # shell's), and each function found to hand its parameter on to one of them.
-    takes: dict[str, tuple[int | None, str]] = {}
+    loggers, applogs, takes, plain = names_of(tree)
     for f in ast.walk(tree):
         if isinstance(f, ast.FunctionDef) and f.name == "flog":
             takes["flog"] = (None, "event")
@@ -159,14 +189,14 @@ def python(text: str) -> Iterator[Finding]:
         told.clear()
         for call in calls:
             f = call.func
-            if isinstance(f, ast.Attribute) and f.attr in ("event", "unit") and not is_logger(f.value):
+            if isinstance(f, ast.Attribute) and f.attr in ("event", "unit") and not is_logger(f.value, loggers):
                 whose = f.value.func if isinstance(f.value, ast.Call) else f.value
-                if not (isinstance(whose, ast.Name) and whose.id in ("applog", "start_log")):
+                if not (isinstance(whose, ast.Name) and whose.id in applogs):
                     continue
                 name = given(call, 2 if f.attr == "event" else 1, "")
             elif isinstance(f, ast.Name) and f.id in takes:
                 name = given(call, *takes[f.id])
-            elif isinstance(f, ast.Attribute) and f.attr in PLAIN and is_logger(f.value):
+            elif (isinstance(f, ast.Attribute) and f.attr in PLAIN and is_logger(f.value, loggers)) or (isinstance(f, ast.Name) and f.id in plain):
                 told[call.lineno] = f"{ast.unparse(f)}(...) has no event: use applog.event(log, level, \"area.what\", ...)"
                 continue
             else:
@@ -184,7 +214,9 @@ def python(text: str) -> Iterator[Finding]:
 
 
 def files(root: Path) -> list[Path]:
-    said = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+    # Without git's own variables (GIT_DIR, set by an alias or `git rebase --exec`), which name another repo.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    said = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True, env=env).stdout
     out = []
     for name in filter(None, said.split("\0")):
         p = Path(name)

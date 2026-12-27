@@ -6,13 +6,19 @@ out. logcheck.sh runs against techne at its pin (one shallow fetch) in a repo ho
 """
 
 import importlib.util
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "fleet/tests"))
+import isolate  # noqa: E402
+
+isolate.here()  # no GIT_DIR of a rebase or an alias: its repos are its own
 spec = importlib.util.spec_from_file_location("check_log_events", HERE / "check_log_events.py")
 lint = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lint)
@@ -29,6 +35,8 @@ class Shell(unittest.TestCase):
             'flog "${lvl:-INFO}" "it said \\"$x\\"; then # that" event=fleet.send.sent',
             'x || flog WARN "$(printf "%s" "a b") (c)" a="$(cat <<<"$x" | tr a b)" \\\n  event=fleet.a.b_c 2>/dev/null',
             "(flog INFO 'one ; two' event=fleet.a.b)",
+            '"flog" INFO "m" event=fleet.a.b; flog\\\n  INFO "m" event=fleet.a.b',
+            'echo "a flog, INFO"; say "$x" INFO; [[ $lvl == "$a" ]] # $l INFO "m"',
             'flog() { :; }\nilog() { flog "$@"; }',
             "# flog INFO x\necho 1 # then flog says so\nflog_max=3; my-flog x; run_flog a",
         ):
@@ -47,6 +55,11 @@ class Shell(unittest.TestCase):
             'flog INFO "a message" # event=fleet.a.b',
             'flog "a message" event=fleet.a.b',
             'if x; then ilog WARN "m"; fi',
+            '"flog" INFO "m"',
+            "'flog' INFO m",
+            'flog\\\n  INFO "m"',
+            'l=flog\n$l INFO "m"',
+            'x && "${l}" WARN "m" event=fleet.a.b',
             'send() { flog "$@"; }',
             'case $x in a) flog ERROR "m" rc=1 ;; esac',
         ):
@@ -67,6 +80,7 @@ class Python(unittest.TestCase):
             self.WRAPPER + 'event(20, "a.b", "m")',
             self.WRAPPER + 'def second(name):\n    event(20, name, "m")\nsecond("a.b")\nsecond(name="a.b")',
             'def flog(level, message, **kv):\n    pass\nflog("INFO", "m", event="a.b")',
+            'import applog as a\na.event(log, 20, "a.b", "m")\nfrom applog import event as e\ne(log, 20, "a.b", "m")',
             'threading.Event().set(); self.log("x"); page.event("x"); math.log(2)',
         ):
             self.assertEqual(list(lint.python(text)), [], text)
@@ -76,6 +90,15 @@ class Python(unittest.TestCase):
             'log.info("m")',
             'logging.getLogger("x").warning("m %s", 1)',
             "logging.exception('m')",
+            'self.log.info("m")',
+            'self._log.warning("m")',
+            'w = logging.getLogger("x")\nw.error("m")',
+            'self.out = logging.getLogger("x")\nself.out.error("m")',
+            'import logging as l\nl.info("m")',
+            'from logging import warning as w\nw("m")',
+            'import applog as a\na.event(log, 20, "a message", "m")',
+            'from applog import event\nevent(log, 20, "a message", "m")',
+            'from applog import unit as u\nu(log, "a message")',
             'applog.event(log, 20, "a message", "m")',
             'applog.event(log, 20, f"a.{x}", "m")',
             "applog.event(log, 20, *rest)",
@@ -121,6 +144,24 @@ class Repos(unittest.TestCase):
         self.assertEqual((rc, len(out)), (1, 2))
         self.assertTrue(out[0].startswith("fleet/tool:3: flog has no event"), out)
         self.assertIn("::error file=fleet/tool,line=3,", self.names("--format", "github")[1][0])
+
+    def test_another_repos_git_variables_change_nothing(self):
+        """As under `git rebase --exec` in a linked worktree: both the lint and this suite keep to their own repo."""
+        other, linked = self.tmp / "other", self.tmp / "linked"
+        git = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(other))
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run([*git, "worktree", "add", "-q", "-b", "l", str(linked)], check=True)
+        gd = subprocess.run(["git", "-C", str(linked), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True, check=True).stdout.strip()
+        config, env = (other / ".git/config").read_text(), os.environ | {"GIT_DIR": gd}
+        self.plant("fleet/a.sh", 'flog INFO "m"\n')
+        lint_ = subprocess.run([sys.executable, "-I", str(HERE / "check_log_events.py"), str(self.repo)], env=env, capture_output=True, text=True)
+        self.assertEqual((lint_.returncode, lint_.stdout.splitlines()[-1]), (1, "1 log calls to name"), lint_.stderr)
+        one = "Repos.test_one_planted_call_fails_the_lint_where_it_stands"
+        r = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), one], cwd=linked, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((other / ".git/config").read_text(), config)
+        self.assertFalse((Path(gd) / "index").read_bytes().count(b"fleet/"))
 
     def test_this_repo_reads_calls_and_passes(self):
         """Every call here is named, and the lint does see them: one name taken out is found."""

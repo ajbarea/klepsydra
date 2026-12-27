@@ -559,6 +559,17 @@ check "a keyed project setting in the session's folder is refused" "$(launch w6 
 rm -f -- "$work/.claude/settings.local.json"
 cp "$work/keyed.json" "$work/.claude/rel.json"
 check "a relative --settings is read from the session's folder" "$(cd "$work/home" && FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/bin/launcher" FLEET_DIR="$work" bash "$here/launch.sh" w7 "$work/brief.md" --settings .claude/rel.json >/dev/null 2>&1; echo $?)" "2"
+launch_all() { FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/bin/launcher" bash "$here/launch.sh" "$1" "$work/brief.md" "${@:2}"; }
+keylog=$work/keys.log
+json='{"env":{"ANTHROPIC_API_KEY":"made-up-0123456789"}}'
+out=$(export FLEET_LOG=$keylog; { FLEET_SETTINGS=$json launch_all w8; } 2>&1
+  for a in "--settings=$json" "--settings $json"; do
+    # shellcheck disable=SC2086 # the second form is two words
+    launch_all w8 $a 2>&1
+  done)
+check "a key given inline is shown neither on the screen nor in the log, which name the refusal" \
+  "$(grep -c 'made-up' <<<"$out") $(grep -c 'made-up' "$keylog") $(grep -c "^launch refused: .*JSON, ${#json} characters" <<<"$out") $(jq -r 'select(.event == "fleet.launch.refused") | .settings' "$keylog" | sort | uniq -c | xargs)" \
+  "0 0 3 3 JSON, ${#json} characters"
 check "and none of them launched" "$([[ -e $work/rec/launch-cmd ]] && echo launched || echo none)" "none"
 
 echo "doctor: the auth mode"
