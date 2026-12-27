@@ -30,8 +30,8 @@ pub const LINUX_EXE: &str = "/bin/bash";
 const SCRIPT: &str = ".claude/klepsydra-launch.sh";
 /// Longest wait for wsl.exe to finish: a cold WSL start alone can take 20 s.
 const TIMEOUT: Duration = Duration::from_secs(45);
-/// Longest wait for `fleet voices`: two keryx calls of up to 120 s each. A run
-/// past it goes on; the next resume pass applies what it misses.
+/// Longest wait for `fleet voices`, whose keryx calls take 240 s together at
+/// most. A run past it goes on; the next resume pass applies what it misses.
 const VOICES_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest wait for a Jump, whose session already runs in a started WSL: long
 /// enough for a refused interop connection to report its own error.

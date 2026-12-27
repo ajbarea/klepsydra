@@ -9,16 +9,20 @@
 # A plain run (Settings', AJ's) always applies the mode. --if-changed (the
 # resume service, every pass) applies it only when it differs from the mode
 # last applied, so a deliberate `keryx off` between changes is left alone.
-# --check says whether the saved mode has been applied (exit 1 when not); it
-# writes nothing. The others first name keryx's config for Settings.
+# --check says whether the saved mode has been applied (exit 1 when not, or when
+# keryx cannot read its config and so is off); it writes nothing. The others
+# first name keryx's config for Settings.
 # keryx is changed only where it differs; each change logs the values decided on.
+# What it holds is its own answer (`keryx status`), before a change and after it:
+# which config files are broken, and what that means, is keryx's to say.
 set -u
 FLEET_TARGET=fleet::voices
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 PREFS=$KLEPSYDRA_DIR/prefs.json
-KERYX_CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/keryx/config.json
+KERYX_CONFIG=$HOME/.config/keryx/config.json
+[[ ${XDG_CONFIG_HOME:-} == /* ]] && KERYX_CONFIG=$XDG_CONFIG_HOME/keryx/config.json # keryx ignores a relative one
 ORCH_SESSION=$(realpath -m -- "$FLEET_STATE/orchestrator.session")
 APPLIED=$FLEET_STATE/voices.applied
 KERYX_WAIT_S=${KERYX_WAIT_S:-120} # a new keryx's first run syncs its environment
@@ -40,6 +44,34 @@ has_speak_only() { # BIN
   local src
   src=$(dirname -- "$(readlink -f -- "$1")")/../src/keryx/__main__.py
   [[ -f $src ]] && grep -q '"speak-only"' -- "$src"
+}
+# keryx ($bin) with ARGS, all of one run's calls within KERYX_WAIT_S * 2. Without
+# this session's own variables, which say nothing of the other sessions.
+KERYX_END=$((SECONDS + KERYX_WAIT_S * 2))
+keryx_run() { # ARG...
+  local left=$((KERYX_END - SECONDS))
+  (( left > KERYX_WAIT_S )) && left=$KERYX_WAIT_S
+  (( left > 0 )) || left=1
+  timeout "$left" env -u KERYX_ENABLED -u KERYX_SPEAK_ONLY "$bin" "$@" 8>&-
+}
+# What keryx holds now, by its own word: is_on, is_only and, when it cannot read
+# its config (0.14.0 and later), problem. Fails, all three empty, when it gives no
+# answer. Its exit code is not one: that is 1 when any of its setup checks fails.
+keryx_ask() {
+  local got
+  mapfile -t got < <(keryx_run status 2>/dev/null | jq -nr 'input | select(.enabled | type == "boolean")
+    | .enabled, (.speak_only // [] | tojson), (.problem // "" | gsub("\\s+"; " "))' 2>/dev/null)
+  is_on=${got[0]:-} is_only=${got[1]:-} problem=${got[2]:-}
+  [[ -n $is_on ]]
+}
+# Set KEY through keryx ARGS: KEY joins `changed`, or the command `failed` and
+# what keryx said of it is `said`.
+keryx_set() { # KEY ARG...
+  local out
+  if out=$(keryx_run "${@:2}" 2>&1 >/dev/null); then changed+="$1 "; return; fi
+  failed+="$2 "
+  said=$(tr -s '[:space:]' ' ' <<<"$out")
+  said=${said% } said=${said:0:300}
 }
 
 # The saved mode: prefs.json's "voices" when it is one of the three, else heph
@@ -88,7 +120,7 @@ publish_paths() {
   if printf '%s\n' "$want" >"$tmp"; then mv -f -- "$tmp" "$f"; else rm -f -- "${tmp:?}"; fi
 }
 # Record MODE as applied in one step (a lock-free --check never reads it half-written).
-record_applied() { printf '%s\n' "$1" >"$APPLIED.tmp" && mv -f -- "$APPLIED.tmp" "$APPLIED"; }
+record_applied() { printf '%s\n' "$1" >"$APPLIED.tmp" && mv -f -- "$APPLIED.tmp" "$APPLIED"; rm -f -- "${FAILED:?}"; }
 # Read-only first, without the lock (voices.applied changes only under it, and
 # prefs.json, the app's too, by an atomic rename): --check, and the service's
 # pass when nothing is to be done, never wait behind an apply.
@@ -96,20 +128,30 @@ record_applied() { printf '%s\n' "$1" >"$APPLIED.tmp" && mv -f -- "$APPLIED.tmp"
 if [[ -z $mode ]]; then
   mode=$(saved_mode) applied=$(cat "$APPLIED" 2>/dev/null)
   if [[ $run == check ]]; then
+    bin=$(keryx_bin)
     if [[ $applied == "$mode" ]]; then
-      # Applied; keryx turned off by hand since is AJ's choice, named, not a fault.
-      if [[ $mode != off && $(jq -r 'if .enabled == false then "off" else "on" end' "$KERYX_CONFIG" 2>/dev/null) == off ]]; then
+      KERYX_END=$((SECONDS + 10)) # fleet doctor waits on it
+      if [[ $mode == off || -z $bin ]]; then
+        echo "applied $mode"
+      elif ! keryx_ask; then
+        echo "applied $mode; keryx did not say whether it is on now"
+      elif [[ -n $problem ]]; then
+        echo "$mode was applied, but keryx is off now: $problem (fleet voices $mode turns it on, or says what to fix)"
+        exit 1
+      elif [[ $is_on == false ]]; then
+        # Turned off by hand since: AJ's choice, named, not a fault.
         echo "applied $mode; keryx is off now (turned off by hand?)"
       else
         echo "applied $mode"
       fi
       exit 0
     fi
-    b=$(keryx_bin)
-    if [[ -z $b ]]; then
+    if [[ -z $bin ]]; then
       why="keryx is not installed"
-    elif [[ $mode == heph ]] && ! has_speak_only "$b"; then
-      why="keryx at $b has no speak_only: update the keryx plugin to 0.12.0 or later on both accounts"
+    elif [[ $mode == heph ]] && ! has_speak_only "$bin"; then
+      why="keryx at $bin has no speak_only: update the keryx plugin to 0.12.0 or later on both accounts"
+    elif { read -r f_mode _ && read -r why; } 2>/dev/null <"$FAILED" && [[ $f_mode == "$mode" && -n $why ]]; then
+      : # why the last try failed
     else
       why="fleet voices applies it"
     fi
@@ -152,23 +194,6 @@ if [[ $run == if-changed ]]; then
   wait_after_failure && exit 0
 fi
 
-# What keryx should hold for MODE, and what it holds now (its own file; a key
-# it lacks is its default: enabled, every session).
-want_on=true want_only='[]'
-case $mode in
-  off) want_on=false ;;
-  heph) want_only=$(jq -cn --arg f "$ORCH_SESSION" '[$f]') ;;
-esac
-have_on=$(jq -r 'if .enabled == false then "false" else "true" end' "$KERYX_CONFIG" 2>/dev/null || echo true)
-have_only=$(jq -c '.speak_only // [] | if type == "string" then [.] else . end' "$KERYX_CONFIG" 2>/dev/null || echo '[]')
-need_only=0
-[[ $want_on == true && $have_only != "$want_only" ]] && need_only=1
-if [[ $have_on == "$want_on" ]] && (( !need_only )); then
-  record_applied "$mode"
-  echo "voices: $mode (keryx already matches)"
-  exit 0
-fi
-
 bin=$(keryx_bin)
 if [[ -z $bin ]]; then
   # Said once: the service does not ask again until a keryx is installed.
@@ -177,31 +202,63 @@ if [[ -z $bin ]]; then
   echo "keryx is not installed"
   exit 0
 fi
-changed="" failed=""
-# On first, so a refused speak-only never leaves the orchestrator silent.
-if [[ $have_on != "$want_on" ]]; then
-  if [[ $want_on == true ]]; then verb=on; else verb=off; fi
-  if timeout "$KERYX_WAIT_S" "$bin" "$verb" >/dev/null 2>&1 8>&-; then changed+="enabled "; else failed+="$verb "; fi
+# What keryx should hold for MODE, and what it holds now. A config it cannot read
+# is always set anew: 0.14.0 takes it as off, but an older keryx, which an open
+# session may still run, as on for every session.
+want_on=true want_only='[]'
+case $mode in
+  off) want_on=false ;;
+  heph) want_only=$(jq -cn --arg f "$ORCH_SESSION" '[$f]') ;;
+esac
+KERYX_END=$((SECONDS + KERYX_WAIT_S * 2))
+keryx_ask
+had_on=$is_on had_only=$is_only had_problem=$problem need_on=0 need_only=0
+[[ $is_on != "$want_on" || -n $problem ]] && need_on=1
+[[ $want_on == true && ( $is_only != "$want_only" || -n $problem ) ]] && need_only=1
+if (( !need_on && !need_only )); then
+  record_applied "$mode"
+  echo "voices: $mode (keryx already matches)"
+  exit 0
+fi
+
+changed="" failed="" said=""
+# On first: a file keryx cannot read is set aside then, and its speak_only with it.
+if (( need_on )); then
+  if [[ $want_on == true ]]; then keryx_set enabled on; else keryx_set enabled off; fi
 fi
 if (( need_only )); then
   if ! has_speak_only "$bin"; then
-    failed+="speak_only(keryx<0.12.0) "
+    failed+="speak_only(keryx<0.12.0) " said="update the keryx plugin to 0.12.0 or later on both accounts"
   elif [[ $want_only == '[]' ]]; then
-    if timeout "$KERYX_WAIT_S" "$bin" speak-only --everyone >/dev/null 2>&1 8>&-; then changed+="speak_only "; else failed+="speak_only "; fi
+    keryx_set speak_only speak-only --everyone
   else
-    if timeout "$KERYX_WAIT_S" "$bin" speak-only "$ORCH_SESSION" >/dev/null 2>&1 8>&-; then changed+="speak_only "; else failed+="speak_only "; fi
+    keryx_set speak_only speak-only "$ORCH_SESSION"
   fi
 fi
-if [[ -n $failed ]]; then
-  # Not recorded as applied; the service tries again later (see FAILED).
+# keryx's word on what it holds now decides, not that its commands ran.
+why=""
+if ! keryx_ask; then
+  why="keryx did not say whether it is on"
+elif [[ $want_on == true && $is_on == false ]]; then
+  why="keryx is still off, so nobody speaks"
+elif [[ $is_on != "$want_on" ]]; then
+  why="keryx is still on"
+elif [[ $want_on == true && $is_only != "$want_only" ]]; then
+  why="keryx is on, but not for the sessions this mode names"
+elif [[ $want_on == false && -n $failed ]]; then
+  why="keryx is set to off, but did not stop" # its daemon may still speak
+fi
+if [[ -n $why ]]; then
+  # Not recorded as applied; the service tries again later (see FAILED), and
+  # --check gives the reason, on the second line.
   kind=other
   [[ $failed == "speak_only(keryx<0.12.0) " ]] && kind=old
-  printf '%s %s %s %s\n' "$mode" "$(date +%s)" "$kind" "$bin" >"$FAILED"
-  flog ERROR "voices: keryx could not be set to the saved mode" mode="$mode" failed="${failed% }" changed="${changed% }" keryx="$bin" timeout_s="$KERYX_WAIT_S"
-  err "voices: $mode not fully applied (failed: ${failed% })"
+  [[ -n $problem$said ]] && why+=": ${problem:-$said}"
+  printf '%s %s %s %s\n%s\n' "$mode" "$(date +%s)" "$kind" "$bin" "$why" >"$FAILED"
+  flog ERROR "voices: keryx could not be set to the saved mode" mode="$mode" failed="${failed% }" changed="${changed% }" why="$why" keryx="$bin" timeout_s="$KERYX_WAIT_S"
+  err "voices: $mode not fully applied: $why"
   exit 1
 fi
 record_applied "$mode"
-rm -f -- "${FAILED:?}"
-flog INFO "voices: keryx set to the saved mode" mode="$mode" changed="${changed% }" enabled="$want_on" speak_only="$want_only" was_enabled="$have_on" was_speak_only="$have_only"
+flog INFO "voices: keryx set to the saved mode" mode="$mode" changed="${changed% }" enabled="$want_on" speak_only="$want_only" was_enabled="$had_on" was_speak_only="$had_only" was_problem="$had_problem"
 echo "voices: $mode (changed: ${changed% })"

@@ -7769,36 +7769,57 @@ check "#310 review 1: the orchestrator's claude drops a mark inherited from its 
 
 echo "fleet voices: keryx follows the saved mode, live (#273)"
 # Stub keryx installs laid out as the plugin's (bin/ beside src/keryx), keeping
-# their settings where keryx does and recording each call; keryx-old predates
-# speak_only (0.11.0), keryx-flaky refuses speak-only once.
+# their settings where keryx does, answering status as 0.14.0 does (a config it
+# cannot read is off, and named) and recording each other call; keryx-old
+# predates speak_only (0.11.0), keryx-flaky refuses speak-only once, keryx-idle
+# says yes to everything and does nothing, keryx-lingers is off but does not stop.
 mkdir -p "$work/xdg/keryx"
-stub_keryx() { # DIR [old|flaky]
+stub_keryx() { # DIR [old|flaky|idle|lingers]
   mkdir -p "$1/bin" "$1/src/keryx"
   if [[ ${2:-} == old ]]; then echo 'COMMANDS = ("on", "off")' >"$1/src/keryx/__main__.py"; else echo 'COMMANDS = ("on", "off", "speak-only")' >"$1/src/keryx/__main__.py"; fi
   cat >"$1/bin/keryx" <<EOF
 #!/usr/bin/env bash
 c=\${XDG_CONFIG_HOME}/keryx/config.json
-[[ -s \$c ]] || echo '{}' >"\$c"
-printf '%s\\n' "\$*" >>"\${XDG_CONFIG_HOME}/keryx/calls"
 mode=${2:-}
+broken() { # what is wrong with the file; "unreadable" when there is nothing in it to keep
+  [[ -e \$c || -L \$c ]] || return
+  { [[ -f \$c ]] && jq -es 'length == 1 and (.[0] | type) == "object"' "\$c" >/dev/null 2>&1; } || { echo unreadable; return; }
+  jq -r '(if .enabled | type == "boolean" or . == null then empty else "\\"enabled\\" is not true or false" end),
+    (if .speed | type == "number" or . == null then empty else "\\"speed\\" is not a number" end)' "\$c"
+}
+p=\$(broken)
+if [[ \$1 == status ]]; then
+  held='{}'; [[ -e \$c && \$p != unreadable ]] && held=\$(cat "\$c")
+  jq --arg p "\$p" --arg env "\${KERYX_ENABLED:-}" '{enabled: (.enabled != false and \$p == "" and \$env != "false"),
+    speak_only: (if \$p == "unreadable" then ["(nobody)"] else .speak_only // [] end)} + if \$p == "" then {} else {problem: \$p} end' <<<"\$held"
+  printf '\\nok uv: here\\nresult: missing audio-dir\\n'
+  exit 1
+fi
+printf '%s\\n' "\$*" >>"\${XDG_CONFIG_HOME}/keryx/calls"
+[[ \$mode == idle ]] && exit 0
 if [[ \$1 == speak-only && \$mode == flaky && ! -e $1/failed-once ]]; then : >"$1/failed-once"; exit 1; fi
+if [[ \$p == unreadable ]]; then mv "\$c" "\$c.bad.\$RANDOM"; echo '{"enabled": false}' >"\$c"; fi
+[[ -e \$c ]] || echo '{}' >"\$c"
 case \$1 in
-  on) jq '.enabled = true' "\$c" >"\$c.t" && mv "\$c.t" "\$c" ;;
-  off) jq '.enabled = false' "\$c" >"\$c.t" && mv "\$c.t" "\$c" ;;
+  on) jq '.enabled = true' "\$c" >"\$c.t" && mv "\$c.t" "\$c"
+    p=\$(broken); [[ -z \$p ]] || { echo "keryx stays off: \$p" >&2; exit 1; } ;;
+  off) jq '.enabled = false' "\$c" >"\$c.t" && mv "\$c.t" "\$c"
+    [[ \$mode != lingers ]] || { echo "the daemon has not ended" >&2; exit 1; } ;;
   speak-only) shift; if [[ \$1 == --everyone ]]; then jq '.speak_only = []' "\$c" >"\$c.t"; else jq --args '.speak_only = \$ARGS.positional' "\$@" <"\$c" >"\$c.t"; fi && mv "\$c.t" "\$c" ;;
 esac
 EOF
   chmod +x "$1/bin/keryx"
 }
 stub_keryx "$work/kx"; stub_keryx "$work/kxold" old; stub_keryx "$work/kxflaky" flaky
+stub_keryx "$work/kxidle" idle; stub_keryx "$work/kxlingers" lingers
 kc="$work/xdg/keryx/config.json"; kcalls="$work/xdg/keryx/calls"; orch_rec=$(realpath -m "$FLEET_STATE/orchestrator.session")
 fvk() { local k=$1; shift; : >"$kcalls"; FLEET_KERYX="$k/bin/keryx" bash "$here/fleet" voices "$@" 2>/dev/null; } # KERYX-DIR [ARGS]
 fv() { fvk "$work/kx" "$@"; }
-vreset() { rm -f "$kc" "$KLEPSYDRA_DIR/prefs.json" "$FLEET_STATE/voices.applied" "$FLEET_STATE/voices.failed"; }
+vreset() { rm -rf -- "${kc:?}"; rm -f "$KLEPSYDRA_DIR/prefs.json" "$FLEET_STATE/voices.applied" "$FLEET_STATE/voices.failed"; }
 vreset
 check "#273: with no saved mode, Heph only: keryx speaks only for the orchestrator's session" \
   "$(fv) | $(jq -c '[.enabled // true, .speak_only]' "$kc") $(cat "$FLEET_STATE/voices.applied")" "voices: heph (changed: speak_only) | [true,[\"$orch_rec\"]] heph"
-check "#273: run again, nothing changes and keryx is not called" "$(fv) $(wc -l <"$kcalls")" "voices: heph (keryx already matches) 0"
+check "#273: run again, nothing changes and keryx is only asked" "$(fv) $(wc -l <"$kcalls")" "voices: heph (keryx already matches) 0"
 check "#273: fleet voices off saves the mode and turns keryx off" \
   "$(fv off) | $(jq -r .voices "$KLEPSYDRA_DIR/prefs.json") $(jq -c .enabled "$kc")" "voices: off (changed: enabled) | off false"
 check "#273: Everyone turns it on, first, for every session" \
@@ -7900,10 +7921,60 @@ check "#273 review: a newer keryx is tried at once" "$(fv --if-changed)" "voices
 vreset
 fvk "$work/kxflaky" >/dev/null
 check "#273 review: a passing failure is not taken for an old keryx, and is not recorded as applied" \
-  "$(cut -d' ' -f3 "$FLEET_STATE/voices.failed") [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]" "other []"
+  "$(head -1 "$FLEET_STATE/voices.failed" | cut -d' ' -f3) [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]" "other []"
 check "#273 review: the service waits before trying again" "$(fvk "$work/kxflaky" --if-changed; wc -l <"$kcalls")" "0"
 sed -i 's/^heph [0-9]* other /heph 1000 other /' "$FLEET_STATE/voices.failed"
 check "#273 review: then tries again, and succeeds" "$(fvk "$work/kxflaky" --if-changed)" "voices: heph (changed: speak_only)"
+# #1166: a config keryx cannot read is off. Each kind, before each mode: keryx is
+# set and holds the mode; a pipe never holds the run up.
+broken_config() { # KIND
+  vreset
+  case $1 in
+    folder) mkdir "$kc" ;; pipe) mkfifo "$kc" ;; "dead link") ln -s "$kc.gone" "$kc" ;;
+    "not UTF-8") printf '\xff\xfe\x00' >"$kc" ;; *) printf '%s' "$1" >"$kc" ;;
+  esac
+}
+fv8() { FLEET_KERYX="$work/kx/bin/keryx" timeout 20 bash "$here/fleet" voices "$@" 2>&1; }
+for kind in '{"enabled": tr' '[1]' '' 'not UTF-8' folder pipe 'dead link' '{"enabled": "no"}' "{\"enabled\": \"no\", \"speak_only\": [\"$orch_rec\"]}"; do
+  got=""
+  for m in heph everyone off; do
+    broken_config "$kind"
+    fv8 "$m" >/dev/null; got+="$? $(cat "$FLEET_STATE/voices.applied" 2>/dev/null) $(timeout 5 jq -c '[.enabled, (.speak_only // [] | length)]' "$kc") "
+  done
+  check "#1166: over a broken config (${kind:-empty}) each mode is really set" \
+    "${got/off \[false,1]/off [false,0]}" "0 heph [true,1] 0 everyone [true,0] 0 off [false,0] "
+done
+# A setting of the wrong type is the owner's to fix: keryx stays off, and that is said.
+vreset; echo '{"speed": "fast"}' >"$kc"; : >"$FLEET_LOG"
+stays="keryx is still off, so nobody speaks: \"speed\" is not a number"
+check "#1166: keryx still off is a failure, said and never recorded as applied" \
+  "$(fv8 heph | grep '^error:'; echo "[$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]")" "error: voices: heph not fully applied: $stays"$'\n[]'
+check "#1166: and logged, and given by --check" \
+  "$(jq -r 'select(.level == "ERROR") | .why' "$FLEET_LOG") | $(fv8 --check; echo "rc=$?")" "$stays | heph not applied (last applied: none): $stays"$'\nrc=1'
+check "#1166: the service still waits before it tries again" "$(fv --if-changed; wc -l <"$kcalls")" "0"
+echo '{}' >"$kc"; fv heph >/dev/null
+check "#1166: once it is right, the failure is forgotten" "$(cat "$FLEET_STATE/voices.applied") $(ls "$FLEET_STATE/voices.failed" 2>/dev/null)" "heph "
+printf '{"enabled": tr' >"$kc"
+check "#1166: --check of a mode applied before the config broke says keryx is off" \
+  "$(fv8 --check; echo "rc=$?")" "heph was applied, but keryx is off now: unreadable (fleet voices heph turns it on, or says what to fix)"$'\nrc=1'
+vreset; echo '{"enabled": false}' >"$kc"
+check "#1166: a keryx that says yes and stays off is a failure" \
+  "$(fvk "$work/kxidle" heph; echo "rc=$? [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)] $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 [] keryx is still off, so nobody speaks"
+vreset; echo '{"speak_only": ["/x"]}' >"$kc"
+check "#1166: so is one that keeps other speakers" \
+  "$(fvk "$work/kxidle" heph; echo "rc=$? $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 keryx is on, but not for the sessions this mode names"
+vreset; echo '{}' >"$kc"
+check "#1166: so is one that does not stop" \
+  "$(fvk "$work/kxlingers" off; echo "rc=$? $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 keryx is set to off, but did not stop: the daemon has not ended"
+vreset; echo '{"speak_only":[]}' >"$kc"
+check "#1166: so is one that gives no answer" \
+  "$(fvk "$work/kxfail" heph; echo "rc=$? $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 keryx did not say whether it is on"
+vreset
+check "#1166: this session's own KERYX_ENABLED=false does not count as keryx off" "$(KERYX_ENABLED=false fv heph)" "voices: heph (changed: speak_only)"
+XDG_CONFIG_HOME=rel HOME="$work/home" FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices >/dev/null 2>&1
+kc_win=$(wslpath -w -- "$work/home/.config/keryx/config.json" 2>/dev/null) || kc_win=$work/home/.config/keryx/config.json
+check "#1166: a relative XDG_CONFIG_HOME is ignored, as keryx does" "$(jq -r .config "$kp")" "$kc_win"
+rm -f -- "$kc".bad.*
 # Which keryx: the newest version across both accounts' plugin caches.
 vreset
 stub_keryx "$work/home/.claude/plugins/cache/techne/keryx/0.11.0" old

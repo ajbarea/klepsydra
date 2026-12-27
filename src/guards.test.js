@@ -477,6 +477,7 @@ const NOT_SCANNED = {
   "statusline/fixtures/": "recorded status line payloads, data",
   "src-tauri/fleet/tests/fixtures/": "recorded OTLP exports, transcripts and ledger days, data",
   "src-tauri/fleet/tests/ledger_verify.rs": "runs the dev-only ledger-verify binary; a test, never in the app",
+  "src-tauri/fleet/tests/voices_rules.rs": "runs keryx's own config code to compare with; a test, never in the app",
   "src/fleet/faces/": "generated portraits and their license table, data",
   "src/fleet/fonts/": "the nameplate's bundled typeface and its licence, data",
   "src/fleet/themes/": "character themes, each a voice to name and face table, data",

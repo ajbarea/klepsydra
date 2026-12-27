@@ -1168,19 +1168,24 @@ before keryx's daemon; Everyone lets every session speak; Off runs `keryx off`,
 which stops its daemon and frees the GPU. The resume service applies a changed
 mode within a pass (`fleet voices --if-changed`), so a `keryx off` of your own
 between changes stays, and `fleet doctor` warns while the saved mode is not
-applied, naming why (a keryx without `speak_only` on either account).
+applied, naming why (a keryx without `speak_only` on either account, or what
+keryx said when it stayed off). `fleet voices` asks keryx (`keryx status`) what
+it holds before a change and after it, so a mode counts as applied only once
+keryx says so. A `config.json` keryx cannot read (bad JSON, a setting of the
+wrong type) turns speech off since keryx 0.14.0: turning voices on starts a new
+one, with the old one kept beside it, or says which setting to fix.
 The row shows what keryx does, not only what was saved: each time Settings
 opens or its window comes back to the front, it reads keryx's own `config.json`
-(`enabled`, `speak_only`), found through `keryx-paths.json`, which `fleet voices`
+by keryx's rules, found through `keryx-paths.json`, which `fleet voices`
 keeps in the data folder, and selects the mode that config matches. A line under
 the row always says what keryx does, and names the saved mode when it differs
 (`keryx now: Off; saved: Orchestrator only` after a `/keryx off`). A state no
-mode matches (a bare `keryx speak-only` for other sessions, a malformed
-`speak_only`, an unreadable config) selects nothing; no config file is keryx's
-defaults, Everyone. A choice made while a slow read is on its way wins over it.
+mode matches (a bare `keryx speak-only` for other sessions, a config this side
+could not open) selects nothing; one keryx cannot read is Off, and the line says
+why; no config file is keryx's defaults, Everyone. A choice made while a slow read is on its way wins over it.
 A choice saves through `fleet
-voices`. Sessions are started with no `KERYX_ENABLED`, which would outrank
-keryx's own setting; a worker launched before 11-02 still carries `KERYX_ENABLED=false`
+voices`. Sessions are started with no `KERYX_ENABLED`: `false` there keeps a
+session silent whatever keryx's own setting is; a worker launched before 11-02 still carries `KERYX_ENABLED=false`
 until its next launch.
 
 ### Character themes
