@@ -2,30 +2,30 @@
    wall.js writes them here as custom properties. Two placings: "grown", the full cards, whose picture and words take the
    room they have, and "filled", the smaller sizes in the same grid. In both every card is one size, no cell is empty, and the
    first card (the orchestrator's) takes the cells to spare as one block. The phone's page has neither.
-   The orchestrator's own marks, at every size: a double frame, a crest with the word, a violet hall. */
+   The orchestrator's own marks, at every size: a double frame, a crest with the word, a ground of his own (--hall). */
 
 /* ---- His marks. None needs a figure to move, and none is amber or gold: amber means a session is asking. ---- */
 
 .crest { display: none; }
 :root:not(.served) .wall > .card.orchestrator {
   --one: calc(1px / var(--t, 1)); /* a px of the window, whatever the card's own scale */
-  --hall-bg: color-mix(in oklab, var(--hall) var(--hall-share), var(--card-bg));
   --frame: color-mix(in oklab, var(--text) 86%, var(--hall));
-  --text-dim: color-mix(in oklab, var(--text) 84%, var(--hall)); /* what is quiet, or an error, still reads on violet */
-  --text-error: color-mix(in oklab, var(--danger-bg) 34%, var(--text));
+  --text-dim: color-mix(in oklab, var(--text) 84%, var(--hall)); /* what is quiet, or an error, still reads on his ground */
+  --text-error: color-mix(in oklab, var(--danger-bg) 30%, var(--text));
+  --text-done: color-mix(in oklab, var(--tone-done) 34%, var(--text));
   --text-needs: var(--hall-needs);
 }
 :root:not(.served) .wall > .card.orchestrator .ask .badge .shape { fill: var(--text-needs); stroke: none; }
 :root:not(.served) .wall > .card.orchestrator .ask { color: var(--text-needs); }
-:root:not(.served) .wall > .card.orchestrator .ask .badge .ink { fill: var(--hall-bg); }
+:root:not(.served) .wall > .card.orchestrator .ask .badge .ink { fill: var(--hall); }
 :root:not(.served) .wall > .card.orchestrator,
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator {
   border: calc(3.2 * var(--one)) solid var(--frame); /* a border loses the part of a px it has: 3 whole ones at any scale */
   border-radius: calc(16 * var(--one));
-  background: var(--hall-bg);
+  background: var(--hall);
   box-shadow: none;
 }
-:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { background: var(--hall-bg); }
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { background: var(--hall); }
 /* The frame's second line, and rays from behind him: drawn, never moving. The line lies under his figure, as the border does, so
    neither crosses his face; what would lie over it at the card's foot, the bar and the crew's plaque, ends inside it. */
 :root:not(.served) .wall > .card.orchestrator::after {
@@ -231,7 +231,7 @@
   position: absolute;
   z-index: 4;
   left: calc(var(--stand-w) / 2);
-  background: var(--hall-bg);
+  background: var(--hall);
   bottom: calc(var(--bar-h) + 6 * var(--one));
   margin: 0;
   translate: -50% 0;
