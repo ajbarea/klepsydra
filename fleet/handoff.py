@@ -28,6 +28,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out; last, as this folder has a trace.py too
+import plain_text  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 VERSION = 1
 # Each status section, and how long its check stands before it reads as unverified.
@@ -217,7 +220,8 @@ def room_line(a: dict) -> str:
 
 
 def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
-    """The state as plain statements, under the hook context cap unless CAP is None."""
+    """The state as plain statements, under the hook context cap unless CAP is None. A new session
+    reads it as it stands, so it is cleaned as a message is."""
     o, by = d["orchestrator"], d["written_by"]
     out = [
         f"Fleet handoff state (klepsydra#582), written {hm(d['written_at'])} by {writer(by, o)}"
@@ -305,7 +309,7 @@ def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
     ] or ["- none"]
     if cap is not None and len(asks) > ASKS_SHOWN:
         out.append(f"- … {len(asks) - ASKS_SHOWN} more in needs-you.md")
-    text = "\n".join(out)
+    text = plain_text.clean("\n".join(out).encode("utf-8", "surrogatepass"))[0]
     if cap is not None and units(text) > cap:
         tail = "\n… (cut: fleet handoff --show prints it all)"
         lines = text.split("\n")

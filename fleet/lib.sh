@@ -356,8 +356,9 @@ screen() { t capture-pane -e -p -t "$1" 2>/dev/null; }
 # stdin as plain text, whatever a pane would read as a key or a command written out, into
 # PLAIN, and how many characters that changed into PLAIN_CHANGED (plain_text.py has the rules,
 # and why). Printable ASCII, tabs and line breaks need no Python, so the fleet's own /exit goes
-# in without one. Fails, with PLAIN empty, when the text could not be cleaned.
-plain_text() {
+# in without one. Fails, with PLAIN empty, when the text could not be cleaned. WHOSE names the
+# text in the log: that failure is logged once for it, not at each try, and once more when it ends.
+plain_text() { # WHOSE, as KEY=VALUE < TEXT
   local LC_ALL=C raw nul=1 got
   PLAIN="" PLAIN_CHANGED=0
   IFS= read -r -d '' raw || nul=0
@@ -366,22 +367,23 @@ plain_text() {
   if got=$({ printf '%s' "$raw"; (( ! nul )) || { printf '\0'; cat; }; } | python3 -I "$FLEET_LIB_DIR/plain_text.py") &&
     [[ ${got%%$'\n'*} =~ ^[0-9]+$ && $got == *x ]]; then
     PLAIN_CHANGED=${got%%$'\n'*} got=${got#*$'\n'} PLAIN=${got%x}
+    flog_change_end "unclean-$1"
     return 0
   fi
-  flog ERROR "a message could not be cleaned, so it is not sent" event=fleet.message.clean_failed bytes:="${#raw}"
+  flog_change "unclean-$1" "$1" ERROR "a message could not be cleaned, so it is not sent" event=fleet.message.clean_failed "$1" bytes:="${#raw}"
   return 1
 }
 # plain_text's change, in the log: how many characters, never the text.
-plain_said() { # PANE
+plain_said() { # WHOSE
   (( PLAIN_CHANGED == 0 )) ||
-    flog WARN "control or invisible characters in a message were written out or dropped" event=fleet.message.cleaned pane="$1" count:="$PLAIN_CHANGED"
+    flog WARN "control or invisible characters in a message were written out or dropped" event=fleet.message.cleaned "$1" count:="$PLAIN_CHANGED"
 }
 # Paste stdin into PANE as one bracketed paste, cleaned (PLAIN then holds what went in). The one
 # place a fleet script pastes: test_plain_text.py refuses another. From tmux 3.7 on tmux escapes
 # control characters too (paste-buffer without -S), a second layer.
 pane_paste() { # PANE
-  plain_text || return 1
-  plain_said "$1"
+  plain_text "pane=$1" || return 1
+  plain_said "pane=$1"
   printf '%s' "$PLAIN" | t load-buffer -b "fleet-$$" - || return 1
   # fleet schedule's send: from the paste on, a timeout may leave the text typed.
   # A mark that cannot be written never stops the paste.
@@ -847,8 +849,8 @@ limit_menu() {
 type_exactly() { # PANE TEXT
   local p=$1 text
   # Keys, not a paste: a line break would be an Enter, and a tab a completion.
-  plain_text < <(printf '%s' "$2") && text=${PLAIN//[$'\t\n']/ } || return 1
-  plain_said "$p"
+  plain_text "pane=$p" < <(printf '%s' "$2") && text=${PLAIN//[$'\t\n']/ } || return 1
+  plain_said "pane=$p"
   # Compared without whitespace: a long line wraps in the box.
   TYPED_WANT=${text//[[:space:]]/}
   t send-keys -t "$p" -l "$text"
@@ -1017,7 +1019,7 @@ await_turn() { # PANE FILE TP FROM
   local s
   AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=""
   # The echo of what was pasted, which is not FILE's text where that had to be cleaned.
-  if [[ -f ${2:-} ]] && plain_text <"$2"; then squash "$PLAIN"; AT_ECHO=$SQUASHED; fi
+  if [[ -f ${2:-} ]] && plain_text "pane=$1" <"$2"; then squash "$PLAIN"; AT_ECHO=$SQUASHED; fi
   if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" turn_or_answer; then
     s=$(screen "$1")
     if sent_login "$1" "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM"; then echo login-expired
@@ -2655,21 +2657,6 @@ NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_pr
 # shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
 printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
 # --- end outside api ---
-# The same for an engine that is not Claude Code and reads no settings.json. KEEP gets the proxy
-# and certificate variables ~/.claude/settings.json sets, as NAME=VALUE, so that one file says it
-# for every engine; DROP gets the names of all the others.
-engine_net() { # DROP KEEP
-  local -n _drop=$1 _keep=$2
-  local n v
-  _drop=() _keep=()
-  while IFS= read -r v; do [[ -n $v ]] && _keep+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
-    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
-    "$FLEET_DEFAULT_CONFIG/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
-  for n in "${API_ENV[@]}" "${NET_ENV[@]}"; do
-    for v in "${_keep[@]}"; do [[ ${v%%=*} != "$n" ]] || continue 2; done
-    _drop+=("$n")
-  done
-}
 # The config folder headless jobs run on: its settings.json holds an apiKeyHelper
 # that prints the ant profile's short-lived access token.
 FLEET_HEADLESS_CONFIG=$(nodir "${FLEET_HEADLESS_CONFIG:-$HOME/.claude-api}")
@@ -3024,12 +3011,14 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
   {
-    fresh_preamble "$why"
-    printf '\n\n'
-    [[ -n ${FRESH_HINT:-} ]] && printf 'Resume hint: %s\n\n' "$FRESH_HINT"
-    [[ -n $carried ]] && printf 'AJ typed this to the previous agent while it waited at the limit; act on it:\n%s\n\n' "$carried"
-    cat "$brief"
-  } >"$txt"
+    fresh_preamble "$why" && printf '\n\n' &&
+      { [[ -z ${FRESH_HINT:-} ]] || printf 'Resume hint: %s\n\n' "$FRESH_HINT"; } &&
+      { [[ -z $carried ]] || printf 'AJ typed this to the previous agent while it waited at the limit; act on it:\n%s\n\n' "$carried"; } &&
+      cat "$brief"
+  } >"$txt" || {
+    flog ERROR "fresh session not started: its brief could not be written whole; the old pane is kept" event=fleet.fresh.not_started pane="$p" name="$name" brief="$txt"
+    return 3
+  }
   mkdir -p -- "$FLEET_STATE/log"
   out=$(FLEET_ACCOUNT=$account FLEET_REPLACES=$p bash "$LAUNCH" "$name" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
@@ -3437,8 +3426,8 @@ heph_note() { # WHY SID HEPH DOING [FRESH: no session to replace]
   local asks lead="; you replace it"
   asks=$(heph_asks "$2" "$3")
   [[ -n ${5:-} ]] && lead=""
-  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4"
-  printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
+  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4" &&
+    printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
 }
 
 # Tokens one request may carry (a session's whole context, re-sent with each
@@ -3764,17 +3753,15 @@ orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is 
     unread=1
     aside=$cf.unread-$(date +%Y%m%d-%H%M%S)
     if mv -- "$cf" "$aside" 2>/dev/null; then
-      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf"
-      tell=1
+      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf" && tell=1
     else
       aside=""
     fi
   else
     while IFS= read -r -d '' fid && IFS= read -r -d '' sched && IFS= read -r -d '' rec && IFS= read -r -d '' prompt; do
-      printf '%s\n' "$prompt" >"$pf"
-      once=()
+      once=() err="its prompt could not be written whole"
       [[ $rec == false ]] && once=(--once)
-      if err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
+      if printf '%s\n' "$prompt" >"$pf" && err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
         n=$((n + 1))
       else
         nrefused=$((nrefused + 1))
@@ -3786,8 +3773,7 @@ orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is 
     rm -f -- "$cf"
     if [[ -n $refused ]]; then
       printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
-      printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"
-      tell=1
+      printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf" && tell=1
     fi
   fi
   # One message to the new face, whichever path wrote it.

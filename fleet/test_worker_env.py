@@ -84,11 +84,12 @@ def settings(folder: Path, **env: str) -> None:
 
 
 def setUpModule() -> None:
-    for d in (CFG, API, BIN, REC, TMP / "state" / "log", TMP / "none"):
+    for d in (CFG, API, BIN, REC, TMP / "own", TMP / "state" / "log", TMP / "none"):
         d.mkdir(parents=True, exist_ok=True)
     for name in ("claude", "agy"):
         (BIN / name).write_text(DUMP, encoding="utf-8")
     (BIN / "ant").write_text("#!/bin/sh\necho token\n", encoding="utf-8")
+    (BIN / "tmux").write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >>"$REC/argv"\nexec {shutil.which("tmux")} "$@"\n', encoding="utf-8")
     (BIN / "wt.exe").write_text(
         '#!/usr/bin/env bash\nwhile [[ $1 != -e ]]; do shift; done; shift\n'
         'TERM=xterm-256color script -qfc "$(printf \'%q \' "$@")" /dev/null >/dev/null 2>&1 </dev/null &\n', encoding="utf-8")  # fmt: skip
@@ -176,9 +177,9 @@ class Env(unittest.TestCase):
         self.assertIn("status=ok", r.stdout, r.stderr)
         self.assertClean(self.given("agy", r))
 
-    def lane(self) -> tuple[dict[str, str], str]:
+    def lane(self, **env: str) -> tuple[dict[str, str], str]:
         p = subprocess.Popen(["bash", str(HERE / "delegate.sh"), "--interactive", "--engine", "agy", "--dir", str(TMP / "repo"), str(TMP / "brief.md")],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | OUTSIDE)  # fmt: skip
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | OUTSIDE | {"PATH": f"{BIN}:{os.environ['PATH']}"} | env)  # fmt: skip
         try:  # the stand-in never shows a prompt, which the script would wait a minute for
             env = self.given("agy")
             return env, tmux("list-panes", "-s", "-t", "engines", "-F", "#{pane_start_command}")
@@ -196,11 +197,16 @@ class Env(unittest.TestCase):
         r = script("fleet/delegate.sh", "--engine", "agy", "--dir", str(TMP / "repo"), str(TMP / "brief.md"))
         one = self.given("agy", r)
         (REC / "agy").unlink()
-        two, command = self.lane()
+        settings(CFG, HTTP_PROXY="http://another.example")
+        settings(own := TMP / "own", **keep)  # the caller's folder, not the one the tmux server knows
+        two, command = self.lane(FLEET_DEFAULT_CONFIG=str(own))
         for env in (one, two):
             self.assertClean(env)
             self.assertEqual({n: env.get(n) for n in (*keep, "ANTHROPIC_BASE_URL", "OTHER")}, keep | {"ANTHROPIC_BASE_URL": None, "OTHER": None})
         self.assertNotIn("proxy.example", command, "an address with a password is on no command line")
+        self.assertIn("new-", (REC / "argv").read_text(encoding="utf-8"), "what tmux was given is on record")
+        self.assertNotIn("proxy.example", (REC / "argv").read_text(encoding="utf-8"))
+        self.assertNotIn("proxy.example", tmux("show-environment", "-g"))
 
     def test_the_launchers_list_is_lib_shs(self):
         blocks = [re.search(r"^# --- outside api: .*?^# --- end outside api ---$", (ROOT / f).read_text(encoding="utf-8"), re.M | re.S)
@@ -214,12 +220,12 @@ MUTANTS = [
     ("fleet/launch.sh", "${NO_KEY_ENV}", "", "Env.test_launch_drops_them_whatever_opens_the_window"),
     ("hooks/klepsydra-launch.sh", 'cmd="env ${NO_KEY_ENV}$cmd"', ":", "Env.test_the_walls_own_start"),
     ("fleet/headless.sh", 'read -ra envargs <<<"$NO_KEY_ENV"', "envargs=()", "Env.test_headless"),
-    ("fleet/delegate.sh", 'unset -v "${drop[@]}" && ', "", "Env.test_a_delegate_in_print_mode"),
-    ("fleet/delegate.sh", '"${drop[@]/#/-u}" ', "", "Env.test_a_delegate_in_a_window"),
+    ("fleet/delegate.sh", '  unset -v "${API_ENV[@]}" "${NET_ENV[@]}"\n', "", "Env.test_a_delegate_in_print_mode"),
+    ("fleet/delegate.sh", '    engine_env\n    export -n', "    export -n", "Env.test_a_delegate_in_a_window"),
     ("fleet/delegate.sh", 'export "${keep[@]}"', ":", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
-    ("fleet/delegate.sh", 'pass+=(-e "$v")', ":", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
-    ("fleet/lib.sh", '[[ ${v%%=*} != "$n" ]] || continue 2', ":", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
-    ("fleet/lib.sh", '--args "${NET_ENV[@]}"', '--args "${NET_ENV[@]}" "${API_ENV[@]}"', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
+    ("fleet/delegate.sh", 'FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" bash', "bash", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
+    ("fleet/delegate.sh", '-u KERYX_VOICE \\\n    FLEET_DEFAULT', '-u KERYX_VOICE "$(engine_env; env | grep PROXY=)" \\\n    FLEET_DEFAULT', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
+    ("fleet/delegate.sh", '--args "${NET_ENV[@]}"', '--args "${NET_ENV[@]}" "${API_ENV[@]}"', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
 ]  # fmt: skip
 
 

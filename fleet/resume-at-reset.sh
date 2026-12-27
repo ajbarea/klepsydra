@@ -253,8 +253,8 @@ ask_back() { # PANE FROM TO
   text="Your preferred account, $(account_label "$3"), has room again, and the fleet moves you back to it as a fresh session from your brief. Save your resume state (IMPL.md, commit, push), stop your background shells and monitors, then end your turn with a reply whose first line is READY-TO-MOVE alone. If something must keep running, say why instead; you are asked again in an hour."
   (( urgent )) && text="Urgent: Heph's account has under 30% room left. $text"
   f=$FLEET_STATE/ask-back-${p#%}.txt
-  printf '%s' "$text" >"$f"
-  got=$(inbox_deliver "$p" "$f")
+  got=not-pasted
+  printf '%s' "$text" >"$f" && got=$(inbox_deliver "$p" "$f")
   rm -f -- "${f:?}"
   [[ $got == not-pasted ]] || flog_change_end "ask-back-${p#%}"
   case $got in
@@ -280,10 +280,9 @@ carry_on() { # PANE TO RC (3, 5, room: TO lost its room before the move, slot: i
     slot) why="the worker cap holds it (no free slot there, or who runs is unknown)" ;;
     *) why="the new session did not start" ;;
   esac
-  f=$FLEET_STATE/carry-on-${p#%}.txt
+  f=$FLEET_STATE/carry-on-${p#%}.txt got=not-pasted
   printf 'The move back to %s did not happen: %s. Carry on here, on this account, from your resume state; you are asked again when it has room.' \
-    "$(account_label "${ACCT_ID[$2]:-$2}")" "$why" >"$f"
-  got=$(inbox_deliver "$p" "$f")
+    "$(account_label "${ACCT_ID[$2]:-$2}")" "$why" >"$f" && got=$(inbox_deliver "$p" "$f")
   rm -f -- "${f:?}"
   # Asked again in an hour, as the ask itself says, not at the next 15-min try.
   asked[$p]=$NOW
@@ -308,7 +307,7 @@ carry_on() { # PANE TO RC (3, 5, room: TO lost its room before the move, slot: i
 # watchers, live_panes and note_voice (the face's voice, which the launch pins)
 # in the caller.
 heph_move_note() { # PANE TO WHY NOTE OSID
-  local p=$1 to=$2 why=$3 carried=$4 osid=$5 p2 sched crons face=""
+  local p=$1 to=$2 why=$3 carried=$4 osid=$5 p2 sched crons text face=""
   watchers=$(watcher_count "$p")
   # The panes the old watchers watched, joined with every registered agent and
   # every open session (agy and Copilot are never registered), live and not
@@ -324,7 +323,7 @@ heph_move_note() { # PANE TO WHY NOTE OSID
   case $note_voice in bf_emma) face=Athena ;; am_michael) face=Heph ;; *) note_voice="" ;; esac
   sched=$(python3 -I "$here/schedule.py" list 2>/dev/null)
   crons=$(orch_crons_of "$(live_session "$p")" | jq -r '"\(.fid)\t\(.schedule)\t\(if .recurring then "recurring" else "once" end)\t\(.prompt | tostring | gsub("\\s+"; " ") | .[0:90])\(if .cut then "\t(Claude Code cut its prompt at 1000 characters: fleet schedule add \(.fid) again with the whole prompt)" else "" end)"' 2>/dev/null)
-  {
+  text=$(
     heph_note "$why" "$osid" "$HEPH" "the resume service started you on $to and the agents run on meanwhile."
     [[ -n $face ]] && printf '\nYou wear %s'"'"'s face. The fleet writes orchestrator.pane, .session, .face and .config for you once you have started, and closes the last pane itself.\n' "$face"
     printf '\nYour first step: fleet handoff --resume (klepsydra#582). It checks the records, closes the last pane, adds the last session'"'"'s crons to fleet schedule, starts the pane watcher unit and writes handoff.json; it is safe to run again.\n'
@@ -341,7 +340,8 @@ heph_move_note() { # PANE TO WHY NOTE OSID
     [[ -n $crons ]] && printf '\nThe last face still held these session crons; they join fleet schedule under these ids as its pane closes (one fleet schedule cannot read is sent to you then, to add by hand):\n%s\n' "$crons"
     [[ -n $carried ]] && printf '\nAJ typed this to the last orchestrator and it was never sent; act on it:\n%s\n' "$carried"
     [[ -n $face ]] && printf '\nWhen you are settled, print one line: "%s READY".\n' "${face^^}"
-  }
+  )
+  printf '%s\n' "$text"
 }
 
 heph_move() { # PANE TO WHY [NOTE] [STAMP]
@@ -393,7 +393,10 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   old_sid=$(live_session "$p")
   txt="$FLEET_STATE/heph-move-$(date +%Y%m%d-%H%M).md"
   local watchers live_panes note_voice=""
-  heph_move_note "$p" "$to" "$why" "$carried" "$osid" >"$txt"
+  heph_move_note "$p" "$to" "$why" "$carried" "$osid" >"$txt" || {
+    flog ERROR "orchestrator not moved: his note could not be written whole" event=fleet.orchestrator.move.failed pane="$p" to="$to" note="$txt"
+    return 3
+  }
   # The state the new face's SessionStart hook gives it, written live now.
   timeout 60 bash "$here/handoff.sh" --note "The last orchestrator $why." >/dev/null 2>&1 ||
     flog WARN "orchestrator move: the handoff state was not written; the new face rebuilds it with fleet handoff --resume" event=fleet.orchestrator.move.state_not_written pane="$p"
@@ -1017,8 +1020,7 @@ rotate_give_up() { # PANE SID WHY FAILED [QUIET]
   [[ $M_HOLD == hold && -n $M_HOLD_AT ]] && (( NOW > 10#$M_HOLD_AT )) && held=$((held + NOW - 10#$M_HOLD_AT))
   rotate_mark "$sid" "$M_WHY" "$M_AT" gave-up "$M_HOLD_AT" "$fails" "$held"
   if (( ! quiet )) && (( fails <= 2 )) && msg=$(mktemp); then
-    printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($M_WHY): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg"
-    told=$(inbox_deliver "$p" "$msg" any)
+    printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($M_WHY): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg" && told=$(inbox_deliver "$p" "$msg" any)
     rm -f -- "${msg:?}"
   fi
   flog WARN "orchestrator rotation gave up; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.gave_up pane="$p" session="$sid" why="$why" fails="$fails" told="$told"
@@ -1085,8 +1087,8 @@ rotate_orch() { # PANE CFG
       ;;
     ask)
       ask=$(mktemp)
-      rotate_ask_text "$RP_TOKS" >"$ask"
-      got=$(inbox_deliver "$p" "$ask")
+      got=not-pasted
+      rotate_ask_text "$RP_TOKS" >"$ask" && got=$(inbox_deliver "$p" "$ask")
       rm -f -- "${ask:?}"
       case $got in
         sent | queued | held | mixed) # held, mixed: in his box, sent with his next message
@@ -1107,7 +1109,7 @@ rotate_orch() { # PANE CFG
 }
 
 one() { # PANE
-  local p=$1 s ps typed orch=0 armed at limit reset reg name brief idle new got tmp rc
+  local p=$1 s ps typed orch=0 armed at limit reset reg name brief idle new got f rc
   # Heph is the session on record in the pane on record. A tmux restart reuses
   # pane ids, so another session there is him only when his recorded one has
   # ended on this same server (a /clear or a restart in place), or none is
@@ -1316,9 +1318,8 @@ one() { # PANE
       return
     elif (( cur_toks >= FLEET_CONTEXT_BUDGET )); then
       local ask
-      ask=$(mktemp)
-      printf '%s\n' "Your context is past the fleet's budget: your last request carried $cur_toks tokens (budget $FLEET_CONTEXT_BUDGET), re-sent with every call. Finish the step you are on, write your resume state to IMPL.md (slice, done, next, verify), commit and push it, then end your turn. A fresh session takes over from IMPL.md." >"$ask"
-      got=$(inbox_deliver "$p" "$ask")
+      ask=$(mktemp) got=not-pasted
+      printf '%s\n' "Your context is past the fleet's budget: your last request carried $cur_toks tokens (budget $FLEET_CONTEXT_BUDGET), re-sent with every call. Finish the step you are on, write your resume state to IMPL.md (slice, done, next, verify), commit and push it, then end your turn. A fresh session takes over from IMPL.md." >"$ask" && got=$(inbox_deliver "$p" "$ask")
       rm -f -- "${ask:?}"
       case $got in
         sent | queued | held) # held: in the box unsent; once sent, its turn is the checkpoint
@@ -1424,10 +1425,9 @@ one() { # PANE
     # transcript above it): type it again. AJ's line, so over the cap too, logged.
     [[ -n $reg ]] && ! cap_take "$cfg" "$name" "$p" &&
       flog WARN "AJ's line goes out over the worker cap" event=fleet.cap.exceeded pane="$p" name="$name" said="$(cap_said "$cfg")"
-    tmp=$(mktemp)
-    printf '%s' "${note[$p]}" >"$tmp"
-    got=$(deliver "$p" "$tmp")
-    rm -f -- "${tmp:?}"
+    f=$(mktemp) got=not-delivered
+    printf '%s' "${note[$p]}" >"$f" && got=$(deliver "$p" "$f")
+    rm -f -- "${f:?}"
     flog WARN "resumed: AJ's line had left the prompt unsent, so it was typed again" event=fleet.limit.resumed pane="$p" account="${ACTIVE:-unknown}" switched="$switched" delivered="$got" text="${note[$p]:0:200}"
   else
     # Past an hour idle a registered pane starts fresh from its brief; a pane

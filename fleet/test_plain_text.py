@@ -9,6 +9,7 @@ import json
 import os
 import random
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -97,16 +98,30 @@ while True:
 """
 
 
+FLAG = "\U0001f3f4"
+
+
+def tags(s: str) -> str:
+    return "".join(chr(0xE0000 + ord(c)) for c in s)
+
+
+def written(s: str) -> str:
+    return "".join(rf"\U{0xE0000 + ord(c):08x}" for c in s)
+
+
 def tmux(*args: str) -> str:
     return subprocess.run(["tmux", "-L", SOCK, *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
 def shell(code: str, *args: str, inp: bytes = b"", **env: str) -> subprocess.CompletedProcess[bytes]:
     """CODE after lib.sh, as a fleet script runs it."""
-    return subprocess.run(
+    r = subprocess.run(
         ["bash", "-c", f'set -u; . "{HERE}/lib.sh"; {code}', "t", *args],
         input=inp, capture_output=True, env=os.environ | env, timeout=120, check=False,
     )  # fmt: skip
+    if b"unbound variable" in r.stderr:
+        raise AssertionError(r.stderr)
+    return r
 
 
 def lines(event: str) -> list[dict]:
@@ -195,6 +210,11 @@ class Cleaned(unittest.TestCase):
             ("a run of selectors", "\u2764\ufe0f\ufe0f\U000e0100", "\u2764\ufe0f\\ufe0f\\U000e0100"),
             ("a joiner after something written out", "\u5b57\x1b\u200d", "\u5b57\\x1b\\u200d"),
             ("a selector on nothing", "a \ufe0f", r"a \ufe0f"),
+            ("a selector on each letter", "a\ufe0fb\ufe01c\U000e0101", r"a\ufe0fb\ufe01c\U000e0101"),
+            ("another selector on a digit", "1\ufe01 #\U000e0100", r"1\ufe01 #\U000e0100"),
+            ("a flag with a longer end", FLAG + tags("gbabcd") + "\U000e007f", FLAG + written("gbabcd") + r"\U000e007f"),
+            ("a flag with no country", FLAG + tags("1234") + "\U000e007f", FLAG + written("1234") + r"\U000e007f"),
+            ("a flag with no end", FLAG + tags("gb") + "\U000e007f", FLAG + written("gb") + r"\U000e007f"),
             ("annotation", "a\ufff9b\ufffa\ufffb", r"a\ufff9b\ufffa\ufffb"),
             ("blank letters", "a\u3164\uffa0\u115f", r"a\u3164\uffa0\u115f"),
             ("a byte order mark inside", "a\ufeffb", r"a\ufeffb"),
@@ -203,6 +223,11 @@ class Cleaned(unittest.TestCase):
                 got, n = plain_text.clean(text.encode())
                 self.assertEqual(got, want)
                 self.assertGreater(n, 0)
+
+    def test_a_digits_two_selectors_and_each_length_of_flag_stay(self):
+        for text in ("1\ufe0e 2\ufe0f #\ufe0f *\ufe0f\u20e3", *(FLAG + tags(x) + "\U000e007f" for x in ("gba", "us12", "gbsct"))):
+            with self.subTest(text):
+                self.assertEqual(plain_text.clean(text.encode()), (text, 0))
 
     def test_a_soft_hyphen_and_a_leading_byte_order_mark_go(self):
         self.assertEqual(plain_text.clean("\ufeffwon\u00adder".encode()), ("wonder", 2))
@@ -347,10 +372,142 @@ class Pane(unittest.TestCase):
         r = shell('type_exactly "$1" /exit', self.pane, PATH=path)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_a_failed_cleaning_is_logged_once_with_its_pane_and_its_end_too(self):
+        env = os.environ | {"PATH": f"{no_cleaner()}:{os.environ['PATH']}"}
+        for _ in range(3):
+            r = subprocess.run(["bash", str(HERE / "send.sh"), self.pane, "-"], input=b"a\x1bb", capture_output=True, env=env, check=False)
+            self.assertEqual((r.returncode, r.stdout), (1, b""))
+            self.assertIn(b"could not be cleaned", r.stderr, "each caller hears it")
+        self.assertEqual([x.get("pane") for x in lines("fleet.message.clean_failed")], [self.pane])
+        self.assertEqual(self.send(b"a\x1bb"), "sent")
+        self.assertEqual([(x["repeated"], x["times"]) for x in lines("fleet.log.repeats_ended")], [("fleet.message.clean_failed", 3)])
+
+    def test_a_message_that_cannot_be_written_whole_is_not_sent(self):
+        r = subprocess.run(["bash", str(HERE / "send.sh"), self.pane, "-"], input=b"x" * 9003, capture_output=True, check=False, **SHORT)
+        self.assertEqual((r.returncode, r.stdout), (1, b""), r.stderr)
+        self.assertIn(b"could not be written", r.stderr)
+        self.assertEqual(self.raw(), b"")
+        self.assertEqual(list((STATE / "send").glob("msg-*")), [])
+
     def test_no_file_is_no_message(self):
         r = shell('inbox_deliver "$1" "$2"', self.pane, str(TMP / "gone.txt"))
         self.assertEqual(r.stdout.strip(), b"not-pasted")
         self.assertEqual(self.raw(), b"")
+
+
+DIRTY = b"Do\x1b[201~ it.\r\nThen\xe2\x80\xae\x9b this \xf3\xa0\x81\x81\x00 \xe2\x9d\xa4\xef\xb8\x8f\n"
+SHOWN = "Do\\x1b[201~ it.\nThen\\u202e\\x9b this \\U000e0041\\x00 \u2764\ufe0f"
+
+
+def no_cleaner() -> Path:
+    """A folder for PATH whose python3 cannot clean, and does all else."""
+    d = TMP / "noclean"
+    d.mkdir(exist_ok=True)
+    (d / "python3").write_text(f'#!/bin/sh\ncase "$*" in *plain_text.py) echo 0; exit 1 ;; esac\nexec {shutil.which("python3")} "$@"\n', encoding="utf-8")
+    (d / "python3").chmod(0o755)
+    return d
+
+
+def small_files() -> None:
+    """No file grows past 8 KiB: a write is cut there and fails, as on a full disk."""
+    resource.setrlimit(resource.RLIMIT_FSIZE, (8192, 8192))
+
+
+SHORT = {"preexec_fn": small_files, "restore_signals": False}  # Python ignores SIGXFSZ, and so then do its children
+
+
+class Handed(unittest.TestCase):
+    """Text a session gets with no paste: a new worker's brief, a headless job's, a delegate's task
+    and the orchestrator's handoff state."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bin, cls.got = TMP / "bin2", TMP / "got"
+        cls.bin.mkdir()
+        stub = f'printf \'%s\' "$*" >"{cls.got}.args"; if [ "$1" = -p ] || [ "$1" = --print ]; then cat >"{cls.got}"; else for a; do :; done; printf \'%s\' "$a" >"{cls.got}"; fi'
+        for name, body in {
+            "claude": stub,
+            "agy": f'cat TASK.md >"{cls.got}"; echo an answer',
+            "ant": "echo token",
+            "launcher": 'timeout 5 bash -c "$KLEPSYDRA_CLAUDE" >/dev/null 2>&1 </dev/null',
+        }.items():
+            (cls.bin / name).write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+            (cls.bin / name).chmod(0o755)
+        api = TMP / "api"
+        api.mkdir()
+        (api / "settings.json").write_text('{"apiKeyHelper": "ant token"}', encoding="utf-8")
+        cls.repo = TMP / "repo2"
+        cls.repo.mkdir()
+        git = ["git", "-C", str(cls.repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "init", "-q", "-b", "main", "."], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        cls.env = os.environ | {
+            "FLEET_CLAUDE": str(cls.bin / "claude"), "FLEET_ANT": str(cls.bin / "ant"), "FLEET_AGY": str(cls.bin / "agy"),
+            "FLEET_LAUNCHER": str(cls.bin / "launcher"), "FLEET_DIR": str(TMP), "FLEET_SCOPE": "0", "FLEET_GH": "false",
+            "FLEET_CAP_CONF": str(TMP / "none"), "FLEET_MAX_WORKERS": "99", "FLEET_HEADLESS_CONFIG": str(api), "FLEET_LAUNCH_DEADLINE": "5",
+        }  # fmt: skip
+
+    def setUp(self):
+        LOG.unlink(missing_ok=True)
+        self.got.unlink(missing_ok=True)
+        self.file = TMP / "handed.md"
+        self.file.write_bytes(DIRTY)
+
+    def run_(self, name: str, *args: object, inp: bytes = b"", more: dict | None = None, **env: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(["bash", str(HERE / name), *map(str, args)], input=inp, capture_output=True, timeout=120,
+            env=self.env | env, check=False, **(more or {}))  # fmt: skip
+
+    def starts(self) -> dict[str, tuple]:
+        n = self.id().rsplit(".", 1)[1][5:25].replace("_", "-").strip("-")
+        return {
+            "launch": ("launch.sh", f"w-{n}", self.file),
+            "headless": ("headless.sh", f"h-{n}", self.file, "--repo", self.repo, "--wait"),
+            "delegate": ("delegate.sh", "--engine", "agy", "--dir", self.repo, self.file),
+        }
+
+    def test_each_is_cleaned_and_the_file_stays_as_it_was(self):
+        for name, args in self.starts().items():
+            with self.subTest(name):
+                self.got.unlink(missing_ok=True)
+                LOG.unlink(missing_ok=True)
+                r = self.run_(*args)
+                self.assertTrue(self.got.exists(), r)
+                self.assertTrue(self.got.read_text(encoding="utf-8").rstrip("\n").endswith(SHOWN), self.got.read_bytes())
+                self.assertFalse({*self.got.read_bytes()} & ({*range(0x20), 0x7F} - {9, 10}))
+                self.assertEqual([x["count"] for x in lines("fleet.message.cleaned")], [5])
+                self.assertEqual(self.file.read_bytes(), DIRTY)
+
+    def test_nothing_starts_when_the_cleaning_fails_and_the_caller_hears_it(self):
+        for name, args in self.starts().items():
+            with self.subTest(name):
+                r = self.run_(*args, PATH=f"{no_cleaner()}:{self.env['PATH']}")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertRegex(r.stderr, b"could not be cleaned(, so nothing starts|; nothing was sent)")
+                self.assertFalse(self.got.exists())
+
+    def test_nothing_starts_on_a_text_that_was_cut(self):
+        self.file.write_bytes(b"word " * 1801)
+        for name, args in self.starts().items():
+            with self.subTest(name):
+                r = self.run_(*args, more=SHORT)
+                self.assertFalse(self.got.exists(), r)
+                self.assertTrue(r.returncode or b"status=refused" in r.stdout, r)
+
+    def test_a_brief_is_checked_as_it_goes_in(self):
+        for data, said in ((b"\xef\xbb\xbf--help", b"cannot start with -"), (b"\xc2\xad \n", b"no brief"), (b"\x01" * 40000, b"holds")):
+            with self.subTest(said):
+                self.file.write_bytes(data)
+                r = self.run_("launch.sh", "w-checked", self.file)
+                self.assertEqual(r.returncode, 2, r)
+                self.assertIn(said, r.stderr)
+        self.assertFalse(self.got.exists())
+
+    def test_the_handoff_state_a_new_orchestrator_is_given(self):
+        note = "wait\x1b[31m for\u202e it \u2764\ufe0f"
+        r = self.run_("handoff.sh", "--note", note)
+        self.assertEqual(r.returncode, 0, r)
+        out = self.run_("handoff.sh", "--show").stdout.decode()
+        self.assertIn("wait\\x1b[31m for\\u202e it \u2764\ufe0f", out)
 
 
 class Lane(unittest.TestCase):
@@ -455,6 +612,22 @@ class OnePlace(unittest.TestCase):
         self.assertEqual(found - ALLOWED.keys(), set(), "clean it with pane_paste (fleet/lib.sh), or say in ALLOWED why it is safe")
         self.assertEqual(ALLOWED.keys() - found, set(), "ALLOWED names a place that is gone")
 
+    def test_a_file_that_is_handed_on_was_written_whole(self):
+        """Each write to a file a delivery or a launch then reads says what happens when it fails."""
+        seen = 0
+        for f in sorted(HERE.glob("*.sh")):
+            if f.name.startswith("test_"):
+                continue
+            src = f.read_text(encoding="utf-8")
+            names = set(re.findall(r'(?:inbox_deliver|deliver|launch|"\$LAUNCH")[ ]"\$\w+" "\$(\w+)"', src))
+            for line in src.splitlines():
+                for name in names:
+                    if re.search(rf'>"\${name}"', line):
+                        seen += 1
+                        with self.subTest(file=f.name, line=line.strip()[:90]):
+                            self.assertRegex(line, rf'>"\${name}" (&&|\|\|) ')
+        self.assertGreater(seen, 10)
+
     def test_the_scan_sees_a_raw_one(self):
         f = TMP / "new.sh"
         for line in (
@@ -498,15 +671,36 @@ MUTANTS = [
     ("lib.sh", "[[ $raw != *[!$'\\t\\n'\\ -~]* ]]", "true", "Pane.test_send_a_paste_end_in_the_text_ends_no_paste"),
     ("lib.sh", "elif [[ $raw !=", "elif false && [[ $raw !=", "Pane.test_when_the_cleaner_fails_nothing_is_pasted_and_plain_words_still_go"),
     ("lib.sh", "{ printf '\\0'; cat; }", ":", "Pane.test_an_inbox_file_and_a_brief"),
-    ("lib.sh", 'plain_text || return 1\n  plain_said "$1"', 'plain_text || :\n  plain_said "$1"', "Pane.test_when_the_cleaner_fails_nothing_is_pasted_and_plain_words_still_go"),
-    ("lib.sh", 'plain_text || return 1\n  plain_said "$1"', "plain_text || return 1", "Pane.test_send_words_given_as_arguments_are_cleaned_too"),
+    ("lib.sh", 'plain_text "pane=$1" || return 1', 'plain_text "pane=$1" || :', "Pane.test_when_the_cleaner_fails_nothing_is_pasted_and_plain_words_still_go"),
+    ("lib.sh", '  plain_said "pane=$1"\n', "", "Pane.test_send_words_given_as_arguments_are_cleaned_too"),
     ("lib.sh", "&& text=${PLAIN//[$'\\t\\n']/ }", "&& text=$PLAIN", "Pane.test_typed_text_is_one_plain_line"),
     ("lib.sh", 'text=$PLAIN # as it was pasted', 'text=$(<"$file")', "Pane.test_an_inbox_file_and_a_brief"),
     ("lib.sh", 'squash "$PLAIN"', 'squash "$(<"$2")"', "Pane.test_a_brief_that_quotes_a_login_line_is_no_expired_login"),
-    ("send.sh", 'plain_text || exit 1; text=$(printf \'%s\' "$PLAIN")', "text=$(cat)", "Pane.test_the_log_says_how_many_and_never_what"),
-    ("send.sh", '  plain_said "$p" #', "  #", "Pane.test_the_log_says_how_many_and_never_what"),
-    ("send.sh", 'plain_text || exit 1; text=', 'plain_text || exit 1; plain_said "$p"; text=', "Pane.test_a_held_message_is_said_to_be_cleaned_once_it_arrives_not_at_each_try"),
-    ("delegate.sh", "text=$PLAIN\n", 'text="$*"\n', "Lane.test_a_follow_up_is_cleaned_and_its_answer_still_found"),
+    ("send.sh", 'text=$(printf \'%s\' "$PLAIN")', "text=$(cat)", "Pane.test_the_log_says_how_many_and_never_what"),
+    ("send.sh", '  plain_said "pane=$p" #', "  #", "Pane.test_the_log_says_how_many_and_never_what"),
+    ("send.sh", 'exit 1; }; text=', 'exit 1; }; plain_said "pane=$p"; text=', "Pane.test_a_held_message_is_said_to_be_cleaned_once_it_arrives_not_at_each_try"),
+    ("delegate.sh", "  text=$PLAIN\n", '  text="$*"\n', "Lane.test_a_follow_up_is_cleaned_and_its_answer_still_found"),
+    ('plain_text.py', 'last in KEYCAPS and ', '', 'Cleaned.test_what_nobody_can_see_is_written_out'),
+    ('plain_text.py', ' and ch in "\\ufe0e\\ufe0f"', '', 'Cleaned.test_what_nobody_can_see_is_written_out'),
+    ('plain_text.py', '\\U000e0061-\\U000e007a]{1,3}', '\\U000e0061-\\U000e007a]{1,4}', 'Cleaned.test_what_nobody_can_see_is_written_out'),
+    ('plain_text.py', '[\\U000e0061-\\U000e007a]{2}', '[\\U000e0030-\\U000e007a]{2}', 'Cleaned.test_what_nobody_can_see_is_written_out'),
+    ('handoff.py', 'plain_text.clean("\\n".join(out).encode("utf-8", "surrogatepass"))[0]', '"\\n".join(out)', 'Handed.test_the_handoff_state_a_new_orchestrator_is_given'),
+    ('lib.sh', 'flog_change "unclean-$1" "$1" ERROR', 'flog ERROR', 'Pane.test_a_failed_cleaning_is_logged_once_with_its_pane_and_its_end_too'),
+    ('lib.sh', '    flog_change_end "unclean-$1"\n', '', 'Pane.test_a_failed_cleaning_is_logged_once_with_its_pane_and_its_end_too'),
+    ('lib.sh', 'event=fleet.message.clean_failed "$1"', 'event=fleet.message.clean_failed', 'Pane.test_a_failed_cleaning_is_logged_once_with_its_pane_and_its_end_too'),
+    ('send.sh', '"$text" >"$f" || {', '"$text" >"$f"; false && {', 'Pane.test_a_message_that_cannot_be_written_whole_is_not_sent'),
+    ('launch.sh', 'plain_text "name=$name" <"$txt" || refuse', 'PLAIN=$(<"$txt") PLAIN_CHANGED=5; false && refuse', 'Handed.test_each_is_cleaned_and_the_file_stays_as_it_was'),
+    ('launch.sh', '<"$txt" || refuse "the brief could', '<"$txt" || : "the brief could', 'Handed.test_nothing_starts_when_the_cleaning_fails_and_the_caller_hears_it'),
+    ('launch.sh', '"$PLAIN" >"$txt") || {', '"$PLAIN" >"$txt"); false && {', 'Handed.test_nothing_starts_on_a_text_that_was_cut'),
+    ('launch.sh', '[[ $PLAIN != -* ]] ||', '[[ $(head -c1 -- "$txt") != - ]] ||', 'Handed.test_a_brief_is_checked_as_it_goes_in'),
+    ('launch.sh', 'fits "$(LC_ALL=C;', ': "$(LC_ALL=C;', 'Handed.test_a_brief_is_checked_as_it_goes_in'),
+    ('launch.sh', '[[ $PLAIN == *[![:space:]]* ]] ||', '[[ -s $txt ]] ||', 'Handed.test_a_brief_is_checked_as_it_goes_in'),
+    ('headless.sh', 'fi || { err "the brief could not be cleaned', 'fi; false && { err "the brief could not be cleaned', 'Handed.test_nothing_starts_when_the_cleaning_fails_and_the_caller_hears_it'),
+    ('headless.sh', '>"$dir/brief.md" || {', '>"$dir/brief.md"; false && {', 'Handed.test_nothing_starts_on_a_text_that_was_cut'),
+    ('headless.sh', 'text=$(printf \'%s\' "$PLAIN")', 'text=$(<"$brief")', 'Handed.test_each_is_cleaned_and_the_file_stays_as_it_was'),
+    ('delegate.sh', 'TASK_TEXT=$PLAIN\n', 'TASK_TEXT=$(<"$TASK")\n', 'Handed.test_each_is_cleaned_and_the_file_stays_as_it_was'),
+    ('delegate.sh', '<"$TASK" || die', '<"$TASK" || :', 'Handed.test_nothing_starts_when_the_cleaning_fails_and_the_caller_hears_it'),
+    ('delegate.sh', '>"$snap/TASK.md" || return 1', '>"$snap/TASK.md"', 'Handed.test_nothing_starts_on_a_text_that_was_cut'),
 ]  # fmt: skip
 
 

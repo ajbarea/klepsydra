@@ -230,7 +230,7 @@ run_job() { # NAME
   # and the reaper still run.
   trap 'stopping=1; [[ -n $cpid ]] && kill -TERM -- "$cpid" 2>/dev/null' TERM INT HUP
   : >"$dir/stream.jsonl"; : >"$dir/stderr.log"
-  printf '%s\n' "$CONTINUE" >"$dir/continue.md"
+  printf '%s\n' "$CONTINUE" >"$dir/continue.md" || { flog ERROR "headless job not started: its folder takes no more text" event=fleet.headless.not_written name="$name"; exit 1; }
   while :; do
     (( stopping )) && { outcome=stopped; break; }
     now_cs; left_cs=$((deadline_cs - NOW_CS))
@@ -446,8 +446,14 @@ repo=${repo:-.}
 repo=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || { err "--repo is not a git repository"; exit 2; }
 # A worktree's own checkout makes a worktree of its main repository.
 common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [[ $common == */.git ]] && repo=${common%/.git}
-if [[ $brief == - ]]; then text=$(cat); else [[ -r $brief && -f $brief ]] || { err "no brief at $brief"; exit 2; }; text=$(cat -- "$brief"); fi
-[[ -n ${text//[[:space:]]/} ]] || { err "the brief is empty"; exit 2; }
+# Text and nothing else, as a message is.
+if [[ $brief == - ]]; then plain_text "name=$name"
+else
+  [[ -r $brief && -f $brief ]] || { err "no brief at $brief"; exit 2; }
+  plain_text "name=$name" <"$brief"
+fi || { err "the brief could not be cleaned, so nothing starts"; exit 2; }
+text=$(printf '%s' "$PLAIN")
+[[ $text == *[![:space:]]* ]] || { err "the brief is empty"; exit 2; }
 [[ -r $RULES && -s $RULES ]] || { err "the headless rules are missing: $(tilde "$RULES")"; exit 2; }
 
 # A spent credit refuses the job until the limit lifts: every job would
@@ -491,6 +497,9 @@ mkdir -p -- "$HDIR"
 dir=$HDIR/$name
 mkdir -- "$dir" 2>/dev/null || { err "a job named $name exists ($(tilde "$dir")); pick another name"; exit 2; }
 release() { rm -rf -- "${dir:?}"; }
+# The prompt: the headless rules, then the brief.
+{ cat -- "$RULES" && printf '\n%s\n' "$text"; } >"$dir/brief.md" || { release; err "the brief could not be written whole in $(tilde "$dir"), so nothing starts"; exit 1; }
+plain_said "name=$name"
 wt=$repo/.claude/worktrees/headless-$name
 branch=headless-$name
 fetched=1
@@ -512,8 +521,6 @@ if ! out=$(git -C "$repo" worktree add -q -b "$branch" "$wt" "$base" 2>&1); then
   err "could not make the worktree $(tilde "$wt"): $out"
   exit 1
 fi
-# The prompt: the headless rules, then the brief.
-{ cat -- "$RULES" && printf '\n%s\n' "$text"; } >"$dir/brief.md"
 # The job's scope, named here so its runner can tell it from a caller's cgroup.
 unit=""
 [[ ${FLEET_SCOPE:-1} != 0 ]] && unit="fleet-headless-$name-$(date +%s)"

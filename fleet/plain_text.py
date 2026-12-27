@@ -17,7 +17,8 @@ none can be read another way, and whoever reads the message sees what was in it.
 What Unicode says to draw as nothing (Default_Ignorable_Code_Point, and the annotation marks) is
 written out too (\\u202e), since it can reorder or hide words, except where writing needs it: a
 variation selector or a joiner right after the character it belongs to (emoji, Persian, Hindi,
-Thai), a direction mark in right-to-left text, and a flag's tags. A soft hyphen and the byte order
+Thai; after ASCII only the two that make a keycap, 1\ufe0f), a direction mark in right-to-left
+text, and the tags of a flag that has a region's shape. A soft hyphen and the byte order
 mark a file starts with are dropped: they are for layout, and no words.
 # research(2026-12): unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt, UTS #51, UTR #36
 """
@@ -35,7 +36,10 @@ UNSEEN = re.compile(
 SELECTORS = {chr(c) for c in (*range(0xFE00, 0xFE10), *range(0x180B, 0x180E), 0x180F, *range(0xE0100, 0xE01F0))}
 JOINERS = set("\u034f\u180e\u200b\u200c\u200d")
 MARKS = set("\u061c\u200e\u200f")
-FLAG = re.compile("\U0001f3f4[\U000e0030-\U000e0039\U000e0061-\U000e007a]{3,6}\U000e007f")  # Scotland's, say
+# A region's flag (gbsct, Scotland): two letters for the country, one to three letters or digits for
+# the region (ISO 3166-2). research(2026-12): UTS #51, ED-14a; UTS #35, unicode_subdivision_id
+FLAG = re.compile("\U0001f3f4[\U000e0061-\U000e007a]{2}[\U000e0030-\U000e0039\U000e0061-\U000e007a]{1,3}\U000e007f")
+KEYCAPS = "0123456789#*"  # all of ASCII that has variation sequences (emoji-variation-sequences.txt)
 
 
 def invisible(ch: str) -> bool:
@@ -54,6 +58,8 @@ def belongs(ch: str, before: str, rtl: bool) -> bool:
     last = before[-1:]
     seen = last != "" and not invisible(last)
     if ch in SELECTORS:
+        if last <= "\x7f":
+            return last != "" and last in KEYCAPS and ch in "\ufe0e\ufe0f"
         return seen and not last.isspace()
     if ch in JOINERS:
         base = before[-2:-1] if last in SELECTORS else last if seen else ""

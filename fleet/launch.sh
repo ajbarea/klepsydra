@@ -58,12 +58,16 @@ esac
 # The pane's shell reads the brief from the session's folder, not this one.
 src=$txt
 txt=$(readlink -f -- "$src") || refuse "no brief at $src"
-{ [[ -r $txt ]] && grep -q '[^[:space:]]' -- "$txt"; } || refuse "no brief at $txt"
-# claude would read a brief that starts with "-" as an option.
-[[ $(head -c1 -- "$txt") != - ]] || refuse "a brief cannot start with -: $txt"
+[[ -r $txt ]] || refuse "no brief at $txt"
 # It goes on claude's command line, where one argument holds at most 128 KiB.
-size=$(stat -c %s -- "$txt")
-(( size <= ${FLEET_BRIEF_MAX:-120000} )) || refuse "the brief is $size bytes, over the ${FLEET_BRIEF_MAX:-120000} a command line argument holds: $txt"
+fits() { (( $1 <= ${FLEET_BRIEF_MAX:-120000} )) || refuse "the brief is $1 bytes, over the ${FLEET_BRIEF_MAX:-120000} a command line argument holds: $txt"; }
+fits "$(stat -c %s -- "$txt")"
+# Text and nothing else, as a message is: PLAIN goes in, and is what the checks read.
+plain_text "name=$name" <"$txt" || refuse "the brief could not be cleaned, so nothing starts: $txt"
+[[ $PLAIN == *[![:space:]]* ]] || refuse "no brief at $txt"
+# claude would read a brief that starts with "-" as an option.
+[[ $PLAIN != -* ]] || refuse "a brief cannot start with -: $txt"
+fits "$(LC_ALL=C; printf '%s' "${#PLAIN}")"
 avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
 if (( avail < ${FLEET_MIN_AVAIL_MB:-3000} )); then
   flog WARN "launch held: too little memory" event=fleet.launch.held name="$name" avail_mb="$avail"
@@ -188,6 +192,12 @@ pin=""
 # runs log under it, and its run id is the trace's, not the tmux server's.
 worker_tp=$(fleet_new_traceparent)
 worker_trace=${worker_tp:3:32}
+# The pane's shell reads the cleaned copy once its window is up, so it stays; one a day old goes.
+mkdir -p -- "$FLEET_STATE/send"
+find "$FLEET_STATE/send" -maxdepth 1 -type f -name 'brief-*' -mmin +1440 -delete 2>/dev/null
+txt=$FLEET_STATE/send/brief-$sid
+(umask 077 && printf '%s' "$PLAIN" >"$txt") || { rm -f -- "${txt:?}"; refuse "the brief could not be written whole in $FLEET_STATE/send, so nothing starts"; }
+plain_said "name=$name"
 cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") KLEPSYDRA_SESSION=$sid TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=3 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
 tmax="" role=""
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then

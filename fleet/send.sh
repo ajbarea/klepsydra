@@ -33,7 +33,7 @@ shift
 # tmux 3.4 answers for a gone pane with an empty field and exit 0: the id decides.
 [[ $(t display-message -p -t "$p" '#{pane_id}' 2>/dev/null) == "$p" ]] || { err "no pane $p on the fleet's tmux server ($FLEET_SOCK)"; exit 2; }
 PLAIN_CHANGED=0
-if [[ $1 == - && $# -eq 1 ]]; then plain_text || exit 1; text=$(printf '%s' "$PLAIN"); else text="$*"; fi
+if [[ $1 == - && $# -eq 1 ]]; then plain_text "pane=$p" || { err "the message could not be cleaned, so it is not sent"; exit 1; }; text=$(printf '%s' "$PLAIN"); else text="$*"; fi
 [[ -n ${text//[[:space:]]/} ]] || { err "nothing to send"; exit 2; }
 # A worker parked at a limit wakes only into a free slot under the worker cap:
 # a message would start its turn. Otherwise it waits, and gets nothing.
@@ -54,13 +54,18 @@ fi
 # Not inbox/: the resume service types every file there into its pane.
 mkdir -p -- "$FLEET_STATE/send"
 f=$(mktemp "$FLEET_STATE/send/msg-XXXXXX") || { err "cannot write in $FLEET_STATE/send"; exit 1; }
-printf '%s' "$text" >"$f"
+printf '%s' "$text" >"$f" || {
+  rm -f -- "${f:?}"
+  flog_change "$(try_key)" not-written ERROR "message not sent: it could not be written whole" event=fleet.send.not_written pane="$p" chars="${#text}"
+  err "the message could not be written whole in $FLEET_STATE/send, so it is not sent"
+  exit 1
+}
 got=$(inbox_deliver "$p" "$f" any)
 rm -f -- "${f:?}"
 if [[ $got == sent || $got == queued ]]; then
   # The pane takes messages again: what did not reach it until now is closed first.
   for f in "$FLEET_STATE/repeats/send-${p#%}-"*; do [[ ! -f $f ]] || flog_change_end "${f##*/}"; done
-  plain_said "$p" # stdin's; the paste says it for words, and a held message is tried again
+  plain_said "pane=$p" # stdin's; the paste says it for words, and a held message is tried again
   flog INFO "message sent" event=fleet.send.sent pane="$p" chars="${#text}" result="$got"
 else
   cap_repark # nothing started: it waits again

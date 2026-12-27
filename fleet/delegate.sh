@@ -95,6 +95,19 @@ scope_prefix() { # NAME
   SCOPE_ARGV=("$run" --user --scope --collect -q --unit="fleet-delegate-$1-$(date +%s)" "${slice[@]}"
     -p MemoryMax="${FLEET_DELEGATE_MEM_MAX:-3G}" -p MemorySwapMax=0 -p TasksMax=256 "${rank[@]}")
 }
+# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
+# and certificate variables ~/.claude/settings.json sets are kept for them too, and one file says it
+# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
+# address may hold a password.
+engine_env() {
+  local v
+  local -a keep=()
+  while IFS= read -r v; do [[ -z $v ]] || keep+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
+    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
+    "$FLEET_DEFAULT_CONFIG/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
+  unset -v "${API_ENV[@]}" "${NET_ENV[@]}"
+  (( ! ${#keep[@]} )) || export "${keep[@]}"
+}
 scoped() { # NAME CMD...
   scope_prefix "$1"
   shift
@@ -130,8 +143,8 @@ meta_get() { jq -r --arg k "$2" '.[$k] // empty' "$DEL_ROOT/$1/meta.json" 2>/dev
 # tree is never exposed: .env files are usually untracked, and a tracked one
 # is filtered out anyway.
 SNAP_DROPPED=0 SNAP_BINARY=0
-snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
-  local repo=$1 task=$2 snap=$3 top mb
+snapshot() { # REPO SNAP (sets SNAP_DROPPED); TASK_TEXT is the task
+  local repo=$1 snap=$2 top mb
   SNAP_DROPPED=0 SNAP_BINARY=0
   top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || { snap_refuse git_repo "$repo is not inside a git repository" "$repo"; return 1; }
   [[ $top != "$HOME" && $top != / ]] || { snap_refuse not_home_or_root "refusing to snapshot $top" "$top"; return 1; }
@@ -194,7 +207,7 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   done
   awk 'NR == FNR { tops[++n] = $0; next }
     { for (k = 1; k <= n; k++) { out = ""; while ((i = index($0, tops[k])) > 0) { out = out substr($0, 1, i - 1); $0 = substr($0, i + length(tops[k])) } $0 = out $0 } print }' \
-    <(printf '%s/\n' "${roots[@]}" | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-) "$task" >"$snap/TASK.md" || return 1
+    <(printf '%s/\n' "${roots[@]}" | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-) <(printf '%s' "$TASK_TEXT") >"$snap/TASK.md" || return 1
   outside=$(grep -Eom1 -- "${OUTSIDE_PATH_RE}[^[:space:]\"'\`]*" "$snap/TASK.md" 2>/dev/null || true)
   if [[ -n $outside ]]; then
     outside=${outside#[[:space:]\"\'\`]}
@@ -248,10 +261,7 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
     eng_settings "$kind" "$snap" "$settings" || { RUN_STATUS=error RUN_TEXT="the lock policy ($ENG_LOCK) cannot be read; nothing was started"; return; }
   fi
   eng_argv "$engine" print "$model" "$kind" "$settings" "$prompt" || { RUN_STATUS=error RUN_TEXT="no print lane for $engine"; return; }
-  local -a drop keep
-  engine_net drop keep
-  # Exported, not on a command line, which anyone on the PC can read: a proxy's address may hold a password.
-  (cd "$snap" && unset -v "${drop[@]}" && { (( ! ${#keep[@]} )) || export "${keep[@]}"; } && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
+  (cd "$snap" && engine_env && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
   rc=$?
   RUN_TEXT=$(head -c "${FLEET_DELEGATE_OUT_MAX:-1048576}" "$dir/$engine.out" 2>/dev/null)
   if (( rc == 124 || rc == 137 )); then RUN_STATUS="timeout"; return; fi
@@ -285,7 +295,7 @@ cmd_print() { # args after option parsing
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
   mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
   meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
-  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
+  snapshot "$REPO" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
   if [[ $ENGINE == auto ]]; then auto_order "$kind"; order=$ORDER note=$SKIPPED; else order=$ENGINE; fi
   t0=$SECONDS
   for e in $order; do
@@ -384,7 +394,7 @@ cmd_interactive() {
   [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: ${order:-none}${skipped:+ (${skipped%,})}"; return 3; }
   model=${MODEL:-$(eng_model "$engine" "$kind")}
   meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
-  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
+  snapshot "$REPO" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
   settings=$dir/agy-settings.json
   eng_settings "$kind" "$snap" "$settings" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="lock policy unreadable" engine="$engine"; drop_snapshot "$snap"; report "$id" "$engine" "$model" refused "$dir" "lock policy unreadable"; return 1; }
   eng_argv "$engine" interactive "$model" "$kind" "$settings" "" || { drop_snapshot "$snap"; return 1; }
@@ -393,17 +403,13 @@ cmd_interactive() {
   scope_prefix "$id"
   # Its own session, not the caller's helper: no agent's names in its window (t keeps
   # them out of a server it starts; docs/faces.md).
-  # What the settings keep goes in with tmux's -e, not in the pane's command, which stays readable.
-  local -a drop keep pass=()
-  local v
-  engine_net drop keep
-  for v in "${keep[@]}"; do pass+=(-e "$v"); done
-  printf -v cmd '%q ' env "${drop[@]/#/-u}" -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_SUCCEEDS -u KERYX_VOICE \
-    "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
+  # The pane reads the settings itself (__engine), so what they keep is in no command.
+  printf -v cmd '%q ' env -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_SUCCEEDS -u KERYX_VOICE \
+    FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" bash "$here/delegate.sh" __engine "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
   if t has-session -t "=$ENG_SESSION" 2>/dev/null; then
-    pane=$(t new-window -d -P -F '#{pane_id}' "${pass[@]}" -t "=$ENG_SESSION:" -n "$name" -c "$snap" "$cmd")
+    pane=$(t new-window -d -P -F '#{pane_id}' -t "=$ENG_SESSION:" -n "$name" -c "$snap" "$cmd")
   else
-    pane=$(t new-session -d -P -F '#{pane_id}' "${pass[@]}" -s "$ENG_SESSION" -n "$name" -c "$snap" "$cmd")
+    pane=$(t new-session -d -P -F '#{pane_id}' -s "$ENG_SESSION" -n "$name" -c "$snap" "$cmd")
   fi
   t resize-window -t "$pane" -x 200 -y 50 2>/dev/null
   [[ $pane =~ ^%[0-9]+$ ]] || { drop_snapshot "$snap"; report "$id" "$engine" "$model" error "$dir" "tmux could not open a window"; return 1; }
@@ -507,9 +513,11 @@ cmd_msg() { # ID TEXT
   valid_id "$id" || die "no lane $id" test=lane_exists asked="$id" # not id=: no such lane, no unit
   fleet_start_unit "$(meta_get "$id" trace_id)" # a follow-up is part of its lane's unit
   # Cleaned here too: the checks below, and the echo the turn's end is read from, are of what goes in.
-  plain_text < <(if [[ ${1:-} == - && $# -eq 1 ]]; then cat; else printf '%s' "$*"; fi) || die "the message could not be cleaned" test=msg_plain id="$id"
+  local whose
+  whose=pane=$(meta_get "$id" pane)
+  plain_text "$whose" < <(if [[ ${1:-} == - && $# -eq 1 ]]; then cat; else printf '%s' "$*"; fi) || die "the message could not be cleaned" test=msg_plain id="$id"
   text=$PLAIN
-  plain_said "$(meta_get "$id" pane)"
+  plain_said "$whose"
   [[ -n ${text//[[:space:]]/} ]] || die "nothing to send" test=msg_nonempty id="$id"
   # One short line: both engines fold a long or multi-line paste into a placeholder, and the turn end is read from the echo.
   text=$(tr -s '[:space:]' ' ' <<<"$text" | sed 's/^ //; s/ $//')
@@ -612,6 +620,12 @@ case $sub in
     cmd_ls
     exit
     ;;
+  __engine) # CMD...: a lane's engine, in its pane; this script's own names stay behind
+    shift
+    engine_env
+    export -n TRACEPARENT FLEET_RUN_ID FLEET_BRIEFING FLEET_DEFAULT_CONFIG
+    exec "$@"
+    ;;
   __watch) shift; valid_id "${1:-}" || exit 2; cmd_watch "$1"; exit ;;
   -h | --help | help) usage; exit 0 ;;
 esac
@@ -645,7 +659,11 @@ task_bytes=$(stat -c %s -- "$TASK")
 REPO_SPELLED=$(cd "$REPO" && pwd -L) # as the caller spells it (a link): its TASK.md paths may too
 REPO=$(cd "$REPO" && pwd -P)
 # The task goes to another vendor's service: a file that looks like a secret is refused.
-if looks_secret <"$TASK"; then
+# It is cleaned first, as a message is: what is checked is what goes.
+plain_text "task=$TASK" <"$TASK" || die "the task could not be cleaned; nothing was sent" test=task_plain
+TASK_TEXT=$PLAIN
+plain_said "task=$TASK"
+if looks_secret <<<"$TASK_TEXT"; then
   die "the task file holds what looks like a secret; nothing was sent" test=no_secret
 fi
 # A draft is new code that becomes a PR someone reviews: refused while the
