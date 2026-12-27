@@ -663,23 +663,28 @@ mod tests {
     #[test]
     fn bad_paths_bodies_and_sizes_get_their_status() {
         let s = server();
-        assert_eq!(post(s.addr, "/v1/traces", b"{}"), 404);
+        // No refused request here sends more than the server reads: closing with
+        // bytes unread resets the connection, and an answer lost on its way is
+        // then never sent again.
+        assert_eq!(post(s.addr, "/v1/traces", b""), 404);
         assert_eq!(post(s.addr, "/v1/metrics", b"{half"), 400);
         assert_eq!(post(s.addr, "/v1/metrics", b"\xff\xfe"), 400);
         assert_eq!(post(s.addr, "/v1/metrics", b"{}"), 200);
         assert_eq!(post(s.addr, "/v1/logs", b"[1,2,3]"), 200);
-        let big = vec![b' '; MAX_BODY + 1];
-        assert_eq!(post(s.addr, "/v1/logs", &big), 413);
-        // A chunked body has no length up front and is cut off as it reads.
-        let head = format!("POST /v1/logs HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n", s.addr);
-        let mut chunked = Vec::new();
-        for _ in 0..5 {
-            chunked.extend_from_slice(format!("{:x}\r\n", 1024 * 1024).as_bytes());
-            chunked.extend(std::iter::repeat_n(b' ', 1024 * 1024));
-            chunked.extend_from_slice(b"\r\n");
-        }
-        chunked.extend_from_slice(b"0\r\n\r\n");
-        assert_eq!(send(s.addr, &head, &chunked), 413);
+        let head = |framing: &str| {
+            format!("POST /v1/logs HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n{framing}\r\nConnection: close\r\n\r\n", s.addr)
+        };
+        // A length past the limit is refused before any of the body comes.
+        let long = head(&format!("Content-Length: {}", MAX_BODY + 1));
+        assert_eq!(send(s.addr, &long, b""), 413);
+        // A chunked body has no length up front and is cut off as it reads, at
+        // the first byte past the limit: the last one sent.
+        let mut chunk = format!("{:x}\r\n", MAX_BODY + 1).into_bytes();
+        chunk.resize(chunk.len() + MAX_BODY + 1, b' ');
+        assert_eq!(
+            send(s.addr, &head("Transfer-Encoding: chunked"), &chunk),
+            413
+        );
         // Garbage instead of HTTP closes the connection; the server lives on.
         let mut g = TcpStream::connect(s.addr).unwrap();
         let _ = g.write_all(b"\x00\x01garbage\r\n\r\n");
