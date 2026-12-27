@@ -95,6 +95,7 @@ const HEAD = 6; // between the bar and the highest figure
 const FRAME = 6; // the orchestrator's double frame, a side
 const OUT = [8, 20]; // how far a figure stands out of its card's left side, and how far the orchestrator's may
 const HEAD_HALF = 0.1; // half his head, of his picture's width
+const UNDER = 2; // what the bar's top edge covers of a picture that ends at it
 const WORKER = 9 / 16; // a worker's picture, wide to high (tight.js CANVAS)
 const SIDE = 0.46; // the most of its card's width a worker's figure takes beside its words,
 const UPRIGHT = 0.72; // and under them
@@ -148,37 +149,49 @@ function workerCell(w, h, over) {
  * `fig` is the column his words leave him, `art` his picture's width. Neither he nor his face is smaller than a worker's (#1186): the
  * picture is as high as a worker's whole one, whose foot the bar cuts too, though what stands beside him in it
  * (an anvil, smoke) then passes behind the words. Only his head must stay in the column: its middle is at `face` of the picture, and
- * `out` is how far that one stands out of the card. A card of more columns than theirs, or alone (`wide`), shows all of him.
+ * `out` is how far that one stands out of the card, `high` how much of it shows over the bar, and `past` whether it runs on past its column. A card of more columns than theirs,
+ * or alone (`wide`), shows all of him.
  */
 function leadCell(w, h, over, cell, aspect, face, split, wide) {
   const bar = cell.bar;
   const [lw, lh] = [w - 2 * FRAME, h - 2 * FRAME];
   const tall = lh - BAR * bar;
   const plate = h < LOW ? 44 : 76;
-  const large = lw > 800 && !(face && cell.form === "upright");
+  const large = lw > 800 && (wide || !(face && cell.form === "upright"));
   const broad = !split && lw > 1000;
   // A round portrait (no `face`) has nothing to pass behind the words.
   const edge = face + HEAD_HALF;
-  const picture = (fig) => (!face ? fig : wide ? fig + 2 * FRAME * aspect : Math.max(fig, Math.min((cell.fig / WORKER) * aspect, (fig - OUT[0] + OUT[1]) / edge)));
+  const picture = (fig) => (!face ? fig : wide ? fig + 2 * FRAME * aspect : Math.max(fig, Math.min((cell.fig / WORKER + UNDER) * aspect, (fig - OUT[0] + OUT[1]) / edge)));
   const out = (art, fig) => (face ? Math.max(OUT[0], art * edge - fig + OUT[0]) : OUT[0]);
-  const beside = Math.min((tall + over) * aspect, Math.max(lw * (split ? 0.6 : broad ? 0.42 : 0.47), wide ? 0 : w * SIDE));
-  const art = picture(beside);
-  const under = large ? Math.min(tall * 0.68 * aspect, lw * 0.5) : Math.min(tall * (face ? 0.62 : 0.58), (w * UPRIGHT) / WORKER) * aspect;
-  if (!split && under > (large ? beside : art)) { // under his words he stands larger
-    const fig = Math.min(under, lw * 0.94);
-    const art = large ? picture(fig) : face ? under : fig;
-    const above = tall - art / aspect;
-    const words = scaleFor(3, (t) => (lw - 32) / t >= 220 && wordsHeight((lw - 32) / t, plate, !large) * t <= above && (!large || Math.ceil((220 * 7 * t) / (lw - fig - 40)) * 21 * t <= art / aspect - 16));
-    return { w, h, bar, fig, art, out: large ? out(art, fig) : OUT[0], words, form: large ? "pair" : "upright" };
-  }
-  const fig = beside;
-  const room = lw - fig - 32;
-  const words = scaleFor(3, (t) => {
-    if (!broad) return room / t >= 210 && wordsHeight(room / t, plate) * t <= tall;
-    const col = (room - 40) / 2 / t;
-    return col >= 220 && wordsHeight(col, plate, false) * t <= tall && Math.ceil((220 * 7) / col) * 21 * t + 20 * t <= tall;
-  });
-  return { w, h, bar, fig, art, out: out(art, fig), words, form: broad ? "broad" : "side" };
+  // The least column: a worker's own, or in a broad card what his head takes at their scale.
+  const least = wide ? 0 : broad ? (cell.fig / WORKER) * aspect * (face && edge) + OUT[0] - OUT[1] : w * SIDE;
+  const beside = Math.min((tall + over) * aspect, Math.max(lw * (split ? 0.6 : broad ? 0.42 : 0.47), least));
+  const below = large ? Math.min(tall * 0.68 * aspect, lw * 0.5) : wide ? tall * 0.58 * aspect : Math.min(tall * (face ? 0.62 : 0.58), (w * UPRIGHT) / WORKER) * aspect;
+  const stood = () => {
+    const fig = Math.min(below, lw * 0.94);
+    const art = wide ? fig : large ? picture(fig) : face ? below : fig;
+    // The bar cuts his feet as it cuts theirs, which leaves his words the room over him.
+    const high = large && !wide ? Math.min(art / aspect, Math.max(fig / aspect, Math.min(cell.h - BAR * bar + over, cell.fig / WORKER) + UNDER)) : art / aspect;
+    const above = tall - high;
+    const words = scaleFor(3, (t) => (lw - 32) / t >= 220 && wordsHeight((lw - 32) / t, plate, !large) * t <= above && (!large || Math.ceil((220 * 7 * t) / (lw - fig - 40)) * 21 * t <= high - 16));
+    return { w, h, bar, fig, art, high, out: large ? out(art, fig) : OUT[0], words, past: large && art > fig, form: large ? "pair" : "upright" };
+  };
+  const sat = () => {
+    const [fig, art] = [beside, picture(beside)];
+    const room = lw - fig - 32;
+    const words = scaleFor(3, (t) => {
+      if (!broad) return room / t >= 210 && wordsHeight(room / t, plate) * t <= tall;
+      const col = (room - 40) / 2 / t;
+      return col >= 220 && wordsHeight(col, plate, false) * t <= tall && Math.ceil((220 * 7) / col) * 21 * t + 20 * t <= tall;
+    });
+    return { w, h, bar, fig, art, high: Math.min(art / aspect, tall + over), out: out(art, fig), words, form: broad ? "broad" : "side" };
+  };
+  if (split) return sat();
+  // Where he stands larger, but not where his words would then be smaller than theirs while the other leaves them more.
+  const [first, other] = below > (large || wide ? beside : picture(beside)) ? [stood(), sat] : [sat(), stood];
+  if (wide || first.words >= cell.words * ALIKE) return first;
+  const second = other();
+  return second.words > first.words && second.high >= Math.min(first.high, cell.fig / WORKER, cell.h - BAR * bar + over) ? second : first;
 }
 
 /** `shape` laid out in the room, or null where a card would not read. All in px of the window. */
@@ -194,7 +207,7 @@ function layOut({ cols, rows, block }, { n, width, height, lead, aspect, face })
   const firstH = h * block[1] + gy * (block[1] - 1);
   if (w < Math.min(READS.width, width) || firstW < READS.width - 60 || h < READS.height || (n > 1 && cell.room < READS.words)) return null;
   // Without an orchestrator the first card is a worker's: its figure and its words keep their one size (#824).
-  const first = lead ? leadCell(firstW, firstH, over, cell, aspect, face, split, block[0] > 1 || n === 1) : { ...cell, art: cell.fig, out: OUT[0], w: firstW, h: firstH, form: block[0] * block[1] === 1 ? cell.form : "side" };
+  const first = lead ? leadCell(firstW, firstH, over, cell, aspect, face, split, block[0] > 1 || n === 1) : { ...cell, art: cell.fig, high: cell.fig / WORKER, out: OUT[0], w: firstW, h: firstH, form: block[0] * block[1] === 1 ? cell.form : "side" };
   return { cols, rows, block, split, low: lead && firstH < LOW, gx: GAP, gy, over, head: HEAD, foot: FOOT, cell, first };
 }
 

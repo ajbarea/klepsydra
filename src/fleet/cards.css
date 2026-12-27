@@ -56,7 +56,7 @@
   min-height: max(var(--stand-h) - var(--stand-over) + var(--bar-h) + 4px, var(--least-h, 0px));
 }
 /* A worker's card shows it to the waist at least, whatever the card says (#1188): it starts there, so its first words move nothing. */
-.wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator, .has-loop) {
+:root:not(.served) .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator, .has-loop) {
   --waist: 0.62; /* of the art, from its top: the lowest belt of the eight */
   --figure-h: calc(var(--stand-h) * var(--waist) - var(--stand-over) + var(--bar-h));
   min-height: var(--figure-h);

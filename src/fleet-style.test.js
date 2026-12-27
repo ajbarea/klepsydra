@@ -528,7 +528,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   // Every stand and loop rule is for a full comfortable card (or the lane name or row beside one).
   for (const [, sel] of rules) {
     if (!/has-(stand|loop)/.test(sel)) continue;
-    assert.match(sel, /^\s*(:root:not\(\.served\) )?\.wall(\[data-hero="tall"\])?:not\(\[data-density="compact"\](, \[data-(lanes|placed)\])?\)[\s\S]*:not\(\.slim[),]/, sel.trim());
+    assert.match(sel, /^\s*(:root:not\(\.served\) )?\.wall(\[data-hero="tall"\]|:is\(\[data-lanes\], \[data-hero="tall"\]\))?:not\(\[data-density="compact"\](, \[data-(lanes|placed)\])?\)[\s\S]*:not\(\.slim[),]/, sel.trim());
   }
   // The waves ride the stand's head, in a box that is the figure's.
   assert.match(block(`${FULL} .portrait`), /left: calc\(var\(--stand-hx\) \* var\(--stand-w\) - var\(--wall-face\) \/ 2\);\s*top: calc\(var\(--stand-hy\) \* var\(--stand-h\) - var\(--wall-face\) \/ 2\);/);

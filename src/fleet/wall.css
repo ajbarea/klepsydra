@@ -719,6 +719,10 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   --art-out: max(var(--stand-out), var(--art-w) * var(--head-to) - var(--stand-w) + 8px);
   --stand-h: calc(var(--art-w) / var(--stand-a));
 }
+/* A card wider than theirs has the room to show all of him beside his words: it stays as it was (two columns, below, too). */
+@container wall (min-width: 856px) {
+  :root:not(.served) .wall:is([data-lanes], [data-hero="tall"]):not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) { --art-w: var(--stand-w); --art-out: var(--stand-out); }
+}
 /* Every card keeps its own height, none stretched empty to a taller row-mate (#821), and leaves
    above it its row's lift (#877, the rule on .wall above). */
 .wall:not([data-density="compact"]) > .card { align-self: start; margin-top: var(--row-lift, calc(var(--fig-over) - var(--card-gap))); }
@@ -734,6 +738,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 @container wall (min-width: 856px) and (max-width: 1291.98px) {
   .wall:not([data-density="compact"]) > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
   .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
+  :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) { --art-w: var(--stand-w); --art-out: var(--stand-out); }
   /* No taller a line than a worker's band gives a name. */
   .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 24px; line-height: 1; }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) header { grid-template-columns: max-content minmax(0, 1fr); }
@@ -892,6 +897,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) :is(.figure, video.loop, .aura) { left: calc(-1 * var(--art-out)); width: var(--art-w); }
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) header { position: static; isolation: auto; } /* its words over the art, its portrait and band under it */
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .herald { top: var(--space-4); bottom: auto; } /* so the arrival's banner hangs from the card, over the nameplate */
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .portrait { left: calc(var(--stand-hx) * var(--art-w) - var(--wall-face) / 2); }
 /* A lane that starts with such a card names itself past the figure, which rises beside it. */
 .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.slim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }
@@ -925,6 +931,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
     1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
     0 0 4px var(--ring), 0 0 9px var(--ring);
 }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand[data-tight].asking:not(.slim) > .said:not(:has(.play:not([hidden]))) { position: absolute; } /* given up for the ask (above): for a screen reader alone */
 video.loop { display: none; }
 
 /* The ring: the session's background crew, one segment per subagent (solid)

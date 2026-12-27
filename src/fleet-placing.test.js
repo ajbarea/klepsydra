@@ -92,6 +92,48 @@ test("in a card no wider than theirs he stands at their scale, and in every card
   assert.ok(seen.size > 1, [...seen].join());
 });
 
+test("a card wider than theirs, or alone, shows all of him as it did: his form, his column and his picture (#1186)", () => {
+  const FRAMES = 12; // his double frame, both sides
+  for (const [n, w, h, form, fig, words] of [[1, 800, 860, "upright", 397.3, 1.1], [1, 861, 980, "pair", 424.5, 2.05], [1, 700, 1100, "upright", 531.7, 1.4], [5, 961, 980, "side", 251.1, 1], [3, 1340, 980, "broad", 397.5, 1.4]]) {
+    const p = at(n, w, h, { face: 0.48 });
+    assert.ok(n === 1 || p.block[0] > 1, `${n} in ${w}x${h}: ${p.block}`);
+    assert.equal(p.first.form, form, `${n} in ${w}x${h}`);
+    assert.ok(Math.abs(p.first.fig - fig) < 0.1, `${n} in ${w}x${h}: his column was ${fig}, not ${p.first.fig}`);
+    assert.ok(Math.abs(p.first.words - words) < 0.01, `${n} in ${w}x${h}: his words were ${words}, not ${p.first.words}`);
+    assert.ok(p.first.art >= p.first.fig && p.first.art <= p.first.fig + FRAMES, `${n} in ${w}x${h}: ${p.first.art} in ${p.first.fig}`);
+  }
+});
+
+test("his larger picture never costs his words their size: they stay near the workers', or as they were (#1186)", () => {
+  for (const [w, h] of [[1864, 850], [2526, 980], [2600, 1015], [2119, 1225], [2504, 1150], [1420, 850]]) {
+    for (let n = 2; n <= 9; n++) {
+      const p = at(n, w, h, { face: 0.48 });
+      if (!p) continue;
+      const was = at(n, w, h, { face: 0 }).first.words;
+      assert.ok(p.first.words >= Math.min(p.cell.words, was) * 0.88, `${n} in ${w}x${h}, ${p.first.form}: ${p.first.words}, theirs ${p.cell.words}, before ${was}`);
+    }
+  }
+});
+
+test("his whole head stays in his column, and he stands no further out of the card than 20 px (#1186)", () => {
+  let past = 0;
+  for (const face of [0.33, 0.48, 0.502]) {
+    for (let w = 380; w <= 2600; w += 60) {
+      for (let h = 420; h <= 1400; h += 70) {
+        for (let n = 1; n <= 9; n++) {
+          const f = at(n, w, h, { face })?.first;
+          if (!f || f.form === "upright") continue; // there the picture stands in the middle of the card
+          const where = `${n} in ${w}x${h}, ${f.form}, face at ${face}`;
+          assert.ok(f.out <= 20.01, `${where}: ${f.out} out`);
+          assert.ok(f.art * (face + 0.1) - f.out <= f.fig - 7.99, `${where}: his head ends at ${f.art * (face + 0.1) - f.out} of ${f.fig}`);
+          if (f.art > f.fig) past++;
+        }
+      }
+    }
+  }
+  assert.ok(past > 100, `${past} pictures run past their column`);
+});
+
 test("fewer cards are never smaller ones", () => {
   for (const [w, h] of [...FULL, ...HALF, [1224, 670], [2504, 1150]]) {
     let before = Infinity;

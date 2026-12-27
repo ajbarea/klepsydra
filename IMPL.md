@@ -1,19 +1,24 @@
 # IMPL: klepsydra main
 
-## Branch fix/figures-1186 (#1186, #1188): the orchestrator at the workers' scale, and a working figure to the waist
+## Branch fix/figures-1186 (#1186, #1188, #1199): the orchestrator at the workers' scale, a working figure to the waist, a glow behind it
 - **Slice**: in the app his picture is as high as a worker's whole one wherever his card is no wider than theirs, cut by the bar as theirs is; what stands beside him in it passes behind his words. A worker's card in the scrolling layout has a least height, so that its figure shows to the waist with nothing said yet.
 - **Decided**:
   - Heads are about the same share of the picture in all the art, so equal pictures give equal faces: one number for figure and face.
   - His column (`fig`) and his picture (`art`) are two sizes now (`leadCell` in `cardfit.js`; `--art-w` for the scrolling layout in `wall.css`). Only his head must stay in the column.
-  - A card of two or more columns, or alone, keeps its form, column and words as they were (the issue's "Keep"); he shows as much height as they do there, though his whole picture may be smaller.
+  - A card of more columns than theirs, or alone, keeps its form, column, picture and words as they were (the issue's "Keep"): `wide` in `leadCell`, and in `wall.css` the widths at which his row is his own.
+  - His words stay near the workers' size: where standing over his figure would make them smaller than that, he stands beside them instead, or the other way about (`stood`, `sat`).
+  - The glow (#1199) is `grow.css`'s alone, for a figure under the words; beside them the wash stays. No rays for workers: Heph's word, from the research in the issue.
+  - Each card has its own `zoom`: compare widths by `getBoundingClientRect`, never `offsetWidth`.
+  - The least height is the app's alone; the phone's pages keep theirs.
   - The ring round the letters and the ground behind them (`--veil`) are one rule in `wall.css` for the phone (#1155) and the app. The ground is behind the words only, so the anvil stays as it is drawn.
   - `cards_read` takes the letters' rings away before it measures, so it leaves his words to `ringed`, which reads them with the ring, the arrival's banner too.
   - His crew's plaque ends before his words. The ground behind his words stops short of the frame's inner line.
   - Drawn taller than 365 px he plays the 2x loop, by the rule that was there (`setLoop`).
   - The least height comes from the figure: `--waist` of the art, less what rises over the card, plus the bar. A finished card stays small.
-- **Verify**: `node --test src/fleet-placing.test.js src/fleet-style.test.js`; `scripts/test_wall_browser.py orchestrator_as_large_as_they few_words_show_the_figure figure_stands_on_its_card frame_passes_behind_him`; `scripts/test_phone_browser.py`.
+- **Verify**: `node --test src/fleet-placing.test.js src/fleet-style.test.js`; `scripts/test_wall_browser.py orchestrator_as_large_as_they his_card_keeps_its_parts glow_behind_the_figure few_words_show_the_figure figure_stands_on_its_card frame_passes_behind_him hero_takes_the_room`; `scripts/test_phone_browser.py`.
 - **Also**: two checks in `fleet-meterhand.test.js` raced a 40 ms limit on a busy machine; they have a long one now.
-- **Next**: review, green CI, merge, build.
+- **Reviewed**: r1 (fresh Opus, 08a32d36): 1 Blocking (his arrival's banner at his card's foot), 5 Should-fix (a tight question kept his message; his words shrank under a larger picture; a line across his art; two wide cards that changed), 2 nits; all fixed.
+- **Next**: second review, green CI, merge, build.
 
 ## Branch fix/view-flash-1190 (#1190): cards that change places stay behind an open view
 - **Slice**: `render` in `src/fleet/wall.js` starts no view transition while anything in `OVERLAYS` (dom.js) is open, and `endUnderViews` skips a running one in the frame that a view opens in. A transition's pictures are painted over the whole page, the top layer included (MDN, `::view-transition`).
