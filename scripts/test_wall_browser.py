@@ -790,16 +790,26 @@ def fold_spares_the_busy(wall):
     seen = undo.is_visible()
     if seen:
         undo.click()
-    page.wait_for_timeout(5600)
+    page.wait_for_timeout(200)
+    undone = [card.is_visible(), page.evaluate(FOCUS)]
+    wall.check(not undone[0] and undone[1][2], "its End undone, it folds with no word of it, and the focus goes to the line", undone)
+    page.wait_for_timeout(5400)
     sent = page.evaluate("window.__calls.filter(([c]) => c === 'end_session').length")
     wall.check(seen and sent == 0, "an End under way keeps its card and its Undo in sight as the wall fills", [seen, sent])
-    # Its words stay 8 s; then it folds, and the line counts it with no snapshot to tell it to.
+    # A failure's words stay 8 s; then it folds, and the line counts it with no snapshot to tell it to.
+    refill(page, with_done(4))
+    page.evaluate("window.__fails = { jump_to_terminal: 'No terminal tab shows it.' }")
+    card.locator(".jump").click()
+    page.wait_for_timeout(200)
+    refill(page, with_done(24))
     counted = "[[...document.querySelectorAll('#wall > .card.tone-done')].filter((c) => !c.checkVisibility()).length, parseInt(document.querySelector('#done-strip .fold-count').textContent)]"
     kept = [card.is_visible(), *page.evaluate(counted)]
-    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key, timeout=6000)
+    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key, timeout=10000)
     page.wait_for_timeout(50)
     gone = page.evaluate(counted)
-    wall.check(kept[0] and kept[1] == kept[2] and gone == [kept[1] + 1, kept[1] + 1], "a finished card whose note runs out joins the line, which counts it at once", [kept, gone])
+    want = {"with its note": {"card shown": True, "cards folded": 5, "line counts": 5}, "note run out": {"cards folded": 6, "line counts": 6}}
+    got = {"with its note": dict(zip(["card shown", "cards folded", "line counts"], kept, strict=True)), "note run out": dict(zip(["cards folded", "line counts"], gone, strict=True))}
+    wall.check(got == want, "a finished card whose note runs out joins the line, which counts it at once", {"got": got, "expected": want})
     page.close()
 
 

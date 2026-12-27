@@ -66,6 +66,7 @@ window.__TAURI__ = { core: {
     if (cmd.endsWith('_subscribe')) return Promise.resolve();
     if (cmd === 'plugin:log|log') return Promise.resolve();
     if (cmd === 'get_wall_density' || cmd === 'get_streams_density') return Promise.resolve('auto');
+    if (cmd === 'set_meter_shown') return Promise.resolve(false); // M always hides it, and says how to bring it back
     if (cmd === 'get_needs_layout') return Promise.resolve(window.__layout);
     if (cmd === 'get_drawer_width') return Promise.resolve(window.__drawerWidth);
     if (cmd === 'read_usage') return Promise.resolve([]);
@@ -1315,6 +1316,9 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
 
         reach()
         named = dict(page.evaluate(NAMES))
+        if "a message up" in state:  # Escape dismisses it first, so no button may promise Escape
+            up = page.locator("#room-toast .rt-text").all_inner_texts()
+            run.check(len(up) == 1, f"{layout}, {state}: a message is up", up)
         if agents is not None:
             want = agents[layout] if isinstance(agents, dict) else agents
             run.check(named.get("#agents-pill") == want, f"{layout}, {state}: Agents names {' and '.join(want)}", named)
