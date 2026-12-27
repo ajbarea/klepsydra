@@ -63,10 +63,11 @@ if [[ $1 == GitHub ]]; then
     what="GitHub did not serve $FILE: HTTP $STATUS$([[ $STATUS != 000 ]] || echo " (no answer)") from $FROM"
     echo "try ${#statuses[@]}: $what"
     ((wait)) || {
-      what+=", at the last of ${#statuses[@]} tries (HTTP ${statuses[*]}). It said: $(said "$log")"
-      github_down "${statuses[@]}" || bad "$what"
+      what+=", at the last of ${#statuses[@]} tries (HTTP ${statuses[*]})"
+      github_down "${statuses[@]}" || bad "$what. It said: $(said "$log")"
       # The fault is GitHub's own, so it holds up no pull request, but it never passes unseen.
-      echo "::warning title=Root helpers: the download is NOT checked::${what//%/%25}. Run this job again when githubstatus.com is clear."
+      what+=". Run this job again when githubstatus.com is clear. It said: $(said "$log")"
+      echo "::warning title=The root helpers' download is NOT checked::${what//%/%25}"
       exit 0
     }
     sleep "$wait"
@@ -129,6 +130,7 @@ alone
 step "the timer, and a real compaction and cache drop"
 systemctl is-enabled wsl-defrag.timer
 systemctl is-active wsl-defrag.timer
+sleep 5 # past the one run that a start brings (OnActiveSec), so that the next one is a repeat
 runs=$(systemctl show -P LastTriggerUSecMonotonic wsl-defrag.timer)
 sleep 25
 [[ $(systemctl show -P LastTriggerUSecMonotonic wsl-defrag.timer) != "$runs" ]] || bad "the timer does not fire"
