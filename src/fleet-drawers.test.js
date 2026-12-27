@@ -15,8 +15,8 @@ const LOOK = "src/fleet/sidepanel.css";
 const PAGE = "src/wall.html";
 /** The drawers of the right edge. A new one is named here, and in the browser suite's `every_drawer`. */
 const DRAWERS = ["ledger", "needs", "whatsnew", "work"];
-/** What else opens over the wall, and is no drawer: the menus under the bar's buttons, a face's picture, a question. */
-const OTHERS = ["ci", "end-dialog", "health", "new-menu", "portrait"];
+/** What else opens over the wall, and is no drawer: the menus under the bar's buttons, a face's picture, the list of keys, a question. */
+const OTHERS = ["ci", "end-dialog", "health", "keys-sheet", "new-menu", "portrait"];
 /** Files that build a dialog of their own in script: the phone's bottom sheets, and the questions Settings asks. */
 const BUILDERS = ["src/fleet/phonetop.js", "src/fleet/settings.js", SHELL];
 
