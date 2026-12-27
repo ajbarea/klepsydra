@@ -3,7 +3,7 @@
 said() { # OUT: on one line, the installer's own FAILED lines, with curl's for a download; else its last line
   local lines='^FAILED: '
   ! grep -q '^FAILED: could not download ' "$1" || lines='^(FAILED|curl): '
-  { grep -E "$lines" "$1" || grep . "$1" | tail -1; } | awk '!seen[$0]++' | paste -sd ' ' -
+  { grep -E "$lines" "$1" || grep . "$1" | tail -1; } | awk '!seen[$0]++ { printf "%s%s", sep, $0; sep = " " } END { print "" }'
 }
 # shellcheck disable=SC2034 # ci-root.sh reads them
 lost() { # OUT URL: sets FILE FROM STATUS to what GitHub did not serve (000: no answer); fails when it failed for another reason

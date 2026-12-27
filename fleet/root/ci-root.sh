@@ -103,7 +103,7 @@ echo "0.0.0.0 github.com raw.githubusercontent.com codeload.github.com api.githu
 if curl -qs --max-time 20 -o /dev/null "$url"; then bad "the runner still reaches GitHub"; fi
 
 update() { root -c /usr/local/sbin/fleet-guard-update; }
-paste() { # what it said is in $out
+run_paste() { # what it said is in $out; a function named paste would hide the program
   local rc=0
   root -euc "$body" 2>&1 | tee "$out" || rc=$?
   ((rc == 0)) || bad "the paste failed (exit $rc): $(said "$out")"
@@ -119,11 +119,11 @@ root -c 'source "$1/fleet/root/bootstrap.sh"; service() { echo "stopped at syste
 [[ ! -e /usr/local/lib/fleet-guard ]] || bad "it stopped too late"
 
 step "the paste"
-paste
+run_paste
 first=$(state)
 
 step "the paste again"
-paste
+run_paste
 [[ $(state) == "$first" ]] || bad "a second run left something else"
 alone
 
