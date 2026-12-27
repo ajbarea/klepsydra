@@ -262,7 +262,19 @@ break every worktree.
 | Follow-up | none (start another call) | `fleet delegate msg ID TEXT` |
 | Stop | timeout, or it ends | `fleet delegate stop ID` |
 
-`fleet delegate ls` lists the lanes and their state, and `fleet delegate read ID`
+**The name.** `--name "Papers on agent safety, Dec 27"` says what a job is called.
+Without it, the first line of the task that holds words is the name. It is kept once,
+as `name` in the job's `meta.json`, and the card, the Timeline and `fleet delegate ls`
+all read it there. The engine hook (`hooks/klepsydra-engine.sh`) finds the record beside the
+snapshot folder the engine runs in, and gives the card the repo the job was started
+for as well. It gives no branch: a job pushes nothing, so a pull request or a red CI run on
+that branch belongs to the session that works there. A name is plain text everywhere: control characters are taken
+out, it is cut at a word near 60 characters, and nothing runs it or reads it as
+markup. A job with no name says its kind and engine ("Research, Antigravity"). An
+interactive lane's window is still called `eng-<engine>-<id>`, because the watcher
+finds it by that; its pane's title is the name, until the engine sets a title of its own.
+
+`fleet delegate ls` lists the lanes, their state and their names, and `fleet delegate read ID`
 prints a lane's latest answer. State lives in `$FLEET_STATE/delegate/<id>/`
 (`meta.json`, `answer.md`, the engine's stderr, the lane's settings and last
 screen). Each call writes one
@@ -409,7 +421,7 @@ Guard mutants, first sweep (`test_delegate.sh`, 16 hand mutants: each Copilot fl
 
 `hooks/klepsydra-engine.sh` converts agy and Copilot hook payloads to the Claude Code event shape consumed by `hooks/klepsydra-fleet.sh`: session-file creation, state transitions and lifecycle handling therefore remain shared across harnesses. It also stamps `engine: "agy"` or `engine: "copilot"` into the session file so the wall cards display the engine badge.
 
-The agy configuration in `hooks/klepsydra-agy.json` registers `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, and `Stop` to feed `klepsydra-engine.sh`. `fleet install` merges it into `~/.gemini/config/hooks.json`. The adapter also maps Copilot's `sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `agentStop` and `sessionEnd`; nothing registers those for cards yet. For the review cap, `fleet install` writes `~/.copilot/hooks/klepsydra-review-cap.json`, whose `preToolUse` runs `klepsydra-pr-gate.sh copilot` alone.
+The agy configuration in `hooks/klepsydra-agy.json` registers `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, and `Stop` to feed `klepsydra-engine.sh`. `fleet install` merges it into `~/.gemini/config/hooks.json`. agy runs `PreInvocation` before every call of the model, so while a session works the fleet hook takes one with the same words as a sign of life, not as a new prompt (#1191). The adapter also maps Copilot's `sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `agentStop` and `sessionEnd`; nothing registers those for cards yet. For the review cap, `fleet install` writes `~/.copilot/hooks/klepsydra-review-cap.json`, whose `preToolUse` runs `klepsydra-pr-gate.sh copilot` alone.
 
 On `PostToolUse`, the fleet hook (and, for agy, the adapter) also keeps the newest thing the agent said as `said`, so a working card shows it until the turn's reply replaces it (#410).
 

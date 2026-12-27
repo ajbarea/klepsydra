@@ -6,13 +6,16 @@
 #
 #   fleet delegate [--engine auto|agy|copilot] [--kind research|draft|review|ci]
 #                  [--model M] [--dir REPO] [--timeout S] [--notify PANE]
-#                  [--interactive] TASK-FILE
+#                  [--name TEXT] [--interactive] TASK-FILE
 #   (--kind draft is refused while FLEET_REVIEW_CAP free-engine PRs wait for review: fleet prs)
 #   fleet delegate msg ID TEXT     a follow-up to an interactive lane (TEXT - reads stdin)
 #   fleet delegate read ID         the lane's latest answer
 #   fleet delegate stop ID         end the lane, remove its snapshot
-#   fleet delegate ls              the lanes and their state
+#   fleet delegate ls              the lanes, their state and their names
 #
+# --name is what the job is called on its card, in the Timeline and in ls;
+# without it, the first line of the task that holds words. Plain text, cut at
+# about 60 characters.
 # Print mode (default) runs one locked, timed, memory-capped one-shot and prints
 # one line: engine, model, status, path. `auto` falls back to the other engine
 # on a quota, limit or auth failure, or when the engine denied itself a tool, and
@@ -113,6 +116,33 @@ meta_set() { # ID KEY=VALUE...: merge string fields into meta.json
   [[ -f $f ]] || echo '{}' >"$f"
   jq -c "${a[@]}" '. + $ARGS.named' "$f" >"$f.tmp" && mv -f -- "$f.tmp" "$f"
 }
+# A job's name from stdin, as one plain line: the whole text, or with `task` the
+# first line that holds a letter or a digit, without its Markdown marks, past any
+# front matter, comment and code fence (a line is read to 500 characters). Control
+# characters, and the marks that turn a line's direction, are taken out; past 60
+# characters it is cut at a word. Nothing when it holds no word.
+NAME_MAX=60
+plain_name() { # [task]
+  jq -Rsr --arg from "${1:-}" --argjson max "$NAME_MAX" '
+    def plain: gsub("[\\p{Cc}\\s\u2028\u2029]+"; " ")
+      | gsub("[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]"; "") | gsub("^ +| +$"; "");
+    def unmarked: plain | select(test("^(```|~~~)") | not)
+      | sub("^((#{1,6}|>|[-*+]( \\[[ xX]\\])?) +)+"; "") | sub("^Task: +"; "") | gsub("(?<a>^|[ (])\\*\\*(?<w>[^* ]([^*]*[^* ])?)\\*\\*"; .a + .w) | gsub("`"; "");
+    def cut: if length <= $max then . else
+      (if .[$max:$max + 1] == " " then .[:$max] else .[:$max] | sub(" [^ ]*$"; "") end) + "…" end;
+    # The task past its front matter and its comments; one left open hides nothing.
+    def body: .[:8000] | sub("^[\\s\ufeff]+"; "")
+      | (split("\n") | (map(sub("\\s+$"; ""))) as $l | ($l[1:] | index($l[0])) as $end
+          | if ($l[0] | IN("---", "+++")) and $end != null then .[$end + 2:] else . end | join("\n"))
+      | split("<!--") | .[0], (.[1:][] | index("-->") as $end | if $end then .[$end + 3:] else . end);
+    first((if $from == "task" then [body] | join("") | split("\n")[] | .[:500] | unmarked else .[:500] | plain end) | select(test("[\\p{L}\\p{N}]")) | cut) // empty'
+}
+# What a job is called, from its record: its name, else (a job from before names,
+# or a task with no words) its kind and engine. hooks/klepsydra-engine.sh says the
+# same on the card; test_delegate.sh holds the two together.
+CALLED_JQ='def called: (.name | strings | select(. != "")) // ([
+    {research: "Research", draft: "Draft", review: "Review", ci: "CI triage"}[.kind | strings // ""],
+    {agy: "Antigravity", copilot: "Copilot"}[.engine | strings // ""]] | map(strings) | join(", "));'
 # The pid of lane ID's live watcher, or fails. A watcher exits after each turn, so
 # the recorded pid may be stale and reused: it counts only while its command line
 # still is this lane's `__watch`.
@@ -281,7 +311,7 @@ cmd_print() { # args after option parsing
   id=$(new_id) kind=$KIND
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
   mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
-  meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
+  meta_set "$id" name="$NAME" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
   snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
   if [[ $ENGINE == auto ]]; then auto_order "$kind"; order=$ORDER note=$SKIPPED; else order=$ENGINE; fi
   t0=$SECONDS
@@ -383,7 +413,7 @@ cmd_interactive() {
   for e in $order; do eng_can "$e" interactive && eng_has "$e" && { engine=$e; break; }; done
   [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: ${order:-none}${skipped:+ (${skipped%,})}"; return 3; }
   model=${MODEL:-$(eng_model "$engine" "$kind")}
-  meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
+  meta_set "$id" name="$NAME" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
   snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
   settings=$dir/agy-settings.json
   eng_settings "$kind" "$snap" "$settings" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="lock policy unreadable" engine="$engine"; drop_snapshot "$snap"; report "$id" "$engine" "$model" refused "$dir" "lock policy unreadable"; return 1; }
@@ -402,6 +432,13 @@ cmd_interactive() {
   fi
   t resize-window -t "$pane" -x 200 -y 50 2>/dev/null
   [[ $pane =~ ^%[0-9]+$ ]] || { drop_snapshot "$snap"; report "$id" "$engine" "$model" error "$dir" "tmux could not open a window"; return 1; }
+  # The window keeps its machine name, which lane_pane finds it by; the readable one is the pane's title.
+  # tmux expands a title as a format, where #(...) is a shell command: a doubled # is a plain one. A ; at its end would part two commands.
+  local called
+  called=$(jq -r "$CALLED_JQ called" "$dir/meta.json")
+  called=${called//\#/\#\#}
+  [[ $called != *\; ]] || called="${called%;}\\;"
+  t select-pane -t "$pane" -T "$called"
   meta_set "$id" pane="$pane" window="$name" pid="$(t display-message -p -t "$pane" '#{pane_pid}')" prompt="Read TASK.md in the working folder and carry it out. Follow AGENTS.md."
   # The engine's prompt must show before the task goes in.
   local trusted=0
@@ -557,7 +594,7 @@ cmd_ls() {
   for m in "$DEL_ROOT"/*/meta.json; do
     [[ -f $m ]] || continue
     id=${m%/meta.json}; id=${id##*/}
-    jq -r --arg id "$id" '"\($id) \(.mode // "?") \(.engine // "-") \(.model // "-") \(.status // "?") turn=\(.turn // 0)"' "$m"
+    jq -r --arg id "$id" "$CALLED_JQ"'"\($id) \(.mode // "?") \(.engine // "-") \(.model // "-") \(.status // "?") turn=\(.turn // 0) \(called)"' "$m"
   done
 }
 
@@ -609,7 +646,7 @@ case $sub in
 esac
 
 fleet_start_unit # a new delegate is a unit of work: its own trace, its caller's as parent_trace
-ENGINE=auto KIND=research MODEL="" REPO=$PWD TIMEOUT=$PRINT_TIMEOUT NOTIFY="" INTERACTIVE=0 TASK=""
+ENGINE=auto KIND=research MODEL="" REPO=$PWD TIMEOUT=$PRINT_TIMEOUT NOTIFY="" INTERACTIVE=0 TASK="" NAME="" NAMED=0
 while (( $# )); do
   case $1 in
     --engine) ENGINE=${2:-}; shift 2 || die "--engine needs a value" ;;
@@ -618,6 +655,7 @@ while (( $# )); do
     --dir) REPO=${2:-}; shift 2 || die "--dir needs a value" ;;
     --timeout) TIMEOUT=${2:-}; shift 2 || die "--timeout needs a value" ;;
     --notify) NOTIFY=${2:-}; shift 2 || die "--notify needs a value" ;;
+    --name) NAME=${2:-} NAMED=1; shift 2 || die "--name needs a value" ;;
     --interactive) INTERACTIVE=1; shift ;;
     -h | --help) usage; exit 0 ;;
     -*) die "unknown option $1 (fleet delegate --help)" ;;
@@ -640,6 +678,15 @@ REPO=$(cd "$REPO" && pwd -P)
 if looks_secret <"$TASK"; then
   die "the task file holds what looks like a secret; nothing was sent" test=no_secret
 fi
+if (( NAMED )); then
+  if looks_secret <<<"$NAME"; then die "--name holds what looks like a secret; nothing was sent" test=no_secret; fi
+  NAME=$(printf '%s' "$NAME" | plain_name)
+  [[ -n $NAME ]] || die "--name needs a letter or a digit"
+else
+  NAME=$(plain_name task <"$TASK")
+fi
+# Again: a mark that a name drops, inside a token, hid it from the first look.
+if looks_secret <<<"$NAME"; then die "the job's name holds what looks like a secret; nothing was sent" test=no_secret; fi
 # A draft is new code that becomes a PR someone reviews: refused while the
 # review queue is full.
 # Research, review and ci are read-only and drain the queue, so they never ask.

@@ -53,7 +53,7 @@ function groupsOf(rows) {
 }
 
 const HARNESS_ICON = { claude: "claude", agy: "agy", copilot: "copilot", api: "anthropic" };
-const HARNESS_NAME = { claude: "Claude", agy: "Antigravity", copilot: "Copilot", api: "API" };
+export const HARNESS_NAME = { claude: "Claude", agy: "Antigravity", copilot: "Copilot", api: "API" };
 
 // A Claude account's label that names no organisation: its own logo fits.
 const PLAIN_CLAUDE = /^(personal|claude)$/i;
