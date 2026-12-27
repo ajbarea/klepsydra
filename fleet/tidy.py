@@ -31,7 +31,6 @@ import applog  # noqa: E402
 import briefing  # noqa: E402
 import finished  # noqa: E402
 import holding  # noqa: E402
-import queuefile  # noqa: E402
 import stages  # noqa: E402
 import week  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
@@ -67,9 +66,6 @@ def briefing_report() -> int:
             text = briefing.read(at / name)
             if over := briefing.over_budget(name, text):
                 print(over)
-            if name == "queue.md":
-                for note in queuefile.notes(queuefile.parse(text)):
-                    print(f"{name}: {shown(note)}")
             found = find(text)
         except unread as exc:
             print(f"{name}: not looked at: {shown(exc)}")

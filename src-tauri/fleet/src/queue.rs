@@ -819,6 +819,17 @@ mod tests {
         again.set_modified(at).unwrap();
         let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
         assert_eq!(got.as_deref(), Some("bbbb\n"), "a young file is read again");
+        // The same time and length, as a tool that keeps a file's time leaves it: the watch tells.
+        let at = aged(&file, 60);
+        let mut f = deaf(&path);
+        let (tx, rx) = channel();
+        f.rx = rx;
+        std::fs::write(&file, "cccc\n").unwrap();
+        let again = std::fs::File::options().write(true).open(&file).unwrap();
+        again.set_modified(at).unwrap();
+        tx.send(()).unwrap();
+        let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
+        assert_eq!(got.as_deref(), Some("cccc\n"), "the watch said so");
     }
 
     #[cfg(unix)]

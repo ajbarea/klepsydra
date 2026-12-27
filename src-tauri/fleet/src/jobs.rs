@@ -17,7 +17,7 @@ pub const SEEN: &str = "queue-seen.json";
 /// pasted, or read while the file was half written) keeps its age.
 const FORGET_S: i64 = 7 * 86_400;
 /// The lanes [`jobfile`] sorts sections into.
-const LANES: [&str; 5] = ["running", "next", "waiting", "later", "other"];
+const LANES: [&str; 6] = ["running", "next", "waiting", "later", "done", "other"];
 const SEEN_MAX_BYTES: u64 = 4 << 20;
 /// The most finished jobs shown.
 const MAX_DONE: usize = 300;
@@ -60,10 +60,11 @@ fn keys(p: &Parsed) -> Vec<(String, &'static str)> {
 /// When the app saw a line, in epoch seconds.
 #[derive(Clone, Copy)]
 struct Sight {
-    first: i64,
+    /// None for a line that was there before the app kept a record.
+    first: Option<i64>,
     last: i64,
-    /// When it was first seen in the lane it is in now, and that lane.
-    moved: i64,
+    /// When it came to the lane it is in now, None as above, and that lane.
+    moved: Option<i64>,
     lane: &'static str,
 }
 
@@ -78,47 +79,55 @@ impl Seen {
             Ok(t) => t,
             Err(crate::bounded::Refused::Missing) => return Self::default(),
             Err(e) => {
-                log::warn!(event = "klepsydra.queue_seen.not_read"; "when the queue file's lines were first seen could not be read, so their ages start now: {e:?}");
+                log::warn!(event = "klepsydra.queue_seen.not_read"; "when the queue file's lines were first seen could not be read, so the ages of those there now are not known: {e:?}");
                 return Self::default();
             }
         };
-        let Ok(Value::Object(map)) = serde_json::from_str(&text) else {
-            log::warn!(event = "klepsydra.queue_seen.not_read"; "when the queue file's lines were first seen could not be parsed, so their ages start now");
-            return Self::default();
+        let time = |v: &Value| match v {
+            Value::Null => Some(None),
+            v => v.as_i64().map(Some),
         };
         let sight = |v: &Value| {
             Some(Sight {
-                first: v[0].as_i64()?,
+                first: time(v.get(0)?)?,
                 last: v[1].as_i64()?,
-                moved: v[2].as_i64()?,
+                moved: time(v.get(2)?)?,
                 lane: LANES.into_iter().find(|l| v[3] == *l)?,
             })
         };
-        Self(
-            map.iter()
-                .filter_map(|(k, v)| Some((k.clone(), sight(v)?)))
-                .collect(),
-        )
+        // One damaged row is a lost record: whose it was cannot be told.
+        let record = serde_json::from_str::<Map<String, Value>>(&text)
+            .ok()
+            .and_then(|m| m.into_iter().map(|(k, v)| Some((k, sight(&v)?))).collect());
+        Self(record.unwrap_or_else(|| {
+            log::warn!(event = "klepsydra.queue_seen.not_read"; "when the queue file's lines were first seen could not be parsed, so the ages of those there now are not known");
+            HashMap::new()
+        }))
     }
 
     /// The lines with `keys`, each in its lane, are in the file at `now`: when
-    /// each was seen.
+    /// each was seen. With no record yet, how long they were there is not known.
     fn note(&mut self, keys: &[(String, &'static str)], now: i64) -> Vec<Sight> {
+        let since = (!self.0.is_empty()).then_some(now);
         let sights = keys
             .iter()
             .map(|(k, lane)| {
                 let new = Sight {
-                    first: now,
+                    first: since,
                     last: now,
-                    moved: now,
+                    moved: since,
                     lane,
                 };
                 let at = self.0.entry(k.clone()).or_insert(new);
-                let moved = if at.lane == *lane { at.moved } else { now };
+                let moved = if at.lane == *lane {
+                    at.moved
+                } else {
+                    Some(now)
+                };
                 // A clock that ran ahead once leaves no line first seen tomorrow.
                 *at = Sight {
-                    first: at.first.min(now),
-                    moved: moved.min(now),
+                    first: at.first.map(|t| t.min(now)),
+                    moved: moved.map(|t| t.min(now)),
                     ..new
                 };
                 *at
@@ -211,6 +220,8 @@ pub struct Board {
     written_at: Option<i64>,
     github: Value,
     last: Option<Value>,
+    #[cfg(test)]
+    built: usize,
 }
 
 impl Board {
@@ -244,6 +255,9 @@ impl Board {
 
     /// The queue file was written again at `written_at` with the same words.
     pub fn written(&mut self, written_at: Option<i64>) -> Option<Value> {
+        if self.written_at == written_at {
+            return None;
+        }
         self.written_at = written_at;
         self.changed()
     }
@@ -268,6 +282,10 @@ impl Board {
 
     fn changed(&mut self) -> Option<Value> {
         let file = self.file.as_ref()?;
+        #[cfg(test)]
+        {
+            self.built += 1;
+        }
         let next = view(file, self.written_at, &self.github);
         if self.last.as_ref() == Some(&next) {
             return None;
@@ -340,7 +358,7 @@ impl Known {
         json!({
             "repo": r.repo, "number": r.number, "kind": kind,
             "url": full.map(|f| format!("https://github.com/{f}/{list}/{}", r.number)),
-            "own": r.own, "done": r.done, "state": state,
+            "own": r.own, "state": state,
         })
     }
 }
@@ -355,9 +373,10 @@ fn view(file: &File, written_at: Option<i64>, github: &Value) -> Value {
         .map(|(i, l)| {
             let mut v = serde_json::to_value(l).unwrap_or_default();
             v["key"] = file.keys[i].0.clone().into();
-            // When the line was first seen, and when it came to its lane.
-            v["seen_at"] = file.seen.get(i).map(|s| s.first).into();
-            v["moved_at"] = file.seen.get(i).map(|s| s.moved).into();
+            // When the line was first seen, and when it came to its lane; null when
+            // it was there before the record.
+            v["seen_at"] = file.seen.get(i).and_then(|s| s.first).into();
+            v["moved_at"] = file.seen.get(i).and_then(|s| s.moved).into();
             v["refs"] = l.refs.iter().map(|r| known.say(r)).collect();
             v
         })
@@ -391,28 +410,70 @@ mod tests {
         }
     }
 
-    fn ages(v: &Value) -> Vec<i64> {
+    /// How long ago each line was first seen; None where that is not known.
+    fn ages(v: &Value) -> Vec<Option<i64>> {
         let lines = v["lines"].as_array().unwrap();
-        lines
-            .iter()
-            .map(|l| NOW - l["seen_at"].as_i64().unwrap())
-            .collect()
+        let age = |l: &Value| l["seen_at"].as_i64().map(|t| NOW - t);
+        lines.iter().map(age).collect()
+    }
+
+    /// A board whose record began before the lines of these tests.
+    fn begun(dir: Option<PathBuf>) -> Board {
+        let mut b = Board::new(dir);
+        b.queue(read("- the first line\n"), None, NOW - 30 * 86_400);
+        b
+    }
+
+    #[test]
+    fn what_was_there_before_the_record_has_no_known_age() {
+        let dir = Scratch::new("jobs-first");
+        let mut b = Board::new(Some(dir.0.clone()));
+        let at = |v: &Value| -> Vec<(Option<i64>, Option<i64>)> {
+            let lines = v["lines"].as_array().unwrap();
+            let of = |l: &Value| (l["seen_at"].as_i64(), l["moved_at"].as_i64());
+            lines.iter().map(of).collect()
+        };
+        // A first read that finds an empty file begins no record.
+        b.queue(read(""), None, NOW - 950);
+        let v = b
+            .queue(read("## Next\n- 📋 **a**\n"), None, NOW - 900)
+            .unwrap();
+        assert_eq!(at(&v), [(None, None)]);
+        assert_eq!(v["lines"][0]["seen_at"], Value::Null);
+        let text = "## Next\n- 📋 **a**\n- 📋 **b**\n";
+        let new = (Some(NOW - 600), Some(NOW - 600));
+        assert_eq!(
+            at(&b.queue(read(text), None, NOW - 600).unwrap()),
+            [(None, None), new]
+        );
+        let mut again = Board::new(Some(dir.0.clone()));
+        let v = again.queue(read(text), None, NOW - 300).unwrap();
+        assert_eq!(at(&v), [(None, None), new], "after a restart");
+        let text = "## Running now\n- 🔄 **a**\n## Next\n- 📋 **b**\n";
+        let v = again.queue(read(text), None, NOW).unwrap();
+        assert_eq!(at(&v), [(None, Some(NOW)), new], "its move is known");
+        std::fs::remove_file(dir.0.join(SEEN)).unwrap();
+        let v = Board::new(Some(dir.0.clone()))
+            .queue(read(text), None, NOW)
+            .unwrap();
+        assert_eq!(at(&v), [(None, None); 2], "a lost record");
     }
 
     #[test]
     fn a_line_keeps_its_age_when_it_moves_or_its_words_change_and_over_a_restart() {
         let dir = Scratch::new("jobs-seen");
-        let mut b = Board::new(Some(dir.0.clone()));
+        let mut b = begun(Some(dir.0.clone()));
         let v = b.queue(read("## Next\n- 📋 **a** one\n- plain\n"), None, NOW - 900);
-        assert_eq!(ages(&v.unwrap()), [900, 900]);
+        assert_eq!(ages(&v.unwrap()), [Some(900); 2]);
         // Moved, renamed in case, other words; plain text is known by its words alone.
         let text =
             "## Next\n- 📋 **b** new\n## Running now\n- 🔄 **A: One** two\n- plain, changed\n";
         let v = b.queue(read(text), None, NOW - 300).unwrap();
-        assert_eq!(ages(&v), [300, 900, 300]);
+        let want = [300, 900, 300].map(Some);
+        assert_eq!(ages(&v), want);
         let mut again = Board::new(Some(dir.0.clone()));
         let v = again.queue(read(text), None, NOW).unwrap();
-        assert_eq!(ages(&v), [300, 900, 300], "after a restart");
+        assert_eq!(ages(&v), want, "after a restart");
         let kept = std::fs::read_to_string(dir.0.join(SEEN)).unwrap();
         for word in ["plain", "changed", "**"] {
             assert!(!kept.contains(word), "no word of the file is kept: {kept}");
@@ -422,7 +483,7 @@ mod tests {
     #[test]
     fn a_job_says_since_when_it_is_in_its_lane() {
         let dir = Scratch::new("jobs-moved");
-        let mut b = Board::new(Some(dir.0.clone()));
+        let mut b = begun(Some(dir.0.clone()));
         let moved = |v: Option<Value>| {
             let v = v.unwrap();
             let line = &v["lines"][0];
@@ -453,7 +514,7 @@ mod tests {
     #[test]
     fn a_file_read_while_it_is_written_or_gone_for_a_while_loses_no_age() {
         let dir = Scratch::new("jobs-torn");
-        let mut b = Board::new(Some(dir.0.clone()));
+        let mut b = begun(Some(dir.0.clone()));
         let text = "- 📋 **a**\n- 📋 **b**\n";
         b.queue(read(text), None, NOW - 6 * 86_400);
         b.queue(read("- 📋 **a**\n- 📋"), None, NOW - 5 * 86_400);
@@ -476,7 +537,7 @@ mod tests {
             "no file, no time it was written"
         );
         let v = b.queue(read(text), None, NOW).unwrap();
-        assert_eq!(ages(&v), [6 * 86_400; 2]);
+        assert_eq!(ages(&v), [Some(6 * 86_400); 2]);
         // No file for longer than a week says nothing of its lines either.
         let mut c = Board::new(Some(dir.0.clone()));
         let gone = QueueView {
@@ -485,18 +546,18 @@ mod tests {
         };
         c.queue(gone, None, NOW + 2 * FORGET_S);
         let v = c.queue(read(text), None, NOW + 2 * FORGET_S).unwrap();
-        assert_eq!(ages(&v), [6 * 86_400; 2]);
-        let mut b = Board::new(None);
+        assert_eq!(ages(&v), [Some(6 * 86_400); 2]);
+        let mut b = begun(None);
         b.queue(read(text), None, NOW - 6 * 86_400);
         // Gone for longer than a week: a new line when it comes back.
         b.queue(read("- 📋 **a**\n"), None, NOW + FORGET_S + 1);
         let v = b.queue(read(text), None, NOW + FORGET_S + 2).unwrap();
-        assert_eq!(ages(&v), [6 * 86_400, -FORGET_S - 2]);
+        assert_eq!(ages(&v), [6 * 86_400, -FORGET_S - 2].map(Some));
     }
 
     #[test]
     fn two_jobs_with_one_name_never_share_an_age() {
-        let mut b = Board::new(None);
+        let mut b = begun(None);
         b.queue(read("- 📋 **a** old\n"), None, NOW - 900);
         let v = b.queue(
             read("- 📋 **a** old\n- 📋 **a** new\n- same\n- same\n"),
@@ -506,7 +567,7 @@ mod tests {
         let v = v.unwrap();
         assert_eq!(
             ages(&v),
-            [0, 0, 0, 0],
+            [Some(0); 4],
             "whose the older age is cannot be told"
         );
         let lines = v["lines"].as_array().unwrap();
@@ -520,21 +581,24 @@ mod tests {
             "",
             "[]",
             "{",
+            r#"{"x": [1, 2, 3, "next"], "y": ["a", 2, 3, "next"]}"#,
+            r#"{"x": [1, 2, 3, "next"], "y": [1, 2]}"#,
             r#"{"x": 3, "y": [1, 2], "z": ["a", 2, 3, "next"], "w": [1, 2, 3, "attic"]}"#,
         ] {
             let dir = Scratch::new("jobs-damaged");
             dir.write(SEEN, bad);
             let mut b = Board::new(Some(dir.0.clone()));
             let v = b.queue(read("- 📋 **a**\n"), None, NOW).unwrap();
-            assert_eq!(ages(&v), [0], "{bad}");
-            let v = b.queue(read("- 📋 **a** x\n"), None, NOW - 60).unwrap();
-            assert_eq!(ages(&v), [60], "{bad}");
+            assert_eq!(ages(&v), [None], "{bad}");
+            b.queue(read("- 📋 **a**\n- 📋 **b**\n"), None, NOW);
+            let v = b.queue(read("- 📋 **b** x\n"), None, NOW - 60).unwrap();
+            assert_eq!(ages(&v), [Some(60)], "{bad}");
         }
         // A folder that takes no file: the ages are right until a restart.
-        let mut b = Board::new(Some("/nowhere/at/all".into()));
+        let mut b = begun(Some("/nowhere/at/all".into()));
         b.queue(read("- 📋 **a**\n"), None, NOW - 60);
         let v = b.queue(read("- 📋 **a** x\n"), None, NOW).unwrap();
-        assert_eq!(ages(&v), [60]);
+        assert_eq!(ages(&v), [Some(60)]);
     }
 
     fn ci(observed: i64) -> Value {
@@ -650,7 +714,9 @@ mod tests {
         let mut b = Board::new(None);
         assert_eq!(b.written(Some(1)), None, "nothing before the file is read");
         let first = b.queue(read("- 📋 **a**\n"), Some(1), NOW).unwrap();
+        let built = b.built;
         assert_eq!(b.written(Some(1)), None);
+        assert_eq!(b.built, built, "the same time puts no view together");
         let mut v = b.written(Some(2)).unwrap();
         assert_eq!(v["written_at"], 2);
         v["written_at"] = json!(1);

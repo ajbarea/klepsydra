@@ -125,8 +125,6 @@ jobs:
         run: python3 -I fleet/test_pr_wait.py && python3 -I fleet/test_pr_wait.py --mutate
       - name: Briefing report tests
         run: python3 -I fleet/test_briefing.py && python3 -I fleet/test_briefing.py --mutate
-      - name: Queue file check tests
-        run: python3 -I fleet/test_queuefile.py && python3 -I fleet/test_queuefile.py --mutate
       - name: Windows build folder tests
         run: python3 -I fleet/test_stages.py && python3 -I fleet/test_stages.py --mutate
       - name: Saved cleanup report tests

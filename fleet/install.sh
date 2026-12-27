@@ -33,7 +33,7 @@ fi
 do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
-SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh tidy.py queuefile.py worker-settings.json)
+SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh tidy.py worker-settings.json)
 # Scripts the checkout no longer has: their links in the state folder go.
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
@@ -184,10 +184,6 @@ register_hook agent-card klepsydra-agent-card.sh SubagentStart "{\"hooks\": [$CA
 # keeps every browser call going whatever the script does.
 BROWSER_HOOK='{"matcher": "mcp__.*playwright.*__browser_.*", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-browser.sh --pre-tool || true", "timeout": 10}]}'
 register_hook browser klepsydra-browser.sh PreToolUse "$BROWSER_HOOK" 'klepsydra-browser\.sh --pre-tool' "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
-# The queue file's check (#1174): run after a call that names the file, by the tool that made it.
-QUEUE_CMD='"type": "command", "command": "~/.claude/klepsydra-queue.sh", "timeout": 10'
-QUEUE_HOOK="{\"matcher\": \"Edit|Write|Bash\", \"hooks\": [{$QUEUE_CMD, \"if\": \"Edit(//**/queue.md)\"}, {$QUEUE_CMD, \"if\": \"Write(//**/queue.md)\"}, {$QUEUE_CMD, \"if\": \"Bash(*queue.md*)\"}]}"
-register_hook queue klepsydra-queue.sh PostToolUse "$QUEUE_HOOK" 'klepsydra-queue\.sh' "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 
 do_ mkdir -p -- "$FLEET_STATE" "$UNITS" "$BIN"
 for f in "${SCRIPTS[@]}"; do

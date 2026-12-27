@@ -1,17 +1,15 @@
 //! The queue file's lines as jobs, for the board (#1174). docs/fleet.md, "The
-//! queue file", says how a line is written; `fleet/queuefile.py` reads the same
-//! lines for the check its writers meet, and both answer to one table of cases
-//! (`tests/fixtures/queue/cases.json`).
+//! queue file", says how a line is written, and `tests/fixtures/queue.jsonl` has a
+//! case a line of what is read from it.
 //!
 //! Every line of the file comes out: one that is no job as plain text. A field
 //! that cannot be read is left out and said in `notes`, never guessed at.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The marks a line may start with.
 pub const MARKS: [&str; 6] = ["🔄", "📋", "⏳", "⏸", "✅", "🔴"];
-const DONE: &str = "✅";
 const FIELDS: [&str; 6] = ["agent", "craft", "project", "until", "for", "after"];
 /// The crafts a job may name: the board draws a word and a face for each.
 const CRAFTS: [&str; 5] = ["plan", "build", "review", "design", "write"];
@@ -65,8 +63,6 @@ pub struct Ref {
     pub kind: Option<&'static str>,
     /// It stands right after the name, so it is the job's own.
     pub own: bool,
-    /// It stands after a ✅, before any other mark.
-    pub done: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -76,6 +72,8 @@ pub struct Line {
     /// As written, bullet and all; a line that runs on keeps its line breaks.
     pub text: String,
     pub section: Option<String>,
+    /// Where the job stands: its section's lane, or its mark's where the two
+    /// disagree, which `notes` says. None in no section.
     pub lane: Option<&'static str>,
     pub group: Option<String>,
     pub mark: Option<&'static str>,
@@ -158,14 +156,36 @@ fn meant_as_job(line: &str) -> bool {
     mark(rest).is_some() || (dashed && rest.starts_with("**"))
 }
 
+/// A section's lane by its title, less a count or a remark in brackets after it.
 fn lane(title: &str) -> &'static str {
-    match title.to_lowercase().as_str() {
+    let bare = title.strip_suffix(')').and_then(|t| t.rsplit_once('('));
+    let words = strip(bare.map_or(title, |(t, _)| t));
+    match words.to_lowercase().as_str() {
         "running now" | "now" => "running",
         "next" => "next",
         "waiting" => "waiting",
         "later" => "later",
         _ => "other",
     }
+}
+
+/// The character and the length of a code fence, and what follows it.
+fn fence(row: &str) -> Option<(u8, usize, &str)> {
+    let s = row.trim_start_matches(' ');
+    let c = *s.as_bytes().first().filter(|c| b"`~".contains(c))?;
+    let n = s.bytes().take_while(|b| *b == c).count();
+    let rest = &s[n..];
+    (row.len() - s.len() <= 3 && n >= 3 && (c == b'~' || !rest.contains('`')))
+        .then_some((c, n, rest))
+}
+
+/// How many of `rows` the code block that starts at the first one takes; None
+/// when nothing closes it.
+fn code(rows: &[&str]) -> Option<usize> {
+    let (c, n, _) = fence(rows[0])?;
+    let shuts =
+        |r: &&str| fence(r).is_some_and(|(d, m, rest)| d == c && m >= n && strip(rest).is_empty());
+    rows[1..].iter().position(shuts).map(|i| i + 2)
 }
 
 fn blank(line: usize, kind: Kind, text: &str) -> Line {
@@ -217,6 +237,8 @@ pub fn parse(text: &str) -> Parsed {
         .collect();
     // The last row that closes a comment: an opener past it closes nowhere.
     let closes = rows.iter().rposition(|r| r.contains("-->"));
+    // The shortest fence of each character that nothing below closes.
+    let mut open: HashMap<u8, usize> = HashMap::new();
     let mut i = 0;
     while i < rows.len() {
         let (number, row) = (i + 1, rows[i]);
@@ -231,11 +253,16 @@ pub fn parse(text: &str) -> Parsed {
         let comment = row.starts_with("<!--");
         let head = heading(row);
         let item = bullet(row).is_some();
+        let fenced = fence(row);
         let runs_on = match before {
             Before::Item { near } => {
-                !item && (row.starts_with([' ', '\t']) || (near && head.is_none() && !comment))
+                !item
+                    && (row.starts_with([' ', '\t'])
+                        || (near && head.is_none() && !comment && fenced.is_none()))
             }
-            Before::Text => !item && head.is_none() && !comment && !meant_as_job(row),
+            Before::Text => {
+                !item && head.is_none() && !comment && fenced.is_none() && !meant_as_job(row)
+            }
             _ => false,
         };
         if runs_on {
@@ -253,6 +280,22 @@ pub fn parse(text: &str) -> Parsed {
         let mut line = if item {
             before = Before::Item { near: true };
             blank(number, Kind::Job, row)
+        } else if let Some((c, n, _)) = fenced {
+            let known = open.get(&c).is_some_and(|least| n >= *least);
+            let took = if known { None } else { code(&rows[i - 1..]) };
+            if let Some(took) = took {
+                before = Before::Nothing;
+                let from = i - 1;
+                i = from + took;
+                blank(number, Kind::Text, &rows[from..i].join("\n"))
+            } else {
+                open.insert(c, n.min(open.get(&c).copied().unwrap_or(n)));
+                before = Before::Text;
+                let mut l = blank(number, Kind::Text, row);
+                l.notes
+                    .push("starts a block of code that nothing closes: end it with a line of the same signs".into());
+                l
+            }
         } else if comment && closes.is_some_and(|last| last >= i - 1) {
             before = Before::Nothing;
             let from = i - 1;
@@ -331,6 +374,7 @@ pub fn parse(text: &str) -> Parsed {
     for line in &mut out.lines {
         if line.kind == Kind::Job {
             read_job(line);
+            by_mark(line);
         }
     }
     relate(&mut out.lines);
@@ -391,16 +435,35 @@ fn read_job(line: &mut Line) {
         let d = rest[at..].trim_start_matches(|c| is_ws(c) || c == ':');
         (!strip(d).is_empty()).then(|| strip(d).to_owned())
     };
-    line.refs = all_refs(&text);
-    for r in &mut line.refs {
-        r.own = own
-            .iter()
-            .any(|(repo, n)| *n == r.number && repo.eq_ignore_ascii_case(&r.repo));
-    }
+    line.refs = all_refs(&text, own);
     if line.project.is_none() {
         line.project = line.refs.iter().find(|r| r.own).map(|r| r.repo.clone());
     }
     line.text = text;
+}
+
+/// A job stands where its mark says, as that tells what it is doing now: note
+/// one whose section says another thing. A section that is none of the four, and
+/// the marks for broken and for none, say nothing of that.
+fn by_mark(line: &mut Line) {
+    let (Some(m), Some(at), Some(section)) = (line.mark, line.lane, &line.section) else {
+        return;
+    };
+    let (lanes, says): (&[&'static str], _) = match m {
+        "🔄" => (&["running"], "running"),
+        "📋" => (&["next", "later"], "to do"),
+        "⏳" | "⏸" => (&["waiting"], "waiting"),
+        "✅" => (&["done"], "done"),
+        _ => return,
+    };
+    if at == "other" || lanes.contains(&at) {
+        return;
+    }
+    line.notes.push(format!(
+        "is under `{}` but its mark {m} says {says}, and the mark counts: move the line or change the mark",
+        quoted(section)
+    ));
+    line.lane = Some(lanes[0]);
 }
 
 /// Read `agent: A, B; until: 2027-01-31`: a part is up to a `;` or a `,`, and
@@ -498,7 +561,7 @@ fn read_fields(line: &mut Line, inside: &str) {
                 }
             }
             "project" => {
-                if whole.chars().all(repo_char) && whole.len() <= 100 {
+                if repo_name(&whole) {
                     line.project = Some(whole);
                 } else {
                     line.notes.push(format!(
@@ -565,6 +628,11 @@ fn repo_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "._-".contains(c)
 }
 
+/// Whether `s` can be an owner's or a repository's name; `.` and `..` cannot.
+fn repo_name(s: &str) -> bool {
+    s.len() <= 100 && s.chars().all(repo_char) && s.contains(|c| c != '.')
+}
+
 /// The number `s` starts with, when it has at most nine digits and ends there.
 fn number(s: &str) -> Option<(u64, usize)> {
     let n = s.bytes().take_while(u8::is_ascii_digit).count();
@@ -581,7 +649,7 @@ fn slug(s: &str) -> Option<(Option<&str>, &str)> {
         Some((o, r)) => (Some(o), r),
         None => (None, s),
     };
-    let whole = |p: &str| p.chars().all(repo_char) && p.contains(|c: char| c.is_ascii_alphabetic());
+    let whole = |p: &str| repo_name(p) && p.contains(|c: char| c.is_ascii_alphabetic());
     (whole(repo) && owner.is_none_or(whole) && !NO_REPO.contains(&repo.to_lowercase().as_str()))
         .then_some((owner, repo))
 }
@@ -603,8 +671,7 @@ fn github(url: &str) -> Option<(Ref, usize)> {
         _ => return None,
     };
     let (n, digits) = number(rest)?;
-    let ok = |p: &str| !p.is_empty() && p.chars().all(repo_char);
-    (ok(owner) && ok(repo)).then(|| {
+    (repo_name(owner) && repo_name(repo)).then(|| {
         let end = at + owner.len() + repo.len() + list.len() + 3 + digits;
         let r = Ref {
             owner: Some(owner.to_owned()),
@@ -612,7 +679,6 @@ fn github(url: &str) -> Option<(Ref, usize)> {
             number: n,
             kind: Some(kind),
             own: false,
-            done: false,
         };
         (r, end)
     })
@@ -621,7 +687,7 @@ fn github(url: &str) -> Option<(Ref, usize)> {
 /// The refs that stand right after the name, and where what follows them
 /// starts: links and `repo#7`, with commas, "and", marks and notes in round
 /// brackets between them.
-fn own_refs(rest: &str) -> (Vec<(String, u64)>, usize) {
+fn own_refs(rest: &str) -> (Vec<Place>, usize) {
     let mut own = Vec::new();
     let (mut at, mut end) = (0, 0);
     loop {
@@ -653,7 +719,7 @@ fn own_refs(rest: &str) -> (Vec<(String, u64)>, usize) {
             let Some(close) = s[open + 2 + len..].find(')') else {
                 break;
             };
-            own.push((r.repo, r.number));
+            own.push(place(r.owner.as_deref(), &r.repo, r.number));
             at += open + 2 + len + close + 1;
             end = at;
         } else {
@@ -662,10 +728,10 @@ fn own_refs(rest: &str) -> (Vec<(String, u64)>, usize) {
                 .take_while(|b| repo_char(*b as char) || *b == b'/')
                 .count();
             let hit = s[word..].strip_prefix('#').and_then(number);
-            let (Some((n, digits)), Some((_, repo))) = (hit, slug(&s[..word])) else {
+            let (Some((n, digits)), Some((owner, repo))) = (hit, slug(&s[..word])) else {
                 break;
             };
-            own.push((repo.to_owned(), n));
+            own.push(place(owner, repo, n));
             at += word + 1 + digits;
             end = at;
         }
@@ -673,8 +739,17 @@ fn own_refs(rest: &str) -> (Vec<(String, u64)>, usize) {
     (own, end)
 }
 
-/// Every issue and pull request `text` names, once each, in order.
-fn all_refs(text: &str) -> Vec<Ref> {
+/// An owner, a repository and a number, in lower case.
+type Place = (Option<String>, String, u64);
+
+fn place(owner: Option<&str>, repo: &str, number: u64) -> Place {
+    (owner.map(str::to_lowercase), repo.to_lowercase(), number)
+}
+
+/// Every issue and pull request `text` names, once each, in order; those of
+/// `own` are the job's own. A bare `x#7` is the `mara/x#7` of the same line,
+/// when it names one owner's alone.
+fn all_refs(text: &str, own: Vec<Place>) -> Vec<Ref> {
     let mut found: Vec<(usize, Ref)> = Vec::new();
     for (at, _) in text.match_indices("http") {
         if let Some((r, _)) = github(&text[at..]) {
@@ -697,28 +772,38 @@ fn all_refs(text: &str) -> Vec<Ref> {
                 number: n,
                 kind: None,
                 own: false,
-                done: false,
             };
             found.push((from, r));
         }
     }
     found.sort_by_key(|(at, _)| *at);
-    let mut marks: Vec<(usize, &str)> = MARKS
+    // Who has each repository and number; None for two owners.
+    let mut owners: HashMap<(String, u64), Option<String>> = HashMap::new();
+    for (_, r) in &found {
+        if let Some(o) = &r.owner {
+            let one = owners
+                .entry((r.repo.to_lowercase(), r.number))
+                .or_insert_with(|| Some(o.clone()));
+            if one.as_ref().is_some_and(|had| !had.eq_ignore_ascii_case(o)) {
+                *one = None;
+            }
+        }
+    }
+    let owner = |repo: &str, n: u64| owners.get(&(repo.to_lowercase(), n)).cloned().flatten();
+    let own: HashSet<Place> = own
         .into_iter()
-        .flat_map(|m| text.match_indices(m))
+        .map(|(o, repo, n)| place(o.or_else(|| owner(&repo, n)).as_deref(), &repo, n))
         .collect();
-    marks.sort_unstable();
     let mut out: Vec<Ref> = Vec::new();
-    let mut place: HashMap<(String, u64), usize> = HashMap::new();
-    for (at, mut r) in found {
-        let last = marks.partition_point(|(m, _)| *m < at);
-        r.done = last > 0 && marks[last - 1].1 == DONE;
-        match place.entry((r.repo.to_lowercase(), r.number)) {
+    let mut known: HashMap<Place, usize> = HashMap::new();
+    for (_, mut r) in found {
+        r.owner = r.owner.or_else(|| owner(&r.repo, r.number));
+        let at = place(r.owner.as_deref(), &r.repo, r.number);
+        r.own = own.contains(&at);
+        match known.entry(at) {
             std::collections::hash_map::Entry::Occupied(e) => {
-                let known = &mut out[*e.get()];
-                known.owner = known.owner.take().or(r.owner);
-                known.kind = known.kind.or(r.kind);
-                known.done &= r.done;
+                let had = &mut out[*e.get()];
+                had.kind = had.kind.or(r.kind);
             }
             std::collections::hash_map::Entry::Vacant(e) => {
                 e.insert(out.len());
@@ -781,52 +866,66 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const CASES: &str = include_str!("../tests/fixtures/queue/cases.json");
+    /// A case a line. A line of the file that a case names has what the case says
+    /// of it, and nothing in the [`OPTIONAL`] fields it leaves out.
+    const CASES: &str = include_str!("../tests/fixtures/queue.jsonl");
+    const OPTIONAL: [&str; 7] = ["title", "agents", "craft", "until", "for", "after", "notes"];
+
+    fn cases() -> impl Iterator<Item = Value> {
+        CASES.lines().map(|c| serde_json::from_str(c).unwrap())
+    }
 
     #[test]
-    fn every_case_of_the_shared_table_reads_as_it_says() {
-        let table: Value = serde_json::from_str(CASES).unwrap();
-        let cases = table["cases"].as_array().unwrap();
-        assert!(cases.len() >= 50, "{} cases", cases.len());
-        for case in cases {
-            let why = case["why"].as_str().unwrap();
+    fn every_case_of_the_table_reads_as_it_says() {
+        let mut wrong = Vec::new();
+        for case in cases() {
+            let why = &case["why"];
             let mut text = case["text"].as_str().unwrap().to_owned();
             if let Some(more) = case["repeat"].as_array() {
-                let times = more[1].as_u64().unwrap() as usize;
-                text += &more[0].as_str().unwrap().repeat(times);
+                text += &more[0]
+                    .as_str()
+                    .unwrap()
+                    .repeat(more[1].as_u64().unwrap() as usize);
             }
             let got = serde_json::to_value(parse(&text)).unwrap();
-            if !case["sections"].is_null() {
-                assert_eq!(got["sections"], case["sections"], "{why}: sections");
+            if let Some(sections) = case.get("sections") {
+                assert_eq!(&got["sections"], sections, "{why}: sections");
             }
-            let (lines, want) = (&got["lines"], case["lines"].as_array().unwrap());
-            assert_eq!(
-                lines.as_array().unwrap().len(),
-                want.len(),
-                "{why}: {lines}"
+            let (lines, want) = (
+                got["lines"].as_array().unwrap(),
+                case["lines"].as_array().unwrap(),
             );
-            for (i, w) in want.iter().enumerate() {
-                for (key, v) in w.as_object().unwrap() {
-                    let mut g = lines[i][key].clone();
-                    if key == "after" {
-                        g = g
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|a| a["name"].clone())
-                            .collect();
+            assert_eq!(lines.len(), want.len(), "{why}: {lines:?}");
+            for (line, want) in lines.iter().zip(want) {
+                let mut line = line.clone();
+                for a in line["after"].as_array_mut().unwrap() {
+                    *a = a["name"].take();
+                }
+                let mut says = |key: &str, ok: bool| {
+                    if !ok {
+                        wrong.push(format!(
+                            "{why}, line {}: {key} is {}",
+                            line["line"], line[key]
+                        ));
                     }
-                    assert_eq!(&g, v, "{why}: {key} of line {}", lines[i]["line"]);
+                };
+                for (key, v) in want.as_object().unwrap() {
+                    says(key, line[key] == *v);
+                }
+                for key in OPTIONAL.into_iter().filter(|k| want.get(k).is_none()) {
+                    // No agents is another thing than none said.
+                    let none = key != "agents" && line[key] == serde_json::json!([]);
+                    says(key, line[key].is_null() || none);
                 }
             }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// Every word of the file is in what comes out, once: nothing is dropped.
     #[test]
     fn nothing_of_the_file_is_lost() {
-        let table: Value = serde_json::from_str(CASES).unwrap();
-        for case in table["cases"].as_array().unwrap() {
+        for case in cases() {
             let text = case["text"].as_str().unwrap();
             let p = parse(text);
             let mut out: Vec<(usize, String)> = Vec::new();
@@ -857,13 +956,12 @@ mod tests {
     fn refs(l: &Line) -> Vec<String> {
         let of = |r: &Ref| {
             format!(
-                "{}{}#{} {}{}{}",
+                "{}{}#{} {}{}",
                 r.owner.as_ref().map_or(String::new(), |o| format!("{o}/")),
                 r.repo,
                 r.number,
                 r.kind.unwrap_or("?"),
                 if r.own { " own" } else { "" },
-                if r.done { " done" } else { "" },
             )
         };
         l.refs.iter().map(of).collect()
@@ -890,16 +988,34 @@ mod tests {
                 Some("x"),
                 Some("merged; 📋 left: x#1, x#2"),
             ),
-            ("- 📋 **a** ✅ o/x#1 done", &["o/x#1 ? own done"], Some("x"), Some("done")),
+            ("- 📋 **a** ✅ o/x#1 done", &["o/x#1 ? own"], Some("x"), Some("done")),
             ("- 📋 **a** x#1: not y#1", &["x#1 ? own", "y#1 ?"], Some("x"), Some("not y#1")),
+            (
+                "- 📋 **a** me/x#7: port of lab/x#7, not x#7",
+                &["me/x#7 ? own", "lab/x#7 ?", "x#7 ?"],
+                Some("x"),
+                Some("port of lab/x#7, not x#7"),
+            ),
+            (
+                "- 📋 **a** x#7: see https://github.com/Me/x/issues/7",
+                &["Me/x#7 issue own"],
+                Some("x"),
+                Some("see https://github.com/Me/x/issues/7"),
+            ),
+            (
+                "- 📋 **a** x#7 [it](https://github.com/Me/x/issues/7) me/X#7",
+                &["Me/x#7 issue own"],
+                Some("x"),
+                None,
+            ),
             ("- 📋 **a**: one x#1", &["x#1 ?"], None, Some("one x#1")),
             ("- 📋 **a** {project: birdsong} x#1", &["x#1 ? own"], Some("birdsong"), None),
             // No refs: not GitHub's, no number, too long, half a word, no repository's name.
             (
-                "- 📋 **a** [x](https://example.com/o/x/issues/1) https://github.com/o/x/issues/x PR#5 issue#6 #7 x#1234567890 x#1a https://github.com/o/x/issues/1a a/b/c#1 https://github.com.evil.net/o/x/pull/9 1.2#3",
+                "- 📋 **a** [x](https://example.com/o/x/issues/1) https://github.com/o/x/issues/x PR#5 issue#6 #7 x#1234567890 x#1a https://github.com/o/x/issues/1a a/b/c#1 https://github.com.evil.net/o/x/pull/9 1.2#3 https://github.com/../x/issues/1 https://github.com/o/./issues/1",
                 &[],
                 None,
-                Some("[x](https://example.com/o/x/issues/1) https://github.com/o/x/issues/x PR#5 issue#6 #7 x#1234567890 x#1a https://github.com/o/x/issues/1a a/b/c#1 https://github.com.evil.net/o/x/pull/9 1.2#3"),
+                Some("[x](https://example.com/o/x/issues/1) https://github.com/o/x/issues/x PR#5 issue#6 #7 x#1234567890 x#1a https://github.com/o/x/issues/1a a/b/c#1 https://github.com.evil.net/o/x/pull/9 1.2#3 https://github.com/../x/issues/1 https://github.com/o/./issues/1"),
             ),
             ("- 📋 **a** (never closed x#1", &["x#1 ?"], None, Some("(never closed x#1")),
             (
@@ -946,6 +1062,8 @@ mod tests {
             "- 📋 **a** {after: a}\n",
             "{agent:",
             "✅",
+            "```a\n",
+            "~~~\n```a\n",
             "\n",
             "a/",
             "-",

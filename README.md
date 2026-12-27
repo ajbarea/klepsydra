@@ -203,7 +203,7 @@ make install-hooks   # from the main checkout
 ```
 
 It copies the files `HOOK_COPIES` lists into `~/.claude`: the status line, the fleet, engine,
-wrap-up, pane-died, browser, orchestrator, agent card, queue, PR gate and Copilot error hooks, the
+wrap-up, pane-died, browser, orchestrator, agent card, PR gate and Copilot error hooks, the
 card itself, the sign-in script, the launcher and its tmux settings, the agy settings (two files) and rules, the
 wrap-up skill and the cast (as
 `klepsydra-cast.json`), and archives a copy it replaces. When `~/.gemini`
@@ -1884,7 +1884,6 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet voices [MODE]` | Sets keryx to Settings' Voices mode now. |
 | `fleet tidy report` | Which worktrees and branches are finished, and which look finished but are kept, with the reason. Then which Windows build folders can go and how much room they take, and what in the briefing folder is done or has no end date. It moves nothing. `--save` keeps it, as a timer does each day. Each report names what a saved one called finished and a later one keeps. |
 | `fleet tidy held`, `fleet tidy undo ID...` | What cleanup moved to the holding folder, and the command that puts it back where it was. |
-| `fleet queue check [FILE]` | Names the queue file's lines the board cannot read, and how to fix each. See [docs/fleet.md](docs/fleet.md#the-queue-file). |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
 | `fleet install` / `fleet cutover` | Install the scripts and units; move the twelve units (thirteen with `wsl-mem-watch.service` when installed) onto the installed files. |
 
@@ -1929,7 +1928,6 @@ python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
 python3 -I fleet/test_prune_shots.py     # fleet shots, against a fake gh
 python3 -I fleet/test_pr_wait.py         # fleet pr-wait, against a fake GitHub and clock; --mutate breaks each decision
 python3 -I fleet/test_briefing.py        # what fleet tidy report says of the briefing, against a fake gh; --mutate breaks each rule
-python3 -I fleet/test_queuefile.py       # fleet queue check and its hook, against the table of cases the app is tested with; --mutate breaks each rule
 python3 -I fleet/test_stages.py          # which Windows build folders can go, against a small repo; --mutate breaks each rule
 python3 -I fleet/test_week.py            # the saved reports and doctor's line about them; --mutate breaks each rule
 python3 -I fleet/test_holding.py         # the holding folder and undo, killed at every step; --mutate breaks each guard

@@ -9,6 +9,14 @@ const session = (id, more) => ({ session_id: id, name: null, face: null, status:
 const orchestrator = (id, name, at) => session(id, { face: face(name), orchestrator: true, started_at: at });
 const on = (agents, sessions) => whoIsOn({ agents }, sessions, cast);
 
+test("the example in the docs is the one the reader is tested with", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const [, shown] = read("../docs/fleet.md").split(/<!-- queue-example:(?:start|end) -->/);
+  const cases = read("../src-tauri/fleet/tests/fixtures/queue.jsonl").trim().split("\n").map((c) => JSON.parse(c));
+  const { text } = cases.find((c) => c.why === "the example in docs/fleet.md");
+  assert.equal(shown.trim(), `\`\`\`markdown\n${text}\`\`\``);
+});
+
 test("a job that names no agent is unknown, and one that says nobody is nobody's", () => {
   const live = [orchestrator("h", "Hephaestus", 1)];
   assert.deepEqual(on(null, live), { state: "unknown", agents: [] });

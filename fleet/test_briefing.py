@@ -259,12 +259,6 @@ class Briefing(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("line 1: marked done: - ✅ **a\\udcff**", said)
 
-    def test_a_queue_line_the_board_cannot_read_is_named(self):
-        self.write("- 📋 **a** {agent: Mara}\n", "")
-        self.assertEqual(self.said()[1].splitlines()[0], "queue.md: 0 lines to look at")
-        self.write("- 📋 **a\x1b[2J** {craft: paint}\n", "")
-        self.assertIn('queue.md: line 1 ("a [2J") has `craft: paint`: use one of', self.said()[1].splitlines()[0])
-
     def test_any_part_that_fails_is_said_and_ends_with_1(self):
         self.write("- ✅ **a**\n", "- ✅ **paid**\n")
         for part in ("queue_lines", "needs_you_lines", "undated", "folder"):

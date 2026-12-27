@@ -48,8 +48,6 @@
 #   fleet tidy report     what is finished in every repo, on C: and in the briefing, and what is held and why; it moves nothing (#621);
 #                         --save keeps it beside those of the days before, as the daily timer does
 #   fleet tidy held | undo ID...  what cleanup moved to the holding folder, and the way back (#621)
-#   fleet queue check [FILE]  the queue file's lines the board cannot read whole, each with how to fix it
-#                         (docs/fleet.md, "The queue file"); exit 1 when there is one (#1174)
 #   fleet shots [--apply] prune the briefing's decided and old screenshots (dry run without --apply)
 #   fleet push-guard install [DIR] | handoff PR [-R OWNER/REPO]
 #                         a worker's worktree refuses pushes to a branch whose PR is in review;
@@ -91,9 +89,6 @@ case $cmd in
   tidy)
     # shellcheck source=fleet/lib.sh
     FLEET_BRIEFING=$(. "$here/lib.sh" && printf %s "$FLEET_BRIEFING") exec python3 -I "$here/tidy.py" "$@" ;;
-  queue)
-    # shellcheck source=fleet/lib.sh
-    FLEET_QUEUE_MD=$(. "$here/lib.sh" && printf %s "$FLEET_QUEUE_MD") exec python3 -I "$here/queuefile.py" "$@" ;;
   shots)
     # shellcheck source=fleet/lib.sh
     FLEET_BRIEFING=$(. "$here/lib.sh" && printf %s "$FLEET_BRIEFING") exec python3 -I "$here/prune_shots.py" "$@" ;;
