@@ -5882,9 +5882,26 @@ def shown(text, n):
     return redact(text)[:n]
 
 
+def guard_version():
+    """The version the guard's lines carry: which copy of its files refused. The installed copy
+    stands beside no checkout and is main's files byte for byte, so it is named by what they
+    hold; `cat fleet-guard.sh fleet_guard.py shellpath.py | sha256sum` gives the same digits.
+    fleet-guard.sh works it out the same way, for a refusal made before this file could run."""
+    import hashlib  # only a refusal needs it
+
+    here, seen = os.path.dirname(os.path.abspath(__file__)), hashlib.sha256()
+    try:
+        for name in ("fleet-guard.sh", "fleet_guard.py", "shellpath.py"):
+            with open(os.path.join(here, name), "rb") as f:
+                seen.update(f.read())
+    except OSError:
+        return "0"
+    return "0+" + seen.hexdigest()[:12]
+
+
 def log_refusal(home, data, kind, reason, detail, rid):
     """One fleet.guard.refused line in the fleet log, with lib.sh flog's fields
-    (ts, level, target, message, run_id), the rule, the check that refused, the
+    (ts, level, target, event, message, service, version, run_id), the rule, the check that refused, the
     command with secrets redacted, the cwd assumed and the path resolved (#775,
     #776). RID is the id the refusal shows; the session's transcript holds the
     whole call under the tool_use_id, where `fleet guard misfire` reads it (#941)."""
@@ -5900,9 +5917,11 @@ def log_refusal(home, data, kind, reason, detail, rid):
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z",
         "level": "WARN",
         "target": "fleet::guard",
-        "message": f"guard refused a call ({kind})",
-        "run_id": rid,
         "event": "fleet.guard.refused",
+        "message": f"guard refused a call ({kind})",
+        "service": "fleet",
+        "version": guard_version(),
+        "run_id": rid,
         "rule": kind,
         "check": detail["check"],
         "tool": field("tool_name")[:40],

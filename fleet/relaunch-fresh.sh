@@ -19,27 +19,27 @@ p=$1 name=$2 brief=$3 hint=$4
 wait_s=${RELAUNCH_WAIT_S:-120}
 sid=$(reg_field "$p" 4)
 if ! pane_runs "$p" "$sid"; then
-  flog WARN "relaunch refused: the pane no longer runs its registered session" pane="$p" name="$name"
+  flog WARN "relaunch refused: the pane no longer runs its registered session" event=fleet.relaunch.refused pane="$p" name="$name"
   err "$p does not run $name's registered session (a stale panes.tsv row?)"
   exit 1
 fi
 s=$(screen "$p")
 if [[ -n $(input_text "$s") ]]; then
-  flog WARN "relaunch refused: AJ's typed text is in the prompt" pane="$p" name="$name"
+  flog WARN "relaunch refused: AJ's typed text is in the prompt" event=fleet.relaunch.refused pane="$p" name="$name"
   err "$p holds typed text; send or clear it first"
   exit 1
 fi
 if ! idle_empty "$s"; then
-  flog INFO "relaunch waits for the old pane's turn to end" pane="$p" name="$name" wait_s="$wait_s"
+  flog INFO "relaunch waits for the old pane's turn to end" event=fleet.relaunch.waiting pane="$p" name="$name" wait_s="$wait_s"
   if ! wait_for "$p" "$wait_s" idle_empty; then
     if ! fleet_panes | grep -qx -- "$p"; then
-      flog WARN "relaunch refused: the old pane closed while it waited; nothing launched" pane="$p" name="$name"
+      flog WARN "relaunch refused: the old pane closed while it waited; nothing launched" event=fleet.relaunch.refused pane="$p" name="$name"
       err "$p closed while waiting; nothing launched"
     elif [[ -n $(input_text "$(screen "$p")") ]]; then
-      flog WARN "relaunch refused: AJ typed into the old pane while it waited; nothing launched" pane="$p" name="$name"
+      flog WARN "relaunch refused: AJ typed into the old pane while it waited; nothing launched" event=fleet.relaunch.refused pane="$p" name="$name"
       err "$p holds typed text; send or clear it first"
     else
-      flog WARN "relaunch refused: the old pane was still busy; nothing launched" pane="$p" name="$name" waited_s="$wait_s"
+      flog WARN "relaunch refused: the old pane was still busy; nothing launched" event=fleet.relaunch.refused pane="$p" name="$name" waited_s="$wait_s"
       err "$p is still in a turn after ${wait_s}s; nothing launched"
     fi
     exit 1
@@ -54,13 +54,13 @@ new=$(FRESH_HINT=$hint fresh "$p" "$name" "$brief" "$why" "$account")
 rc=$?
 if (( rc == 6 )); then
   # fresh() said who runs, on stderr.
-  flog WARN "relaunch refused by the worker cap; the old pane is kept" pane="$p" name="$name" account="$account"
+  flog WARN "relaunch refused by the worker cap; the old pane is kept" event=fleet.relaunch.refused pane="$p" name="$name" account="$account"
   exit 1
 fi
 if (( rc != 0 )) || [[ -z $new ]]; then
-  flog ERROR "relaunch failed; the old pane is kept and no second one runs" pane="$p" name="$name" rc="$rc"
+  flog ERROR "relaunch failed; the old pane is kept and no second one runs" event=fleet.relaunch.failed pane="$p" name="$name" rc="$rc"
   err "relaunch of $name in $p failed (fresh: $rc); the old pane is kept"
   exit 1
 fi
-flog INFO "relaunched" old_pane="$p" new_pane="$new" name="$name" account="$account"
+flog INFO "relaunched" event=fleet.relaunch.relaunched old_pane="$p" new_pane="$new" name="$name" account="$account"
 echo "pane=$new name=$name"

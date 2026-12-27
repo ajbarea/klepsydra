@@ -1312,6 +1312,7 @@ mod tests {
     fn every_log_call_of_the_app_names_its_event() {
         let here = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let app = concat!(env!("CARGO_MANIFEST_DIR"), "/../src");
+        let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/examples");
         let part = |p: &str| {
             p.starts_with(|c: char| c.is_ascii_lowercase())
                 && p.bytes()
@@ -1345,7 +1346,7 @@ mod tests {
             );
         }
         let (mut calls, mut unnamed) = (0, Vec::new());
-        for dir in [here, app] {
+        for dir in [here, app, examples] {
             for file in std::fs::read_dir(dir).unwrap() {
                 let path = file.unwrap().path();
                 if path.extension().is_none_or(|e| e != "rs") {

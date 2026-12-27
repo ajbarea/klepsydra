@@ -474,7 +474,7 @@ BROKEN = [
     ("the end of a saved report", "    return failed\n\n\ndef before", "    return 0\n\n\ndef before", T),
     ("a code in a reason", "print(shown(line))", "print(line)", T),
     ("earlier ones not read", "    return 1 if bad else 0\n\n\ndef stages", "    return 0\n\n\ndef stages", T),
-    ("a folder not read", "        print(f\"earlier reports: not looked at: {shown(exc)}\")\n        return 1", "        print(f\"earlier reports: not looked at: {shown(exc)}\")\n        return 0", T),
+    ("a folder not read", "        print(f\"earlier reports: not looked at: {shown(exc)}\")  # logcheck: ignore[stderr-for-errors] # a line of the report, which --save keeps\n        return 1", "        print(f\"earlier reports: not looked at: {shown(exc)}\")  # logcheck: ignore[stderr-for-errors] # a line of the report, which --save keeps\n        return 0", T),
     ("only --save saves", "save_report() if args.save else report()", "save_report()", T),
 ]  # fmt: skip
 

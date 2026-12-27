@@ -55,7 +55,7 @@ def briefing_report() -> int:
     try:
         at = briefing.folder()
     except unread as exc:
-        print(f"briefing: not looked at: {shown(exc)}")
+        print(f"briefing: not looked at: {shown(exc)}")  # logcheck: ignore[stderr-for-errors] # a line of the report, which --save keeps
         return 1
     today = dt.datetime.fromtimestamp(NOW).date()
     for name, find in (
@@ -77,7 +77,7 @@ def briefing_report() -> int:
     try:
         files, shut = briefing.undated(at, today)
     except unread as exc:
-        print(f"briefing files: not looked at: {shown(exc)}")
+        print(f"briefing files: not looked at: {shown(exc)}")  # logcheck: ignore[stderr-for-errors] # a line of the report, which --save keeps
         return 1
     print(f"briefing files: {len(files)} places with no end date, or past it" + (":" if files else ""))
     if files:
@@ -127,7 +127,7 @@ def before_report(seen: dict) -> int:
         for line in week.compared(week.record(NOW, seen.get("work"), seen.get("stages")), earlier, bad):
             print(shown(line))
     except (OSError, holding.Refused) as exc:
-        print(f"earlier reports: not looked at: {shown(exc)}")
+        print(f"earlier reports: not looked at: {shown(exc)}")  # logcheck: ignore[stderr-for-errors] # a line of the report, which --save keeps
         return 1
     return 1 if bad else 0
 
@@ -137,7 +137,7 @@ def stages_report(asked: Future[list[stages.Stage]], seen: dict | None = None) -
     try:
         found = asked.result()
     except (finished.Unread, OSError, ValueError) as exc:
-        print(f"Windows build folders: not looked at, so all stay: {shown(exc)}")
+        print(f"Windows build folders: not looked at, so all stay: {shown(exc)}")  # logcheck: ignore[stderr-for-errors] # a line of the report, which --save keeps
         return 1
     if seen is not None:
         seen["stages"] = found
@@ -159,7 +159,7 @@ def work_report(seen: dict) -> int:
     try:
         seen["work"] = found = finished.survey()
     except finished.Unread as exc:
-        print(f"fleet tidy: {shown(exc)}; no worktree or branch counts as finished")
+        print(f"fleet tidy: {shown(exc)}; no worktree or branch counts as finished")  # logcheck: ignore[stderr-for-errors] # a line of the report, which --save keeps
         return 1
     done, kept, rest, remote, unread, _ = found
     print(f"{len(done)} finished" + (":" if done else ""))

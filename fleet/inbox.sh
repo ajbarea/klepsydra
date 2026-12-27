@@ -109,14 +109,14 @@ case $cmd in
       (( $# == 1 )) || fleet_guard_positional "$ack_usage" 0 "${@:2}"
       (( $# == 1 )) || { err "$ack_usage"; exit 2; }
       count=$(with_registry dr_ack --all) || { err "no unread reports to acknowledge"; exit 1; }
-      flog INFO "inbox: acknowledged all unread reports" count="$count"
+      flog INFO "inbox: acknowledged all unread reports" event=fleet.inbox.acknowledged count="$count"
       echo "acknowledged: all ($count report$( (( count > 1 )) && echo s ))"
       exit 0
     fi
     fleet_guard_positional "$ack_usage" 0 "$@"
     for name in "$@"; do
       count=$(with_registry dr_ack "$name") || { err "no unread report for $name"; exit 1; }
-      flog INFO "inbox: acknowledged report" name="$name" count="$count"
+      flog INFO "inbox: acknowledged report" event=fleet.inbox.acknowledged name="$name" count="$count"
       echo "acknowledged: $name"
     done
     ;;
@@ -164,15 +164,15 @@ case $cmd in
         got=${got##*$'\n'}
         if [[ $got == sent || $got == queued ]]; then
           if with_registry dr_deliver_row "$at" "$name" "$res" "$rep" "$got"; then
-            flog INFO "inbox: delivered report" name="$name" result="$got"
+            flog INFO "inbox: delivered report" event=fleet.inbox.delivered name="$name" result="$got"
             echo "delivered: $name ($got)"
           else
-            flog ERROR "inbox: done-reports.tsv cannot be updated" file="$DONE_REPORTS"
+            flog ERROR "inbox: done-reports.tsv cannot be updated" event=fleet.inbox.not_recorded file="$DONE_REPORTS"
             err "could not record delivery for $name"
             failed=1
           fi
         else
-          flog WARN "inbox: delivery failed" name="$name" result="$got"
+          flog WARN "inbox: delivery failed" event=fleet.inbox.not_delivered name="$name" result="$got"
           err "could not deliver $name: $got"
           failed=1
         fi

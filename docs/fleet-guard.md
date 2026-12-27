@@ -94,7 +94,8 @@ substitution, and a `$[...]` holding more than plain arithmetic, are refused:
 name the files, or use `$((...))`.
 A write in a folder known only at run time
 is refused with the absolute path to use. Each refusal names the cwd it assumed
-and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`.
+and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`. The line's `version` is
+`0+` and the first 12 digits of the SHA-256 of the guard's three files, so it says which copy refused.
 The line holds the id the refusal shows, the check that refused and the call's
 `tool_use_id`, under which the session's transcript has the call whole (#941).
 `fleet guard misfire ID 'why'` marks a refusal wrong (`--suggestion`: right, but the
