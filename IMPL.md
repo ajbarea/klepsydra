@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch feat/ends-1189 (#1189): the session view's line goes all the way, to the words or the character alone
+- **Slice**: `src/fleet/viewsplit.js` has a third state beside the split: `alone`, "words" or "figure" (`data-only` on the view, styled in `wall.css`). The handle, `grip.js`, is unchanged.
+- **Decided**:
+  - The point of no return is halfway from a limit to the view's edge, taken on release; the drag shows the limit, dims the side that would go and says what letting go does.
+  - Words only is kept in its own key (`klepsydra.session.words`), so the split stays kept beside it. Character only is never written.
+  - Alone, a picture is whole (`object-fit: contain`). A cut-out stands on the theme's backdrop; an orchestrator's scene has its own blurred copy round it, and a face or an emblem the color of its own edge (`--scene`, `data-scene`, set by `fillPortrait`): no bands, no seam.
+  - Words alone run to 60rem, in the middle, not the view's 1240 px: about 110 characters a line.
+  - Where there is no handle (stacked, no picture, no room to slide) neither side stands alone; what was kept waits.
+- **Verify**: `node --test src/fleet-viewsplit.test.js`; `scripts/test_wall_browser.py session_split_ends session_split session_view`.
+- **Left**: a pointer alone still gets to an end only by a drag (WCAG 2.5.7), as #1171 left it; the way back is a button.
+- **Next**: review, green CI, merge, build.
+
 ## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
 - **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
 - **Decided**:

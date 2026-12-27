@@ -1,11 +1,15 @@
 // The session view's line between the figure and the words (#1171): where it may stand, and the handle that slides it.
 // The place is kept as the picture's share of the view, one for every character, so it fits any window; where a window or
 // a picture allows less, that much is shown and the share stays kept. wall.css has the view's own first split.
+// Let go well past a limit, the line goes all the way: the words alone, or the character alone (#1189). It never rests
+// in between, so no face is half cut and no strip of words is too thin to read.
 import { served } from "./feed.js";
 import { createGrip } from "./grip.js";
 
 /** Where the split is kept: the picture's share of the view's width, once someone has slid it. */
 export const SPLIT = "klepsydra.session.split";
+/** Where it is kept that the words stand alone. The character alone lasts only until the view closes: no click opens a view with nothing to read. */
+export const WORDS = "klepsydra.session.words";
 /** The words keep a line of about 45 characters, and the buttons at their foot one row. */
 export const TEXT_MIN = 400;
 /** The least a picture is cut to, as its width over its height, with the face still whole: a figure whose head is small in it, and a face or an emblem that fills it. */
@@ -32,29 +36,54 @@ export function splitKey(key, now, { min, max }) {
   return key === "Home" ? min : key === "End" ? max : null;
 }
 
-function kept() {
+/** Which of the two stands alone when the picture is let go at `px` in a view `width` wide: "words" or "figure" past halfway from a limit to the edge, else null. */
+export function aloneAt(px, { min, max }, width) {
+  if (px < min / 2) return "words";
+  return px > (max + width) / 2 ? "figure" : null;
+}
+
+/** What `name` holds in the page's own storage, or null; `store` writes it, or takes it out. Blocked storage forgets. */
+function stored(name) {
   try {
-    const share = Number.parseFloat(localStorage.getItem(SPLIT));
-    return share > 0 && share < 1 ? share : null;
+    return localStorage.getItem(name);
   } catch {
     return null;
   }
 }
-function keep(share) {
+function store(name, value) {
   try {
-    if (share === null) localStorage.removeItem(SPLIT);
-    else localStorage.setItem(SPLIT, String(share));
+    if (value === null) localStorage.removeItem(name);
+    else localStorage.setItem(name, String(value));
   } catch {
-    // Blocked storage: the view forgets.
+    // Blocked: the view forgets.
   }
 }
+function kept() {
+  const share = Number.parseFloat(stored(SPLIT));
+  return share > 0 && share < 1 ? share : null;
+}
+
+const SAYS = { words: "Words only", figure: "Character only" };
+const BACK = { words: "Show character", figure: "Show words" }; // on the button that brings the other back
+/** What the drag says past a limit: on the way to an end, and where letting go gets there. */
+const HINT = {
+  words: ["Further left for words only", "Let go for words only"],
+  figure: ["Further right for the character only", "Let go for the character only"],
+};
 
 /** Put the handle in the session view, the dialog `view`. */
 export function createViewSplit(view) {
   const stands = view.querySelector(".stands");
   const told = view.querySelector(".told");
+  const text = view.querySelector(".view-text");
   const stacked = matchMedia("(max-width: 760px)"); // wall.css puts the picture over the words there
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  // raw-ok: a tab on the view's edge; a drawer's own tab belongs to the page's edge and opens a drawer
+  const back = Object.assign(document.createElement("button"), { type: "button", className: "view-back", hidden: true });
+  const hint = Object.assign(document.createElement("p"), { className: "view-hint", hidden: true });
+  hint.setAttribute("aria-hidden", "true"); // for the eye on a drag; the handle's own value says the rest
   let share = kept();
+  let alone = stored(WORDS) ? "words" : null;
   let figure = true;
   let held = null; // the width a drag shows, before it is anyone's to keep
   let room = null;
@@ -63,64 +92,111 @@ export function createViewSplit(view) {
   const to = (px) => Math.round(Math.min(room.max, Math.max(room.min, px)));
   function lay() {
     if (!view.open) return;
+    const had = document.activeElement;
     room = served || stacked.matches || view.hasAttribute("data-bare")
       ? null
       : roomFor({ width: view.clientWidth, height: view.offsetHeight, windowWidth: innerWidth, figure });
+    const only = room && held === null ? alone : null;
+    if (only) view.setAttribute("data-only", only);
+    else view.removeAttribute("data-only");
     if (!room) {
       grip.letGo();
-      if (document.activeElement === grip.el) view.querySelector(".view-text").focus({ preventScroll: true });
       view.style.removeProperty("--figure-w");
     } else {
       width = to(held ?? (share === null ? room.first : share * view.clientWidth));
       view.style.setProperty("--figure-w", `${width}px`);
       const percent = (px) => Math.round((100 * px) / view.clientWidth);
-      grip.set({ min: percent(room.min), max: percent(room.max), now: percent(width) });
+      const [min, max] = [only === "words" ? 0 : percent(room.min), only === "figure" ? 100 : percent(room.max)];
+      grip.set({ min, max, now: only ? (only === "words" ? min : max) : percent(width), text: only ? SAYS[only] : "" });
     }
     grip.el.hidden = !room;
+    back.hidden = !only;
+    if (only) back.textContent = BACK[only];
+    // What had the focus may be out of sight now: the other side's own takes it.
+    if (only === "figure" ? had === text : (had === back && !only) || (had === grip.el && !room)) (only ? back : text).focus({ preventScroll: true });
+  }
+  /** One of the two alone, or both again at the split they had. */
+  function turn(next) {
+    const was = alone;
+    alone = next;
+    store(WORDS, next === "words" ? 1 : null);
+    lay();
+    if (was !== next && !still.matches) for (const el of [stands, told]) el.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
   }
   /** Slide it to `px`; against a limit where the kept split stands already, that stays. */
   function slideTo(px) {
     lay();
-    if (to(px) === width) return;
-    keep((share = to(px) / view.clientWidth));
-    lay();
+    const at = to(px);
+    if (alone || at !== width) store(SPLIT, (share = at / view.clientWidth));
+    if (alone) turn(null);
+    else lay();
   }
 
   const grip = createGrip({
     label: "Picture width",
     controls: stands.id,
     className: "view-grip",
-    tip: "Drag to resize. Double-click for the first split.",
+    tip: "Drag to resize, or all the way for one side alone. Double-click for the first split.",
     key(name) {
-      const px = room && splitKey(name, width, room);
+      if (!room) return false;
+      if (name === "Enter") {
+        turn(alone ? null : "words");
+        return true;
+      }
+      const from = { words: room.min, figure: room.max }[alone] ?? width;
+      const px = splitKey(name, from, room);
       if (px === null) return false;
-      slideTo(px);
+      if (alone) {
+        if (alone === "words" ? px > from : px < from) slideTo(px);
+      } else if (px === width && (name === "Home" || name === "End")) turn(name === "Home" ? "words" : "figure"); // at the limit: once more goes to the end
+      else slideTo(px);
       return true;
     },
     reset() {
       share = null;
-      keep(null);
-      lay();
+      store(SPLIT, null);
+      if (alone) turn(null);
+      else lay();
     },
     grab(from) {
-      const was = width;
+      const was = { words: 0, figure: view.clientWidth }[alone] ?? width;
+      let away = !alone; // a side that stood alone does until the pointer has left its end
       const show = (px) => {
-        held = px;
+        const next = px === null ? null : aloneAt(px, room, view.clientWidth);
+        away ||= next !== alone;
+        held = away ? px : null;
         lay();
+        const past = !room || held === null || px === to(px) ? null : px < room.min ? "words" : "figure";
+        hint.hidden = !past;
+        if (past) hint.textContent = HINT[past][next ? 1 : 0];
+        for (const [k, v] of [["data-past", past], ["data-going", past && next]]) if (v) view.setAttribute(k, v);
+        else view.removeAttribute(k);
       };
       return {
         move: (x) => show(was + x - from),
         land(x) {
-          held = null;
-          slideTo(was + x - from);
+          const px = was + x - from;
+          show(px);
+          const next = room && aloneAt(px, room, view.clientWidth);
+          const stays = !room || !away;
+          show(null);
+          if (stays) return;
+          if (next) turn(next);
+          else slideTo(px);
         },
         undo: () => show(null),
       };
     },
   });
-  told.before(grip.el);
+  back.addEventListener("click", () => turn(null));
+  told.before(grip.el, back, hint);
   addEventListener("resize", lay);
-  view.addEventListener("close", () => grip.letGo());
+  view.addEventListener("close", () => {
+    grip.letGo();
+    if (alone !== "figure") return;
+    alone = null;
+    lay(); // told of late, it may be open again
+  });
 
   return {
     /** The view shows a picture: a whole `figure`, or a face that fills it. */

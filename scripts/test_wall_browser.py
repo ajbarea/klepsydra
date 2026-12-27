@@ -2138,6 +2138,123 @@ def handle_at(page, down=300):
     return box["x"] + box["width"] / 2, box["y"] + down
 
 
+# The session view with one side alone: which, how much of the picture shows and how it lies in its side, and what is in sight.
+ALONE = """() => { const v = document.getElementById('portrait'), q = (s) => v.querySelector(s), r = (e) => e.getBoundingClientRect(), shown = (e) => Boolean(e?.checkVisibility());
+  const inside = (e) => { const b = r(e), k = r(v); return shown(e) && b.left >= k.left - 1 && b.right <= k.right + 1 && b.top >= k.top - 1 && b.bottom <= k.bottom + 1; };
+  const pic = [...v.querySelectorAll('.full')].find(shown), side = q('.stands'), grip = q('.view-grip'), back = q('.view-back');
+  let art = null;
+  if (pic) { const a = r(pic), of = pic.matches('video') ? 1 : pic.naturalWidth / pic.naturalHeight, high = Math.min(a.height, a.width / of), s = r(side);
+    art = { fit: getComputedStyle(pic).objectFit, high: Math.round(high), wide: Math.round(high * of), room: [Math.round(s.width), Math.round(s.height)], in: a.left >= s.left - 1 && a.right <= s.right + 1 && a.top >= s.top - 1 && a.bottom <= s.bottom + 1, backdrop: getComputedStyle(side, '::before').backgroundImage !== 'none' || getComputedStyle(side).backgroundImage !== 'none' }; }
+  return { open: v.open, only: v.dataset.only ?? null, art, words: shown(q('.view-message')) ? Math.round(r(q('.view-text')).width) : 0, view: v.clientWidth, line: Math.round(r(q('.view-message')).width),
+    ask: q('.view-ask').hidden ? null : inside(q('.view-ask')), acts: [q('.view-jump'), q('.view-acts .close')].every(inside), back: shown(back) && inside(back) ? back.textContent : null, hint: shown(q('.view-hint')) ? q('.view-hint').textContent : null,
+    grip: grip.hidden ? null : [r(grip).left >= r(v).left, r(grip).right <= r(v).right + 1, grip.getAttribute('aria-valuetext')], focus: document.activeElement.className, moves: v.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches?.('.stands, .told')).length,
+    kept: [localStorage.getItem('klepsydra.session.split'), localStorage.getItem('klepsydra.session.words')] }; }"""
+
+
+def session_split_ends(wall):
+    """The line goes all the way (#1189): let go well past a limit, the words or the character stand alone, by pointer and by key, with
+    every way back; a waiting question and the buttons stay in sight, and a character alone is whole in every theme."""
+    page = app_wall(wall, 1920, 1050, crowd(6, long=True), "E")
+
+    def open_card(n):
+        page.locator("#wall > .card .task").nth(n).click()
+        page.wait_for_function("document.getElementById('portrait').getAnimations().length === 0")
+
+    def drag(to, let_go=True):
+        x, y = handle_at(page)
+        page.mouse.move(x, y + 200)
+        page.mouse.down()
+        page.mouse.move(to, y + 200, steps=5)
+        page.evaluate(TWO_FRAMES)
+        during = page.evaluate(ALONE)
+        if let_go:
+            page.mouse.up()
+        return during, page.evaluate(ALONE)
+
+    open_card(0)  # he waits for an answer
+    split = page.evaluate(SPLIT)["picture"]
+    left, right = page.evaluate("(() => { const r = document.getElementById('portrait').getBoundingClientRect(); return [r.left, r.right]; })()")
+    near = drag(left + 200, let_go=False)[0]
+    far = drag(left + 60)
+    wall.check([near["only"], near["hint"], far[0]["only"], far[0]["hint"]] == [None, "Further left for words only", None, "Let go for words only"], "a drag past a limit says what letting go does, and hides nothing before", [near, far[0]])
+    words = far[1]
+    wall.check(words["open"] and words["only"] == "words" and words["art"] is None and words["words"] >= words["view"] - 2 and words["ask"] and words["acts"] and words["back"] == "Show character" and words["hint"] is None and words["grip"] == [True, True, "Words only"] and words["moves"] == 0,
+               "let go there, the words stand alone over the whole width, with the question, the buttons and a way back, and nothing moves where motion is reduced", words)
+    page.keyboard.press("Escape")
+    open_card(1)
+    again = page.evaluate(ALONE)
+    page.locator("#portrait .view-back").click()
+    back = page.evaluate(ALONE)
+    wall.check(again["only"] == "words" and again["focus"] == "view-text" and back["only"] is None and page.evaluate(SPLIT)["picture"] == split and back["focus"] == "view-text", "the next view opens so too; the button brings the character back at the split it had", [again, back])
+    page.keyboard.press("Escape")
+
+    open_card(0)
+    during, alone = drag(right + 300)  # past the view, over the backdrop
+    wall.check(during["hint"] == "Let go for the character only" and alone["open"] and alone["only"] == "figure" and alone["words"] == 0 and alone["ask"] and alone["acts"] and alone["back"] == "Show words" and alone["grip"] == [True, True, "Character only"] and alone["focus"] == "view-back",
+               "let go past the other, the character stands alone, with the question, the buttons and a way back, which has the focus", [during, alone])
+    drag(right - 500)
+    returned = page.evaluate(ALONE)
+    wall.check(returned["only"] is None and returned["words"] >= 400 and returned["focus"] == "view-text", "a drag back brings the words, and they have the focus", returned)
+    drag(right + 300)
+    page.keyboard.press("Escape")
+    open_card(1)
+    fresh = page.evaluate(ALONE)
+    wall.check(fresh["only"] is None and fresh["words"] >= 400 and fresh["kept"][1] is None, "the character alone lasts only until the view closes", fresh)
+    page.focus("#portrait .view-grip")
+    ways = []
+    for key in ("Home", "Home", "Enter", "End", "End", "Enter", "Enter"):
+        page.keyboard.press(key)
+        s = page.evaluate(ALONE)
+        ways.append([s["only"], s["focus"].split()[-1]])
+    wall.check(ways == [[o, "view-grip"] for o in (None, "words", None, None, "figure", None, "words")], "Home or End once more goes to the end, Enter hides the character and brings it back, and the handle keeps the focus", ways)
+    page.mouse.dblclick(*handle_at(page))
+    first = page.evaluate(ALONE)
+    wall.check(first["only"] is None and first["kept"] == [None, None], "a double click puts the first split back", first)
+    page.close()
+
+    # Alone, every theme's picture is whole: neither cut nor stretched, on a backdrop that fills its side.
+    for theme in ("kourai", "dicebear", "professions"):
+        bad = []
+        for width, height in ((1920, 1050), (945, 1050), (1280, 640)):
+            page = app_wall(wall, width, height, crowd(5), "E")
+            page.evaluate("(t) => window.__theme.onmessage(t)", theme)
+            page.wait_for_function("(t) => [...document.querySelectorAll('#wall > .card img')].some((i) => i.src.includes(`/faces/${t}/`))", arg=theme)
+            for n in range(3):
+                open_card(n)
+                page.focus("#portrait .view-grip")
+                page.keyboard.press("End")
+                page.keyboard.press("End")
+                page.wait_for_function("[...document.querySelectorAll('#portrait .full')].some((e) => e.checkVisibility() && (e.matches('video') || e.naturalWidth))")  # a loop at rest shows its square poster
+                got = page.evaluate(ALONE)
+                a = got["art"]
+                if not (got["only"] == "figure" and a["fit"] == "contain" and a["in"] and a["backdrop"] and (a["high"] >= a["room"][1] - 2 or a["wide"] >= a["room"][0] - 2) and got["acts"] and got["ask"] is not False):
+                    bad.append((width, n, got))
+                page.keyboard.press("Escape")
+            page.close()
+        wall.check(not bad, f"{theme}: a character alone is whole, as large as its side allows, on a backdrop", bad[:2])
+
+    # Where motion is allowed the side fades in, and a figure that moves is never loaded again.
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1050})
+    watch(page)
+    page.add_init_script("window.__layout = 'E';")
+    page.add_init_script(TAURI_STUB % json.dumps(crowd(3)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+    painted(page, "document.querySelectorAll('#wall > .card').length > 0")
+    page.locator("#wall > .card .task").first.click()
+    page.wait_for_function("(() => { const v = document.querySelector('#portrait video'); return v && !v.hidden && v.currentTime > 0.3; })()")
+    page.evaluate("() => { const v = document.querySelector('#portrait video'); window.__loads = 0; window.__was = v; window.__src = v.currentSrc; v.addEventListener('loadstart', () => window.__loads++); v.addEventListener('emptied', () => window.__loads++); }")
+    page.focus("#portrait .view-grip")
+    page.keyboard.press("Enter")
+    fades = page.evaluate(ALONE)["moves"]
+    page.keyboard.press("Enter")
+    page.keyboard.press("End")
+    page.keyboard.press("End")
+    page.wait_for_function("(() => { const v = document.querySelector('#portrait video'); const at = window.__at ??= v.currentTime; return v.currentTime !== at && !v.paused; })()")
+    still = page.evaluate("[window.__loads, window.__was === document.querySelector('#portrait video'), window.__src === window.__was.currentSrc]")
+    wall.check(fades == 2 and still == [0, True, True], "where motion is allowed it fades, and the moving figure goes on, never loaded again", [fades, still])
+    page.close()
+
+
 def session_split(wall):
     """The line between the figure and the words slides (#1171): by pointer and by key, between limits that keep a face whole
     and the words readable, for every character's picture; kept as a share; the first split by a double click."""
@@ -2164,9 +2281,9 @@ def session_split(wall):
     after = page.evaluate(SPLIT)
     wall.check(during["picture"] == after["picture"] == first["picture"] + 100 and during["kept"] is None and abs(float(after["kept"]) - after["picture"] / after["view"]) < 0.001,
                "the picture follows the pointer, and is kept as a share of the view once it is let go", [first["picture"], during, after])
-    # Let go over the backdrop, far outside: the view stays, at its limit; and so at the other.
+    # Let go past its limit, and not so far that a side goes (session_split_ends): it stands at the limit; and so at the other.
     ends = {}
-    for name, to in (("widest", 1915), ("narrowest", 5)):
+    for name, to in (("widest", 1350), ("narrowest", 490)):
         x, y = handle_at(page)
         page.mouse.move(x, y)
         page.mouse.down()
@@ -2175,7 +2292,7 @@ def session_split(wall):
         ends[name] = {**page.evaluate(SPLIT), **{k: v for k, v in page.evaluate(VIEW).items() if k in ("cut", "side", "acts", "inside")}}
     ok = all(e["open"] and e["filled"] and not e["cut"] and not e["side"] and e["acts"] and e["inside"] and e["words"] >= 400 for e in ends.values())
     wall.check(ok and ends["widest"]["value"][1] == ends["widest"]["value"][2] and ends["narrowest"]["value"][1] == ends["narrowest"]["value"][0] and ends["narrowest"]["picture"] < first["picture"] < ends["widest"]["picture"],
-               "let go outside the view, it stops at each limit with every word and button in sight, and the view stays open", ends)
+               "let go a little past a limit, it stops there with every word and button in sight", ends)
     page.mouse.move(*handle_at(page))
     page.mouse.down()
     page.mouse.move(900, 400, steps=3)
@@ -2274,7 +2391,7 @@ def session_split(wall):
             for n in range(5):
                 open_card(page, n)
                 page.focus("#portrait .view-grip")
-                for key in ("Home", "End"):
+                for key in ("End", "Home"):  # a picture may open at its least already, and Home once more would hide it
                     page.keyboard.press(key)
                     got = page.evaluate(SPLIT)
                     if not (got["filled"] and got["words"] >= 400 and got["picture"] <= got["high"] + 4 and got["picture"] >= least * got["high"] - 1):
@@ -12874,6 +12991,7 @@ def main() -> int:
             portrait_dialog,
             session_view,
             session_split,
+            session_split_ends,
             idle_loop,
             idle_loop_beside,
             orchestrator_pinned,
