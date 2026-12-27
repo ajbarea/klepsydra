@@ -197,6 +197,14 @@ pub fn apply_voices() {
     });
 }
 
+/// Wait until keryx has been set to each mode saved so far, or that failed
+/// (blocking; each run ends within [`VOICES_TIMEOUT`]).
+pub fn voices_settled() {
+    while !VOICES_RUN.settled() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// How long Ignite the forge waits for `fleet recover`'s plan: a cold WSL
 /// start, then a dry run that reads every session file.
 const RECOVER_TIMEOUT: Duration = Duration::from_secs(120);

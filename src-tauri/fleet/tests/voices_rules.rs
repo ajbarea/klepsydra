@@ -54,12 +54,15 @@ const TEXTS: [&[u8]; 20] = [
     br#"{"speed": 1e400}"#,
 ];
 /// Values each setting is given in turn.
-const VALUES: [&str; 14] = [
+const VALUES: [&str; 17] = [
     "null",
     "true",
     "0",
     "7",
     "-1",
+    "-0",
+    "-0.0",
+    "99999999999999999999",
     "1.5",
     "50.0",
     "1e3",

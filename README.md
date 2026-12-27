@@ -1183,6 +1183,7 @@ the row always says what keryx does, and names the saved mode when it differs
 mode matches (a bare `keryx speak-only` for other sessions, a config this side
 could not open) selects nothing; one keryx cannot read is Off, and the line says
 why; no config file is keryx's defaults, Everyone. A choice made while a slow read is on its way wins over it.
+A choice shows as saved, with keryx being set, until `fleet voices` ends; then the row shows what keryx does.
 A choice saves through `fleet
 voices`. Sessions are started with no `KERYX_ENABLED`: `false` there keeps a
 session silent whatever keryx's own setting is; a worker launched before 11-02 still carries `KERYX_ENABLED=false`

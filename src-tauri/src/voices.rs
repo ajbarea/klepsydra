@@ -1,8 +1,8 @@
 //! Settings' Voices row: who speaks through keryx.
 //! A choice saves the mode to prefs.json and runs `fleet voices` at once, so
 //! keryx follows it for running sessions too (the resume service applies a
-//! change it missed). Each time the page reads the row, it shows what keryx
-//! does now, read from keryx's own config, so a `keryx off` or a
+//! change it missed); the row says so until that run ends, then the page reads
+//! it again. Each time the page reads the row, it shows what keryx does now, read from keryx's own config, so a `keryx off` or a
 //! `fleet voices heph` done elsewhere shows; a state no mode matches selects
 //! nothing, and the row's note names it.
 
@@ -20,6 +20,9 @@ pub struct VoicesReader(Reader);
 pub struct VoicesShown {
     tick: Option<&'static str>,
     says: String,
+    /// keryx is being set: this is what was saved, and [`voices_settled`]
+    /// answers once what keryx then does can be read.
+    setting: bool,
 }
 
 impl From<Shown> for VoicesShown {
@@ -27,6 +30,7 @@ impl From<Shown> for VoicesShown {
         Self {
             tick: s.tick,
             says: s.says,
+            setting: false,
         }
     }
 }
@@ -71,10 +75,11 @@ pub fn set_voices_mode(app: AppHandle, mode: String) -> VoicesShown {
     }
     // write_pref logs its own failure; this says which mode holds now.
     let now = saved(&app);
-    let says = if now == mode {
+    let setting = now == mode;
+    let says = if setting {
         log::info!(event = "klepsydra.voices.saved", voices = now; "voices: saved; keryx follows it now (fleet voices)");
         crate::launch::apply_voices();
-        String::new()
+        "Saved; keryx is being set.".into()
     } else {
         log::warn!(event = "klepsydra.voices.not_saved", voices = mode.as_str(), saved = now; "voices: not saved; the mode is still the saved one");
         let label = VOICES
@@ -86,5 +91,12 @@ pub fn set_voices_mode(app: AppHandle, mode: String) -> VoicesShown {
     VoicesShown {
         tick: Some(now),
         says,
+        setting,
     }
+}
+
+/// Answers once keryx has been set to the mode last saved, or that failed.
+#[tauri::command]
+pub async fn voices_settled() {
+    let _ = tauri::async_runtime::spawn_blocking(crate::launch::voices_settled).await;
 }

@@ -9,12 +9,13 @@
 //! matches, or none, naming what keryx does instead. Nothing is cached, so a
 //! `keryx off` or a `fleet voices heph` done elsewhere shows on the next open.
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde_json::{value::RawValue, Map, Value};
 
 use crate::bounded::{self, Refused};
 
@@ -106,11 +107,13 @@ pub const SETTINGS: [(&str, Kind); 18] = [
 ];
 
 impl Kind {
-    fn fits(self, v: &Value) -> bool {
+    /// Whether `v`, written as `raw`, is of this kind.
+    fn fits(self, v: &Value, raw: &str) -> bool {
         let texts = || v.as_array().is_some_and(|a| a.iter().all(Value::is_string));
         match self {
             Kind::Flag => v.is_boolean(),
-            Kind::Whole => v.is_i64() || v.is_u64(),
+            // By how it is written: `-0` and one past 64 bits read as fractions here.
+            Kind::Whole => v.is_number() && !raw.contains(['.', 'e', 'E']),
             Kind::Number => v.is_number(),
             Kind::Text => v.is_string(),
             Kind::TextOrNumber => v.is_string() || v.is_number(),
@@ -160,9 +163,14 @@ pub fn keryx(text: Result<String, Refused>) -> Keryx {
         Err(e) if python_may_read(&text, &e) => return Keryx::Unreadable,
         Err(_) => return broken("not valid JSON"),
     };
+    let raw: HashMap<String, &RawValue> = serde_json::from_str(&text).unwrap_or_default();
+    let fits = |name: &str, kind: Kind| match (cfg.get(name), raw.get(name)) {
+        (Some(v), Some(raw)) => kind.fits(v, raw.get()),
+        _ => true, // not in the file
+    };
     let wrong: Vec<String> = SETTINGS
         .iter()
-        .filter(|(name, kind)| cfg.get(*name).is_some_and(|v| !kind.fits(v)))
+        .filter(|(name, kind)| !fits(name, *kind))
         .map(|(name, kind)| format!("\"{name}\" is not {}", kind.words()))
         .collect();
     if !wrong.is_empty() {
