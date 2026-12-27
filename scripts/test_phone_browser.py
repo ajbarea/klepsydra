@@ -50,7 +50,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
-from browser_suite import luminance, png_rgb, ringed  # noqa: E402
+from browser_suite import ringed  # noqa: E402
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright  # noqa: E402
