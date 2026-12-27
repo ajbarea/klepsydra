@@ -1,3 +1,5 @@
+import { setTip } from "./tips.js";
+
 /**
  * Keep `parent`'s children in step with `items`, one element per item, matched
  * by key: elements are reused, moved only when out of place, and removed when
@@ -116,8 +118,8 @@ export function announcer(live) {
   };
 }
 
-/** Open overlays that page-wide keys yield to (the rooms' and Today's). */
-export const OVERLAYS = "dialog[open]:modal, :popover-open, [role='menu']:not([hidden]), .settings-view:not([hidden])";
+/** Open overlays that page-wide keys yield to (the rooms' and Today's); a tooltip is none. */
+export const OVERLAYS = "dialog[open]:modal, :popover-open:not(.tip-box), [role='menu']:not([hidden]), .settings-view:not([hidden])";
 /** Whether `node` can take or keep the focus: in the page and drawn. */
 export const usable = (node) =>
   Boolean(node?.isConnected) && (node.checkVisibility ? node.checkVisibility() : !node.closest("[hidden]"));
@@ -253,6 +255,7 @@ export function createToast(root, doc = root?.ownerDocument) {
     close.type = "button";
     close.className = "rt-close";
     close.setAttribute("aria-label", "Dismiss");
+    setTip(close, "Dismiss");
     close.textContent = "×";
     close.addEventListener("click", () => remove(item, { immediate: false, runExpire: true }));
     el.append(close);

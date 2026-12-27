@@ -74,7 +74,7 @@ export function mountStrip(el, { open, cast, dock = null, root = el }) {
   function paint(b, item) {
     b.dataset.id = item.id;
     b.setAttribute("aria-label", item.label);
-    b.title = item.label;
+    b.title = item.label; // raw-ok: the meter's window is as small as its row, which would cut a tooltip of the page's own (#481)
     b.firstChild.hidden = !item.face;
     if (item.face) showFace(b.firstChild, item.face, item.face2x, px);
     else {

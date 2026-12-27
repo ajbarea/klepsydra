@@ -16,8 +16,10 @@ import os
 import pathlib
 import re
 import statistics
+import struct
 import sys
 import traceback
+import zlib
 
 # Chromium can refuse a page's first screenshot ("Unable to capture screenshot") while a feature
 # Playwright turns on is on; this turns it off (microsoft/playwright#44327, their workaround).
@@ -75,6 +77,20 @@ WATCH = """(sel) => {
   return true;
 }"""
 WATCHED = "() => { const w = window.__watch; delete window.__watch; return w; }"
+
+
+# The app's tooltip (tips.js) as it stands: the element it speaks for (its id, else its value or first class), its words,
+# its key and its box; None while none shows.
+TIP = """() => { const b = document.querySelector('.tip-box:popover-open'), f = document.querySelector('[data-tip-on]'); if (!b || !f || getComputedStyle(b).visibility !== 'visible') return null;
+  const r = b.getBoundingClientRect(), k = b.querySelector('kbd'), all = document.createRange(); all.selectNodeContents(b); const w = all.getBoundingClientRect();
+  return { of: f.id || f.dataset.value || f.classList[0], says: b.querySelector('span').innerText, key: k.checkVisibility() ? k.textContent : null, box: [r.left, r.top, r.right, r.bottom], whole: r.left >= 0 && r.top >= 0 && r.right <= document.documentElement.clientWidth && r.bottom <= innerHeight && w.left >= r.left && w.right <= r.right && w.top >= r.top && w.bottom <= r.bottom }; }"""
+
+
+def tip(page, sel):
+    """Rest the pointer on `sel` until its tooltip shows; what it is (TIP)."""
+    page.hover(sel)
+    page.wait_for_function("(sel) => document.querySelector(sel).matches('[data-tip-on]')", arg=sel)
+    return page.evaluate(TIP)
 
 
 def slid_in(page, drawer):
@@ -161,6 +177,46 @@ def failed(browser, what, got):
             page.screenshot(path=str(pathlib.Path(folder) / f"{_shots:02}-{slug}.png"), timeout=5000)
         except Exception as exc:  # the picture is a help, the failure is already counted
             print(f"  no picture of {what}: {(str(exc).splitlines() or [type(exc).__name__])[0]}", file=sys.stderr)
+
+
+def png_rgb(png):
+    """A truecolour PNG (a page screenshot) as (width, height, rows of [r, g, b] lists)."""
+    at, data, head = 8, b"", None
+    while at < len(png):
+        size, tag = struct.unpack(">I4s", png[at : at + 8])
+        body = png[at + 8 : at + 8 + size]
+        if tag == b"IHDR":
+            head = struct.unpack(">IIBBBBB", body)
+        elif tag == b"IDAT":
+            data += body
+        at += 12 + size
+    w, h, depth, kind = head[0], head[1], head[2], head[3]
+    assert depth == 8 and kind in (2, 6), head
+    n = 3 if kind == 2 else 4
+    raw, stride, rows, prev = zlib.decompress(data), w * n, [], bytearray(w * n)
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - n] if i >= n else 0
+            b, c = prev[i], prev[i - n] if i >= n else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + b) & 255
+            elif f == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append([list(line[x * n : x * n + 3]) for x in range(w)])
+        prev = line
+    return w, h, rows
+
+
+def luminance(rgb):
+    """WCAG 2.2 relative luminance of an sRGB colour."""
+    lin = [c / 255 / 12.92 if c / 255 <= 0.04045 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
 
 def verdict(passed, failed):

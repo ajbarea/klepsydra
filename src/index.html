@@ -9,10 +9,12 @@
 <body>
   <div id="frame">
   <div id="panel" data-state="waiting">
+    <!-- raw-ok: the meter's window is as small as its row, which would cut a tooltip of the page's own (#481) -->
     <div id="grip" title="Drag to move, scroll to resize"></div>
     <div id="content">
       <div id="chips" role="group" aria-label="Usage by account"></div>
       <span class="sub" id="empty"></span>
+      <!-- raw-ok: the meter's one button of its own; its window is as small as its row, which would cut a tooltip of the page's own (#481) -->
       <button type="button" id="stub" title="Every account is hidden. Click to choose what the meter shows." hidden>Accounts</button>
     </div>
     <div id="strip" role="group" aria-label="Claude Code sessions" hidden></div>

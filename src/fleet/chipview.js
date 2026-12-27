@@ -109,7 +109,7 @@ function paint(c, chip, opts) {
   looks.set(c, look);
   const body = c.firstChild;
   body.replaceChildren(...(opts.layout === "stacked" ? stackedBody(chip, opts) : linearBody(chip, opts)));
-  c.title = chip.detail.join("\n");
+  c.title = chip.detail.join("\n"); // raw-ok: the meter's window is as small as its row, which would cut a tooltip of the page's own (#481)
   c.setAttribute("aria-label", chip.spoken);
   c.dataset.harness = chip.harness;
   for (const [flag, on] of [["route", chip.route], ["stale", chip.stale], ["placeholder", chip.placeholder]]) {

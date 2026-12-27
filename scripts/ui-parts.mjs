@@ -1,5 +1,5 @@
-// The interface's shared parts and its two bans, read from the code (#1125). src/ui-parts.test.js holds them; this
-// file also writes what is generated: the lists in src/AGENTS.md, and today's counts of hand-made buttons and colours.
+// The interface's shared parts and its three bans, read from the code (#1125). src/ui-parts.test.js holds them; this
+// file also writes what is generated: the lists in src/AGENTS.md, and today's counts of hand-made buttons, colours and tooltips.
 //
 //   node scripts/ui-parts.mjs                   say what is wrong, and exit 1 if anything is
 //   node scripts/ui-parts.mjs --write           write the lists; lower the counts to today's. It never raises one
@@ -132,30 +132,32 @@ const TAG = /<button\b[^>]*|<input\b[^>]*\btype=["']?(?:button|submit|reset)\b[^
 /** Buttons written as markup; an item of a menu (menu.js) or of a pick-one group (radios.js) belongs to that part. */
 const tags = (text) => [...text.matchAll(TAG)].filter(([t]) => !/\brole=["'](?:menuitem(?:radio|checkbox)?|radio)["']/.test(t)).map((m) => m.index);
 
-/** Where `file` makes a button or names a colour by hand: { button: [index], color: [index] }. */
+// The browser's own tooltip in a script: `x.title =` or `x["title"] ||=`, `setAttribute("title", …)`, an attribute in markup, or a `title:` given to what makes an element. A page's own title is none.
+const TITLE_JS = /(?<!\bdocument)(?:\.title|\[\s*["'`]title["'`]\s*\])\s*(?:\|\||&&|\?\?)?=(?!=)|\bsetAttribute\(\s*["'`]title["'`]|<[a-z][\w-]*\s(?:[^<>]*\s)?title=|(?:(?<![\w$.])(?:make|el|node|button)|\bObject\.assign\(\s*[\w$.]*\bcreateElement)\((?:[^;{}]|\$?\{[^{};]*\})*?\{(?:[^{};]|\$\{[^{}]*\})*?(?<![\w$."'`-])(?:["']?title["']?\s*:|(?<=[{,]\s*)title\s*[,}])/g;
+/** Where `file` makes a button, names a colour or sets a browser's tooltip by hand: { button: [index], color: [index], title: [index] }. */
 function found(file, raw) {
-  if (file.endsWith(".css")) return { button: [], color: cssColours(raw, TOKEN_FILES.includes(file)) };
+  if (file.endsWith(".css")) return { button: [], color: cssColours(raw, TOKEN_FILES.includes(file)), title: [] };
   if (file.endsWith(".html")) {
     const text = raw.replace(/<!--[\s\S]*?-->/g, blank);
     const styles = [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].flatMap((m) => cssColours(m[1], false, m.index + m[0].indexOf(">") + 1));
     const attrs = [...text.matchAll(/\s(?:style|content|(?:[\w-]+-)?color|fill|stroke)=("[^"]*"|'[^']*')/g)].flatMap((m) => at(m[1], COLOUR_CSS, m.index + m[0].length - m[1].length));
-    return { button: tags(text), color: [...styles, ...attrs] };
+    return { button: tags(text), color: [...styles, ...attrs], title: at(text, /<[a-z][\w-]*\s(?:[^<>]*\s)?title\s*=/g) };
   }
   const text = code(raw);
   // A bare helper given the tag, `make("button")` or `el(doc, "button")`, or any createElement; then a tag or a role chosen by `? "a" : "button"`.
   const made = at(text, /(?:(?<![\w$.])[\w$]+|\bcreateElement)\(\s*(?:[\w$.]+\s*,\s*)?["'`]button["'`]/g);
   const chosen = at(text, /(?<!\btype["'`]?\s*[:=](?!=)[^,;\n]*)\?\s*(?:(?:["'`][\w-]*["'`]|[\w$.]+)\s*:\s*)?["'`]button["'`]/g);
   const roles = at(text, /(?<!<[a-z][^<>;]*|\[)\brole["'`]?\s*[:=,]\s*["'`]button["'`]/g);
-  return { button: [...made, ...chosen, ...roles, ...tags(text)], color: at(text, COLOUR) };
+  return { button: [...made, ...chosen, ...roles, ...tags(text)], color: at(text, COLOUR), title: at(text, TITLE_JS) };
 }
 
 const WAIVER = /(?:\/\/|\/\*|<!--).*?\braw-ok:[ \t]*(.*?)[ \t]*(?:\*\/|-->|$)/;
 /**
- * What is made by hand, in the parts' own files too: { button: { file: [line] }, color: … }, and what is wrong with
+ * What is made by hand, in the parts' own files too: { button: { file: [line] }, color: …, title: … }, and what is wrong with
  * the exceptions. A comment `raw-ok: why` excuses its own line, or the next one where it stands alone.
  */
 export function raw(files) {
-  const lines = { button: {}, color: {} };
+  const lines = { button: {}, color: {}, title: {} };
   const wrong = [];
   for (const [file, text] of files) {
     const rows = text.split("\n");
@@ -206,7 +208,8 @@ export function lists(list) {
     parts: block("parts", ["| Part | Where | Use it for | Not for |", "| --- | --- | --- | --- |", ...list.map((p) => `| ${p.name} | ${where(p)} | ${[p.use, p.not].map((s) => s.replaceAll("|", "\\|")).join(" | ")} |`)].join("\n")),
     banned: block("banned", ["| By hand | Instead |", "| --- | --- |",
       `| a button: \`<button>\`, \`createElement("button")\`, \`role="button"\` | a part that makes it for you: ${drawn.join(", ")} |`,
-      `| a color: \`#c9a24a\`, \`rgb(0 0 0)\`, \`white\` | a token, \`var(--text)\`: the \`:root\` rules of ${TOKEN_FILES.map((f) => `\`${f}\``).join(", ")} |`].join("\n")),
+      `| a color: \`#c9a24a\`, \`rgb(0 0 0)\`, \`white\` | a token, \`var(--text)\`: the \`:root\` rules of ${TOKEN_FILES.map((f) => `\`${f}\``).join(", ")} |`,
+      `| the browser's own tooltip: \`title="Close"\`, \`b.title =\` | the app's: \`setTip\` in \`src/fleet/tips.js\` |`].join("\n")),
   };
 }
 
@@ -247,7 +250,7 @@ export function lowered(files, lines, counts, moves = []) {
   const next = {};
   for (const kind of Object.keys(lines)) {
     const today = (f) => lines[kind][f]?.length ?? 0;
-    const room = Object.fromEntries(Object.entries(counts[kind]).map(([f, said]) => [f, count(said)]));
+    const room = Object.fromEntries(Object.entries(counts[kind] ?? {}).map(([f, said]) => [f, count(said)]));
     for (const [from, to] of moves) {
       const goes = Math.max(0, Math.min((room[from] ?? 0) - today(from), today(to) - (room[to] ?? 0)));
       room[from] = (room[from] ?? 0) - goes;
@@ -255,7 +258,7 @@ export function lowered(files, lines, counts, moves = []) {
     }
     const { more } = drift({ [kind]: lines[kind] }, { [kind]: room });
     if (more.length) throw new Error(more.join("\n"));
-    next[kind] = Object.fromEntries(Object.entries(lines[kind]).map(([f, l]) => [f, l.length === count(counts[kind][f]) ? counts[kind][f] : kept(files.get(f).split("\n"), l)]));
+    next[kind] = Object.fromEntries(Object.entries(lines[kind]).map(([f, l]) => [f, l.length === count(counts[kind]?.[f]) ? counts[kind][f] : kept(files.get(f).split("\n"), l)]));
   }
   return next;
 }

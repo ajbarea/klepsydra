@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="fleet/caption.css" />
 <link rel="stylesheet" href="fleet/phonelook.css" />
 <link rel="stylesheet" href="fleet/keysheet.css" />
+<link rel="stylesheet" href="fleet/tips.css" />
 </head>
 <body>
   <!-- Windows' own title bar is this page's to draw (caption.js): the strip the window is dragged by, first so what lies over it is taken back out of it. -->
@@ -33,14 +34,14 @@
         <button type="button" id="needs-pill" class="room-pill rp-needs" aria-pressed="false" aria-controls="needs-room"><span class="rp-name">Needs you</span> <span class="rp-count">0</span><kbd data-act="needs" aria-hidden="true">N</kbd></button>
         <!-- Two views of the fleet, one shown: a segmented control of toggle buttons. Icons: users and waves, README Credits. -->
         <div class="view-switch" role="group" aria-label="View">
-          <button type="button" data-phone id="agents-pill" class="vs-seg" aria-pressed="true" aria-label="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg><span class="vs-tip" aria-hidden="true">Agents <kbd data-act="agents">A</kbd></span></button>
-          <button type="button" data-phone id="day-pill" class="vs-seg" aria-pressed="false" aria-label="Today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg><span class="vs-tip" aria-hidden="true">Today: the fleet's day <kbd data-act="day">T</kbd></span></button>
+          <button type="button" data-phone id="agents-pill" class="vs-seg" aria-pressed="true" aria-label="Agents" data-tip="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></button>
+          <button type="button" data-phone id="day-pill" class="vs-seg" aria-pressed="false" aria-label="Today" data-tip="Today: the fleet's day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg></button>
         </div>
         <!-- The cards' size, and the streams': the one saved choice, as Settings has it. Icons: README Credits. -->
         <div class="size-switch" id="size-switch" role="radiogroup" aria-label="Density">
-          <button type="button" role="radio" class="ss-seg" data-value="auto" aria-label="Auto" aria-checked="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 15 6 6M15 9l6-6M21 16v5h-5M21 8V3h-5M3 16v5h5M3 21l6-6M3 8V3h5M9 9 3 3"/></svg><span class="vs-tip" aria-hidden="true">Auto</span></button
-          ><button type="button" role="radio" class="ss-seg" data-value="comfortable" aria-label="Comfortable" aria-checked="false" tabindex="-1"><svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="5" width="10" height="14" rx="2"/><rect x="13" y="5" width="10" height="14" rx="2"/></svg><span class="vs-tip" aria-hidden="true">Comfortable</span></button
-          ><button type="button" role="radio" class="ss-seg" data-value="compact" aria-label="Compact" aria-checked="false" tabindex="-1"><svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM4 9.3h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zM4 15.6h3.4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1z"/></svg><span class="vs-tip" aria-hidden="true">Compact</span></button>
+          <button type="button" role="radio" class="ss-seg" data-value="auto" aria-label="Auto" aria-checked="true" data-tip="Auto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 15 6 6M15 9l6-6M21 16v5h-5M21 8V3h-5M3 16v5h5M3 21l6-6M3 8V3h5M9 9 3 3"/></svg></button
+          ><button type="button" role="radio" class="ss-seg" data-value="comfortable" aria-label="Comfortable" aria-checked="false" tabindex="-1" data-tip="Comfortable"><svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="5" width="10" height="14" rx="2"/><rect x="13" y="5" width="10" height="14" rx="2"/></svg></button
+          ><button type="button" role="radio" class="ss-seg" data-value="compact" aria-label="Compact" aria-checked="false" tabindex="-1" data-tip="Compact"><svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM4 9.3h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1v3.4a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zM4 15.6h3.4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0h3.4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1zm6.3 0H20a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1h-3.4a1 1 0 0 1-1-1v-3.4a1 1 0 0 1 1-1z"/></svg></button>
         </div>
       </div>
       <button type="button" id="ci-open" popovertarget="ci" data-phone hidden>CI</button>
@@ -62,31 +63,31 @@
       <div class="day-ctl" id="day-ctl" role="group" aria-label="Today" hidden>
         <nav class="ranges" aria-label="Time range">
           <button type="button" data-phone data-range="day" aria-pressed="true">Day</button>
-          <button type="button" data-phone data-range="rush" title="The longest queue for the heavy test lock">Rush</button>
+          <button type="button" data-phone data-range="rush" data-tip="The longest queue for the heavy test lock" aria-description="The longest queue for the heavy test lock">Rush</button>
           <button type="button" data-phone data-range="recent">2 h</button>
         </nav>
         <button type="button" class="legend-toggle" id="wc-legend-toggle" data-phone aria-controls="wc-totals wc-still wc-legend" aria-expanded="false">Details</button>
       </div>
       <div class="bar-icons">
         <!-- Open work: GitHub's mark (icons.js, drawn by workdrawer.js), in the bar at every width. -->
-        <button type="button" id="work-open" class="bar-icon" aria-label="Open work" aria-controls="work" aria-expanded="false"><span class="vs-tip" aria-hidden="true">Open work</span></button>
+        <button type="button" id="work-open" class="bar-icon" aria-label="Open work" aria-controls="work" aria-expanded="false" data-tip="Open work"></button>
         <!-- What's new (whatsnew.js), the last to go under More; its dot says something came in. -->
-        <button type="button" id="whatsnew-open" class="bar-icon" aria-label="What's new" aria-controls="whatsnew" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5"/><rect x="3" y="7" width="18" height="4" rx="1"/></svg><span class="bi-dot" aria-hidden="true" hidden></span><span class="vs-tip" aria-hidden="true">What's new</span></button>
+        <button type="button" id="whatsnew-open" class="bar-icon" aria-label="What's new" aria-controls="whatsnew" aria-expanded="false" data-tip="What's new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5"/><rect x="3" y="7" width="18" height="4" rx="1"/></svg><span class="bi-dot" aria-hidden="true" hidden></span></button>
         <!-- More holds what a narrow window has no room for, and is gone where all of it fits (barfit.js). -->
-        <button type="button" id="more-open" class="bar-icon more-open" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span class="bi-dot" aria-hidden="true" hidden></span><span class="vs-tip" aria-hidden="true">More</span></button>
+        <button type="button" id="more-open" class="bar-icon more-open" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu" data-tip="More"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span class="bi-dot" aria-hidden="true" hidden></span></button>
         <div class="tools">
-          <button type="button" id="split" class="bar-icon" aria-label="Split with terminal" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M11 4v16M14.5 9.5 17 12l-2.5 2.5"/></svg><span class="vs-tip" aria-hidden="true">Split with terminal</span></button>
-          <button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v16M20 19a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4a5 5 0 0 0-4 2 5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg><span class="vs-tip" aria-hidden="true">Ledger</span></button>
+          <button type="button" id="split" class="bar-icon" aria-label="Split with terminal" aria-pressed="false" data-tip="Split with terminal" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M11 4v16M14.5 9.5 17 12l-2.5 2.5"/></svg></button>
+          <button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false" data-tip="Ledger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v16M20 19a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4a5 5 0 0 0-4 2 5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg></button>
         </div>
       </div>
-      <span class="new-split" role="group" aria-label="New session"><button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"></span><span class="new-label">+ New session</span><span class="mono" hidden></span></button><button type="button" id="new-kind" class="primary caret" popovertarget="new-menu" aria-expanded="false" aria-label="Other engines" title="Other engines" hidden><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button></span>
+      <span class="new-split" role="group" aria-label="New session"><button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"></span><span class="new-label">+ New session</span><span class="mono" hidden></span></button><button type="button" id="new-kind" class="primary caret" popovertarget="new-menu" aria-expanded="false" aria-label="Other engines" data-tip="Other engines" hidden><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button></span>
       <button type="button" id="settings-open" class="gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
     </div>
   </header>
   <div class="caption-buttons" role="group" aria-label="Window">
-    <button type="button" data-caption="minimize" tabindex="-1" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button>
-    <button type="button" data-caption="maximize" tabindex="-1" aria-label="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><rect class="max" x="0.5" y="0.5" width="9" height="9" rx="1.5"/><path class="res" d="M0.5 3.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1zM2.8 0.5h5a1.7 1.7 0 0 1 1.7 1.7v5"/></svg></button>
-    <button type="button" data-caption="close" tabindex="-1" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg></button>
+    <button type="button" data-caption="minimize" tabindex="-1" aria-label="Minimize" data-tip="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button>
+    <button type="button" data-caption="maximize" tabindex="-1" aria-label="Maximize" data-tip="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><rect class="max" x="0.5" y="0.5" width="9" height="9" rx="1.5"/><path class="res" d="M0.5 3.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1zM2.8 0.5h5a1.7 1.7 0 0 1 1.7 1.7v5"/></svg></button>
+    <button type="button" data-caption="close" tabindex="-1" aria-label="Close" data-tip="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg></button>
   </div>
   <div id="wall-backdrop" class="wall-backdrop" aria-hidden="true" data-motif="forge">
     <span class="glow-orb orb-1"></span>
@@ -157,7 +158,7 @@
     <h2 id="empty-title" tabindex="-1">All quiet.</h2>
     <p class="empty-body">Each Claude Code session you start appears here as a card, with its character, its repo and what it's doing.</p>
     <div class="empty-actions">
-      <button type="button" id="start-session" class="primary" title="fleet recover: brings back what a restart stopped, or starts a fresh Heph" hidden>Ignite the forge</button>
+      <button type="button" id="start-session" class="primary" data-tip="fleet recover: brings back what a restart stopped, or starts a fresh Heph" aria-description="fleet recover: brings back what a restart stopped, or starts a fresh Heph" hidden>Ignite the forge</button>
       <button type="button" id="clear-ended" class="link" hidden></button>
     </div>
     <span id="clear-note" role="status"></span>
@@ -194,7 +195,7 @@
   </section>
   <!-- The side drawers (sidepanel.js draws each one whole): one shell, one width, one open at a time. -->
   <dialog id="needs"></dialog>
-  <button type="button" id="needs-tab" class="side-tab" aria-label="Open Needs you" aria-controls="needs" aria-expanded="false" title="Open Needs you" hidden>Needs you</button>
+  <button type="button" id="needs-tab" class="side-tab" aria-label="Open Needs you" aria-controls="needs" aria-expanded="false" data-tip="Open Needs you" hidden>Needs you</button>
   <main id="settings" class="settings-view" aria-labelledby="settings-title" hidden></main>
   <p id="live" class="visually-hidden" aria-live="polite"></p>
   <dialog id="portrait" aria-labelledby="portrait-name">
@@ -225,7 +226,7 @@
   </dialog>
 
   <dialog id="ledger" class="ledger"></dialog>
-  <button type="button" id="ledger-tab" class="side-tab" aria-label="Open Ledger" aria-controls="ledger" aria-expanded="false" title="Open Ledger" hidden>Ledger</button>
+  <button type="button" id="ledger-tab" class="side-tab" aria-label="Open Ledger" aria-controls="ledger" aria-expanded="false" data-tip="Open Ledger" hidden>Ledger</button>
   <dialog id="work" class="ledger work"></dialog>
   <dialog id="whatsnew"></dialog>
 
@@ -299,7 +300,7 @@
         <button type="button" class="menu" aria-haspopup="menu" aria-expanded="false" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg></button>
       </header>
       <div class="meta">
-        <p class="where"><span class="repo"></span><span class="engine-badge" hidden></span><a class="gh" hidden target="_blank" rel="noopener noreferrer"></a><a class="branch" hidden target="_blank" rel="noopener noreferrer"></a><span class="acct" hidden></span><span class="browser-chip" hidden title="Using the shared Playwright browser"></span></p>
+        <p class="where"><span class="repo"></span><span class="engine-badge" hidden></span><a class="gh" hidden target="_blank" rel="noopener noreferrer"></a><a class="branch" hidden target="_blank" rel="noopener noreferrer"></a><span class="acct" hidden></span><span class="browser-chip" hidden data-tip="Using the shared Playwright browser" aria-description="Using the shared Playwright browser"></span></p>
         <ul class="also"></ul>
         <span class="also-more" role="img" hidden></span>
         <p class="crew-line" hidden><span class="count"></span><span class="delegate" hidden></span><span class="free" hidden>prompt free</span></p>
@@ -319,7 +320,7 @@
         <p class="ledger-line" hidden>
           <span class="receipt"><span class="r-full"></span><span class="r-short" aria-hidden="true"></span></span>
           <span class="partial" role="img" hidden></span>
-          <button type="button" class="chip" aria-haspopup="dialog" title="Open the ledger for this session" hidden><span class="c-short" aria-hidden="true"></span><span class="c-full visually-hidden"></span></button>
+          <button type="button" class="chip" aria-haspopup="dialog" data-tip="Open the ledger for this session" aria-description="Open the ledger for this session" hidden><span class="c-short" aria-hidden="true"></span><span class="c-full visually-hidden"></span></button>
         </p>
         <span class="foot">
           <span class="updated" hidden></span>
@@ -330,7 +331,7 @@
             <button type="button" class="undo">Undo</button>
           </span>
           <span class="why" hidden></span>
-          <button type="button" class="clear" hidden title="Removes this card. A session that is still running brings it back at its next event, without its start time or the repos it touched.">Clear</button>
+          <button type="button" class="clear" hidden data-tip="Removes this card. A session that is still running brings it back at its next event, without its start time or the repos it touched." aria-description="Removes this card. A session that is still running brings it back at its next event, without its start time or the repos it touched.">Clear</button>
         </span>
         <button type="button" class="jump">Open terminal</button>
         <span class="phone-acts">

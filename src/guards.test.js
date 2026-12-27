@@ -669,7 +669,7 @@ test("Open terminal's disabled reason shows as text in the footer, apart from th
   const src = read("src/fleet/wall.js");
   const paint = src.slice(src.indexOf("function paint("), src.indexOf("\nfunction render("));
   assert.match(paint, /show\(el\.querySelector\("\.why"\), c\.jump\.why\)/, "painted as text from the card");
-  assert.match(paint, /jump\.title = c\.jump\.why \?\? ""/, "the title stays");
+  assert.match(paint, /setTip\(jump, c\.jump\.why\)/, "its tooltip says it too");
   assert.match(read("src/fleet/wall.css"), /\.actions \.why \{[^}]*font-size/);
 });
 
@@ -715,7 +715,7 @@ test("each side drawer is an empty dialog that sidepanel.js draws, opened from i
   const html = read("src/wall.html");
   // Its header, close, edge and body are the module's alone: the page writes none of them.
   for (const [id, cls] of [["needs", ""], ["ledger", ' class="ledger"'], ["work", ' class="ledger work"']]) assert.ok(html.includes(`<dialog id="${id}"${cls}></dialog>`), id);
-  assert.match(html, /<button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false"><svg /);
+  assert.match(html, /<button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false" data-tip="Ledger"><svg /);
   for (const [id, name] of [["needs", "Needs you"], ["ledger", "Ledger"]]) {
     assert.match(html, new RegExp(`</dialog>\\s*<button type="button" id="${id}-tab" class="side-tab" aria-label="Open ${name}" aria-controls="${id}"[^>]*>${name}</button>`), `${name}'s tab, outside its dialog`);
   }
