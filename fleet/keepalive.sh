@@ -354,7 +354,8 @@ room_on() {
 work_count() {
   local q=0 r=0 i=0 user
   if [[ -f $FLEET_QUEUE_MD ]]; then
-    q=$(awk '/^## /{ s = ($0 ~ /^## (Now|Running now|Next)[[:space:]]*$/) } s && /^[[:space:]]*- 📋/ { n++ } END { print n + 0 }' "$FLEET_QUEUE_MD")
+    q=$(awk "$QUEUE_LANE_AWK"'
+      /^## / { l = lane($0); s = (l == "now" || l == "running now" || l == "next") } s && /^[[:space:]]*- 📋/ { n++ } END { print n + 0 }' "$FLEET_QUEUE_MD")
   fi
   accounts
   # The review queue unread (no accounts answer, or its own reader failed): its

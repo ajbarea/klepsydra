@@ -178,6 +178,15 @@ def item(n, opened, closed=None, merged=None, pull=False, updated=None, state=No
     return row
 
 
+def merge(n, hours, title="The list opens in a moment", body=None, bot=False, **kw):
+    """A PR merged HOURS ago, as GitHub's issue list has it."""
+    return item(n, 300, closed=hours, merged=hours, pull=True, **kw) | {
+        "title": title,
+        "body": body,
+        "user": {"type": "Bot" if bot else "User"},
+    }
+
+
 def flow(*counts):
     return dict(zip(("issues_opened", "issues_closed", "prs_opened", "prs_merged", "prs_closed"), counts))
 
@@ -2021,6 +2030,153 @@ class Flow(unittest.TestCase):
         gh.date = time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(time.time()))
         with mock.patch.object(ci_watch.time, "time", return_value=time.time() + 7200):
             self.assertEqual(self.read(None, gh)["issues_opened"], 1)
+
+
+class Board(unittest.TestCase):
+    """What ci.json holds for the board (#1174): each open PR's CI, and what was merged lately."""
+
+    def poll(self, gh, held, at=None, repos=("r",)):
+        with mock.patch.object(ci_watch.time, "time", return_value=at or time.time()):
+            return ci_watch.poll("o", list(repos), gh, {}, held=held)
+
+    def test_an_open_prs_ci_is_its_newest_run_of_each_workflow_at_its_head(self):
+        t = "2026-10-28T1{}:00:00Z".format
+        going = {"status": "in_progress", "conclusion": None}
+        good, bad = {"conclusion": "success"}, {"conclusion": "failure"}
+        for why, rows, want in (
+            ("no run", [], "none"),
+            ("all good", [(1, 0, good), (2, 0, good)], "passed"),
+            ("one failed, one still going", [(1, 0, bad), (2, 0, going)], "failed"),
+            ("failed, then run again and going", [(1, 0, bad), (1, 1, going)], "running"),
+            ("failed, then good", [(1, 1, good), (1, 0, bad)], "passed"),
+            ("good, then failed", [(1, 0, good), (1, 1, bad)], "failed"),
+            ("good, one waits for a runner", [(1, 0, good), (2, 0, {"status": "queued", "conclusion": None})], "running"),
+            ("timed out", [(1, 0, {"conclusion": "timed_out"})], "failed"),
+            ("a cancelled or skipped run decides nothing", [(1, 0, good), (1, 1, {"conclusion": "cancelled"}), (2, 0, {"conclusion": "skipped"})], "passed"),
+            ("only skipped", [(1, 0, {"conclusion": "skipped"})], "none"),
+            ("failed in a workflow that is gone", [(9, 0, bad), (1, 0, good)], "passed"),
+        ):
+            runs = [run(i, workflow=w, sha="h", branch="f", at=t(h), **kw) for i, (w, h, kw) in enumerate(rows)]
+            other = run(99, sha="old", branch="f")  # at an older commit of the same PR
+            got = self.poll(Fake([*runs, other], pulls=[pr(4, "h")]), {})
+            self.assertEqual(got["pulls"], [{"full_name": "o/r", "pr": 4, "ci": want}], why)
+
+    def test_a_missed_pass_keeps_the_last_ci_for_a_while_and_then_says_nothing(self):
+        held, at = {}, 1_800_000_000
+        gh = Fake([run(1, sha="h", conclusion="success")], pulls=[pr(4, "h")])
+        self.assertEqual(self.poll(gh, held, at)["pulls"][0]["ci"], "passed")
+        held = json.loads(json.dumps(held))  # over a restart
+        down = lambda: Flaky({"/o/r": [TimeoutError("timed out")] * 9})  # noqa: E731
+        self.assertEqual(self.poll(down(), held, at + ci_watch.PULLS_KEEP_S)["pulls"][0]["ci"], "passed")
+        self.assertEqual(self.poll(down(), held, at + ci_watch.PULLS_KEEP_S + 1)["pulls"], [])
+
+    def test_what_was_merged_in_the_last_days_with_its_result(self):
+        got = self.poll(
+            Fake([], items=[
+                merge(1, 71.9, "The list  opens\nin a moment", "Why.\r\n\r\nResult: 0.4 s, was 40 s.\r\n"),
+                merge(2, 72.1),
+                merge(3, 1, "Bump x", bot=True),
+                item(4, 300, closed=1, pull=True),
+                item(5, 300, closed=1),
+            ]),
+            {},
+        )["merged"]
+        self.assertEqual([m["pr"] for m in got], [3, 1])
+        self.assertAlmostEqual(got[1].pop("merged_at"), time.time() - 71.9 * 3600, delta=5)
+        self.assertEqual(
+            got[1],
+            {"full_name": "o/r", "pr": 1, "title": "The list opens in a moment", "result": "0.4 s, was 40 s.", "bot": False},
+        )
+        self.assertEqual((got[0]["result"], got[0]["bot"]), (None, True))
+
+    def test_the_result_is_the_prs_own_line_and_never_one_it_quotes(self):
+        for body, want in (
+            (None, None),
+            ("", None),
+            ("Result: 24 MB, was 111.", "24 MB, was 111."),
+            ("**Result:** 24 MB", "24 MB"),
+            ("**Result**: 24 MB", "24 MB"),
+            ("- Result: *24 MB*, see [the run](https://github.com/o/r/actions/runs/1)", "*24 MB*, see the run"),
+            ("Result: one\nResult: two", "one"),
+            ("Result:\nnext line", None),
+            ("Result: ...", None),
+            ("The Result: x", None),
+            ("Results: x", None),
+            ("`Result: x`", None),
+            ("    Result: code", None),
+            ("```\nResult: example\n```\nResult: real", "real"),
+            ("~~~md\nResult: never closed", None),
+            ("<!-- Result: example\n-->\nResult: real", "real"),
+            ("Result: a <!-- note --> b", "a b"),
+            ("Result: " + "x " * 300, ("x " * 100).strip() + "…"),
+        ):
+            self.assertEqual(ci_watch.result_line(body), want, body)
+        for hard in ("<!--" * 50_000, "```\n" * 50_000, "Result: " + "[a](" * 50_000, "*" * 200_000, "\n" * 200_000):
+            started = time.monotonic()
+            ci_watch.result_line(hard)
+            self.assertLess(time.monotonic() - started, 2, hard[:20])
+
+    def test_the_first_pass_reads_back_over_the_days_and_the_next_only_what_is_new(self):
+        items = [merge(n, n / 5) for n in range(1, 351)]  # 100 in 20 hours
+        gh, held = Fake([], items=items), {}
+        with mock.patch.object(ci_watch, "DONE_MOST", 400):
+            self.assertEqual(len(self.poll(gh, held)["merged"]), 350)
+            pages = lambda: [c.partition("&page=")[2] for c in gh.calls if "/issues?" in c]  # noqa: E731
+            self.assertEqual(pages(), ["", "2", "3", "4", ""])
+            gh.calls.clear()
+            held = json.loads(json.dumps(held))
+            gh.items.insert(0, merge(900, 0, "New"))
+            self.assertEqual(self.poll(gh, held)["merged"][0]["title"], "New")
+            self.assertEqual(pages(), ["", "2", ""], "the day the counts need, and no more")
+            # Off for two days: read back to when it was last read.
+            held["r"]["merged_at"] -= 2 * 86400
+            gh.calls.clear()
+            self.poll(gh, held)
+            self.assertEqual(pages(), ["", "2", "3", ""])
+        self.assertEqual(len(self.poll(gh, {})["merged"]), ci_watch.DONE_MOST, "ci.json holds no more")
+
+    def test_a_merged_pr_edited_later_shows_its_new_words(self):
+        held = {}
+        self.poll(Fake([], items=[merge(1, 40)]), held)
+        got = self.poll(Fake([], items=[merge(1, 40, "Better", "Result: x", updated=0)]), held)["merged"]
+        self.assertEqual([(m["title"], m["result"]) for m in got], [("Better", "x")])
+
+    def test_a_merge_leaves_after_its_days_whether_the_repo_is_read_or_not(self):
+        held = {}
+        self.poll(Fake([], items=[merge(1, 1)]), held)
+        self.assertEqual(len(held["r"]["merged"]), 1)
+        later = time.time() + ci_watch.DONE_KEEP_S
+        down = Flaky({"/o/r": [TimeoutError("timed out")] * 9})
+        self.assertEqual(self.poll(down, held, later)["merged"], [])
+        self.poll(Fake([]), held, later)
+        self.assertEqual(held["r"]["merged"], [], "nor does the record grow")
+
+    def test_a_cut_kept_from_before_titles_is_read_whole_once(self):
+        path = f"/repos/o/r/issues?state=all&sort=updated&direction=desc&per_page={ci_watch.ITEMS_PER_PAGE}"
+        old = {"number": 1, "pr": True, "opened": 1, "closed": 2, "merged": 2, "updated": 2}
+        gh = Fake([], items=[merge(1, 2)])
+        gh.cache = {path: {"etag": "e", "body": [old]}, path + "&page=2": {"etag": "e", "body": [old | {"title": None}]}}
+        ci_watch.repo_flow("o", "r", gh, {})
+        self.assertEqual(list(gh.cache), [path + "&page=2"])
+
+    def test_a_damaged_record_is_left_out_and_the_rest_stands(self):
+        good = {"missed": 0, "issues": 1, "prs": 1, "at": 5, "full_name": "o/r"}
+        merged = {"pr": 1, "title": "t", "result": None, "merged_at": 5, "bot": False}
+        whole = good | {"pulls": [{"pr": 1, "ci": "passed"}], "merged": [merged], "merged_at": 5}
+        self.assertEqual(ci_watch.held_row(whole), whole)
+        for key, bad in (
+            ("pulls", 3), ("pulls", [3]), ("pulls", [{"pr": 1, "ci": "odd"}]), ("pulls", [{"pr": "1", "ci": "none"}]),
+            ("merged", {}), ("merged", [merged | {"title": 3}]), ("merged", [merged | {"merged_at": None}]),
+            ("merged", [merged | {"result": 3}]), ("merged", [{"pr": 1}]), ("merged_at", "x"),
+        ):
+            got = ci_watch.held_row(whole | {key: bad})
+            gone = {"pulls"} if key == "pulls" else {"merged", "merged_at"}
+            self.assertEqual(got, {k: v for k, v in whole.items() if k not in gone}, f"{key}: {bad}")
+
+    def test_a_repo_that_left_the_list_leaves_the_board(self):
+        held = {}
+        self.poll(Fake([], items=[merge(1, 2)]), held, repos=("a", "b"))
+        self.assertEqual([m["full_name"] for m in self.poll(Fake([], items=[]), held, repos=("a",))["merged"]], ["o/a"])
 
 
 class OpenWork(unittest.TestCase):

@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
@@ -75,6 +75,10 @@ pub const MAX_BYTES: u64 = 256 * 1024;
 const QUIET: Duration = Duration::from_millis(250);
 /// ...or this long after the first event, should the writes never pause.
 const SETTLE_CAP: Duration = Duration::from_secs(1);
+/// A file last written this long before it was read has the words it had then
+/// while its time and length stay the same; a younger one may have been written
+/// twice within one tick of its folder's clock, and is read again.
+const SETTLED: Duration = Duration::from_secs(2);
 
 /// What the panel shows: the file's text, or one line saying why there is none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -330,8 +334,17 @@ fn touches(name: &str, res: &notify::Result<notify::Event>) -> bool {
     })
 }
 
+/// When a file was last written, and its length. None when it cannot be told.
+type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(path: &Result<PathBuf, String>) -> Stamp {
+    let meta = std::fs::symlink_metadata(path.as_ref().ok()?).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 /// Follows one list's file: a watch on its folder for prompt updates, and a
-/// re-read every time `step` times out, for a folder the watcher cannot see.
+/// look at its time and length every time `step` times out, for a folder the
+/// watcher cannot see. The file is read only when one of them says it changed.
 pub struct Follower {
     list: List,
     tx: Sender<()>,
@@ -345,6 +358,10 @@ pub struct Follower {
     kept_by: Option<String>,
     kept_voice: Option<String>,
     last: Option<QueueView>,
+    /// The file's stamp just before the last read, and whether it is one to go by.
+    read: (Stamp, bool),
+    #[cfg(test)]
+    reads: usize,
 }
 
 impl Default for Follower {
@@ -360,6 +377,9 @@ impl Default for Follower {
             kept_by: None,
             kept_voice: None,
             last: None,
+            read: (None, false),
+            #[cfg(test)]
+            reads: 0,
         }
     }
 }
@@ -409,13 +429,14 @@ impl Follower {
     }
 
     /// Wait up to `timeout` for a change to `path`, let a burst of writes
-    /// settle, then read it; a path other than the last step's is read at
-    /// once. Returns the view when it differs from the last one returned.
+    /// settle, then read it if it changed; a path other than the last step's is
+    /// read at once. Returns the view when it differs from the last one returned.
     pub fn step(&mut self, path: &Result<PathBuf, String>, timeout: Duration) -> Option<QueueView> {
         self.attach(path.as_deref().ok());
         let moved = self.followed.as_ref() != Some(path);
         self.followed = Some(path.clone());
-        if !moved && self.rx.recv_timeout(timeout).is_ok() {
+        let woken = !moved && self.rx.recv_timeout(timeout).is_ok();
+        if woken {
             let cap = Instant::now() + SETTLE_CAP;
             while let Some(left) = cap.checked_duration_since(Instant::now()) {
                 if self.rx.recv_timeout(left.min(QUIET)).is_err() {
@@ -423,16 +444,38 @@ impl Follower {
                 }
             }
         }
+        let now = stamp(path);
+        let same = !moved && !woken && self.read.1 && now == self.read.0;
+        let view = match &self.last {
+            // One that did not read is tried again: what held it may be gone.
+            Some(last) if same && last.text.is_some() => last.clone(),
+            _ => {
+                // Taken before the read: a write during it changes the next one.
+                let settled = now.is_some_and(|(at, _)| at.elapsed().is_ok_and(|a| a >= SETTLED));
+                self.read = (now, settled);
+                #[cfg(test)]
+                {
+                    self.reads += 1;
+                }
+                view_of(path, self.list)
+            }
+        };
         let next = QueueView {
             kept_by: self.kept_by.clone(),
             kept_voice: self.kept_voice.clone(),
-            ..view_of(path, self.list)
+            ..view
         };
         if self.last.as_ref() == Some(&next) {
             return None;
         }
         self.last = Some(next.clone());
         Some(next)
+    }
+
+    /// When the file was last written as it was last read, in epoch seconds.
+    pub fn written_at(&self) -> Option<i64> {
+        let at = self.read.0?.0.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        i64::try_from(at.as_secs()).ok()
     }
 }
 
@@ -695,6 +738,136 @@ mod tests {
         let mut f = Follower::default();
         assert!(f.step(&path, Duration::ZERO).is_some(), "the first read");
         assert_eq!(f.step(&path, Duration::from_millis(50)), None);
+    }
+
+    /// Set `file`'s time to `ago` before now, as a file written then has.
+    fn aged(file: &Path, ago: u64) -> SystemTime {
+        let at = SystemTime::now() - Duration::from_secs(ago);
+        let f = std::fs::File::options().write(true).open(file).unwrap();
+        f.set_modified(at).unwrap();
+        at
+    }
+
+    /// A follower whose watch says nothing, as on a folder it cannot see.
+    fn deaf(path: &Result<PathBuf, String>) -> Follower {
+        let mut f = Follower::default();
+        f.step(path, Duration::ZERO);
+        f.watcher = None;
+        f.rx = channel().1;
+        f
+    }
+
+    #[test]
+    fn a_file_that_did_not_change_is_not_read_again() {
+        let dir = Scratch::new("queue-unread");
+        dir.write("q.md", QUEUE);
+        let file = dir.0.join("q.md");
+        let at = aged(&file, 60);
+        let path = Ok(file.clone());
+        let mut f = Follower::default();
+        f.step(&path, Duration::ZERO);
+        let epoch = at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+        assert_eq!(f.written_at(), Some(epoch as i64));
+        while f.rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
+        let reads = f.reads;
+        for _ in 0..5 {
+            assert_eq!(f.step(&path, Duration::ZERO), None);
+        }
+        assert_eq!(f.reads, reads, "five polls, no read");
+        f.keep(Some("Mara".into()), None);
+        let named = f.step(&path, Duration::ZERO).unwrap();
+        assert_eq!((named.text.as_deref(), f.reads), (Some(QUEUE), reads));
+    }
+
+    #[test]
+    fn a_change_no_watcher_saw_is_read_by_the_files_time_or_length() {
+        let dir = Scratch::new("queue-deaf");
+        let file = dir.0.join("q.md");
+        let path = Ok(file.clone());
+        for (change, ago) in [("# Other length\n", 60), ("AAAA\n", 30)] {
+            std::fs::write(&file, "aaaa\n").unwrap();
+            aged(&file, 60);
+            let mut f = deaf(&path);
+            std::fs::write(&file, change).unwrap();
+            aged(&file, ago);
+            f.watched = Some((file.clone(), incarnation(&dir.0)));
+            let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
+            assert_eq!(got.as_deref(), Some(change));
+        }
+        // The same time with another length, then another file with the same of both.
+        let at = aged(&file, 60);
+        let mut f = deaf(&path);
+        std::fs::write(&file, "longer\n").unwrap();
+        let same_time = |p: &Path| {
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(at).unwrap();
+        };
+        same_time(&file);
+        let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
+        assert_eq!(got.as_deref(), Some("longer\n"));
+        let other = dir.0.join("other.md");
+        std::fs::write(&other, "LONGER\n").unwrap();
+        same_time(&other);
+        let got = f.step(&Ok(other), Duration::ZERO).and_then(|v| v.text);
+        assert_eq!(got.as_deref(), Some("LONGER\n"), "another path");
+        // Written twice in one tick: same time, same length, other words.
+        std::fs::write(&file, "aaaa\n").unwrap();
+        let at = aged(&file, 0);
+        let mut f = deaf(&path);
+        std::fs::write(&file, "bbbb\n").unwrap();
+        let again = std::fs::File::options().write(true).open(&file).unwrap();
+        again.set_modified(at).unwrap();
+        let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
+        assert_eq!(got.as_deref(), Some("bbbb\n"), "a young file is read again");
+        // The same time and length, as a tool that keeps a file's time leaves it: the watch tells.
+        let at = aged(&file, 60);
+        let mut f = deaf(&path);
+        let (tx, rx) = channel();
+        f.rx = rx;
+        std::fs::write(&file, "cccc\n").unwrap();
+        let again = std::fs::File::options().write(true).open(&file).unwrap();
+        again.set_modified(at).unwrap();
+        tx.send(()).unwrap();
+        let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
+        assert_eq!(got.as_deref(), Some("cccc\n"), "the watch said so");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_could_not_be_read_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new("queue-locked");
+        let file = dir.0.join("q.md");
+        dir.write("q.md", QUEUE);
+        aged(&file, 60);
+        let mode = |m| std::fs::set_permissions(&file, PermissionsExt::from_mode(m)).unwrap();
+        mode(0o000);
+        if std::fs::File::open(&file).is_ok() {
+            return; // root reads it all the same
+        }
+        let path = Ok(file.clone());
+        let mut f = deaf(&path);
+        assert!(f.last.as_ref().unwrap().text.is_none());
+        mode(0o600);
+        let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
+        assert_eq!(got.as_deref(), Some(QUEUE));
+    }
+
+    #[test]
+    fn a_file_that_goes_and_comes_back_is_followed() {
+        let dir = Scratch::new("queue-gone");
+        let file = dir.0.join("q.md");
+        dir.write("q.md", QUEUE);
+        aged(&file, 60);
+        let path = Ok(file.clone());
+        let mut f = deaf(&path);
+        std::fs::remove_file(&file).unwrap();
+        let gone = f.step(&path, Duration::ZERO).unwrap();
+        assert!(gone.missing && f.written_at().is_none());
+        assert_eq!(f.step(&path, Duration::ZERO), None);
+        dir.write("q.md", QUEUE);
+        let back = f.step(&path, Duration::from_secs(5)).unwrap();
+        assert_eq!(back.text.as_deref(), Some(QUEUE));
     }
 
     #[test]
