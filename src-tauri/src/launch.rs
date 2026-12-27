@@ -943,20 +943,19 @@ fn github_request(
 
 /// Show session `id`'s work folder in the file manager.
 #[tauri::command]
-pub async fn open_folder(app: tauri::AppHandle, id: String) -> Result<String, String> {
+pub async fn open_folder(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let (dir, args) = app
         .state::<crate::fleet::Fleet>()
         .with_latest(|v| folder_request(v, &id))
         .unwrap_or_else(|| Err(NO_FOLDER.into()))?;
-    let shown = dir.rsplit('/').next().unwrap_or(&dir).to_string();
     tauri::async_runtime::spawn_blocking(move || {
         logged(Call::new(FOLDER_OPENED, "open folder").of(&id), || {
             run_open("folder", &dir, &args, JUMP_TIMEOUT, jump_timed_out)
         })
     })
     .await
-    .map_err(|e| format!("Could not open the folder: {e}"))??;
-    Ok(format!("Opened {shown}."))
+    .map_err(|e| format!("Could not open the folder: {e}"))?
+    .map(drop)
 }
 
 /// wsl.exe's arguments that hand GitHub page `url` to Windows, whose
@@ -980,11 +979,7 @@ pub fn github_args(url: &str, distro: Option<&str>) -> Result<Vec<String>, Strin
 /// Open session `id`'s GitHub page, or with `branch` its branch's page, in
 /// the default browser: the wall's webview opens no new window.
 #[tauri::command]
-pub async fn open_github(
-    app: tauri::AppHandle,
-    id: String,
-    branch: bool,
-) -> Result<String, String> {
+pub async fn open_github(app: tauri::AppHandle, id: String, branch: bool) -> Result<(), String> {
     let (url, args) = app
         .state::<crate::fleet::Fleet>()
         .with_latest(|v| github_request(v, &id, branch))
@@ -996,13 +991,8 @@ pub async fn open_github(
         )
     })
     .await
-    .map_err(|e| format!("Could not open GitHub: {e}"))??;
-    Ok(if branch {
-        "Opened the branch on GitHub."
-    } else {
-        "Opened GitHub."
-    }
-    .into())
+    .map_err(|e| format!("Could not open GitHub: {e}"))?
+    .map(drop)
 }
 
 /// Open `target`, an address or a folder the app itself names, through
@@ -1070,10 +1060,11 @@ pub fn open_link(url: &str) -> Result<(), String> {
 }
 
 /// End session `id` as if /exit were typed in its terminal. The wall asks
-/// first and waits out its undo window before calling this.
+/// first and waits out its undo window before calling this; the card then
+/// reads ended.
 #[tauri::command]
-pub async fn end_session(app: tauri::AppHandle, id: String) -> Result<String, String> {
-    to_pane(app, id, PaneVerb::End).await
+pub async fn end_session(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    to_pane(app, id, PaneVerb::End).await.map(drop)
 }
 
 /// The card's line when Wrap up finds an End or Interrupt of that session running.

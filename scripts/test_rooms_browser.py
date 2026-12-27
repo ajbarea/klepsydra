@@ -66,6 +66,7 @@ window.__TAURI__ = { core: {
     if (cmd.endsWith('_subscribe')) return Promise.resolve();
     if (cmd === 'plugin:log|log') return Promise.resolve();
     if (cmd === 'get_wall_density' || cmd === 'get_streams_density') return Promise.resolve('auto');
+    if (cmd === 'set_meter_shown') return Promise.resolve(false); // M always hides it, and says how to bring it back
     if (cmd === 'get_needs_layout') return Promise.resolve(window.__layout);
     if (cmd === 'get_drawer_width') return Promise.resolve(window.__drawerWidth);
     if (cmd === 'read_usage') return Promise.resolve([]);
@@ -92,7 +93,7 @@ window.__TAURI__ = { core: {
       follow();
       return Promise.resolve(window.__needsText);
     }
-    if (cmd === 'jump_to_terminal') return Promise.resolve('Opened its terminal.');
+    if (cmd === 'jump_to_terminal') return Promise.resolve('');
     return Promise.resolve('ok');
   },
 } };
@@ -267,6 +268,7 @@ PARTS = {
     "layouts": lambda run, browser, port, needs, shots: checks(run, browser, port, needs, shots),
     "switch": lambda run, browser, port, needs, _: (flow_dates(run, browser, port), view_switch(run, browser, port, needs)),
     "cards": lambda run, browser, port, needs, _: show_card(run, browser, port, needs),
+    "sight": lambda run, browser, port, needs, _: (out_of_sight(run, browser, port, needs), finish_told(run, browser, port, needs)),
     "streams": lambda run, browser, port, needs, _: beside_streams(run, browser, port, needs),
     "sheet": lambda run, browser, port, needs, _: key_sheet(run, browser, port, needs),
     "keys-b": lambda run, browser, port, needs, _: keys_do_what_they_say(run, browser, port, needs, "B"),
@@ -582,6 +584,7 @@ def flow_b(run, page, needs):
     undo = [a for c, a in s["calls"] if c == "needs_undo"]
     run.check(len(undo) == 1 and undo[0]["undo"]["block"] == first_item, f"{tag}: U puts back that block alone", undo)
     run.check(page.evaluate("window.__needsText") == needs and int(s["pill"]) == before, f"{tag}: the file and the count are as before", s["pill"])
+    run.check(s["active"] == first_item and "Put back" not in (s["toast"] or ""), f"{tag}: the row it put back has the focus, and no message says so (#1177)", [s["active"], s["toast"]])
     # Holding E removes one row, not several.
     calls = len([c for c, _ in state(page)["calls"] if c == "needs_done"])
     page.keyboard.down("e")
@@ -667,7 +670,12 @@ def flow_b(run, page, needs):
     page.wait_for_timeout(300)
     s = state(page)
     run.check(s["view"] == "agents" and s["active"] == victim["session_id"], f"{tag}: Enter on the toast focuses that session's card", [s["view"], s["active"]])
+    run.check((s["toast"] or "").startswith("Done: "), f"{tag}: and the Undo from before waits on", s["toast"])
     page.keyboard.press("n")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)  # it leaves in 200 ms at most
+    s = state(page)
+    run.check(s["view"] == "needs" and not s["toast"], f"{tag}: Esc closes the message first", [s["view"], s["toast"]])
     page.keyboard.press("Escape")
     run.check(state(page)["view"] == "agents", f"{tag}: Esc returns to Agents", state(page)["view"])
 
@@ -695,9 +703,173 @@ def ask_end(page):
     page.click("#session-menu [data-act=end]")
 
 
+def out_of_sight(run, browser, port, needs):
+    """What the page cannot show is said (#1177): a card finishing while it is scrolled away, an item put back with the room closed."""
+    page = open_wall(browser, port, "E", 900, 600, needs)
+    page.evaluate("document.getElementById('settings-open').click(); document.querySelector('#row-card_density [data-value=comfortable]').click(); document.getElementById('settings-back').click()")
+    page.wait_for_timeout(300)
+    snap = json.loads(json.dumps(page.snapshot))
+    far = page.evaluate("""() => {
+      const cards = [...document.querySelectorAll('#wall > .card')].map((c) => [c.dataset.key, c.getBoundingClientRect().top]);
+      return cards.filter(([, top]) => top > innerHeight).map(([key]) => key);
+    }""")
+    done = next((x for x in snap["sessions"] if x["status"] == "working" and x["session_id"] in far), None)
+    run.check(done is not None, "out of sight: a working card is below the fold", len(far))
+    if done:
+        done["status"], done["status_at"] = "done", int(time.time())
+        page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+        page.wait_for_timeout(300)
+        gone = not page.evaluate(SHOWN, done["session_id"])["inView"]
+        run.check(gone and " finished." in (state(page)["toast"] or ""), "out of sight: a card that finished below the fold is told of", [gone, state(page)["toast"]])
+    page.keyboard.press("n")
+    page.wait_for_timeout(200)
+    for _ in range(9):  # past the blocked rows, to the first ask
+        if page.evaluate("Boolean(document.querySelector('.ny-item.is-focused'))"):
+            break
+        page.keyboard.press("j")
+    page.keyboard.press("e")
+    page.wait_for_timeout(300)
+    page.keyboard.press("n")
+    page.wait_for_timeout(300)
+    closed = not state(page)["room"]
+    page.locator("#room-toast .rt-action", has_text="Undo").click(timeout=3000)
+    page.wait_for_timeout(400)
+    said = page.locator("#live").text_content()
+    run.check(closed and said.endswith(" is back") and "Put back" not in (state(page)["toast"] or ""), "out of sight: with the room closed, only a screen reader hears that an item is back", [closed, said, state(page)["toast"]])
+    run.check(page.errors == [], "out of sight: no page error", page.errors)
+    page.close()
+
+
+# The cards wholly on the screen, by id: what a reader can see without a message.
+WHOLE = """() => [...document.querySelectorAll('#wall > .card')].filter((c) => {
+  const box = c.getBoundingClientRect();
+  return c.checkVisibility() && box.top >= document.querySelector('.bar').getBoundingClientRect().bottom - 1 && box.bottom <= innerHeight + 1;
+}).map((c) => c.dataset.key)"""
+
+
+def finish_told(run, browser, port, needs):
+    """A finish is told unless its card can be seen once the wall is drawn again (#1177): one that folds away as it
+    finishes, the second of two, one in a window that is not shown."""
+    texts = "[...document.querySelectorAll('#room-toast .rt-text')].map((t) => t.textContent)"
+    shut = "document.querySelectorAll('#room-toast .rt-close').forEach((b) => b.click())"
+
+    def many(page, n):
+        """`n` sessions, copies of the demo's working ones after its first."""
+        first, *rest = json.loads(json.dumps(page.snapshot))["sessions"]
+        busy = [s for s in rest if s["status"] == "working"]
+        sessions = [first, *({**busy[i % len(busy)], "session_id": f"many-{i}", "orchestrator": False} for i in range(n - 1))]
+        return {**page.snapshot, "sessions": sessions, "speaking": None}
+
+    def tell(page, snap):
+        page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+        page.wait_for_timeout(500)
+
+    def end(snap, *ids):
+        for s in snap["sessions"]:
+            if s["session_id"] in ids:
+                s["status"], s["status_at"] = "done", int(time.time())
+
+    for motion, width, height, n in (("reduce", 1280, 720, 24), ("no-preference", 1280, 720, 24), ("reduce", 958, 700, 20)):
+        tag = f"finish told, {n} cards at {width}x{height}, {motion}"
+        page = open_wall(browser, port, "E", width, height, needs, motion=motion)
+        snap = many(page, n)
+        tell(page, snap)
+        folded, wrong = 0, []
+        for key in [k for k in page.evaluate(WHOLE) if k.startswith("many-")][:12]:
+            seen = key in page.evaluate(WHOLE)
+            end(snap, key)
+            tell(page, snap)
+            after = key in page.evaluate(WHOLE)
+            folded += seen and not after
+            said = page.evaluate(texts)
+            if len(said) != int(not after):
+                wrong.append({"card": key, "in sight before": seen, "after": after, "said": said})
+            page.evaluate(shut)
+            page.wait_for_timeout(250)
+        run.check(folded > 0, f"{tag}: some cards fold away as they finish", folded)
+        run.check(not wrong, f"{tag}: a message for each card out of sight, none for one in sight", wrong)
+        run.check(page.errors == [], f"{tag}: no page error", page.errors)
+        page.close()
+
+    page = open_wall(browser, port, "E", 1280, 1000, needs)
+    page.evaluate("document.getElementById('settings-open').click(); document.querySelector('#row-card_density [data-value=comfortable]').click(); document.getElementById('settings-back').click()")
+    snap = many(page, 16)
+    tell(page, snap)
+    ids = [s["session_id"] for s in snap["sessions"] if s["session_id"].startswith("many-")]
+    whole = page.evaluate(WHOLE)
+    near, far = next(k for k in ids if k in whole), ids[-1]
+    end(snap, near, far)
+    tell(page, snap)
+    whole, said = page.evaluate(WHOLE), page.evaluate(texts)
+    run.check(near in whole and far not in whole and len(said) == 1, "two finish at once, the first in sight: the second is told", {"in sight": whole, "said": said})
+    page.evaluate(shut)
+    page.wait_for_timeout(250)
+    end(snap, *ids[-4:-1])
+    tell(page, snap)
+    three = page.evaluate(texts)
+    page.click("#room-toast .rt-action", timeout=15000)
+    page.wait_for_timeout(300)
+    run.check(len(three) == 3 and page.evaluate(texts) == three[1:], "three finish at once out of sight: three told, and Show card takes only its own away", {"said": three, "after": page.evaluate(texts)})
+    page.evaluate(shut)
+    page.wait_for_timeout(250)
+    whole = page.evaluate(WHOLE)
+    page.evaluate("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
+    near = next(s["session_id"] for s in snap["sessions"] if s["session_id"] in whole and s["status"] == "working" and s["session_id"].startswith("many-"))
+    end(snap, near)
+    tell(page, snap)
+    run.check(len(page.evaluate(texts)) == 1, "a card that finishes while the window is not shown is told", page.evaluate(texts))
+    run.check(page.errors == [], "finish told: no page error", page.errors)
+    page.close()
+
+    # Undo outlasts what others say, and a failure is not taken away by a hint.
+    page = open_wall(browser, port, "B", 1920, 1000, needs)
+    snap = many(page, 8)
+    tell(page, snap)
+    page.keyboard.press("n")
+    page.wait_for_timeout(200)
+    page.click("#needs-page-title")
+    for _ in range(9):
+        if page.evaluate("Boolean(document.querySelector('.ny-item.is-focused'))"):
+            break
+        page.keyboard.press("j")
+    page.keyboard.press("e")
+    page.wait_for_timeout(300)
+    for i in range(4):
+        end(snap, f"many-{i}")
+        tell(page, snap)
+    said = page.evaluate(texts)
+    page.keyboard.press("u")
+    page.wait_for_timeout(300)
+    undone = len([c for c, _ in state(page)["calls"] if c == "needs_undo"])
+    run.check(len(said) == 3 and any(t.startswith("Done: ") for t in said) and undone == 1, "four sessions finish and the Undo is still there, and works", {"said": said, "undone": undone})
+    page.evaluate(shut)
+    page.evaluate("window.__needsText += '\\n'")  # the file is not the one the room shows: Done is refused
+    page.evaluate("document.querySelector('.ny-item.is-focused')?.focus()")
+    page.keyboard.press("e")
+    page.wait_for_timeout(300)
+    failed = page.evaluate(texts)
+    page.evaluate("window.__needs.onmessage({ text: '# Needs you\\n\\n- 📋 **Pick a day:** any day works.\\n' })")
+    page.wait_for_timeout(100)
+    page.keyboard.press("j")
+    page.keyboard.press("c")
+    page.wait_for_timeout(200)
+    said = page.evaluate(texts)
+    run.check(len(failed) == 1 and failed[0].startswith("Not done: ") and said == ["This item has no link to copy.", *failed], "a hint leaves a failure on the screen", {"failed": failed, "said": said})
+    page.evaluate("window.__republish()")  # the room shows the file again, so Done works
+    page.wait_for_timeout(100)
+    page.keyboard.press("j")
+    page.keyboard.press("e")
+    page.wait_for_timeout(300)
+    said = page.evaluate(texts)
+    run.check(any(t.startswith("Done: ") for t in said) and not any(t.startswith("Not done") for t in said), "a Done that works takes the failure away", said)
+    run.check(page.errors == [], "undo kept: no page error", page.errors)
+    page.close()
+
+
 def show_card(run, browser, port, needs, part=0, parts=1):
     """A card asked for ends in view, on top and focused, whatever stood over the wall (#977): by a message's
     Show card, clicked or with Enter, and by a click on the gauge, whose request the app sends as `focus`.
+    A session that finished with its card in sight has no message: the card says so (#1177).
     `part` of `parts` runs every so many of the cells, to share them between processes."""
     cell = 0
     over = ("agents", "day", "settings", "day settings", "needs", "needs settings", "ledger settings")
@@ -751,12 +923,17 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                     page.evaluate("(s) => window.__channel.onmessage(s)", snap)
                     page.wait_for_timeout(300)
                 offer = page.locator("#room-toast .rt-action", has_text="Show card")
+                if start == "agents" or ((layout, width) == ("E", 1920) and start == "needs"):  # nothing is over the cards
+                    whole = done["session_id"] in page.evaluate(WHOLE)
+                    run.check(offer.count() == int(not whole), f"{tag}: a message only for a card out of sight", [whole, state(page)["toast"]])
+                    if whole:
+                        way = "gauge"
                 if way == "gauge":
                     page.evaluate("(focus) => window.__channel.onmessage({ focus })", done["session_id"])
                 elif not offer.count():
                     run.check(False, f"{tag}: the message offers Show card", state(page)["toast"])
                 elif way == "click":
-                    offer.click(timeout=3000)
+                    offer.click(timeout=15000)  # on a busy PC the page takes over 3 s to answer it
                 else:
                     # Over Settings the page's own keys are off, so there Enter is the button's.
                     if start.endswith("settings"):
@@ -1267,6 +1444,9 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
 
         reach()
         named = dict(page.evaluate(NAMES))
+        if "a message up" in state:  # Escape dismisses it first, so no button may promise Escape
+            up = page.locator("#room-toast .rt-text").all_inner_texts()
+            run.check(len(up) == 1, f"{layout}, {state}: a message is up", up)
         if agents is not None:
             want = agents[layout] if isinstance(agents, dict) else agents
             run.check(named.get("#agents-pill") == want, f"{layout}, {state}: Agents names {' and '.join(want)}", named)

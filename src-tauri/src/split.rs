@@ -108,7 +108,7 @@ fn wall_hwnd(app: &tauri::AppHandle) -> Option<isize> {
 #[cfg(windows)]
 fn callbacks(app: &tauri::AppHandle) {
     let to = app.clone();
-    win::when_left(move |note| turned_off(&to, note));
+    win::when_left(move || turned_off(&to));
     let to = app.clone();
     win::when_snapped(move |wall, terminal| turned_on(&to, wall, terminal));
 }
@@ -132,9 +132,7 @@ fn turned_on(app: &tauri::AppHandle, wall: isize, terminal: isize) {
     let follow = app.state::<Follow>();
     let channel = follow.0.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(c) = channel.as_ref() {
-        if c.send(serde_json::json!({ "on": true, "note": SNAPPED }))
-            .is_err()
-        {
+        if c.send(serde_json::json!({ "on": true })).is_err() {
             log::warn!(
                 event = "klepsydra.split.not_told";
                 "split: on, but the wall did not hear it; its toggle shows off until it reloads"
@@ -158,19 +156,17 @@ pub fn split_subscribe(follow: tauri::State<'_, Follow>, on_message: Channel<Val
     *follow.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(on_message);
 }
 
-/// A window left the split, so it is off: saved off and the wall told why.
+/// A window left the split, so it is off: saved off and the wall told.
 /// Nothing is put back; both windows stay where AJ put them, and snapping
 /// them back turns it on again.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn turned_off(app: &tauri::AppHandle, note: String) {
+fn turned_off(app: &tauri::AppHandle) {
     use tauri::Manager;
     crate::write_pref(app, SPLIT_KEY, Value::Bool(false));
     let follow = app.state::<Follow>();
     let channel = follow.0.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(c) = channel.as_ref() {
-        if c.send(serde_json::json!({ "on": false, "note": note }))
-            .is_err()
-        {
+        if c.send(serde_json::json!({ "on": false })).is_err() {
             log::warn!(
                 event = "klepsydra.split.not_told";
                 "split: off, but the wall did not hear it; its toggle shows on until it reloads"
@@ -190,9 +186,10 @@ pub fn quitting() {
     went(false, "quitting", None);
 }
 
-/// Split (`on`) or put both windows back, and say what happened. Off the
-/// main thread, as Jump is: UI Automation lists every top-level window,
-/// the wall's own among them.
+/// Split (`on`) or put both windows back. The windows and the toggle show it,
+/// so words come back only when the choice was not saved. Off the main thread,
+/// as Jump is: UI Automation lists every top-level window, the wall's own
+/// among them.
 #[tauri::command]
 pub async fn set_split_mode(app: tauri::AppHandle, on: bool) -> Result<String, String> {
     #[cfg(windows)]
@@ -209,7 +206,8 @@ pub async fn set_split_mode(app: tauri::AppHandle, on: bool) -> Result<String, S
             if on {
                 win::split(hwnd)
             } else {
-                Ok(win::unsplit(hwnd))
+                win::unsplit(hwnd);
+                Ok(())
             }
         })
         .await
@@ -234,7 +232,7 @@ pub async fn set_split_mode(app: tauri::AppHandle, on: bool) -> Result<String, S
         if !saved_on(on, said.is_ok()) {
             watch_for_snap(&app);
         }
-        with_save_note(said, kept)
+        said.map(|()| save_note(kept))
     }
     #[cfg(not(windows))]
     {
@@ -243,17 +241,15 @@ pub async fn set_split_mode(app: tauri::AppHandle, on: bool) -> Result<String, S
     }
 }
 
-/// What the wall says after a split that worked (`said`) when prefs.json did
-/// not take the choice (`kept` false): it holds now, not after a restart.
+/// What the wall says after a split or its undoing that worked: nothing, or
+/// that prefs.json did not take the choice (`kept` false).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn with_save_note(said: Result<String, String>, kept: bool) -> Result<String, String> {
-    said.map(|m| {
-        if kept {
-            m
-        } else {
-            format!("{m} prefs.json could not be saved, so it is not kept after a restart.")
-        }
-    })
+fn save_note(kept: bool) -> String {
+    if kept {
+        String::new()
+    } else {
+        "prefs.json could not be saved, so a restart brings Split back as it was before.".into()
+    }
 }
 
 /// The choice to save after a call to split (`on`) or not: on only once a
@@ -372,10 +368,6 @@ fn snapped(was: bool, now: bool) -> bool {
     now && !was
 }
 
-/// The wall's note when AJ snapped both windows into the split.
-#[cfg_attr(not(windows), allow(dead_code))]
-const SNAPPED: &str = "Split on: the wall and the fleet terminal were snapped side by side.";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 enum Left {
@@ -440,20 +432,6 @@ impl Left {
     }
 }
 
-/// The wall's note when `who` left the split by `how`.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn left_note(who: &str, how: Left) -> String {
-    let did = match how {
-        Left::Closed => "was closed",
-        // A closing window is hidden before it is destroyed, so hidden reads as closed.
-        Left::Hidden => "was closed",
-        Left::Minimized => "was minimized",
-        Left::Maximized => "was maximized",
-        Left::Moved => "moved",
-    };
-    format!("Split off: {who} {did}, so both windows stay where they are.")
-}
-
 /// Whether to hand the foreground back after showing `moved`: Windows
 /// activates a window restored from minimized even with SW_SHOWNOACTIVATE
 /// (measured), and one put back maximized takes it too.
@@ -465,8 +443,8 @@ fn give_focus_back(before: isize, after: isize, moved: isize) -> bool {
 #[cfg(windows)]
 mod win {
     use super::{
-        give_focus_back, in_split, left, left_note, lookup_error, moves, put_back_activates,
-        quiet_show, restore_placement, snapped, terminal_pos_flags, wall_pos_flags, Seen,
+        give_focus_back, in_split, left, lookup_error, moves, put_back_activates, quiet_show,
+        restore_placement, snapped, terminal_pos_flags, wall_pos_flags, Seen,
     };
     use crate::geometry::{frame_insets, widen, Insets, Rect};
     use std::sync::Mutex;
@@ -485,8 +463,6 @@ mod win {
         SET_WINDOW_POS_FLAGS, SMTO_ABORTIFHUNG, WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_NULL,
     };
 
-    const ON: &str = "Split: the wall on the left, the fleet terminal on the right.";
-    const OFF: &str = "Split off: both windows are back where they were.";
     const HUNG: &str = "The fleet terminal is not responding, so nothing moved.";
     const STILL: &str = "A window stayed maximized or minimized, so both went back.";
     const NOT_AWARE: &str =
@@ -700,9 +676,11 @@ mod win {
 
     /// A placement saved before the split, given back: rcNormalPosition is in
     /// workspace coordinates, so it goes straight to SetWindowPlacement.
-    fn put_back(h: HWND, mut wp: WINDOWPLACEMENT) -> bool {
+    fn put_back(h: HWND, mut wp: WINDOWPLACEMENT) {
         wp.showCmd = quiet_show(wp.showCmd);
-        responds(h) && unsafe { SetWindowPlacement(h, &wp) }.is_ok()
+        if responds(h) {
+            let _ = unsafe { SetWindowPlacement(h, &wp) };
+        }
     }
 
     fn is_terminal(h: HWND) -> bool {
@@ -716,23 +694,21 @@ mod win {
     }
 
     /// Give back what was saved, skipping a window that closed meanwhile (or
-    /// a handle now another program's); whether anything moved. The
-    /// foreground goes back to whoever had it if the terminal took it.
-    fn restore(was: Saved, wall: isize) -> bool {
+    /// a handle now another program's). The foreground goes back to whoever
+    /// had it if the terminal took it.
+    fn restore(was: Saved, wall: isize) {
         let before = settled_foreground();
-        let mut moved = false;
         if let Some((raw, wp)) = was.wall {
             if raw == wall && exists(raw) {
-                moved |= put_back(hwnd(raw), wp);
+                put_back(hwnd(raw), wp);
             }
         }
         if let Some((raw, wp)) = was.terminal {
             if exists(raw) && is_terminal(hwnd(raw)) {
-                moved |= put_back(hwnd(raw), wp);
+                put_back(hwnd(raw), wp);
                 hand_back(before, hwnd(raw), put_back_activates(wp.showCmd));
             }
         }
-        moved
     }
 
     fn take() -> Saved {
@@ -745,7 +721,7 @@ mod win {
         was
     }
 
-    pub fn split(wall: isize) -> Result<String, String> {
+    pub fn split(wall: isize) -> Result<(), String> {
         // The split's own moves never count as leaving it.
         let generation = watch::disarm();
         per_monitor_aware()?;
@@ -772,16 +748,12 @@ mod win {
             return Err(e);
         }
         watch::arm(generation, wall, terminal);
-        Ok(ON.into())
+        Ok(())
     }
 
-    pub fn unsplit(wall: isize) -> String {
+    pub fn unsplit(wall: isize) {
         watch::disarm();
-        if restore(take(), wall) {
-            OFF.into()
-        } else {
-            "Split off.".into()
-        }
+        restore(take(), wall);
     }
 
     pub use watch::{when_left, when_snapped};
@@ -846,8 +818,8 @@ mod win {
     /// never seen as AJ's.
     mod watch {
         use super::{
-            exists, hwnd, in_split_now, is_terminal, left, left_note, per_monitor_aware, saved,
-            seen, snapped, Rect,
+            exists, hwnd, in_split_now, is_terminal, left, per_monitor_aware, saved, seen, snapped,
+            Rect,
         };
         use std::cell::{Cell, RefCell};
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -887,11 +859,11 @@ mod win {
             QUITTING.store(true, Ordering::SeqCst);
             disarm();
         }
-        type OnLeft = Box<dyn Fn(String) + Send + Sync>;
+        type OnLeft = Box<dyn Fn() + Send + Sync>;
         static ON_LEFT: OnceLock<OnLeft> = OnceLock::new();
 
         /// Set once what to do when a window leaves the split.
-        pub fn when_left(f: impl Fn(String) + Send + Sync + 'static) {
+        pub fn when_left(f: impl Fn() + Send + Sync + 'static) {
             let _ = ON_LEFT.set(Box::new(f));
         }
 
@@ -1395,7 +1367,7 @@ mod win {
             forget_me();
             super::super::went(false, "a window leaving it", Some((who, how.word())));
             if let Some(f) = ON_LEFT.get() {
-                f(left_note(who, how));
+                f();
             }
         }
     }
@@ -1423,9 +1395,9 @@ mod win {
             }
         }
 
-        /// The watcher's notes, in order; tests that arm it take `ONE` first,
-        /// since the generation and the note sink are process-wide.
-        static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        /// How often the watcher turned split off; tests that arm it take
+        /// `ONE` first, since the generation and this are process-wide.
+        static TURNED: Mutex<u32> = Mutex::new(0);
         static ONE: Mutex<()> = Mutex::new(());
 
         fn throwaway(x: i32) -> Own {
@@ -1453,37 +1425,37 @@ mod win {
             own
         }
 
-        /// The notes said within `ms`, once at least one is in.
-        fn notes_within(ms: u64) -> Vec<String> {
+        /// How often split was turned off within `ms`, once it was at all.
+        fn turned_within(ms: u64) -> u32 {
             let start = std::time::Instant::now();
             while start.elapsed() < std::time::Duration::from_millis(ms) {
-                if !NOTES.lock().unwrap().is_empty() {
-                    // A second note would come right behind the first.
+                if *TURNED.lock().unwrap() > 0 {
+                    // A second time would come right behind the first.
                     std::thread::sleep(std::time::Duration::from_millis(200));
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            std::mem::take(&mut *NOTES.lock().unwrap())
+            std::mem::take(&mut *TURNED.lock().unwrap())
         }
 
         /// Two windows "split" and watched, then `leave` done to them.
-        fn watched(leave: impl FnOnce(HWND, HWND)) -> Vec<String> {
+        fn watched(leave: impl FnOnce(HWND, HWND)) -> u32 {
             let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
             unsafe {
                 SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             }
-            watch::when_left(|note| NOTES.lock().unwrap().push(note));
-            NOTES.lock().unwrap().clear();
+            watch::when_left(|| *TURNED.lock().unwrap() += 1);
+            *TURNED.lock().unwrap() = 0;
             let (wall, terminal) = (throwaway(100), throwaway(520));
             let generation = watch::disarm();
             watch::arm(generation, wall.0 .0 as isize, terminal.0 .0 as isize);
             // Past the settle and the hooks going in.
             std::thread::sleep(std::time::Duration::from_millis(1200));
             leave(wall.0, terminal.0);
-            let said = notes_within(2000);
+            let turned = turned_within(2000);
             watch::disarm();
-            said
+            turned
         }
 
         fn nudge(h: HWND, dx: i32, dw: i32) {
@@ -1493,56 +1465,41 @@ mod win {
         }
 
         #[test]
-        fn each_way_of_leaving_turns_split_off_once_and_says_which_window() {
+        fn each_way_of_leaving_turns_split_off_once() {
             use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-            let t = "the fleet terminal";
-            for (case, leave, expected) in [
+            for (case, leave) in [
                 (
                     "drag",
                     Box::new(|_, t| nudge(t, 60, 0)) as Box<dyn FnOnce(HWND, HWND)>,
-                    format!("Split off: {t} moved, so both windows stay where they are."),
                 ),
-                (
-                    "resize",
-                    Box::new(|_, t| nudge(t, 0, -80)),
-                    format!("Split off: {t} moved, so both windows stay where they are."),
-                ),
+                ("resize", Box::new(|_, t| nudge(t, 0, -80))),
                 (
                     "maximize",
                     Box::new(|_, t| unsafe {
                         let _ = ShowWindow(t, SW_SHOWMAXIMIZED);
                     }),
-                    format!("Split off: {t} was maximized, so both windows stay where they are."),
                 ),
                 (
                     "minimize",
                     Box::new(|_, t| unsafe {
                         let _ = ShowWindow(t, SW_MINIMIZE);
                     }),
-                    format!("Split off: {t} was minimized, so both windows stay where they are."),
                 ),
                 (
                     "close",
                     Box::new(|_, t| unsafe {
                         let _ = DestroyWindow(t);
                     }),
-                    format!("Split off: {t} was closed, so both windows stay where they are."),
                 ),
-                (
-                    "wall dragged",
-                    Box::new(|w, _| nudge(w, -60, 0)),
-                    "Split off: the wall moved, so both windows stay where they are.".to_string(),
-                ),
+                ("wall dragged", Box::new(|w, _| nudge(w, -60, 0))),
                 (
                     "wall closed (hidden)",
                     Box::new(|w, _| unsafe {
                         let _ = ShowWindow(w, SW_HIDE);
                     }),
-                    "Split off: the wall was closed, so both windows stay where they are."
-                        .to_string(),
                 ),
             ] {
-                assert_eq!(watched(leave), vec![expected], "{case}");
+                assert_eq!(watched(leave), 1, "{case}");
             }
         }
 
@@ -1563,19 +1520,16 @@ mod win {
                 ),
             ];
             for (case, leave) in quiet {
-                assert!(watched(leave).is_empty(), "{case}");
+                assert_eq!(watched(leave), 0, "{case}");
             }
             // A window moved by the split itself, before the watch is armed.
             let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-            NOTES.lock().unwrap().clear();
+            *TURNED.lock().unwrap() = 0;
             let (wall, terminal) = (throwaway(100), throwaway(520));
             let generation = watch::disarm();
             watch::arm(generation, wall.0 .0 as isize, terminal.0 .0 as isize);
             nudge(terminal.0, 30, 0);
-            assert!(
-                notes_within(1500).is_empty(),
-                "the settle is the split's own"
-            );
+            assert_eq!(turned_within(1500), 0, "the settle is the split's own");
             watch::disarm();
         }
 
@@ -1870,20 +1824,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_split_prefs_json_refused_still_says_it_split_and_that_it_is_not_kept() {
-        assert_eq!(
-            with_save_note(Ok("Split.".into()), true),
-            Ok("Split.".into())
-        );
-        let said = with_save_note(Ok("Split.".into()), false).unwrap();
-        assert!(
-            said.starts_with("Split. ") && said.contains("not kept after a restart"),
-            "{said}"
-        );
-        assert_eq!(
-            with_save_note(Err("Could not split.".into()), false),
-            Err("Could not split.".into())
-        );
+    fn a_split_that_worked_says_only_that_it_was_not_saved() {
+        assert_eq!(save_note(true), "");
+        assert!(save_note(false).starts_with("prefs.json could not be saved"));
     }
 
     #[test]
@@ -2149,20 +2092,6 @@ mod tests {
             None,
             "no frame says nothing"
         );
-    }
-
-    #[test]
-    fn the_note_names_the_window_and_how_it_left() {
-        assert_eq!(
-            left_note("the fleet terminal", Left::Maximized),
-            "Split off: the fleet terminal was maximized, so both windows stay where they are."
-        );
-        assert_eq!(
-            left_note("the wall", Left::Hidden),
-            left_note("the wall", Left::Closed),
-            "the wall's close hides it"
-        );
-        assert!(left_note("the wall", Left::Moved).contains("the wall moved,"));
     }
 
     #[test]

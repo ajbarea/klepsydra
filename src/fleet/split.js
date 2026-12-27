@@ -2,7 +2,7 @@
 // the fleet terminal on the right. The app places both windows and remembers
 // the choice; this wires the wall's toggle to it. Free of the DOM so it can be
 // unit tested with stand-ins.
-import { press, say } from "./dom.js";
+import { press } from "./dom.js";
 
 /** The toggle's name, the same pressed or not (a toggle button's state is aria-pressed). */
 export const SPLIT_LABEL = "Split with terminal";
@@ -13,8 +13,8 @@ export const SPLIT_LABEL = "Split with terminal";
  * does only on Windows. Pressed only once a split has landed; a saved choice
  * is applied when the wall loads. Resolves once the saved choice has loaded.
  * Through `follow`, the app says when a window left the split (the toggle
- * turns off and the note says which window, with nothing moved back) or when
- * the user snapped both windows into it (the toggle turns on).
+ * turns off, with nothing moved back) or when the user snapped both windows
+ * into it (the toggle turns on). The note says only what went wrong.
  */
 export function wireSplit({ button, note, invoke, app, follow }) {
   button.hidden = true;
@@ -32,9 +32,7 @@ export function wireSplit({ button, note, invoke, app, follow }) {
     (saved) => {
       button.hidden = false;
       follow?.("split_subscribe", (said) => {
-        if (typeof said?.on !== "boolean") return;
-        show(said.on);
-        say(note, said.note);
+        if (typeof said?.on === "boolean") show(said.on);
       }).catch(() => {});
       if (saved === true) turn(true);
     },

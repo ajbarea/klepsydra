@@ -790,16 +790,26 @@ def fold_spares_the_busy(wall):
     seen = undo.is_visible()
     if seen:
         undo.click()
-    page.wait_for_timeout(5600)
+    page.wait_for_timeout(200)
+    undone = [card.is_visible(), page.evaluate(FOCUS)]
+    wall.check(not undone[0] and undone[1][2], "its End undone, it folds with no word of it, and the focus goes to the line", undone)
+    page.wait_for_timeout(5400)
     sent = page.evaluate("window.__calls.filter(([c]) => c === 'end_session').length")
     wall.check(seen and sent == 0, "an End under way keeps its card and its Undo in sight as the wall fills", [seen, sent])
-    # Its words stay 8 s; then it folds, and the line counts it with no snapshot to tell it to.
+    # A failure's words stay 8 s; then it folds, and the line counts it with no snapshot to tell it to.
+    refill(page, with_done(4))
+    page.evaluate("window.__fails = { jump_to_terminal: 'No terminal tab shows it.' }")
+    card.locator(".jump").click()
+    page.wait_for_timeout(200)
+    refill(page, with_done(24))
     counted = "[[...document.querySelectorAll('#wall > .card.tone-done')].filter((c) => !c.checkVisibility()).length, parseInt(document.querySelector('#done-strip .fold-count').textContent)]"
     kept = [card.is_visible(), *page.evaluate(counted)]
-    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key, timeout=6000)
+    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key, timeout=10000)
     page.wait_for_timeout(50)
     gone = page.evaluate(counted)
-    wall.check(kept[0] and kept[1] == kept[2] and gone == [kept[1] + 1, kept[1] + 1], "a finished card whose note runs out joins the line, which counts it at once", [kept, gone])
+    want = {"with its note": {"card shown": True, "cards folded": 5, "line counts": 5}, "note run out": {"cards folded": 6, "line counts": 6}}
+    got = {"with its note": dict(zip(["card shown", "cards folded", "line counts"], kept, strict=True)), "note run out": dict(zip(["cards folded", "line counts"], gone, strict=True))}
+    wall.check(got == want, "a finished card whose note runs out joins the line, which counts it at once", {"got": got, "expected": want})
     page.close()
 
 
@@ -4319,7 +4329,7 @@ def shifted(value, by):
 # Stands in for the Tauri runtime. In the app the wall's only feed is
 # fleet_subscribe, which hands a Channel the snapshot (ipc.js `follow`); the
 # queue file's queue_subscribe gets nothing; every other command is recorded
-# in window.__calls and answers "ok".
+# in window.__calls and answers "ok", or nothing where the app says nothing of what worked (#1177).
 TAURI_STUB = """
 window.__calls = [];
 window.__TAURI__ = { core: {
@@ -4372,6 +4382,8 @@ window.__TAURI__ = { core: {
     if (window.__fails && window.__fails[cmd]) { window.__calls.push([cmd, args]); return Promise.reject(window.__fails[cmd]); }
     if (cmd === 'end_session' && window.__hold) { window.__calls.push([cmd, args]); return window.__hold; }
     window.__calls.push([cmd, args]);
+    if (['jump_to_terminal', 'launch_session', 'set_split_mode'].includes(cmd)) return Promise.resolve('');
+    if (['cancel_wrapup', 'clear_session', 'end_session', 'open_folder', 'open_github'].includes(cmd)) return Promise.resolve(null);
     if (cmd === 'start_wrapup') return Promise.resolve(window.__asked ?? []);
     if (cmd === 'reply_clip') return window.__clip ? Promise.resolve(window.__clip()) : Promise.reject('No reply to play.');
     return Promise.resolve('ok');
@@ -4707,7 +4719,7 @@ def empty_state(wall):
             page.locator("#new-session").click()
             page.wait_for_timeout(200)
             sent = [page.evaluate(ACTIONS)[1:], page.locator("#room-toast .rt-text").all_inner_texts()]
-            wall.check(sent[0] == [["launch_session", {}]] and "ok" in sent[1], "+ New session sends one launch, and its note shows the answer", sent)
+            wall.check(sent == [[["launch_session", {}]], []], "+ New session sends one launch, and one that worked leaves no message, nor Ignite's", sent)
         page.close()
     page = open_app(wall, keep=lambda s: False, motion="reduce")
     got = page.evaluate(EMPTY)
@@ -5529,7 +5541,7 @@ def deliberate_end_sends_once(wall):
     sent = page.evaluate(ENDS)
     wall.check(not still and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", [still, sent])
     note = card.locator(".note").inner_text()
-    wall.check(note == "ok", "its result shows in the card's note", note)
+    wall.check(note == "", "its card says that it ended, and no note does", note)
     page.close()
 
 
@@ -5771,10 +5783,10 @@ def menu_off_until_the_call_answers(wall):
         "while end_session runs the card's menu stays disabled and will not open",
         [sent, opened],
     )
-    page.evaluate("window.__release('Ended')")
+    page.evaluate("window.__release(null)")
     page.wait_for_timeout(400)
     after = state()
-    wall.check(after[0] in (None, "false") and after[2] == "Ended", "the menu comes back once end_session answers", after)
+    wall.check(after[0] in (None, "false") and after[2] == "", "the menu comes back once end_session answers, and Ending… goes", after)
     page.close()
 
 
@@ -5898,9 +5910,9 @@ def undo_sends_nothing(wall):
     page.wait_for_timeout(6000)
     sent = page.evaluate(ENDS)
     gone = card.locator(".ending").is_hidden()
-    note = card.locator(".note").inner_text()
+    note = card.locator(".note").text_content()
     back = page.evaluate("document.activeElement === document.querySelector('.card .menu:focus')")
-    wall.check(not sent and gone and note == f"{name} keeps running" and back, "Undo within 5 s sends nothing and hands focus back to the menu", [sent, gone, note, back])
+    wall.check(not sent and gone and note == "" and back, "Undo within 5 s sends nothing, hands focus back to the menu and needs no message", [sent, gone, note, back])
     page.close()
 
 
@@ -7300,8 +7312,8 @@ def split_toggle(wall):
     page.wait_for_timeout(100)
     after = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
-    ok = calls == [["get_split_mode", None], ["set_split_mode", {"on": True}]] and after[1] == "true" and after[4] == "ok"
-    wall.check(ok, "a click calls set_split_mode and the toggle turns on once it answers", [calls, after])
+    ok = calls == [["get_split_mode", None], ["set_split_mode", {"on": True}]] and after[1] == "true" and after[4] == ""
+    wall.check(ok, "a click calls set_split_mode and the toggle turns on once it answers, with no message", [calls, after])
     # Shots of the bar: KLEPSYDRA_SPLIT_SHOT=<dir>/<prefix>, -on.png and -off.png added.
     shot = os.environ.get("KLEPSYDRA_SPLIT_SHOT")
     # The toolbar row, from the left edge to past the toggle's note.
@@ -7310,27 +7322,40 @@ def split_toggle(wall):
       return { x: 0, y: Math.max(0, top), width: innerWidth, height: b.bottom - top + 24 }; }"""
     if shot:
         page.screenshot(path=f"{shot}-on.png", clip=page.evaluate(bar))
-    said = "Split off: the fleet terminal was maximized, so both windows stay where they are."
-    page.evaluate("(n) => window.__split.onmessage({ on: false, note: n })", said)
+    page.evaluate("window.__split.onmessage({ on: false })")
     page.wait_for_timeout(100)
     left = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
-    ok = left[1] == "false" and left[4] == said and len(calls) == 2
-    wall.check(ok, "a window leaving the split unchecks the toggle and says why, with nothing put back", [left, calls])
+    ok = left[1] == "false" and left[4] == "" and len(calls) == 2
+    wall.check(ok, "a window leaving the split turns the toggle off for a screen reader too, with no message and nothing put back", [left, calls])
     if shot:
         page.screenshot(path=f"{shot}-off.png", clip=page.evaluate(bar))
     page.click("#split")
     page.wait_for_timeout(100)
     again = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
-    wall.check(again[1] == "true" and calls[-1] == ["set_split_mode", {"on": True}], "one click snaps it back", [again, calls])
+    wall.check(again[1] == "true" and again[4] == "" and calls[-1] == ["set_split_mode", {"on": True}], "one click snaps it back", [again, calls])
+    # A split that cannot be made says why, once however often it is tried (#1177).
+    page.click("#split")
+    page.wait_for_timeout(100)
+    page.evaluate("window.__fails = { set_split_mode: 'The fleet terminal is not open, so nothing moved.' }")
+    for _ in range(3):
+        page.click("#split")
+        page.wait_for_timeout(100)
+    failed = [page.evaluate(state)[1], page.locator("#room-toast .rt-text").all_inner_texts()]
+    wall.check(failed == ["false", ["The fleet terminal is not open, so nothing moved."]], "three splits that fail leave one message, with the reason", failed)
+    page.evaluate("window.__fails = {}")
+    page.click("#split")
+    page.wait_for_timeout(100)
+    worked = [page.evaluate(state)[1], page.locator("#room-toast .rt-text").all_inner_texts()]
+    wall.check(worked == ["true", []], "one that works takes the message away", worked)
     page.close()
 
 
 def one_toast_no_header_shift(wall):
-    """Toggling Split overlays one toast without moving any header element,
+    """A Split that fails overlays one toast without moving any header element,
     the live region exists before the first message, hover pauses the timer,
-    close and Escape dismiss, and a fourth toast drops the oldest (#690)."""
+    close and Escape dismiss, and a newer one takes its place (#690, #1177)."""
     for scheme in ("dark", "light"):
         for width, height in ((1920, 1000), (390, 844)):
             page = open_app(wall, width, height)
@@ -7349,7 +7374,7 @@ def one_toast_no_header_shift(wall):
               }).observe({ type: 'layout-shift', buffered: false });
               const inv = window.__TAURI__.core.invoke;
               window.__TAURI__.core.invoke = (c, a) => {
-                if (c === 'set_split_mode') return Promise.resolve(a.on ? 'Split: the wall on the left, the fleet terminal on the right.' : 'Split off: both windows are back where they were.');
+                if (c === 'set_split_mode') return Promise.reject('The fleet terminal is not open.');
                 return inv(c, a);
               };
             }""")
@@ -7364,13 +7389,13 @@ def one_toast_no_header_shift(wall):
             shifts = page.evaluate("window.__shifts")
             toast_text = page.locator("#room-toast .rt-text").first.inner_text()
             wall.check(
-                before_rects == after_rects and sum(shifts) == 0 and toast_text.startswith("Split:"),
-                f"toggling Split moves no header element and causes zero layout shift ({scheme} {width})",
+                before_rects == after_rects and sum(shifts) == 0 and toast_text == "The fleet terminal is not open.",
+                f"a message moves no header element and causes zero layout shift ({scheme} {width})",
                 {"shifts": shifts, "toast": toast_text},
             )
             page.close()
 
-    # Hover pauses the timer; close button and Escape dismiss; a fourth toast drops the oldest; errors use role=alert.
+    # Hover pauses the timer; close button and Escape dismiss; a newer one takes its place; errors use role=alert.
     page = open_app(wall, 1920, 1000)
     page.clock.install()
     page.evaluate("""() => {
@@ -7411,12 +7436,12 @@ def one_toast_no_header_shift(wall):
     after_esc = page.locator("#room-toast .rt-item").count()
     wall.check(after_esc == 0, "Escape dismisses the toast", after_esc)
 
-    # A fourth toast drops the oldest, newest on top.
+    # A newer message of one button takes the older one's place (#1177).
     for _ in range(4):
         page.click("#split")
         page.wait_for_timeout(30)
     texts = page.evaluate("[...document.querySelectorAll('#room-toast .rt-item .rt-text')].map((e) => e.textContent)")
-    wall.check(len(texts) == 3 and texts[0] == "Split 7" and texts[-1] == "Split 5", "at most 3 toasts stack, newest on top, 4th drops oldest", texts)
+    wall.check(texts == ["Split 7"], "one button shows one message, its newest", texts)
 
     # Errors use role=alert.
     page.evaluate("""() => {
@@ -8839,6 +8864,77 @@ def water_clock_orchestrator_handovers(wall):
 HEADLESS_SAID = """() => { const row = document.querySelector('#water-clock .src[data-key="h"]'), top = row.getBoundingClientRect().top;
   const tag = [...document.querySelectorAll('#wc-band .edge')].find((e) => Math.abs(e.getBoundingClientRect().top - top) < 8);
   return [row.getAttribute('aria-label'), tag ? [tag.querySelector('.w').textContent, tag.querySelector('.d').textContent] : null]; }"""
+
+
+def delegated_runs_named(wall):
+    """#1185: a job of `fleet delegate` has a name, so its run on the Timeline does too: pointing at the folded row lists
+    what ran then, each by name and engine; unfolded, pointing at a run says its name, its engine and how it ended. A name
+    is text, whatever it holds."""
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    end = day["end"]
+    name = "Papers <b>on</b> agent safety"
+    for i, (title, engine, states) in enumerate([
+        (name, "agy", [[end - 9000, "working"], [end - 5000, "done"], [end - 4900, "ended"]]),
+        ("First look at #1190", "copilot", [[end - 8000, "working"], [end - 5500, "error"], [end - 5400, "ended"]]),
+        ("Just over", "agy", [[end - 600, "new"], [end - 599, "working"], [end - 20, "done"]]),
+        ("Just begun", "agy", [[end - 1, "new"]]),
+        ("Out of time", "agy", [[end - 7500, "working"], [end - 3900, "ended"]]),
+        ("Never worked", "copilot", [[end - 20000, "new"], [end - 19800, "ended"]]),
+        ("Left open", "agy", [[end - 90000, "working"], [end - 89000, "done"]]),
+        ("Left then gone", "agy", [[end - 90000, "working"], [end - 89000, "done"], [end - 3000, "ended"]]),
+    ]):
+        day["sessions"][f"0d000000-0000-4000-8000-00000000000{i}"] = {
+            "states": states, "tools": [], "ships": [],
+            "who": {"name": title, "engine": engine, "repo": "klepsydra", "branch": "main", "face": "af_bella", "pane": False, "orch": False}}
+    page = wall.browser.new_page(viewport={"width": 1920, "height": 1080})
+    watch(page)
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=16&perf")
+    painted(page, "document.querySelectorAll('#wall > .card').length === 16")
+    page.keyboard.press("t")
+    day_drawn(page)
+    painted(page, "window.__clockRunLabels().length >= 8")
+    labels = page.evaluate("window.__clockRunLabels()")
+    wall.check("Just over \u00b7 done" in labels and "Just begun \u00b7 running" in labels and "ajsoftworks \u00b7 running" in labels, "a job whose turn is over is done before its process is marked gone", labels)
+    wall.check("Out of time \u00b7 ended" in labels, "a job whose process went while it worked has ended, not more", labels)
+    wall.check("Never worked \u00b7 ended" in labels, "nor is one done that never worked", labels)
+    wall.check("Left open \u00b7 done" in labels and "Left then gone \u00b7 done" in labels, "a job done since before the window is done, its process alive or not", labels)
+    rivers = page.evaluate("[...document.querySelectorAll('#water-clock .src .nm')].map((e) => e.textContent)")
+    wall.check(rivers.count("Headless runs") == 1 and name not in rivers and "First look at #1190" not in rivers,
+               "a named job adds no river of its own", rivers)
+
+    def said(kind, ago, want):
+        """What the card says on the row of `kind` that has `want` there, `ago` seconds back."""
+        stage, plot = page.locator("#wc-stage").bounding_box(), page.locator("#wc-plot").bounding_box()
+        x = plot["x"] + page.evaluate("window.__clockLayout.plotW") * (1 - ago / 86400)
+        got = None
+        for y in page.evaluate("(k) => window.__clockLayout.rows.filter((r) => r.kind === k).map((r) => r.y + r.h / 2)", kind):
+            page.evaluate("(y) => { const s = document.getElementById('wc-scroll'); s.scrollTop = y - s.clientHeight / 2; }", y)
+            laid(page)
+            page.mouse.move(x, stage["y"] + y - page.evaluate("document.getElementById('wc-scroll').scrollTop"))
+            laid(page)
+            got = page.evaluate("(() => { const t = document.getElementById('wc-tip'); return t.hidden ? null : [t.innerText, t.querySelectorAll('b').length]; })()")
+            if got and want in got[0]:
+                break
+        return got
+
+    both = said("headless", 7000, "First look")
+    wall.check(both and f"{name}, Antigravity: working" in both[0] and "First look at #1190, Copilot: working" in both[0] and both[1] == 0,
+               "the folded row names each run at the pointer, with its engine", both)
+    page.locator("#water-clock .src[data-key=h]").dispatch_event("click")
+    page.wait_for_timeout(SETTLE_MS)
+    listed = page.evaluate("[...document.querySelectorAll('#wc-detail .runs li')].map((e) => e.textContent)")
+    wall.check(f"{name}, Antigravity: done" in listed and "First look at #1190, Copilot: error" in listed, "opened, the row lists the runs with how each ended", listed)
+    wall.check(page.evaluate("document.scrollingElement.scrollHeight <= innerHeight"), "and the page still fits", None)
+    page.keyboard.press("Escape")
+    page.click("#wc-legend-toggle")
+    page.locator("#water-clock button.more").click()
+    page.wait_for_timeout(SETTLE_MS)
+    first, second = said("lane", 7000, name), said("lane", 7000, "First look")
+    wall.check(first and first[0].startswith(name) and "Antigravity, klepsydra; ran " in first[0] and "Result: done" in first[0] and first[1] == 0,
+               "unfolded, a run says its name, its engine, its repo and its result", first)
+    wall.check(second and "Copilot, klepsydra; ran " in second[0] and "Result: error" in second[0], "and one that failed says so", second)
+    page.close()
 
 
 def water_clock_fits(wall):
@@ -12743,12 +12839,24 @@ def settings_keys_and_place(wall):
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate("scrollTo(0, 400)")
     was = page.evaluate("scrollY")
+    said = "[[...document.querySelectorAll('#room-toast .rt-text')].map((e) => e.textContent), document.getElementById('live').textContent]"
     page.keyboard.press("m")
     page.wait_for_timeout(100)
+    hid = page.evaluate(said)
     page.keyboard.press("m")
     page.wait_for_timeout(100)
+    back = page.evaluate(said)
+    wall.check(hid[0] == ["The meter is hidden. Press M to bring it back."] and back == [[], "The meter is back"],
+               "hidden, it says how to bring it back; back, only a screen reader is told (#1177)", [hid, back])
+    page.keyboard.press("m")
+    page.wait_for_timeout(100)
+    page.locator("#room-toast .rt-close").focus()
+    page.keyboard.press("m")
+    page.wait_for_timeout(100)
+    kept = page.evaluate("[document.activeElement.id || document.activeElement.tagName, document.querySelectorAll('#room-toast .rt-item').length]")
+    wall.check(kept == ["wall", 0], "M pressed in the meter's own message: the message goes and the focus stays on the wall", {"got": kept, "expected": ["wall", 0]})
     sent = "window.__calls.filter(([c]) => c === 'set_meter_shown').map(([, a]) => a.on)"
-    wall.check(page.evaluate(sent) == [False, True], "M hides the meter, then brings it back", page.evaluate(sent))
+    wall.check(page.evaluate(sent) == [False, True, False, True], "M hides the meter, then brings it back", page.evaluate(sent))
     page.keyboard.press("Control+,")
     page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
     page.focus("#row-ping .tog")
@@ -12758,7 +12866,7 @@ def settings_keys_and_place(wall):
         page.keyboard.press(key)
     page.wait_for_timeout(100)
     got = [page.evaluate(sent), page.evaluate(view) == before, page.evaluate("!document.getElementById('settings').hidden")]
-    wall.check(got == [[False, True], True, True], "with the page open, M, N, A, T and Ctrl+Alt+L do nothing", got)
+    wall.check(got == [[False, True, False, True], True, True], "with the page open, M, N, A, T and Ctrl+Alt+L do nothing", got)
     page.keyboard.press("Escape")
     page.wait_for_timeout(SETTLE_MS)
     now = page.evaluate("scrollY")
@@ -13360,6 +13468,7 @@ def main() -> int:
             calm_bar,
             calm_ink,
             calm_flow,
+            delegated_runs_named,
             water_clock_fits,
             water_clock_orchestrator,
             water_clock_orchestrator_handovers,
