@@ -12337,6 +12337,58 @@ def tooltip_cut(wall):
         page.wait_for_timeout(700)
         wall.check(page.evaluate(browser_suite.TIP) is None, f"{density}: text that can all be read says nothing more", page.evaluate(browser_suite.TIP))
         page.close()
+    # A tool's long name on a full card, whose line beside the figure is in parts with no box around them.
+    page = open_app(wall, 945, 1000, motion="reduce")
+    pick(page, "comfortable")
+    asks = crowd(8)
+    for s in asks["sessions"]:
+        if s["status"] == "needs_you":
+            s["reason"] = "approve mcp__claude_ai_Google_Drive__download_file_content"
+    page.evaluate("(s) => window.__channel.onmessage(s)", asks)
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate("document.querySelectorAll('dialog[open]').forEach((d) => d.close())")
+    page.wait_for_timeout(SETTLE_MS)
+    cut, bad = cut_texts(page)
+    boxless = page.evaluate("[...document.querySelectorAll('#wall > .card .ask .text')].some((e) => getComputedStyle(e).display === 'contents' && e.querySelector('[data-cut]'))")
+    wall.check(boxless and not bad, "a permission that is cut on a full card is said whole", [boxless, cut, bad])
+    page.close()
+    # The ring around a portrait is a drawing: its arc has a tip too, and Escape is the page's again once the pointer has left.
+    page = open_app(wall, 1920, 1000, motion="reduce", theme="dicebear")
+    page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "background": {"agents": 2, "shells": 1}} for s in page.snapshot["sessions"]]})
+    page.wait_for_timeout(SETTLE_MS)
+    arc = page.evaluate("""() => { for (const e of document.querySelectorAll('#wall > .card .ring')) { const r = e.getBoundingClientRect(); for (let x = r.left + 1; x < r.right; x += 2) for (let y = r.top + 1; y < r.bottom; y += 2)
+      if (document.elementFromPoint(x, y)?.closest('[data-tip]') === e) return [x, y]; } return null; }""")
+    wall.check(arc is not None, "the pointer can reach an arc of the ring", arc)
+    page.mouse.move(*arc)
+    page.wait_for_timeout(900)
+    tip = page.evaluate(browser_suite.TIP)
+    near = tip and page.evaluate("([x, y]) => { const b = document.querySelector('.tip-box').getBoundingClientRect(); return Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom)); }", arc)
+    wall.check(bool(tip) and tip["says"].startswith("Background work") and tip["whole"] and near < 120, "an arc of the ring says what it is, beside the ring", [tip, near])
+    page.close()
+    # A row that J leaves is a row again, with its title cut, under a pointer that never left it.
+    page = open_app(wall, 945, 1000, motion="reduce", init="window.__layout = 'D';")
+    todo = "# Needs you\n\n## Now\n\n" + "\n".join(f"- **Item {i}: a title long enough to run past the end of its row in the inbox, by quite a lot of words, so that it is cut {i}.** Some detail." for i in range(4))
+    page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", todo)
+    page.evaluate("document.querySelector('#needs-pill').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    for _ in range(12):  # past the sessions that wait, which stand first
+        if page.evaluate("document.querySelector('.ny-item.is-focused') !== null"):
+            break
+        page.keyboard.press("j")
+        page.wait_for_timeout(100)
+    page.wait_for_timeout(300)
+    title = "() => { const q = [...document.querySelectorAll('.ny-item')].find((e) => e.checkVisibility() && (!window.__row || e === window.__row) && (window.__row || e.classList.contains('is-focused'))); window.__row = q; const t = q.querySelector('.ny-title'), r = t.getBoundingClientRect(); return [r.x + 30, r.y + 8, t.scrollWidth > t.clientWidth]; }"
+    x, y, was = page.evaluate(title)
+    page.mouse.move(x, y)
+    page.wait_for_timeout(700)
+    page.keyboard.press("j")
+    page.wait_for_timeout(300)
+    for i in range(3):
+        page.mouse.move(x + 2 * i, y)
+    page.wait_for_timeout(700)
+    got = [was, page.evaluate(title), page.evaluate(browser_suite.TIP)]
+    wall.check(not was and got[1][2] and bool(got[2]) and got[2]["says"].startswith("Item ") and got[2]["box"][2] - got[2]["box"][0] > 330, "a title that a key leaves cut says itself, in a box wider than a button's, to a pointer that stayed on it", got)
+    page.close()
     page = open_settings(wall, 945, 1000)
     path = "C:/Users/demo/Documents/" + "a-long-folder-name/" * 5 + "needs-you.md"
     page.evaluate("(t) => { for (const e of document.querySelectorAll('#settings .path-val')) e.textContent = t; }", path)

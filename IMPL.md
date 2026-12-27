@@ -5,13 +5,14 @@
 - **Decided**:
   - Only while it is cut (Nord, Workday do the same): text that can be read says nothing again.
   - Text takes no focus and gets no Tab stop (Primer, Workday: not for static text). The keyboard's way is a card's figure, whose session view has every text uncut (#968). A button whose own label is cut says it on Tab. A link in the queue says its address on its Copy link button.
-  - `data-tip-whole` marks one line made of parts (a card's ask, which loses its middle).
-  - The style is asked once per element under the pointer, the room only when the wait is over: a pointer that passes measures nothing.
+  - `data-tip-whole` marks one line made of parts (a card's ask, which loses its middle). The tip stands at the part under the pointer: beside a standing figure the whole has no box of its own.
+  - The style is asked as the pointer moves, the room only when the wait is over. A memory of the last element saved nothing that could be measured (4 to 9 us a move with and without) and could go stale, so there is none.
   - A long note on the smallest Compact card ran out under the next card with no ellipsis (on main too): its strip is as wide as the card now.
   - A menu that opens takes the tip away, as a panel and a dialog do (PR 1's r4, a nit).
-  - The portrait's `Voice:` title went: the figure button has lain over it since #968, and the session view says it.
-- **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing.
+  - The portrait's `Voice:` title went: the figure button has lain over it since #968 (but for the "+N" chip of a card with more than five background tasks), and the session view says it.
+- **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing. In Streams, Tab to a lane whose name is cut (58 letters at 500 px) shows its card and the tooltip side by side: a pinned lane has no card, so the tooltip stays.
 - **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
+- **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left).
 - **Next**: PR 2, review rounds, green CI, merge. The app needs a build.
 
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app

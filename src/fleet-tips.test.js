@@ -51,7 +51,7 @@ function page() {
   const heard = { doc: {}, win: {} };
   const on = (at) => (type, fn, capture = false) => (heard[at][type] ??= []).push({ fn, capture: capture === true || capture?.capture === true });
   const off = (at) => (type, fn) => (heard[at][type] = heard[at][type].filter((l) => l.fn !== fn));
-  const box = Object.assign(element("tip"), { isConnected: false, open: false, showPopover() { this.open = true; }, hidePopover() { this.open = false; } });
+  const box = Object.assign(element("tip"), { append(...all) { this.children = all; }, isConnected: false, open: false, showPopover({ source }) { Object.assign(this, { open: true, source }); }, hidePopover() { this.open = false; } });
   const w = { spot: null, slid: null, focus: null, box, watching: false, sees: false, heard };
   w.body = Object.assign(element("body"), { append: (el) => Object.assign(el, { parentNode: w.body, isConnected: true }) });
   const win = { addEventListener: on("win"), getComputedStyle: (el) => el.style, MutationObserver: class {
@@ -113,6 +113,7 @@ function page() {
     if (was) w.fire("focusout", { target: was });
     if (to) w.fire("focusin", { target: to });
   };
+  w.said = () => box.children[0].textContent;
   w.drawn = () => {
     const marked = w.all().filter((b) => b.getAttribute("data-tip-on") !== null).map((b) => b.name);
     assert.ok(marked.length <= 1, `one at a time: ${marked}`);
@@ -452,6 +453,36 @@ test("text that is cut is said whole, and only while it is cut (#1127)", timed((
   assert.equal(show(w.text, { style: clamp, scrollHeight: 14 }), null, "nor under a clamp");
   assert.equal(show(w.text, { style: { ...clamp, overflowX: "visible" }, scrollHeight: 22 }), null, "what runs over its box can be read");
   assert.equal(show(w.text, { style: { ...clamp, webkitLineClamp: "none" }, scrollHeight: 22, scrollWidth: 90 }), null, "a list that scrolls is no text that is cut");
+  assert.equal(show(w.text, { style: clamp, scrollWidth: 90, clientWidth: 1 }), null, "words for a screen reader alone");
+}));
+
+test("one text in parts is said whole at the part the pointer is on, though the whole has no box (#1127)", timed(() => {
+  const w = page();
+  const lead = w.text, keep = w.ring[4], whole = element("whole");
+  Object.assign(whole, { textContent: "approve the tool", children: [lead, keep], checkVisibility: () => false }); // display: contents
+  whole.setAttribute("data-tip-whole", "");
+  for (const p of [lead, keep]) p.closest = (sel) => (sel === "[data-tip-whole]" ? whole : null);
+  w.cut(true);
+  for (const p of [lead, keep]) {
+    w.move(w.middle(p));
+    mock.timers.tick(TIP_HOVER_MS);
+    assert.equal(w.drawn(), p.name);
+    assert.equal(w.said(), "approve the tool");
+    assert.ok(w.box.classList.contains("is-text"));
+  }
+  w.move(w.middle(w.buttons[0]));
+  mock.timers.tick(TIP_HOVER_MS);
+  assert.equal(w.box.classList.contains("is-text"), false, "a button's words are no text");
+}));
+
+test("a drawing's tip has the page's element around it for its source", timed(() => {
+  const w = page();
+  const portrait = element("portrait");
+  Object.assign(w.buttons[1], { ownerSVGElement: null, parentElement: portrait });
+  w.move(w.middle(w.buttons[1]));
+  mock.timers.tick(TIP_HOVER_MS);
+  assert.equal(w.drawn(), "day");
+  assert.equal(w.box.source, portrait);
 }));
 
 test("a cut text that is hidden, with nothing under the pointer, takes its tip along", timed(() => {

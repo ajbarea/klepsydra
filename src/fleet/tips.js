@@ -38,7 +38,8 @@ const MOVES = /^(Arrow(Up|Down|Left|Right)|Home|End)$/;
  * - from when Tab or an arrow key brings the focus to one until that focus leaves, in place of a hover's. Focus that a
  *   click or a script brought names nothing.
  * Text that the page cuts short (an ellipsis, or a clamp on its lines) and that has no tip of its own is said whole the same
- * way, and only while it is cut. Text in several parts of one line is one text under a `data-tip-whole`.
+ * way, and only while it is cut. Text in several parts of one line is one text under a `data-tip-whole`; its tip stands at
+ * the part the pointer is on, as the whole may have no box of its own.
  * The tip lies over other buttons, so it takes no press: that goes to what is under it, as with the browser's own.
  * A press hides it, and so does scrolling its element out of sight, a panel that opens over it, and Escape, which does
  * nothing else then, unless the tip names Escape as its button's key: that key keeps its word (#1129). Every other key
@@ -65,14 +66,16 @@ export function wireTips(doc = document, win = doc.defaultView) {
   const cap = doc.createElement("kbd"); // the key keys.js put on the element, none of its own
   box.append(words, cap);
 
-  const parts = (el) => (el.hasAttribute("data-tip-whole") ? [...el.children] : [el]);
+  /** The whole text that `el` is, or is a part of. */
+  const textOf = (el) => el.closest("[data-tip-whole]") ?? el;
+  const parts = (text) => (text.hasAttribute("data-tip-whole") ? [...text.children] : [text]);
   /** How the page's style would cut `el`'s text: at the end of its line, or after some lines; null where it would not. */
   const cuts = (el) => {
     const s = win.getComputedStyle(el);
     return s.overflowX === "visible" ? null : s.webkitLineClamp !== "none" ? "lines" : s.textOverflow !== "clip" ? "end" : null;
   };
   /** Whether it does now. A low letter can hang a few pixels out of its line; a line that is hidden is more. */
-  const isCut = (el) => parts(el).some((p) => {
+  const isCut = (el) => parts(textOf(el)).some((p) => {
     const wide = p.scrollWidth - p.clientWidth;
     const high = p.scrollHeight - p.clientHeight;
     if ((wide <= 0 && high <= 6) || p.clientWidth <= 1) return false;
@@ -83,18 +86,18 @@ export function wireTips(doc = document, win = doc.defaultView) {
   function wordsOf(el) {
     if (el.dataset.tip) return el.dataset.tip;
     const cut = [el, ...(el.matches(PRESSED) ? el.querySelectorAll("*") : [])].find(isCut);
-    return cut ? cut.textContent.trim() : "";
+    return cut ? textOf(cut).textContent.trim() : "";
   }
-  let last = { node: null, el: null }; // a pointer that moves on one element asks for its style once
   /** What at `node` may have a tip: what has words, else the text there that the page's style would cut. */
   function tipOf(node) {
     if (!node?.closest) return null;
     const said = node.closest("[data-tip]");
-    if (said || node === last.node) return said ?? last.el;
+    if (said) return said;
+    const whole = node.closest("[data-tip-whole]");
+    if (whole) return parts(whole).find((p) => p.contains(node)) ?? whole;
     let el = node;
     while (el && !cuts(el)) el = el.parentElement;
-    last = { node, el: el && (el.closest("[data-tip-whole]") ?? el) };
-    return last.el;
+    return el;
   }
   const inside = (r, { x, y }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   /** Whether the pointer is on the tip, or on the way there from its element, on whichever side it stands. */
@@ -135,7 +138,9 @@ export function wireTips(doc = document, win = doc.defaultView) {
       fill();
       if (!before) doc.body.append(box);
       box.classList.toggle("is-next", Boolean(before)); // from one to the next it does not fade in again
-      box.showPopover({ source: shown });
+      let source = shown;
+      while (source.ownerSVGElement !== undefined) source = source.parentElement; // a drawing cannot be a popover's source
+      box.showPopover({ source });
       sight.observe(shown);
       if (!before) redraws.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open", "data-tip", "data-tip-key"] });
     } else {
