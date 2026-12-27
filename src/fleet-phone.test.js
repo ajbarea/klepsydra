@@ -94,6 +94,10 @@ test("a stream the browser closed for good (a 503 at the stream cap, a 502 while
   assert.equal(link.at(-1), true, "the wall hears the stream is back");
 });
 
+test("the phone's page has no handle between a session's picture and its words, however wide it is (#1171)", () => {
+  assert.match(read("src/fleet/viewsplit.js"), /room = served \|\| stacked\.matches \|\|[^?]*\? null/);
+});
+
 test("the served feed is wired: subscribe takes the event stream when served", () => {
   const src = read("src/fleet/feed.js");
   const sub = src.slice(src.indexOf("export function subscribe("), src.indexOf("\n}\n", src.indexOf("export function subscribe(")));
