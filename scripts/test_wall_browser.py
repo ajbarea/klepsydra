@@ -11525,6 +11525,12 @@ def settings_voices_settle(wall):
     page.wait_for_timeout(150)
     got = page.evaluate(row)
     wall.check(got == ["off", "keryx now: Off; saved: Orchestrator only"], "once the run has ended the row shows what keryx does", got)
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_function("window.__ends.length === 3")
+    page.evaluate("() => { window.__answers.get_voices_mode = () => Promise.reject('no answer'); window.__ends[2](); }")
+    page.wait_for_timeout(150)
+    got = page.evaluate(row)
+    wall.check(got == [None, "Not read: no answer"], "what keryx does could not be read: no mode is shown as set", got)
     page.close()
 
 

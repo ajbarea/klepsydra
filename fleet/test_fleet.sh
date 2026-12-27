@@ -7799,9 +7799,10 @@ echo "fleet voices: keryx follows the saved mode, live (#273)"
 # predates speak_only (0.11.0), keryx-flaky refuses speak-only once, keryx-idle
 # says yes to everything and does nothing, keryx-lingers is off but does not stop
 # at the first try, keryx-mute never sets speak_only, keryx-stuck never returns from
-# what it sets, keryx-leaves leaves a process behind, as its daemon is.
+# what it sets, keryx-leaves leaves a process behind, as its daemon is, keryx-unsure
+# is off but says it may not be.
 mkdir -p "$work/xdg/keryx"
-stub_keryx() { # DIR [old|flaky|idle|lingers|mute|stuck|leaves]
+stub_keryx() { # DIR [old|flaky|idle|lingers|mute|stuck|leaves|unsure]
   mkdir -p "$1/bin" "$1/src/keryx"
   if [[ ${2:-} == old ]]; then echo 'COMMANDS = ("on", "off")' >"$1/src/keryx/__main__.py"; else echo 'COMMANDS = ("on", "off", "speak-only")' >"$1/src/keryx/__main__.py"; fi
   cat >"$1/bin/keryx" <<EOF
@@ -7836,7 +7837,8 @@ case \$1 in
     p=\$(broken); [[ -z \$p ]] || { echo "keryx stays off: \$p" >&2; exit 1; } ;;
   off) jq '.enabled = false' "\$c" >"\$c.t" && mv "\$c.t" "\$c"
     if [[ \$mode == lingers && ! -e $1/daemon ]]; then : >"$1/daemon"; echo "the daemon has not ended" >&2; exit 1; fi
-    rm -f "$1/daemon" ;;
+    rm -f "$1/daemon"
+    [[ \$mode != unsure ]] || { echo "asked nobody" >&2; exit 1; } ;;
   speak-only) shift; if [[ \$1 == --everyone ]]; then jq '.speak_only = []' "\$c" >"\$c.t"; else jq --args '.speak_only = \$ARGS.positional' "\$@" <"\$c" >"\$c.t"; fi && mv "\$c.t" "\$c" ;;
 esac
 [[ \$mode != stuck ]] || exec sleep 60
@@ -7845,7 +7847,7 @@ EOF
 }
 stub_keryx "$work/kx"; stub_keryx "$work/kxold" old; stub_keryx "$work/kxflaky" flaky
 stub_keryx "$work/kxidle" idle; stub_keryx "$work/kxlingers" lingers
-stub_keryx "$work/kxmute" mute; stub_keryx "$work/kxstuck" stuck; stub_keryx "$work/kxleaves" leaves
+stub_keryx "$work/kxmute" mute; stub_keryx "$work/kxstuck" stuck; stub_keryx "$work/kxleaves" leaves; stub_keryx "$work/kxunsure" unsure
 kc="$work/xdg/keryx/config.json"; kcalls="$work/xdg/keryx/calls"; orch_rec=$(realpath -m "$FLEET_STATE/orchestrator.session")
 fvk() { local k=$1; shift; : >"$kcalls"; FLEET_KERYX="$k/bin/keryx" bash "$here/fleet" voices "$@" 2>/dev/null; } # KERYX-DIR [ARGS]
 fv() { fvk "$work/kx" "$@"; }
@@ -8000,8 +8002,43 @@ check "#1166: so is one that keeps other speakers" \
 vreset; echo '{}' >"$kc"
 check "#1166: so is one that does not stop" \
   "$(fvk "$work/kxlingers" off; echo "rc=$? $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 keryx is set to off, but did not stop: the daemon has not ended"
+off_failed() { jq -r '.off_failed // "none"' "$KLEPSYDRA_DIR/keryx-paths.json"; }
+check "#1176 review 2: Settings is told why, and a service pass that waits leaves it told" \
+  "$(off_failed) $(fvk "$work/kxlingers" --if-changed; off_failed)" \
+  "keryx is set to off, but did not stop: the daemon has not ended keryx is set to off, but did not stop: the daemon has not ended"
 check "#1176 review: and tried again, it is not taken for stopped while its daemon runs" \
   "$(fvk "$work/kxlingers" off) $(cat "$kcalls") $(ls "$work/kxlingers/daemon" 2>/dev/null)" "voices: off (changed: enabled) off "
+check "#1176 review 2: and once it has stopped, Settings is told of nothing" "$(off_failed)" "none"
+vreset; echo '{}' >"$kc"
+check "#1176 review 2: an off that does nothing is a failure" \
+  "$(fvk "$work/kxidle" off; echo "rc=$? [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)] $(off_failed)")" "rc=1 [] keryx is still on"
+echo '{"enabled": false}' >"$kc"; : >"$work/kxidle/daemon"
+check "#1176 review 2: so is one that leaves the daemon running, though it says yes" \
+  "$(fvk "$work/kxidle" off; echo "rc=$? $(off_failed)")" "rc=1 keryx is set to off, but did not stop"
+rm -f "$work/kxidle/daemon"; echo '{}' >"$kc"
+check "#1176 review 2: and one that says it may not have stopped" \
+  "$(fvk "$work/kxunsure" off; echo "rc=$? $(off_failed)")" "rc=1 keryx is set to off, but did not stop: asked nobody"
+echo '{"speed": "fast", "enabled": false}' >"$kc"
+check "#1176 review 2: another mode that fails says nothing of it" "$(fv heph; echo "rc=$? $(off_failed)")" "rc=1 keryx is set to off, but did not stop: asked nobody"
+echo '{}' >"$kc"
+printf '{"heph":"stale"}\n' >"$kp"
+(flock 9; sleep 1; printf '{"heph":"stale","off_failed":"told meanwhile"}\n' >"$kp") 9>>"$FLEET_STATE/keryx-paths.lock" &
+sleep 0.3; fv --if-changed >/dev/null; wait "$!"
+check "#1176 review 2: two runs that write at once keep it" "$(jq -r .heph "$kp") $(off_failed)" "$orch_rec told meanwhile"
+check "#1176 review 2: one that is set ends it" "$(fv heph; off_failed)" $'voices: heph (changed: speak_only)\nnone'
+# --check: what it was not told, or what still runs, is never plain "applied".
+check "#1176 review 2: --check says when keryx gives no answer" \
+  "$(fvk "$work/kxfail" --check; echo "rc=$?")" $'applied heph; keryx did not say whether it is on now\nrc=0'
+check "#1176 review 2: and when no keryx is installed any more, which Settings is told too" \
+  "$(FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices --if-changed 2>&1; jq -c .missing "$KLEPSYDRA_DIR/keryx-paths.json"; FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices --check; fv --if-changed; jq -c .missing "$KLEPSYDRA_DIR/keryx-paths.json")" \
+  $'true\napplied heph; keryx is not installed now\nnull'
+"$work/kx/bin/keryx" off; : >"$work/kx/daemon"
+lives="keryx is set to off, but still runs and may speak (keryx off stops it)"
+check "#1176 review 2: --check says when keryx, turned off by hand, still runs" "$(fv --check; echo "rc=$?")" "applied heph; $lives"$'\nrc=1'
+fv off >/dev/null; : >"$work/kx/daemon"
+check "#1176 review 2: and after Off too" "$(fv --check; echo "rc=$?")" "applied off; $lives"$'\nrc=1'
+rm -f "$work/kx/daemon"; echo '{"speed": "fast", "enabled": false}' >"$kc"
+check "#1176 review 2: Off over a setting keryx cannot read is off all the same" "$(fv --check; echo "rc=$?")" $'applied off\nrc=0'
 # A mode applied before says nothing of keryx once a run has begun to change it:
 # one that fails, or is killed, is not applied, whichever mode it was for.
 vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"
@@ -8021,7 +8058,10 @@ vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"; killed_run heph
 check "#1176 review: a run killed over a broken config leaves nothing applied, and nobody but the orchestrator speaking" \
   "$(fv --check; echo "rc=$?") $(jq -c '[.enabled, .speak_only]' "$kc")" $'heph not applied (last applied: none): fleet voices applies it\nrc=1 '"[false,[\"$orch_rec\"]]"
 check "#1176 review: and the service's next pass sets it" "$(fv --if-changed; fv --check)" $'voices: heph (changed: enabled)\napplied heph'
-killed_run everyone; printf '{"voices":"heph"}' >"$KLEPSYDRA_DIR/prefs.json"
+vreset; echo '{}' >"$kc"; killed_run off
+check "#1176 review 2: an Off killed is not shown as off" "$(jq -c .enabled "$kc") $(off_failed)" "false fleet voices has not finished turning it off"
+check "#1176 review 2: until the service's next pass finds it is" "$(fv --if-changed; off_failed)" $'voices: off (keryx already matches)\nnone'
+fv heph >/dev/null; killed_run everyone; printf '{"voices":"heph"}' >"$KLEPSYDRA_DIR/prefs.json"
 check "#1176 review: a run for another mode, killed, and the old mode chosen again: set again, not taken as applied" \
   "$(jq -c .speak_only "$kc") $(fv --if-changed) $(jq -c .speak_only "$kc")" "[] voices: heph (changed: speak_only) [\"$orch_rec\"]"
 # keryx changed by hand since: --check says so.

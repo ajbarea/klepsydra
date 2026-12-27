@@ -119,23 +119,32 @@ wait_after_failure() {
 # Name keryx's config and the orchestrator's session file in klepsydra's data
 # folder (keryx-paths.json), so Settings reads keryx's own state on each
 # menu open with no process of its own: the config as a path Windows opens
-# (wslpath -w), else as it is. Rewritten only when it changes.
-publish_paths() {
-  local f=$KLEPSYDRA_DIR/keryx-paths.json cfg want tmp
+# (wslpath -w), else as it is. With them, what that config does not show: that no
+# keryx is installed (missing), and why a keryx set to off may still speak
+# (off_failed), kept until a mode is set. Rewritten only when it changes, one
+# process at a time.
+publish_paths() { # [OFF_FAILED, empty for none]
+  local f=$KLEPSYDRA_DIR/keryx-paths.json cfg want tmp off missing=true
   [[ -d $KLEPSYDRA_DIR ]] || return 0
+  exec 9>>"$FLEET_STATE/keryx-paths.lock"
+  flock -w 5 9
+  if (( $# )); then off=$1; else off=$(jq -r '.off_failed // "" | strings' "$f" 2>/dev/null); fi
+  [[ -z $(keryx_bin) ]] || missing=false
   cfg=$(wslpath -w -- "$KERYX_CONFIG" 2>/dev/null) || cfg=$KERYX_CONFIG
   [[ -n $cfg ]] || cfg=$KERYX_CONFIG
-  want=$(jq -cn --arg c "$cfg" --arg h "$ORCH_SESSION" '{config: $c, heph: $h}') || return 0
+  want=$(jq -cn --arg c "$cfg" --arg h "$ORCH_SESSION" --arg off "$off" --argjson missing "$missing" '{config: $c, heph: $h}
+    + if $missing then {missing: $missing} else {} end + if $off == "" then {} else {off_failed: $off} end') || return 0
   [[ $(cat -- "$f" 2>/dev/null) == "$want" ]] && return 0
   tmp=$(mktemp "$f.XXXXXX") || return 0
   if printf '%s\n' "$want" >"$tmp"; then mv -f -- "$tmp" "$f"; else rm -f -- "${tmp:?}"; fi
 }
 # Record MODE as applied in one step (a lock-free --check never reads it half-written).
-record_applied() { printf '%s\n' "$1" >"$APPLIED.tmp" && mv -f -- "$APPLIED.tmp" "$APPLIED"; rm -f -- "${FAILED:?}"; }
+# Settings is told first: a run killed between the two is tried again.
+record_applied() { (publish_paths ""); printf '%s\n' "$1" >"$APPLIED.tmp" && mv -f -- "$APPLIED.tmp" "$APPLIED"; rm -f -- "${FAILED:?}"; }
 # Read-only first, without the lock (voices.applied changes only under it, and
 # prefs.json, the app's too, by an atomic rename): --check, and the service's
 # pass when nothing is to be done, never wait behind an apply.
-[[ $run == check ]] || publish_paths
+[[ $run == check ]] || (publish_paths)
 if [[ -z $mode ]]; then
   mode=$(saved_mode) applied=$(cat "$APPLIED" 2>/dev/null)
   if [[ $run == check ]]; then
@@ -144,15 +153,18 @@ if [[ -z $mode ]]; then
       KERYX_END=$((SECONDS + 10)) # fleet doctor waits on it
       want "$mode"
       if [[ -z $bin ]]; then
-        echo "applied $mode"
+        echo "applied $mode; keryx is not installed now"
       elif ! keryx_ask; then
         echo "applied $mode; keryx did not say whether it is on now"
+      elif [[ $mode != off && -n $problem ]]; then
+        echo "$mode was applied, but keryx is off now: $problem (fleet voices $mode turns it on, or says what to fix)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
+        exit 1
+      elif [[ $is_on == false && $runs == true ]]; then
+        echo "applied $mode; keryx is set to off, but still runs and may speak (keryx off stops it)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
+        exit 1
       elif [[ $mode == off ]]; then
         # Turned on by hand since: AJ's choice, as below.
         if [[ $is_on == true ]]; then echo "applied off; keryx is on now (turned on by hand?)"; else echo "applied off"; fi
-      elif [[ -n $problem ]]; then
-        echo "$mode was applied, but keryx is off now: $problem (fleet voices $mode turns it on, or says what to fix)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
-        exit 1
       elif [[ $is_on == false ]]; then
         # Turned off by hand since: AJ's choice, named, not a fault.
         echo "applied $mode; keryx is off now (turned off by hand?)"
@@ -239,6 +251,8 @@ fi
 # From the first change on, no mode is applied until keryx holds one: a run that
 # fails or is killed here leaves keryx in between.
 rm -f -- "${APPLIED:?}"
+# keryx's config says off before its daemon has ended.
+(( need_on )) && [[ $want_on == false ]] && (publish_paths "fleet voices has not finished turning it off")
 changed="" failed="" said=""
 # Who may speak first, so nobody else does once keryx is on: speak-only sets a file
 # keryx cannot read aside too, and the new one is off until `on`.
@@ -268,7 +282,7 @@ elif [[ $is_on != "$want_on" ]]; then
   why="keryx is still on"
 elif [[ $want_on == true && $is_only != "$want_only" ]]; then
   why="keryx is on, but not for the sessions this mode names"
-elif [[ $want_on == false && -n $failed ]]; then
+elif [[ $want_on == false && ( -n $failed || $runs == true ) ]]; then
   why="keryx is set to off, but did not stop" # its daemon may still speak
 fi
 if [[ -n $why ]]; then
@@ -277,6 +291,7 @@ if [[ -n $why ]]; then
   kind=other
   [[ $failed == "speak_only(keryx<0.12.0) " ]] && kind=old
   [[ -n $problem$said ]] && why+=": ${problem:-$said}"
+  [[ $want_on == true ]] || (publish_paths "$why")
   printf '%s %s %s %s\n%s\n' "$mode" "$(date +%s)" "$kind" "$bin" "$why" >"$FAILED"
   flog ERROR "voices: keryx could not be set to the saved mode" event=fleet.voices.not_set mode="$mode" failed="${failed% }" changed="${changed% }" why="$why" keryx="$bin" timeout_s="$KERYX_WAIT_S"
   err "voices: $mode not fully applied: $why"

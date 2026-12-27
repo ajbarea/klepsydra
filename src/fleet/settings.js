@@ -854,6 +854,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         if (counts()) show(row.id, view);
       } catch (err) {
         log.warn(`settings: ${row.id} was not read again`, err);
+        // What was chosen is no answer to what came of it.
+        if (mine === settling) show(row.id, { ...viewOf(row), note: `Not read: ${why(err)}` });
       }
     };
     const once = async (value) => {

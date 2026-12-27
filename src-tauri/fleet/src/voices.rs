@@ -210,14 +210,31 @@ fn read_config(path: &Path) -> Result<String, Refused> {
     }
 }
 
-/// Where keryx's config is and the orchestrator's session file, from the
-/// paths file in data folder `dir`; `None` until `fleet voices` has run.
-pub fn paths(dir: &Path) -> Option<(PathBuf, String)> {
+/// What `fleet voices` keeps in the paths file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Paths {
+    config: PathBuf,
+    /// The orchestrator's session file.
+    heph: String,
+    /// No keryx is installed, whatever a config left behind says.
+    missing: bool,
+    /// Why a keryx whose config says off may still speak: an Off that failed, or
+    /// that has not finished.
+    off_failed: Option<String>,
+}
+
+/// The paths file in data folder `dir`; `None` until `fleet voices` has run.
+pub fn paths(dir: &Path) -> Option<Paths> {
     let text = bounded::read_text(&dir.join(PATHS_FILE), MAX).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
     let config = v.get("config")?.as_str().filter(|s| !s.is_empty())?;
     let heph = v.get("heph")?.as_str()?;
-    Some((PathBuf::from(config), heph.into()))
+    Some(Paths {
+        config: PathBuf::from(config),
+        heph: heph.into(),
+        missing: v.get("missing") == Some(&Value::Bool(true)),
+        off_failed: v.get("off_failed").and_then(Value::as_str).map(Into::into),
+    })
 }
 
 /// What Settings' Voices row shows: the mode keryx's state matches, if any,
@@ -271,10 +288,26 @@ pub fn unknown(why: &str) -> Shown {
 /// Read keryx's state afresh through data folder `dir` (blocking: the config
 /// may sit across the distro's file share).
 pub fn now(dir: &Path, saved: &str) -> Shown {
-    let Some((config, heph)) = paths(dir) else {
+    let Some(p) = paths(dir) else {
         return unknown("fleet voices has not run yet");
     };
-    shown(&state(&config), &heph, saved)
+    let no_mode = |what: &str, next: &str| Shown {
+        tick: None,
+        says: format!("keryx now: {what}; saved: {}. {next}", label(saved)),
+    };
+    if p.missing {
+        return no_mode(
+            "not found, so nobody speaks",
+            "Install the keryx plugin, then choose again.",
+        );
+    }
+    match (state(&p.config), p.off_failed) {
+        (Keryx::Off | Keryx::Broken(_), Some(why)) => no_mode(
+            &format!("may still speak ({why})"),
+            "Choose Off or another mode to try again.",
+        ),
+        (k, _) => shown(&k, &p.heph, saved),
+    }
 }
 
 /// Reads keryx's state for the settings page, on a thread the page waits on
@@ -555,6 +588,44 @@ mod tests {
         // A bare `keryx speak-only` for another session: no mode, named.
         d.write("config.json", r#"{"speak_only": ["/x"]}"#);
         assert_eq!(open(&r, &d, "heph").tick, None);
+    }
+
+    #[test]
+    fn an_off_that_failed_is_not_shown_as_off() {
+        let d = setup("off-failed");
+        let told = |more: Value| {
+            let mut v = json!({"config": d.0.join("config.json"), "heph": ORCH});
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            d.write(PATHS_FILE, &v.to_string());
+            let s = open(&Reader::default(), &d, "off");
+            (s.tick, s.says)
+        };
+        let failed = json!({"off_failed": "keryx is set to off, but did not stop"});
+        let says = "keryx now: may still speak (keryx is set to off, but did not stop); \
+            saved: Off. Choose Off or another mode to try again.";
+        for off in [r#"{"enabled": false}"#, r#"{"speed": "fast"}"#] {
+            d.write("config.json", off);
+            assert_eq!(told(failed.clone()), (None, says.into()), "{off}");
+            assert_eq!(told(json!({})).0, Some("off"), "{off}");
+        }
+        // On since: the config says it all.
+        d.write("config.json", "{}");
+        assert_eq!(told(failed).0, Some("everyone"));
+    }
+
+    #[test]
+    fn a_config_left_by_a_keryx_that_is_gone_selects_nothing() {
+        let d = setup("missing");
+        d.write(
+            PATHS_FILE,
+            &json!({"config": d.0.join("config.json"), "heph": ORCH, "missing": true}).to_string(),
+        );
+        let s = open(&Reader::default(), &d, "heph");
+        let says = "keryx now: not found, so nobody speaks; saved: Orchestrator only. \
+            Install the keryx plugin, then choose again.";
+        assert_eq!((s.tick, s.says.as_str()), (None, says));
     }
 
     #[test]

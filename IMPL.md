@@ -46,7 +46,9 @@
   - A click shows "Saved; keryx is being set."; `voices_settled` answers when the run ends and the row is read again.
   - Off over a broken file still runs `keryx off`: keryx 0.13.0 in an open session takes that file as on.
 - **Verify**: `fleet heavy cargo test -p klepsydra-fleet voices` in `src-tauri`; `make test-fleet FLEET_SHARD=misc`.
-- **Reviewed**: r1 (6b25f3b3): 2 Should-fix (a failed re-apply kept the mode applied; a click showed a mode keryx did not hold), 3 nits; all fixed.
+  - keryx's config says off before its daemon has ended, so `voices.sh` writes `off_failed` into `keryx-paths.json` before `keryx off` and takes it out once a mode is set; `missing` there says that no keryx is installed.
+- **Left**: a `keryx off` by hand that does not stop shows as Off in Settings (only `--check` asks keryx). A `fleet voices` that never starts (no WSL, no fleet commands) shows keryx's state beside the saved mode, its reason only in the app's log.
+- **Reviewed**: r1 (6b25f3b3): 2 Should-fix (a failed re-apply kept the mode applied; a click showed a mode keryx did not hold), 3 nits. r2 (50b593c0): 2 Should-fix (a failed Off shown as Off; an untested check), 2 nits. All fixed.
 - **Next**: PR #1176: a fresh review, green CI, merge. The app needs a build, the fleet scripts an install.
 
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
