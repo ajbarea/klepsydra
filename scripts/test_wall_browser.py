@@ -4707,7 +4707,7 @@ def stale_focus_never_reveals(wall):
     page.close()
 
 
-# Every view that opens over the cards, and how: a click made in the page, since a slide under way takes the pointer's.
+# The views that open over the cards on the PC (each other menu matches the same selector), and how: a click made in the page, since a slide under way takes the pointer's.
 OVER_THE_CARDS = {
     "a session": "document.querySelector('#wall > .card:not(.orchestrator) .task').click()",
     "Needs you": "document.getElementById('needs-pill').click()",
@@ -4816,6 +4816,37 @@ def views_stay_on_top(wall):
     n, of = wide.evaluate(PIXELS_APART, [before, base64.b64encode(wide.screenshot(clip=box)).decode()])
     wall.check(wide.evaluate("window.__slides") == 1 and n <= of * 0.002, "a drawer beside the wall covers no card: they slide, and none reaches it", [wide.evaluate("window.__slides"), n, of])
     wide.close()
+
+    # Where drawers dock, the slide was drawn on the whole width, so its cards would cross the new drawer.
+    docked = {}
+    for button in ("needs-pill", "ledger-open", "work-open", "whatsnew-open"):
+        wide = fed(1300)
+        tell(wide, first)
+        wide.evaluate("() => { document.activeViewTransition?.skipTransition(); window.__groups = []; window.__slides = 0; }")
+        laid(wide)
+        tell(wide, orders["change order"])
+        running = wide.evaluate("!!document.activeViewTransition")
+        wide.evaluate("(id) => document.getElementById(id).click()", button)
+        laid(wide)
+        now = wide.evaluate("[!!document.querySelector('dialog[open]:not(:modal)'), !!document.activeViewTransition]")
+        # The next cards slide beside it.
+        wide.evaluate("() => { window.__groups = []; }")
+        tell(wide, first)
+        beside = wide.evaluate("!!document.activeViewTransition")
+        if [running, *now, beside] != [True, True, False, True]:
+            docked[button] = [running, now, beside]
+        wide.close()
+    wall.check(not docked, "a drawer that docks during a slide ends it, and the next cards slide beside it", docked)
+
+    # A view in the very task of a snapshot ends a slide that has not begun. HELD_SLIDE waits for `ready`, so it would hide the error.
+    bare, errors = open_app(wall, 1000, 900, scheme="dark", keep=lambda s: s["status"] == "working"), []
+    bare.on("pageerror", lambda e: errors.append(str(e)))
+    bare.evaluate("(ss) => window.__channel.onmessage({ sessions: ss, speaking: null })", first)
+    bare.wait_for_function("!document.activeViewTransition")
+    bare.evaluate("(ss) => { window.__channel.onmessage({ sessions: ss, speaking: null }); window.__began = !!document.activeViewTransition; document.getElementById('settings-open').click(); }", orders["change order"])
+    laid(bare)
+    wall.check([bare.evaluate("window.__began"), bare.evaluate("!!document.activeViewTransition"), errors] == [True, False, []], "a view in the same task as the snapshot ends the slide before it begins, with no error", errors)
+    bare.close()
 
     page.evaluate("document.getElementById('settings-open').click()")
     page.wait_for_function(f"() => !!{OVER_NOW}")

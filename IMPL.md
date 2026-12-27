@@ -4,10 +4,12 @@
 - **Slice**: `render` in `src/fleet/wall.js` starts no view transition while anything in `OVERLAYS` (dom.js) is open, and `endUnderViews` skips a running one in the frame that a view opens in. A transition's pictures are painted over the whole page, the top layer included (MDN, `::view-transition`).
 - **Decided**:
   - The frames of the slide itself look for an open view, not an event per kind of view: a menu and the settings open by `hidden`, a popover and a dialog by their own events. `OVERLAYS` stays the one list.
-  - A drawer docked beside the wall is no overlay: the cards still slide, and none reaches it (tested at 1920).
+  - A drawer docked beside the wall is no overlay: the cards still slide, and none reaches it (tested at 1920). One that docks during a slide does end it: the slide was drawn on the whole width (tested at 1300, all four).
   - `turnTo`, the palette's fade, needed nothing: the settings hide the cards, so the fade is one picture of the page (tested).
 - **Verify**: `scripts/test_wall_browser.py views_stay_on_top` (on main, up to 98% of a view's pixels change); `node --test src/fleet-speaking.test.js src/guards.test.js`.
-- **Next**: review, green CI, merge, build.
+- **Left**: at the start of a slide the cards also cross a toast in a short window, the phone's tabs and a tooltip, as on main; none is a view.
+- **Reviewed**: r1 (fresh Opus, ff8951b6): 2 Should-fix (a drawer that docks during a slide; an unhandled rejection when a slide ends before it begins), 1 nit; all fixed.
+- **Next**: r2, green CI, merge, build.
 
 ## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides
 - **Slice**: `src/fleet/grip.js` + `grip.css` are the one handle, taken out of the side drawer, which uses it now; it knows a drag, a key and a double click, and nothing of sizes. `src/fleet/viewsplit.js` has the session view's limits and what is kept.
