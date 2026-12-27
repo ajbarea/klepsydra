@@ -141,6 +141,7 @@ export const MAX_TOASTS = 3;
  */
 export function createToast(root, doc = root?.ownerDocument) {
   const active = [];
+  let onCount = () => {};
   let hovered = false;
   const focused = () => Boolean(doc?.activeElement && root.contains(doc.activeElement));
   const paused = () => hovered || focused();
@@ -168,6 +169,7 @@ export function createToast(root, doc = root?.ownerDocument) {
       const fallback = setTimeout(finish, 200);
       item.el.addEventListener("animationend", finish, { once: true });
     }
+    onCount();
     if (runExpire) onExpire?.();
   }
 
@@ -257,6 +259,7 @@ export function createToast(root, doc = root?.ownerDocument) {
     active.unshift(item);
     root.prepend(el);
     arm(item, ms);
+    onCount();
     return item;
   }
 
@@ -268,6 +271,8 @@ export function createToast(root, doc = root?.ownerDocument) {
     },
     jumpId: () => active.find((it) => it.jump)?.jump ?? null,
     count: () => active.length,
+    /** `fn()` after a message came or went: Escape is a message's first while one is up. */
+    watch: (fn) => { onCount = fn; },
     sink: (key) => ({
       say(text, ms = NOTE_MS, opts = undefined) {
         show(text, { ...opts, ms, key, pending: ms === 0 });

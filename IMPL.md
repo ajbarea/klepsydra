@@ -8,6 +8,17 @@
 - **Verify**: `node --test src/*.test.js`; the wall suite's `open_list_moves_no_card`, `open_list_keeps_its_scrollbar`, `frame_passes_behind_him`, `one_card_shrinks_no_wall`.
 - **Next**: review, green CI, merge; then the app is built and looked at with the list open.
 
+## Branch feat/keys-1129 (#1129, part of #1125): every shown shortcut is true, and ? lists them all
+- **Slice**: `src/fleet/keys.js` is the one list. The handlers in `rooms.js`, `clock.js`, `wall.js` and `settings.js` look keys up in it; `wearKeys` puts them on a button (cap, title, `aria-keyshortcuts`); `keysheet.js` + `keysheet.css` draw the "?" sheet.
+- **Decided**: in Streams the Agents button names Esc, and T while a pinned stream, a card, a message or a drawer has Esc first. A drawer's x names Esc only while Esc shuts it. The sheet is a dialog of its own: a side drawer is one at a time and shut under Settings, and there is no shared dialog yet (said on #1125).
+- **Left out**: arrow keys inside a menu, a radio group or a slider (each control's standard keys). WCAG 2.1.4 (single letters need an off switch or a remap) is an issue of its own.
+- **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_rooms_browser.py --only sheet`, and `keys-b`, `keys-e`, `keys-e2`, `keys-e3` side by side. Three planted breaks (A back on the Agents button in Streams, a pinned stream forgotten, a key set by hand) each turn them red.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (states where a label was still untrue, and ? dead over a full or narrow Needs you) and 5 nits; all fixed but one: a menu open over the wall rests every page key, and the sheet's foot says so.
+  r2 (fresh Opus): r1's fixes hold; 1 Should-fix (the search named "/" while it had the focus) and 3 nits, all fixed.
+  r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
+  r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
+- **Next**: PR, green CI, merge. The app needs a build.
+
 ## Branch feat/hall-color (#1156): the orchestrator's card takes its color from the theme
 - **Slice**: `--hall` is his ground itself, no longer a violet mixed into the card. `palette.js` `hallOf` gives it: the seed's own hue at L 0.32 C 0.06 (light: 0.86, 0.05), and copper (48) where that hue is near amber or red (`nearCall`). `wall.css` holds the two copper ones for Warm gray and Paper; Warm brown is near amber too.
 - **Decided**: near Material 3's `primaryContainer`, tone 30 dark and 90 light. The opposite hue gave the warm themes blue again, and a neighbor hue gave them a red that reads as an error. An error's words are 30% red, not 34%, and what is done 34% green (it wore the plain green, 2.8 to 3.8:1). The test lays a ray over the ground in sRGB, as the browser does. Hues 18 to 107 are copper: 18 to 40 lie near an error's red fill (29).

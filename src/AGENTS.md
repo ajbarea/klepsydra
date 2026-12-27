@@ -30,6 +30,7 @@ This list comes from the code. Each part's own comment says how to call it.
 | Pick one | `radioGroup` in `src/fleet/radios.js` | a few choices side by side, one of them on | on or off, or a row on the settings page |
 | Setting | `ROWS` in `src/settings/registry.js` | anything a person sets and the app keeps | what one view remembers for itself, such as a drawer's width |
 | Setting's choices | `choices` in `src/settings/choices.js` | the choices of one setting, as a row or as cards with pictures | a choice outside the settings |
+| Shortcut | `wearKeys` in `src/fleet/keys.js` | the key a button names, in its cap, its title and for a screen reader | a key with no button, which the list in this file has for the "?" sheet |
 | Side drawer | `createSidePanel` in `src/fleet/sidepanel.js` | a list or a detail beside the wall, opened from the bar | a question, a menu, or the phone's own sheets |
 | Toast | `createToast` in `src/fleet/dom.js` | a short message over the page that leaves by itself, with one action at most | an answer that has a note beside its button |
 | Web link | `openInApp` in `src/fleet/dom.js` | a link to a page outside the app, such as a pull request | a button that changes something |
@@ -45,7 +46,6 @@ These still exist in several versions. The issue decides which one stays.
 | Times, lengths, dates | #1126 | `clockAt` in `src/fleet/chips.js` for a time of day |
 | Tooltips | #1127 | `wireTips` in `src/fleet/rooms.js` |
 | Empty, failed and out-of-date states | #1128 | nothing chosen yet |
-| Shortcuts | #1129 | `keyAction` in `src/fleet/rooms.js` |
 | Folding rows | #1073, #1076 | `wn-day` in `src/fleet/whatsnew.js` |
 | New session menu | #1075 | the design in the issue |
 | Buttons, on/off switches, chips, dialogs, header pop-ups, spacing | #1125 | the nearest one in the same view |
