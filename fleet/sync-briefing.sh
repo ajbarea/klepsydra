@@ -87,7 +87,7 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
   # The first of a streak is always logged; the same one again is only counted: sync_ok says how many.
   (( count > 1 )) || { level=ERROR; flog_change_end briefing-sync; }
   for kv in "$@"; do [[ $kv != said=* ]] || said=${kv#said=}; done
-  flog_change briefing-sync "$reason $log_msg $said" "$level" "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
+  flog_change briefing-sync "$reason $log_msg $(same_cause <<<"$said")" "$level" "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
   if (( count == 3 && alerted == 0 )); then
     flog ERROR "briefing sync: failing $count times in a row since $(briefing_fmt_since "$since" "$now"): $reason" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
   fi
@@ -124,9 +124,15 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
   fi
 }
 
-# What git gave as the cause: its first lines, without the advice it ends each failure with.
+# What git said without what differs from one try to the next: an address, an id, a time or a size.
+same_cause() {
+  sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9A-Fa-f]*(:[0-9A-Fa-f]*){3,}|\b[0-9a-f]{7,64}\b|\b[0-9]+ ?(ms|s|(milli)?seconds|bytes)\b/_/g'
+}
+
+# What git gave as the cause: its last lines, as a hook may print more before them, without the
+# advice it ends each failure with.
 git_said() { # OUTPUT
-  grep -vE '^(hint:|Please make sure you have|and the repository exists|[[:space:]]*$)' <<<"$1" | head -n 4
+  grep -vE '^(hint:|Please make sure you have|and the repository exists|[[:space:]]*$)' <<<"$1" | tail -n 4
 }
 
 sync_ok() {
@@ -300,8 +306,9 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
   sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(git_said "$out")"
   exit 1
 fi
-timeout -k 10 "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1
+pulled=$(timeout -k 10 "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" 2>&1)
 pull_rc=$?
+(( pull_rc == 0 )) || out=$pulled # the rebase is what failed, not the push before it
 push2_rc=0
 if (( pull_rc == 0 )) && [[ -z $(git ls-files -u) ]]; then
   out=$(timeout -k 10 "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)

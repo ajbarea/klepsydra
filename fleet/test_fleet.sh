@@ -8512,6 +8512,22 @@ bsync932 1700010016 >/dev/null
 check "#1048: the briefing sync logs another cause under the same reason at once, and its count" \
   "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.reason or .repeated) | [.event, .times // .streak // .failures, (.said // "" | capture("(?<g>gone-.)").g // "")] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
   "fleet.briefing.sync_failed|1|gone-0 fleet.briefing.sync_failed|3|gone-0 fleet.log.repeats_ended|4|gone-0 fleet.briefing.sync_failed|5|gone-1 fleet.briefing.sync_recovered|6|"
+# An address that differs at each try is the same cause.
+printf 'q932-1048-ssh\n' >"$work/brief/queue.md"
+: >"$FLEET_LOG"
+git -C "$work/brief" remote set-url origin ssh://nowhere.invalid/x.git
+for i in 1 2 3 4; do
+  said932="Connection reset by 140.82.11$i.4 port 22"
+  (( i < 4 )) || said932="Permission denied (publickey)."
+  printf '#!/usr/bin/env bash\necho "%s" >&2\nexit 255\n' "$said932" >"$work/ssh932"
+  chmod +x "$work/ssh932"
+  GIT_SSH_COMMAND="$work/ssh932" bsync932 "$((1700010020 + i))" >/dev/null
+done
+git -C "$work/brief" remote set-url origin "$url932"
+bsync932 1700010026 >/dev/null
+check "#1048: an address that moves is no other cause, and a refused key is" \
+  "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.reason or .repeated) | [.event, .times // .streak // .failures, (.said // "" | capture("(?<g>reset by|denied)").g // "")] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.briefing.sync_failed|1|reset by fleet.briefing.sync_failed|3|reset by fleet.log.repeats_ended|3|reset by fleet.briefing.sync_failed|4|denied fleet.briefing.sync_recovered|4|"
 
 # A state file cut off before its last line is no streak.
 printf 'since=1700010000\ncount=3\nalerted=1\nreason=cut off\n' >"$FLEET_STATE/sync-briefing.state"

@@ -19,7 +19,8 @@ exits 1, or 0 when there is none.
 What it does not see: a logger under a name that says nothing of it (it knows log, logger, _log and
 their like, a name given getLogger's answer, and applog and logging under an alias), one passed as an
 argument or read with getattr, a shell writer called through eval, xargs or an alias, or through a
-variable when no plain level follows, and a call inside the text of another script.
+variable when no plain level follows, and a call inside quotes: a trap's, or another script's.
+The text of a here-document is read as if it were the script's own.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ SHELL_NAME = re.compile(r"fleet(\.[a-z][a-z0-9_]*){2,}")
 NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 CALL = re.compile(rf"(?<![\w$./\"'-])([\"']?)({'|'.join(WRITERS)})\1(?=[ \t]|\\\n)")
-HIDDEN = re.compile(rf"(?:^|[;&|({{]|\b(?:then|do|else))[ \t]*(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]", re.M)
+HIDDEN = re.compile(rf"(?:(?<!\\\n)^|(?<!=)\(|[;&|){{!]|\b(?:if|elif|while|until|then|do|else))[ \t]*(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]", re.M)
 FUNCTION = re.compile(r"^([ \t]*)(?:function[ \t]+)?(\w+)[ \t]*(?:\(\))?[ \t]*\{(.*)$", re.M)
 LOGGERS = {"log", "logger", "logging", "LOG", "LOGGER", "_log", "_logger", "_LOG", "_LOGGER"}
 PLAIN = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
@@ -142,6 +143,7 @@ def shell(text: str) -> Iterator[Finding]:
 
 def names_of(tree: ast.Module) -> tuple[set[str], set[str], dict[str, tuple[int | None, str]], set[str]]:
     """What this file calls a logger, applog, applog's two writers, and logging's own plain ones."""
+    makers = {"getLogger"}
     loggers, applogs, writers, plain = set(LOGGERS), {"applog", "start_log"}, {}, set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -150,12 +152,17 @@ def names_of(tree: ast.Module) -> tuple[set[str], set[str], dict[str, tuple[int 
         elif isinstance(node, ast.ImportFrom) and node.module in ("applog", "logging"):
             for a in node.names:
                 name = a.asname or a.name
+                if a.name == "getLogger":
+                    makers.add(name)
                 if node.module == "applog" and a.name in ("event", "unit"):
                     writers[name] = (2 if a.name == "event" else 1, "")
                 elif node.module == "logging" and a.name in PLAIN:
                     plain.add(name)
-        elif isinstance(node, ast.Assign) and is_logger(node.value, set()):
-            loggers |= {t.id if isinstance(t, ast.Name) else t.attr for t in node.targets if isinstance(t, ast.Name | ast.Attribute)}
+        elif isinstance(node, ast.Assign | ast.AnnAssign) and isinstance(node.value, ast.Call):
+            f = node.value.func
+            if (f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None) in makers:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                loggers |= {t.id if isinstance(t, ast.Name) else t.attr for t in targets if isinstance(t, ast.Name | ast.Attribute)}
     return loggers, applogs, writers, plain
 
 
