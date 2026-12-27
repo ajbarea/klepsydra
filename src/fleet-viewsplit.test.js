@@ -154,11 +154,12 @@ function hold(h, from, xs) {
   let frame = null;
   globalThis.requestAnimationFrame = (fn) => ((frame = fn), 1);
   h.grip.send("pointerdown", { button: 0, clientX: from, pointerId: 1 });
-  return xs.map((x) => {
+  h.move = (x) => {
     h.grip.send("pointermove", { pointerId: 1, clientX: x });
     frame();
     return [h.at(), h.only(), h.hint.hidden ? null : h.hint.textContent, h.v.getAttribute("data-going")];
-  });
+  };
+  return xs.map(h.move);
 }
 
 test("past a limit a drag says what letting go does, and does it only then", () => {
@@ -170,6 +171,7 @@ test("past a limit a drag says what letting go does, and does it only then", () 
     ["258px", null, "Further left for words only", null],
     ["384px", null, null, null],
   ]);
+  assert.deepEqual(h.move(412.4), ["396px", null, null, null], "a pointer between two pixels, as on a scaled screen, is past nothing");
   h.grip.send("pointermove", { pointerId: 1, clientX: 100 });
   h.grip.send("pointerup", { pointerId: 1, clientX: 100 });
   assert.deepEqual([h.only(), h.hint.hidden, h.v.getAttribute("data-going"), h.back.hidden, h.back.textContent], ["words", true, null, false, "Show character"]);
@@ -243,6 +245,10 @@ test("a view that closes on the character alone is ready to open on its words", 
   h.v.close();
   h.v.send("close");
   assert.equal(h.only(), null, "before it opens: showModal gives the focus to what is in sight then");
+  h.open();
+  h.drag(500, 5000);
+  h.v.send("close"); // told of late: it is open again already
+  assert.deepEqual([h.only(), h.back.hidden], [null, true]);
 });
 
 test("the words come back where they were read", () => {

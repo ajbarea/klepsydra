@@ -171,7 +171,7 @@ export function createViewSplit(view) {
         away ||= next !== alone;
         held = away ? px : null;
         lay();
-        const past = !room || held === null || px === to(px) ? null : px < room.min ? "words" : "figure";
+        const past = !room || held === null ? null : px < room.min ? "words" : px > room.max ? "figure" : null;
         hint.hidden = !past;
         if (past) hint.textContent = HINT[past][next ? 1 : 0];
         for (const [k, v] of [["data-past", past], ["data-going", past && next]]) if (v) view.setAttribute(k, v);
