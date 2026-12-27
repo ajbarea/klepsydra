@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch fix/phone-heph (#1155): the phone's figures take the PC's shares of their cards
+- **Slice**: `src/fleet/phonelook.css` only, plus tests. In Comfortable on a phone the orchestrator stands on his bar at 91% of his card's width upright (84% in a sideways column, 39% to 46% on a card as wide as the page, near the PC's when he is alone), his words over his art; workers take 46% (42% sideways).
+- **Decided**: his words lie over him and not beside him: at 58% of a phone's card, the PC's full-screen share, he would be only 40 px wider than before. A ring round each letter and a light veil of the card's color keep 4.5:1.
+- **Measured on main**: PC at 1920, 59% and 46% of the card's width; at 960, 91% and 57%; he alone, 32% to 49%.
+- **Verify**: the phone suite's `check_lead`, `check_look`, `check_look_edges`. With main's `phonelook.css`, 158 of `check_lead`'s 432 turn red.
+- **Next**: green CI, a fresh review, merge; it closes #1155. Not seen in Safari or on a real iPhone.
+
 ## Branch test/limit-order-836 (#1149): two fleet tests set their order by an event, not by a time
 - **Slice**: tests only. `lqs4` holds the fake pane's limit (`limit_when`, `fleet/tests/fake_pane.py`) until `await_answer` is called, so it always lands after `await_turn` took its screen; `lqs2` waits up to 30 s, as its record and the default wait were both 1.5 s.
 - **Left**: `rl3`, `agent2b` and `agent2c` read a limit in either order; the other `login_delay` cases read the login in either order and leave the record 0.5 s or more inside the wait.

@@ -4,7 +4,8 @@ Builds and runs the fleet crate's `phone` example (src-tauri/fleet/src/phone.rs
 serving src/ from disk, as the app serves its bundle) on a free loopback port,
 with the sixteen-session demo fleet, and opens it as an iPhone would (390x844,
 touch, 3x). Checks: Comfortable with the full figures and the phone's own Settings sheet
-(check_look); then, in Compact: one column of cards, needs-you cards first, the
+(check_look), the orchestrator the largest of them and on his bar with every word readable over him
+(check_lead); then, in Compact: one column of cards, needs-you cards first, the
 one-row header sticky at the top, no horizontal scroll, every visible control at least
 44 px, no desktop action anywhere, a card's Remote Control link (and a tap on
 the card) opening claude.ai, a second snapshot arriving over /events, the
@@ -49,6 +50,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
+from browser_suite import luminance, png_rgb  # noqa: E402
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright  # noqa: E402
@@ -687,6 +689,7 @@ def check_header(run, browser, addr, folder, snapshot, shot):
 
 
 LOOK = """() => {
+  const phone = innerWidth <= 600 || innerHeight <= 500;
   const shown = (e) => Boolean(e?.checkVisibility()), r = (e) => e.getBoundingClientRect();
   const wall = document.getElementById('wall');
   const cards = [...wall.querySelectorAll(':scope > .card')].map((c) => {
@@ -697,9 +700,9 @@ LOOK = """() => {
     return {
       lead: c.classList.contains('orchestrator'), slim: c.classList.contains('slim'), loop: art?.tagName === 'VIDEO',
       figure: art ? [Math.round(r(art).width), Math.round(r(art).height)] : null,
-      // The words start past the figure, or under it; it stands on the base or fades above it, and the orchestrator's, which ends at the knees, on his own words.
-      clear: !art || body.every((e) => r(e).left >= r(art).right - 14 || r(e).top >= r(art).bottom - 1),
-      stands: !art || r(art).bottom >= r(base).top - (c.matches('.orchestrator') ? 40 : 1) || c.hasAttribute('data-past') || (c.matches('.orchestrator') && [...c.querySelectorAll('.ask, .said')].some((e) => shown(e) && r(e).top - r(art).bottom < (innerWidth < 360 ? 100 : 60) && r(e).left < r(art).right)),
+      // The words start past the figure, or under it; it stands on the base or fades above it. On a phone the orchestrator's lie over his art (check_lead); on a tablet it may end a little over the bar.
+      clear: !art || (c.matches('.orchestrator') && phone) || body.every((e) => r(e).left >= r(art).right - 14 || r(e).top >= r(art).bottom - 1),
+      stands: !art || r(art).bottom >= r(base).top - (c.matches('.orchestrator') && !phone ? 40 : 1) || (c.hasAttribute('data-past') && !(c.matches('.orchestrator') && phone)),
       ask: !shown(c.querySelector('.ask')) || [...c.querySelectorAll('.ask .text, .ask .text > span')].filter(shown).every((e) => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).overflow === 'visible'),
       inside: words.every((w) => w.right <= r(c).right + 1), circle: shown(c.querySelector('.face')),
       gap: words.length ? Math.round(r(base).top - Math.max(...words.map((w) => w.bottom))) : 0,
@@ -823,6 +826,133 @@ def check_look(run, browser, addr, folder, snapshot, shot):
     run.check(not s["plays"], "a phone that asks for reduced motion has a still orchestrator", s["plays"])
     ctx.close()
     prefs.write_text(kept) if kept is not None else prefs.unlink()
+
+
+LEAD = """() => {
+  const r = (e) => e.getBoundingClientRect(), shown = (e) => Boolean(e?.checkVisibility()) && r(e).width > 0;
+  const seen = (c) => {
+    const art = [...c.querySelectorAll('.look .figure, .look video')].find(shown), a = r(art), foot = Math.min(a.bottom, r(c.querySelector('.actions')).top);
+    return { wide: Math.round(a.width), share: Math.round(100 * a.width / r(c).width), tall: Math.round(foot - a.top), short: Math.round(r(c.querySelector('.actions')).top - a.bottom), art };
+  };
+  const full = [...document.querySelectorAll('#wall > .card.has-stand:not(.slim)')], c = full.find((e) => e.matches('.orchestrator'));
+  const { art, ...him } = seen(c), a = r(art), style = getComputedStyle(c), hx = Number(style.getPropertyValue('--stand-hx')), hy = Number(style.getPropertyValue('--stand-hy'));
+  // His face: a tenth of the art's height to each side of the head's middle, which the theme gives.
+  const x = a.left + hx * a.width, y = a.top + hy * a.height, half = a.height / 10;
+  const words = [...c.querySelectorAll('.name, .marks, .epithet span, .task, .repo, a.branch span, .browser-chip span, .ask .text > span, .prompt, .reply, .error, .wrapup')].filter((e) => shown(e) && e.textContent.trim());
+  const lines = words.flatMap((e) => { const t = document.createRange(); t.selectNodeContents(e); return [...t.getClientRects()].filter((b) => b.width && b.top < r(e).bottom - 2).map((b) => ({ e, b })); });
+  // Each word's place, scrolled to: what a finger there would meet is the word, not the figure or the bar.
+  const under = lines.filter(({ e, b }) => { scrollTo(0, b.top - innerHeight / 2); const t = document.createRange(); t.selectNodeContents(e); const now = [...t.getClientRects()].find((n) => n.width === b.width && n.left === b.left) ?? b;
+    const top = document.elementsFromPoint(b.left + b.width / 2, now.top + now.height / 2).find((n) => n === c || n.closest('.look, .actions') || e.contains(n)); return !top || !e.contains(top); }).map(({ e }) => e.className || e.parentElement.className);
+  scrollTo(0, 0);
+  const small = [...c.querySelectorAll('button, a')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.className);
+  return { him, still: art.tagName === 'IMG' || art.paused, workers: full.filter((e) => e !== c).map((e) => { const { art: _, ...w } = seen(e); return w; }),
+    said: words.map((e) => e.className || e.parentElement.className), under, small,
+    face: lines.filter(({ b }) => b.left < x + half * .7 && b.right > x - half * .7 && b.top < y + half && b.bottom > y - half).map(({ e }) => e.className || e.parentElement.className),
+    out: lines.filter(({ b }) => b.right > r(c).right || b.left < r(c).left).map(({ e }) => e.className), over: Math.round(r(c).top - a.top),
+    sideways: document.documentElement.scrollWidth - innerWidth };
+}"""
+
+# What the words on his card are drawn over: each one's own ink, as `ringed` looks for it.
+LEAD_WORDS = ".name, .epithet span, .task, .repo, a.branch span, .browser-chip span, .ask .text > span, .reply, .error"
+
+
+def ringed(page):
+    """The least contrast of each word on the orchestrator's card against what touches its letters, his art behind them
+    (test_wall_browser.py text_reads does it frame by frame for the nameplate): the letters are drawn alone to find them,
+    then the pixels beside a wholly inked one are read in the page as it is."""
+    page.evaluate("document.querySelector('.card.orchestrator').scrollIntoView({ block: 'center' })")
+    page.wait_for_timeout(100)
+    card = page.locator(".card.orchestrator").bounding_box()
+    top, end = max(card["y"], 0), min(card["y"] + card["height"], page.viewport_size["height"])  # a card held sideways may pass the screen
+    clip = {"x": card["x"], "y": top, "width": card["width"], "height": end - top}
+    texts = page.evaluate("""([q, left, top]) => { const c = document.querySelector('.card.orchestrator'), g = document.createElement('canvas').getContext('2d');
+      const drawn = (e) => { g.fillStyle = getComputedStyle(e).color; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); }; // whatever space the colour is written in
+      return [...c.querySelectorAll(q)].filter((e) => e.checkVisibility() && e.textContent.trim()).map((e) => { const r = e.getBoundingClientRect(); return {
+        k: e.className || e.parentElement.className, color: drawn(e), box: [r.left - left, r.top - top, r.right - left, r.bottom - top].map((v) => v * devicePixelRatio) }; }); }""", [LEAD_WORDS, card["x"], top])
+    _, _, page_as_is = png_rgb(page.screenshot(clip=clip))
+    mask = page.add_style_tag(content=f".card.orchestrator :is({LEAD_WORDS}) {{ color: #f0f !important; text-shadow: none !important; }} .card.orchestrator .look {{ visibility: hidden !important; }}")
+    w, h, alone = png_rgb(page.screenshot(clip=clip))
+    mask.evaluate("(s) => s.remove()")
+    least = {}
+    for t in texts:
+        x0, y0, x1, y1 = (int(v) for v in t["box"])
+        ink = {(i, j): min(alone[j][i][0], alone[j][i][2]) - alone[j][i][1] for j in range(max(0, y0), min(h, y1)) for i in range(max(0, x0), min(w, x1))}
+        ink = {p: v for p, v in ink.items() if v > 24}
+        beside = {(i + di, j + dj) for (i, j), v in ink.items() if v > 224 for di in (-1, 0, 1) for dj in (-1, 0, 1)} - ink.keys()
+        fore = luminance(t["color"])
+        ratios = [(max(fore, back) + 0.05) / (min(fore, back) + 0.05) for i, j in beside if 0 <= i < w and 0 <= j < h for back in [luminance(page_as_is[j][i])]]
+        least[t["k"]] = round(min(ratios), 2) if len(ratios) > 20 else None
+    return least
+
+
+def lead_says(**says):
+    """The demo fleet with the orchestrator first, five helpers and one more, saying `says`; two workers' cards are long."""
+    def change(fleet):
+        him, *rest = fleet["sessions"]
+        at = fleet["at"]
+        him.update(status="working", reason=None, name="Running the fleet", remote_url=REMOTE, browser=True, touched=[], prompt=None, background={"agents": 1, "shells": 5})
+        him["where"].update(worktree=says.get("worktree"), branch=f"feat/{says['worktree']}" if "worktree" in says else "main")
+        him.update({k: {"text": v, "at": at - 60} if k == "reply" else v for k, v in says.items() if k not in ("alone", "worktree")})
+        rest[0]["name"] = rest[2]["name"] = "A brief long enough to fill the four lines a worker's card gives its title, with some to spare"
+        fleet["sessions"] = [him] if says.get("alone") else [him, *rest]
+        fleet.pop("wrapup", None)
+    return change
+
+
+LEAD_SAYS = {
+    "short news": {"reply": "All green."},
+    "long news": {"reply": LONG},
+    "a question": {"reply": LONG, "status": "needs_you", "reason": f"approve {MCP_TOOL}", "worktree": "comfortable-density-four-and-eight"},
+    "an error": {"reply": LONG, "status": "error", "reason": "overloaded", "error": "API Error: 529 overloaded_error, tried three times. " * 3},
+    "no workers": {"reply": LONG, "alone": True},
+}
+
+
+def check_lead(run, browser, addr, folder, snapshot, shot):
+    """#1155: on a phone the orchestrator is the largest figure on the page and stands on his card's bar whatever the card holds,
+    moving or still, upright and on its side; every word on the card lies over his art and reads, and none lies on his face."""
+    prefs = folder / "prefs.json"
+    kept = prefs.read_text() if prefs.exists() else None
+    prefs.write_text(json.dumps({"theme": "kourai", "wall_density": "comfortable"}))
+    for width, height in ((360, 740), (390, 844), (430, 932), (667, 375), (844, 390), (932, 430)):
+        for still in (False, True):
+            ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, service_workers="block", bypass_csp=True, reduced_motion="reduce" if still else "no-preference")
+            if still:
+                wear(ctx, palette="paper")
+            page = ctx.new_page()
+            for name, says in LEAD_SAYS.items():
+                way = f"{width}x{height}{' still, paper' if still else ''}, {name}"
+                snapshot_file(snapshot, lead_says(**says))
+                there = f"document.querySelectorAll('#wall > .card').length === {1 if says.get('alone') else 16} && document.querySelector('.card.orchestrator.has-stand:not(.slim) .reply')?.textContent.startsWith({json.dumps(says['reply'][:9])})"
+                opened(page, f"http://{addr}/")
+                if not wait_until(page, there, 15):
+                    opened(page, f"http://{addr}/")
+                    if not wait_until(page, there, 15):
+                        run.check(False, f"{way}: his card is there", page.evaluate("[...document.querySelectorAll('#wall > .card')].map((c) => c.className)"))
+                        continue
+                page.wait_for_timeout(400)
+                page.add_style_tag(content='.card.orchestrator :is(*, ::before, ::after) { pointer-events: auto !important; }')  # so the figure and the shade count too
+                s = page.evaluate(LEAD)
+                low = 45 if (width, name) == (360, "a question") else 1  # there his card is all words, and the last of them pass under his feet
+                run.check(s["him"]["short"] <= low, f"{way}: he stands on the bar, no empty band under him", s["him"])
+                run.check(all(s["him"]["wide"] > w["wide"] and s["him"]["tall"] > w["tall"] for w in s["workers"]) and bool(s["workers"]) != bool(says.get("alone")), f"{way}: he is wider and taller than any worker", [s["him"], s["workers"]])
+                him, others = (88, 44) if width <= 430 else (80, 40) if width == 844 else (36, 20)
+                run.check(s["him"]["share"] >= him and all(w["share"] >= others for w in s["workers"]), f"{way}: near the PC's shares, he takes {him}% of his card's width or more and a worker {others}%", [s["him"], s["workers"]])
+                run.check(s["over"] >= (-33 if name == "a question" else 0) and s["face"] == [], f"{way}: his head is over the card's edge, or near it past a long question, and no word lies on his face", [s["over"], s["face"]])
+                run.check(s["under"] == [] and s["out"] == [] and {"name", "marks", "task", "repo", "reply"} <= {k.split()[0] for k in s["said"]}, f"{way}: every word on his card is over the figure and inside the card", s)
+                run.check(s["small"] == [] and s["sideways"] <= 0, f"{way}: his controls are 44 px, nothing sideways", [s["small"], s["sideways"]])
+                run.check(s["still"] == still, f"{way}: {'a still' if still else 'moving'}", s["still"])
+                if width in (390, 844) and name in ("long news", "a question", "an error"):
+                    got = ringed(page) if still else None
+                    page.emulate_media(reduced_motion="reduce")  # the same picture both times it is read
+                    page.wait_for_timeout(200)
+                    got = got or ringed(page)
+                    page.emulate_media(reduced_motion="reduce" if still else "no-preference")
+                    run.check(len(got) >= 7 and all(v and v >= (3 if k == "name" else 4.5) for k, v in got.items()), f"{way}: each word keeps 4.5:1 (the name 3:1) against what touches its letters", got)
+            page.screenshot(path=str(shot.with_name(f"{shot.stem}-lead-{width}{'-still' if still else ''}{shot.suffix}")))
+            ctx.close()
+    prefs.write_text(kept) if kept is not None else prefs.unlink()
+    snapshot_file(snapshot)
 
 
 def check_look_edges(run, browser, addr, folder, snapshot, shot):
@@ -1553,6 +1683,7 @@ def main() -> int:
                 run.check(back, "the Agents tab brings the wall back", back)
                 check_streams(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 check_look(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
+                check_lead(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 check_look_edges(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 check_beside_a_drawer(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
                 check_header(run, browser, addr, pathlib.Path(tmp) / "klepsydra", snapshot, shot)
