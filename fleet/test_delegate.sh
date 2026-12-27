@@ -430,10 +430,12 @@ name_of() { jq -r '.name // "none"' "$work/state/delegate/$1/meta.json"; } # ID
 named() { local o; o=$(dl --engine agy --dir "$repo" --name "$1" "$work/task.md"); name_of "$(field "$o" id)"; } # NAME: what the record keeps
 titled() { local o; printf '%b' "$1" >"$work/titled.md"; o=$(dl --engine agy --dir "$repo" "$work/titled.md"); name_of "$(field "$o" id)"; } # TASK TEXT, printf escapes
 check "--name is kept in the job's record" "$(named 'Papers on agent safety, Dec 27')" "Papers on agent safety, Dec 27"
+# shellcheck disable=SC2016 # a name that looks like code, as typed
 check "--name keeps a leading # and what looks like code, as text" "$(named '#1185 $(id) `id` <b>x</b> #{pane_pid} %s')" '#1185 $(id) `id` <b>x</b> #{pane_pid} %s'
 check "control characters, line breaks and direction marks leave --name" "$(named $'a\tb\nc\e]0;x\a d\u202ee\u0085f')" "a b c ]0;x de f"
 check "a long --name is cut at a word, near 60 characters" "$(named 'one two three four five six seven eight nine ten eleven twelve thirteen')" "one two three four five six seven eight nine ten eleven…"
 check "one long word is cut at 60" "$(named "$(printf 'x%.0s' $(seq 90))")" "$(printf 'x%.0s' $(seq 60))…"
+# shellcheck disable=SC2016 # a name that looks like code, as typed
 check "without --name: the first line of the task that holds words, without its heading marks" "$(titled '\n---\n<!-- budget: 200 words -->\n## Task: **Bug hunt** in `src`\r\nMore\n')" "Bug hunt in src"
 check "a list line and a quote give their words; a # with no space stays" "$(titled '- [ ] first thing\n')|$(titled '> quoted\n')|$(titled '#1185 is next\n')" "first thing|quoted|#1185 is next"
 check "front matter, a comment over some lines and a code fence give no name" \

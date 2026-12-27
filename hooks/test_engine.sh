@@ -55,8 +55,11 @@ job() { # ENGINE EVENT CWD [EXTRA JSON]: [title, cwd] as the card's hook gets th
   FLEET_STATE="$work/state" run "$1" "{\"conversationId\":\"11111111-2222-4333-8444-555555555555\",\"workspacePaths\":[\"$3\"]${4:-}}" "$2" | jq -c '[.session_title, .cwd]'
 }
 mkdir -p "$jobs/1227-083807-361e/work" "$jobs/1227-083807-0001" "$jobs/1227-083807-0002" "$jobs/1227-083807-0003"
+# shellcheck disable=SC2016 # a name that looks like code, as typed
 printf '%s' '{"kind":"research","dir":"/repo/klepsydra","name":"Papers <b>on</b> $(id), \"Dec 27\""}' >"$jobs/1227-083807-361e/meta.json"
+# shellcheck disable=SC2016 # a name that looks like code, as typed
 check "$(job agy SessionStart "$jobs/1227-083807-361e/work")" '["Papers <b>on</b> $(id), \"Dec 27\"","/repo/klepsydra"]'
+# shellcheck disable=SC2016 # a name that looks like code, as typed
 check "$(job agy PreInvocation "$jobs/1227-083807-361e/work/" ',"title":"what the engine calls it"')" '["Papers <b>on</b> $(id), \"Dec 27\"","/repo/klepsydra"]'
 printf '%s' '{"kind":"ci","dir":"/repo/x"}' >"$jobs/1227-083807-0001/meta.json"
 check "$(job copilot sessionStart "$jobs/1227-083807-0001/work")" '["CI triage, Copilot","/repo/x"]' # an old job
