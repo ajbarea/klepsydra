@@ -157,6 +157,7 @@ mod tests {
             active_at: START + at + shift,
             place: None,
             touched: vec![],
+            helper_places: vec![],
             prompt: None,
             said: None,
             reply: None,

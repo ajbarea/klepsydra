@@ -1,15 +1,15 @@
 # IMPL: klepsydra main
 
-## Branch fix/plain-text: a message arrives as text, and a worker starts with no address or proxy of another's
-- **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's Claude start, delegate and headless drop.
+## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
+- **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
 - **Decided**:
-  - Written out, not dropped: the reader sees what was in a log. One character at a time, no sequence is parsed. A carriage return is a line break, as tmux sends every line break of a paste as one.
-  - Invisible characters stay only where a script or an emoji needs them. Soft hyphens and a leading byte order mark go.
-  - tmux 3.7 escapes a paste itself, 3.4 (here) to 3.6 do not; no `-S`, which older versions refuse.
-  - A proxy is kept in `~/.claude/settings.json`'s `env`, where Claude Code's docs put it. agy and Copilot get its proxy and certificate variables from the same block, never on a command line.
-- **Left**: agy and Copilot sessions started from the wall by hand keep the tmux server's environment. A message that starts with `!` or `/` is still Claude Code's own command. A large message with letters past ASCII is slow to check in the box (bash; 80 KB took over 10 s, as before).
-- **Verify**: `python3 -I fleet/test_plain_text.py`, `python3 -I fleet/test_worker_env.py`, each with `--mutate`; `make test-cap`, `make test-delegate`, `make test-launch`, `make test-headless`.
-- **Next**: green CI, review, merge, `make install-fleet` (the launcher is a copy). The app needs no build.
+  - With only subagents' edits, the card shows the folder the session is in: that is where its own commands run, and one of several subagents' places would be chosen at random.
+  - `where.own` marks a place the session itself gave. One without it is set anew at the session's next event, and a name of one word goes with it. The old branch stays in `helper_places`, as it may be the session's own.
+  - A subagent that changes the branch of the session's own checkout changes the card's branch: it is the same folder.
+- **Left**: "also in" of a session that already runs may still list a subagent's project: older records do not say whose it was. A subagent that writes only through Bash and commits with `git -C` or `cd` leaves no place. Once a session has left the wall, Streams knows its own last branch alone (the day log's `who`).
+- **Verify**: `bash hooks/test_fleet.sh`; `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-model.test.js src/fleet-sessionview.test.js`; `cargo test -p klepsydra-fleet`.
+- **Reviewed**: r1 (2ff20a75): 2 Should-fix (an older record's own branch lost its CI routing; Streams matched the session's own branch alone), 3 nits; all fixed.
+- **Next**: green CI, merge, install the hook, build the app.
 
 ## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides
 - **Slice**: `src/fleet/grip.js` + `grip.css` are the one handle, taken out of the side drawer, which uses it now; it knows a drag, a key and a double click, and nothing of sizes. `src/fleet/viewsplit.js` has the session view's limits and what is kept.
@@ -46,6 +46,17 @@
 - **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
 - **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left). r2 (fresh Opus, 8d15dd5d): clean, one nit (Left). CI on 5d1b36ee: four browser cases still read `title` (`ci_watch`, `partial_mark`, `drawer_tables`, `ask_keeps_the_tool_name`); they read the app's tooltip now, and `ci_watch` hovers it.
 - **Merged** Dec 27, 2026 (#1169); #1127 is closed. The app needs a build.
+
+## Branch fix/plain-text: a message arrives as text, and a worker starts with no address or proxy of another's
+- **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's Claude start, delegate and headless drop.
+- **Decided**:
+  - Written out, not dropped: the reader sees what was in a log. One character at a time, no sequence is parsed. A carriage return is a line break, as tmux sends every line break of a paste as one.
+  - Invisible characters stay only where a script or an emoji needs them. Soft hyphens and a leading byte order mark go.
+  - tmux 3.7 escapes a paste itself, 3.4 (here) to 3.6 do not; no `-S`, which older versions refuse.
+  - A proxy is kept in `~/.claude/settings.json`'s `env`, where Claude Code's docs put it. agy and Copilot get its proxy and certificate variables from the same block, never on a command line.
+- **Left**: agy and Copilot sessions started from the wall by hand keep the tmux server's environment. A message that starts with `!` or `/` is still Claude Code's own command. A large message with letters past ASCII is slow to check in the box (bash; 80 KB took over 10 s, as before).
+- **Verify**: `python3 -I fleet/test_plain_text.py`, `python3 -I fleet/test_worker_env.py`, each with `--mutate`; `make test-cap`, `make test-delegate`, `make test-launch`, `make test-headless`.
+- **Next**: green CI, review, merge, `make install-fleet` (the launcher is a copy). The app needs no build.
 
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
 - **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.
