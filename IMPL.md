@@ -5,7 +5,8 @@
 - **Decided**: in Streams the Agents button names Esc, and T while a pinned stream, a card, a message or a drawer has Esc first. A drawer's x names Esc only while Esc shuts it. The sheet is a dialog of its own: a side drawer is one at a time and shut under Settings, and there is no shared dialog yet (said on #1125).
 - **Left out**: arrow keys inside a menu, a radio group or a slider (each control's standard keys). WCAG 2.1.4 (single letters need an off switch or a remap) is an issue of its own.
 - **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_rooms_browser.py --only sheet`, and `keys-b`, `keys-e`, `keys-e2`, `keys-e3` side by side. Three planted breaks (A back on the Agents button in Streams, a pinned stream forgotten, a key set by hand) each turn them red.
-- **Next**: fresh Opus review to clean, `make pre-push`, PR, green CI, merge. The app needs a build.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (states where a label was still untrue, and ? dead over a full or narrow Needs you) and 5 nits; all fixed but one: a menu open over the wall rests every page key, and the sheet's foot says so.
+- **Next**: r2 to clean, `make pre-push`, PR, green CI, merge. The app needs a build.
 
 ## Branch test/limit-order-836 (#1149): two fleet tests set their order by an event, not by a time
 - **Slice**: tests only. `lqs4` holds the fake pane's limit (`limit_when`, `fleet/tests/fake_pane.py`) until `await_answer` is called, so it always lands after `await_turn` took its screen; `lqs2` waits up to 30 s, as its record and the default wait were both 1.5 s.

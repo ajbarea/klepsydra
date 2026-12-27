@@ -8,7 +8,7 @@ import { choices, make } from "../settings/choices.js";
 import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, movedBy, reached, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
-import { fillCaps, keyRow, keysTo, wearKeys } from "./keys.js";
+import { fillCaps, keyRow, keysTo, typingIn, wearKeys } from "./keys.js";
 import { createSignin, signedInAs } from "./signin.js";
 import { PAST } from "./meterhand.js";
 import { hueOf, likeName, paletteOf } from "./palette.js";
@@ -653,7 +653,6 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     const active = Boolean(query.trim());
     for (const b of bulk) b.paint();
     clear.hidden = !active;
-    kbd.hidden = active;
     markKeys();
     let total = 0;
     for (const [id, sec] of sections) {
@@ -701,22 +700,26 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   $("#settings-back").addEventListener("click", () => onBack?.());
 
   fillCaps(container);
-  wearKeys(search, keysTo("search", "settings"));
-  /** Escape clears a search it is pressed in, and leaves the page everywhere else (#1129). */
+  /** Escape clears a search it is pressed in, shuts a list and takes back an edit; from anywhere else it leaves the page (#1129). */
   function markKeys() {
     const esc = keysTo("wall", "settings");
-    const clears = document.activeElement === search && Boolean(search.value);
-    wearKeys($("#settings-back"), clears ? [] : esc, "Back to the wall");
+    const at = document.activeElement;
+    const clears = at === search && Boolean(search.value);
+    const typing = at !== search && typingIn(at);
+    kbd.hidden = typing || Boolean(search.value);
+    wearKeys(search, typing ? [] : keysTo("search", "settings"));
+    wearKeys($("#settings-back"), clears || typing ? [] : esc, "Back to the wall");
     wearKeys(clear, clears ? esc : [], "Clear search");
   }
-  for (const type of ["focus", "blur"]) search.addEventListener(type, markKeys);
+  container.addEventListener("focusin", markKeys);
+  container.addEventListener("focusout", () => queueMicrotask(markKeys));
   markKeys();
 
   function onKeyDown(e) {
     if (container.hidden || e.defaultPrevented || e.altKey || document.querySelector("dialog:modal, :popover-open")) return; // a question's keys are its own, and a sheet's over the page
     const at = e.target instanceof HTMLElement ? e.target : null;
     const act = keyRow(e, "settings", "settings")?.act;
-    if (act === "search" && !at?.matches("input, select, textarea")) {
+    if (act === "search" && !typingIn(at)) {
       e.preventDefault();
       search.focus();
     } else if (act === "back") {

@@ -3,10 +3,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { KEYS, capsOf, keyFor, keyRow, keySheet, keysTo, wearKeys } from "./fleet/keys.js";
+import { KEYS, capsOf, keyFor, keyRow, keySheet, keysTo, typingIn, wearKeys } from "./fleet/keys.js";
 
 globalThis.window ??= {};
-const { keyAction, typingIn } = await import("./fleet/rooms.js");
+const { keyAction } = await import("./fleet/rooms.js");
 const { textKey } = await import("./fleet/sidepanel.js");
 
 const press = (row, more = {}) => ({ key: row.key, ctrlKey: Boolean(row.ctrl), metaKey: false, altKey: false, repeat: false, defaultPrevented: false, ...more });
@@ -16,8 +16,8 @@ test("a key does one thing on a view", () => {
   for (const view of [...VIEWS, "settings", "drawer"])
     for (const layout of ["B", "D", "E"]) {
       const seen = new Map();
-      for (const r of KEYS.filter((k) => k.on.includes(view) && k.act !== "jump" && (!k.layouts || k.layouts.includes(layout)))) {
-        // In Today Escape is the clock's first, by what it holds, and one row says both.
+      for (const r of KEYS.filter((k) => k.on.includes(view) && !["jump", "dismiss"].includes(k.act) && (!k.layouts || k.layouts.includes(layout)))) {
+        // A message's keys are its own while one is up. In Today Escape is the clock's first, by what it holds, and one row says both.
         const key = `${r.ctrl ? "Ctrl+" : ""}${r.key}`;
         assert.equal(seen.get(key) ?? r.act, r.act, `${view}, ${layout}: ${key}`);
         seen.set(key, r.act);

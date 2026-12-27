@@ -1549,7 +1549,8 @@ something nearer to shut. On a phone-width window they become tabs at the
 bottom.
 
 **Every shortcut.** Press **?** on the wall or in Settings for the whole list,
-the keys of the view you are in first. **Esc**, **?** again or a press outside
+the keys of the view you are in first. In a text field, Settings' search too,
+it types. **Esc**, **?** again or a press outside
 shuts it. A button names a key only while that key does what a click on it
 does; both read one list, `src/fleet/keys.js`. The phone wall has no such list.
 

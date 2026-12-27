@@ -10,9 +10,9 @@ import { DEFAULT_THEME, THEME_LABELS, THEME_SAVE_MS, THEME_WAIT_MS, keeperOf, lo
 import { createDrawer } from "./drawer.js";
 import { createWorkDrawer } from "./workdrawer.js";
 import { createQueueFile, followNeeds } from "./queuepanel.js";
-import { DEFAULT_LAYOUT, createRooms, lanes, pageKey, typingIn } from "./rooms.js";
+import { DEFAULT_LAYOUT, createRooms, lanes, pageKey } from "./rooms.js";
 import { createClock } from "./clock.js";
-import { fillCaps, keyFor, keyRow, keysTo, wearKeys } from "./keys.js";
+import { fillCaps, keyFor, keyRow, keysTo, typingIn, wearKeys } from "./keys.js";
 import { createKeySheet } from "./keysheet.js";
 import { at as dayAt, fleetDay, replayAt, shiftDay } from "./day.js";
 import { safeHref } from "./queue.js";
@@ -3596,8 +3596,8 @@ addEventListener("keydown", (e) => {
     openSettings();
     return;
   }
-  // The sheet opens over the settings page too; nothing else here does.
-  const modal = [...document.querySelectorAll(OVERLAYS)].some((o) => o !== settingsEl || act !== "keys");
+  // Needs you's keys work over the page as beside it, and the sheet opens over the settings page too.
+  const modal = [...document.querySelectorAll(OVERLAYS)].some((o) => o.id !== "needs" && (o !== settingsEl || act !== "keys"));
   if (e.repeat || !pageKey(e, { typing: typingIn(document.activeElement), modal })) return;
   if (act === "keys" && !served) {
     e.preventDefault();

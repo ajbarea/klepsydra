@@ -9,7 +9,7 @@ import { NOTE_MS, OVERLAYS, createToast, press, say, setOff, syncChildren, usabl
 import { startedNeeding } from "./model.js";
 import { createEdge, createSidePanel } from "./sidepanel.js";
 import { mark } from "./chipview.js";
-import { keyFor, keyRow, keysTo, wearKeys } from "./keys.js";
+import { keyFor, keyRow, keysTo, typingIn, wearKeys } from "./keys.js";
 
 export const LAYOUTS = ["B", "D", "E"];
 export const DEFAULT_LAYOUT = "B";
@@ -101,11 +101,6 @@ export function go({ base, open }, to, covers) {
   return { base: to === "day" ? "day" : "agents", open: open && !covers };
 }
 export const viewOf = ({ base, open }, covers) => (open && covers ? "needs" : base);
-
-/** Inputs that take no text: a switch or a slider. */
-const NO_TEXT = /^(checkbox|radio|range|color|file|button|submit|reset|image)$/;
-/** Focus sits in a text field, whose keys are its own; a list's letters pick in it. */
-export const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(TEXTAREA|SELECT)$/.test(a.tagName) || (a.tagName === "INPUT" && !NO_TEXT.test(a.type))));
 
 /**
  * Whether a key press is the page's to act on: no other handler took it, no
@@ -332,8 +327,8 @@ export function createRooms({
     name: "needs", title: "Needs you", dialog: drawer, content: slot, button: needsPill, tab, edge,
     active: () => inDrawer(),
     wireButton: false,
-    // Its Escape is the page's too, and an open row's first.
-    escapes: () => !(expandedKey && room.contains(doc.activeElement)),
+    // Its Escape is the page's too: an open row has it first, and outside the drawer a message.
+    escapes: (modal) => !(expandedKey && room.contains(doc.activeElement)) && (modal || panel.dialog.contains(doc.activeElement) || !toastCtl.count()),
     onOpen: () => {
       at = go(at, "needs", covers());
       settle();
@@ -619,6 +614,7 @@ export function createRooms({
     if (shown() === told) return;
     told = shown();
     onView(told);
+    paintKeys(); // Today, shown again, still holds the stream pinned before
   }
   // At phone width Needs you is a page in every layout, and the drawer again past it.
   phone.addEventListener("change", () => setLayout(layout));
@@ -850,7 +846,10 @@ export function createRooms({
   dayPill?.addEventListener("click", () => setView("day", { focusTo: dayPill }));
   if (agentsPill.closest?.(".view-switch")) wireTips([agentsPill, dayPill, ...named].filter(Boolean), doc);
   // A message has Escape first, and so has a drawer the focus is in.
-  toastCtl.watch?.(paintKeys);
+  toastCtl.watch?.(() => {
+    paintKeys();
+    panel.markKeys();
+  });
   doc.addEventListener("focusin", paintKeys);
   doc.addEventListener("focusout", () => queueMicrotask(paintKeys));
   for (const t of tabs.querySelectorAll("[data-view]")) t.addEventListener("click", () => setView(t.dataset.view));
@@ -904,6 +903,7 @@ export function createRooms({
     else if (act === "down") step(1);
     else if (act === "up") step(-1);
     else if (act === "undo") undo();
+    else if (act === "open" && e.key === "Enter" && layout === "E") toggleDetails(focusKey); // as on the row itself
     else if (act === "open") {
       const c = focusedCard();
       const login = logins.find((l) => l.key === focusKey);
@@ -986,8 +986,8 @@ export function createRooms({
     takesKey: (e) => at.open && (inside(e.target) || e.key === "Escape" || panel.view === "full"),
     /** What took Escape in Today changed: the header's keys again. */
     paintKeys,
-    /** What the "?" sheet asks: the view the keys act on, and the one a drawer over it leaves in sight. */
-    keysAt: () => ({ view: at.open ? "needs" : at.base, beside: at.open && inDrawer() ? at.base : null, layout }),
+    /** What the "?" sheet asks: the view the keys act on, and the one beside its drawer, whose keys come first while the focus is outside that. */
+    keysAt: () => ({ view: at.open ? "needs" : at.base, beside: at.open && inDrawer() && panel.view !== "full" && !inside(doc.activeElement) ? at.base : null, layout }),
     /** The header's count, as the pills show it. */
     count,
   };

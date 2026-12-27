@@ -5,7 +5,7 @@
 // day by day.js. One rAF loop, only while the clock shows, the page is
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
-import { keyFor, keyRow } from "./keys.js";
+import { keyFor, keyRow, typingIn } from "./keys.js";
 import { resting } from "./rest.js";
 import { axisLabels, axisSize, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
 import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
@@ -2253,17 +2253,16 @@ plot.addEventListener("pointerleave", (e) => {
 const MOVES = new Set(["zoom-in", "zoom-out", "earlier", "later"]);
 const held = new Set(); // those whose key is down
 plot.setAttribute("aria-label", `Timeline. ${keyFor("zoom-in")} and ${keyFor("zoom-out")} zoom, as do Ctrl with the wheel and a pinch; ${keyFor("earlier")} and ${keyFor("later")} pan, drag to pan, click a river to pin it, Escape unpins, ${keyFor("whole-day")} shows the whole day.`);
-const typing = (e) => e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]");
 // Capture, so W A S D pan and zoom here before the wall reads A as its Agents key.
 document.addEventListener("keydown", (e) => {
   // The same open overlays the rooms' keys yield to.
-  if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typing(e) || keyTaken(e) || document.querySelector(OVERLAYS)) return;
+  if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typingIn(e.target) || keyTaken(e) || document.querySelector(OVERLAYS)) return;
   const act = keyRow(e, "clock", "day")?.act;
   if (MOVES.has(act)) { held.add(act); kick(); e.preventDefault(); }
   else if (e.key === "Escape" && card) { shutKey = card.key; shutFocus = focusedRow(); hang(null); tip.hidden = true; e.preventDefault(); }
   else if (e.key === "Escape" && S.pinned) { pin(null); e.preventDefault(); }
-  // On a radio group, Home is its first choice.
-  else if (act === "whole-day" && !(e.key === "Home" && e.target.closest?.("[role=radiogroup]"))) { range("day"); e.preventDefault(); }
+  // On a radio group or a slider, Home is its first choice.
+  else if (act === "whole-day" && !(e.key === "Home" && e.target.closest?.("[role=radiogroup], input"))) { range("day"); e.preventDefault(); }
 }, true);
 document.addEventListener("keyup", (e) => held.delete(keyRow({ key: e.key }, "clock", "day")?.act));
 addEventListener("blur", () => held.clear());

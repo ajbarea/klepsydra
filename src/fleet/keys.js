@@ -50,8 +50,14 @@ export const KEYS = [
   { key: "m", on: WALL, by: "wall", act: "meter", where: "app", does: "Hide the meter, or bring it back" },
   { key: ",", ctrl: true, on: WALL, by: "wall", act: "settings", goes: "settings", where: "pc", does: "Open Settings" },
   { key: "Enter", on: WALL, by: "rooms", act: "jump", free: true, does: "Show the card a message is about" },
+  { key: "Escape", on: WALL, by: "toast", act: "dismiss", does: "Shut a message" },
   { key: "?", on: [...WALL, "settings"], by: "wall", act: "keys", where: "pc", does: "Show or close this list" },
 ];
+
+/** Inputs that take no text: a switch or a slider. */
+const NO_TEXT = /^(checkbox|radio|range|color|file|button|submit|reset|image)$/;
+/** Focus sits in a text field, whose keys are its own; a list's letters pick in it. */
+export const typingIn = (a) => Boolean(a && (a.isContentEditable || /^(TEXTAREA|SELECT)$/.test(a.tagName) || (a.tagName === "INPUT" && !NO_TEXT.test(a.type))));
 
 /** The row key press `e` means to the handler `by` on `view`, of those `may` lets through; null for any other key. A letter is itself with Shift or Caps Lock too. */
 export function keyRow(e, by, view, may = () => true) {
@@ -106,7 +112,7 @@ const NAMES = { agents: "The agents", day: "Today's streams", needs: "Needs you"
 /**
  * What the "?" sheet lists: `[{ view, name, rows: [{ does, keys }] }]`, `view`'s own keys first, then what the other
  * views add; keys that do one thing share a row. `layout` is Needs you's, `has(where)` whether this page is the app
- * ("app") or no phone ("pc"), and `beside` the view an open Needs you drawer stands beside: the streams there take their keys first.
+ * ("app") or no phone ("pc"), and `beside` the view next to an open Needs you drawer the focus is not in: the streams there take their keys first.
  */
 export function keySheet(view, { layout = null, beside = null, has = () => true } = {}) {
   const taken = new Set(beside === "day" ? KEYS.filter((r) => r.by === "clock").map((r) => r.key) : []);

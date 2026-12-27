@@ -299,7 +299,7 @@ function shell(dialog, name, title, content, art) {
  * around `content`, with `art` beside the title if it is given. `button` toggles it (`wireButton` false: its owner does)
  * and `tab`, where it has one, opens it from the page's right edge.
  * `active()` says whether it is a drawer now (Needs you is a page in two of its
- * layouts); `escapes()` whether Escape reaches it while it is docked; `returnTo()` is where focus goes when closed (×, Esc, outside);
+ * layouts); `escapes(modal)` whether Escape is its own now, over the page (`modal`) or docked; `returnTo()` is where focus goes when closed (×, Esc, outside);
  * `onOpen()`, `onShut(forGood, byButton)` (`forGood` false when shut for a
  * while, as Settings does) and `onLayout(anew)` (`anew`: the dialog was shut
  * and shown again, in another mode or not) run at those points. The api's
@@ -309,7 +309,7 @@ function shell(dialog, name, title, content, art) {
  */
 export function createSidePanel({
   name, title, dialog, content, art = null, button, tab = null, edge = createEdge(), returnTo = () => button,
-  active = () => true, wireButton = true, escapes = () => dialog.contains(document.activeElement), onOpen = () => {}, onShut = () => {}, onLayout = () => {},
+  active = () => true, wireButton = true, escapes = (modal) => modal || dialog.contains(document.activeElement), onOpen = () => {}, onShut = () => {}, onLayout = () => {},
 }) {
   const { grip, expand, head, heading, line, close, zoomed, body, live } = shell(dialog, name, title, content, art);
   const VIEW = STORE.view(name);
@@ -361,7 +361,7 @@ export function createSidePanel({
 
   /** Say which button Escape presses now (#1129): full screen first, then ×, and neither while it is not this drawer's. */
   function markKeys() {
-    const esc = view !== "shut" && (dialog.matches(":modal") || escapes()) ? keysTo("shut", "drawer") : [];
+    const esc = view !== "shut" && escapes(dialog.matches(":modal")) ? keysTo("shut", "drawer") : [];
     const leaves = view === "full" && roomy.matches;
     wearKeys(expand, leaves ? esc : [], view === "full" ? "Leave full screen" : "Full screen");
     wearKeys(close, leaves ? [] : esc, "Close");

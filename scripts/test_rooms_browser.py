@@ -1196,6 +1196,7 @@ NAMES = """() => [...document.querySelectorAll('button, input')].filter((b) => {
 def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: True):
     """#1129: each key a button names does what a click on that button does, in every state of each view."""
     click = lambda s: f"document.querySelector({s!r}).click()"  # noqa: E731
+    press = lambda k: f"document.dispatchEvent(new KeyboardEvent('keydown', {{ key: {k!r}, bubbles: true }}))"  # noqa: E731
 
     def fresh(page, width=1920):
         if page.viewport_size["width"] != width:
@@ -1229,7 +1230,7 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
         "Streams": ([day], ["Escape", "T"]),
         "Streams, a stream pinned": ([day, pinned], ["T"]),
         "Streams, a stream's card open": ([day, "document.querySelector(\"#water-clock .src[data-key^='r:']\").focus()"], ["T"]),
-        "Streams, a message up": ([day, "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }))"], ["T"]),
+        "Streams, a message up": ([day, press("m")], ["T"]),
         "Streams, the Ledger open": ([day, ledger], ["T"]),
         "Streams, the Ledger open and the focus outside": ([day, ledger, blur], ["Escape", "T"]),
         "Streams, the Ledger in full": ([day, ledger, click("#ledger .side-expand")], None),
@@ -1237,6 +1238,11 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
         "Needs you over Streams": ([day, asks], {"B": ["A"], "E": ["T"]}),
         "Needs you, no focus in it": ([asks, blur], ["A"]),
         "a narrow window, the Ledger over the page": ([ledger], None),
+        "Streams, a stream pinned, left and shown again": ([day, pinned, press("t"), press("t")], ["T"]),
+        "Needs you, no focus in it, a message up": ([asks, blur, press("m")], ["A"]),
+        "a narrow window, Needs you over the page, a row open": ([asks, "document.querySelector('.ny-row.ny-item').focus()", click(".ny-row.ny-item .ny-title-toggle")], None),
+        "Settings, on a list": ([settings, "document.querySelector('#settings select').focus()", "document.getElementById('settings-back').scrollIntoView()"], None),
+        "Settings, on a slider": ([settings, "document.querySelector('#settings input[type=range]').focus()", "document.getElementById('settings-back').scrollIntoView()"], None),
         "Settings": ([settings, blur], None),
         "Settings, a search typed": ([settings, type_], None),
         "Settings, a search typed and left": ([settings, type_, blur], None),
@@ -1259,7 +1265,8 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
         if agents is not None:
             want = agents[layout] if isinstance(agents, dict) else agents
             run.check(named.get("#agents-pill") == want, f"{layout}, {state}: Agents names {' and '.join(want)}", named)
-        run.check(bool(named), f"{layout}, {state}: some button names a key", named)
+        # On a list the letters pick in it and Escape shuts it: no key is the page's.
+        run.check(bool(named) != (state == "Settings, on a list"), f"{layout}, {state}: {'no' if 'on a list' in state else 'some'} button names a key", named)
         for button, says in named.items():
             reach()
             page.evaluate("(s) => document.querySelector(s).click()", button)
@@ -1278,6 +1285,16 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
                 page.wait_for_timeout(80)
                 pressed = page.evaluate(STANDS)
                 run.check(pressed == clicked, f"{layout}, {state}: {key} does what a click on {button} does", {"click": clicked, "key": pressed})
+    if ours("Streams"):
+        fresh(page)
+        page.evaluate(day)
+        page.wait_for_timeout(100)
+        src = page.locator("#water-clock .src[data-key^='r:']").first.bounding_box()
+        for where, x, want in (("a pointer opens a stream's card", src["x"] + src["width"] / 2, ["T"]), ("the pointer leaves it", 900, ["Escape", "T"])):
+            page.mouse.move(x, src["y"] + src["height"] / 2 if want == ["T"] else 990)
+            page.wait_for_timeout(700)
+            named = dict(page.evaluate(NAMES)).get("#agents-pill")
+            run.check(named == want, f"{layout}, Streams, {where}: Agents names {' and '.join(want)}", named)
     run.check(page.errors == [], f"{layout}: no page error", page.errors)
     page.close()
 
@@ -1325,7 +1342,31 @@ def key_sheet(run, browser, port, needs):
     page.click("#needs-pill")
     got = press("?")
     run.check(got["first"] == "Needs you" and {"J", "K", "E"} <= set(got["keys"]), "the sheet: beside Needs you, its keys come first", got)
+    run.check("A" in got["keys"], "the sheet: with the focus in Needs you, A is the wall's", got)
     press("Escape")
+    page.click("#day-pill")
+    page.evaluate("document.getElementById('needs-title').focus()")
+    got = press("?")
+    run.check(got["first"] == "Needs you" and "A" in got["keys"], "the sheet: so it is beside Streams", got)
+    press("Escape")
+    page.evaluate("document.activeElement.blur()")
+    got = press("?")
+    run.check(got["first"] == "Needs you" and "A" not in got["keys"], "the sheet: with the focus outside, A is the streams'", got)
+    press("Escape")
+    page.evaluate("document.querySelector('#needs .side-expand').click()")
+    mode = "document.getElementById('needs').dataset.mode"
+    got = {**press("?"), "mode": page.evaluate(mode)}
+    run.check(got["open"] and got["mode"] == "full", "the sheet: opens over Needs you in full, whose foot names ?", got)
+    press("Escape")
+    page.evaluate("document.querySelector('#needs .side-expand').click()")
+    page.set_viewport_size({"width": 1000, "height": 1000})
+    page.wait_for_timeout(200)
+    got = {**press("?"), "modal": page.evaluate("document.getElementById('needs').matches(':modal')")}
+    run.check(got["open"] and got["modal"], "the sheet: and over Needs you in a narrow window", got)
+    got = press("Escape")
+    run.check(not got["open"] and page.evaluate("document.getElementById('needs').open"), "the sheet: Esc there leaves Needs you open", got)
+    page.set_viewport_size({"width": 1920, "height": 1000})
+    page.wait_for_timeout(200)
     page.click("#needs-pill")
     page.click("#settings-open")
     page.wait_for_selector("#settings-search-input")
