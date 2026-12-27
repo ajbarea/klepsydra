@@ -12,6 +12,8 @@ import { code } from "../scripts/ui-parts.mjs";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHELL = "src/fleet/sidepanel.js";
 const LOOK = "src/fleet/sidepanel.css";
+/** The handle that every drawer's edge and the session view share (#1171); src/fleet-grip.test.js holds that there is one. */
+const HANDLE = "src/fleet/grip.css";
 const PAGE = "src/wall.html";
 /** The drawers of the right edge. A new one is named here, and in the browser suite's `every_drawer`. */
 const DRAWERS = ["ledger", "needs", "whatsnew", "work"];
@@ -100,7 +102,7 @@ function breaches(files) {
       if ((subjects(selector).some((p) => ours.test(p)) || split(selector, ",").some(reaches)) && !body.every((d) => /^(display: none( !important)?|app-region: .*)$/.test(d))) found.push(`${file}: styles the shell: ${selector}`);
       if (edgewise(body)) found.push(`${file}: a side panel of its own: ${selector}`);
       if (body.some((d) => /^--(panel|dock)-w:/.test(d))) found.push(`${file}: sets a drawer's width: ${selector}`);
-      if (body.some((d) => /^cursor: (col|ew)-resize/.test(d))) found.push(`${file}: an edge to drag of its own: ${selector}`);
+      if (file !== HANDLE && body.some((d) => /^cursor: (col|ew)-resize/.test(d))) found.push(`${file}: an edge to drag of its own: ${selector}`);
     }
   }
   if (named.sort().join() !== DRAWERS.join()) found.push(`the drawers are ${named.join(", ")}`);
