@@ -23,14 +23,14 @@ review_cap_gate() { # WHAT (for the log: "delegate draft", "fleet prs --cap")
       # The oldest five by name; `fleet prs` lists the rest.
       list=$(jq -r '.prs as $p | ([$p[:5][] | "\(.repo)#\(.number) (\(.engine), \(.age_days)d)"] | join(", "))
         + (if ($p | length) > 5 then " and \(($p | length) - 5) more" else "" end)' <<<"$out")
-      flog WARN "review cap: free-engine job refused" job="$what" count="$count" cap="$cap" prs="$list" source="$(jq -r .source <<<"$out")"
+      flog WARN "review cap: free-engine job refused" event=fleet.review_cap.refused job="$what" count="$count" cap="$cap" prs="$list" source="$(jq -r .source <<<"$out")"
       err "refused: $count free-engine PRs wait for review, at or over the cap of $cap (FLEET_REVIEW_CAP): $list."
       err "Review and merge or close some (fleet prs lists them per engine), or give this job to Opus; read-only jobs (delegate research, review, ci) still run."
       return 3 ;;
     *)
       local why
       why=$(jq -r '.error // empty' <<<"$out" 2>/dev/null)
-      flog ERROR "review cap: free-engine job refused, the queue cannot be read" job="$what" reason="${why:-review_queue.py exit $rc}"
+      flog ERROR "review cap: free-engine job refused, the queue cannot be read" event=fleet.review_cap.refused job="$what" reason="${why:-review_queue.py exit $rc}"
       err "refused: the review queue cannot be counted (${why:-review_queue.py exit $rc}), so no free-engine job that opens a PR starts (fail closed)."
       err "Check gh auth status and ~/.claude/techne.toml, then retry; read-only jobs still run."
       return 4 ;;

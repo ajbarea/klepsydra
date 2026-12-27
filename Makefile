@@ -1,4 +1,4 @@
-.PHONY: pre-push install-hooks install-fleet test-fleet fleet-ask test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck shell-files test-shellcheck
+.PHONY: pre-push install-hooks install-fleet test-fleet fleet-ask test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks lint shellcheck shell-files test-shellcheck
 
 # The push gate (#739): the fast tier of the CI checks this change reaches (ci-gate.toml), then
 # a stamp on the tree; git's pre-push hook (fleet ci-gate install) refuses a branch push without
@@ -101,6 +101,15 @@ test-forks:
 # without one, and reads WSL's free memory, so it takes the lock.
 test-slice:
 	$(HEAVY) bash fleet/test_slice.sh
+
+# CI's lints that take no heavy slot, each as CI runs it; `make shellcheck` is the other one.
+# The last two hold the log lines to techne's logging standard: every call names its event, and
+# techne's own logcheck.py finds nothing (it is fetched at a pinned commit).
+lint:
+	npm run lint
+	uvx ruff@0.17.3 check
+	python3 -I scripts/check_log_events.py
+	bash scripts/logcheck.sh
 
 shellcheck:
 	$(SHELLCHECK) -x $(SHELL_FILES)

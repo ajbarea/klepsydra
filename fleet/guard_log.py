@@ -194,7 +194,7 @@ def misfires(args: argparse.Namespace) -> int:
         else:
             print(f"  call: {what(r)}")
     if not shown and not args.json:
-        print("no refusal is marked wrong")
+        print("no refusal is marked wrong")  # logcheck: ignore[refusal-without-inputs] # the empty list's answer: nothing was refused
     return 0
 
 

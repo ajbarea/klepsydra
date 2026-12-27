@@ -17,7 +17,7 @@ args=("$@")
 # that crashes leaves a trace. No command: its secrets are redacted only in the check, and
 # the session's transcript holds it under the tool_use_id. Never fails the verdict.
 record() { # ID REASON (JSON text)
-  local home=~ log ts k ids="" # (~: the user's own, from the password file, as the hook runs with no HOME)
+  local home=~ log ts k ids="" ver # (~: the user's own, from the password file, as the hook runs with no HOME)
   [[ ${args[0]:-} == --home && -n ${args[1]:-} ]] && home=${args[1]}
   log=$home/.local/state/fleet-orchestrator/log
   TZ=UTC printf -v ts '%(%Y-%m-%dT%H:%M:%S)T.000Z' -1
@@ -31,9 +31,11 @@ record() { # ID REASON (JSON text)
   done
   [[ $tail =~ ^\"tool_use_id\":[[:space:]]*\"([A-Za-z0-9_-]{1,80})\" ]] && ids+=", \"tool_use_id\": \"${BASH_REMATCH[1]}\""
   {
+    # Which copy of the guard refused: fleet_guard.py's guard_version, by the same files.
+    ver=$(set -o pipefail; cat -- "$here/fleet-guard.sh" "$here/fleet_guard.py" "$here/shellpath.py" | sha256sum) && ver=0+${ver:0:12} || ver=0
     [[ -d $log ]] || mkdir -p -- "$log"
-    printf '{"ts": "%s", "level": "WARN", "target": "fleet::guard", "message": "guard refused a call (malformed)", "run_id": "%s", "event": "fleet.guard.refused", "rule": "malformed", "check": "entry", "tool": "%s", "reason": "%s"%s}\n' \
-      "$ts" "$1" "${tool:-}" "$2" "$ids" >>"$log/fleet.log"
+    printf '{"ts": "%s", "level": "WARN", "target": "fleet::guard", "event": "fleet.guard.refused", "message": "guard refused a call (malformed)", "service": "fleet", "version": "%s", "run_id": "%s", "rule": "malformed", "check": "entry", "tool": "%s", "reason": "%s"%s}\n' \
+      "$ts" "$ver" "$1" "${tool:-}" "$2" "$ids" >>"$log/fleet.log"
   } 2>/dev/null
 }
 deny() { # REASON: a deny the hook output schema accepts, built without jq
