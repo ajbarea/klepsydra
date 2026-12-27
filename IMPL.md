@@ -54,7 +54,6 @@
   - Invisible characters stay only where a script or an emoji needs them. Soft hyphens and a leading byte order mark go.
   - tmux 3.7 escapes a paste itself, 3.4 (here) to 3.6 do not; no `-S`, which older versions refuse.
   - A proxy is kept in `~/.claude/settings.json`'s `env`, where Claude Code's docs put it. agy and Copilot get its proxy and certificate variables from the same block, never on a command line.
-- **Left**: agy and Copilot sessions started from the wall by hand keep the tmux server's environment. A message that starts with `!` or `/` is still Claude Code's own command. A large message with letters past ASCII is slow to check in the box (bash; 80 KB took over 10 s, as before).
 - **Verify**: `python3 -I fleet/test_plain_text.py`, `python3 -I fleet/test_worker_env.py`, each with `--mutate`; `make test-cap`, `make test-delegate`, `make test-launch`, `make test-headless`.
 - **Next**: green CI, review, merge, `make install-fleet` (the launcher is a copy). The app needs no build.
 
