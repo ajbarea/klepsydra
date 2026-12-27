@@ -67,7 +67,8 @@ paste() { # its output in $RUNNER_TEMP/out
     update
     return
   fi
-  ((rc == 0)) && [[ $(tail -1 "$RUNNER_TEMP/out") == "ALL DONE" ]] || bad "the paste did not end in ALL DONE"
+  ((rc == 0)) && [[ $(tail -1 "$RUNNER_TEMP/out") == "ALL DONE" ]] ||
+    bad "the paste of $(grep -oE 'https://[^;]+' <<<"$body") did not end in ALL DONE (exit $rc): $(tail -1 "$RUNNER_TEMP/out")"
   grep -qxF -- "$(cat fleet/root/update-line.txt)" "$RUNNER_TEMP/out" || bad "the paste did not name the short command"
 }
 
