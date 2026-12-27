@@ -175,7 +175,7 @@ test("what shows of him is reckoned as it is drawn: beside his words up to the b
           assert.ok(Math.abs(first.high - drawn) < 0.01, `${where}: ${first.high}, drawn ${drawn}`);
           seen[first.form]++;
         } else if (n === 2 && first.form === "upright" && cell.form === "upright" && w <= 1300 && h >= 900) {
-          assert.ok(first.art / FIGURE > cell.fig / (9 / 16) + 1, `${where}: a little more than theirs, which the bar's edge takes`);
+          assert.ok(first.art / FIGURE > cell.fig / (9 / 16) + 3, `${where}: a little more than theirs, which the bar's edge takes`);
           seen.upright++;
         }
       }

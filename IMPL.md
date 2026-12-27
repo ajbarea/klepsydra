@@ -7,7 +7,7 @@
   - His column (`fig`) and his picture (`art`) are two sizes now (`leadCell` in `cardfit.js`; `--art-w` for the scrolling layout in `wall.css`). Only his head must stay in the column.
   - A card of more columns than theirs, or alone, keeps its form, column, picture and words as they were (the issue's "Keep"): `wide` in `leadCell`, and in `wall.css` the widths at which his row is his own.
   - Of two layouts (`stood`, under his words; `sat`, beside them) he takes the one where he is larger, unless his words would there be clearly smaller than theirs. The two are compared by `smoothScale`, not by the sizes in steps: those traded places over and over while a window was dragged.
-  - Exception: under his words in a narrow card (most often two cards in half a window) his words are smaller than theirs, by a third at most. His figure is as large as theirs there and his name takes more room; beside his words he would be smaller. On a window wider than 1920 with his news in its own column, his words can be half of theirs (1.05 against 2.1): theirs grow there, his never go under 1.
+  - Exception: under his words in a narrow card (most often two cards in half a window) his words are smaller than theirs, by a third at most. His figure is as large as theirs there and his name takes more room; beside his words he would be smaller. On a window wider than 1920 his words can be half of theirs (1 against 2.1): theirs grow there, his never go under 1.
   - The glow (#1199) is `grow.css`'s alone, for a figure under the words; beside them the wash stays. No rays for workers: Heph's word, from the research in the issue.
   - Each card has its own `zoom`: compare widths by `getBoundingClientRect`, never `offsetWidth`.
   - The least height is the app's alone; the phone's pages keep theirs.
@@ -22,7 +22,9 @@
 - r2 (fresh Opus, 6ce95135): 0 Blocking, 3 Should-fix (the layout flipped back and forth in a drag; three fixes no test held; the exception above unsaid), 3 nits; fixed, each new test seen to fail without its fix.
 - r3 (fresh Opus, 7faa3c81): 1 Blocking (three cards on a window of 2560 or wider: his picture left his words no room, so the whole wall took the smallest cards), 4 nits; all fixed, tested up to 3840 wide.
 - r4 (fresh Opus, 58d4398a, the last fix only): 1 Should-fix (three cards on a window of about 3200 or wider: rounding picked his layout, so it flipped at each pixel of a side drag), 4 nits; fixed, each new test seen to fail without its fix.
-- **Next**: a check of that last fix, green CI, merge, build.
+- r5 (fresh Opus, e4e0dc17, that fix only): clean, 2 nits, fixed.
+- CI at 58d4398a found what five reviews and the picked cases did not: `clip-path` hides his picture's foot, but the page still scrolled for it (a worker's has `contain: layout` for that; his copy of the rule had not), and the ring round his face reached his name. **For the next change to his picture: run every `never_scrolls` case, `band_clear`, `cards_beside_a_drawer` and `wall_fits_while_dragged` too.**
+- **Next**: green CI, merge, build.
 
 ## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
 - **Slice**: `fleet/delegate.sh` keeps one `name` in `meta.json` (`--name`, else the task's first line with words; `plain_name`). `ls` and an interactive lane's pane title read it there. `hooks/klepsydra-engine.sh` finds the record beside the snapshot folder and hands the card's hook the name and the repo. The Timeline names each run with its engine and result, in its card and in the panel a click on the row opens.

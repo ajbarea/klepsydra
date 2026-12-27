@@ -270,7 +270,7 @@
 /* The figure's own box, wherever he stands: its light, its waves and its button go with it. */
 #wall[data-placed="grown"] > .card .look { left: 0; top: 0; right: auto; bottom: var(--bar-h); width: var(--stand-in); height: auto; scale: none; border-radius: 0; }
 /* The bar cuts the foot of his picture where it is taller than the card, as it cuts a worker's; it runs on to the right, behind his words. */
-#wall[data-placed="grown"]:not([data-first="upright"]) > .card.orchestrator.has-stand .look { clip-path: inset(-140px calc(-1 * var(--stand-w)) 0 -40px); }
+#wall[data-placed="grown"]:not([data-first="upright"]) > .card.orchestrator.has-stand .look { clip-path: inset(-140px calc(-1 * var(--stand-w)) 0 -40px); contain: layout; } /* and what is cut is ink, not height, as on a worker's: the page never scrolls for it */
 #wall[data-placed="grown"]:not([data-first="upright"]) > .card.orchestrator.has-stand .look:focus-visible { outline-offset: -2px; } /* inside the cut */
 #wall[data-placed="grown"] > .card.has-stand :is(.figure, video.loop) { left: calc(-1 * var(--stand-out)); top: calc(-1 * var(--stand-over)); width: var(--stand-w); height: var(--stand-h); }
 #wall[data-placed="grown"] > .card .aura { display: block; position: absolute; inset: auto; left: calc(-1 * var(--stand-out)); top: calc(-1 * var(--stand-over)); width: var(--stand-w); height: calc(var(--stand-hy, 0.5) * var(--stand-h) + var(--wall-face)); overflow: visible; }
@@ -321,6 +321,7 @@
 #wall[data-placed="grown"][data-first="upright"] > .card.orchestrator.has-stand .look {
   --past: calc((var(--stand-w) - var(--first-wide) * var(--one)) / 2);
   clip-path: inset(-140px calc(var(--past) + var(--stand-in) + var(--stand-out) - var(--stand-w)) 0 calc(var(--past) - var(--stand-out)));
+  contain: layout;
 }
 #wall[data-placed="grown"][data-cell="upright"] > .card:not([data-spare]):not(.has-stand) :is(.portrait, .look),
 #wall[data-placed="grown"][data-first="upright"] > .card[data-spare]:not(.has-stand) :is(.portrait, .look) { left: calc((100% - var(--wall-face)) / 2); top: calc(var(--tall) - (var(--stand-h) + var(--wall-face)) / 2); height: var(--wall-face); }
