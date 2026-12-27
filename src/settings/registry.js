@@ -100,9 +100,9 @@ export const ROWS = [
   {
     id: "streams_density",
     section: "appearance",
-    label: "Streams density",
-    description: "How tall the streams are. Auto turns them compact once they would scroll.",
-    words: "stream size spacing comfortable compact",
+    label: "Timeline density",
+    description: "How tall the Timeline's streams are. Auto turns them compact once they would scroll.",
+    words: "stream size today spacing comfortable compact",
     control: { type: "seg", options: SIZES },
     bind: "streams",
     fallback: "auto",

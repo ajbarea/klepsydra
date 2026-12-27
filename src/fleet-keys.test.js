@@ -123,5 +123,6 @@ test("a view's button says the view's name, then its key, and nothing else (#117
   const html = readFileSync(new URL("./wall.html", import.meta.url), "utf8");
   const views = [...html.matchAll(/<button[^>]*\bclass="vs-seg"[^>]*>/g)].map(([tag]) => ["id", "aria-label", "data-tip"].map((k) => tag.match(new RegExp(`\\b${k}="([^"]*)"`))?.[1]));
   assert.deepEqual(views, [["agents-pill", "Agents", "Agents"], ["day-pill", "Timeline", "Timeline"]]);
+  assert.match(html, /<section id="water-clock"[^>]* aria-label="Timeline"/, "a screen reader hears it too");
   assert.match(html, /data-view="day"[^>]*><span class="pt-name">Timeline</, "the phone's tab says the same");
 });

@@ -1359,7 +1359,7 @@ stays dark when the phone is in light mode.
 [Watch the header and its two sheets for 13 seconds](assets/phone-header.mp4).
 
 <p align="center">
-  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the orchestrator's card and a needs-you card in Comfortable, each with the character's figure down its left side beside the task, repo and branch, the ask, the last reply and a play button, then the tabs with a gear for this phone's Settings" width="300">
+  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the orchestrator's card and a needs-you card in Comfortable, the orchestrator with his words over his picture, the other with its figure down the left side, each with its task, repo and branch and what it asks, then the tabs, Agents and Timeline, with a gear for this phone's Settings" width="300">
 </p>
 
 The server answers only GET and HEAD, serves only the wall's own files, its

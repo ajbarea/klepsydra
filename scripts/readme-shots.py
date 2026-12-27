@@ -225,6 +225,7 @@ def phone_wall(browser):
             page.goto(f"http://{addr}/")
             for ready in ("document.getElementById('wall').children.length > 0",
                           "document.querySelectorAll('.limits .limit-rows > li').length > 0",
+                          "!document.getElementById('usage-open').hidden",  # both accounts are read
                           "document.getElementById('status-open').textContent"):
                 if not phone.wait_until(page, ready, 15):
                     raise SystemExit(f"the phone wall never showed: {ready}")
