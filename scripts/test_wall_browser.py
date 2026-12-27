@@ -1199,7 +1199,7 @@ PARTIAL_STATE = """() => {
     const r = m.getBoundingClientRect();
     const card = m.closest('.card');
     return {
-      text: m.textContent, title: m.title, label: m.getAttribute('aria-label'), role: m.getAttribute('role'),
+      text: m.textContent, tip: m.dataset.tip, label: m.getAttribute('aria-label'), role: m.getAttribute('role'),
       inside: r.width > 0 && r.left >= line.left - 0.5 && r.right <= line.right + 0.5,
       clipped: m.scrollWidth > m.clientWidth,
       oneLine: r.height < 24,
@@ -1221,7 +1221,7 @@ def partial_mark(wall):
         ok = (
             one
             and got[0]["text"] == "partial"
-            and got[0]["title"] == PARTIAL_SENTENCE
+            and got[0]["tip"] == PARTIAL_SENTENCE
             and got[0]["label"] == PARTIAL_SENTENCE
             and got[0]["role"] == "img"
             and got[0]["inside"]
@@ -1400,7 +1400,7 @@ def drawer_tables(wall):
         """() => [...document.querySelectorAll('#ledger-characters-table tbody tr')].map((r) => {
       const c = r.cells[0];
       const shown = c.querySelector('[aria-hidden="true"]');
-      return [c.querySelector('.visually-hidden')?.textContent ?? c.textContent, shown ? shown.textContent : c.textContent, c.querySelector('[title]')?.title ?? null];
+      return [c.querySelector('.visually-hidden')?.textContent ?? c.textContent, shown ? shown.textContent : c.textContent, c.querySelector('[data-tip]')?.dataset.tip ?? null];
     })"""
     )
     # Every session counts under its face's row; only the earlier one with no face and no card is Other.
@@ -3656,7 +3656,7 @@ ASKS = """() => [...document.querySelectorAll('.card .ask')].filter((a) => !a.hi
     allShown: (() => { const words = document.createRange(); words.selectNodeContents(ask.querySelector('.text')); return [...words.getClientRects()].every((q) => q.right <= Math.min(a.right, c.right) + 1 && q.bottom <= Math.min(a.bottom, c.bottom) + 1) && lead.scrollWidth <= lead.clientWidth; })(),
     leadWidth: Math.round(l.width),
     inside: a.right <= c.right + 0.5 && k.right <= a.right + 0.5 && ask.scrollWidth <= ask.clientWidth + 1,
-    whole: ask.querySelector('.text').textContent === ask.dataset.tip && ask.dataset.tip.startsWith('Waiting for you to approve mcp__'),
+    whole: ask.querySelector('.text[data-tip-whole]').textContent.startsWith('Waiting for you to approve mcp__'), // what its tooltip says when it is cut
     unfold: [...document.querySelectorAll('.unfold')].some((b) => b.checkVisibility()),
   };
 })"""
@@ -3665,8 +3665,8 @@ ASKS = """() => [...document.querySelectorAll('.card .ask')].filter((a) => !a.hi
 def ask_keeps_the_tool_name(wall):
     """An MCP ask says all its words where the card has the lines; cut short, it loses its middle, not the tool's own
     name: at 1920 and 945, in either density, the lead takes the ellipsis and
-    browser_run_code_unsafe shows whole after it, inside the card; the title
-    and the line's text hold all of it. The desktop wall has no Full text.
+    browser_run_code_unsafe shows whole after it, inside the card; the line's
+    text, which its tooltip says, holds all of it. The desktop wall has no Full text.
     Comfortable, beside a figure, real tools' names of 23 to 31 characters stay
     whole (wrapping after their own "_", "-" or ".") at the narrowest card of
     every column count too: one column at 420 and 470, and the windows where a
@@ -6912,11 +6912,14 @@ def ci_watch(wall):
         "each row names repo, branch or PR, failing step and the triaged cause",
         got["rows"],
     )
-    titles = page.evaluate("[...document.querySelectorAll('#ci .ci-head')].map((h) => h.title)")
+    tips = page.evaluate("[...document.querySelectorAll('#ci .ci-head')].map((h) => h.dataset.tip)")
+    shown = browser_suite.tip(page, "#ci .ci-head")
+    page.mouse.move(5, 900)  # a tip that shows would take the Escape below
+    page.wait_for_function("document.querySelector('[data-tip-on]') === null")
     wall.check(
-        got["links"] == [] and titles == ["https://github.com/ajbarea/pharos/actions/runs/5", "https://github.com/ajbarea/klepsydra/actions/runs/7"],
+        got["links"] == [] and tips == ["https://github.com/ajbarea/pharos/actions/runs/5", "https://github.com/ajbarea/klepsydra/actions/runs/7"] and shown["says"] == tips[0] and shown["whole"],
         "on the desktop, which cannot open a link yet, each run's address is its tooltip",
-        [got["links"], titles],
+        [got["links"], tips, shown],
     )
     shot = os.environ.get("KLEPSYDRA_CI_SHOT")
     if shot:
