@@ -7,6 +7,7 @@
 // Its look is sidepanel.css alone.
 import { focusLost } from "./dom.js";
 import { served } from "./feed.js";
+import { createGrip } from "./grip.js";
 import { keysTo, wearKeys } from "./keys.js";
 import { wheelPixels, wheelStep } from "../zoom.js";
 
@@ -276,9 +277,8 @@ const icon = (d) => {
   return svg;
 };
 
-/** Build the shell in `dialog`, around `content`; `art`, if any, stands beside the title. */
-function shell(dialog, name, title, content, art) {
-  const grip = make("div", "side-grip", { role: "separator", "aria-orientation": "vertical", "aria-label": `${title} panel width`, "aria-controls": dialog.id, tabindex: "0" });
+/** Build the shell in `dialog`, around `content`; `grip` is its edge's handle, and `art`, if any, stands beside the title. */
+function shell(dialog, name, title, content, grip, art) {
   const expand = make("button", "side-expand", { type: "button", "aria-label": "Full screen", "aria-pressed": "false" }, icon("M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"));
   const heading = make("h2", "side-title", { id: `${name}-title`, tabindex: "-1" }, title);
   const line = make("p", "side-line", { id: `${name}-line` });
@@ -291,7 +291,7 @@ function shell(dialog, name, title, content, art) {
   dialog.setAttribute("aria-labelledby", heading.id);
   dialog.setAttribute("aria-describedby", line.id);
   dialog.replaceChildren(make("div", "side-edge", {}, make("div", "side-strip"), grip, expand), body, live);
-  return { grip, expand, head, heading, line, close, zoomed, body, live };
+  return { expand, head, heading, line, close, zoomed, body, live };
 }
 
 /**
@@ -311,7 +311,9 @@ export function createSidePanel({
   name, title, dialog, content, art = null, button, tab = null, edge = createEdge(), returnTo = () => button,
   active = () => true, wireButton = true, escapes = (modal) => modal || dialog.contains(document.activeElement), onOpen = () => {}, onShut = () => {}, onLayout = () => {},
 }) {
-  const { grip, expand, head, heading, line, close, zoomed, body, live } = shell(dialog, name, title, content, art);
+  const handle = createGrip({ label: `${title} panel width`, controls: dialog.id, className: "side-grip", key: slideByKey, reset: resetWidth, grab });
+  const grip = handle.el;
+  const { expand, head, heading, line, close, zoomed, body, live } = shell(dialog, name, title, content, grip, art);
   const VIEW = STORE.view(name);
   const wide = matchMedia(`(min-width: ${DOCK_MIN_PX}px)`);
   const roomy = matchMedia(`(min-width: ${COVER + 1}px)`); // full screen is more than the drawer already is
@@ -346,11 +348,7 @@ export function createSidePanel({
     if ([[grip, wide], [expand, roomy]].some(([part, fits]) => !fits.matches && part === document.activeElement)) heading.focus({ preventScroll: true });
     grip.hidden = !wide.matches;
     expand.hidden = !roomy.matches;
-    grip.setAttribute("aria-valuemin", String(WIDTH.min));
-    grip.setAttribute("aria-valuemax", String(max));
-    grip.setAttribute("aria-valuenow", String(view === "full" ? max : width));
-    if (view === "full") grip.setAttribute("aria-valuetext", "Full screen");
-    else grip.removeAttribute("aria-valuetext");
+    handle.set({ min: WIDTH.min, max, now: view === "full" ? max : width, text: view === "full" ? "Full screen" : "" });
     expand.setAttribute("aria-pressed", String(view === "full"));
     markKeys();
     if (on) button.setAttribute("aria-expanded", String(view !== "shut"));
@@ -406,7 +404,7 @@ export function createSidePanel({
    * another panel) moves no focus: the panel opening takes it.
    */
   function setView(next, focus = next !== "shut", { quiet = false, remember = true, byButton = false } = {}) {
-    letGo?.(); // its edge in hand when a key or another drawer changes the view: that drag is over, and its release lands nowhere
+    handle.letGo(); // its edge in hand when a key or another drawer changes the view: that drag is over, and its release lands nowhere
     const had = dialog.contains(document.activeElement);
     const was = view;
     const replaces = edge.othersOpen(api);
@@ -465,7 +463,7 @@ export function createSidePanel({
     if (e.target === dialog && pressed === dialog && dialog.dataset.mode === "modal") setView("shut", returnTo());
   });
   wide.addEventListener("change", () => {
-    letGo?.(); // there is no edge to drag on the other side of it
+    handle.letGo(); // there is no edge to drag on the other side of it
     if (!active()) {
       layout();
       return;
@@ -483,84 +481,53 @@ export function createSidePanel({
     return Boolean(modal) && !dialog.contains(document.activeElement) && !edge.holds(modal);
   };
 
-  // A drag moves the panel once a frame and settles once, on release: the
-  // wall's Auto measure skips the frames in between (`resizing`).
-  let resizing = false;
-  let letGo = null; // puts a held drag back where it began
-  let frame = 0;
-  grip.addEventListener("keydown", (e) => {
-    const to = separatorKey(e.key, view, width, clampWidth(Infinity, innerWidth));
-    if (!to) return;
-    e.preventDefault();
+  function slideByKey(key) {
+    const to = separatorKey(key, view, width, clampWidth(Infinity, innerWidth));
+    if (!to) return false;
     if (to.width !== width) edge.resizeTo(to.width);
     if (to.view !== view) setView(to.view, to.view === "shut" ? tab : grip);
-  });
-  grip.addEventListener("dblclick", () => {
+    return true;
+  }
+  function resetWidth() {
     if (!wide.matches) return;
     if (view === "full") setView("docked", grip);
     edge.resizeTo(WIDTH.initial);
     edge.onResized();
-  });
-  grip.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    grip.setPointerCapture(e.pointerId);
-    resizing = true;
+  }
+  // A drag moves the panel once a frame and settles once, on release: the
+  // wall's Auto measure skips the frames in between (`resizing`).
+  function grab(from) {
     const had = dialog.contains(document.activeElement);
-    // The edge keeps the distance it was taken hold of at, so it does not jump to the pointer, and a press alone moves nothing.
-    let x = e.clientX;
-    const off = view === "full" ? 0 : x - (document.documentElement.clientWidth - width);
-    const reach = () => document.documentElement.clientWidth - x + off;
-    const move = (m) => {
-      x = m.clientX;
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        preview = snap(reach(), innerWidth);
-        dragged = preview === "docked" ? clampWidth(reach(), innerWidth) : null; // a drag that snaps keeps the width, as VS Code keeps a snapped view's size
-        layout();
-      });
-    };
-    // Released, the drag lands; cancelled or its capture lost, it puts the panel back.
-    const end = (land) => {
-      grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("pointerup", done);
-      grip.removeEventListener("pointercancel", undo);
-      grip.removeEventListener("lostpointercapture", undo);
-      removeEventListener("keydown", escape, { capture: true });
-      cancelAnimationFrame(frame);
-      frame = 0;
-      letGo = null;
-      resizing = false;
-      preview = null;
-      dragged = null;
-      const to = land ? snap(reach(), innerWidth) : view;
-      if (to === "docked" && land) edge.resizeTo(reach());
+    // The edge keeps the distance it was taken hold of at, so it does not jump to the pointer.
+    const off = view === "full" ? 0 : from - (document.documentElement.clientWidth - width);
+    const reach = (x) => document.documentElement.clientWidth - x + off;
+    const settle = (to) => {
       // A modal's focus would drop to the page as it docks; it stays on the separator.
       // Shut, the separator goes with the panel, so the focus moves to the tab once it shows.
       if (to !== view) {
         setView(to, to !== "shut" && had ? grip : false);
         if (to === "shut" && had) outside().focus();
-      }
-      else layout();
+      } else layout();
       edge.onResized();
     };
-    const done = () => end(x !== e.clientX);
-    const undo = () => end(false);
-    // Escape takes the drag back and does nothing else, wherever the focus is.
-    const escape = (k) => {
-      if (k.key !== "Escape") return;
-      k.preventDefault();
-      k.stopPropagation();
-      undo();
+    return {
+      move(x) {
+        preview = snap(reach(x), innerWidth);
+        dragged = preview === "docked" ? clampWidth(reach(x), innerWidth) : null; // a drag that snaps keeps the width, as VS Code keeps a snapped view's size
+        layout();
+      },
+      land(x) {
+        preview = dragged = null;
+        const to = snap(reach(x), innerWidth);
+        if (to === "docked") edge.resizeTo(reach(x));
+        settle(to);
+      },
+      undo() {
+        preview = dragged = null;
+        settle(view);
+      },
     };
-    letGo = undo;
-    addEventListener("keydown", escape, { capture: true });
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", done);
-    grip.addEventListener("pointercancel", undo);
-    grip.addEventListener("lostpointercapture", undo);
-    e.preventDefault();
-  });
+  }
 
   const announce = (text) => {
     live.textContent = "";
@@ -677,7 +644,7 @@ export function createSidePanel({
     dockedWidth: () => (docked() ? width : 0),
     /** True while the separator is being dragged. */
     get resizing() {
-      return resizing;
+      return handle.held;
     },
     get isOpen() {
       return active() && view !== "shut";
