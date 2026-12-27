@@ -220,7 +220,7 @@ def luminance(rgb):
 
 
 # What lies over his art on his card, each in its own ink, as `ringed` looks for it: the words, and the icons beside them.
-LEAD_WORDS = ".name, .epithet span, .task, .repo, a.branch span, .browser-chip span, .ask .text > span, .reply, .error, .wrapup"
+LEAD_WORDS = ".name, .epithet span, .task, .herald-name, .herald-cry, .herald-epithet, .repo, a.branch span, .browser-chip span, .ask .text > span, .reply, .error, .wrapup"
 LEAD_ICONS = ".meta svg, .ask svg"
 
 
@@ -231,7 +231,7 @@ def lead_pictures(page):
     clip = {"x": card["x"], "y": top, "width": card["width"], "height": end - top}
     texts = page.evaluate("""([q, left, top]) => { const c = document.querySelector('.card.orchestrator'), g = document.createElement('canvas').getContext('2d');
       const drawn = (e) => { const shape = e.querySelector('.shape'); g.fillStyle = shape ? getComputedStyle(shape).fill : getComputedStyle(e).color; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); }; // whatever space the colour is written in
-      return [...c.querySelectorAll(q)].filter((e) => e.checkVisibility() && e.getBoundingClientRect().height > 4 && (e.matches('svg') || e.textContent.trim())).map((e) => { const r = e.getBoundingClientRect(); return {
+      return [...c.querySelectorAll(q)].filter((e) => e.checkVisibility({ opacityProperty: true }) && e.getBoundingClientRect().height > 4 && (e.matches('svg') || e.textContent.trim())).map((e) => { const r = e.getBoundingClientRect(); return {
         k: e.matches('svg') ? `${e.parentElement.className} icon` : e.className || e.parentElement.className, color: drawn(e), box: [r.left - left, r.top - top, r.right - left, r.bottom - top].map((v) => v * devicePixelRatio) }; }); }""", [f"{LEAD_WORDS}, {LEAD_ICONS}", card["x"], top])
     _, _, page_as_is = png_rgb(page.screenshot(clip=clip))
     mask = page.add_style_tag(content=f".card.orchestrator :is({LEAD_WORDS}, {LEAD_ICONS}) {{ color: #f0f !important; text-shadow: none !important; filter: none !important; }} .card.orchestrator .ask .shape {{ fill: #f0f !important; }} .card.orchestrator .look {{ visibility: hidden !important; }}")

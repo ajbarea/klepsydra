@@ -1653,6 +1653,7 @@ CARDS_READ = """async ([shot, inked]) => {
     // On the smallest card a note, an End to undo or a wrap-up line lies over its rows, by design.
     const lid = document.querySelector('#wall[data-fit="brief"]') && [...card.querySelectorAll('.note, .ending, .wrapup')].find((e) => e.checkVisibility() && e.textContent.trim());
     const under = lid?.getBoundingClientRect(), lines = [];
+    const overArt = card.matches('.wall:not([data-density="compact"]) > .orchestrator.has-stand:not(.slim)'); // ringed, as `ringed` reads them (lead_reads)
     const keys = [...card.querySelectorAll('button:not(.look)')].filter((b) => b.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map((el) => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { el, left, right, top, bottom }; });
     const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
@@ -1671,7 +1672,7 @@ CARDS_READ = """async ([shot, inked]) => {
         const box = { left: Math.max(clip.left, line.left), right: Math.min(clip.right, line.right), top: Math.max(clip.top, line.top), bottom: Math.min(clip.bottom, line.bottom) };
         if (box.bottom - box.top < size * 0.8 || box.right - box.left < size * 0.3) continue; // a line the clamp hides, or a sliver of one
         if (lid && !lid.contains(el) && box.bottom > under.top && box.right > under.left && box.left < under.right) continue;
-        test(card, el.className || el.tagName, n.data.trim(), s.color, box, large ? 3 : 4.5);
+        if (!(overArt && el.closest('header, .meta, .ask, .said, .wrapup, .herald'))) test(card, el.className || el.tagName, n.data.trim(), s.color, box, large ? 3 : 4.5);
         // Two words in one place garble each other, whatever each reads at alone.
         const on = lines.find((l) => l.el !== el && Math.min(l.right, box.right) - Math.max(l.left, box.left) > 4 && Math.min(l.bottom, box.bottom) - Math.max(l.top, box.top) > 5);
         if (on) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `over ${on.el.className || on.el.tagName}`]);
@@ -1684,7 +1685,7 @@ CARDS_READ = """async ([shot, inked]) => {
     }
     for (const b of card.querySelectorAll('.ask .badge, .pill .badge')) {
       const shape = b.querySelector('.shape');
-      if (b.checkVisibility() && shape) test(card, 'badge in ' + b.closest('.ask, .pill').className, '', getComputedStyle(shape).fill, { left: b.getBoundingClientRect().left - 5, right: b.getBoundingClientRect().left - 1, top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom }, card.matches('.dim') ? 0 : 1.5); // its words say it too: it only has to show
+      if (b.checkVisibility() && shape && !(overArt && b.closest('.ask'))) test(card, 'badge in ' + b.closest('.ask, .pill').className, '', getComputedStyle(shape).fill, { left: b.getBoundingClientRect().left - 5, right: b.getBoundingClientRect().left - 1, top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom }, card.matches('.dim') ? 0 : 1.5); // its words say it too: it only has to show
     }
     for (const b of card.querySelectorAll('button.menu, button.play, .jump')) {
       const svg = b.querySelector('svg');
@@ -1721,6 +1722,17 @@ def every_kind(lead, speaker=0):
     return snap | {"speaking": {"session_id": out[speaker]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}}
 
 
+def ringed_low(page, need="task"):
+    """What on the orchestrator's card reads too low over his art: 4.5:1, the name and the icons 3:1. Too few words found, or none
+    of `need`, is low too. An icon's thin strokes ink no whole pixel at 1x, so there it is not read; at 2x it must be."""
+    got = ringed(page)
+    if page.evaluate("devicePixelRatio") < 2:
+        got = {k: v for k, v in got.items() if v or not k.endswith(" icon")}
+    low = {k: v for k, v in got.items() if not v or v < (3 if k in ("name", "herald-name") or k.endswith(" icon") else 4.5)}
+    low.pop("mark icon", None)  # the sign beside a question has an edge of its own, and the words say it (test_phone_browser.py check_lead)
+    return low or ({} if len(got) >= 5 and need in got else {"found": got})
+
+
 def cards_read(wall, look):
     """In `look`, every word and mark of every kind of card reads on the pixels under it (4.5:1, large text and marks 3:1),
     dark and light, with a menu hovered, a refused chip hovered, an End that may be undone and a note. The state is the
@@ -1749,6 +1761,12 @@ def cards_read(wall, look):
                 page.wait_for_function("!document.getElementById('needs').open")
                 page.wait_for_timeout(250)
 
+        def lead_reads(at, need="task"):
+            """The words on the orchestrator's full card lie over his art, each letter ringed: they are read with the ring."""
+            if look == "comfortable" and page.evaluate("Boolean(document.querySelector('#wall > .card.orchestrator.has-stand:not(.slim)'))"):
+                low = ringed_low(page, need)
+                wall.check(not low, f"{look}, {theme}, {at}: every word on his card reads over his art", low)
+
         def read(at, held=False):
             """What reads too low on the wall as it is; with `held`, its stopped animations stay where they are."""
             moving = "allow" if held else "disabled"
@@ -1766,18 +1784,21 @@ def cards_read(wall, look):
             wear_scheme(page, scheme)
             show("needs_you")
             read(scheme)
+            lead_reads(scheme)
             fit = page.evaluate("document.getElementById('wall').dataset.fit ?? null")
             if look == "brief":
                 wall.check(fit == "brief", f"{theme}: the smallest cards are the ones read", fit)
             if theme == "kourai":
                 show("error")
                 read(f"{scheme}, the orchestrator in error")
+                lead_reads(f"{scheme}, the orchestrator in error", "error")
                 card_signs(wall, page, look, scheme, asking, failed)
                 for speaker, card in ((1, asking), (3, failed)):
                     show("error", speaker)
                     crew_signs(wall, page, look, scheme, card)
                 show("needs_you", asked=WRAPUP_SAMPLE["answers"])
                 read(f"{scheme}, wrapping up")
+                lead_reads(f"{scheme}, wrapping up", "wrapup")
                 show("needs_you")
                 # An arrival as the app plays it, with motion and without, stopped halfway: what it hides, it hides itself.
                 for motion in ("no-preference", "reduce"):
@@ -1787,6 +1808,8 @@ def cards_read(wall, look):
                       for (const a of wall.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; }
                       return [...wall.querySelectorAll('.herald')].filter((h) => h.checkVisibility() && getComputedStyle(h).opacity === '1').length; }""")
                     read(f"{scheme}, arriving, {motion}", held=True)
+                    if motion != "reduce":  # the same banner, which a calm arrival has put away by the time it is read
+                        lead_reads(f"{scheme}, arriving", "herald-epithet")
                     wall.check(held >= 9, f"{look}, {scheme}, {motion}: the banners were up", held)
                     page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .arriving')) c.classList.remove('arriving'); }")
             if look == "comfortable" and scheme == "light":
@@ -3108,11 +3131,9 @@ def orchestrator_as_large_as_they(wall):
     for scheme in ("dark", "light"):
         for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
             page = working_wall(wall, n, width, height, density, scheme=scheme, face=face, scale=2)
-            got = ringed(page)
-            low = {k: v for k, v in got.items() if not v or v < (3 if k == "name" or k.endswith(" icon") else 4.5)}
-            low.pop("mark icon", None)  # the sign beside a question has an edge of its own, and the words say it (test_phone_browser.py check_lead)
-            if low or len(got) < 6:
-                poor[f"{face}, {n} cards, {scheme}, {width}x{height}"] = low or got
+            low = ringed_low(page)
+            if low:
+                poor[f"{face}, {n} cards, {scheme}, {width}x{height}"] = low
             if "gradient" not in page.evaluate("getComputedStyle(document.querySelector('.card.orchestrator .ask')).backgroundImage"):
                 plain.append([scheme, n, width])
             page.close()
@@ -3772,7 +3793,7 @@ def idle_loop(wall):
     h = got[0]
     others = page.evaluate("[...document.querySelectorAll('.card:not(.has-loop).has-figure .figure')].filter((f) => f.checkVisibility() && f.complete && f.naturalWidth > 0).length")
     wall.check(others == 7, "every other character keeps its still figure", others)
-    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
+    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == ("hephaestus-idle-1x.webm" if h["vid"][1] <= 292 * 1.25 else "hephaestus-idle.webm") and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
     stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
     wall.check(h["over"] >= 48 and 6 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,

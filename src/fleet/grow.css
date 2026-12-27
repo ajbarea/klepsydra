@@ -32,7 +32,7 @@
 :root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .said p:not(:empty) {
   --ground: color-mix(in oklab, var(--hall) var(--veil), transparent);
   background: var(--ground);
-  box-shadow: 0 0 8px 6px var(--ground);
+  box-shadow: 0 0 6px 4px var(--ground); /* short of the frame's inner line */
 }
 :root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .ask { background: linear-gradient(var(--ask), var(--ask)), var(--ground); box-shadow: none; }
 /* The frame's second line, and rays from behind him: drawn, never moving. The line lies under his figure, as the border does, so
@@ -241,17 +241,18 @@
   border-bottom: 1px solid var(--band-line);
   border-radius: 6px;
 }
-/* The orchestrator's crew is often large: it stands at his figure's foot, so his crest and name keep their rows. */
+/* The orchestrator's crew is often large: it stands at his figure's foot, so his crest and name keep their rows, and ends before his words. */
 #wall[data-placed="grown"] > .card.orchestrator .marks:not(:empty) {
   position: absolute;
   z-index: 4;
-  left: calc(var(--stand-hx, 0.5) * var(--stand-w) - var(--stand-out));
+  --mid: calc(var(--stand-hx, 0.5) * var(--stand-w) - var(--stand-out));
+  left: var(--mid);
   background: var(--hall);
   bottom: calc(var(--bar-h) + 6 * var(--one));
   margin: 0;
-  translate: -50% 0;
+  translate: min(-50%, (var(--fig) - 8) * var(--one) - var(--mid) - 100%) 0;
 }
-#wall[data-placed="grown"][data-first="upright"] > .card.orchestrator .marks:not(:empty) { left: 50%; }
+#wall[data-placed="grown"][data-first="upright"] > .card.orchestrator .marks:not(:empty) { left: 50%; translate: -50% 0; }
 #wall[data-placed="grown"] > .card .marks svg { width: 15px; height: 9px; flex: none; }
 #wall[data-placed="grown"] > .card .herald { left: var(--text-from); top: var(--space-5); bottom: auto; }
 #wall[data-placed="grown"] > .card:not(.orchestrator) .herald-epithet { display: none; } /* under the name comes the task, which has no line for it */

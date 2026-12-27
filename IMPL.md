@@ -7,6 +7,9 @@
   - His column (`fig`) and his picture (`art`) are two sizes now (`leadCell` in `cardfit.js`; `--art-w` for the scrolling layout in `wall.css`). Only his head must stay in the column.
   - A card of two or more columns, or alone, keeps its form, column and words as they were (the issue's "Keep"); he shows as much height as they do there, though his whole picture may be smaller.
   - The ring round the letters and the ground behind them (`--veil`) are one rule in `wall.css` for the phone (#1155) and the app. The ground is behind the words only, so the anvil stays as it is drawn.
+  - `cards_read` takes the letters' rings away before it measures, so it leaves his words to `ringed`, which reads them with the ring, the arrival's banner too.
+  - His crew's plaque ends before his words. The ground behind his words stops short of the frame's inner line.
+  - Drawn taller than 365 px he plays the 2x loop, by the rule that was there (`setLoop`).
   - The least height comes from the figure: `--waist` of the art, less what rises over the card, plus the bar. A finished card stays small.
 - **Verify**: `node --test src/fleet-placing.test.js src/fleet-style.test.js`; `scripts/test_wall_browser.py orchestrator_as_large_as_they few_words_show_the_figure figure_stands_on_its_card frame_passes_behind_him`; `scripts/test_phone_browser.py`.
 - **Also**: two checks in `fleet-meterhand.test.js` raced a 40 ms limit on a busy machine; they have a long one now.

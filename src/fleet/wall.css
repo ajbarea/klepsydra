@@ -907,13 +907,15 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 :root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .crest { position: relative; z-index: 2; }
 .wall { --veil: 46%; }
 :root[data-scheme="light"] .wall { --veil: 76%; }
-.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup) { --ring: var(--over-art, var(--card-bg)); }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header > .herald { --ring: var(--over-art, var(--card-bg)); }
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask svg { text-shadow: none; }
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta svg { filter: drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)); }
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta :is(.acct, .browser-chip),
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta a.branch::before { box-shadow: 0 0 0 1px var(--ring), inset 0 0 0 1px var(--ring); }
 .wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task),
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header > .herald > *,
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta,
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta > :is(:not(.crew-line), .open-text .crew-line) { /* .meta has no box of its own but on the phone; the crew's line is for a screen reader alone, out of the flow */
   position: relative;
