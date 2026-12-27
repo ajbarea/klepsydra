@@ -2,6 +2,8 @@
 // Maximize and Close; a window of the app's lies over them, answers the pointer and says what they look like.
 // Their clicks land here only from the keyboard, a screen reader, or where that window could not be made.
 
+import { setTip } from "./tips.js";
+
 /** What a look from the app makes of the three buttons: `{ name: { over, down } }` and Maximize's own words. */
 export function looks({ over = null, down = false, maximized = false } = {}) {
   const at = (name) => ({ over: over === name, down: over === name && down });
@@ -18,6 +20,7 @@ export function wireCaption({ box, follow, invoke, failed, win = window }) {
       b.classList.toggle("down", look[name].down);
     }
     buttons.maximize.setAttribute("aria-label", look.words);
+    setTip(buttons.maximize, look.words);
     box.classList.toggle("maximized", look.maximized);
   };
   show();

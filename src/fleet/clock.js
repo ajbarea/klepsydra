@@ -6,6 +6,7 @@
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
 import { keyFor, keyRow, typingIn } from "./keys.js";
+import { setTip } from "./tips.js";
 import { resting } from "./rest.js";
 import { axisLabels, axisSize, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
 import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
@@ -1748,14 +1749,14 @@ function fillHeader() {
     box.append(say);
     if (!replaying && onAnswer && a.jump?.enabled) {
       const btn = el("button", "answer", "Answer"); btn.type = "button"; btn.dataset.focus = "pool";
-      btn.title = `Open ${a.name}'s terminal`;
+      setTip(btn, `Open ${a.name}'s terminal`);
       const note = el("span", "answer-note");
       note.setAttribute("role", "status");
       btn.addEventListener("click", () => onAnswer(a.id, btn, note));
       box.append(btn, note);
     } else {
       const btn = viewButton("answer is-quiet", "Show"); btn.dataset.focus = "pool";
-      btn.title = a.rowKey === "h" ? "Pin the headless river" : `Pin ${a.name}'s river`;
+      setTip(btn, a.rowKey === "h" ? "Pin the headless river" : `Pin ${a.name}'s river`);
       btn.disabled = !a.rowKey;
       btn.addEventListener("click", () => a.rowKey && pin(a.rowKey));
       box.append(btn);
@@ -1873,7 +1874,7 @@ function fillDetail() {
   box.style.setProperty("--acc", r.accent ? bothTones(r.accent) : "var(--band-gold)");
   if (r.portrait) { const i = el("img"); i.src = r.portrait; i.alt = ""; box.append(i); } else box.append(el("span"));
   const mid = el("div");
-  const x = viewButton("x", "✕"); x.title = "Unpin"; x.setAttribute("aria-label", served ? "Close" : "Unpin"); x.dataset.focus = "unpin";
+  const x = viewButton("x", "✕"); x.setAttribute("aria-label", served ? "Close" : "Unpin"); setTip(x, served ? "Close" : "Unpin"); x.dataset.focus = "unpin";
   x.dataset.focusNext = "src:" + S.pinned;
   x.addEventListener("click", () => pin(null));
   if (served) {

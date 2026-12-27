@@ -5,6 +5,7 @@ import { workView } from "./ci.js";
 import { openInApp } from "./dom.js";
 import { MAKER_ICONS } from "./icons.js";
 import { createSidePanel } from "./sidepanel.js";
+import { setTip } from "./tips.js";
 
 const LISTS = [["issues", "issues", "issuesFlow", "issuesTitle"], ["prs", "pulls", "prsFlow", "prsTitle"]];
 const MARKS = { stale: '<svg viewBox="0 0 12 12"><path d="M6 3.2V6l1.9 1.2"/></svg>', partial: "?", none: "?" };
@@ -36,7 +37,6 @@ export function createWorkDrawer({ dialog, button, edge, open }) {
   const mark = make("span", { className: "bi-mark", hidden: true });
   mark.setAttribute("aria-hidden", "true");
   button.append(mark);
-  const tip = button.querySelector(".vs-tip");
 
   /** A count, what the day did to it in front, and the way to its list when the repo's owner is known. */
   function cell(r, [key, list, by, title]) {
@@ -82,7 +82,7 @@ export function createWorkDrawer({ dialog, button, edge, open }) {
   function show(backlog, { stale, ageMinutes } = {}) {
     const view = workView(backlog, { stale, ageMinutes });
     button.setAttribute("aria-label", view.name);
-    tip.textContent = view.tip;
+    setTip(button, view.tip, { named: true });
     mark.hidden = view.tone === "ok";
     if (mark.dataset.tone !== view.tone) {
       mark.dataset.tone = view.tone;

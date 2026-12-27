@@ -35,6 +35,7 @@ import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.j
 import { wireSplit } from "./split.js";
 import { follow } from "../ipc.js";
 import { wireCaption } from "./caption.js";
+import { setTip, wireTips } from "./tips.js";
 import { resting, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
@@ -192,9 +193,9 @@ function paintButton() {
   const mono = newButton.querySelector(".mono");
   mono.hidden = !entry.badge;
   mono.textContent = entry.badge;
-  newButton.title = buttonTitle(entry);
   setWaiting(newButton, !ns.ready);
   newButton.setAttribute("aria-label", `New ${entry.name} session`);
+  setTip(newButton, buttonTitle(entry));
   newKind.hidden = !inTauri;
   footWhy.textContent = `Default: ${entry.name}, ${reason}.`;
 }
@@ -648,8 +649,8 @@ const rooms = createRooms({
     tab: document.getElementById("needs-tab"),
     toast,
     dayPill: document.getElementById("day-pill"),
-    named: [...document.querySelectorAll(".bar :is(.ss-seg, .bar-icon)")],
   },
+  tips: wireTips(),
   edge,
   cards: () => latest.cards,
   makeFace: (c) => {
@@ -804,7 +805,7 @@ function paint(el, c) {
   // Cut short, the line loses its middle: the tool's own name stays in view (wall.css).
   setText(ask.querySelector(".ask-lead"), c.askParts?.[0]);
   setBreakable(ask.querySelector(".ask-keep"), c.askParts?.[1]);
-  ask.title = c.ask ?? "";
+  setTip(ask, c.ask);
   // Inbox and Floor: a blocked card links to its row in Needs you.
   const toNeeds = ask.querySelector(".to-needs");
   toNeeds.hidden = served || rooms.layout !== "D" || c.status !== "needs_you";
@@ -829,12 +830,12 @@ function paint(el, c) {
       const iconSvg = MAKER_ICONS[c.engineInfo.maker] || MAKER_ICONS[c.engineInfo.engine] || "";
       engineBadge.innerHTML = iconSvg;
       engineBadge.hidden = !iconSvg;
-      engineBadge.title = c.engineInfo.tooltip;
       engineBadge.setAttribute("aria-label", c.engineInfo.ariaLabel);
+      setTip(engineBadge, c.engineInfo.tooltip, { named: true });
     } else {
       engineBadge.hidden = true;
       engineBadge.innerHTML = "";
-      engineBadge.removeAttribute("title");
+      setTip(engineBadge, null);
       engineBadge.removeAttribute("aria-label");
     }
   }
@@ -844,7 +845,7 @@ function paint(el, c) {
   if (page) {
     gh.href = page;
     gh.setAttribute("aria-label", `Open ${c.place.repo} on GitHub`);
-    gh.title = `${c.place.repo} on GitHub`;
+    setTip(gh, `${c.place.repo} on GitHub`, { named: true });
   } else gh.removeAttribute("href");
   const branch = el.querySelector(".branch");
   branch.hidden = !c.place?.branch;
@@ -863,11 +864,11 @@ function paint(el, c) {
   if (!acct.firstChild) acct.innerHTML = ACCOUNT_ICON;
   acct.dataset.full = c.showAccount ? c.account : ""; // accountfit.js picks how much of it shows
   acct.dataset.short = c.accountShort ?? "";
-  acct.title = c.showAccount ? `Account: ${c.account}` : "";
+  setTip(acct, c.showAccount && `Account: ${c.account}`, { named: true });
   const browser = el.querySelector(".browser-chip");
   browser.hidden = !c.browser;
   if (c.browser && !browser.firstChild) browser.innerHTML = BROWSER_ICON;
-  el.querySelector(".where").title = [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null, c.engineInfo?.tooltip, c.browser && !served ? "has the shared browser" : null].filter(Boolean).join(" \u00b7 ");
+  setTip(el.querySelector(".where"), [`${c.place?.repo ?? ""}${c.place?.worktree ? ` / ${c.place.worktree}` : ""}`, c.place?.branch, c.showAccount ? `on ${c.account}` : null, c.engineInfo?.tooltip, c.browser && !served ? "has the shared browser" : null].filter(Boolean).join(" \u00b7 "));
   const also = c.also.map((t) => Object.assign(document.createElement("li"), { textContent: t }));
   if (c.alsoRest) {
     // The repos past the named ones, as the compact chip names them; Full text names each instead.
@@ -905,7 +906,7 @@ function paint(el, c) {
   jump.dataset.name = c.session ?? "";
   jump.dataset.id = c.id;
   jump.setAttribute("aria-label", c.jumpLabel);
-  jump.title = c.jump.why ?? "";
+  setTip(jump, c.jump.why);
   show(el.querySelector(".why"), c.jump.why);
   el.querySelector(".why").title = c.jump.why ?? ""; // whole where a crowded footer cuts it
   setOff(jump, !c.jump.enabled);
@@ -936,7 +937,7 @@ function paint(el, c) {
   const menuButton = el.querySelector(".menu");
   menuButton.hidden = !c.actions.menu;
   menuButton.setAttribute("aria-label", c.menuLabel);
-  menuButton.title = c.menuLabel;
+  setTip(menuButton, c.menuLabel);
   setOff(menuButton, ender.pending(c.id)); // one pending end per card
 }
 
@@ -960,7 +961,7 @@ function paintPlay(el, c) {
   play.hidden = c.clip === null;
   play.classList.toggle("playing", playing);
   play.setAttribute("aria-label", playing ? c.stopLabel : c.playLabel);
-  play.title = playing ? c.stopLabel : c.playLabel;
+  setTip(play, playing ? c.stopLabel : c.playLabel);
   el.querySelector(".reply-line").hidden = c.clip === null && !c.reply;
 }
 
@@ -1006,6 +1007,7 @@ function paintBand(el, c) {
   look.hidden = false; // the keyboard's way into the session view, on a card with no picture too
   look.dataset.id = c.id;
   look.setAttribute("aria-label", `Open ${c.name}'s session`);
+  setTip(look, `Open ${c.name}'s session`);
   const figure = look.querySelector(".figure");
   // A full card shows the whole figure (its stand, by the display's scale); a slim one the half figure.
   const stand = c.figure?.stand ?? null;
@@ -1434,7 +1436,7 @@ function fillPortrait(c) {
   const jump = portrait.querySelector(".view-jump");
   jump.hidden = served;
   jump.setAttribute("aria-label", c.jumpLabel);
-  jump.title = c.jump.why ?? "";
+  setTip(jump, c.jump.why);
   setOff(jump, !c.jump.enabled);
   const remote = portrait.querySelector(".view-remote");
   remote.hidden = !(served && c.remote);
@@ -1525,7 +1527,7 @@ function dismissOverlays() {
     if (edge.holds(d)) continue;
     d.close("cancel");
   }
-  for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
+  for (const p of document.querySelectorAll(":popover-open:not(.tip-box)")) p.hidePopover();
   closeMenus();
 }
 
@@ -1676,7 +1678,7 @@ function showCi(view) {
   showBacklog(view?.backlog, view?.stale, view?.age_minutes);
   showButton(ciButton, ciPanel, v.hidden);
   ciButton.textContent = v.label;
-  ciButton.title = v.title;
+  setTip(ciButton, v.title);
   ciButton.dataset.tone = v.tone;
   ciPanel.querySelector(".ci-title").textContent = v.title;
   ciPanel.querySelector(".ci-note").textContent = v.note;
@@ -1714,7 +1716,7 @@ function showHealth(view) {
   if (served && drawnAlready("health", v)) return;
   showButton(healthButton, healthPanel, v.hidden);
   healthButton.textContent = v.label;
-  healthButton.title = v.title;
+  setTip(healthButton, v.title);
   healthButton.dataset.tone = v.tone;
   healthPanel.querySelector(".health-title").textContent = v.title;
   healthPanel.querySelector(".health-note").textContent = v.note;
@@ -2910,7 +2912,7 @@ function paintSizes() {
   const says = autoWords(sizeWorn(), sizeShown(), "now ");
   if (auto.getAttribute("aria-label") === says) return;
   auto.setAttribute("aria-label", says);
-  auto.querySelector(".vs-tip").textContent = says;
+  setTip(auto, says);
 }
 
 // What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.

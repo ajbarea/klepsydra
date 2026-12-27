@@ -76,7 +76,7 @@ test("the empty state: the theme keeper's portrait as decoration, the title, wha
   assert.match(block, /<img class="keeper" alt="" \/>/, "decorative: screen readers skip it; wall.js sets the theme keeper's portrait");
   assert.match(block, /<h2 id="empty-title" tabindex="-1">All quiet\.<\/h2>/);
   assert.match(block, /<p class="empty-body">Each Claude Code session you start appears here as a card, with its character, its repo and what it's doing\.<\/p>/);
-  assert.match(block, /<button type="button" id="start-session" class="primary" title="fleet recover: brings back what a restart stopped, or starts a fresh Heph" hidden>Ignite the forge<\/button>/);
+  assert.match(block, /<button type="button" id="start-session" class="primary" data-tip="(fleet recover: brings back what a restart stopped, or starts a fresh Heph)" aria-description="\1" hidden>Ignite the forge<\/button>/);
   assert.match(block, /<button type="button" id="clear-ended" class="link" hidden><\/button>/);
   assert.doesNotMatch(block, /start-note/, "Start answers in the bar's note, which outlives the empty state");
   assert.match(block, /<span id="clear-note" role="status"><\/span>/, "the clear link has a note of its own");

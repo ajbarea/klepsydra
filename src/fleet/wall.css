@@ -214,7 +214,7 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 .bar-right { order: 2; display: flex; align-items: center; align-self: flex-end; gap: var(--space-5); }
 /* Open work, then More or what More would hold: one row of icons. */
 .bar-icons { display: flex; align-items: center; gap: 2px; }
-/* Split and Ledger: icons as large as the gear, each with its name in a tip and for a screen reader. */
+/* Split and Ledger: icons as large as the gear, each with its name in a tooltip and for a screen reader. */
 .tools { display: flex; align-items: center; gap: 2px; }
 button.bar-icon { position: relative; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; background: none; border: 0; border-radius: 7px; color: var(--text-dim); }
 .bar-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -227,10 +227,6 @@ button.bar-icon:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(-
 /* GitHub's mark is a filled shape, not a line drawing; its small mark says by its sign, not its colour, that the
    counts are old (a clock) or some are missing (a question mark). */
 #work-open > svg { fill: currentColor; stroke: none; }
-/* Its lines wrap: a hidden tip as wide as a few long names would widen the page. */
-#work-open > .vs-tip { width: max-content; max-width: 300px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
-/* In a narrow window the mark stands near the left edge, where a centred tip would be cut: it starts at the edge. */
-@media (width < 500px) { #work-open > .vs-tip { position: fixed; top: auto; left: 8px; align-self: start; margin-top: 40px; transform: none; } }
 .bi-mark { position: absolute; right: 1px; bottom: 1px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--wall-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--text-dim); font: 700 9px/1 var(--font); }
 .bi-mark[hidden] { display: none; }
 .bi-mark svg { width: 13px; height: 13px; stroke-width: 1.4; }
@@ -2054,7 +2050,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served .vs-seg { min-width: 44px; } /* beside the selector list above: 44 px both ways */
   .served .view-switch { height: auto; }
   /* No keyboard to press A or T on. */
-  .served .vs-tip kbd { display: none; }
+  .served .tip-box kbd { display: none; }
 }
 
 /* Today's controls at 44 px at phone width and on any touch screen. clock.js
