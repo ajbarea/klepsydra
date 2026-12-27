@@ -16,6 +16,21 @@
 - **Reviewed**: an independent review of dac89324 found nothing that blocks. Fixed: the lints and their suite obeyed another repo's `GIT_DIR`; the handoff logged the start of session crons' prompts; `launch.sh` printed inline `FLEET_SETTINGS` with its key; and call forms the lint missed.
 - **Next**: green CI. The guard's change reaches the PC only by its own update line.
 
+## Branch feat/tips-cut-1127 (#1127, second half): text that is cut off is said whole
+- **Slice (PR 2)**: `tips.js` finds cut text by itself: what the page's style shortens (an ellipsis, a line clamp) and is short of room now says all of its words in the same tooltip, wider (`is-text`). No call per place, so task lines, names and Streams' labels have it too, which never had one. The last 20 browser `title`s of the wall page are gone; `ui-raw-counts.json` allows none.
+- **Decided**:
+  - Only while it is cut (Nord, Workday do the same): text that can be read says nothing again.
+  - Text takes no focus and gets no Tab stop (Primer, Workday: not for static text). The keyboard's way is a card's figure, whose session view has every text uncut (#968). A button whose own label is cut says it on Tab. A link in the queue says its address on its Copy link button.
+  - `data-tip-whole` marks one line made of parts (a card's ask, which loses its middle). The tip stands at the part under the pointer: beside a standing figure the whole has no box of its own.
+  - The style is asked as the pointer moves, the room only when the wait is over. A memory of the last element saved nothing that could be measured (4 to 9 us a move with and without) and could go stale, so there is none.
+  - A long note on the smallest Compact card ran out under the next card with no ellipsis (on main too): its strip is as wide as the card now.
+  - A menu that opens takes the tip away, as a panel and a dialog do (PR 1's r4, a nit).
+  - The portrait's `Voice:` title went: the figure button has lain over it since #968 (but for the "+N" chip of a card with more than five background tasks), and the session view says it.
+- **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing. In Streams, Tab to a lane whose name is cut (58 letters at 500 px) shows its card and the tooltip side by side: a pinned lane has no card, so the tooltip stays. A text that becomes cut under a pointer that rests on it says so once the pointer has left and come back.
+- **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
+- **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left). r2 (fresh Opus, 8d15dd5d): clean, one nit (Left). CI on 5d1b36ee: four browser cases still read `title` (`ci_watch`, `partial_mark`, `drawer_tables`, `ask_keeps_the_tool_name`); they read the app's tooltip now, and `ci_watch` hovers it.
+- **Next**: green CI, merge. The app needs a build.
+
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
 - **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.
 - **Decided**:
@@ -35,7 +50,7 @@
 - **Reviewed**: r1 (fresh Opus, 22ba05f8): 1 Blocking (the tip swallowed clicks meant for the button under it), 3 Should-fix (gone after a card slide with motion on; Escape spent on a tip scrolled out of sight; an empty tip when the words went during the wait), 3 nits; all fixed.
   r2 (fresh Opus, d1306c2c): r1's fixes hold; 3 Should-fix (a redraw that gave a button its focus back took a hover's tip away; the CI panel lay over a tip that then took the first Escape; a flaky wait in a browser case) and 3 nits (two rules no test held, spellings of `title`), all fixed. Two spellings stay unseen and are listed in `src/AGENTS.md`.
   r3 (fresh Opus, 40ab43d3): 2 Should-fix from one line: `beforetoggle` hears dialogs too, so a drawer that opened by itself beside the page took a tip away, and it hid whether the dialog rule works. It minds popovers alone now; both cases are tests.
-- **Next**: PR #1165, review rounds (fresh Opus each, at most 5), green CI, merge; then PR 2. The app needs a build.
+- **Merged** Dec 27, 2026 (#1165), r4 clean. The app needs a build.
 
 ## Branch feat/keys-1129 (#1129, part of #1125): every shown shortcut is true, and ? lists them all
 - **Slice**: `src/fleet/keys.js` is the one list. The handlers in `rooms.js`, `clock.js`, `wall.js` and `settings.js` look keys up in it; `wearKeys` puts them on a button (cap, title, `aria-keyshortcuts`); `keysheet.js` + `keysheet.css` draw the "?" sheet.

@@ -101,15 +101,15 @@ test("a different announcement soon after a repeated one is the one left", () =>
   }
 });
 
-test("a note's full text is its title, so a cut-off note can still be read", () => {
+test("a note clears itself, and has no browser tooltip: tips.js says one that is cut (#1127)", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const note = { textContent: "", title: "" };
+    const note = { textContent: "" };
     const long = "Error: no tmux window named Hephaestus in the fleet session, so nothing was selected";
     say(note, long);
-    assert.equal(note.title, long);
+    assert.deepEqual({ ...note }, { textContent: long });
     mock.timers.tick(NOTE_MS);
-    assert.deepEqual([note.textContent, note.title], ["", ""], "cleared together");
+    assert.equal(note.textContent, "");
   } finally {
     mock.timers.reset();
   }

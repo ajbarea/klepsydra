@@ -43,8 +43,9 @@ export function createWorkDrawer({ dialog, button, edge, open }) {
     const n = r[key];
     const td = make("td", { className: `num${n === 0 ? " is-zero" : ""}` });
     if (r[by]) {
-      const small = make("span", { className: "by", textContent: r[by], title: r[title] });
+      const small = make("span", { className: "by", textContent: r[by] });
       small.setAttribute("aria-hidden", "true"); // a screen reader hears it in words
+      setTip(small, r[title], { named: true });
       td.append(small, make("span", { className: "visually-hidden", textContent: `${r[title]}. ` }), " ");
     }
     if (!r.fullName || n === null) td.append(String(n ?? "?"));

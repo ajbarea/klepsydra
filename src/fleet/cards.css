@@ -89,8 +89,8 @@
 .wall:not([data-density="compact"]) > .card > .actions .pill .when { flex-shrink: 100000; } /* the time gives way before the state */
 .wall:not([data-density="compact"]) > .card > .actions :is(.note, .ending) { margin-right: 0; }
 .wall:not([data-density="compact"]) > .card > .actions .note { flex-shrink: 1000; } /* a long note wraps before the state is cut */
-.wall:not([data-density="compact"]) > .card > .actions .why { flex-shrink: 100000; } /* the button's title and name say it too */
-.wall:not([data-density="compact"]) > .card > .actions:has(.clear:not([hidden])) .why { display: none; } /* the button's title and name still say why it is off */
+.wall:not([data-density="compact"]) > .card > .actions .why { flex-shrink: 100000; } /* the button's tooltip says it too */
+.wall:not([data-density="compact"]) > .card > .actions:has(.clear:not([hidden])) .why { display: none; } /* the button's tooltip still says why it is off */
 .wall:not([data-density="compact"]) > .card:is(.tone-needs, .tone-error) > .actions :is(.chip, .partial) { border-color: currentColor; }
 
 /* A full card: the character's light fades out before the words, and the name is no louder than the task. */

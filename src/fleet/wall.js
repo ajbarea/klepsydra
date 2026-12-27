@@ -767,7 +767,6 @@ function paint(el, c) {
   el.dataset.motif = c.motif || "burst";
   el.style.viewTransitionName = c.orchestrator ? PINNED_TRANSITION : transitionName(c.id);
   el.setAttribute("aria-label", c.label);
-  el.querySelector(".portrait").title = c.voiceTitle ?? "";
   paintRing(el, c);
   showFace(el.querySelector(".face"), c.face, c.face2x, FACE_PX);
   setText(el.querySelector(".name"), c.name);
@@ -796,8 +795,7 @@ function paint(el, c) {
   if (delChip) {
     delChip.hidden = !c.delegate;
     delChip.textContent = c.delegate || "";
-    if (c.delegate) delChip.title = `Delegated to ${c.delegate}`;
-    else delChip.removeAttribute("title");
+    setTip(delChip, c.delegate && `Delegated to ${c.delegate}`);
   }
   crewLine.querySelector(".free").hidden = !c.promptFree;
   const ask = el.querySelector(".ask");
@@ -805,7 +803,6 @@ function paint(el, c) {
   // Cut short, the line loses its middle: the tool's own name stays in view (wall.css).
   setText(ask.querySelector(".ask-lead"), c.askParts?.[0]);
   setBreakable(ask.querySelector(".ask-keep"), c.askParts?.[1]);
-  setTip(ask, c.ask);
   // Inbox and Floor: a blocked card links to its row in Needs you.
   const toNeeds = ask.querySelector(".to-needs");
   toNeeds.hidden = served || rooms.layout !== "D" || c.status !== "needs_you";
@@ -872,9 +869,10 @@ function paint(el, c) {
   const also = c.also.map((t) => Object.assign(document.createElement("li"), { textContent: t }));
   if (c.alsoRest) {
     // The repos past the named ones, as the compact chip names them; Full text names each instead.
-    const chip = Object.assign(document.createElement("span"), { className: "also-rest", textContent: c.alsoRest.text, title: c.alsoRest.label });
+    const chip = Object.assign(document.createElement("span"), { className: "also-rest", textContent: c.alsoRest.text });
     chip.setAttribute("role", "img");
     chip.setAttribute("aria-label", c.alsoRest.label);
+    setTip(chip, c.alsoRest.label);
     const li = Object.assign(document.createElement("li"), { className: "rest" });
     li.append(chip);
     also.push(li, ...c.alsoPast.map((t) => Object.assign(document.createElement("li"), { className: "past", textContent: t })));
@@ -882,24 +880,18 @@ function paint(el, c) {
   el.querySelector(".also").replaceChildren(...also);
   const more = el.querySelector(".also-more");
   show(more, c.alsoChip?.text);
-  more.title = c.alsoChip?.label ?? "";
   if (c.alsoChip) more.setAttribute("aria-label", c.alsoChip.label);
   else more.removeAttribute("aria-label");
+  setTip(more, c.alsoChip?.label);
 
   show(el.querySelector(".error"), c.error);
-  el.querySelector(".error").title = c.error ?? "";
-  for (const [cls, text] of [["prompt", c.prompt], ["reply", c.reply]]) {
-    const said = el.querySelector(`.said .${cls}`);
-    setText(said, text);
-    said.title = text ?? "";
-  }
+  for (const [cls, text] of [["prompt", c.prompt], ["reply", c.reply]]) setText(el.querySelector(`.said .${cls}`), text);
   if (served) paintNamed(el, c);
   paintPlay(el, c);
   show(el.querySelector(".updated"), c.updated);
   paintLedger(el, c);
   const wrap = el.querySelector(".wrapup");
   show(wrap, c.wrapup?.text);
-  wrap.title = c.wrapup?.text ?? "";
   wrap.dataset.state = c.wrapup?.state ?? "";
 
   const jump = el.querySelector(".jump");
@@ -908,7 +900,6 @@ function paint(el, c) {
   jump.setAttribute("aria-label", c.jumpLabel);
   setTip(jump, c.jump.why);
   show(el.querySelector(".why"), c.jump.why);
-  el.querySelector(".why").title = c.jump.why ?? ""; // whole where a crowded footer cuts it
   setOff(jump, !c.jump.enabled);
   // Fill for needs-you, a left marker for a character, neither when off (wall.css).
   jump.dataset.kind = c.jumpKind;
@@ -974,12 +965,12 @@ function paintLedger(el, c) {
   receipt.classList.toggle("warn", Boolean(c.ledger?.warn));
   setText(receipt.querySelector(".r-full"), c.ledger?.full);
   setText(receipt.querySelector(".r-short"), c.ledger?.short);
-  receipt.title = c.ledger?.why ? `${c.ledger.full}\n${c.ledger.why}` : (c.ledger?.full ?? "");
+  setTip(receipt, c.ledger?.why ? `${c.ledger.full}\n${c.ledger.why}` : c.ledger?.full);
   const partial = el.querySelector(".partial");
   show(partial, c.ledger?.partial?.text);
-  partial.title = c.ledger?.partial?.label ?? "";
   if (c.ledger?.partial) partial.setAttribute("aria-label", c.ledger.partial.label);
   else partial.removeAttribute("aria-label");
+  setTip(partial, c.ledger?.partial?.label);
   const chip = el.querySelector(".chip");
   chip.hidden = !c.ledger?.chip;
   chip.dataset.id = c.id;
@@ -1693,7 +1684,7 @@ function showCi(view) {
       head.className = "ci-head";
       head.textContent = r.head;
       if (link) Object.assign(head, { href: r.url, target: "_blank", rel: "noopener noreferrer" });
-      else if (r.url) head.title = r.url;
+      else setTip(head, r.url);
       const step = Object.assign(document.createElement("span"), { className: "ci-step", textContent: r.step });
       const cause = Object.assign(document.createElement("span"), { className: "ci-cause", textContent: r.cause });
       li.append(head, step, cause);

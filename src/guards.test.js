@@ -688,14 +688,14 @@ test("the compact card's +N chip names its repos in its accessible name and on h
   assert.match(read("src/wall.html"), /<span class="also-more" role="img" hidden><\/span>/);
   const src = read("src/fleet/wall.js");
   assert.match(src, /show\(more, c\.alsoChip\?\.text\)/);
-  assert.match(src, /more\.title = c\.alsoChip\?\.label \?\? ""/);
+  assert.match(src, /setTip\(more, c\.alsoChip\?\.label\)/);
   assert.match(src, /more\.setAttribute\("aria-label", c\.alsoChip\.label\)/);
 });
 
 test("with no ring key on the bar, the ring explains its arcs on hover and the crew line counts them for screen readers (#248)", () => {
   const html = read("src/wall.html");
   assert.doesNotMatch(html, /class="ring-key"/);
-  assert.match(html, /<title>Background work: one arc per subagent \(thick\) or shell \(thin\)<\/title>/);
+  assert.match(html, /<svg class="ring"[^>]* data-tip="Background work: one arc per subagent \(thick\) or shell \(thin\)">/);
   assert.match(read("src/fleet/wall.css"), /\.card:not\(\.open-text\) \.crew-line \{ position: absolute;[^}]*clip-path: inset\(50%\)/, "visually hidden, still read");
 });
 

@@ -1054,7 +1054,6 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       show(view) {
         if (!("value" in view)) return;
         path.textContent = view.value || "—";
-        path.parentElement.title = view.value || "";
       },
     };
   }
