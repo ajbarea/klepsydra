@@ -12348,7 +12348,10 @@ def tooltip_rules(wall):
     page = open_app(wall, 945, 1000, motion="reduce")
     page.set_default_timeout(5000)
     # A key works while a tip shows, and a dialog that it opens over the page takes the tip away: the next Escape is the dialog's.
-    browser_suite.tip(page, "#split")
+    tip = browser_suite.tip(page, "#split")
+    page.mouse.move((tip["box"][0] + tip["box"][2]) / 2, (tip["box"][1] + tip["box"][3]) / 2, steps=8)  # on the tip, which holds it
+    page.wait_for_timeout(300)
+    wall.check(now() == tip, "the pointer rests on the tip", now())
     page.keyboard.press("n")
     page.wait_for_timeout(SETTLE_MS)
     modal = "document.getElementById('needs').matches(':modal')"
@@ -12381,6 +12384,22 @@ def tooltip_rules(wall):
     page.keyboard.press("Escape")
     kept = [page.evaluate("document.getElementById('ledger').open"), now()]
     wall.check(rests == tip and kept == [True, None], "over the Ledger the pointer rests on a tip, and Escape hides that alone", [tip, rests, kept])
+    page.close()
+    # A panel that its button opens lies over the tip that the keyboard brought: the tip goes, and one Escape shuts the panel.
+    page = open_app(wall, 945, 1000, motion="reduce")
+    page.evaluate("(v) => window.__ci.onmessage(v)", CI_RED)
+    page.wait_for_selector("#ci-open:not([hidden])")
+    page.focus("#ci-open")
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    by_key = now()
+    panel = "document.getElementById('ci').matches(':popover-open')"
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(SETTLE_MS)
+    opened = [page.evaluate(panel), now()]
+    page.keyboard.press("Escape")
+    got = [by_key and by_key["of"], opened, page.evaluate(panel)]
+    wall.check(got == ["ci-open", [True, None], False], "Enter on CI opens its panel and hides the tip; one Escape then shuts the panel", got)
     page.close()
     # A tip takes no press: one on it, over another button, presses that button and takes the tip away.
     page = open_app(wall, 1920, 1000, motion="reduce")
@@ -12428,7 +12447,8 @@ def tooltip_rules(wall):
     page.keyboard.press("Tab")
     by_key = now()
     page.evaluate("""() => { let e = document.activeElement; while (e && !(e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; e.scrollTop = e.scrollHeight; }""")
-    page.wait_for_timeout(300)
+    with contextlib.suppress(PlaywrightTimeout):  # the browser says so when it has the time
+        page.wait_for_function("document.querySelector('[data-tip-on]') === null", timeout=10_000)
     gone = [page.evaluate("document.querySelector('[data-tip-on]') === null"), page.evaluate("document.activeElement.getBoundingClientRect().bottom < 0")]
     page.keyboard.press("Escape")
     page.wait_for_timeout(SETTLE_MS)

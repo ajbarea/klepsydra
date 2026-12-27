@@ -17,6 +17,7 @@
   - Not moved: the meter (`index.html` 2, `strip.js`, `chipview.js`): its window is as small as its row, so a box in the page would be cut. #481 has it. Streams keeps its card.
 - **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_rules tooltips_wide tooltips_narrow`; `scripts/test_rooms_browser.py` (the view switch) and `--only keys-b`, `keys-e`, `keys-e2`, `keys-e3`.
 - **Reviewed**: r1 (fresh Opus, 22ba05f8): 1 Blocking (the tip swallowed clicks meant for the button under it), 3 Should-fix (gone after a card slide with motion on; Escape spent on a tip scrolled out of sight; an empty tip when the words went during the wait), 3 nits; all fixed.
+  r2 (fresh Opus, d1306c2c): r1's fixes hold; 3 Should-fix (a redraw that gave a button its focus back took a hover's tip away; the CI panel lay over a tip that then took the first Escape; a flaky wait in a browser case) and 3 nits (two rules no test held, spellings of `title`), all fixed. Two spellings stay unseen and are listed in `src/AGENTS.md`.
 - **Next**: PR #1165, review rounds (fresh Opus each, at most 5), green CI, merge; then PR 2. The app needs a build.
 
 ## Branch feat/keys-1129 (#1129, part of #1125): every shown shortcut is true, and ? lists them all

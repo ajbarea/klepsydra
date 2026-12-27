@@ -133,7 +133,7 @@ const TAG = /<button\b[^>]*|<input\b[^>]*\btype=["']?(?:button|submit|reset)\b[^
 const tags = (text) => [...text.matchAll(TAG)].filter(([t]) => !/\brole=["'](?:menuitem(?:radio|checkbox)?|radio)["']/.test(t)).map((m) => m.index);
 
 // The browser's own tooltip in a script: `x.title =` or `x["title"] ||=`, `setAttribute("title", …)`, an attribute in markup, or a `title:` given to what makes an element. A page's own title is none.
-const TITLE_JS = /(?<!\bdocument)(?:\.title|\[\s*["'`]title["'`]\s*\])\s*(?:\|\||&&|\?\?)?=(?!=)|\bsetAttribute\(\s*["'`]title["'`]|<[a-z][\w-]*\s(?:[^<>]*\s)?title=|(?:(?<![\w$.])(?:make|el|node)|\bObject\.assign\(\s*[\w$.]*\bcreateElement)\((?:[^;{}]|\$?\{[^{};]*\})*?\{(?:[^{};]|\$\{[^{}]*\})*?(?<![\w$."'`-])(?:["']?title["']?\s*:|(?<=[{,]\s*)title\s*[,}])/g;
+const TITLE_JS = /(?<!\bdocument)(?:\.title|\[\s*["'`]title["'`]\s*\])\s*(?:\|\||&&|\?\?)?=(?!=)|\bsetAttribute\(\s*["'`]title["'`]|<[a-z][\w-]*\s(?:[^<>]*\s)?title=|(?:(?<![\w$.])(?:make|el|node|button)|\bObject\.assign\(\s*[\w$.]*\bcreateElement)\((?:[^;{}]|\$?\{[^{};]*\})*?\{(?:[^{};]|\$\{[^{}]*\})*?(?<![\w$."'`-])(?:["']?title["']?\s*:|(?<=[{,]\s*)title\s*[,}])/g;
 /** Where `file` makes a button, names a colour or sets a browser's tooltip by hand: { button: [index], color: [index], title: [index] }. */
 function found(file, raw) {
   if (file.endsWith(".css")) return { button: [], color: cssColours(raw, TOKEN_FILES.includes(file)), title: [] };
@@ -141,7 +141,7 @@ function found(file, raw) {
     const text = raw.replace(/<!--[\s\S]*?-->/g, blank);
     const styles = [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].flatMap((m) => cssColours(m[1], false, m.index + m[0].indexOf(">") + 1));
     const attrs = [...text.matchAll(/\s(?:style|content|(?:[\w-]+-)?color|fill|stroke)=("[^"]*"|'[^']*')/g)].flatMap((m) => at(m[1], COLOUR_CSS, m.index + m[0].length - m[1].length));
-    return { button: tags(text), color: [...styles, ...attrs], title: at(text, /<[a-z][\w-]*\s(?:[^<>]*\s)?title=/g) };
+    return { button: tags(text), color: [...styles, ...attrs], title: at(text, /<[a-z][\w-]*\s(?:[^<>]*\s)?title\s*=/g) };
   }
   const text = code(raw);
   // A bare helper given the tag, `make("button")` or `el(doc, "button")`, or any createElement; then a tag or a role chosen by `? "a" : "button"`.

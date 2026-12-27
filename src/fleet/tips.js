@@ -34,8 +34,9 @@ const MOVES = /^(Arrow(Up|Down|Left|Right)|Home|End)$/;
  * - from when Tab or an arrow key brings the focus to one until that focus leaves, in place of a hover's. Focus that a
  *   click or a script brought names nothing.
  * The tip lies over other buttons, so it takes no press: that goes to what is under it, as with the browser's own.
- * A press hides it, and so does scrolling its element out of sight, and Escape, which does nothing else then, unless the tip names Escape as its button's
- * key: that key keeps its word (#1129). Every other key works as with no tip.
+ * A press hides it, and so does scrolling its element out of sight, a panel that opens over it, and Escape, which does
+ * nothing else then, unless the tip names Escape as its button's key: that key keeps its word (#1129). Every other key
+ * works as with no tip.
  * Returns `shown`, the element whose tip shows, and `watch(fn)`, called as that changes.
  */
 export function wireTips(doc = document, win = doc.defaultView) {
@@ -43,7 +44,7 @@ export function wireTips(doc = document, win = doc.defaultView) {
   let hovered = null; // what it has rested on
   let focused = null; // what the keyboard brought the focus to
   let shown = null;
-  let mover = null; // the key that may be moving the focus
+  let mover = null; // the key that may be moving the focus, until another input: a press, another key, a hover that shows
   let timer = 0;
   let at = { x: 0, y: 0 }; // the pointer
   let held = false; // it is on the tip
@@ -135,6 +136,7 @@ export function wireTips(doc = document, win = doc.defaultView) {
     if (el === hovered) return; // back in time
     timer = setTimeout(() => {
       hovered = el && stands(el) ? el : null; // it may have gone, or lost its words, meanwhile
+      if (hovered) mover = null; // a redraw that gives a button its focus back takes nothing from the pointer
       paint();
     }, hovered ? TIP_NEAR_MS : TIP_HOVER_MS);
   }
@@ -154,6 +156,7 @@ export function wireTips(doc = document, win = doc.defaultView) {
     if (!held) return rest(under(e.target));
     clearTimeout(timer);
     over = hovered = shown;
+    mover = null;
   }, { passive: true });
   // Something else is under the pointer. A move says next what it rests on; with none, the page moved, not the pointer.
   doc.addEventListener("pointerover", (e) => {
@@ -169,6 +172,10 @@ export function wireTips(doc = document, win = doc.defaultView) {
     mover = null;
     hush();
     if (e.pointerType !== "touch") over = tipOf(e.target); // what it pressed, which may have lain under the tip
+  }, true);
+  // A popover's panel comes to lie over it, as a dialog does (`redraws`): the next Escape is the panel's.
+  doc.addEventListener("beforetoggle", (e) => {
+    if (e.newState === "open" && e.target !== box && !e.target.contains(shown)) hush();
   }, true);
   doc.addEventListener("focusin", (e) => {
     focused = mover && e.target.dataset?.tip ? e.target : null;
