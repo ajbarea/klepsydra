@@ -900,7 +900,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .herald { top: var(--space-4); bottom: auto; } /* so the arrival's banner hangs from the card, over the nameplate */
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .portrait {
   --mid: calc(var(--stand-hx) * var(--art-w)); /* his face, in the picture */
-  --ring-w: max(var(--wall-face), var(--art-w) * 4 / 11); /* round his head as an 80 px one is in a 220 px figure */
+  --ring-w: min(max(var(--wall-face), var(--art-w) * 4 / 11), var(--stand-hy) * var(--stand-h) / 0.65); /* round his head as an 80 px one is in a 220 px figure, its loudest waves (52/80 of it from the middle) no higher than the picture */
   left: calc(var(--mid) - var(--ring-w) / 2);
   top: calc(var(--stand-hy) * var(--stand-h) - var(--ring-w) / 2);
   width: var(--ring-w);

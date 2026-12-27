@@ -4399,9 +4399,9 @@ def band_clear(wall):
               if (!shown(e)) continue;
               const box = e.getBoundingClientRect();
               const r = el === '.portrait' ? grow(box, box.width * 12 / 80) : box;
-              // His ring is cut out where his words are, which no box says: his_ring_is_seen reads its pixels.
-              if (el === '.portrait' && card.matches('.orchestrator.has-figure')) continue;
-              for (const t of text) if (hit(r, t.getBoundingClientRect())) out.push(`${name}: ${el} covers ${t.className}`);
+              // His ring is cut out where his words are, which no box says: his_ring_is_seen reads its pixels there.
+              const cut = el === '.portrait' && card.matches('.orchestrator.has-figure');
+              for (const t of cut ? [] : text) if (hit(r, t.getBoundingClientRect())) out.push(`${name}: ${el} covers ${t.className}`);
               const top = el === '.portrait' && card.classList.contains('has-figure') ? card.querySelector('.aura').getBoundingClientRect().top : r.top;
               // The figure breaks the frame by its overshoot (#247): --fig less the band's height.
               const head = card.querySelector('header');
@@ -4515,18 +4515,19 @@ RING_SEEN = """async ([on, off, [ox, oy]]) => {
     const x = i / 4 % a.width + 0.5 + ox, y = Math.floor(i / 4 / a.width) + 0.5 + oy;
     if (words.some((w) => x > w.left && x < w.right && y > w.top && y < w.bottom)) over++;
   }
-  return { seen, over, words: words.length, ring: card.querySelector('.portrait').getBoundingClientRect().width };
+  const top = (q) => card.querySelector(q).getBoundingClientRect().top;
+  return { seen, over, words: words.length, ring: card.querySelector('.portrait').getBoundingClientRect().width, cut: Math.max(0, top('.aura') - top('.waves')) };
 }"""
 
 
 def his_ring_is_seen(wall):
     """#1186: his picture is as tall as a worker's, and the ring that says he speaks stands round his head at any width, not
-    behind it, and ends where his words begin: the still ring, and the waves at their loudest."""
+    behind it, and ends where his words begin: the still ring, and the waves at their loudest, which nothing cuts flat at the top."""
     now = int(time.time())
-    for width in (1920, 1000, 700, 420):
+    for width, layout in ((1920, "E"), (1920, "B"), (1000, "E"), (700, "E"), (420, "E")):
         snap = crowd(12)
         snap["speaking"] = {"session_id": snap["sessions"][0]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}
-        page = app_wall(wall, width, 700, snap, "E")
+        page = app_wall(wall, width, 700, snap, layout)
         pick(page, "comfortable")
         page.wait_for_timeout(SETTLE_MS)
         page.wait_for_function("document.querySelector('.card.orchestrator .waves circle')")
@@ -4544,11 +4545,11 @@ def his_ring_is_seen(wall):
         still = look()
         # The still ring is drawn 85 / 80 of the box across and 4 / 80 of it wide; his shoulders and head hide about half.
         whole = 3.1416 * still["ring"] * 85 / 80 * still["ring"] * 4 / 80
-        wall.check(still["seen"] > whole * 0.35 and still["words"] >= 2 and not still["over"], f"{width}: his ring is seen round his head, clear of his words", [still, round(whole)])
+        wall.check(whole * 0.35 < still["seen"] < whole * 0.75 and still["words"] >= 2 and not still["over"], f"{width}, layout {layout}: his ring is seen round his head, behind him, clear of his words", [still, round(whole)])
         page.evaluate("""async () => { const { waves } = await import('/src/fleet/speaking.js'), svg = document.querySelector('.card.orchestrator .waves');
           svg.replaceChildren(...waves(1, 1, 1250).map((w) => { const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); for (const [k, v] of Object.entries({ cx: 40, cy: 40, r: w.r, stroke: w.color ?? '#ffc832', 'stroke-width': w.width, 'stroke-opacity': 1 })) c.setAttribute(k, v); return c; })); }""")
         loud = look()
-        wall.check(loud["seen"] > still["seen"] and not loud["over"], f"{width}: his loudest waves end where his words begin", loud)
+        wall.check(loud["seen"] > still["seen"] and not loud["over"] and loud["cut"] <= 0.5, f"{width}, layout {layout}: his loudest waves are whole at the top and end where his words begin", loud)
         page.close()
 
 
