@@ -1,5 +1,10 @@
 # IMPL: klepsydra main
 
+## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
+- **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
+- **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.
+- **Next**: review, green CI, merge, build. #1164 then merges main; its copy of this change is the same.
+
 ## Branch feat/tips-cut-1127 (#1127, second half): text that is cut off is said whole
 - **Slice (PR 2)**: `tips.js` finds cut text by itself: what the page's style shortens (an ellipsis, a line clamp) and is short of room now says all of its words in the same tooltip, wider (`is-text`). No call per place, so task lines, names and Streams' labels have it too, which never had one. The last 20 browser `title`s of the wall page are gone; `ui-raw-counts.json` allows none.
 - **Decided**:
