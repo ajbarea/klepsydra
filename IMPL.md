@@ -18,7 +18,7 @@
   - 189 of 466 messages a person typed were in the `queued_command` form. A paste is wrapped in two lines the person never typed: left out.
 - **The view**: the caption and the task are a pinned head; the older messages stand between it and the current message, so the view opens as before and scrolling up reads back. A new message sends the shown one into the history above without moving it on the screen, and a button counts what is new. No file to read, or the phone: the view as it was.
 - **Done**: `chat.rs` (reader, place, limits, tests), the `session_chat` command, `chat.js` (order, seams, what is not said twice).
-- **Next**: the view's parts in `wall.html`, `wall.css` and `wall.js` (load on scroll, hold the place, Jump to newest, copy, a quiet line), browser cases with a faked `session_chat`, a guard that `phone.rs` has no such route. Merge after #1186.
+- **Next**: the view's parts in `wall.html`, `wall.css` and `wall.js` (load on scroll, hold the place, Jump to newest, copy, a quiet line), browser cases with a faked `session_chat`. Merge after #1186.
 
 ## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
 - **Slice**: `fleet/delegate.sh` keeps one `name` in `meta.json` (`--name`, else the task's first line with words; `plain_name`). `ls` and an interactive lane's pane title read it there. `hooks/klepsydra-engine.sh` finds the record beside the snapshot folder and hands the card's hook the name and the repo. The Timeline names each run with its engine and result, in its card and in the panel a click on the row opens.
