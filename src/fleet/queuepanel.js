@@ -61,11 +61,12 @@ export const openByDefault = (title) => /^running now\b/i.test(String(title).tri
  * it across repaints. `cast()` is the character theme worn, which names the
  * file's keeper; `holder()` is the orchestrator's name now, or null;
  * `onToggle()` runs when the section comes or goes; opening or folding its list
- * takes no room from the cards, and the page scrolls to a list opened by hand.
+ * takes no room from the cards, and the page scrolls to a list opened by hand,
+ * once `onOpen()` has laid the page out for the scrollbar the list may bring.
  * Returns the keeper line's repaint, for a new
  * theme or a new holder.
  */
-export function createQueueFile({ section, cast = () => null, holder = () => null, onToggle = () => {} }) {
+export function createQueueFile({ section, cast = () => null, holder = () => null, onToggle = () => {}, onOpen = () => {} }) {
   const content = section.querySelector(".queue-content");
   const pathLine = section.querySelector(".list-path");
   const keeper = section.querySelector(".list-kept");
@@ -86,6 +87,7 @@ export function createQueueFile({ section, cast = () => null, holder = () => nul
   });
   fold.addEventListener("toggle", () => {
     if (byHand && fold.open) {
+      onOpen();
       fold.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     }
     byHand = false;

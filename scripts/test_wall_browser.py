@@ -3244,6 +3244,104 @@ def open_list_keeps_its_scrollbar(wall):
         seen.close()
 
 
+def cards_scroll_no_open_list(wall):
+    """#1153: with a list open the page is long enough to scroll, and a look at the cards tries layouts of other heights on it.
+    Whoever reads the list stays on the same line, at its header as a click left it or halfway down, as sessions come, go and
+    ask, one's card fails, and the window's size changes, also where the cards do not fit and grow; whoever is at the page's
+    top stays there; and nothing moves behind Needs you open over it. With the scrollbars Windows shows, whose width may give the bar
+    a row more just as the list opens: its header stands clear of that one too."""
+    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    beside = Wall(seen, wall.port)
+    windows = f"window.__layout = 'B'; Object.defineProperty(navigator, 'userAgent', {{ get: () => {json.dumps(ON_WINDOWS)} }});"
+    header = "document.querySelector('#queue-file .qf-head')"
+    # The line's place in the window in every frame drawn since the last call, and once more now.
+    watched = f"""() => {{ window.__stood = []; (function look() {{ window.__stood.push(Math.round({header}.getBoundingClientRect().top)); requestAnimationFrame(look); }})(); }}"""
+
+    def asks(n, k, **more):
+        snap = crowd(n)
+        snap["sessions"][k] |= more
+        return snap
+
+    def clicked(page):
+        box = page.locator("#queue-file .qf-head").bounding_box()
+        page.mouse.click(box["x"] + 40, box["y"] + box["height"] / 2)
+        page.wait_for_function("document.querySelector('.qf-fold').open")
+        return scrolled(page)
+
+    try:
+        for width, height, n in ((1296, 809, 9), (945, 1000, 9), (1920, 1000, 16), (1296, 809, 24)):
+            page = open_app(beside, width, height, motion="reduce", scheme="dark", init=windows)
+            tell_queue(page, a_list(90))
+            refill(page, crowd(n))
+            settled_in(page, crowd(n))
+            clicked(page)
+            page.evaluate(watched)
+            for place, down in (("its header", 0), ("halfway", 900))[: 2 if width == 1296 else 1]:
+                moved = []
+                for what, snap in (("arrives", crowd(n + 1)), ("leaves", crowd(n)), ("asks", asks(n, 4, status="needs_you", reason="approve Bash")),
+                                   ("fails", asks(n, 3, status="error", error="API Error: overloaded", reason="overloaded")), ("resize", None), ("resized back", None)):
+                    page.evaluate("(by) => { document.querySelector('.qf-fold').scrollIntoView({ behavior: 'instant' }); scrollBy({ top: by, behavior: 'instant' }); }", down)
+                    stood = page.evaluate(f"(() => {{ window.__stood = []; return Math.round({header}.getBoundingClientRect().top); }})()")
+                    if snap:
+                        refill(page, snap)
+                    else:
+                        resized(page, width - (40 if what == "resize" else 0), height)
+                    settled_in(page)
+                    scrolled(page)
+                    if off := sorted({at - stood for at in page.evaluate("window.__stood") if abs(at - stood) > 1}):
+                        moved.append((what, off[:3]))
+                wall.check(not moved, f"{width}x{height}, {n} sessions: the list read from {place} stays on its line whatever the cards do", moved)
+            if width != 1296:
+                page.close()
+                continue
+            page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
+            ways = []
+            for snap in (crowd(n + 1), asks(n, 4, status="needs_you", reason="approve Bash"), crowd(n)):
+                refill(page, snap)
+                settled_in(page)
+                ways += scrolled(page)
+            wall.check(not any(ways), f"{width}x{height}, {n} sessions: at its top the page stays there", ways)
+            page.close()
+        page = open_app(beside, 945, 1000, motion="reduce", scheme="dark", init=windows.replace("'B'", "'E'", 1))
+        tell_queue(page, a_list(90))
+        refill(page, crowd(9))
+        settled_in(page, crowd(9))
+        fold_list(page)
+        scrolled(page)
+        if not page.locator("#needs[open]").count():  # it opens itself when a session asks
+            page.keyboard.press("n")
+        page.wait_for_selector("#needs[open]")
+        stood, ways = scrolled(page)[-1], []
+        for snap in (crowd(10), asks(9, 4, status="needs_you", reason="approve Bash"), crowd(9)):
+            refill(page, snap)
+            settled_in(page)
+            ways += scrolled(page)
+        over = not page.evaluate("document.body.classList.contains('side-docked')")
+        wall.check(over and stood and set(ways) == {stood}, "with Needs you open over it, the page stands still", [over, stood, ways])
+        page.close()
+        under = []
+        for motion in ("reduce", "no-preference"):
+            for width, n in ((696, 1), (700, 1), (700, 3)):
+                page = open_app(beside, width, 900, motion=motion, scheme="dark", init=windows)
+                tell_queue(page, a_list(60))
+                refill(page, crowd(n))
+                settled_in(page, crowd(n))
+                rows = page.evaluate("document.querySelector('.bar').offsetHeight")
+                way, got = clicked(page), page.evaluate(LIST_SHOWS)
+                if not got["clear"] or got["under"] < 2 or page.evaluate("document.querySelector('.bar').offsetHeight") <= rows:
+                    under.append((width, n, motion, got, way[-3:]))
+                # Folded and opened again before the wall has looked at the width the fold gave back.
+                page.evaluate("""() => { const e = document.querySelector('#queue-file .qf-head'); e.click(); scrollTo({ top: 0, behavior: 'instant' });
+                  requestAnimationFrame(() => setTimeout(() => e.click())); }""")
+                way, got = scrolled(page), page.evaluate(LIST_SHOWS)
+                if not got["clear"] or got["under"] < 2:
+                    under.append((width, n, motion, "again at once", got, way[-3:]))
+                page.close()
+        wall.check(not under, "a list whose scrollbar gives the bar a row more opens clear of the taller bar", under[:3])
+    finally:
+        seen.close()
+
+
 def frame_seen(page):
     """How much of the frame's inner line shows on the orchestrator's card, in px: all of it, what something other than
     his figure cuts, and what he hides. The line is drawn white, then black, on a page that stands still: a px that changes
@@ -12638,6 +12736,7 @@ def main() -> int:
             open_list_moves_no_card,
             open_list_keeps_its_scrollbar,
             opening_shows_the_list,
+            cards_scroll_no_open_list,
             frame_passes_behind_him,
             served_lead_card_spans,
             bar_of_comfortable,

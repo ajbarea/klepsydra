@@ -536,7 +536,7 @@ const queueFold = queueSection.querySelector(".qf-fold"); // its one line counts
 let lastHolder = null;
 const repaintKeeper = served
   ? null
-  : createQueueFile({ section: queueSection, cast: () => cast, holder: () => lastHolder && identity(lastHolder, cast).name, onToggle: () => showDensity() });
+  : createQueueFile({ section: queueSection, cast: () => cast, holder: () => lastHolder && identity(lastHolder, cast).name, onToggle: () => showDensity(), onOpen: followWidth });
 // Needs you and Agents: one room each, laid out as the settings pick.
 // The water clock: the fleet's day from the app's day logs (history.rs)
 // and the cards. The app pushes each change; the phone wall reads /day.json
@@ -2639,7 +2639,20 @@ function wallProbe() {
 // `afresh`: as if nothing were shown, for the finished cards' line opened or shut by hand.
 /** Each full card says its account as fully as its row allows; a phone's row wraps, and a compact card's cuts short under its title. */
 const seeAccounts = (afresh) => wearAccounts(wall, shown === "comfortable" && !served, afresh);
-function showDensity({ settled = false, afresh = false } = {}) {
+/**
+ * A look at the cards' sizes that leaves the page where the viewer scrolled it. It tries layouts taller and shorter than the one it
+ * keeps, and with an open list the page is long enough to scroll: the browser goes after a taller one (scroll anchoring), stops at
+ * the foot of a shorter one, and does not come back from either. On the list it stays on the same line, over the cards at the same height.
+ */
+function showDensity(how) {
+  if (!queueFold.open || !queueFold.checkVisibility()) return void sizeCards(how);
+  const top = () => queueFold.getBoundingClientRect().top;
+  const [stood, was] = [scrollY, top()];
+  sizeCards(how);
+  const to = stood && was < innerHeight / 2 ? scrollY + top() - was : stood;
+  if (Math.abs(to - scrollY) >= 1) scrollTo({ top: to, behavior: "instant" });
+}
+function sizeCards({ settled = false, afresh = false } = {}) {
   fitBar(); // the cards take the room it leaves
   [barTall, barWide] = [bar.offsetHeight, innerWidth];
   const was = shown;
@@ -2945,11 +2958,22 @@ wall.addEventListener("focusout", (e) => {
   const where = e.target.closest(".where");
   if (where && document.activeElement !== e.target) where.scrollTop = 0; // still the active one: only the window lost the focus
 });
-let densityFrame = 0;
+let densityFrame = 0; // the look due, or 0
 /** Look at the cards' sizes again, once a frame. */
 function lookAgain() {
   cancelAnimationFrame(densityFrame);
-  densityFrame = requestAnimationFrame(() => showDensity({ settled: true }));
+  densityFrame = requestAnimationFrame(lookNow);
+}
+function lookNow() {
+  cancelAnimationFrame(densityFrame);
+  densityFrame = 0;
+  showDensity({ settled: true });
+}
+const widthMoved = () => Boolean(shownFit && wall.dataset.placed) && wall.offsetWidth !== laidWidth;
+/** Lay the page out for the scrollbar an opened list brings, before the page scrolls to it: the bar may take a row more. */
+function followWidth() {
+  if (densityFrame || widthMoved()) lookNow();
+  placeDoor();
 }
 const barSizes = new ResizeObserver(() => {
   fitBar();
@@ -2972,7 +2996,7 @@ addEventListener("resize", () => {
 // wall's height without a card arriving: Auto looks again, once a frame. A
 // switch it makes changes the height too, and the hysteresis holds it there.
 new ResizeObserver(() => {
-  const wider = Boolean(shownFit && wall.dataset.placed) && wall.offsetWidth !== laidWidth;
+  const wider = widthMoved();
   if (wider) followEdge(); // a drawer beside them docks, shuts or is dragged
   if (wider && innerWidth !== barWide) return; // the window's own edge: a resize asks for its own look
   if (edge.resizing) return; // a drag of a panel's separator measures once, on release
