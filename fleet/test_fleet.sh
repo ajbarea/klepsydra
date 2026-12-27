@@ -9090,7 +9090,7 @@ wr() {
     uniq=$(printf '%s\n' "${a[@]}" | sort -u)
     if [[ $uniq == *$'\n'* ]]; then t="${a[*]}"; else t="${#a[@]}x$uniq"; fi
   fi
-  printf '%s|%s|%s' "$rc" "$(sed -E 's/^[^ ]+ [^ ]+ //; s/ event=fleet\.runtime_dir\.[a-z_]+//' "$work/wr.err" | paste -sd';')" "$t"
+  printf '%s|%s|%s' "$rc" "$(sed -E 's/^[^ ]+ [^ ]+ //; s/ event=fleet\.[a-z_.]+//' "$work/wr.err" | paste -sd';')" "$t"
 }
 mkdir -m 700 "$work/wr-own"
 check "#517: unset XDG_RUNTIME_DIR: nothing to wait for" "$(wr -u XDG_RUNTIME_DIR)" "0||none"
