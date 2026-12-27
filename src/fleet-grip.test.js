@@ -49,33 +49,36 @@ test("a drag moves once a frame, to where the pointer is by then, and lands once
   const { g, did, frame } = grip();
   g.el.send("pointerdown", { button: 0, clientX: 100, pointerId: 1 });
   assert.equal(g.held, true);
-  for (const clientX of [110, 120, 130]) g.el.send("pointermove", { clientX });
+  for (const clientX of [110, 120, 130]) g.el.send("pointermove", { pointerId: 1, clientX });
   assert.deepEqual(did, []);
   frame();
   assert.deepEqual(did, [["move", 100, 130]]);
-  g.el.send("pointermove", { clientX: 140 });
-  g.el.send("pointerup", { clientX: 140 });
-  g.el.send("lostpointercapture");
+  g.el.send("pointermove", { pointerId: 1, clientX: 140 });
+  g.el.send("pointerup", { pointerId: 1, clientX: 140 });
+  g.el.send("lostpointercapture", { pointerId: 1 });
+  frame();
   assert.deepEqual(did.slice(1), [["land", 100, 140, false]], "what the release found on the way is not lost, and nothing follows it");
   assert.equal(g.held, false);
 });
 
 test("a press that does not move, a cancelled drag, one let go by its owner and Escape all put it back", () => {
   const ends = {
-    "a press alone": ({ g }) => g.el.send("pointerup", { clientX: 100 }),
-    cancelled: ({ g }) => (g.el.send("pointermove", { clientX: 150 }), g.el.send("pointercancel")),
-    "its capture lost": ({ g }) => (g.el.send("pointermove", { clientX: 150 }), g.el.send("lostpointercapture")),
-    "let go": ({ g }) => (g.el.send("pointermove", { clientX: 150 }), g.letGo()),
+    "a press alone": ({ g }) => g.el.send("pointerup", { pointerId: 1, clientX: 100 }),
+    cancelled: ({ g }) => (g.el.send("pointermove", { pointerId: 1, clientX: 150 }), g.el.send("pointercancel", { pointerId: 1 })),
+    "its capture lost": ({ g }) => (g.el.send("pointermove", { pointerId: 1, clientX: 150 }), g.el.send("lostpointercapture", { pointerId: 1 })),
+    "let go": ({ g }) => (g.el.send("pointermove", { pointerId: 1, clientX: 150 }), g.letGo()),
     Escape: ({ g, key }) => {
-      g.el.send("pointermove", { clientX: 150 });
-      assert.equal(key({ key: "Escape" }).defaultPrevented, true, "and Escape does nothing else");
+      g.el.send("pointermove", { pointerId: 1, clientX: 150 });
+      const e = key({ key: "Escape" });
+      assert.deepEqual([e.defaultPrevented, e.cancelBubble], [true, true], "and Escape does nothing else");
     },
   };
   for (const [how, end] of Object.entries(ends)) {
     const h = grip();
     h.g.el.send("pointerdown", { button: 0, clientX: 100, pointerId: 1 });
     end(h);
-    h.g.el.send("pointerup", { clientX: 150 });
+    h.g.el.send("pointerup", { pointerId: 1, clientX: 150 });
+    h.frame();
     assert.deepEqual([h.did, h.g.held], [[["undo", 100, false]], false], how);
     assert.equal(h.key({ key: "Escape" }).defaultPrevented, false, `${how}: only during the drag`);
     h.g.letGo();
@@ -83,19 +86,22 @@ test("a press that does not move, a cancelled drag, one let go by its owner and 
   }
 });
 
-test("only the first finger and the main button drag it", () => {
+test("the main button drags it, and only the pointer that took it moves it, be it the first finger down or not", () => {
   const { g, did, frame } = grip();
   g.el.send("pointerdown", { button: 2, clientX: 100, pointerId: 1 });
   assert.equal(g.held, false);
-  g.el.send("pointerdown", { button: 0, clientX: 100, pointerId: 1, isPrimary: true });
-  g.el.send("pointerdown", { button: 0, clientX: 300, pointerId: 2, isPrimary: false });
-  g.el.send("pointermove", { clientX: 310, isPrimary: false });
-  g.el.send("pointerup", { clientX: 310, isPrimary: false });
+  // A palm rests on the page: the finger that takes the handle is not the browser's primary one.
+  g.el.send("pointerdown", { button: 0, clientX: 100, pointerId: 2, isPrimary: false });
+  g.el.send("pointerdown", { button: 0, clientX: 300, pointerId: 3, isPrimary: false });
+  // A mouse is the primary one of its own kind.
+  g.el.send("pointermove", { pointerId: 9, clientX: 310, isPrimary: true });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) g.el.send(type, { pointerId: 9, clientX: 310, isPrimary: true });
   frame();
   assert.deepEqual([did, g.held], [[], true]);
-  g.el.send("pointermove", { clientX: 90, isPrimary: true });
-  g.el.send("pointerup", { clientX: 90, isPrimary: true });
-  assert.deepEqual(did, [["land", 100, 90, false]]);
+  g.el.send("pointermove", { pointerId: 2, clientX: 90, isPrimary: false });
+  frame();
+  g.el.send("pointerup", { pointerId: 2, clientX: 90, isPrimary: false });
+  assert.deepEqual([did, g.held], [[["move", 100, 90], ["land", 100, 90, false]], false]);
 });
 
 test("the app has one handle: no other file makes a splitter or shows the pointer's resize arrow (a menu's <hr> only parts its lines)", () => {

@@ -2227,6 +2227,43 @@ def session_split(wall):
     wall.check(landed[0] and landed[1]["open"] and landed[1]["picture"] == line["picture"] and landed[1]["kept"] == line["kept"], "a double click on a card does not press the handle that comes under it", [spot, line, landed])
     page.close()
 
+    # A finger that takes the handle while a palm rests on the page is not the browser's primary one: it drags as any other, and lets go.
+    context = wall.browser.new_context(viewport={"width": 1920, "height": 1050}, has_touch=True)
+    page = context.new_page()
+    watch(page)
+    page.add_init_script("window.__layout = 'E';")
+    page.add_init_script(TAURI_STUB % json.dumps(crowd(3)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+    painted(page, "document.querySelectorAll('#wall > .card').length > 0")
+    was = open_card(page, 1)
+    x, y = handle_at(page)
+    cdp = context.new_cdp_session(page)
+
+    def touch(kind, *points):
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": px, "y": py, "id": i} for i, px, py in points]})
+
+    palm = (0, 1300, 700)
+    touch("touchStart", palm)
+    touch("touchStart", palm, (1, x, y))
+    for step in (40, 80, 120):
+        touch("touchMove", palm, (1, x + step, y))
+    touch("touchEnd", palm)
+    touch("touchEnd")
+    slid = page.evaluate(SPLIT)
+    page.mouse.move(x - 100, y, steps=4)
+    page.evaluate(TWO_FRAMES)
+    wall.check(slid["picture"] == was["picture"] + 120 and slid["kept"] and page.evaluate(SPLIT)["picture"] == slid["picture"], "a finger drags it with a palm on the page, and nothing holds it after", [was, slid, page.evaluate(SPLIT)])
+    context.close()
+
+    # High contrast draws no backgrounds of the page's: the line still shows at rest.
+    page = app_wall(wall, 1920, 1050, crowd(3), "E")
+    page.emulate_media(forced_colors="active")
+    open_card(page, 1)
+    page.mouse.move(5, 5)
+    line = page.evaluate("() => { const of = (e, p) => getComputedStyle(e, p).backgroundColor, g = document.querySelector('#portrait .view-grip'); return [of(g, '::after'), of(document.querySelector('#portrait .told')), of(document.getElementById('portrait'))]; }")
+    wall.check(line[0] not in line[1:], "high contrast shows the line at rest", line)
+    page.close()
+
     # Every theme's pictures at both limits: they fill their column, which never cuts a face that fills its picture to less than half the height.
     for theme, least in (("kourai", 0.3), ("dicebear", 0.5), ("professions", 0.5)):
         for width in (1920, 945):

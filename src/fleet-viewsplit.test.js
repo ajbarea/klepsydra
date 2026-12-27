@@ -69,8 +69,8 @@ function view({ width = 1920, height = 1050, kept = {}, figure = true, bare = fa
   const at = () => v.props.get("--figure-w");
   const drag = (from, to) => {
     grip.send("pointerdown", { button: 0, clientX: from, pointerId: 1 });
-    if (to !== from) grip.send("pointermove", { clientX: to });
-    grip.send("pointerup", { clientX: to });
+    if (to !== from) grip.send("pointermove", { pointerId: 1, clientX: to });
+    grip.send("pointerup", { pointerId: 1, clientX: to });
   };
   return { ...p, v, text, split, grip, open, at, drag };
 }
@@ -129,17 +129,23 @@ test("a repaint and a new size during a drag leave it in hand; Escape, and the v
   let frame = null;
   globalThis.requestAnimationFrame = (fn) => ((frame = fn), 1);
   h.grip.send("pointerdown", { button: 0, clientX: 800, pointerId: 1 });
-  h.grip.send("pointermove", { clientX: 850 });
+  h.grip.send("pointermove", { pointerId: 1, clientX: 850 });
   frame();
   h.split.show(true);
   assert.deepEqual([h.at(), h.kept[SPLIT]], ["534px", undefined], "shown, and not yet anyone's to keep");
   assert.equal(h.key({ key: "Escape" }).defaultPrevented, true);
   assert.equal(h.at(), "484px");
   h.grip.send("pointerdown", { button: 0, clientX: 800, pointerId: 1 });
-  h.grip.send("pointermove", { clientX: 850 });
+  h.grip.send("pointermove", { pointerId: 1, clientX: 850 });
+  h.resize(700);
+  assert.equal(h.key({ key: "Escape" }).defaultPrevented, false, "a handle that goes is let go of");
+  h.resize(1920);
+  assert.equal(h.at(), "484px");
+  h.grip.send("pointerdown", { button: 0, clientX: 800, pointerId: 1 });
+  h.grip.send("pointermove", { pointerId: 1, clientX: 850 });
   h.v.close();
   h.v.send("close");
-  h.grip.send("pointerup", { clientX: 900 });
+  h.grip.send("pointerup", { pointerId: 1, clientX: 900 });
   h.open();
   assert.deepEqual([h.at(), h.kept[SPLIT]], ["484px", undefined]);
 });

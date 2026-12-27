@@ -26,12 +26,12 @@ export function createGrip({ label, controls, className = "", tip = "", key, res
   });
   el.addEventListener("dblclick", () => reset());
   el.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || letGo) return; // a second finger takes nothing over
+    if (e.button !== 0 || letGo) return; // a second pointer takes nothing over
     el.setPointerCapture(e.pointerId);
     const drag = grab(e.clientX);
     let x = e.clientX;
     let frame = 0;
-    const mine = (m) => m.isPrimary !== false;
+    const mine = (m) => m.pointerId === e.pointerId; // not `isPrimary`: with a palm on the page, the finger that took it is not
     const move = (m) => {
       if (!mine(m)) return;
       x = m.clientX;
