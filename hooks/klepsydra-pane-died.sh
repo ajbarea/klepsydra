@@ -38,7 +38,7 @@ if [[ -n $mark ]]; then
   # With no pid to compare (3.8), the viewer is told by its command: it holds `read -r _`.
   if [[ ${mark%% *} == "${ppid:-}" || ( -z ${ppid:-} && ${cmd:-} == *"read -r _"* ) ]]; then
     t kill-pane -t "$pane" 2>/dev/null
-    flog INFO "a dead pane's viewer ended; closed it" pane="$pane"
+    flog INFO "a dead pane's viewer ended; closed it" event=fleet.pane.viewer_ended pane="$pane"
     exit 0
   fi
   t set -pu -t "$pane" @klepsydra_dead 2>/dev/null
@@ -82,14 +82,14 @@ close=:
 [[ $pane =~ ^%[0-9]+$ ]] && close=$(printf '%q -S %q kill-pane -t %q' "$(command -v tmux || echo tmux)" "$sock" "$pane")
 if t respawn-pane -t "$pane" "$show; printf '\\n%s\\n' $(printf '%q' "$note"); read -r _; $close"; then
   t set -p -t "$pane" @klepsydra_dead "$(t display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null) $why"
-  flog WARN "pane died; started again on its saved screen so tmux 3.4 cannot crash on it" pane="$pane" reason="$why" saved="$saved"
+  flog WARN "pane died; started again on its saved screen so tmux 3.4 cannot crash on it" event=fleet.pane.restarted pane="$pane" reason="$why" saved="$saved"
 else
   # Never left exited: a focus event on it would take the server down. Only a
   # pane still dead: one started again meanwhile is someone's, and stays.
   if [[ $(t display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null) == 1 ]]; then
     t kill-pane -t "$pane" 2>/dev/null
-    flog ERROR "pane died and could not be started again; closed it" pane="$pane" reason="$why" saved="$saved"
+    flog ERROR "pane died and could not be started again; closed it" event=fleet.pane.not_restarted pane="$pane" reason="$why" saved="$saved"
   else
-    flog WARN "pane died, and someone else started it again first; left it" pane="$pane" reason="$why" saved="$saved"
+    flog WARN "pane died, and someone else started it again first; left it" event=fleet.pane.restarted_elsewhere pane="$pane" reason="$why" saved="$saved"
   fi
 fi

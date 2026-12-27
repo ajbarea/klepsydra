@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch fix/logs-standard (#1048): every log line names its event, and lint and CI hold it
+- **Slice**: each `flog` call carries a fixed `event=fleet.AREA.WHAT` (398 added); `ci_gate.py` logs through `applog.py`; the guard's lines carry `service` and `version`; logcheck's 22 findings are settled; `make lint` and CI run `scripts/check_log_events.py` and `scripts/logcheck.sh`.
+- **Decided**: messages stay word for word, as tests and `cutover.sh` read them. `ci_gate.py` never rotates `fleet.log`: flog does, under another lock and other names. It logs a hook only when it wrote one. The guard's `version` is a hash of its files, since the installed copy stands beside no checkout. `logcheck.sh` fetches techne at a pinned commit, like `ci-gate-finished.sh`.
+- **Left out**: the wall page's own log lines (no event names); repeated states are the next branch, `fix/logs-repeats`.
+- **Verify**: `make lint`; `python3 -I scripts/test_log_lints.py`; `python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/guard/test_guard.py`.
+- **Next**: review, green CI. The guard's change reaches the PC only by its own update line.
+
 ## Branch feat/keys-1129 (#1129, part of #1125): every shown shortcut is true, and ? lists them all
 - **Slice**: `src/fleet/keys.js` is the one list. The handlers in `rooms.js`, `clock.js`, `wall.js` and `settings.js` look keys up in it; `wearKeys` puts them on a button (cap, title, `aria-keyshortcuts`); `keysheet.js` + `keysheet.css` draw the "?" sheet.
 - **Decided**: in Streams the Agents button names Esc, and T while a pinned stream, a card, a message or a drawer has Esc first. A drawer's x names Esc only while Esc shuts it. The sheet is a dialog of its own: a side drawer is one at a time and shut under Settings, and there is no shared dialog yet (said on #1125).

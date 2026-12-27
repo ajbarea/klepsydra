@@ -75,8 +75,8 @@ state folder (the CI watch writes `log/ci.log`, `fleet shots` `log/shots.log`, `
 commit), `run_id`, `trace_id` and `span_id`, then the event's own fields: pane, account, reason. The file rotates past 1 MiB
 and keeps four old files. `jq 'select(.level == "ERROR")'` lists failures.
 
-`flog LEVEL MESSAGE KEY=VALUE...` in `fleet/lib.sh` writes the line, through the filter `fleet/flog.jq`. `event=` names it
-(null without), and `KEY:=VALUE` gives a number or a true/false (`tokens:=512`). A value under a secret-looking name reads
+`flog LEVEL MESSAGE KEY=VALUE...` in `fleet/lib.sh` writes the line, through the filter `fleet/flog.jq`. `event=` names it:
+fixed text of the form `fleet.AREA.WHAT`, on every call (`make lint` and CI refuse one without), as the message's wording may change. And `KEY:=VALUE` gives a number or a true/false (`tokens:=512`). A value under a secret-looking name reads
 `[masked]`, in the log and on stderr; so does one inside a value that starts as JSON does. A count written as text under
 such a name (`tokens=512`) is masked too, so give it with `:=`. The rules are the log schema our repos share, and
 `fleet/test_flog.py` checks each line against its samples (`src-tauri/fleet/tests/fixtures/log/`).

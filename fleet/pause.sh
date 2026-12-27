@@ -35,9 +35,9 @@ case $cmd in
 esac
 [[ $name != *[[:space:]]* ]] || { err "fleet $cmd: a name has no spaces"; exit 2; }
 
-refuse() { flog WARN "fleet $cmd refused" name="$name" reason="$*"; err "fleet $cmd: $*"; }
+refuse() { flog WARN "fleet $cmd refused" event=fleet.pause.refused name="$name" reason="$*"; err "fleet $cmd: $*"; }
 failed() { # FILE WHAT
-  flog ERROR "fleet $cmd failed: $2" name="$name" file="$1"
+  flog ERROR "fleet $cmd failed: $2" event=fleet.pause.failed name="$name" file="$1"
   err "fleet $cmd: $2 ($1)"
 }
 
@@ -83,7 +83,7 @@ pause_now() {
     failed "$REGISTRY" "could not rewrite panes.tsv; nothing changed"
     return 1
   fi
-  flog INFO "agent paused" name="$name" pane="$p" session="$sid" why="$why"
+  flog INFO "agent paused" event=fleet.pause.paused name="$name" pane="$p" session="$sid" why="$why"
   echo "paused: $name ($p): fleet unpause $name brings it back"
 }
 
@@ -113,7 +113,7 @@ unpause_now() {
     failed "$PAUSED" "the row is back in panes.tsv but still in paused.tsv; remove its paused.tsv line by hand"
     return 1
   fi
-  flog INFO "agent unpaused" name="$name" old_pane="$old_pane"
+  flog INFO "agent unpaused" event=fleet.pause.unpaused name="$name" old_pane="$old_pane"
   echo "unpaused: $name: fleet recover launches it fresh from its brief once its account has a slot under the worker cap"
 }
 

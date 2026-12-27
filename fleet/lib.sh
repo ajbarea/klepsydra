@@ -138,7 +138,7 @@ num_env() { # VAR DEFAULT MIN MAX
     return 0
   fi
   err "$1=$v refused: it takes a whole number from $3 to $4 (unset, it is $2)"
-  flog ERROR "a numeric setting refused" var="$1" value="$v" min="$3" max="$4" default="$2"
+  flog ERROR "a numeric setting refused" event=fleet.settings.number_refused var="$1" value="$v" min="$3" max="$4" default="$2"
   return 1
 }
 
@@ -359,14 +359,14 @@ wait_runtime_dir() {
   while [[ $d == */ ]]; do d=${d%/}; done
   [[ -n $d ]] || return 0
   if [[ ! $wait =~ ^[0-9]{1,6}$ ]]; then
-    flog WARN "FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180" value="$wait"
+    flog WARN "FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180" event=fleet.settings.number_refused value="$wait"
     wait=180
   fi
   wait=$((10#$wait))
   [[ -d ${FLEET_SYSTEMD_BOOTED:-/run/systemd/system} ]] && bus=$d/systemd/private
   runtime_state "$d" "$bus"
   if [[ $RT_STATE == missing || $RT_STATE == nobus ]] && (( wait > 0 )); then
-    flog INFO "waiting for the runtime folder before launching" dir="$d" timeout_s="$wait" ${bus:+user_manager="$bus"}
+    flog INFO "waiting for the runtime folder before launching" event=fleet.runtime_dir.waiting dir="$d" timeout_s="$wait" ${bus:+user_manager="$bus"}
     if uptime_cs; then
       deadline=$(( UPTIME_CS + wait * 100 ))
       while [[ $RT_STATE == missing || $RT_STATE == nobus ]] && uptime_cs && (( UPTIME_CS < deadline )); do
@@ -385,9 +385,9 @@ wait_runtime_dir() {
   fi
   case $RT_STATE in
     ready) return 0 ;;
-    foreign) flog WARN "the runtime folder is not this user's own; launching anyway" dir="$d" ;;
-    nobus) flog WARN "the user manager did not start; launching anyway" dir="$d" timeout_s="$wait" ;;
-    *) flog WARN "the runtime folder did not appear; launching anyway" dir="$d" timeout_s="$wait" ;;
+    foreign) flog WARN "the runtime folder is not this user's own; launching anyway" event=fleet.runtime_dir.not_ready dir="$d" ;;
+    nobus) flog WARN "the user manager did not start; launching anyway" event=fleet.runtime_dir.not_ready dir="$d" timeout_s="$wait" ;;
+    *) flog WARN "the runtime folder did not appear; launching anyway" event=fleet.runtime_dir.not_ready dir="$d" timeout_s="$wait" ;;
   esac
   return 1
 }
@@ -848,7 +848,7 @@ deliver_brief() { # PANE FILE
     fi
     t send-keys -t "$p" Enter
     if ! wait_for "$p" "$(capped "${FLEET_START_WAIT:-10}")" sent_or_started; then
-      flog WARN "the brief is still in the prompt after Enter; pressing it again" pane="$p" try="$try" box="$(input_text "$(screen "$p")" | cut -c1-60)"
+      flog WARN "the brief is still in the prompt after Enter; pressing it again" event=fleet.brief.enter_again pane="$p" try="$try" box="$(input_text "$(screen "$p")" | cut -c1-60)"
       continue
     fi
     s=$(screen "$p")
@@ -900,7 +900,7 @@ sent_mark() { # PANE
 sent_answer_wait() {
   SENT_ANSWER_WAIT=${FLEET_SENT_ANSWER_WAIT:-1.5}
   [[ $SENT_ANSWER_WAIT =~ ^([0-9]{1,9}(\.[0-9]{0,6})?|\.[0-9]{1,6})$ ]] && return 0
-  flog WARN "FLEET_SENT_ANSWER_WAIT is not a plain number of seconds; waiting 1.5" value="$SENT_ANSWER_WAIT"
+  flog WARN "FLEET_SENT_ANSWER_WAIT is not a plain number of seconds; waiting 1.5" event=fleet.settings.number_refused value="$SENT_ANSWER_WAIT"
   SENT_ANSWER_WAIT=1.5
 }
 # Whether an expired login answered the prompt just sent to PANE, which showed
@@ -922,7 +922,7 @@ sent_login() { # PANE SCREEN ECHO TP FROM
   login_answered "$s" "$3" "$4" "$5" || return 1
   if [[ $1 == "$(orchestrator)" ]]; then mark_login_expired "$(heph_config)"
   elif registered "$1"; then mark_login_expired "$(pane_config "$1")"
-  else flog WARN "an expired login answered a pane the fleet does not know; no folder marked" pane="$1"; fi
+  else flog WARN "an expired login answered a pane the fleet does not know; no folder marked" event=fleet.login.pane_unknown pane="$1"; fi
   return 0
 }
 # Wait up to WAIT s (FLEET_LIMIT_WAIT, 3, when not given) for the first answer
@@ -1986,7 +1986,7 @@ login_expired() { # DIR
   stamp_newer "$(cred_stamp "$1")" "$was" || return 0
   rm -f -- "$LOGIN_KEY"
   needs_you_line drop "$LOGIN_NY"
-  flog INFO "login renewed: the config folder's credentials are newer than when its login expired" dir="$(nodir "$1")"
+  flog INFO "login renewed: the config folder's credentials are newer than when its login expired" event=fleet.login.renewed dir="$(nodir "$1")"
   return 1
 }
 # Mark DIR's login expired, and tell AJ once per expiry: an ERROR line and a
@@ -1999,11 +1999,11 @@ mark_login_expired() { # DIR
   stamp=$(cred_stamp "$d")
   if ! { mkdir -p -- "$LOGIN_DIR" && printf '%s\n' "$stamp" >"$LOGIN_KEY.$$" && mv -f -- "$LOGIN_KEY.$$" "$LOGIN_KEY"; }; then
     rm -f -- "$LOGIN_KEY.$$"
-    flog ERROR "login expired, but its mark could not be written; routing may pick the folder again" dir="$d" mark="$LOGIN_KEY"
+    flog ERROR "login expired, but its mark could not be written; routing may pick the folder again" event=fleet.login.mark_not_written dir="$d" mark="$LOGIN_KEY"
     return 1
   fi
   cmd=$(login_cmd "$d")
-  flog ERROR "login expired: the fleet skips this config folder until it is signed in again" dir="$d" command="$cmd"
+  flog ERROR "login expired: the fleet skips this config folder until it is signed in again" event=fleet.login.expired dir="$d" command="$cmd"
   needs_you_line add "$LOGIN_NY" "- 🔴 **Claude login expired in $(tilde "$d")**: the fleet skips that account until you sign in again: \`$cmd\`"
 }
 
@@ -2619,12 +2619,12 @@ retire() { # PANE [INTERRUPT]
   fi
   local rc=0
   if ! leave_modes "$1"; then
-    flog WARN "could not type /exit: the pane stays in a tmux mode; the pane is left running" pane="$1"
+    flog WARN "could not type /exit: the pane stays in a tmux mode; the pane is left running" event=fleet.pane.exit_not_typed pane="$1"
     return 76
   fi
   pane_locked "$1" type_enter "$1" "/exit" || rc=$?
   if (( rc == 75 )); then
-    flog WARN "could not type /exit: another script holds the pane's typing lock; the pane is left running" pane="$1"
+    flog WARN "could not type /exit: another script holds the pane's typing lock; the pane is left running" event=fleet.pane.exit_not_typed pane="$1"
     return 75
   elif (( rc )); then
     # What the screen showed around the box (never the box's own text), so the
@@ -2634,7 +2634,7 @@ retire() { # PANE [INTERRUPT]
     screen_parse "$seen"
     nonblank_tail 6 "$ABOVE"
     above=$(printf '%s\n' "${NEAR[@]}")
-    flog ERROR "could not type /exit" pane="$1" \
+    flog ERROR "could not type /exit" event=fleet.pane.exit_not_typed pane="$1" \
       box="$SCR_BOX" input_chars="${#SCR_INPUT}" above="$above" below="$BELOW"
     return 1
   fi
@@ -2644,7 +2644,7 @@ retire() { # PANE [INTERRUPT]
     if (( !stopped )) && exit_dialog "$(screen "$1")"; then
       t send-keys -t "$1" Enter
       stopped=1
-      flog INFO "retire: answered Exit and stop tasks" pane="$1" after_s="$((i - 1))"
+      flog INFO "retire: answered Exit and stop tasks" event=fleet.pane.exit_answered pane="$1" after_s="$((i - 1))"
     fi
     sleep 1
   done
@@ -2725,7 +2725,7 @@ retire_into() { # OLD NEW [kill CARRIED STAMP]
   if [[ ${3:-} == kill ]] && (( rc == 1 )); then
     # Checked and killed under the pane's typing lock, so no script types in between.
     if pane_locked "$1" kill_old "$1" "${4:-}" "${5:-}"; then
-      flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" pane="$1" new_pane="$2"
+      flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" event=fleet.pane.killed pane="$1" new_pane="$2"
       return 0
     fi
     pane_listed "$1" || return 0
@@ -2760,7 +2760,7 @@ kill_pane_reaped() { # PANE
     sleep 0.5
   done
   for pid in $pids; do kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; done
-  flog WARN "the killed pane's processes outlived it; sent SIGKILL" pane="$1" pids="$pids"
+  flog WARN "the killed pane's processes outlived it; sent SIGKILL" event=fleet.pane.processes_killed pane="$1" pids="$pids"
   return 0
 }
 
@@ -2820,7 +2820,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   flock -s 7
   sid=$(reg_field "$p" 4) cfg=$(reg_field "$p" 6)
   if ! pane_runs "$p" "$sid"; then
-    flog WARN "fresh session refused: the pane no longer runs its registered session" pane="$p" name="$name" session_id="$sid"
+    flog WARN "fresh session refused: the pane no longer runs its registered session" event=fleet.fresh.refused pane="$p" name="$name" session_id="$sid"
     return 2
   fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
@@ -2837,20 +2837,20 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   [[ -n $new && -n ${MOVE_NEW:-} ]] && printf '%s\n' "$new" >"$MOVE_NEW"
   # Over the worker cap: nothing started, and the old pane waits its turn.
   if [[ $out == "CAP: "* ]]; then
-    flog INFO "fresh session waits for a slot under the worker cap; the old pane is kept" pane="$p" name="$name" said="${out#CAP: }"
+    flog INFO "fresh session waits for a slot under the worker cap; the old pane is kept" event=fleet.fresh.waiting pane="$p" name="$name" said="${out#CAP: }"
     err "${out#CAP: }"
     return 6
   fi
   # No pane (an expired login among the reasons: launch.sh closed its pane and
   # marked the folder, so the next pick skips it).
   if [[ -z $new ]]; then
-    flog ERROR "fresh session not started; the old pane is kept" pane="$p" name="$name" brief="${got:-none}"
+    flog ERROR "fresh session not started; the old pane is kept" event=fleet.fresh.not_started pane="$p" name="$name" brief="${got:-none}"
     return 3
   fi
   # The brief must have started a turn: not delivered, or (on a move to an
   # account said to have room) stopped by a limit, the old pane stays.
   if [[ $got == NOT-DELIVERED || ( -n $account && $got != started ) ]]; then
-    flog ERROR "fresh session's brief did not start; the old pane stays and the new one goes" pane="$p" new_pane="$new" name="$name" brief="$got"
+    flog ERROR "fresh session's brief did not start; the old pane stays and the new one goes" event=fleet.fresh.not_started pane="$p" new_pane="$new" name="$name" brief="$got"
     rollback_fresh "$new" "$p" "$sid" "$cfg" "$name"
     [[ $got == blocked-by-limit ]] && return 5
     return 3
@@ -2859,7 +2859,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   local now_s
   now_s=$(screen "$p")
   if ! pane_runs "$p" "$sid" || busy "$now_s" || ! has_input_box "$now_s" || [[ $(input_text "$now_s") != "$box" || $(prompt_stamp "$p") != "$stamp" ]]; then
-    flog ERROR "the old pane changed while its fresh session launched; the old one stays and the new one goes" pane="$p" new_pane="$new" name="$name"
+    flog ERROR "the old pane changed while its fresh session launched; the old one stays and the new one goes" event=fleet.fresh.not_started pane="$p" new_pane="$new" name="$name"
     rollback_fresh "$new" "$p" "$sid" "$cfg" "$name"
     return 4
   fi
@@ -2870,9 +2870,9 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     local nsid
     nsid=$(grep -o 'session=[^ ]*' <<<"$out" | head -1 | cut -d= -f2)
     if with_registry repoint_row "$p" "$sid" "$new" "$nsid"; then
-      flog WARN "the launch left its row unregistered; the fresh session's row now names it" pane="$p" new_pane="$new" name="$name" session="$nsid"
+      flog WARN "the launch left its row unregistered; the fresh session's row now names it" event=fleet.fresh.row_repaired pane="$p" new_pane="$new" name="$name" session="$nsid"
     else
-      flog ERROR "the fresh session's row could not be registered; the old pane stays and the new one goes" pane="$p" new_pane="$new" name="$name"
+      flog ERROR "the fresh session's row could not be registered; the old pane stays and the new one goes" event=fleet.fresh.not_started pane="$p" new_pane="$new" name="$name"
       retire "$new" interrupt
       return 3
     fi
@@ -2884,7 +2884,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     wait_for "$p" 5 idle_empty || true
   fi
   retire_into "$p" "$new" kill "$carried" "$stamp" ||
-    flog WARN "the old pane is left running beside its fresh session" pane="$p" new_pane="$new" name="$name"
+    flog WARN "the old pane is left running beside its fresh session" event=fleet.fresh.old_pane_left pane="$p" new_pane="$new" name="$name"
   printf '%s' "$new"
 }
 
@@ -2920,7 +2920,7 @@ rollback_fresh() { # NEW PANE SID CFG NAME
   if with_registry set_pane "$@"; then
     retire "$1" interrupt
   else
-    flog ERROR "the row could not be put back on the old pane; both panes stay running" pane="$2" new_pane="$1" name="$5"
+    flog ERROR "the row could not be put back on the old pane; both panes stay running" event=fleet.registry.row_not_restored pane="$2" new_pane="$1" name="$5"
   fi
 }
 
@@ -3077,20 +3077,20 @@ forget_resumed() { # SID NAME
   # Only a file that reads: an empty or broken one says nothing of the session.
   jq -e 'type == "object"' "$f" >/dev/null 2>&1 || return 0
   if session_alive "$1"; then
-    unpaused "$1" && { with_registry drop_unpaused "$1" && flog INFO "unpause dropped: the session runs again" session="$1" name="$2"; }
+    unpaused "$1" && { with_registry drop_unpaused "$1" && flog INFO "unpause dropped: the session runs again" event=fleet.registry.unpause_dropped session="$1" name="$2"; }
     local live_pane
     live_pane=$(fleet_pane_of "$1") || live_pane=""
     if [[ $live_pane =~ ^%[0-9]+$ ]] && awk -F'\t' -v s="$1" '$1 == "-" && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null &&
       with_registry restore_pane "$1" "$live_pane"; then
-      flog INFO "a finished agent's session runs again; its row takes its pane back" session="$1" name="$2" pane="$live_pane"
+      flog INFO "a finished agent's session runs again; its row takes its pane back" event=fleet.registry.row_restored session="$1" name="$2" pane="$live_pane"
     fi
   elif session_finished "$1"; then
     return 0
   else
     why="the session's file names no final end"
   fi
-  n=$(with_registry forget_finished "$1") || { flog WARN "a recorded finish could not be dropped" session="$1" name="$2"; return 0; }
-  (( n > 0 )) && flog INFO "recorded finish dropped: $why" session="$1" name="$2" lines="$n"
+  n=$(with_registry forget_finished "$1") || { flog WARN "a recorded finish could not be dropped" event=fleet.registry.finish_not_dropped session="$1" name="$2"; return 0; }
+  (( n > 0 )) && flog INFO "recorded finish dropped: $why" event=fleet.registry.finish_dropped session="$1" name="$2" lines="$n"
   return 0
 }
 
@@ -3209,9 +3209,9 @@ needs_you_line() { # add MARK TEXT | drop MARK
   cw="$(dirname "${BASH_SOURCE[0]}")/ci_watch.py"
   case $1 in
     add) FLEET_QUEUE=$f python3 -I "$cw" needs-you add --alert "$2" "$3" 2>/dev/null ||
-      { flog WARN "needs-you line not written" path="$f" mark="$2"; return 1; } ;;
+      { flog WARN "needs-you line not written" event=fleet.needs_you.not_written path="$f" mark="$2"; return 1; } ;;
     drop) FLEET_QUEUE=$f python3 -I "$cw" needs-you drop "$2" 2>/dev/null ||
-      { flog WARN "needs-you line not dropped" path="$f" mark="$2"; return 1; } ;;
+      { flog WARN "needs-you line not dropped" event=fleet.needs_you.not_dropped path="$f" mark="$2"; return 1; } ;;
     *) return 2 ;;
   esac
 }

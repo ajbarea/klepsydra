@@ -61,10 +61,16 @@ belong here.
 ### Phase 3: Lint
 
 - `make shellcheck` (CI's files and `-x`; it takes the heavy lock)
+- `make lint` runs the next four.
 - `npm run lint`: Biome with only `noConsole` on (warn and error allowed);
   the pages log through `src/log.js`. `src/vendor/` is not linted.
 - `uvx ruff check`: the Python scripts, with ruff's `G` and `LOG` families
   (`pyproject.toml`).
+- `python3 -I scripts/check_log_events.py`: every `flog` and Python log call names its event
+  (`fleet.AREA.WHAT`, fixed text). The Rust calls have a test of their own in `logfmt.rs`.
+- `bash scripts/logcheck.sh`: techne's logging standard, by its own `logcheck.py` at a pinned
+  commit; an ignore comment there gives its reason. `python3 -I scripts/test_log_lints.py`
+  plants one finding of each.
 - `cd src-tauri && cargo fmt --all --check`
 - `cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings`
   (in WSL: `-p klepsydra-fleet`, and `bash scripts/build-windows.sh --check`)

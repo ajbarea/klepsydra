@@ -97,11 +97,11 @@ save_since() {
   since_was=$out
   printf '%s' "$out" >"$SINCE_F.$$" && mv -f -- "$SINCE_F.$$" "$SINCE_F"
 }
-flog INFO "watching" panes="$*" idle_s="$IDLE_S" limited_at_start="${!held[*]}" resets="${resets%, }"
+flog INFO "watching" event=fleet.watch.started panes="$*" idle_s="$IDLE_S" limited_at_start="${!held[*]}" resets="${resets%, }"
 while :; do
   now=${FLEET_NOW:-$(date +%s)}
   if ci_wake; then
-    flog INFO "CI alert for the orchestrator" alert="$WAKE"
+    flog INFO "CI alert for the orchestrator" event=fleet.watch.ci_alert alert="$WAKE"
     echo "$WAKE"
     put_seen "$WAKE_SEEN"
     exit 0
@@ -120,7 +120,7 @@ while :; do
   done <<<"$panes_info"
   for p in "$@"; do
     if [[ -z ${pane_lines[$p]+set} ]]; then
-      flog INFO "watched pane gone" pane="$p"; echo "GONE $p"; exit 0
+      flog INFO "watched pane gone" event=fleet.watch.pane_gone pane="$p"; echo "GONE $p"; exit 0
     fi
     # Open but with no agent in it: a crash at once, a shell in front on
     # the second look in a row (a starting command shows one for a moment).
@@ -129,10 +129,10 @@ while :; do
       if pane_dead_reason "$dead" "$st" "$sig" "$pid" "$cmd" "$mark"; then
         if [[ $DEAD_WHY == *prompt* && -z ${shell_seen[$p]:-} ]]; then
           shell_seen[$p]=1
-          flog INFO "watched pane shows a shell in front; looking again next tick" pane="$p" reason="$DEAD_WHY"
+          flog INFO "watched pane shows a shell in front; looking again next tick" event=fleet.watch.pane_shell pane="$p" reason="$DEAD_WHY"
           continue
         fi
-        flog WARN "watched pane's agent is dead: the pane is open with nothing running" pane="$p" reason="$DEAD_WHY"
+        flog WARN "watched pane's agent is dead: the pane is open with nothing running" event=fleet.watch.pane_dead pane="$p" reason="$DEAD_WHY"
         echo "DEAD $p ($DEAD_WHY)"; exit 0
       fi
     fi
@@ -143,13 +143,13 @@ while :; do
     if [[ -n ${held[$p]:-} ]]; then
       if pane_limited "$p" "$s" >/dev/null; then continue; fi
       unset "held[$p]"
-      flog INFO "watched pane's limit cleared: watching it now" pane="$p"
+      flog INFO "watched pane's limit cleared: watching it now" event=fleet.watch.pane_back pane="$p"
     fi
     # A usage limit wakes the orchestrator too; the resume service restarts the
     # pane, unless its agent ran `fleet done`.
     if limit=$(pane_limited "$p" "$s"); then
       limit_line=${limit#*$'\t'}
-      flog INFO "watched pane limited" pane="$p" reason="limit" message="$limit_line" reset_at="${limit%%$'\t'*}" screen="$limit_line"
+      flog INFO "watched pane limited" event=fleet.watch.pane_limited pane="$p" reason="limit" message="$limit_line" reset_at="${limit%%$'\t'*}" screen="$limit_line"
       echo "LIMIT $p $(reset_label "${limit%%$'\t'*}" "$limit_line")"; exit 0
     fi
     if busy "$s" || ! [[ $ps =~ $DONE_RE ]]; then
@@ -164,7 +164,7 @@ while :; do
       done_line=$(grep 'done [0-9]\{1,2\}:[0-9][0-9] [AP]M' <<<"$ps" | tail -1)
       bg_summary=$(pane_background_summary "$p" "$now")
       decided=$(printf '%s\n%s' "$done_line" "session=$bg_summary" | paste -sd '~' -)
-      flog INFO "watched pane idle" pane="$p" reason="idle" since="$done_at" screen="$decided" session="$bg_summary"
+      flog INFO "watched pane idle" event=fleet.watch.pane_idle pane="$p" reason="idle" since="$done_at" screen="$decided" session="$bg_summary"
       echo "IDLE $p $done_at"; exit 0
     fi
   done

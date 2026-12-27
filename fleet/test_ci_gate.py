@@ -26,6 +26,7 @@ GATE = Path(os.environ.get("CI_GATE_SRC", HERE / "ci_gate.py")).resolve()
 ZERO = "0" * 40
 MANIFEST_NAME = "ci-gate.toml"
 
+SCHEMA = json.loads((HERE.parent / "src-tauri/fleet/tests/fixtures/log/log_schema.json").read_text(encoding="utf-8"))
 STUB_GH = r'''#!/usr/bin/env python3
 import json, os, sys, time
 d = os.environ["STUB_DIR"]
@@ -544,6 +545,87 @@ class Gate(unittest.TestCase):
         r = self.gate("hook", "origin", "u", inp=f"HEAD {'b' * 40} refs/heads/x {ZERO}\n", check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("did not read the same", r.stderr)
+
+    def logged(self, name=None):
+        """The fleet log's lines (those of one event), each held to the log schema."""
+        f = self.tmp / "fleet.log"
+        rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+        for r in rows:
+            for k in SCHEMA["required"]:
+                self.assertIn(k, r)
+            for k, rule in SCHEMA["properties"].items():
+                if k in r and "pattern" in rule:
+                    self.assertRegex(r[k], rule["pattern"])
+            self.assertEqual((r["service"], bool(r["version"]), bool(r["run_id"]), bool(r["event"])), ("fleet", True, True, True), r)
+        return [r for r in rows if name in (None, r["event"])]
+
+    def test_the_hook_is_logged_when_it_is_written_not_each_time(self):
+        self.assertEqual(len(self.logged("fleet.ci_gate.hook_installed")), 1)  # setUp's
+        before = len(self.logged())
+        self.gate("install", str(self.repo))
+        self.gate("ensure", str(self.repo))
+        self.assertEqual(len(self.logged()), before)
+        for changed in (".git/hooks/pre-push", ".git/ci-gate/pre-push"):
+            f = self.repo / changed
+            f.write_text(f.read_text() + "# an older gate's\n")
+            self.gate("ensure", str(self.repo))
+            before += 3  # its start and stop with it
+            self.assertEqual(len(self.logged()), before, changed)
+        self.assertEqual(self.logged("fleet.ci_gate.hook_installed")[-1]["repo"], str(self.repo.resolve()))
+
+    def test_a_refused_push_is_logged_with_its_reason_and_no_secret(self):
+        self.commit()
+        self.assertNotEqual(self.push().returncode, 0)
+        (r,) = self.logged("fleet.ci_gate.push_refused")
+        self.assertEqual((r["level"], r["target"], r["branch"]), ("WARN", "fleet::ci-gate", "feat"))
+        self.assertIn("make pre-push has not run on the tree of", r["why"])
+        token = "ghp" + "_EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1abcd"  # made up, in two parts for the scanners
+        self.gate("hook", "origin", "u", inp=f"{token}\n", check=False)
+        r = self.logged("fleet.ci_gate.push_refused")[-1]
+        self.assertIn("does not read as git's pre-push format", r["why"])
+        self.assertIn("[masked]", r["why"])
+        self.assertNotIn("EXAMPLE1", (self.tmp / "fleet.log").read_text())
+
+    def test_a_run_is_logged_with_its_outcome_and_the_run_it_belongs_to(self):
+        self.env |= {"FLEET_RUN_ID": "0123456789ab", "TRACEPARENT": f"00-{'a' * 32}-{'b' * 16}-01"}
+        self.commit()
+        self.gate("run")
+        (r,) = self.logged("fleet.ci_gate.passed")
+        self.assertEqual((r["outcome"], r["run_id"], r["trace_id"]), ("success", "0123456789ab", "a" * 32))
+        self.assertGreater(r["duration_ms"], 0)
+        self.commit("src/state", "bad\n")
+        del self.env["TRACEPARENT"]  # a run id with no caller is a stale shell's, not this run's
+        self.gate("run", check=False)
+        (r,) = self.logged("fleet.ci_gate.failed")
+        self.assertEqual((r["outcome"], r["failed"]), ("failure", "unit"))
+        self.assertNotEqual(r["run_id"], "0123456789ab")
+        self.write("new.txt", "x\n")
+        self.gate("run", check=False)
+        self.assertEqual(self.logged("fleet.ci_gate.not_run")[-1]["files"], ["new.txt"])
+
+    def test_a_gate_that_crashes_logs_where(self):
+        self.env["PATH"] = str(self.tmp / "bin")  # no git
+        r = sh("/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable, "-I", str(GATE), "run", cwd=self.repo, env=self.env, check=False)
+        self.assertIn("Traceback", r.stderr)
+        (r,) = self.logged("exception")
+        self.assertEqual((r["level"], r["exception.type"]), ("CRITICAL", "FileNotFoundError"))
+        self.assertIn("in toplevel", r["exception.stacktrace"])
+
+    def test_a_log_that_cannot_be_written_holds_no_push(self):
+        (self.tmp / "fleet.log").unlink()
+        (self.tmp / "fleet.log").mkdir()
+        self.commit()
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_full_log_is_left_to_flog_to_rotate(self):
+        f = self.tmp / "fleet.log"
+        f.write_text("x" * (2 << 20) + "\n")
+        self.commit()
+        self.gate("run")
+        self.assertFalse(list(self.tmp.glob("fleet.log.*")))
+        self.assertIn('"fleet.ci_gate.passed"', f.read_text())
 
     def test_install_reports_an_unwritable_hooks_folder(self):
         hooks = self.repo / ".git/hooks"
@@ -1839,6 +1921,8 @@ def run_suite(text):
     d = Path(tempfile.mkdtemp(prefix="ci-gate-mut."))
     try:
         (d / "ci_gate.py").write_text(text, encoding="utf-8")
+        for beside in ("applog.py", "fleet_version.py"):
+            shutil.copy(HERE / beside, d)
         return subprocess.run([sys.executable, "-I", __file__, "--failfast"], env={**os.environ, "CI_GATE_SRC": str(d / "ci_gate.py"),
                               "CI_GATE_MUTATING": "1"}, capture_output=True, text=True, timeout=900)
     finally:
