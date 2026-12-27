@@ -12426,8 +12426,15 @@ def settings_keys_and_place(wall):
     back = page.evaluate(said)
     wall.check(hid[0] == ["The meter is hidden. Press M to bring it back."] and back == [[], "The meter is back"],
                "hidden, it says how to bring it back; back, only a screen reader is told (#1177)", [hid, back])
+    page.keyboard.press("m")
+    page.wait_for_timeout(100)
+    page.locator("#room-toast .rt-close").focus()
+    page.keyboard.press("m")
+    page.wait_for_timeout(100)
+    kept = page.evaluate("[document.activeElement.id || document.activeElement.tagName, document.querySelectorAll('#room-toast .rt-item').length]")
+    wall.check(kept == ["wall", 0], "M pressed in the meter's own message: the message goes and the focus stays on the wall", {"got": kept, "expected": ["wall", 0]})
     sent = "window.__calls.filter(([c]) => c === 'set_meter_shown').map(([, a]) => a.on)"
-    wall.check(page.evaluate(sent) == [False, True], "M hides the meter, then brings it back", page.evaluate(sent))
+    wall.check(page.evaluate(sent) == [False, True, False, True], "M hides the meter, then brings it back", page.evaluate(sent))
     page.keyboard.press("Control+,")
     page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
     page.focus("#row-ping .tog")
@@ -12437,7 +12444,7 @@ def settings_keys_and_place(wall):
         page.keyboard.press(key)
     page.wait_for_timeout(100)
     got = [page.evaluate(sent), page.evaluate(view) == before, page.evaluate("!document.getElementById('settings').hidden")]
-    wall.check(got == [[False, True], True, True], "with the page open, M, N, A, T and Ctrl+Alt+L do nothing", got)
+    wall.check(got == [[False, True, False, True], True, True], "with the page open, M, N, A, T and Ctrl+Alt+L do nothing", got)
     page.keyboard.press("Escape")
     page.wait_for_timeout(SETTLE_MS)
     now = page.evaluate("scrollY")

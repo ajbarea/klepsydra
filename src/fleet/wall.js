@@ -1235,7 +1235,6 @@ function render(snapshot) {
   latest = { state, cards };
   cleared = new Set([...cleared].filter((id) => cardOf.has(id)));
   openText = new Set([...openText].filter((id) => cardOf.has(id)));
-  rooms.updateSessions(sessions, { snapshot: Boolean(snapshot) });
   drawClock();
   const said = wrapupAnnouncements(wrapupBefore, cards);
   wrapupBefore = wrapupLines(cards);
@@ -1315,6 +1314,8 @@ function render(snapshot) {
     });
     drawing = done;
   } else sync();
+  const drawn = sessions;
+  whenDrawn(() => rooms.updateSessions(drawn, { snapshot: Boolean(snapshot) })); // it asks which cards are in sight now
   paintWrapup(cards, now);
   return said;
 }
@@ -1521,10 +1522,10 @@ function bringCard(id, retry = false) {
   focusCard(id, retry);
 }
 
-/** Whether session `id`'s card is whole on the screen, under the bar: not folded, not scrolled away. */
+/** Whether session `id`'s card is whole on the screen, under the bar: not folded, not scrolled away, the window not minimized. */
 function cardInSight(id) {
   const el = cardEl(id);
-  if (!el?.checkVisibility()) return false;
+  if (document.hidden || !el?.checkVisibility()) return false;
   const box = el.getBoundingClientRect();
   return box.top >= bar.getBoundingClientRect().bottom - 1 && box.bottom <= innerHeight + 1;
 }
@@ -3614,8 +3615,10 @@ addEventListener("keydown", (e) => {
   e.preventDefault();
   setMeter(!meterShown).then(
     () => {
+      const held = document.getElementById("room-toast").contains(document.activeElement);
       toast.show(meterShown ? "" : `The meter is hidden. Press ${keyFor("meter")} to bring it back.`, { key: "meter" });
       if (meterShown) announce("The meter is back"); // no button here has its state
+      if (held && focusLost()) [wall, document.getElementById("day-pill")].find(usable)?.focus({ preventScroll: true });
     },
     (err) => toast.show(`The meter did not change: ${err}`, { key: "meter" }),
   );

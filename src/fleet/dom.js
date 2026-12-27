@@ -129,7 +129,7 @@ export const usable = (node) =>
  */
 export const focusLost = () => document.activeElement === document.body || !usable(document.activeElement);
 
-/** A newer toast past this many drops the oldest. */
+/** A newer toast past this many drops the oldest that is no offer to undo; Show card is only a way to its card. */
 export const MAX_TOASTS = 3;
 
 /**
@@ -228,7 +228,7 @@ export function createToast(root, doc = root?.ownerDocument) {
     if (older) remove(older, { immediate: true, runExpire: true });
     if (!text) return null;
     while (active.length >= MAX_TOASTS) {
-      remove(active[active.length - 1], { immediate: true, runExpire: true });
+      remove(active.findLast((it) => it.jump || !it.action) ?? active.at(-1), { immediate: true, runExpire: true });
     }
     const el = doc.createElement("div");
     el.className = error ? "rt-item is-error" : "rt-item";
@@ -237,7 +237,7 @@ export function createToast(root, doc = root?.ownerDocument) {
     msg.className = "rt-text";
     msg.textContent = text;
     el.append(msg);
-    const item = { el, timer: 0, left: ms, started: 0, ms, onExpire, jump, key };
+    const item = { el, timer: 0, left: ms, started: 0, ms, onExpire, action, jump, key };
     if (action) {
       const b = doc.createElement("button");
       b.type = "button";

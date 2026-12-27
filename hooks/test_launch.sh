@@ -244,7 +244,7 @@ printf '#!/usr/bin/env bash\nexec sleep 600\n' >"$work/bin/copilot"; chmod +x "$
 export KLEPSYDRA_COPILOT="$work/bin/copilot"
 before=$(windows)
 out=$(bash "$launch" new "$work/repos" copilot 2>&1); rc=$?
-check "#440: a Copilot session starts in a window of its own, on auto when no model is named" "$rc $(( $(windows) - before )) $out" "0 1 "
+check "#440: a Copilot session starts in a window of its own, on auto when no model is named, said so: it has no card" "$rc $(( $(windows) - before )) $out" "0 1 Started a locked Copilot session (auto) in $work/repos."
 check "#440: locked as fleet delegate runs it: reads only, no writes, no shell, no built-in MCP" \
   "$(t list-panes -a -F '#{pane_start_command}' | grep -c -- "$work/bin/copilot --model auto --allow-all-tools --available-tools view,grep,glob --deny-tool=write --deny-tool=shell --disable-builtin-mcps --disallow-temp-dir")" "1"
 out=$(bash "$launch" new "$work/repos" copilot gpt-5.6-sol 2>&1); rc=$?

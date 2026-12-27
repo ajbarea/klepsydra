@@ -243,6 +243,24 @@ test("#1177: one source shows one message, its newest; another source's stays", 
   }
 });
 
+test("#1177: a full stack drops the oldest message, never an offer to undo", () => {
+  const { doc, root } = toastDoc();
+  const toast = createToast(root, doc);
+  const said = () => root.children.map((c) => c.children[0].textContent);
+  let expired = 0;
+  toast.show("Done", { key: "done", action: "Undo", ms: 0, onExpire: () => { expired += 1; } });
+  for (const n of [1, 2, 3, 4]) toast.show(`${n} finished`, { key: n, action: "Show card", jump: String(n), ms: 0 });
+  assert.deepEqual(said(), ["4 finished", "3 finished", "Done"]);
+  toast.show("Failed", { key: "f", ms: 0 });
+  toast.show("Reset", { key: "r", action: "Undo", ms: 0 });
+  assert.deepEqual(said(), ["Reset", "Failed", "Done"]);
+  toast.show("Sent", { key: "s", ms: 0 });
+  assert.deepEqual([said(), expired], [["Sent", "Reset", "Done"], 0]);
+  toast.show("Cleared", { key: "c", action: "Undo", ms: 0 });
+  toast.show("Moved", { key: "m", action: "Undo", ms: 0 });
+  assert.deepEqual([said(), expired], [["Moved", "Cleared", "Reset"], 1], "offers alone: the oldest goes");
+});
+
 test("#1177: a message that takes the place of one in use keeps the focus and waits as it did", () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   try {

@@ -268,7 +268,7 @@ PARTS = {
     "layouts": lambda run, browser, port, needs, shots: checks(run, browser, port, needs, shots),
     "switch": lambda run, browser, port, needs, _: (flow_dates(run, browser, port), view_switch(run, browser, port, needs)),
     "cards": lambda run, browser, port, needs, _: show_card(run, browser, port, needs),
-    "sight": lambda run, browser, port, needs, _: out_of_sight(run, browser, port, needs),
+    "sight": lambda run, browser, port, needs, _: (out_of_sight(run, browser, port, needs), finish_told(run, browser, port, needs)),
     "streams": lambda run, browser, port, needs, _: beside_streams(run, browser, port, needs),
     "sheet": lambda run, browser, port, needs, _: key_sheet(run, browser, port, needs),
     "keys-b": lambda run, browser, port, needs, _: keys_do_what_they_say(run, browser, port, needs, "B"),
@@ -732,6 +732,123 @@ def out_of_sight(run, browser, port, needs):
     said = page.locator("#live").text_content()
     run.check(closed and said.endswith(" is back") and "Put back" not in (state(page)["toast"] or ""), "out of sight: with the room closed, only a screen reader hears that an item is back", [closed, said, state(page)["toast"]])
     run.check(page.errors == [], "out of sight: no page error", page.errors)
+    page.close()
+
+
+# The cards wholly on the screen, by id: what a reader can see without a message.
+WHOLE = """() => [...document.querySelectorAll('#wall > .card')].filter((c) => {
+  const box = c.getBoundingClientRect();
+  return c.checkVisibility() && box.top >= document.querySelector('.bar').getBoundingClientRect().bottom - 1 && box.bottom <= innerHeight + 1;
+}).map((c) => c.dataset.key)"""
+
+
+def finish_told(run, browser, port, needs):
+    """A finish is told unless its card can be seen once the wall is drawn again (#1177): one that folds away as it
+    finishes, the second of two, one in a window that is not shown."""
+    texts = "[...document.querySelectorAll('#room-toast .rt-text')].map((t) => t.textContent)"
+    shut = "document.querySelectorAll('#room-toast .rt-close').forEach((b) => b.click())"
+
+    def many(page, n):
+        """`n` sessions, copies of the demo's working ones after its first."""
+        first, *rest = json.loads(json.dumps(page.snapshot))["sessions"]
+        busy = [s for s in rest if s["status"] == "working"]
+        sessions = [first, *({**busy[i % len(busy)], "session_id": f"many-{i}", "orchestrator": False} for i in range(n - 1))]
+        return {**page.snapshot, "sessions": sessions, "speaking": None}
+
+    def tell(page, snap):
+        page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+        page.wait_for_timeout(500)
+
+    def end(snap, *ids):
+        for s in snap["sessions"]:
+            if s["session_id"] in ids:
+                s["status"], s["status_at"] = "done", int(time.time())
+
+    for motion, width, height, n in (("reduce", 1280, 720, 24), ("no-preference", 1280, 720, 24), ("reduce", 958, 700, 20)):
+        tag = f"finish told, {n} cards at {width}x{height}, {motion}"
+        page = open_wall(browser, port, "E", width, height, needs, motion=motion)
+        snap = many(page, n)
+        tell(page, snap)
+        folded, wrong = 0, []
+        for key in [k for k in page.evaluate(WHOLE) if k.startswith("many-")][:12]:
+            seen = key in page.evaluate(WHOLE)
+            end(snap, key)
+            tell(page, snap)
+            after = key in page.evaluate(WHOLE)
+            folded += seen and not after
+            said = page.evaluate(texts)
+            if len(said) != int(not after):
+                wrong.append({"card": key, "in sight before": seen, "after": after, "said": said})
+            page.evaluate(shut)
+            page.wait_for_timeout(250)
+        run.check(folded > 0, f"{tag}: some cards fold away as they finish", folded)
+        run.check(not wrong, f"{tag}: a message for each card out of sight, none for one in sight", wrong)
+        run.check(page.errors == [], f"{tag}: no page error", page.errors)
+        page.close()
+
+    page = open_wall(browser, port, "E", 1280, 1000, needs)
+    page.evaluate("document.getElementById('settings-open').click(); document.querySelector('#row-card_density [data-value=comfortable]').click(); document.getElementById('settings-back').click()")
+    snap = many(page, 16)
+    tell(page, snap)
+    ids = [s["session_id"] for s in snap["sessions"] if s["session_id"].startswith("many-")]
+    whole = page.evaluate(WHOLE)
+    near, far = next(k for k in ids if k in whole), ids[-1]
+    end(snap, near, far)
+    tell(page, snap)
+    whole, said = page.evaluate(WHOLE), page.evaluate(texts)
+    run.check(near in whole and far not in whole and len(said) == 1, "two finish at once, the first in sight: the second is told", {"in sight": whole, "said": said})
+    page.evaluate(shut)
+    page.wait_for_timeout(250)
+    page.evaluate("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
+    near = next(s["session_id"] for s in snap["sessions"] if s["session_id"] in whole and s["status"] == "working" and s["session_id"].startswith("many-"))
+    end(snap, near)
+    tell(page, snap)
+    run.check(len(page.evaluate(texts)) == 1, "a card that finishes while the window is not shown is told", page.evaluate(texts))
+    run.check(page.errors == [], "finish told: no page error", page.errors)
+    page.close()
+
+    # Undo outlasts what others say, and a failure is not taken away by a hint.
+    page = open_wall(browser, port, "B", 1920, 1000, needs)
+    snap = many(page, 8)
+    tell(page, snap)
+    page.keyboard.press("n")
+    page.wait_for_timeout(200)
+    page.click("#needs-page-title")
+    for _ in range(9):
+        if page.evaluate("Boolean(document.querySelector('.ny-item.is-focused'))"):
+            break
+        page.keyboard.press("j")
+    page.keyboard.press("e")
+    page.wait_for_timeout(300)
+    for i in range(4):
+        end(snap, f"many-{i}")
+        tell(page, snap)
+    said = page.evaluate(texts)
+    page.keyboard.press("u")
+    page.wait_for_timeout(300)
+    undone = len([c for c, _ in state(page)["calls"] if c == "needs_undo"])
+    run.check(len(said) == 3 and any(t.startswith("Done: ") for t in said) and undone == 1, "four sessions finish and the Undo is still there, and works", {"said": said, "undone": undone})
+    page.evaluate(shut)
+    page.evaluate("window.__needsText += '\\n'")  # the file is not the one the room shows: Done is refused
+    page.evaluate("document.querySelector('.ny-item.is-focused')?.focus()")
+    page.keyboard.press("e")
+    page.wait_for_timeout(300)
+    failed = page.evaluate(texts)
+    page.evaluate("window.__needs.onmessage({ text: '# Needs you\\n\\n- 📋 **Pick a day:** any day works.\\n' })")
+    page.wait_for_timeout(100)
+    page.keyboard.press("j")
+    page.keyboard.press("c")
+    page.wait_for_timeout(200)
+    said = page.evaluate(texts)
+    run.check(len(failed) == 1 and failed[0].startswith("Not done: ") and said == ["This item has no link to copy.", *failed], "a hint leaves a failure on the screen", {"failed": failed, "said": said})
+    page.evaluate("window.__republish()")  # the room shows the file again, so Done works
+    page.wait_for_timeout(100)
+    page.keyboard.press("j")
+    page.keyboard.press("e")
+    page.wait_for_timeout(300)
+    said = page.evaluate(texts)
+    run.check(any(t.startswith("Done: ") for t in said) and not any(t.startswith("Not done") for t in said), "a Done that works takes the failure away", said)
+    run.check(page.errors == [], "undo kept: no page error", page.errors)
     page.close()
 
 

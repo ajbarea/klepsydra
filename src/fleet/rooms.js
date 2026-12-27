@@ -365,8 +365,8 @@ export function createRooms({
     Promise.resolve()
       .then(() => copy(text))
       .then(
-        () => showToast("Copied the link."),
-        () => showToast(`Could not copy. The link is ${text}`),
+        () => showToast("Copied the link.", { key: "copy" }),
+        () => showToast(`Could not copy. The link is ${text}`, { key: "copy" }),
       );
     from?.focus?.();
   }
@@ -633,7 +633,10 @@ export function createRooms({
   function openUrl(url) {
     Promise.resolve()
       .then(() => openLink(url))
-      .catch((err) => showToast(`Not opened: ${err?.message ?? err}`));
+      .then(
+        () => showToast("", { key: "open" }),
+        (err) => showToast(`Not opened: ${err?.message ?? err}`, { key: "open" }),
+      );
   }
 
   function open(item) {
@@ -677,9 +680,10 @@ export function createRooms({
     if (r.ok) written(r.text);
     paint();
     if (!r.ok) {
-      if (r.why) showToast(`Not done: ${r.why}`);
+      if (r.why) showToast(`Not done: ${r.why}`, { key: "write" });
       return;
     }
+    showToast("", { key: "write" }); // the file takes the room's changes again
     lastDone = item;
     showToast(`Done: ${item.title}`, { key: "done", action: "Undo", onAction: undo, ms: UNDO_MS, onExpire: writer.expiry() });
   }
@@ -691,9 +695,10 @@ export function createRooms({
     if (r.ok) {
       written(r.text);
       paint();
+      showToast("", { key: "write" });
       // The row says it, to whoever is in the list; its title says it to a screen reader elsewhere.
       if (!(at.open && focusRow(lastDone.key))) announce(`${lastDone.title} is back`);
-    } else if (r.why) showToast(`Not undone: ${r.why}`);
+    } else if (r.why) showToast(`Not undone: ${r.why}`, { key: "write" });
   }
 
   const hideToast = () => {
@@ -885,13 +890,11 @@ export function createRooms({
       if (!snapshot) return;
       const events = transitions(before, sessions);
       before = new Map(sessions.map((s) => [s.session_id, s.status]));
-      const first = events[0];
+      // One in sight has said so: a finish on its card, a block in Today's own pool, which rises with Answer in it.
+      const seen = ({ id, kind }) => !modal && !over() && (kind === "blocked" ? poolShows() : shown() === "agents" && inSight(id));
+      const first = events.find((e) => !seen(e));
       if (!first) return;
       const c = cards().find((x) => x.id === first.id);
-      // Today's own pool rises with Answer in it, so no room takes its place while it can be seen and pressed.
-      if (first.kind === "blocked" && !modal && poolShows() && !over()) return;
-      // One that finished in sight has said so on its card.
-      if (first.kind === "finished" && shown() === "agents" && !over() && !modal && inSight(first.id)) return;
       const name = c?.name ?? "A session";
       if (first.kind === "blocked" && autoOpens({ layout, typing: typing || edge.resizing, modal })) { // a drawer's edge in hand is as busy as typing
         setView("needs", { focus: false });
