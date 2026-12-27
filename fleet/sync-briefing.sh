@@ -59,10 +59,10 @@ gitleaks_reason() { # RAW_OUT RC
 }
 
 # Record a failing run: ERROR on start (count 1) and alert (count 3, unalerted),
-# INFO on runs between; alert orchestrator.pane once from the 3rd failure (only
+# INFO on a run between that fails for another reason or with another word from git; alert orchestrator.pane once from the 3rd failure (only
 # if the state write succeeded), retrying on subsequent failing runs if send fails.
 sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
-  local reason log_msg since count alerted got orch="" alert_msg wrote=0 tl
+  local reason log_msg since count alerted got level=INFO kv said="" orch="" alert_msg wrote=0 tl
   reason=$(briefing_clean "$1")
   [[ -n $reason ]] || reason="sync failed"
   log_msg=$2
@@ -84,12 +84,12 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     flog ERROR "briefing sync: could not write state file" event=fleet.briefing.state_not_written file="$STATE_F"
   fi
 
-  if (( count == 1 )); then
-    flog ERROR "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" reason="$reason"
-  elif (( count == 3 && alerted == 0 )); then
+  # The first of a streak is always logged; the same one again is only counted: sync_ok says how many.
+  (( count > 1 )) || { level=ERROR; flog_change_end briefing-sync; }
+  for kv in "$@"; do [[ $kv != said=* ]] || said=${kv#said=}; done
+  flog_change briefing-sync "$reason $log_msg $(same_cause <<<"$said")" "$level" "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
+  if (( count == 3 && alerted == 0 )); then
     flog ERROR "briefing sync: failing $count times in a row since $(briefing_fmt_since "$since" "$now"): $reason" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
-  else
-    flog INFO "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
   fi
 
   if (( wrote && count >= 3 && alerted == 0 )); then
@@ -113,23 +113,38 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     fi
     if [[ $got == sent || $got == queued ]]; then
       alerted=1
+      flog_change_end briefing-alert
       if ! briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
         flog ERROR "briefing sync: could not write state file" event=fleet.briefing.state_not_written file="$STATE_F"
       fi
       flog INFO "briefing sync: alerted orchestrator" event=fleet.briefing.alerted pane="$orch" result="$got" streak="$count"
     else
-      flog INFO "briefing sync: alert not delivered; will retry next run" event=fleet.briefing.alert_not_delivered pane="${orch:-none}" result="${got:-none}" streak="$count"
+      flog_change briefing-alert "${got:-none}" INFO "briefing sync: alert not delivered; will retry next run" event=fleet.briefing.alert_not_delivered pane="${orch:-none}" result="${got:-none}" streak="$count"
     fi
   fi
 }
 
+# What git said without what differs from one try to the next: an address, an id, a time or a size.
+same_cause() {
+  sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9A-Fa-f]*(:[0-9A-Fa-f]*){3,}|\b[0-9a-f]{7,64}\b|\b[0-9]+ ?(ms|s|(milli)?seconds|bytes)\b/_/g'
+}
+
+# What git gave as the cause: its last lines, as a hook may print more before them, without the
+# advice it ends each failure with.
+git_said() { # OUTPUT
+  grep -vE '^(hint:|Please make sure you have|and the repository exists|[[:space:]]*$)' <<<"$1" | tail -n 4
+}
+
 sync_ok() {
-  local dur
+  local dur MET_F
+  flog_change_end briefing-alert
   if briefing_state_read "$STATE_F"; then
     dur=$(( now - BSYNC_SINCE ))
     (( dur < 0 )) && dur=0
     flog INFO "briefing sync: recovered after $BSYNC_COUNT $( (( BSYNC_COUNT == 1 )) && echo failure || echo failures ) ($(briefing_fmt_dur "$dur"))" event=fleet.briefing.sync_recovered \
       failures="$BSYNC_COUNT" duration_s="$dur" reason="$BSYNC_REASON"
+    flog_met_file briefing-sync
+    [[ -z $FLOG_LINE ]] || flog_met_drop # that line closes it, with the streak's count
   fi
   if [[ -e $STATE_F || -L $STATE_F ]] && ! rm -f -- "$STATE_F" 2>/dev/null; then
     flog ERROR "briefing sync: could not remove state file" event=fleet.briefing.state_not_removed file="$STATE_F"
@@ -167,7 +182,7 @@ mirror() {
   # The branch's own remote, bounded (124 is the bound): the only network call on a pass with nothing to push.
   out=$(timeout -k 10 "$FETCH_TIMEOUT" git fetch -q 2>&1); rc=$?
   if (( rc != 0 )); then
-    flog WARN "briefing mirror: the fetch failed; retried next pass" event=fleet.briefing.mirror_failed remote="$DRIVE" rc="$rc" said="$(tail -2 <<<"$out")"
+    flog WARN "briefing mirror: the fetch failed; retried next pass" event=fleet.briefing.mirror_failed remote="$DRIVE" rc="$rc" said="$(git_said "$out")"
     return 0
   fi
   up=$(git rev-parse -q --verify '@{u}' 2>/dev/null)
@@ -288,11 +303,12 @@ fi
 # Rejected (the remote moved, e.g. AJ ticked a box on the phone): rebase once and retry,
 # only on a clean tree (an autostash that conflicts reports success and leaves markers).
 if ! git diff --quiet || ! git diff --cached --quiet; then
-  sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(tail -3 <<<"$out")"
+  sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(git_said "$out")"
   exit 1
 fi
-timeout -k 10 "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1
+pulled=$(timeout -k 10 "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" 2>&1)
 pull_rc=$?
+(( pull_rc == 0 )) || out=$pulled # the rebase is what failed, not the push before it
 push2_rc=0
 if (( pull_rc == 0 )) && [[ -z $(git ls-files -u) ]]; then
   out=$(timeout -k 10 "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
@@ -310,6 +326,6 @@ if (( pull_rc == 124 || pull_rc == 137 )); then
 elif (( push2_rc == 124 || push2_rc == 137 )); then
   sync_fail "push timed out after ${PUSH_TIMEOUT}s" "briefing sync: push timed out after rebase" timeout_s="$PUSH_TIMEOUT" ahead="$ahead"
 else
-  sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(tail -3 <<<"$out")" ahead="$ahead"
+  sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(git_said "$out")" ahead="$ahead"
 fi
 exit 1
