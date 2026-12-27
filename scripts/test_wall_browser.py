@@ -4707,7 +4707,7 @@ def stale_focus_never_reveals(wall):
     page.close()
 
 
-# The views that open over the cards on the PC (each other menu matches the same selector), and how: a click made in the page, since a slide under way takes the pointer's.
+# The views that open over the cards on the PC (the other menus and popovers match the same selector, dom.js OVERLAYS), and how: a click made in the page, since a slide under way takes the pointer's.
 OVER_THE_CARDS = {
     "a session": "document.querySelector('#wall > .card:not(.orchestrator) .task').click()",
     "Needs you": "document.getElementById('needs-pill').click()",
@@ -4836,6 +4836,22 @@ def views_stay_on_top(wall):
         if [running, *now, beside] != [True, True, False, True]:
             docked[button] = [running, now, beside]
         wide.close()
+    # A docked drawer dragged out over the page is still docked until the edge is let go.
+    wide = fed(1300)
+    tell(wide, first)
+    wide.evaluate("() => { document.activeViewTransition?.skipTransition(); document.getElementById('ledger-open').click(); }")
+    wide.wait_for_function("document.getElementById('ledger').open")
+    laid(wide)
+    wide.mouse.move(*ledger_grip(wide))
+    wide.mouse.down()
+    wide.mouse.move(5, 450, steps=8)
+    wide.wait_for_function("document.getElementById('ledger').dataset.snap === 'full'")
+    wide.evaluate("window.__slides = 0")
+    tell(wide, orders["change order"])
+    if wide.evaluate("window.__slides"):
+        docked["dragged out over the page"] = "cards slid over it"
+    wide.mouse.up()
+    wide.close()
     wall.check(not docked, "a drawer that docks during a slide ends it, and the next cards slide beside it", docked)
 
     # A view in the very task of a snapshot ends a slide that has not begun. HELD_SLIDE waits for `ready`, so it would hide the error.
