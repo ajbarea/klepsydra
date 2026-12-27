@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch feat/tips-cut-1127 (#1127, second half): text that is cut off is said whole
+- **Slice (PR 2, on top of PR 1)**: `tips.js` finds cut text by itself: what the page's style shortens (an ellipsis, a line clamp) and is short of room now says all of its words in the same tooltip, wider (`is-text`). No call per place, so task lines, names and Streams' labels have it too, which never had one. The last 20 browser `title`s of the wall page are gone; `ui-raw-counts.json` allows none.
+- **Decided**:
+  - Only while it is cut (Nord, Workday do the same): text that can be read says nothing again.
+  - Text takes no focus and gets no Tab stop (Primer, Workday: not for static text). The keyboard's way is a card's figure, whose session view has every text uncut (#968). A button whose own label is cut says it on Tab. A link in the queue says its address on its Copy link button.
+  - `data-tip-whole` marks one line made of parts (a card's ask, which loses its middle).
+  - The style is asked once per element under the pointer, the room only when the wait is over: a pointer that passes measures nothing.
+  - The portrait's `Voice:` title went: the figure button has lain over it since #968, and the session view says it.
+- **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing.
+- **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
+- **Next**: PR 1 merged, then PR 2 against main, review rounds, green CI, merge. The app needs a build.
+
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
 - **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.
 - **Decided**:

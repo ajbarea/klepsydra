@@ -43,7 +43,6 @@ class El {
     this.dataset = {};
     this.listeners = {};
     this.className = "";
-    this.title = "";
   }
   set innerHTML(_) { throw new Error("innerHTML assigned"); }
   set outerHTML(_) { throw new Error("outerHTML assigned"); }
@@ -52,6 +51,8 @@ class El {
   get textContent() { return this.kids.map((k) => (k instanceof El ? k.textContent : k.text)).join(""); }
   append(...k) { this.kids.push(...k); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
   click() { (this.listeners.click ?? []).forEach((fn) => fn({ target: this })); }
   all(pred, out = []) {
@@ -115,12 +116,13 @@ test("a safe link is its text with the address on hover and a Copy link button; 
   const { root, copied } = dom(FIXTURE);
   const link = byText(root, "span", /^help page$/);
   assert.equal(link.className, "q-link");
-  assert.equal(link.title, "https://support.example.com/calendar/export");
+  assert.equal(link.attrs["data-tip"], "https://support.example.com/calendar/export");
   const buttons = root.all((e) => e.tag === "button" && e.textContent === "Copy link");
   assert.deepEqual(
     buttons.map((b) => b.attrs["aria-label"]),
     ["Copy link: https://support.example.com/calendar/export", "Copy link: mailto:desk@example.com", "Copy link: https://tracker.example.com/items/42"],
   );
+  assert.equal(buttons[1].attrs["data-tip"], "mailto:desk@example.com", "the keyboard reads the address on the button");
   buttons[1].click();
   assert.deepEqual(copied, ["mailto:desk@example.com"]);
   assert.ok(root.all((e) => "href" in e.attrs || "src" in e.attrs || Object.keys(e.attrs).some((a) => /^on|^style$/i.test(a))).length === 0);

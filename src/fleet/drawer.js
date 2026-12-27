@@ -4,6 +4,7 @@
 import { accentLight, drawerCharacters } from "./model.js";
 import { usable } from "./dom.js";
 import { createSidePanel } from "./sidepanel.js";
+import { setTip } from "./tips.js";
 import {
   activeTime, cacheShare, costLine, costText, fullNumber, modelName, plural, sumTotals, todaySessions, tokensByCharacter,
   tokensByModel, topAttribution, totalTokens,
@@ -180,7 +181,9 @@ export function createDrawer({ dialog, button, standIn = null, tab, edge, sessio
   function named(row) {
     if (!row.label) return row.name;
     const span = el("span");
-    span.append(el("span", null, row.name, { title: row.label, "aria-hidden": "true" }), el("span", "visually-hidden", row.label));
+    const short = el("span", null, row.name, { "aria-hidden": "true" });
+    setTip(short, row.label, { named: true });
+    span.append(short, el("span", "visually-hidden", row.label));
     return span;
   }
 

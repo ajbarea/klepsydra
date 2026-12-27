@@ -12292,9 +12292,34 @@ TIPPED = """() => { const seen = (e) => { const r = e.getBoundingClientRect(); r
       return []; }) }; }"""
 
 
+# Every text in reach that an ellipsis or a clamp cuts now, its whole words, and a point on it; one in something with words of its own aside.
+CUT = """() => { let n = 0; return [...document.querySelectorAll('body *')].flatMap((e) => {
+  if (e.closest('svg, .visually-hidden, .tip-box, [data-tip]') || e.clientWidth <= 1 || !e.checkVisibility({ visibilityProperty: true })) return [];
+  const s = getComputedStyle(e), lines = s.webkitLineClamp !== 'none';
+  if (s.overflowX === 'visible' || !(lines ? e.scrollHeight > e.clientHeight + 6 : s.textOverflow !== 'clip' && e.scrollWidth > e.clientWidth)) return [];
+  const r = e.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 60), y = r.top + Math.min(r.height / 2, 9);
+  if (!e.contains(document.elementFromPoint(x, y))) return [];
+  e.dataset.cut = ++n; return [[n, e.className, (e.closest('[data-tip-whole]') ?? e).textContent.trim(), x, y]]; }); }"""
+
+
+def cut_texts(page):
+    """Rest the pointer on each text that is cut now: how many there are, and those not said whole, in a box inside the window."""
+    found, bad = page.evaluate(CUT), []
+    for n, name, words, x, y in found:
+        page.mouse.move(1, 1)
+        page.wait_for_timeout(160)
+        page.mouse.move(x, y)
+        with contextlib.suppress(PlaywrightTimeout):
+            page.wait_for_function("(n) => document.querySelector(`[data-cut='${n}']`).closest('[data-tip-on]') !== null", arg=str(n), timeout=1500)
+        tip = page.evaluate(browser_suite.TIP)
+        if not tip or not tip["whole"] or " ".join(tip["says"].split()) != " ".join(words.split()):
+            bad.append([name, words, tip])
+    return [name for _, name, *_ in found], bad
+
+
 def tooltips_at(wall, width):
     """#1127: every button with no words to read says what it is in the app's tooltip, on every view and in every drawer; none keeps
-    the browser's own; and each tooltip is whole inside the window."""
+    the browser's own; text that is cut off is said whole; and each tooltip is whole inside the window."""
     for state, steps in TIP_STATES.items():
         page = open_app(wall, width, 1000, motion="reduce", init=f"window.__layout = '{TIP_LAYOUTS.get(state, 'E')}';")
         page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", (ROOT / "scripts/fixtures/needs-demo.md").read_text())
@@ -12320,6 +12345,8 @@ def tooltips_at(wall, width):
                 bad.append([name, x, y, tip])
         some = len(got["at"]) > 0 or state == "a session's view"  # whose buttons all have words
         wall.check(some and not bad, f"{state} at {width}: each of {len(got['at'])} tooltips shows, whole, inside the window", bad)
+        cut, bad = cut_texts(page)
+        wall.check(not bad and (state != "the wall" or len(cut) > 1), f"{state} at {width}: each of {len(cut)} texts that are cut is said whole", bad or cut)
         page.close()
 
 
@@ -12329,6 +12356,44 @@ def tooltips_wide(wall):
 
 def tooltips_narrow(wall):
     tooltips_at(wall, 945)
+
+
+def tooltip_cut(wall):
+    """#1127: text that is cut, where the demo's own is short: every density, a long answer on a card, a long path in Settings; text that
+    fits says nothing; and the keyboard reads a card's whole reply in its session view."""
+    long = "Error: no tmux window named Hephaestus in the fleet session, so nothing was selected; " * 4
+    for density in ("comfortable", "compact"):
+        page = open_app(wall, 945, 1000, motion="reduce")
+        pick(page, density)
+        page.wait_for_timeout(SETTLE_MS)
+        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "reply": {**s["reply"], "text": long[:300]}} if s.get("reply") else s for s in page.snapshot["sessions"]]})
+        page.evaluate("(t) => { document.querySelectorAll('#wall > .card .note')[1].textContent = t; }", long)  # an action's answer
+        page.wait_for_timeout(SETTLE_MS)
+        cut, bad = cut_texts(page)
+        wall.check(cut.count("reply") > 1 and not bad and (density == "comfortable" or "note" in cut), f"{density}: each of {len(cut)} texts that are cut is said whole, a long one too", [cut, bad])
+        fits = page.evaluate("""() => { const e = [...document.querySelectorAll('#wall > .card :is(.name, .task)')].find((e) => e.textContent && e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 6 && e.contains(document.elementFromPoint(e.getBoundingClientRect().x + 5, e.getBoundingClientRect().y + 9)));
+          const r = e.getBoundingClientRect(); return [r.x + 5, r.y + 9]; }""")
+        page.mouse.move(1, 1)
+        page.wait_for_timeout(200)
+        page.mouse.move(*fits)
+        page.wait_for_timeout(700)
+        wall.check(page.evaluate(browser_suite.TIP) is None, f"{density}: text that can all be read says nothing more", page.evaluate(browser_suite.TIP))
+        page.close()
+    page = open_settings(wall, 945, 1000)
+    path = "C:/Users/demo/Documents/" + "a-long-folder-name/" * 5 + "needs-you.md"
+    page.evaluate("(t) => { for (const e of document.querySelectorAll('#settings .path-val')) e.textContent = t; }", path)
+    page.evaluate("document.querySelector('#settings .path-box').scrollIntoView({ block: 'center' })")
+    page.wait_for_timeout(200)
+    cut, bad = cut_texts(page)
+    wall.check("path-box" in cut and not bad, "a long path in Settings is said whole", [cut, bad])
+    page.close()
+    page = open_app(wall, 945, 1000, motion="reduce")
+    whole = page.evaluate("() => { const c = [...document.querySelectorAll('#wall > .card')].find((c) => { const r = c.querySelector('.reply'); return r.scrollHeight > r.clientHeight + 6; }); c.querySelector('.look').focus(); return c.querySelector('.reply').textContent; }")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(SETTLE_MS)
+    said = page.evaluate("document.querySelector('#portrait[open] .view-message')?.textContent ?? ''")
+    wall.check(len(whole) > 40 and whole[:40] in said and whole.rstrip()[-20:] in said, "Enter on a card's figure shows its whole reply to the keyboard", [whole, said])
+    page.close()
 
 
 def tooltip_rules(wall):
@@ -12668,6 +12733,7 @@ def main() -> int:
             tooltips_wide,
             tooltips_narrow,
             tooltip_rules,
+            tooltip_cut,
         )
         only = browser_suite.chosen([case.__name__ for case in cases], sys.argv[1:])
         for case in cases:

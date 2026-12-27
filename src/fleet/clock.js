@@ -1904,7 +1904,7 @@ function fillDetail() {
   const keys = el("div", "keys");
   for (const k of ["working", "tool_wait", "lock_wait", "waiting_you", "error", "idle", "done"]) {
     if (!tot[k]) continue;
-    const i = el("i"); i.style.width = (tot[k] / liveT * 100) + "%"; i.style.background = STATE_COLOR[k]; i.title = `${WORD[k]}: ${dur(tot[k])}`;
+    const i = el("i"); i.style.width = (tot[k] / liveT * 100) + "%"; i.style.background = STATE_COLOR[k]; setTip(i, `${WORD[k]}: ${dur(tot[k])}`, { named: true }); // the words under the bar say it too
     bar.append(i);
     const kv = el("span"); kv.append(el("b", null, dur(tot[k])), document.createTextNode(" " + WORD[k].toLowerCase())); keys.append(kv);
   }

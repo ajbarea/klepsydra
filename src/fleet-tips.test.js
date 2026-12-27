@@ -29,6 +29,9 @@ function element(name, tip = null) {
     closest(sel) { return sel === "[data-tip]" && this.dataset.tip ? this : null; },
     contains(other) { return other === this; },
     matches: () => false,
+    hasAttribute: (k) => attrs.has(k),
+    parentElement: null, children: [], querySelectorAll: () => [],
+    style: { overflowX: "visible", textOverflow: "clip", webkitLineClamp: "none" }, clientWidth: 40, scrollWidth: 40, clientHeight: 8, scrollHeight: 8,
     getBoundingClientRect: () => rect(...(el.at?.() ?? [-99, -99, 0, 0])),
     append() {},
     remove() { this.isConnected = false; this.parentNode = null; },
@@ -37,9 +40,12 @@ function element(name, tip = null) {
   return el;
 }
 
+/** Text that ends in an ellipsis where it is longer than its line. */
+const text = (name, words) => Object.assign(element(name), { textContent: words, style: { overflowX: "hidden", textOverflow: "ellipsis", webkitLineClamp: "none" } });
+
 /**
  * The page: three buttons with tips between two without, 10 apart in a row, and under them a wide one with a tip, on
- * which theirs lie. A pointer, focus and a clock. A tip stands 12 under its element.
+ * which theirs lie; beside them a text that is cut or whole. A pointer, focus and a clock. A tip stands 12 under its element.
  */
 function page() {
   const heard = { doc: {}, win: {} };
@@ -48,7 +54,7 @@ function page() {
   const box = Object.assign(element("tip"), { isConnected: false, open: false, showPopover() { this.open = true; }, hidePopover() { this.open = false; } });
   const w = { spot: null, slid: null, focus: null, box, watching: false, sees: false, heard };
   w.body = Object.assign(element("body"), { append: (el) => Object.assign(el, { parentNode: w.body, isConnected: true }) });
-  const win = { addEventListener: on("win"), MutationObserver: class {
+  const win = { addEventListener: on("win"), getComputedStyle: (el) => el.style, MutationObserver: class {
     constructor(fn) { w.redraw = () => w.watching && fn([]); }
     observe() { w.watching = true; }
     disconnect() { w.watching = false; }
@@ -68,7 +74,9 @@ function page() {
   w.ring = [element("needs"), ...w.buttons, element("search")];
   w.ring.forEach((el, i) => (el.at = () => [i * 10, 0, 8, 8]));
   w.wide = Object.assign(element("wide", "Wide"), { at: () => [0, 16, 48, 12] });
-  w.all = () => [...w.ring, w.wide];
+  w.text = Object.assign(text("text", "A long line"), { at: () => [70, 0, 20, 8] });
+  w.cut = (on) => (w.text.scrollWidth = on ? 90 : 40);
+  w.all = () => [...w.ring, w.wide, w.text];
   w.middle = (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
   box.at = () => { const r = w.tips.shown?.getBoundingClientRect(); return r && [r.x + r.width / 2 - 4, r.bottom + 12, 8, 8]; };
   /** What the browser finds at a place: never the tip, which takes no press. What slid under the pointer is there until it moves. */
@@ -121,11 +129,11 @@ function page() {
  * TIP_HOVER_MS, and once something is named, for TIP_NEAR_MS, which is also how long it stays after the pointer left;
  * on the tip itself, and on the way there, the pointer holds it, whatever lies under it. Focus that Tab, an arrow, Home or End brought names its button until it
  * leaves. A press, wherever it is, an Escape, or the element going out of sight hides both. Of the two the last to come shows; a hover that ends gives way to the focus.
- * What slides under a pointer that did not move is not pointed at.
+ * What slides under a pointer that did not move is not pointed at. A text is named only while it is cut.
  */
 class Model {
   constructor() {
-    Object.assign(this, { now: 0, on: null, turns: null, hover: null, kbd: null, mover: null, hold: false });
+    Object.assign(this, { now: 0, on: null, turns: null, hover: null, kbd: null, mover: null, hold: false, cut: false });
   }
   rest(name) {
     if (name === this.on) return;
@@ -134,7 +142,7 @@ class Model {
   }
   pass(ms) {
     this.now += ms;
-    if (this.turns && this.turns.at <= this.now) [this.hover, this.turns] = [this.turns.name, null];
+    if (this.turns && this.turns.at <= this.now) [this.hover, this.turns] = [this.turns.name === "text" && !this.cut ? null : this.turns.name, null];
   }
   hush() {
     this.hover = this.kbd = this.turns = null;
@@ -155,14 +163,14 @@ function rng(seed) {
   };
 }
 
-const STEPS = ["point", "point", "wide", "away", "out", "slide", "nudge", "onTip", "onTip", "onWay", "drag", "press", "tab", "tab", "arrow", "tabTaken", "script", "esc", "escMod", "key", "cycle", "redraw", "gone", "scrolled", "tick", "near", "long", "long"];
-const tipOf = (el) => (el?.tip ? el.name : null);
+const STEPS = ["point", "point", "wide", "text", "text", "cut", "whole", "away", "out", "slide", "nudge", "onTip", "onTip", "onWay", "drag", "press", "tab", "tab", "arrow", "tabTaken", "script", "esc", "escMod", "key", "cycle", "redraw", "gone", "scrolled", "tick", "near", "long", "long"];
+const tipOf = (el) => (el?.tip || el?.name === "text" ? el.name : null); // what may have one
 
 function step(w, m, what, pick) {
   const land = (to) => {
     if (to === w.focus) return;
     w.land(to);
-    m.kbd = m.mover && tipOf(to) ? to.name : null;
+    m.kbd = m.mover && to?.tip ? to.name : null; // a text takes no focus
     if (m.kbd) m.hover = m.turns = null;
   };
   /** The place on the tip of what shows, or on the way there. */
@@ -175,9 +183,17 @@ function step(w, m, what, pick) {
     if (held()) [m.on, m.hover, m.turns] = [m.shown, m.shown, null];
     else m.rest(w.spot && tipOf(w.under(w.spot)));
   };
-  if (["point", "wide", "away", "out", "onTip", "onWay"].includes(what)) {
+  if (what === "cut" || what === "whole") {
+    m.cut = what === "cut";
+    w.cut(m.cut);
+    w.redraw(); // the text changed, or its line
+    if (m.hover === "text" && !m.cut) {
+      m.hover = null;
+      if (!m.hold && tipOf(w.spot && w.under(w.spot)) !== m.on) m.rest(null);
+    }
+  } else if (["point", "wide", "text", "away", "out", "onTip", "onWay"].includes(what)) {
     if (what.startsWith("on") && !w.box.open) return;
-    const to = what === "point" ? w.middle(pick(w.buttons)) : what === "wide" ? { x: 47, y: 27 } : what === "away" ? w.middle(w.ring[0]) : what === "out" ? null : onto(what === "onWay");
+    const to = what === "point" ? w.middle(pick(w.buttons)) : what === "wide" ? { x: 47, y: 27 } : what === "text" ? w.middle(w.text) : what === "away" ? w.middle(w.ring[0]) : what === "out" ? null : onto(what === "onWay");
     const before = m.shown;
     w.move(to);
     m.hold = m.shown === before && held();
@@ -398,6 +414,38 @@ test("while the cards change places the browser finds the whole page under the p
   w.move(w.middle(w.ring[0]));
   mock.timers.tick(TIP_NEAR_MS);
   assert.equal(w.drawn(), null);
+}));
+
+test("text that is cut is said whole, and only while it is cut (#1127)", timed(() => {
+  assert.equal(after(["text"], ["long"]), null, "all of it can be read");
+  assert.equal(after(["cut"], ["text"], ["long"]), "text");
+  assert.equal(after(["cut"], ["text"], ["long"], ["whole"]), null, "a new line of words that fits");
+  assert.equal(after(["cut"], ["text"], ["long"], ["onTip"], ["long"]), "text", "the pointer can rest on it");
+  assert.equal(after(["cut"], ["text"], ["long"], ["esc"]), null);
+  const w = page();
+  const show = (el, more) => {
+    Object.assign(w.text, { scrollWidth: 40, scrollHeight: 8, ...more });
+    w.move(w.middle(w.ring[0]));
+    mock.timers.tick(TIP_HOVER_MS);
+    w.move(w.middle(el));
+    mock.timers.tick(TIP_HOVER_MS);
+    return w.drawn();
+  };
+  assert.equal(show(w.text, { scrollHeight: 14 }), null, "a low letter that hangs out of the line is no cut");
+  const clamp = { overflowX: "hidden", textOverflow: "clip", webkitLineClamp: "2" };
+  assert.equal(show(w.text, { style: clamp, scrollHeight: 22 }), "text", "a line past the clamp");
+  assert.equal(show(w.text, { style: { ...clamp, webkitLineClamp: "none" }, scrollHeight: 22, scrollWidth: 90 }), null, "a list that scrolls is no text that is cut");
+}));
+
+test("Tab on a button whose own label is cut says it whole; on anything else with cut text, nothing", timed(() => {
+  for (const [pressed, scrollWidth, want] of [[true, 90, "needs"], [true, 40, null], [false, 90, null]]) {
+    const w = page();
+    const label = Object.assign(text("label", "Open Mnemosyne's terminal"), { scrollWidth, closest: () => null });
+    Object.assign(w.ring[0], { matches: () => pressed, querySelectorAll: () => [label] });
+    w.fire("keydown", { key: "Tab" });
+    w.land(w.ring[0]);
+    assert.equal(w.drawn(), want);
+  }
 }));
 
 test("a tap names nothing", timed(() => {

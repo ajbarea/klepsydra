@@ -472,7 +472,7 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 /* At a glance: one line says what the card is doing (its latest
    reply). The relay prompt, the other repos, the receipt and "updated" wait
    for Full text or the Ledger; the crew line stays for screen readers, as
-   the ring's own title explains the arcs on hover. What a guardrail turned
+   the ring's own tooltip explains the arcs on hover. What a guardrail turned
    down, and telemetry that was missed, are exceptions: their marks stay. */
 .card:not(.open-text) .said p.prompt,
 .card:not(.open-text) .also,
@@ -780,18 +780,18 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .card[data-tight].tone-error:not(.asking):has(.play:not([hidden])) .error { padding-right: 32px; }
 .card[data-tight].tone-error:not(.asking) :is(.error, .reply-line) { grid-row: 2; grid-column: 1; }
 .card[data-tight].tone-error:not(.asking) .reply-line { z-index: 1; justify-self: end; }
-/* 2: the labels and the wrap-up's line keep to one row (its title holds it all), and gives way to a note, which soon goes. */
+/* 2: the labels and the wrap-up's line keep to one row (its tooltip holds it all), and gives way to a note, which soon goes. */
 .card[data-tight~="2"] .wrapup { -webkit-line-clamp: 1; }
 :root:not(.served) .wall:not([data-density="compact"]) .card[data-tight~="2"] .where { height: 24px; } /* whatever is on it, or a form given up there would ask tight.js to measure again */
 .card[data-tight~="2"]:has(.note:not(:empty), .ending:not([hidden])) .wrapup { display: none; }
 /* 3: the repo and branch, but never while one holds the focus (tight.js): a pressed name answers with a note. */
 .card[data-tight~="3"]:not([data-keeps-where]) .where { display: none; }
-/* 4: one line of the ask or the error; the pill still says which it is, and the title holds it all. "In Needs you" (layout D) keeps a line of its own. */
+/* 4: one line of the ask or the error; the pill still says which it is, and the tooltip holds it all. "In Needs you" (layout D) keeps a line of its own. */
 .card[data-tight~="4"] .said .error { -webkit-line-clamp: 1; }
 .wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-lead { flex: 1 1 4ch; }
 .wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep { max-width: calc(100% - 4ch - 18px - 2 * var(--space-3)); white-space: nowrap; }
 .wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep wbr { display: none; }
-/* 5: two lines of the note; its title holds it all. */
+/* 5: two lines of the note; its tooltip holds it all. */
 .card[data-tight~="5"] .note:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* The card's text starts past the figure; the band still spans the card. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) {
@@ -970,7 +970,7 @@ video.loop { display: none; }
 .card .badge.tone-working .shape, .card .tone-working .badge .shape { fill: var(--tone-working); }
 .card .badge.tone-working .ink, .card .tone-working .badge .ink { fill: var(--working-ink); }
 
-/* One line on a compact card; a long place cuts short and its title holds all of it. */
+/* One line on a compact card; a long place cuts short and its tooltip holds all of it. */
 .where { display: flex; align-items: center; gap: 6px 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
 /* A full card takes two, and one when it is tight (tight.js): the repo and its marks, then the branch and the account.
    What needs one more is left out whole, never cut to a sliver. */
@@ -987,7 +987,7 @@ video.loop { display: none; }
 .where:is(:has(> .engine-badge[hidden]), :has(> .acct[data-swap]:not([hidden]))) { --engine-mark: 0; }
 .where:has(> .gh[hidden]) { --gh-mark: 0; }
 .where:has(> .acct[data-form="icon"][data-up]:not([hidden])) { --acct-mark: 1; }
-/* A touch screen has no hover for the title: a full card on the phone wall wraps instead. */
+/* A touch screen has no hover for the tooltip: a full card on the phone wall wraps instead. */
 .served .wall:not([data-density="compact"]) .where { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 .repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .repo .wt { color: var(--text-dim); font-weight: 500; }
@@ -1061,7 +1061,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .ask .badge { width: 18px; height: 18px; }
 
 .error { color: var(--text-error); overflow-wrap: anywhere; }
-/* Two lines in either density; its title holds the rest. */
+/* Two lines in either density; its tooltip holds the rest. */
 .said .error {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1078,7 +1078,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   overflow-wrap: anywhere;
 }
 .said p:empty { display: none; }
-/* What AJ asked is one line (its title holds the rest); the reply keeps two,
+/* What AJ asked is one line (its tooltip holds the rest); the reply keeps two,
    or one while the card asks or shows an error, since that is the news. */
 .card.asking .said p.reply,
 .said:has(.error:not([hidden])) p.reply { -webkit-line-clamp: 1; }
@@ -1360,7 +1360,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   line-height: 17px;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis; /* the note's title holds the whole text */
+  text-overflow: ellipsis; /* its tooltip holds the whole text */
 }
 [data-density="compact"] .note:not(:empty) { color: var(--text); }
 /* Undo is 28 px tall inside the one-line slot: its margins take the difference, so the card does not grow. */
@@ -1906,7 +1906,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
 [data-density="compact"] .phone-acts { grid-area: remote; display: flex; gap: var(--space-3); margin-top: var(--space-4); }
 [data-density="compact"] .phone-acts:not(:has(> :not([hidden]))) { display: none; }
 /* A card's Full text (fulltext.js), shown on the phone while the card cuts
-   text short: touch has no hover for the titles. Open, every cut line shows
+   text short: touch has no hover for the tooltips. Open, every cut line shows
    whole and the "+N" chips give way to the repos they name. */
 .unfold { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; min-height: 28px; padding: 0 var(--space-5); font-size: 12.5px; }
 .unfold svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

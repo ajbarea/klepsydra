@@ -1,5 +1,6 @@
 // The app's tooltip (#1127): one box for the whole page and one set of listeners. An element only says its words
-// (setTip) and wears its key (keys.js wearKeys). The look and the place are tips.css alone.
+// (setTip) and wears its key (keys.js wearKeys). Text that its line or its box cuts short needs no call: it is said whole.
+// The look and the place are tips.css alone.
 
 /** A hover waits this long before it says anything, so a pointer passing over shows nothing. */
 export const TIP_HOVER_MS = 400;
@@ -16,13 +17,16 @@ const put = (el, name, value) => {
 /**
  * Say `words` in `el`'s tooltip; none takes it away. What they add to its name, a screen reader hears as its
  * description, so set the name first; `named`: the name says the same in other words.
- * @part Tooltip: what a button or an icon is or does, on hover and on focus. Not: a status or an error, which must stand on the page, or Streams' card.
+ * @part Tooltip: what a button or an icon is or does, on hover and on focus. Not: text that is cut off, which it says whole by itself; a status or an error, which must stand on the page; or Streams' card.
  */
 export function setTip(el, words, { named = false } = {}) {
   put(el, "data-tip", words);
   const name = el.getAttribute("aria-label") ?? el.textContent ?? "";
   put(el, "aria-description", named || name.includes(words) ? "" : words);
 }
+
+/** What can be pressed: with the focus, it says a label of its own that is cut. */
+const PRESSED = "button, a[href], summary, [role=button]";
 
 /** Keys that move the focus themselves: along a group of choices, a menu or a list. Tab counts until another input comes. */
 const MOVES = /^(Arrow(Up|Down|Left|Right)|Home|End)$/;
@@ -33,6 +37,8 @@ const MOVES = /^(Arrow(Up|Down|Left|Right)|Home|End)$/;
  *   to move there: a button that a new layout slides under it names nothing, nor does one a drag passes;
  * - from when Tab or an arrow key brings the focus to one until that focus leaves, in place of a hover's. Focus that a
  *   click or a script brought names nothing.
+ * Text that the page cuts short (an ellipsis, or a clamp on its lines) and that has no tip of its own is said whole the same
+ * way, and only while it is cut. Text in several parts of one line is one text under a `data-tip-whole`.
  * The tip lies over other buttons, so it takes no press: that goes to what is under it, as with the browser's own.
  * A press hides it, and so does scrolling its element out of sight, and Escape, which does nothing else then, unless the tip names Escape as its button's
  * key: that key keeps its word (#1129). Every other key works as with no tip.
@@ -58,7 +64,36 @@ export function wireTips(doc = document, win = doc.defaultView) {
   const cap = doc.createElement("kbd"); // the key keys.js put on the element, none of its own
   box.append(words, cap);
 
-  const tipOf = (node) => node?.closest?.("[data-tip]") ?? null;
+  const parts = (el) => (el.hasAttribute("data-tip-whole") ? [...el.children] : [el]);
+  /** How the page's style would cut `el`'s text: at the end of its line, or after some lines; null where it would not. */
+  const cuts = (el) => {
+    const s = win.getComputedStyle(el);
+    return s.overflowX === "visible" ? null : s.webkitLineClamp !== "none" ? "lines" : s.textOverflow !== "clip" ? "end" : null;
+  };
+  /** Whether it does now. A low letter can hang a few pixels out of its line; a line that is hidden is more. */
+  const isCut = (el) => parts(el).some((p) => {
+    const wide = p.scrollWidth - p.clientWidth;
+    const high = p.scrollHeight - p.clientHeight;
+    if ((wide <= 0 && high <= 6) || p.clientWidth <= 1) return false;
+    const how = cuts(p);
+    return how === "end" ? wide > 0 : how === "lines" && high > 6;
+  });
+  /** What `el`'s tip says: its own words, else its text while that is cut, or the first text cut in a button. */
+  function wordsOf(el) {
+    if (el.dataset.tip) return el.dataset.tip;
+    const cut = [el, ...(el.matches(PRESSED) ? el.querySelectorAll("*") : [])].find(isCut);
+    return cut ? (cut.closest("[data-tip-whole]") ?? cut).textContent.trim() : "";
+  }
+  let last = { node: null, el: null }; // a pointer that moves on one element asks for its style once
+  /** What at `node` may have a tip: what has words, else the text there that the page's style would cut. */
+  function tipOf(node) {
+    const said = node?.closest?.("[data-tip]") ?? null;
+    if (said || !node?.closest || node === last.node) return said ?? last.el;
+    let el = node;
+    while (el && !cuts(el)) el = el.parentElement;
+    last = { node, el: el && (el.closest("[data-tip-whole]") ?? el) };
+    return last.el;
+  }
   const inside = (r, { x, y }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   /** Whether the pointer is on the tip, or on the way there from its element, on whichever side it stands. */
   function onTip() {
@@ -69,10 +104,12 @@ export function wireTips(doc = document, win = doc.defaultView) {
   }
   /** What the pointer is on. While the cards change places the browser says the whole page, wherever it is. */
   const under = (target) => (target === doc.documentElement && over?.isConnected && inside(over.getBoundingClientRect(), at) ? over : tipOf(target));
-  const stands = (el) => el.isConnected && Boolean(el.dataset.tip) && el.checkVisibility();
+  const stands = (el) => el.isConnected && Boolean(wordsOf(el)) && el.checkVisibility();
 
   function fill() {
-    const { tip, tipKey = "" } = shown.dataset;
+    const { tipKey = "" } = shown.dataset;
+    const tip = wordsOf(shown);
+    box.classList.toggle("is-text", !shown.dataset.tip);
     if (words.textContent !== tip) words.textContent = tip;
     if (cap.textContent !== tipKey) cap.textContent = tipKey;
     if (cap.hidden === Boolean(tipKey)) cap.hidden = !tipKey; // the same again would be a change to `redraws`, without end
@@ -115,11 +152,11 @@ export function wireTips(doc = document, win = doc.defaultView) {
     if (changes.some((c) => c.attributeName === "open" && c.target.matches("dialog:modal") && !c.target.contains(shown))) return hush();
     if (focused && !stands(focused)) focused = null;
     if (hovered && !stands(hovered)) {
-      const said = hovered.dataset.tip;
+      const said = words.textContent;
       const place = held ? stood : at; // on the tip, the pointer holds what stands where its element stood
       const now = tipOf(doc.elementFromPoint(place.x, place.y));
       hovered = null;
-      if (now?.dataset.tip === said) {
+      if (now && wordsOf(now) === said) {
         clearTimeout(timer);
         hovered = over = now;
       } else if (now !== over) rest(null);
@@ -171,7 +208,7 @@ export function wireTips(doc = document, win = doc.defaultView) {
     if (e.pointerType !== "touch") over = tipOf(e.target); // what it pressed, which may have lain under the tip
   }, true);
   doc.addEventListener("focusin", (e) => {
-    focused = mover && e.target.dataset?.tip ? e.target : null;
+    focused = mover && (e.target.dataset?.tip || (e.target.matches(PRESSED) && wordsOf(e.target))) ? e.target : null;
     if (focused) {
       clearTimeout(timer);
       hovered = null; // the last to come is the one that shows

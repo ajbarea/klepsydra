@@ -33,7 +33,7 @@ This list comes from the code. Each part's own comment says how to call it.
 | Shortcut | `wearKeys` in `src/fleet/keys.js` | the key a button names, in its cap, its tooltip and for a screen reader | a key with no button, which the list in this file has for the "?" sheet |
 | Side drawer | `createSidePanel` in `src/fleet/sidepanel.js` | a list or a detail beside the wall, opened from the bar | a question, a menu, or the phone's own sheets |
 | Toast | `createToast` in `src/fleet/dom.js` | a short message over the page that leaves by itself, with one action at most | an answer that has a note beside its button |
-| Tooltip | `setTip` in `src/fleet/tips.js` | what a button or an icon is or does, on hover and on focus | a status or an error, which must stand on the page, or Streams' card |
+| Tooltip | `setTip` in `src/fleet/tips.js` | what a button or an icon is or does, on hover and on focus | text that is cut off, which it says whole by itself; a status or an error, which must stand on the page; or Streams' card |
 | Web link | `openInApp` in `src/fleet/dom.js` | a link to a page outside the app, such as a pull request | a button that changes something |
 
 <!-- /parts -->

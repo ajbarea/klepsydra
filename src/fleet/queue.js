@@ -5,6 +5,7 @@
 // is its text with the address on hover and a Copy link button, and no link
 // gets an href.
 import markdownit from "../vendor/markdown-it/markdown-it.esm.min.mjs";
+import { setTip } from "./tips.js";
 
 const md = markdownit({ html: true, linkify: false, typographer: false });
 
@@ -75,7 +76,7 @@ function inline(children) {
     const kind = c.type.replace(/_(open|close)$/, "");
     if (c.nesting === 1) {
       const href = kind === "link" ? safeHref(c.attrGet("href")) : null;
-      const n = kind === "link" ? node("span", href ? { cls: "q-link", title: href, link: href } : {}) : node(INLINE[kind] ?? "span");
+      const n = kind === "link" ? node("span", href ? { cls: "q-link", link: href } : {}) : node(INLINE[kind] ?? "span");
       top.kids.push(n);
       stack.push(n);
     } else if (c.nesting === -1) {
@@ -263,12 +264,12 @@ export function build(nodes, doc, { copy, linkButtons = true }) {
     }
     const el = doc.createElement(n.tag);
     if (n.cls) el.className = n.cls;
-    if (n.title) el.title = n.title;
     if (n.start !== undefined) el.setAttribute("start", String(n.start));
     if (n.key !== undefined) el.dataset.key = n.key;
     if (n.tag === "details") el.open = Boolean(n.open);
     if (n.text !== undefined) el.textContent = n.text;
     else for (const k of build(n.kids, doc, { copy, linkButtons })) el.append(k);
+    if (n.link) setTip(el, n.link);
     out.push(el);
     if (n.copy !== undefined) el.append(copyButton(doc, "Copy", "Copy code", n.copy, copy));
     if (n.link && linkButtons) out.push(copyButton(doc, "Copy link", `Copy link: ${n.link}`, n.link, copy));
@@ -282,6 +283,7 @@ function copyButton(doc, label, name, text, copy) {
   b.className = "q-copy";
   b.textContent = label;
   b.setAttribute("aria-label", name);
+  if (name.endsWith(text)) setTip(b, text); // a link's address, for the keyboard
   b.addEventListener("click", () => copy(text, b, label));
   return b;
 }
