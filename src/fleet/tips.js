@@ -76,19 +76,20 @@ export function wireTips(doc = document, win = doc.defaultView) {
     const high = p.scrollHeight - p.clientHeight;
     if ((wide <= 0 && high <= 6) || p.clientWidth <= 1) return false;
     const how = cuts(p);
-    return how === "end" ? wide > 0 : how === "lines" && high > 6;
+    return how === "lines" || (how === "end" && wide > 0);
   });
   /** What `el`'s tip says: its own words, else its text while that is cut, or the first text cut in a button. */
   function wordsOf(el) {
     if (el.dataset.tip) return el.dataset.tip;
     const cut = [el, ...(el.matches(PRESSED) ? el.querySelectorAll("*") : [])].find(isCut);
-    return cut ? (cut.closest("[data-tip-whole]") ?? cut).textContent.trim() : "";
+    return cut ? cut.textContent.trim() : "";
   }
   let last = { node: null, el: null }; // a pointer that moves on one element asks for its style once
   /** What at `node` may have a tip: what has words, else the text there that the page's style would cut. */
   function tipOf(node) {
-    const said = node?.closest?.("[data-tip]") ?? null;
-    if (said || !node?.closest || node === last.node) return said ?? last.el;
+    if (!node?.closest) return null;
+    const said = node.closest("[data-tip]");
+    if (said || node === last.node) return said ?? last.el;
     let el = node;
     while (el && !cuts(el)) el = el.parentElement;
     last = { node, el: el && (el.closest("[data-tip-whole]") ?? el) };

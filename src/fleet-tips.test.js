@@ -434,7 +434,22 @@ test("text that is cut is said whole, and only while it is cut (#1127)", timed((
   assert.equal(show(w.text, { scrollHeight: 14 }), null, "a low letter that hangs out of the line is no cut");
   const clamp = { overflowX: "hidden", textOverflow: "clip", webkitLineClamp: "2" };
   assert.equal(show(w.text, { style: clamp, scrollHeight: 22 }), "text", "a line past the clamp");
+  assert.equal(show(w.text, { style: clamp, scrollHeight: 14 }), null, "nor under a clamp");
+  assert.equal(show(w.text, { style: { ...clamp, overflowX: "visible" }, scrollHeight: 22 }), null, "what runs over its box can be read");
   assert.equal(show(w.text, { style: { ...clamp, webkitLineClamp: "none" }, scrollHeight: 22, scrollWidth: 90 }), null, "a list that scrolls is no text that is cut");
+}));
+
+test("a cut text that is hidden, with nothing under the pointer, takes its tip along", timed(() => {
+  const w = page();
+  w.cut(true);
+  w.move(w.middle(w.text));
+  mock.timers.tick(TIP_HOVER_MS);
+  assert.equal(w.drawn(), "text");
+  w.under = () => null; // what the browser finds outside the page
+  w.text.hidden = true;
+  w.redraw();
+  mock.timers.tick(TIP_HOVER_MS);
+  assert.equal(w.drawn(), null);
 }));
 
 test("Tab on a button whose own label is cut says it whole; on anything else with cut text, nothing", timed(() => {
