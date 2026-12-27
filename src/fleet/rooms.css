@@ -5,7 +5,7 @@
 
 /* The header: Needs you, a pill that opens its room or drawer, amber while
    anything waits and neutral at zero; then the view switch, two icon segments
-   (Agents, Today) on one track, the shown one filled. */
+   (Agents, Timeline) on one track, the shown one filled. */
 .rooms-nav { display: flex; gap: var(--space-5); align-items: center; }
 .room-pill {
   display: inline-flex; align-items: center; gap: var(--space-3);

@@ -12,7 +12,14 @@
 - **Left**: a pointer alone still gets to an end only by a drag (WCAG 2.5.7), as #1171 left it; the way back is a button. A moving figure hidden by words alone begins again at its first frame when it is back, never loaded again. Words only shows more of a long message at once, so one read to its end comes back further up. With the character alone and a question waiting, a session that leaves the wall says so only in its dimmed button.
 - **Reviewed**: r1 (fresh Opus, 84952728): 2 Should-fix (with a question waiting, each repaint took the focus off it; after a view that closed on the character alone the next opened with the focus on the handle), 6 nits; all fixed but the two under Left.
 - r2 (fresh Opus, 1be571e4): clean; 2 nits: a test for a close told of late, added; the other under Left. The PR's clip then showed a fault no test had: a pointer between two pixels (a scaled screen) counted as past the right limit, so the hint stood there during any drag. Fixed, with a test.
-- **Next**: green CI, merge, build.
+
+## Branch feat/view-names-1175 (#1175): the view Today is the Timeline
+- **Slice**: the view's name everywhere a person reads it (button, phone tab, shortcut list, screen reader, README and its phone picture); one pattern for a view's button: its name, then its key. "Today" stays where it means the date.
+- **Decided**: code names (`day`, `clock`, `assets/today.png`) and the key T stay. The README's heading is now `#timeline-the-water-clock`.
+- **Also**: on the scrolling Comfortable wall the orchestrator's bar has room for its buttons' focus ring over the cut (`grow.css`, a nit of #1173's review).
+- **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_wall_browser.py bar_clears_the_ring frame_passes_behind_him`; `scripts/test_rooms_browser.py`.
+- **Reviewed**: r1 (fresh Opus): 5 Should-fix (the old name in the screen reader's label, the Settings row, two docs, and the README's picture and clip), 1 nit; all fixed. r2 (fresh Opus, 65a01dc0): clean; nits fixed.
+- **Next**: merged (#1196); build.
 
 ## Branch fix/view-flash-1190 (#1190): cards that change places stay behind an open view
 - **Slice**: `render` in `src/fleet/wall.js` starts no view transition while anything in `OVERLAYS` (dom.js) is open, and `endUnderViews` skips a running one in the frame that a view opens in. A transition's pictures are painted over the whole page, the top layer included (MDN, `::view-transition`).
