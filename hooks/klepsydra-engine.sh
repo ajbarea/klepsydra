@@ -128,6 +128,8 @@ printf '%s' "$input" | jq -c \
     then del(.background_tasks)
     else .
     end
+  # It reads a copy and reports back: the branch of that repo is never its own (klepsydra-fleet.sh).
+  | if $job then .delegated = true else . end
   | if .hook_event_name == "UserPromptSubmit" and .prompt == ""
     then del(.prompt)
     else .

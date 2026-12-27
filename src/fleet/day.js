@@ -284,22 +284,15 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
   // A PR or a red CI run on a branch belongs to the session working there:
   // the latest to have started by then, else the first to start after. One whose
   // own branch it is comes before one whose subagent worked there, the rule of
-  // agent_on in fleet/ci_watch.py. Of those, one that is still there goes before
-  // one that has ended, and then an agent before a run: a job it hands out from
-  // its branch starts later (#1185). A delegated job's own branch is only where
-  // it was sent to look, so it gives way to a subagent's session too.
+  // agent_on in fleet/ci_watch.py.
   const loose = [];
   const byStart = [...agents].sort((x, y) => x.segments[0].start - y.segments[0].start);
   const isOn = (repo, branch) => (p) => p.repo === repo && p.branch === branch;
-  const isAgent = (a) => a.role === "agent";
-  const sent = (a) => !isAgent(a) && ["agy", "copilot"].includes(a.engine);
   for (const [t, kind, repo, branch, pr] of day?.branch_ships ?? []) {
     if (!["pr_open", "pr_merge", "ci_red"].includes(kind)) continue;
     const own = byStart.filter(isOn(repo, branch));
-    const list = own.some((a) => !sent(a)) ? own : byStart.filter((a) => own.includes(a) || a.helperPlaces?.some(isOn(repo, branch)));
-    const begun = list.filter((a) => a.segments[0].start <= t);
-    const there = begun.filter((a) => !a.segments.some((s) => s.state === "ended" && s.start <= t && s.end >= t));
-    const on = there.findLast(isAgent) ?? there.at(-1) ?? begun.findLast(isAgent) ?? begun.at(-1) ?? list[0];
+    const list = own.length ? own : byStart.filter((a) => a.helperPlaces?.some(isOn(repo, branch)));
+    const on = list.findLast((a) => a.segments[0].start <= t) ?? list[0];
     const ev = { at: t, kind, label: repo, pr: pr ?? null };
     if (on) on.events.push(ev);
     else loose.push(ev);

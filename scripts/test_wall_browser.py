@@ -8709,6 +8709,7 @@ def delegated_runs_named(wall):
         ("Out of time", "agy", [[end - 7500, "working"], [end - 3900, "ended"]]),
         ("Never worked", "copilot", [[end - 20000, "new"], [end - 19800, "ended"]]),
         ("Left open", "agy", [[end - 90000, "working"], [end - 89000, "done"]]),
+        ("Left then gone", "agy", [[end - 90000, "working"], [end - 89000, "done"], [end - 3000, "ended"]]),
     ]):
         day["sessions"][f"0d000000-0000-4000-8000-00000000000{i}"] = {
             "states": states, "tools": [], "ships": [],
@@ -8725,7 +8726,7 @@ def delegated_runs_named(wall):
     wall.check("Just over \u00b7 done" in labels and "Just begun \u00b7 running" in labels and "ajsoftworks \u00b7 running" in labels, "a job whose turn is over is done before its process is marked gone", labels)
     wall.check("Out of time \u00b7 ended" in labels, "a job whose process went while it worked has ended, not more", labels)
     wall.check("Never worked \u00b7 ended" in labels, "nor is one done that never worked", labels)
-    wall.check("Left open \u00b7 done" in labels, "a job done since before the window is done, its process alive or not", labels)
+    wall.check("Left open \u00b7 done" in labels and "Left then gone \u00b7 done" in labels, "a job done since before the window is done, its process alive or not", labels)
     rivers = page.evaluate("[...document.querySelectorAll('#water-clock .src .nm')].map((e) => e.textContent)")
     wall.check(rivers.count("Headless runs") == 1 and name not in rivers and "First look at #1190" not in rivers,
                "a named job adds no river of its own", rivers)

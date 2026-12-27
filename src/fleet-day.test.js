@@ -493,60 +493,17 @@ test("a delegated job has a name and stays a run, on the wall and in the day log
   }
 });
 
-test("a PR stays with the run that opened it when an agent takes the branch over later (#1185)", () => {
-  const at = (start, end, engine, pane) => ({
-    states: [[start, "working"], ...(end ? [[end, "done"], [end + 60, "ended"]] : [])], tools: [], ships: [],
-    who: { name: pane ? "worker" : "job", engine, repo: "k", branch: "feat/x", pane, orch: false },
-  });
-  const [run, agent] = ["bbbbbbbb-1111-4222-8333-444444444444", "aaaaaaaa-1111-4222-8333-444444444444"];
-  const day = { v: 1, sessions: { [agent]: at(NOW - 3600, null, "claude", true), [run]: at(NOW - 9000, NOW - 7000, "copilot", false) },
-    branch_ships: [[NOW - 7500, "pr_open", "k", "feat/x", 7], [NOW - 600, "ci_red", "k", "feat/x", 7]] };
-  const got = fleetDay(day, [], [], NOW, TZ).agents.map((a) => [a.title, a.events.filter((e) => ["pr_open", "ci_red"].includes(e.kind)).map((e) => e.kind)]);
-  assert.deepEqual(got.sort(), [["job", ["pr_open"]], ["worker", ["ci_red"]]]);
-});
-
-test("a branch's PR goes to who worked there: an agent that is still there, else the latest run (#1185)", () => {
-  const who = (name, pane) => ({ name, engine: pane ? "claude" : "copilot", repo: "k", branch: "feat/x", pane, orch: false });
-  const ran = (name, start, end, pane = false) => ({ states: [[start, "working"], [end, "ended"]], tools: [], ships: [], who: who(name, pane) });
-  const id = (n) => `${String(n).repeat(8)}-1111-4222-8333-444444444444`;
-  const holder = (sessions, at) => fleetDay({ v: 1, sessions, branch_ships: [[at, "pr_open", "k", "feat/x", 7]] }, [], [], NOW, TZ)
-    .agents.find((a) => a.events.some((e) => e.kind === "pr_open"))?.title;
-  assert.equal(holder({ [id(1)]: ran("worker", NOW - 9000, NOW - 8000, true), [id(2)]: ran("later job", NOW - 7000, NOW - 5000) }, NOW - 6000), "later job", "an agent that has ended made nothing after it");
-  assert.equal(holder({ [id(1)]: ran("first", NOW - 9000, NOW - 5000), [id(2)]: ran("second", NOW - 7000, NOW - 5000) }, NOW - 6000), "second", "the latest of two runs");
-  assert.equal(holder({ [id(1)]: ran("first", NOW - 9000, NOW - 5000), [id(2)]: ran("second", NOW - 7000, NOW - 5000) }, NOW - 7000), "second", "one that starts that very second has begun");
-  const worker = { [id(1)]: ran("worker", NOW - 9000, NOW - 4800, true), [id(2)]: ran("its job", NOW - 7000, NOW - 6440) };
-  assert.equal(holder(worker, NOW - 6500), "worker", "while both work, the worker, though it ends later");
-  assert.equal(holder(worker, NOW - 5500), "worker", "its job over");
-  const two = { [id(1)]: ran("first", NOW - 9000, NOW - 8000), [id(2)]: ran("second", NOW - 7000, NOW - 6000) };
-  assert.equal(holder(two, NOW - 5000), "second", "both runs over, the latest");
-  assert.equal(holder(two, NOW - 9500), "first", "neither begun, the first to start after");
-  assert.equal(holder(worker, NOW - 3000), "worker", "both over, as when a PR merges after its worker has gone: never the job it handed out");
-});
-
-test("a job sent to look at a branch never takes its PR from the session whose subagent works there (#1185, #1178)", () => {
+test("a delegated job owns no branch, so its caller keeps the PR and red CI (#1185)", () => {
   const { day, sessions, cards } = sample();
-  day.branch_ships = [[NOW - 1950, "pr_open", "klepsydra", "feat/x", 42], [NOW - 100, "ci_red", "klepsydra", "feat/x", 42]];
-  Object.assign(sessions[0], { where: { repo: "klepsydra", branch: "main" }, helper_places: [{ repo: "klepsydra", branch: "feat/x", at: NOW - 3000 }] });
-  const C = "cccccccc-1111-4222-8333-444444444444";
-  const kinds = (fd, id) => fd.agents.find((x) => x.id === id).events.filter((e) => ["pr_open", "ci_red"].includes(e.kind)).map((e) => e.kind);
-  for (const engine of ["agy", "copilot"]) {
-    day.sessions[C] = { states: [[NOW - 1900, "working"]], tools: [], ships: [], who: { name: "Review", engine, repo: "klepsydra", branch: "feat/x", pane: false, orch: false } };
+  day.branch_ships = [[NOW - 100, "pr_open", "klepsydra", "feat/x", 42], [NOW - 90, "ci_red", "klepsydra", "feat/x", 42]];
+  // As the hook leaves its card: the repo it was sent to, no branch. In a pane or not, it began last.
+  for (const pane of [false, true]) for (const engine of ["agy", "copilot"]) {
+    const C = "cccccccc-1111-4222-8333-444444444444";
+    day.sessions[C] = { states: [[NOW - 1900, "working"]], tools: [], ships: [], who: { name: "Review", engine, repo: "klepsydra", branch: null, pane, orch: false } };
     const fd = fleetDay(day, sessions, cards, NOW, TZ);
-    assert.deepEqual([kinds(fd, A), kinds(fd, C)], [["pr_open", "ci_red"], []], engine);
+    const got = (id) => fd.agents.find((x) => x.id === id).events.filter((e) => ["pr_open", "ci_red"].includes(e.kind) && e.at > NOW - 200).map((e) => e.kind);
+    assert.deepEqual([got(A), got(C)], [["pr_open", "ci_red"], []], `${engine}, ${pane ? "in a pane" : "none"}`);
   }
-  sessions[0].helper_places = [];
-  assert.ok(kinds(fleetDay(day, sessions, cards, NOW, TZ), C).includes("ci_red"), "with nobody else there it keeps its own");
-});
-
-test("a run never takes the PR or red CI of an agent on its branch (#1185)", () => {
-  const on = (pane, t) => ({ states: [[t, "working"]], tools: [], ships: [], who: { name: "x", engine: pane ? "claude" : "agy", repo: "klepsydra", branch: "feat/x", pane, orch: false } });
-  const ships = { branch_ships: [[NOW - 100, "pr_open", "klepsydra", "feat/x", 7]] };
-  const kinds = (fd, id) => fd.agents.find((a) => a.id === id).events.filter((e) => e.kind === "pr_open").length;
-  // The job starts after the worker that handed it out: the latest on the branch, and still not whose PR it is.
-  const both = fleetDay({ v: 1, sessions: { [A]: on(true, NOW - 5000), [B]: on(false, NOW - 500) }, ...ships }, [], [], NOW, TZ);
-  assert.deepEqual([kinds(both, A), kinds(both, B)], [1, 0]);
-  const alone = fleetDay({ v: 1, sessions: { [B]: on(false, NOW - 500) }, ...ships }, [], [], NOW, TZ);
-  assert.equal(kinds(alone, B), 1, "a run alone on its branch, such as an API job, keeps its own");
 });
 
 test("an ask counts from its own second: a span cut at now still says who waits", () => {

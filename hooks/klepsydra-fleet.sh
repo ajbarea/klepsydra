@@ -955,6 +955,9 @@ def assistant_text($line):
   # its prompt and what was said keep their times (#1191).
   | (if $event == "UserPromptSubmit" and .engine == "agy" and $was.state == "working" and $was.turn_at != null and (($ev.prompt | clip) as $p | $p == null or $p == $was.prompt.text)
      then "ModelCall" else $event end) as $event
+  # A delegated job reads a copy of its repo and pushes nothing: with no branch, it takes no PR or red run of
+  # the session that works there (fleetDay in src/fleet/day.js), and no name from it (#1185).
+  | (if $ev.delegated == true then "" else $branch end) as $branch
   # The folder, project and branch of a subagent's event are the subagent's, never the session's (#1178).
   | if $helper then . else .launch_dir = (.launch_dir // ($ev.cwd | text)) end
   # A place without `own` was written before #1178 and may be a subagent's: the session's next event sets it anew,

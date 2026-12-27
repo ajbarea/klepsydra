@@ -892,6 +892,12 @@ check "agy engine title names it" "$(field .name)" '"custom-agy"'
 rm -f "$file"
 fire session-start.json '.engine = "agy"'
 check "agy worktree fallback names it" "$(field .name)" '"feat/fleet-visualizer"'
+at=$(field '[.where.repo, .where.worktree]')
+rm -f "$file"
+fire session-start.json '.engine = "agy" | .delegated = true | .session_title = "Review it"'
+check "#1185: a delegated job has the repo it was sent to and no branch of it" "$(field '[.name, .where.repo, .where.worktree, .where.branch]')" "$(jq -c '["Review it"] + . + [null]' <<<"$at")"
+fire session-start.json '.engine = "agy" | .delegated = true | .hook_event_name = "UserPromptSubmit" | .prompt = "go"'
+check "#1185: nor at a later event" "$(field .where.branch)" null
 
 rm -f "$file"
 fire session-start.json ".engine = \"agy\" | .cwd = \"$repos/klepsydra\""

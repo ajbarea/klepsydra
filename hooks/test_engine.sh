@@ -63,6 +63,8 @@ check "$(job copilot sessionStart "$jobs/1227-083807-0001/work")" '["CI triage, 
 printf '%s' '{"kind":' >"$jobs/1227-083807-0002/meta.json"
 check "$(job agy SessionStart "$jobs/1227-083807-0002/work")" "[\"Antigravity\",\"$jobs/1227-083807-0002/work\"]" # a damaged record
 check "$(job agy SessionStart "$jobs/1227-083807-0003/work")" "[null,\"$jobs/1227-083807-0003/work\"]"          # none
+delegated() { FLEET_STATE="$work/state" run agy "{\"conversationId\":\"11111111-2222-4333-8444-555555555555\",\"workspacePaths\":[\"$1\"]}" SessionStart | jq -c .delegated; }
+check "$(delegated "$jobs/1227-083807-361e/work") $(delegated /repo)" "true null" # only a job's card goes without the branch
 # Any other folder keeps its own name and place, one that only looks like a job's too.
 for d in /repo "$jobs/1227-083807-361e" "$jobs/1227-083807-361e/work/sub" "$jobs/../delegate/1227-083807-361e/work" "/else/delegate/1227-083807-361e/work"; do
   check "$(job agy SessionStart "$d" ',"title":"own"')" "[\"own\",\"$d\"]"

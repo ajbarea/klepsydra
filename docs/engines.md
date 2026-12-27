@@ -267,7 +267,8 @@ Without it, the first line of the task that holds words is the name. It is kept 
 as `name` in the job's `meta.json`, and the card, the Timeline and `fleet delegate ls`
 all read it there. The engine hook (`hooks/klepsydra-engine.sh`) finds the record beside the
 snapshot folder the engine runs in, and gives the card the repo the job was started
-for as well. A name is plain text everywhere: control characters are taken
+for as well. It gives no branch: a job pushes nothing, so a pull request or a red CI run on
+that branch belongs to the session that works there. A name is plain text everywhere: control characters are taken
 out, it is cut at a word near 60 characters, and nothing runs it or reads it as
 markup. A job with no name says its kind and engine ("Research, Antigravity"). An
 interactive lane's window is still called `eng-<engine>-<id>`, because the watcher
