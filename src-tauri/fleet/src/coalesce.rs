@@ -27,6 +27,12 @@ impl Coalesce {
         !self.running.swap(true, SeqCst)
     }
 
+    /// Whether every ask so far has been served. (`again` first: it is only taken
+    /// back once `running` stands for the run that serves it.)
+    pub fn settled(&self) -> bool {
+        !self.again.load(SeqCst) && !self.running.load(SeqCst)
+    }
+
     /// The worker is about to run: what it reads now covers every ask so far.
     pub fn starting(&self) {
         self.again.store(false, SeqCst);
@@ -77,14 +83,18 @@ mod tests {
     #[test]
     fn asks_during_a_run_fold_into_one_more() {
         let c = Coalesce::default();
+        assert!(c.settled(), "nothing asked yet");
         assert!(c.ask(), "the first ask starts the worker");
+        assert!(!c.settled(), "asked, not begun");
         c.starting();
+        assert!(!c.settled(), "it runs");
         for _ in 0..30 {
             assert!(!c.ask(), "a held key adds no worker");
         }
         assert!(c.finished(), "one more run for the asks that came");
         c.starting();
         assert!(!c.finished(), "then it stops");
+        assert!(c.settled(), "with every ask served");
         assert!(c.ask(), "and the next ask starts a worker again");
     }
 
@@ -100,6 +110,13 @@ mod tests {
         c.starting();
         assert!(!c.finished());
         assert!(c.ask(), "and the gate opens once nothing is left");
+    }
+
+    #[test]
+    fn an_ask_is_not_settled_while_the_worker_takes_the_gate_back() {
+        let c = Coalesce::default();
+        c.again.store(true, SeqCst); // `finish` has let go of the gate, not yet taken it again
+        assert!(!c.settled());
     }
 
     #[test]

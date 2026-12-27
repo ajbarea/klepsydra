@@ -1252,6 +1252,45 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 @media (forced-colors: active) {
   #portrait .view-grip:not(:hover, :focus-visible)::after { background: CanvasText; }
 }
+/* One of the two alone (#1189). The words: over the whole width, their lines longer and still in the middle. */
+#portrait[data-only] { grid-template-columns: minmax(0, 1fr); }
+#portrait[data-only="words"] .stands { display: none; }
+#portrait[data-only="words"] .view-text { padding-inline: max(var(--space-9) + var(--edge-tab), (100% - 60rem) / 2); }
+#portrait[data-only="words"] :is(.view-message, .view-prompt) { max-width: none; }
+#portrait[data-only="words"] .view-grip { left: 0; }
+/* The character: the whole of the picture, neither cut nor stretched, on its backdrop, over the buttons and a question that waits. */
+#portrait[data-only="figure"] { grid-template-rows: minmax(0, 1fr) auto; }
+#portrait[data-only="figure"] .stands { position: relative; display: grid; place-items: center; overflow: hidden; container-type: size; }
+#portrait[data-only="figure"] .full:not([hidden]) { position: relative; width: 100cqw; height: 100cqh; object-fit: contain; object-position: 50% 100%; }
+#portrait[data-only="figure"][data-scene] .stands::before { content: ""; position: absolute; inset: -120px; background: var(--scene) 50% / 100% 100%; filter: blur(72px); }
+#portrait[data-only="figure"][data-scene="plain"] .stands::before { background: var(--scene) 0 50% / 4000%; } /* a bit of its edge, over all */
+#portrait[data-only="figure"][data-scene] .full:not([hidden]) {
+  width: min(100cqw, 100cqh); height: min(100cqw, 100cqh);
+}
+#portrait[data-only="figure"][data-scene]:not([data-scene="plain"]) .full:not([hidden]) {
+  mask: linear-gradient(90deg, transparent, black 14% 86%, transparent), linear-gradient(transparent, black 6% 94%, transparent); mask-composite: intersect; /* raw-ok: a mask reads only the alpha */
+}
+#portrait[data-only="figure"] .view-text { flex: none; max-height: 30vh; padding-block: var(--space-6); }
+#portrait[data-only="figure"] .view-text > :not(.view-ask), #portrait[data-only="figure"] .view-text:has(> .view-ask[hidden]) { display: none; }
+#portrait[data-only="figure"] .view-grip { left: auto; right: 0; }
+/* What brings the other side back: a tab on the edge the line went to, as a shut drawer's. */
+#portrait .view-back {
+  position: absolute; z-index: 1; top: 50%; left: 0; translate: 0 -50%;
+  display: flex; align-items: center; justify-content: center;
+  width: var(--edge-tab); height: 128px; padding: var(--space-4) 0;
+  writing-mode: vertical-rl; font-size: 12px; border-left: 0; border-radius: 0 8px 8px 0;
+}
+#portrait .view-back[hidden], #portrait .view-hint[hidden] { display: none; }
+#portrait .view-back:focus-visible { outline-offset: -4px; }
+#portrait[data-only="figure"] .view-back { left: auto; right: 0; border-left: 1px solid var(--button-line); border-right: 0; border-radius: 8px 0 0 8px; }
+/* During a drag past a limit: what letting go does, and the side that would go. */
+#portrait .view-hint {
+  position: absolute; z-index: 1; top: 50%; left: calc(var(--figure-w) + var(--space-7)); translate: 0 -50%; pointer-events: none;
+  padding: var(--space-3) var(--space-6); border: 1px solid var(--card-line); border-radius: 999px; background: var(--card-bg); color: var(--text); font-weight: 600; white-space: nowrap;
+}
+#portrait[data-past="figure"] .view-hint { left: calc(var(--figure-w) - var(--space-7)); translate: -100% -50%; }
+:is(#portrait[data-going="words"] .stands, #portrait[data-going="figure"] .told) { position: relative; }
+:is(#portrait[data-going="words"] .stands, #portrait[data-going="figure"] .told)::after { content: ""; position: absolute; inset: 0; background: color-mix(in oklab, var(--card-bg) 65%, transparent); }
 #portrait .told { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #portrait .view-text { flex: 1; min-height: 0; overflow: auto; padding: var(--space-9) var(--space-9) var(--space-7); overflow-wrap: anywhere; outline-offset: -3px; }
 #portrait .view-text > * + * { margin-top: var(--space-7); }
@@ -2095,7 +2134,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served .tip-box kbd { display: none; }
 }
 
-/* Today's controls at 44 px at phone width and on any touch screen. clock.js
+/* The Timeline's controls at 44 px at phone width and on any touch screen. clock.js
    reads this same query (touchMQ) to make room for them: keep the two one. */
 @media (max-width: 600px), (pointer: coarse) {
   .served #water-clock .more,

@@ -117,7 +117,7 @@ export function announcer(live) {
   };
 }
 
-/** Open overlays that page-wide keys yield to (the rooms' and Today's); a tooltip is none. */
+/** Open overlays that page-wide keys yield to (the rooms' and the Timeline's); a tooltip is none. */
 export const OVERLAYS = "dialog[open]:modal, :popover-open:not(.tip-box), [role='menu']:not([hidden]), .settings-view:not([hidden])";
 /** Whether `node` can take or keep the focus: in the page and drawn. */
 export const usable = (node) =>

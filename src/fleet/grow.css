@@ -60,7 +60,7 @@
   -webkit-mask-image: radial-gradient(circle var(--hall-r, 260px) at var(--at), #000 25%, transparent); /* raw-ok: a mask's full strength, no colour */
   mask-image: radial-gradient(circle var(--hall-r, 260px) at var(--at), #000 25%, transparent); /* raw-ok: a mask's full strength, no colour */
 }
-:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator > .actions { clip-path: inset(-4px 3.5px 3.5px round 0 0 8px 8px); }
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator > .actions { padding-block: calc(var(--space-1) - 0.5px) calc(var(--space-1) + 3.5px); clip-path: inset(-4px 3.5px 3.5px round 0 0 8px 8px); } /* its buttons' focus ring clear of the cut; the half pixel off the top keeps the bar at 42px */
 :root:not(.served) .wall[data-density="compact"] > .card.orchestrator .marks { clip-path: inset(0 0 3.5px 3.5px round 0 0 0 8px); }
 :root:not(.served) .wall > .card.orchestrator .name { color: var(--text); } /* his character's gold would read as amber here */
 :root:not(.served) .wall > .card.orchestrator .crest {
