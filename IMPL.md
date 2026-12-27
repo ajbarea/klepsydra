@@ -7,14 +7,15 @@
   - A name says there is a terminal only for a Claude session (`titlesTab`): only Claude Code titles its tab with it (`tabs.rs`). Else a named job would become a river with an Open terminal button that finds nothing.
   - A job's card has the repo it was sent to and no branch: it reads a copy and pushes nothing, so it can take no PR or red CI from the session that works there. Rounds 1 to 5 each found one more case in rules that chose between the two (`day.js`); with no branch there is nothing to choose, and `day.js` picks as main does.
   - tmux expands a pane title as a format, and `#(...)` in one is a shell command: every `#` is doubled.
-- **Left**: a job that ended before this has no name in the day log; its run says "work" until it leaves the 24 hours.
+- **Left**: a job that ended before this has no name in the day log, and still has its branch there, until it leaves the 24 hours. A job alive during the install whose record is older than #1178 can keep its branch as a helper's place.
 - **With it, #1191**: agy says `PreInvocation` before every call of the model, and the card took each for a new prompt, so two jobs traded places and said "working <1m". While it works, on the same words, `klepsydra-fleet.sh` now takes it as a sign of life (`ModelCall`), written at once: a job with no pane has no other, and `view.rs` calls it silent after 90 s. An agy's `state_at` moves with its state alone, in the service's pass too (`agy_state`). The test drives two jobs through ten made-up minutes.
 - **Also decided**: an agy or Copilot run whose turn is over says "done", as its card does (`turnOver`), though its process is marked gone a minute later; one whose process went while it worked says "ended", since the log cannot say why.
 - **Reviewed**: r1 (fresh Opus, 15e732b6): 0 Blocking, 2 Should-fix (a run's PR moved to an agent that came later; "it runs in no terminal" said of an agy started by hand), 7 nits; all fixed in the commit after it. r2 (fresh Opus, f36c3247): 0 Blocking, 2 Should-fix (the card went silent sooner; an agy in a fleet pane that runs a command still lost its time), 8 nits; all fixed but one (`#[` in a pane title shows as `##[`).
 - r3 (fresh Opus, bf439986): 0 Blocking, 2 Should-fix (a merge after the worker had gone fell to its job; no test on `agy_state`'s time), 4 nits; all fixed.
 - r4 (fresh Opus, d2a94922): 0 Blocking, 2 Should-fix (the pane-title test's name was cut in the default temp folder; a job sent to look at a branch took its PR from the session whose subagent works there), 3 nits; all fixed.
 - r5 (fresh Opus, a543e7bb): 0 Blocking, 3 Should-fix (an interactive job and two mixes still took a PR; a job done before the window said "ended" once its process went), 3 nits. The branch is gone from a job's card instead; one helper says whether a run ever worked.
-- **Next**: one look at that change; `make pre-push`; push; PR (closes #1185 and #1191). Needs `fleet install` and an app build.
+- r6 (fresh Opus, 22b0f819, that change alone): clean; 3 nits, noted under Left.
+- **Next**: green CI, merge (closes #1185 and #1191). Needs `fleet install` and an app build.
 - **Verify**: `make test-delegate test-engine`; `node --test src/fleet-day.test.js src/fleet-model.test.js`; `scripts/test_wall_browser.py delegated_runs_named`.
 
 ## Branch fix/view-flash-1190 (#1190): cards that change places stay behind an open view
