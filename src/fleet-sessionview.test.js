@@ -45,13 +45,15 @@ test("a card says whether its message or prompt was cut at the hook", () => {
 
 test("the facts name every repo and leave out what the card does not have", () => {
   const touched = ["a", "b", "c", "d", "e"].map((repo) => ({ repo, at: 1 }));
-  const c = card(session({ where: { repo: "klepsydra", worktree: "wt", branch: "b1" }, touched }), cast, 2000);
+  const helper_places = ["f", "a", "f"].map((repo) => ({ repo, at: 1 }));
+  const c = card(session({ where: { repo: "klepsydra", worktree: "wt", branch: "b1" }, touched, helper_places }), cast, 2000);
   const facts = Object.fromEntries(factsOf(c));
   assert.equal(facts.Repo, "klepsydra / wt");
   assert.equal(facts.Branch, "b1");
   assert.equal(facts["Also in"], "a, b, c, d, e");
+  assert.equal(facts["Helpers in"], "f");
   assert.equal("Account" in facts, false, "only while the cards differ in it, as on the wall");
-  const all = { place: { repo: "r" }, also: [], alsoPast: [], account: "work", showAccount: true, crew: "2 agents", delegate: "agy", ledger: { full: "12 calls" } };
+  const all = { place: { repo: "r" }, alsoIn: [], helpersIn: [], account: "work", showAccount: true, crew: "2 agents", delegate: "agy", ledger: { full: "12 calls" } };
   assert.deepEqual(factsOf(all), [["Repo", "r"], ["Account", "work"], ["Helpers", "2 agents, delegated to agy"], ["Today", "12 calls"]]);
   assert.deepEqual(Object.keys(Object.fromEntries(factsOf(card(session(), cast, 2000)))).includes("Repo"), false);
 });

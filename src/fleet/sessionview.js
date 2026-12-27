@@ -42,11 +42,11 @@ export const isWholeOf = (c, read) => typeof read === "string" && read.startsWit
 
 /** The card's facts as rows of a name and a value; one with nothing to say is left out. */
 export function factsOf(c) {
-  const bare = (t) => t.replace(/^also in /, "");
   return [
     ["Repo", [c.place?.repo, c.place?.worktree].filter(Boolean).join(" / ")],
     ["Branch", c.place?.branch],
-    ["Also in", [...c.also, ...c.alsoPast].map(bare).join(", ")],
+    ["Also in", c.alsoIn.join(", ")],
+    ["Helpers in", c.helpersIn.join(", ")],
     ["Model", c.engineInfo?.tooltip],
     ["Account", c.showAccount ? c.account : null],
     ["Helpers", [c.crew, c.delegate && `delegated to ${c.delegate}`].filter(Boolean).join(", ")],
