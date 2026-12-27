@@ -915,7 +915,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task),
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup),
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta,
-.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta > * { /* .meta has no box of its own but on the phone */
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta > :is(:not(.crew-line), .open-text .crew-line) { /* .meta has no box of its own but on the phone; the crew's line is for a screen reader alone, out of the flow */
   position: relative;
   z-index: 2;
   text-shadow:
