@@ -69,6 +69,14 @@ const RULE = [0.48, 0.068];
 const HEADING = [0.835, 0.1]; // the settings page's section names: the gold, lit
 const LIGHT_HEADING = [0.44, 0.095];
 const LIGHT_GOLD = [0.5, 0.115]; // the accent as ink on a light page
+// The orchestrator's card: the seed's own hue as a deep ground, near the tones Material 3 gives
+// its emphasized surface (primaryContainer: 30 dark, 90 light). research(2026-12)
+const HALL = [0.32, 0.06];
+const LIGHT_HALL = [0.86, 0.05];
+/** The orchestrator's hue where the seed's own would read as a call: copper, clear of amber and of an error's red fill, and at
+ *  this depth a brown, not the vermilion of the same hue. The stylesheets' own two wear it. */
+export const COPPER = 48;
+const RED = 29; // --danger-bg, an error's fill: a ground this near it reads as one
 
 /** The OKLCH hues that mean something: amber needs you, vermilion failed. An accent near one would read as it. */
 export const CALLS = { needs: 77, error: 48 };
@@ -77,6 +85,12 @@ const apart = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 
 /** Whether an accent at `hue` could be read as a call for you; it then stays the house gold. */
 export const nearCall = (hue) => Object.keys(CALLS).some((k) => apart(hue, CALLS[k]) <= NEAR[k]);
+
+/** The orchestrator's hue on a palette of `hue`: its own, or copper where that would read as amber or red. */
+export const hallHue = (hue) => (nearCall(hue) || apart(hue, RED) <= 11 ? COPPER : hue);
+
+/** The orchestrator's ground on a palette of `hue`, dark or light. */
+export const hallOf = (hue, light = false) => hex(...(light ? LIGHT_HALL : HALL), hallHue(hue));
 
 /** The palettes in the picker's order, the default first. */
 export const PALETTES = [
@@ -175,6 +189,7 @@ export function tokensOf(id) {
     out["--band-line"] = hex(...RULE, hue);
     out["--heading"] = hex(...HEADING, hue);
   }
+  out["--hall"] = hallOf(hue);
   // The backdrop's light takes the seed's colour, as faint as ever (--bg-orb*-alpha).
   out["--bg-glow"] = hex(0.7, 0.1, hue);
   out["--bg-secondary"] = hex(0.6, 0.08, (hue + 40) % 360);
@@ -189,6 +204,7 @@ function lightTokens(id, hue, tint) {
     out["--heading"] = hex(...LIGHT_HEADING, hue);
     out["--gold-ink"] = hex(...LIGHT_GOLD, hue);
   }
+  out["--hall"] = hallOf(hue, true);
   out["--bg-glow"] = dark["--bg-glow"];
   out["--bg-secondary"] = dark["--bg-secondary"];
   return out;
@@ -232,7 +248,7 @@ export const leastContrast = (tokens, light = false) => Math.min(...(light ? LIG
 const channels = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).join(" ");
 
 /** Every custom property a palette may set on the page, so the next one starts clean. */
-const NAMES = [...Object.keys(LADDER), "--band-gold", "--band-line", "--heading", "--gold-ink", "--bg-glow", "--bg-secondary", "--track", "--panel-rgb", "--badge-ring"];
+const NAMES = [...Object.keys(LADDER), "--band-gold", "--band-line", "--heading", "--gold-ink", "--hall", "--bg-glow", "--bg-secondary", "--track", "--panel-rgb", "--badge-ring"];
 
 /**
  * Wear palette `id` on `root` (the page's html element); returns the id worn.
