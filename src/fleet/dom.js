@@ -38,8 +38,7 @@ export function say(note, text, ms = NOTE_MS, opts = undefined) {
   }
   clearTimeout(timers.get(note));
   const write = (words) => {
-    // The title holds the whole text where a narrow card cuts it short.
-    note.textContent = note.title = words;
+    note.textContent = words;
     note.dispatchEvent?.(new Event("noted", { bubbles: true }));
   };
   write(text ?? "");

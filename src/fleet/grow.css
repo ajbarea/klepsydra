@@ -277,7 +277,7 @@
 
 /* While an End may be undone the state keeps its word, and its mark and its reason give up the room. */
 #wall[data-placed="grown"] > .card:has(.ending:not([hidden])) .pill :is(.mark, .label-why) { display: none; }
-/* An action's answer keeps to two lines there: its title holds it all. */
+/* An action's answer keeps to two lines there: its tooltip holds it all. */
 #wall[data-placed="grown"] > .card > .actions .note:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
 /* A card higher than wide: the words, then the figure under them. */
