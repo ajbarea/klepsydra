@@ -242,6 +242,69 @@ flog() {
   printf '%(%F %T)T %s\n' "${now%[.,]*}" "${out#*$'\n'}" >&2 || :
 }
 
+# For what is tried or read again and again (a send, a check that keeps failing), so that it is
+# logged when it changes and not each time. flog_change logs the first time KEY is met, and again
+# when WHY is another one or the last time is FLOG_SAME_S ago; between, it only counts, in a file
+# that outlives this process. flog_change_end closes KEY: one line with the count, if more than
+# one was met. Given a line of its own (LEVEL MESSAGE event=...), it logs that one instead, count
+# or not. An open KEY nobody met for FLOG_SAME_S is closed by flog_change_sweep (fleet doctor's
+# timer). WHY is compared as it stands: leave out what changes by itself, such as an age. When the
+# file cannot be kept, or two processes write it at once, a line is logged too often, never lost.
+FLOG_SAME_S=3600
+flog_met() { # KEY: sets MET_F, its file, and MET (WHY TIMES FIRST LAST LEVEL MESSAGE KEY=VALUE...); fails when none is open
+  local name=${1//[^A-Za-z0-9._-]/_}
+  MET_F=$FLEET_STATE/repeats/${name:0:200} MET=()
+  [[ -f $MET_F ]] || return 1
+  mapfile -d '' -t MET 2>/dev/null <"$MET_F"
+  (( ${#MET[@]} >= 6 )) && [[ ${MET[1]} =~ ^[1-9][0-9]{0,8}$ && ${MET[2]} =~ ^[1-9][0-9]{0,11}$ && ${MET[3]} =~ ^[1-9][0-9]{0,11}$ ]]
+}
+flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
+  local key=$1 why=$2 now=${FLEET_NOW:-$EPOCHSECONDS} MET_F
+  local -a MET
+  shift 2
+  if flog_met "$key"; then
+    if [[ ${MET[0]} == "$why" ]] && (( now - MET[3] < FLOG_SAME_S )); then
+      MET[1]=$((MET[1] + 1)) MET[3]=$now
+      { printf '%s\0' "${MET[@]}" >"$MET_F"; } 2>/dev/null && return
+    else
+      flog_change_end "$key"
+    fi
+  fi
+  flog "$@"
+  [[ -d ${MET_F%/*} ]] || mkdir -p -m 700 -- "${MET_F%/*}" 2>/dev/null || :
+  { printf '%s\0' "$why" 1 "$now" "$now" "$@" >"$MET_F"; } 2>/dev/null || :
+}
+flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
+  local MET_F first last kv name=""
+  local -a MET kept=()
+  if ! flog_met "$1"; then
+    [[ ! -f $MET_F ]] || rm -f -- "${MET_F:?}"
+    return 0
+  fi
+  shift
+  rm -f -- "${MET_F:?}"
+  (( $# || MET[1] > 1 )) || return 0
+  TZ=UTC0 printf -v first '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[2]}"
+  TZ=UTC0 printf -v last '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[3]}"
+  if (( $# )); then
+    flog "$@" times:="${MET[1]}" first="$first" last="$last"
+    return
+  fi
+  for kv in "${MET[@]:6}"; do
+    if [[ $kv == event=* ]]; then name=${kv#event=}; else kept+=("$kv"); fi
+  done
+  flog INFO "${MET[5]}: ${MET[1]} times in all" event=fleet.log.repeats_ended repeated="$name" times:="${MET[1]}" first="$first" last="$last" "${kept[@]}"
+}
+flog_change_sweep() {
+  local f MET_F now=${FLEET_NOW:-$EPOCHSECONDS}
+  local -a MET
+  for f in "$FLEET_STATE/repeats/"*; do
+    [[ -f $f ]] || continue
+    if flog_met "${f##*/}" && (( now - MET[3] < FLOG_SAME_S )); then continue; fi
+    flog_change_end "${f##*/}"
+  done
+}
+
 # Claude Code's screen as capture-pane shows it, with its escapes.
 screen() { t capture-pane -e -p -t "$1" 2>/dev/null; }
 

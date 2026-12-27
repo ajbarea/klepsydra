@@ -30,6 +30,8 @@ class Shell(unittest.TestCase):
             'x || flog WARN "$(printf "%s" "a b") (c)" a="$(cat <<<"$x" | tr a b)" \\\n  event=fleet.a.b_c 2>/dev/null',
             "(flog INFO 'one ; two' event=fleet.a.b)",
             'flog() { :; }\nilog() { flog "$@"; }',
+            'flog_change() {\n  flog "$@"\n}\nflog_change "$(key "$p")" "$got" WARN "m" event=fleet.a.b',
+            'flog_change_end "$k"; flog_change_end k INFO "m" event=fleet.a.b',
             "# flog INFO x\necho 1 # then flog says so\nflog_max=3; my-flog x; run_flog a",
         ):
             self.assertEqual(list(lint.shell(text)), [], text)
@@ -48,6 +50,9 @@ class Shell(unittest.TestCase):
             'flog "a message" event=fleet.a.b',
             'if x; then ilog WARN "m"; fi',
             'send() { flog "$@"; }',
+            'flog() {\n  :\n}\nsend() {\n  flog "$@"\n}',
+            'flog_change k why WARN "m" pane=1',
+            'flog_change_end k INFO "m"',
             'case $x in a) flog ERROR "m" rc=1 ;; esac',
         ):
             self.assertEqual(len(list(lint.shell(text))), 1, text)

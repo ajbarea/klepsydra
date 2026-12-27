@@ -59,10 +59,10 @@ gitleaks_reason() { # RAW_OUT RC
 }
 
 # Record a failing run: ERROR on start (count 1) and alert (count 3, unalerted),
-# INFO on runs between; alert orchestrator.pane once from the 3rd failure (only
+# INFO on a run between that fails for another reason; alert orchestrator.pane once from the 3rd failure (only
 # if the state write succeeded), retrying on subsequent failing runs if send fails.
 sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
-  local reason log_msg since count alerted got orch="" alert_msg wrote=0 tl
+  local reason log_msg since count alerted got was="" orch="" alert_msg wrote=0 tl
   reason=$(briefing_clean "$1")
   [[ -n $reason ]] || reason="sync failed"
   log_msg=$2
@@ -71,6 +71,7 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
   if briefing_state_read "$STATE_F"; then
     since=$BSYNC_SINCE
     count=$((BSYNC_COUNT + 1))
+    was=$BSYNC_REASON
     alerted=$BSYNC_ALERTED
   else
     since=$now
@@ -88,7 +89,7 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     flog ERROR "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" reason="$reason"
   elif (( count == 3 && alerted == 0 )); then
     flog ERROR "briefing sync: failing $count times in a row since $(briefing_fmt_since "$since" "$now"): $reason" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
-  else
+  elif [[ $reason != "$was" ]]; then # the same one again is only counted: sync_ok says how many
     flog INFO "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
   fi
 
@@ -113,18 +114,20 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     fi
     if [[ $got == sent || $got == queued ]]; then
       alerted=1
+      flog_change_end briefing-alert
       if ! briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
         flog ERROR "briefing sync: could not write state file" event=fleet.briefing.state_not_written file="$STATE_F"
       fi
       flog INFO "briefing sync: alerted orchestrator" event=fleet.briefing.alerted pane="$orch" result="$got" streak="$count"
     else
-      flog INFO "briefing sync: alert not delivered; will retry next run" event=fleet.briefing.alert_not_delivered pane="${orch:-none}" result="${got:-none}" streak="$count"
+      flog_change briefing-alert "${got:-none}" INFO "briefing sync: alert not delivered; will retry next run" event=fleet.briefing.alert_not_delivered pane="${orch:-none}" result="${got:-none}" streak="$count"
     fi
   fi
 }
 
 sync_ok() {
   local dur
+  flog_change_end briefing-alert
   if briefing_state_read "$STATE_F"; then
     dur=$(( now - BSYNC_SINCE ))
     (( dur < 0 )) && dur=0

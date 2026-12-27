@@ -38,9 +38,11 @@ if [[ $1 == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
 # a message would start its turn. Otherwise it waits, and gets nothing.
 # One still inside its limit is left to the check below, which says limited.
 name=$(reg_field "$p" 2)
+# One text to one pane is one failure, however often it is tried (fleet schedule tries each pass).
+try_key() { local h; h=$(sha256sum <<<"$text") && printf 'send-%s-%s' "${p#%}" "${h:0:16}"; }
 if [[ -n $name ]] && ! cap_wake "$(pane_config "$p")" "$name" "$p" && [[ $CAP_WHY == full ]]; then
   said=$(cap_said "$(pane_config "$p")")
-  flog WARN "message not sent: the worker waits its turn under the worker cap" event=fleet.send.not_sent pane="$p" name="$name" said="$said"
+  flog_change "$(try_key)" waiting WARN "message not sent: the worker waits its turn under the worker cap" event=fleet.send.not_sent pane="$p" name="$name" said="$said"
   err "$name in $p waits its turn: $said"
   echo waiting # logcheck: ignore[stderr-for-errors] # the result line callers read; flog and err have it on stderr
   exit 1
@@ -52,10 +54,12 @@ printf '%s' "$text" >"$f"
 got=$(inbox_deliver "$p" "$f" any)
 rm -f -- "${f:?}"
 if [[ $got == sent || $got == queued ]]; then
+  # The pane takes messages again: what did not reach it until now is closed first.
+  for f in "$FLEET_STATE/repeats/send-${p#%}-"*; do [[ ! -f $f ]] || flog_change_end "${f##*/}"; done
   flog INFO "message sent" event=fleet.send.sent pane="$p" chars="${#text}" result="$got"
 else
   cap_repark # nothing started: it waits again
-  flog WARN "message not sent" event=fleet.send.not_sent pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
+  flog_change "$(try_key)" "$got" WARN "message not sent" event=fleet.send.not_sent pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
 fi
 echo "$got"
 [[ $got == sent || $got == queued ]]

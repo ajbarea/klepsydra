@@ -101,21 +101,20 @@ report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged wit
   printf '%-4s %s: %s\n' "$1" "$check" "$detail"
   results+=("$1"$'\t'"${check//[$'\t\n']/ }"$'\t'"${detail//[$'\t\n']/ }")
   [[ $1 == FAIL ]] && failed=1
-  # Unchanged since the last run is not logged again; a quit that turns into a miss is a change.
-  local key=${check//[$'\t\n']/ } quit=""
-  [[ $detail == "klepsydra is not running"* ]] && quit=1
-  [[ -n $json && ${was[$key]-} == "$1" && ${was_quit[$key]-} == "$quit" ]] && return
+  # The same trouble as at the last run, the timer's or one by hand, is not logged again; another
+  # detail is. Its numbers do not count (an age, a size), but an exit or HTTP status does.
+  local key="doctor-$check" why="$1 ${detail//[0-9]/}"
+  [[ $detail =~ (exit|code|status|HTTP|rc)[^A-Za-z0-9]*([0-9]+) ]] && why+=" ${BASH_REMATCH[2]}"
   case $1 in
-    FAIL) flog ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;
-    warn) flog WARN "doctor: $check" event=fleet.doctor.check_warned check="$check" detail="$detail" "${vals[@]}" ;;
+    FAIL) flog_change "$key" "$why" ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;
+    warn) flog_change "$key" "$why" WARN "doctor: $check" event=fleet.doctor.check_warned check="$check" detail="$detail" "${vals[@]}" ;;
     # An ok detail can be a Remote Control link, which opens a session: not logged.
     # A check AJ switched off (its values hold switched=off) did not recover.
     ok)
-      [[ -n ${was[$key]-} ]] || return 0
       if [[ " ${vals[*]} " == *" switched=off "* ]]; then
-        flog INFO "doctor: $check switched off" event=fleet.doctor.check_switched_off check="$check" "${vals[@]}"
+        flog_change_end "$key" INFO "doctor: $check switched off" event=fleet.doctor.check_switched_off check="$check" "${vals[@]}"
       else
-        flog INFO "doctor: $check recovered" event=fleet.doctor.check_recovered check="$check" "${vals[@]}"
+        flog_change_end "$key" INFO "doctor: $check recovered" event=fleet.doctor.check_recovered check="$check" "${vals[@]}"
       fi
       ;;
   esac
@@ -1455,6 +1454,7 @@ else
   gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
   report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad"
 fi
+flog_change_sweep
 if [[ -n $json ]]; then
   tmp=$json.tmp.$$
   if printf '%s\n' "${results[@]}" | jq -R -s --argjson at "$now" --argjson failed "$failed" \

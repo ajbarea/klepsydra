@@ -2035,7 +2035,8 @@ doc_prefs() { local c=${DOC_PREFS-'{"phone_wall": true}'}; rm -f -- "$KLEPSYDRA_
 # doc_run: doctor.sh with every host read stubbed (#846), shared by doctor and djson.
 doc_run() { FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
   DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" KLEPSYDRA_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="${DOC_UNITS:-$work/dunits}" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
-doctor() { local rc; doc_prefs; doc_run 2>/dev/null; rc=$?
+# Each run here is a first one: what the last run met is dropped, so all it finds is logged.
+doctor() { local rc; rm -rf -- "${FLEET_STATE:?}/repeats"; doc_prefs; doc_run 2>/dev/null; rc=$?
   rm -f -- "$KLEPSYDRA_DIR/prefs.json"; return "$rc"; }
 phone_lines() { grep -E '^(ok|warn|FAIL) +phone wall' | cut -d: -f1 | paste -sd'|'; }
 sid_of() { case $1 in w1) echo dddddddd-0000-4000-8000-000000000001 ;; w2) echo dddddddd-0000-4000-8000-000000000002 ;; *) echo dddddddd-0000-4000-8000-0000000000"${1#o}"0 ;; esac; }
@@ -2763,7 +2764,8 @@ mv "$work/browser.keep" "$FLEET_HOOK_DIR/klepsydra-browser.sh"
 rm -f -- "$work/cfg-a/settings.json" "$work/cfg-b/settings.json"
 (( had_ca )) || rmdir -- "$work/cfg-a"; (( had_cb )) || rmdir -- "$work/cfg-b"
 djson() { doc_prefs; doc_run --json "$work/health.json" >/dev/null 2>&1; echo $?; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; }
-: >"$FLEET_LOG"; rm -f "$work/health.json"
+djson_first() { rm -rf -- "${FLEET_STATE:?}/repeats" "${work:?}/health.json"; djson; }
+: >"$FLEET_LOG"; rm -rf -- "${FLEET_STATE:?}/repeats" "${work:?}/health.json"
 check "#208: --json writes each check with its status and detail, and exits as doctor does" \
   "$(djson) $(jq -r --arg a "account $work/cfg-a" '[.v, .failed, (.checks | length), (.checks[] | select(.check == $a) | .status)] | map(tostring) | join(" ")' "$work/health.json")" \
   "1 1 1 $(grep -c . <<<"$out") FAIL"
@@ -2778,10 +2780,16 @@ all=$(wc -l <"$FLEET_LOG")
 djson >/dev/null
 check "#208: a second run with nothing changed logs nothing more, the settings drift included" \
   "$(jq -c 'select(.message | startswith("doctor"))' "$FLEET_LOG" | wc -l) $(wc -l <"$FLEET_LOG") $(jq -r '[.checks[] | select(.check | startswith("settings ")) | .status] | join(",")' "$work/health.json")" "$logged $all FAIL"
+doc_prefs; doc_run >/dev/null 2>&1; rm -f -- "$KLEPSYDRA_DIR/prefs.json"
+check "#1048: a run by hand that finds the same trouble logs none of it again" \
+  "$(jq -c 'select(.level != "INFO" and (.message | startswith("doctor")))' "$FLEET_LOG" | wc -l)" \
+  "$(jq -c 'select(.level != "INFO" and (.message | startswith("doctor"))) | [.message, .level, (.detail | gsub("[0-9]"; ""))]' "$FLEET_LOG" | sort -u | wc -l)"
 login a
 djson >/dev/null
 check "#208: a check that recovers logs once that it did, without its detail" \
   "$(jq -r 'select(.message | endswith("recovered")) | [.message, .detail // "none"] | join(" | ")' "$FLEET_LOG")" "doctor: account $work/cfg-a recovered | none"
+check "#1048: and in how many runs it was met, first to last" \
+  "$(jq -r 'select(.event == "fleet.doctor.check_recovered") | "\(.times > 2) \(.first <= .last) \(.check)"' "$FLEET_LOG")" "true true account $work/cfg-a"
 rm -f "$work/cfg-a/settings.json"; rm -rf -- "${work:?}/cfg-b"
 session_file w1 "$w" $'https://claude.ai/code/session_01W\tx\ny'
 djson >/dev/null
@@ -2798,7 +2806,7 @@ chmod a-w "$work"; touch "$work/x" 2>/dev/null || {
 }
 chmod u+w "$work"; rm -f "$work/x"
 # A wall AJ switches off while it fails is logged as switched off, not as recovered.
-rm -f "$work/health.json"; djson >/dev/null; : >"$FLEET_LOG"
+djson_first >/dev/null; : >"$FLEET_LOG"
 DOC_PREFS='{"phone_wall": false}' djson >/dev/null
 check "#328 review 1: a failing phone wall switched off logs that, not a recovery" \
   "$(jq -r 'select(.message | startswith("doctor: phone wall")) | .message' "$FLEET_LOG" | paste -sd'|')" "doctor: phone wall switched off"
@@ -2815,9 +2823,9 @@ FLEET_CURL="$work/bin/curl-timeout" djson >/dev/null
 check "#398 review: and stalled on the next run too, it fails" \
   "$(jq -r '.checks[] | select(.check == "phone wall") | .status' "$work/health.json")" "FAIL"
 # A wall down after a quit is no strike, so the next miss is a first miss.
-rm -f "$work/health.json"; mkdir -p "$KLEPSYDRA_DIR/logs"
+mkdir -p "$KLEPSYDRA_DIR/logs"
 printf '{"ts":"%s","level":"INFO","target":"klepsydra","message":"klepsydra quitting: x"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >"$KLEPSYDRA_DIR/logs/klepsydra.log"
-djson >/dev/null
+djson_first >/dev/null
 first=$(jq -r '.checks[] | select(.check == "phone wall") | .status' "$work/health.json")
 printf '{"ts":"%s","level":"INFO","target":"klepsydra::phone","message":"starting"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >>"$KLEPSYDRA_DIR/logs/klepsydra.log"
 : >"$FLEET_LOG"
@@ -4757,11 +4765,14 @@ t kill-window -t "$h" 2>/dev/null
 heph_away '[{"id":"b1","kind":"shell","at":1,"watcher":true},{"id":"b2","kind":"shell","at":2}]'
 hmove "$noon"; hmove "$((noon + 60))"; hmove "$((noon + 120))"
 check "a watcher beside other background work keeps Heph where he is" "$(wc -c <"$work/moved") $(cat "$FLEET_STATE/orchestrator.config")" "0 $work/cfg-a"
-check "logged once an hour, with what held him" \
+check "logged once, with what held him" \
   "$(jq -r 'select(.message == "orchestrator stays: background work other than pane watchers is running") | "\(.watchers) \(.to)"' "$FLEET_LOG")" "1 RIT"
-hmove "$((noon + 3700))"
-check "#215 review: and again once the hour has passed" \
-  "$(jq -r 'select(.message == "orchestrator stays: background work other than pane watchers is running") | .pane' "$FLEET_LOG" | wc -l)" "2"
+hmove "$((noon + 3000))"; hmove "$((noon + 6000))"
+check "#1048: and not again while it lasts, however long" \
+  "$(jq -r 'select(.message == "orchestrator stays: background work other than pane watchers is running") | .pane' "$FLEET_LOG" | wc -l)" "1"
+FLEET_NOW=$((noon + 9600)) bash -c '. "$1/lib.sh"; flog_change_sweep' _ "$here" 2>/dev/null
+check "#1048: once nobody met it for an hour, one line says how often" \
+  "$(jq -r 'select(.repeated == "fleet.orchestrator.move.held") | "\(.times) \(.pane)"' "$FLEET_LOG")" "4 $h"
 t kill-window -t "$h" 2>/dev/null
 heph_away '[{"id":"a1","kind":"agent","at":1,"async":true,"watcher":true}]'
 hmove "$noon"; hmove "$((noon + 60))"
@@ -5571,7 +5582,7 @@ printf '%s\tw\t900\tgave-up\t-\t1\n' "x" >"$FLEET_STATE/orchestrator.rotate"
 check "#444 review 7: a give-up for a session the mark does not name leaves that mark alone" "$(gup 1)" "gave-up 1 0"
 # rotate_orch's mark across passes, rotate_plan stood in for: PASS is NOW:WAIT:ACT.
 orch_marks() { # PASS...: the mark after each pass, then the give-ups logged
-  bash -c 'declare -A move_tries move_failed last asked held_said; ROTATE_F=$FLEET_STATE/orchestrator.rotate ROTATE_HOLD_S=3600 ROTATE_QUIET_S=300
+  bash -c 'declare -A move_tries move_failed last asked; flog_change() { :; }; flog_change_end() { :; }; ROTATE_F=$FLEET_STATE/orchestrator.rotate ROTATE_HOLD_S=3600 ROTATE_QUIET_S=300
     eval "$(sed -n "/^rotate_mark() {/,/^}/p;/^rotate_read() {/,/^}/p;/^ROTATE_NY_MARK=/p;/^ROTATE_NY_FLAG=/p;/^rotate_give_up() {/,/^}/p;/^rotate_ny_drop() {/,/^}/p;/^rotate_orch() {/,/^}/p" "$1")"
     flog() { [[ $* == *rotate.gave_up* ]] && echo G >>"$FLEET_STATE/gave"; :; }; inbox_deliver() { echo sent; }; needs_you_line() { :; }; spawn() { :; }
     shift; for pass; do IFS=: read -r NOW w a <<<"$pass"
@@ -8615,6 +8626,22 @@ state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
 : >"$work/snd.log"
 check "#320: text already in the box is never touched" \
   "$(fsend "$p" "x"; echo "rc=$?") $(grep -c . "$work/snd.log") $(input_text "$(screen "$p")")" $'not-pasted\nrc=1 0 AJ is typing'
+# #1048: a scheduled message is tried each pass; 226 tries of one were 226 lines.
+: >"$FLEET_LOG"
+for i in 1 2 3 4; do fsend "$p" "try me again" >/dev/null; fsend "$p" "another text" >/dev/null; done
+check "#1048: a send that fails over and over is logged once for each text" \
+  "$(jq -r 'select(.level == "WARN") | [.message, .event, .result, .text] | join("|")' "$FLEET_LOG")" \
+  $'message not sent|fleet.send.not_sent|not-pasted|try me again\nmessage not sent|fleet.send.not_sent|not-pasted|another text'
+state snd '{"above":["idle"],"enter_ignore":3,"clear":true,"on_submit":"none"}'; settle
+out=$(fsend "$p" "try me again")
+check "#1048: a new reason is logged at once, after the count of the last one" \
+  "$out $(tail -n +3 "$FLEET_LOG" | jq -r '[.event, .result, .times // 0] | join("|")' | paste -sd' ')" \
+  "held fleet.log.repeats_ended|not-pasted|4 fleet.send.not_sent|held|0"
+state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+fsend "$p" "a last one" >/dev/null
+check "#1048: the first message that arrives closes what is open, with its count" \
+  "$(tail -n +5 "$FLEET_LOG" | jq -r '[.event, .text // "", .times // 0] | join("|")' | paste -sd' ')" \
+  "fleet.log.repeats_ended|another text|4 fleet.send.sent||0"
 check "#320: stdin as the message" "$(state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle; printf 'from stdin\n' | fsend "$p" -)" "sent"
 # #770 review: fleet schedule's mark is written once a paste begins, never for a send that typed nothing.
 state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle

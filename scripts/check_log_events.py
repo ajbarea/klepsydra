@@ -5,7 +5,8 @@ An event's name is fixed text beside the message (techne's logging standard), so
 the wording: `fleet.send.not_sent`, never a value. The name is what a search, `fleet trace` and a
 count go by, so a call without one is refused here.
 
-  shell   flog LEVEL "message" event=fleet.AREA.WHAT [KEY=VALUE...]    (and ilog, install.sh's)
+  shell   flog LEVEL "message" event=fleet.AREA.WHAT [KEY=VALUE...]    (and ilog, install.sh's;
+          flog_change KEY WHY and flog_change_end KEY take the same after their own words)
   Python  applog.event(log, level, "area.what", "message", ...), applog.unit(log, "area.what", ...),
           or a function of the same file that hands its own `name` or `event` on to one of them.
           log.info(...) and its like have no event, so they are refused.
@@ -26,12 +27,13 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-WRITERS = ("flog", "ilog")  # shell functions that take LEVEL MESSAGE KEY=VALUE...
+# Shell functions that take LEVEL MESSAGE KEY=VALUE..., after this many words of their own.
+WRITERS = {"flog": 0, "ilog": 0, "flog_change": 2, "flog_change_end": 1}
 SHELL_NAME = re.compile(r"fleet(\.[a-z][a-z0-9_]*){2,}")
 NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 CALL = re.compile(rf"(?<![\w$./-])({'|'.join(WRITERS)})(?=[ \t])")
-DEFINES = re.compile(rf"^\s*(?:{'|'.join(WRITERS)})\(\)")
+FUNCTION = re.compile(r"^(\w+)\(\)", re.M)
 LOGGERS = {"log", "logger", "logging", "LOG", "LOGGER"}
 PLAIN = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 Finding = tuple[int, str]
@@ -102,8 +104,12 @@ def shell(text: str) -> Iterator[Finding]:
         if in_comment(line, m.start() - begin):
             continue
         got = words(text, m.end())
-        if got == ['"$@"'] and DEFINES.match(line):
+        inside = [f[1] for f in FUNCTION.finditer(text, 0, m.end())]
+        if got[:1] == ['"$@"'] and inside and inside[-1] in WRITERS:
             continue  # a writer that hands its arguments on: its callers are read
+        got = got[WRITERS[m[1]] :]
+        if m[1] == "flog_change_end" and not got:
+            continue  # its own line, whose name it holds
         n = text.count("\n", 0, m.start()) + 1
         if not got or not (got[0] in LEVELS or got[0].startswith('"$')):
             yield n, f"{m[1]} takes a level first ({', '.join(LEVELS)}), not {got[0] if got else 'nothing'}"
