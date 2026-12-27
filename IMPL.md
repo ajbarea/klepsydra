@@ -8,6 +8,7 @@
   - `data-tip-whole` marks one line made of parts (a card's ask, which loses its middle).
   - The style is asked once per element under the pointer, the room only when the wait is over: a pointer that passes measures nothing.
   - A long note on the smallest Compact card ran out under the next card with no ellipsis (on main too): its strip is as wide as the card now.
+  - A menu that opens takes the tip away, as a panel and a dialog do (PR 1's r4, a nit).
   - The portrait's `Voice:` title went: the figure button has lain over it since #968, and the session view says it.
 - **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing.
 - **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.

@@ -152,6 +152,7 @@ export function wireTips(doc = document, win = doc.defaultView) {
   // tip up, and one that went, or that a dialog now lies over, takes it along.
   const redraws = new win.MutationObserver((changes) => {
     if (changes.some((c) => c.attributeName === "open" && c.target.matches("dialog:modal") && !c.target.contains(shown))) return hush();
+    if (changes.some((c) => c.attributeName === "hidden" && c.target.matches("[role='menu']:not([hidden])"))) return hush(); // so has a menu
     if (focused && !stands(focused)) focused = null;
     if (hovered && !stands(hovered)) {
       const said = words.textContent;

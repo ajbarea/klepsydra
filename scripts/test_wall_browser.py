@@ -12502,6 +12502,20 @@ def tooltip_rules(wall):
     got = [now(), page.evaluate("window.__lost")]
     wall.check(got[0] is not None and got[0]["of"] == "settings-open" and got[1] == 0, "a tip stays while the cards slide to new places", got)
     page.close()
+    # A menu that a key opens while the pointer rests on its button: the tip goes, and one Escape shuts the menu.
+    page = open_app(wall, 1920, 1000, motion="reduce")
+    button = "#wall > .card .menu:not([hidden])"
+    page.evaluate("(q) => document.querySelector(q).focus()", button)
+    tip = browser_suite.tip(page, button)
+    menu = "document.querySelector('#session-menu').checkVisibility()"
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(SETTLE_MS)
+    opened = [page.evaluate(menu), now()]
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(100)
+    got = [tip["of"], opened, page.evaluate(menu)]
+    wall.check(got == ["menu", [True, None], False], "a key that opens a menu under a resting pointer hides the tip; one Escape then shuts the menu", got)
+    page.close()
     # A drawer that opens by itself beside the page takes nothing from the pointer: a session starts to need you.
     page = open_app(wall, 1920, 1000, motion="reduce")
     page.evaluate("(s) => window.__channel.onmessage(s)", crowd(3))
