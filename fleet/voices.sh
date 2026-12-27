@@ -151,14 +151,14 @@ if [[ -z $mode ]]; then
         # Turned on by hand since: AJ's choice, as below.
         if [[ $is_on == true ]]; then echo "applied off; keryx is on now (turned on by hand?)"; else echo "applied off"; fi
       elif [[ -n $problem ]]; then
-        echo "$mode was applied, but keryx is off now: $problem (fleet voices $mode turns it on, or says what to fix)"
+        echo "$mode was applied, but keryx is off now: $problem (fleet voices $mode turns it on, or says what to fix)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
         exit 1
       elif [[ $is_on == false ]]; then
         # Turned off by hand since: AJ's choice, named, not a fault.
         echo "applied $mode; keryx is off now (turned off by hand?)"
       elif [[ $is_only != "$want_only" ]]; then
         # Such as a `keryx on` over a broken config, which puts speak_only back to everyone.
-        echo "$mode was applied, but keryx now speaks for other sessions than this mode names (fleet voices $mode sets it right)"
+        echo "$mode was applied, but keryx now speaks for other sessions than this mode names (fleet voices $mode sets it right)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
         exit 1
       else
         echo "applied $mode"
