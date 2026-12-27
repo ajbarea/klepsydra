@@ -772,7 +772,9 @@ whole session (#968): the character standing on the left, and on the right every
 with its lines uncut: its latest message in full (up to 8,000 characters), your last prompt (its first
 300 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Drag the line between the two,
 or reach it with Tab and use Left, Right, Home and End, for a bigger picture or more of the words (#1171): a scene shows more of itself, a tall figure grows until it shows to the waist. It stops where a face would
-be cut or the words would get too narrow, is kept for every character, and a double click puts it back. A narrow window stacks the
+be cut or the words would get too narrow, is kept for every character, and a double click puts it back. Let it go well past where it stops, or press
+Home or End once more, and one side stands alone (#1189): the words over the whole width, which the next view keeps, or the whole character, until the view
+closes. A question that waits and the buttons stay. The tab on the edge, Enter on the line or a drag back brings the other side again. A narrow window stacks the
 two, with no line to drag, and the phone's page has none either. Escape, **Close** or a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
@@ -1664,7 +1666,8 @@ logged": it cannot see a plain `flock`, so it never says free. While an
 older `fleet/heavy.sh`, which logs a run only once it ends, wrote in the last 24
 hours (a worktree not yet rebased), it says "1 or more in use" or "Unknown".
 Commits, PRs opened and merged, and red CI runs sit on the rivers; headless
-and delegated runs share one river at the bottom, which unfolds into lanes.
+and delegated runs share one river at the bottom, which unfolds into lanes. Point
+at a run, or click the river, for each run's name, engine and result.
 
 The streams take the window. Each one shows a face, a name above its water and, only when
 there is something to say, a small tag at the now edge: an ask, an API error, a queue over

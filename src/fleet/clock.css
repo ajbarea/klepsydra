@@ -238,6 +238,9 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 #water-clock .detail img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; object-position: 50% 22%; box-shadow: 0 0 0 3px var(--acc); }
 #water-clock .detail h2 { font: 600 20px/1.2 var(--title); color: var(--ivory); }
 #water-clock .detail .meta { color: var(--text-faint); font-size: 12.5px; }
+/* The day's latest runs: side by side where there is room, so the panel stays low. */
+#water-clock .detail .runs { columns: 340px; column-gap: 22px; max-width: 1140px; font-size: 13px; }
+#water-clock .detail .runs li { break-inside: avoid; overflow-wrap: anywhere; }
 #water-clock .detail .spent { display: flex; height: 14px; margin: 10px 0 6px; border-radius: 3px; overflow: hidden; background: var(--card-bg); max-width: 760px; }
 #water-clock .detail .spent i { display: block; height: 100%; }
 #water-clock .detail .keys { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12.5px; color: var(--text-quiet); }

@@ -476,6 +476,36 @@ test("a session's role is the same for every status: a name or a pane makes a ri
   }
 });
 
+test("a delegated job has a name and stays a run, on the wall and in the day log (#1185)", () => {
+  const states = [[NOW - 900, "working"], [NOW - 60, "done"], [NOW - 30, "ended"]];
+  for (const engine of ["agy", "copilot", "claude"]) {
+    const who = { name: "Bug hunt", engine, repo: "klepsydra", pane: false, orch: false };
+    const day = { v: 1, sessions: { [A]: { states, tools: [], ships: [], who } } };
+    const s = { session_id: A, name: "Bug hunt", engine, status: "ended", status_at: NOW - 30, where: { repo: "klepsydra" } };
+    // Only Claude Code titles its terminal with its name, so only its name says there is one.
+    const want = engine === "claude" ? "agent" : "run";
+    for (const [from, sessions] of [["the log", []], ["the wall", [s]], ["the wall, live", [{ ...s, status: "working" }]]]) {
+      const [a] = fleetDay(day, sessions, [], NOW, TZ).agents;
+      assert.deepEqual([a.role, a.title, a.repo, a.engine], [want, "Bug hunt", "klepsydra", engine], `${engine}, from ${from}`);
+    }
+    const [inPane] = fleetDay({ v: 1, sessions: { [A]: { states, tools: [], ships: [], who: { ...who, pane: true } } } }, [], [], NOW, TZ).agents;
+    assert.equal(inPane.role, "agent", "a locked window is a river, as before");
+  }
+});
+
+test("a delegated job owns no branch, so its caller keeps the PR and red CI (#1185)", () => {
+  const { day, sessions, cards } = sample();
+  day.branch_ships = [[NOW - 100, "pr_open", "klepsydra", "feat/x", 42], [NOW - 90, "ci_red", "klepsydra", "feat/x", 42]];
+  // As the hook leaves its card: the repo it was sent to, no branch. In a pane or not, it began last.
+  for (const pane of [false, true]) for (const engine of ["agy", "copilot"]) {
+    const C = "cccccccc-1111-4222-8333-444444444444";
+    day.sessions[C] = { states: [[NOW - 1900, "working"]], tools: [], ships: [], who: { name: "Review", engine, repo: "klepsydra", branch: null, pane, orch: false } };
+    const fd = fleetDay(day, sessions, cards, NOW, TZ);
+    const got = (id) => fd.agents.find((x) => x.id === id).events.filter((e) => ["pr_open", "ci_red"].includes(e.kind) && e.at > NOW - 200).map((e) => e.kind);
+    assert.deepEqual([got(A), got(C)], [["pr_open", "ci_red"], []], `${engine}, ${pane ? "in a pane" : "none"}`);
+  }
+});
+
 test("an ask counts from its own second: a span cut at now still says who waits", () => {
   for (let lag = 0; lag <= 30; lag += 1) {
     const t = NOW - lag;

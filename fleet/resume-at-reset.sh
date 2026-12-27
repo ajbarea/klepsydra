@@ -754,7 +754,7 @@ done_move() { # PANE KIND RC NEW CTX
 # left ends the turn. Runs every pass, whether or not the
 # screen changed, and writes the hook's file under the hook's own lock, read
 # again there, so no hook write in between is lost; state_at moves with the
-# state, as the hook moves it. A call that ended while the turn still runs
+# state alone, as the hook moves agy's (#1191). A call that ended while the turn still runs
 # leaves the turn its own. `live` is live_shells' count; `st` is eng_state's word.
 # The calls are counted again under the lock: a count that changed while the
 # service waited (a call ended, a hook wrote) leaves this pass to the next.
@@ -768,11 +768,10 @@ agy_state() { # SID LIVE ST PID
       select(.engine == "agy" and (.state == "working" or .state == "done"))
       | if $live > 0 then
           select(.state != "working" or .reason != "background" or .shells_live != $live)
-          | (if .state != "working" or .reason != "background" then .state_at = $now else . end)
+          | (if .state != "working" then .state_at = $now else . end)
           | .state = "working" | .reason = "background" | .shells_live = $live
         elif $st == "busy" then
           select(.state == "working" and (.reason == "background" or (.shells_live // 0) > 0))
-          | (if .reason != null then .state_at = $now else . end)
           | .reason = null | .shells_live = 0
         elif $st == "idle" then
           select(.state == "working" or (.shells_live // 0) > 0 or ((.background // []) | length) > 0)
