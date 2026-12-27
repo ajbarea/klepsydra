@@ -118,29 +118,47 @@ test("his larger picture never costs his words their size: they stay near the wo
 
 test("under his words in a narrow card he is as large as they are, and his words pay for it, never by more than a third (#1186)", () => {
   let seen = 0;
-  for (let w = 860; w <= 2600; w += 20) {
-    for (let h = 700; h <= 1400; h += 20) {
-      const p = at(2, w, h, { face: 0.48 });
-      if (p?.first.form !== "upright") continue;
-      seen++;
-      assert.ok(p.first.words >= Math.max(1, p.cell.words * 0.66), `${w}x${h}: ${p.first.words}, theirs ${p.cell.words}`);
+  for (let n = 2; n <= 9; n++) {
+    for (let w = 860; w <= 2600; w += 20) {
+      for (let h = 700; h <= 1400; h += 20) {
+        const p = at(n, w, h, { face: 0.48 });
+        if (p?.first.form !== "upright") continue;
+        seen++;
+        assert.ok(p.first.words >= Math.max(1, p.cell.words * 0.66), `${n} in ${w}x${h}: ${p.first.words}, theirs ${p.cell.words}`);
+      }
     }
   }
   assert.ok(seen > 100, `${seen} rooms`);
 });
 
-test("as a window's edge is dragged his layout changes once and stays, never back and forth (#1186)", () => {
+test("as a window's lower edge is dragged his layout never goes back and forth (#1186)", () => {
   const back = [];
-  for (const [n, rooms] of [[3, (v) => [1864, v]], [5, (v) => [1864, v]], [3, (v) => [v, 850]], [4, (v) => [v, 1000]], [2, (v) => [889, v]]]) {
-    let seen = [];
-    for (let v = 700; v <= 1400; v += 2) {
+  for (const [n, rooms] of [889, 1680, 1864, 2504, 3384, 3784].flatMap((w) => [2, 3, 4, 5, 6].map((n) => [n, (v) => [w, v]]))) {
+    const seen = {}; // his layouts in each shape of the wall, which has its own turns
+    for (let v = 700; v <= 1400; v++) {
       const p = at(n, ...rooms(v), { face: 0.48 });
-      const now = p && `${p.cols}, ${p.block}, ${p.first.form}`;
-      if (now !== seen.at(-1)) seen = [...seen, now];
+      if (!p) continue;
+      const his = (seen[`${p.cols}, ${p.block}`] ??= []);
+      if (p.first.form !== his.at(-1)) his.push(p.first.form);
     }
-    if (new Set(seen).size !== seen.length) back.push([n, rooms(0), seen]);
+    for (const his of Object.values(seen)) if (new Set(his).size !== his.length) back.push([n, rooms(0), his]);
   }
   assert.deepEqual(back, []);
+});
+
+test("on a very wide window his larger picture never takes the room his words need, which would shrink the whole wall (#1186)", () => {
+  let seen = 0;
+  for (const w of [1864, 2504, 3384, 3784]) {
+    for (let h = 700; h <= 1400; h += 2) {
+      for (const n of [2, 3, 4]) {
+        const p = at(n, w, h, { face: 0.48 });
+        if (!p) continue;
+        seen++;
+        assert.ok(p.first.holds(0.8, Math.ceil), `${n} in ${w}x${h}: ${p.first.form}`);
+      }
+    }
+  }
+  assert.ok(seen > 3000, `${seen} rooms`);
 });
 
 test("where his picture runs past its column no line is drawn at it, and it shows all that theirs do (#1186)", () => {

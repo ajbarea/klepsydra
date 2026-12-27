@@ -101,6 +101,7 @@ const SIDE = 0.46; // the most of its card's width a worker's figure takes besid
 const UPRIGHT = 0.72; // and under them
 const LOW = 300; // the orchestrator's crest stands on his frame, over the card's top edge, in a card lower than this
 const WIDE = 1.4; // a room this much wider than high is a whole window, not half of one
+const LEAST = 0.8; // words reckoned smaller than this do not fit their card: what is reckoned is a long message, and a tight card gives rows up
 const ALIKE = 0.9; // a shape whose figures come this close to the largest ones' is as good: then the fewest columns
 const between = (least, x, most) => Math.min(most, Math.max(least, x));
 
@@ -135,7 +136,7 @@ function scaleFor(most, holds) {
 /** The same with no step, and a part of a line for a part, to compare two cards: sizes in steps trade places over and over as a window grows. */
 function smoothScale(most, holds) {
   let [low, high] = [0, most];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 48; i++) {
     const t = (low + high) / 2;
     if (holds(t, (lines) => lines + 0.5)) low = t;
     else high = t;
@@ -177,7 +178,7 @@ function leadCell(w, h, over, cell, aspect, face, split, wide) {
   // The least column: a worker's own, or in a broad card what his head takes at their scale.
   const least = wide ? 0 : broad ? (cell.fig / WORKER) * aspect * (face && edge) + OUT[0] - OUT[1] : w * SIDE;
   const beside = Math.min((tall + over) * aspect, Math.max(lw * (split ? 0.6 : broad ? 0.42 : 0.47), least));
-  const below = large ? Math.min(tall * 0.68 * aspect, lw * 0.5) : wide ? tall * 0.58 * aspect : Math.min(tall * (face ? 0.62 : 0.58), (w * UPRIGHT) / WORKER) * aspect;
+  const below = large ? Math.min(tall * 0.68 * aspect, lw * 0.5) : wide ? tall * 0.58 * aspect : Math.min(tall * (face ? 0.62 : 0.58), (w * UPRIGHT) / WORKER + 2 * UNDER) * aspect;
   const stood = () => {
     const fig = Math.min(below, lw * 0.94);
     const art = wide ? fig : large ? picture(fig) : face ? below : fig;
@@ -195,7 +196,7 @@ function leadCell(w, h, over, cell, aspect, face, split, wide) {
       const col = (room - 40) / 2 / t;
       return col >= 220 && wordsHeight(col, plate, false, round) * t <= tall && round((220 * 7) / col) * 21 * t + 20 * t <= tall;
     };
-    return { w, h, bar, fig, art, high: Math.min(art / aspect, tall + over), out: out(art, fig), words: scaleFor(3, holds), holds, form: broad ? "broad" : "side" };
+    return { w, h, bar, fig, art, high: Math.min(art / aspect, tall + 2 * FRAME + over), out: out(art, fig), words: scaleFor(3, holds), holds, form: broad ? "broad" : "side" };
   };
   if (split) return sat();
   // Where he stands larger, but not where his words would then be smaller than theirs while the other leaves them more.
@@ -203,6 +204,7 @@ function leadCell(w, h, over, cell, aspect, face, split, wide) {
   const size = (card, most = 3) => smoothScale(most, card.holds);
   if (wide || size(first) >= size(cell, 2.1) * ALIKE) return first;
   const second = other();
+  if (!first.holds(LEAST, Math.ceil) && size(second) >= 1) return second; // or no full card would fit, his nor theirs
   return size(second) > size(first) && second.high >= Math.min(first.high, cell.fig / WORKER, cell.h - BAR * bar + over) ? second : first;
 }
 
