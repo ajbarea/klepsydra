@@ -384,7 +384,8 @@ plain_said() { # WHOSE
 pane_paste() { # PANE
   plain_text "pane=$1" || return 1
   plain_said "pane=$1"
-  printf '%s' "$PLAIN" | t load-buffer -b "fleet-$$" - || return 1
+  # No pipe: under a caller's pipefail, a tmux that ends before printf does would fail a paste it took.
+  t load-buffer -b "fleet-$$" - < <(printf '%s' "$PLAIN") || return 1
   # fleet schedule's send: from the paste on, a timeout may leave the text typed.
   # A mark that cannot be written never stops the paste.
   [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :

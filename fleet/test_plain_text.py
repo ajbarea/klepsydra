@@ -667,7 +667,7 @@ MUTANTS = [
     ("plain_text.py", 'out.append(written(ch))\n            kept = ""', "out.append(written(ch))", "Cleaned.test_what_nobody_can_see_is_written_out"),
     ("plain_text.py", "FLAG.match(text, i)", "None", "Cleaned.test_real_text_is_unchanged"),
     ("plain_text.py", 'if ch == "\\u00ad" or (ch == "\\ufeff" and i == 0):', "if False:", "Cleaned.test_a_soft_hyphen_and_a_leading_byte_order_mark_go"),
-    ("lib.sh", "printf '%s' \"$PLAIN\" | t load-buffer", "t load-buffer", "Pane.test_send_real_text_arrives_byte_for_byte"),
+    ("lib.sh", "- < <(printf '%s' \"$PLAIN\") || return 1", '- <<<"$PLAIN" || return 1', "Pane.test_send_real_text_arrives_byte_for_byte"),
     ("lib.sh", "[[ $raw != *[!$'\\t\\n'\\ -~]* ]]", "true", "Pane.test_send_a_paste_end_in_the_text_ends_no_paste"),
     ("lib.sh", "elif [[ $raw !=", "elif false && [[ $raw !=", "Pane.test_when_the_cleaner_fails_nothing_is_pasted_and_plain_words_still_go"),
     ("lib.sh", "{ printf '\\0'; cat; }", ":", "Pane.test_an_inbox_file_and_a_brief"),
