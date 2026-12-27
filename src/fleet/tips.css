@@ -1,7 +1,7 @@
 /* The app's tooltip (tips.js): one box in the browser's top layer, over any drawer or dialog. The browser places it
    beside the element it speaks for, which showPopover names as its anchor: under it, else over it, else to a side,
-   else on it. It takes no press, which goes to what lies under it. It slides along the window's edge before it would leave it, and goes while its element is scrolled out of
-   sight (anchor positioning, Chromium 125+, as #new-menu). */
+   else on it. It takes no press, which goes to what lies under it. It slides along the window's edge before it would
+   leave it, and goes while its element is scrolled out of sight (anchor positioning, Chromium 125+, as #new-menu). */
 .tip-box {
   inset: auto; margin: 8px; box-sizing: border-box; width: max-content; max-width: min(320px, calc(100vw - 16px));
   position-area: bottom; position-try-fallbacks: flip-block, left, right, center; position-visibility: anchors-visible;

@@ -144,6 +144,7 @@ test("a browser's own tooltip is found, however it is written, and no other titl
     [NEW, 'b.title = "Close";'], [NEW, "note.textContent = note.title = words;"], [NEW, 'row.querySelector(".x").title = c.why ?? "";'], [NEW, 'b.setAttribute("title", "Close");'], [NEW, "box.innerHTML = `<i class=\"x\" title=\"${words}\"></i>`;"],
     [NEW, 'const b = make("b", { className: "x", title: words });'], [NEW, 'const b = Object.assign(document.createElement("b"), { textContent: "x", title: words });'], [NEW, 'const b = el("b", null, name, { title: words, "aria-hidden": "true" });'], [NEW, 'const b = node("b", href ? { cls: "x", title: href } : {});'], [NEW, "const b = make(`b`, { id: `${x}`, title: words });"],
     [NEW, 'b["title"] = "Close";'], [NEW, 'b.title ||= "Close";'], [NEW, 'const b = make("b", { title });'], [NEW, 'const b = make("b", { title, id: "x" });'],
+    [NEW, 'const b = button({ className: "x", title: words });'], [WALL, '<b title = "Close">x</b>'],
   ];
   for (const [file, text] of set) assert.deepEqual(adds(file, text), ["title 1"], text);
   const fine = [

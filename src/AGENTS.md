@@ -115,6 +115,7 @@ Look for these yourself, in your own work and in review:
 - a color a script names in words (`"red"`) or builds from pieces
 - a new token that has no light value and needs one
 - a time or shortcut written one more way
+- a `title` that `Object.assign` gives an element already made, or that follows a function's body among its properties
 - an icon button with no tooltip at all, in a place that `tooltips_wide` in `scripts/test_wall_browser.py` does not open
 
 ## Before you finish

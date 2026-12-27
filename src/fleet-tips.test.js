@@ -142,7 +142,10 @@ class Model {
   }
   pass(ms) {
     this.now += ms;
-    if (this.turns && this.turns.at <= this.now) [this.hover, this.turns] = [this.turns.name === "text" && !this.cut ? null : this.turns.name, null];
+    if (this.turns && this.turns.at <= this.now) {
+      [this.hover, this.turns] = [this.turns.name === "text" && !this.cut ? null : this.turns.name, null];
+      if (this.hover) this.mover = null; // a hover that shows is an input after the key
+    }
   }
   hush() {
     this.hover = this.kbd = this.turns = null;
@@ -163,7 +166,7 @@ function rng(seed) {
   };
 }
 
-const STEPS = ["point", "point", "wide", "text", "text", "cut", "whole", "away", "out", "slide", "nudge", "onTip", "onTip", "onWay", "drag", "press", "tab", "tab", "arrow", "tabTaken", "script", "esc", "escMod", "key", "cycle", "redraw", "gone", "scrolled", "tick", "near", "long", "long"];
+const STEPS = ["point", "point", "wide", "text", "text", "cut", "whole", "away", "out", "slide", "nudge", "onTip", "onTip", "onWay", "drag", "press", "tab", "tab", "arrow", "tabTaken", "script", "esc", "escMod", "key", "cycle", "redraw", "gone", "scrolled", "panel", "tick", "near", "long", "long"];
 const tipOf = (el) => (el?.tip || el?.name === "text" ? el.name : null); // what may have one
 
 function step(w, m, what, pick) {
@@ -180,7 +183,7 @@ function step(w, m, what, pick) {
   };
   const held = () => m.shown !== null && w.spot && [true, false].some((up) => w.spot.x === onto(up).x && w.spot.y === onto(up).y);
   const moved = () => {
-    if (held()) [m.on, m.hover, m.turns] = [m.shown, m.shown, null];
+    if (held()) [m.on, m.hover, m.turns, m.mover] = [m.shown, m.shown, null, null];
     else m.rest(w.spot && tipOf(w.under(w.spot)));
   };
   if (what === "cut" || what === "whole") {
@@ -224,6 +227,15 @@ function step(w, m, what, pick) {
     w.sight(true);
     assert.equal(w.drawn(), m.shown);
     w.sight(true, false);
+    m.hush();
+  } else if (what === "panel") {
+    for (const newState of ["closed", "open"]) {
+      w.fire("beforetoggle", { newState, target: w.box }); // its own coming and going
+      assert.equal(w.drawn(), m.shown);
+    }
+    w.fire("beforetoggle", { newState: "closed", target: element("ci") });
+    assert.equal(w.drawn(), m.shown);
+    w.fire("beforetoggle", { newState: "open", target: element("ci") });
     m.hush();
   } else if (what === "tab" || what === "arrow") {
     const key = what === "tab" ? "Tab" : pick(["ArrowRight", "Home"]);
@@ -460,6 +472,27 @@ test("Tab on a button whose own label is cut says it whole; on anything else wit
     w.fire("keydown", { key: "Tab" });
     w.land(w.ring[0]);
     assert.equal(w.drawn(), want);
+  }
+}));
+
+test("a redraw that gives a button its focus back takes nothing from the pointer (WCAG 1.4.13)", timed(() => {
+  assert.equal(after(["tab"], ["tab"], ["point", "ledger"], ["long"], ["script", "needs"], ["script", "agents"]), "ledger");
+  assert.equal(after(["tab"], ["tab"], ["onTip"], ["script", "needs"], ["script", "day"]), "agents", "nor from one that rests on a tip");
+}));
+
+test("the pointer can go to the tip on whichever side it stands", timed(() => {
+  for (const [side, at] of [["over", [20, -20, 8, 8]], ["left", [-20, 0, 20, 8]], ["right", [60, 0, 20, 8]]]) {
+    const w = page();
+    w.box.at = () => at;
+    for (const el of w.all()) if (el !== w.buttons[1]) el.at = () => [500, 500, 1, 1];
+    w.move(w.middle(w.buttons[1]));
+    mock.timers.tick(TIP_HOVER_MS);
+    const [b, t] = [w.middle(w.buttons[1]), { x: at[0] + at[2] / 2, y: at[1] + at[3] / 2 }];
+    for (const spot of [{ x: (b.x + t.x) / 2, y: (b.y + t.y) / 2 }, t]) {
+      w.move(spot);
+      mock.timers.tick(10_000);
+      assert.equal(w.drawn(), "day", side);
+    }
   }
 }));
 
