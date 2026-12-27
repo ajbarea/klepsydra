@@ -45,6 +45,29 @@
 - **Reviewed**: r1 (fresh Opus, 2a3c720e): 1 Should-fix (a finger down after a palm left the drag stuck), 7 nits (rules without a test, no line in high contrast at rest, docs); all fixed. r2 (94006d49): clean; 3 nits, two fixed (a key or a drag against a limit overwrote the kept share; no test held a second pointer off), one left (above).
 - **Next**: #1180: a look at r2's fixes, green CI, merge. The app needs a build.
 
+## Branch feat/forge-data (#1174, part 1): what the board needs to know, and no view yet
+- **Slice**: the queue file's lines as jobs. `jobfile.rs` reads them, `jobs.rs` adds ages and what GitHub says, `jobs_subscribe` sends one view, `src/fleet/jobs.js` says who is on a job. `ci_watch.py` gives `ci.json` two lists, `pulls` and `merged`. The format is docs/fleet.md, "The queue file".
+- **Decided**:
+  - Fields sit in one pair of braces after the bold name: today's lines have none there, so old lines read as before. A field that cannot be read is left out and noted; the job stays.
+  - One reader, in Rust: its notes reach the view, so a second one for a check was taken out in review. `queue.jsonl` holds its cases, one a line.
+  - The mark on a line counts over its section, with a note, since it says what the job is doing now.
+  - A link has no state from the file: a mark near it belongs to it or to its neighbor, and only GitHub knows. `x#7` and `lab/x#7` are one link when the line names one owner.
+  - A block of code is text; one that never closes is a line with a note, so it hides no job. The same for a comment: one is unclosed when another starts before its end.
+  - `craft:` with a word that is no craft reads as "none", with a note.
+  - No new poll: a PR's CI comes from the runs already read at its head, Done from the issue list already read for the day's figures. Only a repo's first pass, or one after the watch was off, reads that list back over three days.
+  - A line that was there before the record began has a null age, never "just now".
+  - The age record is of one queue file, by a hash of its path; another file begins its own. A line is forgotten a week after a read first missed it, so time with the app off does not count.
+  - A line's age is kept by a hash of its name in `queue-seen.json`, so no private word is copied. `moved_at` is when it came to its section: "running for" and "moved since you looked" can use it.
+  - The queue file is read when its watch, its time or its length says it changed, not on each 5 s pass. One under 2 s old is read again, since two writes can share a tick.
+  - The view never goes near `phone.rs`. The phone keeps its count of 📋 lines.
+  - Who is on a job: "nobody" only when the file says so. A name no live session has, or two have, is "unknown".
+- # research(2026-12): a code fence is three or more of one sign, indented three spaces at most, and closes with as many or more (spec.commonmark.org/0.31.2/#fenced-code-blocks). The issue list has pull requests with `merged_at`, title and body (docs.github.com/en/rest/issues/issues).
+- **The view must know**: one agent's helpers share its session, so a job done by a helper has no state, last line or question of its own. Who made a merged pull request is not known. CI is GitHub Actions only. A character's name matches in the theme worn alone. Ages start when the app first runs this version.
+- **Verify**: `cargo test -p klepsydra-fleet --lib -- jobfile jobs:: queue ci::`; `node --test src/fleet-jobs.test.js`; `python3 -I fleet/test_ci_watch.py Board`.
+- **Reviewed**: r1 (1a0bfcd9): 1 Blocking (a link's guessed state), 4 Should-fix, 4 nits; all fixed, and the Python check, its hook and its tests taken out.
+- **Reviewed**: r2 (459ed75d): 2 Should-fix (a job written wrong under another was swallowed; `## Next (3)` read as no work by `keepalive.sh`), 4 nits; all fixed, `queue_note` in `lib.sh` too, which had the same pattern.
+- **Next**: review r3, green CI, merge, `fleet install` and an app build. Then the orchestrator writes the fields into the real file, and part 2 builds the view.
+
 ## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
 - **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
 - **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.
@@ -64,6 +87,21 @@
 - **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
 - **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left). r2 (fresh Opus, 8d15dd5d): clean, one nit (Left). CI on 5d1b36ee: four browser cases still read `title` (`ci_watch`, `partial_mark`, `drawer_tables`, `ask_keeps_the_tool_name`); they read the app's tooltip now, and `ci_watch` hovers it.
 - **Merged** Dec 27, 2026 (#1169); #1127 is closed. The app needs a build.
+
+## Branch fix/voices-1166 (#1166): Voices follows keryx 0.14.0
+- **Slice**: a `config.json` keryx cannot read is off. `voices.rs` reads the file by keryx's rules and shows Off with the reason; `voices.sh` asks `keryx status` before and after a change and records a mode only when keryx holds it.
+- **Decided**:
+  - `voices.sh` never parses keryx's config: `keryx status` takes about 0.5 s and starts no daemon. Its exit code is no answer (1 when any setup check fails), its JSON is.
+  - Settings does read the file: asking would start processes on each open. `src-tauri/fleet/tests/voices_rules.rs` runs keryx's `Config.load` on the same files; CI's Linux Rust job checks out keryx main for it, so a new keryx setting turns it red.
+  - What only Python's parser may read (NaN, half a surrogate pair, deep nesting) and a file over 64 KB show "unknown", never a guess.
+  - `voices.applied` goes before the first change, so a run that fails or is killed leaves no mode applied; who may speak is set before keryx is turned on.
+  - A click shows "Saved; keryx is being set."; `voices_settled` answers when the run ends and the row is read again.
+  - Off over a broken file still runs `keryx off`: keryx 0.13.0 in an open session takes that file as on.
+- **Verify**: `fleet heavy cargo test -p klepsydra-fleet voices` in `src-tauri`; `make test-fleet FLEET_SHARD=misc`.
+  - keryx's config says off before its daemon has ended, so `voices.sh` writes `off_failed` into `keryx-paths.json` before `keryx off` and takes it out once a mode is set; `missing` there says that no keryx is installed.
+- **Left**: a `keryx off` by hand that does not stop shows as Off in Settings (only `--check` asks keryx). A `fleet voices` that never starts (no WSL, no fleet commands) shows keryx's state beside the saved mode, its reason only in the app's log.
+- **Reviewed**: r1 (6b25f3b3): 2 Should-fix (a failed re-apply kept the mode applied; a click showed a mode keryx did not hold), 3 nits. r2 (50b593c0): 2 Should-fix (a failed Off shown as Off; an untested check), 2 nits. All fixed.
+- **Next**: PR #1176: a fresh review, green CI, merge. The app needs a build, the fleet scripts an install.
 
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
 - **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.

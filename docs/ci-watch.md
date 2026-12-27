@@ -101,6 +101,17 @@ with the newest sample 24 to 26 hours old. A sample keeps its counts per repo fo
 briefing files, shows `?` for what it lacks and withholds every net
 change, as does a stale reading.
 
+For the board (#1174) `ci.json` also has two lists, cut from the answers above, so an ordinary pass asks for nothing more:
+
+- `pulls`: each open pull request's CI, by the newest run of each active workflow at its head that ended well or badly or is still going. `failed` when
+  one failed, else `running`, else `passed`; `none` with no such run. A repo that is not read keeps its last ones for 15 minutes (`PULLS_KEEP_S`).
+  Only GitHub Actions counts, not another service's checks.
+- `merged`: the pull requests merged in the last three days (`DONE_KEEP_S`), 300 at most, each with its title, its time, whether a bot opened it, and its
+  result: the first line of its body that starts with `Result:`, not one in a comment or a code block. `ci/open-work.json` keeps them, so only
+  the first pass over a repo, or one after the watch was off, reads the issue list further back.
+
+Neither reaches the wall's CI view or the phone: `ci.rs` passes on only the keys it names.
+
 The watcher logs
 one JSON line per decision to `log/ci.log` in the fleet's state folder (rotated
 past 1 MiB, four kept). `ci_run` is GitHub's run; `run_id` is the watcher's own process. `make install-fleet` installs it as the

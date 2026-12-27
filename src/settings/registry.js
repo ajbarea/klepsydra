@@ -21,6 +21,8 @@
 // the rows an Undo puts back before it. `undoTo: "start"`: an Undo gives it what
 // it held before the reset began, not what the others had made of it by its turn.
 // `lands(invoke)`: what it will hold once those in `after` have their defaults.
+// `settled(invoke, raw)`: for a write the app goes on with once it has answered `raw`, resolves true
+// when that has ended: the page then reads the row again.
 // `phone`: the phone wall's Settings offers the row too (fleet/phonelook.js), starting at `start`,
 // else as the PC's, and `without` the choices a phone has no use for.
 
@@ -218,6 +220,7 @@ export const ROWS = [
     control: { type: "seg", options: VOICE_MODES },
     read: (invoke) => invoke("get_voices_mode"),
     write: (invoke, mode) => invoke("set_voices_mode", { mode: String(mode) }),
+    settled: async (invoke, raw) => Boolean(raw?.setting) && (await invoke("voices_settled"), true),
     // keryx's live state: no mode selected when none matches it, and why.
     view: (shown) => ({ value: shown?.tick ?? null, note: shown?.says ?? "" }),
     fallback: "heph",
