@@ -6,8 +6,15 @@
   - A file is 12 MB at the median and 354 MB at most; one line can be 4.7 MB. So it is read from its end, in pieces of a fixed size (`bounded::read_from`), and a line longer than a piece is stepped over.
   - The person's words are `type: user`, text, `origin.kind: human`, and a `queued_command` attachment for what was typed while a turn ran. `task-notification`, `peer`, `isMeta` and `isCompactSummary` lines are a machine's.
   - The agent's answers are `type: assistant` with `text`. `tool_use` lines are counted into one quiet line; `thinking` is not shown.
-  - The session's own file has `transcript_path` (a path in Linux; the app reads the data folder from Windows, so the path has to be mapped through that folder's own root). Antigravity and Copilot write files of other shapes.
-- **Next**: the reader in `src-tauri/fleet/src/chat.rs` with its limits and tests, then the command, then the view. Starts after #1186 is merged.
+  - Each live session's file names `transcript_path` and its `host.distro`. From Windows that is `\\\\wsl.localhost\\DISTRO` and the path ([Microsoft: file systems](https://learn.microsoft.com/en-us/windows/wsl/filesystems)): one file opened, no process started, no folder searched. The share is slow, so a read has a budget.
+  - Antigravity's `transcript_full.jsonl` holds `USER_INPUT` (source `USER_EXPLICIT`) and `PLANNER_RESPONSE` (`content` is the answer, `tool_calls` the runs). Copilot's session file names no transcript, so its view stays as it is.
+- **Decided**:
+  - `chat.rs` reads back from an offset to a line's start and gives messages with the offset to go on from. A line longer than the window doubles the window up to a limit, then is stepped over. A line with no end yet is left for the next read. Newer messages are read the same way from the last offset.
+  - One quiet line for the tool runs between two answers. No thinking, as in the Normal view of [Claude's desktop app](https://code.claude.com/docs/en/desktop#switch-view-modes).
+  - The view sets its own scroll place when older messages come in at the top: the browser's [scroll anchoring](https://drafts.csswg.org/css-scroll-anchoring/) does nothing at offset 0.
+  - Not `role="log"`: that is a live region whose news comes at the end ([MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Roles/log_role)), so older messages would be read aloud.
+  - PC window only: a Tauri command, no route in `phone.rs`, and a test that says so.
+- **Next**: `src-tauri/fleet/src/chat.rs` with its tests, then the command, then the view. Merge after #1186.
 
 ## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
 - **Slice**: `fleet/delegate.sh` keeps one `name` in `meta.json` (`--name`, else the task's first line with words; `plain_name`). `ls` and an interactive lane's pane title read it there. `hooks/klepsydra-engine.sh` finds the record beside the snapshot folder and hands the card's hook the name and the repo. The Timeline names each run with its engine and result, in its card and in the panel a click on the row opens.
