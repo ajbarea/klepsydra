@@ -12,6 +12,8 @@ pub mod health;
 pub mod hidden;
 pub mod history;
 pub mod hub;
+pub mod jobfile;
+pub mod jobs;
 pub mod last_run;
 pub mod ledger;
 pub mod logfmt;

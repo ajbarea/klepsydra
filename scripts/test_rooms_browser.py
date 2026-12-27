@@ -301,8 +301,8 @@ def view_switch(run, browser, port, needs):
         group = page.get_by_role("group", name="View", exact=True)
         names = group.get_by_role("button").evaluate_all("(bs) => bs.map((b) => b.id)")
         run.check(names == ["agents-pill", "day-pill"], f"{tag}: one group named View holds the two segments, Needs you outside it", names)
-        named = [group.get_by_role("button", name=n, exact=True, pressed=p).count() for n, p in (("Agents", True), ("Today", False))]
-        run.check(named == [1, 1], f"{tag}: a screen reader hears Agents (pressed) and Today (not pressed)", named)
+        named = [group.get_by_role("button", name=n, exact=True, pressed=p).count() for n, p in (("Agents", True), ("Timeline", False))]
+        run.check(named == [1, 1], f"{tag}: a screen reader hears Agents (pressed) and Timeline (not pressed)", named)
         text = page.evaluate("[document.getElementById('agents-pill').textContent, document.querySelectorAll('#agents-pill .rp-count').length]")
         run.check(not any(ch.isdigit() for ch in text[0]) and text[1] == 0, f"{tag}: Agents carries no working count (the tally says it)", text)
         seg = page.evaluate("[...document.querySelectorAll('.vs-seg')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height), b.querySelector('svg') ? 1 : 0]; })")
@@ -1488,7 +1488,7 @@ def key_sheet(run, browser, port, needs):
 
     page.focus("#day-pill")
     got = press("?")
-    run.check(got["open"] and got["first"] == "Today's streams" and {"W", "A", "S", "D", "Esc", "?"} <= set(got["keys"]), "the sheet: ? opens it over Streams, its keys first", got)
+    run.check(got["open"] and got["first"] == "The Timeline" and {"W", "A", "S", "D", "Esc", "?"} <= set(got["keys"]), "the sheet: ? opens it over Streams, its keys first", got)
     run.check(got["groups"] == 5 and got["focus"] == "ks-close", "the sheet: the other views follow, and its Close has the focus", got)
     got = press("t")
     run.check(got["open"] and page.evaluate("document.body.dataset.view") == "day", "the sheet: the keys behind it rest", got)

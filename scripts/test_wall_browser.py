@@ -3184,6 +3184,27 @@ def frame_passes_behind_him(wall):
         page.close()
 
 
+def bar_clears_the_ring(wall):
+    """#1175: the orchestrator's bar is cut inside his card's frame; the focus ring of every button in it stays whole."""
+    for width, height, n, density in ((1920, 1000, 16, "comfortable"), (1020, 1050, 3, "comfortable"), (1920, 1000, 5, "auto")):
+        page = open_app(wall, width, height, init="window.__layout = 'B';")
+        pick(page, density)
+        snap = crowd(n)
+        refill(page, snap)
+        settled_in(page, snap)
+        got = page.evaluate("""() => {
+          const bar = document.querySelector('.card.orchestrator > .actions'), r = bar.getBoundingClientRect();
+          const clip = getComputedStyle(bar).clipPath, cut = clip === 'none' ? 0 : parseFloat(clip.match(/inset\\(\\S+ \\S+ (\\S+)/)[1]);
+          return [...bar.querySelectorAll('button')].filter((b) => b.checkVisibility()).map((b) => {
+            b.focus({ focusVisible: true });
+            const s = getComputedStyle(b), ring = parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset);
+            return [b.className, s.outlineStyle, Math.round((r.bottom - cut - b.getBoundingClientRect().bottom - ring) * 10) / 10];
+          });
+        }""")
+        wall.check(got and all(style == "solid" and room >= 0 for _, style, room in got), f"{n} at {width}x{height}, {density}: the bar's buttons keep their whole focus ring", got)
+        page.close()
+
+
 def hero_comes_back_from_compact(wall):
     """#388, #968: a wall shown compact (a short window) turns to full cards again once the window grows enough, in one
     step: no size in between is ever painted. Choosing Comfortable from Compact is one step too."""
@@ -11695,6 +11716,40 @@ def settings_late_read(wall):
     page.close()
 
 
+def settings_voices_settle(wall):
+    """A mode just saved is not yet what keryx does: the row says so, then shows
+    what keryx did, with no click or focus (#1176 review). Of two choices only
+    the newer one's end counts."""
+    page = open_app(wall, init=SETTINGS_ANSWERS + """
+      window.__ends = [];
+      window.__answers.set_voices_mode = (a) => ({ tick: a.mode, says: 'Saved; keryx is being set.', setting: true });
+      window.__answers.voices_settled = () => new Promise((r) => window.__ends.push(r));
+    """, path="src/wall.html#settings")
+    row = "() => [document.querySelector('#row-voices_mode [aria-checked=true]')?.dataset.value ?? null, document.getElementById('note-voices_mode').textContent]"
+    page.wait_for_function("document.getElementById('note-voices_mode').textContent.startsWith('keryx now')")
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_function("window.__ends.length === 1")
+    got = page.evaluate(row)
+    wall.check(got == ["everyone", "Saved; keryx is being set."], "a mode just saved says keryx is being set", got)
+    page.click("#row-voices_mode [data-value=heph]")
+    page.wait_for_function("window.__ends.length === 2")
+    page.evaluate("() => { window.__answers.get_voices_mode = { tick: 'off', says: 'keryx now: Off; saved: Orchestrator only' }; window.__ends[0](); }")
+    page.wait_for_timeout(150)
+    got = page.evaluate(row)
+    wall.check(got == ["heph", "Saved; keryx is being set."], "the end of an older choice's run changes nothing", got)
+    page.evaluate("window.__ends[1]()")
+    page.wait_for_timeout(150)
+    got = page.evaluate(row)
+    wall.check(got == ["off", "keryx now: Off; saved: Orchestrator only"], "once the run has ended the row shows what keryx does", got)
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_function("window.__ends.length === 3")
+    page.evaluate("() => { window.__answers.get_voices_mode = () => Promise.reject('no answer'); window.__ends[2](); }")
+    page.wait_for_timeout(150)
+    got = page.evaluate(row)
+    wall.check(got == [None, "Not read: no answer"], "what keryx does could not be read: no mode is shown as set", got)
+    page.close()
+
+
 def settings_slow_theme(wall):
     """A character set whose file never answers holds no other pick back: it
     says it is loading, and a later pick is worn and saved at once."""
@@ -13065,6 +13120,7 @@ def main() -> int:
             cards_fill_odd_windows,
             one_card_shrinks_no_wall,
             frame_passes_behind_him,
+            bar_clears_the_ring,
             served_lead_card_spans,
             bar_of_comfortable,
             note_clear_of_exchange,
@@ -13223,6 +13279,7 @@ def main() -> int:
             settings_preview_after_click,
             settings_by_hash,
             settings_late_read,
+            settings_voices_settle,
             settings_text_and_reset,
             settings_keys_and_place,
             settings_accessible,

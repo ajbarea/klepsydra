@@ -202,9 +202,9 @@ const button = (doc, cls, text, label) => {
  * puts text on the clipboard; `onLayout(layout)` runs after each switch,
  * `onView(view)` after the view in the wall's place changes, which Amber
  * Door's drawer opening or shutting beside it does not;
- * `poolShows()` whether Today is on screen with its amber pool, which then
+ * `poolShows()` whether the Timeline is on screen with its amber pool, which then
  * answers a new ask itself, unless the drawer lies over it; `escapeHeld()`
- * whether Today takes Escape for itself first (a card, a pinned stream);
+ * whether the Timeline takes Escape for itself first (a card, a pinned stream);
  * `tips` is the page's tooltip (tips.js wireTips), which has Escape first while it shows.
  */
 export function createRooms({
@@ -311,7 +311,7 @@ export function createRooms({
     }
   }
 
-  /** Whether Esc has something else to do before it leaves Today: a drawer, a card, a pinned stream, a message, or the tip of another button. */
+  /** Whether Esc has something else to do before it leaves the Timeline: a drawer, a card, a pinned stream, a message, or the tip of another button. */
   const escTaken = () => (at.open && inDrawer()) || escapeHeld() || toastCtl.count() > 0 || Boolean(doc.activeElement?.closest?.("dialog[open]"))
     || tipOff(agentsPill);
   /** Whether a tip other than `mine`'s shows: Escape hides that first. */
@@ -553,13 +553,13 @@ export function createRooms({
 
   // Every change of state, layout or width ends here, the side panel's own
   // open and shut too, so the caller always hears of a new view in the wall's
-  // place (Today's loop stops on leaving, and never for a drawer beside it).
+  // place (the Timeline's loop stops on leaving, and never for a drawer beside it).
   function settle() {
     paint();
     if (shown() === told) return;
     told = shown();
     onView(told);
-    paintKeys(); // Today, shown again, still holds the stream pinned before
+    paintKeys(); // the Timeline, shown again, still holds the stream pinned before
   }
   // At phone width Needs you is a page in every layout, and the drawer again past it.
   phone.addEventListener("change", () => setLayout(layout));
@@ -890,7 +890,7 @@ export function createRooms({
       if (!snapshot) return;
       const events = transitions(before, sessions);
       before = new Map(sessions.map((s) => [s.session_id, s.status]));
-      // One in sight has said so: a finish on its card, a block in Today's own pool, which rises with Answer in it.
+      // One in sight has said so: a finish on its card, a block in the Timeline's own pool, which rises with Answer in it.
       const seen = ({ id, kind }) => !modal && !over() && (kind === "blocked" ? poolShows() : shown() === "agents" && inSight(id));
       const first = events.find((e) => !seen(e));
       if (!first) return;
@@ -932,7 +932,7 @@ export function createRooms({
     },
     /** Whether key press `e` is the open drawer's and not the streams' beside it: any in the drawer or while it hides them, and Escape anywhere. */
     takesKey: (e) => at.open && (inside(e.target) || e.key === "Escape" || panel.view === "full"),
-    /** What took Escape in Today changed: the header's keys again. */
+    /** What took Escape in the Timeline changed: the header's keys again. */
     paintKeys,
     /** What the "?" sheet asks: the view the keys act on, and the one beside its drawer, whose keys come first while the focus is outside that. */
     keysAt: () => ({ view: at.open ? "needs" : at.base, beside: at.open && inDrawer() && panel.view !== "full" && !inside(doc.activeElement) ? at.base : null, layout }),

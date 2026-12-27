@@ -30,8 +30,8 @@ pub const LINUX_EXE: &str = "/bin/bash";
 const SCRIPT: &str = ".claude/klepsydra-launch.sh";
 /// Longest wait for wsl.exe to finish: a cold WSL start alone can take 20 s.
 const TIMEOUT: Duration = Duration::from_secs(45);
-/// Longest wait for `fleet voices`: two keryx calls of up to 120 s each. A run
-/// past it goes on; the next resume pass applies what it misses.
+/// Longest wait for `fleet voices`, whose keryx calls take 240 s together at
+/// most. A run past it goes on; the next resume pass applies what it misses.
 const VOICES_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest wait for a Jump, whose session already runs in a started WSL: long
 /// enough for a refused interop connection to report its own error.
@@ -195,6 +195,14 @@ pub fn apply_voices() {
             );
         });
     });
+}
+
+/// Wait until keryx has been set to each mode saved so far, or that failed
+/// (blocking; each run ends within [`VOICES_TIMEOUT`]).
+pub fn voices_settled() {
+    while !VOICES_RUN.settled() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// How long Ignite the forge waits for `fleet recover`'s plan: a cold WSL

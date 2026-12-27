@@ -203,7 +203,7 @@ export function drawerCharacters(sessions, cast, day) {
 /**
  * The session that holds the orchestrator's role: of the live ones flagged with it, the newest
  * started. During a handover the old holder and the new one (or a warm backup) both carry the
- * flag (view.rs `one_orchestrator_a_face`), and Today's row picks its holder the same way
+ * flag (view.rs `one_orchestrator_a_face`), and the Timeline's row picks its holder the same way
  * (orch.js). A tie goes to the larger id, as in view.rs. Null when none runs.
  */
 export function roleHolder(sessions) {
