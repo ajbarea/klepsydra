@@ -900,11 +900,18 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .herald { top: var(--space-4); bottom: auto; } /* so the arrival's banner hangs from the card, over the nameplate */
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .portrait {
   --mid: calc(var(--stand-hx) * var(--art-w)); /* his face, in the picture */
-  --ring-w: min(var(--wall-face), (var(--stand-in) + 6px + var(--art-out) - var(--mid)) * 2 / 1.3); /* its waves, 12/80 of it past each side, end before his words */
+  --ring-w: max(var(--wall-face), var(--art-w) * 4 / 11); /* round his head as an 80 px one is in a 220 px figure */
   left: calc(var(--mid) - var(--ring-w) / 2);
   top: calc(var(--stand-hy) * var(--stand-h) - var(--ring-w) / 2);
   width: var(--ring-w);
   height: var(--ring-w);
+}
+/* It ends where his words begin: the corner under their first line's top, right of their left edge, is cut out of it. */
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .portrait .waves {
+  --reach: calc(var(--ring-w) * 12 / 80);
+  --words-x: calc(var(--stand-in) + 6px + var(--art-out) - var(--mid) + var(--ring-w) / 2 + var(--reach));
+  --words-y: calc(var(--space-2) + var(--stand-over) - var(--stand-hy) * var(--stand-h) + var(--ring-w) / 2 + var(--reach));
+  clip-path: polygon(0 0, 100% 0, 100% var(--words-y), var(--words-x) var(--words-y), var(--words-x) 100%, 0 100%);
 }
 /* A lane that starts with such a card names itself past the figure, which rises beside it. */
 .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.slim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }

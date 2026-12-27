@@ -4399,6 +4399,8 @@ def band_clear(wall):
               if (!shown(e)) continue;
               const box = e.getBoundingClientRect();
               const r = el === '.portrait' ? grow(box, box.width * 12 / 80) : box;
+              // His ring is cut out where his words are, which no box says: his_ring_is_seen reads its pixels.
+              if (el === '.portrait' && card.matches('.orchestrator.has-figure')) continue;
               for (const t of text) if (hit(r, t.getBoundingClientRect())) out.push(`${name}: ${el} covers ${t.className}`);
               const top = el === '.portrait' && card.classList.contains('has-figure') ? card.querySelector('.aura').getBoundingClientRect().top : r.top;
               // The figure breaks the frame by its overshoot (#247): --fig less the band's height.
@@ -4494,6 +4496,60 @@ FITS = """() => {
     jump: [...new Set(cards.map((c) => c.querySelector('.jump')).map((b) => +(b.getBoundingClientRect().height / b.currentCSSZoom).toFixed(1)))], // the bar grows with its card
   };
 }"""
+
+
+# What the speaking waves change in the picture: from two screenshots, with them and without, the pixels in all and on his words.
+RING_SEEN = """async ([on, off, [ox, oy]]) => {
+  const pixels = async (b64) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d', { willReadFrequently: true });
+    c.drawImage(img, 0, 0);
+    return c.getImageData(0, 0, img.width, img.height);
+  };
+  const [a, b] = [await pixels(on), await pixels(off)], card = document.querySelector('.card.orchestrator');
+  const words = [...card.querySelectorAll('header .name, header .epithet, header .task, header .crest')].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
+  let [seen, over] = [0, 0];
+  for (let i = 0; i < a.data.length; i += 4) {
+    if (Math.max(...[0, 1, 2].map((k) => Math.abs(a.data[i + k] - b.data[i + k]))) <= 20) continue;
+    seen++;
+    const x = i / 4 % a.width + 0.5 + ox, y = Math.floor(i / 4 / a.width) + 0.5 + oy;
+    if (words.some((w) => x > w.left && x < w.right && y > w.top && y < w.bottom)) over++;
+  }
+  return { seen, over, words: words.length, ring: card.querySelector('.portrait').getBoundingClientRect().width };
+}"""
+
+
+def his_ring_is_seen(wall):
+    """#1186: his picture is as tall as a worker's, and the ring that says he speaks stands round his head at any width, not
+    behind it, and ends where his words begin: the still ring, and the waves at their loudest."""
+    now = int(time.time())
+    for width in (1920, 1000, 700, 420):
+        snap = crowd(12)
+        snap["speaking"] = {"session_id": snap["sessions"][0]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}
+        page = app_wall(wall, width, 700, snap, "E")
+        pick(page, "comfortable")
+        page.wait_for_timeout(SETTLE_MS)
+        page.wait_for_function("document.querySelector('.card.orchestrator .waves circle')")
+        page.evaluate("scrollTo(0, 0)")
+        at = page.evaluate("(() => { const p = document.querySelector('.card.orchestrator .portrait').getBoundingClientRect(); return [Math.max(0, Math.floor(p.left - 30)), Math.max(0, Math.floor(p.top - 30))]; })()")
+        clip = {"x": at[0], "y": at[1], "width": min(220, width - at[0]), "height": 220}
+
+        def look(clip=clip, page=page, at=at):
+            shots = []
+            for shown in ("visible", "hidden"):
+                page.evaluate("(v) => { document.querySelector('.card.orchestrator .waves').style.visibility = v; }", shown)
+                shots.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+            return page.evaluate(RING_SEEN, [*shots, at])
+
+        still = look()
+        # The still ring is drawn 85 / 80 of the box across and 4 / 80 of it wide; his shoulders and head hide about half.
+        whole = 3.1416 * still["ring"] * 85 / 80 * still["ring"] * 4 / 80
+        wall.check(still["seen"] > whole * 0.35 and still["words"] >= 2 and not still["over"], f"{width}: his ring is seen round his head, clear of his words", [still, round(whole)])
+        page.evaluate("""async () => { const { waves } = await import('/src/fleet/speaking.js'), svg = document.querySelector('.card.orchestrator .waves');
+          svg.replaceChildren(...waves(1, 1, 1250).map((w) => { const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); for (const [k, v] of Object.entries({ cx: 40, cy: 40, r: w.r, stroke: w.color ?? '#ffc832', 'stroke-width': w.width, 'stroke-opacity': 1 })) c.setAttribute(k, v); return c; })); }""")
+        loud = look()
+        wall.check(loud["seen"] > still["seen"] and not loud["over"], f"{width}: his loudest waves end where his words begin", loud)
+        page.close()
 
 
 def comfortable_fits(wall):
@@ -13566,6 +13622,7 @@ def main() -> int:
             row_gap_by_its_figures,
             rows_follow_a_change_of_kind,
             band_clear,
+            his_ring_is_seen,
             comfortable_fits,
             arrival_once,
             slim_portrait_fits,
