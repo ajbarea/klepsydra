@@ -1,14 +1,15 @@
 # IMPL: klepsydra main
 
 ## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
-- **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). A subagent's edit goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and `agent_on` in `fleet/ci_watch.py` still sends a red run on such a branch to its session.
+- **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
 - **Decided**:
   - With only subagents' edits, the card shows the folder the session is in: that is where its own commands run, and one of several subagents' places would be chosen at random.
-  - `where.own` marks a place the session itself gave. One without it is set anew at the session's next event, and a name of one word goes with it.
+  - `where.own` marks a place the session itself gave. One without it is set anew at the session's next event, and a name of one word goes with it. The old branch stays in `helper_places`, as it may be the session's own.
   - A subagent that changes the branch of the session's own checkout changes the card's branch: it is the same folder.
-- **Left**: "also in" of a session that already runs may still list a subagent's project: older records do not say whose it was.
+- **Left**: "also in" of a session that already runs may still list a subagent's project: older records do not say whose it was. A subagent that writes only through Bash and commits with `git -C` or `cd` leaves no place. Once a session has left the wall, Streams knows its own last branch alone (the day log's `who`).
 - **Verify**: `bash hooks/test_fleet.sh`; `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-model.test.js src/fleet-sessionview.test.js`; `cargo test -p klepsydra-fleet`.
-- **Next**: review, green CI, merge, install the hook, build the app.
+- **Reviewed**: r1 (2ff20a75): 2 Should-fix (an older record's own branch lost its CI routing; Streams matched the session's own branch alone), 3 nits; all fixed.
+- **Next**: green CI, merge, install the hook, build the app.
 
 ## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides
 - **Slice**: `src/fleet/grip.js` + `grip.css` are the one handle, taken out of the side drawer, which uses it now; it knows a drag, a key and a double click, and nothing of sizes. `src/fleet/viewsplit.js` has the session view's limits and what is kept.

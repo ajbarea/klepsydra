@@ -68,6 +68,15 @@ pub struct Touched {
     pub at: i64,
 }
 
+/// Where one of its subagents worked: a red run or a PR on that branch is the session's.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct HelperPlace {
+    pub repo: String,
+    #[serde(default)]
+    pub branch: Option<String>,
+    pub at: i64,
+}
+
 /// A prompt or a reply, with when it was stored.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Said {
@@ -129,7 +138,7 @@ fn lenient_background<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Back
 }
 
 /// The entries that read, so one that does not costs only itself, never the file.
-fn lenient_touched<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Touched>, D::Error> {
+fn lenient_places<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<HelperPlace>, D::Error> {
     Ok(match serde_json::Value::deserialize(d)? {
         serde_json::Value::Array(items) => items
             .into_iter()
@@ -245,9 +254,9 @@ pub struct SessionFile {
     pub place: Option<Place>,
     #[serde(default)]
     pub touched: Vec<Touched>,
-    /// Where its subagents edited: never where it works itself.
-    #[serde(default, deserialize_with = "lenient_touched")]
-    pub helper_places: Vec<Touched>,
+    /// Where its subagents worked: never the place its card shows.
+    #[serde(default, deserialize_with = "lenient_places")]
+    pub helper_places: Vec<HelperPlace>,
     #[serde(default)]
     pub prompt: Option<Said>,
     #[serde(default)]
@@ -583,8 +592,9 @@ mod tests {
             );
             parse(&text, ID).unwrap().helper_places
         };
-        let good = vec![Touched {
+        let good = vec![HelperPlace {
             repo: "ideas".into(),
+            branch: Some("feat/x".into()),
             at: 1_800_000_000,
         }];
         assert_eq!(

@@ -761,7 +761,8 @@ def rewrite_queue(
 def agent_on(repo: str, branch: str) -> str | None:
     """The registry name of the live fleet agent working on REPO's BRANCH (its
     klepsydra fleet file's where, on this boot), else of the one whose subagent
-    edited there (helper_places), or None. The orchestrator's pane, a pane with
+    worked there (helper_places), or None; Streams has the same rule (fleetDay
+    in src/fleet/day.js). The orchestrator's pane, a pane with
     no registry row, or two agents on one branch: None."""
     try:
         rows = (STATE / "panes.tsv").read_text().splitlines()
@@ -782,6 +783,7 @@ def agent_on(repo: str, branch: str) -> str | None:
         except (OSError, ValueError):
             continue
         where, pane = d.get("where") or {}, (d.get("tmux") or {}).get("pane")
+        helped = d.get("helper_places")
         if (
             d.get("ended") is None
             and (d.get("host") or {}).get("boot") == boot
@@ -793,7 +795,8 @@ def agent_on(repo: str, branch: str) -> str | None:
                 found.add(names[pane])
             elif any(
                 p.get("repo") == repo and p.get("branch") == branch
-                for p in d.get("helper_places") or []
+                for p in (helped if isinstance(helped, list) else [])
+                if isinstance(p, dict)
             ):
                 by_helper.add(names[pane])
     found = found or by_helper

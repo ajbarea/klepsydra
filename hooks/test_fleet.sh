@@ -709,6 +709,13 @@ now=1792353216 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \
 check "a helper's file outside any repo is no place" "$(wfield '.helper_places | length')" "2"
 now=1792353216 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"$repos/klepsydra/x.md\"" "$repos/klepsydra"
 check "another branch of one repo is another place" "$(wfield '[.helper_places[] | [.repo, .branch]] | .[0]')" '["klepsydra","main"]'
+GIT_COMMITTER_DATE="@1792353216 +0000" g -C "$repos/klepsydra/.claude/worktrees/fleet" commit -q --allow-empty -m shipped
+committed='.tool_input.command = "git commit -m shipped" | .duration_ms = 2000'
+now=1792353216 wfire post-tool-bash.json ". | $committed" "$repos/klepsydra/.claude/worktrees/fleet"
+check "the session's own commit is no helper's place" "$(wfield '.helper_places | length')" "3"
+jq -c 'del(.helper_places)' "$wfile" >"$wfile.t" && mv "$wfile.t" "$wfile"
+now=1792353216 wfire post-tool-bash.json "$as_helper | $committed" "$repos/klepsydra/.claude/worktrees/fleet"
+check "a helper that writes only through Bash is found by its commit" "$(wfield '[.where.repo, (.helper_places[] | .repo, .branch)]')" '["ideas","klepsydra","feat/fleet-visualizer"]'
 mkdir -p "$repos/ideas/docs"
 g -C "$repos/ideas" checkout -q -b feat/by-helper
 now=1792353217 wfire post-tool-bash.json "$as_helper" "$repos/ideas/docs"
@@ -750,6 +757,7 @@ for by in edit cwd; do
   check "an older record ($by): a helper's event changes neither place nor name" "$(wfield '[.where.branch, .name]')" '["feat/fleet-visualizer","feat/fleet-visualizer"]'
   now=1792353252 wfire post-tool-bash.json . "$repos/loose/notes"
   check "an older record ($by): the session's next event puts both right" "$(wfield '[.where.repo, .where.branch, .where.by, .name]')" '["notes",null,"cwd",null]'
+  check "an older record ($by): the branch it gives up still finds the session" "$(wfield .helper_places)" '[{"repo":"klepsydra","branch":"feat/fleet-visualizer","at":1792353252}]'
 done
 older edit ""
 now=1792353252 wfire post-tool-bash.json . "$repos/klepsydra/.claude/worktrees/fleet"
@@ -765,6 +773,10 @@ older edit ""
 now=1792353252 wfire post-tool-edit.json ".tool_input.file_path = \"$repos/klepsydra/.claude/worktrees/fleet/x.rs\""
 now=1792353253 wfire post-tool-bash.json .
 check "an older record's place the session edits in itself is its own from then on" "$(wfield "$place")" '["klepsydra","fleet","feat/fleet-visualizer","edit"]'
+check "a place that proves to be its own is no helper's" "$(wfield .helper_places)" "null"
+jq -c '.helper_places = "none"' "$wfile" >"$wfile.t" && mv "$wfile.t" "$wfile"
+now=1792353254 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"$repos/subsrc/x.md\""
+check "a list that does not read is started over, the event kept" "$(wfield '[.helper_places[].repo]')" '["subsrc"]'
 older edit "Fix agy cards"
 now=1792353253 wfire post-tool-bash.json .
 check "a name in words is no branch, and stays" "$(wfield '[.where.repo, .name]')" '["notes","Fix agy cards"]'

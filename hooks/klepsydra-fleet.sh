@@ -182,7 +182,7 @@ REMOTE_LINES=4
 REMOTE_LINE_MAX=8192
 # At most this many background entries are kept; past it the oldest go.
 BACKGROUND_MAX=64
-# At most this many places its subagents edited are kept; past it the oldest go.
+# At most this many places its subagents worked in are kept; past it the oldest go.
 HELPER_PLACES_MAX=12
 # Async hooks can land out of order: a subagent's stop seen before its start is
 # remembered this long, so the late start adds no phantom.
@@ -861,6 +861,9 @@ def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
 def ended_as: {clear: "cleared", resume: "resumed elsewhere", logout: "logged out",
                prompt_input_exit: "exited", other: "stopped"}[.] // gsub("_"; " ");
+# A place one of its subagents worked in, kept once by repo and branch, the newest first.
+def helper_in($r; $b): [.helper_places[]? | objects] as $all
+  | if any($all[]; .repo == $r and .branch == $b) then . else .helper_places = ([{repo: $r, branch: $b, at: $now}] + $all)[0:$places_max] end;
 # The background set, by id: add keeps an entry's first time, drop takes ids (non-strings ignored).
 def bg_add($id; $kind): if ($id | text) == null then . elif any(.[]; .id == $id) then .
   else . + [{id: $id, kind: $kind, at: $now}] end;
@@ -1022,11 +1025,9 @@ def assistant_text($line):
      then {repo: $repo, worktree: ($worktree | text), branch: ($branch | text)}
      else null end) as $w
   | if $helper then
-      # Its subagents' places, for "helpers in" on the card and for a red run on a branch one of them works on
-      # (agent_on in fleet/ci_watch.py).
-      (if $by == "edit" and $repo != "" and (any(.helper_places[]?; .repo == $repo and .branch == ($branch | text)) | not)
-       then .helper_places = ([{repo: $repo, branch: ($branch | text), at: $now}] + (.helper_places // []))[0:$places_max]
-       else . end)
+      # What a subagent edited, or committed or pushed from its own folder: for "helpers in" on the card, and for
+      # a red run or a PR on that branch (agent_on in fleet/ci_watch.py, fleetDay in src/fleet/day.js).
+      (if $repo != "" and ($by == "edit" or $shipped) then helper_in($repo; $branch | text) else . end)
       # A branch checked out in the session's own checkout is the session's too.
       | if .where.git == $git and .where.branch != ($branch | text)
         then .where.branch = ($branch | text) | .where.at = $now else . end
@@ -1039,6 +1040,8 @@ def assistant_text($line):
        then .touched = ([{repo: .where.repo, at: $now}]
                         + (.touched | map(select(.repo != $s.where.repo and .repo != $w.repo))))[0:6]
        else . end)
+      # A place given up unsure may be the session's own branch: it still finds the session.
+      | (if $unsure then helper_in(.where.repo; .where.branch) else . end)
       | .where = $w + {by: $by, own: true, at: $now, git: ($git | text), dir: ($dir | text), github: ($gh | text)}
     end
   | if .where.git == null then del(.where.git) else . end
@@ -1757,7 +1760,7 @@ main() {
   fi
   # The old file and the transcript's lines hold what was said: they go in through file descriptors, since any user
   # may read a command line.
-  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" --argjson places_max "$HELPER_PLACES_MAX" \
+  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" --argjson places_max "$HELPER_PLACES_MAX" --argjson shipped "$([[ -n $ships ]] && echo true || echo false)" \
     --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \

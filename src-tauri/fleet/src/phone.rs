@@ -1312,7 +1312,7 @@ mod tests {
                 "session_id": "s1", "name": "n", "task": "t", "launch_dir": "/home/aj/repos/klepsydra/",
                 "face": "af_nova", "status": "working", "reason": null, "status_at": 1, "active_at": 2,
                 "where": {"repo": "r", "worktree": null, "branch": "b", "at": 1},
-                "touched": [], "helper_places": [{"repo": "h", "at": 1}], "prompt": {"text": "p", "at": 1}, "said": null, "reply": null, "error": null,
+                "touched": [], "helper_places": [{"repo": "h", "branch": "b", "at": 1}], "prompt": {"text": "p", "at": 1}, "said": null, "reply": null, "error": null,
                 "updated_at": 3, "quiet_since": null,
                 "tmux": {"socket": "/tmp/tmux-1000/klepsydra", "pane": "%1"},
                 "distro": "Ubuntu", "claude": {"pid": 42, "start": 7},
