@@ -183,7 +183,7 @@ def bar(browser, port, width, height, query, fleet):
 
 
 def today(browser, port):
-    """Today, the water clock: the demo day (scripts/fixtures/day-demo.json)
+    """The Timeline, the water clock: the demo day (scripts/fixtures/day-demo.json)
     behind eight sessions, at 1920."""
     page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
     page.keyboard.press("t")
@@ -225,6 +225,7 @@ def phone_wall(browser):
             page.goto(f"http://{addr}/")
             for ready in ("document.getElementById('wall').children.length > 0",
                           "document.querySelectorAll('.limits .limit-rows > li').length > 0",
+                          "!document.getElementById('usage-open').hidden",  # both accounts are read
                           "document.getElementById('status-open').textContent"):
                 if not phone.wait_until(page, ready, 15):
                     raise SystemExit(f"the phone wall never showed: {ready}")
