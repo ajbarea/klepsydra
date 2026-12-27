@@ -745,10 +745,10 @@ three icons set the cards' size ([density](#density)). Split and Ledger, as icon
   that work still running, "prompt free": the session takes a new prompt
   meanwhile. Screen readers hear it; **Full text** shows it;
 - the session's name, where it works now (repo, worktree, branch chip: the
-  repo of its last edit, else its folder's, and its folder's again once that
-  worktree is removed; two lines at most on a full card, one on a compact
+  repo of its own last edit, else its folder's, and its folder's again once that
+  worktree is removed; a subagent's edit never moves it; two lines at most on a full card, one on a compact
   one, with all of it on hover, wrapped instead on the phone wall), and under **Full text** the other repos it
-  touched: up to four by name, then a "+N" chip naming the rest on hover. The repo
+  touched ("also in") and those only its subagents worked in ("helpers in"): up to four by name, then a "+N" chip naming the rest on hover. The repo
   name opens its folder; a GitHub icon and the branch chip open them on GitHub;
 - for a session that needs you, a line saying what it waits for, on one
   line with all of it on hover; cut short, it loses its middle, so the tool's
@@ -901,7 +901,7 @@ In Compact the card itself is the state: a card that needs you is amber all over
 a working one is tinted with a lit edge, and a finished or resting one is dark with only its edge. The task is
 the largest line, beside a 64 px portrait (crew ring and speaking waves included, in black or white on amber and red) and the smaller name;
 then one line for where it works, the crew and a "+N" chip
-for the other repos it touched (hover it for their names); and the exchange,
+for the other repos it or its subagents touched (hover it for their names); and the exchange,
 the reply on two lines. The orchestrator's card, the widest, is only tinted, and its figure moves there as it does in Comfortable.
 "updated 7m ago" joins the state's time ("30m · 7m
 ago"), and Clear sits beside Open terminal and takes
@@ -1793,7 +1793,7 @@ or `startup_failure` is red, and a later green run clears it.
 Each new red run gets one unattended, read-only triage by techne ci-audit's
 report mode: the failing step, its cause and its file:line. The red is then
 routed once it has its cause or has waited 30 minutes. A live fleet agent on
-that PR's branch gets it in its inbox; otherwise Heph gets a line in
+that PR's branch (itself, else through a subagent that worked there) gets it in its inbox; otherwise Heph gets a line in
 `ci/alerts.jsonl`. A run still red 30 minutes later gets one line under "Needs
 you" in the file `FLEET_QUEUE` names. The watcher pushes, merges and re-runs
 nothing.

@@ -8,6 +8,17 @@
 - **Verify**: `node --test src/commands.test.js src/fleet-wall.test.js src/fleet-split.test.js`; the wall suite's `split_toggle one_toast_no_header_shift undo_sends_nothing settings_keys_and_place`; the rooms suite's `--only cards` and `--only layouts`; `bash hooks/test_signin.sh`; `make test-launch`; `scripts/build-windows.sh --check` (its tests move real windows).
 - **Next**: review, green CI, merge. The app needs a build, the launcher a `fleet install`.
 
+## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
+- **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
+- **Decided**:
+  - With only subagents' edits, the card shows the folder the session is in: that is where its own commands run, and one of several subagents' places would be chosen at random.
+  - `where.own` marks a place the session itself gave. One without it is set anew at the session's next event, and a name of one word goes with it. The old branch stays in `helper_places`, as it may be the session's own.
+  - A subagent that changes the branch of the session's own checkout changes the card's branch: it is the same folder.
+- **Left**: "also in" of a session that already runs may still list a subagent's project: older records do not say whose it was. A subagent that writes only through Bash and commits with `git -C` or `cd` leaves no place. Once a session has left the wall, Streams knows its own last branch alone (the day log's `who`).
+- **Verify**: `bash hooks/test_fleet.sh`; `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-model.test.js src/fleet-sessionview.test.js`; `cargo test -p klepsydra-fleet`.
+- **Reviewed**: r1 (2ff20a75): 2 Should-fix (an older record's own branch lost its CI routing; Streams matched the session's own branch alone), 3 nits; all fixed.
+- **Next**: green CI, merge, install the hook, build the app.
+
 ## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides
 - **Slice**: `src/fleet/grip.js` + `grip.css` are the one handle, taken out of the side drawer, which uses it now; it knows a drag, a key and a double click, and nothing of sizes. `src/fleet/viewsplit.js` has the session view's limits and what is kept.
 - **Decided**:
@@ -75,6 +86,14 @@
   r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
   r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
 - **Next**: PR, green CI, merge. The app needs a build.
+
+## Branch fix/logs-repeats (#1048, after #1167): a repeated state is logged when it changes
+- **Slice**: `flog_change`, `flog_change_end` and `flog_change_sweep` in `fleet/lib.sh`, with a count per key in `repeats/` under the state folder. Used by `send.sh` (per pane and text), `doctor.sh` (per check, by hand and by timer), the resume service's held rotation and retries, and the briefing sync.
+- **Decided**: the count is in a file, as each send and each doctor run is a process of its own. A lock (`.repeats.lock`, one `flock` a call): without it 1,200 tries at once gave some 145 first lines and a count of 14 to 27; with it 1 and 1,200. What goes on is said again once a day (`FLOG_AGAIN_S`), as the log is rotated away. After an hour without a try the same failure is a first one again. Only what the log has got is counted (`FLOG_LINE`), and the file holds that line, masked. WHY holds the pane's process and session (`pane_who`), as tmux uses pane ids again. doctor's WHY leaves out ages, sizes, times and run counts and keeps every other number; a trouble its run no longer finds is closed (`check_cleared`). The briefing sync compares what git said, not only its reason.
+- **Reviewed**: round 1 (a fresh reader) found four ways to lose a line, all fixed with a test each. Round 2 (another) found none that blocks: a folder nothing can be removed from ended a `set -e` caller, and a held move was closed only by the hourly sweep; both fixed. A verify round found two gaps in the masking of a WHY, fixed. CI showed that a failed push never named git's cause; a last verify round found that a moving address then counted as a new cause, fixed (`same_cause`). Every mutant of the helper is caught.
+- **Left**: `could not move` lines of the resume service, which its 15 min hold spaces already; `brief refreshed`, one line for each file of an install.
+- **Verify**: `python3 -I fleet/test_flog.py Repeats`; shards `doctor`, `brief`, `accounts-move` of `make test-fleet`.
+- **Next**: a fresh review, green CI, merge.
 
 ## Branch fix/logs-standard (#1048): every log line names its event, and lint and CI hold it
 - **Slice**: each `flog` call carries a fixed `event=fleet.AREA.WHAT` (398 added); `ci_gate.py` logs through `applog.py`; the guard's lines carry `service` and `version`; logcheck's 22 findings are settled; `make lint` and CI run `scripts/check_log_events.py` and `scripts/logcheck.sh`.
