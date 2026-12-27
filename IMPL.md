@@ -26,6 +26,7 @@
 - CI at 58d4398a found what five reviews and the picked cases did not: `clip-path` hides his picture's foot, but the page still scrolled for it (a worker's has `contain: layout` for that; his copy of the rule had not), and the ring round his face reached his name. **For the next change to his picture: run every `never_scrolls` case, `band_clear`, `cards_beside_a_drawer` and `wall_fits_while_dragged` too.**
 - r6 (fresh Opus, e282b291 only): the smaller ring that had cleared his name hid behind his head: 97 px of it seen, 673 on main. It now grows with his picture (80 px in 220, as before) and a `clip-path` cuts out the corner his words stand in. `his_ring_is_seen` reads both from the pixels, at four widths and above status lanes.
 - r7 (fresh Opus, 9f17c3d0 only): 0 Blocking, 2 Should-fix (his loudest waves were cut flat at the picture's top: the ring is capped so that they fit; an exception in `band_clear` that let his ring off its top check too: now off its words alone, whose cut no box knows), 1 nit (a ring in front of him passed: an upper bound). All fixed.
+- r8 (fresh Opus, 2977792f only): that commit clean; 1 Should-fix from earlier in this PR: on a wall that fills the window his picture had grown and the ring had not (17 % of it seen, 60 % on main). One rule now sizes and cuts it in both layouts, and each says where his words begin (`--says-x`, `--says-y`); `his_ring_is_seen` runs every form he stands in.
 - **Next**: green CI, merge, build.
 
 ## Branch feat/delegate-name-1185 (#1185): a delegated job has a name

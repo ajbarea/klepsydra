@@ -718,6 +718,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   --art-w: max(var(--stand-w), min(min(220px, 53cqi, 100cqi - 186px) * 16 / 9 * var(--stand-a), (var(--stand-w) + 12px) / var(--head-to)));
   --art-out: max(var(--stand-out), var(--art-w) * var(--head-to) - var(--stand-w) + 8px);
   --stand-h: calc(var(--art-w) / var(--stand-a));
+  --says-x: calc(var(--stand-in) + 6px + var(--art-out)); /* where his words begin, in the picture: the ring ends there (.portrait) */
+  --says-y: calc(var(--space-2) + var(--stand-over));
 }
 /* A card wider than theirs has the room to show all of him beside his words: it stays as it was (two columns, below, too). */
 @container wall (min-width: 856px) {
@@ -898,20 +900,21 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) :is(.figure, video.loop, .aura) { left: calc(-1 * var(--art-out)); width: var(--art-w); }
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) header { position: static; isolation: auto; } /* its words over the art, its portrait and band under it */
 :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .herald { top: var(--space-4); bottom: auto; } /* so the arrival's banner hangs from the card, over the nameplate */
-:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .portrait {
+/* The ring that says he speaks, round his head as an 80 px one is in a 220 px figure, its loudest waves (52/80 of it from the middle) no higher
+   than the picture. It ends where his words begin (--says-x and --says-y, in the picture): what is right of the one and under the other is cut out of it. */
+:root:not(.served) .wall:not([data-density="compact"]):is([data-placed="grown"], :not([data-placed])) > .card.orchestrator.has-stand:not(.slim) .portrait {
   --mid: calc(var(--stand-hx) * var(--art-w)); /* his face, in the picture */
-  --ring-w: min(max(var(--wall-face), var(--art-w) * 4 / 11), var(--stand-hy) * var(--stand-h) / 0.65); /* round his head as an 80 px one is in a 220 px figure, its loudest waves (52/80 of it from the middle) no higher than the picture */
+  --ring-w: min(max(var(--wall-face), var(--art-w) * 4 / 11), var(--stand-hy) * var(--stand-h) / 0.65);
   left: calc(var(--mid) - var(--ring-w) / 2);
   top: calc(var(--stand-hy) * var(--stand-h) - var(--ring-w) / 2);
   width: var(--ring-w);
   height: var(--ring-w);
 }
-/* It ends where his words begin: the corner under their first line's top, right of their left edge, is cut out of it. */
-:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .portrait .waves {
+:root:not(.served) .wall:not([data-density="compact"]):is([data-placed="grown"], :not([data-placed])) > .card.orchestrator.has-stand:not(.slim) .portrait .waves {
   --reach: calc(var(--ring-w) * 12 / 80);
-  --words-x: calc(var(--stand-in) + 6px + var(--art-out) - var(--mid) + var(--ring-w) / 2 + var(--reach));
-  --words-y: calc(var(--space-2) + var(--stand-over) - var(--stand-hy) * var(--stand-h) + var(--ring-w) / 2 + var(--reach));
-  clip-path: polygon(0 0, 100% 0, 100% var(--words-y), var(--words-x) var(--words-y), var(--words-x) 100%, 0 100%);
+  --cut-x: calc(var(--says-x) - var(--mid) + var(--ring-w) / 2 + var(--reach));
+  --cut-y: calc(var(--says-y) - var(--stand-hy) * var(--stand-h) + var(--ring-w) / 2 + var(--reach));
+  clip-path: polygon(0 0, 100% 0, 100% var(--cut-y), var(--cut-x) var(--cut-y), var(--cut-x) 100%, 0 100%);
 }
 /* A lane that starts with such a card names itself past the figure, which rises beside it. */
 .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.slim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }

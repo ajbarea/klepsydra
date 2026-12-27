@@ -274,6 +274,11 @@
 #wall[data-placed="grown"]:not([data-first="upright"]) > .card.orchestrator.has-stand .look:focus-visible { outline-offset: -2px; } /* inside the cut */
 #wall[data-placed="grown"] > .card.has-stand :is(.figure, video.loop) { left: calc(-1 * var(--stand-out)); top: calc(-1 * var(--stand-over)); width: var(--stand-w); height: var(--stand-h); }
 #wall[data-placed="grown"] > .card .aura { display: block; position: absolute; inset: auto; left: calc(-1 * var(--stand-out)); top: calc(-1 * var(--stand-over)); width: var(--stand-w); height: calc(var(--stand-hy, 0.5) * var(--stand-h) + var(--wall-face)); overflow: visible; }
+/* Where his words begin, in his picture: the ring that says he speaks ends there (wall.css). Under them it has no words beside it. */
+#wall[data-placed="grown"] > .card.orchestrator { --says-x: calc(var(--stand-in) + var(--stand-out) + var(--space-3) - 3px); --says-y: calc(var(--stand-over) + var(--space-5) - 3px); }
+#wall[data-placed="grown"][data-low] > .card.orchestrator { --says-y: calc(var(--stand-over) - 20px); } /* his crest stands on the frame's edge */
+#wall[data-placed="grown"][data-first="pair"] > .card.orchestrator { --says-y: 0px; }
+#wall[data-placed="grown"][data-first="upright"] > .card.orchestrator { --says-x: 200%; }
 #wall[data-placed="grown"] > .card.orchestrator { --frame-h: 8; --hall-r: calc(var(--stand-w) * 1.05); --hall-y: calc(var(--tall) - 0.3 * var(--stand-h)); }
 
 /* A theme of round portraits: the portrait stands in the figure's place, in the middle of its column. */
