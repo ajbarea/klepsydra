@@ -4707,6 +4707,176 @@ def stale_focus_never_reveals(wall):
     page.close()
 
 
+# The views that open over the cards on the PC (the other menus and popovers match the same selector, dom.js OVERLAYS), and how: a click made in the page, since a slide under way takes the pointer's.
+OVER_THE_CARDS = {
+    "a session": "document.querySelector('#wall > .card:not(.orchestrator) .task').click()",
+    "Needs you": "document.getElementById('needs-pill').click()",
+    "the ledger": "document.getElementById('ledger-open').click()",
+    "Open work": "document.getElementById('work-open').click()",
+    "What's new": "document.getElementById('whatsnew-open').click()",
+    "a card's menu": "document.querySelector('#wall > .card:not(.orchestrator) .menu').click()",
+    "the end question": "document.querySelector('#wall > .card:not(.orchestrator) .menu').click(); [...document.querySelectorAll('#session-menu [role=menuitem]')].find((b) => b.textContent.startsWith('End')).click()",
+    "the keyboard sheet": "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }))",
+    "the settings": "document.getElementById('settings-open').click()",
+}
+# The transition stands still halfway, so a picture shows what a person sees for a moment.
+HELD_SLIDE = """window.__slides = 0; window.__groups = []; { const start = Document.prototype.startViewTransition;
+  Document.prototype.startViewTransition = function (f) { window.__slides++; const t = start.call(this, f);
+    t.ready.then(() => { const all = document.getAnimations().filter((a) => /view-transition/.test(a.effect.pseudoElement ?? ''));
+      window.__groups = [...new Set(all.map((a) => /\\((.*)\\)/.exec(a.effect.pseudoElement)[1]))];
+      for (const a of all) { a.pause(); a.currentTime = 120; } }, () => {});
+    return t; }; }
+  window.__moving = false; window.__answers = { ...window.__answers, get_character_motion: false };"""
+OVER_NOW = "document.querySelector(\"dialog[open]:modal, [role='menu']:not([hidden]), .settings-view:not([hidden])\")"
+# How many of two pictures' pixels differ, of how many.
+PIXELS_APART = """async (urls) => { const [a, b] = await Promise.all(urls.map(async (u) => { const i = new Image(); i.src = 'data:image/png;base64,' + u; await i.decode();
+  const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return c.getImageData(0, 0, i.width, i.height).data; }));
+  let n = 0; for (let k = 0; k < a.length; k += 4) if (Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2]) > 24) n++;
+  return [n, a.length / 4]; }"""
+
+
+def views_stay_on_top(wall):
+    """#1190: a slide is painted over the whole page, open dialogs included. With a view open the cards change places behind
+    it with none, and the view's own pixels stay as they are; a view that opens during a slide ends it; with nothing open the
+    cards slide. A new palette fades the page as one picture, never the cards over the settings."""
+    def fed(width=1000):
+        page = open_app(wall, width, 900, scheme="dark", init=HELD_SLIDE, keep=lambda s: s["status"] == "working")
+        page.wait_for_function("document.querySelectorAll('#wall > .card').length > 4")
+        page.evaluate("(v) => window.__whatsnew.onmessage(v)", json.loads((ROOT / "scripts/fixtures/whatsnew-demo.json").read_text()))
+        laid(page)
+        return page
+
+    def tell(page, ss):
+        page.evaluate("(s) => window.__channel.onmessage({ sessions: s, speaking: null })", ss)
+        # A slide draws its cards a frame or two on, and stands still once it is ready.
+        page.wait_for_function("(n) => document.querySelectorAll('#wall > .card').length === n", arg=len(ss))
+        page.wait_for_function("!document.activeViewTransition || window.__groups.length > 0")
+        laid(page)
+
+    def still(page):
+        page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getComputedTiming().iterations !== Infinity && !/view-transition/.test(a.effect.pseudoElement ?? '')) a.finish(); }")
+        laid(page)
+
+    page, apart, slid = fed(), {}, {}
+    # Only a card with a real session's id, a UUID, can slide (model.js transitionName); the demo's have none.
+    first = [{**s, "session_id": f"0e000000-0000-4000-8000-{k:012d}"} for k, s in enumerate(page.snapshot["sessions"])]
+    newcomer = {**first[1], "session_id": "0e000000-0000-4000-8000-000000000099", "name": "A newcomer"}
+    orders = {"change order": [first[0], *first[1:][::-1]], "gain one": [first[0], newcomer, *first[1:][::-1]], "lose one": [first[0], *first[1:-1]]}
+    for view, opens in OVER_THE_CARDS.items():
+        tell(page, first)
+        page.evaluate("() => document.activeViewTransition?.skipTransition()")
+        page.evaluate(f"() => {{ {opens}; }}")
+        page.wait_for_function(f"() => !!{OVER_NOW}")
+        still(page)
+        page.mouse.move(1, 899)
+        box = page.evaluate(f"() => {{ const r = {OVER_NOW}.getBoundingClientRect(); return {{ x: Math.max(0, r.x) + 2, y: Math.max(0, r.y) + 2, width: Math.min(innerWidth, r.right) - Math.max(0, r.x) - 4, height: Math.min(innerHeight, r.bottom) - Math.max(0, r.y) - 4 }}; }}")
+        page.evaluate("window.__slides = 0")
+        before = base64.b64encode(page.screenshot(clip=box)).decode()
+        for how, ss in orders.items():
+            page.evaluate("window.__groups = []")
+            tell(page, ss)
+            n, of = page.evaluate(PIXELS_APART, [before, base64.b64encode(page.screenshot(clip=box)).decode()])
+            page.evaluate("() => document.activeViewTransition?.skipTransition()")
+            if n > of * 0.002:
+                apart[f"{view}, the cards {how}"] = f"{100 * n / of:.1f}%"
+        slid[view] = page.evaluate("window.__slides")
+        page.keyboard.press("Escape")
+        page.wait_for_function(f"() => !{OVER_NOW}")
+        laid(page)
+    wall.check(not apart, "cards that change places behind an open view change none of its pixels", apart)
+    wall.check(set(slid.values()) == {0}, "and start no slide", slid)
+
+    kept = {}
+    for view, opens in OVER_THE_CARDS.items():
+        tell(page, first)
+        page.evaluate("() => { document.activeViewTransition?.skipTransition(); window.__groups = []; window.__slides = 0; }")
+        laid(page)
+        tell(page, orders["change order"])
+        running = page.evaluate("[window.__slides, !!document.activeViewTransition, window.__groups.length > 2]")
+        page.evaluate(f"() => {{ {opens}; }}")
+        laid(page)
+        now = page.evaluate(f"[!!{OVER_NOW}, !!document.activeViewTransition]")
+        if running != [1, True, True] or now != [True, False]:
+            kept[view] = [running, now]
+        page.evaluate("() => document.activeViewTransition?.skipTransition()")
+        page.keyboard.press("Escape")
+        page.wait_for_function(f"() => !{OVER_NOW}")
+        laid(page)
+    wall.check(not kept, "with nothing open the cards slide, and a view that opens ends the slide", kept)
+
+    wide = fed(1920)
+    tell(wide, first)
+    wide.evaluate("() => { document.activeViewTransition?.skipTransition(); window.__groups = []; window.__slides = 0; document.getElementById('ledger-open').click(); }")
+    wide.wait_for_function("document.getElementById('ledger').open")
+    still(wide)
+    wide.mouse.move(1, 899)
+    box = wide.evaluate("() => { const r = document.getElementById('ledger').getBoundingClientRect(); return { x: r.x + 2, y: r.y + 2, width: r.width - 4, height: r.height - 4 }; }")
+    before = base64.b64encode(wide.screenshot(clip=box)).decode()
+    tell(wide, orders["change order"])
+    n, of = wide.evaluate(PIXELS_APART, [before, base64.b64encode(wide.screenshot(clip=box)).decode()])
+    wall.check(wide.evaluate("window.__slides") == 1 and n <= of * 0.002, "a drawer beside the wall covers no card: they slide, and none reaches it", [wide.evaluate("window.__slides"), n, of])
+    wide.close()
+
+    # Where drawers dock, the slide was drawn on the whole width, so its cards would cross the new drawer.
+    docked = {}
+    for button in ("needs-pill", "ledger-open", "work-open", "whatsnew-open"):
+        wide = fed(1300)
+        tell(wide, first)
+        wide.evaluate("() => { document.activeViewTransition?.skipTransition(); window.__groups = []; window.__slides = 0; }")
+        laid(wide)
+        tell(wide, orders["change order"])
+        running = wide.evaluate("!!document.activeViewTransition")
+        wide.evaluate("(id) => document.getElementById(id).click()", button)
+        laid(wide)
+        now = wide.evaluate("[!!document.querySelector('dialog[open]:not(:modal)'), !!document.activeViewTransition]")
+        # The next cards slide beside it.
+        wide.evaluate("() => { window.__groups = []; }")
+        tell(wide, first)
+        beside = wide.evaluate("!!document.activeViewTransition")
+        if [running, *now, beside] != [True, True, False, True]:
+            docked[button] = [running, now, beside]
+        wide.close()
+    # A docked drawer dragged out over the page is still docked until the edge is let go.
+    wide = fed(1300)
+    tell(wide, first)
+    wide.evaluate("() => { document.activeViewTransition?.skipTransition(); document.getElementById('ledger-open').click(); }")
+    wide.wait_for_function("document.getElementById('ledger').open")
+    laid(wide)
+    wide.mouse.move(*ledger_grip(wide))
+    wide.mouse.down()
+    wide.mouse.move(5, 450, steps=8)
+    wide.wait_for_function("document.getElementById('ledger').dataset.snap === 'full'")
+    wide.evaluate("window.__slides = 0")
+    tell(wide, orders["change order"])
+    if wide.evaluate("window.__slides"):
+        docked["dragged out over the page"] = "cards slid over it"
+    wide.mouse.up()
+    wide.close()
+    wall.check(not docked, "a drawer that docks during a slide ends it, and the next cards slide beside it", docked)
+
+    # A view in the very task of a snapshot ends a slide that has not begun. HELD_SLIDE waits for `ready`, so it would hide the error.
+    bare, errors = open_app(wall, 1000, 900, scheme="dark", keep=lambda s: s["status"] == "working"), []
+    bare.on("pageerror", lambda e: errors.append(str(e)))
+    bare.evaluate("(ss) => window.__channel.onmessage({ sessions: ss, speaking: null })", first)
+    bare.wait_for_function("!document.activeViewTransition")
+    bare.evaluate("(ss) => { window.__channel.onmessage({ sessions: ss, speaking: null }); window.__began = !!document.activeViewTransition; document.getElementById('settings-open').click(); }", orders["change order"])
+    laid(bare)
+    wall.check([bare.evaluate("window.__began"), bare.evaluate("!!document.activeViewTransition"), errors] == [True, False, []], "a view in the same task as the snapshot ends the slide before it begins, with no error", errors)
+    bare.close()
+
+    page.evaluate("document.getElementById('settings-open').click()")
+    page.wait_for_function(f"() => !!{OVER_NOW}")
+    page.evaluate("() => { window.__groups = []; window.__slides = 0; }")
+    page.wait_for_selector("#row-palette [data-value=light]", state="attached")
+    page.evaluate("document.querySelector('#row-palette [data-value=light]').click()")
+    page.wait_for_function("window.__groups.length > 0")
+    wall.check(page.evaluate("[window.__slides, window.__groups]") == [1, ["root"]], "a palette's fade is one picture of the page, with no card over the settings", page.evaluate("window.__groups"))
+    page.evaluate("() => document.activeViewTransition?.skipTransition()")
+    laid(page)
+    wall.check(page.evaluate("getComputedStyle(document.querySelector('#wall > .card')).viewTransitionName") != "none", "and the cards can slide again after it", None)
+    page.close()
+
+
 def reveal_race(wall):
     """A snapshot that slides the cards, then a focus request for an ended card
     in the same task: the ended cards show and that card has focus, whichever
@@ -8538,6 +8708,7 @@ def delegated_runs_named(wall):
         ("Just begun", "agy", [[end - 1, "new"]]),
         ("Out of time", "agy", [[end - 7500, "working"], [end - 3900, "ended"]]),
         ("Never worked", "copilot", [[end - 20000, "new"], [end - 19800, "ended"]]),
+        ("Left open", "agy", [[end - 90000, "working"], [end - 89000, "done"]]),
     ]):
         day["sessions"][f"0d000000-0000-4000-8000-00000000000{i}"] = {
             "states": states, "tools": [], "ships": [],
@@ -8554,6 +8725,7 @@ def delegated_runs_named(wall):
     wall.check("Just over \u00b7 done" in labels and "Just begun \u00b7 running" in labels and "ajsoftworks \u00b7 running" in labels, "a job whose turn is over is done before its process is marked gone", labels)
     wall.check("Out of time \u00b7 ended" in labels, "a job whose process went while it worked has ended, not more", labels)
     wall.check("Never worked \u00b7 ended" in labels, "nor is one done that never worked", labels)
+    wall.check("Left open \u00b7 done" in labels, "a job done since before the window is done, its process alive or not", labels)
     rivers = page.evaluate("[...document.querySelectorAll('#water-clock .src .nm')].map((e) => e.textContent)")
     wall.check(rivers.count("Headless runs") == 1 and name not in rivers and "First look at #1190" not in rivers,
                "a named job adds no river of its own", rivers)
@@ -13008,6 +13180,7 @@ def main() -> int:
             cleared_link_waits,
             stale_focus_never_reveals,
             reveal_race,
+            views_stay_on_top,
             arrival_is_an_event,
             reveal_does_not_arrive,
             bar_follows_empty_state,

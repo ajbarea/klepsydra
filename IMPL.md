@@ -12,8 +12,20 @@
 - **Also decided**: an agy or Copilot run whose turn is over says "done", as its card does (`turnOver`), though its process is marked gone a minute later; one whose process went while it worked says "ended", since the log cannot say why.
 - **Reviewed**: r1 (fresh Opus, 15e732b6): 0 Blocking, 2 Should-fix (a run's PR moved to an agent that came later; "it runs in no terminal" said of an agy started by hand), 7 nits; all fixed in the commit after it. r2 (fresh Opus, f36c3247): 0 Blocking, 2 Should-fix (the card went silent sooner; an agy in a fleet pane that runs a command still lost its time), 8 nits; all fixed but one (`#[` in a pane title shows as `##[`).
 - r3 (fresh Opus, bf439986): 0 Blocking, 2 Should-fix (a merge after the worker had gone fell to its job; no test on `agy_state`'s time), 4 nits; all fixed.
-- **Next**: r4 on the fixes; `make pre-push`; push; PR (closes #1185 and #1191). Needs `fleet install` and an app build.
+- r4 (fresh Opus, d2a94922): 0 Blocking, 2 Should-fix (the pane-title test's name was cut in the default temp folder; a job sent to look at a branch took its PR from the session whose subagent works there), 3 nits; all fixed.
+- **Next**: a fifth reader on those fixes, the last; `make pre-push`; push; PR (closes #1185 and #1191). Needs `fleet install` and an app build.
 - **Verify**: `make test-delegate test-engine`; `node --test src/fleet-day.test.js src/fleet-model.test.js`; `scripts/test_wall_browser.py delegated_runs_named`.
+
+## Branch fix/view-flash-1190 (#1190): cards that change places stay behind an open view
+- **Slice**: `render` in `src/fleet/wall.js` starts no view transition while anything in `OVERLAYS` (dom.js) is open, and `endUnderViews` skips a running one in the frame that a view opens in. A transition's pictures are painted over the whole page, the top layer included (MDN, `::view-transition`).
+- **Decided**:
+  - The frames of the slide itself look for an open view, not an event per kind of view: a menu and the settings open by `hidden`, a popover and a dialog by their own events. `OVERLAYS` stays the one list.
+  - A drawer docked beside the wall is no overlay: the cards still slide, and none reaches it (tested at 1920). One that docks during a slide does end it: the slide was drawn on the whole width (tested at 1300, all four).
+  - `turnTo`, the palette's fade, needed nothing: the settings hide the cards, so the fade is one picture of the page (tested).
+- **Verify**: `scripts/test_wall_browser.py views_stay_on_top` (on main, up to 98% of a view's pixels change); `node --test src/fleet-speaking.test.js src/guards.test.js`.
+- **Left**: at the start of a slide the cards also cross a toast in a short window, the phone's tabs and a tooltip, as on main; none is a view.
+- **Reviewed**: r1 (fresh Opus, ff8951b6): 2 Should-fix (a drawer that docks during a slide; an unhandled rejection when a slide ends before it begins), 1 nit; all fixed. r2 (fresh Opus, 6b11c8d3): clean; 2 nits fixed (a docked drawer held out over the page; a comment).
+- **Next**: merged (#1194); build.
 
 ## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
 - **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).

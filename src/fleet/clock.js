@@ -1682,8 +1682,9 @@ const JOB_END = { success: "done", stalled: "stalled", "credit-exhausted": "cred
 function apiCount(h) {
   return h.jobsRead ? `${h.famCount.api} API jobs` : "API jobs unknown";
 }
-/** An agy or Copilot job is one turn: that over, it is done, as its card says, though the hook says its process ended only a minute later. */
-const turnOver = (run) => run.fam !== "api" && run.lastState === "idle" && run.segs.some((s) => s.state === "working");
+/** An agy or Copilot job is one turn: that over, it is done, as its card says, though the hook says its process ended only a minute later.
+    One idle since before the window worked before it. */
+const turnOver = (run) => run.fam !== "api" && run.lastState === "idle" && (run.segs.some((s) => s.state === "working") || run.segs[0]?.start <= S.win.start);
 /** Whether `run`'s own lane says it runs now. */
 const laneLive = (run) => run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState) && !turnOver(run);
 /** Whether `run` still runs: a job does until its end line, though its hook lane may idle between runs. */

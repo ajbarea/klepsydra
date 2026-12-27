@@ -517,7 +517,25 @@ test("a branch's PR goes to who worked there: an agent that is still there, else
   const worker = { [id(1)]: ran("worker", NOW - 9000, NOW - 4800, true), [id(2)]: ran("its job", NOW - 7000, NOW - 6440) };
   assert.equal(holder(worker, NOW - 6500), "worker", "while both work, the worker, though it ends later");
   assert.equal(holder(worker, NOW - 5500), "worker", "its job over");
+  const two = { [id(1)]: ran("first", NOW - 9000, NOW - 8000), [id(2)]: ran("second", NOW - 7000, NOW - 6000) };
+  assert.equal(holder(two, NOW - 5000), "second", "both runs over, the latest");
+  assert.equal(holder(two, NOW - 9500), "first", "neither begun, the first to start after");
   assert.equal(holder(worker, NOW - 3000), "worker", "both over, as when a PR merges after its worker has gone: never the job it handed out");
+});
+
+test("a job sent to look at a branch never takes its PR from the session whose subagent works there (#1185, #1178)", () => {
+  const { day, sessions, cards } = sample();
+  day.branch_ships = [[NOW - 1950, "pr_open", "klepsydra", "feat/x", 42], [NOW - 100, "ci_red", "klepsydra", "feat/x", 42]];
+  Object.assign(sessions[0], { where: { repo: "klepsydra", branch: "main" }, helper_places: [{ repo: "klepsydra", branch: "feat/x", at: NOW - 3000 }] });
+  const C = "cccccccc-1111-4222-8333-444444444444";
+  const kinds = (fd, id) => fd.agents.find((x) => x.id === id).events.filter((e) => ["pr_open", "ci_red"].includes(e.kind)).map((e) => e.kind);
+  for (const engine of ["agy", "copilot"]) {
+    day.sessions[C] = { states: [[NOW - 1900, "working"]], tools: [], ships: [], who: { name: "Review", engine, repo: "klepsydra", branch: "feat/x", pane: false, orch: false } };
+    const fd = fleetDay(day, sessions, cards, NOW, TZ);
+    assert.deepEqual([kinds(fd, A), kinds(fd, C)], [["pr_open", "ci_red"], []], engine);
+  }
+  sessions[0].helper_places = [];
+  assert.ok(kinds(fleetDay(day, sessions, cards, NOW, TZ), C).includes("ci_red"), "with nobody else there it keeps its own");
 });
 
 test("a run never takes the PR or red CI of an agent on its branch (#1185)", () => {
