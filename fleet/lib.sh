@@ -275,8 +275,8 @@ flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
   { printf '%s\0' "$why" 1 "$now" "$now" "$@" >"$MET_F"; } 2>/dev/null || :
 }
 flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
-  local MET_F first last kv name=""
-  local -a MET kept=()
+  local MET_F met_first met_last kv met_name=""
+  local -a MET met_rest=()
   if ! flog_met "$1"; then
     [[ ! -f $MET_F ]] || rm -f -- "${MET_F:?}"
     return 0
@@ -284,16 +284,16 @@ flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
   shift
   rm -f -- "${MET_F:?}"
   (( $# || MET[1] > 1 )) || return 0
-  TZ=UTC0 printf -v first '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[2]}"
-  TZ=UTC0 printf -v last '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[3]}"
+  TZ=UTC0 printf -v met_first '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[2]}"
+  TZ=UTC0 printf -v met_last '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[3]}"
   if (( $# )); then
-    flog "$@" times:="${MET[1]}" first="$first" last="$last"
+    flog "$@" times:="${MET[1]}" first="$met_first" last="$met_last"
     return
   fi
   for kv in "${MET[@]:6}"; do
-    if [[ $kv == event=* ]]; then name=${kv#event=}; else kept+=("$kv"); fi
+    if [[ $kv == event=* ]]; then met_name=${kv#event=}; else met_rest+=("$kv"); fi
   done
-  flog INFO "${MET[5]}: ${MET[1]} times in all" event=fleet.log.repeats_ended repeated="$name" times:="${MET[1]}" first="$first" last="$last" "${kept[@]}"
+  flog INFO "${MET[5]}: ${MET[1]} times in all" event=fleet.log.repeats_ended repeated="$met_name" times:="${MET[1]}" first="$met_first" last="$met_last" "${met_rest[@]}"
 }
 flog_change_sweep() {
   local f MET_F now=${FLEET_NOW:-$EPOCHSECONDS}
