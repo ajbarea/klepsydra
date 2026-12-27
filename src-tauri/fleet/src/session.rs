@@ -68,6 +68,15 @@ pub struct Touched {
     pub at: i64,
 }
 
+/// Where one of its subagents worked: a red run or a PR on that branch is the session's.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct HelperPlace {
+    pub repo: String,
+    #[serde(default)]
+    pub branch: Option<String>,
+    pub at: i64,
+}
+
 /// A prompt or a reply, with when it was stored.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Said {
@@ -123,6 +132,17 @@ fn lenient_background<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Back
             .into_iter()
             .filter_map(|v| serde_json::from_value::<Background>(v).ok())
             .filter(|b| !b.id.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// The entries that read, so one that does not costs only itself, never the file.
+fn lenient_places<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<HelperPlace>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
             .collect(),
         _ => Vec::new(),
     })
@@ -234,6 +254,9 @@ pub struct SessionFile {
     pub place: Option<Place>,
     #[serde(default)]
     pub touched: Vec<Touched>,
+    /// Where its subagents worked: never the place its card shows.
+    #[serde(default, deserialize_with = "lenient_places")]
+    pub helper_places: Vec<HelperPlace>,
     #[serde(default)]
     pub prompt: Option<Said>,
     #[serde(default)]
@@ -559,6 +582,29 @@ mod tests {
             }]
         );
         assert_eq!(f.written_at, Some(1_800_000_106));
+    }
+
+    #[test]
+    fn the_places_of_its_subagents_read_and_a_bad_one_costs_only_itself() {
+        let with = |places: &str| {
+            let text = format!(
+                r#"{{"v":1,"session_id":"{ID}","state":"working","state_at":1800000000{places}}}"#
+            );
+            parse(&text, ID).unwrap().helper_places
+        };
+        let good = vec![HelperPlace {
+            repo: "ideas".into(),
+            branch: Some("feat/x".into()),
+            at: 1_800_000_000,
+        }];
+        assert_eq!(
+            with(
+                r#","helper_places":[{"repo":"ideas","branch":"feat/x","at":1800000000},{"repo":7}]"#
+            ),
+            good
+        );
+        assert_eq!(with(r#","helper_places":"none""#), vec![]);
+        assert_eq!(with(""), vec![], "an older hook's file");
     }
 
     #[test]
