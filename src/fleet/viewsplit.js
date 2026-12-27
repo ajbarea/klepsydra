@@ -78,9 +78,9 @@ export function createViewSplit(view) {
     }
     grip.el.hidden = !room;
   }
-  function slideTo(px) {
-    share = to(px) / view.clientWidth;
-    keep(share);
+  /** Slide it from `was` to `px`; against a limit it already stands at, what is kept stays. */
+  function slideTo(px, was) {
+    if (to(px) !== was) keep((share = to(px) / view.clientWidth));
     lay();
   }
 
@@ -92,7 +92,7 @@ export function createViewSplit(view) {
     key(name) {
       const px = room && splitKey(name, width, room);
       if (px === null) return false;
-      slideTo(px);
+      slideTo(px, width);
       return true;
     },
     reset() {
@@ -110,7 +110,7 @@ export function createViewSplit(view) {
         move: (x) => show(was + x - from),
         land(x) {
           held = null;
-          slideTo(was + x - from);
+          slideTo(was + x - from, was);
         },
         undo: () => show(null),
       };

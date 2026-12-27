@@ -11,10 +11,10 @@
   - The phone's page has no handle, however wide it is.
   - The drawers' handle says nothing in a tooltip: their Full screen button shows at that place.
   - The second click of a double click on a card can land on the handle that the first brought there: the page stops that `dblclick`, as it does the click.
-- **Left**: WCAG 2.5.7 wants a way without a drag for a pointer alone; a drawer has its Full screen button, this handle has only its double click. A face that fills its picture has no handle in a window under 926 px (at full height), where neither side can give 48 px.
+- **Left**: WCAG 2.5.7 wants a way without a drag for a pointer alone; a drawer has its Full screen button, this handle has only its double click. A face that fills its picture has no handle in a window under 926 px (at full height), where neither side can give 48 px. The "?" sheet has no part for the session view, so its handle's keys are in the README alone.
 - **Verify**: `node --test src/fleet-grip.test.js src/fleet-viewsplit.test.js src/fleet-sidepanel.test.js src/fleet-drawers.test.js`; `scripts/test_wall_browser.py session_split session_view every_drawer ledger_snaps_by_drag ledger_separator_snaps_by_keyboard`.
-- **Reviewed**: r1 (fresh Opus, 2a3c720e): 1 Should-fix (a finger down after a palm left the drag stuck), 7 nits (rules without a test, no line in high contrast at rest, docs); all fixed.
-- **Next**: review until clean, pull request, CI, merge. The app needs a build.
+- **Reviewed**: r1 (fresh Opus, 2a3c720e): 1 Should-fix (a finger down after a palm left the drag stuck), 7 nits (rules without a test, no line in high contrast at rest, docs); all fixed. r2 (94006d49): clean; 3 nits, two fixed (a key or a drag against a limit overwrote the kept share; no test held a second pointer off), one left (above).
+- **Next**: #1180: a look at r2's fixes, green CI, merge. The app needs a build.
 
 ## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
 - **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.

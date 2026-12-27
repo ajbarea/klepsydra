@@ -93,6 +93,7 @@ test("the main button drags it, and only the pointer that took it moves it, be i
   // A palm rests on the page: the finger that takes the handle is not the browser's primary one.
   g.el.send("pointerdown", { button: 0, clientX: 100, pointerId: 2, isPrimary: false });
   g.el.send("pointerdown", { button: 0, clientX: 300, pointerId: 3, isPrimary: false });
+  for (const type of ["pointermove", "pointerup"]) g.el.send(type, { pointerId: 3, clientX: 320, isPrimary: false });
   // A mouse is the primary one of its own kind.
   g.el.send("pointermove", { pointerId: 9, clientX: 310, isPrimary: true });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) g.el.send(type, { pointerId: 9, clientX: 310, isPrimary: true });

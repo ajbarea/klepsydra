@@ -111,6 +111,18 @@ test("it is kept as a share, for every character and any window; one too small s
   assert.equal(small.at(), "260px");
 });
 
+test("pressed or dragged on against a limit, what is kept stays", () => {
+  const h = view({ width: 945, kept: { [SPLIT]: "0.6" } });
+  assert.equal(h.at(), "497px");
+  h.grip.send("keydown", { key: "ArrowRight" });
+  h.drag(540, 700);
+  assert.equal(h.kept[SPLIT], "0.6");
+  h.resize(1920);
+  assert.equal(h.at(), "744px");
+  h.grip.send("keydown", { key: "ArrowLeft" });
+  assert.equal(h.kept[SPLIT], String(728 / 1240));
+});
+
 test("a stored value that is no share is no split", () => {
   for (const bad of ["junk", "", "0", "1", "-0.4", "684", "NaN", "Infinity"]) assert.equal(view({ kept: { [SPLIT]: bad } }).at(), "484px", bad);
 });
