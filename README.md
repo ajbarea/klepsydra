@@ -779,6 +779,12 @@ two, with no line to drag, and the phone's page has none either. Escape, **Close
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
 
+Scroll up in that view to read back through the conversation (#1172): what you typed and what the agent answered, each run of tools as one quiet line
+("ran 6 commands"). Older messages come in a piece at a time, so a session of hundreds of megabytes opens as fast as a new one. A new message never moves what
+you are reading: **Jump to newest** counts what came in and takes you there. **Copy** under an answer copies it. It is for reading only: you answer
+in the terminal, one click away. The app reads the session's own transcript when you open the view and nothing while it is shut, copies it nowhere, and never serves it
+to the phone. Claude Code and Antigravity sessions have it; for one whose engine names no transcript, such as Copilot, the view is as before.
+
 Each card wears its character's colour: in Comfortable its edge (until it asks or errs), the light behind
 the figure and its name; in both looks its chips (#247). Status is the card's base in Comfortable, and the whole card in Compact
 ([Density](#density)). Only the exceptions are loud: amber when a card needs you, red on an error. A done, not-started, silent
