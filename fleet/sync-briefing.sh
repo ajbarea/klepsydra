@@ -125,12 +125,13 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
 }
 
 sync_ok() {
-  local dur
+  local dur MET_F
   flog_change_end briefing-alert
-  rm -f -- "$FLEET_STATE/repeats/briefing-sync" # the line below closes it, with the streak's count
   if briefing_state_read "$STATE_F"; then
     dur=$(( now - BSYNC_SINCE ))
     (( dur < 0 )) && dur=0
+    flog_met_file briefing-sync
+    flog_met_drop # this line closes it, with the streak's count
     flog INFO "briefing sync: recovered after $BSYNC_COUNT $( (( BSYNC_COUNT == 1 )) && echo failure || echo failures ) ($(briefing_fmt_dur "$dur"))" event=fleet.briefing.sync_recovered \
       failures="$BSYNC_COUNT" duration_s="$dur" reason="$BSYNC_REASON"
   fi

@@ -43,7 +43,7 @@
 # warning when none came for 36 hours or a part of it could not be looked at.
 # AJ's needs-you.md: a line that reads as a choice the fleet can settle is a warning.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
-# for the wall, and logs a check only when its status changed since FILE's run.
+# for the wall. A finding is logged when it is new or its detail changes, not at each run, by hand or by timer.
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
 # backup beside it, and runs no checks.
 set -u
@@ -96,7 +96,7 @@ declare -A reported=() still=()
 
 # steady TEXT: TEXT without the numbers that move by themselves (an age, a size, a time of day, a count of
 # runs), in STEADY. Every other number stays: a pane, a pull request or an exit code tells one trouble from another.
-MOVING_RE='(^|[^A-Za-z0-9%#_./:-])(([0-9]{2}-[0-9]{2} )?[0-9]{1,2}:[0-9]{2}( [AP]M)?|[0-9]+/[0-9]+|line [0-9]+|([0-9]+ of ~?|[0-9]+ h )?[0-9]+(\.[0-9]+)? ?(s|min|h|days?|[MG]i?B|runs?|in line|waited))($|[^A-Za-z0-9/:-])'
+MOVING_RE='(^|[^A-Za-z0-9%#_./:-])(([0-9]{2}-[0-9]{2} )?[0-9]{1,2}:[0-9]{2}( [AP]M)?|[0-9]+/[0-9]+|([0-9]+ of ~?|[0-9]+ h )?[0-9]+(\.[0-9]+)? ?(s|min|h|days?|[MG]i?B|runs?|in line|waited))($|[^A-Za-z0-9/:-])'
 steady() {
   local rest=$1
   STEADY=""
@@ -1477,7 +1477,7 @@ fi
 # two may find one. Closed now, so that one that returns within the hour is logged again.
 for f in "$FLEET_STATE/repeats/doctor-"*; do
   f=${f##*/}
-  [[ -z ${still["$f"]-} ]] && flog_met "$f" || continue
+  if [[ -n ${still["$f"]-} ]] || ! flog_met "$f"; then continue; fi
   c=""
   [[ ${MET[4]} =~ \"check\":\"([^\"\\]+)\" ]] && c=${BASH_REMATCH[1]}
   if [[ -n $c && -z ${reported["$c"]-} ]]; then

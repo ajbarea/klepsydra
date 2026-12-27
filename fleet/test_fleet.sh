@@ -4777,9 +4777,9 @@ check "logged once, with what held him" \
 hmove "$((noon + 3000))"; hmove "$((noon + 6000))"
 check "#1048: and not again while it lasts, however long" \
   "$(jq -r 'select(.message == "orchestrator stays: background work other than pane watchers is running") | .pane' "$FLEET_LOG" | wc -l)" "1"
-FLEET_NOW=$((noon + 9600)) bash -c '. "$1/lib.sh"; flog_change_sweep' _ "$here" 2>/dev/null
-check "#1048: once nobody met it for an hour, one line says how often" \
-  "$(jq -r 'select(.repeated == "fleet.orchestrator.move.held") | "\(.times) \(.pane)"' "$FLEET_LOG")" "4 $h"
+done_live "$h"; hmove "$((noon + 6060))"; hmove "$((noon + 6120))"
+check "#1048: once his work is over and he moves, one line says how often it held him" \
+  "$(jq -r 'select(.repeated == "fleet.orchestrator.move.held") | "\(.times) \(.pane)"' "$FLEET_LOG") $(head -1 "$work/moved")" "4 $h $work/cfg-b"
 t kill-window -t "$h" 2>/dev/null
 heph_away '[{"id":"a1","kind":"agent","at":1,"async":true,"watcher":true}]'
 hmove "$noon"; hmove "$((noon + 60))"

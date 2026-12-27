@@ -735,6 +735,15 @@ class Repeats(unittest.TestCase):
             got = self.run_(f"try 1 a; try 2 a; {broken} try 3 b; try 4 b; flog_change_end send-7")  # nor is a new reason
             self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a"), ("not sent", None, "b")], broken)
 
+    def test_a_folder_that_lets_nothing_go_loses_nothing(self) -> None:
+        self.run_("try 1 a; try 2 a")
+        folder = self.tmp / "repeats"
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        up = 'flog_change_end send-7 INFO "works" event=fleet.a.up'
+        got = self.run_(f"set -eu; try 3 b; {up}; {up}; try 4 b; try 5 b; {up}")
+        self.assertEqual([m for m, *_ in got], ["not sent: 2 times in all", "not sent", "works", "not sent", "works"])
+
     def test_a_clock_that_steps_back_hides_nothing(self) -> None:
         self.assertEqual(self.run_("try 9000 a; try 5000 a; try 5001 a"), [("not sent", None, "a")] * 2)
         self.assertEqual(self.run_("FLEET_NOW=10 flog_change_sweep"), [("not sent: 2 times in all", 2, "a")])
@@ -746,6 +755,8 @@ class Repeats(unittest.TestCase):
         self.assertEqual(len(got), 1)
         [f] = (self.tmp / "repeats").iterdir()
         self.assertNotRegex(f.read_text(), "sk-ant-a1|hunter2")
+        self.run_("try 1 '{\"api_key\": \"hunter2hunter\"}'")
+        self.assertNotIn("hunter2", (self.tmp / "repeats/send-7").read_text())
         self.run_("flog_change_end k")
         last = self.rows[0] | {"times": self.rows[0]["times"]}
         self.assertEqual(last["message"], "m [masked]: 3 times in all")
@@ -786,7 +797,6 @@ class DoctorDetails(unittest.TestCase):
             ("slot 2 (bash x, 37 min, 1069 of ~1024 MiB); 11 in line (first waiting 62 min); last 24 h: 501 runs, 460 waited 4086 min in all",
              "slot 2 (bash x, 8 min, 9 of ~1024 MiB); 2 in line (first waiting 70 min); last 24 h: 7 runs, 1 waited 2.5 min in all"),
             ("fleet-heph-9 7000/8745, x", "fleet-heph-9 7001/8745, x"),
-            ('line 41 ("Keep")', 'line 42 ("Keep")'),
         ):  # fmt: skip
             self.assertEqual(self.steady(a), self.steady(b))
 
@@ -803,6 +813,7 @@ class DoctorDetails(unittest.TestCase):
             ("pid 3819386 (no session, idle 0 min)", "pid 1789420 (no session, idle 0 min)"),
             ("2 differences: fleet accounts sync", "3 differences: fleet accounts sync"),
             ("gone: a1 b2", "gone: a1 b3"),
+            ('line 41 ("Keep")', 'line 77 ("Keep")'),
         ):
             self.assertNotEqual(self.steady(a), self.steady(b))
 

@@ -1230,6 +1230,7 @@ one() { # PANE
     (( !orch )) && ready_to_move "$p" "${asked[$p]:-}" >/dev/null && stopped=1
     back_why="moved back to its preferred account, $(account_label "$pref_id"), which has room again"
     if (( orch )); then
+      flog_change_end "move-held-${p#%}"
       spawn "$p" back "$cfg$US$pref$US$orch$US$pref_id$US$stopped" heph_move "$p" "$pref" "$back_why" "" "$idle_stamp"
     else
       cap_spawn "$pref" "$p" back "$cfg$US$pref$US$orch$US$pref_id$US$stopped" fresh "$p" "$(reg_field "$p" 2)" "$(reg_field "$p" 3)" "was $back_why" "$pref" "" "$idle_stamp"
@@ -1237,9 +1238,12 @@ one() { # PANE
     return
   fi
   # Heph is never asked (AJ talks with him): background work other than
-  # watchers keeps him where he is, logged when it starts and when it is over.
+  # watchers keeps him where he is, logged when it starts and when it is over:
+  # he moves back (above), or there is no move back to make.
   if (( back_ok && orch )) && idle_empty "$s" && turn_settled "$p"; then
     flog_change "move-held-${p#%}" "$pref_id $(pane_who "$p")" INFO "orchestrator stays: background work other than pane watchers is running" event=fleet.orchestrator.move.held pane="$p" from="$(account_label "${PANE_ID:-}")" to="$(account_label "$pref_id")" watchers="$(watcher_count "$p")" room_since_s="$((NOW - since))"
+  elif (( orch && !back_ok )); then
+    flog_change_end "move-held-${p#%}"
   fi
   # His rotation: past his context budget, a compaction, or asked for.
   if (( orch )) && [[ -z $limit && -z ${due[$p]:-} ]] && idle_empty "$s" && rotate_orch "$p" "$cfg"; then
