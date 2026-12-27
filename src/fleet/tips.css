@@ -1,0 +1,17 @@
+/* The app's tooltip (tips.js): one box in the browser's top layer, over any drawer or dialog. The browser places it
+   beside the element it speaks for, which showPopover names as its anchor: under it, else over it, else to a side,
+   else on it. It takes no press, which goes to what lies under it. It slides along the window's edge before it would
+   leave it, and goes while its element is scrolled out of sight (anchor positioning, Chromium 125+, as #new-menu). */
+.tip-box {
+  inset: auto; margin: 8px; box-sizing: border-box; width: max-content; max-width: min(320px, calc(100vw - 16px));
+  position-area: bottom; position-try-fallbacks: flip-block, left, right, center; position-visibility: anchors-visible;
+  padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; overflow: visible;
+  background: var(--text); color: var(--wall-bg); pointer-events: none;
+  font: 600 12px/1.4 var(--font); letter-spacing: normal; text-align: start; text-transform: none; white-space: pre-line; overflow-wrap: anywhere;
+}
+.tip-box kbd { margin-left: var(--space-3); font: 600 10.5px/1 var(--font); padding: 2px 4px; border-radius: 4px; border: 1px solid color-mix(in oklab, var(--wall-bg) 45%, transparent); white-space: nowrap; }
+.tip-box kbd[hidden] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .tip-box:popover-open:not(.is-next) { transition: opacity 120ms ease; }
+  @starting-style { .tip-box:popover-open:not(.is-next) { opacity: 0; } }
+}

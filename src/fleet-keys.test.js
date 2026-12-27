@@ -63,21 +63,22 @@ function fakeButton({ cap = true } = {}) {
   const attrs = new Map();
   const kbd = { textContent: "", hidden: false };
   return {
-    title: "", kbd, querySelector: () => (cap ? kbd : null),
+    kbd, dataset: {}, querySelector: () => (cap ? kbd : null), textContent: "",
     getAttribute: (k) => attrs.get(k) ?? null, setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k),
   };
 }
 
 test("a button wears the keys that do what it does, and none when none does", () => {
+  const tip = (b) => [b.getAttribute("data-tip"), b.dataset.tipKey].filter(Boolean).join(", ");
   const b = fakeButton();
   wearKeys(b, keysTo("agents", "day"), "Agents");
-  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.textContent, b.kbd.hidden, b.title], ["Escape T", "Esc", false, "Agents (Esc)"]);
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.textContent, b.kbd.hidden, tip(b)], ["Escape T", "Esc", false, "Agents, Esc"]);
   wearKeys(b, keysTo("agents", "agents"), "Agents");
-  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.textContent, b.title], ["A", "A", "Agents (A)"]);
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.textContent, tip(b)], ["A", "A", "Agents, A"]);
   wearKeys(b, keysTo("day", "day"), "Today");
-  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.hidden, b.title], [null, true, "Today"], "T leaves Today, so its button names no key there");
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.hidden, tip(b)], [null, true, "Today"], "T leaves Today, so its button names no key there");
   wearKeys(b, keysTo("settings", "agents"), "Settings");
-  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.title], ["Control+,", "Settings (Ctrl+,)"]);
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), tip(b)], ["Control+,", "Settings, Ctrl+,"]);
 });
 
 test("the sheet lists every key once, this view's first", () => {

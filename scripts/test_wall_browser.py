@@ -48,6 +48,7 @@ import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
+from browser_suite import luminance, png_rgb  # noqa: E402
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
 
@@ -1254,7 +1255,7 @@ BROWSER_CHIPS = """() => [...document.querySelectorAll('#wall > .card')].map((c)
     id: c.dataset.key,
     shown: chip.checkVisibility(),
     text: chip.textContent,
-    title: chip.title,
+    title: chip.dataset.tip,
     cut: cut('.browser-chip span') || cut('.repo') || cut('.branch span'),
     inside: chip.getBoundingClientRect().right <= c.querySelector('.where').getBoundingClientRect().right + 0.5,
   };
@@ -1752,7 +1753,7 @@ def cards_read(wall, look):
             """What reads too low on the wall as it is; with `held`, its stopped animations stay where they are."""
             moving = "allow" if held else "disabled"
             page.wait_for_timeout(60)
-            still = page.add_style_tag(content="#wall * { transition: none !important; text-shadow: none !important; }")
+            still = page.add_style_tag(content="#wall * { transition: none !important; text-shadow: none !important; } .tip-box { display: none !important; }")  # a tooltip may lie over words
             inked = base64.b64encode(page.screenshot(animations=moving)).decode()
             clear = page.add_style_tag(content=WORDS_CLEAR)
             shot = base64.b64encode(page.screenshot(animations=moving)).decode()
@@ -2193,52 +2194,9 @@ LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySe
 })"""
 
 
-def png_rgb(png):
-    """A truecolour PNG (a page screenshot) as (width, height, rows of [r, g, b] lists)."""
-    import struct
-    import zlib
-
-    at, data, head = 8, b"", None
-    while at < len(png):
-        size, tag = struct.unpack(">I4s", png[at : at + 8])
-        body = png[at + 8 : at + 8 + size]
-        if tag == b"IHDR":
-            head = struct.unpack(">IIBBBBB", body)
-        elif tag == b"IDAT":
-            data += body
-        at += 12 + size
-    w, h, depth, kind = head[0], head[1], head[2], head[3]
-    assert depth == 8 and kind in (2, 6), head
-    n = 3 if kind == 2 else 4
-    raw, stride, rows, prev = zlib.decompress(data), w * n, [], bytearray(w * n)
-    for y in range(h):
-        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
-        for i in range(stride):
-            a = line[i - n] if i >= n else 0
-            b, c = prev[i], prev[i - n] if i >= n else 0
-            if f == 1:
-                line[i] = (line[i] + a) & 255
-            elif f == 2:
-                line[i] = (line[i] + b) & 255
-            elif f == 3:
-                line[i] = (line[i] + (a + b) // 2) & 255
-            elif f == 4:
-                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append([list(line[x * n : x * n + 3]) for x in range(w)])
-        prev = line
-    return w, h, rows
-
-
 def pixel(page, x, y):
     """The page's colour at (x, y) as [r, g, b], from a 1 px screenshot."""
     return png_rgb(page.screenshot(clip={"x": x, "y": y, "width": 1, "height": 1}))[2][0][0]
-
-
-def luminance(rgb):
-    """WCAG 2.2 relative luminance of an sRGB colour."""
-    lin = [c / 255 / 12.92 if c / 255 <= 0.04045 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb]
-    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
 
 def text_reads(wall, page, lane):
@@ -3698,7 +3656,7 @@ ASKS = """() => [...document.querySelectorAll('.card .ask')].filter((a) => !a.hi
     allShown: (() => { const words = document.createRange(); words.selectNodeContents(ask.querySelector('.text')); return [...words.getClientRects()].every((q) => q.right <= Math.min(a.right, c.right) + 1 && q.bottom <= Math.min(a.bottom, c.bottom) + 1) && lead.scrollWidth <= lead.clientWidth; })(),
     leadWidth: Math.round(l.width),
     inside: a.right <= c.right + 0.5 && k.right <= a.right + 0.5 && ask.scrollWidth <= ask.clientWidth + 1,
-    whole: ask.querySelector('.text').textContent === ask.title && ask.title.startsWith('Waiting for you to approve mcp__'),
+    whole: ask.querySelector('.text').textContent === ask.dataset.tip && ask.dataset.tip.startsWith('Waiting for you to approve mcp__'),
     unfold: [...document.querySelectorAll('.unfold')].some((b) => b.checkVisibility()),
   };
 })"""
@@ -4016,7 +3974,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'plugin:log|log') { (window.__logs ??= []).push(args); return Promise.resolve(); }
     if (cmd === 'agy_models') { window.__calls.push([cmd, args]); return window.__agy ? Promise.resolve(window.__agy) : Promise.reject(window.__agyError ?? 'agy (Antigravity CLI) was not found on PATH.'); }
     if (cmd === 'read_usage') { window.__calls.push([cmd, args]); return Promise.resolve(window.__usage ?? []); }
-    if (cmd === 'engines_status') { window.__calls.push([cmd, args]); return new Promise((r) => setTimeout(() => r(window.__engines ?? { claude: [], agy: false, copilot: false }), window.__enginesDelay ?? 0)); }
+    if (cmd === 'engines_status') { window.__calls.push([cmd, args]); return Promise.resolve(window.__enginesHold).then(() => window.__engines ?? { claude: [], agy: false, copilot: false }); }
     if (cmd === 'launch_session' && window.__launchHold) { window.__calls.push([cmd, args]); return window.__launchHold; }
     if (cmd === 'new_session_prefs') { window.__calls.push([cmd, args]); return Promise.resolve(window.__nsprefs ?? { default: null, last: null }); }
     if (cmd === 'recover_fleet' && window.__recover) { window.__calls.push([cmd, args ?? null]); return window.__recover; }
@@ -7009,7 +6967,7 @@ WORK = """() => { const d = document.getElementById('work'), b = document.getEle
     sum: says(d.querySelector('.side-line')), rows: rows.map(says), total: says(d.querySelector('tfoot')), notes: [...d.querySelectorAll('.work-notes p')].map(says), failed: says(d.querySelector('.work-failed')),
     links: [...d.querySelectorAll('td a')].map((a) => a.getAttribute('href')), small: [...d.querySelectorAll('td a')].filter((a) => { const r = a.getBoundingClientRect(); return r.width < 24 || r.height < 24; }).length,
     all: rows.length > 0 && [...rows, d.querySelector('tfoot tr')].every(seen) && body.scrollHeight <= body.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth,
-    head: [...d.querySelectorAll('thead th')].map(says), tip: b.querySelector('.vs-tip').textContent,
+    head: [...d.querySelectorAll('thead th')].map(says), tip: b.dataset.tip,
     focus: document.activeElement.dataset?.at ?? document.activeElement.id, needs: document.getElementById('needs').open, ledger: document.getElementById('ledger').open };
   for (const e of spoken) e.style.display = '';
   return got; }"""
@@ -7122,10 +7080,8 @@ def open_work(wall):
     for width in (1920, 960, 480, 420, 340):
         page.set_viewport_size({"width": width, "height": 1000})
         laid(page)
-        page.hover("#work-open")
-        page.wait_for_function("document.querySelector('#work-open').classList.contains('tip-on')")
-        tip = page.evaluate("""() => { const t = document.querySelector('#work-open .vs-tip'), r = t.getBoundingClientRect(); return [t.innerText, r.left >= 0 && r.right <= document.documentElement.clientWidth, Math.round(r.left), Math.round(r.right)]; }""")
-        wall.check(tip[0] == "Open work: 631 issues, 13 PRs, with 1 older count\n24 h: issues +56 / \u221214, PRs 29 merged / 25 new\nNot read for several passes: techne" and tip[1], f"at {width}: the icon's name shows the day's work and the late repo, whole, inside the window", tip)
+        tip = browser_suite.tip(page, "#work-open")
+        wall.check(tip["says"] == "Open work: 631 issues, 13 PRs, with 1 older count\n24 h: issues +56 / \u221214, PRs 29 merged / 25 new\nNot read for several passes: techne" and tip["whole"], f"at {width}: the icon's name shows the day's work and the late repo, whole, inside the window", tip)
         page.mouse.move(5, 900)
     # An outage names three repos and counts the rest; long names, and one no line has room for, wrap inside the tip.
     outages = {"ten late repos": [f"quiet-{n:02}" for n in range(1, 11)], "three long names": [f"{n}-federated-learning-execution-framework" for n in ("first", "second", "third")],
@@ -7143,9 +7099,8 @@ def open_work(wall):
                 page.set_viewport_size({"width": width, "height": 1000})
                 laid(page)
                 shut = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                page.hover("#work-open")
-                page.wait_for_function("document.querySelector('#work-open').classList.contains('tip-on')")
-                tip = page.evaluate("""() => { const t = document.querySelector('#work-open .vs-tip'), r = t.getBoundingClientRect(), all = document.createRange(); all.selectNodeContents(t); const w = all.getBoundingClientRect();
+                browser_suite.tip(page, "#work-open")
+                tip = page.evaluate("""() => { const t = document.querySelector('.tip-box'), r = t.getBoundingClientRect(), all = document.createRange(); all.selectNodeContents(t); const w = all.getBoundingClientRect();
                   return [r.left >= 0 && r.right <= document.documentElement.clientWidth, w.left >= r.left && w.right <= r.right && w.bottom <= r.bottom, document.documentElement.scrollWidth <= innerWidth, Math.round(r.left), Math.round(r.right)]; }""")
                 if not (shut and all(tip[:3])):
                     bad.append([view, width, shut, *tip])
@@ -7282,8 +7237,8 @@ def new_session_menu(wall):
     page = ns_open(wall, prefs={"default": None, "last": f"claude:{RIT}"})
     wall.check("usage" not in page.snapshot, "the desktop snapshot carries no readings", list(page.snapshot))
     btn = page.locator("#new-session")
-    wall.check(btn.inner_text().split() == ["New", "Claude", "session", "RIT"] and btn.get_attribute("title") == "Claude on RIT: 72% of the week left",
-               "the button names the engine last started and its account, its room in the title (the week binds)", [btn.inner_text(), btn.get_attribute("title")])
+    wall.check(btn.inner_text().split() == ["New", "Claude", "session", "RIT"] and btn.get_attribute("data-tip") == "Claude on RIT: 72% of the week left",
+               "the button names the engine last started and its account, its room in the tooltip (the week binds)", [btn.inner_text(), btn.get_attribute("data-tip")])
     btn.click()
     page.wait_for_timeout(200)
     icons = page.evaluate("[...document.querySelectorAll('#new-session .ico svg, #new-menu .ico svg')].map((s) => s.namespaceURI === 'http://www.w3.org/2000/svg' && s.getBoundingClientRect().width > 0)")
@@ -7356,12 +7311,14 @@ def new_session_menu(wall):
     # The saved default is judged before the button acts: a click while the engine list is
     # still on its way starts nothing, then the button names the saved engine.
     page = open_app(wall, init=(f"window.__agy = {json.dumps(AGY)}; window.__engines = {json.dumps(ENGINES)};"
-                                f"window.__usage = {json.dumps(readings())}; window.__enginesDelay = 1500;"
+                                f"window.__usage = {json.dumps(readings())}; window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"
                                 "window.__nsprefs = { default: 'copilot', last: null };"))
     page.wait_for_timeout(200)
     early = page.get_attribute("#new-session", "aria-disabled")
     page.click("#new-session", force=True)  # Playwright waits on an aria-disabled button
-    page.wait_for_timeout(1800)
+    page.wait_for_timeout(150)
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_timeout(300)
     wall.check(early == "true" and calls(page, "launch_session") == [] and "New Copilot session" in page.inner_text("#new-session")
                and page.get_attribute("#new-session", "aria-disabled") is None,
                "until the saved default can be judged the button is off and a click starts nothing; then it names it",
@@ -8925,8 +8882,8 @@ def calm_moves(wall):
 
 SIZES = """() => ({ here: document.activeElement.dataset.value ?? document.activeElement.id, on: document.querySelector('#size-switch [aria-checked=true]').dataset.value,
   stops: document.querySelectorAll('#size-switch [tabindex="0"]').length, wall: document.getElementById('wall').dataset.density,
-  auto: document.querySelector('#size-switch [data-value=auto]').getAttribute('aria-label'), tip: document.querySelector('#size-switch [data-value=auto] .vs-tip').textContent,
-  shows: [...document.querySelectorAll('.bar .tip-on')].map((e) => e.dataset.value ?? e.id) })"""
+  auto: document.querySelector('#size-switch [data-value=auto]').getAttribute('aria-label'), tip: document.querySelector('#size-switch [data-value=auto]').dataset.tip,
+  shows: [...document.querySelectorAll('.bar [data-tip-on]')].map((e) => e.dataset.value ?? e.id) })"""
 
 
 def size_switch(wall):
@@ -9172,7 +9129,7 @@ def labels_never_a_sliver(wall):
 ACCOUNTS_NOW = """() => [...document.querySelectorAll('#wall > .card:not(.slim)')].filter((c) => c.querySelector('.where').checkVisibility()).map((c) => {
   const row = c.querySelector('.where'), a = row.querySelector('.acct'), repo = row.querySelector('.repo'), box = row.getBoundingClientRect(), r = a.getBoundingClientRect(), words = a.lastElementChild;
   const seen = a.checkVisibility() && r.width > 0 && r.bottom <= box.bottom + 1 && r.right <= box.right + 1 && r.top >= box.top - 1;
-  return { form: a.dataset.form + (a.hasAttribute('data-up') ? ' up' : ''), seen, said: words.checkVisibility() ? words.textContent : '', name: a.getAttribute('aria-label'), title: a.title,
+  return { form: a.dataset.form + (a.hasAttribute('data-up') ? ' up' : ''), seen, said: words.checkVisibility() ? words.textContent : '', name: a.getAttribute('aria-label'), title: a.dataset.tip,
            cut: words.scrollWidth > words.clientWidth + 1 || repo.scrollWidth > repo.clientWidth + 1 || row.querySelector('.branch').getBoundingClientRect().bottom > box.bottom + 1, height: c.offsetHeight }; })"""
 
 
@@ -9211,7 +9168,7 @@ def account_in_sight(wall):
     after = page.evaluate(ACCOUNTS_NOW)
     wall.check(before != [g["form"] for g in after] and all(g["seen"] and not g["cut"] for g in after), "a longer branch, and the account gives way in the same paint", [before, after])
     # The same words again: nothing is tried, so nothing is written.
-    quiet = page.evaluate("""async (s) => { let n = 0; const seen = new MutationObserver((m) => (n += m.filter((x) => (x.target.closest?.('.acct') ?? x.target.parentElement?.closest('.acct')) && !['data-full', 'data-short', 'title'].includes(x.attributeName)).length));
+    quiet = page.evaluate("""async (s) => { let n = 0; const seen = new MutationObserver((m) => (n += m.filter((x) => (x.target.closest?.('.acct') ?? x.target.parentElement?.closest('.acct')) && !['data-full', 'data-short', 'data-tip'].includes(x.attributeName)).length));
       seen.observe(document.getElementById('wall'), { subtree: true, childList: true, attributes: true, characterData: true }); window.__channel.onmessage(s); await new Promise((r) => setTimeout(r, 400)); seen.disconnect(); return n; }""",
       {**page.snapshot, "sessions": [{**x, "account": {"id": "ab"[i % 2], "label": names[i % 2]}, "browser": False, "where": {**(x.get("where") or {}), "repo": "klepsydra", "worktree": "fleet", "branch": "feat/a-branch-name-as-long-as-they-come"}} for i, x in enumerate(page.snapshot_all[:3])]})
     wall.check(quiet == 0, "the same words again write nothing on an account", quiet)
@@ -9328,7 +9285,7 @@ ACCOUNT_SWEEP = """async ([base, rows]) => { const out = [], n = base.sessions.l
       const marks = [...row.querySelectorAll('.engine-badge, .gh')].filter((m) => !m.hidden).length, text = document.createRange(); text.selectNodeContents(repo);
       const line = branch.getBoundingClientRect(), inside = (b) => b.width > 0 && b.top >= box.top - 1 && b.bottom <= box.bottom + 1 && b.right <= box.right + 1;
       out.push({ says: [a.dataset.full, repo.textContent, marks, branch.textContent], form: a.dataset.form + (a.hasAttribute('data-swap') ? ' swap' : a.hasAttribute('data-up') ? ' up' : ''), seen: a.checkVisibility() && inside(r), given: !row.offsetHeight && (card.dataset.tight ?? '').includes('3'), branch: inside(line), narrow: box.height < 40,
-        mark: !engine.hidden, hint: engine.hidden || row.title.includes(engine.title), over: a.hasAttribute('data-swap') && engine.contains(document.elementFromPoint(at.left + 7, at.top + 7)),
+        mark: !engine.hidden, hint: engine.hidden || row.dataset.tip.includes(engine.dataset.tip), over: a.hasAttribute('data-swap') && engine.contains(document.elementFromPoint(at.left + 7, at.top + 7)),
         cut: repo.getBoundingClientRect().width < Math.min(text.getBoundingClientRect().width, box.width - marks * 24) - 1, room: (box.height >= 40 && inside(line) && box.right - line.right >= 25) || text.getBoundingClientRect().width + (marks + 1) * 24 + (box.height < 40 && inside(line) ? line.width + 10 : 0) <= box.width - 1 });
     }
   } return out; }"""
@@ -10481,10 +10438,10 @@ EDGE_NOW = """() => [...document.querySelectorAll('body *')].filter((e) => {
 # How the shell itself looks in a drawer, and what stands in it: the same in all four, whatever stylesheet or script reaches it.
 SHELL_NOW = """(name) => { const d = document.getElementById(name), of = (e) => [...e.children].map((c) => c.className.split(' ')[0] || c.id || c.tagName);
   const css = (sel, props) => { const s = getComputedStyle(d.querySelector(sel)); return props.map((p) => s[p]).join(' | '); }, box = ['display', 'paddingTop', 'paddingRight', 'paddingLeft', 'marginTop', 'marginRight', 'marginLeft', 'backgroundColor', 'color'], type = ['fontSize', 'fontWeight', 'fontFamily', 'lineHeight', 'letterSpacing', 'textTransform'];
-  const says = (b) => (b.getAttribute('aria-label') || b.textContent || b.title).trim();
+  const says = (b) => (b.getAttribute('aria-label') || b.textContent || b.dataset.tip || '').trim();
   return { look: Object.fromEntries(['.side-head', '.side-words', '.side-title', '.side-line', '.side-close', '.side-body', '.side-room'].map((p) => [p, css(p, [...box, 'paddingBottom', ...(p === '.side-title' || p === '.side-line' ? type : [])])])),
     parts: [of(d).filter((c) => c.startsWith('side-')), of(d.querySelector('.side-body')), of(d.querySelector('.side-head')).filter((c) => c !== 'side-art'), of(d.querySelector('.side-words')), of(d.querySelector('.side-room'))],
-    ways: [...d.querySelectorAll('button, [role=button]')].filter((b) => b.checkVisibility() && (!says(b) || /^(close|hide|dismiss|shut|×|✕)( (the |this )?(panel|drawer|list|ledger|needs you|open work|what's new))?$/i.test(says(b)) || /^(close|hide|dismiss)( panel| drawer)?$/i.test(b.title))).map((b) => b.className || says(b)) }; }"""
+    ways: [...d.querySelectorAll('button, [role=button]')].filter((b) => b.checkVisibility() && (!says(b) || /^(close|hide|dismiss|shut|×|✕)( (the |this )?(panel|drawer|list|ledger|needs you|open work|what's new))?$/i.test(says(b)) || /^(close|hide|dismiss)( panel| drawer)?$/i.test(b.dataset.tip ?? ''))).map((b) => b.className || says(b)) }; }"""
 
 
 # The edge: its size (WCAG 2.2, 2.5.8 asks for 24 px both ways), how far its middle is from the drawer's side, what a press
@@ -12263,6 +12220,211 @@ def settings_accessible(wall):
     page.close()
 
 
+TIP_STATES = {  # what opens each place that has buttons, from the wall
+    "the wall": [],
+    "a card's menu": ["#wall > .card .menu:not([hidden])"],
+    "Streams, one pinned": ["#day-pill", "#water-clock .src[data-key^='r:']"],
+    "Needs you": ["#needs-pill"],
+    "Needs you in two rooms": ["#needs-pill"],
+    "Needs you side by side": [],
+    "the Ledger": ["#ledger-open"],
+    "Open work": ["#work-open"],
+    "What's new": ["#whatsnew-open"],
+    "Settings": ["#settings-open"],
+    "a session's view": ["#wall > .card .look:not([hidden])"],
+}
+TIP_LAYOUTS = {"Needs you in two rooms": "B", "Needs you side by side": "D"}  # the rest in E, the default
+# What can be pressed and is in view: the ones that still have the browser's tooltip, or stand in something that has it; the ones
+# with no words to see and no tooltip; and, of each kind of element that has a tooltip, a point on the ones nearest the window's four edges.
+TIPPED = """() => { const seen = (e) => { const r = e.getBoundingClientRect(); return e.checkVisibility({ visibilityProperty: true }) && r.width > 0 && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0; };
+  const words = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); while (w.nextNode()) { const at = w.currentNode.parentElement; if (w.currentNode.data.trim() && at.checkVisibility() && !at.closest('.visually-hidden, kbd, svg')) return true; } return false; };
+  const press = [...document.querySelectorAll('button, a[href], [role=button], input[type=button], summary')], name = (e) => e.id || [e.className?.baseVal ?? e.className, e.getAttribute('aria-label')].join(': ');
+  const kinds = Object.groupBy([...document.querySelectorAll('[data-tip]')].filter(seen), (e) => (e.closest('.card') || !e.id ? e.classList[0] ?? e.dataset.value ?? e.tagName : e.id)), box = (e) => e.getBoundingClientRect(), edges = [(r) => r.left, (r) => -r.right, (r) => r.top, (r) => -r.bottom];
+  const outer = Object.values(kinds).flatMap((all) => [...new Set(edges.map((far) => all.reduce((a, b) => (far(box(b)) < far(box(a)) ? b : a))))]);
+  let n = 0;
+  return { browser: [...document.querySelectorAll('[data-tip], button, a[href], [role=button]')].filter((e) => e.closest('[title]')).map(name),
+    mute: press.filter((e) => seen(e) && !words(e) && !e.dataset.tip && !e.closest('.wc-plot, #clock')).map(name),
+    at: outer.flatMap((e) => { const r = e.getBoundingClientRect();
+      for (const [x, y] of [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9]].map(([a, b]) => [r.left + r.width * a, r.top + r.height * b]))
+        if (document.elementFromPoint(x, y)?.closest('[data-tip]') === e) { e.dataset.probe = ++n; return [[n, name(e), x, y]]; }
+      return []; }) }; }"""
+
+
+def tooltips_at(wall, width):
+    """#1127: every button with no words to read says what it is in the app's tooltip, on every view and in every drawer; none keeps
+    the browser's own; and each tooltip is whole inside the window."""
+    for state, steps in TIP_STATES.items():
+        page = open_app(wall, width, 1000, motion="reduce", init=f"window.__layout = '{TIP_LAYOUTS.get(state, 'E')}';")
+        page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", (ROOT / "scripts/fixtures/needs-demo.md").read_text())
+        for step in steps:
+            page.evaluate("(s) => document.querySelector(s).click()", step)
+            page.wait_for_timeout(SETTLE_MS)
+        got = page.evaluate(TIPPED)
+        wall.check(got["browser"] == [], f"{state} at {width}: nothing to press has the browser's own tooltip", got["browser"])
+        wall.check(got["mute"] == [], f"{state} at {width}: a button without words has a tooltip", got["mute"])
+        bad = []
+        for n, name, x, y in got["at"]:
+            on = "(n) => document.querySelector(`[data-probe='${n}']`)?.matches('[data-tip-on]') ?? false"
+            page.mouse.move(x, y)
+            page.wait_for_timeout(160)
+            if not page.evaluate(on, str(n)):  # the first of all, or one that lay under the last one's tooltip
+                page.mouse.move(1, 1)
+                page.wait_for_timeout(160)
+                page.mouse.move(x, y)
+                with contextlib.suppress(PlaywrightTimeout):
+                    page.wait_for_function(on, arg=str(n), timeout=1500)
+            tip = page.evaluate(browser_suite.TIP) if page.evaluate(on, str(n)) else None
+            if not tip or not tip["whole"]:
+                bad.append([name, x, y, tip])
+        some = len(got["at"]) > 0 or state == "a session's view"  # whose buttons all have words
+        wall.check(some and not bad, f"{state} at {width}: each of {len(got['at'])} tooltips shows, whole, inside the window", bad)
+        page.close()
+
+
+def tooltips_wide(wall):
+    tooltips_at(wall, 1920)
+
+
+def tooltips_narrow(wall):
+    tooltips_at(wall, 945)
+
+
+def tooltip_rules(wall):
+    """#1127, WCAG 1.4.13: over a redraw, in a dialog over the page and under one that opens, by keyboard and by pointer."""
+    now = lambda: page.evaluate(browser_suite.TIP)  # noqa: E731
+    page = open_app(wall, 945, 1000, motion="reduce")
+    # A redraw: the same button drawn anew under the pointer keeps its tip; new words are said in place; a button that goes takes its tip along.
+    browser_suite.tip(page, "#ledger-open")
+    seen = page.evaluate("""async () => { const old = document.getElementById('ledger-open'), box = document.querySelector('.tip-box'), shut = []; box.addEventListener('toggle', (e) => shut.push(e.newState));
+      const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const got = [], look = () => got.push([box.matches(':popover-open'), box.querySelector('span').textContent]);
+      const fresh = old.cloneNode(true); fresh.removeAttribute('data-tip-on'); old.replaceWith(fresh); await frame(); look(); got.at(-1).push(fresh.matches('[data-tip-on]'));
+      fresh.dataset.tip = 'Ledger: 3 new'; await frame(); look();
+      let n = 0; const all = new MutationObserver((m) => (n += m.length)); all.observe(document.documentElement, { subtree: true, childList: true, attributes: true }); window.__channel.onmessage({}); await frame(); all.disconnect(); got.push(n < 500);
+      fresh.hidden = true; await frame(); got.push([...document.querySelectorAll('.tip-box span')].some((e) => e.textContent === 'Ledger: 3 new')); return got; }""")
+    wall.check(seen == [[True, "Ledger", True], [True, "Ledger: 3 new"], True, False], "a redraw under the pointer keeps the tip, new words show in it, and a button that goes takes it along", seen)
+    page.close()
+    page = open_app(wall, 945, 1000, motion="reduce")
+    page.set_default_timeout(5000)
+    # A key works while a tip shows, and a dialog that it opens over the page takes the tip away: the next Escape is the dialog's.
+    tip = browser_suite.tip(page, "#split")
+    page.mouse.move((tip["box"][0] + tip["box"][2]) / 2, (tip["box"][1] + tip["box"][3]) / 2, steps=8)  # on the tip, which holds it
+    page.wait_for_timeout(300)
+    wall.check(now() == tip, "the pointer rests on the tip", now())
+    page.keyboard.press("n")
+    page.wait_for_timeout(SETTLE_MS)
+    modal = "document.getElementById('needs').matches(':modal')"
+    got = [page.evaluate(modal), now()]
+    page.mouse.move(5, 600)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(got == [True, None] and not page.evaluate("document.getElementById('needs').open"), "N over a tip opens Needs you and the tip goes; Escape then shuts Needs you", got)
+    # In a dialog over the page the pointer can rest on the tip, and Escape hides the tip and leaves the dialog.
+    page.evaluate("document.getElementById('ledger-open').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    page.focus("#ledger .side-close")
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    by_key = now()
+    page.keyboard.press("Escape")
+    after = [page.evaluate("document.getElementById('ledger').open"), now()]
+    wall.check(by_key is not None and by_key["whole"], "Tab in the Ledger names a button at once", by_key)
+    wall.check(after == ([False, None] if by_key and by_key["key"] == "Esc" else [True, None]), "Escape there does what the tip says, or only hides it", [by_key, after])
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate("document.getElementById('ledger').open || document.getElementById('ledger-open').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    browser_suite.slid_in(page, "ledger")
+    page.hover("#ledger .side-edge", position={"x": 9, "y": 200})
+    tip = browser_suite.tip(page, "#ledger .side-expand")
+    x, y = (tip["box"][0] + tip["box"][2]) / 2, (tip["box"][1] + tip["box"][3]) / 2
+    page.mouse.move(x, y, steps=8)
+    page.wait_for_timeout(400)
+    rests = now()
+    page.keyboard.press("Escape")
+    kept = [page.evaluate("document.getElementById('ledger').open"), now()]
+    wall.check(rests == tip and kept == [True, None], "over the Ledger the pointer rests on a tip, and Escape hides that alone", [tip, rests, kept])
+    page.close()
+    # A panel that its button opens lies over the tip that the keyboard brought: the tip goes, and one Escape shuts the panel.
+    page = open_app(wall, 945, 1000, motion="reduce")
+    page.evaluate("(v) => window.__ci.onmessage(v)", CI_RED)
+    page.wait_for_selector("#ci-open:not([hidden])")
+    page.focus("#ci-open")
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    by_key = now()
+    panel = "document.getElementById('ci').matches(':popover-open')"
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(SETTLE_MS)
+    opened = [page.evaluate(panel), now()]
+    page.keyboard.press("Escape")
+    got = [by_key and by_key["of"], opened, page.evaluate(panel)]
+    wall.check(got == ["ci-open", [True, None], False], "Enter on CI opens its panel and hides the tip; one Escape then shuts the panel", got)
+    page.close()
+    # A tip takes no press: one on it, over another button, presses that button and takes the tip away.
+    page = open_app(wall, 1920, 1000, motion="reduce")
+    page.set_default_timeout(5000)
+    page.evaluate("() => { window.__pressed = []; addEventListener('click', (e) => window.__pressed.push(e.target.closest('button')?.className ?? e.target.className), true); }")
+    aims = page.evaluate("""() => [...document.querySelectorAll('#wall > .card')].map((c) => [c.querySelector('.where[data-tip]'), c.querySelector('button.play')]).filter(([w, p]) => w?.checkVisibility() && p?.checkVisibility())
+      .map(([w, p]) => { const a = w.getBoundingClientRect(), b = p.getBoundingClientRect(); return [a.left + 12, a.top + a.height / 2, b.left + b.width / 2, b.top + b.height / 2]; })""")
+    for x, y, px, py in aims:  # the first card whose tip lies over its Play
+        page.mouse.move(2, 2)
+        page.wait_for_timeout(300)
+        page.mouse.move(x, y)
+        page.wait_for_function("document.querySelector('.where[data-tip-on]') !== null")
+        left, top, right, bottom = now()["box"]
+        if left < px < right and top < py < bottom:
+            break
+    page.mouse.move(px, py, steps=10)
+    page.wait_for_timeout(500)
+    over = now()
+    page.mouse.down()
+    page.mouse.up()
+    got = [over and over["of"], page.evaluate("window.__pressed"), now()]
+    wall.check(got[0] == "where" and len(got[1]) == 1 and "play" in got[1][0].split() and got[2] is None, "a press on a tip goes to the button under it, and hides the tip", got)
+    page.close()
+    # With motion on, the cards that change places leave a tip in the bar where it is: the browser finds the whole page under the pointer then.
+    page = open_app(wall, 1920, 1000, init="window.__slides = 0; { const start = Document.prototype.startViewTransition; Document.prototype.startViewTransition = function (f) { window.__slides++; return start.call(this, f); }; }")
+    page.evaluate("(s) => window.__channel.onmessage(s)", crowd(5))
+    page.wait_for_timeout(1500)
+    page.evaluate("window.__slides = 0")
+    browser_suite.tip(page, "#settings-open")  # at the end of the bar, where new counts move nothing
+    page.evaluate("() => { window.__lost = 0; const t = document.getElementById('settings-open'); new MutationObserver(() => (window.__lost += !t.matches('[data-tip-on]'))).observe(t, { attributeFilter: ['data-tip-on'] }); }")
+    page.evaluate("(s) => window.__channel.onmessage(s)", crowd(6))
+    page.wait_for_function("window.__slides > 0")
+    page.wait_for_timeout(1500)
+    got = [now(), page.evaluate("window.__lost")]
+    wall.check(got[0] is not None and got[0]["of"] == "settings-open" and got[1] == 0, "a tip stays while the cards slide to new places", got)
+    page.close()
+    # A drawer that opens by itself beside the page takes nothing from the pointer: a session starts to need you.
+    page = open_app(wall, 1920, 1000, motion="reduce")
+    page.evaluate("(s) => window.__channel.onmessage(s)", crowd(3))
+    page.wait_for_timeout(SETTLE_MS)
+    tip = browser_suite.tip(page, "#settings-open")
+    before = page.evaluate("document.getElementById('needs').open")
+    page.evaluate("(s) => window.__channel.onmessage(s)", crowd(4))
+    page.wait_for_timeout(SETTLE_MS)
+    got = [before, page.evaluate("[document.getElementById('needs').open, document.getElementById('needs').matches(':modal')]"), now()]
+    wall.check(got[:2] == [False, [True, False]] and got[2] is not None and got[2]["of"] == tip["of"], "a drawer that opens by itself beside the page leaves the tip where it is", got)
+    page.close()
+    # A tip scrolled out of sight with its button has no claim on Escape.
+    page = open_app(wall, 1920, 420, motion="reduce")
+    page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", NEEDS_MANY)
+    page.evaluate("document.getElementById('needs-pill').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    browser_suite.slid_in(page, "needs")
+    page.evaluate("[...document.querySelectorAll('#needs .ny-done')].find((b) => b.checkVisibility()).focus({ focusVisible: true })")
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    by_key = now()
+    page.evaluate("""() => { let e = document.activeElement; while (e && !(e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; e.scrollTop = e.scrollHeight; }""")
+    with contextlib.suppress(PlaywrightTimeout):  # the browser says so when it has the time
+        page.wait_for_function("document.querySelector('[data-tip-on]') === null", timeout=10_000)
+    gone = [page.evaluate("document.querySelector('[data-tip-on]') === null"), page.evaluate("document.activeElement.getBoundingClientRect().bottom < 0")]
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(by_key is not None and gone == [True, True] and not page.evaluate("document.getElementById('needs').open"), "a tip scrolled away with its button is gone, and Escape shuts the drawer", [by_key, gone])
+    page.close()
+
+
 def main() -> int:
     handler = functools.partial(Quiet, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)  # a free port
@@ -12492,6 +12654,9 @@ def main() -> int:
             palette_streams,
             palette_light,
             gauge_palette,
+            tooltips_wide,
+            tooltips_narrow,
+            tooltip_rules,
         )
         only = browser_suite.chosen([case.__name__ for case in cases], sys.argv[1:])
         for case in cases:
