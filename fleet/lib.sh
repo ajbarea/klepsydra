@@ -109,6 +109,7 @@ HOOK_COPIES=(
   "hooks/klepsydra-orchestrator.sh klepsydra-orchestrator.sh"
   "hooks/klepsydra-agent-card.sh klepsydra-agent-card.sh"
   "hooks/klepsydra-agent-card.md klepsydra-agent-card.md"
+  "hooks/klepsydra-queue.sh klepsydra-queue.sh"
   "hooks/klepsydra-wrapup.md skills/klepsydra-wrapup/SKILL.md"
   "statusline/klepsydra-statusline.sh klepsydra-statusline.sh"
   "src/fleet/themes/kourai.json klepsydra-cast.json"

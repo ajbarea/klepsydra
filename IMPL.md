@@ -16,6 +16,22 @@
 - **Reviewed**: r1 (fresh Opus, 2a3c720e): 1 Should-fix (a finger down after a palm left the drag stuck), 7 nits (rules without a test, no line in high contrast at rest, docs); all fixed. r2 (94006d49): clean; 3 nits, two fixed (a key or a drag against a limit overwrote the kept share; no test held a second pointer off), one left (above).
 - **Next**: #1180: a look at r2's fixes, green CI, merge. The app needs a build.
 
+## Branch feat/forge-data (#1174, part 1): what the board needs to know, and no view yet
+- **Slice**: the queue file's lines as jobs. `jobfile.rs` reads them, `jobs.rs` adds ages and what GitHub says, `jobs_subscribe` sends one view, `src/fleet/jobs.js` says who is on a job. `ci_watch.py` gives `ci.json` two lists, `pulls` and `merged`. `fleet queue check` (`queuefile.py`) names a bad line; a hook and `fleet tidy report` run it. The format is docs/fleet.md, "The queue file".
+- **Decided**:
+  - Fields sit in one pair of braces after the bold name: today's lines have none there, so old lines read as before. A field that cannot be read is left out and noted; the job stays.
+  - Two readers, Rust for the app and Python for the check, as the check must run where no app is built. One table of cases binds them (`tests/fixtures/queue/cases.json`), and 200,000 random texts read the same in both (local run; `examples/jobs.rs -` prints what Rust reads).
+  - `craft:` with a word that is no craft reads as "none", with a note.
+  - No new poll: a PR's CI comes from the runs already read at its head, Done from the issue list already read for the day's figures. Only a repo's first pass, or one after the watch was off, reads that list back over three days.
+  - A line's age is kept by a hash of its name in `queue-seen.json`, so no private word is copied. `moved_at` is when it came to its section: "running for" and "moved since you looked" can use it.
+  - The queue file is read when its watch, its time or its length says it changed, not on each 5 s pass. One under 2 s old is read again, since two writes can share a tick.
+  - The view never goes near `phone.rs`. The phone keeps its count of 📋 lines.
+  - Who is on a job: "nobody" only when the file says so. A name no live session has, or two have, is "unknown".
+- # research(2026-12): a hook's `if` holds one permission rule for one tool, and a Bash rule is best effort, so the check also reads the file's time (code.claude.com/docs/en/hooks). `//path` is a path from the root (code.claude.com/docs/en/permissions). The issue list has pull requests with `merged_at`, title and body (docs.github.com/en/rest/issues/issues).
+- **The view must know**: one agent's helpers share its session, so a job done by a helper has no state, last line or question of its own. Who made a merged pull request is not known. CI is GitHub Actions only. A character's name matches in the theme worn alone. Ages start when the app first runs this version.
+- **Verify**: `cargo test -p klepsydra-fleet --lib -- jobfile jobs:: queue ci::`; `node --test src/fleet-jobs.test.js`; `python3 -I fleet/test_queuefile.py --mutate`; `python3 -I fleet/test_ci_watch.py Board`.
+- **Next**: review, green CI, merge, `make install-fleet` and an app build. Then the orchestrator writes the fields into the real file, and part 2 builds the view.
+
 ## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
 - **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
 - **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.

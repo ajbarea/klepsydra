@@ -203,7 +203,7 @@ make install-hooks   # from the main checkout
 ```
 
 It copies the files `HOOK_COPIES` lists into `~/.claude`: the status line, the fleet, engine,
-wrap-up, pane-died, browser, orchestrator, agent card, PR gate and Copilot error hooks, the
+wrap-up, pane-died, browser, orchestrator, agent card, queue, PR gate and Copilot error hooks, the
 card itself, the sign-in script, the launcher and its tmux settings, the agy settings (two files) and rules, the
 wrap-up skill and the cast (as
 `klepsydra-cast.json`), and archives a copy it replaces. When `~/.gemini`
@@ -1627,9 +1627,10 @@ one, it is `needs-you.md` in the queue file's folder. A Needs you file that is
 the queue file itself is refused, naming the two commands that fix it.
 
 - **Live.** klepsydra watches each file's folder and re-reads it a quarter
-  second after a burst of writes ends, and every five seconds besides. A file
+  second after a burst of writes ends. Every five seconds it also looks at the
+  file's time and length, and reads it if they changed. A file
   inside WSL (`\\wsl.localhost\...`) sends Windows no change notices, so its
-  edits show on the five-second re-read.
+  edits show at the next of those looks.
 - **Text only.** Both files are parsed with a pinned copy of markdown-it and
   built into the page as text. Raw HTML shows as text, and only `https:`,
   `http:` and `mailto:` links are offered (to open or copy); any other link is
@@ -1883,6 +1884,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet voices [MODE]` | Sets keryx to Settings' Voices mode now. |
 | `fleet tidy report` | Which worktrees and branches are finished, and which look finished but are kept, with the reason. Then which Windows build folders can go and how much room they take, and what in the briefing folder is done or has no end date. It moves nothing. `--save` keeps it, as a timer does each day. Each report names what a saved one called finished and a later one keeps. |
 | `fleet tidy held`, `fleet tidy undo ID...` | What cleanup moved to the holding folder, and the command that puts it back where it was. |
+| `fleet queue check [FILE]` | Names the queue file's lines the board cannot read, and how to fix each. See [docs/fleet.md](docs/fleet.md#the-queue-file). |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
 | `fleet install` / `fleet cutover` | Install the scripts and units; move the twelve units (thirteen with `wsl-mem-watch.service` when installed) onto the installed files. |
 
@@ -1927,6 +1929,7 @@ python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
 python3 -I fleet/test_prune_shots.py     # fleet shots, against a fake gh
 python3 -I fleet/test_pr_wait.py         # fleet pr-wait, against a fake GitHub and clock; --mutate breaks each decision
 python3 -I fleet/test_briefing.py        # what fleet tidy report says of the briefing, against a fake gh; --mutate breaks each rule
+python3 -I fleet/test_queuefile.py       # fleet queue check and its hook, against the table of cases the app is tested with; --mutate breaks each rule
 python3 -I fleet/test_stages.py          # which Windows build folders can go, against a small repo; --mutate breaks each rule
 python3 -I fleet/test_week.py            # the saved reports and doctor's line about them; --mutate breaks each rule
 python3 -I fleet/test_holding.py         # the holding folder and undo, killed at every step; --mutate breaks each guard
