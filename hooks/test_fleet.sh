@@ -802,9 +802,9 @@ check "agy brief first line fallback names it" "$(field .name)" '"Fix agy cards"
 twins=(a1910000-0000-4000-8000-000000000001 a1910000-0000-4000-8000-000000000002) t0=1792353600
 agy_says() { # SESSION EVENT NOW [PROMPT] [EXTRA JSON]
   printf '{"conversationId":"%s","workspacePaths":["%s"],"lastUserInput":"%s"%s}' "$1" "$repos/klepsydra" "${4:-Read TASK.md}" "${5:-}" |
-    KLEPSYDRA_NOW=$3 bash "$here/klepsydra-engine.sh" agy "$2" >/dev/null 2>&1
+    KLEPSYDRA_DIR="$dir" KLEPSYDRA_NOW=$3 bash "$here/klepsydra-engine.sh" agy "$2" >/dev/null 2>&1
 }
-twin() { jq -c "$2" "$KLEPSYDRA_DIR/fleet/${twins[$1]}.json"; } # 0|1 JQ
+twin() { jq -c "$2" "$dir/fleet/${twins[$1]}.json"; } # 0|1 JQ
 for i in 0 1; do agy_says "${twins[i]}" SessionStart $((t0 + i)); agy_says "${twins[i]}" PreInvocation $((t0 + 2 + i)); done
 moved="" want="[\"working\",$((t0 + 2)),$((t0 + 2)),$((t0 + 2))] [\"working\",$((t0 + 3)),$((t0 + 3)),$((t0 + 3))]"
 call=',"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}},"lastAssistantMessage":"Looking."'
@@ -823,7 +823,7 @@ agy_says "${twins[0]}" Stop $((t0 + 710)); agy_says "${twins[0]}" PreInvocation 
 check "#1191: after its turn ended the same words are a new one" "$(twin 0 '[.state, .state_at, .turn_at]')" "[\"working\",$((t0 + 720)),$((t0 + 720))]"
 agy_says "${twins[1]}" PreInvocation $((t0 + 730)) "Now the tests"
 check "#1191: other words in a turn that was broken off are a new one" "$(twin 1 '[.prompt.text, .state_at, .turn_at]')" "[\"Now the tests\",$((t0 + 730)),$((t0 + 730))]"
-rm -f -- "$KLEPSYDRA_DIR/fleet/${twins[0]:?}.json" "$KLEPSYDRA_DIR/fleet/${twins[1]:?}.json"
+rm -f -- "${dir:?}/fleet/${twins[0]:?}.json" "${dir:?}/fleet/${twins[1]:?}.json"
 
 # agy's tasks are its child shells. The tree as agy 1.5.17 draws it:
 # MCP servers as npm and uv, never a shell; each tool call as
