@@ -70,7 +70,7 @@ function page() {
     elementFromPoint: (x, y) => w.under({ x, y }),
   };
   w.tips = wireTips(doc, win);
-  w.buttons = [element("agents", "Agents"), element("day", "Today"), element("ledger", "Ledger")];
+  w.buttons = [element("agents", "Agents"), element("day", "Timeline"), element("ledger", "Ledger")];
   w.ring = [element("needs"), ...w.buttons, element("search")];
   w.ring.forEach((el, i) => (el.at = () => [i * 10, 0, 8, 8]));
   w.wide = Object.assign(element("wide", "Wide"), { at: () => [0, 16, 48, 12] });

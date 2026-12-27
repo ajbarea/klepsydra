@@ -476,7 +476,7 @@ export function at(fd, t) {
 }
 
 /**
- * The words over Today for `window` ({start, end}, epoch seconds) in `tz`:
+ * The words over the Timeline for `window` ({start, end}, epoch seconds) in `tz`:
  * the last 24 hours now, or the span a replay shows, with weekdays when it
  * crosses midnight, so it always reads forward.
  */

@@ -2059,7 +2059,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served .tip-box kbd { display: none; }
 }
 
-/* Today's controls at 44 px at phone width and on any touch screen. clock.js
+/* The Timeline's controls at 44 px at phone width and on any touch screen. clock.js
    reads this same query (touchMQ) to make room for them: keep the two one. */
 @media (max-width: 600px), (pointer: coarse) {
   .served #water-clock .more,

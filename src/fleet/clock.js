@@ -61,7 +61,7 @@ const isLight = () => document.documentElement.dataset.scheme === "light";
 let light = isLight();
 const tone = (accent) => (light ? accentLight(accent) : accent);
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
-// The phone wall draws Today's controls TOUCH px tall under this query (wall.css has the
+// The phone wall draws the Timeline's controls TOUCH px tall under this query (wall.css has the
 // same one): the rows make room for them exactly where they are drawn that tall.
 const touchMQ = matchMedia("(max-width: 600px), (pointer: coarse)");
 const TOUCH = 44;
@@ -2318,7 +2318,7 @@ function frame(ts) {
   const flowing = moving && !S.dirtyTex && !S.dirtyOv && !glide && !held.size;
   if (!flowing || ts - drewAt >= FLOW_MS - 4) draw(ts, moving);
   // A kick() during this frame (a held key moves the view) already asked for
-  // the next one: never a second loop, and none once Today or the page hides.
+  // the next one: never a second loop, and none once the Timeline or the page hides.
   if ((moving || held.size) && !root.hidden && !idle()) {
     if (!raf) raf = requestAnimationFrame(frame);
   } else lastT = 0;
@@ -2342,7 +2342,7 @@ const rest = () => { if (idle()) { cancelAnimationFrame(raf); raf = 0; lastT = 0
 document.addEventListener("visibilitychange", rest);
 document.addEventListener("restchange", rest);
 reduceMQ.addEventListener("change", kick);
-// Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
+// The Timeline's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
 touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
 let rz = 0, wide = innerWidth;
 function refit(ts) {

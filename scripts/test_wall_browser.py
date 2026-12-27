@@ -3174,6 +3174,27 @@ def frame_passes_behind_him(wall):
         page.close()
 
 
+def bar_clears_the_ring(wall):
+    """#1175: the orchestrator's bar is cut inside his card's frame; the focus ring of every button in it stays whole."""
+    for width, height, n, density in ((1920, 1000, 16, "comfortable"), (1020, 1050, 3, "comfortable"), (1920, 1000, 5, "auto")):
+        page = open_app(wall, width, height, init="window.__layout = 'B';")
+        pick(page, density)
+        snap = crowd(n)
+        refill(page, snap)
+        settled_in(page, snap)
+        got = page.evaluate("""() => {
+          const bar = document.querySelector('.card.orchestrator > .actions'), r = bar.getBoundingClientRect();
+          const clip = getComputedStyle(bar).clipPath, cut = clip === 'none' ? 0 : parseFloat(clip.match(/inset\\(\\S+ \\S+ (\\S+)/)[1]);
+          return [...bar.querySelectorAll('button')].filter((b) => b.checkVisibility()).map((b) => {
+            b.focus({ focusVisible: true });
+            const s = getComputedStyle(b), ring = parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset);
+            return [b.className, s.outlineStyle, Math.round((r.bottom - cut - b.getBoundingClientRect().bottom - ring) * 10) / 10];
+          });
+        }""")
+        wall.check(got and all(style == "solid" and room >= 0 for _, style, room in got), f"{n} at {width}x{height}, {density}: the bar's buttons keep their whole focus ring", got)
+        page.close()
+
+
 def hero_comes_back_from_compact(wall):
     """#388, #968: a wall shown compact (a short window) turns to full cards again once the window grows enough, in one
     step: no size in between is ever painted. Choosing Comfortable from Compact is one step too."""
@@ -13133,6 +13154,7 @@ def main() -> int:
             cards_fill_odd_windows,
             one_card_shrinks_no_wall,
             frame_passes_behind_him,
+            bar_clears_the_ring,
             served_lead_card_spans,
             bar_of_comfortable,
             note_clear_of_exchange,
