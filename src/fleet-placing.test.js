@@ -110,9 +110,44 @@ test("his larger picture never costs his words their size: they stay near the wo
       const p = at(n, w, h, { face: 0.48 });
       if (!p) continue;
       const was = at(n, w, h, { face: 0 }).first.words;
+      if (p.first.form === "upright") continue; // below
       assert.ok(p.first.words >= Math.min(p.cell.words, was) * 0.88, `${n} in ${w}x${h}, ${p.first.form}: ${p.first.words}, theirs ${p.cell.words}, before ${was}`);
     }
   }
+});
+
+test("under his words in a narrow card he is as large as they are, and his words pay for it, never by more than a third (#1186)", () => {
+  let seen = 0;
+  for (let w = 860; w <= 2600; w += 20) {
+    for (let h = 700; h <= 1400; h += 20) {
+      const p = at(2, w, h, { face: 0.48 });
+      if (p?.first.form !== "upright") continue;
+      seen++;
+      assert.ok(p.first.words >= Math.max(1, p.cell.words * 0.66), `${w}x${h}: ${p.first.words}, theirs ${p.cell.words}`);
+    }
+  }
+  assert.ok(seen > 100, `${seen} rooms`);
+});
+
+test("as a window's edge is dragged his layout changes once and stays, never back and forth (#1186)", () => {
+  const back = [];
+  for (const [n, rooms] of [[3, (v) => [1864, v]], [5, (v) => [1864, v]], [3, (v) => [v, 850]], [4, (v) => [v, 1000]], [2, (v) => [889, v]]]) {
+    let seen = [];
+    for (let v = 700; v <= 1400; v += 2) {
+      const p = at(n, ...rooms(v), { face: 0.48 });
+      const now = p && `${p.cols}, ${p.block}, ${p.first.form}`;
+      if (now !== seen.at(-1)) seen = [...seen, now];
+    }
+    if (new Set(seen).size !== seen.length) back.push([n, rooms(0), seen]);
+  }
+  assert.deepEqual(back, []);
+});
+
+test("where his picture runs past its column no line is drawn at it, and it shows all that theirs do (#1186)", () => {
+  const three = at(3, 1864, 850, { face: 0.48 }).first, alone = at(1, 861, 980, { face: 0.48 }).first;
+  assert.deepEqual([three.form, three.past, alone.form, alone.past], ["pair", true, "pair", false]);
+  const { first, cell } = at(2, 1644, 1155, { face: 0.502 });
+  assert.ok(first.art / FIGURE > cell.fig / (9 / 16) + 1, "a little more than theirs, which the bar's edge takes");
 });
 
 test("his whole head stays in his column, and he stands no further out of the card than 20 px (#1186)", () => {

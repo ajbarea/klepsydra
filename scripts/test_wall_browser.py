@@ -2686,8 +2686,9 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
     ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
   const stand = c.matches('.has-stand:not(.slim)');
-  // The orchestrator's anvil and smoke may pass behind his words (#1186): what keeps to its column is his head.
-  const edge = c.matches('.orchestrator') ? art.left + (parseFloat(cs.getPropertyValue('--stand-hx')) + 0.1) * art.width : art.right;
+  // In a card no wider than theirs the orchestrator's anvil and smoke may pass behind his words (#1186): what keeps to its column is his head.
+  const like = c.matches('.orchestrator') && r.width < 1.2 * Math.max(...[...document.querySelectorAll('#wall > .card:not(.orchestrator)')].map((k) => k.getBoundingClientRect().width));
+  const edge = like ? art.left + (parseFloat(cs.getPropertyValue('--stand-hx')) + 0.1) * art.width : art.right;
   const got = { name: c.querySelector('header .name').textContent.trim(), stand,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap),
     byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(foot.top - art.bottom),
@@ -3274,11 +3275,13 @@ def orchestrator_as_large_as_they(wall):
 def his_card_keeps_its_parts(wall):
     """#1186: his picture may run past its column, and nothing else on his card moves for it: an arrival's banner lies on his nameplate,
     a tight card with a question gives his message up, and where his card is wider than theirs the whole picture stands beside his words."""
-    BOXES = """() => { const c = document.querySelector('#wall > .card.orchestrator'), of = (q) => { const r = c.querySelector(q).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top - c.getBoundingClientRect().top, bottom: r.bottom - c.getBoundingClientRect().top, width: r.width }; };
+    BOXES = """() => { const c = document.querySelector('#wall > .card.orchestrator'), of = (q) => { const r = c.querySelector(q).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top - c.getBoundingClientRect().top, bottom: r.bottom - c.getBoundingClientRect().top, width: r.width, high: r.height }; };
       const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility()).getBoundingClientRect();
-      return { herald: of('.herald'), name: of('.name'), bar: of('.actions'), said: of('.said'), tight: c.dataset.tight ?? '', art: { left: art.left, right: art.right }, wide: c.offsetWidth, lanes: document.getElementById('wall').hasAttribute('data-lanes') }; }"""
-    off = {}
-    for n, width, height, density in ((4, 700, 1000, "comfortable"), (4, 1400, 800, "comfortable"), (4, 961, 1030, "auto"), (3, 1920, 1000, "auto")):
+      const rule = c.appendChild(Object.assign(document.createElement('i'), { style: 'position: absolute; width: var(--stand-w)' })), stand = rule.getBoundingClientRect().width; // the width his column is made for
+      rule.remove();
+      return { grown: art.width - stand, herald: of('.herald'), name: of('.name'), bar: of('.actions'), said: of('.said'), tight: c.dataset.tight ?? '', line: parseFloat(getComputedStyle(c.querySelector('.said')).borderLeftWidth), art: { left: art.left, right: art.right }, wide: c.offsetWidth, lanes: document.getElementById('wall').hasAttribute('data-lanes') }; }"""
+    off, lines = {}, {}
+    for n, width, height, density in ((4, 700, 1000, "comfortable"), (4, 1400, 800, "comfortable"), (4, 961, 1030, "auto"), (3, 1920, 1000, "auto"), (1, 961, 1030, "auto")):
         page = working_wall(wall, n, width, height, density)
         page.emulate_media(reduced_motion="no-preference")
         page.evaluate("""() => { const c = document.querySelector('#wall > .card.orchestrator'); c.querySelector('.herald-name').textContent = c.querySelector('.name').textContent; c.classList.add('arriving');
@@ -3286,8 +3289,11 @@ def his_card_keeps_its_parts(wall):
         got = page.evaluate(BOXES)
         if not (got["herald"]["top"] < got["name"]["bottom"] and got["herald"]["bottom"] > got["name"]["top"] and got["herald"]["bottom"] < got["bar"]["top"]):
             off[f"{n} cards, {density}, {width}x{height}"] = [got["herald"], got["name"], got["bar"]]
+        if page.evaluate("document.getElementById('wall').dataset.first") == "pair":
+            lines[n] = [got["line"], got["art"]["right"] > got["said"]["left"] + 4]
         page.close()
     wall.check(not off, "his arrival's banner lies on his nameplate, clear of the bar", off)
+    wall.check(sorted(lines) == [1, 3] and lines[3] == [0, True] and lines[1][0] > 0 and not lines[1][1], "the line between him and his words is drawn only where his picture ends at it", lines)
 
     kept, tight = {}, 0
     page = working_wall(wall, 6, 961, 1030)
@@ -3300,24 +3306,31 @@ def his_card_keeps_its_parts(wall):
         got = page.evaluate(BOXES)
         if got["tight"]:
             tight += 1
-            if got["said"]["width"] > 1:
+            if got["said"]["high"] > 1:  # for a screen reader alone, out of the flow
                 kept[f"{width}x{height}"] = got["said"]
     page.close()
     wall.check(tight and not kept, "a tight card with a question and no Play gives his message up", [tight, kept])
 
-    past, rows = {}, 0
+    past, rows = {}, []
+    page = working_wall(wall, 5, 1000, 800, "comfortable")
+    got = page.evaluate(BOXES)
+    if got["art"]["right"] > got["name"]["left"] + 24 or abs(got["grown"]) > 1:
+        past["two columns"] = [got["art"], got["name"]["left"], got["grown"]]
+    page.close()
     page = open_app(wall, 1000, 900, motion="reduce", theme="kourai", scheme="dark", keep=lambda s: False, init="window.__layout = 'B'; window.__answers = { ...window.__answers, get_wall_density: 'comfortable' };")
     him, *rest = page.snapshot_all
-    send(page, {"sessions": [{**him, "status": "working", "reason": None}, *rest[:8]], "speaking": None})
-    page.wait_for_function("document.querySelectorAll('#wall > .card').length === 9")
-    for width, height in ((1000, 900), (1340, 900)):
+    him = {**him, "status": "working", "reason": None}
+    crowd = [{**s, "session_id": f"w{k}"} for k, s in enumerate((rest * 3)[:15])]
+    for n, width, height in ((9, 1000, 900), (9, 1340, 900), (16, 1920, 1000)):
+        send(page, {"sessions": [him, *crowd[:n - 1]], "speaking": None})
+        page.wait_for_function("(n) => document.querySelectorAll('#wall > .card').length === n", arg=n)
         resized(page, width, height)
         got = page.evaluate(BOXES)
-        rows += got["lanes"]
-        if got["art"]["right"] > got["name"]["left"] + 24:
+        rows.append(got["lanes"])
+        if got["art"]["right"] > got["name"]["left"] + 24 or abs(got["grown"]) > 1:
             past[width] = [got["art"], got["name"]["left"], got["wide"]]
     page.close()
-    wall.check(rows == 2 and not past, "in a row of his own his whole picture stands beside his words", [rows, past])
+    wall.check(all(rows) and not past, "in a row of his own his whole picture stands beside his words", [rows, past])
 
 
 def glow_behind_the_figure(wall):

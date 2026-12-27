@@ -119,17 +119,28 @@ export function shapesFor(n, width, height) {
   return shapes;
 }
 
-/** How high a card's words stand at their own size in `w` px: a name, a task of 40 letters, the labels, an ask's line and a message of 220. `lead`: what his crest and his larger name take, for a worker's name. */
-function wordsHeight(w, lead, message = true) {
-  const lines = (letters, px) => Math.ceil((letters * px) / w);
+/** How high a card's words stand at their own size in `w` px: a name, a task of 40 letters, the labels, an ask's line and a message of 220. `lead`: what his crest and his larger name take, for a worker's name. `round`: how a part of a line counts. */
+function wordsHeight(w, lead, message = true, round = Math.ceil) {
+  const lines = (letters, px) => round((letters * px) / w);
   return 20 + (lead || 20) + 4 + lines(40, 8.8) * 22 + 8 + (w < 330 ? 54 : 24) + 36 + (message ? 8 + lines(220, 7) * 21 : 0);
 }
 
-/** The largest scale, from 1 to `most`, at which `holds(scale)` is true. */
+/** The largest scale, from 1 to `most`, at which `holds(scale)` is true: in steps. */
 function scaleFor(most, holds) {
   let t = most;
-  while (t > 1 && !holds(t)) t -= 0.05;
+  while (t > 1 && !holds(t, Math.ceil)) t -= 0.05;
   return Math.max(1, t);
+}
+
+/** The same with no step, and a part of a line for a part, to compare two cards: sizes in steps trade places over and over as a window grows. */
+function smoothScale(most, holds) {
+  let [low, high] = [0, most];
+  for (let i = 0; i < 12; i++) {
+    const t = (low + high) / 2;
+    if (holds(t, (lines) => lines + 0.5)) low = t;
+    else high = t;
+  }
+  return low;
 }
 
 /** One worker's cell: the largest figure that reaches the base and leaves the words their room; in a cell higher than wide it stands under them. */
@@ -140,8 +151,8 @@ function workerCell(w, h, over) {
   const reach = (tall + over) * WORKER; // the figure that stands on the base and rises `over` the card's edge
   const fig = upright ? Math.min(w * UPRIGHT, tall * 0.6 * WORKER) : reach > w * SIDE ? w * SIDE : Math.max(reach, Math.min(w * 0.42, reach / 0.7));
   const room = upright ? w : w - fig;
-  const words = scaleFor(2.1, (t) => (room - 26) / t >= 200 && wordsHeight((room - 26) / t, 0) * t <= (upright ? tall - fig / WORKER : tall));
-  return { w, h, bar, fig, room, words, form: upright ? "upright" : "side" };
+  const holds = (t, round) => (room - 26) / t >= 200 && wordsHeight((room - 26) / t, 0, true, round) * t <= (upright ? tall - fig / WORKER : tall);
+  return { w, h, bar, fig, room, words: scaleFor(2.1, holds), holds, form: upright ? "upright" : "side" };
 }
 
 /**
@@ -173,25 +184,26 @@ function leadCell(w, h, over, cell, aspect, face, split, wide) {
     // The bar cuts his feet as it cuts theirs, which leaves his words the room over him.
     const high = large && !wide ? Math.min(art / aspect, Math.max(fig / aspect, Math.min(cell.h - BAR * bar + over, cell.fig / WORKER) + UNDER)) : art / aspect;
     const above = tall - high;
-    const words = scaleFor(3, (t) => (lw - 32) / t >= 220 && wordsHeight((lw - 32) / t, plate, !large) * t <= above && (!large || Math.ceil((220 * 7 * t) / (lw - fig - 40)) * 21 * t <= high - 16));
-    return { w, h, bar, fig, art, high, out: large ? out(art, fig) : OUT[0], words, past: large && art > fig, form: large ? "pair" : "upright" };
+    const holds = (t, round) => (lw - 32) / t >= 220 && wordsHeight((lw - 32) / t, plate, !large, round) * t <= above && (!large || round((220 * 7 * t) / (lw - fig - 40)) * 21 * t <= high - 16);
+    return { w, h, bar, fig, art, high, out: large ? out(art, fig) : OUT[0], words: scaleFor(3, holds), holds, past: large && art > fig, form: large ? "pair" : "upright" };
   };
   const sat = () => {
     const [fig, art] = [beside, picture(beside)];
     const room = lw - fig - 32;
-    const words = scaleFor(3, (t) => {
-      if (!broad) return room / t >= 210 && wordsHeight(room / t, plate) * t <= tall;
+    const holds = (t, round) => {
+      if (!broad) return room / t >= 210 && wordsHeight(room / t, plate, true, round) * t <= tall;
       const col = (room - 40) / 2 / t;
-      return col >= 220 && wordsHeight(col, plate, false) * t <= tall && Math.ceil((220 * 7) / col) * 21 * t + 20 * t <= tall;
-    });
-    return { w, h, bar, fig, art, high: Math.min(art / aspect, tall + over), out: out(art, fig), words, form: broad ? "broad" : "side" };
+      return col >= 220 && wordsHeight(col, plate, false, round) * t <= tall && round((220 * 7) / col) * 21 * t + 20 * t <= tall;
+    };
+    return { w, h, bar, fig, art, high: Math.min(art / aspect, tall + over), out: out(art, fig), words: scaleFor(3, holds), holds, form: broad ? "broad" : "side" };
   };
   if (split) return sat();
   // Where he stands larger, but not where his words would then be smaller than theirs while the other leaves them more.
   const [first, other] = below > (large || wide ? beside : picture(beside)) ? [stood(), sat] : [sat(), stood];
-  if (wide || first.words >= cell.words * ALIKE) return first;
+  const size = (card, most = 3) => smoothScale(most, card.holds);
+  if (wide || size(first) >= size(cell, 2.1) * ALIKE) return first;
   const second = other();
-  return second.words > first.words && second.high >= Math.min(first.high, cell.fig / WORKER, cell.h - BAR * bar + over) ? second : first;
+  return size(second) > size(first) && second.high >= Math.min(first.high, cell.fig / WORKER, cell.h - BAR * bar + over) ? second : first;
 }
 
 /** `shape` laid out in the room, or null where a card would not read. All in px of the window. */
