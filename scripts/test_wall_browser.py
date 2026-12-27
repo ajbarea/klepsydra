@@ -1925,6 +1925,7 @@ CHAT = """([message, prompt]) => {
   window.__answers = { ...window.__answers, session_chat: ({ id, before, after }) => {
     window.__reads.push([before ?? null, after ?? null]);
     if (window.__noFile) return null;
+    if (window.__broken) throw new Error('not read');
     if (after !== null && after !== undefined) return { said: t.slice(after), older: null, newer: t.length, more: false, anew: false };
     const end = before ?? t.length, from = Math.max(0, end - 20);
     return { said: t.slice(from, end), older: from || null, newer: end, more: false, anew: false };
@@ -1967,6 +1968,15 @@ def chat_in_the_view(wall):
         got = page.evaluate(CHAT_AT)
         wall.check(got["chat"] and got["message"] >= got["head"] and got["message"] - got["head"] < 60 and got["newest"] is None and not got["side"] and "The current ans" not in got["all"][:-1],
                    f"{width}: the view opens on the current message, said once, with the older ones above", got)
+
+        # A piece that cannot be read is asked for once, not without end, and again when one turns the wheel.
+        page.evaluate("() => { window.__broken = true; window.__reads.length = 0; document.querySelector('.view-text').scrollTop = 0; }")
+        page.wait_for_function("window.__reads.length > 0")
+        page.wait_for_timeout(300)
+        failed = page.evaluate("[window.__reads.length, document.querySelector('.view-chat').children.length]")
+        page.evaluate("() => { window.__broken = false; document.querySelector('.view-text').dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })); }")
+        page.wait_for_function("(n) => document.querySelector('.view-chat').children.length > n", arg=failed[1])
+        wall.check(failed[0] <= 2 and failed[1] > 5, f"{width}: a piece that cannot be read is not asked for without end, and the rest stays", failed)
 
         # Up to the first message, a wheel's turn at a time: what is at the top of the text stays there while a piece comes in.
         moved, seen, turns = [], [], 0
@@ -2022,6 +2032,7 @@ def chat_in_the_view(wall):
         card["reply"] = {"text": "While it is shut.", "at": now + 20}
         page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
         drawn(page)
+        page.wait_for_function("document.querySelector('.view-chat').children.length === 0")  # the browser tells of the close a moment after it
         shut = page.evaluate("[window.__reads.length, document.querySelector('.view-chat').children.length]")
         wall.check(shut == [reads, 0], f"{width}: a shut view reads nothing and keeps nothing", [reads, shut])
         page.close()

@@ -23,11 +23,14 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   let again = false; // a newer message came during it
   let fresh = 0; // messages that came in since the current one was last on screen
   let keys = [];
+  let before = 0; // how many of the entries drawn came in above the first piece: a key counts from there, so that neither end renames the rest
 
   const on = () => talk !== EMPTY;
   const top = (el) => el.getBoundingClientRect().top - text.getBoundingClientRect().top;
-  /** Whether the current message is where the view opens: nothing of it is hidden above. */
-  const atNow = () => top(now) >= head.offsetHeight - 2 && top(now) < text.clientHeight - 40;
+  /** Where the current part begins on the screen: its first line shown, for a question or an error is not always there. */
+  const nowAt = () => top([...now.children].find((el) => el.checkVisibility()) ?? now) - head.offsetHeight;
+  /** Whether the current message is what is read, from its first line down to its last. */
+  const atNow = () => nowAt() < 40;
 
   /** Run `change`, and keep what is being read where it is on the screen: the line at the top of the text. */
   function held(change, moved = () => null) {
@@ -37,6 +40,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     change();
     const same = (reading && moved(reading)) || reading;
     if (same?.isConnected && same.checkVisibility()) text.scrollTop += top(same) - was;
+    mark(); // where one stands now, not before the place was held
   }
 
   function entry(item) {
@@ -54,10 +58,15 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     return el;
   }
 
-  function draw() {
+  /** The current message fills the view's height, so that it opens at the top with the older ones out of sight above. */
+  function fit() {
+    text.style.setProperty("--now-h", `${Math.max(0, text.clientHeight - head.offsetHeight)}px`);
+  }
+
+  function draw(older = false) {
     const items = above(talk.said, { prompt: card?.prompt, message: card?.message });
-    // Counted from the end, so that an older piece leaves the rest their elements.
-    keys = items.map((item, i) => ({ item, key: `${item.kind}${items.length - i}` }));
+    if (older) before += items.length - keys.length;
+    keys = items.map((item, i) => ({ item, key: `${item.kind}${i - before}` }));
     syncChildren(list, keys, (k) => k.key, (k) => entry(k.item), (el, { item }) => {
       const words = item.kind === "tools" ? quiet(item.count) : item.kind === "you" ? item.text : readable(item.text);
       const line = item.kind === "tools" ? el : el.querySelector(".chat-words");
@@ -66,7 +75,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     list.hidden = !on();
     view.toggleAttribute("data-chat", on());
     list.dataset.start = talk.start;
-    mark();
+    fit(); // before the place is held: an observer would tell a frame late
   }
 
   function mark() {
@@ -83,17 +92,19 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     }
     const mine = id;
     asking = what;
+    let got = false;
     try {
       const page = await read(mine, { before: what === "older" ? talk.older : null, after: what === "newer" ? talk.newer : null });
       if (id !== mine) return;
       if (!page) return; // no file to read: the view stays as it is
       const came = what === "newer" && !page.anew ? messagesIn(page.said) : 0;
-      if (came && !atNow()) fresh += came;
+      fresh += came; // mark() forgets them where the current message is read
       held(() => {
         talk = withPage(talk, page, what);
-        draw();
+        draw(what === "older");
       });
       again ||= page.more;
+      got = true;
     } catch (err) {
       if (id === mine) failed(err);
     } finally {
@@ -102,7 +113,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
         if (again) {
           again = false;
           ask("newer");
-        } else reach();
+        } else if (got) reach(); // after a read that failed, the next scroll asks again, never this
       }
     }
   }
@@ -116,8 +127,9 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     mark();
     reach();
   }, { passive: true });
+  text.addEventListener("wheel", reach, { passive: true }); // at the very top nothing scrolls: a piece that could not be read is asked for again
   newest.addEventListener("click", () => {
-    text.scrollTop += top(now) - head.offsetHeight;
+    text.scrollTop += nowAt() - 8; // the gap it opens with
     mark();
     text.focus({ preventScroll: true });
   });
@@ -134,21 +146,23 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       say(note, "The answer was not copied.");
     }
   });
-  // The current message fills the view's height, so that it opens at the top with the older ones out of sight above.
-  new ResizeObserver(() => text.style.setProperty("--now-h", `${Math.max(0, text.clientHeight - head.offsetHeight)}px`)).observe(text);
+  const sized = new ResizeObserver(fit);
+  for (const el of [text, head]) sized.observe(el);
 
   return {
     /** The view opens on card `c`. */
     open(c) {
-      [id, card, talk, asking, again, fresh] = [c.id, c, EMPTY, null, false, 0];
+      [id, card, talk, asking, again, fresh, before] = [c.id, c, EMPTY, null, false, 0, 0];
       draw();
+      mark();
       ask("newest");
     },
     /** The view shuts: nothing is read, and nothing kept. */
     close() {
-      [id, card, talk, asking, again, fresh] = [null, null, EMPTY, null, false, 0];
+      [id, card, talk, asking, again, fresh, before] = [null, null, EMPTY, null, false, 0, 0];
       list.replaceChildren();
       draw();
+      mark();
     },
     /** The open card as now painted; `fill` writes the current part. Its last message goes up into the conversation where it stood. */
     follow(c, fill) {

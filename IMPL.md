@@ -17,8 +17,10 @@
   - Measured on real files, a build with no optimization: the newest piece of a 354 MB transcript in 0.19 s, no piece over 0.27 s. From Windows over the share: 256 KB in 13 ms (0.3 s for the first read of all), 16 MB, the most one call reads, in 0.17 s.
   - 189 of 466 messages a person typed were in the `queued_command` form. A paste is wrapped in two lines the person never typed: left out.
 - **The view**: the caption and the task are a pinned head; the older messages stand between it and the current message, so the view opens as before and scrolling up reads back. A new message sends the shown one into the history above without moving it on the screen, and a button counts what is new. No file to read, or the phone: the view as it was.
-- **Done**: `chat.rs` (reader, place, limits, tests), the `session_chat` command, `chat.js` (order, seams, what is not said twice).
-- **Next**: the view's parts in `wall.html`, `wall.css` and `wall.js` (load on scroll, hold the place, Jump to newest, copy, a quiet line), browser cases with a faked `session_chat`. Merge after #1186.
+- **Done**: `chat.rs` (reader, place, limits, tests), the `session_chat` command, `chat.js` (order, seams, what is not said twice), `chatview.js` (the view: pieces on scroll, the place held, Jump to newest, copy), `chat_in_the_view` in the wall's browser cases at three widths, a guard that only the app's command reads a chat.
+- **Learned**: an entry's key counts from the first piece, so that neither an older nor a newer one renames the rest and loses the place; a read that failed is not asked for again but by a scroll or the wheel.
+- **Next**: the reader's real data behind the view, main merged after #1202, pictures and a clip, a fresh review until clean, the PR.
+- **Verify**: `node --test src/fleet-chat.test.js src/guards.test.js`; `cargo test -p klepsydra-fleet chat`; `scripts/test_wall_browser.py chat_in_the_view session_view`.
 
 ## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
 - **Slice**: `fleet/delegate.sh` keeps one `name` in `meta.json` (`--name`, else the task's first line with words; `plain_name`). `ls` and an interactive lane's pane title read it there. `hooks/klepsydra-engine.sh` finds the record beside the snapshot folder and hands the card's hook the name and the repo. The Timeline names each run with its engine and result, in its card and in the panel a click on the row opens.

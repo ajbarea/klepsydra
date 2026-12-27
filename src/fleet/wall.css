@@ -1270,7 +1270,9 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait .chat-words { font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
 #portrait .chat-you { padding: var(--space-4) var(--space-6); border-radius: 8px; background: color-mix(in oklab, var(--text) 7%, transparent); }
 #portrait .chat-tools { color: var(--text-dim); font-size: 13px; }
-#portrait .chat-copy { margin-top: var(--space-2); padding: var(--space-1) var(--space-4); font-size: 12.5px; }
+/* As quiet as the line of commands, until the pointer or the focus is on its answer. */
+#portrait .chat-copy { margin: var(--space-1) 0 0 calc(-1 * var(--space-3)); padding: var(--space-1) var(--space-3); min-height: 24px; border-color: transparent; background: none; color: var(--text-dim); font-size: 12.5px; }
+#portrait :is(.chat-agent:hover .chat-copy, .chat-copy:is(:hover, :focus-visible)) { border-color: var(--button-line); color: var(--text); }
 #portrait .view-newest { position: absolute; z-index: 2; right: var(--space-9); bottom: calc(100% + var(--space-4)); } /* over the text, at its foot */
 #portrait .view-newest[hidden] { display: none; }
 #portrait .caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-3) var(--space-8); }
