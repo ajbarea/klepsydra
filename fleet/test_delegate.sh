@@ -438,6 +438,8 @@ check "without --name: the first line of the task that holds words, without its 
 check "a list line and a quote give their words; a # with no space stays" "$(titled '- [ ] first thing\n')|$(titled '> quoted\n')|$(titled '#1185 is next\n')" "first thing|quoted|#1185 is next"
 check "front matter, a comment over some lines and a code fence give no name" \
   "$(titled '---\nkind: research\n---\n<!-- a\nbudget: 5\n-->\n```bash\n# Real words\n')" "Real words"
+check "front matter after a byte order mark, blank lines or with loose fences, and TOML's, give no name" \
+  "$(titled '\xef\xbb\xbf\n---  \nkind: x\n--- \nReal\n')|$(titled '+++\ntitle = "x"\n+++\nReal\n')" "Real|Real"
 check "a glob keeps its stars, bold words lose theirs" "$(titled 'Review src/**/*.js and **both** tests\n')" "Review src/**/*.js and both tests"
 sed -n '/^plain_name() {/,/^}/p' "$delegate" >"$work/plain_name.sh"
 slow=""
@@ -451,6 +453,9 @@ check "a task with no words has no name" "$(titled '***\n!!!\n')" ""
 n0=$(runs)
 check "a --name with no words, and one that holds a secret, are refused and nothing runs" \
   "$(for x in '' '!!' "ghp_$(printf 'a%.0s' $(seq 36))" "ghp_$(printf 'a%.0s' $(seq 20))"$'\u200b'"$(printf 'a%.0s' $(seq 20))"; do bash "$delegate" --dir "$repo" --name "$x" "$work/task.md" >/dev/null 2>&1; echo -n "$? "; done)$(( $(runs) - n0 ))" "2 2 2 2 0"
+printf 'Use ghp_%s`%s now\n' "$(printf 'a%.0s' $(seq 20))" "$(printf 'a%.0s' $(seq 20))" >"$work/split.md"
+n0=$(runs)
+check "a token that a mark splits in the task never becomes a name" "$(bash "$delegate" --dir "$repo" "$work/split.md" >/dev/null 2>&1; echo $?) $(( $(runs) - n0 ))" "2 0"
 check "and the refusal does not repeat the secret" "$(bash "$delegate" --dir "$repo" --name "ghp_$(printf 'a%.0s' $(seq 36))" "$work/task.md" 2>&1 | grep -c ghp_)" "0"
 o=$(dl --engine agy --dir "$repo" --name 'Named job' "$work/task.md"); idn=$(field "$o" id)
 idold=0101-000000-aaaa; mkdir -p "$work/state/delegate/$idold"

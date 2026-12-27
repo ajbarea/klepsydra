@@ -944,10 +944,9 @@ def assistant_text($line):
   | $s
   | .engine = (($ev.engine | strings | select(test("^[A-Za-z0-9._-]{1,32}$"))) // .engine // "claude")
   # agy says PreInvocation before every call of the model, not once a prompt (antigravity.google/docs/hooks), and
-  # the engine hook passes each on as a prompt. In a turn that runs, on the same words, it is a sign of life: the
-  # turn, its prompt and what was said keep their times (#1191).
-  | (if $event == "UserPromptSubmit" and .engine == "agy" and $was.state == "working" and $was.reason == null
-        and $was.turn_at != null and (($ev.prompt | clip) as $p | $p == null or $p == $was.prompt.text)
+  # the engine hook passes each on as a prompt. While it works, on the same words, it is a sign of life: the turn,
+  # its prompt and what was said keep their times (#1191).
+  | (if $event == "UserPromptSubmit" and .engine == "agy" and $was.state == "working" and $was.turn_at != null and (($ev.prompt | clip) as $p | $p == null or $p == $was.prompt.text)
      then "ModelCall" else $event end) as $event
   | (if ($worktree != "" and $branch != "" and ($branch | IN("main", "master") | not)) then $branch
      elif ($brief_title != "") then $brief_title
@@ -1126,7 +1125,7 @@ def assistant_text($line):
        if $was == null then {state: "new", reason: null}
        elif $ev.source == "compact" then {state: .state, reason: .reason}
        else {state: (if .prompt then "done" else "new" end), reason: null} end
-     elif $event == "UserPromptSubmit" then {state: "working", reason: null}
+     elif $event | IN("UserPromptSubmit", "ModelCall") then {state: "working", reason: null}
      elif $event == "PermissionRequest" then
        {state: "needs_you", reason: need_reason($ev.tool_name), needs: asked($agent; $ev.tool_name)}
      elif $event == "PreToolUse" and ($ev.tool_name | IN("AskUserQuestion", "ExitPlanMode")) then
@@ -1150,7 +1149,9 @@ def assistant_text($line):
      elif $event == "SessionEnd" then {state: "ended", reason: (($ev.reason // "other") | ended_as)}
      elif $adopt and .state == "done" then {state: "working", reason: "background"}
      else {state: .state, reason: .reason} end) as $t
-  | (if $t.state != .state or $t.reason != .reason or $event == "UserPromptSubmit" then .state_at = $now else . end)
+  # An agy that works is one spell of work, its own calls or none: the reason that comes and goes moves no time (#1191).
+  | (if $t.state != .state or ($t.reason != .reason and ([.engine, .state] != ["agy", "working"])) or $event == "UserPromptSubmit"
+     then .state_at = $now else . end)
   | .needs = (if $t.state != "needs_you" then null else ($t.needs // .needs) end)
   | .state = $t.state
   | .reason = $t.reason
@@ -1200,10 +1201,11 @@ def assistant_text($line):
   | if .background_stopped == [] then del(.background_stopped) else . end
   | if .background_listed == null then del(.background_listed) else . end
 
-  # An event that changes nothing still refreshes written_at, once a minute.
+  # An event that changes nothing still refreshes written_at, once a minute. A model call does at once: an agy job
+  # with no pane has no other sign of life, and view.rs calls it silent after 90 s without one.
   # turns_at stamps the count with the write, so a reader can tell a count an
   # older hook carried along unchanged from one this hook kept.
-  | if $was != null and (del(.written_at, .turns_at) == ($was | del(.written_at, .turns_at)))
+  | if $was != null and $event != "ModelCall" and (del(.written_at, .turns_at) == ($was | del(.written_at, .turns_at)))
        and $now - $was.written_at < 60 then empty
     else .written_at = $now | .turns_at = $now end
   end

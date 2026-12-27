@@ -484,6 +484,17 @@ test("a PR stays with the run that opened it when an agent takes the branch over
   assert.deepEqual(got.sort(), [["job", ["pr_open"]], ["worker", ["ci_red"]]]);
 });
 
+test("a branch's PR goes to who worked there: an agent that is still there, else the latest run (#1185)", () => {
+  const who = (name, pane) => ({ name, engine: pane ? "claude" : "copilot", repo: "k", branch: "feat/x", pane, orch: false });
+  const ran = (name, start, end, pane = false) => ({ states: [[start, "working"], [end, "ended"]], tools: [], ships: [], who: who(name, pane) });
+  const id = (n) => `${String(n).repeat(8)}-1111-4222-8333-444444444444`;
+  const holder = (sessions, at) => fleetDay({ v: 1, sessions, branch_ships: [[at, "pr_open", "k", "feat/x", 7]] }, [], [], NOW, TZ)
+    .agents.find((a) => a.events.some((e) => e.kind === "pr_open"))?.title;
+  assert.equal(holder({ [id(1)]: ran("worker", NOW - 9000, NOW - 8000, true), [id(2)]: ran("later job", NOW - 7000, NOW - 5000) }, NOW - 6000), "later job", "an agent that has ended made nothing after it");
+  assert.equal(holder({ [id(1)]: ran("first", NOW - 9000, NOW - 5000), [id(2)]: ran("second", NOW - 7000, NOW - 5000) }, NOW - 6000), "second", "the latest of two runs");
+  assert.equal(holder({ [id(1)]: ran("first", NOW - 9000, NOW - 5000), [id(2)]: ran("second", NOW - 7000, NOW - 5000) }, NOW - 7000), "second", "one that starts that very second has begun");
+});
+
 test("a run never takes the PR or red CI of an agent on its branch (#1185)", () => {
   const on = (pane, t) => ({ states: [[t, "working"]], tools: [], ships: [], who: { name: "x", engine: pane ? "claude" : "agy", repo: "klepsydra", branch: "feat/x", pane, orch: false } });
   const ships = { branch_ships: [[NOW - 100, "pr_open", "klepsydra", "feat/x", 7]] };

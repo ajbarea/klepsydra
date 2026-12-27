@@ -131,9 +131,9 @@ plain_name() { # [task]
     def cut: if length <= $max then . else
       (if .[$max:$max + 1] == " " then .[:$max] else .[:$max] | sub(" [^ ]*$"; "") end) + "…" end;
     # The task past its front matter and its comments; one left open hides nothing.
-    def body: .[:8000]
-      | (split("\n") | if (.[0] | rtrimstr("\r")) == "---" and (.[1:] | map(rtrimstr("\r")) | index("---")) != null
-          then .[(.[1:] | map(rtrimstr("\r")) | index("---")) + 2:] else . end | join("\n"))
+    def body: .[:8000] | sub("^[\\s\ufeff]+"; "")
+      | (split("\n") | (map(sub("\\s+$"; ""))) as $l | ($l[1:] | index($l[0])) as $end
+          | if ($l[0] | IN("---", "+++")) and $end != null then .[$end + 2:] else . end | join("\n"))
       | split("<!--") | .[0], (.[1:][] | index("-->") as $end | if $end then .[$end + 3:] else . end);
     first((if $from == "task" then [body] | join("") | split("\n")[] | .[:500] | unmarked else .[:500] | plain end) | select(test("[\\p{L}\\p{N}]")) | cut) // empty'
 }
@@ -679,12 +679,12 @@ fi
 if (( NAMED )); then
   if looks_secret <<<"$NAME"; then die "--name holds what looks like a secret; nothing was sent" test=no_secret; fi
   NAME=$(printf '%s' "$NAME" | plain_name)
-  # Again: a mark that shows nothing, inside a token, hid it from the first look.
-  if looks_secret <<<"$NAME"; then die "--name holds what looks like a secret; nothing was sent" test=no_secret; fi
   [[ -n $NAME ]] || die "--name needs a letter or a digit"
 else
   NAME=$(plain_name task <"$TASK")
 fi
+# Again: a mark that a name drops, inside a token, hid it from the first look.
+if looks_secret <<<"$NAME"; then die "the job's name holds what looks like a secret; nothing was sent" test=no_secret; fi
 # A draft is new code that becomes a PR someone reviews: refused while the
 # review queue is full.
 # Research, review and ci are read-only and drain the queue, so they never ask.

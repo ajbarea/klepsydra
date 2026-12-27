@@ -8551,7 +8551,7 @@ def delegated_runs_named(wall):
     painted(page, "window.__clockRunLabels().length >= 8")
     labels = page.evaluate("window.__clockRunLabels()")
     wall.check("Just over \u00b7 done" in labels and "Just begun \u00b7 running" in labels and "ajsoftworks \u00b7 running" in labels, "a job whose turn is over is done before its process is marked gone", labels)
-    wall.check("Out of time \u00b7 stopped early" in labels, "a job whose process went in the middle of its turn stopped early", labels)
+    wall.check("Out of time \u00b7 ended" in labels, "a job whose process went while it worked has ended, not more", labels)
     rivers = page.evaluate("[...document.querySelectorAll('#water-clock .src .nm')].map((e) => e.textContent)")
     wall.check(rivers.count("Headless runs") == 1 and name not in rivers and "First look at #1190" not in rivers,
                "a named job adds no river of its own", rivers)
