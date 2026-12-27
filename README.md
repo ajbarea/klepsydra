@@ -1550,7 +1550,8 @@ bottom.
 
 **Every shortcut.** Press **?** on the wall or in Settings for the whole list,
 the keys of the view you are in first. In a text field, Settings' search too,
-it types. **Esc**, **?** again or a press outside
+it types, and it rests while a menu, a dialog or a drawer over the page is open
+(Needs you excepted). **Esc**, **?** again or a press outside
 shuts it. A button names a key only while that key does what a click on it
 does; both read one list, `src/fleet/keys.js`. The phone wall has no such list.
 
@@ -1565,8 +1566,9 @@ subtitle and its list all come from one reading of the file, so they always
 agree. The tally above the cards says **blocked** for sessions waiting on an
 answer.
 
-**Working the list.** **J** and **K** move, **O** or **Enter** opens the
-item's first link, **C** copies it, **E** marks it done, and **U** undoes the
+**Working the list.** **J** and **K** move, **O** opens the item's first link
+(so does **Enter**, but in Amber Door that shows or hides the details), **C**
+copies it, **E** marks it done, and **U** undoes the
 last Done while its toast shows. A blocked session's row has **Answer**,
 which brings up its terminal as the card's **Open terminal** does, and
 **Show card**. A due chip shows an item's deadline, amber when due today: the

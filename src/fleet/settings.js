@@ -705,10 +705,10 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     const esc = keysTo("wall", "settings");
     const at = document.activeElement;
     const clears = at === search && Boolean(search.value);
-    const typing = at !== search && typingIn(at);
+    const typing = typingIn(at); // the search has the focus as the page opens, and "/" types in it
     kbd.hidden = typing || Boolean(search.value);
     wearKeys(search, typing ? [] : keysTo("search", "settings"));
-    wearKeys($("#settings-back"), clears || typing ? [] : esc, "Back to the wall");
+    wearKeys($("#settings-back"), clears || (typing && at !== search) ? [] : esc, "Back to the wall");
     wearKeys(clear, clears ? esc : [], "Clear search");
   }
   container.addEventListener("focusin", markKeys);

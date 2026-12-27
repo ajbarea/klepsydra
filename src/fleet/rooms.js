@@ -376,8 +376,9 @@ export function createRooms({
     }
   }
 
-  /** Whether Esc has something else to do before it leaves Today: a drawer, a card, a pinned stream or a message. */
-  const escTaken = () => (at.open && inDrawer()) || escapeHeld() || toastCtl.count() > 0 || Boolean(doc.activeElement?.closest?.("dialog[open]"));
+  /** Whether Esc has something else to do before it leaves Today: a drawer, a card, a pinned stream, a message, or the tip of another button Tab came to. */
+  const escTaken = () => (at.open && inDrawer()) || escapeHeld() || toastCtl.count() > 0 || Boolean(doc.activeElement?.closest?.("dialog[open]"))
+    || (doc.activeElement !== agentsPill && Boolean(doc.activeElement?.classList?.contains("tip-on")));
   /** The keys the header's buttons name: those that do on this view, as it stands, what the button does (#1129). */
   function paintKeys() {
     const view = shown();

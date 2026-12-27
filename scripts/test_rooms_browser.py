@@ -1230,12 +1230,13 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
         "Streams": ([day], ["Escape", "T"]),
         "Streams, a stream pinned": ([day, pinned], ["T"]),
         "Streams, a stream's card open": ([day, "document.querySelector(\"#water-clock .src[data-key^='r:']\").focus()"], ["T"]),
+        "Streams, Tab on Today": (["document.getElementById('agents-pill').focus()", day, "document.getElementById('agents-pill').focus()", "TAB"], ["T"]),
         "Streams, a message up": ([day, press("m")], ["T"]),
         "Streams, the Ledger open": ([day, ledger], ["T"]),
         "Streams, the Ledger open and the focus outside": ([day, ledger, blur], ["Escape", "T"]),
         "Streams, the Ledger in full": ([day, ledger, click("#ledger .side-expand")], None),
         "Needs you": ([asks], ["A"]),
-        "Needs you over Streams": ([day, asks], {"B": ["A"], "E": ["T"]}),
+        "Needs you over Streams": ([day, asks], {"B": ["A"], "D": ["A"], "E": ["T"]}),
         "Needs you, no focus in it": ([asks, blur], ["A"]),
         "a narrow window, the Ledger over the page": ([ledger], None),
         "Streams, a stream pinned, left and shown again": ([day, pinned, press("t"), press("t")], ["T"]),
@@ -1243,6 +1244,7 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
         "a narrow window, Needs you over the page, a row open": ([asks, "document.querySelector('.ny-row.ny-item').focus()", click(".ny-row.ny-item .ny-title-toggle")], None),
         "Settings, on a list": ([settings, "document.querySelector('#settings select').focus()", "document.getElementById('settings-back').scrollIntoView()"], None),
         "Settings, on a slider": ([settings, "document.querySelector('#settings input[type=range]').focus()", "document.getElementById('settings-back').scrollIntoView()"], None),
+        "Settings, as it opens": ([settings], None),
         "Settings": ([settings, blur], None),
         "Settings, a search typed": ([settings, type_], None),
         "Settings, a search typed and left": ([settings, type_, blur], None),
@@ -1257,7 +1259,7 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
         def reach():
             fresh(page, width)
             for step in steps:
-                page.evaluate(step)
+                page.keyboard.press("Tab") if step == "TAB" else page.evaluate(step)
                 page.wait_for_timeout(60)
 
         reach()
@@ -1275,8 +1277,6 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
             page.wait_for_timeout(80)
             clicked = page.evaluate(STANDS)
             for key in says:
-                if key == "/" and state == "Settings, a search typed":
-                    continue  # in the field already, where it types
                 reach()
                 page.hover(button)
                 # A tip that shows is one more thing Escape could be spent on.
@@ -1378,6 +1378,9 @@ def key_sheet(run, browser, port, needs):
     page.focus("#settings-search-input")
     got = press("?")
     run.check(not got["open"] and page.input_value("#settings-search-input") == "?", "the sheet: ? in a field types", got)
+    press("/")
+    run.check(page.input_value("#settings-search-input") == "?/", "Settings: so does /", page.input_value("#settings-search-input"))
+    page.fill("#settings-search-input", "")
     page.focus("#settings-back")
     for width, height in ((1280, 720), (945, 600), (660, 700)):
         page.set_viewport_size({"width": width, "height": height})
