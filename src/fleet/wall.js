@@ -1163,6 +1163,24 @@ const heldArrivals = new Set();
 // The slide needs the browser's view transitions and a reader who allows motion.
 const canSlide = () =>
   typeof document.startViewTransition === "function" && !reducedMotion();
+// A transition's pictures lie over the whole page, open dialogs and menus included (#1190). A docked drawer dragged out over the
+// whole page is in the way too, while the edge is held.
+const viewOpen = () => Boolean(document.querySelector(`${OVERLAYS}, dialog[data-snap='full']`));
+/** End `slide` in the frame that a view opens in, before that frame is painted: a drawer that docks beside the wall too, for the
+ *  cards were drawn on the whole width. */
+function endUnderViews(slide) {
+  let over = false;
+  const dialogs = () => [...document.querySelectorAll("dialog[open]")];
+  const before = new Set(dialogs());
+  const look = () => {
+    if (over) return;
+    if (viewOpen() || dialogs().some((d) => !before.has(d))) slide.skipTransition();
+    else requestAnimationFrame(look);
+  };
+  slide.ready.catch(() => {}); // one that ends before it has begun: nobody waits for it
+  slide.finished.catch(() => {}).then(() => { over = true; });
+  look();
+}
 
 let drawing = null; // resolves once a snapshot's slide has drawn its cards; null when they are drawn
 /** Run `then` with the last snapshot's cards on the wall: at once, or when its slide has drawn them. */
@@ -1308,8 +1326,11 @@ function render(snapshot) {
   const was = [...wall.children].map((el) => el.dataset.key).filter((k) => !k.startsWith("lane:"));
   const next = lanes(visibleCards(), wallLayout()).filter((x) => !x.lane).map((c) => c.id);
   // Over Today the cards are out of sight, and a slide of the whole page would shut its open card and hide its glide.
-  if (shouldSlide(was, next, snapshot) && canSlide() && !clock.shown) {
-    const done = document.startViewTransition(() => sync()).updateCallbackDone.finally(() => {
+  // Behind an open view they change places with no slide.
+  if (shouldSlide(was, next, snapshot) && canSlide() && !clock.shown && !viewOpen()) {
+    const slide = document.startViewTransition(() => sync());
+    endUnderViews(slide);
+    const done = slide.updateCallbackDone.finally(() => {
       if (drawing === done) drawing = null;
     });
     drawing = done;
