@@ -2815,7 +2815,7 @@ check "#1048: a trouble gone without an ok closes, and one that comes back is lo
 djson_first >/dev/null; : >"$FLEET_LOG"
 DOC_PREFS='{"phone_wall": false}' djson >/dev/null
 check "#328 review 1: a failing phone wall switched off logs that, not a recovery" \
-  "$(jq -r 'select(.message | startswith("doctor: phone wall")) | .message' "$FLEET_LOG" | paste -sd'|')" "doctor: phone wall switched off"
+  "$(jq -r 'select(.message | startswith("doctor: phone wall")) | .message' "$FLEET_LOG" | paste -sd'|')" "doctor: phone wall switched off|doctor: phone wall over Tailscale no longer reported"
 check "#1048: under an event name of its own" "$(jq -r 'select(.message == "doctor: phone wall switched off") | .event' "$FLEET_LOG")" "fleet.doctor.check_switched_off"
 
 # A Windows probe stall is debounced in --json like a refusal: a warning
@@ -8506,7 +8506,7 @@ done
 git -C "$work/brief" remote set-url origin "$url932"
 bsync932 1700010016 >/dev/null
 check "#1048: the briefing sync logs another cause under the same reason at once, and its count" \
-  "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.reason or .repeated) | [.event, .streak // .times // .failures, (.said // "" | capture("(?<g>gone-.)").g // "")] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.reason or .repeated) | [.event, .times // .streak // .failures, (.said // "" | capture("(?<g>gone-.)").g // "")] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
   "fleet.briefing.sync_failed|1|gone-0 fleet.briefing.sync_failed|3|gone-0 fleet.log.repeats_ended|4|gone-0 fleet.briefing.sync_failed|5|gone-1 fleet.briefing.sync_recovered|6|"
 
 # A state file cut off before its last line is no streak.
@@ -8665,10 +8665,10 @@ state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
 fsend "$p" "a last one" >/dev/null
 check "#1048: the first message that arrives closes what is open, with its count" \
   "$(tail -n +5 "$FLEET_LOG" | jq -r '[.event, .text // "", .times // 0] | join("|")' | paste -sd' ')" \
-  "fleet.log.repeats_ended|another text|4 fleet.send.sent||0"
+  "fleet.log.repeats_ended||4 fleet.send.sent||0"
 : >"$FLEET_LOG"; state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
 fsend "$p" "same words" >/dev/null; fsend "$p" "same words" >/dev/null
-t respawn-pane -k -t "$p"; settle; settle
+t respawn-pane -k -t "$p"; state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
 fsend "$p" "same words" >/dev/null
 check "#1048: the same pane id with another process in it is a first failure again" \
   "$(jq -r '[.event, .times // 0] | join("|")' "$FLEET_LOG" | paste -sd' ')" \

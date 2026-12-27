@@ -39,7 +39,10 @@ if [[ $1 == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
 # One still inside its limit is left to the check below, which says limited.
 name=$(reg_field "$p" 2)
 # One text to one pane is one failure, however often it is tried (fleet schedule tries each pass).
-try_key() { local h; h=$(sha256sum <<<"$text") && printf 'send-%s-%s' "${p#%}" "${h:0:16}"; }
+try_key() {
+  local h
+  h=$(sha256sum <<<"$text") && printf 'send-%s-%s' "${p#%}" "${h:0:16}"
+}
 if [[ -n $name ]] && ! cap_wake "$(pane_config "$p")" "$name" "$p" && [[ $CAP_WHY == full ]]; then
   said=$(cap_said "$(pane_config "$p")")
   flog_change "$(try_key)" "waiting $(pane_who "$p")" WARN "message not sent: the worker waits its turn under the worker cap" event=fleet.send.not_sent pane="$p" name="$name" said="$said"

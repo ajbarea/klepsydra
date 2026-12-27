@@ -124,6 +124,11 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
   fi
 }
 
+# What git gave as the cause: its first lines, without the advice it ends each failure with.
+git_said() { # OUTPUT
+  grep -vE '^(hint:|Please make sure you have|and the repository exists|[[:space:]]*$)' <<<"$1" | head -n 4
+}
+
 sync_ok() {
   local dur MET_F
   flog_change_end briefing-alert
@@ -171,7 +176,7 @@ mirror() {
   # The branch's own remote, bounded (124 is the bound): the only network call on a pass with nothing to push.
   out=$(timeout -k 10 "$FETCH_TIMEOUT" git fetch -q 2>&1); rc=$?
   if (( rc != 0 )); then
-    flog WARN "briefing mirror: the fetch failed; retried next pass" event=fleet.briefing.mirror_failed remote="$DRIVE" rc="$rc" said="$(tail -2 <<<"$out")"
+    flog WARN "briefing mirror: the fetch failed; retried next pass" event=fleet.briefing.mirror_failed remote="$DRIVE" rc="$rc" said="$(git_said "$out")"
     return 0
   fi
   up=$(git rev-parse -q --verify '@{u}' 2>/dev/null)
@@ -292,7 +297,7 @@ fi
 # Rejected (the remote moved, e.g. AJ ticked a box on the phone): rebase once and retry,
 # only on a clean tree (an autostash that conflicts reports success and leaves markers).
 if ! git diff --quiet || ! git diff --cached --quiet; then
-  sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(tail -3 <<<"$out")"
+  sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(git_said "$out")"
   exit 1
 fi
 timeout -k 10 "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1
@@ -314,6 +319,6 @@ if (( pull_rc == 124 || pull_rc == 137 )); then
 elif (( push2_rc == 124 || push2_rc == 137 )); then
   sync_fail "push timed out after ${PUSH_TIMEOUT}s" "briefing sync: push timed out after rebase" timeout_s="$PUSH_TIMEOUT" ahead="$ahead"
 else
-  sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(tail -3 <<<"$out")" ahead="$ahead"
+  sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(git_said "$out")" ahead="$ahead"
 fi
 exit 1

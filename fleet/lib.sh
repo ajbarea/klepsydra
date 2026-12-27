@@ -256,10 +256,12 @@ flog() {
 # who it is about when KEY's name for it can be used again (pane_who). When the file cannot be kept
 # or the clock stepped back, a line is logged too often, never lost: only what the log has got is
 # counted. There is no lock: a try that counts in the instant another process closes KEY can leave it
-# open, and the next one is then only counted. The file holds the line as the log does, its secrets masked.
+# open, and the next one is then only counted. The file holds the line as the log does, its secrets masked,
+# less its text: the words of a message are in the log once, and in no other file.
 FLOG_SAME_S=3600
 # What flog.jq may mask in a text (token_start, json_like): such a WHY is kept as its hash.
 FLOG_MASKED_RE='sk-ant-|gh[pousr]_|github_pat_|x(ox[a-z]|app|wfp)[.-]|A[KS]IA|[{[]'
+FLOG_TEXT_RE=',"text":"([^"\\]|\\.)*"'
 flog_met_file() { # KEY: sets MET_F
   local name=${1//[^A-Za-z0-9._-]/_}
   MET_F=$FLEET_STATE/repeats/${name:0:200}
@@ -275,7 +277,7 @@ flog_met_drop() { # MET_F goes, or is emptied where nothing can be removed: eith
   { rm -f -- "${MET_F:?}" || : >"$MET_F"; } 2>/dev/null || :
 }
 flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
-  local key=$1 why=$2 now=${FLEET_NOW:-$EPOCHSECONDS} MET_F
+  local key=$1 why=$2 now=${FLEET_NOW:-$EPOCHSECONDS} line MET_F
   local -a MET
   shift 2
   [[ ! $why =~ $FLOG_MASKED_RE ]] || why=$(sha256sum <<<"$why") || why="no hash $EPOCHREALTIME" # then each try is logged
@@ -289,8 +291,10 @@ flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
   fi
   flog "$@"
   [[ -n $FLOG_LINE ]] || return 0 # the next one is logged as the first
+  line=$FLOG_LINE
+  [[ ! $line =~ $FLOG_TEXT_RE ]] || line=${line/"${BASH_REMATCH[0]}"/}
   [[ -d ${MET_F%/*} ]] || { mkdir -p -- "${MET_F%/*}" && chmod 700 -- "${MET_F%/*}"; } 2>/dev/null || :
-  { printf '%s\0' "$why" 1 "$now" "$now" "$FLOG_LINE" >"$MET_F"; } 2>/dev/null || :
+  { printf '%s\0' "$why" 1 "$now" "$now" "$line" >"$MET_F"; } 2>/dev/null || :
 }
 flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
   local MET_F met_first met_last

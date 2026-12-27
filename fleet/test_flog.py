@@ -765,6 +765,15 @@ class Repeats(unittest.TestCase):
         self.assertEqual(last["message"], "m [masked]: 3 times in all")
         self.assertEqual([last[k] for k in ("said", "api_key", "n", "ok", "two")], ["it was [masked]", "[masked]", 3, True, "l 1\nl 2"])
 
+    def test_the_words_of_a_message_are_logged_once_and_kept_nowhere_else(self) -> None:
+        said = 'he said "go", then \\ and ,"text":"x"'
+        call = 'FLEET_NOW=1 flog_change k why WARN "not sent" event=fleet.a.b pane=%7 text="$SAID" result=held'
+        self.run_(f"{call}; {call}", SAID=said)
+        self.assertEqual(self.rows[0]["text"], said)
+        self.assertNotIn("he said", (self.tmp / "repeats/k").read_text())
+        self.run_("flog_change_end k")
+        self.assertEqual([self.rows[0].get(k) for k in ("times", "pane", "result", "text")], [2, "%7", "held", None])
+
     def test_a_pane_id_used_again_is_another_pane(self) -> None:
         fake = 't() { echo "$PROC"; }; live_session() { echo "$SID"; }; one() { FLEET_NOW=$1 PROC=$2 SID=$3; '
         fake += 'FLEET_NOW=$1 flog_change send-7 "held $(pane_who %7)" WARN "not sent" event=fleet.a.b why="$2 $3"; }; '
