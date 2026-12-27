@@ -303,9 +303,13 @@ const MAX_SESSION_BYTES: u64 = 1024 * 1024;
 
 /// Where `session` keeps its transcript, as its own file in the data folder
 /// `dir` says, and the shape it is in. None for a session that names none, or
-/// whose engine's file is not read. `native` is a build on the same Linux; else
-/// the path is opened through the distro's file share.
-pub fn place(dir: &Path, session: &str, native: bool) -> Option<(PathBuf, Shape)> {
+/// whose engine's file is not read. `opens` says how this side opens a plain
+/// Linux path of a distro (the app's launcher module, which alone knows).
+fn place(
+    dir: &Path,
+    session: &str,
+    opens: impl Fn(&str, Option<&str>) -> Option<PathBuf>,
+) -> Option<(PathBuf, Shape)> {
     if !crate::session::is_session_id(session) {
         return None;
     }
@@ -315,29 +319,15 @@ pub fn place(dir: &Path, session: &str, native: bool) -> Option<(PathBuf, Shape)
     let shape = Shape::of(file.get("engine").and_then(Value::as_str))?;
     let path = file.get("transcript_path")?.as_str()?;
     let distro = file.pointer("/host/distro").and_then(Value::as_str);
-    Some((opened_at(path, distro, native)?, shape))
+    Some((opens(path, distro).filter(|_| plain(path))?, shape))
 }
 
-/// `path`, a transcript's in Linux, as this side opens it.
-fn opened_at(path: &str, distro: Option<&str>, native: bool) -> Option<PathBuf> {
-    let plain = path.starts_with('/')
+/// Whether `path` is a transcript's: absolute, no step up, a `.jsonl` file.
+fn plain(path: &str) -> bool {
+    path.starts_with('/')
         && path.ends_with(".jsonl")
         && !path.contains(['\\', '\0'])
-        && path.split('/').all(|part| part != ".." && part != ".");
-    if !plain {
-        return None;
-    }
-    if native {
-        return Some(path.into());
-    }
-    let named = |d: &&str| {
-        (1..=64).contains(&d.len())
-            && d.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-            && !d.starts_with('.')
-    };
-    let distro = distro.filter(named)?;
-    Some(format!(r"\\wsl.localhost\{distro}{}", path.replace('/', r"\")).into())
+        && path.split('/').all(|part| part != ".." && part != ".")
 }
 
 /// A piece of `session`'s conversation: what is new since `after`, else what
@@ -345,11 +335,11 @@ fn opened_at(path: &str, distro: Option<&str>, native: bool) -> Option<PathBuf> 
 pub fn piece(
     dir: &Path,
     session: &str,
-    native: bool,
+    opens: impl Fn(&str, Option<&str>) -> Option<PathBuf>,
     before: Option<u64>,
     after: Option<u64>,
 ) -> Option<Result<Page, Refused>> {
-    let (path, shape) = place(dir, session, native)?;
+    let (path, shape) = place(dir, session, opens)?;
     let Some(after) = after else {
         return Some(older(&path, shape, before));
     };
@@ -562,7 +552,7 @@ mod tests {
             let own = dir.0.join("fleet").join(format!("{A}.json"));
             std::fs::write(own, v.to_string()).unwrap();
         };
-        let ask = |after| piece(&dir.0, A, true, None, after);
+        let ask = |after| piece(&dir.0, A, |p, _| Some(p.into()), None, after);
         assert!(ask(None).is_none(), "no session file");
         says(serde_json::json!({"engine": "claude", "transcript_path": path}));
         assert_eq!(ask(None).unwrap().unwrap().said, [you("a")]);
@@ -573,33 +563,35 @@ mod tests {
         );
         says(serde_json::json!({"engine": "copilot", "transcript_path": path}));
         assert!(ask(None).is_none(), "an engine whose file is not read");
+        says(
+            serde_json::json!({"engine": "claude", "transcript_path": path, "host": {"distro": "D"}}),
+        );
+        let refuses = |_: &str, distro: Option<&str>| {
+            assert_eq!(distro, Some("D"));
+            None
+        };
+        assert!(
+            piece(&dir.0, A, refuses, None, None).is_none(),
+            "not to be opened"
+        );
         says(serde_json::json!({"engine": "claude"}));
         assert!(ask(None).is_none(), "names none");
-        assert!(piece(&dir.0, "../x", true, None, None).is_none());
+        assert!(piece(&dir.0, "../x", |p, _| Some(p.into()), None, None).is_none());
     }
 
     #[test]
-    fn only_a_plain_transcript_path_is_opened_and_from_windows_through_its_distro() {
-        let from = |p, d, native| opened_at(p, d, native).map(|p| p.to_string_lossy().into_owned());
-        let p = "/home/a/.claude/projects/x/y.jsonl";
-        assert_eq!(from(p, None, true).as_deref(), Some(p));
-        assert_eq!(
-            from(p, Some("Ubuntu-24.04"), false).as_deref(),
-            Some(r"\\wsl.localhost\Ubuntu-24.04\home\a\.claude\projects\x\y.jsonl")
-        );
-        for distro in [None, Some(""), Some(".."), Some(r"a\b"), Some("a/b")] {
-            assert_eq!(from(p, distro, false), None, "{distro:?}");
-        }
+    fn only_a_plain_transcript_path_is_read() {
+        assert!(plain("/home/a/.claude/projects/x/y.jsonl"));
         for bad in [
             "y.jsonl",
             "/a/../y.jsonl",
+            "/a/./y.jsonl",
             "/a/.ssh/key",
             r"/a\..\y.jsonl",
             "",
             "/a\0.jsonl",
         ] {
-            assert_eq!(from(bad, Some("U"), false), None, "{bad:?}");
-            assert_eq!(from(bad, None, true), None, "{bad:?}");
+            assert!(!plain(bad), "{bad:?}");
         }
     }
 

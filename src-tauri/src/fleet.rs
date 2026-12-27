@@ -510,7 +510,7 @@ pub async fn session_chat(
 ) -> Result<Option<klepsydra_fleet::chat::Page>, String> {
     let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
     let read = move || {
-        klepsydra_fleet::chat::piece(&dir, &id, crate::launch::NATIVE, before, after).transpose()
+        klepsydra_fleet::chat::piece(&dir, &id, crate::launch::opened_at, before, after).transpose()
     };
     tauri::async_runtime::spawn_blocking(read)
         .await

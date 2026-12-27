@@ -88,6 +88,23 @@ fn distro_ok(d: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
+/// The Linux file `path` of `distro` as this build opens it: on Windows through
+/// the distro's file share (learn.microsoft.com/windows/wsl/filesystems), with
+/// no process started. None for a distro that cannot be named there.
+pub fn opened_at(path: &str, distro: Option<&str>) -> Option<std::path::PathBuf> {
+    on_side(path, distro, NATIVE)
+}
+
+fn on_side(path: &str, distro: Option<&str>, native: bool) -> Option<std::path::PathBuf> {
+    if native {
+        return Some(path.into());
+    }
+    // A name of dots would be a step up in the share's path.
+    let distro = distro.filter(|d| distro_ok(d) && !d.starts_with('.'))?;
+    let inside = path.replace('/', r"\");
+    Some(format!(r"\\wsl.localhost\{distro}{inside}").into())
+}
+
 /// Whether this build runs the launcher itself rather than through wsl.exe.
 /// The wall gets it with each snapshot (fleet.rs `for_wall`).
 pub const NATIVE: bool = cfg!(not(windows));
@@ -1625,6 +1642,20 @@ pub async fn agy_models(app: tauri::AppHandle) -> Result<Vec<AgyModel>, String> 
 mod tests {
     use super::*;
     use crate::said::{card_line, error_line, last_line};
+
+    #[test]
+    fn a_linux_file_is_opened_through_its_distros_share_from_windows() {
+        let p = "/home/a/.claude/projects/x/y.jsonl";
+        let from = |d, native| on_side(p, d, native).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(from(None, true).as_deref(), Some(p));
+        assert_eq!(
+            from(Some("Ubuntu-24.04"), false).as_deref(),
+            Some(r"\\wsl.localhost\Ubuntu-24.04\home\a\.claude\projects\x\y.jsonl")
+        );
+        for distro in [None, Some(""), Some(".."), Some(r"a\b"), Some("a/b")] {
+            assert_eq!(from(distro, false), None, "{distro:?}");
+        }
+    }
 
     #[test]
     fn a_default_prefs_json_refused_is_an_error_the_wall_shows() {
