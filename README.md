@@ -814,7 +814,8 @@ window, then selects the Windows Terminal tab titled exactly "klepsydra
 sessions", the fixed title of the fleet tab; a hand-opened session of that name,
 whose title starts with a status glyph, is not it. If the pane now holds
 another session, or a Jump of that card is still running, the card says so
-and no tab is selected. If no tab matches, the window is still selected and the card
+and no tab is selected. A terminal that came to the front needs no words. If no
+tab matches, the window is still selected and the card
 says "Selected the session's tmux window."; hidden tabs, two matching tabs and
 a UI Automation failure are reported as they are. If Windows keeps the focus,
 the tab's taskbar button flashes instead. A session in tmux opens this way
@@ -961,8 +962,8 @@ note says so and nothing moves; **+ New session** opens it.
 
 While split is on, klepsydra watches both windows. As soon as either one
 leaves its half (dragged or resized by more than 4 px, maximized, minimized
-or closed, the wall's close included), Split turns itself off and saves off,
-and its note names the window and how it left. Both windows stay where you
+or closed, the wall's close included), Split turns itself off and saves off;
+the [log](#logs) names the window and how it left. Both windows stay where you
 put them; one press on **Split** snaps them back. The split's own moves, and
 half a second of settling after them, never count. The watcher is a
 `SetWinEventHook` on the two windows' threads, served by a thread of its
@@ -1600,7 +1601,7 @@ sessions and points to the app for the to-do file.
 | **Amber Door** | a [side panel](#side-panels) that opens beside Agents or Today, stays as you switch between them, and docks from full screen when you pick a view; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
 
 When a session blocks or finishes while you are in Needs you, a toast names
-it, and **Enter** shows its card. The view never switches itself, except in
+it, and **Enter** shows its card; one that finishes with its card in sight gets none. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
 while you are typing, a dialog is open, you are dragging a panel's edge, or Today's
 streams are showing now with no panel over them, where the amber pool rises with **Answer** instead.

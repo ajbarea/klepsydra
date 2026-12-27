@@ -224,6 +224,8 @@ export function createRooms({
   onLayout = () => {},
   onView = () => {},
   poolShows = () => false,
+  inSight = () => false, // whether session `id`'s card is whole on the screen, nothing over the page
+  announce = () => {},
   escapeHeld = () => false,
   tips = { shown: null, watch: () => {} },
   countAll = null, // how many cards are under the tab, where it counts them all and not only the working ones
@@ -253,6 +255,7 @@ export function createRooms({
   let before = null; // statuses at the last look
   const toastCtl = typeof toast?.show === "function" ? toast : createToast(toast, doc);
   let activeUndoToast = null;
+  let lastDone = null; // the item its Undo puts back
 
   const slot = el(doc, "div", "needs-slot"); // where the drawer holds the room
   const panel = createSidePanel({
@@ -677,7 +680,8 @@ export function createRooms({
       if (r.why) showToast(`Not done: ${r.why}`);
       return;
     }
-    showToast(`Done: ${item.title}`, { action: "Undo", onAction: undo, ms: UNDO_MS, onExpire: writer.expiry() });
+    lastDone = item;
+    showToast(`Done: ${item.title}`, { key: "done", action: "Undo", onAction: undo, ms: UNDO_MS, onExpire: writer.expiry() });
   }
 
   async function undo() {
@@ -687,7 +691,8 @@ export function createRooms({
     if (r.ok) {
       written(r.text);
       paint();
-      showToast("Put back.");
+      // The row says it, to whoever is in the list; its title says it to a screen reader elsewhere.
+      if (!(at.open && focusRow(lastDone.key))) announce(`${lastDone.title} is back`);
     } else if (r.why) showToast(`Not undone: ${r.why}`);
   }
 
@@ -696,8 +701,6 @@ export function createRooms({
     activeUndoToast = null;
   };
   const showToast = (text, opts = {}) => {
-    // One Undo at a time: the writer keeps only the newest Done's, so an older Undo toast goes.
-    if (opts.onExpire && activeUndoToast) toastCtl.dismiss(activeUndoToast, { immediate: true, runExpire: true });
     const item = toastCtl.show(text, opts);
     if (opts.onExpire) activeUndoToast = item;
     return item;
@@ -887,6 +890,8 @@ export function createRooms({
       const c = cards().find((x) => x.id === first.id);
       // Today's own pool rises with Answer in it, so no room takes its place while it can be seen and pressed.
       if (first.kind === "blocked" && !modal && poolShows() && !over()) return;
+      // One that finished in sight has said so on its card.
+      if (first.kind === "finished" && shown() === "agents" && !over() && !modal && inSight(first.id)) return;
       const name = c?.name ?? "A session";
       if (first.kind === "blocked" && autoOpens({ layout, typing: typing || edge.resizing, modal })) { // a drawer's edge in hand is as busy as typing
         setView("needs", { focus: false });
@@ -895,6 +900,7 @@ export function createRooms({
       }
       if (at.open || layout === "E")
         showToast(first.kind === "blocked" ? `${name} needs you.` : `${name} finished.`, {
+          key: `session:${first.id}`,
           action: "Show card",
           onAction: () => jumpTo(first.id),
           jump: first.id,

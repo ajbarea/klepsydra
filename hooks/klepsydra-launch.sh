@@ -614,11 +614,8 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     TITLE_ARGS=(--title "$TAB_TITLE" --suppressApplicationTitle)
     open_tab "$target" -S "$path"
   fi
-  if (( ATTACHED )); then
-    printf 'Started %s in %s.\n' "$what" "$dir"
-  else
-    printf 'Started %s in %s. The terminal tab has not attached yet.\n' "$what" "$dir"
-  fi
+  # An open tab shows the session, and its card comes: only one still to open needs words.
+  (( ATTACHED )) || printf 'Started %s in %s. The terminal tab has not attached yet.\n' "$what" "$dir"
 }
 
 # --- proc stat: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh and fleet/lib.sh ---

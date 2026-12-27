@@ -69,7 +69,7 @@ export function setOff(button, off) {
 }
 
 /**
- * Run `call` for `button`, one at a time, and show its result or error in `note`.
+ * Run `call` for `button`, one at a time, and show its error in `note`, or the words it answers with, if any.
  * @part Button's answer: a button that calls the app, waits, and says what came of it. Not: a switch that shows its new state at once.
  */
 export async function press(button, note, call, pending) {
@@ -134,7 +134,8 @@ export const MAX_TOASTS = 3;
 
 /**
  * One overlaid toast stack inside `root` (a persistent `role="status"` live
- * region): newest on top, at most MAX_TOASTS stacked, error toasts marked
+ * region): one per source (`key`), its newest, newest on top, at most
+ * MAX_TOASTS stacked, error toasts marked
  * `role="alert"`, timers paused on hover and focus, each with a close button,
  * and Escape dismissing when no overlay is open.
  * @part Toast: a short message over the page that leaves by itself, with one action at most. Not: an answer that has a note beside its button.
@@ -221,12 +222,10 @@ export function createToast(root, doc = root?.ownerDocument) {
     remove(target, { immediate: false, runExpire: true });
   });
 
-  function show(text, { action = null, onAction = null, ms = 4000, jump = null, onExpire = null, error = false, key = null, pending = false } = {}) {
-    if (key) {
-      for (const it of [...active]) {
-        if (it.key === key && it.pending) remove(it, { immediate: true, runExpire: false });
-      }
-    }
+  function show(text, { action = null, onAction = null, ms = 4000, jump = null, onExpire = null, error = false, key = "page" } = {}) {
+    const older = active.find((it) => it.key === key);
+    const held = Boolean(doc?.activeElement && older?.el.contains(doc.activeElement));
+    if (older) remove(older, { immediate: true, runExpire: true });
     if (!text) return null;
     while (active.length >= MAX_TOASTS) {
       remove(active[active.length - 1], { immediate: true, runExpire: true });
@@ -238,7 +237,7 @@ export function createToast(root, doc = root?.ownerDocument) {
     msg.className = "rt-text";
     msg.textContent = text;
     el.append(msg);
-    const item = { el, timer: 0, left: ms, started: 0, ms, onExpire, jump, key, pending };
+    const item = { el, timer: 0, left: ms, started: 0, ms, onExpire, jump, key };
     if (action) {
       const b = doc.createElement("button");
       b.type = "button";
@@ -260,6 +259,7 @@ export function createToast(root, doc = root?.ownerDocument) {
     el.append(close);
     active.unshift(item);
     root.prepend(el);
+    if (held) close.focus(); // it was in the message this one replaced
     arm(item, ms);
     onCount();
     return item;
@@ -277,7 +277,7 @@ export function createToast(root, doc = root?.ownerDocument) {
     watch: (fn) => { onCount = fn; },
     sink: (key) => ({
       say(text, ms = NOTE_MS, opts = undefined) {
-        show(text, { ...opts, ms, key, pending: ms === 0 });
+        show(text, { ...opts, ms, key });
       },
     }),
   };

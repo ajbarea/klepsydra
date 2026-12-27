@@ -92,7 +92,7 @@ window.__TAURI__ = { core: {
       follow();
       return Promise.resolve(window.__needsText);
     }
-    if (cmd === 'jump_to_terminal') return Promise.resolve('Opened its terminal.');
+    if (cmd === 'jump_to_terminal') return Promise.resolve('');
     return Promise.resolve('ok');
   },
 } };
@@ -267,6 +267,7 @@ PARTS = {
     "layouts": lambda run, browser, port, needs, shots: checks(run, browser, port, needs, shots),
     "switch": lambda run, browser, port, needs, _: (flow_dates(run, browser, port), view_switch(run, browser, port, needs)),
     "cards": lambda run, browser, port, needs, _: show_card(run, browser, port, needs),
+    "sight": lambda run, browser, port, needs, _: out_of_sight(run, browser, port, needs),
     "streams": lambda run, browser, port, needs, _: beside_streams(run, browser, port, needs),
     "sheet": lambda run, browser, port, needs, _: key_sheet(run, browser, port, needs),
     "keys-b": lambda run, browser, port, needs, _: keys_do_what_they_say(run, browser, port, needs, "B"),
@@ -582,6 +583,7 @@ def flow_b(run, page, needs):
     undo = [a for c, a in s["calls"] if c == "needs_undo"]
     run.check(len(undo) == 1 and undo[0]["undo"]["block"] == first_item, f"{tag}: U puts back that block alone", undo)
     run.check(page.evaluate("window.__needsText") == needs and int(s["pill"]) == before, f"{tag}: the file and the count are as before", s["pill"])
+    run.check(s["active"] == first_item and "Put back" not in (s["toast"] or ""), f"{tag}: the row it put back has the focus, and no message says so (#1177)", [s["active"], s["toast"]])
     # Holding E removes one row, not several.
     calls = len([c for c, _ in state(page)["calls"] if c == "needs_done"])
     page.keyboard.down("e")
@@ -695,9 +697,47 @@ def ask_end(page):
     page.click("#session-menu [data-act=end]")
 
 
+def out_of_sight(run, browser, port, needs):
+    """What the page cannot show is said (#1177): a card finishing while it is scrolled away, an item put back with the room closed."""
+    page = open_wall(browser, port, "E", 900, 600, needs)
+    page.evaluate("document.getElementById('settings-open').click(); document.querySelector('#row-card_density [data-value=comfortable]').click(); document.getElementById('settings-back').click()")
+    page.wait_for_timeout(300)
+    snap = json.loads(json.dumps(page.snapshot))
+    far = page.evaluate("""() => {
+      const cards = [...document.querySelectorAll('#wall > .card')].map((c) => [c.dataset.key, c.getBoundingClientRect().top]);
+      return cards.filter(([, top]) => top > innerHeight).map(([key]) => key);
+    }""")
+    done = next((x for x in snap["sessions"] if x["status"] == "working" and x["session_id"] in far), None)
+    run.check(done is not None, "out of sight: a working card is below the fold", len(far))
+    if done:
+        done["status"], done["status_at"] = "done", int(time.time())
+        page.evaluate("(s) => window.__channel.onmessage(s)", snap)
+        page.wait_for_timeout(300)
+        gone = not page.evaluate(SHOWN, done["session_id"])["inView"]
+        run.check(gone and " finished." in (state(page)["toast"] or ""), "out of sight: a card that finished below the fold is told of", [gone, state(page)["toast"]])
+    page.keyboard.press("n")
+    page.wait_for_timeout(200)
+    for _ in range(9):  # past the blocked rows, to the first ask
+        if page.evaluate("Boolean(document.querySelector('.ny-item.is-focused'))"):
+            break
+        page.keyboard.press("j")
+    page.keyboard.press("e")
+    page.wait_for_timeout(300)
+    page.keyboard.press("n")
+    page.wait_for_timeout(300)
+    closed = not state(page)["room"]
+    page.locator("#room-toast .rt-action", has_text="Undo").click(timeout=3000)
+    page.wait_for_timeout(400)
+    said = page.locator("#live").text_content()
+    run.check(closed and said.endswith(" is back") and "Put back" not in (state(page)["toast"] or ""), "out of sight: with the room closed, only a screen reader hears that an item is back", [closed, said, state(page)["toast"]])
+    run.check(page.errors == [], "out of sight: no page error", page.errors)
+    page.close()
+
+
 def show_card(run, browser, port, needs, part=0, parts=1):
     """A card asked for ends in view, on top and focused, whatever stood over the wall (#977): by a message's
     Show card, clicked or with Enter, and by a click on the gauge, whose request the app sends as `focus`.
+    A session that finished with its card in sight has no message: the card says so (#1177).
     `part` of `parts` runs every so many of the cells, to share them between processes."""
     cell = 0
     over = ("agents", "day", "settings", "day settings", "needs", "needs settings", "ledger settings")
@@ -751,6 +791,14 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                     page.evaluate("(s) => window.__channel.onmessage(s)", snap)
                     page.wait_for_timeout(300)
                 offer = page.locator("#room-toast .rt-action", has_text="Show card")
+                if start == "agents" or ((layout, width) == ("E", 1920) and start == "needs"):  # nothing is over the cards
+                    whole = page.evaluate("""(id) => {
+                      const box = document.querySelector(`#wall > .card[data-key="${id}"]`).getBoundingClientRect();
+                      return box.top >= 0 && box.bottom <= innerHeight + 1;
+                    }""", done["session_id"])
+                    run.check(offer.count() == int(not whole), f"{tag}: a message only for a card out of sight", [whole, state(page)["toast"]])
+                    if whole:
+                        way = "gauge"
                 if way == "gauge":
                     page.evaluate("(focus) => window.__channel.onmessage({ focus })", done["session_id"])
                 elif not offer.count():

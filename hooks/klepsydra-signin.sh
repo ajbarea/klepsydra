@@ -545,7 +545,7 @@ signin_out() { # WHO
       left=$(signin_gh auth status --no-refresh --json hosts 2>/dev/null | jq -r --arg who "$who" '
         .hosts | objects | [."github.com" // [] | .[].login] | if index($who) then "still" elif length > 0 then "another" else "none" end' 2>/dev/null)
       case $left in
-        none) echo "Signed out." ;;
+        none) ;; # its row says so
         another) echo "Signed out. Another GitHub account is still signed in." ;;
         still) fail "Its tool did not sign out." ;;
         *) fail "Could not confirm the sign-out. Check again." ;;
@@ -554,7 +554,7 @@ signin_out() { # WHO
     copilot) fail "Copilot signs out only inside a session: type /logout there." ;;
   esac
   case $(signin_row_now | jq -r .state) in
-    out | other) echo "Signed out." ;;
+    out | other) ;; # its row says so
     unknown) fail "Could not confirm the sign-out. Check again." ;;
     *) fail "Its tool did not sign out." ;;
   esac

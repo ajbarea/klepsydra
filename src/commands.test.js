@@ -79,3 +79,29 @@ test("every channel is asked for by a page, with the one argument ipc.js sends",
     assert.ok(pages.includes(`"${name}"`), `no page asks for ${name}`);
   }
 });
+
+/**
+ * The commands that answer in words, and why a person needs them (src/AGENTS.md, Messages; #1177). `press` shows a
+ * button's answer as it comes: one that worked in plain sight returns `()`, or no words.
+ */
+const SAYS = {
+  get_launch_folder: "a value: the folder in Settings",
+  set_launch_folder: "a value: the folder as saved",
+  signin_name: "a value: the name, while its button is held",
+  needs_undo: "a value: the file as written",
+  session_message: "a value: a session's latest message, whole",
+  jump_to_terminal: "only when the terminal did not come forward",
+  set_split_mode: "only when the choice was not saved",
+  launch_session: "only when the terminal tab has not opened yet",
+  sign_out: "only when another account is still signed in there",
+  signin_terminal: "the person finishes it in the terminal",
+  recover_fleet: "the work goes on where nobody sees it",
+  interrupt_session: "the card changes only once the session reports",
+};
+
+test("#1177: a command answers in words only for a reason", () => {
+  const words = files("src-tauri/src", ".rs").flatMap(([, src]) =>
+    [...src.matchAll(/#\[tauri::command[^\]]*\]\s*(?:pub )?(?:async )?fn (\w+)\([^{]*?\)\s*->\s*Result<(?:Option<)?String\b[^{]*\{/g)].map((m) => m[1]),
+  );
+  assert.deepEqual(words.sort(), Object.keys(SAYS).sort(), "return () instead, or say here what a person needs the words for");
+});
