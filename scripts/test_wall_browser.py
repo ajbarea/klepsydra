@@ -48,6 +48,7 @@ import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
+from browser_suite import luminance, png_rgb  # noqa: E402
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
 
@@ -2193,52 +2194,9 @@ LOOPS = """() => [...document.querySelectorAll('.card')].filter((c) => c.querySe
 })"""
 
 
-def png_rgb(png):
-    """A truecolour PNG (a page screenshot) as (width, height, rows of [r, g, b] lists)."""
-    import struct
-    import zlib
-
-    at, data, head = 8, b"", None
-    while at < len(png):
-        size, tag = struct.unpack(">I4s", png[at : at + 8])
-        body = png[at + 8 : at + 8 + size]
-        if tag == b"IHDR":
-            head = struct.unpack(">IIBBBBB", body)
-        elif tag == b"IDAT":
-            data += body
-        at += 12 + size
-    w, h, depth, kind = head[0], head[1], head[2], head[3]
-    assert depth == 8 and kind in (2, 6), head
-    n = 3 if kind == 2 else 4
-    raw, stride, rows, prev = zlib.decompress(data), w * n, [], bytearray(w * n)
-    for y in range(h):
-        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
-        for i in range(stride):
-            a = line[i - n] if i >= n else 0
-            b, c = prev[i], prev[i - n] if i >= n else 0
-            if f == 1:
-                line[i] = (line[i] + a) & 255
-            elif f == 2:
-                line[i] = (line[i] + b) & 255
-            elif f == 3:
-                line[i] = (line[i] + (a + b) // 2) & 255
-            elif f == 4:
-                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append([list(line[x * n : x * n + 3]) for x in range(w)])
-        prev = line
-    return w, h, rows
-
-
 def pixel(page, x, y):
     """The page's colour at (x, y) as [r, g, b], from a 1 px screenshot."""
     return png_rgb(page.screenshot(clip={"x": x, "y": y, "width": 1, "height": 1}))[2][0][0]
-
-
-def luminance(rgb):
-    """WCAG 2.2 relative luminance of an sRGB colour."""
-    lin = [c / 255 / 12.92 if c / 255 <= 0.04045 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb]
-    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
 
 def text_reads(wall, page, lane):
