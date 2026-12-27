@@ -2,7 +2,7 @@
 
 ## Branch feat/agy-remote-448 (#448): agy windows start with Remote Control
 - **Slice**: `--remote-control` in both places that open an agy window: `hooks/klepsydra-launch.sh` (`+ New session`) and `eng_argv agy:interactive` (`fleet/engines.sh`). Headless runs never get it.
-- **Verify**: `bash hooks/test_launch.sh`; `bash fleet/test_delegate.sh`; live, agy 1.6.4: a locked session connected at start.
+- **Verify**: `make test-launch`; `make test-delegate`; live, agy 1.6.4: a locked session connected at start.
 - **Left in #448**: `fleet doctor` reports the state per pane; a card before the first prompt; the card's link.
 - **Next**: live check that the lock refuses a write and a shell command with Remote Control on, asked at the terminal and from a phone; fresh review; merge; `fleet install --hooks`.
 
