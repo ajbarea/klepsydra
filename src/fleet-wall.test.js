@@ -243,7 +243,7 @@ test("#1177: one source shows one message, its newest; another source's stays", 
   }
 });
 
-test("#1177: a full stack drops the oldest message, never an offer to undo", () => {
+test("#1177: a full stack drops a session's news first, then the oldest that is no offer to undo", () => {
   const { doc, root } = toastDoc();
   const toast = createToast(root, doc);
   const said = () => root.children.map((c) => c.children[0].textContent);
@@ -259,6 +259,22 @@ test("#1177: a full stack drops the oldest message, never an offer to undo", () 
   toast.show("Cleared", { key: "c", action: "Undo", ms: 0 });
   toast.show("Moved", { key: "m", action: "Undo", ms: 0 });
   assert.deepEqual([said(), expired], [["Moved", "Cleared", "Reset"], 1], "offers alone: the oldest goes");
+});
+
+test("#1177: a failure never goes while a finish stands", () => {
+  const { doc, root } = toastDoc();
+  const toast = createToast(root, doc);
+  const said = () => root.children.map((c) => c.children[0].textContent);
+  const finish = (n) => toast.show(`${n} finished`, { key: `session:${n}`, action: "Show card", jump: n, ms: 0 });
+  toast.show("Done", { key: "done", action: "Undo", ms: 0 });
+  toast.show("Not done", { key: "write", ms: 0 });
+  finish("A");
+  finish("B");
+  assert.deepEqual(said(), ["B finished", "Not done", "Done"]);
+  toast.show("Not opened", { key: "open", ms: 0 });
+  assert.deepEqual(said(), ["Not opened", "Not done", "Done"]);
+  assert.equal(finish("C"), null, "no room but a failure's or an Undo's");
+  assert.deepEqual(said(), ["Not opened", "Not done", "Done"]);
 });
 
 test("#1177: a message that takes the place of one in use keeps the focus and waits as it did", () => {

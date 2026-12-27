@@ -228,7 +228,10 @@ export function createToast(root, doc = root?.ownerDocument) {
     if (older) remove(older, { immediate: true, runExpire: true });
     if (!text) return null;
     while (active.length >= MAX_TOASTS) {
-      remove(active.findLast((it) => it.jump || !it.action) ?? active.at(-1), { immediate: true, runExpire: true });
+      // A session's news goes first, its card has it too: it takes the place of no failure and no Undo.
+      const out = active.findLast((it) => it.jump) ?? (jump ? null : (active.findLast((it) => !it.action) ?? active.at(-1)));
+      if (!out) return null;
+      remove(out, { immediate: true, runExpire: true });
     }
     const el = doc.createElement("div");
     el.className = error ? "rt-item is-error" : "rt-item";
@@ -268,9 +271,6 @@ export function createToast(root, doc = root?.ownerDocument) {
   return {
     show,
     dismiss: (item, opts) => item && remove(item, opts),
-    clear: () => {
-      for (const item of [...active]) remove(item, { immediate: true, runExpire: false });
-    },
     jumpId: () => active.find((it) => it.jump)?.jump ?? null,
     count: () => active.length,
     /** `fn()` after a message came or went: Escape is a message's first while one is up. */

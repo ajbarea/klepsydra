@@ -41,7 +41,7 @@ This list comes from the code. Each part's own comment says how to call it.
 
 ## Messages
 
-Show a message (a toast, or a note beside a button) only when something failed, can be undone, needs the person, or happened where they cannot see it. What worked in plain sight says nothing: the control's own state tells it, to a screen reader too (`aria-pressed`, the focus on what came back). One source shows one message, its newest: give each its own `key`, a failure and an offer to undo above all, so that no other message takes them away; a full stack drops the oldest that is no offer to undo. A Tauri command that answers a button in words needs its reason in `SAYS` in `src/commands.test.js` (**checked**).
+Show a message (a toast, or a note beside a button) only when something failed, can be undone, needs the person, or happened where they cannot see it. What worked in plain sight says nothing: the control's own state tells it, to a screen reader too (`aria-pressed`, the focus on what came back). One source shows one message, its newest: give each its own `key`, a failure and an offer to undo above all, so that no other message takes them away; a full stack drops a session's news ("Show card") first, then the oldest that is no offer to undo. A Tauri command that answers a button in words needs its reason in `SAYS` in `src/commands.test.js` (**checked**).
 
 ## Not one part yet
 

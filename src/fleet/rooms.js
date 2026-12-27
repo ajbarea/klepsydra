@@ -712,7 +712,7 @@ export function createRooms({
   };
 
   function jumpTo(id) {
-    toastCtl.clear();
+    showToast("", { key: `session:${id}` }); // its own message has done its work; an Undo or a failure waits on
     focusCard(id);
   }
 
@@ -892,23 +892,26 @@ export function createRooms({
       before = new Map(sessions.map((s) => [s.session_id, s.status]));
       // One in sight has said so: a finish on its card, a block in the Timeline's own pool, which rises with Answer in it.
       const seen = ({ id, kind }) => !modal && !over() && (kind === "blocked" ? poolShows() : shown() === "agents" && inSight(id));
-      const first = events.find((e) => !seen(e));
+      const told = events.filter((e) => !seen(e));
+      const first = told[0];
       if (!first) return;
-      const c = cards().find((x) => x.id === first.id);
-      const name = c?.name ?? "A session";
       if (first.kind === "blocked" && autoOpens({ layout, typing: typing || edge.resizing, modal })) { // a drawer's edge in hand is as busy as typing
         setView("needs", { focus: false });
         focusRow(`s:${first.id}`);
         return;
       }
-      if (at.open || layout === "E")
-        showToast(first.kind === "blocked" ? `${name} needs you.` : `${name} finished.`, {
-          key: `session:${first.id}`,
+      if (!at.open && layout !== "E") return;
+      // The first on top: past a full stack, the last go.
+      for (const { id, kind } of told.reverse()) {
+        const name = cards().find((x) => x.id === id)?.name ?? "A session";
+        showToast(kind === "blocked" ? `${name} needs you.` : `${name} finished.`, {
+          key: `session:${id}`,
           action: "Show card",
-          onAction: () => jumpTo(first.id),
-          jump: first.id,
+          onAction: () => jumpTo(id),
+          jump: id,
           ms: JUMP_MS,
         });
+      }
     },
     setLayout,
     pickLayout,
