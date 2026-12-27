@@ -856,12 +856,8 @@ LEAD = """() => {
 LEAD_WORDS = ".name, .epithet span, .task, .repo, a.branch span, .browser-chip span, .ask .text > span, .reply, .error"
 
 
-def ringed(page):
-    """The least contrast of each word on the orchestrator's card against what touches its letters, his art behind them
-    (test_wall_browser.py text_reads does it frame by frame for the nameplate): the letters are drawn alone to find them,
-    then the pixels beside a wholly inked one are read in the page as it is."""
-    page.evaluate("document.querySelector('.card.orchestrator').scrollIntoView({ block: 'center' })")
-    page.wait_for_timeout(100)
+def lead_pictures(page):
+    """The words on the orchestrator's card and where they are, a picture of it as it is, and one of the letters alone."""
     card = page.locator(".card.orchestrator").bounding_box()
     top, end = max(card["y"], 0), min(card["y"] + card["height"], page.viewport_size["height"])  # a card held sideways may pass the screen
     clip = {"x": card["x"], "y": top, "width": card["width"], "height": end - top}
@@ -873,9 +869,24 @@ def ringed(page):
     mask = page.add_style_tag(content=f".card.orchestrator :is({LEAD_WORDS}) {{ color: #f0f !important; text-shadow: none !important; }} .card.orchestrator .look {{ visibility: hidden !important; }}")
     w, h, alone = png_rgb(page.screenshot(clip=clip))
     mask.evaluate("(s) => s.remove()")
+    return texts, page_as_is, w, h, alone
+
+
+def ringed(page):
+    """The least contrast of each word on the orchestrator's card against what touches its letters, his art behind them
+    (test_wall_browser.py text_reads does it frame by frame for the nameplate): the letters are drawn alone to find them,
+    then the pixels beside a wholly inked one are read in the page as it is."""
+    where = f"[...document.querySelectorAll('.card.orchestrator, .card.orchestrator :is({LEAD_WORDS})')].map((e) => Object.values(e.getBoundingClientRect().toJSON()).join()).join()"
+    page.evaluate("document.querySelector('.card.orchestrator').scrollIntoView({ block: 'center' })")
+    for _ in range(5):  # two pictures of one page: taken again when it moved between them
+        page.wait_for_timeout(200)
+        was, (texts, page_as_is, w, h, alone) = page.evaluate(where), lead_pictures(page)
+        if page.evaluate(where) == was:
+            break
     least = {}
     for t in texts:
-        x0, y0, x1, y1 = (int(v) for v in t["box"])
+        # Two pixels wider than its box: a letter that ends on the box's edge (an underscore) would else be read as its own background.
+        x0, y0, x1, y1 = (int(v) + d for v, d in zip(t["box"], (-2, -2, 2, 2)))
         ink = {(i, j): min(alone[j][i][0], alone[j][i][2]) - alone[j][i][1] for j in range(max(0, y0), min(h, y1)) for i in range(max(0, x0), min(w, x1))}
         ink = {p: v for p, v in ink.items() if v > 24}
         beside = {(i + di, j + dj) for (i, j), v in ink.items() if v > 224 for di in (-1, 0, 1) for dj in (-1, 0, 1)} - ink.keys()
