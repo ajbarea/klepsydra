@@ -5,6 +5,7 @@ import { keeperName } from "./theme.js";
 import { follow } from "../ipc.js";
 import { inTauri } from "./feed.js";
 import { EMPTY, present, render } from "./queue.js";
+import { setTip } from "./tips.js";
 
 const COPIED_MS = 2000;
 /** Where a viewer's open or folded queue file is kept. */
@@ -113,7 +114,7 @@ export function createQueueFile({ section, cast = () => null, holder = () => nul
     const name = keeperName(keptBy, keptVoice, cast(), holder());
     keeper.hidden = !name;
     keeper.textContent = name ? `Kept by ${name}` : "";
-    keeper.title = keptBy && name !== keptBy ? `Set as ${keptBy}` : "";
+    setTip(keeper, keptBy && name !== keptBy && `Set as ${keptBy}`);
   };
 
   function paint(view) {
@@ -123,7 +124,6 @@ export function createQueueFile({ section, cast = () => null, holder = () => nul
     section.hidden = view.text === null && !shown.problem;
     if (was !== section.hidden) onToggle();
     pathLine.textContent = view.path ?? "";
-    pathLine.title = view.path ?? "";
     keptBy = view.kept_by ?? null;
     keptVoice = view.kept_voice ?? null;
     paintKeeper();

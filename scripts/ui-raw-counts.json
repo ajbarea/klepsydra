@@ -33,14 +33,5 @@
   "src/style.css": "27 7d1007ae",
   "src/wall.html": "27 be31f32c"
  },
- "title": {
-  "src/fleet/clock.js": "1 39deccf8",
-  "src/fleet/dom.js": "1 8ebede7c",
-  "src/fleet/drawer.js": "1 c56d30ba",
-  "src/fleet/queue.js": "2 039a3ba0",
-  "src/fleet/queuepanel.js": "2 f84c8fc4",
-  "src/fleet/settings.js": "1 89a635b8",
-  "src/fleet/wall.js": "11 4f4e45de",
-  "src/fleet/workdrawer.js": "1 28981cd5"
- }
+ "title": {}
 }

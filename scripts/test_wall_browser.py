@@ -1199,7 +1199,7 @@ PARTIAL_STATE = """() => {
     const r = m.getBoundingClientRect();
     const card = m.closest('.card');
     return {
-      text: m.textContent, title: m.title, label: m.getAttribute('aria-label'), role: m.getAttribute('role'),
+      text: m.textContent, tip: m.dataset.tip, label: m.getAttribute('aria-label'), role: m.getAttribute('role'),
       inside: r.width > 0 && r.left >= line.left - 0.5 && r.right <= line.right + 0.5,
       clipped: m.scrollWidth > m.clientWidth,
       oneLine: r.height < 24,
@@ -1221,7 +1221,7 @@ def partial_mark(wall):
         ok = (
             one
             and got[0]["text"] == "partial"
-            and got[0]["title"] == PARTIAL_SENTENCE
+            and got[0]["tip"] == PARTIAL_SENTENCE
             and got[0]["label"] == PARTIAL_SENTENCE
             and got[0]["role"] == "img"
             and got[0]["inside"]
@@ -1400,7 +1400,7 @@ def drawer_tables(wall):
         """() => [...document.querySelectorAll('#ledger-characters-table tbody tr')].map((r) => {
       const c = r.cells[0];
       const shown = c.querySelector('[aria-hidden="true"]');
-      return [c.querySelector('.visually-hidden')?.textContent ?? c.textContent, shown ? shown.textContent : c.textContent, c.querySelector('[title]')?.title ?? null];
+      return [c.querySelector('.visually-hidden')?.textContent ?? c.textContent, shown ? shown.textContent : c.textContent, c.querySelector('[data-tip]')?.dataset.tip ?? null];
     })"""
     )
     # Every session counts under its face's row; only the earlier one with no face and no card is Other.
@@ -3656,7 +3656,7 @@ ASKS = """() => [...document.querySelectorAll('.card .ask')].filter((a) => !a.hi
     allShown: (() => { const words = document.createRange(); words.selectNodeContents(ask.querySelector('.text')); return [...words.getClientRects()].every((q) => q.right <= Math.min(a.right, c.right) + 1 && q.bottom <= Math.min(a.bottom, c.bottom) + 1) && lead.scrollWidth <= lead.clientWidth; })(),
     leadWidth: Math.round(l.width),
     inside: a.right <= c.right + 0.5 && k.right <= a.right + 0.5 && ask.scrollWidth <= ask.clientWidth + 1,
-    whole: ask.querySelector('.text').textContent === ask.dataset.tip && ask.dataset.tip.startsWith('Waiting for you to approve mcp__'),
+    whole: ask.querySelector('.text[data-tip-whole]').textContent.startsWith('Waiting for you to approve mcp__'), // what its tooltip says when it is cut
     unfold: [...document.querySelectorAll('.unfold')].some((b) => b.checkVisibility()),
   };
 })"""
@@ -3665,8 +3665,8 @@ ASKS = """() => [...document.querySelectorAll('.card .ask')].filter((a) => !a.hi
 def ask_keeps_the_tool_name(wall):
     """An MCP ask says all its words where the card has the lines; cut short, it loses its middle, not the tool's own
     name: at 1920 and 945, in either density, the lead takes the ellipsis and
-    browser_run_code_unsafe shows whole after it, inside the card; the title
-    and the line's text hold all of it. The desktop wall has no Full text.
+    browser_run_code_unsafe shows whole after it, inside the card; the line's
+    text, which its tooltip says, holds all of it. The desktop wall has no Full text.
     Comfortable, beside a figure, real tools' names of 23 to 31 characters stay
     whole (wrapping after their own "_", "-" or ".") at the narrowest card of
     every column count too: one column at 420 and 470, and the windows where a
@@ -6912,11 +6912,14 @@ def ci_watch(wall):
         "each row names repo, branch or PR, failing step and the triaged cause",
         got["rows"],
     )
-    titles = page.evaluate("[...document.querySelectorAll('#ci .ci-head')].map((h) => h.title)")
+    tips = page.evaluate("[...document.querySelectorAll('#ci .ci-head')].map((h) => h.dataset.tip)")
+    shown = browser_suite.tip(page, "#ci .ci-head")
+    page.mouse.move(5, 900)  # a tip that shows would take the Escape below
+    page.wait_for_function("document.querySelector('[data-tip-on]') === null")
     wall.check(
-        got["links"] == [] and titles == ["https://github.com/ajbarea/pharos/actions/runs/5", "https://github.com/ajbarea/klepsydra/actions/runs/7"],
+        got["links"] == [] and tips == ["https://github.com/ajbarea/pharos/actions/runs/5", "https://github.com/ajbarea/klepsydra/actions/runs/7"] and shown["says"] == tips[0] and shown["whole"],
         "on the desktop, which cannot open a link yet, each run's address is its tooltip",
-        [got["links"], titles],
+        [got["links"], tips, shown],
     )
     shot = os.environ.get("KLEPSYDRA_CI_SHOT")
     if shot:
@@ -12250,9 +12253,34 @@ TIPPED = """() => { const seen = (e) => { const r = e.getBoundingClientRect(); r
       return []; }) }; }"""
 
 
+# Every text in reach that an ellipsis or a clamp cuts now, its whole words, and a point on it; one in something with words of its own aside.
+CUT = """() => { let n = 0; return [...document.querySelectorAll('body *')].flatMap((e) => {
+  if (e.closest('svg, .visually-hidden, .tip-box, [data-tip]') || e.clientWidth <= 1 || !e.checkVisibility({ visibilityProperty: true })) return [];
+  const s = getComputedStyle(e), lines = s.webkitLineClamp !== 'none';
+  if (s.overflowX === 'visible' || !(lines ? e.scrollHeight > e.clientHeight + 6 : s.textOverflow !== 'clip' && e.scrollWidth > e.clientWidth)) return [];
+  const r = e.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 60), y = r.top + Math.min(r.height / 2, 9);
+  if (!e.contains(document.elementFromPoint(x, y))) return [];
+  e.dataset.cut = ++n; return [[n, e.className, (e.closest('[data-tip-whole]') ?? e).textContent.trim(), x, y]]; }); }"""
+
+
+def cut_texts(page):
+    """Rest the pointer on each text that is cut now: how many there are, and those not said whole, in a box inside the window."""
+    found, bad = page.evaluate(CUT), []
+    for n, name, words, x, y in found:
+        page.mouse.move(1, 1)
+        page.wait_for_timeout(160)
+        page.mouse.move(x, y)
+        with contextlib.suppress(PlaywrightTimeout):
+            page.wait_for_function("(n) => document.querySelector(`[data-cut='${n}']`).closest('[data-tip-on]') !== null", arg=str(n), timeout=1500)
+        tip = page.evaluate(browser_suite.TIP)
+        if not tip or not tip["whole"] or " ".join(tip["says"].split()) != " ".join(words.split()):
+            bad.append([name, words, tip])
+    return [name for _, name, *_ in found], bad
+
+
 def tooltips_at(wall, width):
     """#1127: every button with no words to read says what it is in the app's tooltip, on every view and in every drawer; none keeps
-    the browser's own; and each tooltip is whole inside the window."""
+    the browser's own; text that is cut off is said whole; and each tooltip is whole inside the window."""
     for state, steps in TIP_STATES.items():
         page = open_app(wall, width, 1000, motion="reduce", init=f"window.__layout = '{TIP_LAYOUTS.get(state, 'E')}';")
         page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", (ROOT / "scripts/fixtures/needs-demo.md").read_text())
@@ -12278,6 +12306,8 @@ def tooltips_at(wall, width):
                 bad.append([name, x, y, tip])
         some = len(got["at"]) > 0 or state == "a session's view"  # whose buttons all have words
         wall.check(some and not bad, f"{state} at {width}: each of {len(got['at'])} tooltips shows, whole, inside the window", bad)
+        cut, bad = cut_texts(page)
+        wall.check(not bad and (state != "the wall" or len(cut) > 1), f"{state} at {width}: each of {len(cut)} texts that are cut is said whole", bad or cut)
         page.close()
 
 
@@ -12287,6 +12317,97 @@ def tooltips_wide(wall):
 
 def tooltips_narrow(wall):
     tooltips_at(wall, 945)
+
+
+def tooltip_cut(wall):
+    """#1127: text that is cut, where the demo's own is short: every density, a long answer on a card, a long path in Settings; text that
+    fits says nothing; and the keyboard reads a card's whole reply in its session view."""
+    long = "Error: no tmux window named Hephaestus in the fleet session, so nothing was selected; " * 4
+    for density in ("comfortable", "compact"):
+        page = open_app(wall, 945, 1000, motion="reduce")
+        pick(page, density)
+        page.wait_for_timeout(SETTLE_MS)
+        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "reply": {**s["reply"], "text": long[:300]}} if s.get("reply") else s for s in page.snapshot["sessions"]]})
+        page.evaluate("(t) => { for (const n of document.querySelectorAll('#wall > .card .note')) n.textContent = t; }", long)  # an action's answer
+        page.wait_for_timeout(SETTLE_MS)
+        cut, bad = cut_texts(page)
+        wall.check(not bad and {"reply"} | ({"note"} if density == "compact" else set()) <= set(cut), f"{density}: each of {len(cut)} texts that are cut is said whole, a long one too", [cut, bad])
+        fits = page.evaluate("""() => { const e = [...document.querySelectorAll('#wall > .card :is(.name, .task)')].find((e) => e.textContent && e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 6 && e.contains(document.elementFromPoint(e.getBoundingClientRect().x + 5, e.getBoundingClientRect().y + 9)));
+          const r = e.getBoundingClientRect(); return [r.x + 5, r.y + 9]; }""")
+        page.mouse.move(1, 1)
+        page.wait_for_timeout(200)
+        page.mouse.move(*fits)
+        page.wait_for_timeout(700)
+        wall.check(page.evaluate(browser_suite.TIP) is None, f"{density}: text that can all be read says nothing more", page.evaluate(browser_suite.TIP))
+        page.close()
+    # A tool's long name on a full card, whose line beside the figure is in parts with no box around them.
+    page = open_app(wall, 945, 1000, motion="reduce")
+    pick(page, "comfortable")
+    asks = crowd(8)
+    for s in asks["sessions"]:
+        if s["status"] == "needs_you":
+            s["reason"] = "approve mcp__claude_ai_Google_Drive__download_file_content"
+    page.evaluate("(s) => window.__channel.onmessage(s)", asks)
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate("document.querySelectorAll('dialog[open]').forEach((d) => d.close())")
+    page.wait_for_timeout(SETTLE_MS)
+    cut, bad = cut_texts(page)
+    boxless = page.evaluate("[...document.querySelectorAll('#wall > .card .ask .text')].some((e) => getComputedStyle(e).display === 'contents' && e.querySelector('[data-cut]'))")
+    wall.check(boxless and not bad, "a permission that is cut on a full card is said whole", [boxless, cut, bad])
+    page.close()
+    # The ring around a portrait is a drawing: its arc has a tip too, and Escape is the page's again once the pointer has left.
+    page = open_app(wall, 1920, 1000, motion="reduce", theme="dicebear")
+    page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "background": {"agents": 2, "shells": 1}} for s in page.snapshot["sessions"]]})
+    page.wait_for_timeout(SETTLE_MS)
+    arc = page.evaluate("""() => { for (const e of document.querySelectorAll('#wall > .card .ring')) { const r = e.getBoundingClientRect(); for (let x = r.left + 1; x < r.right; x += 2) for (let y = r.top + 1; y < r.bottom; y += 2)
+      if (document.elementFromPoint(x, y)?.closest('[data-tip]') === e) return [x, y]; } return null; }""")
+    wall.check(arc is not None, "the pointer can reach an arc of the ring", arc)
+    page.mouse.move(*arc)
+    page.wait_for_timeout(900)
+    tip = page.evaluate(browser_suite.TIP)
+    near = tip and page.evaluate("([x, y]) => { const b = document.querySelector('.tip-box').getBoundingClientRect(); return Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom)); }", arc)
+    wall.check(bool(tip) and tip["says"].startswith("Background work") and tip["whole"] and near < 120, "an arc of the ring says what it is, beside the ring", [tip, near])
+    page.close()
+    # A row that J leaves is a row again, with its title cut, under a pointer that never left it.
+    page = open_app(wall, 945, 1000, motion="reduce", init="window.__layout = 'D';")
+    todo = "# Needs you\n\n## Now\n\n" + "\n".join(f"- **Item {i}: a title long enough to run past the end of its row in the inbox, by quite a lot of words, so that it is cut {i}.** Some detail." for i in range(4))
+    page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", todo)
+    page.evaluate("document.querySelector('#needs-pill').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    for _ in range(12):  # past the sessions that wait, which stand first
+        if page.evaluate("document.querySelector('.ny-item.is-focused') !== null"):
+            break
+        page.keyboard.press("j")
+        page.wait_for_timeout(100)
+    page.wait_for_timeout(300)
+    title = "() => { const q = [...document.querySelectorAll('.ny-item')].find((e) => e.checkVisibility() && (!window.__row || e === window.__row) && (window.__row || e.classList.contains('is-focused'))); window.__row = q; const t = q.querySelector('.ny-title'), r = t.getBoundingClientRect(); return [r.x + 30, r.y + 8, t.scrollWidth > t.clientWidth]; }"
+    x, y, was = page.evaluate(title)
+    page.mouse.move(x, y)
+    page.wait_for_timeout(700)
+    page.keyboard.press("j")
+    page.wait_for_timeout(300)
+    for i in range(3):
+        page.mouse.move(x + 2 * i, y)
+    page.wait_for_timeout(700)
+    got = [was, page.evaluate(title), page.evaluate(browser_suite.TIP)]
+    wall.check(not was and got[1][2] and bool(got[2]) and got[2]["says"].startswith("Item ") and got[2]["box"][2] - got[2]["box"][0] > 330, "a title that a key leaves cut says itself, in a box wider than a button's, to a pointer that stayed on it", got)
+    page.close()
+    page = open_settings(wall, 945, 1000)
+    path = "C:/Users/demo/Documents/" + "a-long-folder-name/" * 5 + "needs-you.md"
+    page.evaluate("(t) => { for (const e of document.querySelectorAll('#settings .path-val')) e.textContent = t; }", path)
+    page.evaluate("document.querySelector('#settings .path-box').scrollIntoView({ block: 'center' })")
+    page.wait_for_timeout(200)
+    cut, bad = cut_texts(page)
+    wall.check("path-box" in cut and not bad, "a long path in Settings is said whole", [cut, bad])
+    page.close()
+    page = open_app(wall, 945, 1000, motion="reduce")
+    whole = page.evaluate("() => { const c = [...document.querySelectorAll('#wall > .card')].find((c) => { const r = c.querySelector('.reply'); return r.scrollHeight > r.clientHeight + 6; }); c.querySelector('.look').focus(); return c.querySelector('.reply').textContent; }")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(SETTLE_MS)
+    said = page.evaluate("document.querySelector('#portrait[open] .view-message')?.textContent ?? ''")
+    plain = lambda t: re.sub(r"[\s\u2022]+", " ", t)  # noqa: E731  the view sets a list as one
+    wall.check(len(whole) > 40 and plain(whole) == plain(said), "Enter on a card's figure shows its whole reply to the keyboard", [whole, said])
+    page.close()
 
 
 def tooltip_rules(wall):
@@ -12393,6 +12514,20 @@ def tooltip_rules(wall):
     page.wait_for_timeout(1500)
     got = [now(), page.evaluate("window.__lost")]
     wall.check(got[0] is not None and got[0]["of"] == "settings-open" and got[1] == 0, "a tip stays while the cards slide to new places", got)
+    page.close()
+    # A menu that a key opens while the pointer rests on its button: the tip goes, and one Escape shuts the menu.
+    page = open_app(wall, 1920, 1000, motion="reduce")
+    button = "#wall > .card .menu:not([hidden])"
+    page.evaluate("(q) => document.querySelector(q).focus()", button)
+    tip = browser_suite.tip(page, button)
+    menu = "document.querySelector('#session-menu').checkVisibility()"
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(SETTLE_MS)
+    opened = [page.evaluate(menu), now()]
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(100)
+    got = [tip["of"], opened, page.evaluate(menu)]
+    wall.check(got == ["menu", [True, None], False], "a key that opens a menu under a resting pointer hides the tip; one Escape then shuts the menu", got)
     page.close()
     # A drawer that opens by itself beside the page takes nothing from the pointer: a session starts to need you.
     page = open_app(wall, 1920, 1000, motion="reduce")
@@ -12657,6 +12792,7 @@ def main() -> int:
             tooltips_wide,
             tooltips_narrow,
             tooltip_rules,
+            tooltip_cut,
         )
         only = browser_suite.chosen([case.__name__ for case in cases], sys.argv[1:])
         for case in cases:
