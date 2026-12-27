@@ -10,10 +10,10 @@
   - A long note on the smallest Compact card ran out under the next card with no ellipsis (on main too): its strip is as wide as the card now.
   - A menu that opens takes the tip away, as a panel and a dialog do (PR 1's r4, a nit).
   - The portrait's `Voice:` title went: the figure button has lain over it since #968 (but for the "+N" chip of a card with more than five background tasks), and the session view says it.
-- **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing. In Streams, Tab to a lane whose name is cut (58 letters at 500 px) shows its card and the tooltip side by side: a pinned lane has no card, so the tooltip stays.
+- **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing. In Streams, Tab to a lane whose name is cut (58 letters at 500 px) shows its card and the tooltip side by side: a pinned lane has no card, so the tooltip stays. A text that becomes cut under a pointer that rests on it says so once the pointer has left and come back.
 - **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
-- **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left).
-- **Next**: PR 2, review rounds, green CI, merge. The app needs a build.
+- **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left). r2 (fresh Opus, 8d15dd5d): clean, one nit (Left).
+- **Next**: green CI, merge. The app needs a build.
 
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
 - **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.

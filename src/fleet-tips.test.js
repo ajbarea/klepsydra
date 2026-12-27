@@ -448,6 +448,7 @@ test("text that is cut is said whole, and only while it is cut (#1127)", timed((
     return w.drawn();
   };
   assert.equal(show(w.text, { scrollHeight: 14 }), null, "a low letter that hangs out of the line is no cut");
+  assert.equal(show(w.text, { scrollHeight: 22 }), null, "an ellipsis shortens a line, not a box that is too low");
   const clamp = { overflowX: "hidden", textOverflow: "clip", webkitLineClamp: "2" };
   assert.equal(show(w.text, { style: clamp, scrollHeight: 22 }), "text", "a line past the clamp");
   assert.equal(show(w.text, { style: clamp, scrollHeight: 14 }), null, "nor under a clamp");
@@ -507,6 +508,11 @@ test("Tab on a button whose own label is cut says it whole; on anything else wit
     w.land(w.ring[0]);
     assert.equal(w.drawn(), want);
   }
+  const w = page();
+  w.cut(true); // a list with the keyboard on it whose own text is cut
+  w.fire("keydown", { key: "Tab" });
+  w.land(w.text);
+  assert.equal(w.drawn(), null);
 }));
 
 test("a redraw that gives a button its focus back takes nothing from the pointer (WCAG 1.4.13)", timed(() => {
