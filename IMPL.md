@@ -9,13 +9,26 @@
 - **Reviewed**: r1 (33bdac20): 1 Blocking (in sight was asked before the cards were drawn again, so one that folded as it finished was never told of), 3 Should-fix (only the first of two finishes was looked at; a Copilot session has no card to say it started; three finishes dropped a waiting Undo), 3 nits. All seen to fail first (rooms suite `--only sight`), all fixed. A Show card message has a button too, so a full stack drops the oldest that is no offer to undo, not the oldest without a button. The rooms now hear of a snapshot after the clock is redrawn, and the clock took the focus back from a new block's row: it takes it back only when it was lost.
 - **Next**: a fresh look at r1's fixes, green CI, merge. The app needs a build, the launcher a `fleet install`.
 
+## Branch feat/ends-1189 (#1189): the session view's line goes all the way, to the words or the character alone
+- **Slice**: `src/fleet/viewsplit.js` has a third state beside the split: `alone`, "words" or "figure" (`data-only` on the view, styled in `wall.css`). The handle, `grip.js`, only says now whether a key repeats.
+- **Decided**:
+  - The point of no return is halfway from a limit to the view's edge, taken on release; the drag shows the limit, dims the side that would go and says what letting go does.
+  - Words only is kept in its own key (`klepsydra.session.words`), so the split stays kept beside it. Character only is never written.
+  - Alone, a picture is whole (`object-fit: contain`). A cut-out stands on the theme's backdrop; an orchestrator's scene has its own blurred copy round it, and a face or an emblem the color of its own edge (`--scene`, `data-scene`, set by `fillPortrait`): no bands, no seam.
+  - Words alone run to 60rem, in the middle, not the view's 1240 px: about 110 characters a line.
+  - Where there is no handle (stacked, no picture, no room to slide) neither side stands alone; what was kept waits.
+- **Verify**: `node --test src/fleet-viewsplit.test.js`; `scripts/test_wall_browser.py session_split_ends session_split session_view`.
+- **Left**: a pointer alone still gets to an end only by a drag (WCAG 2.5.7), as #1171 left it; the way back is a button. A moving figure hidden by words alone begins again at its first frame when it is back, never loaded again. Words only shows more of a long message at once, so one read to its end comes back further up. With the character alone and a question waiting, a session that leaves the wall says so only in its dimmed button.
+- **Reviewed**: r1 (fresh Opus, 84952728): 2 Should-fix (with a question waiting, each repaint took the focus off it; after a view that closed on the character alone the next opened with the focus on the handle), 6 nits; all fixed but the two under Left.
+- r2 (fresh Opus, 1be571e4): clean; 2 nits: a test for a close told of late, added; the other under Left. The PR's clip then showed a fault no test had: a pointer between two pixels (a scaled screen) counted as past the right limit, so the hint stood there during any drag. Fixed, with a test.
+
 ## Branch feat/view-names-1175 (#1175): the view Today is the Timeline
 - **Slice**: the view's name everywhere a person reads it (button, phone tab, shortcut list, screen reader, README and its phone picture); one pattern for a view's button: its name, then its key. "Today" stays where it means the date.
 - **Decided**: code names (`day`, `clock`, `assets/today.png`) and the key T stay. The README's heading is now `#timeline-the-water-clock`.
 - **Also**: on the scrolling Comfortable wall the orchestrator's bar has room for its buttons' focus ring over the cut (`grow.css`, a nit of #1173's review).
 - **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_wall_browser.py bar_clears_the_ring frame_passes_behind_him`; `scripts/test_rooms_browser.py`.
 - **Reviewed**: r1 (fresh Opus): 5 Should-fix (the old name in the screen reader's label, the Settings row, two docs, and the README's picture and clip), 1 nit; all fixed. r2 (fresh Opus, 65a01dc0): clean; nits fixed.
-- **Next**: green CI, merge, build.
+- **Next**: merged (#1196); build.
 
 ## Branch fix/view-flash-1190 (#1190): cards that change places stay behind an open view
 - **Slice**: `render` in `src/fleet/wall.js` starts no view transition while anything in `OVERLAYS` (dom.js) is open, and `endUnderViews` skips a running one in the frame that a view opens in. A transition's pictures are painted over the whole page, the top layer included (MDN, `::view-transition`).

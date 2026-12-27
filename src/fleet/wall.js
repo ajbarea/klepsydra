@@ -1486,6 +1486,13 @@ function fillPortrait(c) {
     if (c.full) img.src = c.full;
   }
   img.alt = `${c.name}'s portrait`;
+  // Alone in a wide view (viewsplit.js), a picture that fills its square has its own colors around it: a scene's, or the one a face or an
+  // emblem is drawn on. A cut-out figure stands on the backdrop.
+  const scene = full?.poster ?? (c.figure?.stand ? null : c.full);
+  if (scene) portrait.style.setProperty("--scene", `url("${new URL(scene, document.baseURI)}")`);
+  else portrait.style.removeProperty("--scene");
+  if (scene) portrait.dataset.scene = full ? "drawn" : "plain";
+  else delete portrait.dataset.scene;
   setText(portrait.querySelector("#portrait-name"), c.name);
   const epithet = portrait.querySelector(".epithet");
   setText(epithet, c.epithet);
