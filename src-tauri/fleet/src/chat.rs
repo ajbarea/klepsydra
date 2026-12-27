@@ -256,7 +256,7 @@ pub fn older(path: &Path, shape: Shape, before: Option<u64>) -> Result<Page, Ref
     Ok(Page {
         said: joined(back.into_iter().rev()),
         older: (end > 0).then_some(end),
-        newer: newer.unwrap_or(0),
+        newer: newer.unwrap_or(end), // no line's end in all that was read: go on from there, inside that line
         more: false,
         anew: false,
     })
@@ -512,6 +512,31 @@ mod tests {
             }
         }
         assert_eq!(said, [you("a"), it(&long), you("b"), you("c")]);
+    }
+
+    #[test]
+    fn a_last_line_too_long_to_read_and_with_no_end_yet_says_nothing_twice() {
+        use std::io::Write;
+        let dir = Scratch::new("chat-unended");
+        let path = file(&dir, &[human("a"), agent("b")]);
+        let mut open = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        open.write_all(&vec![b'x'; BUDGET as usize + 7]).unwrap();
+        let page = older(&path, Shape::Claude, None).unwrap();
+        assert!(page.said.is_empty() && page.older.is_some());
+        write!(open, "\n{}\n", human("c")).unwrap();
+        let (mut at, mut said) = (page.newer, Vec::new());
+        loop {
+            let next = newer(&path, Shape::Claude, at).unwrap().unwrap();
+            said.extend(next.said);
+            at = next.newer;
+            if !next.more {
+                break;
+            }
+        }
+        assert_eq!(said, [you("c")]);
     }
 
     #[test]

@@ -1,8 +1,10 @@
 // The conversation in a session's view (#1172): src/fleet/chat.js. Reading the file is chat.rs's, with tests there.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { above, EMPTY, joined, messagesIn, quiet, withPage } from "./fleet/chat.js";
+import { above as placed, EMPTY, joined, messagesIn, quiet, withPage } from "./fleet/chat.js";
+import { plainText } from "./fleet/model.js";
 
+const above = (...args) => placed(...args).map(({ item }) => item);
 const you = (text) => ({ kind: "you", text, at: null });
 const it = (text) => ({ kind: "agent", text, at: null });
 const ran = (count) => ({ kind: "tools", count });
@@ -36,6 +38,21 @@ test("the message and the prompt the view shows itself are not said twice", () =
   assert.deepEqual(above(said, { prompt: "Another", message: "Not it" }), said);
   assert.deepEqual(above([you("a"), it("same"), it("same")], { prompt: "a", message: "same" }), [it("same")], "only the last");
   assert.deepEqual(above([ran(1), it("m"), ran(2)], { prompt: "", message: "m" }), [ran(3)]);
+});
+
+test("a prompt is known by its words, whatever marks the card took off and wherever it was cut", () => {
+  const typed = "Run `make lint` and **fix** it:\n\n- the [docs](https://example.org/a)\n- the _rest_ of it";
+  for (const prompt of [plainText(typed), plainText(typed).slice(0, 25), "Run make lint and fix it: "]) assert.deepEqual(above([you(typed), it("a")], { prompt, message: "" }), [it("a")], prompt);
+  assert.deepEqual(above([you("👍"), it("a")], { prompt: "👍", message: "" }), [it("a")]);
+  assert.deepEqual(above([you("👍"), it("a")], { prompt: "🎉", message: "" }), [you("👍"), it("a")], "signs alone are compared as they are");
+});
+
+test("an entry keeps its place when one before it is shown again", () => {
+  const said = [you("a"), ran(1), it("b"), ran(2), it("c")];
+  const at = (card) => new Map(placed(said, card).map(({ item, n }) => [item.text ?? item.count, n]));
+  const [before, after] = [at({ prompt: "a", message: "c" }), at({ prompt: "d", message: "c" })];
+  assert.deepEqual([before.get("b"), before.has("a")], [2, false]);
+  for (const [words, n] of before) assert.equal(after.get(words), n);
 });
 
 test("what is new counts messages, not tool runs", () => {

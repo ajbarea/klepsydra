@@ -1220,7 +1220,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait[data-only] { grid-template-columns: minmax(0, 1fr); }
 #portrait[data-only="words"] .stands { display: none; }
 #portrait[data-only="words"] .view-text { padding-inline: max(var(--space-9) + var(--edge-tab), (100% - 60rem) / 2); }
-#portrait[data-only="words"] :is(.view-message, .view-prompt) { max-width: none; }
+#portrait[data-only="words"] :is(.view-message, .view-prompt, .view-chat) { max-width: none; }
 #portrait[data-only="words"] .view-grip { left: 0; }
 /* The character: the whole of the picture, neither cut nor stretched, on its backdrop, over the buttons and a question that waits. */
 #portrait[data-only="figure"] { grid-template-rows: minmax(0, 1fr) auto; }
@@ -1260,14 +1260,15 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait :is(.view-text, .view-head, .view-now, .view-chat) > * + * { margin-top: var(--space-7); }
 /* The conversation (#1172): who and what stay at the top, older messages scroll under them, and the current one fills the
    height, so the view opens on it as it does without them. chatview.js keeps the place: the browser must not as well. */
-#portrait[data-chat] .view-text { overflow-anchor: none; padding-top: 0; }
+#portrait[data-chat] .view-text { overflow-anchor: none; padding-top: 0; scroll-padding-top: var(--head-h, 0px); }
 #portrait[data-chat] .view-head { position: sticky; z-index: 1; top: 0; padding: var(--space-9) 0 var(--space-5); background: var(--card-bg); }
 #portrait[data-chat] .view-head ~ * { margin-top: 0; padding-top: var(--space-3); }
 #portrait[data-chat] .view-now { min-height: var(--now-h, 0); }
-#portrait .view-chat { max-width: 72ch; }
+#portrait .view-chat { max-width: 72ch; font-size: 16px; } /* the current message's own size and width: it goes up here as it is */
+#portrait[data-chat] .view-text:focus-visible .view-head { background: linear-gradient(var(--card-bg) 0 0) 0 3px no-repeat; } /* the text's focus ring shows over it */
 #portrait .view-chat[hidden] { display: none; }
 #portrait .view-chat[data-start="true"]::before { content: "The conversation begins here."; color: var(--text-dim); font-size: 13px; }
-#portrait .chat-words { font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
+#portrait .chat-words { font-size: 16px; line-height: 1.6; white-space: pre-wrap; }
 #portrait .chat-you { padding: var(--space-4) var(--space-6); border-radius: 8px; background: color-mix(in oklab, var(--text) 7%, transparent); }
 #portrait .chat-tools { color: var(--text-dim); font-size: 13px; }
 /* As quiet as the line of commands, until the pointer or the focus is on its answer. */
