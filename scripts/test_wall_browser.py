@@ -12436,6 +12436,17 @@ def tooltip_rules(wall):
     got = [now(), page.evaluate("window.__lost")]
     wall.check(got[0] is not None and got[0]["of"] == "settings-open" and got[1] == 0, "a tip stays while the cards slide to new places", got)
     page.close()
+    # A drawer that opens by itself beside the page takes nothing from the pointer: a session starts to need you.
+    page = open_app(wall, 1920, 1000, motion="reduce")
+    page.evaluate("(s) => window.__channel.onmessage(s)", crowd(3))
+    page.wait_for_timeout(SETTLE_MS)
+    tip = browser_suite.tip(page, "#settings-open")
+    before = page.evaluate("document.getElementById('needs').open")
+    page.evaluate("(s) => window.__channel.onmessage(s)", crowd(4))
+    page.wait_for_timeout(SETTLE_MS)
+    got = [before, page.evaluate("[document.getElementById('needs').open, document.getElementById('needs').matches(':modal')]"), now()]
+    wall.check(got[:2] == [False, [True, False]] and got[2] is not None and got[2]["of"] == tip["of"], "a drawer that opens by itself beside the page leaves the tip where it is", got)
+    page.close()
     # A tip scrolled out of sight with its button has no claim on Escape.
     page = open_app(wall, 1920, 420, motion="reduce")
     page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", NEEDS_MANY)
