@@ -281,8 +281,9 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     byId.set(id, run);
   }
   // A PR or a red CI run on a branch belongs to the session working there:
-  // the latest to have started by then, else the first to start after. An
-  // agent that has not ended goes before a run: a job it hands out from its branch starts later (#1185).
+  // the latest to have started by then, else the first to start after. One
+  // that is still there goes before one that has ended, and then an agent
+  // before a run: a job it hands out from its branch starts later (#1185).
   const loose = [];
   const onBranch = new Map();
   for (const a of agents) {
@@ -297,7 +298,9 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     const all = onBranch.get(`${repo}\u0000${branch}`) ?? [];
     const begun = all.filter((a) => a.segments[0].start <= t);
     const gone = (a) => a.segments.some((s) => s.state === "ended" && s.start <= t && s.end >= t);
-    const on = begun.findLast((a) => a.role === "agent" && !gone(a)) ?? begun.at(-1) ?? all[0];
+    const agent = (a) => a.role === "agent";
+    const there = begun.filter((a) => !gone(a));
+    const on = there.findLast(agent) ?? there.at(-1) ?? begun.findLast(agent) ?? begun.at(-1) ?? all[0];
     const ev = { at: t, kind, label: repo, pr: pr ?? null };
     if (on) on.events.push(ev);
     else loose.push(ev);

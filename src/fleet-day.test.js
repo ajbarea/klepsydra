@@ -493,6 +493,10 @@ test("a branch's PR goes to who worked there: an agent that is still there, else
   assert.equal(holder({ [id(1)]: ran("worker", NOW - 9000, NOW - 8000, true), [id(2)]: ran("later job", NOW - 7000, NOW - 5000) }, NOW - 6000), "later job", "an agent that has ended made nothing after it");
   assert.equal(holder({ [id(1)]: ran("first", NOW - 9000, NOW - 5000), [id(2)]: ran("second", NOW - 7000, NOW - 5000) }, NOW - 6000), "second", "the latest of two runs");
   assert.equal(holder({ [id(1)]: ran("first", NOW - 9000, NOW - 5000), [id(2)]: ran("second", NOW - 7000, NOW - 5000) }, NOW - 7000), "second", "one that starts that very second has begun");
+  const worker = { [id(1)]: ran("worker", NOW - 9000, NOW - 4800, true), [id(2)]: ran("its job", NOW - 7000, NOW - 6440) };
+  assert.equal(holder(worker, NOW - 6500), "worker", "while both work, the worker, though it ends later");
+  assert.equal(holder(worker, NOW - 5500), "worker", "its job over");
+  assert.equal(holder(worker, NOW - 3000), "worker", "both over, as when a PR merges after its worker has gone: never the job it handed out");
 });
 
 test("a run never takes the PR or red CI of an agent on its branch (#1185)", () => {

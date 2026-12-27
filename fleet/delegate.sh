@@ -433,10 +433,12 @@ cmd_interactive() {
   t resize-window -t "$pane" -x 200 -y 50 2>/dev/null
   [[ $pane =~ ^%[0-9]+$ ]] || { drop_snapshot "$snap"; report "$id" "$engine" "$model" error "$dir" "tmux could not open a window"; return 1; }
   # The window keeps its machine name, which lane_pane finds it by; the readable one is the pane's title.
-  # tmux expands a title as a format, where #(...) is a shell command: a doubled # is a plain one.
+  # tmux expands a title as a format, where #(...) is a shell command: a doubled # is a plain one. A ; at its end would part two commands.
   local called
   called=$(jq -r "$CALLED_JQ called" "$dir/meta.json")
-  t select-pane -t "$pane" -T "${called//\#/\#\#}"
+  called=${called//\#/\#\#}
+  [[ $called != *\; ]] || called="${called%;}\\;"
+  t select-pane -t "$pane" -T "$called"
   meta_set "$id" pane="$pane" window="$name" pid="$(t display-message -p -t "$pane" '#{pane_pid}')" prompt="Read TASK.md in the working folder and carry it out. Follow AGENTS.md."
   # The engine's prompt must show before the task goes in.
   local trusted=0

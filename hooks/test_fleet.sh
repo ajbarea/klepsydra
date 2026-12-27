@@ -842,6 +842,9 @@ check "#1191: a prompt longer than the card keeps is the same one again" "$(twin
 rm -f -- "${dir:?}/fleet/${twins[0]:?}.json" "${dir:?}/fleet/${twins[1]:?}.json"
 agy_says "${twins[0]}" PreToolUse "$t0" "" "$call"; agy_says "${twins[0]}" PreInvocation $((t0 + 5))
 check "#1191: a card first seen in the middle of a turn takes the first call as its prompt" "$(twin 0 '[.prompt.text, .turn_at]')" "[\"Read TASK.md\",$((t0 + 5))]"
+rm -f -- "${dir:?}/fleet/${twins[0]:?}.json"
+agy_says "${twins[0]}" PreToolUse "$t0" '""' "$call"; agy_says "${twins[0]}" PreInvocation $((t0 + 5)) '""'
+check "#1191: and with no prompt told, the turn begins at that call" "$(twin 0 .turn_at)" "$((t0 + 5))"
 said copilot "${twins[1]}" userPromptSubmitted "$t0" '"go on"'; said copilot "${twins[1]}" userPromptSubmitted $((t0 + 50)) '"go on"'
 check "#1191: Copilot says a prompt once, so the same words are a new one" "$(twin 1 '[.engine, .turn_at]')" "[\"copilot\",$((t0 + 50))]"
 rm -f -- "${dir:?}/fleet/${twins[0]:?}.json" "${dir:?}/fleet/${twins[1]:?}.json"

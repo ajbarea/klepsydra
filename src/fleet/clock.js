@@ -1692,8 +1692,8 @@ const runLive = (run) => laneLive(run) || run.job?.state === "running";
 function runResult(run) {
   const j = run.job, live = runLive(run);
   let end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
-  // Its process went while it worked: stopped at its time limit, a crash, or done with work still out. The log cannot say which.
-  if (!j && !live && run.lastState === "ended" && run.endState === "working") end = "ended";
+  // Its process went while it worked or waited (stopped at its time limit, a crash, done with work still out), or it never worked. The log cannot say which.
+  if (!j && !live && run.lastState === "ended" && (!end || (end === "done" && !run.segs.some((s) => s.state === "working")))) end = "ended";
   if (j && !live) end = j.state === "unknown" ? "end unknown" : JOB_END[j.result] ?? (j.result ? j.result.replaceAll("_", " ") : null);
   return end ?? null;
 }

@@ -1150,7 +1150,8 @@ def assistant_text($line):
      elif $adopt and .state == "done" then {state: "working", reason: "background"}
      else {state: .state, reason: .reason} end) as $t
   # An agy that works is one spell of work, its own calls or none: the reason that comes and goes moves no time (#1191).
-  | (if $t.state != .state or ($t.reason != .reason and ([.engine, .state] != ["agy", "working"])) or $event == "UserPromptSubmit"
+  # A Stop does: its turn is over, though a command of it runs on.
+  | (if $t.state != .state or ($t.reason != .reason and ([.engine, .state] != ["agy", "working"] or $event == "Stop")) or $event == "UserPromptSubmit"
      then .state_at = $now else . end)
   | .needs = (if $t.state != "needs_you" then null else ($t.needs // .needs) end)
   | .state = $t.state

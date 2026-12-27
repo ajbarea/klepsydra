@@ -5,13 +5,14 @@
 - **Decided**:
   - The engine hook, not `klepsydra-fleet.sh`: only agy and Copilot sessions pay for the read, and the card, the day log and the phone follow by themselves.
   - A name says there is a terminal only for a Claude session (`titlesTab`): only Claude Code titles its tab with it (`tabs.rs`). Else a named job would become a river with an Open terminal button that finds nothing.
-  - On a branch, an agent goes before a run for a PR or red CI (`day.js`): the job a worker hands out starts later on the same branch and would take them.
+  - A PR or red CI on a branch goes to one who is still there, then to one who has ended, an agent before a run each time (`day.js`): the job a worker hands out starts later on the same branch and would take them.
   - tmux expands a pane title as a format, and `#(...)` in one is a shell command: every `#` is doubled.
 - **Left**: a job that ended before this has no name in the day log; its run says "work" until it leaves the 24 hours.
 - **With it, #1191**: agy says `PreInvocation` before every call of the model, and the card took each for a new prompt, so two jobs traded places and said "working <1m". While it works, on the same words, `klepsydra-fleet.sh` now takes it as a sign of life (`ModelCall`), written at once: a job with no pane has no other, and `view.rs` calls it silent after 90 s. An agy's `state_at` moves with its state alone, in the service's pass too (`agy_state`). The test drives two jobs through ten made-up minutes.
 - **Also decided**: an agy or Copilot run whose turn is over says "done", as its card does (`turnOver`), though its process is marked gone a minute later; one whose process went while it worked says "ended", since the log cannot say why.
 - **Reviewed**: r1 (fresh Opus, 15e732b6): 0 Blocking, 2 Should-fix (a run's PR moved to an agent that came later; "it runs in no terminal" said of an agy started by hand), 7 nits; all fixed in the commit after it. r2 (fresh Opus, f36c3247): 0 Blocking, 2 Should-fix (the card went silent sooner; an agy in a fleet pane that runs a command still lost its time), 8 nits; all fixed but one (`#[` in a pane title shows as `##[`).
-- **Next**: r3 on the fixes; `make pre-push`; push; PR (closes #1185 and #1191). Needs `fleet install` and an app build.
+- r3 (fresh Opus, bf439986): 0 Blocking, 2 Should-fix (a merge after the worker had gone fell to its job; no test on `agy_state`'s time), 4 nits; all fixed.
+- **Next**: r4 on the fixes; `make pre-push`; push; PR (closes #1185 and #1191). Needs `fleet install` and an app build.
 - **Verify**: `make test-delegate test-engine`; `node --test src/fleet-day.test.js src/fleet-model.test.js`; `scripts/test_wall_browser.py delegated_runs_named`.
 
 ## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides
