@@ -1,6 +1,7 @@
 // The app's shortcuts, one list (#1129). The handlers of the rooms (rooms.js), the streams (clock.js), the wall
 // (wall.js) and the settings page (settings.js) look a key press up here, and every key a person reads comes from
-// here: a key cap, a tooltip or title, `aria-keyshortcuts` and the "?" sheet (keysheet.js).
+// here: a key cap, a tooltip, `aria-keyshortcuts` and the "?" sheet (keysheet.js).
+import { setTip } from "./tips.js";
 
 /** The wall's three views: the agents, Today's streams and Needs you. */
 const WALL = ["agents", "day", "needs"];
@@ -87,10 +88,10 @@ const ariaOf = (row) => `${row.ctrl ? "Control+" : ""}${ARIA[row.key] ?? (row.ke
 
 /**
  * Put the keys `rows` (keysTo) on `button`: all of them in `aria-keyshortcuts`, the first in its key cap (a `<kbd>`
- * inside it) and after the words of its `title`, where it has either. No rows: it names no key.
- * @part Shortcut: the key a button names, in its cap, its title and for a screen reader. Not: a key with no button, which the list in this file has for the "?" sheet.
+ * inside it) and in its tooltip, which says `words` where they are given. No rows: it names no key.
+ * @part Shortcut: the key a button names, in its cap, its tooltip and for a screen reader. Not: a key with no button, which the list in this file has for the "?" sheet.
  */
-export function wearKeys(button, rows, title = null) {
+export function wearKeys(button, rows, words = null) {
   const said = rows.map(ariaOf).join(" ");
   // Written only when it changes: a wall that repaints every second leaves the page alone.
   if ((button.getAttribute("aria-keyshortcuts") ?? "") !== said) {
@@ -103,8 +104,11 @@ export function wearKeys(button, rows, title = null) {
     cap.hidden = !first;
     cap.textContent = first;
   }
-  const words = title && (first ? `${title} (${first})` : title);
-  if (words && button.title !== words) button.title = words;
+  if ((button.dataset.tipKey ?? "") !== first) {
+    if (first) button.dataset.tipKey = first;
+    else delete button.dataset.tipKey;
+  }
+  if (words) setTip(button, words);
 }
 
 /** Fill the key caps `root`'s markup names by what they do: `<kbd data-act="done">`. */

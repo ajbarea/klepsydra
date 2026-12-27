@@ -279,7 +279,7 @@ PARTS = {
 
 SWITCH = """() => {
   const seg = (id) => document.getElementById(id);
-  const tip = (id) => getComputedStyle(seg(id).querySelector('.vs-tip')).visibility;
+  const tip = (id) => (seg(id).classList.contains('tip-on') && document.querySelector('.tip-box:popover-open') ? 'visible' : 'hidden');
   return {
     view: document.body.dataset.view,
     agents: seg('agents-pill').getAttribute('aria-pressed'), day: seg('day-pill').getAttribute('aria-pressed'),
@@ -367,11 +367,12 @@ def view_switch(run, browser, port, needs):
         run.check(late == "hidden", f"{tag}: a pointer that passed over names nothing later", late)
         page.hover("#day-pill")
         page.wait_for_timeout(700)
-        # The pointer can move onto the tip and it stays (WCAG 1.4.13, hoverable); leaving hides it at once.
-        tip = page.evaluate("(() => { const r = document.querySelector('#day-pill .vs-tip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        # The pointer can move onto the tip and it stays (WCAG 1.4.13, hoverable); leaving hides it.
+        tip = page.evaluate("(() => { const r = document.querySelector('.tip-box').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
         page.mouse.move(tip[0], tip[1], steps=12)
         on_tip = page.evaluate(SWITCH)["dayTip"]
         away()
+        page.wait_for_timeout(200)
         gone = page.evaluate(SWITCH)["dayTip"]
         run.check(on_tip == "visible" and gone == "hidden", f"{tag}: the pointer rests on the tip, and leaving hides it", [on_tip, gone])
         page.hover("#day-pill")
@@ -386,7 +387,7 @@ def view_switch(run, browser, port, needs):
         away()
         page.hover("#work-open")
         page.wait_for_timeout(700)
-        tip = "getComputedStyle(document.querySelector('#work-open .vs-tip')).visibility"
+        tip = "document.querySelector('#work-open').classList.contains('tip-on') ? 'visible' : 'hidden'"
         shown = page.evaluate(tip)
         page.keyboard.press("Escape")
         s = page.evaluate(SWITCH)
@@ -395,7 +396,7 @@ def view_switch(run, browser, port, needs):
         away()
         page.hover("#agents-pill")
         page.wait_for_timeout(700)
-        shown = [page.evaluate(SWITCH)["agentsTip"], page.evaluate("document.querySelector('#agents-pill kbd').textContent")]
+        shown = [page.evaluate(SWITCH)["agentsTip"], page.evaluate("document.querySelector('.tip-box kbd').textContent")]
         page.keyboard.press("Escape")
         s = page.evaluate(SWITCH)
         run.check(shown == ["visible", "Esc"] and s["agentsTip"] == "hidden" and s["view"] == "agents", f"{tag}: over Agents' tip, which says Esc, Escape goes back to the agents", [shown, s["agentsTip"], s["view"]])
@@ -405,7 +406,7 @@ def view_switch(run, browser, port, needs):
         away()
         page.hover("#agents-pill")
         page.wait_for_timeout(700)
-        box = page.evaluate("(() => { const r = document.querySelector('#agents-pill .vs-tip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.width]; })()")
+        box = page.evaluate("(() => { const r = document.querySelector('.tip-box').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.width]; })()")
         page.mouse.move(box[0], box[1])
         page.mouse.down()
         page.mouse.up()
@@ -529,7 +530,8 @@ def view_switch(run, browser, port, needs):
     page.tap("#day-pill")
     page.wait_for_timeout(700)
     s = page.evaluate(SWITCH)
-    kbd = page.evaluate("[...document.querySelectorAll('.vs-tip kbd')].map((k) => getComputedStyle(k).display)")
+    page.keyboard.press("Shift+Tab")  # a keyboard on the tablet: the tooltip shows, with no key
+    kbd = page.evaluate("[...document.querySelectorAll('.tip-box:popover-open kbd')].map((k) => getComputedStyle(k).display)")
     size = page.evaluate("[...document.querySelectorAll('.vs-seg')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })")
     run.check(media == [True, True], "view switch on touch: the context is a touch screen", media)
     run.check(s["view"] == "day" and s["dayTip"] == "hidden", "view switch on touch: a tap shows Today and leaves no tooltip", [s["view"], s["dayTip"]])
@@ -1178,16 +1180,15 @@ STANDS = """() => ({
   pinned: Boolean(document.querySelector('#water-clock .src[aria-pressed="true"]')),
   rows: document.querySelectorAll('.ny-row').length, asked: window.__calls.filter(([c]) => c !== 'needs_done').map(([c]) => c).slice(window.__from ?? 0),
 })"""
-# Every key a control names, wherever it does: its key cap, its tooltip or title, aria-keyshortcuts; with a selector for the control.
+# Every key a control names, wherever it does: its key cap, its tooltip, aria-keyshortcuts; with a selector for the control.
 # One that a panel lies over, or a dialog shuts out, names nothing: nobody can point at it.
 NAMES = """() => [...document.querySelectorAll('button, input')].filter((b) => {
   const r = b.getBoundingClientRect();
   return b.checkVisibility() && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button, input') ?? null);
 }).flatMap((b) => {
   const cap = [...b.querySelectorAll('kbd')].filter((k) => getComputedStyle(k).display !== 'none').map((k) => k.textContent);
-  const title = /\\(([^()]+)\\)$/.exec(b.title)?.[1];
   const aria = (b.getAttribute('aria-keyshortcuts') ?? '').split(' ').filter(Boolean);
-  const says = [...new Set([...cap, ...(title ? [title] : []), ...aria].map((k) => ({ Esc: 'Escape', 'Ctrl+,': 'Control+,' })[k] ?? k))];
+  const says = [...new Set([...cap, ...(b.dataset.tip && b.dataset.tipKey ? [b.dataset.tipKey] : []), ...aria].map((k) => ({ Esc: 'Escape', 'Ctrl+,': 'Control+,' })[k] ?? k))];
   const row = b.closest('.ny-row') ? '.ny-row[aria-current="true"] ' : b.closest('dialog') ? `#${b.closest('dialog').id} ` : '';
   return says.length ? [[b.id ? `#${b.id}` : `${row}.${b.classList[0]}`, says]] : [];
 })"""
@@ -1282,7 +1283,7 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
                 reach()
                 page.hover(button)
                 # A tip that shows is one more thing Escape could be spent on.
-                page.wait_for_timeout(500 if key == "Escape" and page.locator(f"{button} .vs-tip").count() else 60)
+                page.wait_for_timeout(500 if key == "Escape" and page.locator(f"{button}[data-tip]").count() else 60)
                 page.keyboard.press(key, delay=30)
                 page.wait_for_timeout(80)
                 pressed = page.evaluate(STANDS)

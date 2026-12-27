@@ -30,9 +30,10 @@ This list comes from the code. Each part's own comment says how to call it.
 | Pick one | `radioGroup` in `src/fleet/radios.js` | a few choices side by side, one of them on | on or off, or a row on the settings page |
 | Setting | `ROWS` in `src/settings/registry.js` | anything a person sets and the app keeps | what one view remembers for itself, such as a drawer's width |
 | Setting's choices | `choices` in `src/settings/choices.js` | the choices of one setting, as a row or as cards with pictures | a choice outside the settings |
-| Shortcut | `wearKeys` in `src/fleet/keys.js` | the key a button names, in its cap, its title and for a screen reader | a key with no button, which the list in this file has for the "?" sheet |
+| Shortcut | `wearKeys` in `src/fleet/keys.js` | the key a button names, in its cap, its tooltip and for a screen reader | a key with no button, which the list in this file has for the "?" sheet |
 | Side drawer | `createSidePanel` in `src/fleet/sidepanel.js` | a list or a detail beside the wall, opened from the bar | a question, a menu, or the phone's own sheets |
 | Toast | `createToast` in `src/fleet/dom.js` | a short message over the page that leaves by itself, with one action at most | an answer that has a note beside its button |
+| Tooltip | `setTip` in `src/fleet/tips.js` | what a button or an icon is or does, on hover and on focus | a status or an error, which must stand on the page, or Streams' card |
 | Web link | `openInApp` in `src/fleet/dom.js` | a link to a page outside the app, such as a pull request | a button that changes something |
 
 <!-- /parts -->
@@ -44,7 +45,6 @@ These still exist in several versions. The issue decides which one stays.
 | Kind | Issue | Start from |
 | --- | --- | --- |
 | Times, lengths, dates | #1126 | `clockAt` in `src/fleet/chips.js` for a time of day |
-| Tooltips | #1127 | `wireTips` in `src/fleet/rooms.js` |
 | Empty, failed and out-of-date states | #1128 | nothing chosen yet |
 | Folding rows | #1073, #1076 | `wn-day` in `src/fleet/whatsnew.js` |
 | New session menu | #1075 | the design in the issue |
@@ -57,6 +57,7 @@ These still exist in several versions. The issue decides which one stays.
 | --- | --- |
 | a button: `<button>`, `createElement("button")`, `role="button"` | a part that makes it for you: Bottom sheet, Pick one, Side drawer, Toast |
 | a color: `#c9a24a`, `rgb(0 0 0)`, `white` | a token, `var(--text)`: the `:root` rules of `src/fleet/wall.css`, `src/style.css`, `src/fleet/badge.css` |
+| the browser's own tooltip: `title="Close"`, `b.title =` | the app's: `setTip` in `src/fleet/tips.js` |
 
 <!-- /banned -->
 
@@ -89,7 +90,7 @@ A part that fewer than two places use fails the test: it is not shared yet, unle
 
 ## Exceptions
 
-A button or color that no part covers needs a comment on its line, or alone on the line above, that says why:
+A button, color or `title` that no part covers needs a comment on its line, or alone on the line above, that says why:
 
 - `// raw-ok: opens the replay, which no part does`
 - `<!-- raw-ok: the row's own button, #1125 has no shared one yet -->`
@@ -113,7 +114,8 @@ Look for these yourself, in your own work and in review:
 - a `div` that only acts like a button, with a click handler and no role
 - a color a script names in words (`"red"`) or builds from pieces
 - a new token that has no light value and needs one
-- a time, tooltip or shortcut written one more way
+- a time or shortcut written one more way
+- an icon button with no tooltip at all, in a place that `tooltips_wide` in `scripts/test_wall_browser.py` does not open
 
 ## Before you finish
 

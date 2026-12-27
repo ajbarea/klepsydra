@@ -32,7 +32,7 @@ const wear = (acct, form, up = false, swap = false) => {
     acct.removeAttribute("aria-label");
   } else {
     acct.setAttribute("role", "img");
-    acct.setAttribute("aria-label", acct.title);
+    acct.setAttribute("aria-label", acct.dataset.tip);
   }
 };
 

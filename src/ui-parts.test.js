@@ -1,5 +1,5 @@
-// The rules of src/AGENTS.md (#1125), held by scripts/ui-parts.mjs: its lists are what the code says, and no button
-// or colour is made by hand that was not there before. The first test reads the app; the others break each rule on
+// The rules of src/AGENTS.md (#1125), held by scripts/ui-parts.mjs: its lists are what the code says, and no button,
+// colour or browser's tooltip is made by hand that was not there before. The first test reads the app; the others break each rule on
 // purpose, then hold what must stay allowed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -138,6 +138,20 @@ test("what names no colour and makes no button is let through", () => {
   for (const [file, text] of fine) assert.deepEqual(adds(file, text), [], text);
 });
 
+test("a browser's own tooltip is found, however it is written, and no other title is", () => {
+  const set = [
+    [WALL, '<b title="Close">x</b>'], [WALL, '<svg\n  title="Close"></svg>'], ["src/index.html", '<i class="x" title="Close"></i>'],
+    [NEW, 'b.title = "Close";'], [NEW, "note.textContent = note.title = words;"], [NEW, 'row.querySelector(".x").title = c.why ?? "";'], [NEW, 'b.setAttribute("title", "Close");'], [NEW, "box.innerHTML = `<i class=\"x\" title=\"${words}\"></i>`;"],
+    [NEW, 'const b = make("b", { className: "x", title: words });'], [NEW, 'const b = Object.assign(document.createElement("b"), { textContent: "x", title: words });'], [NEW, 'const b = el("b", null, name, { title: words, "aria-hidden": "true" });'], [NEW, 'const b = node("b", href ? { cls: "x", title: href } : {});'], [NEW, "const b = make(`b`, { id: `${x}`, title: words });"],
+  ];
+  for (const [file, text] of set) assert.deepEqual(adds(file, text), ["title 1"], text);
+  const fine = [
+    [WALL, '<!-- title="x" --><b data-title="x" data-tip="Close">x</b>'], [WALL, "<title>klepsydra</title>"], [NEW, 'document.title = "klepsydra";'], [NEW, 'const p = createSidePanel({ name: "x", title: "Notes" });'], [NEW, 'if (a.title === "x") go();'], [NEW, 'b.removeAttribute("title");'],
+    [NEW, 'h.textContent = view.title;'], [NEW, 'setTip(b, view.title);'], [NEW, 'return { hidden: true, title: "" };'], [NEW, 'const h = make("h2", { textContent: view.title });'], [NEW, 'Object.assign(lane, { role: "run", title: j.name });'], [NEW, 'h.append(el("b", null, "x"));\nconst v = { title: "x" };'],
+  ];
+  for (const [file, text] of fine) assert.deepEqual(adds(file, text), [], text);
+});
+
 test("an exception covers one line, says why, and has something to cover", () => {
   const [made, why] = ['const b = document.createElement("button");', "opens the replay, which no part does"];
   for (const [file, text] of [
@@ -208,6 +222,7 @@ test("the command says every fault, writes the lists, lowers a count and never r
     put("scripts/ui-parts.mjs", "");
     cpSync(join(ROOT, "scripts/ui-parts.mjs"), join(root, "scripts/ui-parts.mjs"));
     for (const f of TOKEN_FILES) put(f, ":root { --text: #fff; }\n");
+    put("src/fleet/tips.js", "export const setTip = 1;\n"); // the guide's own list names it
     put(WALL, rows(3).join("\n"));
     const part = "/** @part Pin: a thing kept. Not: a note. */\nexport const pin = () => 1;\n";
     put("src/pin.js", part);

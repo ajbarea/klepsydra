@@ -7,6 +7,7 @@
 import { openInApp, usable } from "./dom.js";
 import { bothTones } from "./model.js";
 import { createSidePanel } from "./sidepanel.js";
+import { setTip } from "./tips.js";
 
 const FACES_ON_MARK = 3;
 const DAY_MS = 86_400_000;
@@ -125,7 +126,7 @@ const svg = (tag, props = {}) => {
 
 /**
  * Wire What's new to the empty `<dialog>` `dialog`, on the drawers' `edge`, toggled
- * by `button`: the bar's icon, whose dot and tip say something is new, or the
+ * by `button`: the bar's icon, whose dot and tooltip say something is new, or the
  * phone's pill, there only while something is. `person(face, id)` is a face in
  * the cast worn now ({ name, face, face2x, accent }); `host()` the orchestrator
  * on duty, whose loop `stand(slot, who)` plays, or false; `open(pr, url)` opens
@@ -382,13 +383,14 @@ export function createWhatsNew({ button, dialog, edge, person, host, stand, open
       const by = makers((view?.changes ?? []).filter((c) => c.new), nameOf);
       const news = m.hidden ? "" : `${m.title}${by ? `, made by ${by}` : ""}`;
       button.querySelector(".bi-dot").hidden = m.hidden;
-      button.querySelector(".vs-tip").textContent = news ? `What's new: ${news}` : "What's new";
-      button.setAttribute("aria-label", news ? `What's new: ${news}` : "What's new");
+      const says = news ? `What's new: ${news}` : "What's new";
+      button.setAttribute("aria-label", says);
+      setTip(button, says);
       return;
     }
     button.hidden = m.hidden;
     if (m.hidden) return;
-    button.title = m.title;
+    setTip(button, m.title);
     const faces = [...new Set((view.changes ?? []).filter((c) => c.new || view.first).map((c) => c.face).filter(Boolean))].slice(0, FACES_ON_MARK);
     const stack = button.querySelector(".wn-stack");
     const key = faces.map((f) => person(f, f).face).join(" ");
