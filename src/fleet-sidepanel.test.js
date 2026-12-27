@@ -234,19 +234,25 @@ test("Ctrl with the wheel sets it over the whole drawer, header too, and not ove
 });
 
 test("Escape during a drag of the edge takes the drag back and closes nothing; so does a window that stops docking it", () => {
-  const h = drawer();
+  let settled = 0;
+  const h = drawer({ edgeOpts: { onResized: () => settled++ } });
   h.button.send("click");
   const grip = h.part("grip");
   grip.setPointerCapture = () => {};
-  const start = () => (grip.send("pointerdown", { button: 0, clientX: 1440, pointerId: 1 }), grip.send("pointermove", { clientX: 1200 }));
+  let frame = null;
+  globalThis.requestAnimationFrame = (fn) => ((frame = fn), 1);
+  const start = () => (grip.send("pointerdown", { button: 0, clientX: 1440, pointerId: 1 }), grip.send("pointermove", { pointerId: 1, clientX: 1200 }));
   start();
+  frame();
+  assert.deepEqual([h.dialog.dataset.snap, h.dialog.props.get("--panel-w"), settled], ["docked", "720px", 0], "it shows where it would land");
   const e = h.key({ key: "Escape" });
-  grip.send("pointerup", { clientX: 1200 });
+  assert.deepEqual([h.dialog.dataset.snap, h.dialog.props.get("--panel-w"), settled], [undefined, "480px", 1], "and no more, the wall told once");
+  grip.send("pointerup", { pointerId: 1, clientX: 1200 });
   assert.deepEqual([e.defaultPrevented, h.panel.view, h.edge.width, h.panel.resizing], [true, "docked", 480, false]);
   assert.equal(h.key({ key: "Escape" }).defaultPrevented, false, "only during the drag");
   start();
   h.resize(960);
-  grip.send("pointerup", { clientX: 100 });
+  grip.send("pointerup", { pointerId: 1, clientX: 100 });
   assert.deepEqual([h.panel.view, h.dialog.modal, h.panel.resizing], ["docked", true, false], "what was let go lands nowhere");
 });
 
@@ -257,8 +263,8 @@ test("the edge keeps the distance it was taken hold of at, and a press that does
   grip.setPointerCapture = () => {};
   const drag = (from, to) => {
     grip.send("pointerdown", { button: 0, clientX: from, pointerId: 1 });
-    if (to !== from) grip.send("pointermove", { clientX: to });
-    grip.send("pointerup", { clientX: to });
+    if (to !== from) grip.send("pointermove", { pointerId: 1, clientX: to });
+    grip.send("pointerup", { pointerId: 1, clientX: to });
     return h.edge.width;
   };
   assert.deepEqual([drag(1430, 1430), drag(1451, 1451)], [480, 480]);
@@ -277,10 +283,10 @@ test("a drawer replaced while its edge is held lets go of it: the release brings
   const grip = h.part("grip");
   grip.setPointerCapture = () => {};
   grip.send("pointerdown", { button: 0, clientX: 1440, pointerId: 1 });
-  grip.send("pointermove", { clientX: 1200 });
+  grip.send("pointermove", { pointerId: 1, clientX: 1200 });
   h.edge.opening({});
   assert.deepEqual([h.panel.view, h.panel.resizing], ["shut", false]);
-  grip.send("pointerup", { clientX: 1200 });
+  grip.send("pointerup", { pointerId: 1, clientX: 1200 });
   assert.deepEqual([h.panel.view, h.edge.width], ["shut", 480]);
 });
 

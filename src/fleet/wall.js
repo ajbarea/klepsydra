@@ -43,6 +43,7 @@ import { isOld, phoneCounts, taskNow, usageSplit } from "./phonebar.js";
 import { createStatus, createUsage } from "./phonetop.js";
 import { createWhatsNew, later } from "./whatsnew.js";
 import { decoded, fillLeft, fillTold, growFrom, isWholeOf } from "./sessionview.js";
+import { createViewSplit } from "./viewsplit.js";
 import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
@@ -1349,6 +1350,7 @@ wall.addEventListener("animationcancel", arrived);
 // Escape closes it. Focus goes back to the portrait that opened it, or to the
 // wall when that card has left.
 const portrait = document.getElementById("portrait");
+const viewSplit = createViewSplit(portrait);
 let openedFrom = null;
 let pressedOn = null; // what the last press landed on: a click names only where it ended
 document.addEventListener("pointerdown", (e) => { pressedOn = e.target; }, true);
@@ -1367,6 +1369,10 @@ document.addEventListener("click", (e) => {
   if (firstClick || viewAtFirst === portrait.open) return;
   e.preventDefault();
   e.stopImmediatePropagation();
+}, true);
+// Nor is the pair a double click on that: the view's handle would put its first split back.
+document.addEventListener("dblclick", (e) => {
+  if (!firstClick && viewAtFirst !== portrait.open) e.stopImmediatePropagation();
 }, true);
 // A character with an idle loop opens as its whole figure moving, muted and
 // looping while the portrait is open and motion is allowed; else its first frame stands.
@@ -1424,6 +1430,7 @@ function fillPortrait(c) {
   readWhole(c);
   fillTold(portrait, c, wholeOf(c));
   portrait.toggleAttribute("data-bare", !c.full);
+  viewSplit.show(Boolean(c.figure?.stand));
   const jump = portrait.querySelector(".view-jump");
   jump.hidden = served;
   jump.setAttribute("aria-label", c.jumpLabel);
