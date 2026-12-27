@@ -109,7 +109,8 @@ def in_comment(line: str, at: int) -> bool:
 
 def starts_command(text: str, at: int) -> bool:
     """Whether the word at AT is a command's first: not an argument on a continued line, nor in an array."""
-    before = re.sub(r"(?:[ \t]|\\\n)+$", "", text[max(0, at - 2000) : at])
+    # What stands before it, less the blanks, the continued lines and a command's own X=y.
+    before = re.sub(r"(?:[ \t]|\\\n|(?<![^\s;&|({!])\w+=[^\s()]*(?=[ \t]))+$", "", text[max(0, at - 2000) : at])
     array = before.rfind("=(")
     return bool(BEFORE.search(before[before.rfind("\n") + 1 :])) and (array < 0 or ")" in before[array:])
 
