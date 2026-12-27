@@ -3712,6 +3712,8 @@ check "#445 review: a queue file with no Running now heading is left byte for by
   "$(FLEET_QUEUE_MD="$work/q2.md" queue_note a limited b; echo $?) $(cmp -s "$work/q2.md" "$work/q2.before" && echo same)" "1 same"
 printf '## Running now  \r\n- x\r\n\r\n## Next\r\n' >"$work/q3.md"
 check "#445 review: a heading with trailing spaces still takes the note" "$(FLEET_QUEUE_MD="$work/q3.md" queue_note a limited b; echo $?) $(grep -c 'a (fleet done' "$work/q3.md")" "0 1"
+printf '## Next (1)\n- y\n\n## Running now (2)\n- x\n\n## Later\n' >"$work/q4.md"
+check "#1174: a heading with a count takes the note too, as the board reads it" "$(FLEET_QUEUE_MD="$work/q4.md" queue_note a limited b; echo $?) $(sed 's/ (fleet done.*//' "$work/q4.md" | paste -sd'|')" "0 ## Next (1)|- y||## Running now (2)|- x|- 📋 **a||## Later"
 chmod 640 "$work/q3.md"; FLEET_QUEUE_MD="$work/q3.md" queue_note c limited d
 check "#445 review: the file keeps its mode" "$(stat -c %a "$work/q3.md")" "640"
 # A worker marks itself done; the old one-argument form is refused, not read as a report.

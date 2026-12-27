@@ -38,6 +38,29 @@
 - **Reviewed**: r1 (fresh Opus, 2a3c720e): 1 Should-fix (a finger down after a palm left the drag stuck), 7 nits (rules without a test, no line in high contrast at rest, docs); all fixed. r2 (94006d49): clean; 3 nits, two fixed (a key or a drag against a limit overwrote the kept share; no test held a second pointer off), one left (above).
 - **Next**: #1180: a look at r2's fixes, green CI, merge. The app needs a build.
 
+## Branch feat/forge-data (#1174, part 1): what the board needs to know, and no view yet
+- **Slice**: the queue file's lines as jobs. `jobfile.rs` reads them, `jobs.rs` adds ages and what GitHub says, `jobs_subscribe` sends one view, `src/fleet/jobs.js` says who is on a job. `ci_watch.py` gives `ci.json` two lists, `pulls` and `merged`. The format is docs/fleet.md, "The queue file".
+- **Decided**:
+  - Fields sit in one pair of braces after the bold name: today's lines have none there, so old lines read as before. A field that cannot be read is left out and noted; the job stays.
+  - One reader, in Rust: its notes reach the view, so a second one for a check was taken out in review. `queue.jsonl` holds its cases, one a line.
+  - The mark on a line counts over its section, with a note, since it says what the job is doing now.
+  - A link has no state from the file: a mark near it belongs to it or to its neighbor, and only GitHub knows. `x#7` and `lab/x#7` are one link when the line names one owner.
+  - A block of code is text; one that never closes is a line with a note, so it hides no job. The same for a comment: one is unclosed when another starts before its end.
+  - `craft:` with a word that is no craft reads as "none", with a note.
+  - No new poll: a PR's CI comes from the runs already read at its head, Done from the issue list already read for the day's figures. Only a repo's first pass, or one after the watch was off, reads that list back over three days.
+  - A line that was there before the record began has a null age, never "just now".
+  - The age record is of one queue file, by a hash of its path; another file begins its own. A line is forgotten a week after a read first missed it, so time with the app off does not count.
+  - A line's age is kept by a hash of its name in `queue-seen.json`, so no private word is copied. `moved_at` is when it came to its section: "running for" and "moved since you looked" can use it.
+  - The queue file is read when its watch, its time or its length says it changed, not on each 5 s pass. One under 2 s old is read again, since two writes can share a tick.
+  - The view never goes near `phone.rs`. The phone keeps its count of 📋 lines.
+  - Who is on a job: "nobody" only when the file says so. A name no live session has, or two have, is "unknown".
+- # research(2026-12): a code fence is three or more of one sign, indented three spaces at most, and closes with as many or more (spec.commonmark.org/0.31.2/#fenced-code-blocks). The issue list has pull requests with `merged_at`, title and body (docs.github.com/en/rest/issues/issues).
+- **The view must know**: one agent's helpers share its session, so a job done by a helper has no state, last line or question of its own. Who made a merged pull request is not known. CI is GitHub Actions only. A character's name matches in the theme worn alone. Ages start when the app first runs this version.
+- **Verify**: `cargo test -p klepsydra-fleet --lib -- jobfile jobs:: queue ci::`; `node --test src/fleet-jobs.test.js`; `python3 -I fleet/test_ci_watch.py Board`.
+- **Reviewed**: r1 (1a0bfcd9): 1 Blocking (a link's guessed state), 4 Should-fix, 4 nits; all fixed, and the Python check, its hook and its tests taken out.
+- **Reviewed**: r2 (459ed75d): 2 Should-fix (a job written wrong under another was swallowed; `## Next (3)` read as no work by `keepalive.sh`), 4 nits; all fixed, `queue_note` in `lib.sh` too, which had the same pattern.
+- **Next**: review r3, green CI, merge, `fleet install` and an app build. Then the orchestrator writes the fields into the real file, and part 2 builds the view.
+
 ## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
 - **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
 - **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.
