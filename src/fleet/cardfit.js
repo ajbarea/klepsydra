@@ -93,7 +93,11 @@ const GAP = 22; // between two columns: a figure may stand 10 px out of its card
 const FOOT = 12; // under the last row
 const HEAD = 6; // between the bar and the highest figure
 const FRAME = 6; // the orchestrator's double frame, a side
+const OUT = [8, 20]; // how far a figure stands out of its card's left side, and how far the orchestrator's may
+const HEAD_HALF = 0.1; // half his head, of his picture's width
 const WORKER = 9 / 16; // a worker's picture, wide to high (tight.js CANVAS)
+const SIDE = 0.46; // the most of its card's width a worker's figure takes beside its words,
+const UPRIGHT = 0.72; // and under them
 const LOW = 300; // the orchestrator's crest stands on his frame, over the card's top edge, in a card lower than this
 const WIDE = 1.4; // a room this much wider than high is a whole window, not half of one
 const ALIKE = 0.9; // a shape whose figures come this close to the largest ones' is as good: then the fewest columns
@@ -133,26 +137,34 @@ function workerCell(w, h, over) {
   const tall = h - BAR * bar;
   const upright = h > w * 1.35;
   const reach = (tall + over) * WORKER; // the figure that stands on the base and rises `over` the card's edge
-  const fig = upright ? Math.min(w * 0.72, tall * 0.6 * WORKER) : reach > w * 0.46 ? w * 0.46 : Math.max(reach, Math.min(w * 0.42, reach / 0.7));
+  const fig = upright ? Math.min(w * UPRIGHT, tall * 0.6 * WORKER) : reach > w * SIDE ? w * SIDE : Math.max(reach, Math.min(w * 0.42, reach / 0.7));
   const room = upright ? w : w - fig;
   const words = scaleFor(2.1, (t) => (room - 26) / t >= 200 && wordsHeight((room - 26) / t, 0) * t <= (upright ? tall - fig / WORKER : tall));
   return { w, h, bar, fig, room, words, form: upright ? "upright" : "side" };
 }
 
-/** The orchestrator's block. `side`: the figure beside the words; `broad`: and his news in a column of its own; `upright`: under them; `pair`: under them, the news at its side. */
-function leadCell(w, h, over, bar, aspect, split) {
+/**
+ * The orchestrator's block. `side`: the figure beside the words; `broad`: and his news in a column of its own; `upright`: under them; `pair`: under them, the news at its side.
+ * `fig` is the column his words leave him, `art` his picture's width. He is never shorter than a worker (#1186): the picture is as high as
+ * his card, though what stands beside him in it (an anvil, smoke) then passes behind the words. Only his head must stay in the column:
+ * its middle is at `face` of the picture, and `out` is how far that one stands out of the card.
+ */
+function leadCell(w, h, over, bar, aspect, face, split) {
   const [lw, lh] = [w - 2 * FRAME, h - 2 * FRAME];
   const tall = lh - BAR * bar;
   const plate = h < LOW ? 44 : 76;
   const large = lw > 800;
   const broad = !split && lw > 1000;
-  const beside = Math.min((tall + over) * aspect, lw * (split ? 0.6 : broad ? 0.42 : 0.47));
-  const under = Math.min(tall * (large ? 0.68 : 0.58) * aspect, lw * (large ? 0.5 : 0.94));
-  if (!split && under > beside) { // under his words he stands larger
-    const fig = under;
-    const above = tall - fig / aspect;
-    const words = scaleFor(3, (t) => (lw - 32) / t >= 220 && wordsHeight((lw - 32) / t, plate, !large) * t <= above && (!large || Math.ceil((220 * 7 * t) / (lw - fig - 40)) * 21 * t <= fig / aspect - 16));
-    return { w, h, bar, fig, words, form: large ? "pair" : "upright" };
+  const beside = Math.min((tall + over) * aspect, Math.max(lw * (split ? 0.6 : broad ? 0.42 : 0.47), w * SIDE));
+  const under = large ? Math.min(tall * 0.68 * aspect, lw * 0.5) : Math.min(tall * 0.62, (w * UPRIGHT) / WORKER) * aspect;
+  // A round portrait (no `face`) has nothing to pass behind the words.
+  const edge = face + HEAD_HALF;
+  const art = face ? Math.max(beside, Math.min((h - BAR * bar + over) * aspect, (beside - OUT[0] + OUT[1]) / edge)) : beside;
+  if (!split && under > (large ? beside : art)) { // under his words he stands larger
+    const fig = Math.min(under, lw * 0.94);
+    const above = tall - under / aspect;
+    const words = scaleFor(3, (t) => (lw - 32) / t >= 220 && wordsHeight((lw - 32) / t, plate, !large) * t <= above && (!large || Math.ceil((220 * 7 * t) / (lw - fig - 40)) * 21 * t <= under / aspect - 16));
+    return { w, h, bar, fig, art: under, out: OUT[0], words, form: large ? "pair" : "upright" };
   }
   const fig = beside;
   const room = lw - fig - 32;
@@ -161,11 +173,11 @@ function leadCell(w, h, over, bar, aspect, split) {
     const col = (room - 40) / 2 / t;
     return col >= 220 && wordsHeight(col, plate, false) * t <= tall && Math.ceil((220 * 7) / col) * 21 * t + 20 * t <= tall;
   });
-  return { w, h, bar, fig, words, form: broad ? "broad" : "side" };
+  return { w, h, bar, fig, art, out: face ? Math.max(OUT[0], art * edge - fig + OUT[0]) : OUT[0], words, form: broad ? "broad" : "side" };
 }
 
 /** `shape` laid out in the room, or null where a card would not read. All in px of the window. */
-function layOut({ cols, rows, block }, { n, width, height, lead, aspect }) {
+function layOut({ cols, rows, block }, { n, width, height, lead, aspect, face }) {
   if (block[0] * block[1] + n - 1 !== cols * rows) return null; // a hole
   const over = between(26, (height / rows) * 0.15, 64); // how far a figure rises over its card's edge
   const gy = over + 10;
@@ -177,17 +189,17 @@ function layOut({ cols, rows, block }, { n, width, height, lead, aspect }) {
   const firstH = h * block[1] + gy * (block[1] - 1);
   if (w < Math.min(READS.width, width) || firstW < READS.width - 60 || h < READS.height || (n > 1 && cell.room < READS.words)) return null;
   // Without an orchestrator the first card is a worker's: its figure and its words keep their one size (#824).
-  const first = lead ? leadCell(firstW, firstH, over, cell.bar, aspect, split) : { ...cell, w: firstW, h: firstH, form: block[0] * block[1] === 1 ? cell.form : "side" };
+  const first = lead ? leadCell(firstW, firstH, over, cell.bar, aspect, face, split) : { ...cell, art: cell.fig, out: OUT[0], w: firstW, h: firstH, form: block[0] * block[1] === 1 ? cell.form : "side" };
   return { cols, rows, block, split, low: lead && firstH < LOW, gx: GAP, gy, over, head: HEAD, foot: FOOT, cell, first };
 }
 
 /**
  * Where `n` full cards go in a room of `width` by `height` px, and how large all in them is, or null when they would not
- * read there. `lead`: the first is the orchestrator's, whose picture is `aspect` wide to high. A `shape` ({ cols, rows,
+ * read there. `lead`: the first is the orchestrator's, whose picture is `aspect` wide to high, his head at `face` of its width (0: a round portrait). A `shape` ({ cols, rows,
  * block }) is taken as given; without one it is the one with the largest worker's figure, the fewest columns among near alikes.
  */
-export function placeWall({ n, width, height, lead = true, aspect = 1, shape = null }) {
-  const room = { n, width, height, lead, aspect };
+export function placeWall({ n, width, height, lead = true, aspect = 1, face = 0, shape = null }) {
+  const room = { n, width, height, lead, aspect, face };
   if (shape) return layOut(shape, room);
   const all = shapesFor(n, width, height).map((s) => layOut(s, room)).filter(Boolean);
   if (!all.length) return null;
