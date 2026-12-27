@@ -1163,7 +1163,7 @@ const canSlide = () =>
   typeof document.startViewTransition === "function" && !reducedMotion();
 // A transition's pictures lie over the whole page, open dialogs and menus included (#1190). A docked drawer dragged out over the
 // whole page is in the way too, while the edge is held.
-const viewOpen = () => Boolean(document.querySelector(`${OVERLAYS}, .side-panel[data-snap='full']`));
+const viewOpen = () => Boolean(document.querySelector(`${OVERLAYS}, dialog[data-snap='full']`));
 /** End `slide` in the frame that a view opens in, before that frame is painted: a drawer that docks beside the wall too, for the
  *  cards were drawn on the whole width. */
 function endUnderViews(slide) {
