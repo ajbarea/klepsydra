@@ -156,10 +156,13 @@ fi
 # (NO_KEY_ENV), and a config folder or settings that set one are refused, since
 # a session on a key loses the claude.ai login, its connectors and Remote
 # Control, and the promotional credit does not cover interactive use.
+shown() { # SETTINGS: a file by its name, JSON by its length alone, as the key may be in it
+  if [[ ! -f $1 && $1 == *[{}]* ]]; then printf 'JSON, %s characters' "${#1}"; else printf '%s' "$1"; fi
+}
 for s in "$(keyed_settings "$account" "$dir")" ${settings:+"$settings"}; do
   if [[ -n $s ]] && key_settings "$s"; then
-    flog ERROR "launch refused: its settings hold an API key helper or key; interactive sessions run on the subscription only (fleet headless runs key jobs)" event=fleet.launch.refused name="$name" settings="$s"
-    echo "launch refused: $s sets an API credential" # logcheck: ignore[stderr-for-errors] # the result line
+    flog ERROR "launch refused: its settings hold an API key helper or key; interactive sessions run on the subscription only (fleet headless runs key jobs)" event=fleet.launch.refused name="$name" settings="$(shown "$s")"
+    echo "launch refused: $(shown "$s") sets an API credential" # logcheck: ignore[stderr-for-errors] # the result line
     exit 2
   fi
 done
@@ -170,8 +173,7 @@ for a in "$@"; do
   [[ $a == --settings=* ]] && v=${a#--settings=}
   # A relative file is read from the session's folder, not this one.
   if [[ -n $v ]] && { key_settings "$v" || { [[ $v != /* ]] && key_settings "$dir/$v"; }; }; then
-    # The settings may be JSON, with the key in it: a file is named, JSON is not shown.
-    [[ $v == *[{}]* ]] && v="JSON, ${#v} characters"
+    v=$(shown "$v")
     flog ERROR "launch refused: --settings holds an API key helper or key" event=fleet.launch.refused name="$name" settings="$v"
     echo "launch refused: --settings sets an API credential ($v)" # logcheck: ignore[stderr-for-errors] # the result line
     exit 2

@@ -13,7 +13,8 @@
 - **Decided**: messages stay word for word, as tests and `cutover.sh` read them. `ci_gate.py` never rotates `fleet.log`: flog does, under another lock and other names. It logs a hook only when it wrote one. The guard's `version` is a hash of its files, since the installed copy stands beside no checkout. `logcheck.sh` fetches techne at a pinned commit, like `ci-gate-finished.sh`.
 - **Left out**: the wall page's own log lines (no event names); repeated states are the next branch, `fix/logs-repeats`.
 - **Verify**: `make lint`; `python3 -I scripts/test_log_lints.py`; `python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/guard/test_guard.py`.
-- **Next**: review, green CI. The guard's change reaches the PC only by its own update line.
+- **Reviewed**: an independent review of dac89324 found nothing that blocks. Fixed: the lints and their suite obeyed another repo's `GIT_DIR`; the handoff logged the start of session crons' prompts; `launch.sh` printed inline `FLEET_SETTINGS` with its key; and call forms the lint missed.
+- **Next**: green CI. The guard's change reaches the PC only by its own update line.
 
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
 - **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.

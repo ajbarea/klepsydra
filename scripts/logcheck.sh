@@ -4,6 +4,9 @@
 # logger, which logcheck compares: a pin that moves past a change of it needs the new copy too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# git sets GIT_DIR for what an alias or `git rebase --exec` starts: the files read are this checkout's.
+mapfile -t own < <(git rev-parse --local-env-vars)
+unset "${own[@]}"
 . scripts/techne-at.sh
 pin=f0c08350166a6dc590cb0bba56511be0e3980734  # ajbarea/techne main
 t=$(mktemp -d)

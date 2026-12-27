@@ -376,7 +376,7 @@ resume() {
       sha256sum <"$newest" | cut -c1-64 >"$mark"
       echo "ok: ${newest##*/} added to fleet schedule:"; indent "$got"
     else
-      RC=1; failed "${newest##*/} not all added (each refusal below; add it by hand with fleet schedule add):" said="$got"; indent "$got"
+      RC=1; failed "${newest##*/} not all added (each refusal below; add it by hand with fleet schedule add):"; indent "$got"
     fi
   fi
   # 5. The pane watcher unit runs: it reads panes.tsv and wakes whoever is on record.
