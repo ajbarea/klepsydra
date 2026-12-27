@@ -48,6 +48,7 @@ import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
 import { WAITING, toRows, usageRows } from "../gauge.js";
+import { createChat } from "./chatview.js";
 import { hiddenRows, toChips } from "./chips.js";
 import { wireOpacityPick } from "./opacitypick.js";
 import { subscribeOpacity } from "../opacity.js";
@@ -1372,6 +1373,11 @@ wall.addEventListener("animationcancel", arrived);
 // wall when that card has left.
 const portrait = document.getElementById("portrait");
 const viewSplit = createViewSplit(portrait);
+const chat = createChat({
+  view: portrait,
+  read: (id, { before, after }) => (inTauri && !served ? tauri("session_chat", { id, before, after }) : Promise.resolve(null)),
+  failed: (err) => log.warnRepeat("session_chat", "a session's conversation was not read", err),
+});
 let openedFrom = null;
 let pressedOn = null; // what the last press landed on: a click names only where it ended
 document.addEventListener("pointerdown", (e) => { pressedOn = e.target; }, true);
@@ -1421,6 +1427,7 @@ function showPortrait(id) {
   setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
   portrait.querySelector(".view-text").scrollTop = 0;
+  chat.open(c);
   const from = reducedMotion() ? null : card?.getBoundingClientRect();
   const first = from && growFrom(from, portrait.getBoundingClientRect());
   if (first) portrait.animate([first, { transform: "none", clipPath: "inset(0 round 14px)" }], { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
@@ -1449,7 +1456,7 @@ function readWhole(c) {
 const wholeOf = (c) => (whole.key === wholeKey(c) ? whole.text : null);
 function fillPortrait(c) {
   readWhole(c);
-  fillTold(portrait, c, wholeOf(c));
+  chat.follow(c, () => fillTold(portrait, c, wholeOf(c)));
   portrait.toggleAttribute("data-bare", !c.full);
   viewSplit.show(Boolean(c.figure?.stand));
   const jump = portrait.querySelector(".view-jump");
@@ -1520,6 +1527,7 @@ function refillPortrait() {
 }
 portrait.addEventListener("close", () => {
   if (portrait.open) return; // told of late: opened again since
+  chat.close();
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
   if (whole.text === null) whole = { key: null, text: null }; // asked for again when next opened
