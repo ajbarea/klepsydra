@@ -580,7 +580,8 @@ def cmd_run(args):
         print(f"ci-gate: FAILED {len(failed)} check(s), {ran} run; this tree cannot be pushed:", file=sys.stderr)
         for r in failed:
             print(f"  - {r['id']} ({r['class']}): rerun with: {r['rerun']}   log: {r['log']}", file=sys.stderr)
-        event(logging.WARNING, "fleet.ci_gate.failed", "pre-push gate failed", outcome="failure", duration_ms=ms(began), tree=tree, tier=tier, failed=",".join(r["id"] for r in failed))
+        event(logging.WARNING, "fleet.ci_gate.failed", "pre-push gate failed", outcome="failure", duration_ms=ms(began), tree=tree, tier=tier, repo=str(top),
+              failed=",".join(r["id"] for r in failed), logs=[str(r["log"]) for r in failed])
         return 1
     print(f"ci-gate: passed ({ran} run, {cached} passed before, {unreached} not reached, {len(ci_only)} left to CI); tree {tree[:12]} stamped")
     if ci_only:
