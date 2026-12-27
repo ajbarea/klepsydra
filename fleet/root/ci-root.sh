@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# ci-root.sh: the root helpers' paste (#830) run for real, as root, on GitHub's throwaway runner:
-# stopped half way, run, run again, then with a changed file, a link and a wrong owner, each refused.
+# ci-root.sh checkout|GitHub: the root helpers' paste (#830) run for real, as root, on GitHub's
+# throwaway runner. checkout: stopped half way, run, run again, then with a changed file, a link and
+# a wrong owner, each refused; it reads every file from the tested commit (ci-served.sh) and cuts the
+# runner off from GitHub first. GitHub: the paste as a person runs it, the one case that downloads.
 # Never anywhere else: it stops at once unless it is on a GitHub-hosted runner (test_root.py holds
 # that), and ci-gate.toml keeps it out of make pre-push. It does not show WSL's own systemd,
 # wsl.exe or a machine short of large blocks.
@@ -9,10 +11,14 @@ if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted ]]
   exit 3
 fi
 set -euo pipefail
+[[ $# == 1 && ($1 == checkout || $1 == GitHub) ]] || { echo "usage: ci-root.sh checkout|GitHub" >&2; exit 2; }
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-root() { sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc "$@"; }
+source fleet/root/ci-lib.sh
+out=$RUNNER_TEMP/out # what the installer last said
+from=()              # checkout: where its bash finds the functions that stand in for the network
+root() { sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin "${from[@]}" /bin/bash --noprofile --norc "$@"; }
 step() { echo "== $*"; }
-bad() { echo "::error::$*"; exit 1; }
+bad() { echo "::error::${*//%/%25}"; exit 1; }
 files=(/usr/local/sbin/wsl-defrag /usr/local/sbin/fleet-guard-update /etc/systemd/system/wsl-defrag.service /etc/systemd/system/wsl-defrag.timer
   /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json)
 state() { sudo find "${files[@]}" -printf '%p %y %U:%G %m\n' -type f -exec sha256sum '{}' ';'; }
@@ -20,11 +26,12 @@ refused() { # WHAT WHY COMMAND..: it fails for that reason and changes no file
   local what=$1 why=$2 was rc=0
   shift 2
   was=$(state)
-  "$@" 2>&1 | tee "$RUNNER_TEMP/refused" || rc=$?
+  "$@" 2>&1 | tee "$out" || rc=$?
   ((rc != 0)) || bad "$what was not refused"
-  grep -q -- "$why" "$RUNNER_TEMP/refused" || bad "$what was refused for something else"
+  grep -q -- "$why" "$out" || bad "$what was refused for something else (exit $rc): $(said "$out")"
   [[ $(state) == "$was" ]] || bad "$what: refused, but files changed"
 }
+alone() { [[ -z $(sudo find "${files[@]}" \( ! -uid 0 -o -perm /022 -o -type l \)) ]] || bad "something is not root's alone"; }
 
 # The runner image leaves some of /usr/local writable to all, which the install refuses.
 sudo chmod go-w /usr/local /usr/local/sbin /usr/local/lib /etc /etc/systemd /etc/systemd/system
@@ -33,50 +40,80 @@ body=${line#*"-euc '"}
 body=${body%"'"}
 [[ $body != "$line" && $body == cd* ]] || bad "cannot read the paste: $line"
 commit=$(git rev-parse HEAD)
-here=$PWD
+url=$(grep -oE 'https://[^;]+' <<<"$body")
+pasted() { # it ended well, and named the short command
+  [[ $(tail -1 "$out") == "ALL DONE" ]] || bad "the paste of $url did not end in ALL DONE: $(said "$out")"
+  grep -qxF -- "$(cat fleet/root/update-line.txt)" "$out" || bad "the paste did not name the short command"
+}
 
-# The updater takes the guard from main. A pull request that changes which files the guard is made
-# of is refused there, as it should be; then the guard comes from the pull request's own commits,
-# through the same installed file with only its branch changed.
-git fetch -q --depth 1 origin main
-list() { git show "$1:fleet/root/fleet-guard-update" 2>/dev/null | grep -E '^(CODE|ENTRY) = ' || true; }
-other=no
-[[ -z $(list FETCH_HEAD) || $(list FETCH_HEAD) == "$(list HEAD)" ]] || other=yes
-main_at() { git ls-remote origin refs/heads/main; }
-started=$(main_at)
-same() { # whether the files are as they were; a merge to main meanwhile is not this change's fault
-  [[ $(state) == "$first" ]] && return
-  [[ $(main_at) != "$started" ]] || return 1
-  echo "main moved during this run"
-  started=$(main_at) first=$(state)
-}
-update() {
-  [[ $other == yes ]] || { sudo /usr/local/sbin/fleet-guard-update; return; }
-  sudo /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c 'import sys
-src = open("/usr/local/sbin/fleet-guard-update").read()
-up = {"__name__": "up"}
-exec(compile(src, "fleet-guard-update", "exec"), up)
-up["BRANCH"] = sys.argv[1]
-sys.exit(up["main"]([]))' "${GITHUB_REF/%\/merge//head}"
-}
-paste() { # its output in $RUNNER_TEMP/out
-  local rc=0
-  root -euc "$body" 2>&1 | tee "$RUNNER_TEMP/out" || rc=$?
-  if [[ $other == yes ]]; then
-    { ((rc != 0)) && grep -qE "it needs a new paste|main does not follow" "$RUNNER_TEMP/out"; } || bad "a guard of other files than main's was not refused"
-    update
-    return
+if [[ $1 == GitHub ]]; then
+  step "the paste, downloaded from GitHub"
+  # GitHub's advice is to wait at least a minute, then longer each time, then give up
+  # (docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api).
+  statuses=()
+  for wait in 60 120 0; do
+    rc=0 log=$out
+    root -euc "$body" 2>&1 | tee "$out" || rc=$?
+    if ((rc == 0)) || grep -q "it needs a new paste" "$out"; then
+      git fetch -q --depth 1 origin main 2>"$out.main" && break
+      log=$out.main
+    fi
+    lost "$log" "$url" || bad "the paste of $url failed (exit $rc): $(said "$log")"
+    statuses+=("$STATUS")
+    what="GitHub did not serve $FILE: HTTP $STATUS$([[ $STATUS != 000 ]] || echo " (no answer)") from $FROM"
+    echo "try ${#statuses[@]}: $what"
+    ((wait)) || {
+      what+=", at the last of ${#statuses[@]} tries (HTTP ${statuses[*]}). It said: $(said "$log")"
+      github_down "${statuses[@]}" || bad "$what"
+      # The fault is GitHub's own, so it holds up no pull request, but it never passes unseen.
+      echo "::warning title=Root helpers: the download is NOT checked::${what//%/%25}. Run this job again when githubstatus.com is clear."
+      exit 0
+    }
+    sleep "$wait"
+  done
+  # The updater takes the guard from main. A pull request that changes which files the guard is made
+  # of is refused there, as it should be.
+  list() { git show "$1:fleet/root/fleet-guard-update" 2>/dev/null | grep -E '^(CODE|ENTRY) = ' || true; }
+  if [[ -z $(list FETCH_HEAD) || $(list FETCH_HEAD) == "$(list HEAD)" ]]; then
+    ((rc == 0)) || bad "the paste of $url failed (exit $rc): $(said "$out")"
+    pasted
+    alone
+  else
+    ((rc != 0)) || bad "a guard of other files than main's was not refused"
   fi
-  ((rc == 0)) && [[ $(tail -1 "$RUNNER_TEMP/out") == "ALL DONE" ]] ||
-    bad "the paste of $(grep -oE 'https://[^;]+' <<<"$body") did not end in ALL DONE (exit $rc): $(tail -1 "$RUNNER_TEMP/out")"
-  grep -qxF -- "$(cat fleet/root/update-line.txt)" "$RUNNER_TEMP/out" || bad "the paste did not name the short command"
+  echo "all good"
+  exit
+fi
+
+# The tested commit as GitHub would serve it, for ci-served.sh: its files under its own name, and
+# main as one commit of them (the runner's checkout has no history to follow).
+served=$RUNNER_TEMP/served
+mkdir -p "$served/files/$commit"
+git archive "$commit" fleet/root | tar -x -C "$served/files/$commit"
+git init -q --bare "$served/main.git"
+git -C "$served/main.git" config uploadpack.allowFilter true
+git -C "$served/main.git" config uploadpack.allowAnySHA1InWant true
+tip=$(git -c user.name=ci -c user.email=ci@example.com commit-tree -m "the tested commit" "$commit^{tree}")
+git push -q "$served/main.git" "$tip:refs/heads/main"
+sudo chown -R root:root "$served"
+from=("SERVED=$served" "BASH_ENV=$PWD/fleet/root/ci-served.sh")
+# A case that still wants the network fails here on every run, not in GitHub's next outage.
+echo "0.0.0.0 github.com raw.githubusercontent.com codeload.github.com api.github.com" | sudo tee -a /etc/hosts
+if curl -qs --max-time 20 -o /dev/null "$url"; then bad "the runner still reaches GitHub"; fi
+
+update() { root -c /usr/local/sbin/fleet-guard-update; }
+paste() { # what it said is in $out
+  local rc=0
+  root -euc "$body" 2>&1 | tee "$out" || rc=$?
+  ((rc == 0)) || bad "the paste failed (exit $rc): $(said "$out")"
+  pasted
 }
 
 step "stopped half way: the files are in, the timer is not on"
 rc=0
 # shellcheck disable=SC2016 # root's own shell expands it
-root -c 'source "$1/fleet/root/bootstrap.sh"; service() { echo "stopped at systemctl $1"; exit 9; }; main "$0"' "$commit" "$here" || rc=$?
-((rc == 9)) || bad "the stop did not stop it (exit $rc)"
+root -c 'source "$1/fleet/root/bootstrap.sh"; service() { echo "stopped at systemctl $1"; exit 9; }; main "$0"' "$commit" "$PWD" 2>&1 | tee "$out" || rc=$?
+((rc == 9)) || bad "it did not get to where it was to be stopped (exit $rc): $(said "$out")"
 [[ -e /usr/local/sbin/wsl-defrag ]] || bad "it stopped before any file"
 [[ ! -e /usr/local/lib/fleet-guard ]] || bad "it stopped too late"
 
@@ -86,8 +123,8 @@ first=$(state)
 
 step "the paste again"
 paste
-same || bad "a second run left something else"
-[[ -z $(sudo find "${files[@]}" \( ! -uid 0 -o -perm /022 -o -type l \)) ]] || bad "something is not root's alone"
+[[ $(state) == "$first" ]] || bad "a second run left something else"
+alone
 
 step "the timer, and a real compaction and cache drop"
 systemctl is-enabled wsl-defrag.timer
@@ -114,7 +151,7 @@ sudo systemctl start wsl-defrag.timer
 
 step "a changed file"
 # shellcheck disable=SC2016 # root's own shell expands it
-refused "a changed file" "is not the file this paste names" root -c 'source "$1/fleet/root/bootstrap.sh"; eval "real_$(declare -f fetch)"; fetch() { real_fetch "$@" && echo "# x" >>"$2"; }; main "$0"' "$commit" "$here"
+refused "a changed file" "is not the file this paste names" root -c 'source "$1/fleet/root/bootstrap.sh"; eval "real_$(declare -f fetch)"; fetch() { real_fetch "$@" && echo "# x" >>"$2"; }; main "$0"' "$commit" "$PWD"
 
 step "a link"
 sudo mv /usr/local/sbin/wsl-defrag /usr/local/sbin/kept
@@ -137,6 +174,8 @@ sudo chown root /usr/local/lib/fleet-guard/fleet_guard.py
 [[ $(state) == "$first" ]] || bad "the refusals left something else"
 
 step "the short command"
-update
-same || bad "the short command left something else"
+rc=0
+update 2>&1 | tee "$out" || rc=$?
+((rc == 0)) || bad "the short command failed (exit $rc): $(said "$out")"
+[[ $(state) == "$first" ]] || bad "the short command left something else"
 echo "all good"

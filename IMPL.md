@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch fix/ci-503 (#1138): one case of the root helpers' CI run downloads, the others read the checkout
+- **Slice**: `ci-root.sh checkout|GitHub`, two machines of one matrix job. The checkout half runs the same paste text; `ci-served.sh`, read through `BASH_ENV`, defines bash functions named `/usr/bin/curl` and
+  `/usr/local/sbin/fleet-guard-update` that serve the tested commit from disk, and the runner's `/etc/hosts` sends GitHub nowhere, so a new download in those cases fails on every run. `ci-lib.sh` reads the installer's output for the `::error::` line.
+- **Decided**: the GitHub half tries three times (waits of 60 and 120 s: GitHub's advice is a minute at least, then longer). GitHub's own 5xx at every try: a warning that names file, address and status, and the job passes.
+  No answer, a 4xx or anything else: it fails. `bootstrap.sh` and `fleet-guard-update` are unchanged, so no new paste.
+- **Left**: git's `could not fetch` (an outage between the updater's fetch and its reads) names no status, so it fails the job.
+- **Verify**: `python3 -I fleet/root/test_root.py`, the same with `--mutate`; CI's "Root helpers, installed for real (from ...)". Each case broken on purpose: a throwaway workflow on `proof/ci-503`.
+- **Next**: proof run, PR, a fresh reviewer, merge by the orchestrator.
+
 ## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
 - **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
 - **Decided**:
