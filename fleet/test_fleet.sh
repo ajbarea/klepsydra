@@ -8636,7 +8636,7 @@ for i in 1 2 3 4; do fsend "$p" "try me again" >/dev/null; fsend "$p" "another t
 check "#1048: a send that fails over and over is logged once for each text" \
   "$(jq -r 'select(.level == "WARN") | [.message, .event, .result, .text] | join("|")' "$FLEET_LOG")" \
   $'message not sent|fleet.send.not_sent|not-pasted|try me again\nmessage not sent|fleet.send.not_sent|not-pasted|another text'
-state snd '{"above":["idle"],"enter_ignore":3,"clear":true,"on_submit":"none"}'; settle
+state snd '{"above":["idle"],"enter_ignore":9,"clear":true,"on_submit":"none"}'; settle
 out=$(fsend "$p" "try me again")
 check "#1048: a new reason is logged at once, after the count of the last one" \
   "$out $(tail -n +3 "$FLEET_LOG" | jq -r '[.event, .result, .times // 0] | join("|")' | paste -sd' ')" \
