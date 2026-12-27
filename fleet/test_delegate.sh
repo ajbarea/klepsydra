@@ -133,7 +133,10 @@ while IFS= read -r line; do
     quote429) hist+=("  $(head -c 500 /dev/zero | tr '\0' x)" "> a quoted line" "  429 rate limit") ;;
     *) said="to: $line"; [[ -n $wrap ]] && said="(wrapped echo case)" # an answer that repeated the sent words would hide the echo
        if [[ $name == copilot ]]; then hist+=(" ● Copilot Fusion selected a model" " ● STUB ANSWER $name $said")
-       else hist+=("12.0k in | 750 out | 667 thinking" "● Read(TASK.md) (ctrl+o to expand)" "  STUB ANSWER $name $said"); fi ;;
+       else
+         grep -qx -- --remote-control "$rec/argv" && hist+=("> /remote-control" "  ⎿  Remote control on for this session." "     Hostname: stub-host" \
+           "     Open https://antigravity.google.com/r/STUB-LINK?p=c%2F0123456789" "     STUB-REST on another device to take over.")
+         hist+=("12.0k in | 750 out | 667 thinking" "● Read(TASK.md) (ctrl+o to expand)" "  STUB ANSWER $name $said"); fi ;;
   esac
   draw 0
 done
@@ -510,6 +513,8 @@ check "turn end: the orchestrator is told, through fleet send, with engine, stat
 ans="$work/state/delegate/$id/answer.md"
 check "the answer is captured outside the model: stamped, the stub's text, no tool or token lines" \
   "$(head -1 "$ans" | cut -c1-23)|$(has "$(cat "$ans")" 'STUB ANSWER agy to: Read TASK.md')|$(has "$(cat "$ans")" 'Read(TASK')|$(has "$(cat "$ans")" 'thinking')" "> Unverified lead from |yes|no|no"
+check "#448: the link that opens the session, drawn after the prompt and broken over two lines, is in no file of the lane" \
+  "$(grep -rlE 'STUB-(LINK|REST)|stub-host|remote-control$' "$work/state/delegate/$id" --exclude=argv | wc -l) $(tmux -L "$sock" capture-pane -p -t "$(jq -r .pane "$work/state/delegate/$id/meta.json" 2>/dev/null)" 2>/dev/null | grep -c STUB-LINK)" "0 1"
 check "fleet delegate read prints it" "$(bash "$delegate" read "$id" 2>/dev/null | grep -c 'STUB ANSWER')" "1"
 : >"$work/sent.log"
 check "a follow-up goes in once the lane is idle" "$(bash "$delegate" msg "$id" 'second question' 2>/dev/null)" "sent"

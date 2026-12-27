@@ -351,8 +351,10 @@ trust question, outside the deny rules, as tested). Because trust is the only ga
 
 agy's interactive windows start with `--remote-control`, as Claude's do, so the
 same Google account can open them from a phone; headless runs do not. A device
-that connects writes to this session, started with these settings, and Google's
-docs say it cannot change settings from there.
+that connects can pick a looser permission preset for the conversation
+([Google's docs](https://antigravity.google/docs/permissions.md)): Turbo turns the
+sandbox off and opens the whole file system to reads, while the deny rules below
+still win. `fleet delegate` keeps the session's link out of its files.
 
 | Engine | Lock |
 |---|---|
