@@ -1008,7 +1008,8 @@ window with the least room, or when a spent one comes back. Start opens the row'
 engine on its account (off while it is spent); **New button starts** in Settings picks the default. An
 engine not installed or not signed in stays listed, off, with the one command
 that fixes it. agy and Copilot start locked: read-only, no shell, in
-`launch_dir`. A spent Claude account (the app, from its readings) or agy quota
+`launch_dir`. agy starts with Remote Control on, so Google's Antigravity app
+or site can open the session. A spent Claude account (the app, from its readings) or agy quota
 group (the launcher, from agy's `/quota`) is refused even from a menu drawn
 before it ran out. A wall launch of Claude runs on your subscription only: it drops
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_PROFILE`, and refuses

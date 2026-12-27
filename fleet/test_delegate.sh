@@ -279,6 +279,7 @@ check "the answer is stamped an unverified lead with engine and model, then the 
 check "the call is in the fleet log, for the ledger" "$(grep -c '"message":"delegate call".*"engine":"agy"' "$FLEET_LOG")" "1"
 a=$(lastargs)
 check "lock agy: print mode, the model, a settings file and --sandbox" "$(has "$a" '^-p ')$(has "$a" '--model gemini-4-hydrogen-high')$(has "$a" '--sandbox')$(has "$a" '--settings')" "yesyesyesyes"
+check "#448: a print run has no Remote Control" "$(has "$a" '--remote-control')" "no"
 s="$STUB_DIR/$(last)/settings.json"
 check "lock agy: writes, the shell, MCP and the browser are denied, and nothing outside the workspace" \
   "$(jq -r '[.allowNonWorkspaceAccess, .enableTerminalSandbox, (.permissions.deny | sort | join(","))] | join(" ")' "$s")" \
@@ -502,6 +503,7 @@ check "#884: the engine's window wears none of the caller's agent names" "$(cat 
 check "#884: nor the tmux server it started" "$(tmux -L "$FLEET_SOCK" show-environment -g 2>/dev/null | grep -cE '^(KLEPSYDRA_(AGENT|SESSION)|KERYX_VOICE)=')" "0"
 a=$(tr '\n' ' ' <"$STUB_DIR/$(last)/argv")
 check "lock agy interactive: --sandbox and a settings file of its own, no -p" "$(has "$a" '--sandbox')$(has "$a" '--settings')$(has "$a" '^-p ')" "yesyesno"
+check "#448: an agy pane starts with Remote Control on" "$(has "$a" '--remote-control')" "yes"
 check "lock agy interactive: the lane's folder is the read-only snapshot" "$(cat "$STUB_DIR/$(last)/cwdmode") $(cat "$STUB_DIR/$(last)/files" | grep -c '\.env$')" "readonly 0"
 wait_sent 'turn=1'
 check "turn end: the orchestrator is told, through fleet send, with engine, status and the path" "$(head -1 "$work/sent.log") $(has "$(sent)" 'engine=agy status=ok turn=1')" "TO %5 yes"

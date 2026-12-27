@@ -176,6 +176,7 @@ before=$(windows)
 out=$(bash "$launch" new "$work/repos" agy gemini-3.8-flash-high 2>&1); rc=$?
 check "#323: an agy session starts in a window of its own, said so" "$rc $(( $(windows) - before )) $out" "0 1 Started a locked Antigravity session (gemini-3.8-flash-high) in $work/repos."
 check "#323: on the model asked for" "$(t list-panes -a -F '#{pane_start_command}' | grep -c -- "$work/bin/agy --model gemini-3.8-flash-high")" "1"
+check "#448: it starts with Remote Control on, to be opened from the phone" "$(t list-panes -a -F '#{pane_start_command}' | grep -- "$work/bin/agy" | grep -c -- "--remote-control")" "1"
 # The lock (agy-copilot lanes): every agy session the fleet starts is read-only, no shell, sandboxed.
 sf=$(t list-panes -a -F '#{pane_start_command}' | grep -o -- "--settings [^ ]*" | head -1 | cut -d' ' -f2 | tr -d "'\"")
 check "#323 lock: the session gets --sandbox and a settings file of its own, never AJ's" \
