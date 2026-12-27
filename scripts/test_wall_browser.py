@@ -11796,6 +11796,40 @@ def settings_late_read(wall):
     page.close()
 
 
+def settings_voices_settle(wall):
+    """A mode just saved is not yet what keryx does: the row says so, then shows
+    what keryx did, with no click or focus (#1176 review). Of two choices only
+    the newer one's end counts."""
+    page = open_app(wall, init=SETTINGS_ANSWERS + """
+      window.__ends = [];
+      window.__answers.set_voices_mode = (a) => ({ tick: a.mode, says: 'Saved; keryx is being set.', setting: true });
+      window.__answers.voices_settled = () => new Promise((r) => window.__ends.push(r));
+    """, path="src/wall.html#settings")
+    row = "() => [document.querySelector('#row-voices_mode [aria-checked=true]')?.dataset.value ?? null, document.getElementById('note-voices_mode').textContent]"
+    page.wait_for_function("document.getElementById('note-voices_mode').textContent.startsWith('keryx now')")
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_function("window.__ends.length === 1")
+    got = page.evaluate(row)
+    wall.check(got == ["everyone", "Saved; keryx is being set."], "a mode just saved says keryx is being set", got)
+    page.click("#row-voices_mode [data-value=heph]")
+    page.wait_for_function("window.__ends.length === 2")
+    page.evaluate("() => { window.__answers.get_voices_mode = { tick: 'off', says: 'keryx now: Off; saved: Orchestrator only' }; window.__ends[0](); }")
+    page.wait_for_timeout(150)
+    got = page.evaluate(row)
+    wall.check(got == ["heph", "Saved; keryx is being set."], "the end of an older choice's run changes nothing", got)
+    page.evaluate("window.__ends[1]()")
+    page.wait_for_timeout(150)
+    got = page.evaluate(row)
+    wall.check(got == ["off", "keryx now: Off; saved: Orchestrator only"], "once the run has ended the row shows what keryx does", got)
+    page.click("#row-voices_mode [data-value=everyone]")
+    page.wait_for_function("window.__ends.length === 3")
+    page.evaluate("() => { window.__answers.get_voices_mode = () => Promise.reject('no answer'); window.__ends[2](); }")
+    page.wait_for_timeout(150)
+    got = page.evaluate(row)
+    wall.check(got == [None, "Not read: no answer"], "what keryx does could not be read: no mode is shown as set", got)
+    page.close()
+
+
 def settings_slow_theme(wall):
     """A character set whose file never answers holds no other pick back: it
     says it is loading, and a later pick is worn and saved at once."""
@@ -13313,6 +13347,7 @@ def main() -> int:
             settings_preview_after_click,
             settings_by_hash,
             settings_late_read,
+            settings_voices_settle,
             settings_text_and_reset,
             settings_keys_and_place,
             settings_accessible,
