@@ -10,6 +10,22 @@
 - **Verify**: `bash hooks/test_fleet.sh`; `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-model.test.js src/fleet-sessionview.test.js`; `cargo test -p klepsydra-fleet`.
 - **Next**: review, green CI, merge, install the hook, build the app.
 
+## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides
+- **Slice**: `src/fleet/grip.js` + `grip.css` are the one handle, taken out of the side drawer, which uses it now; it knows a drag, a key and a double click, and nothing of sizes. `src/fleet/viewsplit.js` has the session view's limits and what is kept.
+- **Decided**:
+  - Limits, the same rule for every window: the words keep 400 px (a line of about 45 characters, the foot's buttons on one row); the picture is never wider than it is high, or a square scene would lose its foot; never narrower than 0.3 of its height for a whole figure (a theme's `stand`), 0.5 for a face or an emblem that fills its picture (DiceBear, Professions). Read off sheets of every picture of the three themes.
+  - A picture covers its column at every width, so no band can show. A worker's tall cut-out has no more scene to give: he grows to a half figure. The square scenes show more.
+  - Kept as the picture's share of the view (`klepsydra.session.split`), not of the app's window: the view is 1240 px at most, so a share of a wide window would be too narrow in half a screen. A window or a picture that allows less shows less and forgets nothing.
+  - The first split is the style sheet's own, but where it cut a face that fills its picture (half a screen: 378 px, now 430).
+  - Only the pointer that took the handle moves it (`pointerId`): `isPrimary` is false for a finger that comes down after a palm, and the drag stuck (r1).
+  - The phone's page has no handle, however wide it is.
+  - The drawers' handle says nothing in a tooltip: their Full screen button shows at that place.
+  - The second click of a double click on a card can land on the handle that the first brought there: the page stops that `dblclick`, as it does the click.
+- **Left**: WCAG 2.5.7 wants a way without a drag for a pointer alone; a drawer has its Full screen button, this handle has only its double click. A face that fills its picture has no handle in a window under 926 px (at full height), where neither side can give 48 px. The "?" sheet has no part for the session view, so its handle's keys are in the README alone.
+- **Verify**: `node --test src/fleet-grip.test.js src/fleet-viewsplit.test.js src/fleet-sidepanel.test.js src/fleet-drawers.test.js`; `scripts/test_wall_browser.py session_split session_view every_drawer ledger_snaps_by_drag ledger_separator_snaps_by_keyboard`.
+- **Reviewed**: r1 (fresh Opus, 2a3c720e): 1 Should-fix (a finger down after a palm left the drag stuck), 7 nits (rules without a test, no line in high contrast at rest, docs); all fixed. r2 (94006d49): clean; 3 nits, two fixed (a key or a drag against a limit overwrote the kept share; no test held a second pointer off), one left (above).
+- **Next**: #1180: a look at r2's fixes, green CI, merge. The app needs a build.
+
 ## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
 - **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
 - **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.
@@ -28,7 +44,7 @@
 - **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing. In Streams, Tab to a lane whose name is cut (58 letters at 500 px) shows its card and the tooltip side by side: a pinned lane has no card, so the tooltip stays. A text that becomes cut under a pointer that rests on it says so once the pointer has left and come back.
 - **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
 - **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left). r2 (fresh Opus, 8d15dd5d): clean, one nit (Left). CI on 5d1b36ee: four browser cases still read `title` (`ci_watch`, `partial_mark`, `drawer_tables`, `ask_keeps_the_tool_name`); they read the app's tooltip now, and `ci_watch` hovers it.
-- **Next**: green CI, merge. The app needs a build.
+- **Merged** Dec 27, 2026 (#1169); #1127 is closed. The app needs a build.
 
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
 - **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.

@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="fleet/wall.css" />
 <link rel="stylesheet" href="fleet/cards.css" />
 <link rel="stylesheet" href="fleet/grow.css" />
+<link rel="stylesheet" href="fleet/grip.css" />
 <link rel="stylesheet" href="fleet/sidepanel.css" />
 <link rel="stylesheet" href="fleet/rooms.css" />
 <link rel="stylesheet" href="fleet/clock.css" />
@@ -199,9 +200,9 @@
   <main id="settings" class="settings-view" aria-labelledby="settings-title" hidden></main>
   <p id="live" class="visually-hidden" aria-live="polite"></p>
   <dialog id="portrait" aria-labelledby="portrait-name">
-    <div class="stands"><img class="full" alt="" /></div>
+    <div class="stands" id="portrait-stands"><img class="full" alt="" /></div>
     <div class="told">
-      <div class="view-text" tabindex="0" role="group" aria-labelledby="portrait-name">
+      <div class="view-text" tabindex="0" autofocus role="group" aria-labelledby="portrait-name">
         <div class="caption">
           <div><h2 id="portrait-name"></h2><p class="epithet"></p></div>
           <p class="view-state"><span class="mark"></span><span class="words"></span></p>
