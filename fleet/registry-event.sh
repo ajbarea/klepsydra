@@ -28,14 +28,14 @@ on_event() {
       row=$(awk -F'\t' -v s="$sid" '$4 == s { print; exit }' "$REGISTRY")
       [[ -n $row ]] || return 0
       name=$(cut -f2 <<<"$row")
-      record_finished "$row" && flog INFO "finish recorded at the session's end" name="$name" session="$sid" reason="$why"
+      record_finished "$row" && flog INFO "finish recorded at the session's end" event=fleet.registry.finish_recorded name="$name" session="$sid" reason="$why"
       ;;
     SessionStart)
       [[ $why != compact ]] || return 0
       if [[ $why == clear && $cleared =~ ^[0-9a-f-]{36}$ && $pane =~ ^%[0-9]+$ ]]; then
         name=$(awk -F'\t' -v p="$pane" -v s="$cleared" '$1 == p && $4 == s { print $2; exit }' "$REGISTRY")
         if [[ -n $name ]] && set_session_now "$pane" "$cleared" "$sid"; then
-          flog INFO "registry follows a /clear" name="$name" pane="$pane" from="$cleared" session="$sid"
+          flog INFO "registry follows a /clear" event=fleet.registry.session_changed name="$name" pane="$pane" from="$cleared" session="$sid"
         fi
       fi
       # Only an agent's row: a `fleet done` record (its row gone) stays, so a
@@ -43,15 +43,15 @@ on_event() {
       awk -F'\t' -v s="$sid" '$4 == s { f = 1 } END { exit !f }' "$REGISTRY" || return 0
       # A finished row runs again: it takes its pane back.
       if [[ $pane =~ ^%[0-9]+$ ]] && restore_pane "$sid" "$pane"; then
-        flog INFO "a finished agent's session started again; its row takes its pane back" session="$sid" pane="$pane"
+        flog INFO "a finished agent's session started again; its row takes its pane back" event=fleet.registry.row_restored session="$sid" pane="$pane"
       fi
-      n=$(forget_finished "$sid") && (( n > 0 )) && flog INFO "recorded finish dropped: the session started again" session="$sid" source="$why" lines="$n"
+      n=$(forget_finished "$sid") && (( n > 0 )) && flog INFO "recorded finish dropped: the session started again" event=fleet.registry.finish_dropped session="$sid" source="$why" lines="$n"
       if unpaused "$sid" && drop_unpaused "$sid"; then
-        flog INFO "unpause dropped: the session started again" session="$sid" source="$why"
+        flog INFO "unpause dropped: the session started again" event=fleet.registry.unpause_dropped session="$sid" source="$why"
       fi
       ;;
   esac
   return 0
 }
-with_registry on_event || flog WARN "registry event not applied: the registry lock was held" event="$event" session="$sid"
+with_registry on_event || flog WARN "registry event not applied: the registry lock was held" event=fleet.registry.event_not_applied hook_event="$event" session="$sid"
 exit 0

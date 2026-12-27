@@ -166,10 +166,10 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   xargs -0 -r rm -f -- <"$list"
   SNAP_BINARY=$(( nul + big ))
   if (( dropped )); then
-    flog INFO "snapshot: files withheld for looking like a credential" count="$dropped" files="$(tr '\0' ' ' <"$list" | sed "s|$snap/||g" | cut -c1-300)"
+    flog INFO "snapshot: files withheld for looking like a credential" event=fleet.delegate.files_withheld count="$dropped" files="$(tr '\0' ' ' <"$list" | sed "s|$snap/||g" | cut -c1-300)"
     SNAP_DROPPED=$dropped
   fi
-  (( SNAP_BINARY )) && flog INFO "snapshot: binary or oversized files withheld" count="$SNAP_BINARY"
+  (( SNAP_BINARY )) && flog INFO "snapshot: binary or oversized files withheld" event=fleet.delegate.files_withheld count="$SNAP_BINARY"
   rm -f -- "${list:?}"
   mb=$(du -sm -- "$snap" | cut -f1)
   (( mb <= SNAP_MAX_MB )) || { snap_refuse snapshot_size "the snapshot of $top is ${mb} MB, over the ${SNAP_MAX_MB} MB limit" "${mb} MB > ${SNAP_MAX_MB} MB"; return 1; }
@@ -227,7 +227,7 @@ notify() { # ID TEXT: tell the orchestrator (or the pane that asked) through fle
   [[ -n $pane ]] || return 0
   got=$("$SEND" "$pane" - <<<"$2" 2>/dev/null) || true
   meta_set "$id" notified="${got:-failed}"
-  flog INFO "delegate notified" id="$id" pane="$pane" result="${got:-failed}"
+  flog INFO "delegate notified" event=fleet.delegate.notified id="$id" pane="$pane" result="${got:-failed}"
 }
 
 # Where a notification goes: the pane that asked if it is on the fleet's tmux
@@ -301,7 +301,7 @@ cmd_print() { # args after option parsing
   done
   drop_snapshot "$snap"
   if [[ -z $used ]]; then
-    flog WARN "delegate: no engine available" id="$id" kind="$kind" note="$note"
+    flog WARN "delegate: no engine available" event=fleet.delegate.no_engine id="$id" kind="$kind" note="$note"
     report "$id" - - unavailable "$dir" "${note:-none}"
     return 3
   fi
@@ -318,7 +318,7 @@ cmd_print() { # args after option parsing
   # Both engines out: say so, never fall to Claude.
   if [[ $ENGINE == auto && ( $status == limit || $status == auth || $status == denied ) ]]; then status="both-out"; fi
   meta_set "$id" engine="$used" model="$model" status="$status" secs="$((SECONDS - t0))" tried="${note%,}"
-  flog INFO "delegate call" id="$id" engine="$used" model="$model" kind="$kind" mode=print status="$status" secs="$((SECONDS - t0))" path="$out"
+  flog INFO "delegate call" event=fleet.delegate.called id="$id" engine="$used" model="$model" kind="$kind" mode=print status="$status" secs="$((SECONDS - t0))" path="$out"
   # An engine that could not do the task answers, and says so in its first lines
   # (a lane that could not open a URL would otherwise read as ok).
   local blocked
@@ -414,7 +414,7 @@ cmd_interactive() {
   if [[ $st != idle ]]; then
     meta_set "$id" status="$st"
     pane_screen "$pane" >"$dir/screen.txt"
-    flog WARN "delegate: lane did not reach its prompt" id="$id" engine="$engine" state="$st"
+    flog WARN "delegate: lane did not reach its prompt" event=fleet.delegate.lane_not_ready id="$id" engine="$engine" state="$st"
     t kill-window -t "$pane" 2>/dev/null; drop_snapshot "$snap"
     report "$id" "$engine" "$model" "${st/unknown/error}" "$dir/screen.txt"
     return 1
@@ -423,7 +423,7 @@ cmd_interactive() {
     meta_set "$id" status=not-delivered; t kill-window -t "$pane" 2>/dev/null; drop_snapshot "$snap"
     report "$id" "$engine" "$model" not-delivered "$dir"; return 1; }
   meta_set "$id" status=working turn=0
-  flog INFO "delegate lane started" id="$id" engine="$engine" model="$model" kind="$kind" pane="$pane" window="$name"
+  flog INFO "delegate lane started" event=fleet.delegate.lane_started id="$id" engine="$engine" model="$model" kind="$kind" pane="$pane" window="$name"
   start_watcher "$id"
   report "$id" "$engine" "$model" working "$dir/answer.md" "pane=$pane window=$name"
 }
@@ -450,7 +450,7 @@ cmd_watch() { # ID
     sleep "$POLL"
     if ! lane_pane "$id" >/dev/null; then
       meta_set "$id" status=gone
-      flog WARN "delegate lane gone" id="$id" engine="$engine"
+      flog WARN "delegate lane gone" event=fleet.delegate.lane_gone id="$id" engine="$engine"
       notify "$id" "[fleet delegate] $id engine=$engine status=gone: the window closed (answer so far: $dir/answer.md)"
       return 0
     fi
@@ -464,7 +464,7 @@ cmd_watch() { # ID
           flog WARN "delegate: Copilot's monthly quota is spent; marked until its reset" event=fleet.delegate.spent id="$id" engine=copilot
         { stamp "$engine" "$(meta_get "$id" model)"; eng_answer "$engine" "$screen" "$(meta_get "$id" prompt)"; } >"$dir/answer.md"
         meta_set "$id" status="$st"
-        flog WARN "delegate lane stopped on a limit" id="$id" engine="$engine" state="$st"
+        flog WARN "delegate lane stopped on a limit" event=fleet.delegate.lane_limited id="$id" engine="$engine" state="$st"
         notify "$id" "[fleet delegate] $id engine=$engine status=$st: the lane stopped (screen: $dir/screen.txt; the reply is in $dir/answer.md in case it is an answer that mentions a limit). Re-run with the other engine."
         return 0 ;;
       idle)
@@ -478,7 +478,7 @@ cmd_watch() { # ID
           cp -f -- "$dir/answer-$turn.md" "$dir/answer.md"
           printf '%s\n' "$screen" >"$dir/screen.txt"
           meta_set "$id" status=idle turn="$turn"
-          flog INFO "delegate turn done" id="$id" engine="$engine" turn="$turn" path="$dir/answer.md"
+          flog INFO "delegate turn done" event=fleet.delegate.turn_done id="$id" engine="$engine" turn="$turn" path="$dir/answer.md"
           notify "$id" "[fleet delegate] $id engine=$engine status=ok turn=$turn answer=$dir/answer.md (an unverified lead: read it, verify what you use; follow up: fleet delegate msg $id TEXT)"
           return 0
         fi ;;
@@ -489,7 +489,7 @@ cmd_watch() { # ID
       meta_set "$id" status=timeout
       # The last reply on screen, whatever turn it belongs to, labeled: the prompt's echo never matched.
       { stamp "$engine" "$(meta_get "$id" model)"; echo "Best effort after a timeout (no echo of the prompt sent was matched): the last reply on screen, perhaps an earlier turn's."; echo; eng_answer "$engine" "$screen"; } >"$dir/answer-unverified.md"
-      flog WARN "delegate lane timed out" id="$id" engine="$engine" secs="$((SECONDS - started))"
+      flog WARN "delegate lane timed out" event=fleet.delegate.lane_timed_out id="$id" engine="$engine" secs="$((SECONDS - started))"
       notify "$id" "[fleet delegate] $id engine=$engine status=timeout after ${TURN_TIMEOUT}s (screen: $dir/screen.txt; best effort: $dir/answer-unverified.md)"
       return 0
     fi
@@ -548,7 +548,7 @@ cmd_stop() { # ID
   if pane=$(lane_pane "$id"); then t kill-window -t "$pane" 2>/dev/null; fi
   drop_snapshot "$DEL_ROOT/$id/work"
   meta_set "$id" status=stopped
-  flog INFO "delegate lane stopped by request" id="$id"
+  flog INFO "delegate lane stopped by request" event=fleet.delegate.lane_stopped id="$id"
   echo stopped
 }
 
@@ -651,7 +651,7 @@ fi
 
 avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
 if (( avail < ${FLEET_MIN_AVAIL_MB:-3000} )); then
-  flog WARN "delegate held: too little memory" avail_mb="$avail"
+  flog WARN "delegate held: too little memory" event=fleet.delegate.held avail_mb="$avail"
   echo "HOLD: only ${avail} MiB available" # logcheck: ignore[stderr-for-errors] # the result line callers read; flog has it on stderr
   exit 2
 fi

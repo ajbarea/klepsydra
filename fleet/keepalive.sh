@@ -169,11 +169,11 @@ case ${1:-} in
     mkdir -p -- "$FLEET_STATE" || exit 1
     exec 9>>"$FLEET_STATE/.keepalive.lock"
     flock -w 120 9 || { err "a keepalive pass held its lock for 2 min; try again"; exit 1; }
-    if [[ $1 == off ]]; then : >"$OFF_F" && flog INFO "keepalive paused" && echo "keepalive paused: fleet keepalive on resumes it"; exit; fi
+    if [[ $1 == off ]]; then : >"$OFF_F" && flog INFO "keepalive paused" event=fleet.keepalive.paused && echo "keepalive paused: fleet keepalive on resumes it"; exit; fi
     # on also ends an all-spent quiet: AJ may have just added room. It is no pass:
     # the span, its watch, the doctor's flag and the last pass's time stay as they were.
     rm -f -- "${OFF_F:?}" && load && S[quiet_until]="" && WATCH=${S[orch_watch]:-} TROUBLE=${S[orch_down]:-} KEEP_RUN=1 save "resumed" &&
-      flog INFO "keepalive resumed" && echo "keepalive resumed"; exit ;;
+      flog INFO "keepalive resumed" event=fleet.keepalive.resumed && echo "keepalive resumed"; exit ;;
   status) [[ -e $OFF_F ]] && echo "paused (fleet keepalive on resumes it)"; load; for k in "${KEYS[@]}"; do [[ -n ${S[$k]:-} ]] && echo "$k=${S[$k]}"; done; exit 0 ;;
   '') ;;
   *) err "$USAGE"; exit 2 ;;
@@ -186,7 +186,7 @@ close_span() { # [END]: end the open idle span (at END, now by default), logging
   (( since )) || return 0
   mins=$(( (end - since) / 60 ))
   if (( end - since > SPAN_S )); then
-    flog WARN "idle span ended" reason="$reason" since="$(when "$since")" minutes="$mins"
+    flog WARN "idle span ended" event=fleet.keepalive.idle_ended reason="$reason" since="$(when "$since")" minutes="$mins"
     S[span_reason]=$reason S[span_start]=$since S[span_end]=$end
   fi
   S[idle_since]="" S[idle_reason]="" S[idle_logged]=""
@@ -230,7 +230,7 @@ idle() { # REASON: this pass found the fleet idle for REASON
   fi
   [[ $1 == miss ]] || reset_cycle
   if (( now - $(num idle_since) > SPAN_S )) && [[ -z ${S[idle_logged]:-} ]]; then
-    flog WARN "idle span over $((SPAN_S / 60)) min" reason="$1" since="$(when "$(num idle_since)")" minutes="$(( (now - $(num idle_since)) / 60 ))"
+    flog WARN "idle span over $((SPAN_S / 60)) min" event=fleet.keepalive.idle_long reason="$1" since="$(when "$(num idle_since)")" minutes="$(( (now - $(num idle_since)) / 60 ))"
     S[idle_logged]=1
   fi
 }
@@ -321,11 +321,11 @@ engine_events() {
     # Once: a line that could not be written is logged, not tried every pass.
     w=yes; needs_you add "- 🔴 **$name is dead**: $why. Work routed to it fails until it is fixed (fleet doctor)." "<!-- keepalive:$name -->" || w=no
     told+="$name "
-    flog ERROR "keepalive: an engine is dead; AJ told" engine="$name" why="$why" written="$w"
+    flog ERROR "keepalive: an engine is dead; AJ told" event=fleet.keepalive.engine_dead engine="$name" why="$why" written="$w"
   done <<<"$DEAD"
   for e in $told; do
     [[ $now_dead == *" $e "* ]] && continue
-    needs_you drop "<!-- keepalive:$e -->" && { told=${told/ $e / }; flog INFO "keepalive: an engine is well again" engine="$e"; }
+    needs_you drop "<!-- keepalive:$e -->" && { told=${told/ $e / }; flog INFO "keepalive: an engine is well again" event=fleet.keepalive.engine_well engine="$e"; }
   done
   told=$(xargs <<<"$told")
   S[dead_told]=$told
@@ -484,7 +484,7 @@ orch_escalate() { # WHY [now]: "now" skips the 2 x WAIT_S wait
   [[ ${2:-} == now ]] || (( now - $(num orch_bad_since) >= 2 * WAIT_S )) || return 0
   w=yes; needs_you add "- 🔴 **Fleet orchestrator down**: $1; in trouble since $(when "$(num orch_bad_since)"); keepalive cannot bring him back on its own." "$ORCH_MARK" || w=no
   S[orch_told]=1
-  flog ERROR "keepalive: the orchestrator stays down; AJ told" why="$1" written="$w"
+  flog ERROR "keepalive: the orchestrator stays down; AJ told" event=fleet.keepalive.orchestrator_down why="$1" written="$w"
 }
 # He is back (or running somewhere the fleet can see): the trouble and its line
 # end, but only once he has stayed up 2 x RECOVER_GAP_S after keepalive's last
@@ -498,13 +498,13 @@ orch_fine() {
 # A nudge postponed: he is at work, or a prompt reached him, so the next step
 # waits WAIT_S from now; the count stays (only an outcome answers a nudge).
 postpone() { # WHY
-  [[ -n ${S[postponed]:-} ]] || flog INFO "keepalive nudge postponed" pane="$OPANE" why="$1" nudges="$(num nudges)"
+  [[ -n ${S[postponed]:-} ]] || flog INFO "keepalive nudge postponed" event=fleet.keepalive.nudge_postponed pane="$OPANE" why="$1" nudges="$(num nudges)"
   S[postponed]=$now
 }
 # A nudge answered by an outcome (open work fell): the next comes WAIT_S from now,
 # as a first, and AJ's line goes.
 answered() { # WHY
-  flog INFO "keepalive nudge answered" pane="$OPANE" why="$1" nudges="$(num nudges)"
+  flog INFO "keepalive nudge answered" event=fleet.keepalive.nudge_answered pane="$OPANE" why="$1" nudges="$(num nudges)"
   S[nudges]="" S[nudged_at]=$now S[nudged_first]="" S[nudged_work]="" S[postponed]=""
   (( $(num pushed) )) && needs_you drop && S[pushed]=""
 }
@@ -527,9 +527,9 @@ if [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi
 engine_events
 case $ORCH in
   outside) orch_fine; save "the orchestrator runs outside the fleet's tmux: nothing to nudge or recover"; exit 0 ;;
-  unsure) [[ ${S[last_result]:-} == "orchestrator unclear"* ]] || flog WARN "orchestrator unclear: live sessions belong to no agent and none is on record as Heph (orchestrator.pane)"
+  unsure) [[ ${S[last_result]:-} == "orchestrator unclear"* ]] || flog WARN "orchestrator unclear: live sessions belong to no agent and none is on record as Heph (orchestrator.pane)" event=fleet.keepalive.orchestrator_unclear
     orch_trouble "orchestrator unclear: live sessions belong to no agent and none is on record as Heph"; exit 0 ;;
-  unread) [[ ${S[last_result]:-} == "orchestrator unknown"* ]] || flog WARN "orchestrator unknown: fleet recover --dry-run gave no verdict"
+  unread) [[ ${S[last_result]:-} == "orchestrator unknown"* ]] || flog WARN "orchestrator unknown: fleet recover --dry-run gave no verdict" event=fleet.keepalive.orchestrator_unknown
     orch_trouble "orchestrator unknown: fleet recover --dry-run gave no verdict"; exit 0 ;;
 esac
 # A nudge cycle belongs to the orchestrator it nudged: a new one (recovered by
@@ -538,34 +538,34 @@ if [[ $ORCH == alive && -n ${S[nudged_sid]:-} && ${S[nudged_sid]} != "$OSID" ]];
 # His file gone while he runs: alive, so no recover; the pass goes on and a nudge
 # (whose prompt the hook records) brings his file back.
 if [[ $ORCH == dead ]] && orch_runs; then
-  [[ ${S[last_result]:-} == *"file gone"* ]] || flog WARN "orchestrator's session file is gone but he still runs: not recovered, nudged as usual" pane="$(orchestrator)" session="$RUN_SID"
+  [[ ${S[last_result]:-} == *"file gone"* ]] || flog WARN "orchestrator's session file is gone but he still runs: not recovered, nudged as usual" event=fleet.keepalive.session_file_gone pane="$(orchestrator)" session="$RUN_SID"
   ORCH=alive OPANE=$(orchestrator) OSID=$RUN_SID FILE_GONE=1
 fi
 [[ $ORCH == alive ]] && orch_fine
 if [[ $ORCH == dead ]]; then
   room_on
   if [[ -z $ROOM ]]; then
-    flog INFO "orchestrator gone, but no engine has room: not recovering" pane="$OPANE"
+    flog INFO "orchestrator gone, but no engine has room: not recovering" event=fleet.keepalive.recover_held pane="$OPANE"
     save "orchestrator gone: no engine has room, so no recover"; exit 0
   fi
   WATCH=1 # every branch below watches him down
   if [[ -s $PENDING && -n $(find "$PENDING" -mmin -120 2>/dev/null) ]] ||
     [[ $($SYSTEMCTL --user is-active fleet-tmux-watch.service 2>/dev/null) == @(active|activating) ]]; then
-    flog INFO "orchestrator gone; tmux-watch's recover is pending, so it is left to that" pane="$OPANE"
+    flog INFO "orchestrator gone; tmux-watch's recover is pending, so it is left to that" event=fleet.keepalive.recover_held pane="$OPANE"
     orch_trouble "orchestrator gone: tmux-watch's recover is pending"; exit 0
   elif w=$(unseen_workers | head -n 1) && [[ -n $w ]]; then
     [[ ${S[last_result]:-} == "orchestrator gone: held off by worker $w"* ]] ||
-      flog WARN "orchestrator gone, but worker $w still runs with its session file gone: not recovering (a second copy would start)" pane="$OPANE"
+      flog WARN "orchestrator gone, but worker $w still runs with its session file gone: not recovering (a second copy would start)" event=fleet.keepalive.recover_held pane="$OPANE"
     orch_trouble "orchestrator gone: held off by worker $w, which still runs with its session file gone"; exit 0
   elif ! flock -n "$FLEET_STATE/.recover.lock" true 2>/dev/null; then
-    flog INFO "orchestrator gone; another fleet recover is running" pane="$OPANE"
+    flog INFO "orchestrator gone; another fleet recover is running" event=fleet.keepalive.recover_held pane="$OPANE"
     orch_trouble "orchestrator gone: another fleet recover is running"; exit 0
   elif (( now - $(num recover_at) < RECOVER_GAP_S )); then
-    flog INFO "orchestrator gone; fleet recover already tried at $(hm "$(num recover_at)")" pane="$OPANE"
+    flog INFO "orchestrator gone; fleet recover already tried at $(hm "$(num recover_at)")" event=fleet.keepalive.recover_held pane="$OPANE"
     orch_trouble "orchestrator gone: fleet recover tried at $(hm "$(num recover_at)") and he is still gone"; exit 0
   else
     if ! fleet_interop; then
-      flog ERROR "orchestrator gone; fleet recover needs Windows interop" pane="$OPANE" why="$INTEROP_WHY"
+      flog ERROR "orchestrator gone; fleet recover needs Windows interop" event=fleet.keepalive.recover_impossible pane="$OPANE" why="$INTEROP_WHY"
       orch_trouble "orchestrator gone: recover not run, $INTEROP_WHY"; exit 1
     fi
     # Decided again under the tick lock: a move that held it has written the new
@@ -575,25 +575,25 @@ if [[ $ORCH == dead ]]; then
     fi
     orch_state
     if [[ $ORCH != dead ]]; then
-      flog INFO "orchestrator back on record under the tick lock (a move finished); no recover" pane="$OPANE" state="$ORCH"
+      flog INFO "orchestrator back on record under the tick lock (a move finished); no recover" event=fleet.keepalive.orchestrator_back pane="$OPANE" state="$ORCH"
       save "orchestrator on record again after a move: no recover"; exit 0
     fi
     prev_recover=$(num recover_at)
     S[recover_at]=$now
     save "recovering"
-    flog WARN "orchestrator gone; running fleet recover" pane="$OPANE" room="$ROOM"
+    flog WARN "orchestrator gone; running fleet recover" event=fleet.keepalive.recover_started pane="$OPANE" room="$ROOM"
     out=$(recover_run "$RECOVER" 2>&1); rc=$?
     # The recovered orchestrator starts a nudge cycle of its own.
     reset_cycle
     if (( rc != 0 )) && grep -q 'another fleet recover is running' <<<"$out"; then
       # Someone else's recover (AJ, Heph, tmux-watch) holds its lock: theirs counts, ours is tried next pass.
       S[recover_at]=$prev_recover # theirs ran, not ours: the last one of ours stands
-      flog INFO "orchestrator gone; another fleet recover is running" pane="$OPANE"
+      flog INFO "orchestrator gone; another fleet recover is running" event=fleet.keepalive.recover_held pane="$OPANE"
       orch_trouble "orchestrator gone: another fleet recover is running"; exit 0
     fi
     # Exit 0 with an agent NOT STARTED (tmux-watch reads that as a failure too), or the orchestrator not recovered, is a failure.
     if (( rc == 0 )) && ! grep -qE 'NOT STARTED|not recovered: orchestrator' <<<"$out"; then
-      flog INFO "fleet recover finished" result="$(tr '\n' ';' <<<"$out")"
+      flog INFO "fleet recover finished" event=fleet.keepalive.recover_finished result="$(tr '\n' ';' <<<"$out")"
       # Not fine yet: recover counts a launch whose session dies at once. Only a
       # pass that sees him ends the trouble (orch_fine), so one crashing after
       # every recover still reaches AJ.
@@ -602,7 +602,7 @@ if [[ $ORCH == dead ]]; then
       (( $(num orch_recovers) >= 2 )) && orch_escalate "he went down again after each of $(num orch_recovers) fleet recovers" now
       save "orchestrator recovered (fleet recover ran)"
     else
-      flog ERROR "fleet recover did not bring everyone back" exit="$rc" result="$(tr '\n' ';' <<<"$out")"
+      flog ERROR "fleet recover did not bring everyone back" event=fleet.keepalive.recover_failed exit="$rc" result="$(tr '\n' ';' <<<"$out")"
       orch_trouble "orchestrator gone: fleet recover exited $rc$(grep -qE 'NOT STARTED|not recovered: orchestrator' <<<"$out" && echo ", not everyone back")$(grep -m1 -o 'the login on .* expired: .*claude auth login' <<<"$out" | sed 's/^/; /')"; exit 1
     fi
     exit 0
@@ -646,14 +646,14 @@ if [[ -z $room ]]; then
   S[quiet_until]=$earliest
   dead=$(cut -f1 <<<"$DEAD" | paste -sd, -)
   [[ -n $dead ]] && resets+="; dead: $dead"
-  [[ $was == "no room" ]] || flog WARN "all usage spent" resets="$resets" next_read="$(when "$earliest")"
+  [[ $was == "no room" ]] || flog WARN "all usage spent" event=fleet.keepalive.usage_spent resets="$resets" next_read="$(when "$earliest")"
   save "all usage spent: quiet until $(when "$earliest") ($resets)"
   exit 0
 fi
 
 read -r n qr <<<"$(work_count)"
 if [[ ! $n =~ ^[0-9]+$ ]]; then
-  flog WARN "open work unknown: GitHub did not answer whose issues, or which are labelled" label="$LABEL"
+  flog WARN "open work unknown: GitHub did not answer whose issues, or which are labelled" event=fleet.keepalive.work_unknown label="$LABEL"
   save "open work unknown (gh did not answer): nothing changed"; exit 0
 fi
 if (( n == 0 )); then
@@ -688,7 +688,7 @@ if (( nudges >= 2 )); then
     # Once: a line that could not be written is logged, not tried every pass.
     told=yes; needs_you add "- 🔴 $text" || told=no
     S[pushed]=1
-    flog ERROR "keepalive: two nudges unanswered; telling AJ" pane="$OPANE" items="$n" room="$room" written="$told"
+    flog ERROR "keepalive: two nudges unanswered; telling AJ" event=fleet.keepalive.nudges_unanswered pane="$OPANE" items="$n" room="$room" written="$told"
     save "miss: two nudges unanswered, needs-you line $( [[ $told == yes ]] && echo written || echo "NOT written")"
   else
     save "miss: second nudge sent at $(hm "$(num nudged_at)")"
@@ -716,13 +716,13 @@ msg="keepalive: $n items open, room on $room, nothing running: pick up next"
 got=$(printf '%s' "$msg" | bash "$SEND" "$OPANE" - 2>&1 {TICK_FD}>&- | tail -n 1)
 case $got in
   limited)
-    flog INFO "keepalive nudge held: the orchestrator is at a usage limit" pane="$OPANE"
+    flog INFO "keepalive nudge held: the orchestrator is at a usage limit" event=fleet.keepalive.nudge_held pane="$OPANE"
     save "miss: the orchestrator is at a usage limit; the resume service brings it back"; exit 0 ;;
 esac
 # A nudge counts once tried: a dialog or typing in the box (held, mixed) is the
 # kind of stall that should reach AJ.
 S[nudges]=$((nudges + 1)) S[nudged_at]=$now S[nudged_sid]=$OSID S[nudged_work]=${qr//\?/} S[postponed]=""
 (( nudges )) || S[nudged_first]=$now
-flog WARN "keepalive nudge" pane="$OPANE" nudge="${S[nudges]}" items="$n" room="$room" result="$got"
+flog WARN "keepalive nudge" event=fleet.keepalive.nudged pane="$OPANE" nudge="${S[nudges]}" items="$n" room="$room" result="$got"
 save "miss: nudge ${S[nudges]} ($got)"
 exit 0

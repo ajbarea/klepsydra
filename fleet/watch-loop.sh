@@ -195,7 +195,7 @@ deliver_locked() {
       continue
     fi
     if [[ ! $orch =~ ^%[0-9]+$ ]] || ! fleet_panes | grep -qx -- "$orch"; then
-      [[ $LAST_HELD == none ]] || flog WARN "watch: a wake waits: no live orchestrator pane on record" pane="${orch:-none}"
+      [[ $LAST_HELD == none ]] || flog WARN "watch: a wake waits: no live orchestrator pane on record" event=fleet.watch.held pane="${orch:-none}"
       LAST_HELD=none
       return 1
     fi
@@ -208,7 +208,7 @@ deliver_locked() {
         LAST_HELD=""
         ;;
       *)
-        [[ $LAST_HELD == "$got" ]] || flog WARN "watch: a wake not delivered; sent again next tick" pane="$orch" result="${got:-none}" line="$line"
+        [[ $LAST_HELD == "$got" ]] || flog WARN "watch: a wake not delivered; sent again next tick" event=fleet.watch.not_delivered pane="$orch" result="${got:-none}" line="$line"
         LAST_HELD=$got
         return 1
         ;;

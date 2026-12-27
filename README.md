@@ -770,8 +770,10 @@ three icons set the cards' size ([density](#density)). Split and Ledger, as icon
 Click a card anywhere outside its own buttons and links, or its figure from the keyboard, to open the
 whole session (#968): the character standing on the left, and on the right everything the card holds
 with its lines uncut: its latest message in full (up to 8,000 characters), your last prompt (its first
-300 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Escape, **Close** or
-a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
+300 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Drag the line between the two,
+or reach it with Tab and use Left, Right, Home and End, for a bigger picture or more of the words (#1171): a scene shows more of itself, a tall figure grows until it shows to the waist. It stops where a face would
+be cut or the words would get too narrow, is kept for every character, and a double click puts it back. A narrow window stacks the
+two, with no line to drag, and the phone's page has none either. Escape, **Close** or a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
 
@@ -1936,6 +1938,7 @@ python3 -I fleet/test_ci_watch.py        # CI watch: which runs count, triage on
 node --test src/*.test.js                # ramp, countdown, reconciliation, fleet model, faces, guards, logger
 npm run lint                             # Biome: no console.log, info or debug; pages log through src/log.js
 uvx ruff check                           # the Python scripts, logging rules included
+make lint                                # those two, an event name on every log call, and techne's logging standard
 (cd src-tauri && cargo test -p klepsydra-fleet)   # fleet reader, OTLP receiver, phone wall server and ledger
 bash scripts/build-windows.sh --check    # clippy and every Rust test, on Windows
 bash scripts/visual-check.sh             # screenshots every state, the strip and wall included
