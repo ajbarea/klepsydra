@@ -1462,6 +1462,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   background: var(--card-bg);
   border-top: 1px solid var(--card-line);
 }
+.wall[data-fit="brief"] .card :is(.note, .wrapup) { justify-self: stretch; } /* as wide as the card, or a long one runs out under the next card with no ellipsis */
 /* Over the name's row alone, never part of its height: an arrival moves no card, and the state stays readable under it.
    A cry that does not fit beside the name wraps out of sight, whole. */
 .wall[data-fit="brief"] .herald { position: absolute; inset: 0 0 auto; grid-row: 1; align-self: start; row-gap: 14px; height: 20px; line-height: 20px; overflow: clip; overflow-clip-margin: 8px; }

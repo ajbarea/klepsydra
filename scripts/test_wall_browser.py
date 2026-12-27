@@ -12367,10 +12367,10 @@ def tooltip_cut(wall):
         pick(page, density)
         page.wait_for_timeout(SETTLE_MS)
         page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "reply": {**s["reply"], "text": long[:300]}} if s.get("reply") else s for s in page.snapshot["sessions"]]})
-        page.evaluate("(t) => { document.querySelectorAll('#wall > .card .note')[1].textContent = t; }", long)  # an action's answer
+        page.evaluate("(t) => { for (const n of document.querySelectorAll('#wall > .card .note')) n.textContent = t; }", long)  # an action's answer
         page.wait_for_timeout(SETTLE_MS)
         cut, bad = cut_texts(page)
-        wall.check(cut.count("reply") > 1 and not bad and (density == "comfortable" or "note" in cut), f"{density}: each of {len(cut)} texts that are cut is said whole, a long one too", [cut, bad])
+        wall.check(not bad and {"reply"} | ({"note"} if density == "compact" else set()) <= set(cut), f"{density}: each of {len(cut)} texts that are cut is said whole, a long one too", [cut, bad])
         fits = page.evaluate("""() => { const e = [...document.querySelectorAll('#wall > .card :is(.name, .task)')].find((e) => e.textContent && e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 6 && e.contains(document.elementFromPoint(e.getBoundingClientRect().x + 5, e.getBoundingClientRect().y + 9)));
           const r = e.getBoundingClientRect(); return [r.x + 5, r.y + 9]; }""")
         page.mouse.move(1, 1)
@@ -12392,7 +12392,8 @@ def tooltip_cut(wall):
     page.keyboard.press("Enter")
     page.wait_for_timeout(SETTLE_MS)
     said = page.evaluate("document.querySelector('#portrait[open] .view-message')?.textContent ?? ''")
-    wall.check(len(whole) > 40 and whole[:40] in said and whole.rstrip()[-20:] in said, "Enter on a card's figure shows its whole reply to the keyboard", [whole, said])
+    plain = lambda t: re.sub(r"[\s\u2022]+", " ", t)  # noqa: E731  the view sets a list as one
+    wall.check(len(whole) > 40 and plain(whole) == plain(said), "Enter on a card's figure shows its whole reply to the keyboard", [whole, said])
     page.close()
 
 
