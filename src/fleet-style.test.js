@@ -502,7 +502,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   for (const decl of ["left: 0;", "top: 0;", "width: var(--stand-in);", "height: calc(var(--stand-h) - var(--stand-over));"]) assert.ok(look.includes(decl), decl);
   // The card holds the figure's part inside it, and its text starts past it (a cast card's text then wraps the figure, #821).
   const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)');
-  assert.doesNotMatch(card, /min-height/, "a worker's figure never sets its card's height (#824)");
+  assert.doesNotMatch(card, /min-height/, "the whole figure never sets a worker's card's height (#824): the least one, to its waist, is cards.css's (#1188)");
   const whole = block('.wall:not([data-density="compact"]) > .card.has-stand:is(.orchestrator, .has-loop):not(.slim)');
   assert.match(whole, /min-height: max\(var\(--stand-h\) - var\(--stand-over\) \+ 4px, var\(--least-h, 0px\)\);/, "and its widest borders: min-height is the border box");
   assert.match(card, /padding-left: var\(--text-from\);/);

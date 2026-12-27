@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch fix/figures-1186 (#1186, #1188): the orchestrator at the workers' scale, and a working figure to the waist
+- **Slice**: in the app his picture is as high as a worker's whole one wherever his card is no wider than theirs, cut by the bar as theirs is; what stands beside him in it passes behind his words. A worker's card in the scrolling layout has a least height, so that its figure shows to the waist with nothing said yet.
+- **Decided**:
+  - Heads are about the same share of the picture in all the art, so equal pictures give equal faces: one number for figure and face.
+  - His column (`fig`) and his picture (`art`) are two sizes now (`leadCell` in `cardfit.js`; `--art-w` for the scrolling layout in `wall.css`). Only his head must stay in the column.
+  - A card of two or more columns, or alone, keeps its form, column and words as they were (the issue's "Keep"); he shows as much height as they do there, though his whole picture may be smaller.
+  - The ring round the letters and the ground behind them (`--veil`) are one rule in `wall.css` for the phone (#1155) and the app. The ground is behind the words only, so the anvil stays as it is drawn.
+  - The least height comes from the figure: `--waist` of the art, less what rises over the card, plus the bar. A finished card stays small.
+- **Verify**: `node --test src/fleet-placing.test.js src/fleet-style.test.js`; `scripts/test_wall_browser.py orchestrator_as_large_as_they few_words_show_the_figure figure_stands_on_its_card frame_passes_behind_him`; `scripts/test_phone_browser.py`.
+- **Also**: two checks in `fleet-meterhand.test.js` raced a 40 ms limit on a busy machine; they have a long one now.
+- **Next**: review, green CI, merge, build.
+
 ## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
 - **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
 - **Decided**:

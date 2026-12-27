@@ -67,6 +67,31 @@ test("the orchestrator has the most room of any card, and the largest figure", (
   }
 });
 
+test("in a card no wider than theirs he stands at their scale, and in every card he shows as tall (#1186)", () => {
+  const WORKER = 9 / 16; // a worker's cut-out
+  const seen = new Set();
+  for (const face of [0.48, 0.502]) { // where his face, and hers, is across the picture
+    for (let width = 380; width <= 2500; width += 40) {
+      for (let height = 400; height <= 1400; height += 50) {
+        for (let n = 2; n <= 12; n++) {
+          const p = at(n, width, height, { face });
+          if (!p) continue;
+          const { first, cell, over } = p;
+          // How much of a picture shows: beside the words it stands behind the bar, which hides its foot.
+          const shows = (tall, card) => (card.form === "side" || card.form === "broad" ? Math.min(card.h - 42 * card.bar + over, tall) : tall);
+          const his = first.art / FIGURE, theirs = cell.fig / WORKER;
+          const where = `${n} in ${width}x${height}, ${first.form} beside ${cell.form}`;
+          assert.ok(shows(his, first) >= shows(theirs, cell) - 1, `${where}: he shows ${shows(his, first)}, they ${shows(theirs, cell)}`);
+          if (p.block[0] > 1) continue;
+          assert.ok(his >= theirs - 1, `${where}: he is ${his} tall, they are ${theirs}`);
+          seen.add(first.form);
+        }
+      }
+    }
+  }
+  assert.ok(seen.size > 1, [...seen].join());
+});
+
 test("fewer cards are never smaller ones", () => {
   for (const [w, h] of [...FULL, ...HALF, [1224, 670], [2504, 1150]]) {
     let before = Infinity;
