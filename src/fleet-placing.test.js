@@ -146,6 +146,44 @@ test("as a window's lower edge is dragged his layout never goes back and forth (
   assert.deepEqual(back, []);
 });
 
+test("as a window's side edge is dragged his layout changes a few times, never at each pixel (#1186)", () => {
+  for (const h of [820, 1174, 1230, 1324, 1400]) {
+    for (let n = 2; n <= 6; n++) {
+      const seen = {};
+      for (let w = 860; w <= 3800; w++) {
+        const p = at(n, w, h, { face: 0.48 });
+        if (!p) continue;
+        const his = (seen[`${p.cols}, ${p.block}`] ??= []);
+        if (p.first.form !== his.at(-1)) his.push(p.first.form);
+      }
+      for (const his of Object.values(seen)) assert.ok(his.length <= 6, `${n}, ${h} high: ${his.length} layouts, ${his.slice(0, 9)}`);
+    }
+  }
+});
+
+test("what shows of him is reckoned as it is drawn: beside his words up to the bar, under them a little more than theirs (#1186)", () => {
+  const seen = { broad: 0, side: 0, upright: 0 };
+  for (let w = 700; w <= 3800; w += 50) {
+    for (let h = 700; h <= 1500; h += 50) {
+      for (const n of [2, 3, 4]) {
+        const p = at(n, w, h, { face: 0.48 });
+        if (!p) continue;
+        const { first, cell, over } = p;
+        const where = `${n} in ${w}x${h}, ${first.form}`;
+        if (first.form === "side" || first.form === "broad") {
+          const drawn = Math.min(first.art / FIGURE, first.h - 42 * first.bar + over);
+          assert.ok(Math.abs(first.high - drawn) < 0.01, `${where}: ${first.high}, drawn ${drawn}`);
+          seen[first.form]++;
+        } else if (n === 2 && first.form === "upright" && cell.form === "upright" && w <= 1300 && h >= 900) {
+          assert.ok(first.art / FIGURE > cell.fig / (9 / 16) + 1, `${where}: a little more than theirs, which the bar's edge takes`);
+          seen.upright++;
+        }
+      }
+    }
+  }
+  assert.ok(Object.values(seen).every((n) => n > 5), JSON.stringify(seen));
+});
+
 test("on a very wide window his larger picture never takes the room his words need, which would shrink the whole wall (#1186)", () => {
   let seen = 0;
   for (const w of [1864, 2504, 3384, 3784]) {

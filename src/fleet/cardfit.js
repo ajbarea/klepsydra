@@ -205,7 +205,8 @@ function leadCell(w, h, over, cell, aspect, face, split, wide) {
   if (wide || size(first) >= size(cell, 2.1) * ALIKE) return first;
   const second = other();
   if (!first.holds(LEAST, Math.ceil) && size(second) >= 1) return second; // or no full card would fit, his nor theirs
-  return size(second) > size(first) && second.high >= Math.min(first.high, cell.fig / WORKER, cell.h - BAR * bar + over) ? second : first;
+  // On a very wide window the two heights are the same by reckoning: without the slack, rounding would pick, another way at each pixel.
+  return size(second) > size(first) && second.high >= Math.min(first.high, cell.fig / WORKER, cell.h - BAR * bar + over) - 0.01 ? second : first;
 }
 
 /** `shape` laid out in the room, or null where a card would not read. All in px of the window. */
