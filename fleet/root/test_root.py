@@ -9,6 +9,7 @@ turn, in a copy, and fails when its test stays green.
 
 import concurrent.futures
 import hashlib
+import http.server
 import json
 import marshal
 import os
@@ -18,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -385,6 +387,27 @@ main "$@"
         r = self.run_it(extra="fetch() { return 6; }")
         self.assertEqual((r.returncode, self.did, tree(self.root)), (1, [], before))
         self.assertIn("could not download wsl-defrag. Nothing was changed. The same paste can be run again.", r.stderr)
+
+    def test_a_failed_download_names_its_url_and_status(self):
+        class Busy(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(503)
+
+            def log_message(self, *_):
+                pass
+
+        with http.server.HTTPServer(("127.0.0.1", 0), Busy) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}/x"
+            # The real command, but for plain http and without its waits between tries.
+            r = self.bash("""
+source "$1"
+/usr/bin/curl() { local a=("${@/#=https/=http}"); a=("${a[@]/#4/0}"); command curl "${a[@]}"; }
+fetch "$2" "$3"
+""", HERE / "bootstrap.sh", url, self.tmp / "got")
+            server.shutdown()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"curl: HTTP 503 from {url}\n", r.stderr)
 
     def test_links_owners_and_open_modes_are_refused(self):
         places = ("usr/local", "usr/local/sbin", "etc/systemd/system", "usr/local/sbin/wsl-defrag",

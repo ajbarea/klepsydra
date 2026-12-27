@@ -375,6 +375,27 @@ test("a PR or red run on a branch goes to the session there by then, never to on
   assert.equal(fd.agents.flatMap((a) => a.events).filter((e) => e.kind === "deploy").length, 0);
 });
 
+test("a PR or red run on a branch only a subagent worked on goes to its session, as agent_on in fleet/ci_watch.py has it (#1178)", () => {
+  const place = (repo, branch) => ({ repo, branch, at: NOW - 3000 });
+  const kinds = (fd, id) => fd.agents.find((x) => x.id === id).events.filter((e) => ["pr_open", "pr_merge", "ci_red"].includes(e.kind)).map((e) => e.at);
+  const run = (a, b) => {
+    const { day, sessions, cards } = sample();
+    day.branch_ships = [[NOW - 900, "ci_red", "klepsydra", "feat/x", 42], [NOW - 100, "pr_merge", "klepsydra", "feat/x", 42]];
+    Object.assign(sessions[0], a);
+    Object.assign(sessions[1], b);
+    const fd = fleetDay(day, sessions, cards, NOW, TZ);
+    return [kinds(fd, A), kinds(fd, B), fd.loose.map((e) => e.at)];
+  };
+  const main = { repo: "klepsydra", branch: "main" };
+  const both = [NOW - 900, NOW - 100];
+  assert.deepEqual(run({ where: main, helper_places: [place("klepsydra", "feat/z"), place("klepsydra", "feat/x")] }, {}), [both, [], []], "its session's, not nobody's");
+  assert.deepEqual(run({ where: null, helper_places: [place("klepsydra", "feat/x")] }, {}), [both, [], []], "a session with no place of its own too");
+  assert.deepEqual(run({ where: main, helper_places: [place("klepsydra", "feat/x")] }, { where: { repo: "klepsydra", branch: "feat/x" } }), [[], both, []], "the session whose own branch it is comes first");
+  assert.deepEqual(run({}, { helper_places: [place("klepsydra", "feat/x")] }), [both, [], []], "also when the other one began later");
+  assert.deepEqual(run({ where: main, helper_places: [place("ideas", "feat/x"), place("klepsydra", null)] }, {}), [[], [], both], "another repo's branch of that name is another branch");
+  for (const helper_places of [undefined, null, []]) assert.deepEqual(run({ where: main, helper_places }, {}), [[], [], both]);
+});
+
 test("a short ask in a busy bucket still shows when folded, and an error does when no ask shares it", () => {
   const busy = (t0, odd) => {
     const segs = [];

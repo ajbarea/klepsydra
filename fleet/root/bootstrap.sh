@@ -29,8 +29,9 @@ ended() { # however it ends: a step that failed on its own is named too
   if [[ -n $T ]]; then rm -rf -- "${T:?}"; fi
   if ((rc != 0)) && [[ -z $TOLD ]]; then echo "FAILED: a step did not finish (exit $rc). $LEFT The same paste can be run again." >&2; fi
 }
-fetch() { # URL FILE
-  /usr/bin/curl -q -fsSL --proto '=https' --retry 4 --retry-all-errors --max-time 60 --max-filesize 1000000 -o "$2" -- "$1"
+fetch() { # URL FILE: one that fails says its URL and its HTTP status (000: no answer)
+  /usr/bin/curl -q -fsSL --proto '=https' --retry 4 --retry-all-errors --max-time 60 --max-filesize 1000000 \
+    -w '%{onerror}%{stderr}curl: HTTP %{http_code} from %{url_effective}\n' -o "$2" -- "$1"
 }
 own() { # PATH f|d: refuse it, when it exists, unless it is root's alone and no link
   local o m

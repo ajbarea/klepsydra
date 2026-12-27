@@ -301,10 +301,11 @@ export function arrivalLine(s, cast) {
   return [`${who.name} has arrived`, who.epithet, ...(usual ? [] : statusWords(s))].filter(Boolean).join(", ");
 }
 
-/** The compact card's "+2" for the repos a session touched besides its own, named in full for hover and its accessible name; null with none. */
-export function alsoChip(repos) {
-  if (!repos.length) return null;
-  return { text: `+${repos.length}`, label: `Also in ${listWords(repos)}` };
+/** The compact card's "+2" for the repos a session or its subagents touched besides its own, named in full for hover and its accessible name; null with none. */
+export function alsoChip(repos, helpers = []) {
+  if (!repos.length && !helpers.length) return null;
+  const parts = [repos.length && `Also in ${listWords(repos)}`, helpers.length && `Helpers in ${listWords(helpers)}`].filter(Boolean);
+  return { text: `+${repos.length + helpers.length}`, label: parts.join(". ") };
 }
 
 /**
@@ -713,7 +714,11 @@ export function card(s, cast, nowMs, request = null, native = false) {
   const wrapup = wrapupLine(s, request, nowMs, native);
   const st = statusOf(s.status, isQuiet(s));
   const crew = crewOf(s);
-  const also = [...new Set((s.touched ?? []).map((t) => t.repo))].filter((r) => r && r !== s.where?.repo);
+  const others = (places) => [...new Set((places ?? []).map((t) => t.repo))].filter((r) => r && r !== s.where?.repo);
+  const alsoIn = others(s.touched);
+  // Its subagents' repos, one the session was in itself only as its own.
+  const helpersIn = others(s.helper_places).filter((r) => !alsoIn.includes(r));
+  const also = [...alsoIn.map((r) => `also in ${r}`), ...helpersIn.map((r) => `helpers in ${r}`)];
   const jump = jumpable(s, native);
   const marks = crewMarks(crew);
   const eng = s.engine ? s.engine.trim().toLowerCase() : (s.session_id ? "claude" : null);
@@ -751,10 +756,12 @@ export function card(s, cast, nowMs, request = null, native = false) {
           github: githubPage(s.where.github),
         }
       : null,
-    also: also.slice(0, ALSO_NAMED).map((r) => `also in ${r}`),
-    alsoRest: alsoChip(also.slice(ALSO_NAMED)),
-    alsoPast: also.slice(ALSO_NAMED).map((r) => `also in ${r}`), // named only while a phone card shows its full text
-    alsoChip: alsoChip(also),
+    alsoIn,
+    helpersIn,
+    also: also.slice(0, ALSO_NAMED),
+    alsoRest: alsoChip(alsoIn.slice(ALSO_NAMED), helpersIn.slice(Math.max(0, ALSO_NAMED - alsoIn.length))),
+    alsoPast: also.slice(ALSO_NAMED), // named only while a phone card shows its full text
+    alsoChip: alsoChip(alsoIn, helpersIn),
     voiceTitle: who.voice ? `Voice: ${who.voice}` : null,
     name: who.name,
     session: s.name ?? null,

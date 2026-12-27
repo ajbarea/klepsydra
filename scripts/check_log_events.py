@@ -5,7 +5,8 @@ An event's name is fixed text beside the message (techne's logging standard), so
 the wording: `fleet.send.not_sent`, never a value. The name is what a search, `fleet trace` and a
 count go by, so a call without one is refused here.
 
-  shell   flog LEVEL "message" event=fleet.AREA.WHAT [KEY=VALUE...]    (and ilog, install.sh's)
+  shell   flog LEVEL "message" event=fleet.AREA.WHAT [KEY=VALUE...]    (and ilog, install.sh's;
+          flog_change KEY WHY and flog_change_end KEY take the same after their own words)
   Python  applog.event(log, level, "area.what", "message", ...), applog.unit(log, "area.what", ...),
           or a function of the same file that hands its own `name` or `event` on to one of them.
           log.info(...) and its like have no event, so they are refused.
@@ -18,7 +19,8 @@ exits 1, or 0 when there is none.
 What it does not see: a logger under a name that says nothing of it (it knows log, logger, _log and
 their like, a name given getLogger's answer, and applog and logging under an alias), one passed as an
 argument or read with getattr, a shell writer called through eval, xargs or an alias, or through a
-variable when no plain level follows, and a call inside the text of another script.
+variable when no plain level follows, and a call inside quotes: a trap's, or another script's.
+The text of a here-document is read as if it were the script's own.
 """
 
 from __future__ import annotations
@@ -32,23 +34,30 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-WRITERS = ("flog", "ilog")  # shell functions that take LEVEL MESSAGE KEY=VALUE...
+# Shell functions that take LEVEL MESSAGE KEY=VALUE..., after this many words of their own.
+WRITERS = {"flog": 0, "ilog": 0, "flog_change": 2, "flog_change_end": 1}
 SHELL_NAME = re.compile(r"fleet(\.[a-z][a-z0-9_]*){2,}")
 NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 CALL = re.compile(rf"(?<![\w$./\"'-])([\"']?)({'|'.join(WRITERS)})\1(?=[ \t]|\\\n)")
-HIDDEN = re.compile(rf"(?:^|[;&|({{]|\b(?:then|do|else))[ \t]*(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]", re.M)
-DEFINES = re.compile(rf"^\s*(?:{'|'.join(WRITERS)})\(\)")
+HIDDEN = re.compile(rf"(?<![\w$\"'])(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]")
+REDIRECT = re.compile(r"(?:\d*|&|\{\w+\})(?:<<<|>>|<<|[<>])[&|]?")
+# What can stand between that and the command's name: blanks, a continued line, X=y, >file.
+AHEAD = re.compile(r"""(?:[ \t] | \\\n | (?<![^\s;&|({!]) (?: \w+= (?:"[^"]*"|'[^']*'|[^\s()"'])* | \d*(?:>>|[<>])[ \t]*[^\s()<>&;|]+ ) (?=[ \t]) )+$""", re.X)
+# What a command can follow on its line: an operator, a keyword, or the pattern of a case.
+BEFORE = re.compile(r"(?:^|[;&|{!]|(?<!=)\(|\b(?:if|elif|while|until|then|do|else|time)|(?:^|;;|\bin)[ \t]*\(?[^\s()$;][^()$;]*\))$")
+FUNCTION = re.compile(r"^([ \t]*)(?:function[ \t]+)?(\w+)[ \t]*(?:\(\))?[ \t]*\{(.*)$", re.M)
 LOGGERS = {"log", "logger", "logging", "LOG", "LOGGER", "_log", "_logger", "_LOG", "_LOGGER"}
 PLAIN = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 Finding = tuple[int, str]
 
 
-def word_end(text: str, at: int) -> int:
-    """Where the shell word that starts at AT ends: at a space or an operator that no quote,
-    backslash or $(...) covers."""
+def scan(text: str, at: int) -> Iterator[tuple[int, str, bool]]:
+    """Each character from AT on that no backslash covers: its place, the quote it stands in, if any,
+    and whether a $(...) begun since AT is open."""
     quote, outer = "", []
     while at < len(text):
+        yield at, quote, bool(outer)
         c = text[at]
         if quote == "'":
             quote = "" if c == "'" else quote
@@ -66,10 +75,16 @@ def word_end(text: str, at: int) -> int:
             quote = "" if c == quote else quote
         elif c in "\"'":
             quote = c
-        elif not outer and c in " \t\n;&|()":
-            return at
         at += 1
-    return at
+
+
+def word_end(text: str, at: int) -> int:
+    """Where the shell word that starts at AT ends: at a space or an operator that no quote,
+    backslash or $(...) covers. The & of 2>&1 is no operator."""
+    for i, quote, inner in scan(text, at):
+        if not quote and not inner and text[i] in " \t\n;&|()" and not (text[i] == "&" and i > at and text[i - 1] in "<>"):
+            return i
+    return len(text)
 
 
 def words(text: str, at: int) -> list[str]:
@@ -86,35 +101,53 @@ def words(text: str, at: int) -> list[str]:
             end = word_end(text, at)
             out.append(text[at:end])
             at = end
-    return out
+    # Less what sends its output elsewhere: 2>/dev/null, or > and the file after it.
+    return [w for n, w in enumerate(out) if not REDIRECT.match(w) and not (n and REDIRECT.fullmatch(out[n - 1]))]
 
 
-def in_comment(line: str, at: int) -> bool:
-    """Whether column AT of LINE stands in a comment, as far as the line alone can tell."""
-    quote = ""
-    for i, c in enumerate(line[:at]):
-        if quote:
-            quote = "" if c == quote and line[i - 1 : i] != "\\" else quote
-        elif c in "\"'" and line[i - 1 : i] != "\\":
-            quote = c
-        elif c == "#" and (i == 0 or line[i - 1] in " \t;"):
-            return True
-    return False
+def stands_in(line: str, at: int) -> str:
+    """What column AT of LINE is: code, quotes or a comment, as far as the line alone can tell."""
+    for i, quote, _ in scan(line, 0):
+        if i >= at:
+            return "quotes" if quote else "code"
+        if not quote and line[i] == "#" and (i == 0 or line[i - 1] in " \t;"):
+            return "comment"
+    return "code"
+
+
+def starts_command(text: str, at: int) -> bool:
+    """Whether the word at AT is a command's first: not an argument on a continued line, nor in an array."""
+    before = AHEAD.sub("", text[max(0, at - 2000) : at])
+    array = before.rfind("=(")
+    return bool(BEFORE.search(before[before.rfind("\n") + 1 :])) and (array < 0 or ")" in before[array:])
+
+
+def function_at(text: str, at: int) -> str:
+    """The function whose body holds AT: one written on a line ends with it, another at the } under its name."""
+    name = ""
+    for f in FUNCTION.finditer(text, 0, at):
+        end = f.end() if f[3].rstrip().endswith("}") else text.find(f"\n{f[1]}}}", f.end())
+        if end < 0 or at <= end:
+            name = f[2]
+    return name
 
 
 def shell(text: str) -> Iterator[Finding]:
     for m in HIDDEN.finditer(text):
         begin = text.rfind("\n", 0, m.start(1)) + 1
-        if not in_comment(text[begin:].split("\n", 1)[0], m.start(1) - begin):
+        if starts_command(text, m.start(1)) and stands_in(text[begin:].split("\n", 1)[0], m.start(1) - begin) == "code":
             yield text.count("\n", 0, m.start(1)) + 1, f"{m[1]} hides which log function this is: call it by its name"
     for m in CALL.finditer(text):
         begin = text.rfind("\n", 0, m.start()) + 1
         line = text[begin:].split("\n", 1)[0]
-        if in_comment(line, m.start() - begin):
+        if stands_in(line, m.start() - begin) == "comment":
             continue
         got = words(text, m.end())
-        if got == ['"$@"'] and DEFINES.match(line):
+        if got[:1] == ['"$@"'] and function_at(text, m.start()) in WRITERS:
             continue  # a writer that hands its arguments on: its callers are read
+        got = got[WRITERS[m[2]] :]
+        if m[2] == "flog_change_end" and not got:
+            continue  # its own line, whose name it holds
         n = text.count("\n", 0, m.start()) + 1
         if not got or not (got[0] in LEVELS or got[0].startswith('"$')):
             yield n, f"{m[2]} takes a level first ({', '.join(LEVELS)}), not {got[0] if got else 'nothing'}"
@@ -127,6 +160,7 @@ def shell(text: str) -> Iterator[Finding]:
 
 def names_of(tree: ast.Module) -> tuple[set[str], set[str], dict[str, tuple[int | None, str]], set[str]]:
     """What this file calls a logger, applog, applog's two writers, and logging's own plain ones."""
+    makers = {"getLogger"}
     loggers, applogs, writers, plain = set(LOGGERS), {"applog", "start_log"}, {}, set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -135,19 +169,24 @@ def names_of(tree: ast.Module) -> tuple[set[str], set[str], dict[str, tuple[int 
         elif isinstance(node, ast.ImportFrom) and node.module in ("applog", "logging"):
             for a in node.names:
                 name = a.asname or a.name
+                if a.name == "getLogger":
+                    makers.add(name)
                 if node.module == "applog" and a.name in ("event", "unit"):
                     writers[name] = (2 if a.name == "event" else 1, "")
                 elif node.module == "logging" and a.name in PLAIN:
                     plain.add(name)
-        elif isinstance(node, ast.Assign) and is_logger(node.value, set()):
-            loggers |= {t.id if isinstance(t, ast.Name) else t.attr for t in node.targets if isinstance(t, ast.Name | ast.Attribute)}
+        elif isinstance(node, ast.Assign | ast.AnnAssign) and isinstance(node.value, ast.Call):
+            f = node.value.func
+            if (f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None) in makers:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                loggers |= {t.id if isinstance(t, ast.Name) else t.attr for t in targets if isinstance(t, ast.Name | ast.Attribute)}
     return loggers, applogs, writers, plain
 
 
 def is_logger(node: ast.expr, loggers: set[str]) -> bool:
     if isinstance(node, ast.Call):
         node = node.func
-        return isinstance(node, ast.Attribute) and node.attr == "getLogger"
+        return (node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else None) == "getLogger"
     return (node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None) in loggers
 
 
