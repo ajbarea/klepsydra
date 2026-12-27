@@ -943,8 +943,8 @@ check "#1191: a prompt longer than the card keeps is the same one again" "$(twin
 # A Stop with a command still alive frees the prompt then, though the service may have marked the turn before.
 at=$((t0 + 800))
 for was in null '"background"'; do
-  jq -c --argjson w "$was" '.state = "working" | .reason = $w | .shells_live = 1' "$dir/fleet/${twins[1]}.json" >"$work/twin.t" && mv -f "$work/twin.t" "$dir/fleet/${twins[1]}.json"
-  agy_says "${twins[1]}" Stop "$at" "$long" ',"fullyIdle":true'
+  jq -c --argjson w "$was" '.state = "working" | .reason = $w' "$dir/fleet/${twins[1]}.json" >"$work/twin.t" && mv -f "$work/twin.t" "$dir/fleet/${twins[1]}.json"
+  agy_says "${twins[1]}" Stop "$at" "$long" ',"fullyIdle":false,"backgroundTasks":[{"id":"s1","type":"shell","status":"running","command":"sleep 600"}]'
   check "#1191: a turn that ends with a command still alive ends then, marked before as $was" "$(twin 1 '[.state, .reason, .state_at]')" "[\"working\",\"background\",$at]"
   at=$((at + 100))
 done
