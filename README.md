@@ -1790,7 +1790,7 @@ or `startup_failure` is red, and a later green run clears it.
 Each new red run gets one unattended, read-only triage by techne ci-audit's
 report mode: the failing step, its cause and its file:line. The red is then
 routed once it has its cause or has waited 30 minutes. A live fleet agent on
-that PR's branch gets it in its inbox; otherwise Heph gets a line in
+that PR's branch (itself, else through a subagent that edited there) gets it in its inbox; otherwise Heph gets a line in
 `ci/alerts.jsonl`. A run still red 30 minutes later gets one line under "Needs
 you" in the file `FLEET_QUEUE` names. The watcher pushes, merges and re-runs
 nothing.
