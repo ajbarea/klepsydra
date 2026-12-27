@@ -211,9 +211,10 @@ export function wireTips(doc = document, win = doc.defaultView) {
     hush();
     if (e.pointerType !== "touch") over = tipOf(e.target); // what it pressed, which may have lain under the tip
   }, true);
-  // A popover's panel comes to lie over it, as a dialog does (`redraws`): the next Escape is the panel's.
+  // A popover's panel comes to lie over it: the next Escape is the panel's. A dialog says this too, one docked beside
+  // the page as well, which takes nothing away; one over the page is `redraws`' to see.
   doc.addEventListener("beforetoggle", (e) => {
-    if (e.newState === "open" && e.target !== box && !e.target.contains(shown)) hush();
+    if (e.newState === "open" && e.target.popover && e.target !== box) hush();
   }, true);
   doc.addEventListener("focusin", (e) => {
     focused = mover && (e.target.dataset?.tip || (e.target.matches(PRESSED) && wordsOf(e.target))) ? e.target : null;

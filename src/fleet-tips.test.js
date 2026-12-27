@@ -233,9 +233,12 @@ function step(w, m, what, pick) {
       w.fire("beforetoggle", { newState, target: w.box }); // its own coming and going
       assert.equal(w.drawn(), m.shown);
     }
-    w.fire("beforetoggle", { newState: "closed", target: element("ci") });
-    assert.equal(w.drawn(), m.shown);
-    w.fire("beforetoggle", { newState: "open", target: element("ci") });
+    const panel = Object.assign(element("ci"), { popover: "auto" });
+    for (const [newState, target] of [["closed", panel], ["open", Object.assign(element("needs"), { popover: null })]]) {
+      w.fire("beforetoggle", { newState, target }); // one that shuts, and a drawer docked beside the page
+      assert.equal(w.drawn(), m.shown);
+    }
+    w.fire("beforetoggle", { newState: "open", target: panel });
     m.hush();
   } else if (what === "tab" || what === "arrow") {
     const key = what === "tab" ? "Tab" : pick(["ArrowRight", "Home"]);
