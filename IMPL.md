@@ -1,11 +1,15 @@
 # IMPL: klepsydra main
 
-## Branch fix/phone-heph (#1155): the phone's figures take the PC's shares of their cards
-- **Slice**: `src/fleet/phonelook.css` only, plus tests. In Comfortable on a phone the orchestrator stands on his bar at 91% of his card's width upright (84% in a sideways column, 39% to 46% on a card as wide as the page, near the PC's when he is alone), his words over his art; workers take 46% (42% sideways).
-- **Decided**: his words lie over him and not beside him: at 58% of a phone's card, the PC's full-screen share, he would be only 40 px wider than before. A ring round each letter and a light veil of the card's color keep 4.5:1.
-- **Measured on main**: PC at 1920, 59% and 46% of the card's width; at 960, 91% and 57%; he alone, 32% to 49%.
-- **Verify**: the phone suite's `check_lead`, `check_look`, `check_look_edges`. With main's `phonelook.css`, 158 of `check_lead`'s 432 turn red.
-- **Next**: green CI, a fresh review, merge; it closes #1155. Not seen in Safari or on a real iPhone.
+## Branch feat/keys-1129 (#1129, part of #1125): every shown shortcut is true, and ? lists them all
+- **Slice**: `src/fleet/keys.js` is the one list. The handlers in `rooms.js`, `clock.js`, `wall.js` and `settings.js` look keys up in it; `wearKeys` puts them on a button (cap, title, `aria-keyshortcuts`); `keysheet.js` + `keysheet.css` draw the "?" sheet.
+- **Decided**: in Streams the Agents button names Esc, and T while a pinned stream, a card, a message or a drawer has Esc first. A drawer's x names Esc only while Esc shuts it. The sheet is a dialog of its own: a side drawer is one at a time and shut under Settings, and there is no shared dialog yet (said on #1125).
+- **Left out**: arrow keys inside a menu, a radio group or a slider (each control's standard keys). WCAG 2.1.4 (single letters need an off switch or a remap) is an issue of its own.
+- **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_rooms_browser.py --only sheet`, and `keys-b`, `keys-e`, `keys-e2`, `keys-e3` side by side. Three planted breaks (A back on the Agents button in Streams, a pinned stream forgotten, a key set by hand) each turn them red.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (states where a label was still untrue, and ? dead over a full or narrow Needs you) and 5 nits; all fixed but one: a menu open over the wall rests every page key, and the sheet's foot says so.
+  r2 (fresh Opus): r1's fixes hold; 1 Should-fix (the search named "/" while it had the focus) and 3 nits, all fixed.
+  r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
+  r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
+- **Next**: PR, green CI, merge. The app needs a build.
 
 ## Branch feat/hall-color (#1156): the orchestrator's card takes its color from the theme
 - **Slice**: `--hall` is his ground itself, no longer a violet mixed into the card. `palette.js` `hallOf` gives it: the seed's own hue at L 0.32 C 0.06 (light: 0.86, 0.05), and copper (48) where that hue is near amber or red (`nearCall`). `wall.css` holds the two copper ones for Warm gray and Paper; Warm brown is near amber too.
@@ -1255,6 +1259,13 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   **After seven whole days** (doctor says how many): read in the last report the lines "called finished by one report and kept by a later one" and "not compared", check the finished ones by hand, and give the orchestrator both. Only he turns removal on.
 - **Real machine, read only, 12-25**: 0 finished, 53 kept, one minute. Build output techne does not know yet, which holds merged worktrees: `src-tauri/gen/`, `_site/`, `site/search.json`.
 - **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`; `fleet/test_finished.py [--mutate]` in CI or in the box of `~/.local/state/fleet-orchestrator/sandbox-destructive-tests.md`.
+
+## Branch fix/phone-heph (#1155): the phone's figures take the PC's shares of their cards
+- **Slice**: `src/fleet/phonelook.css` only, plus tests. In Comfortable on a phone the orchestrator stands on his bar at 91% of his card's width upright (84% in a sideways column, 39% to 46% on a card as wide as the page, near the PC's when he is alone), his words over his art; workers take 46% (42% sideways).
+- **Decided**: his words lie over him and not beside him: at 58% of a phone's card, the PC's full-screen share, he would be only 40 px wider than before. A ring round each letter and a light veil of the card's color keep 4.5:1.
+- **Measured on main**: PC at 1920, 59% and 46% of the card's width; at 960, 91% and 57%; he alone, 32% to 49%.
+- **Verify**: the phone suite's `check_lead`, `check_look`, `check_look_edges`. With main's `phonelook.css`, 158 of `check_lead`'s 432 turn red.
+- **Next**: green CI, a fresh review, merge; it closes #1155. Not seen in Safari or on a real iPhone.
 
 ## Branch feat/cards-grow-968 (#968, step 4): the cards grow into the window
 - **Slice**: `cardfit.js` `placeWall` reckons the grid from the count and the room alone (AJ's table, `src/fleet-placing.test.js`); `wall.js` `growWall` wears it on the wall itself and `grow.css` draws it (`data-placed="grown"`). The smaller sizes fill the same grid (`"filled"`): even rows, the first card over the spare cells (`leadBlock`). The orchestrator's crest, double frame and violet hall show at every size. The phone server's page (`served`) keeps its own fit.

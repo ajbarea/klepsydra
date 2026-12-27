@@ -7,6 +7,7 @@
 // Its look is sidepanel.css alone.
 import { focusLost } from "./dom.js";
 import { served } from "./feed.js";
+import { keysTo, wearKeys } from "./keys.js";
 import { wheelPixels, wheelStep } from "../zoom.js";
 
 /** At this window width and wider a drawer docks beside the page; below it, it covers the page as a modal dialog. */
@@ -281,7 +282,7 @@ function shell(dialog, name, title, content, art) {
   const expand = make("button", "side-expand", { type: "button", "aria-label": "Full screen", "aria-pressed": "false" }, icon("M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"));
   const heading = make("h2", "side-title", { id: `${name}-title`, tabindex: "-1" }, title);
   const line = make("p", "side-line", { id: `${name}-line` });
-  const close = make("button", "side-close", { type: "button", "aria-label": "Close", title: "Close (Esc)", "data-phone": "" }, icon("M6 6l12 12M18 6 6 18"));
+  const close = make("button", "side-close", { type: "button", "aria-label": "Close", "data-phone": "" }, icon("M6 6l12 12M18 6 6 18"));
   const zoomed = make("div", "side-content", {}, content);
   const head = make("header", "side-head", {}, ...(art ? [make("div", "side-art", { "aria-hidden": "true" }, art)] : []), make("div", "side-words", {}, heading, line), close);
   const body = make("div", "side-body", {}, head, make("div", "side-room", {}, zoomed)); // the header inside, so the wheel, the keys and a finger on it scroll the drawer
@@ -298,7 +299,7 @@ function shell(dialog, name, title, content, art) {
  * around `content`, with `art` beside the title if it is given. `button` toggles it (`wireButton` false: its owner does)
  * and `tab`, where it has one, opens it from the page's right edge.
  * `active()` says whether it is a drawer now (Needs you is a page in two of its
- * layouts); `returnTo()` is where focus goes when closed (×, Esc, outside);
+ * layouts); `escapes(modal)` whether Escape is its own now, over the page (`modal`) or docked; `returnTo()` is where focus goes when closed (×, Esc, outside);
  * `onOpen()`, `onShut(forGood, byButton)` (`forGood` false when shut for a
  * while, as Settings does) and `onLayout(anew)` (`anew`: the dialog was shut
  * and shown again, in another mode or not) run at those points. The api's
@@ -308,7 +309,7 @@ function shell(dialog, name, title, content, art) {
  */
 export function createSidePanel({
   name, title, dialog, content, art = null, button, tab = null, edge = createEdge(), returnTo = () => button,
-  active = () => true, wireButton = true, onOpen = () => {}, onShut = () => {}, onLayout = () => {},
+  active = () => true, wireButton = true, escapes = (modal) => modal || dialog.contains(document.activeElement), onOpen = () => {}, onShut = () => {}, onLayout = () => {},
 }) {
   const { grip, expand, head, heading, line, close, zoomed, body, live } = shell(dialog, name, title, content, art);
   const VIEW = STORE.view(name);
@@ -351,11 +352,19 @@ export function createSidePanel({
     if (view === "full") grip.setAttribute("aria-valuetext", "Full screen");
     else grip.removeAttribute("aria-valuetext");
     expand.setAttribute("aria-pressed", String(view === "full"));
-    expand.title = view === "full" ? "Leave full screen (Esc)" : "Full screen";
+    markKeys();
     if (on) button.setAttribute("aria-expanded", String(view !== "shut"));
     else if (!wireButton) button.removeAttribute("aria-expanded");
     edge.mark();
     onLayout(anew);
+  }
+
+  /** Say which button Escape presses now (#1129): full screen first, then ×, and neither while it is not this drawer's. */
+  function markKeys() {
+    const esc = view !== "shut" && escapes(dialog.matches(":modal")) ? keysTo("shut", "drawer") : [];
+    const leaves = view === "full" && roomy.matches;
+    wearKeys(expand, leaves ? esc : [], view === "full" ? "Leave full screen" : "Full screen");
+    wearKeys(close, leaves ? [] : esc, "Close");
   }
 
   /** Where the focus of a shut panel goes: its tab while that shows. */
@@ -443,6 +452,9 @@ export function createSidePanel({
     e.preventDefault();
     e.stopPropagation();
   });
+  // The focus came or went, or a pointer is about to read them.
+  for (const type of ["focusin", "pointerover"]) dialog.addEventListener(type, markKeys);
+  dialog.addEventListener("focusout", () => queueMicrotask(markKeys));
   // A click outside lands on the dialog itself, never on its parts; so does the end of
   // a selection dragged out of it, which shuts nothing: the press began inside.
   let pressed = null;
@@ -606,6 +618,8 @@ export function createSidePanel({
     covers: false,
     fills: false,
     layout: () => layout(),
+    /** What `escapes()` says changed. */
+    markKeys,
     showText,
     /**
      * Open as it was left, at the page's start (the edge calls it once all are wired). Only where it docks:

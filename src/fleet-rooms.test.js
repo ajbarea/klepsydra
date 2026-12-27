@@ -574,8 +574,6 @@ test("the old stacked drawer is gone: no Queue button, edge tab or Ctrl+Alt+B", 
   const html = read("src/wall.html");
   for (const gone of ['id="queue-open"', 'id="queue-tab"', '<dialog id="queue"', "Control+Alt+B"]) assert.ok(!html.includes(gone), gone);
   assert.doesNotMatch(read("src/fleet/queuepanel.js"), /toggleKey|createQueuePanel/);
-  assert.match(html, /id="needs-pill"[^>]*aria-keyshortcuts="N"/);
-  assert.match(html, /id="agents-pill"[^>]*aria-keyshortcuts="A"/);
 });
 
 test("#600: Amber Door's Needs you is the shared side drawer, and a page in the other layouts", () => {

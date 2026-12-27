@@ -5,6 +5,7 @@
 // day by day.js. One rAF loop, only while the clock shows, the page is
 // visible and motion is allowed; reduced motion gets one still frame.
 import { OVERLAYS } from "./dom.js";
+import { keyFor, keyRow, typingIn } from "./keys.js";
 import { resting } from "./rest.js";
 import { axisLabels, axisSize, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
 import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
@@ -30,9 +31,10 @@ const MARK = {
  * rows (calm.js). In the app `controls` sits in the page's bar and the rows
  * share the window. The phone wall has it over the streams, scrolls the page
  * where they need more, and says on a tap what a pointer's card does.
- * `keyTaken(e)` says a key press belongs to a panel open beside the clock.
+ * `keyTaken(e)` says a key press belongs to a panel open beside the clock, and
+ * `onEscape` hears that what Escape does here changed (`escapeHeld`).
  */
-export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto", onDensity = () => {}, keyTaken = () => false }) {
+export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto", onDensity = () => {}, keyTaken = () => false, onEscape = () => {} }) {
 let replaying = false;
 let started = false;
 
@@ -1846,6 +1848,7 @@ function pin(key, tapped = null) {
   S.pinned = key;
   S.tapped = key ? tapped : null;
   for (const b of root.querySelectorAll(".src[data-key]")) b.setAttribute("aria-pressed", String(b.dataset.key === key));
+  onEscape();
   // In the app the detail's height comes out of the rows; the phone wall's is a sheet over them.
   if (served) { detail(); roomUnder(); clearSheet(); } else glideTo(() => { detail(); layout(); });
   S.dirtyOv = true; kick();
@@ -1986,7 +1989,9 @@ function leaveCard() {
 function hang(next) {
   const flood = (c) => c?.key === "g";
   const turns = flood(card) !== flood(next);
+  const first = !card !== !next;
   card = next;
+  if (first) onEscape();
   if (turns) { S.dirtyOv = true; kick(); }
 }
 /** The card of whatever stream is under a still pointer now, unless the keyboard opened the one that shows: whether it did. */
@@ -2245,29 +2250,30 @@ plot.addEventListener("pointerleave", (e) => {
   hover(null);
 });
 
-const held = new Set();
-const typing = (e) => e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]");
+const MOVES = new Set(["zoom-in", "zoom-out", "earlier", "later"]);
+const held = new Set(); // those whose key is down
+plot.setAttribute("aria-label", `Timeline. ${keyFor("zoom-in")} and ${keyFor("zoom-out")} zoom, as do Ctrl with the wheel and a pinch; ${keyFor("earlier")} and ${keyFor("later")} pan, drag to pan, click a river to pin it, Escape unpins, ${keyFor("whole-day")} shows the whole day.`);
 // Capture, so W A S D pan and zoom here before the wall reads A as its Agents key.
 document.addEventListener("keydown", (e) => {
   // The same open overlays the rooms' keys yield to.
-  if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typing(e) || keyTaken(e) || document.querySelector(OVERLAYS)) return;
-  const k = e.key.toLowerCase();
-  if ("wasd".includes(k) && k.length === 1) { held.add(k); kick(); e.preventDefault(); }
-  else if (k === "escape" && card) { shutKey = card.key; shutFocus = focusedRow(); hang(null); tip.hidden = true; e.preventDefault(); }
-  else if (k === "escape" && S.pinned) { pin(null); e.preventDefault(); }
-  // On a radio group, Home is its first choice.
-  else if (k === "0" || (k === "home" && !e.target.closest?.("[role=radiogroup]"))) { range("day"); e.preventDefault(); }
+  if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typingIn(e.target) || keyTaken(e) || document.querySelector(OVERLAYS)) return;
+  const act = keyRow(e, "clock", "day")?.act;
+  if (MOVES.has(act)) { held.add(act); kick(); e.preventDefault(); }
+  else if (e.key === "Escape" && card) { shutKey = card.key; shutFocus = focusedRow(); hang(null); tip.hidden = true; e.preventDefault(); }
+  else if (e.key === "Escape" && S.pinned) { pin(null); e.preventDefault(); }
+  // On a radio group or a slider, Home is its first choice.
+  else if (act === "whole-day" && !(e.key === "Home" && e.target.closest?.("[role=radiogroup], input"))) { range("day"); e.preventDefault(); }
 }, true);
-document.addEventListener("keyup", (e) => held.delete(e.key.toLowerCase()));
+document.addEventListener("keyup", (e) => held.delete(keyRow({ key: e.key }, "clock", "day")?.act));
 addEventListener("blur", () => held.clear());
 function keys(dt) {
   if (!held.size) return;
   const x = S.hover ? S.hover.x : L.plotW / 2;
-  if (held.has("w")) zoomAt(Math.exp(-2.4 * dt), x);
-  if (held.has("s")) zoomAt(Math.exp(2.4 * dt), x);
+  if (held.has("zoom-in")) zoomAt(Math.exp(-2.4 * dt), x);
+  if (held.has("zoom-out")) zoomAt(Math.exp(2.4 * dt), x);
   const span = S.view.t1 - S.view.t0;
-  if (held.has("a")) setView(S.view.t0 - span * 1.1 * dt, S.view.t1 - span * 1.1 * dt);
-  if (held.has("d")) setView(S.view.t0 + span * 1.1 * dt, S.view.t1 + span * 1.1 * dt);
+  if (held.has("earlier")) setView(S.view.t0 - span * 1.1 * dt, S.view.t1 - span * 1.1 * dt);
+  if (held.has("later")) setView(S.view.t0 + span * 1.1 * dt, S.view.t1 + span * 1.1 * dt);
 }
 
 // ---------------------------------------------------------------- the one loop
@@ -2410,5 +2416,5 @@ function resize() {
   kick();
 }
 
-return { update, show, hide, cover, repaint, resize, get shown() { return !root.hidden; }, get density() { return S.density; } };
+return { update, show, hide, cover, repaint, resize, get shown() { return !root.hidden; }, get density() { return S.density; }, get escapeHeld() { return Boolean(card || S.pinned); } };
 }

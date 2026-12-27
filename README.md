@@ -1544,8 +1544,17 @@ two icons picks **Agents** (people) or **Today** (waves), the shown one
 filled, each named on hover and on keyboard focus. The tally already counts
 who is working, so the switch carries no number. Press **N** to open or shut
 Needs you, **A** for Agents, **T** for Today; **Esc** shuts Needs you, back to
-the view it was opened from, then leaves Today. On a phone-width window they
-become tabs at the bottom.
+the view it was opened from, then leaves Today. In Today **A** moves the
+streams, so there the Agents button names **Esc**, or **T** while Esc has
+something nearer to shut. On a phone-width window they become tabs at the
+bottom.
+
+**Every shortcut.** Press **?** on the wall or in Settings for the whole list,
+the keys of the view you are in first. In a text field, Settings' search too,
+it types, and it rests while a menu, a dialog or a drawer over the page is open
+(Needs you excepted). **Esc**, **?** again or a press outside
+shuts it. A button names a key only while that key does what a click on it
+does; both read one list, `src/fleet/keys.js`. The phone wall has no such list.
 
 | Room | Shows | From |
 |---|---|---|
@@ -1558,8 +1567,9 @@ subtitle and its list all come from one reading of the file, so they always
 agree. The tally above the cards says **blocked** for sessions waiting on an
 answer.
 
-**Working the list.** **J** and **K** move, **O** or **Enter** opens the
-item's first link, **C** copies it, **E** marks it done, and **U** undoes the
+**Working the list.** **J** and **K** move, **O** opens the item's first link
+(so does **Enter**, but in Amber Door that shows or hides the details), **C**
+copies it, **E** marks it done, and **U** undoes the
 last Done while its toast shows. A blocked session's row has **Answer**,
 which brings up its terminal as the card's **Open terminal** does, and
 **Show card**. A due chip shows an item's deadline, amber when due today: the

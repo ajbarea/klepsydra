@@ -8,6 +8,7 @@ import { choices, make } from "../settings/choices.js";
 import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, movedBy, reached, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
+import { fillCaps, keyRow, keysTo, typingIn, wearKeys } from "./keys.js";
 import { createSignin, signedInAs } from "./signin.js";
 import { PAST } from "./meterhand.js";
 import { hueOf, likeName, paletteOf } from "./palette.js";
@@ -139,14 +140,14 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   container.innerHTML = `
     <div class="set-page">
       <header class="settings-top">
-        <button type="button" class="back-btn" id="settings-back" aria-label="Back to the wall" title="Back to the wall (Esc)">
+        <button type="button" class="back-btn" id="settings-back" aria-label="Back to the wall">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
         </button>
         <h1 id="settings-title">Settings</h1>
         <div class="settings-search" role="search">
           <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-          <input type="search" class="search-input" id="settings-search-input" placeholder="Search settings" aria-label="Search settings" aria-keyshortcuts="/" autocomplete="off" spellcheck="false" />
-          <kbd class="search-kbd" aria-hidden="true">/</kbd>
+          <input type="search" class="search-input" id="settings-search-input" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" />
+          <kbd class="search-kbd" data-act="search" aria-hidden="true"></kbd>
           <button type="button" class="search-clear" id="settings-search-clear" aria-label="Clear search" hidden>&times;</button>
         </div>
       </header>
@@ -652,7 +653,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     const active = Boolean(query.trim());
     for (const b of bulk) b.paint();
     clear.hidden = !active;
-    kbd.hidden = active;
+    markKeys();
     let total = 0;
     for (const [id, sec] of sections) {
       let count = 0;
@@ -698,13 +699,30 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   });
   $("#settings-back").addEventListener("click", () => onBack?.());
 
+  fillCaps(container);
+  /** Escape clears a search it is pressed in, shuts a list and takes back an edit; from anywhere else it leaves the page (#1129). */
+  function markKeys() {
+    const esc = keysTo("wall", "settings");
+    const at = document.activeElement;
+    const clears = at === search && Boolean(search.value);
+    const typing = typingIn(at); // the search has the focus as the page opens, and "/" types in it
+    kbd.hidden = typing || Boolean(search.value);
+    wearKeys(search, typing ? [] : keysTo("search", "settings"));
+    wearKeys($("#settings-back"), clears || (typing && at !== search) ? [] : esc, "Back to the wall");
+    wearKeys(clear, clears ? esc : [], "Clear search");
+  }
+  container.addEventListener("focusin", markKeys);
+  container.addEventListener("focusout", () => queueMicrotask(markKeys));
+  markKeys();
+
   function onKeyDown(e) {
-    if (container.hidden || e.defaultPrevented || $("dialog[open]") || document.querySelector(":popover-open")) return; // a question's keys are its own, and a sheet's over the page
+    if (container.hidden || e.defaultPrevented || e.altKey || document.querySelector("dialog:modal, :popover-open")) return; // a question's keys are its own, and a sheet's over the page
     const at = e.target instanceof HTMLElement ? e.target : null;
-    if (e.key === "/" && !at?.matches("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const act = keyRow(e, "settings", "settings")?.act;
+    if (act === "search" && !typingIn(at)) {
       e.preventDefault();
       search.focus();
-    } else if (e.key === "Escape") {
+    } else if (act === "back") {
       // A select's own Escape closes its list; it never leaves the page.
       if (at?.matches("select")) return;
       e.preventDefault();
