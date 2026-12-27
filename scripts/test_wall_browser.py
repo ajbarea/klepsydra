@@ -48,7 +48,7 @@ import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
-from browser_suite import luminance, png_rgb  # noqa: E402
+from browser_suite import luminance, png_rgb, ringed  # noqa: E402
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
 
@@ -3032,6 +3032,124 @@ def lanes_fixture():
     for s, state in zip(cast, states):
         s.update(status=state, reason="approve Bash" if state == "needs_you" else None)
     return json.dumps({**demo, "sessions": cast, "speaking": None})
+
+def working_wall(wall, n, width, height, density="auto", theme="kourai", scheme="dark", face="am_michael", scale=1):
+    """The orchestrator with a question and `n` - 1 workers at work, in a room that may fill the window ("auto") or scroll."""
+    page = open_app(wall, width, height, motion="reduce", theme=theme, scheme=scheme, scale=scale, keep=lambda s: False,
+                    init=f"window.__answers = {{ ...window.__answers, get_wall_density: '{density}' }};")
+    him, *rest = page.snapshot_all
+    him["face"] = face
+    page.crew = [him] + [{**s, "session_id": f"w{k}", "status": "working", "reason": None} for k, s in enumerate(rest[:n - 1] if len(rest) >= n - 1 else rest)]
+    send(page, {"sessions": page.crew, "speaking": None})
+    page.wait_for_function("(n) => document.querySelectorAll('#wall > .card').length === n", arg=len(page.crew))
+    page.evaluate("document.getElementById('needs').open && document.getElementById('needs-pill').click()")  # his question opened it over the cards
+    page.wait_for_function("!document.getElementById('needs').open")
+    page.mouse.move(1, 1)
+    # Their arrivals over: the banner lies over the words while it shows.
+    page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish(); }")
+    page.wait_for_function("![...document.querySelectorAll('#wall .herald')].some((h) => h.checkVisibility())")
+    laid(page)
+    return page
+
+
+# Each figure's height as it shows over the bar, and its whole picture's; what of his words lies on his head; the wide card, of more columns than theirs.
+# None where the wall shows small cards, which have no such figures.
+FIGURES = """() => { if (document.getElementById('wall').dataset.density === 'compact') return null; const r = (e) => e.getBoundingClientRect(); const shown = (e) => e?.checkVisibility();
+  const cards = [...document.querySelectorAll('#wall > .card')].map((c) => {
+    const art = [...c.querySelectorAll('video.loop, .figure, .portrait')].find((e) => shown(e) && r(e).height > 20), a = r(art), bar = r(c.querySelector('.actions'));
+    return { c, a, lead: c.matches('.orchestrator'), left: r(c).left, wide: r(c).width, high: r(c).height, shows: Math.min(bar.top, a.bottom) - a.top, whole: a.height }; });
+  const him = cards.find((x) => x.lead), css = getComputedStyle(him.c), of = (p) => parseFloat(css.getPropertyValue(p)) || 0.5;
+  const x = him.a.left + of('--stand-hx') * him.a.width, y = him.a.top + of('--stand-hy') * him.a.height, half = 0.07 * him.a.height;
+  const words = [...him.c.querySelectorAll('.name, .crest, .task, .where > *, .ask .text, .reply')].filter((e) => shown(e) && e.textContent.trim());
+  return { him: { shows: him.shows, whole: him.whole }, them: cards.filter((x) => !x.lead).map(({ shows, whole, high }) => ({ shows, whole, high })), stands: him.c.matches('.has-stand'),
+    wide: him.wide > 1.4 * Math.min(...cards.filter((x) => !x.lead).map((x) => x.wide)), columns: new Set(cards.map((x) => Math.round(x.left))).size,
+    face: words.filter((e) => { const b = r(e); return b.left < x + half && b.right > x - half && b.top < y + half && b.bottom > y - half; }).map((e) => e.className),
+    placed: document.getElementById('wall').dataset.placed ?? 'scroll', past: Math.max(0, him.a.left < 0 ? -him.a.left : 0) }; }"""
+
+
+def orchestrator_as_large_as_they(wall):
+    """#1186: his picture holds an anvil and smoke, so fitted to a narrow card's width he was the smallest on the wall. He shows at
+    least as tall as every worker, and his picture is at least at their scale, face included, but on a card wider than theirs, which
+    shows all of him. No word lies on his face, and each keeps its contrast over his art."""
+    small, faces, seen = {}, {}, set()
+
+    def look(page, way):
+        laid(page)
+        s = page.evaluate(FIGURES)
+        if not s:
+            return
+        seen.add((s["placed"], min(s["columns"], 3), s["stands"]))
+        shows, whole = (max(w[k] for w in s["them"]) for k in ("shows", "whole"))
+        if s["him"]["shows"] < shows - 1 or (not s["wide"] and s["him"]["whole"] < whole - 1):
+            small[way] = [s["him"], round(shows), round(whole)]
+        if s["face"]:
+            faces[way] = s["face"]
+
+    # One page for each, its window's edge moved as Windows' divider moves it: cards that fill the window, then cards that scroll.
+    grown = ((961, 1030), (1100, 1030), (870, 1030), (961, 800), (1280, 800), (1440, 900), (1920, 1000))
+    scrolls = ((700, 1000), (961, 800), (1280, 800))
+    for theme in ("kourai", "professions", "dicebear"):
+        for n in (4, 5, 6):
+            for density, windows in (("auto", grown if theme == "kourai" else grown[::3]), ("comfortable", scrolls if theme == "kourai" else scrolls[:1])):
+                page = working_wall(wall, n, *windows[0], density, theme)
+                for width, height in windows:
+                    resized(page, width, height)
+                    look(page, f"{theme}, {n} cards, {density}, {width}x{height}")
+                page.close()
+    for n, width, height in ((4, 961, 1030), (6, 961, 1030), (2, 1700, 1300), (3, 1440, 900)):
+        page = working_wall(wall, n, width, height, face="bf_emma")
+        look(page, f"Athena, {n} cards, {width}x{height}")
+        page.close()
+    wall.check({(p, c, True) for p, c in (("scroll", 1), ("scroll", 2), ("grown", 1), ("grown", 2), ("grown", 3))} - seen <= {("grown", 1, True)}, "one, two and three columns were seen, scrolling and filling the window", sorted(seen))
+    wall.check(not small, "the orchestrator is at least as tall as every worker, and his face at their scale", small)
+    wall.check(not faces, "and no word lies on his face", faces)
+
+    poor = {}
+    for scheme in ("dark", "light"):
+        for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
+            page = working_wall(wall, n, width, height, density, scheme=scheme, face=face, scale=2)
+            got = ringed(page)
+            low = {k: v for k, v in got.items() if not v or v < (3 if k == "name" or k.endswith(" icon") else 4.5)}
+            low.pop("mark icon", None)  # the sign beside a question has an edge of its own, and the words say it (test_phone_browser.py check_lead)
+            if low or len(got) < 6:
+                poor[f"{face}, {n} cards, {scheme}, {width}x{height}"] = low or got
+            page.close()
+    wall.check(not poor, "each word on his card keeps 4.5:1 over his art (the name and the icons 3:1)", poor)
+
+
+def few_words_show_the_figure(wall):
+    """#1188: a working card with no session name and no message cut its figure at the collarbone. It shows the waist at least, and
+    is as high before its first words as with them; a finished card stays small."""
+    cut, moved, slim = {}, {}, {}
+    for theme in ("kourai", "professions", "dicebear"):
+        for n in (4, 5, 6):
+            page = working_wall(wall, n, 700, 900, "comfortable", theme)
+            words = page.crew
+            bare = [words[0]] + [{**s, "name": None, "reply": None, "prompt": None} for s in words[1:]]
+            for width, height in ((700, 900), (961, 700), (1400, 500)):
+                send(page, {"sessions": bare, "speaking": None})
+                resized(page, width, height)
+                laid(page)
+                s = page.evaluate(FIGURES)
+                way = f"{theme}, {n} cards, {width}x{height} ({s['placed']})"
+                if any(w["shows"] < (0.6 if s["stands"] else 1) * w["whole"] - 1 for w in s["them"]):
+                    cut[way] = [[round(w["shows"]), round(w["whole"])] for w in s["them"]]
+                if s["stands"] and s["placed"] == "scroll":
+                    send(page, {"sessions": [bare[0]] + [{**b, "reply": {"text": "On it.", "at": b["status_at"]}} for b in bare[1:]], "speaking": None})
+                    laid(page)
+                    then = page.evaluate(FIGURES)
+                    if [w["high"] for w in s["them"]] != [w["high"] for w in then["them"]]:
+                        moved[way] = [[round(w["high"]) for w in x["them"]] for x in (s, then)]
+                    send(page, {"sessions": [bare[0], {**bare[1], "status": "done"}, *bare[2:]], "speaking": None})
+                    laid(page)
+                    low = page.evaluate("(() => { const c = document.querySelector('#wall > .card.slim'); return c && c.getBoundingClientRect().height; })()")
+                    if not low or low > min(w["high"] for w in s["them"]) - 24:
+                        slim[way] = low
+            page.close()
+    wall.check(not cut, "a working card with no words shows its figure to the waist, a round portrait whole", cut)
+    wall.check(not moved, "and its first words change no card's height", moved)
+    wall.check(not slim, "a finished card stays small", slim)
+
 
 def row_gap_by_its_figures(wall):
     """#877 (AJ, 12-16): each comfortable row leaves above it what its own
@@ -12893,6 +13011,8 @@ def main() -> int:
             workers_at_one_scale,
             tight_cards_give_and_take,
             figure_stands_on_its_card,
+            orchestrator_as_large_as_they,
+            few_words_show_the_figure,
             chip_costs_no_row,
             row_gap_by_its_figures,
             rows_follow_a_change_of_kind,

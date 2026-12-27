@@ -904,6 +904,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 /* The orchestrator's picture is as tall as his card, on the phone (#1155) and in the app (#1186), so what stands beside him in it (smoke,
    an anvil) passes behind his words: they lie over it, each letter in the same ring, on --veil of the card's own colour. What is drawn, not
    written, has the ring too: the small icons, and the edge round a chip. The sign beside a question has one of its own. */
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .crest { position: relative; z-index: 2; }
 .wall { --veil: 46%; }
 :root[data-scheme="light"] .wall { --veil: 76%; }
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup) { --ring: var(--over-art, var(--card-bg)); }
@@ -1071,7 +1072,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   padding: 5px 10px;
   border-radius: 8px;
   font-weight: 600;
-  background: color-mix(in oklab, var(--tone-needs) 14%, transparent);
+  --ask: color-mix(in oklab, var(--tone-needs) 14%, transparent);
+  background: var(--ask);
   color: color-mix(in oklab, var(--tone-needs) 75%, var(--pill-mix));
 }
 /* One line in either density. Cut short, it loses its middle: the lead takes

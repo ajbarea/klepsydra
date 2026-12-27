@@ -2364,7 +2364,7 @@ function wearPlacing(p, outside, cut) {
     "--rows": p.rows, "--gx": `${p.gx}px`, "--gy": `${p.gy}px`, "--over": `${p.over}px`, "--over-n": p.over, "--head": `${p.head}px`, "--foot": `${p.foot}px`, "--outside": `${outside}px`,
     "--spare-cols": p.block[0], "--spare-rows": p.block[1], "--bar-t": p.cell.bar.toFixed(3),
     "--cell-t": words(p.cell, cut.cell), "--cell-fig": p.cell.fig.toFixed(2), "--cell-tall": p.cell.h.toFixed(2),
-    "--first-t": words(p.first, cut.first), "--first-fig": p.first.fig.toFixed(2), "--first-art": p.first.art.toFixed(2), "--first-out": p.first.out.toFixed(2), "--first-tall": p.first.h.toFixed(2),
+    "--first-t": words(p.first, cut.first), "--first-fig": p.first.fig.toFixed(2), "--first-art": p.first.art.toFixed(2), "--first-out": p.first.out.toFixed(2), "--first-tall": p.first.h.toFixed(2), "--first-wide": p.first.w.toFixed(2),
   };
   for (const [name, value] of Object.entries(values)) if (wall.style.getPropertyValue(name) !== String(value)) wall.style.setProperty(name, value);
   wall.dataset.cell = p.cell.form;
