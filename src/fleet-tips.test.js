@@ -6,7 +6,9 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { setTip, wireTips, TIP_HOVER_MS, TIP_NEAR_MS } from "./fleet/tips.js";
 
-/** An element as tips.js needs one. */
+const rect = (x, y, width, height) => ({ x, y, width, height, left: x, top: y, right: x + width, bottom: y + height });
+
+/** An element as tips.js needs one; `at` gives its place. */
 function element(name, tip = null) {
   const attrs = new Map();
   const classes = new Set();
@@ -27,7 +29,7 @@ function element(name, tip = null) {
     closest(sel) { return sel === "[data-tip]" && this.dataset.tip ? this : null; },
     contains(other) { return other === this; },
     matches: () => false,
-    getBoundingClientRect: () => ({ x: el.place ?? -1, y: 1, width: 0, height: 0 }),
+    getBoundingClientRect: () => rect(...(el.at?.() ?? [-99, -99, 0, 0])),
     append() {},
     remove() { this.isConnected = false; this.parentNode = null; },
   };
@@ -35,48 +37,67 @@ function element(name, tip = null) {
   return el;
 }
 
-/** The page: three buttons with tips between two without, a pointer, focus and a clock. */
+/**
+ * The page: three buttons with tips between two without, 10 apart in a row, and under them a wide one with a tip, on
+ * which theirs lie. A pointer, focus and a clock. A tip stands 12 under its element.
+ */
 function page() {
   const heard = { doc: {}, win: {} };
   const on = (at) => (type, fn, capture = false) => (heard[at][type] ??= []).push({ fn, capture: capture === true || capture?.capture === true });
   const off = (at) => (type, fn) => (heard[at][type] = heard[at][type].filter((l) => l.fn !== fn));
   const box = Object.assign(element("tip"), { isConnected: false, open: false, showPopover() { this.open = true; }, hidePopover() { this.open = false; } });
-  const w = { pointer: null, focus: null, box, watching: false, heard };
+  const w = { spot: null, slid: null, focus: null, box, watching: false, sees: false, heard };
   w.body = Object.assign(element("body"), { append: (el) => Object.assign(el, { parentNode: w.body, isConnected: true }) });
   const win = { addEventListener: on("win"), MutationObserver: class {
     constructor(fn) { w.redraw = () => w.watching && fn([]); }
     observe() { w.watching = true; }
     disconnect() { w.watching = false; }
+  }, IntersectionObserver: class {
+    constructor(fn) { w.sight = (...on) => w.sees && fn(on.map((isIntersecting) => ({ isIntersecting }))); }
+    observe() { w.sees = true; }
+    disconnect() { w.sees = false; }
   } };
   const doc = {
-    defaultView: win, body: w.body, documentElement: element("html"),
+    defaultView: win, body: w.body, documentElement: (w.html = element("html")),
     addEventListener: on("doc"), removeEventListener: off("doc"),
     createElement: (tag) => (tag === "div" ? box : element(tag)),
-    elementFromPoint: (x, y) => (!y ? w.pointer : w.ring[x] === w.gone ? null : w.ring[x]), // the pointer's own place is 0, 0
+    elementFromPoint: (x, y) => w.under({ x, y }),
   };
   w.tips = wireTips(doc, win);
   w.buttons = [element("agents", "Agents"), element("day", "Today"), element("ledger", "Ledger")];
   w.ring = [element("needs"), ...w.buttons, element("search")];
-  w.ring.forEach((el, i) => (el.place = i));
+  w.ring.forEach((el, i) => (el.at = () => [i * 10, 0, 8, 8]));
+  w.wide = Object.assign(element("wide", "Wide"), { at: () => [0, 16, 48, 12] });
+  w.all = () => [...w.ring, w.wide];
+  w.middle = (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  box.at = () => { const r = w.tips.shown?.getBoundingClientRect(); return r && [r.x + r.width / 2 - 4, r.bottom + 12, 8, 8]; };
+  /** What the browser finds at a place: never the tip, which takes no press. What slid under the pointer is there until it moves. */
+  w.under = ({ x, y }) => (w.slid && x === w.spot?.x && y === w.spot?.y ? w.slid
+    : w.all().find((el) => { const r = el.getBoundingClientRect(); return el.isConnected && !el.hidden && el !== w.gone && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }) ?? w.body);
   /** An event goes to the window's capturing listeners, then the page's: capturing first. Stopped, it goes no further. */
   w.fire = (type, ev = {}) => {
     const e = { clientX: 0, clientY: 0, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...ev };
     for (const at of ["win", "doc"]) for (const l of [...(heard[at][type] ?? [])].sort((a, b) => b.capture - a.capture)) if (!e.stopped) l.fn(e);
     return e;
   };
-  w.point = (to) => {
-    if (w.pointer === to) return;
-    w.pointer = to;
-    w.fire("pointerout", { relatedTarget: to });
-    if (!to) return;
-    w.fire("pointerover", { target: to, pointerType: "mouse" });
-    w.fire("pointermove", { target: to, pointerType: "mouse" });
+  const mouse = (type, more) => w.fire(type, { target: w.spot ? w.under(w.spot) : null, pointerType: "mouse", buttons: 0, clientX: w.spot?.x, clientY: w.spot?.y, ...more });
+  /** The pointer moves to `spot`, or out of the window. */
+  w.move = (spot, more) => {
+    const was = w.spot && w.under(w.spot);
+    [w.spot, w.slid] = [spot, null];
+    const now = spot && w.under(spot);
+    if (was !== now) {
+      w.fire("pointerout", { relatedTarget: now });
+      if (now) mouse("pointerover", more);
+    }
+    if (spot) mouse("pointermove", more);
   };
   /** The page moves and the pointer does not: it is on `to`, and the browser says so with no move. */
   w.slide = (to) => {
-    w.pointer = to;
-    w.fire("pointerover", { target: to, pointerType: "mouse" });
+    w.slid = to;
+    mouse("pointerover");
   };
+  w.press = () => mouse("pointerdown", { buttons: 1 });
   w.land = (to) => {
     if (to === w.focus) return;
     const was = w.focus;
@@ -85,7 +106,7 @@ function page() {
     if (to) w.fire("focusin", { target: to });
   };
   w.drawn = () => {
-    const marked = w.ring.filter((b) => b.classList.contains("tip-on")).map((b) => b.name);
+    const marked = w.all().filter((b) => b.getAttribute("data-tip-on") !== null).map((b) => b.name);
     assert.ok(marked.length <= 1, `one at a time: ${marked}`);
     assert.equal(box.open, marked.length === 1, "the box shows with it, and only then");
     assert.equal(box.isConnected, box.open, "and is no part of the page else");
@@ -98,13 +119,13 @@ function page() {
 /**
  * The rules, said once as what has happened rather than as handlers: a hover names what the pointer has rested on for
  * TIP_HOVER_MS, and once something is named, for TIP_NEAR_MS, which is also how long it stays after the pointer left;
- * on the tip itself the pointer holds it. Focus that Tab, an arrow, Home or End brought names its button until it
- * leaves. A press or an Escape hides both. Of the two the last to come shows; a hover that ends gives way to the focus.
+ * on the tip itself, and on the way there, the pointer holds it, whatever lies under it. Focus that Tab, an arrow, Home or End brought names its button until it
+ * leaves. A press, wherever it is, an Escape, or the element going out of sight hides both. Of the two the last to come shows; a hover that ends gives way to the focus.
  * What slides under a pointer that did not move is not pointed at.
  */
 class Model {
   constructor() {
-    Object.assign(this, { now: 0, on: null, turns: null, hover: null, kbd: null, mover: null });
+    Object.assign(this, { now: 0, on: null, turns: null, hover: null, kbd: null, mover: null, hold: false });
   }
   rest(name) {
     if (name === this.on) return;
@@ -117,6 +138,7 @@ class Model {
   }
   hush() {
     this.hover = this.kbd = this.turns = null;
+    this.hold = false;
   }
   get shown() {
     return this.hover ?? this.kbd;
@@ -133,47 +155,60 @@ function rng(seed) {
   };
 }
 
-const STEPS = ["point", "point", "away", "out", "slide", "nudge", "onTip", "press", "pressTip", "tab", "tab", "arrow", "tabTaken", "script", "esc", "escMod", "key", "cycle", "redraw", "gone", "tick", "near", "long", "long"];
+const STEPS = ["point", "point", "wide", "away", "out", "slide", "nudge", "onTip", "onTip", "onWay", "drag", "press", "tab", "tab", "arrow", "tabTaken", "script", "esc", "escMod", "key", "cycle", "redraw", "gone", "scrolled", "tick", "near", "long", "long"];
 const tipOf = (el) => (el?.tip ? el.name : null);
 
 function step(w, m, what, pick) {
-  const before = m.shown;
   const land = (to) => {
     if (to === w.focus) return;
     w.land(to);
     m.kbd = m.mover && tipOf(to) ? to.name : null;
     if (m.kbd) m.hover = m.turns = null;
   };
-  if (what === "point" || what === "away" || what === "out") {
-    const to = what === "point" ? pick(w.buttons) : what === "away" ? w.ring[0] : null;
-    if (to !== w.pointer) {
-      w.point(to);
-      m.rest(tipOf(to));
-    }
+  /** The place on the tip of what shows, or on the way there. */
+  const onto = (up) => {
+    const r = w.all().find((el) => el.name === m.shown).getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.bottom + (up ? 6 : 16) };
+  };
+  const held = () => m.shown !== null && w.spot && [true, false].some((up) => w.spot.x === onto(up).x && w.spot.y === onto(up).y);
+  const moved = () => {
+    if (held()) [m.on, m.hover, m.turns] = [m.shown, m.shown, null];
+    else m.rest(w.spot && tipOf(w.under(w.spot)));
+  };
+  if (["point", "wide", "away", "out", "onTip", "onWay"].includes(what)) {
+    if (what.startsWith("on") && !w.box.open) return;
+    const to = what === "point" ? w.middle(pick(w.buttons)) : what === "wide" ? { x: 47, y: 27 } : what === "away" ? w.middle(w.ring[0]) : what === "out" ? null : onto(what === "onWay");
+    const before = m.shown;
+    w.move(to);
+    m.hold = m.shown === before && held();
+    moved();
   } else if (what === "slide") {
-    if (w.pointer === w.box) return;
-    const to = pick(w.ring);
+    if (!w.spot || m.hold) return;
+    const to = pick(w.all());
     w.slide(to);
     if (tipOf(to) !== m.on) m.rest(null);
   } else if (what === "nudge") {
-    if (!w.pointer) return;
-    if (w.pointer === w.box) return step(w, m, "onTip", pick);
-    w.fire("pointermove", { target: w.pointer, pointerType: "mouse" });
-    m.rest(tipOf(w.pointer));
-  } else if (what === "onTip") {
-    if (!w.box.open) return;
-    if (w.pointer === w.box) w.fire("pointermove", { target: w.box, pointerType: "mouse" });
-    else w.point(w.box);
-    [m.on, m.hover, m.turns] = [m.shown, m.shown, null];
+    if (!w.spot) return;
+    w.fire("pointermove", { target: w.under(w.spot), pointerType: "mouse", buttons: 0, clientX: w.spot.x, clientY: w.spot.y });
+    m.hold = held();
+    moved();
+  } else if (what === "drag") {
+    if (!w.spot || m.hold) return;
+    w.fire("pointermove", { target: pick(w.all()), pointerType: "mouse", buttons: 1, clientX: 1, clientY: 1 }); // names nothing
   } else if (what === "press") {
-    w.fire("pointerdown", { target: w.pointer });
+    if (!w.spot) return;
+    const on = w.under(w.spot);
+    w.press();
     m.mover = null;
-    if (w.pointer !== w.box) {
-      m.hush();
-      land(w.pointer);
-    }
-  } else if (what === "pressTip") {
-    if (w.pointer === w.box) step(w, m, "press", pick);
+    m.hush();
+    m.on = tipOf(on);
+    land(on);
+  } else if (what === "scrolled") {
+    if (m.shown === null) return;
+    w.sight(true);
+    assert.equal(w.drawn(), m.shown);
+    w.sight(true, false);
+    m.hush();
   } else if (what === "tab" || what === "arrow") {
     const key = what === "tab" ? "Tab" : pick(["ArrowRight", "Home"]);
     w.fire("keydown", { key });
@@ -210,52 +245,35 @@ function step(w, m, what, pick) {
     const old = w.buttons[at];
     const fresh = element(old.name, old.tip);
     if (old.getAttribute("aria-keyshortcuts")) fresh.setAttribute("aria-keyshortcuts", old.getAttribute("aria-keyshortcuts"));
-    const watched = m.shown !== null;
+    const on = w.spot !== null && w.under(w.spot) === old;
     old.isConnected = false;
-    old.classList.remove("tip-on"); // what the page no longer has shows nothing
-    fresh.place = at + 1;
-    w.gone = what === "gone" ? fresh : null; // until the page has looked: then another stands there
+    old.removeAttribute("data-tip-on"); // what the page no longer has shows nothing
+    fresh.at = old.at;
+    w.gone = what === "gone" ? fresh : null; // until the page has looked
     [w.buttons[at], w.ring[at + 1]] = [fresh, fresh];
+    if (w.slid === old) w.slid = what === "gone" ? w.body : fresh;
     if (w.focus === old) {
       w.focus = null; // Chromium says nothing where the element with the focus is taken out
       if (m.kbd === old.name) m.kbd = null;
     }
-    const under = w.pointer === old;
-    if (under) w.pointer = what === "redraw" ? fresh : w.ring[0];
-    if (what === "gone") w.point(w.pointer);
     w.redraw();
-    w.gone = null;
-    if (!watched) {
-      // Nothing showed, so nobody looked; the browser says where the pointer is after the next frame.
-      if (under) {
-        w.slide(w.pointer);
-        m.rest(null);
+    if (m.hover === old.name) {
+      if (what === "redraw" && (on || m.hold)) [m.on, m.turns] = [old.name, null];
+      else {
+        m.hover = null;
+        if (on || m.hold || tipOf(w.spot && w.under(w.spot)) !== m.on) m.rest(null);
       }
-    } else if (under) {
-      if (m.hover === old.name) {
-        if (what === "gone") {
-          m.hover = null;
-          m.on = null;
-          m.turns = null;
-        }
-      } else {
-        w.slide(w.pointer);
-        m.rest(null);
-      }
-    } else if (m.hover === old.name && !(what === "redraw" && w.pointer === w.box)) {
-      // The pointer is on its way, or on the tip of a button that went.
-      m.hover = null;
-      const here = tipOf(w.pointer);
-      if (m.on !== here) m.rest(here);
+    } else if (m.on === old.name) m.on = Symbol("gone");
+    if (on) {
+      w.slide(w.under(w.spot)); // the browser says so after the next frame
+      if (m.hover !== old.name && !m.hold) m.rest(null);
     }
+    w.gone = null;
+    if (on && what === "gone") step(w, m, "away", pick);
   } else {
     const ms = { tick: 40, near: TIP_NEAR_MS, long: TIP_HOVER_MS }[what];
     mock.timers.tick(ms);
     m.pass(ms);
-  }
-  if (w.pointer === w.box && m.shown !== before) {
-    w.point(w.ring[0]); // the tip hid or moved away under the pointer, which is on the page again
-    m.rest(null);
   }
 }
 
@@ -307,7 +325,8 @@ test("the cases that broke before, by name", timed(() => {
   assert.equal(after(["point", "day"], ["long"], ["away"], ["tick"]), "day");
   assert.equal(after(["point", "day"], ["long"], ["away"], ["near"]), null);
   assert.equal(after(["point", "day"], ["long"], ["away"], ["tick"], ["onTip"], ["long"]), "day", "on the tip it stays");
-  assert.equal(after(["point", "day"], ["long"], ["onTip"], ["press"], ["long"]), "day", "a press on the tip is no press on the page");
+  assert.equal(after(["point", "day"], ["long"], ["onTip"], ["press"], ["long"]), null, "a press on the tip goes to what is under it");
+  assert.equal(after(["point", "day"], ["long"], ["onWay"], ["long"]), "day", "so it does on the way there");
   assert.equal(after(["point", "day"], ["long"], ["point", "ledger"], ["near"]), "ledger", "the next button's comes soon");
   // A button that slides under a still pointer names nothing until the pointer moves; Tab shows its own over a hover's.
   assert.equal(after(["point", "day"], ["press"], ["slide", "ledger"], ["long"]), null);
@@ -327,6 +346,9 @@ test("a redraw keeps the tip of the button under the pointer, and takes that of 
   assert.equal(after(["point", "day"], ["long"], ["redraw", "ledger"]), "day");
   assert.equal(after(["point", "day"], ["long"], ["gone", "day"]), null);
   assert.equal(after(["tab"], ["tab"], ["gone", "agents"]), null, "the focus went with it");
+  assert.equal(after(["point", "day"], ["long"], ["out"], ["redraw", "day"], ["long"]), null, "the pointer is out of the window");
+  assert.equal(after(["point", "day"], ["long"], ["away"], ["slide", "day"], ["redraw", "day"], ["long"]), "day", "back under the pointer in time");
+  assert.equal(after(["point", "day"], ["long"], ["away"], ["slide", "ledger"], ["redraw", "day"], ["long"]), null, "what slid under a still pointer is not named by a redraw either");
 }));
 
 test("no cost while idle: one box, no listener per button, and nobody watches the page until a tip shows", timed(() => {
@@ -338,6 +360,7 @@ test("no cost while idle: one box, no listener per button, and nobody watches th
   step(w, m, "point", (xs) => xs[1]);
   step(w, m, "long");
   assert.ok(w.watching && w.box.isConnected);
+  assert.equal(w.box.getAttribute("aria-hidden"), "true", "a screen reader has the element's own words");
   step(w, m, "away");
   step(w, m, "long");
   assert.deepEqual([count(), w.watching, w.box.isConnected], [idle, false, false]);
@@ -345,15 +368,36 @@ test("no cost while idle: one box, no listener per button, and nobody watches th
 
 test("it stays until the pointer or the focus leaves, however long that is (WCAG 1.4.13)", timed(() => {
   const w = page();
-  w.point(w.buttons[1]);
+  w.move(w.middle(w.buttons[1]));
   mock.timers.tick(TIP_HOVER_MS + 10_000);
   assert.equal(w.drawn(), "day");
-  w.point(w.ring[0]);
+  w.move(w.middle(w.ring[0]));
   mock.timers.tick(TIP_NEAR_MS);
   w.fire("keydown", { key: "Tab" });
   w.land(w.buttons[0]);
   mock.timers.tick(10_000);
   assert.equal(w.drawn(), "agents");
+}));
+
+test("a button that loses its words before the wait is over shows no empty tip", timed(() => {
+  const w = page();
+  w.move(w.middle(w.buttons[1]));
+  mock.timers.tick(TIP_HOVER_MS - 1);
+  setTip(w.buttons[1], "");
+  mock.timers.tick(TIP_HOVER_MS);
+  assert.equal(w.drawn(), null);
+}));
+
+test("while the cards change places the browser finds the whole page under the pointer, and the tip stays", timed(() => {
+  const w = page();
+  w.move(w.middle(w.buttons[1]));
+  mock.timers.tick(TIP_HOVER_MS);
+  w.slide(w.html);
+  mock.timers.tick(TIP_HOVER_MS);
+  assert.equal(w.drawn(), "day");
+  w.move(w.middle(w.ring[0]));
+  mock.timers.tick(TIP_NEAR_MS);
+  assert.equal(w.drawn(), null);
 }));
 
 test("a tap names nothing", timed(() => {
@@ -367,6 +411,9 @@ test("a tooltip's words are a description only where the name lacks them, and ar
   const el = element("b");
   const said = () => [el.getAttribute("data-tip"), el.getAttribute("aria-description")];
   el.setAttribute("aria-label", "Ledger");
+  setTip(el, "Ledger");
+  assert.deepEqual(said(), ["Ledger", null]);
+  el.setAttribute("aria-label", "Ledger, 3 new");
   setTip(el, "Ledger");
   assert.deepEqual(said(), ["Ledger", null]);
   setTip(el, "Open the ledger for this session");

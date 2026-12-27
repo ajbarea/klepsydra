@@ -1752,7 +1752,7 @@ def cards_read(wall, look):
             """What reads too low on the wall as it is; with `held`, its stopped animations stay where they are."""
             moving = "allow" if held else "disabled"
             page.wait_for_timeout(60)
-            still = page.add_style_tag(content="#wall * { transition: none !important; text-shadow: none !important; }")
+            still = page.add_style_tag(content="#wall * { transition: none !important; text-shadow: none !important; } .tip-box { display: none !important; }")  # a tooltip may lie over words
             inked = base64.b64encode(page.screenshot(animations=moving)).decode()
             clear = page.add_style_tag(content=WORDS_CLEAR)
             shot = base64.b64encode(page.screenshot(animations=moving)).decode()
@@ -8925,7 +8925,7 @@ def calm_moves(wall):
 SIZES = """() => ({ here: document.activeElement.dataset.value ?? document.activeElement.id, on: document.querySelector('#size-switch [aria-checked=true]').dataset.value,
   stops: document.querySelectorAll('#size-switch [tabindex="0"]').length, wall: document.getElementById('wall').dataset.density,
   auto: document.querySelector('#size-switch [data-value=auto]').getAttribute('aria-label'), tip: document.querySelector('#size-switch [data-value=auto]').dataset.tip,
-  shows: [...document.querySelectorAll('.bar .tip-on')].map((e) => e.dataset.value ?? e.id) })"""
+  shows: [...document.querySelectorAll('.bar [data-tip-on]')].map((e) => e.dataset.value ?? e.id) })"""
 
 
 def size_switch(wall):
@@ -12267,12 +12267,15 @@ TIP_STATES = {  # what opens each place that has buttons, from the wall
     "a card's menu": ["#wall > .card .menu:not([hidden])"],
     "Streams, one pinned": ["#day-pill", "#water-clock .src[data-key^='r:']"],
     "Needs you": ["#needs-pill"],
+    "Needs you in two rooms": ["#needs-pill"],
+    "Needs you side by side": [],
     "the Ledger": ["#ledger-open"],
     "Open work": ["#work-open"],
     "What's new": ["#whatsnew-open"],
     "Settings": ["#settings-open"],
     "a session's view": ["#wall > .card .look:not([hidden])"],
 }
+TIP_LAYOUTS = {"Needs you in two rooms": "B", "Needs you side by side": "D"}  # the rest in E, the default
 # What can be pressed and is in view: the ones that still have the browser's tooltip, or stand in something that has it; the ones
 # with no words to see and no tooltip; and, of each kind of element that has a tooltip, a point on the ones nearest the window's four edges.
 TIPPED = """() => { const seen = (e) => { const r = e.getBoundingClientRect(); return e.checkVisibility({ visibilityProperty: true }) && r.width > 0 && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0; };
@@ -12293,7 +12296,8 @@ def tooltips_at(wall, width):
     """#1127: every button with no words to read says what it is in the app's tooltip, on every view and in every drawer; none keeps
     the browser's own; and each tooltip is whole inside the window."""
     for state, steps in TIP_STATES.items():
-        page = open_app(wall, width, 1000, motion="reduce")
+        page = open_app(wall, width, 1000, motion="reduce", init=f"window.__layout = '{TIP_LAYOUTS.get(state, 'E')}';")
+        page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", (ROOT / "scripts/fixtures/needs-demo.md").read_text())
         for step in steps:
             page.evaluate("(s) => document.querySelector(s).click()", step)
             page.wait_for_timeout(SETTLE_MS)
@@ -12302,7 +12306,7 @@ def tooltips_at(wall, width):
         wall.check(got["mute"] == [], f"{state} at {width}: a button without words has a tooltip", got["mute"])
         bad = []
         for n, name, x, y in got["at"]:
-            on = "(n) => document.querySelector(`[data-probe='${n}']`)?.classList.contains('tip-on')"
+            on = "(n) => document.querySelector(`[data-probe='${n}']`)?.matches('[data-tip-on]') ?? false"
             page.mouse.move(x, y)
             page.wait_for_timeout(160)
             if not page.evaluate(on, str(n)):  # the first of all, or one that lay under the last one's tooltip
@@ -12335,7 +12339,7 @@ def tooltip_rules(wall):
     browser_suite.tip(page, "#ledger-open")
     seen = page.evaluate("""async () => { const old = document.getElementById('ledger-open'), box = document.querySelector('.tip-box'), shut = []; box.addEventListener('toggle', (e) => shut.push(e.newState));
       const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const got = [], look = () => got.push([box.matches(':popover-open'), box.querySelector('span').textContent]);
-      const fresh = old.cloneNode(true); fresh.classList.remove('tip-on'); old.replaceWith(fresh); await frame(); look(); got.at(-1).push(fresh.classList.contains('tip-on'));
+      const fresh = old.cloneNode(true); fresh.removeAttribute('data-tip-on'); old.replaceWith(fresh); await frame(); look(); got.at(-1).push(fresh.matches('[data-tip-on]'));
       fresh.dataset.tip = 'Ledger: 3 new'; await frame(); look();
       let n = 0; const all = new MutationObserver((m) => (n += m.length)); all.observe(document.documentElement, { subtree: true, childList: true, attributes: true }); window.__channel.onmessage({}); await frame(); all.disconnect(); got.push(n < 500);
       fresh.hidden = true; await frame(); got.push([...document.querySelectorAll('.tip-box span')].some((e) => e.textContent === 'Ledger: 3 new')); return got; }""")
@@ -12377,6 +12381,58 @@ def tooltip_rules(wall):
     page.keyboard.press("Escape")
     kept = [page.evaluate("document.getElementById('ledger').open"), now()]
     wall.check(rests == tip and kept == [True, None], "over the Ledger the pointer rests on a tip, and Escape hides that alone", [tip, rests, kept])
+    page.close()
+    # A tip takes no press: one on it, over another button, presses that button and takes the tip away.
+    page = open_app(wall, 1920, 1000, motion="reduce")
+    page.set_default_timeout(5000)
+    page.evaluate("() => { window.__pressed = []; addEventListener('click', (e) => window.__pressed.push(e.target.closest('button')?.className ?? e.target.className), true); }")
+    aims = page.evaluate("""() => [...document.querySelectorAll('#wall > .card')].map((c) => [c.querySelector('.where[data-tip]'), c.querySelector('button.play')]).filter(([w, p]) => w?.checkVisibility() && p?.checkVisibility())
+      .map(([w, p]) => { const a = w.getBoundingClientRect(), b = p.getBoundingClientRect(); return [a.left + 12, a.top + a.height / 2, b.left + b.width / 2, b.top + b.height / 2]; })""")
+    for x, y, px, py in aims:  # the first card whose tip lies over its Play
+        page.mouse.move(2, 2)
+        page.wait_for_timeout(300)
+        page.mouse.move(x, y)
+        page.wait_for_function("document.querySelector('.where[data-tip-on]') !== null")
+        left, top, right, bottom = now()["box"]
+        if left < px < right and top < py < bottom:
+            break
+    page.mouse.move(px, py, steps=10)
+    page.wait_for_timeout(500)
+    over = now()
+    page.mouse.down()
+    page.mouse.up()
+    got = [over and over["of"], page.evaluate("window.__pressed"), now()]
+    wall.check(got[0] == "where" and len(got[1]) == 1 and "play" in got[1][0].split() and got[2] is None, "a press on a tip goes to the button under it, and hides the tip", got)
+    page.close()
+    # With motion on, the cards that change places leave a tip in the bar where it is: the browser finds the whole page under the pointer then.
+    page = open_app(wall, 1920, 1000, init="window.__slides = 0; { const start = Document.prototype.startViewTransition; Document.prototype.startViewTransition = function (f) { window.__slides++; return start.call(this, f); }; }")
+    page.evaluate("(s) => window.__channel.onmessage(s)", crowd(5))
+    page.wait_for_timeout(1500)
+    page.evaluate("window.__slides = 0")
+    browser_suite.tip(page, "#settings-open")  # at the end of the bar, where new counts move nothing
+    page.evaluate("() => { window.__lost = 0; const t = document.getElementById('settings-open'); new MutationObserver(() => (window.__lost += !t.matches('[data-tip-on]'))).observe(t, { attributeFilter: ['data-tip-on'] }); }")
+    page.evaluate("(s) => window.__channel.onmessage(s)", crowd(6))
+    page.wait_for_function("window.__slides > 0")
+    page.wait_for_timeout(1500)
+    got = [now(), page.evaluate("window.__lost")]
+    wall.check(got[0] is not None and got[0]["of"] == "settings-open" and got[1] == 0, "a tip stays while the cards slide to new places", got)
+    page.close()
+    # A tip scrolled out of sight with its button has no claim on Escape.
+    page = open_app(wall, 1920, 420, motion="reduce")
+    page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", NEEDS_MANY)
+    page.evaluate("document.getElementById('needs-pill').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    browser_suite.slid_in(page, "needs")
+    page.evaluate("[...document.querySelectorAll('#needs .ny-done')].find((b) => b.checkVisibility()).focus({ focusVisible: true })")
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    by_key = now()
+    page.evaluate("""() => { let e = document.activeElement; while (e && !(e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; e.scrollTop = e.scrollHeight; }""")
+    page.wait_for_timeout(300)
+    gone = [page.evaluate("document.querySelector('[data-tip-on]') === null"), page.evaluate("document.activeElement.getBoundingClientRect().bottom < 0")]
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(SETTLE_MS)
+    wall.check(by_key is not None and gone == [True, True] and not page.evaluate("document.getElementById('needs').open"), "a tip scrolled away with its button is gone, and Escape shuts the drawer", [by_key, gone])
     page.close()
 
 

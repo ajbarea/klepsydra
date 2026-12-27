@@ -79,7 +79,7 @@ WATCHED = "() => { const w = window.__watch; delete window.__watch; return w; }"
 
 # The app's tooltip (tips.js) as it stands: the element it speaks for (its id, else its value or first class), its words,
 # its key and its box; None while none shows.
-TIP = """() => { const b = document.querySelector('.tip-box:popover-open'), f = document.querySelector('.tip-on'); if (!b || !f || getComputedStyle(b).visibility !== 'visible') return null;
+TIP = """() => { const b = document.querySelector('.tip-box:popover-open'), f = document.querySelector('[data-tip-on]'); if (!b || !f || getComputedStyle(b).visibility !== 'visible') return null;
   const r = b.getBoundingClientRect(), k = b.querySelector('kbd'), all = document.createRange(); all.selectNodeContents(b); const w = all.getBoundingClientRect();
   return { of: f.id || f.dataset.value || f.classList[0], says: b.querySelector('span').innerText, key: k.checkVisibility() ? k.textContent : null, box: [r.left, r.top, r.right, r.bottom], whole: r.left >= 0 && r.top >= 0 && r.right <= document.documentElement.clientWidth && r.bottom <= innerHeight && w.left >= r.left && w.right <= r.right && w.top >= r.top && w.bottom <= r.bottom }; }"""
 
@@ -87,7 +87,7 @@ TIP = """() => { const b = document.querySelector('.tip-box:popover-open'), f = 
 def tip(page, sel):
     """Rest the pointer on `sel` until its tooltip shows; what it is (TIP)."""
     page.hover(sel)
-    page.wait_for_function("(sel) => document.querySelector(sel).classList.contains('tip-on')", arg=sel)
+    page.wait_for_function("(sel) => document.querySelector(sel).matches('[data-tip-on]')", arg=sel)
     return page.evaluate(TIP)
 
 

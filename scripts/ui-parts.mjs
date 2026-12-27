@@ -132,8 +132,8 @@ const TAG = /<button\b[^>]*|<input\b[^>]*\btype=["']?(?:button|submit|reset)\b[^
 /** Buttons written as markup; an item of a menu (menu.js) or of a pick-one group (radios.js) belongs to that part. */
 const tags = (text) => [...text.matchAll(TAG)].filter(([t]) => !/\brole=["'](?:menuitem(?:radio|checkbox)?|radio)["']/.test(t)).map((m) => m.index);
 
-// The browser's own tooltip in a script: `x.title =`, `setAttribute("title", …)`, an attribute in markup, or a `title:` given to what makes an element. A page's own title is none.
-const TITLE_JS = /(?<!\bdocument)\.title\s*=(?!=)|\bsetAttribute\(\s*["'`]title["'`]|<[a-z][\w-]*\s(?:[^<>]*\s)?title=|(?:(?<![\w$.])(?:make|el|node)|\bObject\.assign\(\s*[\w$.]*\bcreateElement)\((?:[^;{}]|\$?\{[^{};]*\})*?\{(?:[^{};]|\$\{[^{}]*\})*?(?<![\w$."'`-])["']?title["']?\s*:/g;
+// The browser's own tooltip in a script: `x.title =` or `x["title"] ||=`, `setAttribute("title", …)`, an attribute in markup, or a `title:` given to what makes an element. A page's own title is none.
+const TITLE_JS = /(?<!\bdocument)(?:\.title|\[\s*["'`]title["'`]\s*\])\s*(?:\|\||&&|\?\?)?=(?!=)|\bsetAttribute\(\s*["'`]title["'`]|<[a-z][\w-]*\s(?:[^<>]*\s)?title=|(?:(?<![\w$.])(?:make|el|node)|\bObject\.assign\(\s*[\w$.]*\bcreateElement)\((?:[^;{}]|\$?\{[^{};]*\})*?\{(?:[^{};]|\$\{[^{}]*\})*?(?<![\w$."'`-])(?:["']?title["']?\s*:|(?<=[{,]\s*)title\s*[,}])/g;
 /** Where `file` makes a button, names a colour or sets a browser's tooltip by hand: { button: [index], color: [index], title: [index] }. */
 function found(file, raw) {
   if (file.endsWith(".css")) return { button: [], color: cssColours(raw, TOKEN_FILES.includes(file)), title: [] };

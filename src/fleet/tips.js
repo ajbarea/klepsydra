@@ -21,7 +21,7 @@ const put = (el, name, value) => {
 export function setTip(el, words, { named = false } = {}) {
   put(el, "data-tip", words);
   const name = el.getAttribute("aria-label") ?? el.textContent ?? "";
-  put(el, "aria-description", named || words === name.trim() ? "" : words);
+  put(el, "aria-description", named || name.includes(words) ? "" : words);
 }
 
 /** Keys that move the focus themselves: along a group of choices, a menu or a list. Tab counts until another input comes. */
@@ -30,10 +30,11 @@ const MOVES = /^(Arrow(Up|Down|Left|Right)|Home|End)$/;
 /**
  * Wire the page's tooltip, once. It shows (WCAG 1.4.13)
  * - while a mouse or pen rests on an element that has one, after TIP_HOVER_MS, and on the tip itself. The pointer has
- *   to move there: a button that a new layout slides under it names nothing;
+ *   to move there: a button that a new layout slides under it names nothing, nor does one a drag passes;
  * - from when Tab or an arrow key brings the focus to one until that focus leaves, in place of a hover's. Focus that a
  *   click or a script brought names nothing.
- * A press hides it, and so does Escape, which does nothing else then, unless the tip names Escape as its button's
+ * The tip lies over other buttons, so it takes no press: that goes to what is under it, as with the browser's own.
+ * A press hides it, and so does scrolling its element out of sight, and Escape, which does nothing else then, unless the tip names Escape as its button's
  * key: that key keeps its word (#1129). Every other key works as with no tip.
  * Returns `shown`, the element whose tip shows, and `watch(fn)`, called as that changes.
  */
@@ -45,6 +46,7 @@ export function wireTips(doc = document, win = doc.defaultView) {
   let mover = null; // the key that may be moving the focus
   let timer = 0;
   let at = { x: 0, y: 0 }; // the pointer
+  let held = false; // it is on the tip
   let stood = { x: 0, y: 0 }; // the middle of the element it shows for, as it came
   const told = new Set();
 
@@ -57,6 +59,16 @@ export function wireTips(doc = document, win = doc.defaultView) {
   box.append(words, cap);
 
   const tipOf = (node) => node?.closest?.("[data-tip]") ?? null;
+  const inside = (r, { x, y }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  /** Whether the pointer is on the tip, or on the way there from its element, on whichever side it stands. */
+  function onTip() {
+    if (!shown) return false;
+    const [b, s] = [box, shown].map((el) => el.getBoundingClientRect());
+    return inside({ left: b.left, right: b.right, top: Math.min(b.top, s.bottom), bottom: Math.max(b.bottom, s.top) }, at)
+      || inside({ left: Math.min(b.left, s.right), right: Math.max(b.right, s.left), top: b.top, bottom: b.bottom }, at);
+  }
+  /** What the pointer is on. While the cards change places the browser says the whole page, wherever it is. */
+  const under = (target) => (target === doc.documentElement && over?.isConnected && inside(over.getBoundingClientRect(), at) ? over : tipOf(target));
   const stands = (el) => el.isConnected && Boolean(el.dataset.tip) && el.checkVisibility();
 
   function fill() {
@@ -73,20 +85,19 @@ export function wireTips(doc = document, win = doc.defaultView) {
       return;
     }
     const before = shown;
-    before?.classList.remove("tip-on");
+    before?.removeAttribute("data-tip-on");
     if (box.isConnected) box.hidePopover();
+    sight.disconnect();
     shown = next;
     if (shown) {
-      shown.classList.add("tip-on");
+      shown.setAttribute("data-tip-on", ""); // no class: those are the page's own to read and to write
       const r = shown.getBoundingClientRect();
       stood = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
       fill();
-      // Under a modal dialog the rest of the page takes no pointer, so the tip stands in that dialog; in a popover,
-      // outside of which a press shuts it, in that.
-      const home = shown.closest("dialog:modal, [popover]") ?? doc.body;
-      if (box.parentNode !== home) home.append(box);
+      if (!before) doc.body.append(box);
       box.classList.toggle("is-next", Boolean(before)); // from one to the next it does not fade in again
       box.showPopover({ source: shown });
+      sight.observe(shown);
       if (!before) redraws.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open", "data-tip", "data-tip-key"] });
     } else {
       box.remove();
@@ -95,6 +106,9 @@ export function wireTips(doc = document, win = doc.defaultView) {
     for (const fn of told) fn();
   }
 
+  // Scrolled out of sight, a tip would still have the next Escape.
+  const sight = new win.IntersectionObserver((all) => all.at(-1).isIntersecting || hush());
+
   // The page changed while a tip shows: new words are said at once, an element drawn anew under the pointer keeps the
   // tip up, and one that went, or that a dialog now lies over, takes it along.
   const redraws = new win.MutationObserver((changes) => {
@@ -102,11 +116,13 @@ export function wireTips(doc = document, win = doc.defaultView) {
     if (focused && !stands(focused)) focused = null;
     if (hovered && !stands(hovered)) {
       const said = hovered.dataset.tip;
-      const under = doc.elementFromPoint(at.x, at.y);
-      const now = tipOf(box.contains(under) ? doc.elementFromPoint(stood.x, stood.y) : under); // on the tip, the pointer holds what stands where its element stood
+      const place = held ? stood : at; // on the tip, the pointer holds what stands where its element stood
+      const now = tipOf(doc.elementFromPoint(place.x, place.y));
       hovered = null;
-      if (now?.dataset.tip === said) hovered = over = now;
-      else rest(now);
+      if (now?.dataset.tip === said) {
+        clearTimeout(timer);
+        hovered = over = now;
+      } else if (now !== over) rest(null);
     }
     paint();
   });
@@ -118,37 +134,41 @@ export function wireTips(doc = document, win = doc.defaultView) {
     clearTimeout(timer);
     if (el === hovered) return; // back in time
     timer = setTimeout(() => {
-      hovered = el;
+      hovered = el && stands(el) ? el : null; // it may have gone, or lost its words, meanwhile
       paint();
     }, hovered ? TIP_NEAR_MS : TIP_HOVER_MS);
   }
   /** Hide it; the pointer has to come again. */
   function hush() {
     clearTimeout(timer);
+    held = false;
     hovered = null;
     focused = null;
     paint();
   }
 
   doc.addEventListener("pointermove", (e) => {
-    if (e.pointerType === "touch") return; // a tap names nothing
+    if (e.pointerType === "touch" || e.buttons) return; // a tap and a drag name nothing
     at = { x: e.clientX, y: e.clientY };
-    if (!box.contains(e.target)) rest(tipOf(e.target));
-    else if (shown) {
-      clearTimeout(timer);
-      over = hovered = shown;
-    }
+    held = onTip();
+    if (!held) return rest(under(e.target));
+    clearTimeout(timer);
+    over = hovered = shown;
   }, { passive: true });
   // Something else is under the pointer. A move says next what it rests on; with none, the page moved, not the pointer.
   doc.addEventListener("pointerover", (e) => {
-    if (e.pointerType !== "touch" && !box.contains(e.target) && tipOf(e.target) !== over) rest(null);
+    if (e.pointerType !== "touch" && !held && under(e.target) !== over) rest(null);
   });
   doc.addEventListener("pointerout", (e) => {
-    if (!e.relatedTarget) rest(null); // out of the window
+    if (e.relatedTarget) return;
+    held = false; // out of the window
+    at = { x: -1, y: -1 };
+    rest(null);
   });
   doc.addEventListener("pointerdown", (e) => {
     mover = null;
-    if (!box.contains(e.target)) hush();
+    hush();
+    if (e.pointerType !== "touch") over = tipOf(e.target); // what it pressed, which may have lain under the tip
   }, true);
   doc.addEventListener("focusin", (e) => {
     focused = mover && e.target.dataset?.tip ? e.target : null;

@@ -279,7 +279,7 @@ PARTS = {
 
 SWITCH = """() => {
   const seg = (id) => document.getElementById(id);
-  const tip = (id) => (seg(id).classList.contains('tip-on') && document.querySelector('.tip-box:popover-open') ? 'visible' : 'hidden');
+  const tip = (id) => (seg(id).matches('[data-tip-on]') && document.querySelector('.tip-box:popover-open') ? 'visible' : 'hidden');
   return {
     view: document.body.dataset.view,
     agents: seg('agents-pill').getAttribute('aria-pressed'), day: seg('day-pill').getAttribute('aria-pressed'),
@@ -387,7 +387,7 @@ def view_switch(run, browser, port, needs):
         away()
         page.hover("#work-open")
         page.wait_for_timeout(700)
-        tip = "document.querySelector('#work-open').classList.contains('tip-on') ? 'visible' : 'hidden'"
+        tip = "document.querySelector('#work-open').matches('[data-tip-on]') ? 'visible' : 'hidden'"
         shown = page.evaluate(tip)
         page.keyboard.press("Escape")
         s = page.evaluate(SWITCH)
