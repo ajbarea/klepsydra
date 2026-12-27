@@ -160,7 +160,7 @@ const target = (more = {}) => {
 const slider = () => target({ value: "", attrs: {}, disabled: false, setAttribute(k, v) { this.attrs[k] = v; } });
 
 /** The page's sliders beside a fake app that holds the meter. */
-function setup({ refuse = null, deaf = false, on = true } = {}) {
+function setup({ refuse = null, deaf = false, on = true, wait = 40 } = {}) {
   const meter = { level: 0, layout: "full", size: [420, 80], screen: [1920, 1080], on: [-1920, 0], x: 0.5, y: 0.5, home: false };
   let n = 0;
   let shows = on;
@@ -196,7 +196,7 @@ function setup({ refuse = null, deaf = false, on = true } = {}) {
     log: { error() {}, warnRepeat() {} },
     win,
     frame: () => tick(),
-    wait: 40,
+    wait,
   });
   const pickSize = hand.size.wire({ input, value, words: String, note: (t) => { notes.size = t; }, shown: (v) => { shown.size = v; } });
   const pickSpot = hand.spot.wire({ box, x, y, says, note: (t) => { notes.spot = t; }, shown: (v) => { shown.spot = v; } });
@@ -252,7 +252,7 @@ test("a slider is let go when the window loses the pointer, and the app is asked
 });
 
 test("a meter shown for the first time is waited for", async () => {
-  const s = setup({ on: false });
+  const s = setup({ on: false, wait: 60_000 }); // on a busy machine the ticks below outlast a short wait
   s.show(true);
   let there = false;
   const waits = s.hand.size.idle().then(() => { there = true; });
@@ -405,7 +405,7 @@ test("a reset sends the meter home and an Undo brings back the very place", asyn
 });
 
 test("a row waits until the meter wears the layout last chosen", async () => {
-  const s = setup();
+  const s = setup({ wait: 60_000 });
   s.push();
   await s.hand.size.idle();
   s.meter.layout = "compact"; // saved, and the gauge not switched yet

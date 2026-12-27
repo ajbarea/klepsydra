@@ -1423,6 +1423,11 @@ AWK
 }
 # The briefing's queue file (not FLEET_QUEUE: ci_watch.py reads that name as needs-you.md).
 FLEET_QUEUE_MD=${FLEET_QUEUE_MD:-$FLEET_BRIEFING/queue.md}
+# awk's lane(LINE): a "## " heading's name in lower case, less a count or a remark in brackets
+# after it, as the board reads it (jobfile.rs lane, #1174): "## Next (3)" is next.
+QUEUE_LANE_AWK='function lane(h) {
+  sub(/^##[[:space:]]*/, "", h); sub(/[[:space:]]+$/, "", h); sub(/[[:space:]]*\([^(]*\)$/, "", h)
+  return tolower(h) }'
 # Put a line for an agent's undelivered report in the queue file, at the end of
 # its Running now section. RESULT says where the text stands: on mixed or held
 # it still sits in the orchestrator's box, so it is not sent again. The file is
@@ -1445,11 +1450,12 @@ queue_note_now() {
   line="- 📋 **$1 (fleet done, report not delivered: $2):** $rep ($line.) $(date '+%a %m-%d %H:%M')"
   tmp=$(mktemp "$FLEET_QUEUE_MD.XXXXXX") || return 1
   # Before the section's trailing blank lines.
-  QLINE=$line awk 'BEGIN { line = ENVIRON["QLINE"] }
+  QLINE=$line awk "$QUEUE_LANE_AWK"'
+    BEGIN { line = ENVIRON["QLINE"] }
     /^## / {
       if (run && !put) { print line; put = 1 }
       printf "%s", blank; blank = ""
-      run = ($0 ~ /^## Running now[[:space:]]*$/); print; next
+      run = (lane($0) == "running now"); print; next
     }
     run && /^[[:space:]]*$/ { blank = blank $0 "\n"; next }
     { printf "%s", blank; blank = ""; print }

@@ -1628,9 +1628,10 @@ one, it is `needs-you.md` in the queue file's folder. A Needs you file that is
 the queue file itself is refused, naming the two commands that fix it.
 
 - **Live.** klepsydra watches each file's folder and re-reads it a quarter
-  second after a burst of writes ends, and every five seconds besides. A file
+  second after a burst of writes ends. Every five seconds it also looks at the
+  file's time and length, and reads it if they changed. A file
   inside WSL (`\\wsl.localhost\...`) sends Windows no change notices, so its
-  edits show on the five-second re-read.
+  edits show at the next of those looks.
 - **Text only.** Both files are parsed with a pinned copy of markdown-it and
   built into the page as text. Raw HTML shows as text, and only `https:`,
   `http:` and `mailto:` links are offered (to open or copy); any other link is
