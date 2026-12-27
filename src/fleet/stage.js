@@ -17,7 +17,7 @@ export const WORKERS = [
   { voice: "am_puck", status: "needs" },
   { voice: "af_heart", status: "done" },
 ];
-/** Today in small: a river for each of the preview's characters, as Streams draws a day. */
+/** The Timeline in small: a river for each of the preview's characters, as Streams draws a day. */
 const RIVERS = [
   [ORCHESTRATOR_FACES[0], "M4 14C40 4 60 24 100 14S170 6 210 15 260 10 282 14"],
   [ORCHESTRATOR_FACES[1], "M52 28C80 20 104 36 140 28S200 22 282 28"],
@@ -163,7 +163,7 @@ export function createStage({ root, cast, loop = () => false }) {
     $(".st-stub", meter).classList.toggle("off", !known.length || known.some(([, chip]) => chip.shown));
   }
 
-  /** Today's rivers run in again from the left, in the palette now worn. */
+  /** The Timeline's rivers run in again from the left, in the palette now worn. */
   function flow() {
     root.classList.remove("flowing");
     void root.offsetWidth;

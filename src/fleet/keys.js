@@ -3,7 +3,7 @@
 // here: a key cap, a tooltip, `aria-keyshortcuts` and the "?" sheet (keysheet.js).
 import { setTip } from "./tips.js";
 
-/** The wall's three views: the agents, Today's streams and Needs you. */
+/** The wall's three views: the agents, the Timeline and Needs you. */
 const WALL = ["agents", "day", "needs"];
 
 /**
@@ -52,7 +52,7 @@ export const KEYS = [
   { key: "Escape", on: ["drawer"], by: "drawer", act: "shut", goes: "shut", does: "Leave full screen, then close" },
 
   { key: "a", on: ["agents", "needs"], by: "rooms", act: "agents", goes: "agents", does: "Show the agents" },
-  { key: "t", on: WALL, by: "rooms", act: "day", goes: { agents: "day", needs: "day", day: "agents" }, does: "Show Today, or go back from it" },
+  { key: "t", on: WALL, by: "rooms", act: "day", goes: { agents: "day", needs: "day", day: "agents" }, does: "Show the Timeline, or go back from it" },
   { key: "n", on: WALL, by: "rooms", act: "needs", goes: "needs", does: "Open or close Needs you" },
   { key: "m", on: WALL, by: "wall", act: "meter", where: "app", does: "Hide the meter, or bring it back" },
   { key: ",", ctrl: true, on: WALL, by: "wall", act: "settings", goes: "settings", where: "pc", does: "Open Settings" },
@@ -117,7 +117,7 @@ export function fillCaps(root) {
 }
 
 /** The views in the sheet's order, each with its name there. */
-const NAMES = { agents: "The agents", day: "Today's streams", needs: "Needs you", settings: "Settings", drawer: "A side drawer" };
+const NAMES = { agents: "The agents", day: "The Timeline", needs: "Needs you", settings: "Settings", drawer: "A side drawer" };
 
 /**
  * What the "?" sheet lists: `[{ view, name, rows: [{ does, keys }] }]`, `view`'s own keys first, then what the other

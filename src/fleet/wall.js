@@ -613,10 +613,10 @@ function readDay() {
     })
     .catch(() => {});
 }
-// The app's day feed is followed from the first time Today opens: a wall that
+// The app's day feed is followed from the first time the Timeline opens: a wall that
 // never shows it takes no day view at all.
 let dayFollowed = false;
-/** Today drawn, or at rest: left, or under the settings page, where it has no size to lay itself out in. */
+/** The Timeline drawn, or at rest: left, or under the settings page, where it has no size to lay itself out in. */
 function showDay(on) {
   if (!on) {
     clock.hide();
@@ -1306,7 +1306,7 @@ function render(snapshot) {
   };
   const was = [...wall.children].map((el) => el.dataset.key).filter((k) => !k.startsWith("lane:"));
   const next = lanes(visibleCards(), wallLayout()).filter((x) => !x.lane).map((c) => c.id);
-  // Over Today the cards are out of sight, and a slide of the whole page would shut its open card and hide its glide.
+  // Over the Timeline the cards are out of sight, and a slide of the whole page would shut its open card and hide its glide.
   if (shouldSlide(was, next, snapshot) && canSlide() && !clock.shown) {
     const done = document.startViewTransition(() => sync()).updateCallbackDone.finally(() => {
       if (drawing === done) drawing = null;
@@ -2615,7 +2615,7 @@ function wallProbe() {
   };
 }
 
-// Decided on the Agents wall, never on a copy of a room that hides it (Needs you and Today
+// Decided on the Agents wall, never on a copy of a room that hides it (Needs you and the Timeline
 // hide the wall, the limits and the queue file): there Auto's measure and the hero wait, the
 // last decision standing, and the way back decides again before it paints (onView). A chosen
 // density shows at once, the bar's included. The empty state's wall (hidden, no cards) still

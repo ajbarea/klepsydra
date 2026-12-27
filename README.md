@@ -270,7 +270,7 @@ lock's runs and waits go to `history/<UTC date>.jsonl` (`fleet/heavy.sh`,
 `history/wall-<UTC date>.jsonl`: its name, the face it wore, its engine, repo
 and branch, whether it ran in a pane and whether it was the orchestrator, when
 it first shows or that changes, and again each UTC day. So a session keeps its
-river, character and portrait on Today all day after it leaves the wall (#678).
+river, character and portrait on the Timeline all day after it leaves the wall (#678).
 agy and Copilot report no tool durations, so their long calls are not
 logged. The hook's hourly prune keeps today and the 90 days before, and a file past
 16 MiB takes no more lines.
@@ -725,7 +725,7 @@ Click a portrait to open the card wall at that session. It is an ordinary
 window, made on the first click and only hidden after that. The bar keeps
 status on the left: the counts of sessions that need you, work, are done, and
 are idle or ended (an error count only when one exists), then **CI** and
-**Fleet** only while something there needs a look. Beside the Agents and Today switch
+**Fleet** only while something there needs a look. Beside the Agents and Timeline switch
 three icons set the cards' size ([density](#density)). Split and Ledger, as icons,
 **+ New session** with its ▾ menu of the other engines and the gear that opens
 [Settings](#settings) sit on the right. Each card shows:
@@ -885,7 +885,7 @@ handoff, type `/klepsydra-wrapup` in its terminal. The code behind the button is
 ### Density
 
 **Density** is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
-[Today's streams](#today-the-water-clock): three icons in the bar, for the view on screen, and a row for each view in Settings. Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
+[the Timeline's streams](#timeline-the-water-clock): three icons in the bar, for the view on screen, and a row for each view in Settings. Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
 the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
 content), four cards while no orchestrator runs, and eight fit it maximised (three columns, or four when what the cards ask needs the height, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
@@ -1083,7 +1083,7 @@ another character theme.
 
 Each session gets one face when it starts and keeps it for life, whatever repo
 it moves to and whatever ends or starts beside it. The fleet hook gives it, in
-the session's record, and the wall, Today, the Ledger, the strip, the phone
+the session's record, and the wall, the Timeline, the Ledger, the strip, the phone
 wall and keryx all read it there, so a session also speaks in its face's voice.
 A worker takes a face no session has shown in the last 24 hours; once all
 fourteen workers' faces are taken, the least shown. Hephaestus and Athena are
@@ -1542,11 +1542,11 @@ on a question, then your own to-do file. **Agents** is what the fleet is
 doing: the session cards, with the queue file folded below them. In the
 header, **Needs you · N** (amber while N is above zero, neutral at zero) opens
 and shuts its room, or its drawer in Amber Door; beside it a view switch of
-two icons picks **Agents** (people) or **Today** (waves), the shown one
+two icons picks **Agents** (people) or **Timeline** (waves), the shown one
 filled, each named on hover and on keyboard focus. The tally already counts
 who is working, so the switch carries no number. Press **N** to open or shut
-Needs you, **A** for Agents, **T** for Today; **Esc** shuts Needs you, back to
-the view it was opened from, then leaves Today. In Today **A** moves the
+Needs you, **A** for Agents, **T** for the Timeline; **Esc** shuts Needs you, back to
+the view it was opened from, then leaves the Timeline. There **A** moves the
 streams, so there the Agents button names **Esc**, or **T** while Esc has
 something nearer to shut. On a phone-width window they become tabs at the
 bottom.
@@ -1599,12 +1599,12 @@ sessions and points to the app for the to-do file.
 |---|---|---|
 | **Two rooms** (default) | a full-page list, every row with its detail and links | lanes Blocked, Errors, Working, Finished, Idle |
 | **Inbox and Floor** | one line a row; the focused row opens to its detail | lanes Working, Needs you, Errors, Finished, Idle; a blocked card links to its row |
-| **Amber Door** | a [side panel](#side-panels) that opens beside Agents or Today, stays as you switch between them, and docks from full screen when you pick a view; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
+| **Amber Door** | a [side panel](#side-panels) that opens beside Agents or Timeline, stays as you switch between them, and docks from full screen when you pick a view; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
 
 When a session blocks or finishes while you are in Needs you, a toast names
 it, and **Enter** shows its card. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
-while you are typing, a dialog is open, you are dragging a panel's edge, or Today's
+while you are typing, a dialog is open, you are dragging a panel's edge, or the Timeline's
 streams are showing now with no panel over them, where the amber pool rises with **Answer** instead.
 
 **Which files.** Pick other files under **Files** in Settings, or let a session own one: an orchestrator that
@@ -1638,13 +1638,13 @@ the queue file itself is refused, naming the two commands that fix it.
   over 256 KB, or one that is not UTF-8 text is not read, and the room says
   which. A path with no file yet is an empty list, not an error.
 
-### Today: the water clock
+### Timeline: the water clock
 
 <p align="center">
-  <img src="assets/today.png" alt="Today at 1920 px: the fleet's last 24 hours as rivers flowing left to right into now, one per agent, each with the agent's face at the left and its name above the water. The heavy test lock is a slim canal across the top, the orchestrator's river is under it and the headless runs are at the bottom. An amber pool over the rivers says who is asking you and for how long; small tags at the right edge mark an ask, an error or a long queue" width="900">
+  <img src="assets/today.png" alt="The Timeline at 1920 px: the fleet's last 24 hours as rivers flowing left to right into now, one per agent, each with the agent's face at the left and its name above the water. The heavy test lock is a slim canal across the top, the orchestrator's river is under it and the headless runs are at the bottom. An amber pool over the rivers says who is asking you and for how long; small tags at the right edge mark an ask, an error or a long queue" width="900">
 </p>
 
-**Today** (the waves in the view switch, or **T**) shows the fleet's last 24 hours as a
+The **Timeline** (the waves in the view switch, or **T**) shows the fleet's last 24 hours as a
 water clock: one river per agent, flowing left to right into now, with the
 heavy test lock as a sluice across the top. A river runs wider and faster
 with more turns, slows during a long tool call, lies still while idle, pools
@@ -1673,7 +1673,7 @@ quiet for an hour or more), the button that unfolds the headless runs, and what 
 [size icons](#density) size the streams too. *Compact* is faces and names. *Comfortable* has taller
 streams, with the task beside each live name and its state and time at the now edge. *Auto* is comfortable while every
 stream fits that way, and compact once they would scroll; past that the streams scroll under the hours and the lock.
-The bar leaves out a count of none, the idle count and a chip that is all well while Today shows.
+The bar leaves out a count of none, the idle count and a chip that is all well while the Timeline shows.
 
 On the [phone wall](#fleet-on-your-phone) the streams are the same, under the range and **Details**, in one page
 that scrolls. Every agent's row is at least 44 px tall, for a finger. On its side the phone shows an ask beside the range. Tap a stream for its sheet: the task, the state, how the

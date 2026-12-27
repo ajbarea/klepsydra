@@ -6,14 +6,14 @@ A session's portrait is how you recognise an agent at a glance, so a session get
 |---|---|
 | Who decides | `allocate_face` in `hooks/klepsydra-fleet.sh`, when a session starts, under the fleet lock |
 | Where it is stored | `face` in the session's record, `<data dir>/fleet/<session id>.json`: a cast key such as `bm_george` (Chronos in the kourai theme), which is also a keryx voice id |
-| Who reads it | the crate (`View.face`), which feeds the wall, strip, phone, Today's log and the Ledger; the tmux window colour and the Queue's keeper name in the hook; `fleet doctor`, `handoff`, `rotate`; keryx |
+| Who reads it | the crate (`View.face`), which feeds the wall, strip, phone, the Timeline's log and the Ledger; the tmux window colour and the Queue's keeper name in the hook; `fleet doctor`, `handoff`, `rotate`; keryx |
 | What else decides | nothing: the records are the allocator's only memory, and the copies in the day log, the Ledger and `queue.json` are never read back to choose |
 
 ## Rules
 
 1. **Reserved.** Hephaestus (`am_michael`) and Athena (`bf_emma`) go only to a session that is the orchestrator when it starts. Every other session takes one of the theme's other faces, 14 in each theme today.
 2. **For life.** Once written, `face` never changes: not on done, ended, resume, another session's `/clear`, a theme switch or an app restart. A session promoted to orchestrator keeps the face it has.
-3. **No repeat in a day while a face is unused.** A worker takes a face that no counted record shows. A record counts while its session was heard from in the last 24 hours, the span Today shows, or its process still runs. When every face is shown the worker takes the least shown, among those one that no running session wears, and then a place in the list from its session id. Helpers (headless runs, a `claude -p`) are sessions and take faces too.
+3. **No repeat in a day while a face is unused.** A worker takes a face that no counted record shows. A record counts while its session was heard from in the last 24 hours, the span the Timeline shows, or its process still runs. When every face is shown the worker takes the least shown, among those one that no running session wears, and then a place in the list from its session id. Helpers (headless runs, a `claude -p`) are sessions and take faces too.
 4. **Voice follows face.** No voice ever sets a face.
 
 The orchestrator has two faces and hands over several times a day, so rule 3 is about workers. It takes the reserved face that no running session wears, then the one seen longest ago, then the one `orchestrator.face` names. These settle it first: a `/clear` keeps the cleared session's face, or when that session is not found the face of its pane's newest orchestrator record; a launch that has already told him his face (`klepsydra-fleet.sh face`, this same function) is held to it; a move while both faces run takes the face of the session it replaces.
