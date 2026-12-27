@@ -955,6 +955,10 @@ fresh; queue 0; acc_room 0; GH_ISSUES=4 ka $T0 >/dev/null
 check "four open fleet-labelled issues are work" "$(has "$(cat "$work/sent")" "4 items open")" "yes"
 fresh; queue 0; acc_room 2; ka $T0 >/dev/null
 check "PRs waiting for review are work, and gh is not asked then" "$(has "$(cat "$work/sent")" "2 items open") $(test -e "$work/gh-calls" && echo asked || echo not-asked)" "yes not-asked"
+for head in "## Next (3)" "## next" "## Running now (two, today) " $'## Now (2)\r'; do
+  fresh; printf '%s\n' "$head" "- 📋 **a**" "- 📋 **b**" "## Later (3)" "- 📋 **c**" "## Next steps" "- 📋 **d**" >"$FLEET_QUEUE_MD"; acc_room 0; ka $T0 >/dev/null
+  check "#1174: the items under '${head%$'\r'}' are work, as on the board, and no other section's" "$(has "$(cat "$work/sent")" "2 items open")" "yes"
+done
 fresh; rm -f "$FLEET_QUEUE_MD"; acc_room 1; ka $T0 >/dev/null
 check "no queue file: the review count alone" "$(has "$(cat "$work/sent")" "1 items open")" "yes"
 

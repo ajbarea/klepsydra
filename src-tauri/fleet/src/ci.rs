@@ -365,6 +365,18 @@ mod tests {
     }
 
     #[test]
+    fn what_the_board_reads_of_the_report_reaches_neither_the_wall_nor_the_phone() {
+        let mut raw = sample();
+        let before = view(&raw.to_string(), 1100).unwrap();
+        raw["pulls"] = json!([{"full_name": "mara/birdsong", "pr": 7, "ci": "passed"}]);
+        raw["merged"] = json!([{"full_name": "mara/birdsong", "pr": 6, "title": "A quick list",
+            "result": "0.4 s", "merged_at": 900, "bot": false}]);
+        let after = view(&raw.to_string(), 1100).unwrap();
+        assert_eq!(after, before);
+        assert_eq!(for_phone(&after), for_phone(&before));
+    }
+
+    #[test]
     fn a_red_run_comes_through_with_only_what_the_wall_shows() {
         let v = view(&sample().to_string(), 1100).unwrap();
         assert_eq!(v["repos"], 14);
