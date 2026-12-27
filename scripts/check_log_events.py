@@ -40,7 +40,9 @@ SHELL_NAME = re.compile(r"fleet(\.[a-z][a-z0-9_]*){2,}")
 NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 CALL = re.compile(rf"(?<![\w$./\"'-])([\"']?)({'|'.join(WRITERS)})\1(?=[ \t]|\\\n)")
-HIDDEN = re.compile(rf"(?:(?<!\\\n)^|(?<!=)\(|[;&|){{!]|\b(?:if|elif|while|until|then|do|else))[ \t]*(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]", re.M)
+HIDDEN = re.compile(rf"(?<![\w$\"'])(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]")
+# What a command can follow on its line: an operator, a keyword, or the pattern of a case.
+BEFORE = re.compile(r"(?:^|[;&|{!]|(?<!=)\(|\b(?:if|elif|while|until|then|do|else)|(?:^|;;|\bin)[ \t]*[^\s()$;][^()$;]*\))$")
 FUNCTION = re.compile(r"^([ \t]*)(?:function[ \t]+)?(\w+)[ \t]*(?:\(\))?[ \t]*\{(.*)$", re.M)
 LOGGERS = {"log", "logger", "logging", "LOG", "LOGGER", "_log", "_logger", "_LOG", "_LOGGER"}
 PLAIN = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
@@ -105,6 +107,13 @@ def in_comment(line: str, at: int) -> bool:
     return False
 
 
+def starts_command(text: str, at: int) -> bool:
+    """Whether the word at AT is a command's first: not an argument on a continued line, nor in an array."""
+    before = re.sub(r"(?:[ \t]|\\\n)+$", "", text[max(0, at - 2000) : at])
+    array = before.rfind("=(")
+    return bool(BEFORE.search(before[before.rfind("\n") + 1 :])) and (array < 0 or ")" in before[array:])
+
+
 def function_at(text: str, at: int) -> str:
     """The function whose body holds AT: one written on a line ends with it, another at the } under its name."""
     name = ""
@@ -118,7 +127,7 @@ def function_at(text: str, at: int) -> str:
 def shell(text: str) -> Iterator[Finding]:
     for m in HIDDEN.finditer(text):
         begin = text.rfind("\n", 0, m.start(1)) + 1
-        if not in_comment(text[begin:].split("\n", 1)[0], m.start(1) - begin):
+        if starts_command(text, m.start(1)) and not in_comment(text[begin:].split("\n", 1)[0], m.start(1) - begin):
             yield text.count("\n", 0, m.start(1)) + 1, f"{m[1]} hides which log function this is: call it by its name"
     for m in CALL.finditer(text):
         begin = text.rfind("\n", 0, m.start()) + 1
@@ -169,7 +178,7 @@ def names_of(tree: ast.Module) -> tuple[set[str], set[str], dict[str, tuple[int 
 def is_logger(node: ast.expr, loggers: set[str]) -> bool:
     if isinstance(node, ast.Call):
         node = node.func
-        return isinstance(node, ast.Attribute) and node.attr == "getLogger"
+        return (node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else None) == "getLogger"
     return (node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None) in loggers
 
 
