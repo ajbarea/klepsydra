@@ -2978,8 +2978,8 @@ def a_list(items):
     return "# Fleet queue\n\n## Running now\n\n" + "".join(f"- **Task {i}:** a made-up step of the demo run, long enough to say what it is for\n" for i in range(1, items + 1))
 
 
-# All that a person sees of the cards: the size worn, where each one stands, its figure and its words.
-STANDS = f"(() => {{ const w = document.getElementById('wall'), p = ({PLACES})(); return [{WEARS}, w.dataset.fit ?? '', w.dataset.fold ?? '', w.dataset.cols ?? '', p.px, p.fig, p.words]; }})()"
+# All that a person sees of the cards: the size worn, where each one stands, its figure and its words, with the page at its top.
+STANDS = f"(() => {{ scrollTo({{ top: 0, behavior: 'instant' }}); const w = document.getElementById('wall'), p = ({PLACES})(); return [{WEARS}, w.dataset.fit ?? '', w.dataset.fold ?? '', w.dataset.cols ?? '', p.px, p.fig, p.words]; }})()"
 # How far the page scrolls to anything but the open list, and whether it runs wide.
 LEFT_OVER = """(() => { const h = (q) => document.querySelector('#queue-file ' + q).getBoundingClientRect().height, d = document.documentElement;
   return [Math.round(d.scrollHeight - innerHeight - (h('.qf-fold') - h('.qf-head'))), d.scrollWidth > d.clientWidth]; })()"""
@@ -3079,7 +3079,8 @@ def open_list_moves_no_card(wall):
     wall.check(small[0] != full and now == small, "opening the list is no reason to try larger cards", [full, small[0], now[0]])
     # Open with nothing in it, there is nothing to scroll to.
     tell_queue(page, None, "The queue file could not be read")
-    page.wait_for_timeout(200)
+    with contextlib.suppress(PlaywrightTimeout):  # the cards settle late on a busy machine
+        page.wait_for_function(f"{OVER} <= 0", timeout=5000)
     at_rest(page)
     got = page.evaluate(f"[document.querySelector('.qf-fold').open, {OVER}]")
     wall.check(got[0] and got[1] <= 0, "an open list with nothing in it scrolls no page", got)
@@ -3098,6 +3099,92 @@ def open_list_moves_no_card(wall):
         page.wait_for_timeout(200)
         at_rest(page)
     wall.check(copies == [1, 1], "a dragged edge has the cards measured once it pauses, the list folded or open", copies)
+    # A look dresses the bar and the wall anew, even where nothing changes.
+    page.evaluate("""() => { window.__looks = 0; const seen = new MutationObserver((all) => { window.__looks += all.length; });
+      for (const el of [document.getElementById('wall'), document.querySelector('.bar')]) seen.observe(el, { attributes: true, attributeFilter: ['data-density'] }); }""")
+    for n in (16, 3):
+        refill(page, crowd(n))
+        settled_in(page, crowd(n))
+        page.wait_for_timeout(500)
+        looks = {}
+        page.evaluate("window.__looks = 0")
+        for act, tell in (("opened", None), ("a longer list", 90), ("a shorter one", 20), ("folded", None)):
+            tell_queue(page, a_list(tell)) if tell else fold_list(page)
+            page.wait_for_timeout(500)
+            looks[act] = page.evaluate("(() => { const n = window.__looks; window.__looks = 0; return n; })()")
+        page.evaluate("dispatchEvent(new Event('resize'))")
+        page.wait_for_timeout(500)
+        wall.check(not any(looks.values()) and page.evaluate("window.__looks") > 0, f"{n} cards: opening the list, a change to it and folding it have no card measured again, as a resize does", looks)
+    page.close()
+
+
+# Where the open list and its header show: the list's px in view, its height, the header's top under the bar where that stays, its foot over the
+# window's (or the tabs'), whether the header is what a click on it meets, and the focus.
+LIST_SHOWS = """(() => { const box = (q) => document.querySelector(q).getBoundingClientRect(), list = box('#queue-file .queue-content'), head = box('#queue-file .qf-head');
+  const bar = document.querySelector('.bar'), tabs = document.querySelector('.phone-tabs'), top = getComputedStyle(bar).position === 'sticky' ? box('.bar').bottom : 0;
+  const foot = tabs?.checkVisibility() ? tabs.getBoundingClientRect().top : innerHeight, hit = document.elementFromPoint(head.left + 40, head.top + head.height / 2);
+  return { shows: Math.round(Math.max(0, Math.min(foot, list.bottom) - Math.max(top, list.top))), tall: Math.round(list.height), under: Math.round(head.top - top), over: Math.round(foot - list.bottom),
+    room: Math.round(foot - top), clear: Boolean(hit?.closest('.qf-head')), focus: document.activeElement?.className ?? '', at: Math.round(scrollY) }; })()"""
+
+
+def scrolled(page):
+    """Every place the page scrolls through until it has stayed for 400 ms and ten frames: a busy machine draws few."""
+    return page.evaluate("""() => new Promise((done) => { const way = [Math.round(scrollY)]; let since = performance.now(), frames = 0; const from = since;
+      (function look() { const now = performance.now(), y = Math.round(scrollY); if (y !== way.at(-1)) { way.push(y); since = now; frames = 0; }
+        if ((now - since > 400 && ++frames > 10) || now - from > 15000) done(way); else requestAnimationFrame(look); })(); })""")
+
+
+def opening_shows_the_list(wall):
+    """#1153: cards that fill the window leave an open list below its foot, so the page goes to a list opened by hand, with the
+    mouse or with Enter: a short one shows whole, a long one from its header, which keeps the focus and stands clear of the
+    bar and of the narrow page's tabs. It glides there, and goes at once for whoever asks for less motion. A list that
+    changes, or that is open as the app starts, scrolls no page."""
+    windows = f"Object.defineProperty(navigator, 'userAgent', {{ get: () => {json.dumps(ON_WINDOWS)} }});"
+    asked = "{ const go = Element.prototype.scrollIntoView; Element.prototype.scrollIntoView = function (o) { window.__went = o?.behavior; return go.call(this, o); }; }"
+    ways = ((1, 60, "a click"), (3, 3, "Enter"), (5, 60, "Enter"), (9, 3, "a click"))
+    for width, height, own, motion in ((1920, 1000, True, "no-preference"), (1920, 1000, False, "reduce"), (1296, 809, True, "reduce"), (945, 1000, True, "no-preference"), (600, 900, False, "reduce")):
+        wrong, moved = [], []
+        page = open_app(wall, width, height, motion=motion, scheme="dark", init="window.__layout = 'B';" + asked + (windows if own else ""))
+        for n, items, how in ways:
+            tell_queue(page, a_list(items))
+            refill(page, crowd(n))
+            settled_in(page, crowd(n))
+            head = page.locator("#queue-file .qf-head")
+            if how == "Enter":
+                head.focus()
+                page.keyboard.press("Enter")
+            else:
+                page.evaluate("document.activeElement?.blur()")
+                box = head.bounding_box()
+                page.mouse.click(box["x"] + 40, box["y"] + box["height"] / 2)
+            page.wait_for_function("document.querySelector('.qf-fold').open")
+            way, got = scrolled(page), page.evaluate(LIST_SHOWS)
+            whole = got["tall"] + 80 < got["room"]
+            fine = got["shows"] >= got["tall"] and got["over"] >= 0 if whole else got["shows"] > got["room"] - 80
+            glides = page.evaluate("window.__went") == ("instant" if motion == "reduce" else "smooth")
+            if not (fine and got["clear"] and got["under"] >= 2 and got["focus"] == "qf-head" and glides):
+                wrong.append((n, items, how, got, way[:6]))
+            # A longer list and a shorter one that is still open, on a page that was scrolled a little by hand.
+            page.evaluate("scrollBy({ top: -30, behavior: 'instant' })")
+            stood = page.evaluate("Math.round(scrollY)")
+            for more in (items + 30, items):
+                tell_queue(page, a_list(more))
+                if (after := scrolled(page)) != [stood]:
+                    moved.append((n, how, more, stood, after[:6]))
+            fold_list(page)
+            settled_in(page)
+        told = f"{width}x{height}{', the app' if own else ''}, {motion}"
+        wall.check(not wrong, f"{told}: a list opened by hand shows, its header clear and in focus", wrong[:3])
+        wall.check(not moved, f"{told}: a change to an open list scrolls no page", moved[:3])
+        page.close()
+    page = open_app(wall, 1920, 1000, scheme="dark", init="window.__layout = 'B'; try { localStorage.setItem('klepsydra.queuefile.open', 'open'); } catch {}")
+    way = []
+    for items in (60, 90, 5):
+        tell_queue(page, a_list(items))
+        refill(page, crowd(5))
+        settled_in(page)
+        way += scrolled(page)
+    wall.check(page.evaluate("document.querySelector('.qf-fold').open") and not any(way), "a list open as the app starts, and its changes, scroll no page", way)
     page.close()
 
 
@@ -12550,6 +12637,7 @@ def main() -> int:
             one_card_shrinks_no_wall,
             open_list_moves_no_card,
             open_list_keeps_its_scrollbar,
+            opening_shows_the_list,
             frame_passes_behind_him,
             served_lead_card_spans,
             bar_of_comfortable,

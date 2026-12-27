@@ -219,6 +219,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
 /* The queue file, folded under the Agents wall. */
 .queue-file { position: relative; z-index: 1; margin: var(--space-3) var(--wall-pad) 0; padding-top: var(--space-2); border-top: 1px solid var(--card-line); }
 .queue-file[hidden] { display: none; }
+.qf-fold { scroll-margin-block: 6px var(--space-5); } /* opened, the page goes to it (queuepanel.js): clear of the window's edges, its focus ring too */
 .qf-head { display: flex; align-items: baseline; gap: var(--space-5); flex-wrap: wrap; cursor: pointer; list-style: none; min-height: 32px; }
 .qf-head::-webkit-details-marker { display: none; }
 .qf-head::before { content: "▸"; color: var(--text-dim); width: 1em; }
@@ -271,6 +272,7 @@ body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
   .phone-tabs button[data-view="needs"].is-amber { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); }
   .phone-tabs button[data-view="needs"].is-amber .pt-count { color: var(--needs-ink); }
   body { padding-bottom: 72px; }
+  .qf-fold { scroll-margin-bottom: calc(72px + var(--space-5)); } /* and of the tabs */
   .needs-room { padding: var(--space-5) var(--space-5) 96px; }
   .ny-head h2 { font-size: 26px; }
   /* One column in every layout: E's compact row grid is for its desktop panel. */

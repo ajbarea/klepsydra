@@ -909,7 +909,10 @@ carries its reason for screen readers too.
 Seven compact cards, the orchestrator's row among them, fit the wall snapped to half a
 1920x1080 screen (about 945x1000 of content) and sixteen fit it maximised (about 1920x1000).
 
-In Auto the wall never scrolls while the Fleet queue under it is folded. Opened, the list takes no room from the cards: they stay as they are, and the page scrolls down to it.
+In Auto the wall never scrolls while the Fleet queue under it is folded. An open list takes no room from the cards: they keep
+their size, but for the few px of the scrollbar it brings. When you
+open it, the page scrolls to it: a short list shows whole, a long one from its header down. A list that is open when the app starts, or that changes
+while open, does not scroll the page.
 Auto tries the largest card first, at every number of columns the window has
 room for, on an unseen copy of the wall and its bar, and keeps the first that fits: Comfortable, then Compact,
 then a brief card with the name, the state, the task and one line of the message. Before it takes a smaller
