@@ -1230,9 +1230,11 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait[data-only="figure"][data-scene="plain"] .stands::before { background: var(--scene) 0 50% / 4000%; } /* a bit of its edge, over all */
 #portrait[data-only="figure"][data-scene] .full:not([hidden]) {
   width: min(100cqw, 100cqh); height: min(100cqw, 100cqh);
+}
+#portrait[data-only="figure"][data-scene]:not([data-scene="plain"]) .full:not([hidden]) {
   mask: linear-gradient(90deg, transparent, black 14% 86%, transparent), linear-gradient(transparent, black 6% 94%, transparent); mask-composite: intersect; /* raw-ok: a mask reads only the alpha */
 }
-#portrait[data-only="figure"] .view-text { flex: none; max-height: 30vh; padding-block: var(--space-6) 0; }
+#portrait[data-only="figure"] .view-text { flex: none; max-height: 30vh; padding-block: var(--space-6); }
 #portrait[data-only="figure"] .view-text > :not(.view-ask), #portrait[data-only="figure"] .view-text:has(> .view-ask[hidden]) { display: none; }
 #portrait[data-only="figure"] .view-grip { left: auto; right: 0; }
 /* What brings the other side back: a tab on the edge the line went to, as a shut drawer's. */

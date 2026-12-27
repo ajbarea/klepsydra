@@ -2190,16 +2190,25 @@ def session_split_ends(wall):
 
     open_card(0)
     during, alone = drag(right + 300)  # past the view, over the backdrop
-    wall.check(during["hint"] == "Let go for the character only" and alone["open"] and alone["only"] == "figure" and alone["words"] == 0 and alone["ask"] and alone["acts"] and alone["back"] == "Show words" and alone["grip"] == [True, True, "Character only"] and alone["focus"] == "view-back",
-               "let go past the other, the character stands alone, with the question, the buttons and a way back, which has the focus", [during, alone])
+    wall.check(during["hint"] == "Let go for the character only" and alone["open"] and alone["only"] == "figure" and alone["words"] == 0 and alone["ask"] and alone["acts"] and alone["back"] == "Show words" and alone["grip"] == [True, True, "Character only"] and alone["focus"] == "view-text",
+               "let go past the other, the character stands alone, with the question, the buttons and a way back, and the question keeps the focus", [during, alone])
+    stops = []
+    for _ in range(6):
+        page.keyboard.press("Tab")
+        page.evaluate("dispatchEvent(new Event('resize'))")  # what a repaint does too: it lays the two out again
+        stops.append(page.evaluate("document.activeElement.className"))
+    wall.check("view-jump" in stops and "close" in stops, "with a question waiting, Tab goes on to every button, whatever is painted meanwhile", stops)
     drag(right - 500)
     returned = page.evaluate(ALONE)
     wall.check(returned["only"] is None and returned["words"] >= 400 and returned["focus"] == "view-text", "a drag back brings the words, and they have the focus", returned)
-    drag(right + 300)
+    page.keyboard.press("Escape")
+    open_card(1)  # nothing is asked here
+    bare = drag(right + 300)[1]
+    wall.check(bare["only"] == "figure" and bare["ask"] is None and bare["focus"] == "view-back", "with no question the way back has the focus", bare)
     page.keyboard.press("Escape")
     open_card(1)
     fresh = page.evaluate(ALONE)
-    wall.check(fresh["only"] is None and fresh["words"] >= 400 and fresh["kept"][1] is None, "the character alone lasts only until the view closes", fresh)
+    wall.check(fresh["only"] is None and fresh["words"] >= 400 and fresh["kept"][1] is None and fresh["focus"] == "view-text", "the character alone lasts only until the view closes, and the next opens with the focus on its words", fresh)
     page.focus("#portrait .view-grip")
     ways = []
     for key in ("Home", "Home", "Enter", "End", "End", "Enter", "Enter"):

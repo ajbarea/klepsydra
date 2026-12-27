@@ -1,7 +1,7 @@
 # IMPL: klepsydra main
 
 ## Branch feat/ends-1189 (#1189): the session view's line goes all the way, to the words or the character alone
-- **Slice**: `src/fleet/viewsplit.js` has a third state beside the split: `alone`, "words" or "figure" (`data-only` on the view, styled in `wall.css`). The handle, `grip.js`, is unchanged.
+- **Slice**: `src/fleet/viewsplit.js` has a third state beside the split: `alone`, "words" or "figure" (`data-only` on the view, styled in `wall.css`). The handle, `grip.js`, only says now whether a key repeats.
 - **Decided**:
   - The point of no return is halfway from a limit to the view's edge, taken on release; the drag shows the limit, dims the side that would go and says what letting go does.
   - Words only is kept in its own key (`klepsydra.session.words`), so the split stays kept beside it. Character only is never written.
@@ -9,8 +9,9 @@
   - Words alone run to 60rem, in the middle, not the view's 1240 px: about 110 characters a line.
   - Where there is no handle (stacked, no picture, no room to slide) neither side stands alone; what was kept waits.
 - **Verify**: `node --test src/fleet-viewsplit.test.js`; `scripts/test_wall_browser.py session_split_ends session_split session_view`.
-- **Left**: a pointer alone still gets to an end only by a drag (WCAG 2.5.7), as #1171 left it; the way back is a button.
-- **Next**: review, green CI, merge, build.
+- **Left**: a pointer alone still gets to an end only by a drag (WCAG 2.5.7), as #1171 left it; the way back is a button. A moving figure hidden by words alone begins again at its first frame when it is back, never loaded again. With the character alone and a question waiting, a session that leaves the wall says so only in its dimmed button.
+- **Reviewed**: r1 (fresh Opus, 84952728): 2 Should-fix (with a question waiting, each repaint took the focus off it; after a view that closed on the character alone the next opened with the focus on the handle), 6 nits; all fixed but the two under Left.
+- **Next**: r2, green CI, merge, build.
 
 ## Branch fix/view-flash-1190 (#1190): cards that change places stay behind an open view
 - **Slice**: `render` in `src/fleet/wall.js` starts no view transition while anything in `OVERLAYS` (dom.js) is open, and `endUnderViews` skips a running one in the frame that a view opens in. A transition's pictures are painted over the whole page, the top layer included (MDN, `::view-transition`).

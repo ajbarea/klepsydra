@@ -6,7 +6,7 @@ import { setTip } from "./tips.js";
 
 /**
  * Make a handle named `label` for the pane whose id is `controls`; its owner puts `el` where the panes meet.
- * - `key(name)`: a key on it; true when it did something, which is then all the key does.
+ * - `key(name, repeat)`: a key on it, `repeat` while it is held down; true when it did something, which is then all the key does.
  * - `reset()`: a double click.
  * - `grab(x)`: a pointer took hold at `x`. What it gives back hears the drag: `move(x)` once a frame, then `land(x)` where
  *   it is let go, or `undo()` for a press that moved nothing, a drag the browser cancelled, and Escape, which does nothing
@@ -22,7 +22,7 @@ export function createGrip({ label, controls, className = "", tip = "", key, res
   let letGo = null; // puts a held drag back where it began
 
   el.addEventListener("keydown", (e) => {
-    if (key(e.key)) e.preventDefault();
+    if (key(e.key, e.repeat)) e.preventDefault();
   });
   el.addEventListener("dblclick", () => reset());
   el.addEventListener("pointerdown", (e) => {

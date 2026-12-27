@@ -88,6 +88,7 @@ export function createViewSplit(view) {
   let held = null; // the width a drag shows, before it is anyone's to keep
   let room = null;
   let width = 0;
+  let place = 0; // how far the words were read when the character took their room
 
   const to = (px) => Math.round(Math.min(room.max, Math.max(room.min, px)));
   function lay() {
@@ -97,6 +98,8 @@ export function createViewSplit(view) {
       ? null
       : roomFor({ width: view.clientWidth, height: view.offsetHeight, windowWidth: innerWidth, figure });
     const only = room && held === null ? alone : null;
+    const before = view.getAttribute("data-only");
+    if (only === "figure" && before !== only) place = text.scrollTop;
     if (only) view.setAttribute("data-only", only);
     else view.removeAttribute("data-only");
     if (!room) {
@@ -109,11 +112,12 @@ export function createViewSplit(view) {
       const [min, max] = [only === "words" ? 0 : percent(room.min), only === "figure" ? 100 : percent(room.max)];
       grip.set({ min, max, now: only ? (only === "words" ? min : max) : percent(width), text: only ? SAYS[only] : "" });
     }
+    if (before === "figure" && only !== before) text.scrollTop = place;
     grip.el.hidden = !room;
     back.hidden = !only;
     if (only) back.textContent = BACK[only];
-    // What had the focus may be out of sight now: the other side's own takes it.
-    if (only === "figure" ? had === text : (had === back && !only) || (had === grip.el && !room)) (only ? back : text).focus({ preventScroll: true });
+    // What had the focus may be out of sight now: the other side's own takes it. A question that waits keeps the words' side in sight.
+    if (only === "figure" ? had === text && !text.checkVisibility() : (had === back && !only) || (had === grip.el && !room)) (only ? back : text).focus({ preventScroll: true });
   }
   /** One of the two alone, or both again at the split they had. */
   function turn(next) {
@@ -127,7 +131,7 @@ export function createViewSplit(view) {
   function slideTo(px) {
     lay();
     const at = to(px);
-    if (alone || at !== width) store(SPLIT, (share = at / view.clientWidth));
+    if (at !== width) store(SPLIT, (share = at / view.clientWidth));
     if (alone) turn(null);
     else lay();
   }
@@ -137,10 +141,10 @@ export function createViewSplit(view) {
     controls: stands.id,
     className: "view-grip",
     tip: "Drag to resize, or all the way for one side alone. Double-click for the first split.",
-    key(name) {
+    key(name, repeat) {
       if (!room) return false;
       if (name === "Enter") {
-        turn(alone ? null : "words");
+        if (!repeat) turn(alone ? null : "words");
         return true;
       }
       const from = { words: room.min, figure: room.max }[alone] ?? width;
@@ -148,8 +152,9 @@ export function createViewSplit(view) {
       if (px === null) return false;
       if (alone) {
         if (alone === "words" ? px > from : px < from) slideTo(px);
-      } else if (px === width && (name === "Home" || name === "End")) turn(name === "Home" ? "words" : "figure"); // at the limit: once more goes to the end
-      else slideTo(px);
+      } else if (px === width && (name === "Home" || name === "End")) {
+        if (!repeat) turn(name === "Home" ? "words" : "figure"); // at the limit: once more goes to the end
+      } else slideTo(px);
       return true;
     },
     reset() {
@@ -195,6 +200,7 @@ export function createViewSplit(view) {
     grip.letGo();
     if (alone !== "figure") return;
     alone = null;
+    view.removeAttribute("data-only"); // it opens on its words: they take the focus only if in sight
     lay(); // told of late, it may be open again
   });
 

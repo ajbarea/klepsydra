@@ -48,7 +48,7 @@ test("the keys of a window splitter: arrows step, Page keys step further, Home a
 });
 
 /** The view, open in a window of `width` by `height`, its storage holding `kept`. */
-function view({ width = 1920, height = 1050, kept = {}, figure = true, bare = false } = {}) {
+function view({ width = 1920, height = 1050, kept = {}, figure = true, bare = false, asks = false } = {}) {
   const p = page({ width, kept });
   const [v, stands, told, text] = [new El("dialog"), new El("div"), new El("div"), new El("div")];
   stands.className = "stands";
@@ -58,6 +58,7 @@ function view({ width = 1920, height = 1050, kept = {}, figure = true, bare = fa
   v.append(stands, told);
   told.before = (...els) => (v.replaceChildren(stands, ...els, told));
   v.hasAttribute = (k) => k === "data-bare" && bare;
+  text.checkVisibility = () => asks || v.getAttribute("data-only") !== "figure"; // wall.css keeps a question that waits
   let fades = 0;
   stands.animate = told.animate = () => fades++;
   globalThis.localStorage.removeItem = (k) => delete p.kept[k];
@@ -122,6 +123,8 @@ test("pressed or dragged on against a limit, what is kept stays", () => {
   h.grip.send("keydown", { key: "ArrowRight" });
   h.drag(540, 700);
   assert.equal(h.kept[SPLIT], "0.6");
+  for (const key of ["Enter", "End"]) h.grip.send("keydown", { key });
+  assert.deepEqual([h.only(), h.kept[SPLIT]], [null, "0.6"], "back from the words alone too");
   h.resize(1920);
   assert.equal(h.at(), "744px");
   h.grip.send("keydown", { key: "ArrowLeft" });
@@ -223,6 +226,42 @@ test("the button, Enter and a drag bring the other side back, the first two at t
     h.grip.send("dblclick");
     assert.deepEqual([h.only(), h.at(), SPLIT in h.kept, WORDS in h.kept], [null, "484px", false, false], "a double click: the first split");
   }
+});
+
+test("a question that waits beside the character keeps the focus, at every repaint", () => {
+  const h = view({ asks: true });
+  h.text.focus();
+  h.drag(500, 5000);
+  assert.deepEqual([h.only(), document.activeElement], ["figure", h.text]);
+  h.split.show(true);
+  assert.equal(document.activeElement, h.text);
+});
+
+test("a view that closes on the character alone is ready to open on its words", () => {
+  const h = view();
+  h.drag(500, 5000);
+  h.v.close();
+  h.v.send("close");
+  assert.equal(h.only(), null, "before it opens: showModal gives the focus to what is in sight then");
+});
+
+test("the words come back where they were read", () => {
+  const h = view({ asks: true });
+  h.text.scrollTop = 150;
+  h.drag(500, 5000);
+  h.text.scrollTop = 0; // all but the question is out of sight
+  h.split.show(true);
+  h.back.send("click");
+  assert.equal(h.text.scrollTop, 150);
+});
+
+test("a key held down never goes past a limit, nor to and fro", () => {
+  const h = view();
+  const hold = (key) => [false, true, true, true].map((repeat) => (h.grip.send("keydown", { key, repeat }), h.only()));
+  assert.deepEqual(hold("End"), [null, null, null, null]);
+  assert.deepEqual(hold("End"), ["figure", "figure", "figure", "figure"]);
+  assert.deepEqual(hold("Enter"), [null, null, null, null]);
+  assert.deepEqual(hold("Enter"), ["words", "words", "words", "words"]);
 });
 
 test("by key: at a limit Home or End once more goes to the end, Enter hides the character, an arrow comes back", () => {
