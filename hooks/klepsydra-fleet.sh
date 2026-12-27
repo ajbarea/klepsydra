@@ -182,6 +182,8 @@ REMOTE_LINES=4
 REMOTE_LINE_MAX=8192
 # At most this many background entries are kept; past it the oldest go.
 BACKGROUND_MAX=64
+# At most this many places its subagents edited are kept; past it the oldest go.
+HELPER_PLACES_MAX=12
 # Async hooks can land out of order: a subagent's stop seen before its start is
 # remembered this long, so the late start adds no phantom.
 STOPPED_TTL=60
@@ -929,13 +931,15 @@ def assistant_text($line):
 . as $ev
 | $ev.hook_event_name as $event
 | ($ev.agent_id // "") as $agent
+# Claude Code names the subagent an event came from; the session's own events carry no agent_id.
+| ($agent | text != null) as $helper
 | ($old | try fromjson catch null
    | if type == "object" and .v == 1 and .session_id == $ev.session_id then . else null end) as $was
 | if $was == null and $event == "SessionEnd" then empty
   elif $was.state == "ended" and $event != "SessionStart" then empty
   else
   ($was // {v: 1, session_id: $ev.session_id, name: null, started_at: $now,
-            launch_dir: ($ev.cwd | text), claude: null, tmux: null, host: null,
+            launch_dir: null, claude: null, tmux: null, host: null,
             face: [$old | scan("\"face\":\"([a-z0-9_]{1,64})\"")[0]][0],
             state: (if $event | IN("PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop") then "working" else "new" end),
             reason: null, needs: null, state_at: $now,
@@ -943,7 +947,13 @@ def assistant_text($line):
             ended: null, turns: 0, written_at: $now}) as $s
   | $s
   | .engine = (($ev.engine | strings | select(test("^[A-Za-z0-9._-]{1,32}$"))) // .engine // "claude")
-  | (if ($worktree != "" and $branch != "" and ($branch | IN("main", "master") | not)) then $branch
+  # The folder, project and branch of a subagent's event are the subagent's, never the session's (#1178).
+  | if $helper then . else .launch_dir = (.launch_dir // ($ev.cwd | text)) end
+  # A place without `own` was written before #1178 and may be a subagent's: the session's next event sets it anew,
+  # and a name of one word goes with it, as it may be that place's branch. A title comes again with the next prompt.
+  | (($helper | not) and $repo != "" and .where != null and .where.own != true) as $unsure
+  | (if $unsure and (.name | text // "" | test("\\s") | not) then .name = null else . end)
+  | (if (($helper | not) and $worktree != "" and $branch != "" and ($branch | IN("main", "master") | not)) then $branch
      elif ($brief_title != "") then $brief_title
      else null end) as $fallback_name
   | .name = (($ev.session_title | text) // .name // $fallback_name)
@@ -1005,22 +1015,31 @@ def assistant_text($line):
       else .remote_url | rc_ok end)
   | if .remote_url == null then del(.remote_url) else . end
   | (if $account != null then .account = $account else . end)
-  # Where: the last edit's repo, or the cwd's until something is edited, or
+  # Where: the session's own last edit's repo, or its cwd's until it edits, or
   # once the edited checkout is gone (a removed worktree, its branch with it).
   # `git` is the checkout's git dir, kept only to tell that it is gone.
-  | (if $repo != "" and ($by == "edit" or .where == null or .where.by == "cwd" or $where_gone)
+  | (if $repo != "" and ($by == "edit" or .where == null or .where.by == "cwd" or $unsure or $where_gone)
      then {repo: $repo, worktree: ($worktree | text), branch: ($branch | text)}
      else null end) as $w
-  | if $w == null then .
+  | if $helper then
+      # Its subagents' places, for "helpers in" on the card and for a red run on a branch one of them works on
+      # (agent_on in fleet/ci_watch.py).
+      (if $by == "edit" and $repo != "" and (any(.helper_places[]?; .repo == $repo and .branch == ($branch | text)) | not)
+       then .helper_places = ([{repo: $repo, branch: ($branch | text), at: $now}] + (.helper_places // []))[0:$places_max]
+       else . end)
+      # A branch checked out in the session's own checkout is the session's too.
+      | if .where.git == $git and .where.branch != ($branch | text)
+        then .where.branch = ($branch | text) | .where.at = $now else . end
+    elif $w == null then .
     elif .where != null and (.where | {repo, worktree, branch}) == $w
-    then .where.by = (if $by == "edit" then "edit" else .where.by end) | .where.git = ($git | text)
+    then .where.by = (if $by == "edit" or $unsure then $by else .where.by end) | .where.own = true | .where.git = ($git | text)
       | .where.dir = ($dir | text) | .where.github = ($gh | text)
     else
       (if .where != null and .where.repo != $w.repo
        then .touched = ([{repo: .where.repo, at: $now}]
                         + (.touched | map(select(.repo != $s.where.repo and .repo != $w.repo))))[0:6]
        else . end)
-      | .where = $w + {by: $by, at: $now, git: ($git | text), dir: ($dir | text), github: ($gh | text)}
+      | .where = $w + {by: $by, own: true, at: $now, git: ($git | text), dir: ($dir | text), github: ($gh | text)}
     end
   | if .where.git == null then del(.where.git) else . end
   | if .where != null and .where.dir == null then del(.where.dir) else . end
@@ -1738,7 +1757,7 @@ main() {
   fi
   # The old file and the transcript's lines hold what was said: they go in through file descriptors, since any user
   # may read a command line.
-  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
+  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" --argjson places_max "$HELPER_PLACES_MAX" \
     --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \

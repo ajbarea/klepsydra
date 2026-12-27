@@ -760,8 +760,9 @@ def rewrite_queue(
 
 def agent_on(repo: str, branch: str) -> str | None:
     """The registry name of the live fleet agent working on REPO's BRANCH (its
-    klepsydra fleet file's where, on this boot), or None. The orchestrator's
-    pane, a pane with no registry row, or two agents on one branch: None."""
+    klepsydra fleet file's where, on this boot), else of the one whose subagent
+    edited there (helper_places), or None. The orchestrator's pane, a pane with
+    no registry row, or two agents on one branch: None."""
     try:
         rows = (STATE / "panes.tsv").read_text().splitlines()
         boot = BOOT_ID.read_text().strip()
@@ -772,7 +773,7 @@ def agent_on(repo: str, branch: str) -> str | None:
     except OSError:
         orch = ""
     names = {r.split("\t")[0]: r.split("\t")[1] for r in rows if r.count("\t") >= 2}
-    found = set()
+    found, by_helper = set(), set()
     for f in (KLEPSYDRA_DIR / "fleet").glob("*.json"):
         if f.is_symlink():
             continue
@@ -784,13 +785,18 @@ def agent_on(repo: str, branch: str) -> str | None:
         if (
             d.get("ended") is None
             and (d.get("host") or {}).get("boot") == boot
-            and where.get("repo") == repo
-            and where.get("branch") == branch
             and pane
             and pane != orch
             and pane in names
         ):
-            found.add(names[pane])
+            if where.get("repo") == repo and where.get("branch") == branch:
+                found.add(names[pane])
+            elif any(
+                p.get("repo") == repo and p.get("branch") == branch
+                for p in d.get("helper_places") or []
+            ):
+                by_helper.add(names[pane])
+    found = found or by_helper
     name = found.pop() if len(found) == 1 else None
     return name if name and re.fullmatch(r"[A-Za-z0-9._-]+", name) else None
 

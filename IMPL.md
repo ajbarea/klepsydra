@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
+- **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). A subagent's edit goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and `agent_on` in `fleet/ci_watch.py` still sends a red run on such a branch to its session.
+- **Decided**:
+  - With only subagents' edits, the card shows the folder the session is in: that is where its own commands run, and one of several subagents' places would be chosen at random.
+  - `where.own` marks a place the session itself gave. One without it is set anew at the session's next event, and a name of one word goes with it.
+  - A subagent that changes the branch of the session's own checkout changes the card's branch: it is the same folder.
+- **Left**: "also in" of a session that already runs may still list a subagent's project: older records do not say whose it was.
+- **Verify**: `bash hooks/test_fleet.sh`; `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-model.test.js src/fleet-sessionview.test.js`; `cargo test -p klepsydra-fleet`.
+- **Next**: review, green CI, merge, install the hook, build the app.
+
 ## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
 - **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
 - **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.

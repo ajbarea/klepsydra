@@ -79,6 +79,8 @@ pub struct View {
     #[serde(rename = "where")]
     pub place: Option<Place>,
     pub touched: Vec<Touched>,
+    /// Where its subagents edited, by repo.
+    pub helper_places: Vec<Touched>,
     pub prompt: Option<Said>,
     pub said: Option<Said>,
     pub reply: Option<Said>,
@@ -306,6 +308,14 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         _ => None,
     };
     let beat_name = shown_name(entry);
+    let moved = |all: &[Touched]| -> Vec<Touched> {
+        all.iter()
+            .map(|t| Touched {
+                repo: t.repo.clone(),
+                at: at(t.at),
+            })
+            .collect()
+    };
     Some(View {
         session_id: f.session_id.clone(),
         name: beat_name,
@@ -317,14 +327,8 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         status_at,
         active_at,
         place,
-        touched: f
-            .touched
-            .iter()
-            .map(|t| Touched {
-                repo: t.repo.clone(),
-                at: at(t.at),
-            })
-            .collect(),
+        touched: moved(&f.touched),
+        helper_places: moved(&f.helper_places),
         prompt,
         said,
         reply,
@@ -436,6 +440,7 @@ mod tests {
             state_at,
             place: None,
             touched: vec![],
+            helper_places: vec![],
             prompt: None,
             said: None,
             reply: None,
@@ -1214,6 +1219,10 @@ mod tests {
             repo: "t".into(),
             at: NOW - 350 + 600,
         }];
+        e.file.helper_places = vec![Touched {
+            repo: "h".into(),
+            at: NOW - 355 + 600,
+        }];
         e.file.reply = Some(Said {
             text: "r".into(),
             at: NOW - 360 + 600,
@@ -1222,6 +1231,10 @@ mod tests {
         assert_eq!(v.status_at, NOW - 400);
         assert_eq!(v.place.as_ref().unwrap().at, NOW - 300);
         assert_eq!(v.touched[0].at, NOW - 350);
+        assert_eq!(
+            (v.helper_places[0].repo.as_str(), v.helper_places[0].at),
+            ("h", NOW - 355)
+        );
         assert_eq!(v.reply.as_ref().unwrap().at, NOW - 360);
         assert_eq!(v.updated_at, NOW - 300, "place is the newest");
         e.file.state = State::Ended;

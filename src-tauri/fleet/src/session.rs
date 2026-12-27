@@ -128,6 +128,17 @@ fn lenient_background<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Back
     })
 }
 
+/// The entries that read, so one that does not costs only itself, never the file.
+fn lenient_touched<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Touched>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
 /// `turns`, present in every file a counting hook wrote; a value of the wrong
 /// shape counts as none ended rather than costing the file.
 fn lenient_turns<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
@@ -234,6 +245,9 @@ pub struct SessionFile {
     pub place: Option<Place>,
     #[serde(default)]
     pub touched: Vec<Touched>,
+    /// Where its subagents edited: never where it works itself.
+    #[serde(default, deserialize_with = "lenient_touched")]
+    pub helper_places: Vec<Touched>,
     #[serde(default)]
     pub prompt: Option<Said>,
     #[serde(default)]
@@ -559,6 +573,28 @@ mod tests {
             }]
         );
         assert_eq!(f.written_at, Some(1_800_000_106));
+    }
+
+    #[test]
+    fn the_places_of_its_subagents_read_and_a_bad_one_costs_only_itself() {
+        let with = |places: &str| {
+            let text = format!(
+                r#"{{"v":1,"session_id":"{ID}","state":"working","state_at":1800000000{places}}}"#
+            );
+            parse(&text, ID).unwrap().helper_places
+        };
+        let good = vec![Touched {
+            repo: "ideas".into(),
+            at: 1_800_000_000,
+        }];
+        assert_eq!(
+            with(
+                r#","helper_places":[{"repo":"ideas","branch":"feat/x","at":1800000000},{"repo":7}]"#
+            ),
+            good
+        );
+        assert_eq!(with(r#","helper_places":"none""#), vec![]);
+        assert_eq!(with(""), vec![], "an older hook's file");
     }
 
     #[test]

@@ -920,6 +920,19 @@ test("the compact card folds the also-in list into a +N chip that names every re
   assert.equal(card(session({ touched: many.slice(0, ALSO_NAMED) }), CAST, NOW).alsoRest, null, "no chip while every repo is named");
 });
 
+test("a card says which repos only its subagents worked in (#1178)", () => {
+  const at = (repos) => repos.map((repo) => ({ repo, at: 1 }));
+  const c = card(session({ touched: at(["ideas"]), helper_places: at(["talks", "klepsydra", "ideas", "talks", "papers"]) }), CAST, NOW);
+  assert.equal(c.place.repo, "klepsydra", "its own place stays");
+  assert.deepEqual(c.also, ["also in ideas", "helpers in talks", "helpers in papers"], "each once, its own repos as its own");
+  assert.deepEqual(c.alsoChip, { text: "+3", label: "Also in ideas. Helpers in talks and papers" });
+  const many = card(session({ touched: at(["a", "b", "c"]), helper_places: at(["d", "e", "f"]) }), CAST, NOW);
+  assert.deepEqual([many.also.at(-1), many.alsoRest, many.alsoPast], ["helpers in d", { text: "+2", label: "Helpers in e and f" }, ["helpers in e", "helpers in f"]]);
+  const more = card(session({ touched: at(["a", "b", "c", "d", "e"]), helper_places: at(["f", "g"]) }), CAST, NOW);
+  assert.deepEqual(more.alsoRest, { text: "+3", label: "Also in e. Helpers in f and g" });
+  for (const helper_places of [undefined, null, []]) assert.deepEqual(card(session({ touched: [], helper_places }), CAST, NOW).also, []);
+});
+
 test("the compact pill's time takes in updated, which has no line of its own there", () => {
   const working = (over) => session({ status: "working", reason: null, ...over });
   // Fresh: the status age alone, as on the full card.
