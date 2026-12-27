@@ -60,8 +60,9 @@ export const openByDefault = (title) => /^running now\b/i.test(String(title).tri
  * opened, then its sections folded but Running now, each as the viewer left
  * it across repaints. `cast()` is the character theme worn, which names the
  * file's keeper; `holder()` is the orchestrator's name now, or null;
- * `onToggle()` runs when the viewer opens or folds it. Returns the keeper
- * line's repaint, for a new theme or a new holder.
+ * `onToggle()` runs when the section comes or goes; opening or folding its list
+ * takes no room from the cards. Returns the keeper line's repaint, for a new
+ * theme or a new holder.
  */
 export function createQueueFile({ section, cast = () => null, holder = () => null, onToggle = () => {} }) {
   const content = section.querySelector(".queue-content");
@@ -82,7 +83,6 @@ export function createQueueFile({ section, cast = () => null, holder = () => nul
     } catch {
       // A viewer's convenience only.
     }
-    onToggle();
   });
   const opened = new Map(); // section title -> open, as the viewer left it
   const relabel = new WeakMap();

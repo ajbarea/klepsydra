@@ -2973,6 +2973,190 @@ HERO_CHANGES = f"""() => {{ window.__heroes = [];
     .observe(document.getElementById('wall'), {{ attributes: true, attributeFilter: ['data-density', 'data-hero', 'data-placed', 'style'] }}); }}"""
 
 
+def a_list(items):
+    """A Fleet queue of `items` made-up lines, its first section open as the page shows it."""
+    return "# Fleet queue\n\n## Running now\n\n" + "".join(f"- **Task {i}:** a made-up step of the demo run, long enough to say what it is for\n" for i in range(1, items + 1))
+
+
+# All that a person sees of the cards: the size worn, where each one stands, its figure and its words.
+STANDS = f"(() => {{ const w = document.getElementById('wall'), p = ({PLACES})(); return [{WEARS}, w.dataset.fit ?? '', w.dataset.fold ?? '', w.dataset.cols ?? '', p.px, p.fig, p.words]; }})()"
+# How far the page scrolls to anything but the open list, and whether it runs wide.
+LEFT_OVER = """(() => { const h = (q) => document.querySelector('#queue-file ' + q).getBoundingClientRect().height, d = document.documentElement;
+  return [Math.round(d.scrollHeight - innerHeight - (h('.qf-fold') - h('.qf-head'))), d.scrollWidth > d.clientWidth]; })()"""
+
+
+def tell_queue(page, text, problem=None):
+    page.evaluate("(v) => window.__queue.onmessage({ path: 'C:/q.md', kept_by: null, kept_voice: null, ...v })", {"text": text, "problem": problem})
+
+
+def fold_list(page):
+    """Open or fold the Fleet queue as a click on its line does, wherever the page is scrolled to."""
+    page.locator("#queue-file .qf-head").evaluate("(e) => e.click()")
+
+
+def settled_in(page, snapshot=None):
+    """The wall at rest, every card that came in arrived. `snapshot`, sent once more, paints the resting cards of a wall
+    that just stopped filling its window: until their next paint they keep the full form."""
+    if snapshot:
+        refill(page, snapshot)
+    page.wait_for_function("!document.querySelector('#wall > .card.arriving')")
+    at_rest(page)
+
+
+def open_list_moves_no_card(wall):
+    """#1153: a Fleet queue open under the wall, its list taller than the window, leaves every card where it stands with the
+    list folded, in each density, with and without the docked Needs you. A longer list moves none, the page scrolls to the
+    list alone, and the app that starts with it open shows the same cards."""
+    for width, height, densities in ((1920, 1000, ("auto", "comfortable", "compact")), (1296, 809, ("auto",))):
+        for layout, beside in (("B", "alone"), ("E", "beside Needs you")):
+            page = app_wall(wall, width, height, crowd(1), layout)
+            if layout == "E":
+                page.keyboard.press("n")
+                page.wait_for_selector("#needs[open]")
+            docked = page.evaluate("document.body.classList.contains('side-docked')")
+            wall.check(docked == (layout == "E"), f"{width}, {beside}: the panel is docked, or away", docked)
+            for density in densities:
+                pick(page, density)
+                moved, over = [], []
+                for n in (1, 3, 5, 16):
+                    tell_queue(page, a_list(60))
+                    refill(page, crowd(n))
+                    settled_in(page, crowd(n))
+                    folded, room = page.evaluate(STANDS), page.evaluate(OVER)
+                    for act in ("opened", "a longer list", "folded"):
+                        if act == "a longer list":
+                            tell_queue(page, a_list(90))
+                        else:
+                            fold_list(page)
+                        page.wait_for_timeout(200)
+                        at_rest(page)
+                        now = page.evaluate(STANDS)
+                        if now != folded:
+                            moved.append((n, act, folded[:4], now[:4], folded[4][:2], now[4][:2]))
+                        left, wide = page.evaluate(LEFT_OVER)
+                        if wide or left > max(0, room) or (act != "folded" and page.evaluate(OVER) < 500):
+                            over.append((n, act, room, left, wide, page.evaluate(OVER)))
+                    # The line that says the file could not be read does take room, and as much under an open list.
+                    tell_queue(page, a_list(90), "The queue file could not be read")
+                    stands = []
+                    for _ in range(2):
+                        page.wait_for_timeout(200)
+                        at_rest(page)
+                        stands.append(page.evaluate(STANDS))
+                        fold_list(page)
+                    if stands[0] != stands[1]:
+                        moved.append((n, "under a problem line", stands[0][:4], stands[1][:4]))
+                wall.check(not moved, f"{width}x{height}, {beside}, {density}: opening, reading and folding the list moves no card", moved[:3])
+                wall.check(not over, f"{width}x{height}, {beside}, {density}: the page scrolls to the open list alone", over[:3])
+            page.close()
+    moved = []
+    for n in (1, 3, 5, 16):
+        stands = []
+        for state in ("shut", "open"):
+            page = open_app(wall, 1920, 1000, motion="reduce", init=f"window.__layout = 'E'; try {{ localStorage.setItem('klepsydra.queuefile.open', '{state}'); }} catch {{}}")
+            tell_queue(page, a_list(60))
+            refill(page, crowd(n))
+            at_rest(page)
+            stands.append(page.evaluate(STANDS))
+            page.close()
+        if stands[0] != stands[1]:
+            moved.append((n, [s[:4] for s in stands]))
+    wall.check(not moved, "an app that starts with the list open shows the cards it shows with it folded", moved)
+    # A low window: the line that says the file could not be read takes the full cards' room, and they stay small once it goes. A click on the list is no reason to change them.
+    page = app_wall(wall, 1920, 600, crowd(5), "B")
+    tell_queue(page, a_list(60))
+    settled_in(page)
+    full = page.evaluate(WEARS)
+    for problem in ("The queue file could not be read", None):
+        tell_queue(page, a_list(60), problem)
+        page.wait_for_timeout(500)
+        at_rest(page)
+    small = page.evaluate(STANDS)
+    fold_list(page)
+    page.wait_for_timeout(200)
+    at_rest(page)
+    now = page.evaluate(STANDS)
+    wall.check(small[0] != full and now == small, "opening the list is no reason to try larger cards", [full, small[0], now[0]])
+    # Open with nothing in it, there is nothing to scroll to.
+    tell_queue(page, None, "The queue file could not be read")
+    page.wait_for_timeout(200)
+    at_rest(page)
+    got = page.evaluate(f"[document.querySelector('.qf-fold').open, {OVER}]")
+    wall.check(got[0] and got[1] <= 0, "an open list with nothing in it scrolls no page", got)
+    page.close()
+    # A dragged edge measures the cards anew once it pauses, not at each step, with the list open as with it folded: each measure makes one unseen copy of the wall.
+    page = app_wall(wall, 1920, 1000, crowd(16), "B")
+    tell_queue(page, a_list(60))
+    settled_in(page)
+    page.evaluate("() => { window.__copies = 0; new MutationObserver((all) => { for (const m of all) for (const e of m.addedNodes) window.__copies += e.inert === true; }).observe(document.body, { childList: true }); }")
+    copies = []
+    for _ in range(2):
+        page.evaluate("""async () => { window.__copies = 0; for (let i = 0; i < 12; i++) { dispatchEvent(new Event('resize')); await new Promise((r) => setTimeout(r, 20)); } }""")
+        page.wait_for_timeout(300)
+        copies.append(page.evaluate("window.__copies"))
+        fold_list(page)
+        page.wait_for_timeout(200)
+        at_rest(page)
+    wall.check(copies == [1, 1], "a dragged edge has the cards measured once it pauses, the list folded or open", copies)
+    page.close()
+
+
+def open_list_keeps_its_scrollbar(wall):
+    """#1153 with the scrollbars Windows shows, which a headless browser hides. The open list's bar takes its own width from
+    the cards and nothing else: the same size, columns, tops and heights, and the cards come to rest. The page stays where it was
+    scrolled to as cards come, go and speak, and folding the list takes the bar away and gives every card its place back."""
+    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    beside = Wall(seen, wall.port)
+    bar_width = "innerWidth - document.documentElement.clientWidth"
+    looks = """() => new Promise((done) => { let n = 0; const seen = new MutationObserver((all) => { n += all.length; });
+      seen.observe(document.getElementById('wall'), { attributes: true, attributeFilter: ['style', 'data-density', 'data-fit', 'data-fold', 'data-cols', 'data-placed'] });
+      setTimeout(() => { seen.disconnect(); done(n); }, 500); })"""
+    try:
+        for width, height in ((1920, 1000), (1296, 809), (945, 1000)):
+            wrong = []
+            page = app_wall(beside, width, height, crowd(1), "B")
+            for n in (1, 3, 5, 7, 16):
+                tell_queue(page, a_list(100))
+                refill(page, crowd(n))
+                settled_in(page, crowd(n))
+                shut, was = page.evaluate(STANDS), page.evaluate(bar_width)
+                fold_list(page)
+                busy = all(page.evaluate(looks) for _ in range(5))  # never half a second without a look: it measures in a circle
+                open_, bar = page.evaluate(STANDS), page.evaluate(bar_width)
+                fold_list(page)
+                busy = all(page.evaluate(looks) for _ in range(5)) or busy
+                back = page.evaluate(STANDS)
+                boxes = [[[int(v) for v in one.split(",")] for one in state[4]] for state in (shut, open_)]
+                same = all(a[1] == b[1] and a[3] == b[3] and 0 <= a[0] - b[0] <= bar and 0 <= a[2] - b[2] <= bar for a, b in zip(*boxes))
+                if was or bar < 8 or open_[:4] != shut[:4] or not same or busy or back != shut or page.evaluate(bar_width):
+                    wrong.append((n, [was, bar, page.evaluate(bar_width)], shut[:4], open_[:4], same, busy, back == shut))
+            wall.check(not wrong, f"{width}x{height}: the open list's scrollbar takes its own width from the cards, no more, and goes with the list", wrong[:3])
+            page.close()
+        page = beside.browser.new_page(viewport={"width": 1920, "height": 1000})
+        watch(page)
+        page.add_init_script("window.__layout = 'B';")
+        page.add_init_script(TAURI_STUB % json.dumps(crowd(5)))
+        page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
+        painted(page, "document.querySelectorAll('#wall > .card').length === 5")
+        tell_queue(page, a_list(100))
+        settled_in(page)
+        fold_list(page)
+        page.wait_for_timeout(300)
+        page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+        page.evaluate("""() => { const at = scrollY; window.__left = []; (function look() { const o = getComputedStyle(document.documentElement).overflowY;
+          if (Math.abs(scrollY - at) > 1 || o === 'hidden') window.__left.push([Math.round(scrollY - at), o]); requestAnimationFrame(look); })(); }""")
+        said = crowd(5)
+        said["sessions"][2] |= {"reply": {"text": LINE * 6, "at": time.time() - 5}}
+        for what, snap in (("a message", said), ("a card that arrives", crowd(6)), ("one that shrinks them all", crowd(16)), ("cards that leave", crowd(5))):
+            refill(page, snap)
+            settled_in(page)
+            left = page.evaluate("window.__left.splice(0)")
+            wall.check(not left, f"scrolled to the list's end, {what} leaves the page there", [len(left), left[:2]])
+        page.close()
+    finally:
+        seen.close()
+
+
 def hero_comes_back_from_compact(wall):
     """#388, #968: a wall shown compact (a short window) turns to full cards again once the window grows enough, in one
     step: no size in between is ever painted. Choosing Comfortable from Compact is one step too."""
@@ -12317,6 +12501,8 @@ def main() -> int:
             cards_hold_still,
             cards_fill_odd_windows,
             one_card_shrinks_no_wall,
+            open_list_moves_no_card,
+            open_list_keeps_its_scrollbar,
             served_lead_card_spans,
             bar_of_comfortable,
             note_clear_of_exchange,

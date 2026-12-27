@@ -1480,8 +1480,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall:is([data-fold="3"], [data-fold="4"]) > .card:not(.tone-error, .open-text) .said:not(:has(.playing)) { display: none; }
 /* The resting ones join the line. */
 .wall[data-fold="4"]:not([data-fold-open]) > .card.dim:not(.orchestrator, :has(.ending:not([hidden]), .note:not(:empty), .menu[aria-expanded="true"])) { display: none; }
-/* An arriving figure's rays reach past the last row: a wall that fits shows no scrollbar for them. */
-html[data-wall-fits]:not(.settings-open):has(> body[data-view="agents"] > #main .card.arriving) { overflow: hidden; }
+/* An arriving figure's rays reach past the last row: a wall that fits shows no scrollbar for them. Over an open Fleet queue the page scrolls, and goes on scrolling. */
+html[data-wall-fits]:not(.settings-open):has(> body[data-view="agents"] > #main .card.arriving):not(:has(.qf-fold[open] > .queue-content:not(:empty))) { overflow: hidden; }
 .done-strip {
   position: relative;
   z-index: 1;

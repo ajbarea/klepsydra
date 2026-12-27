@@ -528,7 +528,7 @@ const work = createWorkDrawer({
 let latest = { state: "empty", cards: [] }; // the last render's, which a deferred sync reads
 // The queue file folds under the Agents wall; the phone has no queue file to show.
 const queueSection = document.getElementById("queue-file");
-// Its height counts in Auto's fit, so opening or showing it re-measures.
+const queueFold = queueSection.querySelector(".qf-fold"); // its one line counts in Auto's fit, its open list does not (underWall)
 // The session that last held the orchestrator's role: the queue file's keeper keeps its name over the
 // seconds of a handover when none runs.
 let lastHolder = null;
@@ -2274,7 +2274,7 @@ function paintWrapup(cards, now) {
 }
 
 // Density: the saved choice, and what is on screen. Auto measures an unseen copy of the wall at each
-// size (cardfit.js), so what it picks rests on the real render and never scrolls (#968).
+// size (cardfit.js), so what it picks rests on the real render and never scrolls but to an open Fleet queue (#968, #1153).
 let choice = served ? look.worn("card_density") : "auto";
 let streamsChoice = "auto"; // the streams' own (#1122); a phone has one size for both, `choice`
 let shown = "comfortable";
@@ -2284,7 +2284,6 @@ let measured = null; // the size Auto last measured for that room, for Settings 
 let laidHeight = -1; // the wall's height as the last look left it
 let laidWidth = -1; // and its width, all that a docked drawer changes where the cards fill the window
 let laidUnder = -1; // and the height of what stands under it
-const underWall = () => foldLine.offsetHeight + queueSection.offsetHeight;
 let [barTall, barWide] = [0, 0]; // the bar's height at the last look, and the window's width then
 let shownFit = null; // the last fit: { size, packed, fold, columns, fits }; none before the first look, or on a phone
 let foldOpen = false; // the finished cards' line was opened: they show again
@@ -2337,17 +2336,28 @@ function spareCells(grid) {
   grid.toggleAttribute("data-lead-narrow", (probeWidth() / cols) * span < LEAD_NARROW);
 }
 
+const hundredths = (px) => Math.round(px * 100) / 100; // a sum of heights is a hair off, which must never round up to a whole px
+/** How high the open Fleet queue's list stands, in px: 0 while it is folded. It takes no room from the cards; the page scrolls to it (#1153). */
+const listTall = () => (queueFold.open ? hundredths(queueFold.getBoundingClientRect().height - queueFold.firstElementChild.getBoundingClientRect().height) : 0);
+/** Whether the page runs past the window for more than the open list. */
+const runsOver = () => document.documentElement.scrollHeight - Math.ceil(listTall()) > innerHeight;
+/** What stands under the wall and takes room from the cards, in px: the finished cards' line, where cards may fold, and the Fleet queue with its list folded. */
+function underWall(folds = true) {
+  let tall = -listTall();
+  for (const el of folds ? [foldLine, queueSection] : [queueSection]) {
+    const { height } = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    if (height) tall += height + parseFloat(s.marginTop) + parseFloat(s.marginBottom);
+  }
+  return hundredths(tall);
+}
+
 /** The room the cards have as the wall is dressed, in px of the window: under the bar, over what sits below the wall, less the docked panel. */
-function wallRoom(under = [foldLine, queueSection]) {
+function wallRoom(folds = true) {
   const style = getComputedStyle(wall);
   const top = wall.getBoundingClientRect().top + scrollY;
-  let below = parseFloat(getComputedStyle(document.body).paddingBottom) || 0; // the narrow page's tabs
-  for (const el of under) {
-    const box = el.getBoundingClientRect();
-    const s = getComputedStyle(el);
-    if (box.height) below += box.height + parseFloat(s.marginTop) + parseFloat(s.marginBottom);
-  }
-  const outside = Math.ceil(top + below);
+  const tabs = parseFloat(getComputedStyle(document.body).paddingBottom) || 0; // the narrow page's
+  const outside = Math.ceil(top + tabs + underWall(folds));
   return { width: probeWidth() - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), height: innerHeight - outside, outside };
 }
 
@@ -2383,7 +2393,7 @@ function growWall(held, settled) {
   const was = shownFit;
   bar.dataset.density = wall.dataset.density = "comfortable"; // the room is read in the size it is for: each has its own edges
   dressBar();
-  const { outside, ...room } = wallRoom([queueSection]); // nothing folds here
+  const { outside, ...room } = wallRoom(false); // nothing folds here
   const p = placeWall({ ...wallCards(), ...room });
   if (!p) return null;
   const cut = held?.grown && held.columns === p.cols && settled ? { ...held.cut } : { cell: 1, first: 1 };
@@ -2430,10 +2440,10 @@ function followEdge() {
     if (top < shownFit.columns) wearFit(wall, (shownFit = { ...shownFit, columns: top }));
     fillWall();
     laidHeight = wall.offsetHeight; // the edge's own doing
-    if (shownFit.fits && document.documentElement.scrollHeight > innerHeight) showDensity(); // these cards no longer hold
+    if (shownFit.fits && runsOver()) showDensity(); // these cards no longer hold
     return;
   }
-  const { outside, ...room } = wallRoom([queueSection]);
+  const { outside, ...room } = wallRoom(false);
   const { cols, rows, block } = shownFit.grown;
   const p = placeWall({ ...wallCards(), ...room, shape: { cols, rows, block } });
   if (p) wearPlacing(p, outside, shownFit.cut);
@@ -2482,8 +2492,12 @@ function wallProbe() {
   const line = foldLine.cloneNode(true);
   line.removeAttribute("id");
   probe.append(top, grid, line);
-  // The queue file under the cards, as it shows: Auto keeps the whole Agents room in one screen.
-  if (!queueSection.hidden && getComputedStyle(queueSection).display !== "none") probe.append(queueSection.cloneNode(true));
+  // The Fleet queue under the cards with its list folded, as underWall counts it: Auto keeps the rest of the Agents room in one screen.
+  if (!queueSection.hidden && getComputedStyle(queueSection).display !== "none") {
+    const queue = queueSection.cloneNode(true);
+    queue.querySelector(".qf-fold").open = false;
+    probe.append(queue);
+  }
   document.body.append(probe);
   const seen = () => [...grid.children].filter((el) => el.classList.contains("card") && el.offsetHeight);
   const lay = (f, hero) => {
@@ -2680,7 +2694,7 @@ function showDensity({ settled = false, afresh = false } = {}) {
       wall.dataset.hero = tallMayShow && probe.fits(shownFit, 0, "tall") ? "tall" : "short";
       const same = before && ["size", "packed", "fold", "columns"].every((k) => before[k] === shownFit[k]);
       wearFit(wall, shownFit);
-      if (!(settled && same && document.documentElement.scrollHeight <= innerHeight)) {
+      if (!(settled && same && !runsOver())) {
         const more = served && n && shown === "compact" && shownFit.fits ? probe.lines(shownFit, "short") : new Map();
         for (const el of wall.children) {
           const lines = more.get(el.dataset.key);
@@ -2959,7 +2973,7 @@ new ResizeObserver(() => {
   if (wall.offsetHeight === laidHeight && !wider) return; // the last look's own doing
   lookAgain();
 }).observe(wall);
-// What stands under the wall takes room from it: the queue file's problem line, a queue edited while it is open, a finished line that wraps.
+// What stands under the wall takes room from it: the queue file's problem line, a finished line that wraps. An open list takes none, however long.
 const underSizes = new ResizeObserver(() => {
   if (underWall() !== laidUnder && innerWidth === barWide) lookAgain();
 });
