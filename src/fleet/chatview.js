@@ -78,11 +78,13 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     fit(); // before the place is held: an observer would tell a frame late
   }
 
+  /** One button for both ways: up to the older messages from the current one, else back down to it. */
   function mark() {
     const here = !on() || atNow();
     if (here) fresh = 0;
-    newest.hidden = here;
-    newest.textContent = fresh ? `Jump to newest (${fresh} new)` : "Jump to newest";
+    newest.hidden = !on() || (here && !list.children.length);
+    const words = here ? "Earlier messages" : fresh ? `Jump to newest (${fresh} new)` : "Jump to newest";
+    if (newest.textContent !== words) newest.textContent = words;
   }
 
   async function ask(what) {
@@ -129,7 +131,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   }, { passive: true });
   text.addEventListener("wheel", reach, { passive: true }); // at the very top nothing scrolls: a piece that could not be read is asked for again
   newest.addEventListener("click", () => {
-    text.scrollTop += nowAt() - 8; // the gap it opens with
+    if (atNow()) text.scrollTop += nowAt() - (text.clientHeight - head.offsetHeight) * 0.8; // some of the current one stays in sight
+    else text.scrollTop += nowAt() - 8; // the gap it opens with
     mark();
     text.focus({ preventScroll: true });
   });

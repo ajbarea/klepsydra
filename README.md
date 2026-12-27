@@ -779,7 +779,7 @@ two, with no line to drag, and the phone's page has none either. Escape, **Close
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
 
-Scroll up in that view to read back through the conversation (#1172): what you typed and what the agent answered, each run of tools as one quiet line
+Scroll up in that view, or press **Earlier messages**, to read back through the conversation (#1172): what you typed and what the agent answered, each run of tools as one quiet line
 ("ran 6 commands"). Older messages come in a piece at a time, so a session of hundreds of megabytes opens as fast as a new one. A new message never moves what
 you are reading: **Jump to newest** counts what came in and takes you there. **Copy** under an answer copies it. It is for reading only: you answer
 in the terminal, one click away. The app reads the session's own transcript when you open the view and nothing while it is shut, copies it nowhere, and never serves it

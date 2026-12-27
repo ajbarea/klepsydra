@@ -1966,8 +1966,13 @@ def chat_in_the_view(wall):
         page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
         drawn(page)
         got = page.evaluate(CHAT_AT)
-        wall.check(got["chat"] and got["message"] >= got["head"] and got["message"] - got["head"] < 60 and got["newest"] is None and not got["side"] and "The current ans" not in got["all"][:-1],
+        wall.check(got["chat"] and got["message"] >= got["head"] and got["message"] - got["head"] < 60 and got["newest"] == "Earlier messages" and not got["side"] and "The current ans" not in got["all"][:-1],
                    f"{width}: the view opens on the current message, said once, with the older ones above", got)
+
+        page.locator(".view-newest").click()
+        drawn(page)
+        up = page.evaluate(CHAT_AT)
+        wall.check(up["newest"] == "Jump to newest" and up["message"] > got["message"] + 200 and up["line"][0] != "The current an", f"{width}: Earlier messages takes one up, the current one still in sight", [up["message"], up["line"], up["newest"]])
 
         # A piece that cannot be read is asked for once, not without end, and again when one turns the wheel.
         page.evaluate("() => { window.__broken = true; window.__reads.length = 0; document.querySelector('.view-text').scrollTop = 0; }")
@@ -2011,13 +2016,13 @@ def chat_in_the_view(wall):
         page.locator(".view-newest").click()
         drawn(page)
         back = page.evaluate(CHAT_AT)
-        wall.check(back["newest"] is None and back["message"] >= back["head"] and back["message"] - back["head"] < 60, f"{width}: Jump to newest goes to it", back)
+        wall.check(back["newest"] == "Earlier messages" and back["message"] >= back["head"] and back["message"] - back["head"] < 60, f"{width}: Jump to newest goes to it", back)
 
         # One arrives while the current one is read: it goes up into the conversation where it stood.
         card["reply"] = {"text": "The newest answer of all.", "at": now + 9}
         page.evaluate("(m) => { window.__talk.push({ kind: 'agent', text: m, at: null }); }", "The newest answer of all.")
         page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
-        page.wait_for_function("document.querySelector('.view-message').textContent === 'The newest answer of all.' && !document.querySelector('.view-newest').hidden")
+        page.wait_for_function("document.querySelector('.view-message').textContent === 'The newest answer of all.' && document.querySelector('.view-newest').textContent.startsWith('Jump')")
         drawn(page)
         kept = page.evaluate(CHAT_AT)
         wall.check(kept["line"][0] == "A newer answer" and abs(kept["line"][1] - back["message"]) <= 1, f"{width}: the message one reads keeps its place when the next comes", [kept["line"], back["message"], kept["newest"]])
