@@ -327,7 +327,7 @@
 .st-ping svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.4; }
 .set-stage[data-ping="on"] .st-ping { opacity: 1; transform: none; }
 
-/* Today in small, in the palette worn: the rivers run in once as it changes. */
+/* The Timeline in small, in the palette worn: the rivers run in once as it changes. */
 .st-streams { margin: 8px 14px 0; border-radius: 10px; overflow: hidden; background: var(--plinth-bg); border: 1px solid var(--card-line); }
 .st-streams svg { display: block; width: 100%; height: 70px; fill: none; }
 .st-streams path { vector-effect: non-scaling-stroke; }
