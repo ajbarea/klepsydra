@@ -761,7 +761,7 @@ def rewrite_queue(
 def agent_on(repo: str, branch: str) -> str | None:
     """The registry name of the live fleet agent working on REPO's BRANCH (its
     klepsydra fleet file's where, on this boot), else of the one whose subagent
-    worked there (helper_places), or None; Streams has the same rule (fleetDay
+    worked there (helper_places), or None; the Timeline has the same rule (fleetDay
     in src/fleet/day.js). The orchestrator's pane, a pane with
     no registry row, or two agents on one branch: None."""
     try:

@@ -183,7 +183,7 @@ def bar(browser, port, width, height, query, fleet):
 
 
 def today(browser, port):
-    """Today, the water clock: the demo day (scripts/fixtures/day-demo.json)
+    """The Timeline, the water clock: the demo day (scripts/fixtures/day-demo.json)
     behind eight sessions, at 1920."""
     page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
     page.keyboard.press("t")
