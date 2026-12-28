@@ -35,7 +35,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
 
   const on = () => talk !== EMPTY;
   /** Whether the words are there to be read: the character can stand alone, with a question that waits. */
-  const shown = () => !on() || list.checkVisibility();
+  const shown = () => head.checkVisibility();
   const firstNow = () => [...now.children].find((el) => el.checkVisibility()) ?? now;
   /** Tops from the pinned head's foot, in the page's own pixels: the view opens scaled, growing out of its card. */
   function tops() {
@@ -54,7 +54,9 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const el = [...list.children, ...now.children].find((e) => e.checkVisibility() && top(e) + e.offsetHeight > 1);
     const words = el?.querySelector(".chat-words"); // a Copy button's height is no part of a message
     const what = words && top(words) + words.offsetHeight > 1 ? words : el;
-    place = what ? { el: what, at: top(what), high: what.offsetHeight, wide: what.offsetWidth } : null;
+    const spot = (e) => ({ at: top(e), high: e.offsetHeight, wide: e.offsetWidth });
+    // The current message's own spot too: when the next one comes it goes up there, also from under a question, or while the words are hidden.
+    place = what ? { el: what, ...spot(what), first: what === firstNow(), message: spot($(".view-message")) } : null;
   }
 
   /** Put it back where it stood; within a message whose lines now break elsewhere, as far down in it. */
@@ -73,7 +75,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     mark();
     if (due && shown()) {
       due = false;
-      ask("newer");
+      ask(unread ? "newest" : "newer");
     }
     reach();
   }
@@ -83,7 +85,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     if (shape() !== laid) settle();
     note();
     const [was, high] = [on(), head.offsetHeight];
-    const starts = was && place?.at >= 0 && place.el === firstNow(); // the current part is read from its first line
+    const starts = was && place?.first && place.at >= 0; // the current part is read from its first line
     const read = place?.el;
     change();
     if (place) {
@@ -262,7 +264,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     }
   });
   const sized = new ResizeObserver(() => {
-    if (on() && shape() !== laid) settle();
+    if ((on() || due) && shape() !== laid) settle();
   });
   for (const el of [text, head, list]) sized.observe(el);
 
@@ -295,7 +297,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       if (c.id !== id || !on()) {
         card = c;
         fill(c);
-        if (newer && unread) ask("newest");
+        if (newer && unread && shown()) ask("newest");
+        else due ||= newer && unread;
         return;
       }
       const shownWas = now.querySelector(".view-message");
@@ -308,15 +311,14 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
           carried.push({ raw: was.message, at: was.messageAt, words: shownWas.textContent, after: end - 1 - prepended, key: went });
         }
       }
-      let stood; // where that message stands: it is what is read, also with a question or an error over it
       held(() => {
-        stood = tops()(shownWas);
-        const [high, wide] = [shownWas.offsetHeight, shownWas.offsetWidth];
         card = c;
         fill(c);
         draw();
-        stood = went && { el: drawn(went), at: stood, high, wide };
-      }, (el) => (stood && (el === shownWas || (now.contains(el) && el.compareDocumentPosition(shownWas) & Node.DOCUMENT_POSITION_FOLLOWING)) ? stood : null));
+      }, (el) => {
+        const [to, over] = [drawn(went), now.contains(el) && el.compareDocumentPosition(shownWas) & Node.DOCUMENT_POSITION_FOLLOWING];
+        return to && (el === shownWas || over) ? { el: to, ...place.message } : null; // the message is what is read, also with a question or an error over it
+      });
       if (newer && shown()) ask("newer");
       else due ||= newer;
     },

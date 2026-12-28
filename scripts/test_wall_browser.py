@@ -2461,6 +2461,62 @@ def chat_keeps_its_place(wall):
     wall.check(hidden == 0 and every == ["Done.", "Unseen 0.", "Unseen 1.", "Unseen 2."], "with the words hidden nothing is read; then all of it, once", [hidden, every])
     page.close()
 
+    # The character alone while the next message comes: the words come back where they stood, from the middle or the first line, and
+    # with a question over them that waits or is answered.
+    bad = []
+    for by, ask, waits in ((-700, False, False), (-700, True, False), (-700, True, True), (0, True, False), (0, True, True), (0, False, False)):
+        page, snap, card = made()
+        card |= {"reply": {"text": long, "at": now - 60}, **({"status": "needs_you", "reason": "approve Bash"} if ask else {})}
+        page.evaluate("(t) => { window.__talk.at(-1).text = t; }", long)
+        sends(page, snap)
+        opens(page, card)
+        page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+        settled(page)
+        up(page, by)
+        page.locator("#portrait .view-grip").focus()
+        page.keyboard.press("End")  # to its limit first: the words are as narrow as when they come back
+        settled(page)
+        was = page.evaluate(where, "Paragraph 0")
+        for _ in range(2):
+            page.keyboard.press("End")
+        page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+        for i in range(2):
+            page.evaluate("(i) => { window.__talk.push({ kind: 'agent', text: `Step ${i}.`, at: null }); }", i)
+            card |= {"said": {"text": f"Step {i}.", "at": now - 5 + i}, **({} if waits or not ask else {"status": "working", "reason": None})}
+            sends(page, snap)
+            page.wait_for_timeout(100)
+        page.locator("#portrait .view-back").click()
+        page.wait_for_function("document.querySelector('.view-newest').textContent.includes('(2 new)')", timeout=5000)
+        settled(page)
+        got = page.evaluate(where, "Paragraph 0")
+        if abs(got - was) > 1:
+            bad.append((by, ask, waits, was, got))
+        page.close()
+    wall.check(not bad, "messages that come while the character stands alone leave the words where they stood", bad)
+
+    # The first read failed and the words are hidden: nothing is asked for until they are back.
+    page, snap, card = made()
+    page.evaluate("() => { window.__broken = true; }")
+    opens(page, card)
+    page.wait_for_function("window.__reads.length === 1")
+    settled(page)
+    page.locator("#portrait .view-grip").focus()
+    for _ in range(3):
+        page.keyboard.press("End")
+    page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+    page.evaluate("() => { window.__broken = false; }")
+    for i in range(3):
+        page.evaluate("(i) => { window.__talk.push({ kind: 'agent', text: `Step ${i}.`, at: null }); }", i)
+        card["said"] = {"text": f"Step {i}.", "at": now - 5 + i}
+        sends(page, snap)
+        page.wait_for_timeout(80)
+    hidden = page.evaluate("window.__reads.length")
+    page.locator("#portrait .view-back").click()
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    wall.check(hidden == 1 and page.evaluate(CHAT_AT)["all"][-1] == "Step 2.", "a first read that failed is asked for again only once the words are back", hidden)
+    page.close()
+
     # Shut and opened again while an older piece is on its way: it belongs to the opening that asked for it.
     page, snap, card = made()
     opens(page, card)
