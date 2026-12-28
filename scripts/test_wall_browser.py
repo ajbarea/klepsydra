@@ -4536,10 +4536,12 @@ def his_ring_is_seen(wall):
     behind it, and ends where his words begin: the still ring, and the waves at their loudest, which nothing cuts flat at the top."""
     now = int(time.time())
     forms = set()
-    for width, height, cards, layout in ((1920, 700, 12, "E"), (1920, 700, 12, "B"), (1000, 700, 12, "E"), (700, 700, 12, "E"), (420, 700, 12, "E"),
+    for width, height, cards, layout, face in (*((*w, "am_michael") for w in ((1920, 700, 12, "E"), (1920, 700, 12, "B"), (1000, 700, 12, "E"), (700, 700, 12, "E"), (420, 700, 12, "E"),
                                          (1920, 700, 3, "E"), (2560, 700, 3, "E"), (1920, 700, 6, "E"), (1920, 1000, 3, "E"), (1920, 1000, 7, "E"),
-                                         (1000, 1000, 2, "E"), (700, 1000, 2, "E"), (1400, 900, 1, "E"), (2560, 1300, 4, "E")):
+                                         (1000, 1000, 2, "E"), (700, 1000, 2, "E"), (1400, 900, 1, "E"), (2560, 1300, 4, "E"))),
+                                               (1650, 700, 4, "E", "bf_emma"), (1000, 1000, 6, "E", "bf_emma")):  # Athena, her crest on the frame's edge
         snap = crowd(cards)
+        snap["sessions"][0]["face"] = face
         snap["speaking"] = {"session_id": snap["sessions"][0]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}
         page = app_wall(wall, width, height, snap, layout)
         pick(page, "comfortable")
@@ -4550,7 +4552,7 @@ def his_ring_is_seen(wall):
         forms.add(form)
         at = [max(0, math.floor(x - size * 0.2)), max(0, math.floor(y - size * 0.2))]
         clip = {"x": at[0], "y": at[1], "width": min(math.ceil(size * 1.45), width - at[0]), "height": min(math.ceil(size * 1.45), height - at[1])}
-        where = f"{width}x{height}, {cards} cards, layout {layout}, {form}"
+        where = f"{face} at {width}x{height}, {cards} cards, layout {layout}, {form}"
 
         def look(clip=clip, page=page, at=at):
             shots = []

@@ -27,6 +27,7 @@
 - r6 (fresh Opus, e282b291 only): the smaller ring that had cleared his name hid behind his head: 97 px of it seen, 673 on main. It now grows with his picture (80 px in 220, as before) and a `clip-path` cuts out the corner his words stand in. `his_ring_is_seen` reads both from the pixels, at four widths and above status lanes.
 - r7 (fresh Opus, 9f17c3d0 only): 0 Blocking, 2 Should-fix (his loudest waves were cut flat at the picture's top: the ring is capped so that they fit; an exception in `band_clear` that let his ring off its top check too: now off its words alone, whose cut no box knows), 1 nit (a ring in front of him passed: an upper bound). All fixed.
 - r8 (fresh Opus, 2977792f only): that commit clean; 1 Should-fix from earlier in this PR: on a wall that fills the window his picture had grown and the ring had not (17 % of it seen, 60 % on main). One rule now sizes and cuts it in both layouts, and each says where his words begin (`--says-x`, `--says-y`); `his_ring_is_seen` runs every form he stands in.
+- r9 (fresh Opus, 7479deac only): clean on 404 walls; 1 nit, fixed: the low wall's rule had no test (Athena's crest on the frame's edge), now two walls of hers.
 - **Next**: green CI, merge, build.
 
 ## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
