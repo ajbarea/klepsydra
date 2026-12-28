@@ -1070,11 +1070,10 @@ another user's, writable by others, a read-only or full disk), the launcher says
 why, the fleet hook records no session and writes the reason to
 `lock-refused` in the overlay's data folder, and `fleet doctor` names it.
 
-Each kourai character's canon colour marks its session twice: its window in
+Each kourai character's own colour marks its session twice: its window in
 the tmux status bar and a 4 px left marker on its card's **Open terminal**
-button (6 px for Aletheia, the one accent under 3:1 on the button at rest or on hover), so the
-gold marker leads to the gold window. The fleet hook sets the window's colours
-(`window-status-style`, and `window-status-current-style` with black or white
+button, so the gold marker leads to the gold window. The fleet hook sets the
+window's colours (`window-status-style`, and `window-status-current-style` with black or white
 text, whichever reads better) at the session's start and at its first event
 after a theme switch, only on the
 `klepsydra` socket, from the theme worn (`<app data dir>/cast.json`, else

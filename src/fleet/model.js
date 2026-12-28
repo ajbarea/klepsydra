@@ -1,7 +1,7 @@
 // What the fleet strip and wall show for each session, kept free of the DOM
 // so it can be unit tested. Sessions arrive from the reader already ordered.
 
-import { markerWidth, mix, mixOklab, readableOn } from "./contrast.js";
+import { MARKER_PX, mix, mixOklab, readableOn } from "./contrast.js";
 import { deepened } from "./palette.js";
 import { medallion } from "./medallion.js";
 import { ORCHESTRATOR_FACES, castAccent, castCharacter, castFiles, voiceName } from "./cast.js";
@@ -432,7 +432,7 @@ const accentInkLight = (accent) => {
  */
 function jumpStyle(jump, s, accent) {
   const kind = !jump.enabled ? "off" : s.status === "needs_you" ? "needs" : accent ? "accent" : "plain";
-  return { jumpKind: kind, jumpMark: kind === "accent" ? { color: accent, width: markerWidth(accent, BUTTON_BGS) } : null };
+  return { jumpKind: kind, jumpMark: kind === "accent" ? { color: accent, width: MARKER_PX } : null };
 }
 
 /** A session's background crew: its subagents, background shells and other background tasks still running, as the reader counts them. */

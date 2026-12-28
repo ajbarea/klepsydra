@@ -7,7 +7,7 @@ import { DEFAULT_THEME, THEME_LABELS, keeperName, keeperOf, loadTheme, loadedThe
 import { castFiles } from "./fleet/cast.js";
 import { drawerCharacters, card, identity, stripItems } from "./fleet/model.js";
 import { tokensByCharacter } from "./fleet/ledger.js";
-import { contrast, markerWidth, MARKER_PX, oklab } from "./fleet/contrast.js";
+import { contrast, oklab } from "./fleet/contrast.js";
 import { BUTTON_BGS } from "./fleet/model.js";
 import { GLYPHS, LICENSE_FILE, PINS, featherIcons, glyphInk, glyphLicense } from "../scripts/render-themes.mjs";
 
@@ -122,7 +122,6 @@ test("each theme has its own accents; Professions' and DiceBear's clear 3:1 on e
     assert.equal(new Set(list).size, 16, `${id}: sixteen accents`);
     for (const a of list) {
       for (const bg of surfaces) assert.ok(contrast(a, bg) >= 3, `${id} ${a} on ${bg}: ${contrast(a, bg).toFixed(2)} (WCAG 1.4.11)`);
-      assert.equal(markerWidth(a, BUTTON_BGS), MARKER_PX, `${id} ${a}: the plain marker`);
       for (const st of statuses) assert.ok(apart(a, st) >= 0.05, `${id} ${a} looks like the status tone ${st}`);
     }
     // Hue tells them apart; lightness, in three steps, still does where hue fails.
