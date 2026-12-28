@@ -508,7 +508,7 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     agy_rules
     local settings
     settings=$(agy_settings) || exit 1
-    printf -v cmd '%q --model %s --settings %q --sandbox' "$AGY" "$model" "$settings"
+    printf -v cmd '%q --model %s --settings %q --sandbox --remote-control' "$AGY" "$model" "$settings"
     what="a locked Antigravity session ($model)"
   elif [[ $tool == copilot ]]; then
     local model=${arg:-auto} real

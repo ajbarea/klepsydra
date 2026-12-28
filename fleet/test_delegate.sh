@@ -133,7 +133,10 @@ while IFS= read -r line; do
     quote429) hist+=("  $(head -c 500 /dev/zero | tr '\0' x)" "> a quoted line" "  429 rate limit") ;;
     *) said="to: $line"; [[ -n $wrap ]] && said="(wrapped echo case)" # an answer that repeated the sent words would hide the echo
        if [[ $name == copilot ]]; then hist+=(" ● Copilot Fusion selected a model" " ● STUB ANSWER $name $said")
-       else hist+=("12.0k in | 750 out | 667 thinking" "● Read(TASK.md) (ctrl+o to expand)" "  STUB ANSWER $name $said"); fi ;;
+       else
+         grep -qx -- --remote-control "$rec/argv" && hist+=("> /remote-control" "  ⎿  Remote control on for this session." "     Hostname: stub-host" \
+           "     Open https://antigravity.google.com/r/STUB-LINK?p=c%2F0123456789" "     STUB-REST on another device to take over.")
+         hist+=("12.0k in | 750 out | 667 thinking" "● Read(TASK.md) (ctrl+o to expand)" "  STUB ANSWER $name $said"); fi ;;
   esac
   draw 0
 done
@@ -279,6 +282,7 @@ check "the answer is stamped an unverified lead with engine and model, then the 
 check "the call is in the fleet log, for the ledger" "$(grep -c '"message":"delegate call".*"engine":"agy"' "$FLEET_LOG")" "1"
 a=$(lastargs)
 check "lock agy: print mode, the model, a settings file and --sandbox" "$(has "$a" '^-p ')$(has "$a" '--model gemini-4-hydrogen-high')$(has "$a" '--sandbox')$(has "$a" '--settings')" "yesyesyesyes"
+check "#448: a print run has no Remote Control" "$(has "$a" '--remote-control')" "no"
 s="$STUB_DIR/$(last)/settings.json"
 check "lock agy: writes, the shell, MCP and the browser are denied, and nothing outside the workspace" \
   "$(jq -r '[.allowNonWorkspaceAccess, .enableTerminalSandbox, (.permissions.deny | sort | join(","))] | join(" ")' "$s")" \
@@ -566,12 +570,20 @@ check "#884: the engine's window wears none of the caller's agent names" "$(cat 
 check "#884: nor the tmux server it started" "$(tmux -L "$FLEET_SOCK" show-environment -g 2>/dev/null | grep -cE '^(KLEPSYDRA_(AGENT|SESSION)|KERYX_VOICE)=')" "0"
 a=$(tr '\n' ' ' <"$STUB_DIR/$(last)/argv")
 check "lock agy interactive: --sandbox and a settings file of its own, no -p" "$(has "$a" '--sandbox')$(has "$a" '--settings')$(has "$a" '^-p ')" "yesyesno"
+check "#448: an agy pane starts with Remote Control on" "$(has "$a" '--remote-control')" "yes"
 check "lock agy interactive: the lane's folder is the read-only snapshot" "$(cat "$STUB_DIR/$(last)/cwdmode") $(cat "$STUB_DIR/$(last)/files" | grep -c '\.env$')" "readonly 0"
 wait_sent 'turn=1'
 check "turn end: the orchestrator is told, through fleet send, with engine, status and the path" "$(head -1 "$work/sent.log") $(has "$(sent)" 'engine=agy status=ok turn=1')" "TO %5 yes"
 ans="$work/state/delegate/$id/answer.md"
 check "the answer is captured outside the model: stamped, the stub's text, no tool or token lines" \
   "$(head -1 "$ans" | cut -c1-23)|$(has "$(cat "$ans")" 'STUB ANSWER agy to: Read TASK.md')|$(has "$(cat "$ans")" 'Read(TASK')|$(has "$(cat "$ans")" 'thinking')" "> Unverified lead from |yes|no|no"
+check "#448: the link that opens the session, drawn after the prompt and broken over two lines, is in no file of the lane" \
+  "$(grep -rlE 'STUB-(LINK|REST)|stub-host|remote-control$' "$work/state/delegate/$id" --exclude=argv | wc -l) $(tmux -L "$sock" capture-pane -p -t "$(jq -r .pane "$work/state/delegate/$id/meta.json" 2>/dev/null)" 2>/dev/null | grep -c STUB-LINK)" "0 1"
+eval "$(sed -n '/^no_remote_lines() {/,/^}/p' "$delegate")"
+quotes=$'> ask\n  See https://antigravity.google.com/r/abc for it.\n  Hostname: db1\n     an indented line\n  the end\n────\n>\n────\n? for shortcuts'
+check "#448: an answer that names such a link keeps every line" "$(no_remote_lines <<<"$quotes")" "$quotes"
+check "#448: the block goes wherever its link breaks, the answer after it stays" \
+  "$(no_remote_lines <<<$'> /remote-control\n  ⎿  Remote control on for this session.\n     Hostname: h\n     Open https://antigravity.google.com/r/ab\n     cd?p=c%2F01\n     on another device to ta\n     ke over.\n────\n  the answer')" $'────\n  the answer'
 check "fleet delegate read prints it" "$(bash "$delegate" read "$id" 2>/dev/null | grep -c 'STUB ANSWER')" "1"
 : >"$work/sent.log"
 check "a follow-up goes in once the lane is idle" "$(bash "$delegate" msg "$id" 'second question' 2>/dev/null)" "sent"
