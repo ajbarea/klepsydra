@@ -281,6 +281,15 @@ mkdir -p "$KLEPSYDRA_DIR/fleet"
 live() { jq -c -n --arg p "$1" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/${2:-$SID}.json"; }
 logged() { jq -r --arg m "$1" 'select(.message | contains($m)) | .pane' "$FLEET_LOG" 2>/dev/null | tr '\n' ' '; }
 
+# Files that groups share are written here, before the first group. A shard starts with a copy
+# of this setup, so the whole suite and a shard hold the same files.
+printf 'the brief body\n' >"$work/brief.src"
+printf 'Do the thing.\nThen the other thing.\n' >"$work/task.src"
+printf 'one\ntwo\nthree\n' >"$work/three.txt"
+printf 'handoff\n' >"$work/HEPH.md"
+: >"$work/rec.log"
+: >"$work/launcher-bg"
+
 echo "reset times"
 now=$(TZ=America/New_York date -d '2026-10-28 22:00' +%s)
 at() { TZ=America/New_York date -d "@$(reset_epoch "$1" "$now")" '+%F %H:%M'; }
@@ -354,7 +363,7 @@ check "#905 review: the limit menu and the /exit dialog with lower-case key hint
 t send-keys -t "$p" -l "a note from AJ"; settle
 check "a typed line" "$(input_text "$(screen "$p")")" "a note from AJ"
 t send-keys -t "$p" C-u
-printf 'one\ntwo\nthree\n' >"$work/three.txt"; t load-buffer -b x "$work/three.txt"; t paste-buffer -p -d -b x -t "$p"; settle
+t load-buffer -b x "$work/three.txt"; t paste-buffer -p -d -b x -t "$p"; settle
 check "a pasted block shows as its marker" "$(input_text "$(screen "$p")")" "[Pasted text #1 +3 lines]"
 t send-keys -t "$p" C-u
 state read '{"above":["x"],"busy":true}'
@@ -1136,7 +1145,6 @@ t kill-window -t "$p"; t kill-window -t "$u"; reading a Personal 40 1000
 echo "resume: a fresh session after a long idle"
 : >"$FLEET_LOG"
 p=$(pane idle "{\"above\":[\"⏺ Done. done 9:00 AM\",\"$LIMIT\"]}"); settle
-printf 'the brief body\n' >"$work/brief.src"
 live "$p"
 printf '%s\tidler\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
 cat >"$work/launch-stub.sh" <<EOF
@@ -1335,7 +1343,6 @@ grep -o 'TRACEPARENT=[^ ]*' <<<"\$KLEPSYDRA_CLAUDE" >>"$work/launcher-tp"
 tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
 EOF
 : >"$work/launcher-bg"
-printf 'Do the thing.\nThen the other thing.\n' >"$work/task.src"
 launch() { # NAME STATE-JSON: launch.sh with a fake claude starting from STATE
   printf '%s' "$2" >"$work/$1.json"; : >"$work/$1.log"
   FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="${LAUNCHER:-$work/launcher.sh}" FLEET_DIR="$work" \
