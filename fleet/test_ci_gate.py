@@ -1553,6 +1553,9 @@ class Harness(unittest.TestCase):
                 changed.write_text("".join(f"{f}\n" for f in files))
                 p = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env={**os.environ, "CI_GATE_CHANGED_FILE": str(changed)})
                 self.assertEqual((p.returncode, p.stdout.strip()), (0, want), files)
+            for unread in (Path(tmp) / "gone", Path(tmp)):  # no such file, and a folder
+                p = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env={**os.environ, "CI_GATE_CHANGED_FILE": str(unread)})
+                self.assertEqual((p.returncode, p.stdout), (2, ""))
             # In a checkout like CI's, the documents go and all else stays.
             r = Path(tmp) / "repo"
             for f in ("README.md", "docs/a.md", "AGENTS.md", "src/AGENTS.md", "src/README.md", "src/a.js", "fleet/headless-rules.md", "scripts/ci-gate-docs.sh"):
@@ -1623,7 +1626,7 @@ class Harness(unittest.TestCase):
         scripts = {"ci-gate-shellcheck.sh": (), "ci-gate-guard.sh": ("--fast",), "ci-gate-shards.sh": (), "ci-gate-browser.sh": ()}
         for f in (root / "scripts").glob("ci-gate-*.sh"):
             if "$CI_GATE_CHANGED_FILE" in f.read_text() and f.name != "ci-gate-changed.sh":
-                self.assertIn(f.name, scripts)
+                self.assertIn(f.name, {*scripts, "ci-gate-docs.sh"})  # CI alone runs that one, with a list
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": tmp}

@@ -224,7 +224,13 @@ apart() {
   local d=$work/apart-$((napart += 1))
   while (( $(jobs -rp | wc -l) >= at_once )); do wait -n; done
   mkdir "$d"
-  (trap - EXIT; work=$d pass=0 fail=0; world; "$@"; echo "$pass $fail" >"$d/counts") >"$d.out" 2>&1 &
+  in_world "$d" "$@" >"$d.out" 2>&1 &
+}
+in_world() { # FOLDER COMMAND...: only ever in the background, where these are its own
+  trap - EXIT
+  work=$1 pass=0 fail=0; shift
+  world; "$@"
+  echo "$pass $fail" >"$work/counts"
 }
 together() {
   local i p f

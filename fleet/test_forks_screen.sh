@@ -239,6 +239,12 @@ differential() { # AWK-NAME [reverse]
   done
 }
 
+one_pass() { # AWK [reverse]: only ever in the background, where PATH and the counts are its own
+  PATH=$work/bin-$1:$PATH pass=0 fail=0
+  differential "$1" "${2:-}" >"$work/diff-$1-${2:-}.out"
+  echo "$pass $fail" >"$work/diff-$1-${2:-}.rc"
+}
+
 awks=()
 for a in awk mawk gawk; do
   p=$(command -v "$a") && p=$(readlink -f "$p") && [[ " ${awks[*]} " != *" $p "* ]] && awks+=("$p")
@@ -247,11 +253,7 @@ for a in "${awks[@]}"; do
   mkdir -p "$work/bin-${a##*/}"
   ln -sf "$a" "$work/bin-${a##*/}/awk"
   # The passes share nothing, so they run at once; each leaves its two counts once it has read every screen.
-  for way in "" reverse; do
-    (PATH=$work/bin-${a##*/}:$PATH pass=0 fail=0
-      differential "${a##*/}" "$way" >"$work/diff-${a##*/}-$way.out"
-      echo "$pass $fail" >"$work/diff-${a##*/}-$way.rc") &
-  done
+  for way in "" reverse; do one_pass "${a##*/}" "$way" & done
 done
 wait # before the timing budget below, which must have the machine to itself
 for a in "${awks[@]}"; do
