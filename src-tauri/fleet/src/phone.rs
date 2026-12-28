@@ -1449,11 +1449,12 @@ mod tests {
         serve_on(Ipv4Addr::LOCALHOST, limits, usage)
     }
 
-    /// A loopback address for one test (`which` tells two apart). On 127.0.0.1
-    /// another test's server can be given a port as soon as it is free.
-    fn own_address(which: u8) -> Ipv4Addr {
-        let [_, a, b, c] = std::process::id().to_be_bytes(); // a Linux pid is at most 2^22
-        Ipv4Addr::new(127, a | which << 7, b, c)
+    /// A random loopback address, never 127.0.0.1: there another test's server
+    /// can be given a port as soon as it is free.
+    fn own_address() -> Ipv4Addr {
+        use std::hash::{BuildHasher, RandomState};
+        let [a, b, c, ..] = RandomState::new().hash_one(0).to_be_bytes();
+        Ipv4Addr::new(127, a % 254 + 1, b, c)
     }
 
     fn serve_on(ip: Ipv4Addr, limits: Limits, usage: Option<Usage>) -> Probe {
@@ -2113,7 +2114,7 @@ mod tests {
 
     #[test]
     fn stopping_closes_the_port_and_open_streams() {
-        let p = serve_on(own_address(1), QUICK, None);
+        let p = serve_on(own_address(), QUICK, None);
         let addr = p.server.addr();
         p.server.publish(&snapshot(1));
         let (code, mut r) = open_events(addr);
@@ -2140,7 +2141,7 @@ mod tests {
 
     #[test]
     fn dropping_the_server_closes_the_port() {
-        let p = serve_on(own_address(0), QUICK, None);
+        let p = serve_on(own_address(), QUICK, None);
         let addr = p.server.addr();
         assert!(TcpStream::connect(addr).is_ok());
         drop(p);
