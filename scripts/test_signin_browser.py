@@ -65,7 +65,7 @@ def init(state):
         " signins_subscribe: ({ onMessage }) => { window.__signins = onMessage; onMessage.onmessage(window.__book); },"
         " signins_check: null, signin_start: null, signin_cancel: null, signin_open: null, signin_keep: null,"
         " signin_terminal: 'Finish signing in in the terminal tab.',"
-        f" signin_name: () => {json.dumps(MAIL)}, sign_out: () => 'Signed out.' }});"
+        f" signin_name: () => {json.dumps(MAIL)}, sign_out: () => '' }});"
         "Object.defineProperty(navigator, 'clipboard', { value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } } });"
     )
 

@@ -148,7 +148,7 @@ eng_argv() { # ENGINE MODE MODEL KIND SETTINGS PROMPT
   bin=$(eng_bin "$1") || return 1
   case $1:$2 in
     agy:print) ENG_ARGV=("$bin" -p "$6" --model "$3" --settings "$5" --sandbox) ;;
-    agy:interactive) ENG_ARGV=("$bin" --model "$3" --settings "$5" --sandbox) ;;
+    agy:interactive) ENG_ARGV=("$bin" --model "$3" --settings "$5" --sandbox --remote-control) ;; # on the phone too, as Claude's panes are (#448)
     copilot:print)
       # Deny beats allow, even with every tool allowed: --allow-all-tools only
       # lets a headless run start, the tool list and the denies do the locking.

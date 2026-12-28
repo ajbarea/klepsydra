@@ -502,7 +502,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   for (const decl of ["left: 0;", "top: 0;", "width: var(--stand-in);", "height: calc(var(--stand-h) - var(--stand-over));"]) assert.ok(look.includes(decl), decl);
   // The card holds the figure's part inside it, and its text starts past it (a cast card's text then wraps the figure, #821).
   const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)');
-  assert.doesNotMatch(card, /min-height/, "a worker's figure never sets its card's height (#824)");
+  assert.doesNotMatch(card, /min-height/, "the whole figure never sets a worker's card's height (#824): the least one, to its waist, is cards.css's (#1188)");
   const whole = block('.wall:not([data-density="compact"]) > .card.has-stand:is(.orchestrator, .has-loop):not(.slim)');
   assert.match(whole, /min-height: max\(var\(--stand-h\) - var\(--stand-over\) \+ 4px, var\(--least-h, 0px\)\);/, "and its widest borders: min-height is the border box");
   assert.match(card, /padding-left: var\(--text-from\);/);
@@ -528,7 +528,7 @@ test("#388: a character stands whole over its full card's top and left edges, ne
   // Every stand and loop rule is for a full comfortable card (or the lane name or row beside one).
   for (const [, sel] of rules) {
     if (!/has-(stand|loop)/.test(sel)) continue;
-    assert.match(sel, /^\s*\.wall(\[data-hero="tall"\])?:not\(\[data-density="compact"\](, \[data-lanes\])?\)[\s\S]*:not\(\.slim[),]/, sel.trim());
+    assert.match(sel, /^\s*(:root:not\(\.served\) )?\.wall(\[data-hero="tall"\]|:is\(\[data-lanes\], \[data-hero="tall"\]\))?:not\(\[data-density="compact"\](, \[data-(lanes|placed)\])?\)[\s\S]*:not\(\.slim[),]/, sel.trim());
   }
   // The waves ride the stand's head, in a box that is the figure's.
   assert.match(block(`${FULL} .portrait`), /left: calc\(var\(--stand-hx\) \* var\(--stand-w\) - var\(--wall-face\) \/ 2\);\s*top: calc\(var\(--stand-hy\) \* var\(--stand-h\) - var\(--wall-face\) \/ 2\);/);

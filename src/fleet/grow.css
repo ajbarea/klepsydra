@@ -26,6 +26,15 @@
   box-shadow: none;
 }
 :root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { background: var(--hall); }
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --over-art: var(--hall); }
+/* The ground comes up behind the words alone: under them the anvil stays as it is drawn. */
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) :is(.where, .ask, .wrapup),
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .said p:not(:empty) {
+  --ground: color-mix(in oklab, var(--hall) var(--veil), transparent);
+  background: var(--ground);
+  box-shadow: 0 0 6px 4px var(--ground); /* short of the frame's inner line */
+}
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .ask { background: linear-gradient(var(--ask), var(--ask)), var(--ground); box-shadow: none; }
 /* The frame's second line, and rays from behind him: drawn, never moving. The line lies under his figure, as the border does, so
    neither crosses his face; what would lie over it at the card's foot, the bar and the crew's plaque, ends inside it. */
 :root:not(.served) .wall > .card.orchestrator::after {
@@ -161,17 +170,21 @@
 #wall[data-placed="grown"][data-split] { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 #wall[data-placed="grown"] > .card {
   --t: var(--cell-t);
-  --fig: var(--cell-fig);
+  --fig: var(--cell-fig); /* the figure's column, */
+  --art: var(--fig); /* its picture's width, wider than the column on the orchestrator's card, */
+  --out: 8; /* and how far that stands out of the card */
   --cell-h: var(--cell-tall);
   --one: calc(1px / var(--t));
   --un: calc(var(--t) / var(--bar-t)); /* the bar's own scale, against the card's */
   --bar-h: calc(42 * var(--bar-t) * var(--one));
-  --tall: calc(var(--cell-h) * var(--one) - var(--bar-h)); /* inside the card, over its bar */
-  --stand-w: calc(var(--fig) * var(--one));
-  --stand-h: calc(var(--fig) * var(--one) / var(--stand-a, 1));
-  --stand-out: calc(8 * var(--one));
+  --frame-h: 0; /* what the orchestrator's double frame takes of the height: he rises as much higher, so he is as tall as the others */
+  --tall: calc((var(--cell-h) - var(--frame-h)) * var(--one) - var(--bar-h)); /* inside the card, over its bar */
+  --stand-w: calc(var(--art) * var(--one));
+  --art-w: var(--stand-w);
+  --stand-h: calc(var(--art) * var(--one) / var(--stand-a, 1));
+  --stand-out: calc(var(--out) * var(--one));
   --stand-in: calc((var(--fig) - 8) * var(--one));
-  --stand-over: min(var(--over-n) * var(--one), var(--stand-h) - var(--tall)); /* hung from over the card's edge, or stood on its bar */
+  --stand-over: min((var(--over-n) + var(--frame-h)) * var(--one), var(--stand-h) - var(--tall)); /* hung from over the card's edge, or stood on its bar */
   --text-from: calc((var(--fig) - 8) * var(--one) + var(--space-3));
   zoom: var(--t);
   align-self: stretch;
@@ -184,6 +197,8 @@
 #wall[data-placed="grown"] > .card[data-spare] {
   --t: var(--first-t);
   --fig: var(--first-fig);
+  --art: var(--first-art);
+  --out: var(--first-out);
   --cell-h: var(--first-tall);
   grid-column: span var(--spare-cols);
   grid-row: span var(--spare-rows);
@@ -226,17 +241,18 @@
   border-bottom: 1px solid var(--band-line);
   border-radius: 6px;
 }
-/* The orchestrator's crew is often large: it stands at his figure's foot, so his crest and name keep their rows. */
+/* The orchestrator's crew is often large: it stands at his figure's foot, so his crest and name keep their rows, and ends before his words. */
 #wall[data-placed="grown"] > .card.orchestrator .marks:not(:empty) {
   position: absolute;
   z-index: 4;
-  left: calc(var(--stand-w) / 2);
+  --mid: calc(var(--stand-hx, 0.5) * var(--stand-w) - var(--stand-out));
+  left: var(--mid);
   background: var(--hall);
   bottom: calc(var(--bar-h) + 6 * var(--one));
   margin: 0;
-  translate: -50% 0;
+  translate: min(-50%, (var(--fig) - 8) * var(--one) - var(--mid) - 100%) 0;
 }
-#wall[data-placed="grown"][data-first="upright"] > .card.orchestrator .marks:not(:empty) { left: 50%; }
+#wall[data-placed="grown"][data-first="upright"] > .card.orchestrator .marks:not(:empty) { left: 50%; translate: -50% 0; }
 #wall[data-placed="grown"] > .card .marks svg { width: 15px; height: 9px; flex: none; }
 #wall[data-placed="grown"] > .card .herald { left: var(--text-from); top: var(--space-5); bottom: auto; }
 #wall[data-placed="grown"] > .card:not(.orchestrator) .herald-epithet { display: none; } /* under the name comes the task, which has no line for it */
@@ -253,12 +269,20 @@
 
 /* The figure's own box, wherever he stands: its light, its waves and its button go with it. */
 #wall[data-placed="grown"] > .card .look { left: 0; top: 0; right: auto; bottom: var(--bar-h); width: var(--stand-in); height: auto; scale: none; border-radius: 0; }
+/* The bar cuts the foot of his picture where it is taller than the card, as it cuts a worker's; it runs on to the right, behind his words. */
+#wall[data-placed="grown"]:not([data-first="upright"]) > .card.orchestrator.has-stand .look { clip-path: inset(-140px calc(-1 * var(--stand-w)) 0 -40px); contain: layout; } /* and what is cut is ink, not height, as on a worker's: the page never scrolls for it */
+#wall[data-placed="grown"]:not([data-first="upright"]) > .card.orchestrator.has-stand .look:focus-visible { outline-offset: -2px; } /* inside the cut */
 #wall[data-placed="grown"] > .card.has-stand :is(.figure, video.loop) { left: calc(-1 * var(--stand-out)); top: calc(-1 * var(--stand-over)); width: var(--stand-w); height: var(--stand-h); }
 #wall[data-placed="grown"] > .card .aura { display: block; position: absolute; inset: auto; left: calc(-1 * var(--stand-out)); top: calc(-1 * var(--stand-over)); width: var(--stand-w); height: calc(var(--stand-hy, 0.5) * var(--stand-h) + var(--wall-face)); overflow: visible; }
-#wall[data-placed="grown"] > .card.orchestrator { --hall-r: calc(var(--stand-w) * 1.05); --hall-y: calc(var(--tall) - 0.3 * var(--stand-h)); }
+/* Where his words begin, in his picture: the ring that says he speaks ends there (wall.css). Under them it has no words beside it. */
+#wall[data-placed="grown"] > .card.orchestrator { --says-x: calc(var(--stand-in) + var(--stand-out) + var(--space-3) - 3px); --says-y: calc(var(--stand-over) + var(--space-5) - 3px); }
+#wall[data-placed="grown"][data-low] > .card.orchestrator { --says-y: calc(var(--stand-over) - 20px); } /* his crest stands on the frame's edge */
+#wall[data-placed="grown"][data-first="pair"] > .card.orchestrator { --says-y: 0px; }
+#wall[data-placed="grown"][data-first="upright"] > .card.orchestrator { --says-x: 200%; }
+#wall[data-placed="grown"] > .card.orchestrator { --frame-h: 8; --hall-r: calc(var(--stand-w) * 1.05); --hall-y: calc(var(--tall) - 0.3 * var(--stand-h)); }
 
 /* A theme of round portraits: the portrait stands in the figure's place, in the middle of its column. */
-#wall[data-placed="grown"] > .card:not(.has-stand) { --wall-face: min(var(--stand-w) * 0.74, var(--tall) * 0.7, 220 * var(--one)); }
+#wall[data-placed="grown"] > .card:not(.has-stand) { --wall-face: min(var(--stand-w) * 0.74, (var(--tall) + var(--frame-h) * var(--one)) * 0.7, 220 * var(--one)); }
 #wall[data-placed="grown"] > .card:not(.has-stand) .aura { display: contents; }
 #wall[data-placed="grown"] > .card:not(.has-stand) :is(.portrait, .look) {
   position: absolute;
@@ -293,15 +317,27 @@
 #wall[data-placed="grown"][data-cell="upright"] > .card:not([data-spare]) > .actions,
 #wall[data-placed="grown"][data-first="upright"] > .card[data-spare] > .actions { margin-top: calc(var(--stand-h) * var(--un)); }
 #wall[data-placed="grown"][data-first="upright"] > .card.orchestrator { --hall-x: 50%; }
+/* Under the words the wash would end at the padding, a strip: the figure stands in a soft glow instead, gone where the words begin (#1199). */
+#wall[data-placed="grown"][data-cell="upright"] > .card.has-stand:not([data-spare], .orchestrator),
+#wall[data-placed="grown"][data-first="upright"] > .card.has-stand[data-spare]:not(.orchestrator) {
+  background: radial-gradient(62% calc(0.62 * var(--stand-h)) at 50% calc(var(--tall) - 0.5 * var(--stand-h)), color-mix(in oklab, var(--on-card, var(--light)) 30%, var(--card-bg)) 40%, var(--card-bg)) var(--card-bg);
+}
+/* There his picture may be wider than the card: what stands at its edges is cut at the card's. */
+#wall[data-placed="grown"][data-first="upright"] > .card.orchestrator.has-stand .look {
+  --past: calc((var(--stand-w) - var(--first-wide) * var(--one)) / 2);
+  clip-path: inset(-140px calc(var(--past) + var(--stand-in) + var(--stand-out) - var(--stand-w)) 0 calc(var(--past) - var(--stand-out)));
+  contain: layout;
+}
 #wall[data-placed="grown"][data-cell="upright"] > .card:not([data-spare]):not(.has-stand) :is(.portrait, .look),
 #wall[data-placed="grown"][data-first="upright"] > .card[data-spare]:not(.has-stand) :is(.portrait, .look) { left: calc((100% - var(--wall-face)) / 2); top: calc(var(--tall) - (var(--stand-h) + var(--wall-face)) / 2); height: var(--wall-face); }
 
 /* A large card nearly as high as wide: who and what across it, then the figure with the news at its side. */
-#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .look { top: auto; height: var(--stand-h); }
-#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .aura { top: calc(var(--tall) - var(--stand-h)); }
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] { --high: calc(var(--first-high) * var(--one)); } /* what the bar leaves of the picture */
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .look { top: auto; height: var(--high); }
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .aura { top: calc(var(--tall) - var(--high)); }
 #wall[data-placed="grown"][data-first="pair"] > .card[data-spare]:not(.has-stand) :is(.portrait, .look) { top: calc(var(--tall) - (var(--stand-h) + var(--wall-face)) / 2); height: var(--wall-face); }
-#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] :is(.said, .wrapup) { margin-left: calc(var(--stand-in) - var(--space-6) + var(--space-3)); padding-left: var(--space-5); border-left: var(--one) solid color-mix(in oklab, var(--frame) 45%, transparent); }
-#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .said { min-height: calc(var(--stand-h) - var(--space-7)); margin-top: var(--space-3); }
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] :is(.said, .wrapup) { margin-left: calc(var(--stand-in) - var(--space-6) + var(--space-3)); padding-left: var(--space-5); border-left: calc(var(--first-line) * var(--one)) solid color-mix(in oklab, var(--frame) 45%, transparent); } /* no line where his picture runs past it */
+#wall[data-placed="grown"][data-first="pair"] > .card[data-spare] .said { min-height: calc(var(--high) - var(--space-7)); margin-top: var(--space-3); }
 
 /* A broad card: who and what in one column, the news in the next. Its rows are max-content: a name clips its own box, so an auto row could squeeze it and nothing would tell. */
 #wall[data-placed="grown"][data-first="broad"] > .card[data-spare] {

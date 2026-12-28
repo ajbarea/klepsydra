@@ -1,5 +1,76 @@
 # IMPL: klepsydra main
 
+## Branch fix/ci-503 (#1138): one case of the root helpers' CI run downloads, the others read the checkout
+- **Slice**: `ci-root.sh checkout|GitHub`, two machines of one matrix job. The checkout half runs the same paste text; `ci-served.sh`, read through `BASH_ENV`, defines bash functions named `/usr/bin/curl` and
+  `/usr/local/sbin/fleet-guard-update` that serve the tested commit from disk, and the runner's `/etc/hosts` sends GitHub nowhere, so a new download in those cases fails on every run. `ci-lib.sh` reads the installer's output for the `::error::` line.
+- **Decided**: the GitHub half tries three times (waits of 60 and 120 s: GitHub's advice is a minute at least, then longer). GitHub's own 5xx at every try: a warning that names file, address and status, and the job passes.
+  No answer, a 4xx or anything else: it fails. `bootstrap.sh` and `fleet-guard-update` are unchanged, so no new paste.
+- **Found by the proof runs**: a function named `paste` hid the program that the error text used, so a failure ran the installer again without end; with a fast updater the timer case saw only the first run after a start, never a repeat.
+- **Left**: an outage in the middle of git's fetch (`could not fetch`, `expected 'packfile'`, `expected flush after ref listing`) reaches us with no status: tried three times, then the job fails.
+- **Verify**: `python3 -I fleet/root/test_root.py`, the same with `--mutate`; CI's "Root helpers, installed for real (from ...)". Each case broken on purpose: a throwaway workflow on `proof/ci-503`.
+- **Reviewed**: r1 (fresh Opus, efe0e5d7): 2 Should-fix (a 503 to a later request of git was not tried again; no test held the retry loop), 2 nits; all fixed, the loop is now `tries` in `ci-lib.sh`.
+- **Next**: PR #1195: one verify pass, green CI, merge by the orchestrator.
+
+## Branch feat/chat-1172 (#1172): the session view scrolls back through the conversation
+- **Slice**: a read-only chat in the session view: what the person typed and what the agent answered, older messages in pieces as you scroll up. Beside the terminal in the wall (#221, #150), not instead of it.
+- **Found** (40 newest transcripts on one PC, kinds and sizes only):
+  - A file is 12 MB at the median and 354 MB at most; one line can be 4.7 MB. So it is read from its end, in pieces of a fixed size (`bounded::read_from`), and a line longer than a piece is stepped over.
+  - The person's words are `type: user`, text, `origin.kind: human`, and a `queued_command` attachment for what was typed while a turn ran. `task-notification`, `peer`, `isMeta` and `isCompactSummary` lines are a machine's.
+  - The agent's answers are `type: assistant` with `text`. `tool_use` lines are counted into one quiet line; `thinking` is not shown.
+  - Each live session's file names `transcript_path` and its `host.distro`. From Windows that is `\\wsl.localhost\DISTRO` and the path ([Microsoft: file systems](https://learn.microsoft.com/en-us/windows/wsl/filesystems)): one file opened, no process started, no folder searched. A read has a budget all the same: Microsoft calls the share slow, and a cold distro is.
+  - Antigravity's `transcript_full.jsonl` holds `USER_INPUT` (source `USER_EXPLICIT`) and `PLANNER_RESPONSE` (`content` is the answer, `tool_calls` the runs). Copilot's session file names no transcript, so its view stays as it is.
+- **Decided**:
+  - `chat.rs` reads back from an offset to a line's start and gives messages with the offset to go on from. A line longer than the window doubles the window up to a limit, then is stepped over. A line with no end yet is left for the next read. Newer messages are read the same way from the last offset.
+  - One quiet line for the tool runs between two answers. No thinking, as in the Normal view of [Claude's desktop app](https://code.claude.com/docs/en/desktop#switch-view-modes).
+  - The view sets its own scroll place when older messages come in at the top: the browser's [scroll anchoring](https://drafts.csswg.org/css-scroll-anchoring/) does nothing at offset 0.
+  - Not `role="log"`: that is a live region whose news comes at the end ([MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Roles/log_role)), so older messages would be read aloud.
+  - PC window only: a Tauri command, no route in `phone.rs`, and a test that says so.
+  - Measured on real files, a build with no optimization: the newest piece of a 354 MB transcript in 0.19 s, no piece over 0.27 s. From Windows over the share: 256 KB in 13 ms (0.3 s for the first read of all), 16 MB, the most one call reads, in 0.17 s.
+  - 189 of 466 messages a person typed were in the `queued_command` form. A paste is wrapped in two lines the person never typed: left out.
+- **The view**: the caption and the task are a pinned head; the older messages stand between it and the current message, so the view opens as before and scrolling up reads back. A new message sends the shown one into the history above without moving it on the screen, and a button counts what is new. No file to read, or the phone: the view as it was.
+- **Done**: `chat.rs` (reader, place, limits, tests), the `session_chat` command, `chat.js` (order, seams, what is not said twice), `chatview.js` (the view: pieces on scroll, the place held, Jump to newest, copy), `chat_in_the_view` in the wall's browser cases at three widths, a guard that only the app's command reads a chat.
+- **The place** (`chatview.js`): one record, the first line in sight under the head and where it stands, taken on every scroll and put back after any change: a piece, a message, a prompt, another width, the words hidden and back. Measured in the page's own pixels, since the view opens scaled.
+- **Learned**: an entry's key is its place in the file as read, so that nothing hidden, shown, older or newer renames the rest. A read that failed is not asked for again but by a scroll or the wheel. A read belongs to its opening, not to its session. A message the file does not hold yet is carried until it does.
+- **Reviewed**: r1 (fresh Opus, a5123c25): 2 Blocking (the opening motion put the view in the wrong place; with the character alone and a question waiting the whole file was read), 7 Should-fix (another width, a new prompt, a read left from the last opening, a card ahead of its file, marks in a prompt, the head over text and focus, guards with no test), 5 nits; all fixed, each with a test in `chat_keeps_its_place`, `fleet-chat.test.js` or `chat.rs`.
+- r2 (fresh Opus, ed209ea2): 1 Blocking (while a tool runs the file is ahead of the card: the message stood twice, and the reader's place was lost), 5 Should-fix (a question that comes hidden under the head, a long message shifted by its Copy button, a cut copy, a link cut in the card, tests that checked nothing), 4 nits; all fixed. **The rule now**: the chat follows the card (`reached` in `chat.js`): the current message is found by its words and time, and what the file holds beyond it waits. On 60 real transcripts all 855 long answers are known by their card's words (17 were not).
+- r3 (fresh Opus, the merge of 4801a274): 2 Blocking (a prompt sent while a turn runs takes the last words off the card, and the view went back with it; an answered question gave its place to the next message), 3 Should-fix (reads while the words are hidden, the same short answer never counted, two messages in one second), 2 nits; all fixed. **Also the rule**: the open view never goes back to an older message (`follow` in `chatview.js`), and the message that goes up is what holds the place.
+- r4 (fresh Opus, 89b8e33f): 1 Should-fix (a message that comes while the words are hidden was given a place measured on hidden words), 4 nits: two fixed (a message drawn nowhere, reads after a failed first one), a question that goes with no new message lets the text close up (meant so), and a PC clock set back holds the message until the clock has caught up or the view is opened again (left: rare, and it mends itself). Now `note` keeps the current message's own spot while it is in sight, and nothing hidden is measured.
+- r5 (fresh Opus, 043bdd6e and 79da2597): 1 Should-fix (the character alone and back put the first line 24 px lower), 2 nits (words hidden while the first piece loads came back on the oldest message; a message went up 8 px, since the gap over the current one was wider than between two entries); all fixed. `keep` picks the first line only when the words are in sight, and the place is taken from the opening on.
+- **Mutation check**: 35 ways to break the view, each caught by `chat_keeps_its_place`, `chat_in_the_view` or `fleet-chat.test.js`; the browser cases steady over six runs, three at once.
+- **CI**: PR #1207. The first run failed on Windows alone: a test gave the reader a `C:` path, which it refuses as it should, since the hook names a path of Linux on every PC. The test names one now.
+- **Next**: CI green, the merge, an app build.
+- **Verify**: `node --test src/fleet-chat.test.js src/guards.test.js`; `cargo test -p klepsydra-fleet chat`; `scripts/test_wall_browser.py chat_in_the_view chat_keeps_its_place session_view`.
+
+## Branch fix/figures-1186 (#1186, #1188, #1199): the orchestrator at the workers' scale, a working figure to the waist, a glow behind it
+- **Slice**: in the app his picture is as high as a worker's whole one wherever his card is no wider than theirs, cut by the bar as theirs is; what stands beside him in it passes behind his words. A worker's card in the scrolling layout has a least height, so that its figure shows to the waist with nothing said yet.
+- **Decided**:
+  - Heads are about the same share of the picture in all the art, so equal pictures give equal faces: one number for figure and face.
+  - His column (`fig`) and his picture (`art`) are two sizes now (`leadCell` in `cardfit.js`; `--art-w` for the scrolling layout in `wall.css`). Only his head must stay in the column.
+  - A card of more columns than theirs, or alone, keeps its form, column, picture and words as they were (the issue's "Keep"): `wide` in `leadCell`, and in `wall.css` the widths at which his row is his own.
+  - Of two layouts (`stood`, under his words; `sat`, beside them) he takes the one where he is larger, unless his words would there be clearly smaller than theirs. The two are compared by `smoothScale`, not by the sizes in steps: those traded places over and over while a window was dragged.
+  - Exception: under his words in a narrow card (most often two cards in half a window) his words are smaller than theirs, by a third at most. His figure is as large as theirs there and his name takes more room; beside his words he would be smaller. On a window wider than 1920 his words can be half of theirs (1 against 2.1): theirs grow there, his never go under 1.
+  - The glow (#1199) is `grow.css`'s alone, for a figure under the words; beside them the wash stays. No rays for workers: Heph's word, from the research in the issue.
+  - Each card has its own `zoom`: compare widths by `getBoundingClientRect`, never `offsetWidth`.
+  - The least height is the app's alone; the phone's pages keep theirs.
+  - The ring round the letters and the ground behind them (`--veil`) are one rule in `wall.css` for the phone (#1155) and the app. The ground is behind the words only, so the anvil stays as it is drawn.
+  - `cards_read` takes the letters' rings away before it measures, so it leaves his words to `ringed`, which reads them with the ring, the arrival's banner too.
+  - His crew's plaque ends before his words. The ground behind his words stops short of the frame's inner line.
+  - Drawn taller than 365 px he plays the 2x loop, by the rule that was there (`setLoop`).
+  - The least height comes from the figure: `--waist` of the art, less what rises over the card, plus the bar. A finished card stays small.
+- **Verify**: `node --test src/fleet-placing.test.js src/fleet-style.test.js`; `scripts/test_wall_browser.py orchestrator_as_large_as_they his_card_keeps_its_parts glow_behind_the_figure few_words_show_the_figure figure_stands_on_its_card frame_passes_behind_him hero_takes_the_room`; `scripts/test_phone_browser.py`.
+- **Also**: two checks in `fleet-meterhand.test.js` raced a 40 ms limit on a busy machine; they have a long one now.
+- **Reviewed**: r1 (fresh Opus, 08a32d36): 1 Blocking (his arrival's banner at his card's foot), 5 Should-fix (a tight question kept his message; his words shrank under a larger picture; a line across his art; two wide cards that changed), 2 nits; all fixed.
+- r2 (fresh Opus, 6ce95135): 0 Blocking, 3 Should-fix (the layout flipped back and forth in a drag; three fixes no test held; the exception above unsaid), 3 nits; fixed, each new test seen to fail without its fix.
+- r3 (fresh Opus, 7faa3c81): 1 Blocking (three cards on a window of 2560 or wider: his picture left his words no room, so the whole wall took the smallest cards), 4 nits; all fixed, tested up to 3840 wide.
+- r4 (fresh Opus, 58d4398a, the last fix only): 1 Should-fix (three cards on a window of about 3200 or wider: rounding picked his layout, so it flipped at each pixel of a side drag), 4 nits; fixed, each new test seen to fail without its fix.
+- r5 (fresh Opus, e4e0dc17, that fix only): clean, 2 nits, fixed.
+- CI at 58d4398a found what five reviews and the picked cases did not: `clip-path` hides his picture's foot, but the page still scrolled for it (a worker's has `contain: layout` for that; his copy of the rule had not), and the ring round his face reached his name. **For the next change to his picture: run every `never_scrolls` case, `band_clear`, `cards_beside_a_drawer` and `wall_fits_while_dragged` too.**
+- r6 (fresh Opus, e282b291 only): the smaller ring that had cleared his name hid behind his head: 97 px of it seen, 673 on main. It now grows with his picture (80 px in 220, as before) and a `clip-path` cuts out the corner his words stand in. `his_ring_is_seen` reads both from the pixels, at four widths and above status lanes.
+- r7 (fresh Opus, 9f17c3d0 only): 0 Blocking, 2 Should-fix (his loudest waves were cut flat at the picture's top: the ring is capped so that they fit; an exception in `band_clear` that let his ring off its top check too: now off its words alone, whose cut no box knows), 1 nit (a ring in front of him passed: an upper bound). All fixed.
+- r8 (fresh Opus, 2977792f only): that commit clean; 1 Should-fix from earlier in this PR: on a wall that fills the window his picture had grown and the ring had not (17 % of it seen, 60 % on main). One rule now sizes and cuts it in both layouts, and each says where his words begin (`--says-x`, `--says-y`); `his_ring_is_seen` runs every form he stands in.
+- r9 (fresh Opus, 7479deac only): clean on 404 walls; 1 nit, fixed: the low wall's rule had no test (Athena's crest on the frame's edge), now two walls of hers.
+- **Next**: green CI, merge, build.
+
 ## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
 - **Slice**: `fleet/delegate.sh` keeps one `name` in `meta.json` (`--name`, else the task's first line with words; `plain_name`). `ls` and an interactive lane's pane title read it there. `hooks/klepsydra-engine.sh` finds the record beside the snapshot folder and hands the card's hook the name and the repo. The Timeline names each run with its engine and result, in its card and in the panel a click on the row opens.
 - **Decided**:
@@ -15,7 +86,7 @@
 - r4 (fresh Opus, d2a94922): 0 Blocking, 2 Should-fix (the pane-title test's name was cut in the default temp folder; a job sent to look at a branch took its PR from the session whose subagent works there), 3 nits; all fixed.
 - r5 (fresh Opus, a543e7bb): 0 Blocking, 3 Should-fix (an interactive job and two mixes still took a PR; a job done before the window said "ended" once its process went), 3 nits. The branch is gone from a job's card instead; one helper says whether a run ever worked.
 - r6 (fresh Opus, 22b0f819, that change alone): clean; 3 nits, noted under Left.
-- **Next**: green CI, merge (closes #1185 and #1191). Needs `fleet install` and an app build.
+- **Next**: merged (#1198); `fleet install` and an app build.
 - **Verify**: `make test-delegate test-engine`; `node --test src/fleet-day.test.js src/fleet-model.test.js`; `scripts/test_wall_browser.py delegated_runs_named`.
 
 ## Branch feat/ends-1189 (#1189): the session view's line goes all the way, to the words or the character alone
@@ -49,6 +120,12 @@
 - **Left**: at the start of a slide the cards also cross a toast in a short window, the phone's tabs and a tooltip, as on main; none is a view.
 - **Reviewed**: r1 (fresh Opus, ff8951b6): 2 Should-fix (a drawer that docks during a slide; an unhandled rejection when a slide ends before it begins), 1 nit; all fixed. r2 (fresh Opus, 6b11c8d3): clean; 2 nits fixed (a docked drawer held out over the page; a comment).
 - **Next**: merged (#1194); build.
+
+## Branch feat/agy-remote-448 (#448): agy windows start with Remote Control
+- **Slice**: `--remote-control` in both places that open an agy window: `hooks/klepsydra-launch.sh` (`+ New session`) and `eng_argv agy:interactive` (`fleet/engines.sh`). Headless runs never get it.
+- **Verify**: `make test-launch`; `make test-delegate`; live, agy 1.6.4: a locked session connected at start.
+- **Left in #448**: `fleet doctor` reports the state per pane; a card before the first prompt; the card's link.
+- **Next**: live check that the lock refuses a write and a shell command with Remote Control on, asked at the terminal and from a phone; fresh review; merge; `fleet install --hooks`.
 
 ## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
 - **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
@@ -177,6 +254,15 @@
   r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
   r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
 - **Next**: PR, green CI, merge. The app needs a build.
+
+## Branch fix/quiet-messages (#1177): a message shows only when it says something new
+- **Slice**: 18 messages that said what the person had just done and could see are gone, at their source (`split.rs`, `jump.rs`, `launch.rs`, the launcher, `wall.js`, `rooms.js`). The rule is `src/AGENTS.md`, Messages; `src/commands.test.js` `SAYS` holds it for the app's commands. The pull request lists every message with its verdict.
+- **Why one button stacked three**: a toast's `key` replaced only a message that was still waiting (`pending`), never one that had been said. Now one source has one message, its newest; a toast with no key shares one place with the others that have none.
+- **Decided**: what goes on out of sight keeps its words (Interrupt: the card changes only once the session reports; Ignite; a launch whose terminal tab is not open yet). An Undo has a key apart, so no other message takes it away. U puts the focus on the row that came back. The meter's return is told to a screen reader alone: no button on the wall has its state. "X finished." stays for a card that is folded, scrolled away or covered.
+- **Left**: on Linux, Open terminal always says "Selected the session's tmux window.": the app cannot tell there whether the terminal came forward. No one has pressed the buttons in a built app yet.
+- **Verify**: `node --test src/commands.test.js src/fleet-wall.test.js src/fleet-split.test.js`; the wall suite's `split_toggle one_toast_no_header_shift undo_sends_nothing settings_keys_and_place`; the rooms suite's `--only cards`, `--only sight` and `--only layouts`; `bash hooks/test_signin.sh`; `make test-launch`; `scripts/build-windows.sh --check` (its tests move real windows).
+- **Reviewed**: r1 (33bdac20): 1 Blocking (in sight was asked before the cards were drawn again, so one that folded as it finished was never told of), 3 Should-fix (only the first of two finishes was looked at; a Copilot session has no card to say it started; three finishes dropped a waiting Undo), 3 nits. All seen to fail first (rooms suite `--only sight`), all fixed. A Show card message has a button too, so a full stack drops the oldest that is no offer to undo, not the oldest without a button. The rooms now hear of a snapshot after the clock is redrawn, and the clock took the focus back from a new block's row: it takes it back only when it was lost. r2 (9025d819): no Blocking, 1 Should-fix, fixed: a full stack dropped a failure before a finish.
+- **Next**: green CI, merge. The app needs a build, the launcher a `fleet install`.
 
 ## Branch fix/logs-repeats (#1048, after #1167): a repeated state is logged when it changes
 - **Slice**: `flog_change`, `flog_change_end` and `flog_change_sweep` in `fleet/lib.sh`, with a count per key in `repeats/` under the state folder. Used by `send.sh` (per pane and text), `doctor.sh` (per check, by hand and by timer), the resume service's held rotation and retries, and the briefing sync.

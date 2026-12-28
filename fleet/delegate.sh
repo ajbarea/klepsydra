@@ -377,7 +377,18 @@ cmd_print() { # args after option parsing
 
 # --- interactive lanes ---
 
-pane_screen() { t capture-pane -p -J -S -3000 -t "$1" 2>/dev/null; }
+# A lane's screen without agy's Remote Control lines (#448): their link opens the session, so it is
+# kept out of screen.txt and answer.md. Only agy's own block goes, by its indent: an answer may name such a link.
+pane_screen() { # PANE
+  t capture-pane -p -J -S -3000 -t "$1" 2>/dev/null | no_remote_lines
+}
+no_remote_lines() {
+  awk '
+    /^> \/remote-control *$/ { next }
+    /^ *⎿ +Remote control o(n|ff)/ || /^     Open https:\/\/antigravity\.google\.com\/r\// { on = 1; next }
+    on && /^     / { next }
+    { on = 0; print }'
+}
 # Lane ID's pane, only while that pane id still names the lane's own window: after a tmux
 # server restart the same %N can be another session's pane, which must get no keys and no kill;
 # a pane the fleet's pane-died hook brought back keeps its id and name, so its process counts too.

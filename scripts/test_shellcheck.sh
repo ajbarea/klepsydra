@@ -77,6 +77,13 @@ check "and a note says so, with the room it found and how to run it all" \
 out=$(run FLEET_CGROUP_ROOT="$open" FLEET_MEMINFO="$work/meminfo-low" -- -x "$big")
 check "with no cgroup limit, a machine short of memory does the same" \
   "$(grep -c 'extended-analysis=false' <<<"$out") $(grep -c '1953 MiB of room' <<<"$out")" "1 1"
+mkdir -p "$work/uv" && printf '%s\n' '#!/usr/bin/env bash' 'echo "uvx: $*"' >"$work/uv/uvx" && chmod +x "$work/uv/uvx"
+ours='uvx: --from shellcheck-py==0.12.0.1 shellcheck'
+check "our own release runs the full check with the collector that needs less memory" \
+  "$(run PATH="$work/uv:$PATH" SHELLCHECK_BIN= FLEET_SHELLCHECK_ALL=1 -- -x "$big")" "$ours +RTS --nonmoving-gc -RTS -x -- $big
+rc=0"
+out=$(run PATH="$work/uv:$PATH" SHELLCHECK_BIN= -- -x "$big")
+check "and the reduced check without it" "$(grep -c "^$ours $R -x -- " <<<"$out")" "1"
 check "FLEET_SHELLCHECK_ALL=1 runs it in full regardless" "$(run FLEET_SHELLCHECK_ALL=1 -- -x "$big")" "checked: -x -- $big
 rc=0"
 check "so does CI (and requests json1 for GitHub annotations)" "$(run CI=true -- -x "$big")" "checked: -f json1 -x -- $big

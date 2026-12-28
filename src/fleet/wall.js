@@ -48,6 +48,7 @@ import { createReplayer } from "./replay.js";
 import { cutsText } from "./fulltext.js";
 import { syncNameWidths } from "./namewidth.js";
 import { WAITING, toRows, usageRows } from "../gauge.js";
+import { createChat } from "./chatview.js";
 import { hiddenRows, toChips } from "./chips.js";
 import { wireOpacityPick } from "./opacitypick.js";
 import { subscribeOpacity } from "../opacity.js";
@@ -451,7 +452,7 @@ const toClear = () => endedIds(sessions).filter((id) => !cleared.has(id));
 clearEnded.addEventListener("click", () => {
   if (wallState(sessions) !== "ended") return;
   const ids = toClear();
-  press(clearEnded, clearNote, () => clearAll(ids, tauri, (id) => cleared.add(id)), "Clearing…").then(() => paintEmpty(!empty.hidden));
+  press(clearEnded, clearNote, () => clearAll(ids, tauri, (id) => cleared.add(id))).then(() => paintEmpty(!empty.hidden));
 });
 // On the phone (the page came from the phone wall server) only the look and
 // the Remote Control link act: wall.css hides every other button there.
@@ -661,6 +662,8 @@ const rooms = createRooms({
     return img;
   },
   focusCard: bringCard,
+  inSight: cardInSight,
+  announce,
   showAccount: (id) => openSettings(`account-${id}`),
   invoke: inTauri ? (command, args) => tauri(command, args) : null,
   // The desktop webview opens no new window: the app opens a link the Needs you file holds.
@@ -1251,7 +1254,6 @@ function render(snapshot) {
   latest = { state, cards };
   cleared = new Set([...cleared].filter((id) => cardOf.has(id)));
   openText = new Set([...openText].filter((id) => cardOf.has(id)));
-  rooms.updateSessions(sessions, { snapshot: Boolean(snapshot) });
   drawClock();
   const said = wrapupAnnouncements(wrapupBefore, cards);
   wrapupBefore = wrapupLines(cards);
@@ -1334,6 +1336,8 @@ function render(snapshot) {
     });
     drawing = done;
   } else sync();
+  const drawn = sessions;
+  whenDrawn(() => rooms.updateSessions(drawn, { snapshot: Boolean(snapshot) })); // it asks which cards are in sight now
   paintWrapup(cards, now);
   return said;
 }
@@ -1372,6 +1376,11 @@ wall.addEventListener("animationcancel", arrived);
 // wall when that card has left.
 const portrait = document.getElementById("portrait");
 const viewSplit = createViewSplit(portrait);
+const chat = createChat({
+  view: portrait,
+  read: (id, { before, after }) => (inTauri && !served ? tauri("session_chat", { id, before, after }) : Promise.resolve(null)),
+  failed: (err) => log.warnRepeat("session_chat", "a session's conversation was not read", err),
+});
 let openedFrom = null;
 let pressedOn = null; // what the last press landed on: a click names only where it ended
 document.addEventListener("pointerdown", (e) => { pressedOn = e.target; }, true);
@@ -1421,6 +1430,7 @@ function showPortrait(id) {
   setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
   portrait.querySelector(".view-text").scrollTop = 0;
+  chat.open(c);
   const from = reducedMotion() ? null : card?.getBoundingClientRect();
   const first = from && growFrom(from, portrait.getBoundingClientRect());
   if (first) portrait.animate([first, { transform: "none", clipPath: "inset(0 round 14px)" }], { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
@@ -1433,7 +1443,8 @@ const wholeKey = (c) => `${c.id}\n${c.messageAt}\n${c.message}`;
 function readWhole(c) {
   const key = wholeKey(c);
   if (!c.messageCut || !portrait.open || whole.key === key) return;
-  whole = { key, text: null };
+  // The same words said anew, as after a prompt sent while the turn runs: they stay whole meanwhile.
+  whole = { key, words: `${c.id}\n${c.message}`, text: whole.words === `${c.id}\n${c.message}` ? whole.text : null };
   const mine = whole;
   const asked = served
     ? fetch(`/message/${encodeURIComponent(c.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.arrayBuffer().then(decoded) : r.status === 404 ? null : Promise.reject(new Error(`HTTP ${r.status}`))))
@@ -1448,8 +1459,10 @@ function readWhole(c) {
 }
 const wholeOf = (c) => (whole.key === wholeKey(c) ? whole.text : null);
 function fillPortrait(c) {
-  readWhole(c);
-  fillTold(portrait, c, wholeOf(c));
+  chat.follow(c, (told) => {
+    readWhole(told);
+    fillTold(portrait, told, wholeOf(told));
+  });
   portrait.toggleAttribute("data-bare", !c.full);
   viewSplit.show(Boolean(c.figure?.stand));
   const jump = portrait.querySelector(".view-jump");
@@ -1520,6 +1533,7 @@ function refillPortrait() {
 }
 portrait.addEventListener("close", () => {
   if (portrait.open) return; // told of late: opened again since
+  chat.close();
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;
   if (whole.text === null) whole = { key: null, text: null }; // asked for again when next opened
@@ -1545,6 +1559,14 @@ function bringCard(id, retry = false) {
   dismissOverlays();
   edge.uncover();
   focusCard(id, retry);
+}
+
+/** Whether session `id`'s card is whole on the screen, under the bar: not folded, not scrolled away, the window not minimized. */
+function cardInSight(id) {
+  const el = cardEl(id);
+  if (document.hidden || !el?.checkVisibility()) return false;
+  const box = el.getBoundingClientRect();
+  return box.top >= bar.getBoundingClientRect().bottom - 1 && box.bottom <= innerHeight + 1;
 }
 
 /** Dismiss each dialog, popover and menu open over the page as Escape would, never confirmed; the edge's panels are its own. */
@@ -2241,11 +2263,9 @@ function beginEnd(id, bulk, free) {
 
 function undoEnd(id) {
   const el = cardEl(id);
-  const name = cardOf.get(id)?.name;
   if (!ender.cancel(id) || !el) return;
   hideEnding(el);
   paintEndReady();
-  say(el.querySelector(".note"), name ? `${name} keeps running` : "Not ended");
   const menuButton = el.querySelector(".menu");
   if (usable(menuButton)) menuButton.focus({ preventScroll: true });
 }
@@ -2285,9 +2305,7 @@ const wrapBar = document.querySelector(".wrapup-bar");
 const stopButton = document.getElementById("wrapup-stop");
 const endReadyButton = document.getElementById("end-ready");
 endReadyButton.addEventListener("click", openEndReady);
-stopButton.addEventListener("click", () =>
-  press(stopButton, wrapNote, () => tauri("cancel_wrapup").then(() => "Stopped asking; answers so far stay"), "Stopping…"),
-);
+stopButton.addEventListener("click", () => press(stopButton, wrapNote, () => tauri("cancel_wrapup")));
 
 // Offered in the app while every live card is ready and klepsydra can end
 // at least one not already ending.
@@ -2392,7 +2410,7 @@ function wearPlacing(p, outside, cut) {
     "--rows": p.rows, "--gx": `${p.gx}px`, "--gy": `${p.gy}px`, "--over": `${p.over}px`, "--over-n": p.over, "--head": `${p.head}px`, "--foot": `${p.foot}px`, "--outside": `${outside}px`,
     "--spare-cols": p.block[0], "--spare-rows": p.block[1], "--bar-t": p.cell.bar.toFixed(3),
     "--cell-t": words(p.cell, cut.cell), "--cell-fig": p.cell.fig.toFixed(2), "--cell-tall": p.cell.h.toFixed(2),
-    "--first-t": words(p.first, cut.first), "--first-fig": p.first.fig.toFixed(2), "--first-tall": p.first.h.toFixed(2),
+    "--first-t": words(p.first, cut.first), "--first-fig": p.first.fig.toFixed(2), "--first-art": p.first.art.toFixed(2), "--first-out": p.first.out.toFixed(2), "--first-high": p.first.high.toFixed(2), "--first-line": p.first.past ? 0 : 1, "--first-tall": p.first.h.toFixed(2), "--first-wide": p.first.w.toFixed(2),
   };
   for (const [name, value] of Object.entries(values)) if (wall.style.getPropertyValue(name) !== String(value)) wall.style.setProperty(name, value);
   wall.dataset.cell = p.cell.form;
@@ -2404,7 +2422,8 @@ function wearPlacing(p, outside, cut) {
 /** What placeWall needs to know of the wall: how many cards, and whose picture leads. */
 function wallCards() {
   const lead = wall.querySelector(":scope > .card.orchestrator");
-  return { n: wall.querySelectorAll(":scope > .card").length, lead: Boolean(lead), aspect: (lead?.matches(".has-stand") && parseFloat(lead.style.getPropertyValue("--stand-a"))) || 1 };
+  const stand = (prop) => (lead?.matches(".has-stand") && parseFloat(lead.style.getPropertyValue(prop))) || 0;
+  return { n: wall.querySelectorAll(":scope > .card").length, lead: Boolean(lead), aspect: stand("--stand-a") || 1, face: stand("--stand-hx") };
 }
 
 /**
@@ -2894,7 +2913,7 @@ function pickStreams(value) {
 // Needs you over a view, or beside it, leaves that view the one on screen.
 const onStreams = () => rooms.base === "day" && !served;
 const sizeWorn = () => (onStreams() ? streamsChoice : choice);
-const sizePicked = (value) => (onStreams() ? pickStreams : pickDensity)(value).catch((err) => toast.show(`The density was not saved: ${err}`));
+const sizePicked = (value) => (onStreams() ? pickStreams : pickDensity)(value).catch((err) => toast.show(`The density was not saved: ${err}`, { key: "density" }));
 const sizeSwitch = document.getElementById("size-switch");
 const sizes = radioGroup(sizeSwitch, sizePicked);
 sizes.take(sizeSwitch.querySelectorAll(".ss-seg"));
@@ -3635,8 +3654,13 @@ addEventListener("keydown", (e) => {
   if (act !== "meter" || !inTauri) return;
   e.preventDefault();
   setMeter(!meterShown).then(
-    () => toast.show(meterShown ? "The meter is back." : `The meter is hidden. Press ${keyFor("meter")} to bring it back.`),
-    (err) => toast.show(`The meter did not change: ${err}`),
+    () => {
+      const held = document.getElementById("room-toast").contains(document.activeElement);
+      toast.show(meterShown ? "" : `The meter is hidden. Press ${keyFor("meter")} to bring it back.`, { key: "meter" });
+      if (meterShown) announce("The meter is back"); // no button here has its state
+      if (held && focusLost()) [wall, document.getElementById("day-pill")].find(usable)?.focus({ preventScroll: true });
+    },
+    (err) => toast.show(`The meter did not change: ${err}`, { key: "meter" }),
   );
 });
 showView();

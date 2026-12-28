@@ -779,6 +779,12 @@ two, with no line to drag, and the phone's page has none either. Escape, **Close
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
 than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
 
+Scroll up in that view, or press **Earlier messages**, to read back through the conversation (#1172): what you typed and what the agent answered, each run of tools as one quiet line
+("ran 6 commands"). Older messages come in a piece at a time, so a session of hundreds of megabytes opens as fast as a new one. A new message never moves what
+you are reading: **Jump to newest** counts what came in and takes you there. **Copy** under an answer copies it. It is for reading only: you answer
+in the terminal, one click away. The app reads the session's own transcript when you open the view and nothing while it is shut, copies it nowhere, and never serves it
+to the phone. Claude Code and Antigravity sessions have it; for one whose engine names no transcript, such as Copilot, the view is as before.
+
 Each card wears its character's colour: in Comfortable its edge (until it asks or errs), the light behind
 the figure and its name; in both looks its chips (#247). Status is the card's base in Comfortable, and the whole card in Compact
 ([Density](#density)). Only the exceptions are loud: amber when a card needs you, red on an error. A done, not-started, silent
@@ -818,7 +824,8 @@ window, then selects the Windows Terminal tab titled exactly "klepsydra
 sessions", the fixed title of the fleet tab; a hand-opened session of that name,
 whose title starts with a status glyph, is not it. If the pane now holds
 another session, or a Jump of that card is still running, the card says so
-and no tab is selected. If no tab matches, the window is still selected and the card
+and no tab is selected. A terminal that came to the front needs no words. If no
+tab matches, the window is still selected and the card
 says "Selected the session's tmux window."; hidden tabs, two matching tabs and
 a UI Automation failure are reported as they are. If Windows keeps the focus,
 the tab's taskbar button flashes instead. A session in tmux opens this way
@@ -965,8 +972,8 @@ note says so and nothing moves; **+ New session** opens it.
 
 While split is on, klepsydra watches both windows. As soon as either one
 leaves its half (dragged or resized by more than 4 px, maximized, minimized
-or closed, the wall's close included), Split turns itself off and saves off,
-and its note names the window and how it left. Both windows stay where you
+or closed, the wall's close included), Split turns itself off and saves off;
+the [log](#logs) names the window and how it left. Both windows stay where you
 put them; one press on **Split** snaps them back. The split's own moves, and
 half a second of settling after them, never count. The watcher is a
 `SetWinEventHook` on the two windows' threads, served by a thread of its
@@ -1010,7 +1017,8 @@ window with the least room, or when a spent one comes back. Start opens the row'
 engine on its account (off while it is spent); **New button starts** in Settings picks the default. An
 engine not installed or not signed in stays listed, off, with the one command
 that fixes it. agy and Copilot start locked: read-only, no shell, in
-`launch_dir`. A spent Claude account (the app, from its readings) or agy quota
+`launch_dir`. agy starts with Remote Control on, so Google's Antigravity app
+or site can open the session. A spent Claude account (the app, from its readings) or agy quota
 group (the launcher, from agy's `/quota`) is refused even from a menu drawn
 before it ran out. A wall launch of Claude runs on your subscription only: it drops
 the variables that sign its requests or send them elsewhere, a proxy's included
@@ -1612,7 +1620,7 @@ sessions and points to the app for the to-do file.
 | **Amber Door** | a [side panel](#side-panels) that opens beside Agents or Timeline, stays as you switch between them, and docks from full screen when you pick a view; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
 
 When a session blocks or finishes while you are in Needs you, a toast names
-it, and **Enter** shows its card. The view never switches itself, except in
+it, and **Enter** shows its card; one that finishes with its card in sight gets none. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
 while you are typing, a dialog is open, you are dragging a panel's edge, or the Timeline's
 streams are showing now with no panel over them, where the amber pool rises with **Answer** instead.

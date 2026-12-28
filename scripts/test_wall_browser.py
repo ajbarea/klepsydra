@@ -36,6 +36,7 @@ import contextlib
 import functools
 import http.server
 import json
+import math
 import re
 import os
 import pathlib
@@ -48,7 +49,7 @@ import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
-from browser_suite import luminance, png_rgb  # noqa: E402
+from browser_suite import luminance, png_rgb, ringed  # noqa: E402
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
 
@@ -442,9 +443,9 @@ def crowd(n, long=False):
     return shifted({"at": demo["at"], "sessions": out[:n], "speaking": None}, int(time.time()) - demo["at"])
 
 
-def app_wall(wall, width, height, snapshot, layout):
-    """The wall as the app runs it, on `snapshot`: the next ones go in through window.__channel. Nothing moves."""
-    page = wall.browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce")
+def app_wall(wall, width, height, snapshot, layout, motion="reduce"):
+    """The wall as the app runs it, on `snapshot`: the next ones go in through window.__channel. Nothing moves, unless `motion` lets it."""
+    page = wall.browser.new_page(viewport={"width": width, "height": height}, reduced_motion=motion)
     watch(page)
     page.add_init_script(f"window.__layout = '{layout}';")
     page.add_init_script(TAURI_STUB % json.dumps(snapshot))
@@ -790,16 +791,26 @@ def fold_spares_the_busy(wall):
     seen = undo.is_visible()
     if seen:
         undo.click()
-    page.wait_for_timeout(5600)
+    page.wait_for_timeout(200)
+    undone = [card.is_visible(), page.evaluate(FOCUS)]
+    wall.check(not undone[0] and undone[1][2], "its End undone, it folds with no word of it, and the focus goes to the line", undone)
+    page.wait_for_timeout(5400)
     sent = page.evaluate("window.__calls.filter(([c]) => c === 'end_session').length")
     wall.check(seen and sent == 0, "an End under way keeps its card and its Undo in sight as the wall fills", [seen, sent])
-    # Its words stay 8 s; then it folds, and the line counts it with no snapshot to tell it to.
+    # A failure's words stay 8 s; then it folds, and the line counts it with no snapshot to tell it to.
+    refill(page, with_done(4))
+    page.evaluate("window.__fails = { jump_to_terminal: 'No terminal tab shows it.' }")
+    card.locator(".jump").click()
+    page.wait_for_timeout(200)
+    refill(page, with_done(24))
     counted = "[[...document.querySelectorAll('#wall > .card.tone-done')].filter((c) => !c.checkVisibility()).length, parseInt(document.querySelector('#done-strip .fold-count').textContent)]"
     kept = [card.is_visible(), *page.evaluate(counted)]
-    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key, timeout=6000)
+    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key, timeout=10000)
     page.wait_for_timeout(50)
     gone = page.evaluate(counted)
-    wall.check(kept[0] and kept[1] == kept[2] and gone == [kept[1] + 1, kept[1] + 1], "a finished card whose note runs out joins the line, which counts it at once", [kept, gone])
+    want = {"with its note": {"card shown": True, "cards folded": 5, "line counts": 5}, "note run out": {"cards folded": 6, "line counts": 6}}
+    got = {"with its note": dict(zip(["card shown", "cards folded", "line counts"], kept, strict=True)), "note run out": dict(zip(["cards folded", "line counts"], gone, strict=True))}
+    wall.check(got == want, "a finished card whose note runs out joins the line, which counts it at once", {"got": got, "expected": want})
     page.close()
 
 
@@ -1653,6 +1664,7 @@ CARDS_READ = """async ([shot, inked]) => {
     // On the smallest card a note, an End to undo or a wrap-up line lies over its rows, by design.
     const lid = document.querySelector('#wall[data-fit="brief"]') && [...card.querySelectorAll('.note, .ending, .wrapup')].find((e) => e.checkVisibility() && e.textContent.trim());
     const under = lid?.getBoundingClientRect(), lines = [];
+    const overArt = card.matches('.wall:not([data-density="compact"]) > .orchestrator.has-stand:not(.slim)'); // ringed, as `ringed` reads them (lead_reads)
     const keys = [...card.querySelectorAll('button:not(.look)')].filter((b) => b.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map((el) => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { el, left, right, top, bottom }; });
     const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
@@ -1671,7 +1683,7 @@ CARDS_READ = """async ([shot, inked]) => {
         const box = { left: Math.max(clip.left, line.left), right: Math.min(clip.right, line.right), top: Math.max(clip.top, line.top), bottom: Math.min(clip.bottom, line.bottom) };
         if (box.bottom - box.top < size * 0.8 || box.right - box.left < size * 0.3) continue; // a line the clamp hides, or a sliver of one
         if (lid && !lid.contains(el) && box.bottom > under.top && box.right > under.left && box.left < under.right) continue;
-        test(card, el.className || el.tagName, n.data.trim(), s.color, box, large ? 3 : 4.5);
+        if (!(overArt && el.closest('header, .meta, .ask, .said, .wrapup, .herald'))) test(card, el.className || el.tagName, n.data.trim(), s.color, box, large ? 3 : 4.5);
         // Two words in one place garble each other, whatever each reads at alone.
         const on = lines.find((l) => l.el !== el && Math.min(l.right, box.right) - Math.max(l.left, box.left) > 4 && Math.min(l.bottom, box.bottom) - Math.max(l.top, box.top) > 5);
         if (on) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `over ${on.el.className || on.el.tagName}`]);
@@ -1684,7 +1696,7 @@ CARDS_READ = """async ([shot, inked]) => {
     }
     for (const b of card.querySelectorAll('.ask .badge, .pill .badge')) {
       const shape = b.querySelector('.shape');
-      if (b.checkVisibility() && shape) test(card, 'badge in ' + b.closest('.ask, .pill').className, '', getComputedStyle(shape).fill, { left: b.getBoundingClientRect().left - 5, right: b.getBoundingClientRect().left - 1, top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom }, card.matches('.dim') ? 0 : 1.5); // its words say it too: it only has to show
+      if (b.checkVisibility() && shape && !(overArt && b.closest('.ask'))) test(card, 'badge in ' + b.closest('.ask, .pill').className, '', getComputedStyle(shape).fill, { left: b.getBoundingClientRect().left - 5, right: b.getBoundingClientRect().left - 1, top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom }, card.matches('.dim') ? 0 : 1.5); // its words say it too: it only has to show
     }
     for (const b of card.querySelectorAll('button.menu, button.play, .jump')) {
       const svg = b.querySelector('svg');
@@ -1721,6 +1733,17 @@ def every_kind(lead, speaker=0):
     return snap | {"speaking": {"session_id": out[speaker]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}}
 
 
+def ringed_low(page, need="task"):
+    """What on the orchestrator's card reads too low over his art: 4.5:1, the name and the icons 3:1. Too few words found, or none
+    of `need`, is low too. An icon's thin strokes ink no whole pixel at 1x, so there it is not read; at 2x it must be."""
+    got = ringed(page)
+    if page.evaluate("devicePixelRatio") < 2:
+        got = {k: v for k, v in got.items() if v or not k.endswith(" icon")}
+    low = {k: v for k, v in got.items() if not v or v < (3 if k in ("name", "herald-name") or k.endswith(" icon") else 4.5)}
+    low.pop("mark icon", None)  # the sign beside a question has an edge of its own, and the words say it (test_phone_browser.py check_lead)
+    return low or ({} if len(got) >= 5 and need in got else {"found": got})
+
+
 def cards_read(wall, look):
     """In `look`, every word and mark of every kind of card reads on the pixels under it (4.5:1, large text and marks 3:1),
     dark and light, with a menu hovered, a refused chip hovered, an End that may be undone and a note. The state is the
@@ -1749,6 +1772,12 @@ def cards_read(wall, look):
                 page.wait_for_function("!document.getElementById('needs').open")
                 page.wait_for_timeout(250)
 
+        def lead_reads(at, need="task"):
+            """The words on the orchestrator's full card lie over his art, each letter ringed: they are read with the ring."""
+            if look == "comfortable" and page.evaluate("Boolean(document.querySelector('#wall > .card.orchestrator.has-stand:not(.slim)'))"):
+                low = ringed_low(page, need)
+                wall.check(not low, f"{look}, {theme}, {at}: every word on his card reads over his art", low)
+
         def read(at, held=False):
             """What reads too low on the wall as it is; with `held`, its stopped animations stay where they are."""
             moving = "allow" if held else "disabled"
@@ -1766,18 +1795,21 @@ def cards_read(wall, look):
             wear_scheme(page, scheme)
             show("needs_you")
             read(scheme)
+            lead_reads(scheme)
             fit = page.evaluate("document.getElementById('wall').dataset.fit ?? null")
             if look == "brief":
                 wall.check(fit == "brief", f"{theme}: the smallest cards are the ones read", fit)
             if theme == "kourai":
                 show("error")
                 read(f"{scheme}, the orchestrator in error")
+                lead_reads(f"{scheme}, the orchestrator in error", "error")
                 card_signs(wall, page, look, scheme, asking, failed)
                 for speaker, card in ((1, asking), (3, failed)):
                     show("error", speaker)
                     crew_signs(wall, page, look, scheme, card)
                 show("needs_you", asked=WRAPUP_SAMPLE["answers"])
                 read(f"{scheme}, wrapping up")
+                lead_reads(f"{scheme}, wrapping up", "wrapup")
                 show("needs_you")
                 # An arrival as the app plays it, with motion and without, stopped halfway: what it hides, it hides itself.
                 for motion in ("no-preference", "reduce"):
@@ -1787,6 +1819,8 @@ def cards_read(wall, look):
                       for (const a of wall.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; }
                       return [...wall.querySelectorAll('.herald')].filter((h) => h.checkVisibility() && getComputedStyle(h).opacity === '1').length; }""")
                     read(f"{scheme}, arriving, {motion}", held=True)
+                    if motion != "reduce":  # the same banner, which a calm arrival has put away by the time it is read
+                        lead_reads(f"{scheme}, arriving", "herald-epithet")
                     wall.check(held >= 9, f"{look}, {scheme}, {motion}: the banners were up", held)
                     page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .arriving')) c.classList.remove('arriving'); }")
             if look == "comfortable" and scheme == "light":
@@ -1914,6 +1948,663 @@ VIEW = """() => {
     art: art ? { left: box(art).right <= box(pane).left + 1, above: box(art).bottom <= box(pane).top + 1, wide: +(box(art).width / box(v).width).toFixed(2) } : null,
     inside: box(v).left >= 0 && box(v).top >= 0 && box(v).right <= innerWidth && box(v).bottom <= innerHeight,
     moving: v.getAnimations().length, focus: document.activeElement.className || document.activeElement.id }; }"""
+
+
+# A transcript of 90 turns behind `session_chat`, in pieces of 20 entries as chat.rs gives them; an offset is an index in `t`.
+CHAT = """([message, prompt]) => {
+  const t = window.__talk = [];
+  for (let i = 0; i < 90; i++) t.push({ kind: 'you', text: `Question ${i}`, at: null }, { kind: 'tools', count: 1 + i % 3 }, { kind: 'agent', text: `Answer ${i}. ` + 'Some more words of it. '.repeat(3 + i * 7 % 40), at: null });
+  t.push({ kind: 'you', text: prompt, at: null }, { kind: 'tools', count: 6 }, { kind: 'agent', text: message, at: null });
+  window.__reads = [];
+  window.__answers = { ...window.__answers, session_chat: async ({ id, before, after }) => {
+    window.__reads.push([before ?? null, after ?? null]);
+    if (window.__late) await new Promise((r) => setTimeout(r, window.__late));
+    if (window.__noFile) return null;
+    if (window.__broken) throw new Error('not read');
+    if (after !== null && after !== undefined) return { said: t.slice(after), older: null, newer: t.length, more: false, anew: false };
+    const end = before ?? t.length, from = Math.max(0, end - 20);
+    return { said: t.slice(from, end), older: from || null, newer: end, more: false, anew: false };
+  } };
+}"""
+CHAT_AT = """() => {
+  const v = document.getElementById('portrait'), pane = v.querySelector('.view-text'), p = pane.getBoundingClientRect();
+  const head = v.querySelector('.view-head').getBoundingClientRect(), newest = v.querySelector('.view-newest'), chat = v.querySelector('.view-chat');
+  const at = (el) => Math.round(el.getBoundingClientRect().top - p.top);
+  const words = [...v.querySelectorAll('.chat-words, .chat-tools, .view-message')].filter((el) => el.checkVisibility());
+  const line = words.find((el) => el.getBoundingClientRect().bottom > head.bottom + 1);
+  return { chat: chat.checkVisibility(), said: chat.children.length, line: line && [line.textContent.slice(0, 14), at(line)], message: at(v.querySelector('.view-message')), head: Math.round(head.bottom - p.top), headAt: Math.round(head.top - p.top),
+    newest: newest.checkVisibility() ? newest.textContent : null, reads: window.__reads.length, side: pane.scrollWidth > pane.clientWidth + 1, all: words.map((el) => el.textContent.slice(0, 14)), tops: words.map(at), from: words.length - words.indexOf(line) };
+}"""
+
+
+def chat_in_the_view(wall):
+    """#1172: the session view scrolls back through the conversation. It opens on the current message as it does without one;
+    older messages come in pieces and never move what is read; a new message is counted, not jumped to; a session with no
+    file to read keeps the view it had, and a shut view reads nothing."""
+    for width, height in ((1920, 1000), (960, 1000), (700, 900)):
+        snap = crowd(4)
+        now = int(time.time())
+        card = snap["sessions"][1]
+        card |= {"reply": {"text": "The current answer.", "at": now - 60}, "said": None, "prompt": {"text": "The current question", "at": now - 90}}
+        page = app_wall(wall, width, height, snap, "E")
+        page.evaluate("() => { window.__noFile = true; }")
+        page.evaluate(CHAT, ["The current answer.", "The current question"])
+        opens = lambda: page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", card["session_id"])  # noqa: E731
+        opens()
+        page.wait_for_function("window.__reads.length === 1")
+        drawn(page)
+        plain = page.evaluate(CHAT_AT)
+        wall.check(not plain["chat"] and plain["newest"] is None and plain["headAt"] > 0, f"{width}: a session with no file to read keeps the view it had", plain)
+        page.keyboard.press("Escape")
+        page.evaluate("() => { window.__noFile = false; window.__reads.length = 0; }")
+        opens()
+        page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+        drawn(page)
+        got = page.evaluate(CHAT_AT)
+        wall.check(got["chat"] and got["message"] >= got["head"] and got["message"] - got["head"] < 60 and got["newest"] == "Earlier messages" and not got["side"] and "The current ans" not in got["all"][:-1],
+                   f"{width}: the view opens on the current message, said once, with the older ones above", got)
+
+        page.locator(".view-newest").click()
+        drawn(page)
+        up = page.evaluate(CHAT_AT)
+        wall.check(up["newest"] == "Jump to newest" and up["message"] > got["message"] + 200 and up["line"][0] != "The current an", f"{width}: Earlier messages takes one up, the current one still in sight", [up["message"], up["line"], up["newest"]])
+
+        # A piece that cannot be read is asked for once, not without end, and again when one turns the wheel.
+        page.evaluate("() => { window.__broken = true; window.__reads.length = 0; document.querySelector('.view-text').scrollTop = 0; }")
+        page.wait_for_function("window.__reads.length > 0")
+        page.wait_for_timeout(300)
+        failed = page.evaluate("[window.__reads.length, document.querySelector('.view-chat').children.length]")
+        page.evaluate("() => { window.__broken = false; document.querySelector('.view-text').dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })); }")
+        page.wait_for_function("(n) => document.querySelector('.view-chat').children.length > n", arg=failed[1])
+        wall.check(failed[0] <= 2 and failed[1] > 5, f"{width}: a piece that cannot be read is not asked for without end, and the rest stays", failed)
+
+        # Up to the first message, a wheel's turn at a time: what is at the top of the text stays there while a piece comes in.
+        moved, seen, turns = [], set(), 0
+        while turns < 400 and not page.evaluate("document.querySelector('.view-chat').dataset.start === 'true' && document.querySelector('.view-text').scrollTop === 0"):
+            turns += 1
+            page.evaluate("() => { document.querySelector('.view-text').scrollTop -= 500; }")
+            before = page.evaluate(CHAT_AT)
+            page.evaluate("() => new Promise((r) => setTimeout(r, 0))")
+            drawn(page)
+            after = page.evaluate(CHAT_AT)
+            seen |= {before["said"], after["said"]}
+            if after["said"] != before["said"]:
+                same = [after["all"][-before["from"]], after["tops"][-before["from"]]]  # counted from the end: a piece comes in above
+                if same[0] != before["line"][0] or abs(same[1] - before["line"][1]) > 1:
+                    moved.append((before["line"], same))
+        top = page.evaluate(CHAT_AT)
+        said = [w for w in top["all"] if not w.startswith("ran ")]
+        want = [w[:14] for i in range(90) for w in (f"Question {i}", f"Answer {i}. Some more")]
+        wall.check(not moved and len(seen) >= 5, f"{width}: an older piece moves nothing that is read", [moved[:3], sorted(seen), turns])
+        wall.check(said[: len(want)] == want and top["newest"] == "Jump to newest", f"{width}: every message is there once and in order, back to the first", [said[:4], len(said), top["newest"]])
+
+        # A new message while one reads further up.
+        page.evaluate("() => { document.querySelector('.view-text').scrollTop = 1200; }")
+        drawn(page)
+        before = page.evaluate(CHAT_AT)
+        card["reply"] = {"text": "A newer answer.", "at": now + 5}
+        page.evaluate("(m) => { window.__talk.push({ kind: 'tools', count: 2 }, { kind: 'agent', text: m, at: null }); }", "A newer answer.")
+        page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+        page.wait_for_function("document.querySelector('.view-newest').textContent.includes('1 new')")
+        drawn(page)
+        after = page.evaluate(CHAT_AT)
+        wall.check(after["line"] == before["line"] and after["newest"] == "Jump to newest (1 new)" and after["all"].count("The current an") == 1, f"{width}: a new message moves nothing and is counted", [before["line"], after["line"], after["newest"]])
+        page.locator(".view-newest").click()
+        drawn(page)
+        back = page.evaluate(CHAT_AT)
+        wall.check(back["newest"] == "Earlier messages" and back["message"] >= back["head"] and back["message"] - back["head"] < 60, f"{width}: Jump to newest goes to it", back)
+
+        # One arrives while the current one is read: it goes up into the conversation where it stood.
+        card["reply"] = {"text": "The newest answer of all.", "at": now + 9}
+        page.evaluate("(m) => { window.__talk.push({ kind: 'agent', text: m, at: null }); }", "The newest answer of all.")
+        page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+        page.wait_for_function("document.querySelector('.view-message').textContent === 'The newest answer of all.' && document.querySelector('.view-newest').textContent.startsWith('Jump')")
+        drawn(page)
+        kept = page.evaluate(CHAT_AT)
+        wall.check(kept["line"][0] == "A newer answer" and abs(kept["line"][1] - back["message"]) <= 1, f"{width}: the message one reads keeps its place when the next comes", [kept["line"], back["message"], kept["newest"]])
+
+        page.evaluate("() => { window.__copied = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.__copied.push(t); } } }); }")
+        page.evaluate("[...document.querySelectorAll('.chat-agent')].at(-1).querySelector('.chat-copy').click()")
+        page.wait_for_function("document.querySelector('.view-acts .note').textContent !== ''")
+        wall.check(page.evaluate("[window.__copied, document.querySelector('.view-acts .note').textContent]") == [["A newer answer."], "Copied."], f"{width}: a button copies that answer", page.evaluate("window.__copied"))
+        page.keyboard.press("Escape")
+        page.wait_for_function("!document.getElementById('portrait').open")
+        reads = page.evaluate("window.__reads.length")
+        card["reply"] = {"text": "While it is shut.", "at": now + 20}
+        page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+        drawn(page)
+        page.wait_for_function("document.querySelector('.view-chat').children.length === 0")  # the browser tells of the close a moment after it
+        shut = page.evaluate("[window.__reads.length, document.querySelector('.view-chat').children.length]")
+        wall.check(shut == [reads, 0], f"{width}: a shut view reads nothing and keeps nothing", [reads, shut])
+        page.close()
+
+
+def chat_keeps_its_place(wall):
+    """#1172: what one reads in the session view stays where it is while the view opens, turns narrow or wide, hides its words
+    behind the character, or a prompt or an answer comes in; and no read outlives the opening that asked for it."""
+    now = int(time.time())
+
+    def made(motion="reduce", late=0):
+        snap = crowd(4)
+        card = snap["sessions"][1]
+        card |= {"reply": {"text": "The current answer.", "at": now - 60}, "said": None, "prompt": {"text": "The current question", "at": now - 90}}
+        page = app_wall(wall, 1920, 1000, snap, "E", motion)
+        page.evaluate(CHAT, ["The current answer.", "The current question"])
+        page.evaluate("(ms) => { window.__late = ms; }", late)
+        return page, snap, card
+
+    def opens(page, card):
+        page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", card["session_id"])
+
+    def here(got):
+        return got["chat"] and got["newest"] == "Earlier messages" and 0 <= got["message"] - got["head"] < 60
+
+    def settled(page):
+        page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))")
+
+    def up(page, by):
+        page.evaluate("(y) => { document.querySelector('.view-text').scrollTop -= y; }", by)
+        settled(page)
+
+    def sends(page, snap):
+        page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+
+    # Opening: the view grows out of its card for 240 ms, and the first piece comes in during it.
+    for late in (0, 60, 120, 400):
+        page, snap, card = made("no-preference", late)
+        opens(page, card)
+        page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+        page.wait_for_timeout(500)
+        got = page.evaluate(CHAT_AT)
+        wall.check(here(got), f"with motion, a first piece after {late} ms: the view opens on the current message", [got["message"], got["head"], got["newest"]])
+        page.close()
+
+    page, snap, card = made()
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    # Another shape: on the current message, then on an old one.
+    bad = []
+    for width in (1100, 700, 1920):
+        page.set_viewport_size({"width": width, "height": 1000})
+        settled(page)
+        got = page.evaluate(CHAT_AT)
+        if not here(got):
+            bad.append((width, got["message"], got["head"], got["newest"]))
+    wall.check(not bad, "another width of the window leaves the current message where it is", bad)
+    bad = []
+    for height in (1300, 700, 1000):  # a taller one makes the browser scroll by itself, before the view knows of its new shape
+        page.set_viewport_size({"width": 1920, "height": height})
+        settled(page)
+        got = page.evaluate(CHAT_AT)
+        if not here(got):
+            bad.append((height, got["message"], got["head"], got["newest"]))
+    wall.check(not bad, "and so does another height", bad)
+    up(page, 900)
+    line = page.evaluate(CHAT_AT)["line"]
+    bad = []
+    for width in (1300, 1000, 1920):
+        page.set_viewport_size({"width": width, "height": 1000})
+        settled(page)
+        got = page.evaluate(CHAT_AT)["line"]
+        if got[0] != line[0]:
+            bad.append((width, line, got))
+    wall.check(not bad and abs(got[1] - line[1]) <= 2, "another width of the window leaves an old message one reads at the top", [bad, line, got])
+    # A shorter text makes the browser move it, and it can tell of that before the view's own observer runs: not a scroll of the reader's.
+    line = page.evaluate(CHAT_AT)["line"]
+    page.evaluate("() => { const t = document.querySelector('.view-text'); t.style.width = `${t.clientWidth - 60}px`; t.scrollTop += 300; t.dispatchEvent(new Event('scroll')); }")
+    settled(page)
+    got = page.evaluate(CHAT_AT)["line"]
+    page.evaluate("() => { document.querySelector('.view-text').style.width = ''; }")
+    settled(page)
+    wall.check(got[0] == line[0] and page.evaluate(CHAT_AT)["line"][0] == line[0], "what the browser scrolls while the view changes its shape is taken back", [line, got])
+    page.locator("#portrait .view-grip").focus()
+    for _ in range(6):
+        page.keyboard.press("ArrowLeft")
+    settled(page)
+    got = page.evaluate(CHAT_AT)["line"]
+    wall.check(got[0] == line[0], "so does the line between the two sides", [line, got])
+
+    # The character alone, with a question that waits: the words are hidden, so nothing is read, and they come back as they were.
+    card |= {"status": "needs_you", "reason": "approve Bash"}
+    sends(page, snap)
+    settled(page)
+    was, reads = page.evaluate(CHAT_AT)["line"], page.evaluate("window.__reads.length")
+    page.locator("#portrait .view-grip").focus()
+    for _ in range(3):  # past its limit, the character stands alone
+        page.keyboard.press("End")
+    page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+    page.wait_for_timeout(400)
+    alone = page.evaluate("[window.__reads.length, Math.round(document.querySelector('.view-now').getBoundingClientRect().height), document.querySelector('.view-chat').checkVisibility()]")
+    card["reply"] = {"text": "Said meanwhile.", "at": now + 3}
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Said meanwhile.', at: null }); }")
+    sends(page, snap)
+    page.wait_for_timeout(200)
+    page.locator("#portrait .view-back").click()
+    settled(page)
+    wall.check(page.locator(".view-newest").text_content() == "Jump to newest (1 new)", "what came meanwhile is counted", page.locator(".view-newest").text_content())
+    back = page.evaluate(CHAT_AT)["line"]
+    wall.check(page.locator(".view-ask").is_visible() or page.evaluate("!document.querySelector('.view-ask').hidden"), "the question is there to wait for", alone)
+    wall.check(alone[0] == reads and alone[1] < 200 and not alone[2] and back == was, "the character alone reads nothing on, and the words come back where they were", [reads, alone, was, back])
+    page.close()
+
+    # A new prompt while one reads up: the last one is shown in its place again, and nothing else moves or changes its words.
+    page, snap, card = made()
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    page.evaluate("() => { const t = window.__talk; t.splice(-3, 0, ...[1, 2, 3].map((i) => ({ kind: 'agent', text: `Late step ${i}. ` + 'More words. '.repeat(40), at: null }))); }")
+    page.keyboard.press("Escape")
+    page.wait_for_function("document.querySelector('.view-chat').children.length === 0")
+    page.evaluate("() => { const t = window.__talk, q = t.splice(t.findLastIndex((e) => e.kind === 'you'), 1)[0]; t.splice(-5, 0, q); }")
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    up(page, 150)
+    was = page.evaluate(CHAT_AT)["line"]
+    card["prompt"] = {"text": "And another thing", "at": now + 5}
+    page.evaluate("() => { window.__talk.push({ kind: 'you', text: 'And another thing', at: null }); }")
+    sends(page, snap)
+    page.wait_for_function("[...document.querySelectorAll('.chat-you')].at(-1).textContent.includes('The current question')")
+    settled(page)
+    got = page.evaluate(CHAT_AT)
+    wall.check(got["line"][0] == was[0] and abs(got["line"][1] - was[1]) <= 1 and was[0].startswith("Late step"), "a new prompt moves nothing one reads and changes none of its words", [was, got["line"]])
+    page.close()
+
+    # The card is ahead of the file: the message one reads stays, though the file does not hold it yet, and is there once after.
+    page, snap, card = made()
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    at = page.evaluate(CHAT_AT)["message"]
+    for text in ("Second answer.", "Third answer."):
+        card["reply"] = {"text": text, "at": card["reply"]["at"] + 9}
+        sends(page, snap)
+        settled(page)
+        if text == "Second answer.":
+            page.locator(".view-newest").click()
+            settled(page)
+    got = page.evaluate(CHAT_AT)
+    wall.check(got["line"] == ["Second answer.", at], "a message the file does not hold yet stays under one's eyes when the next comes", [got["line"], at])
+    page.evaluate("() => { for (const t of ['Second answer.', 'Third answer.']) window.__talk.push({ kind: 'agent', text: t, at: null }); }")
+    card["reply"] = {"text": "Third answer.", "at": card["reply"]["at"] + 1}
+    sends(page, snap)
+    page.wait_for_function("document.querySelector('.view-newest').textContent.includes('new)')")
+    settled(page)
+    after = page.evaluate(CHAT_AT)
+    wall.check(after["line"] == got["line"] and [after["all"].count(w) for w in ("The current an", "Second answer.", "Third answer.")] == [1, 1, 1], "and is there once when the file has it", [after["line"], after["all"][-5:]])
+
+    # A question that comes while the current message is read from its start stands over it, in sight.
+    page.locator(".view-newest").click()
+    settled(page)
+    card |= {"status": "needs_you", "reason": "approve Bash"}
+    sends(page, snap)
+    settled(page)
+    ask = page.evaluate("[document.querySelector('.view-ask').getBoundingClientRect().top, document.querySelector('.view-head').getBoundingClientRect().bottom]")
+    wall.check(ask[0] >= ask[1] - 1, "a question that comes stands in sight, not under the head", ask)
+    card |= {"status": "working", "reason": None}
+    sends(page, snap)
+    settled(page)
+
+    # One read at a time: a message that comes while an older piece is read is asked for after it.
+    page.evaluate("() => { window.__late = 300; document.querySelector('.view-text').scrollTop = 0; }")
+    settled(page)
+    count = page.evaluate("window.__reads.length")
+    card["reply"] = {"text": "Fourth answer.", "at": card["reply"]["at"] + 9}
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Fourth answer.', at: null }); }")
+    sends(page, snap)
+    page.wait_for_function("(n) => window.__reads.slice(n).some((r) => r[1] !== null)", arg=count)
+    page.close()
+    wall.check(True, "a message that comes during an older read is asked for after it", count)
+
+    # While a tool runs the file is ahead of the card. The view goes with the card: each message is there once, in its place.
+    page, snap, card = made()
+    stamp = "new Date(%d * 1000 + 500).toISOString()"
+    page.evaluate("() => { const t = window.__talk; t.at(-1).at = " + stamp % (now - 60) + "; t.push({ kind: 'you', text: 'Next question', at: " + stamp % (now - 50) + " }, { kind: 'agent', text: 'Narration one.', at: " + stamp % (now - 40) + " }, { kind: 'tools', count: 1 }); }")
+    card["prompt"] = {"text": "Next question", "at": now - 50}
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 3")
+    settled(page)
+    first = page.evaluate(CHAT_AT)
+    card["said"] = {"text": "Narration one.", "at": now - 38}
+    sends(page, snap)
+    settled(page)
+    second = page.evaluate(CHAT_AT)
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Narration two.', at: " + stamp % (now - 30) + " }); }")
+    card["said"] = {"text": "Narration two.", "at": now - 29}
+    sends(page, snap)
+    page.wait_for_function("document.querySelector('.view-newest').textContent.includes('(2 new)')")
+    settled(page)
+    third = page.evaluate(CHAT_AT)
+    wall.check(first["all"][-2:] == ["ran 6 commands", "The current an"] and here(first), "a file ahead of its card: the current message is there once", first["all"][-4:])
+    wall.check([second["line"], third["line"]] == [["The current an", first["message"]]] * 2 and third["all"][-4:] == ["The current an", "Narration one.", "ran 1 command", "Narration two."] and second["newest"] == "Jump to newest (1 new)",
+               "and it stays under one's eyes, in its place, as the card goes on", [first["message"], second["line"], second["newest"], third["line"], third["all"][-5:]])
+    page.close()
+
+    # Deep in a long message when the next one comes; and more came in than one read brings.
+    page, snap, card = made()
+    long = "\n\n".join(f"Paragraph {i}. " + "Words of a long answer. " * 12 for i in range(30))
+    card["reply"] = {"text": long, "at": now - 60}
+    page.evaluate("(t) => { window.__talk.at(-1).text = t; }", long)
+    sends(page, snap)
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    up(page, -1500)
+    deep = "(() => { const e = [...document.querySelectorAll('.chat-words, .view-message')].find((e) => e.textContent.startsWith('Paragraph 0')); return Math.round(e.getBoundingClientRect().top * 10) / 10; })()"
+    read = "(() => { const b = document.querySelector('.view-head').getBoundingClientRect(), e = document.querySelector('.view-message'), at = document.caretPositionFromPoint(e.getBoundingClientRect().left + 5, b.bottom + 12); return e.contains(at?.offsetNode) ? e.textContent.slice(0, at.offset).split('Paragraph').length - 1 : null; })()"
+    paragraph = [page.evaluate(read)]
+    for width in (480, 1920):
+        page.set_viewport_size({"width": width, "height": 1000})
+        settled(page)
+        paragraph.append(page.evaluate(read))
+    wall.check(None not in paragraph and paragraph[0] > 5 and max(paragraph) - min(paragraph) <= 1, "a long message whose lines break elsewhere stays at the paragraph one reads", paragraph)
+    was = page.evaluate(deep)
+    page.evaluate("""() => { const f = window.__answers.session_chat; let cut = true;
+      window.__answers.session_chat = async (a) => { const p = await f(a); if (a.after === null || a.after === undefined || !cut) return p; cut = false; return { ...p, said: p.said.slice(0, 1), newer: a.after + 1, more: true }; };
+      window.__talk.push({ kind: 'agent', text: 'In between.', at: null }, { kind: 'agent', text: 'And another.', at: null }, { kind: 'agent', text: 'After the long one.', at: null }); }""")
+    card["reply"] = {"text": "After the long one.", "at": now + 4}
+    sends(page, snap)
+    page.wait_for_function("document.querySelector('.view-newest').textContent.includes('(3 new)')")
+    settled(page)
+    got = page.evaluate(CHAT_AT)
+    wall.check(abs(page.evaluate(deep) - was) <= 1 and got["all"][-3:] == ["In between.", "And another.", "After the long"], "deep in a long message the next one moves nothing, and a second read brings what the first did not", [was, page.evaluate(deep), got["all"][-3:]])
+    page.locator(".view-newest").click()
+    settled(page)
+    up(page, 700)
+    wall.check(page.locator(".view-newest").text_content() == "Jump to newest", "what one has seen is new no more", page.locator(".view-newest").text_content())
+    page.close()
+
+    # The first piece could not be read: the next message asks for it again. Then another file takes the place of the first.
+    page, snap, card = made()
+    page.evaluate("() => { window.__broken = true; }")
+    opens(page, card)
+    page.wait_for_function("window.__reads.length === 1")
+    settled(page)
+    page.evaluate("() => { window.__broken = false; window.__talk.push({ kind: 'agent', text: 'Later.', at: null }); }")
+    card["reply"] = {"text": "Later.", "at": now + 4}
+    sends(page, snap)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    page.evaluate("""() => { const t = window.__talk; t.splice(0, t.length, { kind: 'agent', text: 'A new file', at: null }, { kind: 'agent', text: 'Its first answer.', at: null }, { kind: 'agent', text: 'One between them.', at: null }, { kind: 'agent', text: 'Its second answer.', at: null });
+      const f = window.__answers.session_chat; window.__anew = true; window.__answers.session_chat = async (a) => { if (!window.__anew) return f(a); window.__anew = false; return { ...(await f({ ...a, before: null, after: null })), anew: true }; }; }""")
+    card["reply"] = {"text": "Its second answer.", "at": now + 9}
+    sends(page, snap)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length === 3")
+    settled(page)
+    got = page.evaluate(CHAT_AT)["all"]
+    many = "() => { const t = window.__talk; t.splice(0, t.length); for (let i = 0; i < 30; i++) t.push({ kind: 'agent', text: `Third file ${i}. ` + 'Some of its words. '.repeat(60), at: null }); }"
+    page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
+    settled(page)
+    page.evaluate(many)
+    page.evaluate("() => { window.__anew = true; }")
+    card["reply"] = {"text": "Third file 29. " + "Some of its words. " * 60, "at": now + 12}
+    sends(page, snap)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length >= 19")
+    settled(page)
+    wall.check(page.locator(".view-newest").text_content() == "Jump to newest (20 new)", "what came with another file is new", [page.locator(".view-newest").text_content(), page.evaluate(CHAT_AT)["said"]])
+    wall.check(got == ["A new file", "Its first answ", "One between th", "Its second ans"], "a first piece that failed is asked for with the next message, and another file replaces the first whole", got)
+    page.close()
+
+    # A turn of several messages, read from the middle. A prompt sent now takes the last one off the card (the hook drops `said`),
+    # which shows the turn before again: nothing one reads goes away, and what is whole stays whole.
+    where = "(t) => { const e = [...document.querySelectorAll('.chat-words, .view-message')].find((e) => e.checkVisibility() && e.textContent.startsWith(t)); return e ? Math.round(e.getBoundingClientRect().top) : null; }"
+    page, snap, card = made()
+    told = [f"Narration {i}. " + "Words of it. " * 60 for i in range(12)]
+    page.evaluate("(told) => { window.__answers.session_message = () => told.at(-1); window.__talk.at(-1).at = " + stamp % (now - 60) + "; told.forEach((t, i) => window.__talk.push({ kind: 'agent', text: t, at: new Date((" + str(now - 45) + " + i) * 1000 + 500).toISOString() }, { kind: 'tools', count: 1 })); }", told)
+    card["said"] = {"text": told[-1][:300], "at": now - 33}
+    sends(page, snap)
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5 && document.querySelector('.view-message').textContent.length > 700")
+    settled(page)
+    up(page, 1300)
+    line = "Narration 8"
+    was = [page.evaluate(where, line), page.locator(".view-message").text_content()]
+    page.evaluate("() => { window.__talk.push({ kind: 'you', text: 'And this', at: " + stamp % (now - 10) + " }); }")
+    card |= {"prompt": {"text": "And this", "at": now - 10}, "said": None}
+    sends(page, snap)
+    settled(page)
+    sent = [page.evaluate(where, line), page.locator(".view-message").text_content()]
+    page.evaluate("() => { window.__answers.session_message = () => new Promise(() => {}); }")  # the words said again are whole before the app has read them again
+    card["said"] = {"text": told[-1][:300], "at": now - 2}
+    sends(page, snap)
+    settled(page)
+    ended = [page.evaluate(where, line), page.locator(".view-message").text_content()]
+    wall.check(was[0] is not None and 100 < was[0] < 900 and was == sent == ended, "a prompt sent while the turn runs moves nothing, and takes nothing back", [line, was[0], sent[0], ended[0], [len(w[1]) for w in (was, sent, ended)]])
+    page.close()
+
+    # One snapshot clears the question over a message and brings the next message: the message one reads stays.
+    page, snap, card = made()
+    card |= {"reply": {"text": long, "at": now - 60}, "status": "needs_you", "reason": "approve Bash"}
+    page.evaluate("(t) => { window.__talk.at(-1).text = t; }", long)
+    sends(page, snap)
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    was = [page.evaluate(where, "Paragraph 0"), page.locator(".view-ask").is_visible()]
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'The next step.', at: null }); }")
+    card |= {"status": "working", "reason": None, "said": {"text": "The next step.", "at": now - 5}}
+    sends(page, snap)
+    page.wait_for_function("document.querySelector('.view-message').textContent === 'The next step.'")
+    settled(page)
+    got = [page.evaluate(where, "Paragraph 0"), page.locator(".view-newest").text_content()]
+    wall.check(was[1] and abs(got[0] - was[0]) <= 1 and got[1] == "Jump to newest (1 new)", "an answered question moves nothing: the message under it stays", [was, got])
+    page.close()
+
+    # Said again in the same words, each time new; and what the file lacks for a while is matched one for one, in order.
+    page, snap, card = made()
+    card["reply"] = {"text": "Done.", "at": now - 60}
+    page.evaluate("() => { window.__talk.at(-1).text = 'Done.'; }")
+    sends(page, snap)
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    up(page, 700)
+    counts = []
+    for i in range(3):
+        page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Done.', at: null }); }")
+        card["said"] = {"text": "Done.", "at": now - 50 + i}
+        sends(page, snap)
+        page.wait_for_timeout(150)
+        counts.append(page.locator(".view-newest").text_content())
+    wall.check(counts == [f"Jump to newest ({i} new)" for i in (1, 2, 3)], "the same short answer said again counts each time", counts)
+    for i, words in enumerate(("Fixed.", "Tested.", "Fixed.", "Now the last one.")):
+        card["said"] = {"text": words, "at": now - 40 + i}
+        sends(page, snap)
+        page.wait_for_timeout(60)
+    page.evaluate("() => { for (const text of ['Fixed.', 'Tested.']) window.__talk.push({ kind: 'agent', text, at: null }); }")
+    card["prompt"] = {"text": "Another prompt", "at": now - 30}
+    sends(page, snap)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-copy').length > 0")
+    settled(page)
+    some = page.evaluate(CHAT_AT)["all"][-4:]
+    # The file words one of them otherwise: known by its time once the file holds the next.
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Mended, as the file has it.', at: " + stamp % (now - 38) + " }, { kind: 'agent', text: 'Now the last one.', at: " + stamp % (now - 37) + " }); }")
+    card["prompt"] = {"text": "One more prompt", "at": now - 20}
+    sends(page, snap)
+    page.wait_for_function("[...document.querySelectorAll('.chat-words')].some((e) => e.textContent.startsWith('Mended'))")
+    settled(page)
+    every = page.evaluate(CHAT_AT)["all"][-4:]
+    wall.check(some == ["Fixed.", "Tested.", "Fixed.", "Now the last o"] and every == ["Fixed.", "Tested.", "Mended, as the", "Now the last o"], "messages the file gets late are matched one for one, by words and then by time", [some, every])
+
+    # What one saw before the file had it is not new when the file gets it, but the same words said after it are.
+    page.locator(".view-newest").click()
+    settled(page)
+    counts = []
+    for i, (words, filed) in enumerate((("Done.", []), ("Checked.", []), ("Merged.", []), ("Done.", ["Done.", "Checked.", "Merged.", "Done."]))):
+        page.evaluate("(filed) => { for (const text of filed) window.__talk.push({ kind: 'agent', text, at: null }); }", filed)
+        card["said"] = {"text": words, "at": now - 19 + i}
+        sends(page, snap)
+        settled(page)
+        if i == 0:
+            page.locator(".view-newest").evaluate("(b) => { if (b.textContent.startsWith('Jump')) b.click(); }")
+            settled(page)
+            up(page, 700)
+        counts.append(page.locator(".view-newest").text_content())
+    wall.check(counts == ["Jump to newest", *(f"Jump to newest ({i} new)" for i in (1, 2, 3))], "what one saw before the file had it is not counted, all that came after it is", counts)
+
+    # The words hidden: what comes is read once they are back.
+    page.locator("#portrait .view-grip").focus()
+    for _ in range(3):  # past its limit, the character stands alone
+        page.keyboard.press("End")
+    page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+    page.wait_for_timeout(200)
+    reads = page.evaluate("window.__reads.length")
+    for i in range(3):
+        page.evaluate("(i) => { window.__talk.push({ kind: 'agent', text: `Unseen ${i}.`, at: null }); }", i)
+        card["said"] = {"text": f"Unseen {i}.", "at": now - 15 + i}
+        sends(page, snap)
+        page.wait_for_timeout(100)
+    hidden = page.evaluate("window.__reads.length") - reads
+    page.locator("#portrait .view-back").click()
+    page.wait_for_function("(n) => window.__reads.length > n", arg=reads)
+    settled(page)
+    every = page.evaluate(CHAT_AT)["all"][-4:]
+    wall.check(hidden == 0 and every == ["Done.", "Unseen 0.", "Unseen 1.", "Unseen 2."], "with the words hidden nothing is read; then all of it, once", [hidden, every])
+    page.close()
+
+    # The character alone while the next message comes: the words come back where they stood, from the middle or the first line, and
+    # with a question over them that waits or is answered.
+    bad = []
+    for by, ask, waits in ((-700, False, False), (-700, True, False), (-700, True, True), (0, True, False), (0, True, True), (0, False, False)):
+        page, snap, card = made()
+        card |= {"reply": {"text": long, "at": now - 60}, **({"status": "needs_you", "reason": "approve Bash"} if ask else {})}
+        page.evaluate("(t) => { window.__talk.at(-1).text = t; }", long)
+        sends(page, snap)
+        opens(page, card)
+        page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+        settled(page)
+        up(page, by)
+        page.locator("#portrait .view-grip").focus()
+        page.keyboard.press("End")  # to its limit first: the words are as narrow as when they come back
+        settled(page)
+        was = page.evaluate(where, "Paragraph 0")
+        for _ in range(2):
+            page.keyboard.press("End")
+        page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+        for i in range(2):
+            page.evaluate("(i) => { window.__talk.push({ kind: 'agent', text: `Step ${i}.`, at: null }); }", i)
+            card |= {"said": {"text": f"Step {i}.", "at": now - 5 + i}, **({} if waits or not ask else {"status": "working", "reason": None})}
+            sends(page, snap)
+            page.wait_for_timeout(100)
+        page.locator("#portrait .view-back").click()
+        page.wait_for_function("document.querySelector('.view-newest').textContent.includes('(2 new)')", timeout=5000)
+        settled(page)
+        got = page.evaluate(where, "Paragraph 0")
+        if abs(got - was) > 1:
+            bad.append((by, ask, waits, was, got))
+        page.close()
+    wall.check(not bad, "messages that come while the character stands alone leave the words where they stood", bad)
+
+    # The character alone while nothing is said, only shown anew, or a question comes and goes: the first line comes back where it stood.
+    # So it does where the first piece came while the words were hidden, and a little above the message when the next one comes.
+    bad, opened = [], None
+    for case in ("shown anew", "a question came and went", "an error", "first piece while hidden", "a little above"):
+        page, snap, card = made()
+        if case == "first piece while hidden":
+            page.evaluate("() => { window.__late = 1200; }")
+        opens(page, card)
+        first = "The current an"
+        if case != "first piece while hidden":
+            page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+        settled(page)
+        if case == "a little above":
+            up(page, 32)
+        if case != "a little above":
+            page.locator("#portrait .view-grip").focus()
+            page.keyboard.press("End")  # to its limit first: the words are as narrow as when they come back
+            settled(page)
+        was = page.evaluate(where, first)
+        if case != "a little above":
+            for _ in range(2):
+                page.keyboard.press("End")
+            page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+        if case == "a little above":
+            page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Step.', at: null }); }")
+            card["said"] = {"text": "Step.", "at": now - 5}
+        elif case == "a question came and went":
+            card |= {"status": "needs_you", "reason": "approve Bash"}
+            sends(page, snap)
+            page.wait_for_timeout(100)
+            card |= {"status": "working", "reason": None}
+        elif case == "an error":
+            card |= {"status": "error", "error": "It stopped."}
+        sends(page, snap)
+        page.wait_for_timeout(100)
+        if case == "first piece while hidden":
+            page.wait_for_function("document.querySelector('.view-chat').children.length > 5")
+        if case != "a little above":
+            page.locator("#portrait .view-back").click()
+        settled(page)
+        got = page.evaluate("() => Math.round((document.querySelector('.view-error').checkVisibility() ? document.querySelector('.view-error') : [...document.querySelectorAll('.chat-words, .view-message')].find((e) => e.textContent.startsWith('The current an'))).getBoundingClientRect().top)")
+        opened = was if case == "shown anew" else opened
+        if abs(got - (opened if case == "first piece while hidden" else was)) > 1:  # it opens there once the head is pinned
+            bad.append((case, was, got, opened))
+        page.close()
+    wall.check(not bad, "the words come back, and a message goes up, with the first line where it stood", bad)
+
+    # The first read failed and the words are hidden: nothing is asked for until they are back.
+    page, snap, card = made()
+    page.evaluate("() => { window.__broken = true; }")
+    opens(page, card)
+    page.wait_for_function("window.__reads.length === 1")
+    settled(page)
+    page.locator("#portrait .view-grip").focus()
+    for _ in range(3):
+        page.keyboard.press("End")
+    page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+    page.evaluate("() => { window.__broken = false; }")
+    for i in range(3):
+        page.evaluate("(i) => { window.__talk.push({ kind: 'agent', text: `Step ${i}.`, at: null }); }", i)
+        card["said"] = {"text": f"Step {i}.", "at": now - 5 + i}
+        sends(page, snap)
+        page.wait_for_timeout(80)
+    hidden = page.evaluate("window.__reads.length")
+    page.locator("#portrait .view-back").click()
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    wall.check(hidden == 1 and page.evaluate(CHAT_AT)["all"][-1] == "Step 2.", "a first read that failed is asked for again only once the words are back", hidden)
+    page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 12", timeout=5000)  # and the older ones come as ever
+    page.close()
+
+    # Shut and opened again while an older piece is on its way: it belongs to the opening that asked for it.
+    page, snap, card = made()
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    page.evaluate("() => { window.__late = 1500; document.querySelector('.view-text').scrollTop = 0; }")
+    page.wait_for_function("window.__reads.length > 1")
+    page.keyboard.press("Escape")
+    page.wait_for_function("document.querySelector('.view-chat').children.length === 0")
+    page.evaluate("() => { window.__late = 0; }")
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 12")  # the same piece, read by this opening
+    page.wait_for_timeout(1500)
+    said = [w for w in page.evaluate(CHAT_AT)["all"] if not w.startswith("ran ")]
+    wall.check(len(said) > 12 and len(said) == len(set(said)), "a read left over from the last opening adds nothing", [len(said), len(set(said))])
+
+    # From the keyboard: a page up leaves no line unread, what has the focus is never under the head, and Tab goes to the view's buttons first.
+    page.locator(".view-newest").evaluate("(b) => { if (b.textContent.startsWith('Jump')) b.click(); }")
+    page.locator("#portrait .view-text").focus()
+    page.keyboard.press("Tab")
+    first = page.evaluate("document.activeElement.className")
+    page.locator("#portrait .view-text").focus()
+    a = page.evaluate("document.querySelector('.view-text').scrollTop")
+    page.keyboard.press("PageUp")
+    page.wait_for_timeout(400)
+    moved = page.evaluate("[document.querySelector('.view-text').scrollTop, document.querySelector('.view-text').clientHeight - document.querySelector('.view-head').offsetHeight, window.__reads.length]")
+    wall.check("chat-copy" not in first and 0 < a - moved[0] <= moved[1], "Tab goes from the current message to the view's buttons, and a page up skips nothing", [first, a, moved])
+    page.evaluate("[...document.querySelectorAll('.chat-copy')].at(-1).focus()")
+    settled(page)  # the scroll that brings it in sight puts the buttons in the Tab order
+    under = []
+    for _ in range(6):
+        page.keyboard.press("Shift+Tab")
+        settled(page)
+        r = page.evaluate("(() => { const e = document.activeElement; return e.classList.contains('chat-copy') ? [Math.round(e.getBoundingClientRect().top), Math.round(document.querySelector('.view-head').getBoundingClientRect().bottom), e.getAttribute('aria-label')] : null; })()")
+        if r and r[0] < r[1] - 1:
+            under.append(r)
+    wall.check(r and r[2].startswith("Copy the answer: Answer") and not under, "a button in the conversation that has the focus is never under the head, and says which answer it copies", [r, under])
+    page.close()
 
 
 def session_view(wall):
@@ -2613,8 +3304,8 @@ def waves_move_again_once_shown(wall):
 
 
 def hero_takes_the_room(wall):
-    """#388 (AJ, 12-04), #968: Heph stands whole and at least as wide as any worker's figure, his name past his art, in
-    every shape the wall takes, with no scroll."""
+    """#388 (AJ, 12-04), #968: Heph stands at least as wide as any worker's figure, in every shape the wall takes, with no scroll:
+    whole, his name past his art, or in a card no wider than theirs cut by the bar as they are, his name past his head (#1186)."""
     for width, height, cards, body in ((1920, 1080, 4, None), (1920, 1000, 8, busy(8)), (1920, 1000, 2, None), (1920, 1000, 5, None), (945, 1000, 3, None), (945, 1000, 5, None)):
         page = wall.open(width, height, cards, body)
         pick(page, "auto")
@@ -2622,10 +3313,12 @@ def hero_takes_the_room(wall):
         got = page.evaluate("""() => { const c = document.querySelector('.card.has-loop'), box = (e) => e.getBoundingClientRect();
           const v = box(c.querySelector('video.loop')), n = box(c.querySelector('header .name')), base = box(c.querySelector('.actions'));
           const others = [...document.querySelectorAll('#wall > .card:not(.orchestrator) .figure')].map((f) => box(f).width);
-          return { density: document.getElementById('wall').dataset.density, his: Math.round(v.width), theirs: Math.round(Math.max(...others)), clear: n.left >= v.right - 24 || n.bottom <= v.top + 24, whole: v.bottom <= base.top + 12,
+          const like = box(c).width < 1.2 * Math.max(...[...document.querySelectorAll('#wall > .card:not(.orchestrator)')].map((k) => box(k).width)); // on the screen: each card has its own zoom
+          const edge = like ? v.left + (parseFloat(getComputedStyle(c).getPropertyValue('--stand-hx')) + 0.1) * v.width : v.right - 24;
+          return { density: document.getElementById('wall').dataset.density, his: Math.round(v.width), theirs: Math.round(Math.max(...others)), clear: n.left >= edge || n.bottom <= v.top + 24, whole: like || v.bottom <= base.top + 12, like,
             scroll: document.scrollingElement.scrollHeight - innerHeight }; }""")
         wall.check(got["density"] == "comfortable" and got["his"] >= got["theirs"] * 0.99 and got["clear"] and got["whole"] and got["scroll"] <= 0,
-                   f"{cards} {'asking ' if body else ''}cards at {width}x{height}: the hero whole, no smaller than a worker, clear of his name", got)
+                   f"{cards} {'asking ' if body else ''}cards at {width}x{height}: the hero no smaller than a worker, clear of his name, and whole where his card is the wider", got)
         page.close()
 
 
@@ -2654,13 +3347,16 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const r = c.getBoundingClientRect(), cs = getComputedStyle(c), foot = c.querySelector('.actions').getBoundingClientRect();
   // Every row of the card's flow but the footer, by where it sits, not by name: a new row is counted too.
   const rowEls = [...c.querySelectorAll(':scope > :not(header, .flare, .meta, .actions), :scope > .meta > *')]
-    .filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'static' && getComputedStyle(e).display !== 'inline');
+    .filter((e) => e.getClientRects().length && ['static', 'relative'].includes(getComputedStyle(e).position) && getComputedStyle(e).display !== 'inline');
   const text = rowEls.map((e) => e.getBoundingClientRect());
   // Each step down from one row to the next is the row gap (4 px less onto .also and .crew-line).
   const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));
   const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
     ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
   const stand = c.matches('.has-stand:not(.slim)');
+  // In a card no wider than theirs the orchestrator's anvil and smoke may pass behind his words (#1186): what keeps to its column is his head.
+  const like = c.matches('.orchestrator') && r.width < 1.2 * Math.max(...[...document.querySelectorAll('#wall > .card:not(.orchestrator)')].map((k) => k.getBoundingClientRect().width));
+  const edge = like ? art.left + (parseFloat(cs.getPropertyValue('--stand-hx')) + 0.1) * art.width : art.right;
   const got = { name: c.querySelector('header .name').textContent.trim(), stand,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap),
     byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(foot.top - art.bottom),
@@ -2671,7 +3367,7 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   got.playOver = play.getClientRects().length ? Math.round(play.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom) : 0;
   if (!stand) return got;
   // The text's one column, past the figure from the card's top to its base (#877, undoing #821's wrap), which spans the card (#968).
-  return { ...got, artRight: Math.round(art.right - r.left), from: text.map((t) => Math.round(t.left - r.left)), base: Math.round(Math.max(foot.left - r.left, r.right - foot.right)) };
+  return { ...got, artRight: Math.round(edge - r.left), from: text.map((t) => Math.round(t.left - r.left)), base: Math.round(Math.max(foot.left - r.left, r.right - foot.right)) };
 })"""
 
 
@@ -3158,6 +3854,219 @@ def lanes_fixture():
     for s, state in zip(cast, states):
         s.update(status=state, reason="approve Bash" if state == "needs_you" else None)
     return json.dumps({**demo, "sessions": cast, "speaking": None})
+
+def working_wall(wall, n, width, height, density="auto", theme="kourai", scheme="dark", face="am_michael", scale=1):
+    """The orchestrator with a question and `n` - 1 workers at work, in a room that may fill the window ("auto") or scroll."""
+    page = open_app(wall, width, height, motion="reduce", theme=theme, scheme=scheme, scale=scale, keep=lambda s: False,
+                    init=f"window.__answers = {{ ...window.__answers, get_wall_density: '{density}' }};")
+    him, *rest = page.snapshot_all
+    him["face"] = face
+    page.crew = [him] + [{**s, "session_id": f"w{k}", "status": "working", "reason": None} for k, s in enumerate(rest[:n - 1] if len(rest) >= n - 1 else rest)]
+    send(page, {"sessions": page.crew, "speaking": None})
+    page.wait_for_function("(n) => document.querySelectorAll('#wall > .card').length === n", arg=len(page.crew))
+    page.evaluate("document.getElementById('needs').open && document.getElementById('needs-pill').click()")  # his question opened it over the cards
+    page.wait_for_function("!document.getElementById('needs').open")
+    page.mouse.move(1, 1)
+    # Their arrivals over: the banner lies over the words while it shows.
+    page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish(); }")
+    page.wait_for_function("![...document.querySelectorAll('#wall .herald')].some((h) => h.checkVisibility())")
+    laid(page)
+    return page
+
+
+# Each figure's height as it shows over the bar, and its whole picture's; what of his words lies on his head; the wide card, of more columns than theirs.
+# None where the wall shows small cards, which have no such figures.
+FIGURES = """() => { if (document.getElementById('wall').dataset.density === 'compact') return null; const r = (e) => e.getBoundingClientRect(); const shown = (e) => e?.checkVisibility();
+  const cards = [...document.querySelectorAll('#wall > .card')].map((c) => {
+    const art = [...c.querySelectorAll('video.loop, .figure, .portrait')].find((e) => shown(e) && r(e).height > 20), a = r(art), bar = r(c.querySelector('.actions'));
+    return { c, a, lead: c.matches('.orchestrator'), left: r(c).left, wide: r(c).width, high: r(c).height, shows: Math.min(bar.top, a.bottom) - a.top, whole: a.height }; });
+  const him = cards.find((x) => x.lead), css = getComputedStyle(him.c), of = (p) => parseFloat(css.getPropertyValue(p)) || 0.5;
+  const x = him.a.left + of('--stand-hx') * him.a.width, y = him.a.top + of('--stand-hy') * him.a.height, half = 0.07 * him.a.height;
+  const words = [...him.c.querySelectorAll('.name, .crest, .task, .where > *, .ask .text, .reply')].filter((e) => shown(e) && e.textContent.trim());
+  return { him: { shows: him.shows, whole: him.whole }, them: cards.filter((x) => !x.lead).map(({ shows, whole, high }) => ({ shows, whole, high })), stands: him.c.matches('.has-stand'),
+    wide: him.wide > 1.4 * Math.min(...cards.filter((x) => !x.lead).map((x) => x.wide)), columns: new Set(cards.map((x) => Math.round(x.left))).size,
+    face: words.filter((e) => { const b = r(e); return b.left < x + half && b.right > x - half && b.top < y + half && b.bottom > y - half; }).map((e) => e.className),
+    placed: document.getElementById('wall').dataset.placed ?? 'scroll', past: Math.max(0, him.a.left < 0 ? -him.a.left : 0) }; }"""
+
+
+def orchestrator_as_large_as_they(wall):
+    """#1186: his picture holds an anvil and smoke, so fitted to a narrow card's width he was the smallest on the wall. He shows at
+    least as tall as every worker, and his picture is at least at their scale, face included, but on a card wider than theirs, which
+    shows all of him. No word lies on his face, and each keeps its contrast over his art."""
+    small, faces, seen = {}, {}, set()
+
+    def look(page, way):
+        laid(page)
+        s = page.evaluate(FIGURES)
+        if not s:
+            return
+        seen.add((s["placed"], min(s["columns"], 3), s["stands"]))
+        shows, whole = (max(w[k] for w in s["them"]) for k in ("shows", "whole"))
+        if s["him"]["shows"] < shows - 1 or (not s["wide"] and s["him"]["whole"] < whole - 1):
+            small[way] = [s["him"], round(shows), round(whole)]
+        if s["face"]:
+            faces[way] = s["face"]
+
+    # One page for each, its window's edge moved as Windows' divider moves it: cards that fill the window, then cards that scroll.
+    grown = ((961, 1030), (1100, 1030), (870, 1030), (961, 800), (1280, 800), (1440, 900), (1920, 1000))
+    scrolls = ((700, 1000), (961, 800), (1280, 800))
+    for theme in ("kourai", "professions", "dicebear"):
+        for n in (4, 5, 6):
+            for density, windows in (("auto", grown if theme == "kourai" else grown[::3]), ("comfortable", scrolls if theme == "kourai" else scrolls[:1])):
+                page = working_wall(wall, n, *windows[0], density, theme)
+                for width, height in windows:
+                    resized(page, width, height)
+                    look(page, f"{theme}, {n} cards, {density}, {width}x{height}")
+                page.close()
+    for n, width, height in ((4, 961, 1030), (6, 961, 1030), (2, 1700, 1300), (3, 1440, 900)):
+        page = working_wall(wall, n, width, height, face="bf_emma")
+        look(page, f"Athena, {n} cards, {width}x{height}")
+        page.close()
+    wall.check({(p, c) for p, c, _ in seen} >= {("scroll", 1), ("scroll", 2), ("grown", 2), ("grown", 3)}, "one, two and three columns were seen, scrolling and filling the window", sorted(seen))
+    wall.check(not small, "the orchestrator is at least as tall as every worker, and his face at their scale", small)
+    wall.check(not faces, "and no word lies on his face", faces)
+
+    poor, plain = {}, []
+    for scheme in ("dark", "light"):
+        for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
+            page = working_wall(wall, n, width, height, density, scheme=scheme, face=face, scale=2)
+            low = ringed_low(page)
+            if low:
+                poor[f"{face}, {n} cards, {scheme}, {width}x{height}"] = low
+            if "gradient" not in page.evaluate("getComputedStyle(document.querySelector('.card.orchestrator .ask')).backgroundImage"):
+                plain.append([scheme, n, width])
+            page.close()
+    wall.check(not poor, "each word on his card keeps 4.5:1 over his art (the name and the icons 3:1)", poor)
+    wall.check(not plain, "his question keeps its tinted box over the art", plain)
+
+
+def his_card_keeps_its_parts(wall):
+    """#1186: his picture may run past its column, and nothing else on his card moves for it: an arrival's banner lies on his nameplate,
+    a tight card with a question gives his message up, and where his card is wider than theirs the whole picture stands beside his words."""
+    BOXES = """() => { const c = document.querySelector('#wall > .card.orchestrator'), of = (q) => { const r = c.querySelector(q).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top - c.getBoundingClientRect().top, bottom: r.bottom - c.getBoundingClientRect().top, width: r.width, high: r.height }; };
+      const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility()).getBoundingClientRect();
+      const rule = c.appendChild(Object.assign(document.createElement('i'), { style: 'position: absolute; width: var(--stand-w)' })), stand = rule.getBoundingClientRect().width; // the width his column is made for
+      rule.remove();
+      return { grown: art.width - stand, herald: of('.herald'), name: of('.name'), bar: of('.actions'), said: of('.said'), tight: c.dataset.tight ?? '', line: parseFloat(getComputedStyle(c.querySelector('.said')).borderLeftWidth), art: { left: art.left, right: art.right }, wide: c.offsetWidth, lanes: document.getElementById('wall').hasAttribute('data-lanes') }; }"""
+    off, lines = {}, {}
+    for n, width, height, density in ((4, 700, 1000, "comfortable"), (4, 1400, 800, "comfortable"), (4, 961, 1030, "auto"), (3, 1920, 1000, "auto"), (1, 961, 1030, "auto")):
+        page = working_wall(wall, n, width, height, density)
+        page.emulate_media(reduced_motion="no-preference")
+        page.evaluate("""() => { const c = document.querySelector('#wall > .card.orchestrator'); c.querySelector('.herald-name').textContent = c.querySelector('.name').textContent; c.classList.add('arriving');
+          for (const a of c.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; } }""")
+        got = page.evaluate(BOXES)
+        if not (got["herald"]["top"] < got["name"]["bottom"] and got["herald"]["bottom"] > got["name"]["top"] and got["herald"]["bottom"] < got["bar"]["top"]):
+            off[f"{n} cards, {density}, {width}x{height}"] = [got["herald"], got["name"], got["bar"]]
+        if page.evaluate("document.getElementById('wall').dataset.first") == "pair":
+            lines[n] = [got["line"], got["art"]["right"] > got["said"]["left"] + 4]
+        page.close()
+    wall.check(not off, "his arrival's banner lies on his nameplate, clear of the bar", off)
+    wall.check(sorted(lines) == [1, 3] and lines[3] == [0, True] and lines[1][0] > 0 and not lines[1][1], "the line between him and his words is drawn only where his picture ends at it", lines)
+
+    kept, tight = {}, 0
+    page = working_wall(wall, 6, 961, 1030)
+    him, *rest = page.crew
+    asks = {**him, "reply_at": None, "name": "A session name long enough to run past the nameplate and then some"}
+    for width, height in ((961, 1030), (961, 940), (1280, 800), (1440, 900)):
+        resized(page, width, height)
+        send(page, {"sessions": [asks, *rest], "speaking": None})
+        laid(page)
+        got = page.evaluate(BOXES)
+        if got["tight"]:
+            tight += 1
+            if got["said"]["high"] > 1:  # for a screen reader alone, out of the flow
+                kept[f"{width}x{height}"] = got["said"]
+    page.close()
+    wall.check(tight and not kept, "a tight card with a question and no Play gives his message up", [tight, kept])
+
+    past, rows = {}, []
+    page = working_wall(wall, 5, 1000, 800, "comfortable")
+    got = page.evaluate(BOXES)
+    if got["art"]["right"] > got["name"]["left"] + 24 or abs(got["grown"]) > 1:
+        past["two columns"] = [got["art"], got["name"]["left"], got["grown"]]
+    page.close()
+    page = open_app(wall, 1000, 900, motion="reduce", theme="kourai", scheme="dark", keep=lambda s: False, init="window.__layout = 'B'; window.__answers = { ...window.__answers, get_wall_density: 'comfortable' };")
+    him, *rest = page.snapshot_all
+    him = {**him, "status": "working", "reason": None}
+    crowd = [{**s, "session_id": f"w{k}"} for k, s in enumerate((rest * 3)[:15])]
+    for n, width, height in ((9, 1000, 900), (9, 1340, 900), (16, 1920, 1000)):
+        send(page, {"sessions": [him, *crowd[:n - 1]], "speaking": None})
+        page.wait_for_function("(n) => document.querySelectorAll('#wall > .card').length === n", arg=n)
+        resized(page, width, height)
+        got = page.evaluate(BOXES)
+        rows.append(got["lanes"])
+        if got["art"]["right"] > got["name"]["left"] + 24 or abs(got["grown"]) > 1:
+            past[width] = [got["art"], got["name"]["left"], got["wide"]]
+    page.close()
+    wall.check(all(rows) and not past, "in a row of his own his whole picture stands beside his words", [rows, past])
+
+
+def glow_behind_the_figure(wall):
+    """#1199: a worker's card has a soft glow of its character's colour. Where the figure stands under the words the wash ended at the
+    padding, a strip at the left edge: it is behind the figure now, gone at the words, which all read. Beside the words it stays a wash."""
+    ground = """([shot]) => new Promise((done) => { const img = new Image(); img.onload = () => {
+        const g = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d'); g.drawImage(img, 0, 0);
+        const c = document.querySelector('#wall > .card:not(.orchestrator)'), k = c.getBoundingClientRect(), look = c.querySelector('.look').getBoundingClientRect(), task = c.querySelector('.task').getBoundingClientRect();
+        const at = (x, y) => [...g.getImageData(Math.round(x), Math.round(y), 1, 1).data].slice(0, 3), mid = look.top + look.height / 2;
+        const far = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+        const plain = at(k.right - 6, task.top + 2);
+        done({ glow: far(at(look.left - 4, mid), plain), left: far(at(k.left + 4, task.top + 2), plain), words: far(at(task.left + 2, task.top + 2), plain), paint: getComputedStyle(c).backgroundImage.split('(')[0] }); };
+        img.src = `data:image/png;base64,${shot}`; })"""
+    wrong, low = {}, {}
+    for scheme in ("dark", "light"):
+        for width, height, paint in ((961, 1030, "radial-gradient"), (1920, 1050, "linear-gradient")):
+            page = working_wall(wall, 2, width, height, scheme=scheme)
+            still = page.add_style_tag(content="#wall * { transition: none !important; text-shadow: none !important; } .tip-box { display: none !important; }")
+            inked = base64.b64encode(page.screenshot(animations="disabled")).decode()
+            clear = page.add_style_tag(content=WORDS_CLEAR)
+            shot = base64.b64encode(page.screenshot(animations="disabled")).decode()
+            for style in (clear, still):
+                style.evaluate("(s) => s.remove()")
+            read = page.evaluate(CARDS_READ, [shot, inked])
+            if read["low"] or read["seen"] < 10:
+                low[f"{scheme}, {width}"] = read
+            got = page.evaluate(ground, [shot])
+            under = paint == "radial-gradient"
+            if got["paint"] != paint or (under and (got["glow"] < 12 or got["left"] > 4 or got["words"] > 4)):
+                wrong[f"{scheme}, {width}"] = got
+            page.close()
+    wall.check(not wrong, "the glow is behind a figure under the words and gone at them, a wash beside them", wrong)
+    wall.check(not low, "and every word on the cards reads", low)
+
+
+def few_words_show_the_figure(wall):
+    """#1188: a working card with no session name and no message cut its figure at the collarbone. It shows the waist at least, and
+    is as high before its first words as with them; a finished card stays small."""
+    cut, moved, slim = {}, {}, {}
+    for theme in ("kourai", "professions", "dicebear"):
+        for n in (4, 5, 6):
+            page = working_wall(wall, n, 700, 900, "comfortable", theme)
+            words = page.crew
+            bare = [words[0]] + [{**s, "name": None, "reply": None, "prompt": None} for s in words[1:]]
+            for width, height in ((700, 900), (961, 700), (1400, 500)):
+                send(page, {"sessions": bare, "speaking": None})
+                resized(page, width, height)
+                laid(page)
+                s = page.evaluate(FIGURES)
+                way = f"{theme}, {n} cards, {width}x{height} ({s['placed']})"
+                if any(w["shows"] < (0.6 if s["stands"] else 1) * w["whole"] - 1 for w in s["them"]):
+                    cut[way] = [[round(w["shows"]), round(w["whole"])] for w in s["them"]]
+                if s["stands"] and s["placed"] == "scroll":
+                    send(page, {"sessions": [bare[0]] + [{**b, "reply": {"text": "On it.", "at": b["status_at"]}} for b in bare[1:]], "speaking": None})
+                    laid(page)
+                    then = page.evaluate(FIGURES)
+                    if [w["high"] for w in s["them"]] != [w["high"] for w in then["them"]]:
+                        moved[way] = [[round(w["high"]) for w in x["them"]] for x in (s, then)]
+                    send(page, {"sessions": [bare[0], {**bare[1], "status": "done"}, *bare[2:]], "speaking": None})
+                    laid(page)
+                    low = page.evaluate("(() => { const c = document.querySelector('#wall > .card.slim'); return c && c.getBoundingClientRect().height; })()")
+                    if not low or low > min(w["high"] for w in s["them"]) - 24:
+                        slim[way] = low
+            page.close()
+    wall.check(not cut, "a working card with no words shows its figure to the waist, a round portrait whole", cut)
+    wall.check(not moved, "and its first words change no card's height", moved)
+    wall.check(not slim, "a finished card stays small", slim)
+
 
 def row_gap_by_its_figures(wall):
     """#877 (AJ, 12-16): each comfortable row leaves above it what its own
@@ -3798,7 +4707,7 @@ def idle_loop(wall):
     h = got[0]
     others = page.evaluate("[...document.querySelectorAll('.card:not(.has-loop).has-figure .figure')].filter((f) => f.checkVisibility() && f.complete && f.naturalWidth > 0).length")
     wall.check(others == 7, "every other character keeps its still figure", others)
-    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
+    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == ("hephaestus-idle-1x.webm" if h["vid"][1] <= 292 * 1.25 else "hephaestus-idle.webm") and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
     stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
     wall.check(h["over"] >= 48 and 6 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,
@@ -4158,7 +5067,9 @@ def band_clear(wall):
               if (!shown(e)) continue;
               const box = e.getBoundingClientRect();
               const r = el === '.portrait' ? grow(box, box.width * 12 / 80) : box;
-              for (const t of text) if (hit(r, t.getBoundingClientRect())) out.push(`${name}: ${el} covers ${t.className}`);
+              // His ring is cut out where his words are, which no box says: his_ring_is_seen reads its pixels there.
+              const cut = el === '.portrait' && card.matches('.orchestrator.has-figure');
+              for (const t of cut ? [] : text) if (hit(r, t.getBoundingClientRect())) out.push(`${name}: ${el} covers ${t.className}`);
               const top = el === '.portrait' && card.classList.contains('has-figure') ? card.querySelector('.aura').getBoundingClientRect().top : r.top;
               // The figure breaks the frame by its overshoot (#247): --fig less the band's height.
               const head = card.querySelector('header');
@@ -4255,6 +5166,70 @@ FITS = """() => {
 }"""
 
 
+# What the speaking waves change in the picture: from two screenshots, with them and without, the pixels in all and on his words.
+RING_SEEN = """async ([on, off, [ox, oy]]) => {
+  const pixels = async (b64) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d', { willReadFrequently: true });
+    c.drawImage(img, 0, 0);
+    return c.getImageData(0, 0, img.width, img.height);
+  };
+  const [a, b] = [await pixels(on), await pixels(off)], card = document.querySelector('.card.orchestrator');
+  const words = [...card.querySelectorAll('header .name, header .epithet, header .task, header .crest, .meta > *, .ask, .said .text, .wrapup')].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
+  let [seen, over] = [0, 0];
+  for (let i = 0; i < a.data.length; i += 4) {
+    if (Math.max(...[0, 1, 2].map((k) => Math.abs(a.data[i + k] - b.data[i + k]))) <= 20) continue;
+    seen++;
+    const x = i / 4 % a.width + 0.5 + ox, y = Math.floor(i / 4 / a.width) + 0.5 + oy;
+    if (words.some((w) => x > w.left && x < w.right && y > w.top && y < w.bottom)) over++;
+  }
+  const top = (q) => card.querySelector(q).getBoundingClientRect().top;
+  return { seen, over, words: words.length, ring: card.querySelector('.portrait').getBoundingClientRect().width, cut: Math.max(0, top('.aura') - top('.waves')) };
+}"""
+
+
+def his_ring_is_seen(wall):
+    """#1186: his picture is as tall as a worker's, and the ring that says he speaks stands round his head at any width, not
+    behind it, and ends where his words begin: the still ring, and the waves at their loudest, which nothing cuts flat at the top."""
+    now = int(time.time())
+    forms = set()
+    for width, height, cards, layout, face in (*((*w, "am_michael") for w in ((1920, 700, 12, "E"), (1920, 700, 12, "B"), (1000, 700, 12, "E"), (700, 700, 12, "E"), (420, 700, 12, "E"),
+                                         (1920, 700, 3, "E"), (2560, 700, 3, "E"), (1920, 700, 6, "E"), (1920, 1000, 3, "E"), (1920, 1000, 7, "E"),
+                                         (1000, 1000, 2, "E"), (700, 1000, 2, "E"), (1400, 900, 1, "E"), (2560, 1300, 4, "E"))),
+                                               (1650, 700, 4, "E", "bf_emma"), (1000, 1000, 6, "E", "bf_emma")):  # Athena, her crest on the frame's edge
+        snap = crowd(cards)
+        snap["sessions"][0]["face"] = face
+        snap["speaking"] = {"session_id": snap["sessions"][0]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}
+        page = app_wall(wall, width, height, snap, layout)
+        pick(page, "comfortable")
+        page.wait_for_timeout(SETTLE_MS)
+        page.wait_for_function("document.querySelector('.card.orchestrator .waves circle')")
+        page.evaluate("scrollTo(0, 0)")
+        x, y, size, form = page.evaluate("(() => { const p = document.querySelector('.card.orchestrator .portrait').getBoundingClientRect(), w = document.getElementById('wall').dataset; return [p.left, p.top, p.width, w.placed === 'grown' ? w.first ?? 'side' : 'scrolls']; })()")
+        forms.add(form)
+        at = [max(0, math.floor(x - size * 0.2)), max(0, math.floor(y - size * 0.2))]
+        clip = {"x": at[0], "y": at[1], "width": min(math.ceil(size * 1.45), width - at[0]), "height": min(math.ceil(size * 1.45), height - at[1])}
+        where = f"{face} at {width}x{height}, {cards} cards, layout {layout}, {form}"
+
+        def look(clip=clip, page=page, at=at):
+            shots = []
+            for shown in ("visible", "hidden"):
+                page.evaluate("(v) => { document.querySelector('.card.orchestrator .waves').style.visibility = v; }", shown)
+                shots.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+            return page.evaluate(RING_SEEN, [*shots, at])
+
+        still = look()
+        # The still ring is drawn 85 / 80 of the box across and 4 / 80 of it wide; his shoulders and head hide about half.
+        whole = 3.1416 * still["ring"] * 85 / 80 * still["ring"] * 4 / 80
+        wall.check(whole * 0.35 < still["seen"] < whole * 0.75 and still["words"] >= 2 and not still["over"], f"{where}: his ring is seen round his head, behind him, clear of his words", [still, round(whole)])
+        page.evaluate("""async () => { const { waves } = await import('/src/fleet/speaking.js'), svg = document.querySelector('.card.orchestrator .waves');
+          svg.replaceChildren(...waves(1, 1, 1250).map((w) => { const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); for (const [k, v] of Object.entries({ cx: 40, cy: 40, r: w.r, stroke: w.color ?? '#ffc832', 'stroke-width': w.width, 'stroke-opacity': 1 })) c.setAttribute(k, v); return c; })); }""")
+        loud = look()
+        wall.check(loud["seen"] > still["seen"] and not loud["over"] and loud["cut"] <= 0.5, f"{where}: his loudest waves are whole at the top and end where his words begin", loud)
+        page.close()
+    wall.check(len(forms) >= 4, "every form he stands in was seen", sorted(forms))
+
+
 def comfortable_fits(wall):
     """Comfortable holds the orchestrator's row and two workers in split mode and eight cards maximised
     (4x2) with no vertical scrollbar, the demo as it is and with every card
@@ -4319,7 +5294,7 @@ def shifted(value, by):
 # Stands in for the Tauri runtime. In the app the wall's only feed is
 # fleet_subscribe, which hands a Channel the snapshot (ipc.js `follow`); the
 # queue file's queue_subscribe gets nothing; every other command is recorded
-# in window.__calls and answers "ok".
+# in window.__calls and answers "ok", or nothing where the app says nothing of what worked (#1177).
 TAURI_STUB = """
 window.__calls = [];
 window.__TAURI__ = { core: {
@@ -4372,6 +5347,8 @@ window.__TAURI__ = { core: {
     if (window.__fails && window.__fails[cmd]) { window.__calls.push([cmd, args]); return Promise.reject(window.__fails[cmd]); }
     if (cmd === 'end_session' && window.__hold) { window.__calls.push([cmd, args]); return window.__hold; }
     window.__calls.push([cmd, args]);
+    if (['jump_to_terminal', 'launch_session', 'set_split_mode'].includes(cmd)) return Promise.resolve('');
+    if (['cancel_wrapup', 'clear_session', 'end_session', 'open_folder', 'open_github'].includes(cmd)) return Promise.resolve(null);
     if (cmd === 'start_wrapup') return Promise.resolve(window.__asked ?? []);
     if (cmd === 'reply_clip') return window.__clip ? Promise.resolve(window.__clip()) : Promise.reject('No reply to play.');
     return Promise.resolve('ok');
@@ -4707,7 +5684,7 @@ def empty_state(wall):
             page.locator("#new-session").click()
             page.wait_for_timeout(200)
             sent = [page.evaluate(ACTIONS)[1:], page.locator("#room-toast .rt-text").all_inner_texts()]
-            wall.check(sent[0] == [["launch_session", {}]] and "ok" in sent[1], "+ New session sends one launch, and its note shows the answer", sent)
+            wall.check(sent == [[["launch_session", {}]], []], "+ New session sends one launch, and one that worked leaves no message, nor Ignite's", sent)
         page.close()
     page = open_app(wall, keep=lambda s: False, motion="reduce")
     got = page.evaluate(EMPTY)
@@ -5529,7 +6506,7 @@ def deliberate_end_sends_once(wall):
     sent = page.evaluate(ENDS)
     wall.check(not still and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", [still, sent])
     note = card.locator(".note").inner_text()
-    wall.check(note == "ok", "its result shows in the card's note", note)
+    wall.check(note == "", "its card says that it ended, and no note does", note)
     page.close()
 
 
@@ -5771,10 +6748,10 @@ def menu_off_until_the_call_answers(wall):
         "while end_session runs the card's menu stays disabled and will not open",
         [sent, opened],
     )
-    page.evaluate("window.__release('Ended')")
+    page.evaluate("window.__release(null)")
     page.wait_for_timeout(400)
     after = state()
-    wall.check(after[0] in (None, "false") and after[2] == "Ended", "the menu comes back once end_session answers", after)
+    wall.check(after[0] in (None, "false") and after[2] == "", "the menu comes back once end_session answers, and Ending… goes", after)
     page.close()
 
 
@@ -5898,9 +6875,9 @@ def undo_sends_nothing(wall):
     page.wait_for_timeout(6000)
     sent = page.evaluate(ENDS)
     gone = card.locator(".ending").is_hidden()
-    note = card.locator(".note").inner_text()
+    note = card.locator(".note").text_content()
     back = page.evaluate("document.activeElement === document.querySelector('.card .menu:focus')")
-    wall.check(not sent and gone and note == f"{name} keeps running" and back, "Undo within 5 s sends nothing and hands focus back to the menu", [sent, gone, note, back])
+    wall.check(not sent and gone and note == "" and back, "Undo within 5 s sends nothing, hands focus back to the menu and needs no message", [sent, gone, note, back])
     page.close()
 
 
@@ -7300,8 +8277,8 @@ def split_toggle(wall):
     page.wait_for_timeout(100)
     after = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
-    ok = calls == [["get_split_mode", None], ["set_split_mode", {"on": True}]] and after[1] == "true" and after[4] == "ok"
-    wall.check(ok, "a click calls set_split_mode and the toggle turns on once it answers", [calls, after])
+    ok = calls == [["get_split_mode", None], ["set_split_mode", {"on": True}]] and after[1] == "true" and after[4] == ""
+    wall.check(ok, "a click calls set_split_mode and the toggle turns on once it answers, with no message", [calls, after])
     # Shots of the bar: KLEPSYDRA_SPLIT_SHOT=<dir>/<prefix>, -on.png and -off.png added.
     shot = os.environ.get("KLEPSYDRA_SPLIT_SHOT")
     # The toolbar row, from the left edge to past the toggle's note.
@@ -7310,27 +8287,40 @@ def split_toggle(wall):
       return { x: 0, y: Math.max(0, top), width: innerWidth, height: b.bottom - top + 24 }; }"""
     if shot:
         page.screenshot(path=f"{shot}-on.png", clip=page.evaluate(bar))
-    said = "Split off: the fleet terminal was maximized, so both windows stay where they are."
-    page.evaluate("(n) => window.__split.onmessage({ on: false, note: n })", said)
+    page.evaluate("window.__split.onmessage({ on: false })")
     page.wait_for_timeout(100)
     left = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
-    ok = left[1] == "false" and left[4] == said and len(calls) == 2
-    wall.check(ok, "a window leaving the split unchecks the toggle and says why, with nothing put back", [left, calls])
+    ok = left[1] == "false" and left[4] == "" and len(calls) == 2
+    wall.check(ok, "a window leaving the split turns the toggle off for a screen reader too, with no message and nothing put back", [left, calls])
     if shot:
         page.screenshot(path=f"{shot}-off.png", clip=page.evaluate(bar))
     page.click("#split")
     page.wait_for_timeout(100)
     again = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
-    wall.check(again[1] == "true" and calls[-1] == ["set_split_mode", {"on": True}], "one click snaps it back", [again, calls])
+    wall.check(again[1] == "true" and again[4] == "" and calls[-1] == ["set_split_mode", {"on": True}], "one click snaps it back", [again, calls])
+    # A split that cannot be made says why, once however often it is tried (#1177).
+    page.click("#split")
+    page.wait_for_timeout(100)
+    page.evaluate("window.__fails = { set_split_mode: 'The fleet terminal is not open, so nothing moved.' }")
+    for _ in range(3):
+        page.click("#split")
+        page.wait_for_timeout(100)
+    failed = [page.evaluate(state)[1], page.locator("#room-toast .rt-text").all_inner_texts()]
+    wall.check(failed == ["false", ["The fleet terminal is not open, so nothing moved."]], "three splits that fail leave one message, with the reason", failed)
+    page.evaluate("window.__fails = {}")
+    page.click("#split")
+    page.wait_for_timeout(100)
+    worked = [page.evaluate(state)[1], page.locator("#room-toast .rt-text").all_inner_texts()]
+    wall.check(worked == ["true", []], "one that works takes the message away", worked)
     page.close()
 
 
 def one_toast_no_header_shift(wall):
-    """Toggling Split overlays one toast without moving any header element,
+    """A Split that fails overlays one toast without moving any header element,
     the live region exists before the first message, hover pauses the timer,
-    close and Escape dismiss, and a fourth toast drops the oldest (#690)."""
+    close and Escape dismiss, and a newer one takes its place (#690, #1177)."""
     for scheme in ("dark", "light"):
         for width, height in ((1920, 1000), (390, 844)):
             page = open_app(wall, width, height)
@@ -7349,7 +8339,7 @@ def one_toast_no_header_shift(wall):
               }).observe({ type: 'layout-shift', buffered: false });
               const inv = window.__TAURI__.core.invoke;
               window.__TAURI__.core.invoke = (c, a) => {
-                if (c === 'set_split_mode') return Promise.resolve(a.on ? 'Split: the wall on the left, the fleet terminal on the right.' : 'Split off: both windows are back where they were.');
+                if (c === 'set_split_mode') return Promise.reject('The fleet terminal is not open.');
                 return inv(c, a);
               };
             }""")
@@ -7364,13 +8354,13 @@ def one_toast_no_header_shift(wall):
             shifts = page.evaluate("window.__shifts")
             toast_text = page.locator("#room-toast .rt-text").first.inner_text()
             wall.check(
-                before_rects == after_rects and sum(shifts) == 0 and toast_text.startswith("Split:"),
-                f"toggling Split moves no header element and causes zero layout shift ({scheme} {width})",
+                before_rects == after_rects and sum(shifts) == 0 and toast_text == "The fleet terminal is not open.",
+                f"a message moves no header element and causes zero layout shift ({scheme} {width})",
                 {"shifts": shifts, "toast": toast_text},
             )
             page.close()
 
-    # Hover pauses the timer; close button and Escape dismiss; a fourth toast drops the oldest; errors use role=alert.
+    # Hover pauses the timer; close button and Escape dismiss; a newer one takes its place; errors use role=alert.
     page = open_app(wall, 1920, 1000)
     page.clock.install()
     page.evaluate("""() => {
@@ -7411,12 +8401,12 @@ def one_toast_no_header_shift(wall):
     after_esc = page.locator("#room-toast .rt-item").count()
     wall.check(after_esc == 0, "Escape dismisses the toast", after_esc)
 
-    # A fourth toast drops the oldest, newest on top.
+    # A newer message of one button takes the older one's place (#1177).
     for _ in range(4):
         page.click("#split")
         page.wait_for_timeout(30)
     texts = page.evaluate("[...document.querySelectorAll('#room-toast .rt-item .rt-text')].map((e) => e.textContent)")
-    wall.check(len(texts) == 3 and texts[0] == "Split 7" and texts[-1] == "Split 5", "at most 3 toasts stack, newest on top, 4th drops oldest", texts)
+    wall.check(texts == ["Split 7"], "one button shows one message, its newest", texts)
 
     # Errors use role=alert.
     page.evaluate("""() => {
@@ -12814,12 +13804,24 @@ def settings_keys_and_place(wall):
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate("scrollTo(0, 400)")
     was = page.evaluate("scrollY")
+    said = "[[...document.querySelectorAll('#room-toast .rt-text')].map((e) => e.textContent), document.getElementById('live').textContent]"
     page.keyboard.press("m")
     page.wait_for_timeout(100)
+    hid = page.evaluate(said)
     page.keyboard.press("m")
     page.wait_for_timeout(100)
+    back = page.evaluate(said)
+    wall.check(hid[0] == ["The meter is hidden. Press M to bring it back."] and back == [[], "The meter is back"],
+               "hidden, it says how to bring it back; back, only a screen reader is told (#1177)", [hid, back])
+    page.keyboard.press("m")
+    page.wait_for_timeout(100)
+    page.locator("#room-toast .rt-close").focus()
+    page.keyboard.press("m")
+    page.wait_for_timeout(100)
+    kept = page.evaluate("[document.activeElement.id || document.activeElement.tagName, document.querySelectorAll('#room-toast .rt-item').length]")
+    wall.check(kept == ["wall", 0], "M pressed in the meter's own message: the message goes and the focus stays on the wall", {"got": kept, "expected": ["wall", 0]})
     sent = "window.__calls.filter(([c]) => c === 'set_meter_shown').map(([, a]) => a.on)"
-    wall.check(page.evaluate(sent) == [False, True], "M hides the meter, then brings it back", page.evaluate(sent))
+    wall.check(page.evaluate(sent) == [False, True, False, True], "M hides the meter, then brings it back", page.evaluate(sent))
     page.keyboard.press("Control+,")
     page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
     page.focus("#row-ping .tog")
@@ -12829,7 +13831,7 @@ def settings_keys_and_place(wall):
         page.keyboard.press(key)
     page.wait_for_timeout(100)
     got = [page.evaluate(sent), page.evaluate(view) == before, page.evaluate("!document.getElementById('settings').hidden")]
-    wall.check(got == [[False, True], True, True], "with the page open, M, N, A, T and Ctrl+Alt+L do nothing", got)
+    wall.check(got == [[False, True, False, True], True, True], "with the page open, M, N, A, T and Ctrl+Alt+L do nothing", got)
     page.keyboard.press("Escape")
     page.wait_for_timeout(SETTLE_MS)
     now = page.evaluate("scrollY")
@@ -13296,6 +14298,8 @@ def main() -> int:
             drawer_follows_snapshots,
             portrait_dialog,
             session_view,
+            chat_in_the_view,
+            chat_keeps_its_place,
             session_split,
             session_split_ends,
             idle_loop,
@@ -13317,10 +14321,15 @@ def main() -> int:
             workers_at_one_scale,
             tight_cards_give_and_take,
             figure_stands_on_its_card,
+            orchestrator_as_large_as_they,
+            his_card_keeps_its_parts,
+            glow_behind_the_figure,
+            few_words_show_the_figure,
             chip_costs_no_row,
             row_gap_by_its_figures,
             rows_follow_a_change_of_kind,
             band_clear,
+            his_ring_is_seen,
             comfortable_fits,
             arrival_once,
             slim_portrait_fits,

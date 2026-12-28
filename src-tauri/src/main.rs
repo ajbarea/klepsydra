@@ -1189,6 +1189,7 @@ fn main() {
             fleet::ledger_today,
             fleet::reply_clip,
             fleet::session_message,
+            fleet::session_chat,
             launch::end_session,
             launch::interrupt_session,
             launch::start_wrapup,
