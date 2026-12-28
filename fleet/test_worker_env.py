@@ -1,9 +1,9 @@
 """What a worker's environment holds: none of what a tmux server, or the shell that starts a
 worker, has to send its requests elsewhere, sign them otherwise or lead them through a proxy.
 
-`fleet launch` with the real launcher, the wall's own start, `fleet delegate` in both modes and
+`fleet launch` with the real launcher, the wall's own start of each tool, `fleet delegate` in both modes and
 `fleet headless`, on a tmux server whose environment sets every such variable. Stand-ins for
-claude, agy, ant and wt.exe write down what they were given.
+claude, agy, copilot, ant and wt.exe write down what they were given.
 
 Run: python3 -I fleet/test_worker_env.py [--mutate] [CLASS[.TEST]...]"""
 
@@ -46,6 +46,11 @@ CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST""".split() + [f"CLAUDE_CODE_{v}" for c in C
 WAYS = """HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy CLAUDE_CODE_PROXY_RESOLVES_HOSTS
 CLAUDE_CODE_CERT_STORE NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED""".split()
 OUTSIDE = {n: f"outside-{n}" for n in SIGNS + SENDS + WAYS}
+# What agy and Copilot must not get either, though a Claude session may.
+# research(2026-12): `copilot help environment`
+ENGINES = {n: f"engine-{n}" for n in """COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN GH_HOST COPILOT_GH_HOST GEMINI_API_KEY GOOGLE_API_KEY
+COPILOT_PROVIDERS_CONFIG COPILOT_PROVIDER_BASE_URL COPILOT_PROVIDER_API_KEY COPILOT_PROVIDER_API_KEY_COMMAND
+COPILOT_PROVIDER_BEARER_TOKEN COPILOT_PROVIDER_HEADERS""".split()}
 
 DUMP = """#!/usr/bin/env python3
 import json, os, sys, time
@@ -53,6 +58,8 @@ name = os.path.basename(sys.argv[0])
 if "--version" in sys.argv:
     print("2.1.352 (Claude Code)")
     sys.exit()
+if name == "agy" and {"models", "/quota"} & {*sys.argv}:  # the launcher asks before it starts one
+    sys.exit(1)
 out = os.path.join(os.environ["REC"], name)
 with open(out + ".part", "w") as f:
     json.dump(dict(os.environ), f)
@@ -76,7 +83,7 @@ def tmux(*args: str, **env: str) -> str:
 def script(name: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
     """A fleet script from a shell that holds every variable of OUTSIDE."""
     return subprocess.run(["bash", str(ROOT / name), *args], capture_output=True, text=True, timeout=120,
-        env=os.environ | OUTSIDE | env, stdin=subprocess.DEVNULL, check=False)  # fmt: skip
+        env=os.environ | OUTSIDE | ENGINES | env, stdin=subprocess.DEVNULL, check=False)  # fmt: skip
 
 
 def settings(folder: Path, **env: str) -> None:
@@ -86,7 +93,7 @@ def settings(folder: Path, **env: str) -> None:
 def setUpModule() -> None:
     for d in (CFG, API, BIN, REC, TMP / "own", TMP / "state" / "log", TMP / "none"):
         d.mkdir(parents=True, exist_ok=True)
-    for name in ("claude", "agy"):
+    for name in ("claude", "agy", "copilot"):
         (BIN / name).write_text(DUMP, encoding="utf-8")
     (BIN / "ant").write_text("#!/bin/sh\necho token\n", encoding="utf-8")
     (BIN / "tmux").write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >>"$REC/argv"\nexec {shutil.which("tmux")} "$@"\n', encoding="utf-8")
@@ -95,6 +102,7 @@ def setUpModule() -> None:
         'TERM=xterm-256color script -qfc "$(printf \'%q \' "$@")" /dev/null >/dev/null 2>&1 </dev/null &\n', encoding="utf-8")  # fmt: skip
     for f in BIN.iterdir():
         f.chmod(0o755)
+    (TMP / "rules.md").write_text("Be brief.\n", encoding="utf-8")
     (TMP / "brief.md").write_text("Do the thing.\n", encoding="utf-8")
     (TMP / "hostname").write_text("testhost\n", encoding="utf-8")
     repo = TMP / "repo"
@@ -111,11 +119,13 @@ def setUpModule() -> None:
         "FLEET_DEFAULT_CONFIG": str(CFG), "FLEET_ACCOUNTS": str(CFG), "FLEET_HEADLESS_CONFIG": str(API),
         "FLEET_HOOK_DIR": str(ROOT / "hooks"), "FLEET_LAUNCHER": str(ROOT / "hooks" / "klepsydra-launch.sh"),
         "FLEET_READY_WAIT": "1", "FLEET_TURN_WAIT": "1", "FLEET_LAUNCH_DEADLINE": "15",
+        "KLEPSYDRA_AGY": str(BIN / "agy"), "KLEPSYDRA_COPILOT": str(BIN / "copilot"), "KLEPSYDRA_RULES_SRC": str(TMP / "rules.md"),
+        "KLEPSYDRA_AGY_RULES": str(TMP / "none" / "rules.md"), "KLEPSYDRA_AGY_LOCK": str(ROOT / "hooks" / "klepsydra-agy-locked.json"),
         "KLEPSYDRA_WT": str(BIN / "wt.exe"), "WSL_DISTRO_NAME": "Test", "KLEPSYDRA_HOSTNAME": str(TMP / "hostname"),
         "KLEPSYDRA_TMUX_CONF": "/dev/null",
     }  # fmt: skip
     # The server a session with all of them started: every later pane begins with its environment.
-    tmux("-f", "/dev/null", "new-session", "-d", "-s", "fleet", "-x", "200", "-y", "50", "sleep 100000", **OUTSIDE)
+    tmux("-f", "/dev/null", "new-session", "-d", "-s", "fleet", "-x", "200", "-y", "50", "sleep 100000", **OUTSIDE, **ENGINES)
 
 
 def tearDownModule() -> None:
@@ -137,13 +147,13 @@ class Env(unittest.TestCase):
             time.sleep(0.1)
         self.fail(f"{engine} never started: {said}")
 
-    def assertClean(self, env: dict[str, str]):
-        self.assertEqual({n for n, v in env.items() if v.startswith("outside-")}, set())
+    def assertClean(self, env: dict[str, str], *more: str):
+        self.assertEqual({n for n, v in env.items() if v.startswith(("outside-", *more))}, set())
         self.assertIn("HOME", env)
 
     def test_the_server_itself_holds_them(self):
         got = dict(x.split("=", 1) for x in tmux("show-environment", "-g").splitlines() if "=" in x)
-        self.assertEqual({n: got.get(n) for n in OUTSIDE}, OUTSIDE)
+        self.assertEqual({n: got.get(n) for n in OUTSIDE | ENGINES}, OUTSIDE | ENGINES)
 
     def test_launch(self):
         r = script("fleet/launch.sh", "w1", str(TMP / "brief.md"))
@@ -166,6 +176,19 @@ class Env(unittest.TestCase):
         r = script("hooks/klepsydra-launch.sh", "new", str(TMP / "repo"))
         self.assertClean(self.given("claude", r))
 
+    def test_the_walls_own_start_of_an_engine(self):
+        keep = {"HTTPS_PROXY": "http://user:pa ss@proxy.example:8080", "NODE_EXTRA_CA_CERTS": "/etc/ca.pem"}
+        settings(own := TMP / "own", **keep, ANTHROPIC_BASE_URL="https://gateway.example", GH_TOKEN="x")
+        for tool, model in (("agy", "gemini-4-hydrogen-high"), ("copilot", "auto")):
+            for folder, want in ((CFG, {}), (own, keep)):
+                with self.subTest(tool, want=want):
+                    (REC / tool).unlink(missing_ok=True)
+                    r = script("hooks/klepsydra-launch.sh", "new", str(TMP / "repo"), tool, model, FLEET_DEFAULT_CONFIG=str(folder))
+                    env = self.given(tool, r)
+                    self.assertClean(env, "engine-")
+                    self.assertEqual({n: env[n] for n in (*keep, "ANTHROPIC_BASE_URL", "GH_TOKEN") if n in env}, want)
+        self.assertNotIn("proxy.example", tmux("list-panes", "-a", "-F", "#{pane_start_command}"), "an address with a password is on no command line")
+
     def test_headless(self):
         r = script("fleet/headless.sh", "job1", str(TMP / "brief.md"), "--repo", str(TMP / "repo"), "--wait")
         env = self.given("claude", r)
@@ -175,11 +198,11 @@ class Env(unittest.TestCase):
     def test_a_delegate_in_print_mode(self):
         r = script("fleet/delegate.sh", "--engine", "agy", "--dir", str(TMP / "repo"), str(TMP / "brief.md"))
         self.assertIn("status=ok", r.stdout, r.stderr)
-        self.assertClean(self.given("agy", r))
+        self.assertClean(self.given("agy", r), "engine-")
 
     def lane(self, **env: str) -> tuple[dict[str, str], str]:
         p = subprocess.Popen(["bash", str(HERE / "delegate.sh"), "--interactive", "--engine", "agy", "--dir", str(TMP / "repo"), str(TMP / "brief.md")],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | OUTSIDE | {"PATH": f"{BIN}:{os.environ['PATH']}"} | env)  # fmt: skip
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | OUTSIDE | ENGINES | {"PATH": f"{BIN}:{os.environ['PATH']}"} | env)  # fmt: skip
         try:  # the stand-in never shows a prompt, which the script would wait a minute for
             env = self.given("agy")
             return env, tmux("list-panes", "-s", "-t", "engines", "-F", "#{pane_start_command}")
@@ -189,7 +212,7 @@ class Env(unittest.TestCase):
             tmux("kill-session", "-t", "engines")
 
     def test_a_delegate_in_a_window(self):
-        self.assertClean(self.lane()[0])
+        self.assertClean(self.lane()[0], "engine-")
 
     def test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that(self):
         keep = {"HTTPS_PROXY": "http://user:pa ss@proxy.example:8080", "NODE_EXTRA_CA_CERTS": "/etc/ca.pem"}
@@ -220,12 +243,17 @@ MUTANTS = [
     ("fleet/launch.sh", "${NO_KEY_ENV}", "", "Env.test_launch_drops_them_whatever_opens_the_window"),
     ("hooks/klepsydra-launch.sh", 'cmd="env ${NO_KEY_ENV}$cmd"', ":", "Env.test_the_walls_own_start"),
     ("fleet/headless.sh", 'read -ra envargs <<<"$NO_KEY_ENV"', "envargs=()", "Env.test_headless"),
-    ("fleet/delegate.sh", '  unset -v "${API_ENV[@]}" "${NET_ENV[@]}"\n', "", "Env.test_a_delegate_in_print_mode"),
-    ("fleet/delegate.sh", '    engine_env\n    export -n', "    export -n", "Env.test_a_delegate_in_a_window"),
-    ("fleet/delegate.sh", 'export "${keep[@]}"', ":", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
+    ("hooks/klepsydra-launch.sh", "if [[ $tool == agy || $tool == copilot ]]; then", "if [[ $tool == agy ]]; then", "Env.test_the_walls_own_start_of_an_engine"),
+    ("hooks/klepsydra-launch.sh", "if [[ $tool == agy || $tool == copilot ]]; then", "if [[ $tool == copilot ]]; then", "Env.test_the_walls_own_start_of_an_engine"),
+    ("hooks/klepsydra-launch.sh", "env FLEET_DEFAULT_CONFIG=%q bash %q __engine %s' \"$DEFAULT_CONFIG\"", "bash %q __engine %s'", "Env.test_the_walls_own_start_of_an_engine"),
+    ("fleet/lib.sh", '"${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"', '"${ENGINE_ENV[@]}"', "Env.test_a_delegate_in_print_mode"),
+    ("fleet/lib.sh", '"${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"', '"${!COPILOT_PROVIDER@}"', "Env.test_a_delegate_in_print_mode"),
+    ("fleet/lib.sh", '  unset -v "${API_ENV[@]}" "${NET_ENV[@]}"', "  unset -v", "Env.test_a_delegate_in_print_mode"),
+    ("fleet/delegate.sh", '    engine_env "$FLEET_DEFAULT_CONFIG"\n    export -n', "    export -n", "Env.test_a_delegate_in_a_window"),
+    ("fleet/lib.sh", 'export "${keep[@]}"', ":", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
     ("fleet/delegate.sh", 'FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" bash', "bash", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
-    ("fleet/delegate.sh", '-u KERYX_VOICE \\\n    FLEET_DEFAULT', '-u KERYX_VOICE "$(engine_env; env | grep PROXY=)" \\\n    FLEET_DEFAULT', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
-    ("fleet/delegate.sh", '--args "${NET_ENV[@]}"', '--args "${NET_ENV[@]}" "${API_ENV[@]}"', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
+    ("fleet/delegate.sh", '-u KERYX_VOICE \\\n    FLEET_DEFAULT', '-u KERYX_VOICE "$(engine_env "$FLEET_DEFAULT_CONFIG"; env | grep PROXY=)" \\\n    FLEET_DEFAULT', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
+    ("fleet/lib.sh", '--args "${NET_ENV[@]}"', '--args "${NET_ENV[@]}" "${API_ENV[@]}"', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
 ]  # fmt: skip
 
 

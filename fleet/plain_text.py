@@ -53,8 +53,8 @@ def written(ch: str) -> str:
     return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}"
 
 
-def belongs(ch: str, before: str, rtl: bool) -> bool:
-    """Whether writing needs the invisible CH after BEFORE, what was kept up to it."""
+def belongs(ch: str, before: str, rtl: bool, first: bool) -> bool:
+    """Whether writing needs the invisible CH after BEFORE, what was kept up to it, or as the FIRST."""
     last = before[-1:]
     seen = last != "" and not invisible(last)
     if ch in SELECTORS:
@@ -65,7 +65,7 @@ def belongs(ch: str, before: str, rtl: bool) -> bool:
         base = before[-2:-1] if last in SELECTORS else last if seen else ""
         return base > "\x7f"
     if ch in MARKS:
-        return rtl and seen
+        return rtl and (seen or first)
     return False
 
 
@@ -86,7 +86,7 @@ def clean(data: bytes) -> tuple[str, int]:
         cat = unicodedata.category(ch)
         if ch == "\u00ad" or (ch == "\ufeff" and i == 0):
             changed += 1
-        elif ch not in "\t\n" and (cat == "Cc" or cat == "Cs" or (invisible(ch) and not belongs(ch, kept, rtl))):
+        elif ch not in "\t\n" and (cat == "Cc" or cat == "Cs" or (invisible(ch) and not belongs(ch, kept, rtl, not out))):
             out.append(written(ch))
             kept = ""
             changed += 1

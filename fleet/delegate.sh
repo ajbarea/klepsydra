@@ -98,19 +98,6 @@ scope_prefix() { # NAME
   SCOPE_ARGV=("$run" --user --scope --collect -q --unit="fleet-delegate-$1-$(date +%s)" "${slice[@]}"
     -p MemoryMax="${FLEET_DELEGATE_MEM_MAX:-3G}" -p MemorySwapMax=0 -p TasksMax=256 "${rank[@]}")
 }
-# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
-# and certificate variables ~/.claude/settings.json sets are kept for them too, and one file says it
-# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
-# address may hold a password.
-engine_env() {
-  local v
-  local -a keep=()
-  while IFS= read -r v; do [[ -z $v ]] || keep+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
-    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
-    "$FLEET_DEFAULT_CONFIG/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
-  unset -v "${API_ENV[@]}" "${NET_ENV[@]}"
-  (( ! ${#keep[@]} )) || export "${keep[@]}"
-}
 scoped() { # NAME CMD...
   scope_prefix "$1"
   shift
@@ -291,7 +278,7 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
     eng_settings "$kind" "$snap" "$settings" || { RUN_STATUS=error RUN_TEXT="the lock policy ($ENG_LOCK) cannot be read; nothing was started"; return; }
   fi
   eng_argv "$engine" print "$model" "$kind" "$settings" "$prompt" || { RUN_STATUS=error RUN_TEXT="no print lane for $engine"; return; }
-  (cd "$snap" && engine_env && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
+  (cd "$snap" && engine_env "$FLEET_DEFAULT_CONFIG" && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
   rc=$?
   RUN_TEXT=$(head -c "${FLEET_DELEGATE_OUT_MAX:-1048576}" "$dir/$engine.out" 2>/dev/null)
   if (( rc == 124 || rc == 137 )); then RUN_STATUS="timeout"; return; fi
@@ -670,7 +657,7 @@ case $sub in
     ;;
   __engine) # CMD...: a lane's engine, in its pane; this script's own names stay behind
     shift
-    engine_env
+    engine_env "$FLEET_DEFAULT_CONFIG"
     export -n TRACEPARENT FLEET_RUN_ID FLEET_BRIEFING FLEET_DEFAULT_CONFIG
     exec "$@"
     ;;

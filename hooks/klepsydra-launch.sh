@@ -417,6 +417,24 @@ NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_pr
   CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
 # shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
 printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
+# What agy and Copilot put above the login they keep, and the host or provider they then ask
+# (COPILOT_PROVIDER_* goes with these, by its prefix). A Claude session keeps them: its git and gh
+# may need a token. research(2026-12): `copilot help environment`; agy's help names none, so
+# Google's two usual names are here to be safe.
+ENGINE_ENV=(COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_GH_HOST GH_HOST GEMINI_API_KEY GOOGLE_API_KEY)
+# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
+# and certificate variables that DIR's (~/.claude) sets are kept for them too, and one file says it
+# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
+# address may hold a password.
+engine_env() { # DIR
+  local v
+  local -a keep=()
+  while IFS= read -r v; do [[ -z $v ]] || keep+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
+    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
+    "$1/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
+  unset -v "${API_ENV[@]}" "${NET_ENV[@]}" "${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"
+  (( ! ${#keep[@]} )) || export "${keep[@]}"
+}
 # --- end outside api ---
 
 # --- config folders: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---
@@ -571,6 +589,12 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     # this shell or the tmux server reaches an interactive session.
     cmd="env ${NO_KEY_ENV}$cmd"
     keycheck=1
+  fi
+  # Nor does an engine's; it gets its proxy from the settings, read in the pane (__engine).
+  if [[ $tool == agy || $tool == copilot ]]; then
+    local self
+    self=$(readlink -f -- "$0") || fail "The launcher cannot find itself."
+    printf -v cmd 'env FLEET_DEFAULT_CONFIG=%q bash %q __engine %s' "$DEFAULT_CONFIG" "$self" "$cmd"
   fi
   # The voice is this session's alone: into its command, and out of a tmux
   # server this launch may start, whose environment every later pane copies.
@@ -1108,6 +1132,7 @@ case ${1:-} in
     elif (( $# == 4 || $# == 5 )) && [[ $3 == claude ]]; then new "$2" claude "$4" "${5:-}"
     elif (( $# == 3 || $# == 4 )) && [[ $3 == copilot ]]; then new "$2" copilot "${4:-}"
     else (( $# == 2 )) || fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]"; new "$2"; fi ;;
+  __engine) shift; engine_env "$DEFAULT_CONFIG"; export -n FLEET_DEFAULT_CONFIG; exec "$@" ;; # CMD...: new's agy or Copilot, in its pane
   models) (( $# == 1 )) || fail "usage: klepsydra-launch.sh models"; models ;;
   engines) (( $# == 1 )) || fail "usage: klepsydra-launch.sh engines"; engines ;;
   signins | signin | signin-name | signout) signin_ready; exec bash -- "$SIGNIN" "$@" ;;

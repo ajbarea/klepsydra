@@ -230,7 +230,6 @@ run_job() { # NAME
   # and the reaper still run.
   trap 'stopping=1; [[ -n $cpid ]] && kill -TERM -- "$cpid" 2>/dev/null' TERM INT HUP
   : >"$dir/stream.jsonl"; : >"$dir/stderr.log"
-  printf '%s\n' "$CONTINUE" >"$dir/continue.md" || { flog ERROR "headless job not started: its folder takes no more text" event=fleet.headless.not_written name="$name"; exit 1; }
   while :; do
     (( stopping )) && { outcome=stopped; break; }
     now_cs; left_cs=$((deadline_cs - NOW_CS))
@@ -497,7 +496,9 @@ mkdir -p -- "$HDIR"
 dir=$HDIR/$name
 mkdir -- "$dir" 2>/dev/null || { err "a job named $name exists ($(tilde "$dir")); pick another name"; exit 2; }
 release() { rm -rf -- "${dir:?}"; }
-# The prompt: the headless rules, then the brief.
+# What a turn that ended early is told, and the prompt: the headless rules, then the brief. Both are
+# written here, not by the runner, whose failure would come after "started".
+printf '%s\n' "$CONTINUE" >"$dir/continue.md" || { release; err "$(tilde "$dir") takes no more text, so nothing starts"; exit 1; }
 { cat -- "$RULES" && printf '\n%s\n' "$text"; } >"$dir/brief.md" || { release; err "the brief could not be written whole in $(tilde "$dir"), so nothing starts"; exit 1; }
 plain_said "name=$name"
 wt=$repo/.claude/worktrees/headless-$name

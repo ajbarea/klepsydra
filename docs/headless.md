@@ -31,7 +31,8 @@ precedence](https://code.claude.com/docs/en/authentication#authentication-preced
 A tmux server keeps the environment of whoever started it and hands it to every
 later pane. A variable set for one command would so reach sessions started days
 later. Each start (`fleet launch` and what goes through it: recover, resume,
-fresh starts; the wall's own launch of Claude; `fleet delegate`; `fleet headless`)
+fresh starts; the wall's own launch of Claude, agy or Copilot; `fleet delegate`;
+`fleet headless`)
 therefore drops, by purpose:
 
 | What it does | Examples (all of them: `API_ENV` and `NET_ENV` in `fleet/lib.sh`) |
@@ -39,6 +40,10 @@ therefore drops, by purpose:
 | signs a request | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, client certificates |
 | says where it goes | `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and the other clouds' |
 | leads it there | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` |
+
+agy and Copilot also start without what they would use in place of their own login:
+`GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_PROVIDER_*` and the rest of `ENGINE_ENV`. A Claude
+session keeps those, since its git and `gh` may need them.
 
 To keep a proxy or a certificate, put it in the `env` block of
 `~/.claude/settings.json`:
@@ -50,8 +55,8 @@ To keep a proxy or a certificate, put it in the `env` block of
 Claude Code applies that block itself, to its own requests and to the commands it
 runs, and [recommends it](https://code.claude.com/docs/en/network-config) for sessions
 that do not start in your shell. `fleet accounts sync` copies it to the other
-accounts' folders, and `fleet delegate` hands agy and Copilot the proxy and
-certificate variables it finds there. `fleet headless` has a folder of its own:
+accounts' folders. agy and Copilot get the proxy and certificate variables found
+there, from `fleet delegate` and from the wall. `fleet headless` has a folder of its own:
 put the block in `~/.claude-api/settings.json` too. A gateway's `ANTHROPIC_BASE_URL`
 goes in the same block.
 

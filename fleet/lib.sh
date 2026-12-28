@@ -2657,6 +2657,24 @@ NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_pr
   CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
 # shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
 printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
+# What agy and Copilot put above the login they keep, and the host or provider they then ask
+# (COPILOT_PROVIDER_* goes with these, by its prefix). A Claude session keeps them: its git and gh
+# may need a token. research(2026-12): `copilot help environment`; agy's help names none, so
+# Google's two usual names are here to be safe.
+ENGINE_ENV=(COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_GH_HOST GH_HOST GEMINI_API_KEY GOOGLE_API_KEY)
+# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
+# and certificate variables that DIR's (~/.claude) sets are kept for them too, and one file says it
+# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
+# address may hold a password.
+engine_env() { # DIR
+  local v
+  local -a keep=()
+  while IFS= read -r v; do [[ -z $v ]] || keep+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
+    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
+    "$1/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
+  unset -v "${API_ENV[@]}" "${NET_ENV[@]}" "${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"
+  (( ! ${#keep[@]} )) || export "${keep[@]}"
+}
 # --- end outside api ---
 # The config folder headless jobs run on: its settings.json holds an apiKeyHelper
 # that prints the ant profile's short-lived access token.

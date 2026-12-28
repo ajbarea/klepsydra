@@ -58,6 +58,7 @@ TEXTS = {
     "\U0001f44d\U0001f3fd \U0001f1fa\U0001f1f8 \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
     "right to left": "\u05e9\u05dc\u05d5\u05dd run.sh\u200f (PR #12)\n\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \u0627\u0644\u0639\u0631\u0628\u064a\u0629 \u061c12",
     "joined scripts": "\u0915\u094d\u200d\u0937 \u0dc1\u0dca\u200d\u0dbb\u0dd3 \u0e20\u0e32\u0e29\u0e32\u200b\u0e44\u0e17\u0e22 \u1820\u180b \u845b\U000e0100",
+    "right to left from the first mark": "\u200f\u05e9\u05dc\u05d5\u05dd (a)",
     "accents": "na\u00efve cafe\u0301 \u20ac5\u00a0000 \u201cquoted\u201d \u2026 \u2714 \u250c\u2500\u2510 \u65e5\u672c\u8a9e\u3000\ud55c\uae00",
     "escapes written out": r"\x1b[31m \u202e \033[0m \n \t %s $'\e'",
 }
@@ -206,6 +207,8 @@ class Cleaned(unittest.TestCase):
             ("tag characters", "a\U000e0068\U000e0069", r"a\U000e0068\U000e0069"),
             ("a flag never ended", "\U0001f3f4\U000e0067\U000e0062", "\U0001f3f4\\U000e0067\\U000e0062"),
             ("a run of joiners", "\u5b57\u200d\u200d\u200c", "\u5b57\u200d\\u200d\\u200c"),
+            ("a mark after something written out", "\x1b\u200f\u05e9", "\\x1b\\u200f\u05e9"),
+            ("a run of marks at the start", "\u200f\u200f\u05e9", "\u200f\\u200f\u05e9"),
             ("a run of marks", "\u05e9\u200f\u200f\u200e", "\u05e9\u200f\\u200f\\u200e"),
             ("a run of selectors", "\u2764\ufe0f\ufe0f\U000e0100", "\u2764\ufe0f\\ufe0f\\U000e0100"),
             ("a joiner after something written out", "\u5b57\x1b\u200d", "\u5b57\\x1b\\u200d"),
@@ -408,12 +411,13 @@ def no_cleaner() -> Path:
     return d
 
 
-def small_files() -> None:
-    """No file grows past 8 KiB: a write is cut there and fails, as on a full disk."""
-    resource.setrlimit(resource.RLIMIT_FSIZE, (8192, 8192))
+def small_files(most: int = 8192) -> None:
+    """No file grows past MOST bytes: a write is cut there and fails, as on a full disk."""
+    resource.setrlimit(resource.RLIMIT_FSIZE, (most, most))
 
 
 SHORT = {"preexec_fn": small_files, "restore_signals": False}  # Python ignores SIGXFSZ, and so then do its children
+SHORTER = SHORT | {"preexec_fn": lambda: small_files(512)}  # less than what a headless turn that ended early is told
 
 
 class Handed(unittest.TestCase):
@@ -492,6 +496,16 @@ class Handed(unittest.TestCase):
                 r = self.run_(*args, more=SHORT)
                 self.assertFalse(self.got.exists(), r)
                 self.assertTrue(r.returncode or b"status=refused" in r.stdout, r)
+
+    def test_a_headless_job_whose_second_text_was_cut_is_not_started(self):
+        self.file.write_bytes(b"Do it.\n")
+        for args in ((), ("--wait",)):
+            with self.subTest(args):
+                r = self.run_("headless.sh", "h-second", self.file, "--repo", self.repo, *args, more=SHORTER)
+                self.assertEqual((r.returncode, r.stdout), (1, b""), r)
+                self.assertIn(b"takes no more text, so nothing starts", r.stderr)
+                self.assertFalse(self.got.exists())
+                self.assertFalse((STATE / "headless" / "h-second").exists())
 
     def test_a_brief_is_checked_as_it_goes_in(self):
         for data, said in ((b"\xef\xbb\xbf--help", b"cannot start with -"), (b"\xc2\xad \n", b"no brief"), (b"\x01" * 40000, b"holds")):
@@ -661,8 +675,11 @@ MUTANTS = [
     ("plain_text.py", "if ch in JOINERS:", "if False:", "Cleaned.test_real_text_is_unchanged"),
     ("plain_text.py", 'return base > "\\x7f"', "return seen", "Cleaned.test_what_nobody_can_see_is_written_out"),
     ("plain_text.py", "if ch in MARKS:", "if False:", "Cleaned.test_real_text_is_unchanged"),
-    ("plain_text.py", "return rtl and seen", "return seen", "Cleaned.test_what_nobody_can_see_is_written_out"),
-    ("plain_text.py", "return rtl and seen", "return rtl", "Cleaned.test_what_nobody_can_see_is_written_out"),
+    ("plain_text.py", "return rtl and (seen or first)", "return seen or first", "Cleaned.test_what_nobody_can_see_is_written_out"),
+    ("plain_text.py", "return rtl and (seen or first)", "return rtl", "Cleaned.test_what_nobody_can_see_is_written_out"),
+    ("plain_text.py", "(seen or first)", "seen", "Cleaned.test_real_text_is_unchanged"),
+    ("plain_text.py", "rtl, not out)", 'rtl, kept == "")', "Cleaned.test_what_nobody_can_see_is_written_out"),
+    ("headless.sh", '>"$dir/continue.md" || {', '>"$dir/continue.md"; false && {', "Handed.test_a_headless_job_whose_second_text_was_cut_is_not_started"),
     ("plain_text.py", "for c in text if c not in MARKS", "for c in text", "Cleaned.test_what_nobody_can_see_is_written_out"),
     ("plain_text.py", 'out.append(written(ch))\n            kept = ""', "out.append(written(ch))", "Cleaned.test_what_nobody_can_see_is_written_out"),
     ("plain_text.py", "FLAG.match(text, i)", "None", "Cleaned.test_real_text_is_unchanged"),

@@ -213,15 +213,16 @@
 - **Next**: PR #1176: a fresh review, green CI, merge. The app needs a build, the fleet scripts an install.
 
 ## Branch fix/plain-text: a message arrives as text, and a worker starts with no address or proxy of another's
-- **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. The same `plain_text` cleans what goes in without a paste: `launch.sh`'s brief (its copy in `briefs/given-SESSION.txt`), a headless brief, a delegate's `TASK.md`, and `handoff.py`'s render. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's Claude start, delegate and headless drop.
+- **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. The same `plain_text` cleans what goes in without a paste: `launch.sh`'s brief (its copy in `briefs/given-SESSION.txt`), a headless brief, a delegate's `TASK.md`, and `handoff.py`'s render. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's own starts, delegate and headless drop; `engine_env`, in the same block, is what agy and Copilot get, from the wall and from delegate.
 - **Decided**:
   - Written out, not dropped: the reader sees what was in a log. One character at a time, no sequence is parsed. A carriage return is a line break, as tmux sends every line break of a paste as one.
   - Invisible characters stay only where a script or an emoji needs them. Soft hyphens and a leading byte order mark go.
   - tmux 3.7 escapes a paste itself, 3.4 (here) to 3.6 do not; no `-S`, which older versions refuse.
-  - A proxy is kept in `~/.claude/settings.json`'s `env`, where Claude Code's docs put it. agy and Copilot get its proxy and certificate variables from the same block, read inside the pane (`delegate.sh __engine`), never on a command line.
+  - A proxy is kept in `~/.claude/settings.json`'s `env`, where Claude Code's docs put it. agy and Copilot get its proxy and certificate variables from the same block, read inside the pane (`__engine` in `delegate.sh` and in the launcher), never on a command line.
   - A write that fails stops the send or the start (`test_a_file_that_is_handed_on_was_written_whole` reads every script for one that does not).
 - **Verify**: `python3 -I fleet/test_plain_text.py`, `python3 -I fleet/test_worker_env.py`, each with `--mutate`; `make test-cap`, `make test-delegate`, `make test-launch`, `make test-headless`.
-- **Next**: green CI, review, merge, `make install-fleet` (the launcher is a copy). The app needs no build.
+- **Reviewed**: r1 (fresh Opus): 7 findings, all fixed. r2 (fresh Opus, 452fb895): 0 Blocking, 2 Should-fix, 2 nits, all fixed in the commit after it.
+- **Next**: one verify pass, green CI, merge, `make install-fleet` (the launcher is a copy). The app needs no build.
 
 ## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
 - **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.
