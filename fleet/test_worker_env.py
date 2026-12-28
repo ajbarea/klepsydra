@@ -250,7 +250,7 @@ MUTANTS = [
     ("fleet/lib.sh", '"${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"', '"${!COPILOT_PROVIDER@}"', "Env.test_a_delegate_in_print_mode"),
     ("fleet/lib.sh", '  unset -v "${API_ENV[@]}" "${NET_ENV[@]}"', "  unset -v", "Env.test_a_delegate_in_print_mode"),
     ("fleet/delegate.sh", '    engine_env "$FLEET_DEFAULT_CONFIG"\n    export -n', "    export -n", "Env.test_a_delegate_in_a_window"),
-    ("fleet/lib.sh", 'export "${keep[@]}"', ":", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
+    ("fleet/lib.sh", 'export "${net_kept[@]}"', ":", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
     ("fleet/delegate.sh", 'FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" bash', "bash", "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
     ("fleet/delegate.sh", '-u KERYX_VOICE \\\n    FLEET_DEFAULT', '-u KERYX_VOICE "$(engine_env "$FLEET_DEFAULT_CONFIG"; env | grep PROXY=)" \\\n    FLEET_DEFAULT', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),
     ("fleet/lib.sh", '--args "${NET_ENV[@]}"', '--args "${NET_ENV[@]}" "${API_ENV[@]}"', "Env.test_a_delegate_keeps_the_proxy_the_settings_name_and_only_that"),

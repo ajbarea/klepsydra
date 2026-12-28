@@ -428,12 +428,12 @@ ENGINE_ENV=(COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_GH_HOST GH_HOST G
 # address may hold a password.
 engine_env() { # DIR
   local v
-  local -a keep=()
-  while IFS= read -r v; do [[ -z $v ]] || keep+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
+  local -a net_kept=()
+  while IFS= read -r v; do [[ -z $v ]] || net_kept+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
     | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
     "$1/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
   unset -v "${API_ENV[@]}" "${NET_ENV[@]}" "${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"
-  (( ! ${#keep[@]} )) || export "${keep[@]}"
+  (( ! ${#net_kept[@]} )) || export "${net_kept[@]}"
 }
 # --- end outside api ---
 
