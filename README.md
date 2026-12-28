@@ -1246,7 +1246,8 @@ every light (1.4.3), every pair apart in OKLab by 0.08 or more, and by
 Oliveira and Fernandes 2009); the closest is DiceBear's 0.016 under
 deuteranopia. Kourai's canon colours are kept as they are, though the theme's
 nearest pair is 0.035 (under the 0.08 bar) and 0.014 under tritanopia (under the
-0.015 bar). The tests check only Professions and DiceBear against these bars. A colour never
+0.015 bar). The tests hold Professions and DiceBear to these bars, and
+of Kourai only Aletheia's green, to 0.07 and 0.015. A colour never
 carries a character alone: the name and face do (1.4.1).
 
 The tmux windows take the theme's colours too. The overlay writes the theme
