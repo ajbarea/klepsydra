@@ -8,6 +8,9 @@ import { readable } from "./sessionview.js";
 /** How near the top of what is read the next older piece is asked for, in heights of the view. */
 const AHEAD = 1.5;
 
+/** How far under the pinned head the current message opens. */
+const GAP = 8;
+
 const UNSEEN = { last: -1, words: [], at: -Infinity };
 
 /**
@@ -56,13 +59,22 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const what = words && top(words) + words.offsetHeight > 1 ? words : el;
     const spot = (e) => ({ at: top(e), high: e.offsetHeight, wide: e.offsetWidth });
     // The current message's own spot too: when the next one comes it goes up there, also from under a question, or while the words are hidden.
-    place = what ? { el: what, ...spot(what), first: what === firstNow(), message: spot($(".view-message")) } : null;
+    // `first`: the current part is read from its first line. `free`: the head's height while it is not pinned yet.
+    place = what ? { el: what, ...spot(what), first: what === firstNow() && top(what) >= 0, message: spot($(".view-message")), free: on() ? null : head.offsetHeight } : null;
   }
 
   /** Put it back where it stood; within a message whose lines now break elsewhere, as far down in it. */
   function keep() {
-    if (!place?.el.isConnected || !place.el.checkVisibility() || !shown()) return;
+    if (!place || !shown()) return;
+    if (on() && place.free !== null) { // the first piece pinned the head: the words stay where they are on the screen
+      for (const p of [place, place.message]) p.at += place.free - head.offsetHeight;
+      const under = place.first ? GAP - place.at : 0; // but clear of the head, which is a little higher once pinned
+      if (under > 0) for (const p of [place, place.message]) p.at += under;
+      place.free = null;
+    }
+    if (place.first) place.el = firstNow(); // so a question that came stands there, not out of sight above
     const { el, at, high, wide } = place;
+    if (!el.isConnected || !el.checkVisibility()) return;
     const broken = at < 0 && high && el.offsetWidth !== wide; // its lines break elsewhere now
     text.scrollTop += tops()(el) - (broken ? (at * el.offsetHeight) / high : at);
   }
@@ -84,15 +96,9 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   function held(change, moved = () => null) {
     if (shape() !== laid) settle();
     note();
-    const [was, high] = [on(), head.offsetHeight];
-    const starts = was && place?.first && place.at >= 0; // the current part is read from its first line
     const read = place?.el;
     change();
-    if (place) {
-      if (starts) place.el = firstNow(); // so a question that comes stands there, not out of sight above
-      if (!was && on()) place.at += high - head.offsetHeight; // the first piece pins the head: the words stay where they are on the screen
-      place = moved(read) ?? place;
-    }
+    if (place) place = moved(read) ?? place;
     keep();
     laid = shape();
     note();
@@ -245,7 +251,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   }, { passive: true });
   text.addEventListener("wheel", reach, { passive: true }); // at the very top nothing scrolls: a piece that could not be read is asked for again
   newest.addEventListener("click", () => {
-    const to = atNow() ? (text.clientHeight - head.offsetHeight) * 0.8 : 8; // up: some of the current one stays in sight; down: the gap it opens with
+    const to = atNow() ? (text.clientHeight - head.offsetHeight) * 0.8 : GAP; // up: some of the current one stays in sight; down: as it opens
     text.scrollTop += tops()(firstNow()) - to;
     note();
     mark();
@@ -275,6 +281,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     list.replaceChildren();
     draw();
     laid = shape();
+    note();
     mark();
   }
 
@@ -317,7 +324,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
         draw();
       }, (el) => {
         const [to, over] = [drawn(went), now.contains(el) && el.compareDocumentPosition(shownWas) & Node.DOCUMENT_POSITION_FOLLOWING];
-        return to && (el === shownWas || over) ? { el: to, ...place.message } : null; // the message is what is read, also with a question or an error over it
+        return to && (el === shownWas || over) ? { el: to, ...place.message, message: place.message, free: place.free } : null; // the message is what is read, also with a question or an error over it
       });
       if (newer && shown()) ask("newer");
       else due ||= newer;

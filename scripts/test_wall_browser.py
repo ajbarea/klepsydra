@@ -2494,6 +2494,53 @@ def chat_keeps_its_place(wall):
         page.close()
     wall.check(not bad, "messages that come while the character stands alone leave the words where they stood", bad)
 
+    # The character alone while nothing is said, only shown anew, or a question comes and goes: the first line comes back where it stood.
+    # So it does where the first piece came while the words were hidden, and a little above the message when the next one comes.
+    bad, opened = [], None
+    for case in ("shown anew", "a question came and went", "an error", "first piece while hidden", "a little above"):
+        page, snap, card = made()
+        if case == "first piece while hidden":
+            page.evaluate("() => { window.__late = 1200; }")
+        opens(page, card)
+        first = "The current an"
+        if case != "first piece while hidden":
+            page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+        settled(page)
+        if case == "a little above":
+            up(page, 32)
+        if case != "a little above":
+            page.locator("#portrait .view-grip").focus()
+            page.keyboard.press("End")  # to its limit first: the words are as narrow as when they come back
+            settled(page)
+        was = page.evaluate(where, first)
+        if case != "a little above":
+            for _ in range(2):
+                page.keyboard.press("End")
+            page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+        if case == "a little above":
+            page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Step.', at: null }); }")
+            card["said"] = {"text": "Step.", "at": now - 5}
+        elif case == "a question came and went":
+            card |= {"status": "needs_you", "reason": "approve Bash"}
+            sends(page, snap)
+            page.wait_for_timeout(100)
+            card |= {"status": "working", "reason": None}
+        elif case == "an error":
+            card |= {"status": "error", "error": "It stopped."}
+        sends(page, snap)
+        page.wait_for_timeout(100)
+        if case == "first piece while hidden":
+            page.wait_for_function("document.querySelector('.view-chat').children.length > 5")
+        if case != "a little above":
+            page.locator("#portrait .view-back").click()
+        settled(page)
+        got = page.evaluate("() => Math.round((document.querySelector('.view-error').checkVisibility() ? document.querySelector('.view-error') : [...document.querySelectorAll('.chat-words, .view-message')].find((e) => e.textContent.startsWith('The current an'))).getBoundingClientRect().top)")
+        opened = was if case == "shown anew" else opened
+        if abs(got - (opened if case == "first piece while hidden" else was)) > 1:  # it opens there once the head is pinned
+            bad.append((case, was, got, opened))
+        page.close()
+    wall.check(not bad, "the words come back, and a message goes up, with the first line where it stood", bad)
+
     # The first read failed and the words are hidden: nothing is asked for until they are back.
     page, snap, card = made()
     page.evaluate("() => { window.__broken = true; }")
