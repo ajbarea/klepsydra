@@ -1027,14 +1027,16 @@ def same_cards(n):
     return json.dumps({"at": demo["at"], "sessions": sessions, "speaking": None})
 
 
-BARS = """() => {
-  const bar = document.querySelector('.bar');
-  const was = bar.dataset.density;
-  const h = {};
-  for (const d of ['comfortable', 'compact']) { bar.dataset.density = d; h[d] = bar.getBoundingClientRect().height; }
-  bar.dataset.density = was;
-  return h;
-}"""
+def bar_heights(page, width):
+    """[comfortable, compact]: the bar's height in each size at `width`. Each size is picked, as in Settings, so the
+    page fits the bar to it before the height is read: one size's fit says nothing of the other's (#1214)."""
+    page.set_viewport_size({"width": width, "height": 2000})
+    page.wait_for_function(f"innerWidth === {width}")
+    tall = []
+    for density in ("comfortable", "compact"):
+        pick(page, density)
+        tall.append(page.evaluate("Math.round(document.querySelector('.bar').getBoundingClientRect().height)"))
+    return tall
 
 
 def bar_of_comfortable(wall):
@@ -1042,37 +1044,49 @@ def bar_of_comfortable(wall):
     be a line taller than the compact one it is looking at."""
     cards, body = 5, same_cards(5)
     page = wall.open(1400, 2000, cards, body)
-    # With the view settings behind the gear the bar wraps only
-    # below the two-column widths, so the case runs on one column there.
-    width = next(
-        (
-            w
-            for w in range(700, 1500, 5)
-            if page.set_viewport_size({"width": w, "height": 2000}) is None
-            and (h := page.evaluate(BARS))["comfortable"] > h["compact"] + 10
-        ),
-        None,
-    )
+    seen, width = [], None
+    for w in range(700, 1500, 5):
+        tall = bar_heights(page, w)
+        if not seen or seen[-1][1:] != tall:
+            seen.append([w, *tall])
+        if tall[0] > tall[1] + 10:
+            width = w
+            break
     page.close()
     if width is None:
-        wall.check(False, "a width where the comfortable bar is taller", None)
+        wall.check(False, "a width where the comfortable bar is taller: from each width, [width, comfortable, compact]", seen)
         return
     page = wall.open(width, 2000, cards, body)
-    pick(page, "comfortable")
-    page.wait_for_timeout(SETTLE_MS)
-    need = page.evaluate(
-        "Math.ceil(document.getElementById('wall').getBoundingClientRect().bottom)"
-    )
     pick(page, "auto")
-    bad = []
-    for h in range(need - 40, need + 10, 2):  # up from compact
-        got = wall.resize(page, width, h)
-        if got["density"] == "comfortable" and got["scrolls"]:
-            bad.append(h)
+    low, need, bad = 600, 2000, set()
+
+    def worn(height):
+        """What Auto wears in a window this tall, over four frames: read under the wrong bar, it goes back and forth."""
+        resized(page, width, height)
+        got = [page.evaluate(STATE)]
+        for _ in range(3):
+            page.evaluate("() => new Promise((r) => requestAnimationFrame(r))")
+            got.append(page.evaluate(STATE))
+        full = [g for g in got if g["density"] == "comfortable"]
+        if any(g["scrolls"] for g in full):
+            bad.add(height)
+        return "comfortable" if full else "compact"
+
+    ends = [worn(low), worn(need)]
+    if ends != ["compact", "comfortable"]:
+        wall.check(False, f"Auto goes from compact to comfortable between {low} and {need} px at {width}", ends)
+        page.close()
+        return
+    # To the lowest window Auto wears comfortable in: read under too low a bar, the cards scroll there.
+    while need - low > 2:
+        mid = (low + need) // 2
+        low, need = (low, mid) if worn(mid) == "comfortable" else (mid, need)
+    for h in range(need, need + 41, 8):  # and on, past a row of the bar
+        worn(h)
     wall.check(
         not bad,
-        f"the comfortable bar decides, {cards} cards at {width} (needs {need})",
-        bad[:8],
+        f"the comfortable bar decides, {cards} cards at {width} (from {need} px, bars {tall})",
+        sorted(bad),
     )
     page.close()
 
