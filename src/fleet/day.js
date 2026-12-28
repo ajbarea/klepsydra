@@ -2,7 +2,7 @@
 // session's states, long tool calls, commits and pushes, the heavy lock's
 // runs, and PRs and red CI runs by branch) and the wall's cards, as one fleet day. Pure: no DOM,
 // no clock of its own, so it tests under node.
-import { terminalKnown } from "./end.js";
+import { terminalKnown, titlesTab } from "./end.js";
 
 /** The hook's states as the clock draws them. */
 const FROM_HOOK = { new: "idle", working: "working", needs_you: "waiting_you", done: "idle", error: "error", ended: "ended" };
@@ -217,7 +217,7 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       // A terminal of its own (a pane, or a name Jump finds its tab by), for
       // every status alike: an agent of its own river; else a headless or
       // delegated run.
-      role: Boolean(s?.tmux?.pane) || s?.in_pane === true || terminalKnown(s) || who?.pane === true || Boolean(who?.name) ? "agent" : "run",
+      role: Boolean(s?.tmux?.pane) || s?.in_pane === true || terminalKnown(s) || who?.pane === true || titlesTab(who) ? "agent" : "run",
       // It ran in the orchestrator's pane (the snapshot's flag, else the day log's).
       orchestrator: Boolean(who ? who.orch : s?.orchestrator),
       now: nowState,
@@ -476,7 +476,7 @@ export function at(fd, t) {
 }
 
 /**
- * The words over Today for `window` ({start, end}, epoch seconds) in `tz`:
+ * The words over the Timeline for `window` ({start, end}, epoch seconds) in `tz`:
  * the last 24 hours now, or the span a replay shows, with weekdays when it
  * crosses midnight, so it always reads forward.
  */

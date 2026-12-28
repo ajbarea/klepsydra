@@ -203,7 +203,7 @@ export function drawerCharacters(sessions, cast, day) {
 /**
  * The session that holds the orchestrator's role: of the live ones flagged with it, the newest
  * started. During a handover the old holder and the new one (or a warm backup) both carry the
- * flag (view.rs `one_orchestrator_a_face`), and Today's row picks its holder the same way
+ * flag (view.rs `one_orchestrator_a_face`), and the Timeline's row picks its holder the same way
  * (orch.js). A tie goes to the larger id, as in view.rs. Null when none runs.
  */
 export function roleHolder(sessions) {
@@ -376,7 +376,7 @@ export function stripItems(sessions, cast, nowMs, before, speaking = null) {
 /** Whether the card can jump to the session's terminal, and why not: by its name, or by its tmux pane and Claude process. */
 function jumpable(s, native) {
   if (s.status === "ended") return { enabled: false, why: "session ended" };
-  if (!terminalKnown(s, native)) return { enabled: false, why: "no session name yet" };
+  if (!terminalKnown(s, native)) return { enabled: false, why: s.name ? "no terminal is known for it" : "no session name yet" };
   return { enabled: true, why: null };
 }
 

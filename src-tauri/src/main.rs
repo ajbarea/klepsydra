@@ -1068,6 +1068,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(fleet::Strip::default())
         .manage(fleet::Fleet::default())
         .manage(fleet::QueueFeed::default())
+        .manage(fleet::JobsFeed::default())
         .manage(fleet::NeedsFeed::default())
         .manage(fleet::CiFeed::default())
         .manage(fleet::HealthFeed::default())
@@ -1165,6 +1166,7 @@ fn main() {
             caption::caption_subscribe,
             caption::caption_place,
             caption::caption_press,
+            fleet::jobs_subscribe,
             fleet::queue_subscribe,
             fleet::needs_subscribe,
             fleet::ci_subscribe,
@@ -1187,6 +1189,7 @@ fn main() {
             fleet::ledger_today,
             fleet::reply_clip,
             fleet::session_message,
+            fleet::session_chat,
             launch::end_session,
             launch::interrupt_session,
             launch::start_wrapup,
@@ -1210,6 +1213,7 @@ fn main() {
             palette::set_palette,
             voices::get_voices_mode,
             voices::set_voices_mode,
+            voices::voices_settled,
             get_autostart,
             set_autostart,
             get_ping,
@@ -1311,6 +1315,7 @@ fn main() {
             raise_above_taskbar(&window);
             watch_grip(app.handle().clone());
             fleet::start(app.handle(), klepsydra_dir(app.handle()));
+            fleet::start_jobs(app.handle(), klepsydra_dir(app.handle()));
             fleet::start_queue(app.handle());
             // A Linux desktop may show no tray: with the meter hidden too, only
             // the wall leads back to Settings.

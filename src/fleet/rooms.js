@@ -202,9 +202,9 @@ const button = (doc, cls, text, label) => {
  * puts text on the clipboard; `onLayout(layout)` runs after each switch,
  * `onView(view)` after the view in the wall's place changes, which Amber
  * Door's drawer opening or shutting beside it does not;
- * `poolShows()` whether Today is on screen with its amber pool, which then
+ * `poolShows()` whether the Timeline is on screen with its amber pool, which then
  * answers a new ask itself, unless the drawer lies over it; `escapeHeld()`
- * whether Today takes Escape for itself first (a card, a pinned stream);
+ * whether the Timeline takes Escape for itself first (a card, a pinned stream);
  * `tips` is the page's tooltip (tips.js wireTips), which has Escape first while it shows.
  */
 export function createRooms({
@@ -224,6 +224,8 @@ export function createRooms({
   onLayout = () => {},
   onView = () => {},
   poolShows = () => false,
+  inSight = () => false, // whether session `id`'s card is whole on the screen, nothing over the page
+  announce = () => {},
   escapeHeld = () => false,
   tips = { shown: null, watch: () => {} },
   countAll = null, // how many cards are under the tab, where it counts them all and not only the working ones
@@ -253,6 +255,7 @@ export function createRooms({
   let before = null; // statuses at the last look
   const toastCtl = typeof toast?.show === "function" ? toast : createToast(toast, doc);
   let activeUndoToast = null;
+  let lastDone = null; // the item its Undo puts back
 
   const slot = el(doc, "div", "needs-slot"); // where the drawer holds the room
   const panel = createSidePanel({
@@ -308,7 +311,7 @@ export function createRooms({
     }
   }
 
-  /** Whether Esc has something else to do before it leaves Today: a drawer, a card, a pinned stream, a message, or the tip of another button. */
+  /** Whether Esc has something else to do before it leaves the Timeline: a drawer, a card, a pinned stream, a message, or the tip of another button. */
   const escTaken = () => (at.open && inDrawer()) || escapeHeld() || toastCtl.count() > 0 || Boolean(doc.activeElement?.closest?.("dialog[open]"))
     || tipOff(agentsPill);
   /** Whether a tip other than `mine`'s shows: Escape hides that first. */
@@ -362,8 +365,8 @@ export function createRooms({
     Promise.resolve()
       .then(() => copy(text))
       .then(
-        () => showToast("Copied the link."),
-        () => showToast(`Could not copy. The link is ${text}`),
+        () => showToast("Copied the link.", { key: "copy" }),
+        () => showToast(`Could not copy. The link is ${text}`, { key: "copy" }),
       );
     from?.focus?.();
   }
@@ -550,13 +553,13 @@ export function createRooms({
 
   // Every change of state, layout or width ends here, the side panel's own
   // open and shut too, so the caller always hears of a new view in the wall's
-  // place (Today's loop stops on leaving, and never for a drawer beside it).
+  // place (the Timeline's loop stops on leaving, and never for a drawer beside it).
   function settle() {
     paint();
     if (shown() === told) return;
     told = shown();
     onView(told);
-    paintKeys(); // Today, shown again, still holds the stream pinned before
+    paintKeys(); // the Timeline, shown again, still holds the stream pinned before
   }
   // At phone width Needs you is a page in every layout, and the drawer again past it.
   phone.addEventListener("change", () => setLayout(layout));
@@ -630,7 +633,10 @@ export function createRooms({
   function openUrl(url) {
     Promise.resolve()
       .then(() => openLink(url))
-      .catch((err) => showToast(`Not opened: ${err?.message ?? err}`));
+      .then(
+        () => showToast("", { key: "open" }),
+        (err) => showToast(`Not opened: ${err?.message ?? err}`, { key: "open" }),
+      );
   }
 
   function open(item) {
@@ -674,10 +680,12 @@ export function createRooms({
     if (r.ok) written(r.text);
     paint();
     if (!r.ok) {
-      if (r.why) showToast(`Not done: ${r.why}`);
+      if (r.why) showToast(`Not done: ${r.why}`, { key: "write" });
       return;
     }
-    showToast(`Done: ${item.title}`, { action: "Undo", onAction: undo, ms: UNDO_MS, onExpire: writer.expiry() });
+    showToast("", { key: "write" }); // the file takes the room's changes again
+    lastDone = item;
+    showToast(`Done: ${item.title}`, { key: "done", action: "Undo", onAction: undo, ms: UNDO_MS, onExpire: writer.expiry() });
   }
 
   async function undo() {
@@ -687,8 +695,10 @@ export function createRooms({
     if (r.ok) {
       written(r.text);
       paint();
-      showToast("Put back.");
-    } else if (r.why) showToast(`Not undone: ${r.why}`);
+      showToast("", { key: "write" });
+      // The row says it, to whoever is in the list; its title says it to a screen reader elsewhere.
+      if (!(at.open && focusRow(lastDone.key))) announce(`${lastDone.title} is back`);
+    } else if (r.why) showToast(`Not undone: ${r.why}`, { key: "write" });
   }
 
   const hideToast = () => {
@@ -696,15 +706,13 @@ export function createRooms({
     activeUndoToast = null;
   };
   const showToast = (text, opts = {}) => {
-    // One Undo at a time: the writer keeps only the newest Done's, so an older Undo toast goes.
-    if (opts.onExpire && activeUndoToast) toastCtl.dismiss(activeUndoToast, { immediate: true, runExpire: true });
     const item = toastCtl.show(text, opts);
     if (opts.onExpire) activeUndoToast = item;
     return item;
   };
 
   function jumpTo(id) {
-    toastCtl.clear();
+    showToast("", { key: `session:${id}` }); // its own message has done its work; an Undo or a failure waits on
     focusCard(id);
   }
 
@@ -882,24 +890,28 @@ export function createRooms({
       if (!snapshot) return;
       const events = transitions(before, sessions);
       before = new Map(sessions.map((s) => [s.session_id, s.status]));
-      const first = events[0];
+      // One in sight has said so: a finish on its card, a block in the Timeline's own pool, which rises with Answer in it.
+      const seen = ({ id, kind }) => !modal && !over() && (kind === "blocked" ? poolShows() : shown() === "agents" && inSight(id));
+      const told = events.filter((e) => !seen(e));
+      const first = told[0];
       if (!first) return;
-      const c = cards().find((x) => x.id === first.id);
-      // Today's own pool rises with Answer in it, so no room takes its place while it can be seen and pressed.
-      if (first.kind === "blocked" && !modal && poolShows() && !over()) return;
-      const name = c?.name ?? "A session";
       if (first.kind === "blocked" && autoOpens({ layout, typing: typing || edge.resizing, modal })) { // a drawer's edge in hand is as busy as typing
         setView("needs", { focus: false });
         focusRow(`s:${first.id}`);
         return;
       }
-      if (at.open || layout === "E")
-        showToast(first.kind === "blocked" ? `${name} needs you.` : `${name} finished.`, {
+      if (!at.open && layout !== "E") return;
+      // The first on top: past a full stack, the last go.
+      for (const { id, kind } of told.reverse()) {
+        const name = cards().find((x) => x.id === id)?.name ?? "A session";
+        showToast(kind === "blocked" ? `${name} needs you.` : `${name} finished.`, {
+          key: `session:${id}`,
           action: "Show card",
-          onAction: () => jumpTo(first.id),
-          jump: first.id,
+          onAction: () => jumpTo(id),
+          jump: id,
           ms: JUMP_MS,
         });
+      }
     },
     setLayout,
     pickLayout,
@@ -923,7 +935,7 @@ export function createRooms({
     },
     /** Whether key press `e` is the open drawer's and not the streams' beside it: any in the drawer or while it hides them, and Escape anywhere. */
     takesKey: (e) => at.open && (inside(e.target) || e.key === "Escape" || panel.view === "full"),
-    /** What took Escape in Today changed: the header's keys again. */
+    /** What took Escape in the Timeline changed: the header's keys again. */
     paintKeys,
     /** What the "?" sheet asks: the view the keys act on, and the one beside its drawer, whose keys come first while the focus is outside that. */
     keysAt: () => ({ view: at.open ? "needs" : at.base, beside: at.open && inDrawer() && panel.view !== "full" && !inside(doc.activeElement) ? at.base : null, layout }),

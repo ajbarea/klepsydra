@@ -50,6 +50,52 @@ pub struct QueueFeed(pub Hub<Webview>);
 #[derive(Default)]
 pub struct NeedsFeed(pub Hub<Webview>);
 
+/// The board's view (jobs.rs) and who follows it, managed as app state. It
+/// holds the queue file's text, so it is the app's own windows' alone: no phone
+/// route reads it.
+#[derive(Default)]
+pub struct JobsFeed {
+    hub: Hub<Webview>,
+    board: std::sync::Mutex<klepsydra_fleet::jobs::Board>,
+}
+
+impl JobsFeed {
+    /// Change the board and send its view when that is a new one. The lock is
+    /// held while sending, so two threads' views go out in order.
+    fn change(&self, f: impl FnOnce(&mut klepsydra_fleet::jobs::Board) -> Option<Value>) {
+        let Ok(mut board) = self.board.lock() else {
+            return;
+        };
+        if let Some(view) = f(&mut board) {
+            self.hub.publish(view);
+        }
+    }
+}
+
+/// A window follows the queue file's jobs from now on, starting with the latest.
+#[tauri::command]
+pub fn jobs_subscribe(
+    window: tauri::WebviewWindow,
+    feed: tauri::State<'_, JobsFeed>,
+    on_message: Channel<Value>,
+) {
+    feed.hub.subscribe(window.label(), Webview(on_message));
+}
+
+/// Keep the board's record in the data folder `dir`, and give it each change of
+/// what the CI watch reads. The queue file comes from [`start_queue`].
+pub fn start_jobs(app: &AppHandle, dir: Option<PathBuf>) {
+    use klepsydra_fleet::{ci, jobs};
+    app.state::<JobsFeed>().change(|board| {
+        *board = jobs::Board::new(dir.clone());
+        None
+    });
+    let follower = ci::Follower::of(ci::FILE, jobs::github);
+    follow_report(app, dir, follower, |app, reading| {
+        app.state::<JobsFeed>().change(|b| b.github(reading));
+    });
+}
+
 /// Who follows the CI watch's view (`ci.json`), managed as app state.
 #[derive(Default)]
 pub struct CiFeed(pub Hub<Webview>);
@@ -399,7 +445,15 @@ fn follow_list(app: &AppHandle, list: queue::List) {
                 queue::List::Needs => needs_source(&app),
             };
             follower.keep(by, voice);
-            if let Some(view) = follower.step(&path, wait) {
+            let view = follower.step(&path, wait);
+            if list == queue::List::Queue {
+                let (view, at) = (view.clone(), follower.written_at());
+                app.state::<JobsFeed>().change(|b| match view {
+                    Some(view) => b.queue(view, at, unix_now()),
+                    None => b.written(at),
+                });
+            }
+            if let Some(view) = view {
                 if let Ok(v) = serde_json::to_value(view) {
                     match list {
                         queue::List::Queue => app.state::<QueueFeed>().0.publish(v),
@@ -440,6 +494,28 @@ pub async fn reply_clip(app: AppHandle, id: String) -> Result<tauri::ipc::Respon
 pub async fn session_message(app: AppHandle, id: String) -> Result<Option<String>, String> {
     let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
     Ok(klepsydra_fleet::reply::message(&dir, &id))
+}
+
+/// A piece of session `id`'s conversation for its view (#1172): what is new
+/// since offset `after`, else what came before `before`, else the newest; None
+/// for a session with no file to read. The PC's own window only: the phone
+/// server has no such route. The file may sit across the distro's share, so
+/// the read has a thread of its own.
+#[tauri::command]
+pub async fn session_chat(
+    app: AppHandle,
+    id: String,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> Result<Option<klepsydra_fleet::chat::Page>, String> {
+    let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
+    let read = move || {
+        klepsydra_fleet::chat::piece(&dir, &id, crate::launch::opened_at, before, after).transpose()
+    };
+    tauri::async_runtime::spawn_blocking(read)
+        .await
+        .map_err(|e| format!("The conversation was not read: {e}"))?
+        .map_err(|e| format!("The conversation was not read: {e:?}"))
 }
 
 /// The ledger the receiver writes, managed as app state once it is open.

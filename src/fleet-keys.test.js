@@ -75,8 +75,8 @@ test("a button wears the keys that do what it does, and none when none does", ()
   assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.textContent, b.kbd.hidden, tip(b)], ["Escape T", "Esc", false, "Agents, Esc"]);
   wearKeys(b, keysTo("agents", "agents"), "Agents");
   assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.textContent, tip(b)], ["A", "A", "Agents, A"]);
-  wearKeys(b, keysTo("day", "day"), "Today");
-  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.hidden, tip(b)], [null, true, "Today"], "T leaves Today, so its button names no key there");
+  wearKeys(b, keysTo("day", "day"), "Timeline");
+  assert.deepEqual([b.getAttribute("aria-keyshortcuts"), b.kbd.hidden, tip(b)], [null, true, "Timeline"], "T leaves the Timeline, so its button names no key there");
   wearKeys(b, keysTo("settings", "agents"), "Settings");
   assert.deepEqual([b.getAttribute("aria-keyshortcuts"), tip(b)], ["Control+,", "Settings, Ctrl+,"]);
 });
@@ -117,4 +117,12 @@ test("no key is named by hand: a button wears it from the list", () => {
   for (const planted of ['<button aria-keyshortcuts="A">', 'b.setAttribute("aria-keyshortcuts", "A")', "<kbd>A</kbd>", '<kbd data-act="done">D</kbd>', 'b.title = "Close (Esc)";', 'title="Needs you (N)"', '{ title: "Settings (Ctrl+,)" }', 'open ? "Leave full screen (Esc)" : "Full screen"', 'done.title = writer ? "Remove this item (E)" : "Off"', 'b.setAttribute("title", "Done (E)")'])
     assert.equal(byHand(planted).length > 0, true, planted);
   for (const fine of ['<kbd data-act="done">E</kbd>', "<kbd>Ctrl</kbd> + scroll", 'title="Sessions (all)"']) assert.deepEqual(byHand(fine), [], fine);
+});
+
+test("a view's button says the view's name, then its key, and nothing else (#1175)", () => {
+  const html = readFileSync(new URL("./wall.html", import.meta.url), "utf8");
+  const views = [...html.matchAll(/<button[^>]*\bclass="vs-seg"[^>]*>/g)].map(([tag]) => ["id", "aria-label", "data-tip"].map((k) => tag.match(new RegExp(`\\b${k}="([^"]*)"`))?.[1]));
+  assert.deepEqual(views, [["agents-pill", "Agents", "Agents"], ["day-pill", "Timeline", "Timeline"]]);
+  assert.match(html, /<section id="water-clock"[^>]* aria-label="Timeline"/, "a screen reader hears it too");
+  assert.match(html, /data-view="day"[^>]*><span class="pt-name">Timeline</, "the phone's tab says the same");
 });

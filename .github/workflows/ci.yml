@@ -232,11 +232,19 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y strace mawk
           make test-forks
-      # The release scripts/shellcheck.sh pins, through uv.
+      # The release scripts/shellcheck.sh pins, through uv. Its dataflow analysis of the files over
+      # 3,000 lines needs about 20 GB, more than the runner's 16, and without the swap the runner
+      # shut down in the middle of it. research(2026-12): measured, 5 of 5 passed with 4 to 5 GB swapped.
       - name: Shell lint
         run: |
+          sudo fallocate -l 12G /lint.swap
+          sudo chmod 600 /lint.swap
+          sudo mkswap /lint.swap
+          sudo swapon /lint.swap
+          free -m
           pipx install uv==0.13.6
           make shellcheck FLEET_HEAVY_HELD=1
+          free -m
 
   # The whole fleet engine suite in one run (38 min on 11-19): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.
@@ -535,7 +543,17 @@ jobs:
       - name: cargo clippy
         working-directory: src-tauri
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # The Voices row's reading of keryx's config is compared with keryx's own code.
+      - name: Checkout keryx (parity source)
+        if: runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ajbarea/keryx
+          path: keryx
+          persist-credentials: false
       # The job keeps its name: branch protection requires it by that name.
       - name: cargo test
         working-directory: src-tauri
+        env:
+          KERYX_SRC: ${{ runner.os == 'Linux' && format('{0}/keryx/src', github.workspace) || '' }}
         run: cargo test --workspace

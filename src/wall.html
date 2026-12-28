@@ -36,7 +36,7 @@
         <!-- Two views of the fleet, one shown: a segmented control of toggle buttons. Icons: users and waves, README Credits. -->
         <div class="view-switch" role="group" aria-label="View">
           <button type="button" data-phone id="agents-pill" class="vs-seg" aria-pressed="true" aria-label="Agents" data-tip="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg></button>
-          <button type="button" data-phone id="day-pill" class="vs-seg" aria-pressed="false" aria-label="Today" data-tip="Today: the fleet's day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg></button>
+          <button type="button" data-phone id="day-pill" class="vs-seg" aria-pressed="false" aria-label="Timeline" data-tip="Timeline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg></button>
         </div>
         <!-- The cards' size, and the streams': the one saved choice, as Settings has it. Icons: README Credits. -->
         <div class="size-switch" id="size-switch" role="radiogroup" aria-label="Density">
@@ -60,8 +60,8 @@
     </div>
     <span id="theme-note" role="status"></span>
     <div class="bar-right">
-      <!-- Today's own controls (clock.js seats them over the streams on the phone wall). -->
-      <div class="day-ctl" id="day-ctl" role="group" aria-label="Today" hidden>
+      <!-- The Timeline's own controls (clock.js seats them over the streams on the phone wall). -->
+      <div class="day-ctl" id="day-ctl" role="group" aria-label="Timeline" hidden>
         <nav class="ranges" aria-label="Time range">
           <button type="button" data-phone data-range="day" aria-pressed="true">Day</button>
           <button type="button" data-phone data-range="rush" data-tip="The longest queue for the heavy test lock" aria-description="The longest queue for the heavy test lock">Rush</button>
@@ -104,7 +104,7 @@
   <section id="wall" class="wall" aria-labelledby="wall-title" tabindex="-1"></section>
   <!-- The finished cards, folded into one line once the wall is full (cardfit.js). -->
   <button type="button" id="done-strip" class="done-strip" data-phone aria-expanded="false" hidden><span class="mark"></span><b class="fold-count"></b><span class="fold-names"></span><svg class="fold-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>
-  <section id="water-clock" class="water-clock" aria-label="The fleet's day" tabindex="-1" hidden>
+  <section id="water-clock" class="water-clock" aria-label="Timeline" tabindex="-1" hidden>
     <header class="top">
       <div class="needs pool" id="wc-needs"></div>
       <p class="replay" id="wc-replay" role="status" hidden></p>
@@ -203,20 +203,26 @@
     <div class="stands" id="portrait-stands"><img class="full" alt="" /></div>
     <div class="told">
       <div class="view-text" tabindex="0" autofocus role="group" aria-labelledby="portrait-name">
-        <div class="caption">
-          <div><h2 id="portrait-name"></h2><p class="epithet"></p></div>
-          <p class="view-state"><span class="mark"></span><span class="words"></span></p>
+        <div class="view-head">
+          <div class="caption">
+            <div><h2 id="portrait-name"></h2><p class="epithet"></p></div>
+            <p class="view-state"><span class="mark"></span><span class="words"></span></p>
+          </div>
+          <h3 class="view-task"></h3>
         </div>
-        <h3 class="view-task"></h3>
-        <p class="view-ask" hidden></p>
-        <p class="view-error" hidden></p>
-        <p class="view-message"></p>
-        <p class="view-wrapup" hidden></p>
-        <section class="view-yours"><h4>You asked</h4><p class="view-prompt"></p></section>
-        <dl class="view-facts"></dl>
-        <p class="voice"></p>
+        <section class="view-chat" aria-label="Earlier messages" hidden></section>
+        <div class="view-now">
+          <p class="view-ask" hidden></p>
+          <p class="view-error" hidden></p>
+          <p class="view-message"></p>
+          <p class="view-wrapup" hidden></p>
+          <section class="view-yours"><h4>You asked</h4><p class="view-prompt"></p></section>
+          <dl class="view-facts"></dl>
+          <p class="voice"></p>
+        </div>
       </div>
       <div class="view-acts">
+        <button type="button" class="view-newest" hidden>Jump to newest</button> <!-- raw-ok: one part for every button is #1125's -->
         <button type="button" class="view-jump">Open terminal</button>
         <a class="view-remote" target="_blank" rel="noopener noreferrer" data-phone hidden>Open in Claude</a>
         <button type="button" class="view-play" data-phone hidden></button>
@@ -393,7 +399,7 @@
   <nav id="phone-tabs" class="phone-tabs" aria-label="Views">
     <button type="button" data-view="needs" aria-pressed="false"><span class="pt-name">Needs you</span> <span class="pt-count">0</span></button>
     <button type="button" data-phone data-view="agents" aria-pressed="true"><span class="pt-name">Agents</span> <span class="pt-count">0</span></button>
-    <button type="button" data-phone data-view="day" aria-pressed="false"><span class="pt-name">Today</span></button>
+    <button type="button" data-phone data-view="day" aria-pressed="false"><span class="pt-name">Timeline</span></button>
     <button type="button" class="look-open" data-phone aria-haspopup="dialog" aria-label="Settings" hidden></button>
   </nav>
 </body>

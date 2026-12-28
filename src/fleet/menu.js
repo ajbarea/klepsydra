@@ -1,5 +1,5 @@
 // The keys every menu on the wall answers (ARIA APG's menu and menu button
-// patterns): a card's session menu and Today's More.
+// patterns): a card's session menu and the Timeline's More.
 
 /** `menu`'s items in order, less those hidden or in a hidden group. */
 export const menuItems = (menu) => [...menu.querySelectorAll('[role^="menuitem"]')].filter((i) => !i.closest("[hidden]"));

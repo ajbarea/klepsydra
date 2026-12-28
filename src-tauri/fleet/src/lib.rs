@@ -2,6 +2,7 @@
 //! out. Kept free of Tauri so its tests run on any machine.
 
 pub mod bounded;
+pub mod chat;
 pub mod choice;
 pub mod ci;
 pub mod clear;
@@ -12,6 +13,8 @@ pub mod health;
 pub mod hidden;
 pub mod history;
 pub mod hub;
+pub mod jobfile;
+pub mod jobs;
 pub mod last_run;
 pub mod ledger;
 pub mod logfmt;

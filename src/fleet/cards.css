@@ -55,6 +55,12 @@
 .wall:not([data-density="compact"]) > .card.has-stand:is(.orchestrator, .has-loop):not(.slim) {
   min-height: max(var(--stand-h) - var(--stand-over) + var(--bar-h) + 4px, var(--least-h, 0px));
 }
+/* A worker's card shows it to the waist at least, whatever the card says (#1188): it starts there, so its first words move nothing. */
+:root:not(.served) .wall:not([data-density="compact"]) > .card.has-stand:not(.slim, .orchestrator, .has-loop) {
+  --waist: 0.62; /* of the art, from its top: the lowest belt of the eight */
+  --figure-h: calc(var(--stand-h) * var(--waist) - var(--stand-over) + var(--bar-h));
+  min-height: var(--figure-h);
+}
 /* The base: the state at its left, what the card can do at its right. It lies over the figure, whose feet it cuts. */
 .wall:not([data-density="compact"]) > .card > .actions {
   position: relative;
@@ -105,7 +111,7 @@
 .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim) .stage,
 .wall:not([data-density="compact"]) > .card:not(.has-stand, .slim, .orchestrator) .epithet { display: none; }
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) { background: linear-gradient(90deg, color-mix(in oklab, var(--on-card, var(--light)) 30%, var(--card-bg)), var(--card-bg) var(--text-from)) var(--card-bg); }
-.wall:not([data-density="compact"]) > .card.has-menu:not(.slim, .orchestrator) { min-height: 204px; } /* the open actions menu ends 48 px clear of Open terminal */
+.wall:not([data-density="compact"]) > .card.has-menu:not(.slim, .orchestrator) { min-height: max(204px, var(--figure-h, 0px)); } /* the open actions menu ends 48 px clear of Open terminal */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) header {
   height: auto;
   min-height: 0;

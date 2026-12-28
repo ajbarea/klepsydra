@@ -273,6 +273,18 @@ test("nothing but the launcher names wsl", () => {
   assert.equal(mentionsWsl('let x = "C:\\\\Windows\\\\System32\\\\wsl.exe";'), true);
 });
 
+// A chat can hold more than a card does: only the PC's own window reads one (#1172). A page the phone serves asks for nothing.
+const CHAT = "src-tauri/fleet/src/chat.rs";
+const CHAT_COMMAND = "src-tauri/src/fleet.rs";
+const readsChat = (text) => /\bchat::|\buse\s[^;]*\bchat\b/.test(text);
+
+test("a session's conversation is read by the app's own command alone, never by the phone's server", () => {
+  assert.ok(RUST.includes(CHAT) && RUST.includes(CHAT_COMMAND));
+  assert.deepEqual(RUST.filter((f) => f !== CHAT && readsChat(read(f))), [CHAT_COMMAND]);
+  for (const planted of ["crate::chat::piece(dir, id)", "use crate::{chat, reply};", "use klepsydra_fleet::chat::Page;"]) assert.equal(readsChat(planted), true, planted);
+  assert.match(read("src/fleet/wall.js"), /inTauri && !served \? tauri\("session_chat"/);
+});
+
 test("no shell or opener plugin is configured", () => {
   for (const f of CONFIG.filter((c) => c.endsWith("tauri.conf.json"))) assert.deepEqual(processPlugins(read(f)), [], f);
   assert.deepEqual(processPlugins('{"plugins":{"x":{"a":1},"shell":{}}}'), ["shell"]);
@@ -477,6 +489,7 @@ const NOT_SCANNED = {
   "statusline/fixtures/": "recorded status line payloads, data",
   "src-tauri/fleet/tests/fixtures/": "recorded OTLP exports, transcripts and ledger days, data",
   "src-tauri/fleet/tests/ledger_verify.rs": "runs the dev-only ledger-verify binary; a test, never in the app",
+  "src-tauri/fleet/tests/voices_rules.rs": "runs keryx's own config code to compare with; a test, never in the app",
   "src/fleet/faces/": "generated portraits and their license table, data",
   "src/fleet/fonts/": "the nameplate's bundled typeface and its licence, data",
   "src/fleet/themes/": "character themes, each a voice to name and face table, data",

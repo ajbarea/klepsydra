@@ -4,11 +4,12 @@
 // Streams mockup (docs/mockups/2026-12-01-water-clock/streams); fed a fleet
 // day by day.js. One rAF loop, only while the clock shows, the page is
 // visible and motion is allowed; reduced motion gets one still frame.
-import { OVERLAYS } from "./dom.js";
+import { focusLost, OVERLAYS } from "./dom.js";
 import { keyFor, keyRow, typingIn } from "./keys.js";
 import { setTip } from "./tips.js";
 import { resting } from "./rest.js";
 import { axisLabels, axisSize, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
+import { HARNESS_NAME } from "./chips.js";
 import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
@@ -60,7 +61,7 @@ const isLight = () => document.documentElement.dataset.scheme === "light";
 let light = isLight();
 const tone = (accent) => (light ? accentLight(accent) : accent);
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
-// The phone wall draws Today's controls TOUCH px tall under this query (wall.css has the
+// The phone wall draws the Timeline's controls TOUCH px tall under this query (wall.css has the
 // same one): the rows make room for them exactly where they are drawn that tall.
 const touchMQ = matchMedia("(max-width: 600px), (pointer: coarse)");
 const TOUCH = 44;
@@ -594,7 +595,7 @@ function keepFocus(rebuild) {
   const key = held?.dataset.focus, next = held?.dataset.focusNext;
   rebuild();
   if (key) queueMicrotask(() => {
-    if (root.contains(document.activeElement)) return;
+    if (!focusLost()) return; // still here, or handed on meanwhile, as to a new block's row in Needs you
     const find = (k) => k && root.querySelector(`[data-focus="${CSS.escape(k)}"]`);
     // Last, the timeline: a pinned river may have aged out with its Unpin.
     (find(key) || find(next) || find("plot"))?.focus({ preventScroll: true });
@@ -716,7 +717,7 @@ function rowWords(row) {
   return [r.orch ? `${r.holder}, orchestrator` : r.name, r.orch ? null : r.title, `${WORD[state].toLowerCase()} ${ageWords(state, S.win.end - since)}`].filter(Boolean).join(", ");
 }
 const ageWords = (state, age) => (state === "ended" || state === "done" ? `${dur(age)} ago` : `for ${dur(age)}`);
-const runsLive = () => S.headless.runs.filter((r) => r.span[1] >= S.win.end - 1 && LIVE.has(r.lastState));
+const runsLive = () => S.headless.runs.filter(laneLive);
 /** A small tag at the now edge, in the row's name strip: `t` is calm.js's word and tone, `detail` its time or count. */
 function tag(row, t, detail) {
   const e = el("div", `edge is-${t.tone}`);
@@ -1681,15 +1682,28 @@ const JOB_END = { success: "done", stalled: "stalled", "credit-exhausted": "cred
 function apiCount(h) {
   return h.jobsRead ? `${h.famCount.api} API jobs` : "API jobs unknown";
 }
+/** Whether `run` ever worked: one there since before the window did so before it. */
+const worked = (run) => run.segs.some((s) => s.state === "working") || run.segs[0]?.start <= S.win.start;
+/** An agy or Copilot job is one turn: that over, it is done, as its card says, though the hook says its process ended only a minute later. */
+const turnOver = (run) => run.fam !== "api" && run.lastState === "idle" && worked(run);
+/** Whether `run`'s own lane says it runs now. */
+const laneLive = (run) => run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState) && !turnOver(run);
+/** Whether `run` still runs: a job does until its end line, though its hook lane may idle between runs. */
+const runLive = (run) => laneLive(run) || run.job?.state === "running";
+/** How a run ended, or that it still runs; null when its log does not say. */
+function runResult(run) {
+  const j = run.job, live = runLive(run);
+  let end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
+  // Its process went while it worked or waited (stopped at its time limit, a crash, done with work still out), or it never worked. The log cannot say which.
+  if (!j && !live && run.lastState === "ended" && (!end || (end === "done" && !worked(run)))) end = "ended";
+  if (j && !live) end = j.state === "unknown" ? "end unknown" : JOB_END[j.result] ?? (j.result ? j.result.replaceAll("_", " ") : null);
+  return end ?? null;
+}
+/** What ran it: "Antigravity", "Copilot", or "API job" for a Claude job on the API's credit. */
+const runEngine = (run) => (run.fam === "api" ? "API job" : HARNESS_NAME[run.fam]);
 /** A run's lane label: its job's name, then how it ended (or that it still runs), then its spend. */
 function runLabel(run) {
-  const j = run.job;
-  // A job runs until its end line, though its hook lane may idle between runs.
-  const live = (run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState)) || j?.state === "running";
-  let end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
-  if (j && !live) end = j.state === "unknown" ? "end unknown" : JOB_END[j.result] ?? (j.result ? j.result.replaceAll("_", " ") : null);
-  const spend = jobSpend(j, live);
-  return [run.title, end, spend].filter(Boolean).join(" \u00b7 ");
+  return [run.title, runResult(run), jobSpend(run.job, runLive(run))].filter(Boolean).join(" \u00b7 ");
 }
 function drawHeadless(ctx, row) {
   const H = S.headless, cy = midY(row), W = L.plotW;
@@ -1900,6 +1914,12 @@ function fillDetail() {
     const { state, since } = nowState(r);
     mid.append(el("div", "nowline", `${WORD[state]} ${ageWords(state, S.win.end - since)}`));
   }
+  if (r.kind === "headless" && r.runs.length) {
+    const ul = el("ul", "runs"), last = r.runs.toReversed(); // the latest to start first
+    for (const u of last.slice(0, 6)) ul.append(el("li", null, `${u.title}, ${runEngine(u)}${runResult(u) ? `: ${runResult(u)}` : ""}`));
+    if (last.length > 6) ul.append(el("li", null, `and ${last.length - 6} more`));
+    mid.append(ul);
+  }
   const bar = el("div", "spent");
   const keys = el("div", "keys");
   for (const k of ["working", "tool_wait", "lock_wait", "waiting_you", "error", "idle", "done"]) {
@@ -2066,8 +2086,9 @@ function tell(row, t, box = tip) {
     box.append(el("h4", null, run.title || run.name));
     const s = segAt(run.segs, t);
     if (s) { box.append(el("div", "st", WORD[s.state])); box.append(el("div", null, `${hm(s.start)} to ${hm(s.end)}, ${dur(s.end - s.start)}`)); }
-    box.append(el("div", null, `${run.name}, ${run.repo || "no repo"}; ran ${hm(run.span[0])} to ${hm(run.span[1])}`));
-    const live = run.span[1] >= now - 1 && LIVE.has(run.lastState);
+    box.append(el("div", null, `${runEngine(run)}, ${run.repo || "no repo"}; ran ${hm(run.span[0])} to ${hm(run.span[1])}`));
+    const live = runLive(run), result = runResult(run);
+    if (result && !live) box.append(el("div", null, `Result: ${result}`));
     if (run.job) box.append(el("div", null, `Spend: ${jobSpend(run.job, live) ?? "unknown"}`));
     addEvents(box, run.events, t);
     return true;
@@ -2080,7 +2101,7 @@ function tell(row, t, box = tip) {
     const parts = Object.entries(by).map(([k, v]) => `${v} ${WORD[k].toLowerCase()}`);
     if (parts.length) box.append(el("div", "st", parts.join(", ")));
     const ul = el("ul");
-    for (const [u, s] of live.slice(0, 7)) ul.append(el("li", null, `${u.title}: ${WORD[s.state].toLowerCase()}`));
+    for (const [u, s] of live.slice(0, 7)) ul.append(el("li", null, `${u.title}, ${runEngine(u)}: ${WORD[s.state].toLowerCase()}`));
     if (live.length > 7) ul.append(el("li", null, `and ${live.length - 7} more`));
     box.append(ul);
     const fc = S.headless.famCount;
@@ -2297,7 +2318,7 @@ function frame(ts) {
   const flowing = moving && !S.dirtyTex && !S.dirtyOv && !glide && !held.size;
   if (!flowing || ts - drewAt >= FLOW_MS - 4) draw(ts, moving);
   // A kick() during this frame (a held key moves the view) already asked for
-  // the next one: never a second loop, and none once Today or the page hides.
+  // the next one: never a second loop, and none once the Timeline or the page hides.
   if ((moving || held.size) && !root.hidden && !idle()) {
     if (!raf) raf = requestAnimationFrame(frame);
   } else lastT = 0;
@@ -2321,7 +2342,7 @@ const rest = () => { if (idle()) { cancelAnimationFrame(raf); raf = 0; lastT = 0
 document.addEventListener("visibilitychange", rest);
 document.addEventListener("restchange", rest);
 reduceMQ.addEventListener("change", kick);
-// Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
+// The Timeline's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
 touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
 let rz = 0, wide = innerWidth;
 function refit(ts) {
