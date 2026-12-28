@@ -1,7 +1,7 @@
 // The conversation in the session view (#1172): older messages above the current one, read in pieces as they
 // are scrolled to, in the PC's own window. chat.js keeps their order; wall.js says which card is open.
 
-import { above, EMPTY, messagesIn, quiet, shows, withPage } from "./chat.js";
+import { above, after, EMPTY, quiet, reached, shows, withPage } from "./chat.js";
 import { say, syncChildren } from "./dom.js";
 import { readable } from "./sessionview.js";
 
@@ -22,11 +22,12 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   let talk = EMPTY;
   let asking = null; // the read under way, so that a piece is asked for once
   let again = false; // a newer message came during it
-  let fresh = 0; // messages that came in since the current one was last on screen
+  let seen = { last: -1, words: [] }; // what had been said when the current message was last on the screen
   let entries = new Map(); // what is drawn, by key
   let prepended = 0; // how many entries came in above the first piece: a key counts from there, so that nothing renames the rest
-  let carried = []; // messages the card showed that the file does not hold yet: they stand at the end until it does
-  let place = null; // what is read: its first element in sight under the head, where that stands, and how high it is
+  let carried = []; // messages the card showed that the file did not hold yet: they stand where they were said until it does
+  let place = null; // what is read: its first element in sight under the head, where that stands, and its size
+  let unread = false; // whether the first piece could not be read: the next message asks for it again
   let laid = ""; // the shape the place was taken in
 
   const on = () => talk !== EMPTY;
@@ -48,14 +49,17 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     if (!shown()) return;
     const top = tops();
     const el = [...list.children, ...now.children].find((e) => e.checkVisibility() && top(e) + e.offsetHeight > 1);
-    place = el ? { el, at: top(el), high: el.offsetHeight } : null;
+    const words = el?.querySelector(".chat-words"); // a Copy button's height is no part of a message
+    const what = words && top(words) + words.offsetHeight > 1 ? words : el;
+    place = what ? { el: what, at: top(what), high: what.offsetHeight, wide: what.offsetWidth } : null;
   }
 
   /** Put it back where it stood; within a message whose lines now break elsewhere, as far down in it. */
   function keep() {
     if (!place?.el.isConnected || !place.el.checkVisibility() || !shown()) return;
-    const { el, at, high } = place;
-    text.scrollTop += tops()(el) - (at < 0 && high ? (at * el.offsetHeight) / high : at);
+    const { el, at, high, wide } = place;
+    const broken = at < 0 && high && el.offsetWidth !== wide; // its lines break elsewhere now
+    text.scrollTop += tops()(el) - (broken ? (at * el.offsetHeight) / high : at);
   }
 
   /** The view has another shape (the window, the line between the two sides, the words hidden or back): the place holds. */
@@ -72,10 +76,13 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     if (shape() !== laid) settle();
     note();
     const [was, high] = [on(), head.offsetHeight];
+    const starts = was && place?.at >= 0 && place.el === firstNow(); // the current part is read from its first line
+    const read = place?.el;
     change();
     if (place) {
+      if (starts) place.el = firstNow(); // so a question that comes stands there, not out of sight above
       if (!was && on()) place.at += high - head.offsetHeight; // the first piece pins the head: the words stay where they are on the screen
-      place.el = moved(place.el) ?? place.el;
+      place.el = moved(read) ?? place.el;
     }
     keep();
     laid = shape();
@@ -92,8 +99,10 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       el.append(Object.assign(document.createElement("h4"), { textContent: "You" }), words);
       return el;
     }
+    el.append(words);
+    if (item.carried) return el; // its card may hold it cut: it can be copied once the file has it
     const button = Object.assign(document.createElement("button"), { type: "button", className: "chat-copy", textContent: "Copy" }); // raw-ok: one part for every button is #1125's
-    el.append(words, button);
+    el.append(button);
     return el;
   }
 
@@ -104,16 +113,21 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   }
 
   function draw() {
-    const lastAgent = talk.said.findLastIndex((s) => s.kind === "agent");
-    // The file has caught up once it holds the card's own message: what it still lacks then, it never had.
-    const caughtUp = lastAgent >= 0 && shows(talk.said[lastAgent].text, card?.message);
-    for (const c of carried) c.n = talk.said.findIndex((s, n) => n - prepended >= c.from && s.kind === "agent" && shows(s.text, c.raw));
-    const became = new Map(carried.filter((c) => c.n >= 0).map((c) => [c.key, `agent${c.n - prepended}`]));
-    carried = carried.filter((c) => c.n < 0 && !(caughtUp && lastAgent - prepended >= c.from));
-    const items = [
-      ...above(talk.said, { prompt: card?.prompt, message: card?.message }).map(({ item, n }) => ({ item, key: `${item.kind}${n - prepended}` })),
-      ...carried.map((c) => ({ item: { kind: "agent", text: c.raw, words: c.words }, key: c.key })),
-    ];
+    const { n: at, end } = reached(talk.said, card ?? {});
+    const became = new Map();
+    carried = carried.filter((c) => {
+      const inFile = (s, n) => n - prepended > c.after && n < end && s.kind === "agent";
+      let n = talk.said.findIndex((s, k) => inFile(s, k) && shows(s.text, c.raw));
+      // The file holds what the card said next, so it holds this one too: known by its time where its words do not tell.
+      if (n < 0 && at >= 0 && c.at) n = talk.said.findLastIndex((s, k) => inFile(s, k) && s.at && !after(s, c.at));
+      if (n >= 0) became.set(c.key, `agent${n - prepended}`);
+      return n < 0;
+    });
+    const items = above(talk.said, card ?? {}).map(({ item, n }) => ({ item, n: n - prepended, key: `${item.kind}${n - prepended}` }));
+    for (const c of carried) {
+      const next = items.findIndex((e) => e.n > c.after);
+      items.splice(next < 0 ? items.length : next, 0, { item: { kind: "agent", words: c.words, carried: true }, n: c.after, key: c.key });
+    }
     entries = new Map(items.map((e) => [e.key, e.item]));
     syncChildren(list, items, (e) => e.key, (e) => entry(e.item), (el, { item }) => {
       const words = item.words ?? (item.kind === "tools" ? quiet(item.count) : item.kind === "you" ? item.text : readable(item.text));
@@ -128,14 +142,27 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     fit(); // before the place is held: an observer would tell a frame late
     return became;
   }
-  const drawn = (key) => (key ? list.querySelector(`[data-key="${key}"]`) : null);
+  const drawn = (key) => (key ? list.querySelector(`[data-key="${key}"] .chat-words`) : null);
+
+  /** How many answers came since the current one was last on the screen, as far as the card has come: one's own words are no news. */
+  function fresh() {
+    const { n: at, end } = reached(talk.said, card);
+    const known = (text) => seen.words.some((words) => shows(text, words));
+    const filed = talk.said.filter((s, n) => n - prepended > seen.last && n < (at < 0 ? end : at + 1) && s.kind === "agent" && !known(s.text));
+    return filed.length + carried.filter((c) => !seen.words.includes(c.raw)).length + (at < 0 && card.message && !seen.words.includes(card.message) ? 1 : 0);
+  }
 
   /** One button for both ways: up to the older messages from the current one, else back down to it. */
   function mark() {
+    if (!shown()) return; // the character alone: what comes meanwhile is counted when the words are back
     const here = !on() || atNow();
-    if (here) fresh = 0;
+    if (here && on()) {
+      const { n: at, end } = reached(talk.said, card);
+      seen = { last: (at < 0 ? end - 1 : at) - prepended, words: [card.message, ...carried.map((c) => c.raw)].filter(Boolean) };
+    }
     newest.hidden = !on() || (here && !list.children.length);
-    const words = here ? "Earlier messages" : fresh ? `Jump to newest (${fresh} new)` : "Jump to newest";
+    const n = here ? 0 : fresh();
+    const words = here ? "Earlier messages" : n ? `Jump to newest (${n} new)` : "Jump to newest";
     if (newest.textContent !== words) newest.textContent = words;
     // From the current message Tab goes on to the view's own buttons, not up into the history.
     for (const b of list.querySelectorAll(".chat-copy")) b.tabIndex = here ? -1 : 0;
@@ -151,20 +178,22 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     let got = false;
     try {
       const page = await read(id, { before: what === "older" ? talk.older : null, after: what === "newer" ? talk.newer : null });
-      if (opening !== mine || !page) return; // shut since, or no file to read: the view stays as it is
-      if (what === "newer" && !page.anew) fresh += messagesIn(page.said); // mark() forgets them where the current message is read
+      if (opening !== mine || !Array.isArray(page?.said)) return; // shut since, or no file to read: the view stays as it is
       let became;
       held(() => {
         const had = talk.said.length;
         talk = withPage(talk, page, what);
-        if (page.anew) [prepended, carried] = [0, []];
+        if (page.anew) [prepended, carried, seen] = [0, [], { last: -1, words: [] }]; // another file: its entries are none of these
         else if (what === "older") prepended += talk.said.length - had;
         became = draw();
-      }, (el) => drawn(became.get(el.dataset.key)));
+      }, (el) => drawn(became.get(el?.closest("[data-key]")?.dataset.key)));
+      unread = false;
       again ||= page.more;
       got = true;
     } catch (err) {
-      if (opening === mine) failed(err);
+      if (opening !== mine) return;
+      unread = what === "newest";
+      failed(err);
     } finally {
       if (opening === mine) {
         asking = null;
@@ -217,7 +246,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
 
   function begin(c) {
     opening++;
-    [id, card, talk, asking, again, fresh, prepended, carried, place] = [c?.id ?? null, c, EMPTY, null, false, 0, 0, [], null];
+    [id, card, talk, asking, again, prepended, carried, place] = [c?.id ?? null, c, EMPTY, null, false, 0, [], null];
+    [seen, unread] = [{ last: -1, words: [] }, false];
     list.replaceChildren();
     draw();
     laid = shape();
@@ -237,20 +267,21 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     /** The open card as now painted; `fill` writes the current part. Its last message goes up into the conversation where it stood. */
     follow(c, fill) {
       const was = card;
+      const newer = c.id === id && (c.message !== was.message || c.messageAt !== was.messageAt || c.prompt !== was.prompt);
       if (c.id !== id || !on()) {
         card = c;
         fill();
+        if (newer && unread) ask("newest");
         return;
       }
-      const newer = c.message !== was.message || c.messageAt !== was.messageAt || c.prompt !== was.prompt;
       const shownWas = now.querySelector(".view-message");
       let went = null; // the key its last message has in the conversation
       if (c.message !== was.message && was.message) {
-        const n = talk.said.findLastIndex((s) => s.kind === "agent");
-        if (n >= 0 && shows(talk.said[n].text, was.message)) went = `agent${n - prepended}`;
+        const { n, end } = reached(talk.said, was);
+        if (n >= 0) went = `agent${n - prepended}`;
         else {
-          went = `carried${talk.said.length - prepended}-${carried.length}-${was.messageAt}`;
-          carried.push({ raw: was.message, words: shownWas.textContent, from: talk.said.length - prepended, key: went });
+          went = `carried${end - prepended}-${carried.length}-${was.messageAt}`;
+          carried.push({ raw: was.message, at: was.messageAt, words: shownWas.textContent, after: end - 1 - prepended, key: went });
         }
       }
       held(() => {

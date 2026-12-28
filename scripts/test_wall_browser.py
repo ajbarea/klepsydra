@@ -1939,7 +1939,7 @@ CHAT_AT = """() => {
   const words = [...v.querySelectorAll('.chat-words, .chat-tools, .view-message')].filter((el) => el.checkVisibility());
   const line = words.find((el) => el.getBoundingClientRect().bottom > head.bottom + 1);
   return { chat: chat.checkVisibility(), said: chat.children.length, line: line && [line.textContent.slice(0, 14), at(line)], message: at(v.querySelector('.view-message')), head: Math.round(head.bottom - p.top), headAt: Math.round(head.top - p.top),
-    newest: newest.checkVisibility() ? newest.textContent : null, reads: window.__reads.length, side: pane.scrollWidth > pane.clientWidth + 1, all: words.map((el) => el.textContent.slice(0, 14)) };
+    newest: newest.checkVisibility() ? newest.textContent : null, reads: window.__reads.length, side: pane.scrollWidth > pane.clientWidth + 1, all: words.map((el) => el.textContent.slice(0, 14)), tops: words.map(at), from: words.length - words.indexOf(line) };
 }"""
 
 
@@ -1995,8 +1995,9 @@ def chat_in_the_view(wall):
             after = page.evaluate(CHAT_AT)
             seen |= {before["said"], after["said"]}
             if after["said"] != before["said"]:
-                if after["line"][0] != before["line"][0] or abs(after["line"][1] - before["line"][1]) > 1:
-                    moved.append((before["line"], after["line"]))
+                same = [after["all"][-before["from"]], after["tops"][-before["from"]]]  # counted from the end: a piece comes in above
+                if same[0] != before["line"][0] or abs(same[1] - before["line"][1]) > 1:
+                    moved.append((before["line"], same))
         top = page.evaluate(CHAT_AT)
         said = [w for w in top["all"] if not w.startswith("ran ")]
         want = [w[:14] for i in range(90) for w in (f"Question {i}", f"Answer {i}. Some more")]
@@ -2097,6 +2098,14 @@ def chat_keeps_its_place(wall):
         if not here(got):
             bad.append((width, got["message"], got["head"], got["newest"]))
     wall.check(not bad, "another width of the window leaves the current message where it is", bad)
+    bad = []
+    for height in (1300, 700, 1000):  # a taller one makes the browser scroll by itself, before the view knows of its new shape
+        page.set_viewport_size({"width": 1920, "height": height})
+        settled(page)
+        got = page.evaluate(CHAT_AT)
+        if not here(got):
+            bad.append((height, got["message"], got["head"], got["newest"]))
+    wall.check(not bad, "and so does another height", bad)
     up(page, 900)
     line = page.evaluate(CHAT_AT)["line"]
     bad = []
@@ -2107,6 +2116,14 @@ def chat_keeps_its_place(wall):
         if got[0] != line[0]:
             bad.append((width, line, got))
     wall.check(not bad and abs(got[1] - line[1]) <= 2, "another width of the window leaves an old message one reads at the top", [bad, line, got])
+    # A shorter text makes the browser move it, and it can tell of that before the view's own observer runs: not a scroll of the reader's.
+    line = page.evaluate(CHAT_AT)["line"]
+    page.evaluate("() => { const t = document.querySelector('.view-text'); t.style.width = `${t.clientWidth - 60}px`; t.scrollTop += 300; t.dispatchEvent(new Event('scroll')); }")
+    settled(page)
+    got = page.evaluate(CHAT_AT)["line"]
+    page.evaluate("() => { document.querySelector('.view-text').style.width = ''; }")
+    settled(page)
+    wall.check(got[0] == line[0] and page.evaluate(CHAT_AT)["line"][0] == line[0], "what the browser scrolls while the view changes its shape is taken back", [line, got])
     page.locator("#portrait .view-grip").focus()
     for _ in range(6):
         page.keyboard.press("ArrowLeft")
@@ -2115,16 +2132,22 @@ def chat_keeps_its_place(wall):
     wall.check(got[0] == line[0], "so does the line between the two sides", [line, got])
 
     # The character alone, with a question that waits: the words are hidden, so nothing is read, and they come back as they were.
-    card |= {"status": "waiting", "reason": "approve Bash", "ask": {"text": "Run the tests?", "at": now}}
+    card |= {"status": "needs_you", "reason": "approve Bash"}
     sends(page, snap)
     settled(page)
     was, reads = page.evaluate(CHAT_AT)["line"], page.evaluate("window.__reads.length")
     page.evaluate("() => { document.getElementById('portrait').dataset.only = 'figure'; }")
     page.wait_for_timeout(400)
     alone = page.evaluate("[window.__reads.length, Math.round(document.querySelector('.view-now').getBoundingClientRect().height), document.querySelector('.view-chat').checkVisibility()]")
+    card["reply"] = {"text": "Said meanwhile.", "at": now + 3}
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Said meanwhile.', at: null }); }")
+    sends(page, snap)
+    page.wait_for_timeout(200)
     page.evaluate("() => { document.getElementById('portrait').removeAttribute('data-only'); }")
     settled(page)
+    wall.check(page.locator(".view-newest").text_content() == "Jump to newest (1 new)", "what came meanwhile is counted", page.locator(".view-newest").text_content())
     back = page.evaluate(CHAT_AT)["line"]
+    wall.check(page.locator(".view-ask").is_visible() or page.evaluate("!document.querySelector('.view-ask').hidden"), "the question is there to wait for", alone)
     wall.check(alone[0] == reads and alone[1] < 200 and not alone[2] and back == was, "the character alone reads nothing on, and the words come back where they were", [reads, alone, was, back])
     page.close()
 
@@ -2173,6 +2196,18 @@ def chat_keeps_its_place(wall):
     after = page.evaluate(CHAT_AT)
     wall.check(after["line"] == got["line"] and [after["all"].count(w) for w in ("The current an", "Second answer.", "Third answer.")] == [1, 1, 1], "and is there once when the file has it", [after["line"], after["all"][-5:]])
 
+    # A question that comes while the current message is read from its start stands over it, in sight.
+    page.locator(".view-newest").click()
+    settled(page)
+    card |= {"status": "needs_you", "reason": "approve Bash"}
+    sends(page, snap)
+    settled(page)
+    ask = page.evaluate("[document.querySelector('.view-ask').getBoundingClientRect().top, document.querySelector('.view-head').getBoundingClientRect().bottom]")
+    wall.check(ask[0] >= ask[1] - 1, "a question that comes stands in sight, not under the head", ask)
+    card |= {"status": "working", "reason": None}
+    sends(page, snap)
+    settled(page)
+
     # One read at a time: a message that comes while an older piece is read is asked for after it.
     page.evaluate("() => { window.__late = 300; document.querySelector('.view-text').scrollTop = 0; }")
     settled(page)
@@ -2184,19 +2219,108 @@ def chat_keeps_its_place(wall):
     page.close()
     wall.check(True, "a message that comes during an older read is asked for after it", count)
 
+    # While a tool runs the file is ahead of the card. The view goes with the card: each message is there once, in its place.
+    page, snap, card = made()
+    stamp = "new Date(%d * 1000 + 500).toISOString()"
+    page.evaluate("() => { const t = window.__talk; t.at(-1).at = " + stamp % (now - 60) + "; t.push({ kind: 'you', text: 'Next question', at: " + stamp % (now - 50) + " }, { kind: 'agent', text: 'Narration one.', at: " + stamp % (now - 40) + " }, { kind: 'tools', count: 1 }); }")
+    card["prompt"] = {"text": "Next question", "at": now - 50}
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 3")
+    settled(page)
+    first = page.evaluate(CHAT_AT)
+    card["said"] = {"text": "Narration one.", "at": now - 38}
+    sends(page, snap)
+    settled(page)
+    second = page.evaluate(CHAT_AT)
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Narration two.', at: " + stamp % (now - 30) + " }); }")
+    card["said"] = {"text": "Narration two.", "at": now - 29}
+    sends(page, snap)
+    page.wait_for_function("document.querySelector('.view-newest').textContent.includes('(2 new)')")
+    settled(page)
+    third = page.evaluate(CHAT_AT)
+    wall.check(first["all"][-2:] == ["ran 6 commands", "The current an"] and here(first), "a file ahead of its card: the current message is there once", first["all"][-4:])
+    wall.check([second["line"], third["line"]] == [["The current an", first["message"]]] * 2 and third["all"][-4:] == ["The current an", "Narration one.", "ran 1 command", "Narration two."] and second["newest"] == "Jump to newest (1 new)",
+               "and it stays under one's eyes, in its place, as the card goes on", [first["message"], second["line"], second["newest"], third["line"], third["all"][-5:]])
+    page.close()
+
+    # Deep in a long message when the next one comes; and more came in than one read brings.
+    page, snap, card = made()
+    long = "\n\n".join(f"Paragraph {i}. " + "Words of a long answer. " * 12 for i in range(30))
+    card["reply"] = {"text": long, "at": now - 60}
+    page.evaluate("(t) => { window.__talk.at(-1).text = t; }", long)
+    sends(page, snap)
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    up(page, -1500)
+    deep = "(() => { const e = [...document.querySelectorAll('.chat-words, .view-message')].find((e) => e.textContent.startsWith('Paragraph 0')); return Math.round(e.getBoundingClientRect().top * 10) / 10; })()"
+    read = "(() => { const b = document.querySelector('.view-head').getBoundingClientRect(), e = document.querySelector('.view-message'), at = document.caretPositionFromPoint(e.getBoundingClientRect().left + 5, b.bottom + 12); return e.contains(at?.offsetNode) ? e.textContent.slice(0, at.offset).split('Paragraph').length - 1 : null; })()"
+    paragraph = [page.evaluate(read)]
+    for width in (480, 1920):
+        page.set_viewport_size({"width": width, "height": 1000})
+        settled(page)
+        paragraph.append(page.evaluate(read))
+    wall.check(None not in paragraph and paragraph[0] > 5 and max(paragraph) - min(paragraph) <= 1, "a long message whose lines break elsewhere stays at the paragraph one reads", paragraph)
+    was = page.evaluate(deep)
+    page.evaluate("""() => { const f = window.__answers.session_chat; let cut = true;
+      window.__answers.session_chat = async (a) => { const p = await f(a); if (a.after === null || a.after === undefined || !cut) return p; cut = false; return { ...p, said: p.said.slice(0, 1), newer: a.after + 1, more: true }; };
+      window.__talk.push({ kind: 'agent', text: 'In between.', at: null }, { kind: 'agent', text: 'And another.', at: null }, { kind: 'agent', text: 'After the long one.', at: null }); }""")
+    card["reply"] = {"text": "After the long one.", "at": now + 4}
+    sends(page, snap)
+    page.wait_for_function("document.querySelector('.view-newest').textContent.includes('(3 new)')")
+    settled(page)
+    got = page.evaluate(CHAT_AT)
+    wall.check(abs(page.evaluate(deep) - was) <= 1 and got["all"][-3:] == ["In between.", "And another.", "After the long"], "deep in a long message the next one moves nothing, and a second read brings what the first did not", [was, page.evaluate(deep), got["all"][-3:]])
+    page.locator(".view-newest").click()
+    settled(page)
+    up(page, 700)
+    wall.check(page.locator(".view-newest").text_content() == "Jump to newest", "what one has seen is new no more", page.locator(".view-newest").text_content())
+    page.close()
+
+    # The first piece could not be read: the next message asks for it again. Then another file takes the place of the first.
+    page, snap, card = made()
+    page.evaluate("() => { window.__broken = true; }")
+    opens(page, card)
+    page.wait_for_function("window.__reads.length === 1")
+    settled(page)
+    page.evaluate("() => { window.__broken = false; window.__talk.push({ kind: 'agent', text: 'Later.', at: null }); }")
+    card["reply"] = {"text": "Later.", "at": now + 4}
+    sends(page, snap)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    page.evaluate("""() => { const t = window.__talk; t.splice(0, t.length, { kind: 'agent', text: 'A new file', at: null }, { kind: 'agent', text: 'Its first answer.', at: null }, { kind: 'agent', text: 'One between them.', at: null }, { kind: 'agent', text: 'Its second answer.', at: null });
+      const f = window.__answers.session_chat; window.__anew = true; window.__answers.session_chat = async (a) => { if (!window.__anew) return f(a); window.__anew = false; return { ...(await f({ ...a, before: null, after: null })), anew: true }; }; }""")
+    card["reply"] = {"text": "Its second answer.", "at": now + 9}
+    sends(page, snap)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length === 3")
+    settled(page)
+    got = page.evaluate(CHAT_AT)["all"]
+    many = "() => { const t = window.__talk; t.splice(0, t.length); for (let i = 0; i < 30; i++) t.push({ kind: 'agent', text: `Third file ${i}. ` + 'Some of its words. '.repeat(60), at: null }); }"
+    page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
+    settled(page)
+    page.evaluate(many)
+    page.evaluate("() => { window.__anew = true; }")
+    card["reply"] = {"text": "Third file 29. " + "Some of its words. " * 60, "at": now + 12}
+    sends(page, snap)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length >= 19")
+    settled(page)
+    wall.check(page.locator(".view-newest").text_content() == "Jump to newest (20 new)", "what came with another file is new", [page.locator(".view-newest").text_content(), page.evaluate(CHAT_AT)["said"]])
+    wall.check(got == ["A new file", "Its first answ", "One between th", "Its second ans"], "a first piece that failed is asked for with the next message, and another file replaces the first whole", got)
+    page.close()
+
     # Shut and opened again while an older piece is on its way: it belongs to the opening that asked for it.
     page, snap, card = made()
     opens(page, card)
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
-    page.evaluate("() => { window.__late = 500; document.querySelector('.view-text').scrollTop = 0; }")
+    page.evaluate("() => { window.__late = 1500; document.querySelector('.view-text').scrollTop = 0; }")
     page.wait_for_function("window.__reads.length > 1")
     page.keyboard.press("Escape")
     page.wait_for_function("document.querySelector('.view-chat').children.length === 0")
     page.evaluate("() => { window.__late = 0; }")
     opens(page, card)
-    page.wait_for_timeout(700)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
     page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
-    settled(page)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 12")  # the same piece, read by this opening
+    page.wait_for_timeout(1500)
     said = [w for w in page.evaluate(CHAT_AT)["all"] if not w.startswith("ran ")]
     wall.check(len(said) > 12 and len(said) == len(set(said)), "a read left over from the last opening adds nothing", [len(said), len(set(said))])
 
@@ -2212,6 +2336,7 @@ def chat_keeps_its_place(wall):
     moved = page.evaluate("[document.querySelector('.view-text').scrollTop, document.querySelector('.view-text').clientHeight - document.querySelector('.view-head').offsetHeight, window.__reads.length]")
     wall.check("chat-copy" not in first and 0 < a - moved[0] <= moved[1], "Tab goes from the current message to the view's buttons, and a page up skips nothing", [first, a, moved])
     page.evaluate("[...document.querySelectorAll('.chat-copy')].at(-1).focus()")
+    settled(page)  # the scroll that brings it in sight puts the buttons in the Tab order
     under = []
     for _ in range(6):
         page.keyboard.press("Shift+Tab")
