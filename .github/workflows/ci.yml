@@ -444,12 +444,18 @@ jobs:
     uses: ./.github/workflows/browser.yml # zizmor: ignore[self-repository]
 
   # The root helpers' paste (#830), run as root on this throwaway machine and nowhere else: the
-  # script refuses any other, and ci-gate.toml skips the step. It holds no secret, and only
-  # downloads. A fork's commit is served under this repo's name too, so its pull request runs the same.
+  # script refuses any other, and ci-gate.toml skips the step. It holds no secret. Only the GitHub
+  # half downloads, so an outage there cannot fail the other cases (#1138); it waits up to three
+  # minutes for GitHub, and curl's own tries may take five. A fork's commit is served under this
+  # repo's name too, so its pull request runs the same.
   root-helpers:
-    name: Root helpers, installed for real
+    name: Root helpers, installed for real (from ${{ matrix.source }})
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [checkout, GitHub]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -460,10 +466,12 @@ jobs:
           # The commit as pushed, which GitHub serves by its SHA, not the merge a pull request gets.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: The paste, as root
+        env:
+          SOURCE: ${{ matrix.source }}
         run: |
           # A branch from before the root helpers has none to install (the merge's own tests need the file).
           [[ -e fleet/root/ci-root.sh ]] || { echo "::notice::no root helpers on this branch yet"; exit 0; }
-          bash fleet/root/ci-root.sh
+          bash fleet/root/ci-root.sh "$SOURCE"
 
   # Branch protection requires this check by name: it passes only when every half did.
   # always(), not !cancelled(): a skipped job reports success, even as a required check.

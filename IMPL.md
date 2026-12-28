@@ -1,5 +1,16 @@
 # IMPL: klepsydra main
 
+## Branch fix/ci-503 (#1138): one case of the root helpers' CI run downloads, the others read the checkout
+- **Slice**: `ci-root.sh checkout|GitHub`, two machines of one matrix job. The checkout half runs the same paste text; `ci-served.sh`, read through `BASH_ENV`, defines bash functions named `/usr/bin/curl` and
+  `/usr/local/sbin/fleet-guard-update` that serve the tested commit from disk, and the runner's `/etc/hosts` sends GitHub nowhere, so a new download in those cases fails on every run. `ci-lib.sh` reads the installer's output for the `::error::` line.
+- **Decided**: the GitHub half tries three times (waits of 60 and 120 s: GitHub's advice is a minute at least, then longer). GitHub's own 5xx at every try: a warning that names file, address and status, and the job passes.
+  No answer, a 4xx or anything else: it fails. `bootstrap.sh` and `fleet-guard-update` are unchanged, so no new paste.
+- **Found by the proof runs**: a function named `paste` hid the program that the error text used, so a failure ran the installer again without end; with a fast updater the timer case saw only the first run after a start, never a repeat.
+- **Left**: an outage in the middle of git's fetch (`could not fetch`, `expected 'packfile'`, `expected flush after ref listing`) reaches us with no status: tried three times, then the job fails.
+- **Verify**: `python3 -I fleet/root/test_root.py`, the same with `--mutate`; CI's "Root helpers, installed for real (from ...)". Each case broken on purpose: a throwaway workflow on `proof/ci-503`.
+- **Reviewed**: r1 (fresh Opus, efe0e5d7): 2 Should-fix (a 503 to a later request of git was not tried again; no test held the retry loop), 2 nits; all fixed, the loop is now `tries` in `ci-lib.sh`.
+- **Next**: PR #1195: one verify pass, green CI, merge by the orchestrator.
+
 ## Branch feat/chat-1172 (#1172): the session view scrolls back through the conversation
 - **Slice**: a read-only chat in the session view: what the person typed and what the agent answered, older messages in pieces as you scroll up. Beside the terminal in the wall (#221, #150), not instead of it.
 - **Found** (40 newest transcripts on one PC, kinds and sizes only):
