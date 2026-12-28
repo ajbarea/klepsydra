@@ -127,10 +127,11 @@ class Split(unittest.TestCase):
 
     def test_the_parts_ci_runs_are_even(self):
         """By the times on file, no part is far over the mean: past that, write the times again."""
+        at_once = int(re.search(r"^at_once=(\d+)$", (HERE / "ci-gate-browser.sh").read_text(), re.M)[1])
         for suite, (names, seconds) in CUT.items():
             plan = [s for s in json.loads(script("--plan").stdout) if s.startswith(f"{suite} ")]
             usual = sorted(seconds.values())[len(seconds) // 2]
-            load = [sum(seconds.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan), seconds)]
+            load = [sum(seconds.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan) * at_once, seconds)]
             self.assertLess(max(load), 1.25 * sum(load) / len(load), (suite, load))
 
     def test_a_case_nobody_lists_is_found(self):
@@ -276,6 +277,8 @@ echo "${{0##*/}} $*" >>"{t}/log"
         self.assertEqual({rc for rc, _ in ran.values()}, {0})
         self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", *rooms_cases()]))
         for suite, (_, cases) in ran.items():
+            if suite != "phone":  # red in the job's first part, which ends before its last
+                self.assertEqual(ci_job(suite, cases[0]), (1, cases), f"{suite}: {cases[0]}")
             for how in ("", " raises", " is empty") if suite in (plan[0], f"rooms 1/{sum(s.startswith('rooms ') for s in plan)}") else ("",):
                 self.assertEqual(ci_job(suite, cases[-1] + how), (1, cases), f"{suite}: {cases[-1]}{how}")
 

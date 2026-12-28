@@ -6,12 +6,15 @@
 #               CI_GATE_CHANGED_FILE (the list `ci_gate.py changed` prints) reaches no file they
 #               read; with no list, all of them
 #   --install   Playwright's headless Chromium, the system packages it needs and the pages' font
-#   SUITE       one entry of that list: "wall 2/6", "rooms 1/3" or phone
+#   SUITE       one entry of that list: "wall 2/6", "rooms 1/2" or phone
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Pinned, so a new release turns no pull request red on its own.
 playwright=playwright==1.66.1
-wall_parts=9 rooms_parts=3
+wall_parts=6 rooms_parts=2
+# A wall or rooms job runs this many parts side by side: the pages mostly wait, on timers and
+# animations, so two took a fifth longer than one and half the runners (measured 12-28, #547).
+at_once=2
 suites=()
 for i in $(seq "$wall_parts"); do suites+=("wall $i/$wall_parts"); done
 for i in $(seq "$rooms_parts"); do suites+=("rooms $i/$rooms_parts"); done
@@ -30,6 +33,26 @@ reached() {
     echo "ci-gate-browser: grep could not read the changed files (exit $rc)" >&2
     exit 2
   fi
+  return "$rc"
+}
+
+# Job K of N of a suite: its parts at once, each one's whole output in turn, red if either is.
+job() { # SUITE K N
+  local i part out rc=0 parts=() pids=()
+  out=$(mktemp -d)
+  for (( i = ($2 - 1) * at_once + 1; i <= $2 * at_once; i++ )); do
+    part=$i/$(($3 * at_once))
+    parts+=("$part")
+    KLEPSYDRA_FAIL_SHOTS=${KLEPSYDRA_FAIL_SHOTS:+$KLEPSYDRA_FAIL_SHOTS/part-$i} \
+      py "scripts/test_$1_browser.py" --part "$part" >"$out/$i.log" 2>&1 &
+    pids+=("$!")
+  done
+  for i in "${!pids[@]}"; do
+    wait "${pids[i]}" || rc=$?
+    echo "== $1, part ${parts[i]}"
+    cat "$out/${parts[i]%/*}.log"
+  done
+  rm -r -- "${out:?}"
   return "$rc"
 }
 
@@ -72,7 +95,7 @@ case ${1:-} in
     done
     py -m playwright install --only-shell chromium
     ;;
-  "wall "[0-9]* | "rooms "[0-9]*) py "scripts/test_${1%% *}_browser.py" --part "${1#* }" ;;
+  "wall "[1-9]/[1-9] | "rooms "[1-9]/[1-9]) k=${1#* }; job "${1%% *}" "${k%/*}" "${k#*/}" ;;
   phone) py scripts/test_phone_browser.py ;;
   *) echo "ci-gate-browser: no suite ${1@Q}" >&2; exit 2 ;;
 esac

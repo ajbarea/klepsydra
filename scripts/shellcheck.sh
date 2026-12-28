@@ -169,12 +169,36 @@ run_sc() { # [FLAGS_AND_FILES...]
   return "$rc"
 }
 
+# A runner's four processors share a long list; ShellCheck reads each file on its own, so
+# the findings are the same. One process took 6 minutes of CI's 7 (12-28, #547).
+at_once=4
+# shellcheck disable=SC2329 # run through start
+side_by_side() { # FILE...
+  local i k rc=0 out pids=() share
+  out=$(mktemp -d) || return
+  for (( k = 0; k < at_once; k++ )); do
+    share=()
+    for (( i = k + 1; i <= $#; i += at_once )); do share+=("${!i}"); done
+    run_sc "${gc[@]}" "${opts[@]}" -- "${share[@]}" >"$out/$k" 2>&1 &
+    pids+=("$!")
+  done
+  for k in "${!pids[@]}"; do
+    wait "${pids[k]}" || rc=$?
+    cat -- "$out/$k"
+  done
+  rm -r -- "${out:?}"
+  return "$rc"
+}
+
 # A slot held by the caller: run here, in full only when CI or FLEET_SHELLCHECK_ALL=1
 # asks. FLEET_SHELLCHECK_WHY carries pooled's reason for a reduced run.
 check() { # NEED REDUCED_NEED FILE...
   local need=$1 what; shift 2
   what=$*; (( $# > 3 )) && what="$# files"
-  if (( full )); then
+  if (( full && ci_mode && $# > at_once * 4 )); then
+    start side_by_side "$@"
+    return
+  elif (( full )); then
     start run_sc "${gc[@]}" "${opts[@]}" -- "$@"
     return
   fi
