@@ -452,7 +452,7 @@ const toClear = () => endedIds(sessions).filter((id) => !cleared.has(id));
 clearEnded.addEventListener("click", () => {
   if (wallState(sessions) !== "ended") return;
   const ids = toClear();
-  press(clearEnded, clearNote, () => clearAll(ids, tauri, (id) => cleared.add(id)), "Clearing…").then(() => paintEmpty(!empty.hidden));
+  press(clearEnded, clearNote, () => clearAll(ids, tauri, (id) => cleared.add(id))).then(() => paintEmpty(!empty.hidden));
 });
 // On the phone (the page came from the phone wall server) only the look and
 // the Remote Control link act: wall.css hides every other button there.
@@ -662,6 +662,8 @@ const rooms = createRooms({
     return img;
   },
   focusCard: bringCard,
+  inSight: cardInSight,
+  announce,
   showAccount: (id) => openSettings(`account-${id}`),
   invoke: inTauri ? (command, args) => tauri(command, args) : null,
   // The desktop webview opens no new window: the app opens a link the Needs you file holds.
@@ -1252,7 +1254,6 @@ function render(snapshot) {
   latest = { state, cards };
   cleared = new Set([...cleared].filter((id) => cardOf.has(id)));
   openText = new Set([...openText].filter((id) => cardOf.has(id)));
-  rooms.updateSessions(sessions, { snapshot: Boolean(snapshot) });
   drawClock();
   const said = wrapupAnnouncements(wrapupBefore, cards);
   wrapupBefore = wrapupLines(cards);
@@ -1335,6 +1336,8 @@ function render(snapshot) {
     });
     drawing = done;
   } else sync();
+  const drawn = sessions;
+  whenDrawn(() => rooms.updateSessions(drawn, { snapshot: Boolean(snapshot) })); // it asks which cards are in sight now
   paintWrapup(cards, now);
   return said;
 }
@@ -1553,6 +1556,14 @@ function bringCard(id, retry = false) {
   dismissOverlays();
   edge.uncover();
   focusCard(id, retry);
+}
+
+/** Whether session `id`'s card is whole on the screen, under the bar: not folded, not scrolled away, the window not minimized. */
+function cardInSight(id) {
+  const el = cardEl(id);
+  if (document.hidden || !el?.checkVisibility()) return false;
+  const box = el.getBoundingClientRect();
+  return box.top >= bar.getBoundingClientRect().bottom - 1 && box.bottom <= innerHeight + 1;
 }
 
 /** Dismiss each dialog, popover and menu open over the page as Escape would, never confirmed; the edge's panels are its own. */
@@ -2249,11 +2260,9 @@ function beginEnd(id, bulk, free) {
 
 function undoEnd(id) {
   const el = cardEl(id);
-  const name = cardOf.get(id)?.name;
   if (!ender.cancel(id) || !el) return;
   hideEnding(el);
   paintEndReady();
-  say(el.querySelector(".note"), name ? `${name} keeps running` : "Not ended");
   const menuButton = el.querySelector(".menu");
   if (usable(menuButton)) menuButton.focus({ preventScroll: true });
 }
@@ -2293,9 +2302,7 @@ const wrapBar = document.querySelector(".wrapup-bar");
 const stopButton = document.getElementById("wrapup-stop");
 const endReadyButton = document.getElementById("end-ready");
 endReadyButton.addEventListener("click", openEndReady);
-stopButton.addEventListener("click", () =>
-  press(stopButton, wrapNote, () => tauri("cancel_wrapup").then(() => "Stopped asking; answers so far stay"), "Stopping…"),
-);
+stopButton.addEventListener("click", () => press(stopButton, wrapNote, () => tauri("cancel_wrapup")));
 
 // Offered in the app while every live card is ready and klepsydra can end
 // at least one not already ending.
@@ -2902,7 +2909,7 @@ function pickStreams(value) {
 // Needs you over a view, or beside it, leaves that view the one on screen.
 const onStreams = () => rooms.base === "day" && !served;
 const sizeWorn = () => (onStreams() ? streamsChoice : choice);
-const sizePicked = (value) => (onStreams() ? pickStreams : pickDensity)(value).catch((err) => toast.show(`The density was not saved: ${err}`));
+const sizePicked = (value) => (onStreams() ? pickStreams : pickDensity)(value).catch((err) => toast.show(`The density was not saved: ${err}`, { key: "density" }));
 const sizeSwitch = document.getElementById("size-switch");
 const sizes = radioGroup(sizeSwitch, sizePicked);
 sizes.take(sizeSwitch.querySelectorAll(".ss-seg"));
@@ -3643,8 +3650,13 @@ addEventListener("keydown", (e) => {
   if (act !== "meter" || !inTauri) return;
   e.preventDefault();
   setMeter(!meterShown).then(
-    () => toast.show(meterShown ? "The meter is back." : `The meter is hidden. Press ${keyFor("meter")} to bring it back.`),
-    (err) => toast.show(`The meter did not change: ${err}`),
+    () => {
+      const held = document.getElementById("room-toast").contains(document.activeElement);
+      toast.show(meterShown ? "" : `The meter is hidden. Press ${keyFor("meter")} to bring it back.`, { key: "meter" });
+      if (meterShown) announce("The meter is back"); // no button here has its state
+      if (held && focusLost()) [wall, document.getElementById("day-pill")].find(usable)?.focus({ preventScroll: true });
+    },
+    (err) => toast.show(`The meter did not change: ${err}`, { key: "meter" }),
   );
 });
 showView();

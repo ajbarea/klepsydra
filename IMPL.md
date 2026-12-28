@@ -76,6 +76,12 @@
 - **Reviewed**: r1 (fresh Opus, ff8951b6): 2 Should-fix (a drawer that docks during a slide; an unhandled rejection when a slide ends before it begins), 1 nit; all fixed. r2 (fresh Opus, 6b11c8d3): clean; 2 nits fixed (a docked drawer held out over the page; a comment).
 - **Next**: merged (#1194); build.
 
+## Branch feat/agy-remote-448 (#448): agy windows start with Remote Control
+- **Slice**: `--remote-control` in both places that open an agy window: `hooks/klepsydra-launch.sh` (`+ New session`) and `eng_argv agy:interactive` (`fleet/engines.sh`). Headless runs never get it.
+- **Verify**: `make test-launch`; `make test-delegate`; live, agy 1.6.4: a locked session connected at start.
+- **Left in #448**: `fleet doctor` reports the state per pane; a card before the first prompt; the card's link.
+- **Next**: live check that the lock refuses a write and a shell command with Remote Control on, asked at the terminal and from a phone; fresh review; merge; `fleet install --hooks`.
+
 ## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
 - **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
 - **Decided**:
@@ -192,6 +198,15 @@
   r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
   r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
 - **Next**: PR, green CI, merge. The app needs a build.
+
+## Branch fix/quiet-messages (#1177): a message shows only when it says something new
+- **Slice**: 18 messages that said what the person had just done and could see are gone, at their source (`split.rs`, `jump.rs`, `launch.rs`, the launcher, `wall.js`, `rooms.js`). The rule is `src/AGENTS.md`, Messages; `src/commands.test.js` `SAYS` holds it for the app's commands. The pull request lists every message with its verdict.
+- **Why one button stacked three**: a toast's `key` replaced only a message that was still waiting (`pending`), never one that had been said. Now one source has one message, its newest; a toast with no key shares one place with the others that have none.
+- **Decided**: what goes on out of sight keeps its words (Interrupt: the card changes only once the session reports; Ignite; a launch whose terminal tab is not open yet). An Undo has a key apart, so no other message takes it away. U puts the focus on the row that came back. The meter's return is told to a screen reader alone: no button on the wall has its state. "X finished." stays for a card that is folded, scrolled away or covered.
+- **Left**: on Linux, Open terminal always says "Selected the session's tmux window.": the app cannot tell there whether the terminal came forward. No one has pressed the buttons in a built app yet.
+- **Verify**: `node --test src/commands.test.js src/fleet-wall.test.js src/fleet-split.test.js`; the wall suite's `split_toggle one_toast_no_header_shift undo_sends_nothing settings_keys_and_place`; the rooms suite's `--only cards`, `--only sight` and `--only layouts`; `bash hooks/test_signin.sh`; `make test-launch`; `scripts/build-windows.sh --check` (its tests move real windows).
+- **Reviewed**: r1 (33bdac20): 1 Blocking (in sight was asked before the cards were drawn again, so one that folded as it finished was never told of), 3 Should-fix (only the first of two finishes was looked at; a Copilot session has no card to say it started; three finishes dropped a waiting Undo), 3 nits. All seen to fail first (rooms suite `--only sight`), all fixed. A Show card message has a button too, so a full stack drops the oldest that is no offer to undo, not the oldest without a button. The rooms now hear of a snapshot after the clock is redrawn, and the clock took the focus back from a new block's row: it takes it back only when it was lost. r2 (9025d819): no Blocking, 1 Should-fix, fixed: a full stack dropped a failure before a finish.
+- **Next**: green CI, merge. The app needs a build, the launcher a `fleet install`.
 
 ## Branch fix/logs-repeats (#1048, after #1167): a repeated state is logged when it changes
 - **Slice**: `flog_change`, `flog_change_end` and `flog_change_sweep` in `fleet/lib.sh`, with a count per key in `repeats/` under the state folder. Used by `send.sh` (per pane and text), `doctor.sh` (per check, by hand and by timer), the resume service's held rotation and retries, and the briefing sync.

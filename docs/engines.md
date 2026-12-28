@@ -361,6 +361,14 @@ deny rules and `--sandbox` only, and the lock policy names no trusted workspace,
 agy's interactive window asks before trusting a folder, and its hooks do not run before that answer (a headless `agy -p` runs a folder's `.agents/hooks.json` with no
 trust question, outside the deny rules, as tested). Because trust is the only gate, the launcher also refuses a folder that ships agy workspace configuration (`.agents`, `.agent`, `_agents` or `_agent` in it or any folder above it up to the repo root; a bare `hooks.json` elsewhere in the tree is loaded by nothing, tested), the Windows side (`/mnt`), the home folder and any folder holding it. The delegate snapshot strips `.agents`.
 
+agy's interactive windows start with `--remote-control`, as Claude's do, so the
+same Google account can open them from a phone; headless runs do not. A device
+that connects can pick a looser permission preset for the conversation
+([Google's docs](https://antigravity.google/docs/permissions.md)). The deny rules
+below still win: on 1.6.4, a new file, an edit and a shell command were each
+refused with Remote Control on, also with the settings Google's Turbo preset uses.
+`fleet delegate` keeps the session's link out of its files.
+
 | Engine | Lock |
 |---|---|
 | agy | `--settings FILE` (the policy overrides the user's `~/.gemini/antigravity-cli/settings.json` key by key; keys it does not set, such as `model`, still come from there, and nothing is rewritten), `--sandbox`, `toolPermission: request-review` (headless, anything not allowed is auto-denied; a denial ends the print run), `allowNonWorkspaceAccess: false`, deny `write_file(*)`, `command(*)`, `execute_url(*)`, `mcp(*)` and `read_url(*)` (a research task alone gets URL reads back, so `+ New session` has no outbound channel); a `fleet delegate` lane's settings add its snapshot as the one trusted workspace; the launcher refuses the whole home folder and `/` as a workspace |

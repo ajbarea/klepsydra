@@ -508,7 +508,7 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     agy_rules
     local settings
     settings=$(agy_settings) || exit 1
-    printf -v cmd '%q --model %s --settings %q --sandbox' "$AGY" "$model" "$settings"
+    printf -v cmd '%q --model %s --settings %q --sandbox --remote-control' "$AGY" "$model" "$settings"
     what="a locked Antigravity session ($model)"
   elif [[ $tool == copilot ]]; then
     local model=${arg:-auto} real
@@ -614,10 +614,11 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     TITLE_ARGS=(--title "$TAB_TITLE" --suppressApplicationTitle)
     open_tab "$target" -S "$path"
   fi
-  if (( ATTACHED )); then
-    printf 'Started %s in %s.\n' "$what" "$dir"
-  else
+  # A new card says it. Copilot has none yet (docs/engines.md, Hook adapters), and a tab still to open is not there to show it.
+  if (( ! ATTACHED )); then
     printf 'Started %s in %s. The terminal tab has not attached yet.\n' "$what" "$dir"
+  elif [[ $tool == copilot ]]; then
+    printf 'Started %s in %s.\n' "$what" "$dir"
   fi
 }
 
