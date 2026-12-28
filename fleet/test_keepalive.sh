@@ -216,20 +216,48 @@ check() { # NAME GOT WANT
   else fail=$((fail + 1)); printf '  FAIL %s\n       want: %s\n       got:  %s\n' "$1" "$3" "$2"; fi
 }
 has() { grep -qF -- "$2" <<<"$1" && echo yes || echo no; } # TEXT NEEDLE
+# apart COMMAND...: a scenario with no part in the ones around it, run beside them in a world of its own, one per
+# processor at a time (KEEPALIVE_MUTATE_JOBS already fills them). together waits, then prints and counts them in order.
+napart=0 at_once=$(nproc)
+[[ -n ${KEEPALIVE_SH:-} ]] && at_once=1
+apart() {
+  local d=$work/apart-$((napart += 1))
+  while (( $(jobs -rp | wc -l) >= at_once )); do wait -n; done
+  mkdir "$d"
+  in_world "$d" "$@" >"$d.out" 2>&1 &
+}
+in_world() { # FOLDER COMMAND...: only ever in the background, where these are its own
+  trap - EXIT
+  work=$1 pass=0 fail=0; shift
+  world; "$@"
+  echo "$pass $fail" >"$work/counts"
+}
+together() {
+  local i p f
+  wait
+  for (( i = 1; i <= napart; i++ )); do
+    cat "$work/apart-$i.out"
+    read -r p f 2>/dev/null <"$work/apart-$i/counts" || p=0 f=0
+    (( p + f )) || { f=1; printf '  FAIL scenario %s ended before its check\n' "$i"; }
+    pass=$((pass + p)) fail=$((fail + f))
+  done
+  napart=0
+}
 
-mkdir -p "$work/bin" "$work/home"
-export HOME="$work/home" FLEET_STATE="$work/state" FLEET_LOG="$work/state/log/fleet.log" KLEPSYDRA_DIR="$work/k"
-# A tmux socket of its own: the live fleet's server (klepsydra) is never asked.
-export FLEET_PROC="$work/proc" FLEET_BOOT_ID="$work/boot" FLEET_SOCK="ka-test-$$" FLEET_QUEUE_MD="$work/queue.md"
-export FLEET_NEEDS_YOU="$work/needs-you.md" FLEET_KEEPALIVE_ACCOUNTS="$work/acc.json" FLEET_KEEPALIVE_PS="$work/ps"
-export FLEET_SEND_CMD="$work/bin/send" FLEET_RECOVER="$work/bin/recover" FLEET_GH="$work/bin/gh" FLEET_GITHUB_USER=aj
-export FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_INTEROP_PROBE=true WSL_DISTRO_NAME=Test FLEET_INIT_INTEROP="$work/no-socket"
-export FLEET_BRIEFING="$work/briefing" FLEET_HEALTH="$work/health.json"
 unset CLAUDECODE TMUX TMUX_PANE WSL_INTEROP FLEET_ROOM_PCT FLEET_WEEK_RESERVE_PCT FLEET_KEEPALIVE_WAIT_S FLEET_KEEPALIVE_SPAN_S FLEET_KEEPALIVE_LABEL
 BOOT=44444444-4444-4444-8444-444444444444
-SOCKET=/tmp/tmux-1000/$FLEET_SOCK
+# world: $work with the stand-ins in it, and every path the suite and keepalive.sh read set to it.
+world() {
+  mkdir -p "$work/bin" "$work/home"
+  export HOME="$work/home" FLEET_STATE="$work/state" FLEET_LOG="$work/state/log/fleet.log" KLEPSYDRA_DIR="$work/k"
+  # A tmux socket of its own: the live fleet's server (klepsydra) is never asked.
+  export FLEET_PROC="$work/proc" FLEET_BOOT_ID="$work/boot" FLEET_SOCK="ka-test-$$" FLEET_QUEUE_MD="$work/queue.md"
+  export FLEET_NEEDS_YOU="$work/needs-you.md" FLEET_KEEPALIVE_ACCOUNTS="$work/acc.json" FLEET_KEEPALIVE_PS="$work/ps"
+  export FLEET_SEND_CMD="$work/bin/send" FLEET_RECOVER="$work/bin/recover" FLEET_GH="$work/bin/gh" FLEET_GITHUB_USER=aj
+  export FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_INTEROP_PROBE=true WSL_DISTRO_NAME=Test FLEET_INIT_INTEROP="$work/no-socket"
+  export FLEET_BRIEFING="$work/briefing" FLEET_HEALTH="$work/health.json"
 
-cat >"$work/bin/send" <<EOF
+  cat >"$work/bin/send" <<EOF
 #!/usr/bin/env bash
 # fleet send: records PANE|TEXT, answers \$SEND_RESULT (sent). A message taken
 # (sent, queued) becomes that pane's session's prompt, as the fleet hook records it.
@@ -245,30 +273,30 @@ fi
 [[ -n \${SEND_LINGER:-} ]] && { sleep "\$SEND_LINGER" </dev/null >/dev/null 2>&1 & }
 echo "\$r"
 EOF
-cat >"$work/bin/recover" <<EOF
+  cat >"$work/bin/recover" <<EOF
 #!/usr/bin/env bash
 # fleet recover: counts its runs, prints \$RECOVER_OUT and exits \$RECOVER_RC.
 echo run >>"$work/recovered"
 echo "\${RECOVER_OUT:-recovered: orchestrator -> %9 cccccccc-0000-4000-8000-000000000009}"
 exit "\${RECOVER_RC:-0}"
 EOF
-cat >"$work/bin/gh" <<EOF
+  cat >"$work/bin/gh" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >>"$work/gh-calls"
 [[ \$1 == search ]] && echo "\${GH_ISSUES:-0}"
 [[ \$1 == config ]] && echo "\${GH_USER-aj}"
 EOF
-cat >"$work/bin/systemctl" <<EOF
+  cat >"$work/bin/systemctl" <<EOF
 #!/usr/bin/env bash
 [[ \$* == *"is-active --quiet fleet-keepalive.timer"* && -e "$work/active" ]] && exit 0
 # fleet-tmux-watch.service is a oneshot: is-active prints activating (exit 3) while it runs.
 if [[ \$* == *"is-active fleet-tmux-watch.service"* ]]; then [[ -e "$work/tw-active" ]] && { echo activating; exit 3; }; echo inactive; exit 3; fi
 exit 3
 EOF
-# tmux, on the suite's own socket: no server unless $work/tmux/server names its
-# pid; a pane answers display-message from $work/tmux/pane-N ("PID"). The real
-# tmux is never run.
-cat >"$work/bin/tmux" <<EOF
+  # tmux, on the suite's own socket: no server unless $work/tmux/server names its
+  # pid; a pane answers display-message from $work/tmux/pane-N ("PID"). The real
+  # tmux is never run.
+  cat >"$work/bin/tmux" <<EOF
 #!/usr/bin/env bash
 [[ -s "$work/tmux/server" ]] || exit 1
 t="" prev=""
@@ -280,8 +308,11 @@ esac
 if [[ "\$*" == *"display-message -p -t "* && -s "$work/tmux/pane-\${t#%}" ]]; then echo "\$t 0 \$(cat "$work/tmux/pane-\${t#%}")"; exit 0; fi
 exit 1
 EOF
-chmod +x "$work/bin/"*
-export PATH="$work/bin:$PATH"
+  chmod +x "$work/bin/"*
+  export PATH="$work/bin:$PATH"
+}
+world
+SOCKET=/tmp/tmux-1000/$FLEET_SOCK
 
 T0=1796100000
 ka() { FLEET_NOW=$1 bash "$KA" "${@:2}" 2>&1; } # NOW [ARG...]
@@ -705,7 +736,8 @@ for (( c = 0; c < 4; c++ )); do
 done
 check "he goes down again 20 min after every recover: AJ is told once" "$(grep -c 'keepalive:orchestrator' "$FLEET_NEEDS_YOU")" "1"
 # He stays up U seconds after each recover, then dies; 6 hours of passes.
-for U in 0 600 1200 1800 2400 3000 3600 4200; do
+stays_up() { # U
+  local U=$1 last at r want
   fresh; rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; last=-1
   for (( at = 0; at <= 21600; at += 600 )); do
     if (( last >= 0 && at > last && at - last <= U )); then session "$HEPH" %1 "done"; else rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; fi
@@ -713,7 +745,8 @@ for U in 0 600 1200 1800 2400 3000 3600 4200; do
   done
   want=1; (( U >= 3600 )) && want=0
   check "up $((U / 60)) min after each recover: $( (( want )) && echo "AJ told once" || echo "no line (he stays up the hour)")" "$(grep -c 'keepalive:orchestrator' "$FLEET_NEEDS_YOU")" "$want"
-done
+}
+for U in 0 600 1200 1800 2400 3000 3600 4200; do apart stays_up "$U"; done
 fresh; rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; ka $T0 >/dev/null; acc_spent; ka $((T0 + 600)) >/dev/null
 check "gone right after a recover with no room left: the doctor does not call it trouble" "$(ka $((T0 + 660)) --doctor | grep -c 'orchestrator down')" "0"
 # A: recovered, alive, every engine spent; he dies once in the quiet; room back 5 h on.
@@ -744,26 +777,29 @@ check "a failed recover after a quiet he died in: trouble dated from now, no lin
 # file, or nothing; then the recover's outcome: he stays up, dies 10 min after
 # each recover, or recover fails. AJ's line exactly when keepalive cannot keep
 # him up, never for a first recover that works.
-for before in none worker pending; do
-  for outcome in up dies fails; do
-    fresh; tmux_up; rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; at=0
-    case $before in
-      worker) rm -f "$KLEPSYDRA_DIR/fleet/$W1.json"; pane_runs %2 6002 claude --session-id "$W1"
-        for at in 0 600 1200; do ka $((T0 + at)) >/dev/null; done; rm -f "$work/tmux/pane-2"; at=1800 ;;
-      pending) echo "4242 1" >"$FLEET_STATE/tmux-recover.pending"
-        for at in 0 600 1200; do ka $((T0 + at)) >/dev/null; done; rm -f "$FLEET_STATE/tmux-recover.pending"; at=1800 ;;
-    esac
-    last=-1
-    for (( ; at <= 10800; at += 600 )); do
-      if [[ $outcome != fails ]] && (( last >= 0 && at > last )) && { [[ $outcome == up ]] || (( at - last <= 600 )); }; then
-        session "$HEPH" %1 "done"; else rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; fi
-      r=$(recovered); if [[ $outcome == fails ]]; then RECOVER_RC=1 ka $((T0 + at)) >/dev/null; else ka $((T0 + at)) >/dev/null; fi
-      (( $(recovered) > r )) && last=$at
-    done
-    want=1; [[ $outcome == up ]] && want=0
-    check "held off by $before, then he $outcome after the recover: $( (( want )) && echo "AJ told once" || echo "no line")" "$(grep -c 'keepalive:orchestrator' "$FLEET_NEEDS_YOU")" "$want"
+before_recover() { # BEFORE OUTCOME
+  local before=$1 outcome=$2 at last r want
+  fresh; tmux_up; rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; at=0
+  case $before in
+    worker) rm -f "$KLEPSYDRA_DIR/fleet/$W1.json"; pane_runs %2 6002 claude --session-id "$W1"
+      for at in 0 600 1200; do ka $((T0 + at)) >/dev/null; done; rm -f "$work/tmux/pane-2"; at=1800 ;;
+    pending) echo "4242 1" >"$FLEET_STATE/tmux-recover.pending"
+      for at in 0 600 1200; do ka $((T0 + at)) >/dev/null; done; rm -f "$FLEET_STATE/tmux-recover.pending"; at=1800 ;;
+  esac
+  last=-1
+  for (( ; at <= 10800; at += 600 )); do
+    if [[ $outcome != fails ]] && (( last >= 0 && at > last )) && { [[ $outcome == up ]] || (( at - last <= 600 )); }; then
+      session "$HEPH" %1 "done"; else rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; fi
+    r=$(recovered); if [[ $outcome == fails ]]; then RECOVER_RC=1 ka $((T0 + at)) >/dev/null; else ka $((T0 + at)) >/dev/null; fi
+    (( $(recovered) > r )) && last=$at
   done
+  want=1; [[ $outcome == up ]] && want=0
+  check "held off by $before, then he $outcome after the recover: $( (( want )) && echo "AJ told once" || echo "no line")" "$(grep -c 'keepalive:orchestrator' "$FLEET_NEEDS_YOU")" "$want"
+}
+for before in none worker pending; do
+  for outcome in up dies fails; do apart before_recover "$before" "$outcome"; done
 done
+together
 fresh; rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; ka $T0 >/dev/null; session "$HEPH" %1 "done"; ka $((T0 + 600)) >/dev/null
 rm -f "$KLEPSYDRA_DIR/fleet/$HEPH.json"; ka $((T0 + 36000)) >/dev/null
 check "recovered, seen up, the PC off overnight, gone at boot, recovered: one death, no line" "$(recovered) $(grep -c 'keepalive:orchestrator' "$FLEET_NEEDS_YOU")" "2 0"

@@ -5,5 +5,6 @@
 #   git diff --name-only main... | bash scripts/split-fleet-suite.sh --select
 #                                                 print the shards (JSON) a change reaches
 #   bash scripts/split-fleet-suite.sh --list     print every shard (JSON)
+#   bash scripts/split-fleet-suite.sh --docs     print the shards that read the documents (JSON)
 set -euo pipefail
 exec python3 -I "$(dirname "$0")/split_fleet_suite.py" "$@"

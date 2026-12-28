@@ -27,7 +27,7 @@ sys.path.insert(0, str(HERE))
 import browser_suite  # noqa: E402
 
 WALL = ast.parse((HERE / "test_wall_browser.py").read_text())
-SECONDS = json.loads(browser_suite.SECONDS.read_text())
+SECONDS = browser_suite.times("wall")
 
 
 def wall_cases():
@@ -37,10 +37,18 @@ def wall_cases():
     return [e.id for e in listed.value.elts]
 
 
+def rooms_cases():
+    """The names in the rooms suite's PARTS, in order."""
+    rooms = ast.parse((HERE / "test_rooms_browser.py").read_text())
+    listed = next(n for n in rooms.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PARTS")
+    return [k.value for k in listed.value.keys]
+
+
+CUT = {"wall": (wall_cases(), SECONDS), "rooms": (rooms_cases(), browser_suite.times("rooms"))}
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/browser.yml").read_text())
 # Stands in for `uv run ... python -u -I SUITE ARGS`: runs the wall suite's own main() with no browser,
-# and with each case replaced by one that prints its name and passes, or fails for $RED. The phone
-# and rooms suites have no list of cases, so there it is one check of theirs that passes or fails.
+# and with each case replaced by one that prints its name and passes, or fails for $RED; the rooms suite's
+# the same with its PARTS. The phone suite has no list of cases, so there it is one check that passes or fails.
 FAKE_UV = """#!/usr/bin/env python3
 import importlib.util, os, pathlib, sys, types
 at = next(i for i, a in enumerate(sys.argv) if a.endswith("_browser.py"))
@@ -63,7 +71,7 @@ sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location("wall_suite", path)
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
-if path.name != "test_wall_browser.py":
+if path.name == "test_phone_browser.py":
     run = suite.Run()
     print("case", path.name)
     run.check(True, "another")
@@ -76,6 +84,10 @@ def stand_in(name):
         if red != name + " is empty": wall.check(red != name, name, "")
     case.__name__ = name
     return case
+if path.name == "test_rooms_browser.py":
+    def part(name): return lambda run, *_: stand_in(name)(run)
+    suite.PARTS = {name: part(name) for name in suite.PARTS}
+    sys.exit(suite.main())
 for name in os.environ["CASES"].split():
     setattr(suite, name, stand_in(name))
 sys.exit(suite.main())
@@ -91,6 +103,8 @@ def ci_job(suite, red=""):
         env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "KLEPSYDRA_FAIL_SHOTS")}
         p = subprocess.run(["bash", str(ROOT / "scripts/ci-gate-browser.sh"), suite], capture_output=True, text=True,
                            env={**env, "PATH": f"{tmp}:{env['PATH']}", "CASES": " ".join(wall_cases()), "RED": red})
+        if bool(p.returncode) != bool(red):  # not what any test wants: the script's own words say why
+            print(f"{suite}: exit {p.returncode}\n{p.stdout}{p.stderr}", file=sys.stderr)
         return p.returncode, re.findall(r"^case (\S+)$", p.stdout, re.M)
 
 
@@ -103,22 +117,24 @@ def script(*args, changed=None, cwd=ROOT):
 
 class Split(unittest.TestCase):
     def test_every_case_runs_in_exactly_one_part(self):
-        names = wall_cases()
-        self.assertGreater(len(names), 100)
-        for seconds in (SECONDS, {}, {names[0]: 500.0, "gone": 3.0}):
-            for parts in (1, 2, 3, 8, 13, len(names) + 5):
-                got = [browser_suite.chosen(names, ["--part", f"{k}/{parts}"], seconds) for k in range(1, parts + 1)]
-                self.assertEqual(sorted(sum(got, [])), sorted(names), f"{parts} parts")
-                for part in got:
-                    self.assertEqual(part, [n for n in names if n in part], "a part keeps the list's order")
+        self.assertGreater(len(wall_cases()), 100)
+        self.assertGreater(len(rooms_cases()), 10)
+        for names, measured in CUT.values():
+            for seconds in (measured, {}, {names[0]: 500.0, "gone": 3.0}):
+                for parts in (1, 2, 3, 8, 13, len(names) + 5):
+                    got = [browser_suite.chosen(names, ["--part", f"{k}/{parts}"], seconds) for k in range(1, parts + 1)]
+                    self.assertEqual(sorted(sum(got, [])), sorted(names), f"{parts} parts")
+                    for part in got:
+                        self.assertEqual(part, [n for n in names if n in part], "a part keeps the list's order")
 
     def test_the_parts_ci_runs_are_even(self):
         """By the times on file, no part is far over the mean: past that, write the times again."""
-        names = wall_cases()
-        plan = [s for s in json.loads(script("--plan").stdout) if s.startswith("wall ")]
-        usual = sorted(SECONDS.values())[len(SECONDS) // 2]
-        load = [sum(SECONDS.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan), SECONDS)]
-        self.assertLess(max(load), 1.25 * sum(load) / len(load), load)
+        at_once = int(re.search(r"^at_once=(\d+)$", (HERE / "ci-gate-browser.sh").read_text(), re.M)[1])
+        for suite, (names, seconds) in CUT.items():
+            plan = [s for s in json.loads(script("--plan").stdout) if s.startswith(f"{suite} ")]
+            usual = sorted(seconds.values())[len(seconds) // 2]
+            load = [sum(seconds.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan) * at_once, seconds)]
+            self.assertLess(max(load), 1.25 * sum(load) / len(load), (suite, load))
 
     def test_a_case_nobody_lists_is_found(self):
         """A test function main() does not list would never run: each one is listed, or called."""
@@ -157,9 +173,11 @@ class Split(unittest.TestCase):
 class Job(unittest.TestCase):
     def test_the_plan_is_every_suite_or_none(self):
         every = json.loads(script("--plan").stdout)
-        parts = [s.removeprefix("wall ") for s in every if s.startswith("wall ")]
-        self.assertEqual(parts, [f"{k}/{len(parts)}" for k in range(1, len(parts) + 1)])
-        self.assertEqual([s for s in every if not s.startswith("wall ")], ["phone", "rooms"])
+        for suite in CUT:
+            parts = [s.removeprefix(f"{suite} ") for s in every if s.startswith(f"{suite} ")]
+            self.assertGreater(len(parts), 1)
+            self.assertEqual(parts, [f"{k}/{len(parts)}" for k in range(1, len(parts) + 1)])
+        self.assertEqual([s for s in every if not s.startswith(tuple(f"{c} " for c in CUT))], ["phone"])
         with tempfile.TemporaryDirectory() as tmp:
             changed = pathlib.Path(tmp) / "changed"
             for f, want in (("src/wall.html", every), ("scripts/fixtures/day-demo.json", every), ("src-tauri/fleet/src/phone.rs", every),
@@ -201,12 +219,14 @@ class Job(unittest.TestCase):
                 # GitHub's `shell: bash`: bash --noprofile --norc -eo pipefail {0}
                 p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=t, capture_output=True,
                                    text=True, env={**os.environ, "SUITE": "wall 1/2", "KLEPSYDRA_FAIL_SHOTS": str(t / "out")})
-                self.assertEqual((p.returncode, p.stdout), (rc, "ran wall 1/2\n"))
+                self.assertEqual((p.returncode, p.stdout), (rc, "ran wall 1/2\n"), p.stderr)
                 self.assertEqual((t / "out/run.log").read_text(), "ran wall 1/2\n")
 
     def test_a_failed_install_is_tried_again_and_then_red(self):
         """The install command itself, on stand-ins for sudo, dpkg, apt-get and uv. `fails` names a
-        part and how often it fails; dpkg failing is its lock still held by the try before."""
+        part and how often it fails; dpkg failing is its lock still held by the try before. A try
+        after the first asks the runner's next mirror (#1217)."""
+        azure, others = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n", "https://archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://security.ubuntu.com/ubuntu/\tpriority:3\n"
         packages, font, browser = "install-deps chromium", "install -y fonts-inter", "install --only-shell chromium"
         for fails, times, tries, rc in (("", 0, 1, 0), ("dpkg", 1, 1, 0), (packages, 2, 3, 0), (packages, 9, 3, 1), (font, 1, 2, 0), (font, 9, 3, 1), (browser, 9, 1, 1)):
             with tempfile.TemporaryDirectory() as tmp:
@@ -218,21 +238,73 @@ echo "${{0##*/}} $*" >>"{t}/log"
                 for name in ("dpkg", "apt-get", "uv"):
                     (t / name).write_text(fake)
                 (t / "sudo").write_text(f'#!/bin/bash\necho "$*" >>"{t}/sudo.log"\nexec "$@"\n')
+                (t / "mirrors").write_text(azure + others)
                 for f in ("dpkg", "apt-get", "uv", "sudo"):
                     (t / f).chmod(0o755)
-                p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh"), "--install"], capture_output=True, text=True, env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}"})
+                p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh"), "--install"], capture_output=True, text=True, env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "APT_MIRRORS": str(t / "mirrors")})
                 log = (t / "log").read_text()
-                self.assertEqual((t / "sudo.log").read_text().count(" timeout -k 15 120 bash -c "), tries, "each try has its limit")
+                self.assertEqual(re.findall(r" timeout -k 15 (\d+) bash -c ", (t / "sudo.log").read_text()), ["60", "120", "240"][:tries], "each try has its limit")
+                self.assertEqual((t / "mirrors").read_text(), others if tries > 1 else azure + others, fails)
                 if fails == "dpkg":  # the try waits for the lock before it asks apt for anything
                     self.assertRegex(log, r"(dpkg --configure -a\n){2}uv ")
-                self.assertEqual((log.count(packages), p.stdout.count("::warning::") + 1 - (rc and fails != browser), p.returncode), (tries, tries, rc), (fails, times, log))
+                self.assertEqual((log.count(packages), p.stdout.count("::warning::") + 1 - (rc and fails != browser), p.returncode), (tries, tries, rc), (fails, times, log, p.stderr))
                 if not rc:
                     self.assertEqual([part for line in log.splitlines()[-4:] for part in ("--configure -a", packages, font, browser) if part in line],
                                      ["--configure -a", packages, font, browser], fails)
 
+    def test_every_apt_install_of_ci_is_bounded(self):
+        """An apt-get through ci-apt.sh gets fresh lists in each try, and what fails is red; no step of
+        ci.yml calls apt-get but through it, so no slow mirror can hold a job (#1217)."""
+        for fails, times, tries, rc in (("", 0, 1, 0), ("update", 1, 2, 0), ("install -y tmux acl", 2, 3, 0), ("install -y tmux acl", 9, 3, 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                t = pathlib.Path(tmp)
+                for name in ("dpkg", "apt-get"):
+                    (t / name).write_text(f'#!/bin/bash\necho "${{0##*/}} $*" >>"{t}/log"\n[[ -z "{fails}" || "$*" != "{fails}" ]] || [ "$(grep -c -- "{fails}" "{t}/log")" -gt {times} ]\n')
+                (t / "sudo").write_text('#!/bin/bash\nexec "$@"\n')
+                for f in ("dpkg", "apt-get", "sudo"):
+                    (t / f).chmod(0o755)
+                p = subprocess.run(["bash", str(HERE / "ci-apt.sh"), "apt-get", "install", "-y", "tmux", "acl"], capture_output=True, text=True,
+                                   env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "APT_MIRRORS": str(t / "none")})
+                log = (t / "log").read_text().splitlines()
+                self.assertEqual((p.returncode, log.count("apt-get update"), p.stdout.count("::warning::")), (rc, tries, tries - 1 + rc), (fails, log, p.stderr))
+                if not rc:
+                    self.assertEqual(log[-3:], ["dpkg --configure -a", "apt-get update", "apt-get install -y tmux acl"])
+        self.assertEqual(subprocess.run(["bash", str(HERE / "ci-apt.sh")], capture_output=True).returncode, 2)
+        for f in ("ci.yml", "browser.yml"):
+            for line in (ROOT / ".github/workflows" / f).read_text().splitlines():
+                if re.search(r"\bapt(-get)?\s", line) and not line.lstrip().startswith("#"):
+                    self.assertIn("bash scripts/ci-apt.sh apt-get install -y ", line)
+
+    def test_a_part_that_hangs_is_named_and_hides_no_other_s_failure(self):
+        """GitHub stops a job at its limit with no word to the script, so a part has a limit of its own."""
+        with tempfile.TemporaryDirectory() as tmp:
+            uv = pathlib.Path(tmp) / "uv"
+            for ends, hangs in (("sleep 60 & wait", 124), ("trap '' TERM; while :; do sleep 0.2; done", 137), ("exit 5", 5)):
+                uv.write_text(f"""#!/bin/bash
+case "$*" in
+  *"--part 3/16") echo "case first took 1.0 s"; {ends} ;;
+  *) echo "FAIL the other part's own check"; exit 1 ;;
+esac
+""")
+                uv.chmod(0o755)
+                text = (HERE / "ci-gate-browser.sh").read_text().replace("timeout -k 10 ", "timeout -k 1 ")
+                (pathlib.Path(tmp) / "scripts").mkdir(exist_ok=True)
+                (pathlib.Path(tmp) / "scripts/ci-gate-browser.sh").write_text(text)
+                p = subprocess.run(["bash", f"{tmp}/scripts/ci-gate-browser.sh", "wall 2/8"], capture_output=True, text=True, timeout=30,
+                                   env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "KLEPSYDRA_PART_LIMIT": "1s"})
+                self.assertNotEqual(p.returncode, 0)
+                said = f"exit {hangs}" if hangs == 5 else "still running after 1s, so it was stopped; its last case is above"
+                self.assertIn(f"== wall, part 3/16\ncase first took 1.0 s\n::error::wall, part 3/16: {said}\n== wall, part 4/16\nFAIL the other part's own check\n",
+                              re.sub(r".*: line \d+: +\d+ Killed .*\n", "", p.stdout), p.stderr)  # bash's own word for the last
+        script_text = (HERE / "ci-gate-browser.sh").read_text()
+        limit = int(re.search(r"KLEPSYDRA_PART_LIMIT:-(\d+)m", script_text)[1])
+        install = sum(map(int, re.search(r"^limits=\((.*)\)$", (HERE / "ci-apt.sh").read_text(), re.M)[1].split())) / 60
+        self.assertLess(limit + install + 1, WORKFLOW["jobs"]["suite"]["timeout-minutes"])
+
     def test_an_unknown_suite_is_refused(self):
-        for name in ("wal", "wall", "walls 1/2", "accounts", "--part"):
-            self.assertEqual(script(name).returncode, 2, name)
+        for name in ("wal", "wall", "walls 1/2", "rooms", "rooms 9/2", "accounts", "--part"):
+            p = script(name)
+            self.assertEqual(p.returncode, 2, f"{name}: {p.stdout}{p.stderr}")
 
     def test_the_whole_run_goes_on_past_a_red_suite_and_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -247,7 +319,7 @@ echo "${{0##*/}} $*" >>"{t}/log"
                 (t / "bin/uv").chmod(0o755)
                 p = subprocess.run(["bash", str(t / "scripts/ci-gate-browser.sh")], capture_output=True, text=True,
                                    env={**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "CI_GATE_CHANGED_FILE": str(t / "changed")})
-                self.assertEqual((p.returncode, p.stdout.count("_browser.py")), (red != "none", 3), red)
+                self.assertEqual((p.returncode, p.stdout.count("_browser.py")), (red != "none", 3), f"{red}: {p.stdout}{p.stderr}")
 
 
     def test_ci_runs_every_case_once_and_a_red_one_reddens_its_job(self):
@@ -255,9 +327,11 @@ echo "${{0##*/}} $*" >>"{t}/log"
         plan = json.loads(script("--plan").stdout)
         ran = {suite: ci_job(suite) for suite in plan}
         self.assertEqual({rc for rc, _ in ran.values()}, {0})
-        self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", "test_rooms_browser.py"]))
+        self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", *rooms_cases()]))
         for suite, (_, cases) in ran.items():
-            for how in ("", " raises", " is empty") if suite == plan[0] else ("",):
+            if suite != "phone":  # red in the job's first part, which ends before its last
+                self.assertEqual(ci_job(suite, cases[0]), (1, cases), f"{suite}: {cases[0]}")
+            for how in ("", " raises", " is empty") if suite in (plan[0], f"rooms 1/{sum(s.startswith('rooms ') for s in plan)}") else ("",):
                 self.assertEqual(ci_job(suite, cases[-1] + how), (1, cases), f"{suite}: {cases[-1]}{how}")
 
     def test_a_suite_ends_on_its_verdict(self):

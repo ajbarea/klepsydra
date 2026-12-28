@@ -150,6 +150,24 @@ check "CI turns JSON findings into escaped ::error annotations and keeps exit co
 rc=1"
 out=$(run SHELLCHECK_BIN="$work/json-shellcheck" GITHUB_ACTIONS=true -- -x "$weird")
 check "GITHUB_ACTIONS with clean JSON emits nothing and exits 0" "$out" "rc=0"
+# A long list is shared by four checkers on CI: every file is read once, and a finding in any share is red.
+many=()
+for i in {01..18}; do many+=("$work/m$i.sh"); printf 'echo hi\n' >"$work/m$i.sh"; done
+out=$(run CI=true FLEET_HEAVY_HELD=1 -- -x "${many[@]}")
+check "CI shares a long list between four checkers" "$(grep -c '^checked: -f json1 -x -- ' <<<"$out") $(tail -1 <<<"$out")" "4 rc=0"
+check "and each file is in one share" "$(grep -oE 'm[0-9]+\.sh' <<<"$out" | sort | tr '\n' ' ')" "$(printf 'm%s.sh ' {01..18})"
+got=""
+for i in 0 1 2 3 17; do
+  bad=("${many[@]}"); bad[i]=$work/bad$i.sh; printf 'echo hi\n' >"$work/bad$i.sh"
+  got+="$(run CI=true FLEET_HEAVY_HELD=1 -- -x "${bad[@]}" | tail -1) "
+done
+check "a finding in any share is red" "$got" "rc=1 rc=1 rc=1 rc=1 rc=1 "
+# shellcheck disable=SC2016 # the stub's own $a and $$
+printf '%s\n' '#!/usr/bin/env bash' 'for a; do [[ $a == *bad2.sh ]] && kill -9 $$; done; exit 0' >"$work/killed-shellcheck"; chmod +x "$work/killed-shellcheck"
+bad=("${many[@]}"); bad[2]=$work/bad2.sh
+check "a share that is killed without a word is named" "$(run SHELLCHECK_BIN="$work/killed-shellcheck" CI=true FLEET_HEAVY_HELD=1 -- -x "${bad[@]}" | grep -v Killed)" "shellcheck: share 3 of 4: exit 137
+rc=137"
+check "off CI a long list is one run" "$(run FLEET_HEAVY_HELD=1 FLEET_SHELLCHECK_ALL=1 -- -x "${many[@]}" | grep -c '^checked: ')" "1"
 check "CI respects explicit -f gcc" "$(run CI=true -- -x -f gcc "$small")" "checked: -x -f gcc -- $small
 rc=0"
 check "CI respects grouped -xf gcc" "$(run CI=true -- -xf gcc "$small")" "checked: -xf gcc -- $small
