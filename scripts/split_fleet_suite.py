@@ -172,22 +172,15 @@ TABLE = [
 ]
 SHARDS = [area for area, _ in TABLE]
 
-# Setup every shard needs that no definition carries: folders, the tmux server
-# and fixture files that earlier groups write as a side effect of a longer
-# line. Each fixture line must appear verbatim in the suite (checked below).
+# Setup every shard needs that no definition carries: folders and the tmux server.
+# A file that groups share belongs in the suite's own setup, never here: written
+# only for the shards, it hides that the whole suite lacks it.
 PLUMBING = [
     "export work FLEET_LOG",
     'mkdir -p "$work/bin" "$work/cfg-a" "$FLEET_STATE/log"',
     "t start-server 2>/dev/null || true",
 ]
-FIXTURES = [
-    "printf 'the brief body\\n' >\"$work/brief.src\"",
-    "printf 'handoff\\n' >\"$work/HEPH.md\"",
-    ': >"$work/rec.log"',
-    ': >"$work/launcher-bg"',
-    "printf 'Do the thing.\\nThen the other thing.\\n' >\"$work/task.src\"",
-    "printf 'one\\ntwo\\nthree\\n' >\"$work/three.txt\"",
-]
+# Each line must appear verbatim in the suite (checked below).
 ACCOUNT_FIXTURES = [
     'mkdir -p "$work/cfg-b"',
     "login a; login b",
@@ -508,7 +501,7 @@ def render(
     tail_start: int,
 ) -> str:
     out = [SHARD_HEAD.format(area=area)]
-    out += [ln + "\n" for ln in PLUMBING + FIXTURES]
+    out += [ln + "\n" for ln in PLUMBING]
     if area.startswith("accounts-"):
         out += [ln + "\n" for ln in ACCOUNT_FIXTURES]
     for g in groups:
@@ -545,7 +538,7 @@ def split() -> dict[str, str]:
 
     src_lines = {ln.strip() for ln in lines}
     src_text = "".join(lines)
-    for fx in FIXTURES + ACCOUNT_FIXTURES:
+    for fx in ACCOUNT_FIXTURES:
         if fx not in src_text:
             fail(
                 f"fixture line {fx!r} is no longer in {SRC.name}; update scripts/split_fleet_suite.py"

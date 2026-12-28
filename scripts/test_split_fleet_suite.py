@@ -279,8 +279,8 @@ def main() -> None:
         text = src.read_text()
         src.write_text(
             text.replace(
-                "printf 'the brief body\\n' >\"$work/brief.src\"",
-                "printf 'x\\n' >\"$work/brief.src\"",
+                "reading a Personal 10 5000; reading b RIT 10 4000",
+                "reading a Personal 11 5000; reading b RIT 10 4000",
             )
         )
         r = run(repo)
