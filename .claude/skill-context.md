@@ -205,8 +205,8 @@ files belong to: the JS guards scan hooks and scripts too.
 - The suites outside the fleet engine run as six parallel jobs that aim to end
   within ten minutes, on `ubuntu-latest` with Node 24 (#910, #547): `Hooks, lints and the
   other suites` (unit tests, the hooks' tests, the CI gate's tests and parity,
-  Biome and ruff, the logging lints, as annotations); `Fleet helper tests`;
-  `Fork budgets, keepalive and root helpers`; `Shell lint`; `Launcher and lane
+  the root helpers, Biome and ruff, the logging lints, as annotations); `Fleet helper tests`;
+  `Fork budgets and keepalive`; `Shell lint`; `Launcher and lane
   tests`; and `Allowance, cap and heavy lock tests`. A step
   that moves between them moves its `ci.yml/<job>/<step>` key in
   `ci-gate.toml`. A pull request that changes only documents

@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # The mutants take about 44 minutes on a runner's four processors (12-28), so in this many jobs each ends
 # before CI's other long ones.
-mutant_parts=6
+mutant_parts=8
 whole=(checks)
 for i in $(seq "$mutant_parts"); do whole+=("mutants $i/$mutant_parts"); done
 

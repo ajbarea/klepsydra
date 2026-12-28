@@ -241,7 +241,7 @@ echo "${{0##*/}} $*" >>"{t}/log"
                     (t / f).chmod(0o755)
                 p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh"), "--install"], capture_output=True, text=True, env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "APT_MIRRORS": str(t / "mirrors")})
                 log = (t / "log").read_text()
-                self.assertEqual(re.findall(r" timeout -k 15 (\d+) bash -c ", (t / "sudo.log").read_text()), ["60", "120", "120"][:tries], "each try has its limit")
+                self.assertEqual(re.findall(r" timeout -k 15 (\d+) bash -c ", (t / "sudo.log").read_text()), ["60", "120", "240"][:tries], "each try has its limit")
                 self.assertEqual((t / "mirrors").read_text(), others if tries > 1 else azure + others, fails)
                 if fails == "dpkg":  # the try waits for the lock before it asks apt for anything
                     self.assertRegex(log, r"(dpkg --configure -a\n){2}uv ")

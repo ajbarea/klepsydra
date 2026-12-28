@@ -6,12 +6,12 @@
 #               CI_GATE_CHANGED_FILE (the list `ci_gate.py changed` prints) reaches no file they
 #               read; with no list, all of them
 #   --install   Playwright's headless Chromium, the system packages it needs and the pages' font
-#   SUITE       one entry of that list: "wall 2/6", "rooms 1/2" or phone
+#   SUITE       one entry of that list: "wall 2/8", "rooms 1/2" or phone
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Pinned, so a new release turns no pull request red on its own.
 playwright=playwright==1.66.1
-wall_parts=6 rooms_parts=2
+wall_parts=8 rooms_parts=2
 # A wall or rooms job runs this many parts side by side: the pages mostly wait, on timers and
 # animations, so two took a fifth longer than one and half the runners (measured 12-28, #547).
 at_once=2
@@ -39,6 +39,7 @@ reached() {
 # Job K of N of a suite: its parts at once, each one's whole output in turn, red if either is.
 job() { # SUITE K N
   local i part out rc=0 parts=() pids=()
+  (( $2 <= $3 )) || { echo "ci-gate-browser: no job $2 of $3" >&2; return 2; }
   out=$(mktemp -d)
   for (( i = ($2 - 1) * at_once + 1; i <= $2 * at_once; i++ )); do
     part=$i/$(($3 * at_once))
@@ -75,24 +76,9 @@ case ${1:-} in
   --install)
     # The pages' type is Segoe UI, then Inter: without either, a runner lays them out in a wider
     # face no wall is measured in.
-    # A slow Ubuntu mirror once made these packages take 18 minutes instead of 20 s, so each try
-    # has a limit. timeout runs as root, so a stopped try's apt-get goes with it; its dpkg, a session
-    # of its own, ends a moment later, so the next try waits for dpkg's lock.
-    # apt leaves a mirror that fails, never one that is slow, so a second try on the same one was as
-    # slow (#1217): it takes the runner's first mirror out of the list and asks the next.
-    # research(2026-12): man apt-transport-mirror; actions/runner-images configure-apt-sources.sh.
-    mirrors=${APT_MIRRORS:-/etc/apt/apt-mirrors.txt}
-    limits=(60 120 120)
-    for try in 1 2 3; do
-      limit=${limits[try - 1]}
-      if sudo env "PATH=$PATH" timeout -k 15 "$limit" bash -c 'until dpkg --configure -a; do sleep 1; done; "$@" && apt-get install -y fonts-inter' \
-        install-deps uv run -q --no-project --with "$playwright" python -I -m playwright install-deps chromium; then
-        break
-      fi
-      echo "::warning::the browser's system packages: try $try of 3 failed or took over $limit s"
-      if [ "$try" = 3 ]; then exit 1; fi
-      if grep -qs 'priority:2' "$mirrors"; then sudo sed -i '/priority:1$/d' "$mirrors"; fi
-    done
+    # shellcheck disable=SC2016 # the inner shell's own $@
+    bash scripts/ci-apt.sh bash -c '"$@" && apt-get install -y fonts-inter' \
+      install-deps uv run -q --no-project --with "$playwright" python -I -m playwright install-deps chromium
     py -m playwright install --only-shell chromium
     ;;
   "wall "[1-9]/[1-9] | "rooms "[1-9]/[1-9]) k=${1#* }; job "${1%% *}" "${k%/*}" "${k#*/}" ;;
