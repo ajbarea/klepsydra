@@ -1594,8 +1594,9 @@ class Harness(unittest.TestCase):
                     (r / "fleet" / f).write_text("changed, not committed\n")
                 p = sh(*run, cwd=r, env=env)
                 self.assertIn("REACHED", p.stdout, name)
-                p = sh(*run, cwd=r, env={**env, "CI_GATE_CHANGED_FILE": str(t / "gone")}, check=False)
-                self.assertEqual((p.returncode, "REACHED" in p.stdout), (2, False), name)
+                for unread in (t / "gone", t):  # no such file, and a folder
+                    p = sh(*run, cwd=r, env={**env, "CI_GATE_CHANGED_FILE": str(unread)}, check=False)
+                    self.assertEqual((p.returncode, "REACHED" in p.stdout), (2, False), name)
                 p = sh(*run, cwd=r, env={**env, "GIT_DIR": str(t / "no-repo")}, check=False)
                 self.assertNotEqual(p.returncode, 0, name)
             self.assertEqual(list(t.glob("tmp.*")), [])

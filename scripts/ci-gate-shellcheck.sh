@@ -5,8 +5,8 @@
 # together, so an array new in fleet/lib.sh is a warning in a script with a string of that name
 # (#856). A sourced file is the one a `# shellcheck source=` line or a plain path names.
 # FLEET_HEAVY_HELD=1 makes the runner check without dataflow analysis and with no heavy slot:
-# 437 and 385 MiB for the two halves of a change to fleet/lib.sh (12-28). CI's required Shell lint checks every file in full, with the dataflow checks and
-# SC2086 (scripts/shellcheck.sh).
+# 437 and 385 MiB for the two halves of a change to fleet/lib.sh (12-28). CI's required Shell
+# lint checks every file in full, with the dataflow checks and SC2086 (scripts/shellcheck.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/ci-gate-changed.sh
