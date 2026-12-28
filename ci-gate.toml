@@ -175,6 +175,24 @@ fast = false  # heavy slot
 requires = ["tmux"]
 
 [[check]]
+id = "plain-text"
+class = "tests"
+ci = ["ci.yml/lanes/Message text tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_plain_text.py && python3 -I fleet/test_plain_text.py --mutate"
+fast = "python3 -I fleet/test_plain_text.py"  # CI also takes out each condition in turn
+requires = ["tmux"]
+
+[[check]]
+id = "worker-env"
+class = "tests"
+ci = ["ci.yml/lanes/Worker environment tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_worker_env.py && python3 -I fleet/test_worker_env.py --mutate"
+fast = "python3 -I fleet/test_worker_env.py"  # CI also takes out each condition in turn
+requires = ["tmux"]
+
+[[check]]
 id = "delegate"
 class = "tests"
 ci = ["ci.yml/lanes/Delegate lane tests"]

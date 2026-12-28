@@ -8939,7 +8939,7 @@ wait "$a" "$b"
 check "#325 review 1: two sends at once to one pane both go, one after the other, never glued in the box" \
   "$(cat "$work/snc.a") $(cat "$work/snc.b") $(grep -c '^SUBMIT report [AB] from worker' "$work/snc.log") [$(input_text "$(screen "$p")")]" "sent sent 2 []"
 t kill-window -t "$p"
-check "#325 review 1: no message file is left under send/" "$(find "$FLEET_STATE/send" -type f 2>/dev/null | wc -l)" "0"
+check "#325 review 1: no message file is left under send/" "$(find "$FLEET_STATE/send" -type f -printf '%f ' 2>/dev/null)" ""
 # A send still waiting for the pane's lock after FLEET_SEND_WAIT gives up untyped.
 p=$(pane snl '{"above":["idle"],"on_submit":"none"}'); settle
 exec 8>"$FLEET_STATE/locks/send-${p#%}"

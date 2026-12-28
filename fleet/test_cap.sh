@@ -45,6 +45,7 @@ M = [
     ("check: the doctor counts the queue as running", "    elif [[ -n $name ]] && (( due <= now ))", "    elif (( due <= now ))", "cap.sh"),
     ("resume: idle fresh lands where no slot was held", '"$name" "$brief" "" "$to"', '"$name" "$brief"', "resume-at-reset.sh"),
     ("resume: a failed idle fresh resumes in place into no slot", '&& ! cap_take "$(pane_config "$p")" "$a" "$p"; then', '&& false; then', "resume-at-reset.sh"),
+    ("send: a failed write keeps the slot", '  cap_repark # the worker woken for it waits again', "  :", "send.sh"),
     ("send: a failed send keeps the slot", "  cap_repark # nothing started: it waits again", "  :", "send.sh"),
     ("launch: --force unlogged", '&& flog WARN "launch over the worker cap: forced"', '&& : "launch over the worker cap: forced"', "launch.sh"),
     ("launch: --force with no reason", '[[ $force != *[![:space:]]* || $force == -* ]]', "false", "launch.sh"),
@@ -607,6 +608,10 @@ awk -F'\t' '$2 != "w2"' "$REGISTRY" >"$REGISTRY.n" && mv "$REGISTRY.n" "$REGISTR
 printf '{"above":["work"],"input":"half a line"}' >"$work/pk.json"; sleep 0.4
 out=$(bash "$here/send.sh" "$p" "carry on" 2>/dev/null)
 check "a send that fails after the wake (AJ's text in the box) parks it again" "$out $(cap_parked "$p" "$s" && echo parked)" "not-pasted parked"
+# As on a full disk: no file grows past 8 KiB, and a write that would fails.
+long=$(printf 'x%.0s' {1..9003})
+out=$(trap '' XFSZ; ulimit -f 8; bash "$here/send.sh" "$p" "$long" 2>/dev/null); rc=$?
+check "a message that cannot be written whole parks it again too, and leaves no file" "$out $rc $(cap_parked "$p" "$s" && echo parked) $(ls "$FLEET_STATE/send")" " 1 parked "
 printf '{"above":["work"],"clear":true}' >"$work/pk.json"; sleep 0.4
 out=$(bash "$here/send.sh" "$p" "carry on" 2>/dev/null)
 check "with a slot it is sent, and the worker counts as running" "$out $(cap_parked "$p" "$s" && echo parked || echo running)" "sent running"
@@ -640,7 +645,7 @@ check "launch.sh runs only through fresh(), recover and the orchestrator's move"
 check "the move's launch is the orchestrator's, which no cap counts" "$(code "$here/resume-at-reset.sh" | grep -E '"\$LAUNCH"' | grep -c '"$FLEET_ORCH_NAME"')" "1"
 check "and no script but launch.sh and headless (claude -p) starts a claude" "$starters" ""
 # Every place a fleet script types into a pane, by function (the helpers that
-# type, raw send-keys of literal text or Enter, paste-buffer): each one is a
+# type, raw send-keys of literal text or Enter, a paste): each one is a
 # helper's own body, behind the cap (cap_take, cap_wake, cap_spawn), gated off
 # parked panes (-z due and limit), aimed at no worker (the orchestrator, agy
 # or Copilot), an /exit or a usage string, or the limit menu's Enter.
@@ -656,9 +661,9 @@ check "and no script but launch.sh and headless (claude -p) starts a claude" "$s
 # A new one fails here until someone decides which.
 typers=$(for f in "$here"/*.sh; do b=${f##*/}; [[ $b == test_* ]] && continue
   awk -v b="$b" '/^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn); next } /^\}/ { fn = ""; next } /^[[:space:]]*#/ { next }
-    /(^|[^A-Za-z_])(pane_locked|inbox_deliver|resume_typed|type_enter|type_exactly|remote_control|deliver|submit) |send-keys( -t [^ ]+)? -l|send-keys .*(Enter|C-m)|paste-buffer/ { print b ":" (fn == "" ? "main" : fn) }' "$f"; done | sort | uniq -c | awk '{ print $2 "=" $1 }' | paste -sd' ')
+    /(^|[^A-Za-z_])(pane_locked|inbox_deliver|resume_typed|type_enter|type_exactly|remote_control|deliver|submit|pane_paste) |send-keys( -t [^ ]+)? -l|send-keys .*(Enter|C-m)|paste-buffer/ { print b ":" (fn == "" ? "main" : fn) }' "$f"; done | sort | uniq -c | awk '{ print $2 "=" $1 }' | paste -sd' ')
 check "every pane typer is a known one (see the comment above)" "$typers" \
-  "attack_live.sh:main=1 close.sh:close_claude_pane=1 close.sh:close_now=2 close.sh:close_session_file=1 close.sh:exit_step=1 delegate.sh:cmd_interactive=1 delegate.sh:cmd_msg=1 delegate.sh:deliver=2 fresh-now.sh:main=3 inbox.sh:main=4 lib.sh:deliver_brief=2 lib.sh:deliver_now=2 lib.sh:inbox_deliver=1 lib.sh:orch_crons_import=1 lib.sh:remote_control_now=3 lib.sh:retire=2 lib.sh:retire_into=1 lib.sh:type_exactly=1 resume-at-reset.sh:ask_back=1 resume-at-reset.sh:carry_on=1 resume-at-reset.sh:done_move=1 resume-at-reset.sh:one=7 resume-at-reset.sh:resume_typed=2 resume-at-reset.sh:rotate_give_up=1 resume-at-reset.sh:rotate_orch=1 resume-at-reset.sh:submit=1 send.sh:main=1"
+  "attack_live.sh:main=1 close.sh:close_claude_pane=1 close.sh:close_now=2 close.sh:close_session_file=1 close.sh:exit_step=1 delegate.sh:cmd_interactive=1 delegate.sh:cmd_msg=1 delegate.sh:deliver=2 fresh-now.sh:main=3 inbox.sh:main=4 lib.sh:deliver_brief=2 lib.sh:deliver_now=2 lib.sh:inbox_deliver=1 lib.sh:orch_crons_import=1 lib.sh:pane_paste=1 lib.sh:remote_control_now=3 lib.sh:retire=2 lib.sh:retire_into=1 lib.sh:type_exactly=1 resume-at-reset.sh:ask_back=1 resume-at-reset.sh:carry_on=1 resume-at-reset.sh:done_move=1 resume-at-reset.sh:one=7 resume-at-reset.sh:resume_typed=2 resume-at-reset.sh:rotate_give_up=1 resume-at-reset.sh:rotate_orch=1 resume-at-reset.sh:submit=1 send.sh:main=1"
 check "keepalive's restarts are fleet recover's" "$(grep -c 'RECOVER=' "$here/keepalive.sh") $(grep -c 'LAUNCH' "$here/keepalive.sh")" "1 0"
 
 # Not inside a mutant's run: there the mutated text is gone by design, and

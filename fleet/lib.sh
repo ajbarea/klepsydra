@@ -353,6 +353,45 @@ flog_change_sweep() {
 # Claude Code's screen as capture-pane shows it, with its escapes.
 screen() { t capture-pane -e -p -t "$1" 2>/dev/null; }
 
+# stdin as plain text, whatever a pane would read as a key or a command written out, into
+# PLAIN, and how many characters that changed into PLAIN_CHANGED (plain_text.py has the rules,
+# and why). Printable ASCII, tabs and line breaks need no Python, so the fleet's own /exit goes
+# in without one. Fails, with PLAIN empty, when the text could not be cleaned. WHOSE names the
+# text in the log: that failure is logged once for it, not at each try, and once more when it ends.
+plain_text() { # WHOSE, as KEY=VALUE < TEXT
+  local LC_ALL=C raw nul=1 got
+  PLAIN="" PLAIN_CHANGED=0
+  IFS= read -r -d '' raw || nul=0
+  if (( nul )); then :
+  elif [[ $raw != *[!$'\t\n'\ -~]* ]]; then PLAIN=$raw; return 0; fi
+  if got=$({ printf '%s' "$raw"; (( ! nul )) || { printf '\0'; cat; }; } | python3 -I "$FLEET_LIB_DIR/plain_text.py") &&
+    [[ ${got%%$'\n'*} =~ ^[0-9]+$ && $got == *x ]]; then
+    PLAIN_CHANGED=${got%%$'\n'*} got=${got#*$'\n'} PLAIN=${got%x}
+    flog_change_end "unclean-$1"
+    return 0
+  fi
+  flog_change "unclean-$1" "$1" ERROR "a message could not be cleaned, so it is not sent" event=fleet.message.clean_failed "$1" bytes:="${#raw}"
+  return 1
+}
+# plain_text's change, in the log: how many characters, never the text.
+plain_said() { # WHOSE
+  (( PLAIN_CHANGED == 0 )) ||
+    flog WARN "control or invisible characters in a message were written out or dropped" event=fleet.message.cleaned "$1" count:="$PLAIN_CHANGED"
+}
+# Paste stdin into PANE as one bracketed paste, cleaned (PLAIN then holds what went in). The one
+# place a fleet script pastes: test_plain_text.py refuses another. From tmux 3.7 on tmux escapes
+# control characters too (paste-buffer without -S), a second layer.
+pane_paste() { # PANE
+  plain_text "pane=$1" || return 1
+  plain_said "pane=$1"
+  # No pipe: under a caller's pipefail, a tmux that ends before printf does would fail a paste it took.
+  t load-buffer -b "fleet-$$" - < <(printf '%s' "$PLAIN") || return 1
+  # fleet schedule's send: from the paste on, a timeout may leave the text typed.
+  # A mark that cannot be written never stops the paste.
+  [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :
+  t paste-buffer -p -d -b "fleet-$$" -t "$1"
+}
+
 # Text with its escapes removed: SGR and other CSI, and OSC 8 links.
 plain() { sed -E $'s/\e\\][^\a\e]*(\a|\e\\\\)//g; s/\e\\[[0-9;?]*[A-Za-z]//g'; }
 
@@ -809,7 +848,10 @@ limit_menu() {
 # it. If it holds more (AJ typed meanwhile), the script's own characters are
 # backed out, leaving his, and it fails. Waits up to 5 s as wait_for does.
 type_exactly() { # PANE TEXT
-  local p=$1 text=$2
+  local p=$1 text
+  # Keys, not a paste: a line break would be an Enter, and a tab a completion.
+  plain_text "pane=$p" < <(printf '%s' "$2") && text=${PLAIN//[$'\t\n']/ } || return 1
+  plain_said "pane=$p"
   # Compared without whitespace: a long line wraps in the box.
   TYPED_WANT=${text//[[:space:]]/}
   t send-keys -t "$p" -l "$text"
@@ -940,7 +982,7 @@ deliver_brief() { # PANE FILE
   if [[ -z $(input_text "$s") ]]; then
     for _ in 1 2 3; do
       wait_for "$p" "$(capped 10)" idle_empty || continue
-      t load-buffer -b "fleet-$$" "$file" && t paste-buffer -p -d -b "fleet-$$" -t "$p"
+      pane_paste "$p" <"$file" || continue
       # A paste not yet drawn gets at least 3 s before another, whatever the deadline.
       wait_for "$p" "$(capped 10 3)" holds_input && break
     done
@@ -976,7 +1018,9 @@ emptied() { busy "$1" || { has_input_box "$1" && [[ -z $(input_text "$1") ]]; };
 # expired login (sent_login) marks the pane's folder where it is known.
 await_turn() { # PANE FILE TP FROM
   local s
-  AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=$(echo_of "${2:-}")
+  AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=""
+  # The echo of what was pasted, which is not FILE's text where that had to be cleaned.
+  if [[ -f ${2:-} ]] && plain_text "pane=$1" <"$2"; then squash "$PLAIN"; AT_ECHO=$SQUASHED; fi
   if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" turn_or_answer; then
     s=$(screen "$1")
     if sent_login "$1" "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM"; then echo login-expired
@@ -1158,13 +1202,9 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
-  t load-buffer -b "fleet-$$" "$file" || { echo not-pasted; return; }
-  # fleet schedule's send: from the paste on, a timeout may leave the text typed.
-  # A mark that cannot be written never stops the paste.
-  [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :
-  t paste-buffer -p -d -b "fleet-$$" -t "$p" || { echo not-pasted; return; }
+  pane_paste "$p" <"$file" || { echo not-pasted; return; }
+  text=$PLAIN # as it was pasted
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
-  text=$(cat -- "$file"; echo x) text=${text%x}
   s=$(screen "$p")
   msg_in_box "$s" "$text" || { echo mixed; return; }
   shown=$(input_text "$s")
@@ -2588,9 +2628,54 @@ config_env() { # DIR
 # settings' apiKeyHelper, then a profile named in ANTHROPIC_PROFILE, all above
 # the /login subscription (code.claude.com/docs/en/authentication, "Authentication
 # precedence"), so each of them must stay out of an interactive session's start.
-# The env(1) arguments that drop every such variable.
-# shellcheck disable=SC2034 # read by launch.sh
-NO_KEY_ENV='-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE '
+# --- outside api: identical in hooks/klepsydra-launch.sh and fleet/lib.sh ---
+# What an environment may hold that sends a session's requests elsewhere, or signs them with
+# another credential. A tmux server keeps the environment of whoever started it and gives it to
+# every later pane, so a variable meant for one command would reach sessions started days after.
+# Each start drops these. Claude Code reads the ones meant for it from its config folder's
+# settings.json, `env`, which its docs name as the one place that reaches every session.
+# By purpose, from Claude Code's own list: how a request is signed; which address, cloud or
+# account it goes to; and the way there (proxies, and the certificates that vouch for one).
+# research(2026-12): code.claude.com/docs/en/env-vars, /network-config, /authentication;
+# platform.claude.com/docs/en/manage-claude/wif-reference
+API_ENV=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE ANTHROPIC_CONFIG_DIR ANTHROPIC_CUSTOM_HEADERS
+  ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_ORGANIZATION_ID
+  ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID
+  CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES
+  ANTHROPIC_AWS_API_KEY ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN AWS_BEARER_TOKEN_BEDROCK
+  ANTHROPIC_BASE_URL ANTHROPIC_AWS_BASE_URL ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_BEDROCK_BASE_URL
+  ANTHROPIC_BEDROCK_MANTLE_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL ANTHROPIC_FOUNDRY_RESOURCE
+  ANTHROPIC_GOOGLE_CLOUD_BASE_URL ANTHROPIC_GOOGLE_CLOUD_LOCATION ANTHROPIC_GOOGLE_CLOUD_PROJECT
+  ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID
+  CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_BEDROCK
+  CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX
+  CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH CLAUDE_CODE_SKIP_BEDROCK_AUTH
+  CLAUDE_CODE_SKIP_FOUNDRY_AUTH CLAUDE_CODE_SKIP_MANTLE_AUTH CLAUDE_CODE_SKIP_VERTEX_AUTH
+  CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST)
+NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+  CLAUDE_CODE_PROXY_RESOLVES_HOSTS CLAUDE_CODE_CERT_STORE NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED
+  CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
+# shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
+printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
+# What agy and Copilot put above the login they keep, and the host or provider they then ask
+# (COPILOT_PROVIDER_* goes with these, by its prefix). A Claude session keeps them: its git and gh
+# may need a token. research(2026-12): `copilot help environment`; agy's help names none, so
+# Google's two usual names are here to be safe.
+ENGINE_ENV=(COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_GH_HOST GH_HOST GEMINI_API_KEY GOOGLE_API_KEY)
+# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
+# and certificate variables that DIR's (~/.claude) sets are kept for them too, and one file says it
+# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
+# address may hold a password.
+engine_env() { # DIR
+  local v
+  local -a net_kept=()
+  while IFS= read -r v; do [[ -z $v ]] || net_kept+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
+    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
+    "$1/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
+  unset -v "${API_ENV[@]}" "${NET_ENV[@]}" "${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"
+  (( ! ${#net_kept[@]} )) || export "${net_kept[@]}"
+}
+# --- end outside api ---
 # The config folder headless jobs run on: its settings.json holds an apiKeyHelper
 # that prints the ant profile's short-lived access token.
 FLEET_HEADLESS_CONFIG=$(nodir "${FLEET_HEADLESS_CONFIG:-$HOME/.claude-api}")
@@ -2945,12 +3030,14 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
   {
-    fresh_preamble "$why"
-    printf '\n\n'
-    [[ -n ${FRESH_HINT:-} ]] && printf 'Resume hint: %s\n\n' "$FRESH_HINT"
-    [[ -n $carried ]] && printf 'AJ typed this to the previous agent while it waited at the limit; act on it:\n%s\n\n' "$carried"
-    cat "$brief"
-  } >"$txt"
+    fresh_preamble "$why" && printf '\n\n' &&
+      { [[ -z ${FRESH_HINT:-} ]] || printf 'Resume hint: %s\n\n' "$FRESH_HINT"; } &&
+      { [[ -z $carried ]] || printf 'AJ typed this to the previous agent while it waited at the limit; act on it:\n%s\n\n' "$carried"; } &&
+      cat "$brief"
+  } >"$txt" || {
+    flog ERROR "fresh session not started: its brief could not be written whole; the old pane is kept" event=fleet.fresh.not_started pane="$p" name="$name" brief="$txt"
+    return 3
+  }
   mkdir -p -- "$FLEET_STATE/log"
   out=$(FLEET_ACCOUNT=$account FLEET_REPLACES=$p bash "$LAUNCH" "$name" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
@@ -3358,8 +3445,8 @@ heph_note() { # WHY SID HEPH DOING [FRESH: no session to replace]
   local asks lead="; you replace it"
   asks=$(heph_asks "$2" "$3")
   [[ -n ${5:-} ]] && lead=""
-  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4"
-  printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
+  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4" &&
+    printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
 }
 
 # Tokens one request may carry (a session's whole context, re-sent with each
@@ -3685,17 +3772,15 @@ orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is 
     unread=1
     aside=$cf.unread-$(date +%Y%m%d-%H%M%S)
     if mv -- "$cf" "$aside" 2>/dev/null; then
-      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf"
-      tell=1
+      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf" && tell=1
     else
       aside=""
     fi
   else
     while IFS= read -r -d '' fid && IFS= read -r -d '' sched && IFS= read -r -d '' rec && IFS= read -r -d '' prompt; do
-      printf '%s\n' "$prompt" >"$pf"
-      once=()
+      once=() err="its prompt could not be written whole"
       [[ $rec == false ]] && once=(--once)
-      if err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
+      if printf '%s\n' "$prompt" >"$pf" && err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
         n=$((n + 1))
       else
         nrefused=$((nrefused + 1))
@@ -3707,8 +3792,7 @@ orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is 
     rm -f -- "$cf"
     if [[ -n $refused ]]; then
       printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
-      printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"
-      tell=1
+      printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf" && tell=1
     fi
   fi
   # One message to the new face, whichever path wrote it.

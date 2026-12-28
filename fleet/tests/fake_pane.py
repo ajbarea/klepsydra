@@ -67,6 +67,7 @@ test can wait for it.
              (2.1.316, captured 2026-11-18): Enter exits, Esc cancels it
   log_typed  log each run of typed keys (TYPED <text>), so a test can tell
              text was typed even when it was erased before any Enter
+  log_raw    log every byte the pane is given, in hex (RAW <hex>), before it is read as keys
   echo_delay  seconds the input box takes to show text typed into it (a pane
              slow to redraw); the keys themselves take effect at once. Only
              typed keys are delayed: text set from state shows at once
@@ -652,6 +653,8 @@ def main():
                     data = os.read(fd, 4096)
                 except OSError:
                     data = b""
+                if data and pane.state.get("log_raw"):
+                    pane.log("RAW " + data.hex())
                 if not data:
                     while pane.state.get("linger"):
                         time.sleep(1)

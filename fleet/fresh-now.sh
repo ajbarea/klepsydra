@@ -55,7 +55,12 @@ while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
     continue
   fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
-  { fresh_preamble "had grown too large to keep resuming"; printf '\n\n'; cat "$brief"; } >"$txt"
+  { fresh_preamble "had grown too large to keep resuming" && printf '\n\n' && cat "$brief"; } >"$txt" || {
+    cap_repark
+    flog ERROR "fresh session skipped: its brief could not be written whole" event=fleet.fresh.skipped pane="$p" name="$name" brief="$txt"
+    echo "skipped: $name in $p (its brief could not be written whole)"
+    continue
+  }
   if ! pane_locked "$p" type_enter "$p" "/clear"; then
     cap_repark
     flog WARN "fresh session skipped: /clear did not go in (AJ typed meanwhile, or another typer held the pane)" event=fleet.fresh.skipped pane="$p" name="$name"

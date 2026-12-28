@@ -211,16 +211,17 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   marked=""
   [[ -z $cap_said ]] && login_expired "$cap_to" && marked=$cap_to
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M)-recover.src"
-  [[ -z $cap_said$marked ]] && {
-    if (( was_paused )); then fresh_preamble "was set aside with fleet pause and is now back"
-    else fresh_preamble "was stopped by a hard shutdown of the PC"; fi
-    printf '\n\nWhere it was, its last replies:\n%s\n' "${replies:-> (no transcript found)}"
-    [[ -n $impl ]] && printf '\nIts newest IMPL.md: %s\n' "$impl"
-    printf '\n'
-    cat "$brief"
-  } >"$txt"
+  why="was stopped by a hard shutdown of the PC" cut=""
+  (( was_paused )) && why="was set aside with fleet pause and is now back"
+  [[ -n $cap_said$marked ]] || {
+    fresh_preamble "$why" &&
+      printf '\n\nWhere it was, its last replies:\n%s\n' "${replies:-> (no transcript found)}" &&
+      { [[ -z $impl ]] || printf '\nIts newest IMPL.md: %s\n' "$impl"; } &&
+      printf '\n' && cat "$brief"
+  } >"$txt" || cut=1
   got=""
-  if [[ -n $cap_said ]]; then got="CAP $cap_said"
+  if [[ -n $cut ]]; then flog ERROR "recovery not launched: the brief could not be written whole" event=fleet.recover.brief_not_written name="$name" brief="$txt"
+  elif [[ -n $cap_said ]]; then got="CAP $cap_said"
   elif [[ -n $marked ]]; then got="LOGIN $marked"
   else
     stagger
@@ -301,18 +302,20 @@ elif (( orch_too )); then
       heph_on=$(as_heph best_account "$(date +%s)")
       heph_on=${heph_on:-$FLEET_DEFAULT_CONFIG}
       # A marked pick: no logged-in folder is left, so no note and no launch.
-      heph_marked=""
+      heph_marked="" new="" cut=""
       login_expired "$heph_on" && heph_marked=$heph_on
       txt="$FLEET_STATE/heph-recover-$(date +%Y%m%d-%H%M).md"
       # shellcheck disable=SC2016 # `fleet recover` is a command named in the text
       if [[ -n $heph_marked ]]; then
         new="LOGIN $heph_marked"
       elif [[ -n $fresh ]]; then
-        heph_note "is you, in a new session" "$osid" "$HEPH" '`fleet recover` found no orchestrator to bring back and relaunched the agents in panes.tsv.' fresh >"$txt"
+        heph_note "is you, in a new session" "$osid" "$HEPH" '`fleet recover` found no orchestrator to bring back and relaunched the agents in panes.tsv.' fresh >"$txt" || cut=1
       else
-        heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt"
+        heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt" || cut=1
       fi
-      if [[ -z $heph_marked ]]; then
+      if [[ -n $cut ]]; then
+        flog ERROR "recovery not launched: the note could not be written whole" event=fleet.recover.brief_not_written name=orchestrator brief="$txt"
+      elif [[ -z $heph_marked ]]; then
         stagger
         new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="$heph_on")
       fi

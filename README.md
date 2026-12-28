@@ -1021,7 +1021,8 @@ that fixes it. agy and Copilot start locked: read-only, no shell, in
 or site can open the session. A spent Claude account (the app, from its readings) or agy quota
 group (the launcher, from agy's `/quota`) is refused even from a menu drawn
 before it ran out. A wall launch of Claude runs on your subscription only: it drops
-`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_PROFILE`, and refuses
+the variables that sign its requests or send them elsewhere, a proxy's included
+([how to keep a proxy](docs/headless.md#a-pc-that-needs-a-proxy)), and refuses
 to start when a settings file sets an API key or key helper.
 
 On a cold WSL the tab can take longer than the 5 seconds the launcher waits
@@ -1894,7 +1895,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: the text of BODY-FILE, then the shared rules. `--check` and `--refresh` keep old briefs current. |
-| `fleet send PANE TEXT` | Sends a message so it is submitted (`-` reads stdin). Prints `sent`, `queued`, `limited`, `not-pasted`, `mixed` or `held`. |
+| `fleet send PANE TEXT` | Sends a message so it is submitted (`-` reads stdin). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `limited`, `not-pasted`, `mixed` or `held`. |
 | `fleet done [NAME] "REPORT"` | Marks an agent finished; reports to the orchestrator. |
 | `fleet close NAME` | Closes a finished agent's pane at rest; never kills it. |
 | `fleet delegate TASK-FILE` | Hands read-only work to a locked agy or Copilot lane. See [docs/engines.md](docs/engines.md). |
@@ -1939,6 +1940,8 @@ make shellcheck                          # CI's shell lint, with -x
 make test-engine                         # agy and Copilot hook events mapped onto the fleet hook
 bash hooks/test_wrapup.sh                # wrap-up Stop hook and its reporter
 bash hooks/test_browser.sh               # Playwright MCP browser closer, against a fake /proc
+python3 -I fleet/test_plain_text.py      # what a pane is given for a message, byte for byte; no script pastes past the cleaning
+python3 -I fleet/test_worker_env.py      # which variables each start of a worker drops, and how a proxy is kept
 bash hooks/test_signin.sh                # signing in from Settings, against fake claude, agy, gh and copilot
 bash scripts/test_measure_memory.sh      # the release memory check
 bash scripts/test_build_windows.sh       # the Windows build's stage-name check

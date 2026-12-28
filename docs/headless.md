@@ -18,13 +18,47 @@ Promotional API credit does not cover interactive Claude Code: on 11-01 an
 interactive session on a lab key failed with "Credit balance too low", while
 `claude -p` on the same key worked (#241). A session started with a key also
 loses the claude.ai login, its connectors and Remote Control. So `launch.sh`
-and the wall's launcher drop `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
-`ANTHROPIC_PROFILE` from every session they start. `launch.sh` also refuses to
+and the wall's launcher drop every such variable from each session they start
+([the list](#a-pc-that-needs-a-proxy)). `launch.sh` also refuses to
 start when a settings file the session would read (user, project, local,
 managed, the worker settings or `--settings`) sets an `apiKeyHelper` or a key,
 and `fleet doctor` fails on it. Claude Code ranks each of those above the
 subscription login ([Authentication
 precedence](https://code.claude.com/docs/en/authentication#authentication-precedence)).
+
+## A PC that needs a proxy
+
+A tmux server keeps the environment of whoever started it and hands it to every
+later pane. A variable set for one command would so reach sessions started days
+later. Each start (`fleet launch` and what goes through it: recover, resume,
+fresh starts; the wall's own launch of Claude, agy or Copilot; `fleet delegate`;
+`fleet headless`)
+therefore drops, by purpose:
+
+| What it does | Examples (all of them: `API_ENV` and `NET_ENV` in `fleet/lib.sh`) |
+|---|---|
+| signs a request | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, client certificates |
+| says where it goes | `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and the other clouds' |
+| leads it there | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` |
+
+agy and Copilot also start without what they would use in place of their own login:
+`GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_PROVIDER_*` and the rest of `ENGINE_ENV`. A Claude
+session keeps those, since its git and `gh` may need them.
+
+To keep a proxy or a certificate, put it in the `env` block of
+`~/.claude/settings.json`:
+
+```json
+{ "env": { "HTTPS_PROXY": "http://proxy.example.com:8080", "NODE_EXTRA_CA_CERTS": "/etc/ssl/company.pem" } }
+```
+
+Claude Code applies that block itself, to its own requests and to the commands it
+runs, and [recommends it](https://code.claude.com/docs/en/network-config) for sessions
+that do not start in your shell. `fleet accounts sync` copies it to the other
+accounts' folders. agy and Copilot get the proxy and certificate variables found
+there, from `fleet delegate` and from the wall. `fleet headless` has a folder of its own:
+put the block in `~/.claude-api/settings.json` too. A gateway's `ANTHROPIC_BASE_URL`
+goes in the same block.
 
 ## Setup, once
 
