@@ -2515,6 +2515,8 @@ def chat_keeps_its_place(wall):
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
     settled(page)
     wall.check(hidden == 1 and page.evaluate(CHAT_AT)["all"][-1] == "Step 2.", "a first read that failed is asked for again only once the words are back", hidden)
+    page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 12", timeout=5000)  # and the older ones come as ever
     page.close()
 
     # Shut and opened again while an older piece is on its way: it belongs to the opening that asked for it.
